@@ -4,7 +4,7 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadBrushModel, Mod_LoadVertexes, Mod_LoadEdges, Mod_LoadSurfedges, Mod_LoadTextures, Mod_LoadLighting, Mod_LoadPlanes, Mod_LoadTexinfo, CalcSurfaceExtents, Mod_LoadFaces, Mod_LoadMarksurfaces, Mod_LoadVisibility, Mod_LoadLeafs, Mod_LoadNodes, Mod_LoadClipnodes, Mod_LoadEntities, Mod_LoadSubmodels, Mod_MakeHull0, RadiusFromBounds, Mod_DecompressVis, Mod_LeafPVS, Mod_PointInLeaf
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_model.c, CalcSurfaceExtents, Mod_LoadLeafs
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_HullForEntity
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_HullForEntity, SV_HullPointContents
 
 //! Reads compiled maps: BSP29 as id's engine loads it, the two BSP2 variants, and `.lit`
 //! coloured light (`docs/spec/bsp.md`, BSP-1 to BSP-20).
@@ -687,8 +687,9 @@ pub struct Plane {
 }
 
 impl Plane {
-    /// The distance of `p` from the plane, `p[type] - dist` for a plane on an axis, else
-    /// `DotProduct (normal, p) - dist` (WORLD-2.1).
+    /// The distance of `p` from the plane as id's `SV_HullPointContents` works it out:
+    /// `p[type] - dist` for a plane on an axis, else `DotProduct (normal, p) - dist`.
+    /// Implements WORLD-2.1.
     #[must_use]
     pub fn distance(&self, p: [f32; 3]) -> f32 {
         // Types 0 to 2 are the axes `p` has; any other is a general plane.

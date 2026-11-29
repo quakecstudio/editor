@@ -38,7 +38,8 @@ coloured light; and writes a BSP's entities back, for shipped maps with no `.map
 - **Layer:** L0 formats. It depends on `qs-bytes` for its reads and id's CRC, and on `qs-wad`. `qs-vfs`'s `walk` example loads
   every BSP and `.lit` of an install with it.
 - **Spec sections:** BSP-1 to BSP-24 in [`bsp.md`](../../docs/spec/bsp.md); WAD3-4 in
-  [`wad3.md`](../../docs/spec/wad3.md).
+  [`wad3.md`](../../docs/spec/wad3.md); WORLD-2.1 (a point's distance from a plane,
+  `Plane::distance`).
 - **Shipped:** yes.
 
 ## Invariants

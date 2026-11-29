@@ -1368,5 +1368,4 @@ mod permissions;
 pub(crate) use permissions::READ_TOOLS;
 pub use permissions::{Permissions, Verdict, glob};
 #[cfg(test)]
-#[cfg(test)]
 mod tests;

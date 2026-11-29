@@ -171,8 +171,7 @@ impl Md5Model {
 
     /// The model's frames: the animation's, or one, the mesh's own pose (REND-12.2).
     #[must_use]
-    #[cfg(test)]
-    pub(crate) fn frame_count(&self) -> usize {
+    pub fn frame_count(&self) -> usize {
         self.frames.len()
     }
 

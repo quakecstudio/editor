@@ -319,6 +319,7 @@ impl Vim {
 
     /// Forgets a pending count, operator and register.
     fn reset_pending(&mut self) {
+        self.pending = Pending::Nothing;
         self.count = None;
         self.operator = None;
         self.register = None;

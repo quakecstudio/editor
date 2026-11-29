@@ -424,8 +424,7 @@ impl Light {
 
     /// The compiler with `scale` instead of the defaults.
     #[must_use]
-    #[cfg(test)]
-    pub(crate) const fn with_scale(self, scale: Scale) -> Self {
+    pub const fn with_scale(self, scale: Scale) -> Self {
         Self { scale, ..self }
     }
 

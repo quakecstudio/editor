@@ -95,8 +95,7 @@ impl Bots {
 
     /// The bots with a mod's weapon table (BOT-6.1).
     #[must_use]
-    #[cfg(test)]
-    pub(crate) fn with_weapons(mut self, weapons: Weapons) -> Self {
+    pub fn with_weapons(mut self, weapons: Weapons) -> Self {
         self.weapons = weapons;
         self
     }
@@ -109,8 +108,7 @@ impl Bots {
 
     /// The bots with the host's seed (BOT-8.1).
     #[must_use]
-    #[cfg(test)]
-    pub(crate) const fn with_seed(mut self, seed: u64) -> Self {
+    pub const fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
     }

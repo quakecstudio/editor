@@ -345,8 +345,7 @@ impl MapMesh {
     /// Makes [`MapMesh::lightmap`] again for `styles` where a style some face reads changed
     /// since it was made; the rectangles of the atlas made again, none when nothing changed
     /// (REND-5.5, REND-5.7).
-    #[cfg(test)]
-    pub(crate) fn relight(&mut self, styles: &LightStyles) -> Vec<LightmapPatch> {
+    pub fn relight(&mut self, styles: &LightStyles) -> Vec<LightmapPatch> {
         self.relight_with(styles, &[])
     }
 
