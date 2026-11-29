@@ -277,7 +277,7 @@ The findings above are as the audit found them on `3e9274d9`. What the fix did w
 | --- | --- |
 | F1 | Fixed. `ed_new_string` is `qc_edict::ed_new_string` (`crates/qc-edict/src/new_string.rs`), which `docs/porting.md` now walks through; `qs-porting-example` is removed. The EXAMPLE-1 statements keep their IDs: their meaning did not change |
 | F2 | Fixed. `qs-bytes`, a new L0 crate, holds `read_array` and id's CRC. The six format crates depend on it and no longer on `qc-progs` |
-| F3, F4 | Fixed for the crates whose policy is to narrow and the crates added since P2-154: 260 of their 293 candidates are `pub(crate)`, 11 of them under `#[cfg(test)]` because only tests read them. Of the 33 left, 26 are the parameter, result and error types of commands, which a public signature names, and 7 are F12's. The policy for the new crates is the default one: a public item has a dependent in another crate. `qs-client` and `qs-sound` are the exception: they keep their whole model public, as `qs-sim` does, because narrowing them put 27 ported engine functions under `#[cfg(test)]` |
+| F3, F4 | Fixed for the crates whose policy is to narrow and the crates added since P2-154: 260 of their 293 candidates are `pub(crate)`, 11 of them under `#[cfg(test)]` because only tests read them. Of the 33 left, 26 are the parameter, result and error types of commands, which a public signature names, and the rest were F12's. The policy for the new crates is the default one: a public item has a dependent in another crate. `qs-client` and `qs-sound` are the exception: they keep their whole model public, as `qs-sim` does, because narrowing them put 27 ported engine functions under `#[cfg(test)]` |
 | F5 | Fixed: one `BreakpointId` (`qs-bridge`), one `KeyMode` (`qs-settings`), one BSP `Plane` (`qs-bsp`, with `distance` as its method), one `Degrees` and `Seconds` (`qs-units`, a new L0 crate), one C `isspace` (`qs_bytes::is_c_space`, which replaced seven copies, not four), one `tidied` in `qs-map`. Accepted: `FaceId` and `ClipNode` name different index spaces and records; `Skill` and `BotSkill` are two settings the app shows separately; `BspLump` mirrors `qs_bsp::LumpId` so a command result can be JSON without `qs-bsp` taking serde; the search options repeat because serde cannot flatten into a `deny_unknown_fields` struct; `set` in `qc-preproc` is a `const fn` on two widths, which a generic cannot be. The map compilers' `Plane`, `Winding`, `Vec3` and `Bounds` stay separate: three upstream programs, and `f64` where id's has `f32` |
 | F6 | One fixed: `Vim`'s `awaiting_register` and `awaiting_g`, which could not both hold, are one `Pending` enum. The rest are accepted: each field is a fact that holds or not on its own (id's `trace_t` and `client_t`, ericw-tools' `surfflags_t` and `triinfo`, FTEQCC's parser and definition flags, `printf` flags, command-line flags and command parameters), not one choice among several |
 | F7 | Accepted. `BoxError` erases the typed error of each undo step (`SettingsError`, `io::Error`, `MapEditError`); no site makes one from text, which is what the rule forbids |
@@ -285,24 +285,24 @@ The findings above are as the audit found them on `3e9274d9`. What the fix did w
 | F9 | Fixed for the renderer: `qs_render::ModelIndex` and `TextureIndex` are the places in `MapMesh::models` and `MapMesh::textures`, in `Batch`, `Hit`, `FlatFace`, `Animation::next` and `frame`. The other 26 are fields of ported records (`frame: i32` in `qs-client`, ericw-tools' `triinfo`) or numbers of another space (`Placement::model` is the model's number in its BSP, `SkinKey::model` a precache index), accepted as P5-19 accepted id's `float` fields |
 | F10 | Fixed for angles and times: `qs-layout`'s camera pose and standard views use `Degrees`; `qs-workbench`'s task and trace timings use `Seconds`. The JSON is the bare number as before, and `docs/commands.md` did not change. Distances stay `f32`/`f64` in map units, which every coordinate is |
 | F11 | Four inlined (`floor_of`, `pair_names_equal`, `read_field_int`, `float_field`). The rest are accepted under the rule's own exception: the name states a spec rule or a C idiom (`is_space`, `unzigzag`, `itoa`, `fused_dot`, `letter_value`), or the function is a trait method, a serde default or a builtin's entry |
-| F12 | The items only tests read are `pub(crate)` under `#[cfg(test)]` in the narrowed crates. Seven have no caller anywhere and are left public: see "Left for a decision" |
+| F12 | The items only tests read are `pub(crate)` under `#[cfg(test)]` in the narrowed crates. Seven had no caller anywhere. Six are deleted, by Justin's decision of 2026-11-28, with what only they used: see the table below. `Compiler::with_subdivide` stays: it is qbsp's `-subdivide`, which a compile profile may yet set |
 | F13 | Fixed |
 | F14 | Not changed, by Justin's decision of 2026-11-28: the format and engine-model crates keep their policy; 508 candidates remain in them |
 | F15 | Out of scope. The baseline went from 1,009 to 1,006 entries: the CRC's two moved with it and were named, and the model matrix offset lost its literal |
 
-### Left for a decision
+### Decided, and left as it is
 
-- **Seven public items with no caller in any crate or test.** Where each came from:
+- **Seven public items had no caller in any crate or test.** Where each came from:
 
   | Item | Added | Why it has no caller |
   | --- | --- | --- |
   | `qc_sema::fold_builtin_call`, `fold_floats` | PR 648, 2026-10-30, for `qc-codegen` | PR 701 (2026-11-04) made every body come from the intermediate layer and removed both calls. The checker folds through `builtin_call` and `both` in the same file, which these two wrap; FTEF-26.2 and FTEF-32.32 stay cited by other tests |
-  | `qs_render::bob_rotate` | PR 624, 2026-10-29 | PR 679 (2026-11-03) took its one call out when the game client came: `qs-client` works `bobjrotate` out itself (CLIENT-5.3, `client.rs:2139`). Its test is the only one that cites REND-4.9, so deleting it means withdrawing REND-4.9 in favour of CLIENT-5.3 |
+  | `qs_render::bob_rotate` | PR 624, 2026-10-29 | PR 679 (2026-11-03) took its one call out when the game client came: `qs-client` works `bobjrotate` out itself (CLIENT-5.3, `client.rs:2139`). REND-4.9 stays: its test still pins that a model is told by `EF_ROTATE` in its header, and the yaw is CLIENT-5.3's |
   | `qs_map_bsp::Compiler::with_subdivide` | PR 896, 2026-11-12 | Never called. It sets qbsp's `-subdivide` (QBSP-1.1); no command, profile or test asks for anything but the default |
   | `qs_map_gen::KIT_DOORWAY_WIDTH`, `KIT_DOORWAY_HEIGHT` | PR 1085, 2026-11-21 | Never read, by the kit either. `docs/agent-reference/maps.md` gives the same 112 and 128 in prose |
   | `qs_mcp::Server::serve_on` | PR 800, 2026-11-10 | Never called. `quakec-ide mcp` uses `serve_stdio` and the tests `serve_bytes`; the two others' docs point at it for their errors |
 
-  They are left public. Deleting ported or spec-cited code is not a narrowing.
+  All but `with_subdivide` are deleted.
 - **The checker**, by Justin's decision of 2026-11-28, is not extended: `xtask/src/conv17.rs`
   reads none of A2's gaps, and review covers them.
 - **`make docs-build` fails on `main`** with about 20 errors that predate this work (unclosed

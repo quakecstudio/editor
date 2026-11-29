@@ -31,8 +31,8 @@ use std::fmt;
 use qs_map::{Brush, BrushError, Entity, Item, MapError, MapFile};
 
 pub use kit::{
-    Arch, Door, KIT_DOORWAY_HEIGHT, KIT_DOORWAY_WIDTH, KIT_MIN_WALL, KIT_WALL, KitError, Opening,
-    PassageKit, PassageParts, RoomKit, RoomParts, Textures, WallLights,
+    Arch, Door, KIT_MIN_WALL, KIT_WALL, KitError, Opening, PassageKit, PassageParts, RoomKit,
+    RoomParts, Textures, WallLights,
 };
 use layout::{Doorway, Has, Plan, RoomPlan};
 pub use layout::{LevelForm, Side};

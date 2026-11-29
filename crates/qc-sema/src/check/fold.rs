@@ -14,7 +14,6 @@ use qc_diag::Code;
 use qc_progs::Op;
 use qc_types::c_int;
 
-use crate::cast::ConstType;
 use crate::check::constant::Constant;
 
 /// What folding made of an opcode.
@@ -247,17 +246,6 @@ fn hex_float(text: &[u8]) -> f64 {
     value
 }
 
-/// FTEF-32.32: `builtin_call` for a compiler, each argument the first word of its constant,
-/// if it is one; the float the call folds to, or `None` when the call is made.
-#[must_use]
-pub fn fold_builtin_call(name: &str, words: &[Option<u32>], floats: bool) -> Option<f32> {
-    let args: Vec<Option<Constant>> = words
-        .iter()
-        .map(|word| word.map(|w| Constant::float(f32::from_bits(w))))
-        .collect();
-    builtin_call(name, &args, floats).map(Constant::f)
-}
-
 /// C's `(float)` of a `double`, rounding to nearest, as `QCC_MakeFloatConst` takes the
 /// value of a `math.h` function.
 #[expect(
@@ -275,15 +263,6 @@ const fn double_to_f32(value: f64) -> f32 {
 )]
 fn fmodf(x: f32, y: f32) -> f32 {
     x % y
-}
-
-/// FTEF-26.2: the float `op` of the float constants `a` and `b` folds to, as
-/// `QCC_PR_StatementFlags` folds it, for a compiler that emits FTEQCC's statements; `None` when
-/// it does not fold to a float.
-#[must_use]
-pub fn fold_floats(op: Op, a: f32, b: f32) -> Option<f32> {
-    let folded = both(op, Constant::float(a), Constant::float(b), &mut Vec::new())?;
-    (folded.ty == ConstType::Float).then(|| folded.f())
 }
 
 /// `QCC_MakeFloatConst` of a C truth value, `0.0` or `1.0`.

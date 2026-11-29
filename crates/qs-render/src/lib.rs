@@ -40,7 +40,7 @@ mod sprite;
 mod styles;
 mod vector;
 
-pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading, bob_rotate};
+pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading};
 pub use camera::{Camera, Degrees};
 pub use flat::{FlatFace, Shade};
 pub use gpu::{

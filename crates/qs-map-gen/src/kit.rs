@@ -31,10 +31,6 @@ pub const KIT_WALL: f64 = 64.0;
 pub(crate) const KIT_MAX_HALF: f64 = 1024.0;
 /// The highest a room may be, floor to ceiling.
 pub(crate) const KIT_MAX_HEIGHT: f64 = 1024.0;
-/// How wide a doorway is: a passage's width.
-pub const KIT_DOORWAY_WIDTH: f64 = 112.0;
-/// How high a doorway is: a passage's height above the floor at each of its ends.
-pub const KIT_DOORWAY_HEIGHT: f64 = 128.0;
 /// The longest a passage may be.
 pub(crate) const KIT_MAX_LENGTH: f64 = 2048.0;
 /// The most a passage may climb between its ends' floors.

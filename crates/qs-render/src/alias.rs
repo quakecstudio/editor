@@ -41,10 +41,6 @@ const PLAYER_FLOOR: f32 = 8.0;
 pub(crate) const SKIN_RATE: f64 = 10.0;
 /// The slots a skin has, `gl_texturenum[i][4]` (REND-4.2).
 pub(crate) const SKIN_SLOTS: usize = 4;
-/// `anglemod(100*cl.time)`: degrees a second an `EF_ROTATE` model turns (REND-4.9).
-const ROTATE_RATE: f64 = 100.0;
-/// `anglemod`'s steps in a turn, `65536/360.0` (REND-4.9).
-const ANGLE_STEPS: f64 = 65536.0;
 /// `FLOODFILL_FIFO_SIZE` (REND-4.1).
 const FLOODFILL_FIFO_SIZE: usize = 0x1000;
 /// The palette index `Mod_FloodFillSkin` uses as its visited marker (REND-4.1).
@@ -435,16 +431,6 @@ fn shade_dots(yaw: f32) -> &'static [f32; 256] {
         .unwrap_or(&R_AVERTEXNORMAL_DOTS[0])
 }
 
-/// `bobjrotate = anglemod(100*cl.time)`: the yaw of an `EF_ROTATE` model at `time` seconds,
-/// in steps of 360/65536 degrees (REND-4.9).
-#[must_use]
-pub fn bob_rotate(time: f64) -> f32 {
-    // anglemod takes a float.
-    let angle = f64::from(f32_of_f64(ROTATE_RATE * time));
-    let steps = truncate(angle * (ANGLE_STEPS / f64::from(FULL_TURN))) & 0xffff;
-    f32_of_f64(f64::from(FULL_TURN) / ANGLE_STEPS * f64_of_i64(steps))
-}
-
 /// `R_RotateForEntity`: `position` turned by `turn[2]` about x, `turn[0]` about y and
 /// `turn[1]` about z, then moved by `origin`, as `glRotatef` turns (REND-1.9, REND-4.5).
 pub(crate) fn rotate_for_entity(origin: [f32; 3], turn: [f32; 3], position: [f32; 3]) -> [f32; 3] {
@@ -657,22 +643,6 @@ fn f32_of(value: usize) -> f32 {
 )]
 const fn f32_of_i32(value: i32) -> f32 {
     value as f32
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec REND-4.9: anglemod returns a float"
-)]
-const fn f32_of_f64(value: f64) -> f32 {
-    value as f32
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "spec REND-4.9: the steps are at most 65535, exact in a double"
-)]
-const fn f64_of_i64(value: i64) -> f64 {
-    value as f64
 }
 
 #[cfg(test)]

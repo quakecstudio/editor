@@ -11,8 +11,8 @@ use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_MAGIC, MDL_VERSION};
 use qs_client::{DynamicLight, PoseBlend};
 
 use super::{
-    AliasEntity, AliasKind, AliasModel, AliasVertex, Shading, bob_rotate, entity_light,
-    flood_fill_skin, rotate_for_entity, shade_dots,
+    AliasEntity, AliasKind, AliasModel, AliasVertex, Shading, entity_light, flood_fill_skin,
+    rotate_for_entity, shade_dots,
 };
 use crate::mesh::Palette;
 
@@ -517,13 +517,10 @@ fn entity_light_adds_the_floors_and_the_lights() {
     );
 }
 
-// spec REND-4.9: an EF_ROTATE model's yaw is anglemod(100*time), in steps of 360/65536
+// spec REND-4.9: a model whose header has EF_ROTATE is the one drawn turning; the client
+// works the yaw out (CLIENT-5.3)
 #[test]
-fn rotating_models_turn_100_degrees_a_second() {
-    assert_eq!(bob_rotate(0.0), 0.0);
-    let expected = 360.0 / 65536.0 * 18204.0;
-    assert!((f64::from(bob_rotate(1.0)) - expected).abs() < 1e-4);
-    assert!(f64::from(bob_rotate(3.6)) < 0.01);
+fn rotating_models_are_told_by_their_header() {
     let rotating = MdlSpec {
         flags: MDL_EF_ROTATE,
         ..MdlSpec::default()

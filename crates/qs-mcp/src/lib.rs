@@ -371,24 +371,11 @@ impl Server {
         self.tools.iter().map(|(tool, _)| &*tool.id).collect()
     }
 
-    /// Serves on `read` and `write` until the client closes `read`, on a runtime of its own.
+    /// Serves on stdin and stdout until stdin ends, on a runtime of its own.
     ///
     /// # Errors
     ///
     /// [`McpError::Io`] when the runtime or the transport fails.
-    pub fn serve_on<R, W>(self, read: R, write: W) -> Result<(), McpError>
-    where
-        R: AsyncRead + Send + Unpin + 'static,
-        W: AsyncWrite + Send + Unpin + 'static,
-    {
-        runtime()?.block_on(self.run(read, write))
-    }
-
-    /// Serves on stdin and stdout until stdin ends.
-    ///
-    /// # Errors
-    ///
-    /// As [`Server::serve_on`].
     pub fn serve_stdio(self) -> Result<(), McpError> {
         runtime()?.block_on(async move {
             let (read, write) = rmcp::transport::stdio();
@@ -419,7 +406,7 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// As [`Server::serve_on`].
+    /// As [`Server::serve_stdio`].
     pub fn serve_bytes(self, input: Vec<u8>) -> Result<Vec<u8>, McpError> {
         runtime()?.block_on(async move {
             let (client, server) = tokio::io::duplex(DUPLEX_BUFFER);
