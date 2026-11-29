@@ -155,19 +155,16 @@ pub fn atoi(text: &str) -> i64 {
     }
 }
 
-/// The bytes the C locale's `isspace` takes, which `strtol` passes over first: space, tab, LF,
-/// VT, FF and CR.
-const fn c_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// FTEQCC's `atoi` of `text`, as an LP64 host's C library has it (FTEF-14.55): `(int)strtol(text,
 /// NULL, 10)`. `strtol` passes over the bytes the C locale's `isspace` takes, reads a sign and
 /// decimal digits, and holds a value past a 64-bit `long` at `LONG_MAX` or `LONG_MIN`; the cast
 /// to `int` keeps its low 32 bits. Implements FTEF-14.55.
 #[must_use]
 pub fn fte_atoi(text: &[u8]) -> i32 {
-    let start = text.iter().position(|&b| !c_space(b)).unwrap_or(text.len());
+    let start = text
+        .iter()
+        .position(|&b| !qs_bytes::is_c_space(b))
+        .unwrap_or(text.len());
     let text = text.get(start..).unwrap_or_default();
     let (negative, digits) = match text.first() {
         Some(b'-') => (true, text.get(1..).unwrap_or_default()),

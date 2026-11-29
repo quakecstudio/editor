@@ -672,9 +672,13 @@ fn a_shear_keeps_standard_textures_it_does_not_shear() {
 #[test]
 fn rotations_near_whole_are_whole() {
     let tolerance = 1.0 / 1_048_576.0;
-    assert_eq!(super::tidied(30.0 + tolerance / 2.0), 30.0);
-    assert_eq!(super::tidied(30.0 + tolerance), 30.0 + tolerance);
-    assert_eq!(super::tidied(30.0 - tolerance / 2.0), 30.0);
+    assert_eq!(super::WHOLE_DEGREES, tolerance);
+    assert_eq!(crate::uv::tidied(30.0 + tolerance / 2.0, tolerance), 30.0);
+    assert_eq!(
+        crate::uv::tidied(30.0 + tolerance, tolerance),
+        30.0 + tolerance
+    );
+    assert_eq!(crate::uv::tidied(30.0 - tolerance / 2.0, tolerance), 30.0);
 }
 
 /// The box from `min` to `max` made of its six faces' planes, not as a hull.

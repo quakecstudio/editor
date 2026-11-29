@@ -699,9 +699,9 @@ fn adjusting_adds_and_multiplies() {
 #[test]
 fn rotations_snap_within_a_millionth() {
     use super::{WHOLE_DEGREES, tidied};
-    assert_eq!(tidied(90.0 - WHOLE_DEGREES / 2.0), 90.0);
-    assert_eq!(tidied(WHOLE_DEGREES / 2.0), 0.0);
-    assert_eq!(tidied(WHOLE_DEGREES), WHOLE_DEGREES);
-    assert_eq!(tidied(-WHOLE_DEGREES), -WHOLE_DEGREES);
-    assert_eq!(tidied(30.5), 30.5);
+    assert_eq!(tidied(90.0 - WHOLE_DEGREES / 2.0, WHOLE_DEGREES), 90.0);
+    assert_eq!(tidied(WHOLE_DEGREES / 2.0, WHOLE_DEGREES), 0.0);
+    assert_eq!(tidied(WHOLE_DEGREES, WHOLE_DEGREES), WHOLE_DEGREES);
+    assert_eq!(tidied(-WHOLE_DEGREES, WHOLE_DEGREES), -WHOLE_DEGREES);
+    assert_eq!(tidied(30.5, WHOLE_DEGREES), 30.5);
 }

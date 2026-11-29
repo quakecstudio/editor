@@ -826,7 +826,7 @@ fn parse_vector(value: &[u8]) -> [f32; 3] {
 fn skip_c_whitespace(text: &[u8]) -> &[u8] {
     let mut rest = text;
     while let Some((&b, tail)) = rest.split_first() {
-        if matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        if qs_bytes::is_c_space(b) {
             rest = tail;
         } else {
             break;

@@ -13,7 +13,7 @@
 pub fn atof(text: &[u8]) -> f32 {
     let mut rest = text;
     while let Some((&first, tail)) = rest.split_first() {
-        if !matches!(first, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        if !qs_bytes::is_c_space(first) {
             break;
         }
         rest = tail;

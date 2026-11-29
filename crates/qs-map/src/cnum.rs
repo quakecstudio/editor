@@ -4,14 +4,12 @@
 //! `atof` (MAP-4.1) and `sscanf`'s `%lf` (MAP-2.7), as C89 defines them, which is what the
 //! original x86 build had: decimal numbers only, with no hexadecimal, infinity or NaN forms.
 
-/// Whether `byte` is C's `isspace` in the C locale.
-const fn is_c_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
-}
-
 /// The number of leading bytes of `bytes` that are C whitespace.
 fn space_len(bytes: &[u8]) -> usize {
-    bytes.iter().take_while(|&&byte| is_c_space(byte)).count()
+    bytes
+        .iter()
+        .take_while(|&&byte| qs_bytes::is_c_space(byte))
+        .count()
 }
 
 /// C's `atoi`: optional whitespace, an optional sign and decimal digits; anything else ends

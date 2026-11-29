@@ -133,7 +133,7 @@ pub(crate) fn string_call(name: &str, bytes: &[u8]) -> Option<Constant> {
 /// decimal number with an optional exponent, a hexadecimal one after `0x` with an optional
 /// binary exponent, `inf`, `infinity` or `nan` in any case; 0 when there is none.
 fn atof(text: &[u8]) -> f64 {
-    let blank = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
+    let blank = |b: &u8| qs_bytes::is_c_space(*b);
     let start = text.iter().position(|b| !blank(b)).unwrap_or(text.len());
     let mut rest = text.get(start..).unwrap_or_default();
     let negative = rest.first() == Some(&b'-');
