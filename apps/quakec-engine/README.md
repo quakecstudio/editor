@@ -1,6 +1,6 @@
 # quakec-engine
 
-The game in its own window, served to the IDE over the bridge (ADR-0004, P3-02). Layer: apps.
+The game in its own window, served to the IDE over the bridge (ADR-0004, P3-02).
 The binary is the command line and the log; the game itself is the library
 [`qs-game`](../../crates/qs-game/README.md), which the IDE also runs in its own window (ADR-0028).
 The docs call it the preview host; its binary is `quakec-engine` (ADR-0006), shipped beside
@@ -75,3 +75,8 @@ and `stop` record a demo to `<basedir>/<game>/<name>.dem`, and `playdemo <name>`
 and the map played before starts again when it ends. `pause` holds a playing demo, `stopdemo`
 stops it, and `startdemos <name>...` and `demos` list and play a loop of them. The commands' conformance tests
 are in `crates/qs-game/src/game/tests.rs`.
+
+- **Layer:** apps.
+- **Spec sections:** none of its own. It is the binary of `qs-game`, whose README lists the
+  sections the game implements; the bridge it serves is
+  [BRIDGE-1 to BRIDGE-7](../../docs/spec/bridge-protocol.md).
