@@ -5,32 +5,9 @@
 
 use crate::FULL_TURN;
 use crate::sprite::angle_vectors;
+pub use qs_units::Degrees;
+
 use crate::vector::{cross, dot};
-
-/// An angle in degrees, a camera's: the editor's free camera, or the engine's view handed to
-/// it, as `r_refdef.viewangles` and `fov` are in degrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-pub struct Degrees(f32);
-
-impl Degrees {
-    /// `degrees` degrees.
-    #[must_use]
-    pub const fn new(degrees: f32) -> Self {
-        Self(degrees)
-    }
-
-    /// The degrees.
-    #[must_use]
-    pub const fn get(self) -> f32 {
-        self.0
-    }
-
-    /// The angle in radians.
-    #[must_use]
-    pub fn to_radians(self) -> f32 {
-        self.0.to_radians()
-    }
-}
 
 /// Where the camera is and where it looks.
 #[derive(Clone, Copy, Debug, PartialEq)]

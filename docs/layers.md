@@ -77,6 +77,7 @@ README says more.
 | L0 | `qs-mdl` | Models: id's alias model and sprite loaders (Mod_LoadAliasModel, Mod_LoadSpriteModel) with bounds checks, the rerelease's MD5 meshes and animations, and alias models written and made as id's modelgen does |
 | L0 | `qs-pak` | PAK archive reader: id's COM_LoadPackFile with bounds checks, in memory or from a seekable file |
 | L0 | `qs-paths` | The one place QuakeC Studio decides where its files live on each OS |
+| L0 | `qs-units` | Units as types: an angle in degrees and a length of time in seconds, each written to JSON as the bare number |
 | L0 | `qs-vfs` | The game filesystem: id's search path of game directories and PAK archives, and file lookup on it |
 | L0 | `qs-wad` | WAD2 reader and writer: id's W_LoadWadFile and W_GetLumpinfo with bounds checks, the lump layouts, and textures quantized to the palette |
 | L0 | `qs-wav` | WAV reader: id's GetWavinfo and the sounds S_LoadSound plays, loop points included, with bounds checks |

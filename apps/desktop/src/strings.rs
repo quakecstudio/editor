@@ -3251,8 +3251,8 @@ pub fn fire_summary(entity: EntityIndex, trace: &MapFired) -> String {
         CallbackKind::Blocked => "blocked",
     };
     let end = match &trace.end {
-        FireEnd::Quiet => format!("settled after {:.1} s", trace.seconds),
-        FireEnd::Length => format!("still running after {:.1} s", trace.seconds),
+        FireEnd::Quiet => format!("settled after {:.1} s", trace.seconds.get()),
+        FireEnd::Length => format!("still running after {:.1} s", trace.seconds.get()),
         FireEnd::Host { command } => format!("the game asks for {command:?}"),
         FireEnd::Error { message } => format!("the game stops: {message}"),
     };

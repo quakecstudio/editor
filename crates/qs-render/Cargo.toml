@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+qs-units = { workspace = true }
 egui-wgpu = { workspace = true }
 epaint = { workspace = true }
 # The TGA faces of a skybox (REND-8.2), and the TGA, PNG and JPEG skins of an MD5 model

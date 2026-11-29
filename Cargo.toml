@@ -238,6 +238,7 @@ qs-paths = { path = "crates/qs-paths" }
 qs-render = { path = "crates/qs-render" }
 qs-settings = { path = "crates/qs-settings" }
 qs-templates = { path = "crates/qs-templates" }
+qs-units = { path = "crates/qs-units" }
 qs-update = { path = "crates/qs-update" }
 qs-bridge = { path = "crates/qs-bridge" }
 qs-client = { path = "crates/qs-client" }

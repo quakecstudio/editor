@@ -289,6 +289,7 @@ dependencies = [
  "qc-progs",
  "qc-types",
  "qc-vm",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -336,6 +337,7 @@ name = "qc-lexer"
 version = "2026.11.5"
 dependencies = [
  "qc-diag",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -344,6 +346,7 @@ version = "2026.11.5"
 dependencies = [
  "qc-lexer",
  "qc-progs",
+ "qs-bytes",
  "qs-paths",
 ]
 
@@ -376,6 +379,7 @@ dependencies = [
  "qc-project",
  "qc-syntax",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -487,6 +491,9 @@ dependencies = [
 [[package]]
 name = "qs-map"
 version = "2026.11.5"
+dependencies = [
+ "qs-bytes",
+]
 
 [[package]]
 name = "qs-mdl"
@@ -532,7 +539,9 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bsp",
+ "qs-bytes",
  "qs-mdl",
+ "qs-units",
  "qs-vfs",
  "serde",
 ]
@@ -546,6 +555,14 @@ dependencies = [
  "qc-vm",
  "qs-wav",
  "symphonia",
+]
+
+[[package]]
+name = "qs-units"
+version = "2026.11.5"
+dependencies = [
+ "schemars",
+ "serde",
 ]
 
 [[package]]

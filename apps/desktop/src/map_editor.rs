@@ -2343,9 +2343,7 @@ impl MapEditor {
         let camera = self.camera.as_mut()?;
         match look {
             MapLook::Standard(view) => {
-                let (yaw, pitch) = view.heading();
-                camera.yaw = Degrees::new(yaw);
-                camera.pitch = Degrees::new(pitch);
+                (camera.yaw, camera.pitch) = view.heading();
                 let all = (0..document.file().entities.len()).map(EntityIndex::new);
                 if let Some(bounds) = self.scene.bounds_of(all, None) {
                     camera.frame(bounds, aspect, FRAME_MARGIN);
@@ -2401,8 +2399,8 @@ impl MapEditor {
                 return Some(KeepViewParams {
                     slot,
                     origin: camera.origin,
-                    yaw: camera.yaw.get(),
-                    pitch: camera.pitch.get(),
+                    yaw: camera.yaw,
+                    pitch: camera.pitch,
                 });
             }
             MapLook::Restore(slot) => {
@@ -2411,7 +2409,7 @@ impl MapEditor {
                     camera.yaw = Degrees::new(0.0);
                     camera.pitch = Degrees::new(0.0);
                     // The camera's own turn holds a pose from the file to its limits.
-                    camera.turn(Degrees::new(pose.yaw), Degrees::new(pose.pitch));
+                    camera.turn(pose.yaw, pose.pitch);
                 }
             }
         }

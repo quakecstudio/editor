@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+qs-units = { workspace = true }
 qc-codegen = { workspace = true }
 qc-engines = { workspace = true }
 qc-ide = { workspace = true }

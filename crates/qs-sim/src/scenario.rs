@@ -11,6 +11,8 @@ use std::fmt;
 use qc_progs::Progs;
 use serde::Serialize;
 
+pub use qs_units::{Degrees, Seconds};
+
 use crate::console::ConsoleName;
 use crate::{
     CLIENT_EDICT, ClientId, EditError, LISTEN_SLOTS, MAX_SCOREBOARD, MaxPlayers, NamedValue,
@@ -18,43 +20,7 @@ use crate::{
 };
 
 /// One server frame's length when a scenario does not say: `Host_FilterTime`'s shortest.
-pub const SCN_FRAMETIME: Seconds = Seconds(1.0 / 72.0);
-
-/// A length of time in seconds, as a scenario writes it (SCN-1.3).
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-pub struct Seconds(f64);
-
-impl Seconds {
-    /// `seconds` seconds.
-    #[must_use]
-    pub const fn new(seconds: f64) -> Self {
-        Self(seconds)
-    }
-
-    /// The seconds.
-    #[must_use]
-    pub const fn get(self) -> f64 {
-        self.0
-    }
-}
-
-/// An angle in degrees, as a scenario writes it (SCN-1.4).
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
-pub struct Degrees(f32);
-
-impl Degrees {
-    /// `degrees` degrees.
-    #[must_use]
-    pub const fn new(degrees: f32) -> Self {
-        Self(degrees)
-    }
-
-    /// The degrees.
-    #[must_use]
-    pub const fn get(self) -> f32 {
-        self.0
-    }
-}
+pub const SCN_FRAMETIME: Seconds = Seconds::new(1.0 / 72.0);
 
 /// The frame in which the player enters the game (SCN-2.1, DIFF-16.1): the client connects in
 /// frame 1 and sends `begin` in frame 4.

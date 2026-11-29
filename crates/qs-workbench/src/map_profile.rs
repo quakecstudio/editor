@@ -9,6 +9,7 @@
 //! [`PROFILES_FILE`] at its root, a TOML file of `[[profile]]` tables, each a `name` and its
 //! `tasks`. A project's profile of a built-in's name replaces it.
 
+use qs_units::Seconds;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -521,7 +522,7 @@ pub struct TaskRun {
     /// The task.
     pub task: Task,
     /// How long it took, in seconds.
-    pub seconds: f64,
+    pub seconds: Seconds,
     /// How it ended.
     #[serde(flatten)]
     pub result: TaskResult,
@@ -535,7 +536,7 @@ pub struct ProfileRun {
     /// The tasks run.
     pub tasks: Vec<TaskRun>,
     /// How long the whole profile took, in seconds.
-    pub seconds: f64,
+    pub seconds: Seconds,
     /// What compiling the map found, when a `bsp` task ran.
     pub report: Option<MapReport>,
 }
@@ -890,7 +891,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
         let mut run = ProfileRun {
             profile: profile.name,
             tasks: Vec::new(),
-            seconds: 0.0,
+            seconds: Seconds::default(),
             report: None,
         };
         for task in profile.tasks {
@@ -909,14 +910,14 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             let failed = result != TaskResult::Done;
             run.tasks.push(TaskRun {
                 task,
-                seconds: began.elapsed().as_secs_f64(),
+                seconds: Seconds::new(began.elapsed().as_secs_f64()),
                 result,
             });
             if failed {
                 break;
             }
         }
-        run.seconds = started.elapsed().as_secs_f64();
+        run.seconds = Seconds::new(started.elapsed().as_secs_f64());
         Ok(Outcome::outside_history(run))
     }
 }

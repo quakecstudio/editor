@@ -3850,6 +3850,7 @@ name = "qs-layout"
 version = "2026.11.5"
 dependencies = [
  "qs-commands",
+ "qs-units",
  "schemars",
  "serde",
  "serde_json",
@@ -4002,6 +4003,7 @@ dependencies = [
  "qs-bsp",
  "qs-client",
  "qs-mdl",
+ "qs-units",
  "qs-wad",
 ]
 
@@ -4033,6 +4035,7 @@ dependencies = [
  "qs-bsp",
  "qs-bytes",
  "qs-mdl",
+ "qs-units",
  "qs-vfs",
  "serde",
 ]
@@ -4089,6 +4092,15 @@ dependencies = [
  "qs-vfs",
  "qs-wad",
  "qs-workbench",
+ "serde_json",
+]
+
+[[package]]
+name = "qs-units"
+version = "2026.11.5"
+dependencies = [
+ "schemars",
+ "serde",
  "serde_json",
 ]
 
@@ -4172,6 +4184,7 @@ dependencies = [
  "qs-pak",
  "qs-paths",
  "qs-sim",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "regex-lite",

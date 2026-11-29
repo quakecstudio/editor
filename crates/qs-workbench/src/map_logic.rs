@@ -80,7 +80,7 @@ pub struct FireParams {
     pub by: FiredBy,
     /// The longest the trace runs, in simulated seconds: 10 when not given, 300 at most.
     #[serde(default)]
-    pub seconds: Option<f64>,
+    pub seconds: Option<Seconds>,
 }
 
 /// One of the four functions an entity is called by (FIRE-2.1).
@@ -268,7 +268,7 @@ pub struct MapFired {
     /// Why the trace ended.
     pub end: FireEnd,
     /// The simulated seconds the trace ran.
-    pub seconds: f64,
+    pub seconds: Seconds,
 }
 
 /// The parameters of `map.logic_issues`.
@@ -518,7 +518,7 @@ impl<'p, 'a> Stage<'p, 'a> {
                 },
                 TraceEnd::Error(message) => FireEnd::Error { message },
             },
-            seconds: trace.seconds,
+            seconds: Seconds::new(trace.seconds),
         }
     }
 }
@@ -661,7 +661,7 @@ impl Finder<'_, '_, '_> {
                         "{} is used {count} times in {} seconds once entity {} is fired: the \
                          chain comes back to it",
                         Self::named(entity, classname),
-                        trace.seconds.ceil(),
+                        trace.seconds.get().ceil(),
                         fired.get()
                     ),
                 });
@@ -792,7 +792,7 @@ impl<L: crate::Loader> Workbench<L> {
                 .ok_or(WorkbenchError::NotSpawned { entity })?;
             let options = FireOptions {
                 by: params.by.into(),
-                length: params.seconds.map_or(FIRE_SECONDS, Seconds::new),
+                length: params.seconds.unwrap_or(FIRE_SECONDS),
                 frametime: SCN_FRAMETIME,
             };
             let trace = stage
