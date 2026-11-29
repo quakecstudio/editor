@@ -65,7 +65,7 @@ pub enum SaveError {
     Multiplayer,
     /// "Can't savegame with a dead player".
     DeadPlayer,
-    /// "Savegame is version <n>, not 5".
+    /// "Savegame is version `<n>`, not 5".
     Version(i32),
     /// The file ends before its header does.
     Truncated,

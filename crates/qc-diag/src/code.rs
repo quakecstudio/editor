@@ -249,7 +249,7 @@ pub enum Code {
     E0323,
     /// "Implicit type mismatch on assignment to NAME. Needed A, got B." (QCD-4.30).
     E0324,
-    /// "left operand must be an l-value (did you mean NAME[0]?)" (QCD-4.31).
+    /// "left operand must be an l-value (did you mean NAME\[0\]?)" (QCD-4.31).
     E0325,
     /// "void* maths was disabled.", "pointer* maths was disabled on this type.", "pointer sizes
     /// were marked as undefined." and "Making assumptions about pointer sizes was blocked."
@@ -357,7 +357,7 @@ pub enum Code {
     E0367,
     /// "autocvar NAME was already initialised with another value" (QCD-4.69).
     E0368,
-    /// "[non]virtual members must be functions": a `virtual` struct member that is no function
+    /// "\[non\]virtual members must be functions": a `virtual` struct member that is no function
     /// (QCD-4.70).
     E0369,
     /// "oversized ternary result": a conditional whose first arm is larger than a vector
@@ -511,7 +511,7 @@ pub enum Code {
     W0222,
     /// "incompatible redeclaration. Please validate builtin numbers. parseentitydata is #613" (QCD-7.49).
     W0223,
-    /// "legacy enum base type. Use \"enum [class] [name_e]:type\" instead" (QCD-7.50).
+    /// "legacy enum base type. Use \"enum \[class\] \[name_e\]:type\" instead" (QCD-7.50).
     W0224,
     /// "enumflags - VALUE has multiple bits set" and "enumflags - VALUE not an integer value" (QCD-7.51).
     W0225,

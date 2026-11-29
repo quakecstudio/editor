@@ -20,7 +20,7 @@ use qc_project::{Loader, normalize};
 use crate::host::AnalysisHost;
 
 impl<L: Loader> AnalysisHost<L> {
-    /// `path`'s current text formatted ([`format`]) in the dialect of the first module that
+    /// `path`'s current text formatted ([`format()`]) in the dialect of the first module that
     /// compiles it, vanilla for a file no module compiles; `None` when there is no text.
     pub fn formatted(&mut self, path: &Path) -> Option<Vec<u8>> {
         let text = self.text(path)?;

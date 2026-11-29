@@ -305,10 +305,11 @@ The findings above are as the audit found them on `3e9274d9`. What the fix did w
   All but `with_subdivide` are deleted.
 - **The checker**, by Justin's decision of 2026-11-28, is not extended: `xtask/src/conv17.rs`
   reads none of A2's gaps, and review covers them.
-- **`make docs-build` fails on `main`** with about 20 errors that predate this work (unclosed
-  HTML tags in `xtask/src/oracles.rs`, ambiguous links in `qc-ide`, `qs-settings` and
-  `qs-differential`, bracketed text read as links in `qc-diag`). It is not a step of
-  `cargo xtask ci`. The 61 links this work broke by narrowing are plain code text now.
+- **`make docs-build` passes.** It failed on `main` with about 20 errors that predated this
+  work (unclosed HTML tags in `xtask/src/oracles.rs`, ambiguous links in `qc-ide`,
+  `qs-settings` and `qs-differential`, bracketed text read as links in `qc-diag`); they are
+  fixed here. It is not a step of `cargo xtask ci`. The 61 links this work broke by narrowing
+  are plain code text.
 
 ## Appendix: public items with no use outside their own definition or tests
 

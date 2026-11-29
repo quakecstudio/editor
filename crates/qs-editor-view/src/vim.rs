@@ -7,7 +7,7 @@
 //! - **Modes:** Normal, Insert and Visual (characterwise).
 //! - **Motions:** `h` `l` `j` `k`, `0` `^` `$`, `w` `b` `e`, `gg` `G`, each with a count.
 //!   motion.txt: "A word consists of a sequence of letters, digits and underscores, or a
-//!   sequence of other non-blank characters, separated with white space (spaces, tabs, <EOL>)
+//!   sequence of other non-blank characters, separated with white space (spaces, tabs, `<EOL>`)
 //!   ... An empty line is also considered to be a word."
 //! - **Operators:** `d`, `c` and `y` with a motion, doubled for whole lines (`dd`, `cc`, `yy`),
 //!   or over a Visual selection; `x` is `dl`. A count before the operator and one before the

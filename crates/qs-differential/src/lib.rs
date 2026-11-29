@@ -16,7 +16,7 @@
 //!
 //! Implements `docs/spec/differential.md`. The trace format is `qc-trace` (`trace.md`); the
 //! VM is `qc-progs` and `qc-vm`; the scenario format is DIFF-2. Two traces are compared and
-//! statement coverage is measured by [`compare`] (DIFF-9 to DIFF-11).
+//! statement coverage is measured by [`compare()`] (DIFF-9 to DIFF-11).
 //!
 //! # Layer
 //!

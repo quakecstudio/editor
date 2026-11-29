@@ -283,10 +283,14 @@ pub(crate) struct Oracles<'a> {
     pub(crate) exec: &'a dyn Exec,
 }
 
-/// `cargo xtask oracles [--recorded | build | scenarios [<name>...] | fuzz <target>...
-/// [--time <s>] | builtins [--record | --recorded] | codegen [--record] | grammar [--record |
-/// --recorded] | id101 <codebase directory> | rerelease <directory of codebases> | engine
-/// <script> <trace> | json <trace>]`.
+/// `cargo xtask oracles`, with one of:
+///
+/// ```text
+/// [--recorded | build | scenarios [<name>...] | fuzz <target>... [--time <s>]
+///  | builtins [--record | --recorded] | codegen [--record] | grammar [--record | --recorded]
+///  | id101 <codebase directory> | rerelease <directory of codebases>
+///  | engine <script> <trace> | json <trace>]
+/// ```
 #[derive(clap::Parser, Debug)]
 #[command(args_conflicts_with_subcommands = true)]
 pub(crate) struct Args {

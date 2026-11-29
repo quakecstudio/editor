@@ -83,7 +83,7 @@ impl ClientInfo {
         self.colors
     }
 
-    /// `SV_DropClient`'s "host_client->name[0] = 0;": the name emptied, the info kept.
+    /// `SV_DropClient`'s `host_client->name[0] = 0;`: the name emptied, the info kept.
     pub fn clear_name(&mut self) {
         self.name.clear();
     }
