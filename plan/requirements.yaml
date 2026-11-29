@@ -10,7 +10,7 @@
 # design_doc_sha256 is the SHA-256 of docs/design/design-doc.md (LF line endings) that these
 # requirements were last reviewed against. plan/check.py fails when the design doc changes until
 # the requirements are reviewed and the new hash, which the failure prints, is recorded here.
-design_doc_sha256: 56eed0a059c9b06d6b3151f13c759f9c3add7c9ad90cec4a4e19b62bade0ab27
+design_doc_sha256: abb04b07f03300932f8acfc37ac355655cc0cee9d3545a3db46cf80cf217c009
 
 sections:
   - id: GOAL
@@ -101,7 +101,7 @@ sections:
       - {id: COMP-2, kind: stated, text: "As-you-type errors are exactly the build's errors"}
       - {id: COMP-3, kind: stated, text: "Dialect order: vanilla, rerelease's FTEQCC features (MVP), rest of FTEQCC, GMQCC last"}
       - {id: COMP-4, kind: stated, text: "Correctness = same globals and edicts as id's VM running qcc output; byte-identical output not a goal"}
-      - {id: COMP-5, kind: stated, text: "Optimizations (constant folding, dead code, string/global dedup) always on, with no flag, and covered by the differential suite"}
+      - {id: COMP-5, kind: stated, text: "Optimizations are each dialect's own compiler's (FTEQCC's constant folding; none under qcc), always on, with no flag, and covered by the differential suite; none beyond them"}
       - {id: COMP-6, kind: stated, text: "Incremental recompile of id1-sized code under 200 ms"}
       - {id: COMP-7, kind: stated, text: "id qcc built from GPL source is the vanilla oracle in CI only"}
       - {id: COMP-8, kind: stated, text: "Extended-dialect conformance by compiling the rerelease and public mods and checking runtime behaviour"}
@@ -241,7 +241,7 @@ sections:
       - {id: MVP-2, kind: stated, text: "Phases run in order; each gate must pass before the next phase starts"}
       - {id: MVP-4, kind: stated, text: "MVP In list: semantic core for vanilla and FTEQCC dialects (SSQC only); editor with navigation, diagnostics, completion, hover; own compiler for vanilla + rerelease FTEQCC features; preview host with reload-on-save, breakpoints, entity inspector; agent panel with diff review, checkpoints, the agent tools; MCP server; signed builds"}
       - {id: MVP-5, kind: stated, text: "Dates stay open until the Phase 0 spike sizes the work, then the roadmap is dated"}
-      - {id: MVP-3, kind: stated, text: "Post-MVP items tracked: GMQCC, CSQC and MenuQC, optimizations beyond constant folding, embedded game view, web build"}
+      - {id: MVP-3, kind: stated, text: "Post-MVP items tracked: GMQCC, CSQC and MenuQC, embedded game view, web build"}
 
   - id: OPEN
     title: Risks and open questions

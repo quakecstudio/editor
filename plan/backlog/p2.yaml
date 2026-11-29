@@ -273,7 +273,7 @@ issues:
   - P2-06
   - P1-28
   deliverable:
-  - Line maps emitted with every build. Constant folding behind --opt fold shipped here and was removed on 2026-11-03 (QC-27.20 withdrawn); it returns as a pass over the intermediate layer under L-04
+  - Line maps emitted with every build. Constant folding behind --opt fold shipped here and was removed on 2026-11-03 (QC-27.20 withdrawn); folding beyond FTEQCC's does not return (L-04 dropped by Justin on 2026-11-28)
   acceptance:
   - Every statement maps to a source line
   verify:
@@ -3242,7 +3242,7 @@ issues:
   - COMP-6
   - COMP-11
   summary: |
-    ADR-0020; moved from the post-MVP backlog to Phase 2 by Justin on 2026-11-03, to clean up the boundary between the semantic model and the code generator next. qc-codegen walks each file's syntax tree and emits statements as it goes, works out types again rather than reading the semantic model's `TypedBody` per function, and carries FTEQCC's behaviour as dialect branches through `compile.rs`. This issue lowers each checked body into an intermediate layer whose values and their lifetimes are explicit, and moves temporary allocation and memory layout into back-end passes chosen by each dialect's profile, where optimizations (L-04), an FTEQCC-exact allocation mode if a mod ever needs one, and GMQCC's code generation can be added as passes.
+    ADR-0020; moved from the post-MVP backlog to Phase 2 by Justin on 2026-11-03, to clean up the boundary between the semantic model and the code generator next. qc-codegen walks each file's syntax tree and emits statements as it goes, works out types again rather than reading the semantic model's `TypedBody` per function, and carries FTEQCC's behaviour as dialect branches through `compile.rs`. This issue lowers each checked body into an intermediate layer whose values and their lifetimes are explicit, and moves temporary allocation and memory layout into back-end passes chosen by each dialect's profile, where an FTEQCC-exact allocation mode if a mod ever needs one, and GMQCC's code generation can be added as passes.
   depends:
   - P2-07
   - P2-08

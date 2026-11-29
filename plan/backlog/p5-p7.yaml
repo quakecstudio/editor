@@ -1802,28 +1802,27 @@ groups:
     verify:
     - The recordings or screenshots under docs/spikes/data/ref-mac/
   - key: L-15
-    title: Run the compiler differential on qs-sim's world
+    title: Play a crmod7 match in qs-sim under both compilers
     labels:
     - L4-bridges
     - area:compiler
     - type:test
-    size: L
+    size: M
     reqs:
     - COMP-8
     summary: |
-      Split from P3-33 (#689) by Justin on 2026-11-06. The compiler differential calls each function from worlds the mock engine sets up, where nothing moves and every trace hits nothing (DIFF-1.5, DIFF-7.1), so code that runs only when something is hit or moves stays unexecuted: crmod7's `T_Damage`, `Killed`, `ClientObituary`, its `webhook_stats_info` (which needs frags) and `match_log_score` (crmod7 aborts a match no player moves in). qs-sim already runs id's server physics and collision and matches id's server frame by frame (DIFF-16), but takes one client (`MAXCLIENTS` 1) and id's builtins only.
+      Split from P3-33 (#689) by Justin on 2026-11-06. The compiler differential calls each function from worlds the mock engine sets up, where nothing moves and every trace hits nothing (DIFF-1.5, DIFF-7.1), so code that runs only when something is hit or moves stays unexecuted: crmod7's `T_Damage`, `Killed`, `ClientObituary`, its `webhook_stats_info` (which needs frags) and `match_log_score` (crmod7 aborts a match no player moves in). qs-sim runs id's server physics and collision with several clients and matches id's server frame by frame (DIFF-16), but with id's builtins only. Narrowed by Justin on 2026-11-28: one crmod7 match played in qs-sim on each compiler's progs, not the whole compiler differential moved to qs-sim's world; crmod7 stays at its accepted 87.7% in the nightly run (#661).
     depends:
     - P3-33
     - L-84
     deliverable:
-    - 'crates/qs-sim: the engine profiles of qc-builtins (vkQuake''s builtins and limits); its several clients are L-84''s (Justin, 2026-11-27)'
-    - 'crates/qs-differential/src/calls.rs: the compiler differential''s worlds and calls on qs-sim''s world, on LibreQuake maps, with their DIFF-12 statements in docs/spec/differential.md'
-    - 'crates/qs-differential/src/runner/fixtures.rs: scenarios on real maps whose players move, fire and score, and crmod7''s match played to its end'
+    - 'crates/qs-sim: the engine profiles of qc-builtins (vkQuake''s builtins and limits), which crmod7 calls while it sets up'
+    - 'A crmod7 match on a LibreQuake map, its players moving, firing and scoring until the match ends, run in qs-sim once on FTEQCC''s progs and once on qc-codegen''s and the two runs compared, with its statements in docs/spec/differential.md'
     acceptance:
-    - 'Every codebase the nightly compiler differential runs passes on qs-sim''s world, and its coverage is recorded'
-    - 'crmod7''s `T_Damage`, `Killed`, `ClientObituary`, `webhook_stats_info` and `match_log_score` each execute more than half their statements'
+    - 'The two runs agree for the whole match'
+    - 'crmod7''s `T_Damage`, `Killed`, `ClientObituary`, `webhook_stats_info` and `match_log_score` each execute more than half their statements, and the counts are recorded'
     verify:
-    - cargo xtask compiler-diff --full <codebase> for each codebase of the nightly run
+    - The match's command, named in docs/spec/differential.md, and its recorded result
   - key: L-01
     title: 'Spec: FTEQCC code generation beyond the rerelease subset'
     labels:
@@ -1942,25 +1941,6 @@ groups:
     - A corpus mod with CSQC builds all modules
     verify:
     - Conformance suite
-  - key: L-04
-    title: Constant folding, dead-code removal and string and global deduplication
-    labels:
-    - L4-bridges
-    - area:compiler
-    - type:feature
-    size: M
-    reqs:
-    - COMP-5
-    - MVP-3
-    depends:
-    - P2-08
-    - L-14
-    deliverable:
-    - Optimizations as passes over the intermediate layer of L-14 that run on every build, with no flag (Justin, 2026-11-20), constant folding beyond FTEQCC's (FTEF-26.2) among them, replacing the --opt fold removed from P2-08
-    acceptance:
-    - No divergence in the differential suite with the passes on, and no option that turns one off
-    verify:
-    - Differential suite
   - key: L-06
     title: Run the preview host's game loop from a library both apps use
     labels:

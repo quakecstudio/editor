@@ -105,7 +105,8 @@ flowchart LR
    assignment folding) and the code generator's inline emulations are both replaced by it.
 3. **Passes** over `Ir`, chosen by the dialect profile, each with its spec statements: the
    FTEQCC behaviours now inline in `compile.rs` (`opt_assignments`, FTE-18.12; the return
-   global's copies, FTE-18.13; the `?:` result as a local), then optimisations (L-04).
+   global's copies, FTE-18.13; the `?:` result as a local). No pass optimises beyond what the dialect's own compiler does
+   (Justin, 2026-11-28).
 4. **Allocation**: each temporary gets a slot. Vanilla `qcc` takes a new slot for every
    temporary (QC-21.5). The FTEQCC profile reuses them as `QCC_GetTemp` does under
    `opt_overlaptemps` (FTE-21.8): each value's range runs from the statement that makes it to
@@ -163,8 +164,8 @@ generated programs of seed 1 before and after each one.
    folding of a store into the statement that made its value (`opt_assignments`, FTE-18.12) and
    the return global's copies (FTE-18.13), move into passes over the layer, one behaviour per
    change, each with its spec statements and a test of its own.
-4. **What the passes make possible**: the oracle-defect proof of #649 can read the layer; L-04's
-   optimisations, a GMQCC profile (L-02) and the FTE extended format become passes and writers.
+4. **What the passes make possible**: the oracle-defect proof of #649 can read the layer; a GMQCC
+   profile (L-02) and the FTE extended format become passes and writers.
 
 ## Decided
 

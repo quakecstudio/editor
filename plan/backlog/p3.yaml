@@ -885,9 +885,9 @@ issues:
   deliverable:
   - 'crates/qs-differential and oracles/vm/scenario.c: a scenario directive that sends a client a string command at a frame, run as vkQuake runs it, with its statement in docs/spec/differential.md (DIFF-2) and the scenario vectors updated'
   - 'crates/qs-differential/src/runner/fixtures.rs: crmod7 scenarios that connect a client fully, type the commands its `SV_ParseClientCommand` dispatches and play a match to its end, and an `info_player_deathmatch` in the minimal map'
-  - 'xtask/src/compiler_diff.rs and .github/workflows/differential.yml: crmod7 in the nightly compiler differential; its place in `MODS_AT_BAR` is L-15''s (#737), split off by Justin on 2026-11-06 and confirmed on 2026-11-10'
+  - 'xtask/src/compiler_diff.rs and .github/workflows/differential.yml: crmod7 in the nightly compiler differential; it is not in `MODS_AT_BAR`: it is held to its accepted 87.7% (#661), and the code a moving world reaches is L-15''s (#737), split off by Justin on 2026-11-06 and narrowed to one match on 2026-11-28'
   acceptance:
-  - '`cargo xtask compiler-diff --full crmod7` passes with no divergence, 87.9% of statements executed; the rest of the way to 90% is L-15 (#737), split off by Justin on 2026-11-06 and confirmed on 2026-11-10'
+  - '`cargo xtask compiler-diff --full crmod7` passes with no divergence, 87.9% of statements executed; the code a moving world reaches is L-15''s (#737), split off by Justin on 2026-11-06 and narrowed to one match on 2026-11-28, with no 90% bar for crmod7'
   - 'The codebases already at the bar stay there: `cargo xtask compiler-diff --full` passes on each'
   verify:
   - cargo xtask compiler-diff --full crmod7

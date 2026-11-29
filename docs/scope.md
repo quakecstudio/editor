@@ -67,7 +67,6 @@ anything that issue answers no to moves to the post-MVP backlog and onto this pa
 Everything in the design document's "Out (later)" list, each with its issue in the next section:
 
 - GMQCC dialect, CSQC and MenuQC modules.
-- Compiler optimizations beyond constant folding as FTEQCC does it, always on, with no flag.
 - Embedded game view, web build, and the map editor (Phases 5 to 7).
 
 ## Post-MVP
@@ -80,12 +79,11 @@ milestone (`MVP-3`). All of them wait for the MVP gate.
 | GMQCC dialect | Non-goals for v1; MVP scope, Out | [L-10](https://github.com/quakecstudio/editor/issues/194) Spec: GMQCC dialect; [L-02](https://github.com/quakecstudio/editor/issues/186) GMQCC dialect |
 | CSQC and MenuQC modules | MVP scope, Out | [L-03](https://github.com/quakecstudio/editor/issues/187) Spec: CSQC and MenuQC modules; [L-09](https://github.com/quakecstudio/editor/issues/193) Implement CSQC and MenuQC modules |
 | The rest of FTEQCC, beyond the features the rerelease uses | Compiler, Dialects in order | [L-01](https://github.com/quakecstudio/editor/issues/185) Spec: FTEQCC code generation beyond the rerelease subset; [L-08](https://github.com/quakecstudio/editor/issues/192) Generate code for full FTEQCC |
-| Compiler optimizations beyond constant folding as FTEQCC does it, always on, with no flag | MVP scope, Out; Compiler | [L-04](https://github.com/quakecstudio/editor/issues/188) Constant folding, dead-code removal and string and global deduplication |
 | Embedded game view | MVP scope, Out; Engine bridge, Docking; in the IDE's process by [ADR-0028](adr/0028-embedded-game-view.md), Justin, 2026-11-16 | [L-06](https://github.com/quakecstudio/editor/issues/190) Run the preview host's game loop from a library both apps use; [L-26](https://github.com/quakecstudio/editor/issues/1001) Embedded game view |
 | Web build | Non-goals for v1; MVP scope, Out | [L-07](https://github.com/quakecstudio/editor/issues/191) Web build |
 | ericw-tools class advanced lighting | Map editor, Our own map compiler | [L-12](https://github.com/quakecstudio/editor/issues/195) Advanced lighting (ericw-tools class) |
 | Later engines' improvements in the preview host | Engine bridge; [ADR-0004](adr/0004-preview-host-base.md) | [L-13](https://github.com/quakecstudio/editor/issues/449) Adopt later engines' improvements in the preview host |
-| The compiler differential on a world with movement and collision | Compiler, Testing; split from [P3-33](https://github.com/quakecstudio/editor/issues/689) | [L-15](https://github.com/quakecstudio/editor/issues/737) Run the compiler differential on qs-sim's world |
+| A crmod7 match compared between the compilers in a world with movement and collision | Compiler, Testing; split from [P3-33](https://github.com/quakecstudio/editor/issues/689), narrowed by Justin on 2026-11-28 | [L-15](https://github.com/quakecstudio/editor/issues/737) Play a crmod7 match in qs-sim under both compilers |
 | Coop and deathmatch with local players and bots | Engine bridge; asked for by Justin on 2026-11-27, [ADR-0031](adr/0031-bots-and-local-players.md) | [L-84](https://github.com/quakecstudio/editor/issues/1154) Run several clients in the server simulation; [L-85](https://github.com/quakecstudio/editor/issues/1155) Compare several clients with id's server frame by frame; [L-86](https://github.com/quakecstudio/editor/issues/1156) Play coop and deathmatch with several local players; [L-87](https://github.com/quakecstudio/editor/issues/1157) Play against bots that work with any mod; [L-88](https://github.com/quakecstudio/editor/issues/1158) Check and play deathmatch and coop maps from the map editor |
 | The nightly Differential's per-function jobs within the runners' six hours | Testing; moved out of Phase 3 by Justin on 2026-11-10, after the gate review | [P3-43](https://github.com/quakecstudio/editor/issues/784) Make the nightly Differential finish within the runners' six hours |
 | Next-edit suggestions | Editor and UI; moved out of the MVP by [ADR-0007](adr/0007-mvp-scope.md) | [P4-11](https://github.com/quakecstudio/editor/issues/122) Next-edit suggestions |

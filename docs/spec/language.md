@@ -1393,7 +1393,7 @@ differential suite lists each of these as an expected divergence.
   empty body). The placeholder statement 0 has line 0, no line
   (LNO-3.2). The map's counts are the progs' (LNO-4.1).
 - **QC-27.20** **Withdrawn** 2026-11-03: `--opt fold` is removed; constant folding beyond
-  FTEQCC's (FTEF-26.2) returns as a pass over ADR-0020's intermediate layer (L-04). With `--opt
+  FTEQCC's (FTEF-26.2) does not return (L-04 dropped by Justin on 2026-11-28). With `--opt
   fold` (COMP-5), an arithmetic operator whose operands are both float or vector literals is the
   literal of its value, made as `PR_ParseImmediate` makes a literal (QC-20.2), and emits no
   statement: `ADD_F`, `SUB_F`, `MUL_F`, `DIV_F`, `ADD_V`, `SUB_V`, `MUL_V`, `MUL_FV` and
