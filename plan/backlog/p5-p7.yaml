@@ -3652,3 +3652,40 @@ groups:
     - cargo nextest run -p qc-codegen -p qs-tests
     - cargo xtask codegen-corpus <xonotic>
     - cargo xtask oracles
+  - key: L-91
+    title: Support Hexen II
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: L
+    reqs:
+    - ENG-2
+    - ENG-16
+    - FND-1
+    - FND-11
+    - GOAL-3
+    depends: []
+    summary: |
+      Asked for by Justin on 2026-11-29: open a Hexen II install as a game, compile its HexenC and play it in the preview host, as Quake is. The design doc names Quake only, so this widens the product; Heretic and Hexen are Doom-engine games with WAD data and are not part of it.
+      What a GOG copy of Hexen II 1.11 holds, read on 2026-11-29: `data1/pak0.pak` and `data1/pak1.pak` (BSP version 29 maps, `IDPO` version 6 models, `.spr`, `.wav`, `.lmp`, a `.wad` and `.mid` music), and beside them loose `PROGS.DAT` and `PROGS2.DAT`, `Strings.txt`, and in the paks `puzzles.txt` and `maplist.txt`. Both progs files have header version 6 and header CRC 38488. qc-progs refuses them by default: `PROGS_HEADER_CRC` is 5927 (PROGS-3.2). uHexen2's `engine/hexen2/progdefs.h` names 38488 `PROGS_V111_CRC`, with 14046 for v1.03 and 26905 for the mission pack's v1.12, and gives a different `globalvars_t` and `entvars_t` for each.
+      The compiler already writes FTEQCC's Hexen II target formats (FTE-24.4, `hexen2_calls`) and reads its `hexenc` keywords; nothing in L1 or the preview host knows the game. The source to port from would be uHexen2, Hammer of Thyrion (sezero/uhexen2, `cdf6788628638b30fc5be9f739df5e547b381a03` on 2026-11-29), whose files carry id's and Raven Software's copyright lines and grant GPL version 2 or any later version. It is not a registered porting upstream (docs/porting.md, Upstreams), so before any of it is ported Justin decides whether it becomes one, as ADR-0018 did for QuakeSpasm, and which program is the oracle. The first deliverable is the inventory of what differs from id's engine, written from that source; nothing here lists the differences from memory. The game goes in behind a game definition, not as branches through the Quake path, which is the seam Quake II would use later.
+    deliverable:
+    - 'docs/adr/: uHexen2 as a porting upstream and the Hexen II oracle, decided by Justin; docs/porting.md: its row, commit and copyright lines'
+    - 'docs/spec/: an inventory of what Hexen II''s engine does that id''s does not (progs and system definitions per version, opcodes, builtins, edict fields, BSP hulls, model and sprite formats, effects, the client''s messages, `Strings.txt` and the other text files, music), each difference a statement citing uHexen2 at the pinned commit'
+    - 'crates/qc-progs, qc-vm, qc-edict, qc-builtins: Hexen II''s progs, system definitions and builtins behind a game definition, with the Quake path unchanged'
+    - 'crates/qs-install and qs-gamefs: a Hexen II install found and opened (`data1`, and the mission pack''s directory), loose progs beside the paks read'
+    - 'crates/qs-sim, qs-game and the renderer: Hexen II''s maps, models, effects, player classes and HUD in the preview host'
+    - 'crates/qc-sema and qc-codegen: a HexenC project (uHexen2''s `gamecode/`) compiles with our compiler and runs in the preview host'
+    - 'docs/scope.md and docs/compatibility.md: what is supported for Hexen II as it then stands'
+    acceptance:
+    - 'A test: `PROGS.DAT` and `PROGS2.DAT` of Hexen II 1.11 load under the Hexen II game definition, and a progs with CRC 38488 is still refused under Quake''s'
+    - 'Each statement of the inventory has a citing test, and docs/spec/coverage-baseline.tsv does not grow'
+    - 'The server simulation matches the Hexen II oracle frame by frame on a recorded route through `demo1`, or each difference is a listed divergence with its spec statement'
+    - 'Recorded result: from a Hexen II install, the game starts in the preview host, a new game is begun with each of the four player classes of `data1` (`CLASS_PALADIN` to `CLASS_THEIF`), and `demo1` is played to its exit'
+    - 'The HexenC of uHexen2''s `gamecode/` for Hexen II 1.11 compiles with our compiler and the result plays as the shipped `PROGS.DAT` does on the same route'
+    - 'Every differential and corpus run for Quake gives the result it gave before'
+    verify:
+    - cargo nextest run -p qc-progs -p qc-vm -p qs-sim -p qs-tests
+    - cargo xtask sim-diff <route> --map demo1
+    - cargo xtask ci
