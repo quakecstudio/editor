@@ -40,9 +40,7 @@ mod sprite;
 mod styles;
 mod vector;
 
-pub use alias::{
-    AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading, bob_rotate, entity_light,
-};
+pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading};
 pub use camera::{Camera, Degrees};
 pub use flat::{FlatFace, Shade};
 pub use gpu::{
@@ -54,13 +52,12 @@ pub use look::Look;
 pub use md5::Md5Model;
 pub use mesh::{
     Animation, Batch, Extras, GAMMA, Image, LightmapPatch, Lightmaps, LitWater, MapMesh,
-    MeshBuilder, MeshError, Palette, Placement, REND_MAX_DLIGHTS, Surface, Vertex, frame,
-    mip_levels,
+    MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface, TextureIndex, Vertex, frame,
 };
 pub use offscreen::{Offscreen, OffscreenError, Pixels};
-pub use particles::{ParticleVertex, particle_texture, particle_triangles};
+pub use particles::ParticleVertex;
 pub use pick::Hit;
-pub use play::{FogState, Pics, Play, PlayError, fog_parse_worldspawn};
-pub use skybox::{SKY_SIDES, SkyKeys, Skybox, sky_parse_worldspawn};
+pub use play::{FogState, Pics, Play, PlayError};
+pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 pub use styles::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};

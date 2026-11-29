@@ -21,7 +21,7 @@
 //! components, the spec fixes the answer and this follows it (EDICT-8.3).
 //!
 //! Implements `docs/spec/edicts.md` EDICT-8. The edicts are [`qc_edict`]; the field type
-//! conversions are PROGS-17; the string escapes are `qs_porting_example::ed_new_string`
+//! conversions are PROGS-17; the string escapes are `qc_edict::ed_new_string`
 //! (EXAMPLE-1), as EDICT-8.2 requires.
 
 use crate::offsets::{FieldOffset, GlobalOffset};
@@ -343,7 +343,7 @@ pub(crate) fn parse_value<H: SpawnHost>(
     match field.etype {
         // ev_string: ED_NewString's escapes, a new engine string (EDICT-8.2, EXAMPLE-1).
         Etype::String => {
-            let decoded = qs_porting_example::ed_new_string(value);
+            let decoded = qc_edict::ed_new_string(value);
             let string = host.make_string(decoded);
             write(host, field.slot, Slot::from_i32(string));
         }
@@ -550,7 +550,7 @@ fn parse_pairs<H: SpawnHost>(
 
         // Remember the classname (after the trailing-space trim) for the spawn-function lookup.
         if trim_trailing_spaces(&keyname) == b"classname" {
-            classname = Some(qs_porting_example::ed_new_string(&value));
+            classname = Some(qc_edict::ed_new_string(&value));
         }
 
         apply_key(host, edict, &keyname, &value)?;
@@ -826,7 +826,7 @@ fn parse_vector(value: &[u8]) -> [f32; 3] {
 fn skip_c_whitespace(text: &[u8]) -> &[u8] {
     let mut rest = text;
     while let Some((&b, tail)) = rest.split_first() {
-        if matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        if qs_bytes::is_c_space(b) {
             rest = tail;
         } else {
             break;

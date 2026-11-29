@@ -31,7 +31,7 @@ pub struct ScenarioSpec {
 
 /// The scenarios for codebase `id`. The id 1.01 and rerelease codebases share the vanilla
 /// entity set; each ignores the classes it has no spawn function for (EDICT-8.5). crmod7 adds
-/// [`crmod_scenarios`], whose code runs from the commands a client types (DIFF-4.4).
+/// `crmod_scenarios`, whose code runs from the commands a client types (DIFF-4.4).
 #[must_use]
 pub fn scenarios(id: &str) -> Vec<ScenarioSpec> {
     let mut specs = shared_scenarios();

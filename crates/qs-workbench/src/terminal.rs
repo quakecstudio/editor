@@ -41,7 +41,7 @@ pub const TERMINAL_POLL: &str = "terminal.poll";
 pub const TERMINAL_CLOSE: &str = "terminal.close";
 
 /// The most output a tab keeps, in bytes; older lines are dropped past it.
-pub const KEPT_OUTPUT: usize = 1 << 20;
+pub(crate) const KEPT_OUTPUT: usize = 1 << 20;
 
 /// How a tab's process ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -561,7 +561,7 @@ impl<C: HasWorkbench + 'static> Command<C> for CloseTerminal {
 /// # Errors
 ///
 /// [`RegisterError`] when an id is already registered.
-pub fn register_terminal<C: HasWorkbench + 'static>(
+pub(crate) fn register_terminal<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(ListTasks)?;

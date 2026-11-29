@@ -22,7 +22,7 @@ use crate::ToolCall;
 
 /// The tools that only read the project, the game or the settings: the Ask profile's, and
 /// allowed in every profile.
-pub const READ_TOOLS: [&str; 22] = [
+pub(crate) const READ_TOOLS: [&str; 22] = [
     "checkpoint.list",
     "project.compile",
     "edit.staged",
@@ -49,7 +49,7 @@ pub const READ_TOOLS: [&str; 22] = [
 
 /// The tools that change the project's code, which the Write profile runs unasked: its edits
 /// are staged for review and its build only writes the compiler's output.
-pub const EDIT_TOOLS: [&str; 2] = ["edit.stage_change", "project.build"];
+pub(crate) const EDIT_TOOLS: [&str; 2] = ["edit.stage_change", "project.build"];
 
 /// What decides a run's tool calls: the profile and the rules over it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

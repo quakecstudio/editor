@@ -218,7 +218,7 @@ impl EntitySchema {
 
     /// Whether the code fires the entities whose `targetname` the key `key` names (MAP-8.8).
     #[must_use]
-    pub fn is_targeting(&self, key: &str) -> bool {
+    pub(crate) fn is_targeting(&self, key: &str) -> bool {
         self.targeting.contains(key)
     }
 

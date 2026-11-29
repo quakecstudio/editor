@@ -31,9 +31,8 @@ use std::fmt;
 use qs_map::{Brush, BrushError, Entity, Item, MapError, MapFile};
 
 pub use kit::{
-    Arch, Door, KIT_DOORWAY_HEIGHT, KIT_DOORWAY_WIDTH, KIT_GRID, KIT_MAX_CLIMB, KIT_MAX_HALF,
-    KIT_MAX_HEIGHT, KIT_MAX_LENGTH, KIT_MAX_WALL, KIT_MIN_WALL, KIT_WALL, KitError, Opening,
-    PassageKit, PassageParts, RoomKit, RoomParts, Textures, WallLights,
+    Arch, Door, KIT_MIN_WALL, KIT_WALL, KitError, Opening, PassageKit, PassageParts, RoomKit,
+    RoomParts, Textures, WallLights,
 };
 use layout::{Doorway, Has, Plan, RoomPlan};
 pub use layout::{LevelForm, Side};
@@ -228,7 +227,7 @@ const KEY: &str = "item_key1";
 /// The `spawnflags` of a door that needs the silver key: `DOOR_SILVER_KEY = 16` (`doors.qc`).
 pub const DOOR_SILVER_KEY: &str = "16";
 /// The `spawnflags` of a door that needs the gold key: `DOOR_GOLD_KEY = 8` (`doors.qc`).
-pub const DOOR_GOLD_KEY: &str = "8";
+pub(crate) const DOOR_GOLD_KEY: &str = "8";
 /// How high above a liquid's surface the edge of a pool may be for a swimming player to climb
 /// out (`client.qc`, `CheckWaterJump`), measured by the water-escape test of `qs-tests`.
 pub const CLIMB_OUT: f64 = 28.0;

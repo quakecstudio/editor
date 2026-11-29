@@ -41,10 +41,6 @@ const PLAYER_FLOOR: f32 = 8.0;
 pub(crate) const SKIN_RATE: f64 = 10.0;
 /// The slots a skin has, `gl_texturenum[i][4]` (REND-4.2).
 pub(crate) const SKIN_SLOTS: usize = 4;
-/// `anglemod(100*cl.time)`: degrees a second an `EF_ROTATE` model turns (REND-4.9).
-const ROTATE_RATE: f64 = 100.0;
-/// `anglemod`'s steps in a turn, `65536/360.0` (REND-4.9).
-const ANGLE_STEPS: f64 = 65536.0;
 /// `FLOODFILL_FIFO_SIZE` (REND-4.1).
 const FLOODFILL_FIFO_SIZE: usize = 0x1000;
 /// The palette index `Mod_FloodFillSkin` uses as its visited marker (REND-4.1).
@@ -367,7 +363,7 @@ pub enum Shading {
 }
 
 impl Shading {
-    /// The shading of the model `name`: a torch when it is one of [`TORCHES`].
+    /// The shading of the model `name`: a torch when it is one of `TORCHES`.
     #[must_use]
     pub fn of(name: &str) -> Self {
         if TORCHES.contains(&name) {
@@ -396,7 +392,12 @@ impl Shading {
 /// 0 added, then a player's floor of 8, all in the float `ambientlight` (REND-4.11). The
 /// caps and the torches are [`Shading::light`].
 #[must_use]
-pub fn entity_light(light: i32, kind: AliasKind, origin: [f32; 3], lights: &[DynamicLight]) -> f32 {
+pub(crate) fn entity_light(
+    light: i32,
+    kind: AliasKind,
+    origin: [f32; 3],
+    lights: &[DynamicLight],
+) -> f32 {
     let mut light = f32_of_i32(light);
     if kind == AliasKind::ViewModel {
         light = light.max(VIEW_MODEL_FLOOR);
@@ -428,16 +429,6 @@ fn shade_dots(yaw: f32) -> &'static [f32; 256] {
     R_AVERTEXNORMAL_DOTS
         .get(row)
         .unwrap_or(&R_AVERTEXNORMAL_DOTS[0])
-}
-
-/// `bobjrotate = anglemod(100*cl.time)`: the yaw of an `EF_ROTATE` model at `time` seconds,
-/// in steps of 360/65536 degrees (REND-4.9).
-#[must_use]
-pub fn bob_rotate(time: f64) -> f32 {
-    // anglemod takes a float.
-    let angle = f64::from(f32_of_f64(ROTATE_RATE * time));
-    let steps = truncate(angle * (ANGLE_STEPS / f64::from(FULL_TURN))) & 0xffff;
-    f32_of_f64(f64::from(FULL_TURN) / ANGLE_STEPS * f64_of_i64(steps))
 }
 
 /// `R_RotateForEntity`: `position` turned by `turn[2]` about x, `turn[0]` about y and
@@ -652,22 +643,6 @@ fn f32_of(value: usize) -> f32 {
 )]
 const fn f32_of_i32(value: i32) -> f32 {
     value as f32
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec REND-4.9: anglemod returns a float"
-)]
-const fn f32_of_f64(value: f64) -> f32 {
-    value as f32
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "spec REND-4.9: the steps are at most 65535, exact in a double"
-)]
-const fn f64_of_i64(value: i64) -> f64 {
-    value as f64
 }
 
 #[cfg(test)]

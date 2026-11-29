@@ -39,12 +39,9 @@ use crate::lump::Colour;
 use crate::trace::Tree;
 
 pub use crate::entities::EntityId;
-pub use crate::entities::{
-    LIGHT_DEFAULT_LEVEL, LIGHT_FIRST_SWITCHED_STYLE, LIGHT_MAX_MAP_ENTITIES,
-    LIGHT_MAX_MAP_ENTSTRING, LIGHT_MAX_SWITCHED,
-};
 pub use crate::extended::{CONTENT_EXTENSION, Extras, SidecarFile, Sidecars, TEXINFO_EXTENSION};
-pub use crate::lump::LIGHT_MAX_MAP_LIGHTING;
+#[cfg(test)]
+pub(crate) use crate::lump::LIGHT_MAX_MAP_LIGHTING;
 pub use crate::preview::{Cone, LightPreview};
 
 /// The style of an unused lightmap slot (LIGHT-5.1).
@@ -100,11 +97,11 @@ pub struct Scale {
 }
 
 /// `LIGHT_SCALEDIST` (LIGHT-1.2).
-pub const LIGHT_SCALEDIST: f32 = 1.0;
+pub(crate) const LIGHT_SCALEDIST: f32 = 1.0;
 /// `LIGHT_SCALECOS` (LIGHT-1.2).
-pub const LIGHT_SCALECOS: f32 = 0.5;
+pub(crate) const LIGHT_SCALECOS: f32 = 0.5;
 /// `LIGHT_RANGESCALE` (LIGHT-1.2).
-pub const LIGHT_RANGESCALE: f32 = 0.5;
+pub(crate) const LIGHT_RANGESCALE: f32 = 0.5;
 
 impl Default for Scale {
     fn default() -> Self {

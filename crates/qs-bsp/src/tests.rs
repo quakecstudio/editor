@@ -11,7 +11,7 @@
 )]
 
 use proptest::prelude::*;
-use qc_progs::crc::crc_block;
+use qs_bytes::crc::crc_block;
 
 use super::fixtures::{BspSpec, FaceSpec, TextureSpec, from_xxd, leaf, square, texture};
 use super::lit::{companion_name, grey};
@@ -1908,4 +1908,26 @@ fn submodels_are_star_and_a_number() {
     }
     assert_eq!(Submodel::new(0), None, "0 is the world");
     assert_eq!(Submodel::new(3).map(Submodel::get), Some(3));
+}
+
+// spec WORLD-2.1: a plane of type 0 to 2 reads that coordinate of the point, whatever its
+// normal says; any other type, a negative one too, the dot product
+#[test]
+fn a_planes_distance_is_read_by_its_type() {
+    let plane = |normal: [f32; 3], dist: f32, plane_type: i32| Plane {
+        normal,
+        dist,
+        plane_type,
+        signbits: 0,
+    };
+    // Type 0 reads x, though the normal is y; types 1 and 2 read y and z.
+    assert!((plane([0.0, 1.0, 0.0], 3.0, 0).distance([5.0, -9.0, 0.0]) - 2.0).abs() < 1e-6);
+    assert!((plane([1.0, 0.0, 0.0], 3.0, 1).distance([9.0, 1.0, 0.0]) + 2.0).abs() < 1e-6);
+    assert!((plane([1.0, 0.0, 0.0], -1.0, 2).distance([9.0, 9.0, 4.0]) - 5.0).abs() < 1e-6);
+    // A general plane, and a negative type, take the dot product, z included.
+    for general in [3, 5, -1] {
+        let p = plane([0.6, 0.0, 0.8], 10.0, general);
+        assert!((p.distance([10.0, 7.0, 10.0]) - 4.0).abs() < 1e-5);
+        assert!((p.distance([0.0, 7.0, 0.0]) + 10.0).abs() < 1e-5);
+    }
 }

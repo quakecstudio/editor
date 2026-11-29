@@ -190,7 +190,7 @@ impl Platform {
 /// The map view's default keys the map editor takes itself, since each needs what the editor
 /// holds: the clipboard for a copy, the notice a save clears, the selection it draws, the view
 /// Show All redraws. They are bindings, so the palette shows their keys, and the window leaves
-/// them to the editor, which reads them from the same table ([`command_pressed`]).
+/// them to the editor, which reads them from the same table (`command_pressed`).
 pub const MAP_EDITOR_KEYS: [&str; 4] = ["map.save", "map.copy", "map.select", "map.show_all"];
 
 /// Every binding in the order its keys are matched, the most modifiers first: egui's

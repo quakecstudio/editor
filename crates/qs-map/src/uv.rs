@@ -162,10 +162,10 @@ fn wrapped(shift: f64, size: f64) -> f64 {
     }
 }
 
-/// `value` as the nearest whole number when it is within [`WHOLE_DEGREES`] of one.
-fn tidied(value: f64) -> f64 {
+/// `value` as the nearest whole number when it is within `within` of one.
+pub(crate) fn tidied(value: f64, within: f64) -> f64 {
     let whole = value.round();
-    if (value - whole).abs() < WHOLE_DEGREES {
+    if (value - whole).abs() < within {
         whole
     } else {
         value
@@ -373,7 +373,7 @@ impl Line {
             let degrees = (wanted[1].atan2(wanted[0]) - edge[1].atan2(edge[0])).to_degrees();
             let k = edge_length / wanted_length;
             (
-                tidied(degrees).rem_euclid(TURN),
+                tidied(degrees, WHOLE_DEGREES).rem_euclid(TURN),
                 scale.map(|value| value * k),
             )
         };

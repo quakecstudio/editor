@@ -7,7 +7,7 @@
 
 use core::fmt;
 
-use qc_progs::bytes::read_array;
+use qs_bytes::read_array;
 
 use crate::BspLoader;
 

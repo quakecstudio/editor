@@ -2,6 +2,7 @@
 
 //! The editor widget: input to edits, and the visible rows drawn from the layout cache.
 
+use qs_settings::KeyMode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -18,7 +19,9 @@ use crate::fold::{Fold, Folds};
 use crate::layout::{LayoutCache, Preedit, Styler, inlay_job, line_job};
 use crate::scrollbar::{self, Axis};
 use crate::selection::{EditState, Extend, Motion, Selection};
-use crate::vim::{Mode, Vim, VimKey};
+#[cfg(test)]
+use crate::vim::Mode;
+use crate::vim::{Vim, VimKey};
 
 /// The colours and font the view draws with; the app fills it from its theme tokens.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,17 +190,6 @@ pub enum Wrap {
     Off,
     /// A line longer than the view is wide wraps onto more rows, at word ends where it can.
     Width,
-}
-
-/// How the editor reads keys (P4-37).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum KeyMode {
-    /// As every code editor does: typing inserts, the arrows move.
-    #[default]
-    Standard,
-    /// Vim's modes, motions and operators ([`crate::vim`]); the arrows and the command
-    /// shortcuts still work as in [`KeyMode::Standard`].
-    Vim,
 }
 
 /// The editor: its text, selections, scroll position, IME composition and layout cache.
@@ -385,7 +377,8 @@ impl EditorView {
 
     /// Vim's mode, in [`KeyMode::Vim`].
     #[must_use]
-    pub fn vim_mode(&self) -> Option<Mode> {
+    #[cfg(test)]
+    pub(crate) fn vim_mode(&self) -> Option<Mode> {
         self.vim.as_ref().map(Vim::mode)
     }
 
@@ -436,7 +429,8 @@ impl EditorView {
 
     /// The first visible line.
     #[must_use]
-    pub fn first_line(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn first_line(&self) -> usize {
         self.first_line
     }
 
@@ -525,7 +519,8 @@ impl EditorView {
 
     /// The points of the text scrolled past the view's left edge: 0 while long lines wrap.
     #[must_use]
-    pub const fn scrolled_across(&self) -> f32 {
+    #[cfg(test)]
+    pub(crate) const fn scrolled_across(&self) -> f32 {
         self.scroll_x
     }
 
@@ -545,7 +540,8 @@ impl EditorView {
 
     /// The IME composition text shown at the primary caret, if any.
     #[must_use]
-    pub fn preedit(&self) -> Option<&str> {
+    #[cfg(test)]
+    pub(crate) fn preedit(&self) -> Option<&str> {
         self.preedit.as_deref()
     }
 

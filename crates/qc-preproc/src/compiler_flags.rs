@@ -59,7 +59,7 @@ pub enum PragmaDefault {
 impl PragmaDefault {
     /// The default `pragma` sets, for `#pragma noref`, `nosave` and `defaultstatic`.
     #[must_use]
-    pub const fn of_pragma(pragma: qc_lexer::Pragma) -> Option<Self> {
+    pub(crate) const fn of_pragma(pragma: qc_lexer::Pragma) -> Option<Self> {
         use qc_lexer::Pragma as P;
         match pragma {
             P::Noref => Some(Self::Noref),
@@ -255,7 +255,7 @@ impl FlagEdit {
     /// The edit a `#pragma noref`, `nosave` or `defaultstatic` makes: `default` set to `on`
     /// (FTEF-12.6, FTEF-21.14).
     #[must_use]
-    pub const fn of_default(default: PragmaDefault, on: bool) -> Self {
+    pub(crate) const fn of_default(default: PragmaDefault, on: bool) -> Self {
         Self {
             mask: default.bit(),
             bits: if on { default.bit() } else { 0 },

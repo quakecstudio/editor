@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qc_progs::crc::crc_block;
 use qc_progs::{Progs, ReadOptions};
 use qc_trace::{Changes, FieldChange, GlobalChange, Header, Record, Step, Text, Trace, encode};
+use qs_bytes::crc::crc_block;
 
 use super::super::testing::{args, fake_oracles, fresh_dir, last_arg};
 use super::*;

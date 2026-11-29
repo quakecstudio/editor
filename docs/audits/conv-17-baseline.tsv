@@ -40,7 +40,6 @@ bool-argument	crates/qc-sema/src/check/convert.rs	choose_opcode
 bool-argument	crates/qc-sema/src/check/expr.rs	Checker::def_value
 bool-argument	crates/qc-sema/src/check/fold.rs	builtin_call
 bool-argument	crates/qc-sema/src/check/fold.rs	float_bool
-bool-argument	crates/qc-sema/src/check/fold.rs	fold_builtin_call
 bool-argument	crates/qc-sema/src/check/fold.rs	int_bool
 bool-argument	crates/qc-sema/src/check/format.rs	requirement
 bool-argument	crates/qc-sema/src/check/mod.rs	Reference::element
@@ -491,8 +490,6 @@ magic-number	crates/qc-preproc/src/fte_line.rs	elif_test_end:4
 magic-number	crates/qc-preproc/src/fte_pragma.rs	optimise_warnings:3
 magic-number	crates/qc-preproc/src/lib.rs	Preprocessor::define:3
 magic-number	crates/qc-preproc/src/lib.rs	Preprocessor::define:4
-magic-number	crates/qc-progs/src/crc.rs	table_entry:32768
-magic-number	crates/qc-progs/src/crc.rs	table_entry:8
 magic-number	crates/qc-progs/src/records.rs	Def::decode:4
 magic-number	crates/qc-progs/src/records.rs	Def::decode:8
 magic-number	crates/qc-progs/src/records.rs	Def::def_type:127
@@ -898,12 +895,10 @@ magic-number	crates/qs-pak/src/lib.rs	Header::parse:8
 magic-number	crates/qs-pak/src/lib.rs	Pak::with_directory:4
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:0.5
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:3
-magic-number	crates/qs-render/src/alias.rs	bob_rotate:65535
 magic-number	crates/qs-render/src/alias.rs	skin_images:4
 magic-number	crates/qs-render/src/alias.rs	word:4
 magic-number	crates/qs-render/src/camera.rs	multiply:4
 magic-number	crates/qs-render/src/gpu.rs	model_bytes:256
-magic-number	crates/qs-render/src/gpu.rs	model_offset:256
 magic-number	crates/qs-render/src/mesh.rs	Colour::texel:255
 magic-number	crates/qs-render/src/mesh.rs	Colour::texel:256
 magic-number	crates/qs-render/src/mesh.rs	Lightmaps::image_with:255

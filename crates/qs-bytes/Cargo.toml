@@ -1,0 +1,15 @@
+[package]
+name = "qs-bytes"
+description = "What every reader of id's binary formats shares: fixed-size reads from a file's bytes, and id's 16-bit CRC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+proptest = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

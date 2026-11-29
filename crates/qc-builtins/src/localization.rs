@@ -51,11 +51,6 @@ const fn is_blank(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t')
 }
 
-/// C's `q_isspace`: a space, `\t`, `\n`, `\v`, `\f` or `\r`.
-const fn is_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// The C string at `at` of `text`: the bytes up to its first zero or its end.
 fn c_string(text: &[u8], at: usize) -> &[u8] {
     let rest = text.get(at..).unwrap_or_default();
@@ -105,12 +100,13 @@ impl Localization {
                 // A comment; a lone `/` is reported ("malformed comment") and skipped alike.
             } else if let Some(equals) = equals {
                 let mut key_end = equals;
-                while key_end != line && is_space(at(&text, key_end.saturating_sub(1))) {
+                while key_end != line && qs_bytes::is_c_space(at(&text, key_end.saturating_sub(1)))
+                {
                     key_end = key_end.saturating_sub(1);
                 }
                 set(&mut text, key_end, 0);
                 let mut value = equals.saturating_add(1);
-                while value != cursor && is_space(at(&text, value)) {
+                while value != cursor && qs_bytes::is_c_space(at(&text, value)) {
                     value = value.saturating_add(1);
                 }
                 let leading_quote = at(&text, value) == b'"';

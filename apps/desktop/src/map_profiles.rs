@@ -166,7 +166,10 @@ fn notice(run: &ProfileRun) -> (String, bool) {
         TaskResult::Done => None,
     });
     match failed {
-        None => (profile_done(&run.profile, run.seconds), true),
-        Some((task, why)) => (profile_failed(&run.profile, task, run.seconds, why), false),
+        None => (profile_done(&run.profile, run.seconds.get()), true),
+        Some((task, why)) => (
+            profile_failed(&run.profile, task, run.seconds.get(), why),
+            false,
+        ),
     }
 }

@@ -326,7 +326,7 @@ impl Args {
     /// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
     /// GOG's `gamea.cue` for Scourge of Armagon (`-hipnotic`), `gamed.cue` for Dissolution of
     /// Eternity (`-rogue`), else `game.cue`, Quake's own.
-    pub fn cd_sheet(&self) -> &'static str {
+    pub(crate) fn cd_sheet(&self) -> &'static str {
         let game = self.game.as_deref().map(str::to_ascii_lowercase);
         if self.hipnotic || game.as_deref() == Some("hipnotic") {
             "gamea.cue"

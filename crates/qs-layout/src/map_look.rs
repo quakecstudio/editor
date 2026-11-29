@@ -9,6 +9,7 @@
 use core::fmt;
 
 use qs_commands::{Command, NoParams, Outcome, RegisterError, Registry};
+use qs_units::Degrees;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -45,16 +46,18 @@ pub enum StandardView {
 }
 
 /// The yaw that looks east (+x), and those a quarter turn on each: north (+y), west and south.
-const EAST: f32 = 0.0;
-const NORTH: f32 = 90.0;
-const WEST: f32 = 180.0;
-const SOUTH: f32 = 270.0;
+const EAST: Degrees = Degrees::new(0.0);
+const NORTH: Degrees = Degrees::new(90.0);
+const WEST: Degrees = Degrees::new(180.0);
+const SOUTH: Degrees = Degrees::new(270.0);
 /// The yaw that looks north-east, between east and north.
-const NORTH_EAST: f32 = 45.0;
+const NORTH_EAST: Degrees = Degrees::new(45.0);
 /// The steepest the camera looks up or down, in degrees: the 3D view's own limit.
-const STEEPEST: f32 = 89.0;
+const STEEPEST: Degrees = Degrees::new(89.0);
+/// The pitch of a view that looks neither up nor down.
+const LEVEL: Degrees = Degrees::new(0.0);
 /// The pitch of a view down a cube's diagonal, in degrees: `atan(1 / sqrt(2))`.
-const ISOMETRIC_PITCH: f32 = 35.264_39;
+const ISOMETRIC_PITCH: Degrees = Degrees::new(35.264_39);
 
 impl StandardView {
     /// Every standard view.
@@ -71,14 +74,14 @@ impl StandardView {
     /// The camera's yaw and pitch in the view, in degrees: yaw 0 looks down +x and grows
     /// towards +y, and a positive pitch looks down.
     #[must_use]
-    pub const fn heading(self) -> (f32, f32) {
+    pub const fn heading(self) -> (Degrees, Degrees) {
         match self {
             Self::Top => (NORTH, STEEPEST),
-            Self::Bottom => (NORTH, -STEEPEST),
-            Self::Front => (NORTH, 0.0),
-            Self::Back => (SOUTH, 0.0),
-            Self::Left => (EAST, 0.0),
-            Self::Right => (WEST, 0.0),
+            Self::Bottom => (NORTH, Degrees::new(-STEEPEST.get())),
+            Self::Front => (NORTH, LEVEL),
+            Self::Back => (SOUTH, LEVEL),
+            Self::Left => (EAST, LEVEL),
+            Self::Right => (WEST, LEVEL),
             Self::Isometric => (NORTH_EAST, ISOMETRIC_PITCH),
         }
     }
@@ -119,9 +122,9 @@ pub struct MapPose {
     /// Its place, in map units.
     pub origin: [f32; 3],
     /// Its yaw in degrees: 0 looks down +x, growing towards +y.
-    pub yaw: f32,
+    pub yaw: Degrees,
     /// Its pitch in degrees, positive looking down.
-    pub pitch: f32,
+    pub pitch: Degrees,
 }
 
 /// The saved views, as the layout file keeps them.
@@ -203,11 +206,11 @@ pub enum MapLook {
 
 /// How many motions asked for between two of the editor's frames are kept: a script or the
 /// agent may run several view commands before the window draws again.
-pub const LOOKS_KEPT: u64 = 8;
+pub(crate) const LOOKS_KEPT: u64 = 8;
 /// [`LOOKS_KEPT`], as the count of places they are kept in.
 const SLOTS: usize = 8;
 
-/// The motions commands have asked of the 3D view's camera: the last [`LOOKS_KEPT`], and how
+/// The motions commands have asked of the 3D view's camera: the last `LOOKS_KEPT`, and how
 /// many there have been, so the map editor carries out each once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapLooks {
@@ -243,7 +246,7 @@ impl MapLooks {
     }
 
     /// The motions asked for after the first `applied`, oldest first: at most the last
-    /// [`LOOKS_KEPT`], the ones before them lost.
+    /// `LOOKS_KEPT`, the ones before them lost.
     #[must_use]
     pub fn since(mut self, applied: u64) -> Vec<MapLook> {
         let first = applied.max(self.count.saturating_sub(LOOKS_KEPT));
@@ -327,7 +330,8 @@ macro_rules! looking {
 
         /// The id of every command that moves the 3D view's camera, and what it asks for; a
         /// saved view's command is listed with its slot.
-        pub const MAP_LOOKS: [(&str, Option<MapLook>); $count] = [
+        #[cfg(test)]
+        pub(crate) const MAP_LOOKS: [(&str, Option<MapLook>); $count] = [
             $(($id, match $asked {
                 Asked::Look(look) => Some(look),
                 Asked::Recall(_) => None,
@@ -415,9 +419,9 @@ pub struct KeepViewParams {
     /// The camera's place, in map units.
     pub origin: [f32; 3],
     /// Its yaw in degrees: 0 looks down +x, growing towards +y.
-    pub yaw: f32,
+    pub yaw: Degrees,
     /// Its pitch in degrees, positive looking down.
-    pub pitch: f32,
+    pub pitch: Degrees,
 }
 
 /// `view.map_keep_view`.
@@ -460,6 +464,7 @@ mod tests {
     )]
 
     use qs_commands::{Registry, Session};
+    use qs_units::Degrees;
     use serde_json::json;
 
     use super::{LOOKS_KEPT, MAP_KEEP_VIEW, MAP_LOOKS, MapLook, MapPose, StandardView, ViewSlot};
@@ -502,7 +507,11 @@ mod tests {
     // from above and below, and the isometric view looks north-east and down a cube's diagonal
     #[test]
     fn the_standard_views_look_along_the_axes() {
-        let headings: Vec<(f32, f32)> = StandardView::ALL.iter().map(|v| v.heading()).collect();
+        let headings: Vec<(f32, f32)> = StandardView::ALL
+            .iter()
+            .map(|v| v.heading())
+            .map(|(yaw, pitch)| (yaw.get(), pitch.get()))
+            .collect();
         assert_eq!(
             headings,
             [
@@ -544,8 +553,8 @@ mod tests {
             .unwrap();
         let pose = MapPose {
             origin: [8.0, -16.0, 24.0],
-            yaw: 45.0,
-            pitch: 10.0,
+            yaw: Degrees::new(45.0),
+            pitch: Degrees::new(10.0),
         };
         assert_eq!(session.context().map_views.get(ViewSlot::Two), Some(pose));
         assert_eq!(session.context().map_views.get(ViewSlot::One), None);

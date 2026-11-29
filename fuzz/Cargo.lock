@@ -289,6 +289,7 @@ dependencies = [
  "qc-progs",
  "qc-types",
  "qc-vm",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -336,6 +337,7 @@ name = "qc-lexer"
 version = "2026.11.5"
 dependencies = [
  "qc-diag",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -344,6 +346,7 @@ version = "2026.11.5"
 dependencies = [
  "qc-lexer",
  "qc-progs",
+ "qs-bytes",
  "qs-paths",
 ]
 
@@ -352,6 +355,7 @@ name = "qc-progs"
 version = "2026.11.5"
 dependencies = [
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -375,6 +379,7 @@ dependencies = [
  "qc-project",
  "qc-syntax",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -410,9 +415,13 @@ dependencies = [
 name = "qs-bsp"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
  "qs-wad",
 ]
+
+[[package]]
+name = "qs-bytes"
+version = "2026.11.5"
 
 [[package]]
 name = "qs-commands"
@@ -437,7 +446,6 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-map",
- "qs-porting-example",
  "qs-sim",
 ]
 
@@ -458,6 +466,7 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bsp",
+ "qs-bytes",
  "qs-commands",
  "qs-differential",
  "qs-map",
@@ -483,20 +492,23 @@ dependencies = [
 [[package]]
 name = "qs-map"
 version = "2026.11.5"
+dependencies = [
+ "qs-bytes",
+]
 
 [[package]]
 name = "qs-mdl"
 version = "2026.11.5"
 dependencies = [
  "miniz_oxide",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
 name = "qs-pak"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -505,10 +517,6 @@ version = "2026.11.5"
 dependencies = [
  "serde_json",
 ]
-
-[[package]]
-name = "qs-porting-example"
-version = "2026.11.5"
 
 [[package]]
 name = "qs-settings"
@@ -532,8 +540,9 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bsp",
+ "qs-bytes",
  "qs-mdl",
- "qs-porting-example",
+ "qs-units",
  "qs-vfs",
  "serde",
 ]
@@ -550,11 +559,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "qs-units"
+version = "2026.11.5"
+dependencies = [
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "qs-vfs"
 version = "2026.11.5"
 dependencies = [
  "miniz_oxide",
- "qc-progs",
+ "qs-bytes",
  "qs-pak",
  "qs-wad",
 ]
@@ -563,14 +580,14 @@ dependencies = [
 name = "qs-wad"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
 name = "qs-wav"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]

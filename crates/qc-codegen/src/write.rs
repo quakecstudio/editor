@@ -8,11 +8,11 @@
 //! progs.dat tables `WriteData` writes.
 
 use qc_progs::Op;
-use qc_progs::crc::crc_block;
 use qc_progs::opcode::Opcode;
 use qc_progs::{Def as DefRecord, PROGS_DEF_SAVEGLOBAL, ProgsFile};
 use qc_sema::{MemberShape, ModuleIndex, StructShape};
 use qc_types::{Etype, Slot};
+use qs_bytes::crc::crc_block;
 use std::fmt::Write as _;
 
 use crate::Internal;

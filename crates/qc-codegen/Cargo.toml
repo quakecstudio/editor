@@ -14,6 +14,7 @@ qc-lexer = { workspace = true }
 qc-lno = { workspace = true }
 qc-preproc = { workspace = true }
 qc-progs = { workspace = true }
+qs-bytes = { workspace = true }
 qc-sema = { workspace = true }
 qc-syntax = { workspace = true }
 qc-types = { workspace = true }

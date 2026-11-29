@@ -16,7 +16,8 @@ use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use crate::alias::AliasVertex;
 use crate::look::Look;
 use crate::mesh::{
-    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, Surface, frame, mip_levels,
+    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, frame,
+    mip_levels,
 };
 use crate::particles::{ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
@@ -208,7 +209,7 @@ pub enum ModelDepth {
     #[default]
     AsDrawn,
     /// Ironwail's z-fighting work-around, `CF_USE_POLYGON_OFFSET`: the clip depth moved back
-    /// by [`ZFIX_BIAS`], so of a brush entity's face and a world face at one depth the world's
+    /// by `ZFIX_BIAS`, so of a brush entity's face and a world face at one depth the world's
     /// is seen.
     Behind,
 }
@@ -877,7 +878,7 @@ impl MapRenderer {
     /// Moves the models to `placements`, the world's first, as the entities stand now
     /// (REND-1.9), each at its depth (REND-1.16); a model given `None` is not drawn, and a
     /// placement past the mesh's models is left out.
-    pub fn set_placements(&mut self, queue: &Queue, placements: &[Option<ModelPlacement>]) {
+    pub(crate) fn set_placements(&mut self, queue: &Queue, placements: &[Option<ModelPlacement>]) {
         let take = placements.len().min(self.model_count);
         let placements = placements.get(..take).unwrap_or(&[]);
         for (shown, placement) in self.shown.iter_mut().zip(placements) {
@@ -903,7 +904,7 @@ impl MapRenderer {
     /// Sets player skin `skin.slot`, a client slot's skin in its colours (REND-4.13), to its
     /// image, mipmapped and filtered as any skin is (REND-4.3), unless the slot already holds
     /// its key. The skin a draw names is the models' skins' count plus the slot.
-    pub fn set_player_skin(&mut self, device: &Device, queue: &Queue, skin: &PlayerSkin) {
+    pub(crate) fn set_player_skin(&mut self, device: &Device, queue: &Queue, skin: &PlayerSkin) {
         let Some(held) = self.player_keys.get_mut(skin.slot.get()) else {
             return;
         };
@@ -942,14 +943,14 @@ impl MapRenderer {
     }
 
     /// Sets the view model drawn next, in the nearest 0.3 of the depth range (REND-4.11).
-    pub fn set_weapon(&mut self, device: &Device, queue: &Queue, weapon: &ModelFrame) {
+    pub(crate) fn set_weapon(&mut self, device: &Device, queue: &Queue, weapon: &ModelFrame) {
         self.weapon
             .write(device, queue, &alias_bytes(&weapon.vertices));
         self.weapon_draws.clone_from(&weapon.draws);
     }
 
     /// Sets the sprites drawn next (REND-11).
-    pub fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
+    pub(crate) fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
         let bytes: Vec<u8> = sprites
             .vertices
             .iter()
@@ -965,7 +966,12 @@ impl MapRenderer {
     }
 
     /// Sets the particles drawn next (PART-3.2).
-    pub fn set_particles(&mut self, device: &Device, queue: &Queue, particles: &[ParticleVertex]) {
+    pub(crate) fn set_particles(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        particles: &[ParticleVertex],
+    ) {
         let bytes: Vec<u8> = particles
             .iter()
             .flat_map(|v| {
@@ -981,7 +987,7 @@ impl MapRenderer {
     }
 
     /// Sets the 2D layer drawn next (HUD-1 to HUD-3, VIEW-4.6).
-    pub fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
+    pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
         self.flat_draws.clone_from(&flat.draws);
     }
@@ -990,7 +996,7 @@ impl MapRenderer {
     /// ([`crate::MapMesh::relight`]), over the texels drawn (REND-5.5, REND-5.7). A patch
     /// reaching past the lightmap's edge, or whose texels are not its width by its height, is
     /// not written.
-    pub fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
+    pub(crate) fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
         let size = self.lightmap.size();
         let image = &patch.image;
         let [x, y] = patch.at;
@@ -1028,7 +1034,7 @@ impl MapRenderer {
     /// Sets the view for the next draw: the matrix from map coordinates to clip space, the
     /// eye's position (REND-2.3), the time in seconds (REND-2.2, REND-2.3), the fog
     /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8) and the 2D layer's size.
-    pub fn set_view(&self, queue: &Queue, view: &View) {
+    pub(crate) fn set_view(&self, queue: &Queue, view: &View) {
         let eye_time = [view.eye[0], view.eye[1], view.eye[2], view.time];
         let [r, g, b] = view.fog.color;
         let fog = [r, g, b, view.fog.density / REND_FOG_DENSITY_SCALE];
@@ -1107,11 +1113,15 @@ impl MapRenderer {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for batch in self.batches.iter().filter(|b| b.surface == kind) {
-            if !self.shown.get(batch.model).copied().unwrap_or(true) {
+            if !self.shown.get(batch.model.get()).copied().unwrap_or(true) {
                 continue;
             }
             let model_pass = match kind {
-                Surface::Lit => self.passes.get(batch.model).copied().unwrap_or_default(),
+                Surface::Lit => self
+                    .passes
+                    .get(batch.model.get())
+                    .copied()
+                    .unwrap_or_default(),
                 Surface::Turbulent | Surface::Sky => EntityPass::Opaque,
             };
             if model_pass != entity_pass {
@@ -1122,10 +1132,10 @@ impl MapRenderer {
                 EntityPass::Opaque => self.pipelines.get(pipeline_of(batch.surface)),
                 EntityPass::Alpha => Some(&self.lit_alpha_pipeline),
             };
-            if let (Some(texture), Some(pipeline)) = (self.textures.get(frame), pipeline) {
+            if let (Some(texture), Some(pipeline)) = (self.textures.get(frame.get()), pipeline) {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, texture, &[]);
-                pass.set_bind_group(2, &self.model_group, &[model_offset(batch.model)]);
+                pass.set_bind_group(2, &self.model_group, &[batch.model.matrix_offset()]);
                 pass.draw_indexed(
                     batch.first..batch.first.saturating_add(batch.count),
                     0,
@@ -1243,12 +1253,15 @@ fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
     bytes
 }
 
-/// The dynamic offset of model `model`'s matrix.
-fn model_offset(model: usize) -> u32 {
-    u32::try_from(model)
-        .ok()
-        .and_then(|m| m.checked_mul(u32::try_from(MODEL_STRIDE).unwrap_or(256)))
-        .unwrap_or(0)
+impl ModelIndex {
+    /// The dynamic offset of the model's matrix.
+    fn matrix_offset(self) -> u32 {
+        u64::try_from(self.get())
+            .ok()
+            .and_then(|m| m.checked_mul(MODEL_STRIDE))
+            .and_then(|offset| u32::try_from(offset).ok())
+            .unwrap_or(0)
+    }
 }
 
 /// `vertices` as the alias pipeline reads them: position, skin coordinates, shade and alpha.

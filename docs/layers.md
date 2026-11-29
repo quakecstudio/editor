@@ -67,6 +67,7 @@ README says more.
 | L0 | `qc-progs` | Zero-copy progs.dat reader, writer and validation, for id's version 6 and FTE's version 7 |
 | L0 | `qc-types` | The eight QuakeC types, their slot layout, typed values and the reserved global slots |
 | L0 | `qs-bsp` | BSP29, BSP2 and .lit readers: id's Mod_LoadBrushModel with bounds checks, and entity lump writing for maps with no .map source |
+| L0 | `qs-bytes` | What every reader of id's binary formats shares: fixed-size reads from a file's bytes, and id's 16-bit CRC |
 | L0 | `qs-checkpoint` | Checkpoints of a project's files as git objects on private refs, in the project's git directory or a hidden store, and their restore, deletions included |
 | L0 | `qs-diff` | Line diffs: the shortest edit script between two lists of lines (Myers), the inline diff an editor shows and the hunks staged edits are reviewed by |
 | L0 | `qs-git` | Git in the window: status, hunks to stage and unstage, commits, branches, file history, blame and merge conflicts, through the git command line |
@@ -76,6 +77,7 @@ README says more.
 | L0 | `qs-mdl` | Models: id's alias model and sprite loaders (Mod_LoadAliasModel, Mod_LoadSpriteModel) with bounds checks, the rerelease's MD5 meshes and animations, and alias models written and made as id's modelgen does |
 | L0 | `qs-pak` | PAK archive reader: id's COM_LoadPackFile with bounds checks, in memory or from a seekable file |
 | L0 | `qs-paths` | The one place QuakeC Studio decides where its files live on each OS |
+| L0 | `qs-units` | Units as types: an angle in degrees and a length of time in seconds, each written to JSON as the bare number |
 | L0 | `qs-vfs` | The game filesystem: id's search path of game directories and PAK archives, and file lookup on it |
 | L0 | `qs-wad` | WAD2 reader and writer: id's W_LoadWadFile and W_GetLumpinfo with bounds checks, the lump layouts, and textures quantized to the palette |
 | L0 | `qs-wav` | WAV reader: id's GetWavinfo and the sounds S_LoadSound plays, loop points included, with bounds checks |
@@ -83,7 +85,6 @@ README says more.
 | L1 | `qc-edict` | The server's edict store: entity memory, field access, spawn and remove, and the system globals and fields |
 | L1 | `qc-trace` | The shared per-statement VM trace format, with its binary and JSON encoders and decoders |
 | L1 | `qc-vm` | The QuakeC virtual machine: id's PR_ExecuteProgram as a no-panic interpreter over a loaded progs.dat |
-| L1 | `qs-porting-example` | Worked example of the porting process: id's ED_NewString ported to Rust |
 | L2 | `qc-lexer` | The QuakeC lexer, for id's qcc and the FTEQCC dialects: tokens with byte spans, frame macro commands and lexical diagnostics |
 | L2 | `qc-preproc` | The QuakeC preprocessor: #include, #define, #ifdef, frame macros, and expansions mapped back to source spans |
 | L2 | `qc-project` | QuakeC projects: quakec.toml, bare progs.src projects, and each module's ordered file graph |

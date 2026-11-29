@@ -421,7 +421,7 @@ impl SyntaxKind {
 
     /// The tree kind of a lexer token.
     #[must_use]
-    pub const fn from_token_kind(kind: &TokenKind) -> Self {
+    pub(crate) const fn from_token_kind(kind: &TokenKind) -> Self {
         match kind {
             TokenKind::Name(_) => Self::Name,
             TokenKind::Float(_) => Self::FloatLit,
@@ -435,7 +435,7 @@ impl SyntaxKind {
 
     /// The kind of a punctuation token.
     #[must_use]
-    pub const fn from_punct(punct: Punct) -> Self {
+    pub(crate) const fn from_punct(punct: Punct) -> Self {
         match punct {
             Punct::AndAnd => Self::AndAnd,
             Punct::OrOr => Self::OrOr,

@@ -49,7 +49,7 @@ the map view and the preview host share one renderer.
 - `AliasModel::read(name, bytes, palette)`: an `.mdl`'s skins, poses and triangles;
   `draw(entity, time, out)` appends an entity's shaded triangles for its frame and skin at a
   time (REND-4), shaded by `qs-client`'s `light_point`, id's `R_LightPoint`.
-- `MapMesh::relight_with(styles, lights)`: the atlas again with the frame's dynamic lights
+- `MapMesh::relight_with(styles, lights)`, inside the crate: the atlas again with the frame's dynamic lights
   pushed through the BSP's nodes and added to the faces they reach, each face checked first as
   QuakeSpasm's `R_MarkLights` does (REND-7, REND-7.6).
 - `Md5Model::read(name, bytes, read, palette, torch)`: a rerelease MD5 model, its frames'
@@ -63,7 +63,8 @@ the map view and the preview host share one renderer.
   the `EntityPass::Alpha` pass, after the water.
 - `SpriteModel::read(name, bytes, palette)`: a `.spr`'s frames; `draw(entity, time, eye,
   out)` appends the quad facing the eye by the sprite's type (REND-11).
-- `particle_triangles(particles, palette, eye)`: a triangle per particle (PART-3.2).
+- `particle_triangles(particles, palette, eye)`, inside the crate: a triangle per particle
+  (PART-3.2).
 - `MapRenderer::new(device, queue, (format, depth), mesh, assets)`: the mesh, the alias
   skins, the sprite frames and the 2D pictures on the GPU, and the pipelines: the world,
   blended water (REND-9), alias models and the view model in the near depth range
@@ -89,7 +90,7 @@ the map view and the preview host share one renderer.
 ## What it is not, yet
 
 `gl_flashblend` (REND-7.4, off in the FitzQuake lineage) is not drawn. Each model has its own
-matrix (`MapRenderer::set_placements`), and a brush entity out of the client's visible list is
+matrix (`MapRenderer::set_placements`, inside the crate), and a brush entity out of the client's visible list is
 not drawn.
 
 ## Trying it

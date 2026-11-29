@@ -335,6 +335,44 @@ const PRAGMA_TOO_LONG: &str = "#pragma name or text longer than FTEQCC's 1023 by
 /// FTEQCC's error for a line break in a string `QCC_PR_SimpleGetString` reads (FTEF-14.66).
 const NEW_LINE_IN_STRING: &str = "new line inside string";
 
+/// Why FTEQCC stops reading a directive or its condition: each a `QCC_Error` or
+/// `QCC_PR_ParseError` of FTEQCC's, with its text (FTEF-14.66).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// A word of 1024 bytes or more.
+    WordTooLong,
+    /// A `#pragma` name or text of 1024 bytes or more.
+    PragmaTooLong,
+    /// A line break inside a string.
+    NewLineInString,
+    /// `#include` followed by neither `"` nor `<`.
+    IncludeNotString,
+    /// An `#include` name the line ends in.
+    IncludeOverLine,
+    /// A `#if` bracket that is not closed.
+    UnclosedBracket,
+    /// A `defined(` that is not closed.
+    UnclosedDefined,
+    /// A `#if` condition the line ends in.
+    UnexpectedEndOfLine,
+}
+
+impl Fault {
+    /// FTEQCC's text for it.
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            Self::WordTooLong => WORD_TOO_LONG,
+            Self::PragmaTooLong => PRAGMA_TOO_LONG,
+            Self::NewLineInString => NEW_LINE_IN_STRING,
+            Self::IncludeNotString => "Not a string literal (on a #include)",
+            Self::IncludeOverLine => "#include continued over line boundry",
+            Self::UnclosedBracket => "unclosed bracket condition",
+            Self::UnclosedDefined => "unclosed defined condition",
+            Self::UnexpectedEndOfLine => "unexpected end-of-line",
+        }
+    }
+}
+
 /// Whether `word`, read by [`simple_get_token`], is longer than FTEQCC's readers take
 /// (FTEF-14.66).
 pub(crate) fn too_long(word: Option<&Range<usize>>) -> bool {
@@ -386,7 +424,7 @@ pub(crate) fn simple_get_token(text: &[u8], mut at: usize) -> (Option<Range<usiz
 /// reading stays, at a line break, a comment, a byte that opens no string, or the end of the text
 /// in the string. A line break in the string, and a 1024th byte, stop FTEQCC's compile: the
 /// error, "new line inside string" or "token exceeds 1023 chars" (FTEF-14.66).
-fn simple_get_string(text: &[u8], mut at: usize) -> Result<(Option<Vec<u8>>, usize), &'static str> {
+fn simple_get_string(text: &[u8], mut at: usize) -> Result<(Option<Vec<u8>>, usize), Fault> {
     loop {
         let Some(byte) = byte_at(text, at) else {
             return Ok((None, at.min(text.len())));
@@ -407,10 +445,10 @@ fn simple_get_string(text: &[u8], mut at: usize) -> Result<(Option<Vec<u8>>, usi
     while let Some(byte) = byte_at(text, end) {
         end = end.saturating_add(1);
         if byte == b'\n' {
-            return Err(NEW_LINE_IN_STRING);
+            return Err(Fault::NewLineInString);
         }
         if byte != b'"' && token.len() >= FTEQCC_MAX_WORD {
-            return Err(WORD_TOO_LONG);
+            return Err(Fault::WordTooLong);
         }
         match byte {
             b'"' => return Ok((Some(token), end)),
@@ -635,14 +673,14 @@ pub(crate) enum Directive {
     IncludeList { end: LineEnd },
     /// `#include` and the bytes between its quotes, or FTEQCC's error (FTEF-14.40).
     Include {
-        name: Result<Vec<u8>, &'static str>,
+        name: Result<Vec<u8>, Fault>,
         end: LineEnd,
     },
     /// `#pragma` (FTEF-14.43, FTEF-14.70); its line ends at the break.
     Pragma { pragma: Pragma, end: usize },
     /// A word or string of the directive that stops FTEQCC's compile (`QCC_Error`), FTEQCC's
     /// error and where reading stopped (FTEF-14.66).
-    Fatal { message: &'static str, at: usize },
+    Fatal { fault: Fault, at: usize },
 }
 
 /// The directive at the `#` at `hash` (FTEF-14.52), as `QCC_PR_Precompiler` reads it: after the
@@ -677,7 +715,7 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             let (word, word_end) = simple_get_token(text, at);
             if too_long(word.as_ref()) {
                 return Some(Directive::Fatal {
-                    message: WORD_TOO_LONG,
+                    fault: Fault::WordTooLong,
                     at: word_end,
                 });
             }
@@ -692,7 +730,7 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             let (name, stop) = simple_get_token(text, skip_blanks(text, after(len)));
             if too_long(name.as_ref()) {
                 return Some(Directive::Fatal {
-                    message: WORD_TOO_LONG,
+                    fault: Fault::WordTooLong,
                     at: stop,
                 });
             }
@@ -750,7 +788,7 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             Ok((_, end)) => Directive::Build {
                 end: line(end, Junk::Checked),
             },
-            Err(message) => Directive::Fatal { message, at },
+            Err(fault) => Directive::Fatal { fault, at },
         },
         LexDirective::IncludeList => Directive::IncludeList {
             end: line(after(len), Junk::Checked),
@@ -760,7 +798,7 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             // `pr_file_p++;` after the string, then on to the line break as bytes.
             let end = match simple_get_string(text, skip_blanks(text, after(len))) {
                 Ok((_, end)) => end,
-                Err(message) => return Some(Directive::Fatal { message, at }),
+                Err(fault) => return Some(Directive::Fatal { fault, at }),
             };
             let end = end.saturating_add(1);
             let end = text
@@ -779,7 +817,7 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
                 name,
                 end: line(end, Junk::Checked),
             },
-            Err(message) => Directive::Fatal { message, at },
+            Err(fault) => Directive::Fatal { fault, at },
         },
         LexDirective::Pragma => read_pragma(text, skip_blanks(text, after(len))),
     };
@@ -813,7 +851,7 @@ fn read_if(text: &[u8], at: usize) -> Directive {
         let (word, word_end) = simple_get_token(text, at);
         if too_long(word.as_ref()) {
             return Directive::Fatal {
-                message: WORD_TOO_LONG,
+                fault: Fault::WordTooLong,
                 at: word_end,
             };
         }
@@ -834,7 +872,7 @@ fn read_if(text: &[u8], at: usize) -> Directive {
     let (name, stop) = simple_get_token(text, from);
     if too_long(name.as_ref()) {
         return Directive::Fatal {
-            message: WORD_TOO_LONG,
+            fault: Fault::WordTooLong,
             at: stop,
         };
     }
@@ -880,7 +918,7 @@ fn read_include(text: &[u8], at: usize) -> Directive {
         Some(b'<') => b'>',
         _ => {
             return Directive::Include {
-                name: Err("Not a string literal (on a #include)"),
+                name: Err(Fault::IncludeNotString),
                 end: skip_to_end_of_line(text, at, Junk::Ignored),
             };
         }
@@ -892,7 +930,7 @@ fn read_include(text: &[u8], at: usize) -> Directive {
             Some(b) if b == close => break,
             Some(b'\n') | None => {
                 return Directive::Include {
-                    name: Err("#include continued over line boundry"),
+                    name: Err(Fault::IncludeOverLine),
                     end: skip_to_end_of_line(text, end, Junk::Ignored),
                 };
             }
@@ -928,7 +966,7 @@ fn read_pragma(text: &[u8], at: usize) -> Directive {
         // `msg[a] = '\0';` after: a name or text of 1024 bytes runs past it.
         if message.len() >= FTEQCC_MAX_WORD {
             return Directive::Fatal {
-                message: PRAGMA_TOO_LONG,
+                fault: Fault::PragmaTooLong,
                 at: at.saturating_add(len),
             };
         }
@@ -1135,10 +1173,10 @@ pub(crate) fn elif_defined(
     at: usize,
     test: ElifTest,
     is_defined: impl Fn(&str) -> bool,
-) -> (Result<bool, &'static str>, usize) {
+) -> (Result<bool, Fault>, usize) {
     let (name, stop) = simple_get_token(text, at);
     if too_long(name.as_ref()) {
-        return (Err(WORD_TOO_LONG), stop);
+        return (Err(Fault::WordTooLong), stop);
     }
     let name = lossy(name.and_then(|n| text.get(n)).unwrap_or_default());
     (Ok(is_defined(&name) == (test == ElifTest::Defined)), stop)
@@ -1591,8 +1629,8 @@ impl<L: Loader> Preprocessor<L> {
                 Resume::At(end.at)
             }
             // FTEF-14.66: `QCC_Error` stops the compile, so nothing more of the text is read.
-            Directive::Fatal { message, at: stop } => {
-                run.report(Code::E0121, message, at(stop));
+            Directive::Fatal { fault, at: stop } => {
+                run.report(Code::E0121, fault.message(), at(stop));
                 Resume::End
             }
             Directive::Define { definer, word_end } => {
@@ -1701,8 +1739,8 @@ impl<L: Loader> Preprocessor<L> {
             Directive::Include { name, end } => {
                 let name = match name {
                     Ok(name) => name,
-                    Err(message) => {
-                        run.report(Code::E0113, message, at(end.at));
+                    Err(fault) => {
+                        run.report(Code::E0113, fault.message(), at(end.at));
                         return Resume::At(end.at);
                     }
                 };
@@ -1738,8 +1776,8 @@ impl<L: Loader> Preprocessor<L> {
         let (value, stop) = condition(reading.bytes(), from, &macros);
         match value {
             Ok(value) => (value, stop, Junk::Checked),
-            Err(FteIfError::Reported(message)) => {
-                run.report(Code::E0121, message, reading.place(hash..stop));
+            Err(FteIfError::Reported(fault)) => {
+                run.report(Code::E0121, fault.message(), reading.place(hash..stop));
                 (false, stop, Junk::Ignored)
             }
             // FTEF-14.12: FTEQCC would read on, so what is left of the line is no junk.
@@ -1776,8 +1814,12 @@ impl<L: Loader> Preprocessor<L> {
                     let defined = |name: &str| self.macros.contains_key(name);
                     match elif_defined(text, elif.at, elif.test, defined) {
                         (Ok(value), stop) => (value, stop, Junk::Checked),
-                        (Err(message), stop) => {
-                            run.report(Code::E0121, message, reading.place(elif.hash..stop));
+                        (Err(fault), stop) => {
+                            run.report(
+                                Code::E0121,
+                                fault.message(),
+                                reading.place(elif.hash..stop),
+                            );
                             (false, stop, Junk::Ignored)
                         }
                     }

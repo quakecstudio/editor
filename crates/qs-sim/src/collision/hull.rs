@@ -9,6 +9,7 @@
 //! in one (WORLD-2).
 
 use qs_bsp::Bsp;
+pub use qs_bsp::Plane;
 
 use super::{Body, CollisionError, Solid};
 
@@ -31,34 +32,6 @@ pub const HULL2: ([f32; 3], [f32; 3]) = ([-32.0, -32.0, -24.0], [32.0, 32.0, 64.
 const POINT_SIZE: f32 = 3.0;
 /// `size[0] <= 32` picks hull 1 (WORLD-1.4).
 const PLAYER_SIZE: f32 = 32.0;
-
-/// A splitting plane: its normal, its distance and its type, 0 to 2 for a plane on an axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Plane {
-    /// The normal.
-    pub normal: [f32; 3],
-    /// The distance from the origin.
-    pub dist: f32,
-    /// The stored type.
-    pub kind: i32,
-}
-
-impl Plane {
-    /// The distance of `p` from the plane, `p[type] - dist` for a plane on an axis, else
-    /// `DotProduct (normal, p) - dist` (WORLD-2.1).
-    #[must_use]
-    pub fn distance(&self, p: [f32; 3]) -> f32 {
-        // Types 0 to 2 are the axes `p` has; any other is a general plane.
-        match usize::try_from(self.kind).ok().and_then(|axis| p.get(axis)) {
-            Some(&value) => value - self.dist,
-            None => {
-                let [a, b, c] = self.normal;
-                let [x, y, z] = p;
-                a * x + b * y + c * z - self.dist
-            }
-        }
-    }
-}
 
 /// A clipnode: its plane and its children, each a clipnode or a contents value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,15 +57,7 @@ impl HullSet {
     /// The hulls of `bsp`.
     #[must_use]
     pub fn new(bsp: &Bsp<'_>) -> Self {
-        let planes = bsp
-            .planes
-            .iter()
-            .map(|p| Plane {
-                normal: p.normal,
-                dist: p.dist,
-                kind: p.plane_type,
-            })
-            .collect();
+        let planes = bsp.planes.clone();
         // WORLD-1.1: a child leaf is its contents.
         let child = |c: i32| {
             if c >= 0 {
@@ -264,7 +229,8 @@ impl BoxHull {
         let mut planes = [Plane {
             normal: [0.0; 3],
             dist: 0.0,
-            kind: 0,
+            plane_type: 0,
+            signbits: 0,
         }; 6];
         let mut nodes = [ClipNode {
             plane: 0,
@@ -275,7 +241,7 @@ impl BoxHull {
             if let Some(n) = plane.normal.get_mut(axis) {
                 *n = 1.0;
             }
-            plane.kind = i32::try_from(axis).unwrap_or(0);
+            plane.plane_type = i32::try_from(axis).unwrap_or(0);
             plane.dist = dist;
             node.plane = i;
             let inside = if i == 5 {

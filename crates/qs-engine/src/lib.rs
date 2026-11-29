@@ -9,11 +9,10 @@ mod launch;
 mod run_root;
 
 pub use client::{
-    BreakpointId, BridgeEvent, Client, ClientError, EntityTarget, InspectWhat, StepKind,
-    WindowPlacement,
+    BridgeEvent, Client, ClientError, EntityTarget, InspectWhat, StepKind, WindowPlacement,
 };
 pub use launch::{EmbeddedHost, LaunchError, LaunchSpec, Running, locate_host};
-pub use qs_bridge::{Applied, ErrorCode, base64_decode};
+pub use qs_bridge::{Applied, BreakpointId, ErrorCode, base64_decode};
 pub use run_root::{Flavour, RunRoot, RunRootError, prepare_run_root};
 
 #[cfg(test)]

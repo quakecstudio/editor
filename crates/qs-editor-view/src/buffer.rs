@@ -71,7 +71,7 @@ impl Buffer {
 
     /// Line `index`'s identity, `None` past the end.
     #[must_use]
-    pub fn line_id(&self, index: usize) -> Option<LineId> {
+    pub(crate) fn line_id(&self, index: usize) -> Option<LineId> {
         self.lines.get(index).map(|(id, _)| *id)
     }
 
@@ -241,7 +241,7 @@ impl Buffer {
 
     /// The number of characters before byte `col` of line `line`.
     #[must_use]
-    pub fn char_column(&self, line: usize, col: usize) -> usize {
+    pub(crate) fn char_column(&self, line: usize, col: usize) -> usize {
         let text = self.line(line);
         text.get(..floor_char(text, col))
             .map_or(0, |s| s.chars().count())
@@ -259,7 +259,7 @@ impl Buffer {
 
 /// `col` clamped to `text` and down to a character boundary.
 #[must_use]
-pub fn floor_char(text: &str, col: usize) -> usize {
+pub(crate) fn floor_char(text: &str, col: usize) -> usize {
     let mut col = col.min(text.len());
     while !text.is_char_boundary(col) {
         col = col.saturating_sub(1);

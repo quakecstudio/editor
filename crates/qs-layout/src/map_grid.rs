@@ -18,7 +18,7 @@ use crate::HasLayout;
 pub const MAP_GRID: &str = "view.map_grid";
 
 /// The id of the command that halves or doubles the map editor's grid.
-pub const MAP_GRID_STEP: &str = "view.map_grid_step";
+pub(crate) const MAP_GRID_STEP: &str = "view.map_grid_step";
 
 /// The map editor's grid: 2 to the power of its exponent, in units.
 #[derive(
@@ -29,9 +29,9 @@ pub struct MapGrid(i8);
 
 impl MapGrid {
     /// The finest grid, 0.125 units: TrenchBroom's "Set Grid Size 0.125", `setGridSize(-3)`.
-    pub const FINEST: Self = Self(-3);
+    pub(crate) const FINEST: Self = Self(-3);
     /// The coarsest grid, 256 units: TrenchBroom's "Set Grid Size 256", `setGridSize(8)`.
-    pub const COARSEST: Self = Self(8);
+    pub(crate) const COARSEST: Self = Self(8);
     /// 16 units, TrenchBroom's default (`Grid(4)` in its `Map.cpp`).
     pub const DEFAULT: Self = Self(4);
 

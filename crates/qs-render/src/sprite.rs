@@ -289,7 +289,7 @@ impl SpriteModel {
     /// Whether the sprite sits on walls and is drawn with a polygon offset, `SPR_ORIENTED`
     /// (REND-11.2).
     #[must_use]
-    pub fn is_oriented(&self) -> bool {
+    pub(crate) fn is_oriented(&self) -> bool {
         self.orientation == Orientation::Oriented
     }
 }

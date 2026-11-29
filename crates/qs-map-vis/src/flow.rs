@@ -24,7 +24,7 @@ pub(crate) const BYTE_BITS: usize = 8;
 const WORD_SHIFT: u32 = WORD_BITS.trailing_zeros();
 /// How many portals are flowed together, each seeing the others of its batch as not yet
 /// flowed, so the result is the same on any number of threads (VIS-4.7).
-pub const VIS_FLOW_BATCH: usize = 32;
+pub(crate) const VIS_FLOW_BATCH: usize = 32;
 /// How many portals an ericw-tools flow checks for each target check it may make: ericw-tools'
 /// `-targetchecks` is 0.5 target checks to a regular check unless given (VIS-7.5).
 const VIS_STEPS_PER_TARGET_CHECK: usize = 2;

@@ -9,7 +9,7 @@
 
 use serde_json::json;
 
-use super::{Applied, ErrorCode, Id, Message, RpcError};
+use super::{Applied, BreakpointId, ErrorCode, Id, Message, RpcError};
 
 fn error_of(content: &str) -> (Option<Id>, ErrorCode) {
     match *Message::parse(content.as_bytes()).unwrap_err() {
@@ -194,4 +194,18 @@ fn messages_round_trip() {
         outcome: Err(RpcError::new(ErrorCode::ParseError, "x")),
     };
     assert_eq!(null.to_json()["id"], json!(null));
+}
+
+// spec BRIDGE-4.9: a breakpoint's id reads back as the number the host gave, and is the bare
+// number in JSON and in text
+#[test]
+fn a_breakpoint_id_is_its_number() {
+    let id = BreakpointId::new(7);
+    assert_eq!(id.get(), 7);
+    assert_eq!(id.to_string(), "7");
+    assert_eq!(serde_json::to_value(id).unwrap(), json!(7));
+    assert_eq!(
+        serde_json::from_value::<BreakpointId>(json!(7)).unwrap(),
+        id
+    );
 }

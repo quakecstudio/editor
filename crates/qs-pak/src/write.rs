@@ -83,7 +83,10 @@ pub fn write_pak<N: AsRef<[u8]>, D: AsRef<[u8]>>(
         });
     }
     sorted.sort_by(|a, b| a.0.cmp(b.0));
-    if let Some(pair) = sorted.windows(2).find(|pair| pair_names_equal(pair)) {
+    if let Some(pair) = sorted
+        .windows(2)
+        .find(|pair| matches!(pair, [a, b] if a.0 == b.0))
+    {
         let name = pair
             .first()
             .map_or_else(Vec::new, |(name, _)| name.to_vec());
@@ -127,11 +130,6 @@ pub fn write_pak<N: AsRef<[u8]>, D: AsRef<[u8]>>(
     }
     out.extend_from_slice(&directory);
     Ok(out)
-}
-
-/// Whether the two names of a sorted pair are the same.
-fn pair_names_equal(pair: &[(&[u8], &[u8])]) -> bool {
-    matches!(pair, [a, b] if a.0 == b.0)
 }
 
 /// PAK-6.3: a name is 1 to 55 bytes, with no NUL, so that its field holds it and its NUL.

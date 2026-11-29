@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 qs-commands = { workspace = true }
+qs-units = { workspace = true }
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive", "std"] }
 toml = { workspace = true, features = ["display", "parse", "serde", "std"] }

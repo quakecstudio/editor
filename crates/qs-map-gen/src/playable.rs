@@ -115,7 +115,7 @@ pub const LEAP: f32 = 240.0;
 
 /// The most places and states a check visits before it stops, which a map larger than any
 /// id or LibreQuake map would pass.
-pub const MOST_PLACES: usize = 4_000_000;
+pub(crate) const MOST_PLACES: usize = 4_000_000;
 
 /// `CONTENTS_WATER` and `CONTENTS_LAVA` (BSP-10.2): the liquids are water, slime and lava, -3
 /// to -5.
@@ -218,7 +218,7 @@ pub enum PlayError {
     NoWorld,
     /// The map has no `info_player_start`.
     NoStart,
-    /// The search passed [`MOST_PLACES`].
+    /// The search passed `MOST_PLACES`.
     TooLarge,
 }
 
@@ -254,7 +254,7 @@ pub enum Trap {
     Stuck([f32; 3]),
     /// Walking reaches lava.
     Lava([f32; 3]),
-    /// The search passed [`MOST_PLACES`].
+    /// The search passed `MOST_PLACES`.
     TooLarge,
 }
 
@@ -1898,7 +1898,7 @@ impl<'a> Ground<'a> {
         Some(explored)
     }
 
-    /// Every place a player at `start` reaches, in any state; `None` past [`MOST_PLACES`].
+    /// Every place a player at `start` reaches, in any state; `None` past `MOST_PLACES`.
     #[must_use]
     pub fn reached(&self, start: [f32; 3]) -> Option<Vec<[f32; 3]>> {
         self.explore(start, Search::Covering)
@@ -1938,7 +1938,7 @@ impl<'a> Ground<'a> {
     /// # Errors
     ///
     /// [`PlayError::NoStart`] for a map with no player start and [`PlayError::TooLarge`] past
-    /// [`MOST_PLACES`].
+    /// `MOST_PLACES`.
     pub fn playability<E>(
         &self,
         place: impl Fn(usize) -> Option<E>,

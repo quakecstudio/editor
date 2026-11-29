@@ -21,22 +21,22 @@ use super::{HasPreview, Preview, PreviewError};
 use crate::ids::Edict;
 
 /// The id of the command that reads the running game's edicts, globals or call stack.
-pub const ENGINE_INSPECT: &str = "engine.inspect";
+pub(crate) const ENGINE_INSPECT: &str = "engine.inspect";
 
 /// The id of the command that runs a console command and answers what it printed.
-pub const ENGINE_CONSOLE: &str = "engine.console";
+pub(crate) const ENGINE_CONSOLE: &str = "engine.console";
 
 /// The id of the command that writes the running game's frame as a PNG.
 pub const ENGINE_SCREENSHOT: &str = "engine.screenshot";
 
 /// The id of the command that brings a bot into the running game.
-pub const GAME_ADD_BOT: &str = "game.add_bot";
+pub(crate) const GAME_ADD_BOT: &str = "game.add_bot";
 
 /// The id of the command that drops a bot from the running game.
-pub const GAME_REMOVE_BOT: &str = "game.remove_bot";
+pub(crate) const GAME_REMOVE_BOT: &str = "game.remove_bot";
 
 /// How long `engine.console` waits for the first line a command prints.
-pub const CONSOLE_WAIT: Duration = Duration::from_secs(2);
+pub(crate) const CONSOLE_WAIT: Duration = Duration::from_secs(2);
 
 /// How long the console stays quiet before `engine.console` takes a command's output as ended.
 pub const CONSOLE_QUIET: Duration = Duration::from_millis(250);
@@ -69,7 +69,7 @@ pub struct EngineInspectParams {
 /// The parameters of `engine.console`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EngineConsoleParams {
+pub(crate) struct EngineConsoleParams {
     /// The console command, such as `give all`.
     pub command: String,
 }
@@ -104,7 +104,7 @@ impl BotSkillParam {
 /// The parameters of `game.add_bot`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct GameAddBotParams {
+pub(crate) struct GameAddBotParams {
     /// How well it plays; the game's `skill` setting when absent.
     #[serde(default)]
     pub skill: Option<BotSkillParam>,
@@ -130,7 +130,7 @@ impl GameAddBotParams {
     ///
     /// [`PreviewError::BadValue`] for a name of digits alone with no skill, which `addbot`
     /// would take for the skill (BOT-1.4).
-    pub fn console_line(&self) -> Result<String, PreviewError> {
+    pub(crate) fn console_line(&self) -> Result<String, PreviewError> {
         let digits = |name: &String| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit());
         if self.skill.is_none() && self.name.as_ref().is_some_and(digits) {
             return Err(PreviewError::BadValue {
@@ -151,7 +151,7 @@ impl GameAddBotParams {
 /// The parameters of `game.remove_bot`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct GameRemoveBotParams {
+pub(crate) struct GameRemoveBotParams {
     /// The bot's name; the bot in the highest slot when absent.
     #[serde(default)]
     pub name: Option<String>,
@@ -160,7 +160,7 @@ pub struct GameRemoveBotParams {
 impl GameRemoveBotParams {
     /// The console line: `removebot ["name"]` (BOT-9.3).
     #[must_use]
-    pub fn console_line(&self) -> String {
+    pub(crate) fn console_line(&self) -> String {
         format!(
             "removebot{}",
             self.name.as_deref().map_or_default(quoted_name)
@@ -318,7 +318,7 @@ pub fn screenshot_to(
 
 /// The first `build/screenshots/screenshot-<n>.png` under `project`, from 1, that is not there.
 #[must_use]
-pub fn next_screenshot_path(project: &Path) -> PathBuf {
+pub(crate) fn next_screenshot_path(project: &Path) -> PathBuf {
     let folder = project.join("build").join("screenshots");
     (1_u32..)
         .map(|n| folder.join(format!("screenshot-{n}.png")))
@@ -333,7 +333,7 @@ impl Preview {
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn console_lines(&mut self, command: &str) -> Result<Vec<String>, PreviewError> {
+    pub(crate) fn console_lines(&mut self, command: &str) -> Result<Vec<String>, PreviewError> {
         self.push_line(&format!("] {command}"), "print");
         let output = console_output(self.live_client()?, command, CONSOLE_WAIT, CONSOLE_QUIET)?;
         for event in &output.events {
@@ -468,7 +468,7 @@ impl<C: HasPreview + 'static> Command<C> for GameRemoveBot {
 /// # Errors
 ///
 /// [`RegisterError`] when one of their ids is taken.
-pub fn register_engine<C: HasPreview + 'static>(
+pub(crate) fn register_engine<C: HasPreview + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(EngineInspect)?;

@@ -33,14 +33,14 @@ const DOWN: [f32; 3] = [0.0, 0.0, -1.0];
 fn a_ray_hits_the_nearest_surface_where_it_is_drawn() {
     let mesh = two_floors();
     let hit = mesh.pick([16.0, 8.0, 100.0], DOWN, &[]).unwrap();
-    assert_eq!(hit.model, 1, "the raised floor is nearer");
-    assert_eq!(hit.texture, 0);
+    assert_eq!(hit.model.get(), 1, "the raised floor is nearer");
+    assert_eq!(hit.texture.get(), 0);
     assert_eq!(hit.distance, 90.0);
     assert_eq!(hit.point, [16.0, 8.0, 10.0]);
     assert_eq!(hit.triangle % 3, 0);
     // From below, the world's floor is nearer, hit from its back.
     let from_below = mesh.pick([16.0, 8.0, -5.0], [0.0, 0.0, 1.0], &[]).unwrap();
-    assert_eq!((from_below.model, from_below.distance), (0, 5.0));
+    assert_eq!((from_below.model.get(), from_below.distance), (0, 5.0));
     // Matrices given for this frame place the models: the second moved out of the way.
     let moved = Placement {
         origin: [500.0, 0.0, 10.0],
@@ -48,9 +48,9 @@ fn a_ray_hits_the_nearest_surface_where_it_is_drawn() {
     };
     let now = [Placement::WORLD.matrix(), moved.matrix()];
     let hit = mesh.pick([16.0, 8.0, 100.0], DOWN, &now).unwrap();
-    assert_eq!((hit.model, hit.distance), (0, 100.0));
+    assert_eq!((hit.model.get(), hit.distance), (0, 100.0));
     let hit = mesh.pick([516.0, 8.0, 100.0], DOWN, &now).unwrap();
-    assert_eq!(hit.model, 1);
+    assert_eq!(hit.model.get(), 1);
 }
 
 #[test]
@@ -132,7 +132,8 @@ fn a_tie_goes_to_the_surface_drawn_first() {
     let mesh = builder.finish();
     let hit = mesh.pick([16.0, 8.0, 100.0], DOWN, &[]).unwrap();
     assert_eq!(
-        hit.model, 0,
+        hit.model.get(),
+        0,
         "the world, before the entity in the same place"
     );
 }
@@ -144,7 +145,7 @@ fn a_slanted_ray_hits_where_it_crosses() {
     let length = (20.0_f32 * 20.0 + 10.0 * 10.0 + 20.0 * 20.0).sqrt();
     let direction = [20.0 / length, 10.0 / length, -20.0 / length];
     let hit = mesh.pick([0.0, 0.0, 20.0], direction, &[]).unwrap();
-    assert_eq!(hit.model, 1);
+    assert_eq!(hit.model.get(), 1);
     let [x, y, z] = hit.point;
     assert!((x - 10.0).abs() < 1e-4 && (y - 5.0).abs() < 1e-4 && (z - 10.0).abs() < 1e-4);
 }

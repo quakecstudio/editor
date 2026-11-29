@@ -8,7 +8,7 @@
 //! reads (`git --git-dir <store> log refs/checkpoints/1`).
 //!
 //! A checkpoint holds each regular file under the project root, by its path, except those under
-//! [`SKIPPED`]: the git directory, the store, and `build/`, which the build writes. Restoring
+//! `SKIPPED`: the git directory, the store, and `build/`, which the build writes. Restoring
 //! one writes back every file it holds, byte for byte, and removes every file it does not hold,
 //! so the project is exactly as it was, deletions and additions undone alike.
 //!
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 /// The directories under the project root a checkpoint leaves out: git's, the hidden store's
 /// and the build's.
-pub const SKIPPED: [&str; 3] = [".git", ".quakec-studio", "build"];
+pub(crate) const SKIPPED: [&str; 3] = [".git", ".quakec-studio", "build"];
 
 /// The bytes of an object's id, a SHA-1 digest.
 const ID_BYTES: usize = 20;
@@ -162,7 +162,8 @@ impl Store {
 
     /// The store's git directory.
     #[must_use]
-    pub fn git_dir(&self) -> &Path {
+    #[cfg(test)]
+    pub(crate) fn git_dir(&self) -> &Path {
         &self.git
     }
 
@@ -266,7 +267,7 @@ impl Store {
     }
 
     /// Puts every file of the project back as checkpoint `number` holds it, and removes every
-    /// file it does not hold, leaving [`SKIPPED`] alone.
+    /// file it does not hold, leaving `SKIPPED` alone.
     ///
     /// # Errors
     ///

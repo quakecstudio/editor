@@ -139,7 +139,7 @@ pub struct WeaponDamage {
 impl WeaponDamage {
     /// The damage of one unit of its ammunition.
     #[must_use]
-    pub fn per_unit(&self) -> f32 {
+    pub(crate) fn per_unit(&self) -> f32 {
         self.damage / self.units
     }
 }
@@ -197,7 +197,7 @@ pub const ID_WEAPONS: [WeaponDamage; 7] = [
 /// The damage one unit of the ammunition kept in `ammo` can do: the most of any of id's weapons
 /// that fire it (BALANCE-4.2); `None` for a mod's own.
 #[must_use]
-pub fn damage_per_unit(ammo: &str) -> Option<f32> {
+pub(crate) fn damage_per_unit(ammo: &str) -> Option<f32> {
     ID_WEAPONS
         .iter()
         .filter(|weapon| weapon.ammo == ammo)

@@ -610,11 +610,6 @@ impl Placed {
     }
 }
 
-/// The floor of `storey`.
-fn floor_of(storey: i32) -> f64 {
-    f64::from(storey) * STOREY
-}
-
 impl Plan {
     /// A plan of `size`, drawn by `rng`: the path, its hooks, and its rooms. What locks it is
     /// the mission's (`mission::Mission::arrange`).
@@ -673,7 +668,14 @@ impl Plan {
             } else {
                 (Self::shape(has, rng), None, Scale::Drawn)
             };
-            let mut room = Self::room(step.cell, shape, floor_of(step.storey), place, scale, rng);
+            let mut room = Self::room(
+                step.cell,
+                shape,
+                f64::from(step.storey) * STOREY,
+                place,
+                scale,
+                rng,
+            );
             if let Some(side) = turned {
                 room.turned = side;
             }

@@ -63,7 +63,7 @@ impl Sidecars {
     /// The text of a `.texinfo.json` holding these flags, `WriteExtendedTexinfoFlags`
     /// (LIGHT-9.8): each texinfo by its number, with the flags that are not the default.
     #[must_use]
-    pub fn texinfo_json(&self) -> Vec<u8> {
+    pub(crate) fn texinfo_json(&self) -> Vec<u8> {
         let all: Map<String, Value> = self
             .surfaces
             .iter()
@@ -76,7 +76,7 @@ impl Sidecars {
     /// The text of a `.content.json` holding these leaves, `WriteExtendedContentFlags`
     /// (LIGHT-9.9): a leaf no sample may lie in is written solid, any other with no contents.
     #[must_use]
-    pub fn content_json(&self) -> Vec<u8> {
+    pub(crate) fn content_json(&self) -> Vec<u8> {
         let all: Vec<Value> = self
             .leaves
             .iter()

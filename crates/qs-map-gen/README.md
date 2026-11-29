@@ -66,7 +66,11 @@ them, which the bots of `qs-bots` route along.
   are `map.build_room` and `map.build_passage`, in `qs-map-edit`; the shapes are compiled and
   walked in `crates/qs-tests/tests/it/room_kit.rs`.
 
-Layer: L4, on `qs-map`, `qs-bsp` and `qs-sim` (the engine's hulls and skill inhibition).
+- **Layer:** L4 bridges, on `qs-map`, `qs-bsp` and `qs-sim` (the engine's hulls and skill
+  inhibition).
+- **Spec sections:** [BOT-2](../../docs/spec/bots.md) (the graph of places a player reaches).
+  The generator itself implements no spec section: it is a design of this project.
+
 Nothing is ported; the entity rules followed are quoted in
 `docs/agent-reference/triggers.md` ("Puzzles from id's entities"). The command is `map.generate`, in `qs-map-edit`; the levels are
 compiled and walked in `crates/qs-tests/tests/it/random_levels.rs`.

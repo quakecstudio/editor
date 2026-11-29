@@ -7,7 +7,7 @@
 //! - **Modes:** Normal, Insert and Visual (characterwise).
 //! - **Motions:** `h` `l` `j` `k`, `0` `^` `$`, `w` `b` `e`, `gg` `G`, each with a count.
 //!   motion.txt: "A word consists of a sequence of letters, digits and underscores, or a
-//!   sequence of other non-blank characters, separated with white space (spaces, tabs, <EOL>)
+//!   sequence of other non-blank characters, separated with white space (spaces, tabs, `<EOL>`)
 //!   ... An empty line is also considered to be a word."
 //! - **Operators:** `d`, `c` and `y` with a motion, doubled for whole lines (`dd`, `cc`, `yy`),
 //!   or over a Visual selection; `x` is `dl`. A count before the operator and one before the
@@ -74,6 +74,18 @@ enum Kind {
     Linewise,
 }
 
+/// The key a command waits for to finish.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pending {
+    /// None: the next key starts a command.
+    #[default]
+    Nothing,
+    /// A register's name, after `"`.
+    Register,
+    /// The second key of a `g` command.
+    G,
+}
+
 /// Vim mode's state between keys.
 #[derive(Clone, Debug, Default)]
 pub struct Vim {
@@ -81,8 +93,7 @@ pub struct Vim {
     count: Option<usize>,
     operator: Option<(char, usize)>,
     register: Option<char>,
-    awaiting_register: bool,
-    awaiting_g: bool,
+    pending: Pending,
     anchor: Position,
     registers: BTreeMap<char, Register>,
     recording: Vec<VimKey>,
@@ -186,19 +197,20 @@ impl Vim {
             VimKey::Enter => 'j',
             VimKey::Backspace => 'h',
         };
-        if self.awaiting_register {
-            self.awaiting_register = false;
-            if c.is_ascii_lowercase() || c == '"' {
-                self.register = Some(c);
+        match core::mem::take(&mut self.pending) {
+            Pending::Nothing => {}
+            Pending::Register => {
+                if c.is_ascii_lowercase() || c == '"' {
+                    self.register = Some(c);
+                }
+                return Effect::Done;
             }
-            return Effect::Done;
-        }
-        if self.awaiting_g {
-            self.awaiting_g = false;
-            if c == 'g' {
-                self.motion(buffer, caret, 'g');
+            Pending::G => {
+                if c == 'g' {
+                    self.motion(buffer, caret, 'g');
+                }
+                return Effect::Done;
             }
-            return Effect::Done;
         }
         if c.is_ascii_digit() && (c != '0' || self.count.is_some()) {
             let digit = usize::from(u8::try_from(c).unwrap_or(b'0').saturating_sub(b'0'));
@@ -211,8 +223,8 @@ impl Vim {
             return Effect::Done;
         }
         match c {
-            '"' => self.awaiting_register = true,
-            'g' => self.awaiting_g = true,
+            '"' => self.pending = Pending::Register,
+            'g' => self.pending = Pending::G,
             'h' | 'l' | 'j' | 'k' | '0' | '^' | '$' | 'w' | 'b' | 'e' | 'G' => {
                 self.motion(buffer, caret, c);
             }
@@ -307,6 +319,7 @@ impl Vim {
 
     /// Forgets a pending count, operator and register.
     fn reset_pending(&mut self) {
+        self.pending = Pending::Nothing;
         self.count = None;
         self.operator = None;
         self.register = None;

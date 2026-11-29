@@ -24,7 +24,7 @@ use crate::{HasMap, MapEditError, MapProject};
 pub const TEXTURE_IMPORT: &str = "texture.import";
 
 /// The project's folder its own WAD is kept in.
-pub const TEXTURE_FOLDER: &str = "textures";
+pub(crate) const TEXTURE_FOLDER: &str = "textures";
 /// The WAD's name when the project's folder has none to give it.
 const DEFAULT_WAD: &str = "project";
 /// The world's keys that list the map's WADs, in the order the compilers read them: `_wad`,
@@ -71,7 +71,7 @@ pub struct TextureImportParams {
 
 /// What `texture.import` did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct TextureImported {
+pub(crate) struct TextureImported {
     /// The texture's name.
     pub name: String,
     /// The project's WAD it was written into.

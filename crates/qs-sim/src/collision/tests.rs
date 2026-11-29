@@ -703,27 +703,30 @@ fn box_on_plane_side_is_front_back_or_both() {
     let axial = super::Plane {
         normal: [1.0, 0.0, 0.0],
         dist: 5.0,
-        kind: 0,
+        plane_type: 0,
+        signbits: 0,
     };
-    assert_eq!(box_on_plane_side(([5.0; 3], [9.0; 3]), &axial, 0), 1);
-    assert_eq!(box_on_plane_side(([0.0; 3], [5.0; 3]), &axial, 0), 2);
-    assert_eq!(box_on_plane_side(([0.0; 3], [6.0; 3]), &axial, 0), 3);
+    assert_eq!(box_on_plane_side(([5.0; 3], [9.0; 3]), &axial), 1);
+    assert_eq!(box_on_plane_side(([0.0; 3], [5.0; 3]), &axial), 2);
+    assert_eq!(box_on_plane_side(([0.0; 3], [6.0; 3]), &axial), 3);
     let on_y = super::Plane {
         normal: [0.0, 1.0, 0.0],
         dist: 5.0,
-        kind: 1,
+        plane_type: 1,
+        signbits: 0,
     };
     assert_eq!(
-        box_on_plane_side(([0.0, 6.0, 0.0], [1.0, 9.0, 1.0]), &on_y, 0),
+        box_on_plane_side(([0.0, 6.0, 0.0], [1.0, 9.0, 1.0]), &on_y),
         1
     );
     let general = super::Plane {
         normal: [-0.6, 0.8, 0.0],
         dist: 0.0,
-        kind: 3,
+        plane_type: 3,
+        signbits: 1,
     };
     // Sign bit 0: the far corner takes mins on x.
-    let side = |mins, maxs| box_on_plane_side((mins, maxs), &general, 1);
+    let side = |mins, maxs| box_on_plane_side((mins, maxs), &general);
     assert_eq!(side([-10.0, 1.0, 0.0], [-1.0, 2.0, 0.0]), 1);
     assert_eq!(side([1.0, -2.0, 0.0], [10.0, -1.0, 0.0]), 2);
     assert_eq!(side([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), 3);
@@ -733,21 +736,28 @@ fn box_on_plane_side_is_front_back_or_both() {
     // maxs, (1, 1), and the near one the mins, (0, 0), which is on the plane, not behind it.
     assert_eq!(side([0.0; 3], [1.0, 1.0, 0.0]), 3);
     assert_eq!(
-        box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &general, 0),
+        box_on_plane_side(
+            ([0.0; 3], [1.0, 1.0, 0.0]),
+            &super::Plane {
+                signbits: 0,
+                ..general
+            }
+        ),
         1
     );
     // z's sign bit.
     let down = super::Plane {
         normal: [0.0, 0.6, -0.8],
         dist: 0.0,
-        kind: 4,
+        plane_type: 4,
+        signbits: 4,
     };
     assert_eq!(
-        box_on_plane_side(([0.0, 0.0, -2.0], [1.0, 1.0, -1.0]), &down, 4),
+        box_on_plane_side(([0.0, 0.0, -2.0], [1.0, 1.0, -1.0]), &down),
         1
     );
     assert_eq!(
-        box_on_plane_side(([0.0, -2.0, 1.0], [1.0, -1.0, 2.0]), &down, 4),
+        box_on_plane_side(([0.0, -2.0, 1.0], [1.0, -1.0, 2.0]), &down),
         2
     );
 }
@@ -1376,21 +1386,31 @@ fn every_axis_has_its_sign_bit() {
     let on_y = super::Plane {
         normal: [0.6, -0.8, 0.0],
         dist: 0.0,
-        kind: 3,
+        plane_type: 3,
+        signbits: 2,
     };
     // Bit 1: the far corner takes the mins on y. Box x 0 to 1, y 0 to 1: far (1, 0), 0.6 in
     // front; near (0, 1), -0.8 behind.
-    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &on_y, 2), 3);
+    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &on_y), 3);
     // With no bits the far corner is (1, 1), -0.2, not in front, and the near (0, 0), on the
     // plane, not behind: no side at all, which the wrong bits can give.
-    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &on_y, 0), 0);
+    let no_bits = super::Plane {
+        signbits: 0,
+        ..on_y
+    };
+    assert_eq!(box_on_plane_side(([0.0; 3], [1.0, 1.0, 0.0]), &no_bits), 0);
     let on_z = super::Plane {
         normal: [0.0, 0.6, -0.8],
         dist: 0.0,
-        kind: 4,
+        plane_type: 4,
+        signbits: 4,
     };
-    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &on_z, 4), 3);
-    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &on_z, 0), 0);
+    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &on_z), 3);
+    let no_bits = super::Plane {
+        signbits: 0,
+        ..on_z
+    };
+    assert_eq!(box_on_plane_side(([0.0; 3], [0.0, 1.0, 1.0]), &no_bits), 0);
 }
 
 // spec WORLD-1.2: another BSP's model 0 takes a model index of its own, with its own hulls

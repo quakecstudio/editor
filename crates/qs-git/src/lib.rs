@@ -149,7 +149,8 @@ impl FileStatus {
 
     /// Whether both sides changed it in a merge.
     #[must_use]
-    pub const fn is_conflicted(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn is_conflicted(&self) -> bool {
         matches!(self.index, Change::Unmerged) || matches!(self.worktree, Change::Unmerged)
     }
 }

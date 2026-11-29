@@ -20,25 +20,21 @@ use crate::{GenError, RoomShape};
 
 /// The grid a room's and a passage's numbers are on: every corner the kit makes is then on
 /// whole units (MAP-3.3).
-pub const KIT_GRID: f64 = 16.0;
+pub(crate) const KIT_GRID: f64 = 16.0;
 /// The thinnest a shell's rock is around its space.
 pub const KIT_MIN_WALL: f64 = 32.0;
 /// The thickest a shell's rock is around its space.
-pub const KIT_MAX_WALL: f64 = 256.0;
+pub(crate) const KIT_MAX_WALL: f64 = 256.0;
 /// How thick a shell's rock is when none is asked for.
 pub const KIT_WALL: f64 = 64.0;
 /// The widest a room's half-width may be.
-pub const KIT_MAX_HALF: f64 = 1024.0;
+pub(crate) const KIT_MAX_HALF: f64 = 1024.0;
 /// The highest a room may be, floor to ceiling.
-pub const KIT_MAX_HEIGHT: f64 = 1024.0;
-/// How wide a doorway is: a passage's width.
-pub const KIT_DOORWAY_WIDTH: f64 = 112.0;
-/// How high a doorway is: a passage's height above the floor at each of its ends.
-pub const KIT_DOORWAY_HEIGHT: f64 = 128.0;
+pub(crate) const KIT_MAX_HEIGHT: f64 = 1024.0;
 /// The longest a passage may be.
-pub const KIT_MAX_LENGTH: f64 = 2048.0;
+pub(crate) const KIT_MAX_LENGTH: f64 = 2048.0;
 /// The most a passage may climb between its ends' floors.
-pub const KIT_MAX_CLIMB: f64 = 512.0;
+pub(crate) const KIT_MAX_CLIMB: f64 = 512.0;
 
 /// The least half-width and the least height of each shape: what stands in it needs them.
 const SMALL_HALF: f64 = 192.0;
@@ -249,7 +245,7 @@ pub struct RoomParts {
 /// Why a room or a passage cannot be built as asked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum KitError {
-    /// A number is not a multiple of [`KIT_GRID`].
+    /// A number is not a multiple of `KIT_GRID`.
     OffGrid,
     /// The room is smaller than its shape needs, or larger than a room may be.
     Size {
@@ -262,7 +258,7 @@ pub enum KitError {
     },
     /// A chamber that is not as wide as it is long.
     NotSquare,
-    /// The wall is thinner than [`KIT_MIN_WALL`] or thicker than [`KIT_MAX_WALL`].
+    /// The wall is thinner than [`KIT_MIN_WALL`] or thicker than `KIT_MAX_WALL`.
     Wall,
     /// A side is given a doorway twice.
     DoorTwice,
@@ -270,7 +266,7 @@ pub enum KitError {
     NeedsTexture(RoomShape),
     /// A passage whose ends are not in line along x or along y, or are one place.
     Askew,
-    /// A passage longer than [`KIT_MAX_LENGTH`], or that climbs more than [`KIT_MAX_CLIMB`].
+    /// A passage longer than `KIT_MAX_LENGTH`, or that climbs more than `KIT_MAX_CLIMB`.
     TooFar,
     /// A passage too short for the stairs between its floors.
     TooSteep {

@@ -51,7 +51,7 @@ const FULL_BRIGHT_SUM: u32 = 255 * 256;
 const TEXEL_UNITS: f32 = 16.0;
 /// `MAX_DLIGHTS`: the lights `R_PushDlights` marks, one bit each (REND-7.1), QuakeSpasm's 64
 /// (REND-7.7).
-pub const REND_MAX_DLIGHTS: usize = 64;
+pub(crate) const REND_MAX_DLIGHTS: usize = 64;
 /// The world units of one lightmap texel, `light_s*16` (REND-1.3).
 const LIGHTMAP_TEXEL: f32 = 16.0;
 /// The atlas's width in texels; its height grows with the faces it holds.
@@ -237,23 +237,62 @@ pub struct Animation {
     pub min: u32,
     /// The frame after the last this texture is.
     pub max: u32,
-    /// The next frame's texture, an index into [`MapMesh::textures`].
-    pub next: usize,
+    /// The next frame's texture.
+    pub next: TextureIndex,
+}
+
+/// A texture's place in [`MapMesh::textures`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TextureIndex(usize);
+
+impl TextureIndex {
+    /// The texture at `index`.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Its place in the textures.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// A model's place in [`MapMesh::models`]: the world is the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModelIndex(usize);
+
+impl ModelIndex {
+    /// The world, the first model.
+    pub const WORLD: Self = Self(0);
+
+    /// The model at `index`.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Its place in the models.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
 }
 
 /// The triangles drawn with one texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Batch {
-    /// The texture, an index into [`MapMesh::textures`].
-    pub texture: usize,
+    /// The texture.
+    pub texture: TextureIndex,
     /// How it is drawn.
     pub surface: Surface,
     /// The first index into [`MapMesh::indices`].
     pub first: u32,
     /// How many indices it draws.
     pub count: u32,
-    /// The model it draws, an index into [`MapMesh::models`]: 0 for the world.
-    pub model: usize,
+    /// The model it draws.
+    pub model: ModelIndex,
 }
 
 /// A BSP's world model ready for the GPU (REND-1).
@@ -313,7 +352,7 @@ impl MapMesh {
     /// [`MapMesh::relight`] with the frame's dynamic lights added to the faces they reach
     /// (REND-7.1, REND-7.2): a face is made again when a style it reads changed, when a light
     /// marks it this frame, or when one did last frame and must be taken off.
-    pub fn relight_with(
+    pub(crate) fn relight_with(
         &mut self,
         styles: &LightStyles,
         lights: &[DynamicLight],
@@ -560,7 +599,7 @@ impl<'p> MeshBuilder<'p> {
                 if let Some(list) = by_texture.get_mut(slot) {
                     list.push(Polygon {
                         corners: corners(face, bsp),
-                        model: index,
+                        model: ModelIndex::new(index),
                         texinfo: *texinfo,
                         size,
                         texturemins: face.texturemins,
@@ -615,7 +654,7 @@ impl<'p> MeshBuilder<'p> {
                 total: u32::try_from(animation.total).ok().filter(|&t| t > 0)?,
                 min: u32::try_from(animation.min).ok()?,
                 max: u32::try_from(animation.max).ok()?,
-                next: animation.next.saturating_add(base),
+                next: TextureIndex::new(animation.next.saturating_add(base)),
             })
         }));
         self.animations.push(None);
@@ -647,7 +686,7 @@ impl<'p> MeshBuilder<'p> {
         // REND-2.7: "`cl.worldmodel->haslitwater`"; `r_litwater` is the frame's (`View::water`).
         let water = self.world_water.unwrap_or(LitWater::Unlit);
         // REND-1.11: the world's batches, then each entity's.
-        for model in 0..self.models.len() {
+        for model in (0..self.models.len()).map(ModelIndex::new) {
             for (slot, polygons) in self.by_texture.iter().enumerate() {
                 let first = u32_of(mesh.indices.len());
                 for polygon in polygons.iter().filter(|p| p.model == model) {
@@ -656,7 +695,7 @@ impl<'p> MeshBuilder<'p> {
                 let count = u32_of(mesh.indices.len()).saturating_sub(first);
                 if count > 0 {
                     mesh.batches.push(Batch {
-                        texture: slot,
+                        texture: TextureIndex::new(slot),
                         surface: self.surfaces.get(slot).copied().unwrap_or(Surface::Lit),
                         first,
                         count,
@@ -673,8 +712,8 @@ impl<'p> MeshBuilder<'p> {
 #[derive(Clone, Debug)]
 struct Polygon {
     corners: Vec<[f32; 3]>,
-    /// Its model, an index into [`MapMesh::models`].
-    model: usize,
+    /// Its model.
+    model: ModelIndex,
     texinfo: Texinfo,
     size: [f32; 2],
     texturemins: [i16; 2],
@@ -1462,8 +1501,8 @@ fn sky_layers(texture: &qs_bsp::Texture<'_>, palette: &Palette) -> Option<[Image
 /// The texture `base` is drawn as at `time` seconds (REND-2.1): its frame for
 /// `(int)(time*10) % anim_total`, following `next` from the base through `animations`.
 #[must_use]
-pub fn frame(animations: &[Option<Animation>], base: usize, time: f32) -> usize {
-    let Some(Some(first)) = animations.get(base) else {
+pub fn frame(animations: &[Option<Animation>], base: TextureIndex, time: f32) -> TextureIndex {
+    let Some(Some(first)) = animations.get(base.get()) else {
         return base;
     };
     #[expect(
@@ -1476,7 +1515,7 @@ pub fn frame(animations: &[Option<Animation>], base: usize, time: f32) -> usize 
     let mut texture = base;
     // GLQuake stops on a cycle longer than 100 with "infinite cycle".
     for _ in 0..100 {
-        match animations.get(texture) {
+        match animations.get(texture.get()) {
             Some(Some(a)) if a.min > relative || a.max <= relative => texture = a.next,
             _ => return texture,
         }
@@ -1488,7 +1527,7 @@ pub fn frame(animations: &[Option<Animation>], base: usize, time: f32) -> usize 
 /// powers of two (`GL_ResampleTexture`), then each level the 2 by 2 average of the one above
 /// down to 1 by 1 (`GL_MipMap`), largest first.
 #[must_use]
-pub fn mip_levels(image: &Image) -> Vec<Image> {
+pub(crate) fn mip_levels(image: &Image) -> Vec<Image> {
     let (mut width, mut height) = (power_of_two(image.width), power_of_two(image.height));
     let mut scaled = resample(image, width, height);
     let mut levels = vec![Image {

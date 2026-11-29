@@ -215,7 +215,7 @@ fn a_face_with_no_texture_is_drawn_with_the_stand_in() {
     let mesh = build(&untextured, &samples(&[64]));
     let stand_in = mesh.textures.len() - 1;
     assert_eq!(mesh.batches.len(), 1);
-    assert_eq!(mesh.batches[0].texture, stand_in);
+    assert_eq!(mesh.batches[0].texture.get(), stand_in);
     assert_eq!(mesh.batches[0].count, 6);
     assert_eq!(mesh.vertices[2].texture, [2.0, 1.0]);
     let image = &mesh.textures[stand_in];
@@ -242,7 +242,7 @@ fn a_face_with_no_texture_is_full_bright() {
         assert_eq!(mesh.lightmap.height, 1, "no texels placed");
         assert!(mesh.vertices.iter().all(|v| v.light == [0.5 / 1024.0, 0.5]));
         assert_eq!(mesh.batches.len(), 1);
-        assert_eq!(mesh.batches[0].texture, mesh.textures.len() - 1);
+        assert_eq!(mesh.batches[0].texture.get(), mesh.textures.len() - 1);
         assert_eq!(mesh.batches[0].surface, Surface::Lit);
     }
 }
@@ -457,27 +457,27 @@ fn a_map_with_no_world_model_is_refused() {
 // following next from the base while the frame is outside min..max
 #[test]
 fn animated_textures_step_ten_times_a_second() {
-    use super::{Animation, frame};
+    use super::{Animation, TextureIndex, frame};
     // Three frames in a cycle: textures 0, 1 and 2.
     let cycle = |min, next| {
         Some(Animation {
             total: 3,
             min,
             max: min + 1,
-            next,
+            next: TextureIndex::new(next),
         })
     };
     let animations = [cycle(0, 1), cycle(1, 2), cycle(2, 0), None];
-    assert_eq!(frame(&animations, 0, 0.0), 0);
-    assert_eq!(frame(&animations, 0, 0.15), 1);
-    assert_eq!(frame(&animations, 0, 0.25), 2);
-    assert_eq!(frame(&animations, 0, 0.35), 0);
-    assert_eq!(frame(&animations, 1, 0.25), 2);
+    assert_eq!(frame(&animations, TextureIndex::new(0), 0.0).get(), 0);
+    assert_eq!(frame(&animations, TextureIndex::new(0), 0.15).get(), 1);
+    assert_eq!(frame(&animations, TextureIndex::new(0), 0.25).get(), 2);
+    assert_eq!(frame(&animations, TextureIndex::new(0), 0.35).get(), 0);
+    assert_eq!(frame(&animations, TextureIndex::new(1), 0.25).get(), 2);
     // A texture with no frames, one outside the list, and a broken cycle stay as they are.
-    assert_eq!(frame(&animations, 3, 0.25), 3);
-    assert_eq!(frame(&animations, 9, 0.25), 9);
+    assert_eq!(frame(&animations, TextureIndex::new(3), 0.25).get(), 3);
+    assert_eq!(frame(&animations, TextureIndex::new(9), 0.25).get(), 9);
     let broken = [cycle(0, 1), cycle(5, 1)];
-    assert_eq!(frame(&broken, 0, 0.15), 0);
+    assert_eq!(frame(&broken, TextureIndex::new(0), 0.15).get(), 0);
 }
 
 // spec REND-2.2: a turbulent face's texture coordinates are the raw dot products, without the
@@ -671,9 +671,12 @@ fn a_second_bsps_textures_follow_the_firsts() {
     let mesh = builder.finish();
     // REND-1.14: each BSP's textures, then its stand-in for a missing one.
     assert_eq!(mesh.textures.len(), 4);
-    assert_eq!(mesh.animations[2].unwrap().next, 2);
+    assert_eq!(mesh.animations[2].unwrap().next.get(), 2);
     assert_eq!(
-        mesh.batches.iter().map(|b| b.texture).collect::<Vec<_>>(),
+        mesh.batches
+            .iter()
+            .map(|b| b.texture.get())
+            .collect::<Vec<_>>(),
         [0, 2]
     );
 }
@@ -735,8 +738,8 @@ fn the_world_is_drawn_before_entities() {
     builder.add(&world, &[Placement::WORLD, lift]).unwrap();
     let mesh = builder.finish();
     assert_eq!(mesh.batches.len(), 2);
-    assert_eq!(mesh.batches[0].model, 0);
-    assert_eq!(mesh.batches[1].model, 1);
+    assert_eq!(mesh.batches[0].model.get(), 0);
+    assert_eq!(mesh.batches[1].model.get(), 1);
     assert!(mesh.batches[0].first < mesh.batches[1].first);
     assert_eq!(mesh.models[1].matrix()[3], [0.0, 0.0, 5.0, 1.0]);
 }

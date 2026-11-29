@@ -169,8 +169,16 @@ fn a_profile_compiles_vis_and_lights_the_map() {
     assert!(done.succeeded(), "{done:?}");
     assert_eq!(done.profile, "Ship");
     assert_eq!(done.tasks.len(), 4);
-    assert!(done.tasks.iter().all(|task| task.seconds >= 0.0));
-    assert!(done.seconds >= done.tasks.iter().map(|task| task.seconds).sum::<f64>() * 0.5);
+    assert!(done.tasks.iter().all(|task| task.seconds.get() >= 0.0));
+    assert!(
+        done.seconds.get()
+            >= done
+                .tasks
+                .iter()
+                .map(|task| task.seconds.get())
+                .sum::<f64>()
+                * 0.5
+    );
     assert_eq!(
         done.report.as_ref().map(|report| report.seal),
         Some(Seal::Sealed)

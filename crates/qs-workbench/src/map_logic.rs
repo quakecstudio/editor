@@ -30,11 +30,11 @@ pub const MAP_FIRE: &str = "map.fire";
 pub const MAP_LOGIC_ISSUES: &str = "map.logic_issues";
 
 /// The uses of one entity in one trace above which the chain comes back to it (FIRE-4.4).
-pub const FIRE_LOOP_USES: usize = 8;
+pub(crate) const FIRE_LOOP_USES: usize = 8;
 /// The most firings an entity is given to fire its targets (FIRE-4.5).
-pub const FIRE_COUNT_USES: usize = 16;
+pub(crate) const FIRE_COUNT_USES: usize = 16;
 /// The length of each trace `map.logic_issues` takes, in seconds (FIRE-4.1).
-pub const FIRE_ISSUE_SECONDS: Seconds = Seconds::new(5.0);
+pub(crate) const FIRE_ISSUE_SECONDS: Seconds = Seconds::new(5.0);
 /// The key an entity is fired by (MAP-8.8).
 const TARGETNAME: &[u8] = b"targetname";
 /// The key id's `SUB_UseTargets` removes entities by, rather than firing them (FIRE-4.3).
@@ -80,7 +80,7 @@ pub struct FireParams {
     pub by: FiredBy,
     /// The longest the trace runs, in simulated seconds: 10 when not given, 300 at most.
     #[serde(default)]
-    pub seconds: Option<f64>,
+    pub seconds: Option<Seconds>,
 }
 
 /// One of the four functions an entity is called by (FIRE-2.1).
@@ -268,7 +268,7 @@ pub struct MapFired {
     /// Why the trace ended.
     pub end: FireEnd,
     /// The simulated seconds the trace ran.
-    pub seconds: f64,
+    pub seconds: Seconds,
 }
 
 /// The parameters of `map.logic_issues`.
@@ -518,7 +518,7 @@ impl<'p, 'a> Stage<'p, 'a> {
                 },
                 TraceEnd::Error(message) => FireEnd::Error { message },
             },
-            seconds: trace.seconds,
+            seconds: Seconds::new(trace.seconds),
         }
     }
 }
@@ -661,7 +661,7 @@ impl Finder<'_, '_, '_> {
                         "{} is used {count} times in {} seconds once entity {} is fired: the \
                          chain comes back to it",
                         Self::named(entity, classname),
-                        trace.seconds.ceil(),
+                        trace.seconds.get().ceil(),
                         fired.get()
                     ),
                 });
@@ -792,7 +792,7 @@ impl<L: crate::Loader> Workbench<L> {
                 .ok_or(WorkbenchError::NotSpawned { entity })?;
             let options = FireOptions {
                 by: params.by.into(),
-                length: params.seconds.map_or(FIRE_SECONDS, Seconds::new),
+                length: params.seconds.unwrap_or(FIRE_SECONDS),
                 frametime: SCN_FRAMETIME,
             };
             let trace = stage

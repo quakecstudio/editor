@@ -319,7 +319,7 @@ or a saved game.
 | Piece | Where |
 | --- | --- |
 | id's function | `WinQuake/pr_edict.c`, `ED_NewString`, at [`bf4ac42`](https://github.com/id-Software/Quake/blob/bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake/pr_edict.c#L693-L717) |
-| The port | [`crates/qs-porting-example/src/lib.rs`](../crates/qs-porting-example/src/lib.rs): header with id's copyright line and the `Ported from` citation; `ed_new_string` |
+| The port | [`crates/qc-edict/src/new_string.rs`](../crates/qc-edict/src/new_string.rs): header with id's copyright line and the `Ported from` citation; `ed_new_string` |
 | The spec | [`docs/spec/example.md`](spec/example.md), section EXAMPLE-1, statements EXAMPLE-1.1 to EXAMPLE-1.7 |
 | The tests | Unit tests in the same file, one per statement, each starting `// spec EXAMPLE-1.n` |
 

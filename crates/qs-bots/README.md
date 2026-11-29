@@ -22,7 +22,7 @@ server stays id-exact.
   each it dropped, and each bot's move from its mind (BOT-9.1). `Bots` is a
   `qs_sim::scenario::Driver`, so a scenario plays its bots.
 - `Mind::decide(view, graph, weapons)`: one bot's move from what it sees (`View`): the foe it
-  fights (BOT-3), the goal it needs most weighed by the route's length (`item_need`,
-  `follow_need`, `choose`, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds
+  fights (BOT-3), the goal it needs most weighed by the route's length (`choose`, over
+  `item_need` and `follow_need` inside the crate, BOT-4), its aim at its skill (`Aim`, BOT-5), the weapon it holds
   (`Weapons`, id's by default, BOT-6), its moves along the route (BOT-7), and fire pressed in
   turn to respawn (BOT-3.3). Each bot's random numbers are its own (`BotRng`, BOT-8).

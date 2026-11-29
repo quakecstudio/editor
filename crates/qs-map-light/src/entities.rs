@@ -12,15 +12,15 @@ use qs_map_bsp::Dialect;
 use crate::{AXES, LightError, LightWarning, Vec3};
 
 /// `DEFAULTLIGHTLEVEL`: the light of a `light*` entity with none (LIGHT-2.2).
-pub const LIGHT_DEFAULT_LEVEL: i32 = 300;
+pub(crate) const LIGHT_DEFAULT_LEVEL: i32 = 300;
 /// The first style a named light is given (LIGHT-2.4).
-pub const LIGHT_FIRST_SWITCHED_STYLE: i32 = 32;
+pub(crate) const LIGHT_FIRST_SWITCHED_STYLE: i32 = 32;
 /// `lighttargets[32]`: how many names may be given styles (LIGHT-2.4).
-pub const LIGHT_MAX_SWITCHED: usize = 32;
+pub(crate) const LIGHT_MAX_SWITCHED: usize = 32;
 /// `MAX_MAP_ENTITIES` (LIGHT-1.6).
-pub const LIGHT_MAX_MAP_ENTITIES: usize = 1024;
+pub(crate) const LIGHT_MAX_MAP_ENTITIES: usize = 1024;
 /// `MAX_MAP_ENTSTRING` (LIGHT-1.6).
-pub const LIGHT_MAX_MAP_ENTSTRING: usize = 65_536;
+pub(crate) const LIGHT_MAX_MAP_ENTSTRING: usize = 65_536;
 /// The highest style a light may have (LIGHT-2.3).
 const MAX_STYLE: u32 = 254;
 /// The bytes of `light` a key must start with to set the light value (LIGHT-2.1).

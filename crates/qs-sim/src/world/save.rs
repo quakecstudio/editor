@@ -65,7 +65,7 @@ pub enum SaveError {
     Multiplayer,
     /// "Can't savegame with a dead player".
     DeadPlayer,
-    /// "Savegame is version <n>, not 5".
+    /// "Savegame is version `<n>`, not 5".
     Version(i32),
     /// The file ends before its header does.
     Truncated,
@@ -174,7 +174,7 @@ impl World {
         }
         let clients = &self.builtins.messages.clients;
         for (id, slot) in clients.iter() {
-            if slot.active && self.float_field(id.edict(), "health") <= 0.0 {
+            if slot.active && self.field(id.edict(), "health").as_f32() <= 0.0 {
                 return Err(SaveError::DeadPlayer);
             }
         }
@@ -425,11 +425,6 @@ impl World {
     /// The system field `name` of edict `n`.
     pub(crate) fn field(&self, n: usize, name: &str) -> Slot {
         self.slot_of(n, FieldOffset::new(field_slot(name)))
-    }
-
-    /// The system float field `name` of edict `n`.
-    fn float_field(&self, n: usize, name: &str) -> f32 {
-        self.field(n, name).as_f32()
     }
 
     /// The system global `name` as a float, 0 for one the progs does not have.

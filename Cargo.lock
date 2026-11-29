@@ -3443,6 +3443,7 @@ dependencies = [
  "qc-progs",
  "qc-types",
  "qc-vm",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3458,6 +3459,7 @@ dependencies = [
  "qc-sema",
  "qc-syntax",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3519,6 +3521,7 @@ version = "2026.11.5"
 dependencies = [
  "proptest",
  "qc-diag",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3527,6 +3530,7 @@ version = "2026.11.5"
 dependencies = [
  "proptest",
  "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3536,6 +3540,7 @@ dependencies = [
  "proptest",
  "qc-lexer",
  "qc-progs",
+ "qs-bytes",
  "qs-paths",
 ]
 
@@ -3545,6 +3550,7 @@ version = "2026.11.5"
 dependencies = [
  "proptest",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3570,6 +3576,7 @@ dependencies = [
  "qc-project",
  "qc-syntax",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3685,8 +3692,15 @@ name = "qs-bsp"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
  "qs-wad",
+]
+
+[[package]]
+name = "qs-bytes"
+version = "2026.11.5"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
@@ -3746,7 +3760,6 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-map",
- "qs-porting-example",
  "qs-sim",
 ]
 
@@ -3759,6 +3772,7 @@ dependencies = [
  "egui",
  "proptest",
  "qs-diff",
+ "qs-settings",
 ]
 
 [[package]]
@@ -3836,6 +3850,7 @@ name = "qs-layout"
 version = "2026.11.5"
 dependencies = [
  "qs-commands",
+ "qs-units",
  "schemars",
  "serde",
  "serde_json",
@@ -3856,6 +3871,7 @@ name = "qs-map"
 version = "2026.11.5"
 dependencies = [
  "proptest",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3944,7 +3960,7 @@ version = "2026.11.5"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3965,7 +3981,7 @@ name = "qs-pak"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3974,10 +3990,6 @@ version = "2026.11.5"
 dependencies = [
  "serde_json",
 ]
-
-[[package]]
-name = "qs-porting-example"
-version = "2026.11.5"
 
 [[package]]
 name = "qs-render"
@@ -3991,6 +4003,7 @@ dependencies = [
  "qs-bsp",
  "qs-client",
  "qs-mdl",
+ "qs-units",
  "qs-wad",
 ]
 
@@ -4020,8 +4033,9 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bsp",
+ "qs-bytes",
  "qs-mdl",
- "qs-porting-example",
+ "qs-units",
  "qs-vfs",
  "serde",
 ]
@@ -4082,6 +4096,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qs-units"
+version = "2026.11.5"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "qs-update"
 version = "2026.11.5"
 dependencies = [
@@ -4097,8 +4120,8 @@ version = "2026.11.5"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
- "qc-progs",
  "qs-bsp",
+ "qs-bytes",
  "qs-map",
  "qs-mdl",
  "qs-pak",
@@ -4111,7 +4134,7 @@ name = "qs-wad"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -4119,7 +4142,7 @@ name = "qs-wav"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -4161,6 +4184,7 @@ dependencies = [
  "qs-pak",
  "qs-paths",
  "qs-sim",
+ "qs-units",
  "qs-vfs",
  "qs-wad",
  "regex-lite",
@@ -6376,6 +6400,7 @@ dependencies = [
  "qc-types",
  "qs-agent",
  "qs-bsp",
+ "qs-bytes",
  "qs-commands",
  "qs-engine",
  "qs-install",

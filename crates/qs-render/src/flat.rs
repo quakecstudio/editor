@@ -7,7 +7,9 @@
 //! renderer.
 
 use crate::look::Look;
-use crate::mesh::{Batch, Image, Lightmaps, MapMesh, Placement, Surface, Vertex, u32_of};
+use crate::mesh::{
+    Batch, Image, Lightmaps, MapMesh, ModelIndex, Placement, Surface, TextureIndex, Vertex, u32_of,
+};
 use crate::{CHANNEL_MAX, RGBA_BYTES};
 
 /// How brightly a face is drawn, as a share of full light out of [`Shade::FULL`].
@@ -39,7 +41,7 @@ pub struct FlatFace {
     /// Each corner and its texture coordinates.
     pub corners: Vec<([f32; 3], [f32; 2])>,
     /// The texture, an index into the textures the mesh is made with.
-    pub texture: usize,
+    pub texture: TextureIndex,
     /// How brightly it is drawn.
     pub shade: Shade,
 }
@@ -87,7 +89,7 @@ impl MapMesh {
         };
         let mut bounds: Option<([f32; 3], [f32; 3])> = None;
         let span = f32_of(width);
-        for texture in 0..mesh.textures.len() {
+        for texture in (0..mesh.textures.len()).map(TextureIndex::new) {
             let first = u32_of(mesh.indices.len());
             for face in faces
                 .iter()
@@ -125,7 +127,7 @@ impl MapMesh {
                     surface: Surface::Lit,
                     first,
                     count,
-                    model: 0,
+                    model: ModelIndex::WORLD,
                 });
             }
         }

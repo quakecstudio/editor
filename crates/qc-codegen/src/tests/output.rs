@@ -5,11 +5,11 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use qc_progs::crc::crc_block;
 use qc_progs::opcode::Opcode;
 use qc_progs::{Def, Function, ProgsFile, Statement};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Slot;
+use qs_bytes::crc::crc_block;
 
 use super::{compile_files, compile_source, global, progs, string};
 use crate::write::{needs_fte32, wrap_short_operands};

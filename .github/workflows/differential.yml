@@ -62,7 +62,7 @@ jobs:
       - name: Name the compiler differentials' inputs
         id: key
         env:
-          INPUTS: ${{ hashFiles('crates/qc-*/**', 'crates/qs-differential/**', 'crates/qs-sim/**', 'crates/qs-bsp/**', 'crates/qs-map/**', 'crates/qs-mdl/**', 'crates/qs-pak/**', 'crates/qs-vfs/**', 'crates/qs-wad/**', 'crates/qs-paths/**', 'crates/qs-porting-example/**', 'xtask/**', 'oracles/**', 'corpus/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain.toml', '.github/workflows/differential.yml') }}
+          INPUTS: ${{ hashFiles('crates/qc-*/**', 'crates/qs-differential/**', 'crates/qs-sim/**', 'crates/qs-bsp/**', 'crates/qs-map/**', 'crates/qs-mdl/**', 'crates/qs-pak/**', 'crates/qs-vfs/**', 'crates/qs-wad/**', 'crates/qs-paths/**', 'crates/qs-bytes/**', 'crates/qs-units/**', 'xtask/**', 'oracles/**', 'corpus/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain.toml', '.github/workflows/differential.yml') }}
         run: echo "key=compiler-diff-passed-$INPUTS" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6.1.0
         id: passed

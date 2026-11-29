@@ -17,7 +17,7 @@ use crate::schemas::SCHEMAS;
 pub const BRIDGE_PROTOCOL_VERSION: (u32, u32) = (1, 4);
 
 /// Every command, and whether a capability flags it (BRIDGE-2.10, BRIDGE-4.9).
-pub const BRIDGE_COMMANDS: [(&str, bool); 20] = [
+pub(crate) const BRIDGE_COMMANDS: [(&str, bool); 20] = [
     ("initialize", false),
     ("shutdown", false),
     ("inspect", false),

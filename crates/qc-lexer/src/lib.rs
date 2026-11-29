@@ -599,7 +599,7 @@ fn f64_to_i64(value: f64) -> i64 {
 fn c_atoi(text: &[u8]) -> i32 {
     let mut at = text
         .iter()
-        .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
+        .take_while(|&&b| qs_bytes::is_c_space(b))
         .count();
     let negative = match text.get(at) {
         Some(b'-') => {

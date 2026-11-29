@@ -88,7 +88,7 @@ impl From<ClientError> for ScenarioRunError {
 /// Where screenshot `name` of the scenario at `scenario` is written: beside it, as
 /// `<scenario>-<name>.png` (SCN-2.6).
 #[must_use]
-pub fn image_path(scenario: &Path, name: &str) -> PathBuf {
+pub(crate) fn image_path(scenario: &Path, name: &str) -> PathBuf {
     let stem = scenario
         .file_stem()
         .map_or_else(|| "scenario".into(), |stem| stem.to_string_lossy());

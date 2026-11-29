@@ -313,7 +313,7 @@ impl World {
 
     /// Moves the player as [`World::move_player`] does to the place nearest `origin` where
     /// its box is in nothing solid, the world's or an entity's, as `SV_TestEntityPosition`
-    /// finds it (WORLD-7.6): `origin` itself, else a unit at a time up to [`ROOM_SEARCH`]
+    /// finds it (WORLD-7.6): `origin` itself, else a unit at a time up to `ROOM_SEARCH`
     /// above and then below it, the nearer first and above before below. The place it was
     /// moved to. Implements BRIDGE-4.19.
     ///
@@ -392,7 +392,7 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Frame`] when the trace stops the engine (`Sys_Error`).
+    /// `WorldError::Frame` when the trace stops the engine (`Sys_Error`).
     pub fn trace_line(
         &mut self,
         progs: &Progs<'_>,
@@ -407,7 +407,7 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Frame`] when the trace stops the engine (`Sys_Error`).
+    /// `WorldError::Frame` when the trace stops the engine (`Sys_Error`).
     pub fn trace_line_past(
         &mut self,
         progs: &Progs<'_>,

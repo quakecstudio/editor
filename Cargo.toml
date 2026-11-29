@@ -215,6 +215,7 @@ qc-types = { path = "crates/qc-types" }
 qc-vm = { path = "crates/qc-vm" }
 qs-bots = { path = "crates/qs-bots" }
 qs-bsp = { path = "crates/qs-bsp" }
+qs-bytes = { path = "crates/qs-bytes" }
 qs-checkpoint = { path = "crates/qs-checkpoint" }
 qs-agent = { path = "crates/qs-agent" }
 qs-commands = { path = "crates/qs-commands" }
@@ -234,10 +235,10 @@ qs-map-edit = { path = "crates/qs-map-edit" }
 qs-mdl = { path = "crates/qs-mdl" }
 qs-pak = { path = "crates/qs-pak" }
 qs-paths = { path = "crates/qs-paths" }
-qs-porting-example = { path = "crates/qs-porting-example" }
 qs-render = { path = "crates/qs-render" }
 qs-settings = { path = "crates/qs-settings" }
 qs-templates = { path = "crates/qs-templates" }
+qs-units = { path = "crates/qs-units" }
 qs-update = { path = "crates/qs-update" }
 qs-bridge = { path = "crates/qs-bridge" }
 qs-client = { path = "crates/qs-client" }

@@ -53,7 +53,7 @@ const TRIANGLE_CORNERS: usize = 3;
 /// `R_InitParticleTexture`: the 8 by 8 texture, white with `dottexture` as its alpha; the
 /// table is read `dottexture[x][y]` into `data[y][x]`, so it is transposed.
 #[must_use]
-pub fn particle_texture() -> Image {
+pub(crate) fn particle_texture() -> Image {
     let mut rgba = Vec::with_capacity(DOT_SIDE * DOT_SIDE * RGBA_BYTES);
     for y in 0..DOT_SIDE {
         for x in 0..DOT_SIDE {
@@ -76,7 +76,7 @@ pub fn particle_texture() -> Image {
 /// `R_DrawParticles`' triangles for `particles` seen from `eye`, each in its palette colour
 /// (PART-3.2).
 #[must_use]
-pub fn particle_triangles(
+pub(crate) fn particle_triangles(
     particles: &[SceneParticle],
     palette: &Palette,
     eye: &Eye,

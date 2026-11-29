@@ -17,7 +17,7 @@ pub fn recent_path(data_dir: &Path) -> PathBuf {
 const RECENT_FILE: &str = "recent-projects.json";
 
 /// How many projects the list keeps.
-pub const RECENT_LIMIT: usize = 10;
+pub(crate) const RECENT_LIMIT: usize = 10;
 
 /// The project directories opened most recently, the latest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ impl RecentProjects {
         &self.projects
     }
 
-    /// Puts `project` first, once, keeping at most [`RECENT_LIMIT`]; `true` when the list
+    /// Puts `project` first, once, keeping at most `RECENT_LIMIT`; `true` when the list
     /// changed.
     pub fn opened(&mut self, project: &Path) -> bool {
         if self.projects.first().is_some_and(|first| first == project) {

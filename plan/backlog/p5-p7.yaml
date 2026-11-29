@@ -3609,3 +3609,29 @@ groups:
     - 'A test: `map.play_from_here` in deathmatch with three bots spawns the player and the bots'
     verify:
     - cargo nextest run -p qs-workbench
+  - key: L-89
+    title: Fix the findings of the boundaries and CONV-17 audit
+    labels:
+    - repo
+    - area:process
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    - ARCH-1
+    depends: []
+    summary: |
+      The audit of 2026-11-28 read every shipped crate against CONV-17 and the crate boundary rules. This issue lands the report and fixes its cut list, F1 to F14, in one PR. F15, the entries already in docs/audits/conv-17-baseline.tsv, stays out.
+    deliverable:
+    - 'docs/audits/boundaries-and-conv-17.md: the audit, with what was done for each finding'
+    - 'F1, F2, F13: `ed_new_string` out of qs-porting-example, the byte reader and CRC out of qc-progs, the README gaps closed'
+    - 'F5: one definition of `Degrees`, `BreakpointId`, `KeyMode`, `FaceId`, the `Plane` of qs-bsp and qs-sim, C `isspace` and the search options, each in the lowest crate that needs it; the four copied function bodies written once'
+    - 'F3, F4, F12, F14: public items no other crate names narrowed to `pub(crate)` or removed, and a public-surface policy stated for each crate added since P2-154'
+    - 'F6 to F11: the bool fields, `BoxError`, the `&''static str` errors, the raw-integer IDs, the unit floats and the single-use helpers the audit lists, each changed or accepted with its reason in the report'
+    acceptance:
+    - 'Behaviour is unchanged: every test passes as before, with no test changed but where a signature it calls changed'
+    - 'docs/audits/conv-17-baseline.tsv only shrinks, and cargo xtask conventions and cargo xtask layers pass'
+    - 'No shipped crate depends on qs-porting-example, and no format crate depends on qc-progs for bytes or CRC alone'
+    - 'Each finding F1 to F14 in the report is marked fixed, or accepted with its reason'
+    verify:
+    - 'cargo xtask ci; make docs-build; the report''s cut list checked off against the diff'

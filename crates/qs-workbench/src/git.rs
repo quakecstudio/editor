@@ -46,11 +46,11 @@ pub const GIT_RESOLVE: &str = "git.resolve";
 pub const GIT_HEAD_TEXT: &str = "git.head_text";
 
 /// How many commits `git.log` lists when no limit is given.
-pub const LOG_LIMIT: usize = 100;
+pub(crate) const LOG_LIMIT: usize = 100;
 
 /// Why a `git.*` command failed.
 #[derive(Debug)]
-pub enum GitCommandError {
+pub(crate) enum GitCommandError {
     /// No project is open.
     NoProject,
     /// The project is not in a git repository.
@@ -655,7 +655,7 @@ git_command!(
 /// # Errors
 ///
 /// [`RegisterError`] when an id is already registered.
-pub fn register_git<C: HasWorkbench + 'static>(
+pub(crate) fn register_git<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(StatusCommand)?;

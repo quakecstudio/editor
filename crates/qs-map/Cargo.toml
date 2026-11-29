@@ -8,6 +8,9 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+qs-bytes = { workspace = true }
+
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
 

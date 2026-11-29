@@ -7,16 +7,16 @@
 //! from the eye through the pointer and take the nearest surface it hits, as here. Each model
 //! is placed by its current matrix, so a door is picked where it is drawn.
 
-use crate::mesh::{MapMesh, Vertex};
+use crate::mesh::{MapMesh, ModelIndex, TextureIndex, Vertex};
 use crate::vector::{add, cross, dot, scale, sub};
 
 /// What a ray hit first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
-    /// The model hit, an index into [`MapMesh::models`]: 0 for the world.
-    pub model: usize,
-    /// The texture of the surface hit, an index into [`MapMesh::textures`].
-    pub texture: usize,
+    /// The model hit.
+    pub model: ModelIndex,
+    /// The texture of the surface hit.
+    pub texture: TextureIndex,
     /// The first index of the triangle hit, into [`MapMesh::indices`].
     pub triangle: usize,
     /// How far along the ray it was, in map units.
@@ -28,7 +28,7 @@ pub struct Hit {
 impl MapMesh {
     /// The nearest triangle the ray from `origin` along `direction` hits from either side,
     /// each model placed by `placements`' matrix, the world's first, as
-    /// [`crate::MapRenderer::set_placements`] draws them; a model with no matrix there by its
+    /// `crate::MapRenderer::set_placements` draws them; a model with no matrix there by its
     /// placement when the mesh was built. `None` when it hits nothing.
     #[must_use]
     pub fn pick(
@@ -40,9 +40,9 @@ impl MapMesh {
         let mut best: Option<Hit> = None;
         for batch in &self.batches {
             let Some(matrix) = placements
-                .get(batch.model)
+                .get(batch.model.get())
                 .copied()
-                .or_else(|| self.models.get(batch.model).map(|p| p.matrix()))
+                .or_else(|| self.models.get(batch.model.get()).map(|p| p.matrix()))
             else {
                 continue;
             };

@@ -6,11 +6,11 @@
 use std::io::{self, BufRead, Write};
 
 /// The one content type a header may name (BRIDGE-1.2).
-pub const BRIDGE_CONTENT_TYPE: &str = "application/vscode-jsonrpc; charset=utf-8";
+pub(crate) const BRIDGE_CONTENT_TYPE: &str = "application/vscode-jsonrpc; charset=utf-8";
 
 /// The longest content a frame may carry, 64 MiB: a screenshot's PNG in base64 is far below
 /// it, and a larger length is refused before anything is allocated.
-pub const BRIDGE_MAX_CONTENT: usize = 64 * 1024 * 1024;
+pub(crate) const BRIDGE_MAX_CONTENT: usize = 64 * 1024 * 1024;
 
 /// Why a frame could not be read; the connection is then closed (BRIDGE-1.2).
 #[derive(Debug)]
@@ -20,9 +20,9 @@ pub enum FrameError {
     /// A header line is not `Name: value` in ASCII, or `Content-Length` is missing or no
     /// number.
     Header(String),
-    /// A `Content-Type` other than [`BRIDGE_CONTENT_TYPE`].
+    /// A `Content-Type` other than `BRIDGE_CONTENT_TYPE`.
     ContentType(String),
-    /// A `Content-Length` past [`BRIDGE_MAX_CONTENT`].
+    /// A `Content-Length` past `BRIDGE_MAX_CONTENT`.
     TooLarge(usize),
 }
 

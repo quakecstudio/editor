@@ -18,7 +18,7 @@ use crate::{GameMode, GameOptions};
 
 /// The players a deathmatch map is checked for when deathmatch is not the game chosen: four
 /// (START-3.1).
-pub const DEATHMATCH_PLAYERS: usize = 4;
+pub(crate) const DEATHMATCH_PLAYERS: usize = 4;
 
 /// The player's box, `VEC_HULL_MIN` and `VEC_HULL_MAX` in id1's `defs.qc` (START-1.3).
 const HULL_MIN: [f64; 3] = [-16.0, -16.0, -24.0];
@@ -439,7 +439,7 @@ impl GameOptions {
     /// the players and bots, no coop start in coop, a start in solid, and two starts close
     /// enough to telefrag; each with a quick fix where one puts it right.
     #[must_use]
-    pub fn start_problems(self, map: &MapFile) -> Vec<EntityProblem> {
+    pub(crate) fn start_problems(self, map: &MapFile) -> Vec<EntityProblem> {
         let found = Starts::of(map);
         let mut problems: Vec<EntityProblem> = self.deathmatch_count(&found).into_iter().collect();
         problems.extend(self.coop_start(&found));

@@ -21,7 +21,7 @@ use qs_map_edit::textures::TextureSources;
 use qs_map_edit::{EntityIndex, MapDocument, MapRevision};
 use qs_render::{
     AliasDraw, AliasEntity, AliasModel, Camera, EditorCallback, EntityPass, Extras, FlatFace,
-    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, View,
+    Image, Look, MapMesh, MeshBuilder, ModelFrame, Placement, Shade, TextureIndex, View,
 };
 use qs_wad::texture::Palette;
 
@@ -283,7 +283,7 @@ impl FaceShape {
         }
         Some(FlatFace {
             corners,
-            texture: slot,
+            texture: TextureIndex::new(slot),
             shade: shade_of(self.plane.0),
         })
     }

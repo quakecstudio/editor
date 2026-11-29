@@ -2,7 +2,7 @@
 
 //! The little-endian reads and the file cursor the alias model and sprite readers share.
 
-pub(crate) use qc_progs::bytes::read_array;
+pub(crate) use qs_bytes::read_array;
 
 /// The signed little-endian 32-bit integer at `offset`, or `None` past the end of `bytes`.
 pub(crate) fn le_i32(bytes: &[u8], offset: usize) -> Option<i32> {

@@ -3,7 +3,7 @@
 //! `file` URIs to paths and back.
 //!
 //! LSP 3.18, "URI": "URI's are transferred as strings. The URI's format is defined in
-//! https://tools.ietf.org/html/rfc3986", and "some clients (such as VS Code) may encode colons in
+//! <https://tools.ietf.org/html/rfc3986>", and "some clients (such as VS Code) may encode colons in
 //! drive letters while others do not ... Clients and servers should not assume that each other
 //! are encoding the same way" (`specs/lsp/3.18/includes/types/uri.md`). So a URI is decoded
 //! whatever it encodes, and the server writes its own the one way: `file://`, then the path
@@ -14,7 +14,7 @@
 //! vscode-uri's `URI.file` says "check for authority as used in UNC shares" and takes the host
 //! from `\\host\share\...`, and its `uriToFsPath` reads it back ("unc path:
 //! file://shares/c$/far/boo"), fetched 2026-11-04 from
-//! https://raw.githubusercontent.com/microsoft/vscode-uri/main/src/uri.ts. RFC 8089, Appendix
+//! <https://raw.githubusercontent.com/microsoft/vscode-uri/main/src/uri.ts>. RFC 8089, Appendix
 //! E.3.1 (non-normative), maps "\\host.example.com\Share\path\to\file.txt" to
 //! "file://host.example.com/Share/path/to/file.txt" the same way.
 

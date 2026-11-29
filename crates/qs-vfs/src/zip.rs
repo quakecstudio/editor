@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
 
 use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_with_limit};
-use qc_progs::bytes::read_array;
+use qs_bytes::read_array;
 
 /// Why a zip, or a member of it, could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -9,6 +9,7 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use qs_map_edit::{EntityIndex, MapRevision};
+use qs_sim::scenario::Seconds;
 use qs_workbench::map_logic::{
     CallbackKind, Edict, FireEnd, Fired, FiredEvent, LogicIssue, LogicIssues, LogicKind, MapFired,
 };
@@ -53,7 +54,7 @@ fn trace() -> MapFired {
             },
         ],
         end: FireEnd::Quiet,
-        seconds: 0.5,
+        seconds: Seconds::new(0.5),
     }
 }
 

@@ -38,8 +38,8 @@ pub use brushes::{
     MAP_BRUSH_MERGE, MAP_BRUSH_MOVE, MAP_BRUSH_SUBTRACT, MAP_BRUSH_TEXTURE, MAP_BRUSH_VERTEX,
 };
 pub use build::{
-    BuildPassageParams, BuildRoomParams, BuildTextures, DoorwayBuilt, Lighting, MAP_BUILD_PASSAGE,
-    MAP_BUILD_ROOM, PassageBuilt, PassageDoor, RoomBuilt, RoomKind, RoomSide, TopShape,
+    BuildPassageParams, BuildRoomParams, BuildTextures, DoorwayBuilt, Lighting, PassageBuilt,
+    PassageDoor, RoomBuilt, RoomKind, RoomSide, TopShape,
 };
 pub use classes::{ClassInfo, FlagInfo, KeyChoice, KeyInfo};
 pub use containers::{
@@ -57,10 +57,12 @@ pub use game_files::{FileOrigin, GameFile, GameFileKind, GameFilesParams, MAP_GA
 pub use generate::{
     FormMade, GenerateParams, LevelSize, LockMade, MAP_GENERATE, MapGenerated, RoomMade,
 };
+#[cfg(test)]
+pub(crate) use groups::MAP_EXPORT;
 pub use groups::{
-    EntityListParams, ExportParams, LAYER_KEY, LayerId, LayerInfo, LayerOption, MAP_EXPORT,
-    MAP_HIDE, MAP_ISOLATE, MAP_LAYERS, MAP_LOCK, MAP_SET_LAYER, MAP_SHOW_ALL, MAP_UNLOCK_ALL,
-    SetLayerParams, Switch,
+    EntityListParams, ExportParams, LAYER_KEY, LayerId, LayerInfo, LayerOption, MAP_HIDE,
+    MAP_ISOLATE, MAP_LAYERS, MAP_LOCK, MAP_SET_LAYER, MAP_SHOW_ALL, MAP_UNLOCK_ALL, SetLayerParams,
+    Switch,
 };
 pub use inspect::{EntityInfo, InspectParams, MapInspected, RoomInfo, RoomShape};
 pub use issues::{
@@ -72,7 +74,7 @@ pub use live::LiveChange;
 pub use outline::{MAP_MOVE_TO, MAP_OUTLINE, MoveToParams, OutlineParams, OutlineRow, RowKind};
 pub use prefabs::{
     Copied, CopyParams, MAP_COPY, MAP_PASTE, MAP_PLACE_PREFAB, MAP_PREFABS, MAP_SAVE_PREFAB,
-    PREFAB_FOLDER, PasteParams, PlacePrefabParams, Prefab, PrefabSaved, Prefabs, SavePrefabParams,
+    PasteParams, PlacePrefabParams, Prefab, PrefabSaved, Prefabs, SavePrefabParams,
 };
 pub use report::{BspLump, LumpCounts, MapReport, Seal, Written};
 pub use review::{
@@ -128,7 +130,7 @@ const UP: [f64; 3] = [0.0, -1.0, 0.0];
 const DOWN: [f64; 3] = [0.0, -2.0, 0.0];
 
 /// The extension of a map's source file.
-pub const MAP_EXTENSION: &str = "map";
+pub(crate) const MAP_EXTENSION: &str = "map";
 /// The extension of a compiled map, whose entities `map.open` reads when it has no source.
 pub const BSP_EXTENSION: &str = "bsp";
 
@@ -145,7 +147,7 @@ pub fn opens_in_map_editor(path: &Path) -> bool {
 /// The id of `map.open`.
 pub const MAP_OPEN: &str = "map.open";
 /// The id of `map.new`.
-pub const MAP_NEW: &str = "map.new";
+pub(crate) const MAP_NEW: &str = "map.new";
 /// The id of `map.select`.
 pub const MAP_SELECT: &str = "map.select";
 /// The id of `map.place_entity`.
@@ -153,7 +155,7 @@ pub const MAP_PLACE: &str = "map.place_entity";
 /// The id of `map.move_entity`.
 pub const MAP_MOVE: &str = "map.move_entity";
 /// The id of `map.rotate_entity`.
-pub const MAP_ROTATE: &str = "map.rotate_entity";
+pub(crate) const MAP_ROTATE: &str = "map.rotate_entity";
 /// The id of `map.delete_entity`.
 pub const MAP_DELETE: &str = "map.delete_entity";
 /// The id of `map.set_key`.
@@ -165,11 +167,11 @@ pub const MAP_ENTITY: &str = "map.read_entity";
 /// The id of `map.duplicate_entity`.
 pub const MAP_DUPLICATE: &str = "map.duplicate_entity";
 /// The id of `map.list_entities`.
-pub const MAP_INSPECT: &str = "map.list_entities";
+pub(crate) const MAP_INSPECT: &str = "map.list_entities";
 /// The id of `map.brushes`.
 pub const MAP_BRUSHES: &str = "map.brushes";
 /// The id of `map.summary`.
-pub const MAP_SUMMARY: &str = "map.summary";
+pub(crate) const MAP_SUMMARY: &str = "map.summary";
 /// The id of `map.save`.
 pub const MAP_SAVE: &str = "map.save";
 
@@ -543,7 +545,7 @@ const WORLD_CLASSNAME: &str = "worldspawn";
 /// The parameters of `map.new`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MapNewParams {
+pub(crate) struct MapNewParams {
     /// The `.map` file to make, in the open project; one that is there already is refused.
     pub path: PathBuf,
     /// The world's keys and values, in order, such as `wad`; its classname is its own.
@@ -553,7 +555,7 @@ pub struct MapNewParams {
 
 /// What `map.open` and `map.new` answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MapOpened {
+pub(crate) struct MapOpened {
     /// The map.
     pub path: PathBuf,
     /// Its entities.
@@ -594,7 +596,7 @@ pub struct MoveParams {
 /// The parameters of `map.rotate_entity`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RotateParams {
+pub(crate) struct RotateParams {
     /// The entity, a point entity.
     pub entity: EntityIndex,
     /// Degrees to turn it about the vertical axis, counter-clockwise seen from above.
@@ -654,7 +656,7 @@ pub struct MapSaved {
 
 /// What an edit answers: the entity it placed or changed, when there is one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MapEdited {
+pub(crate) struct MapEdited {
     /// The entity, by its place in the file.
     pub entity: Option<EntityIndex>,
 }
@@ -831,7 +833,7 @@ impl MapStore {
     /// engine reads in its place is beside the BSP, [`MapEditError::ChangedOnDisk`] when
     /// another program changed the map's file since it was read or saved (P5-17), and
     /// [`MapEditError::Save`] when the file cannot be written.
-    pub fn save_map(&mut self, how: BspSave) -> Result<PathBuf, MapEditError> {
+    pub(crate) fn save_map(&mut self, how: BspSave) -> Result<PathBuf, MapEditError> {
         let document = self.map_mut()?;
         let text = document.file.to_bytes();
         let ent = document.ent_override();
@@ -900,7 +902,7 @@ impl MapStore {
 ///
 /// [`MapEditError::NoMap`] with no map open and [`MapEditError::NoEntity`] for an entity it
 /// does not have.
-pub fn entity_keys<C: HasMap>(
+pub(crate) fn entity_keys<C: HasMap>(
     context: &mut C,
     entity: EntityIndex,
 ) -> Result<EntityKeys, MapEditError> {

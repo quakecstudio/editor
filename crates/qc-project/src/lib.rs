@@ -127,7 +127,7 @@ impl ModuleKind {
 
     /// The output file name of this kind (PRJ-3.2).
     #[must_use]
-    pub const fn output_file(self) -> &'static str {
+    pub(crate) const fn output_file(self) -> &'static str {
         match self {
             Self::Ssqc => PRJ_SSQC_OUTPUT,
             Self::Csqc => PRJ_CSQC_OUTPUT,

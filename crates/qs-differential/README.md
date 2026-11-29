@@ -16,8 +16,7 @@ all the same (no panics, every value checked), because the differential suite is
 ## Layer
 
 Tests. It builds on the L1 crates (`qc-vm`, `qc-edict`, `qc-builtins`, `qc-trace`), the L0
-formats below them (`qc-progs`, `qc-types`) and the L1 porting example
-(`qs-porting-example`, for the EXAMPLE-1 string escapes EDICT-8.2 reuses); its tests also
+formats below them (`qc-progs`, `qc-types`); its tests also
 compile programs with the L4 `qc-codegen` and the L3 `qc-sema` (dev-dependencies). No workspace crate
 depends on it (`layers.toml`); outside the workspace, the `qc_vm` fuzz target
 (`fuzz/fuzz_targets/qc_vm.rs`) uses `qs_differential::generate`, `run_scenario` and `compare`.

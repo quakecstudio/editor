@@ -20,11 +20,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use qc_progs::crc::crc_block;
 use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Progs, ProgsFile, Statement, write};
 use qc_trace::{Changes, Header, Record, Step, Trace, decode, encode};
 use qc_types::Slot;
+use qs_bytes::crc::crc_block;
 
 use super::Oracles;
 

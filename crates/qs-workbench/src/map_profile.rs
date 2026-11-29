@@ -5,10 +5,11 @@
 //! tools and launch an engine. A task's paths are written with expressions, `${MAP_DIR}` and
 //! the others of [`Variable`], expanded for the open map when the profile runs.
 //!
-//! Two profiles are built in, [`FULL_PROFILE`] and [`FAST_PROFILE`]; a project adds its own in
-//! [`PROFILES_FILE`] at its root, a TOML file of `[[profile]]` tables, each a `name` and its
+//! Two profiles are built in, [`FULL_PROFILE`] and `FAST_PROFILE`; a project adds its own in
+//! `PROFILES_FILE` at its root, a TOML file of `[[profile]]` tables, each a `name` and its
 //! `tasks`. A project's profile of a built-in's name replaces it.
 
+use qs_units::Seconds;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -33,11 +34,11 @@ pub const MAP_RUN_PROFILE: &str = "map.run_profile";
 /// The id of `map.choose_profile`.
 pub const MAP_CHOOSE_PROFILE: &str = "map.choose_profile";
 /// The file at a project's root that holds its compile profiles.
-pub const PROFILES_FILE: &str = "compile-profiles.toml";
+pub(crate) const PROFILES_FILE: &str = "compile-profiles.toml";
 /// The built-in profile that compiles with vis and full light, then plays.
 pub const FULL_PROFILE: &str = "Full";
 /// The built-in profile that compiles with fast vis and fast light, then plays.
-pub const FAST_PROFILE: &str = "Fast";
+pub(crate) const FAST_PROFILE: &str = "Fast";
 
 /// How much work vis does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -204,7 +205,7 @@ pub struct Profile {
 impl Profile {
     /// The profiles every project has.
     #[must_use]
-    pub fn built_in() -> Vec<Self> {
+    pub(crate) fn built_in() -> Vec<Self> {
         vec![
             Self {
                 name: FULL_PROFILE.to_owned(),
@@ -288,7 +289,7 @@ impl Variable {
 
 /// The values of the [`Variable`]s for one map.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Expansions {
+pub(crate) struct Expansions {
     map: PathBuf,
     project: Option<PathBuf>,
     game: Option<PathBuf>,
@@ -297,7 +298,7 @@ pub struct Expansions {
 impl Expansions {
     /// The values for the map at `map`, in the project at `project` and the game at `game`.
     #[must_use]
-    pub const fn new(map: PathBuf, project: Option<PathBuf>, game: Option<PathBuf>) -> Self {
+    pub(crate) const fn new(map: PathBuf, project: Option<PathBuf>, game: Option<PathBuf>) -> Self {
         Self { map, project, game }
     }
 
@@ -308,13 +309,13 @@ impl Expansions {
 
     /// The BSP the map compiles to.
     #[must_use]
-    pub fn bsp(&self) -> PathBuf {
+    pub(crate) fn bsp(&self) -> PathBuf {
         self.map.with_extension("bsp")
     }
 
     /// The value of `variable`; `None` for a project or a game there is none of.
     #[must_use]
-    pub fn value(&self, variable: Variable) -> Option<String> {
+    pub(crate) fn value(&self, variable: Variable) -> Option<String> {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         match variable {
             Variable::Map => Some(text(&self.map)),
@@ -336,7 +337,7 @@ impl Expansions {
     ///
     /// [`ExpandError`] for a name no variable has, a variable with no value, or a `${` with no
     /// `}`.
-    pub fn expand(&self, text: &str) -> Result<String, ExpandError> {
+    pub(crate) fn expand(&self, text: &str) -> Result<String, ExpandError> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(start) = rest.find("${") {
@@ -397,7 +398,7 @@ impl std::error::Error for ExpandError {}
 
 /// Why a task stopped its profile.
 #[derive(Debug)]
-pub enum TaskError {
+pub(crate) enum TaskError {
     /// Compiling, lighting or reading the map failed.
     Workbench(WorkbenchError),
     /// Building the project or starting the game failed.
@@ -521,7 +522,7 @@ pub struct TaskRun {
     /// The task.
     pub task: Task,
     /// How long it took, in seconds.
-    pub seconds: f64,
+    pub seconds: Seconds,
     /// How it ended.
     #[serde(flatten)]
     pub result: TaskResult,
@@ -535,7 +536,7 @@ pub struct ProfileRun {
     /// The tasks run.
     pub tasks: Vec<TaskRun>,
     /// How long the whole profile took, in seconds.
-    pub seconds: f64,
+    pub seconds: Seconds,
     /// What compiling the map found, when a `bsp` task ran.
     pub report: Option<MapReport>,
 }
@@ -890,7 +891,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
         let mut run = ProfileRun {
             profile: profile.name,
             tasks: Vec::new(),
-            seconds: 0.0,
+            seconds: Seconds::default(),
             report: None,
         };
         for task in profile.tasks {
@@ -909,14 +910,14 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
             let failed = result != TaskResult::Done;
             run.tasks.push(TaskRun {
                 task,
-                seconds: began.elapsed().as_secs_f64(),
+                seconds: Seconds::new(began.elapsed().as_secs_f64()),
                 result,
             });
             if failed {
                 break;
             }
         }
-        run.seconds = started.elapsed().as_secs_f64();
+        run.seconds = Seconds::new(started.elapsed().as_secs_f64());
         Ok(Outcome::outside_history(run))
     }
 }

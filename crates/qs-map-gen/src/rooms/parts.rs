@@ -77,11 +77,11 @@ impl RoomPart {
     pub const BAY_DEPTH: f64 = BAY_DEPTH;
     /// The rock a bay leaves behind it, so a wall a bay goes in is at least
     /// [`Self::BAY_DEPTH`] and this thick.
-    pub const BAY_ROCK: f64 = BAY_ROCK;
+    pub(crate) const BAY_ROCK: f64 = BAY_ROCK;
 
     /// The parts every room of a level is dressed with: lamps where its lights are and frames
     /// around its doorways, as each of id's rooms has them.
-    pub const EVERY_ROOM: [Self; 2] = [Self::Fixtures, Self::Frames];
+    pub(crate) const EVERY_ROOM: [Self; 2] = [Self::Fixtures, Self::Frames];
 
     /// Every part.
     pub const ALL: [Self; 8] = [

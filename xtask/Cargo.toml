@@ -19,6 +19,7 @@ qc-lno = { workspace = true }
 qc-preproc = { workspace = true }
 qc-ide = { workspace = true }
 qc-progs = { workspace = true }
+qs-bytes = { workspace = true }
 qc-project = { workspace = true }
 qc-entities = { workspace = true }
 qc-sema = { workspace = true }

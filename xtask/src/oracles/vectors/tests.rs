@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use qc_progs::crc::crc_block;
 use qc_trace::{Changes, GlobalChange, Header, Record, Step, Text, Trace, encode};
+use qs_bytes::crc::crc_block;
 
 use super::super::testing::{fake_oracles, fresh_dir, last_arg, root};
 use super::{check, run, vector_dir};

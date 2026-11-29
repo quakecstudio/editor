@@ -6036,11 +6036,7 @@ fn the_map_view_is_turned_orbited_panned_and_zoomed_from_the_keyboard() {
     for (digit, view) in digits.into_iter().zip(StandardView::ALL) {
         let turned = key(&mut harness, alt, digit);
         let (yaw, pitch) = view.heading();
-        assert_eq!(
-            (turned.yaw.get(), turned.pitch.get()),
-            (yaw, pitch),
-            "{view:?}"
-        );
+        assert_eq!((turned.yaw, turned.pitch), (yaw, pitch), "{view:?}");
         // The map's middle is straight ahead: nothing of it is off to a side.
         let [forward, right, _] = turned.axes();
         let shell = harness.state().as_ref().unwrap().shell();

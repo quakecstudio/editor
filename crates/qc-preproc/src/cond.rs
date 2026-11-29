@@ -13,7 +13,7 @@
 
 use qc_lexer::{Dialect, is_fteqcc_whitespace, is_name_char};
 
-use crate::fte_directive::{WORD_TOO_LONG, simple_get_token, too_long};
+use crate::fte_directive::{Fault, simple_get_token, too_long};
 
 /// Where one open conditional block stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,19 +155,16 @@ pub fn atoi(text: &str) -> i64 {
     }
 }
 
-/// The bytes the C locale's `isspace` takes, which `strtol` passes over first: space, tab, LF,
-/// VT, FF and CR.
-const fn c_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// FTEQCC's `atoi` of `text`, as an LP64 host's C library has it (FTEF-14.55): `(int)strtol(text,
 /// NULL, 10)`. `strtol` passes over the bytes the C locale's `isspace` takes, reads a sign and
 /// decimal digits, and holds a value past a 64-bit `long` at `LONG_MAX` or `LONG_MIN`; the cast
 /// to `int` keeps its low 32 bits. Implements FTEF-14.55.
 #[must_use]
 pub fn fte_atoi(text: &[u8]) -> i32 {
-    let start = text.iter().position(|&b| !c_space(b)).unwrap_or(text.len());
+    let start = text
+        .iter()
+        .position(|&b| !qs_bytes::is_c_space(b))
+        .unwrap_or(text.len());
     let text = text.get(start..).unwrap_or_default();
     let (negative, digits) = match text.first() {
         Some(b'-') => (true, text.get(1..).unwrap_or_default()),
@@ -376,7 +373,7 @@ pub fn eval(expr: &str, macros: &dyn Fn(&str) -> Option<String>, dialect: Dialec
 pub(crate) enum FteIfError {
     /// An error FTEQCC reports, with its text: "unclosed bracket condition", "unclosed defined
     /// condition" or "unexpected end-of-line" (FTEF-14.33).
-    Reported(&'static str),
+    Reported(Fault),
     /// Nested deeper than this profile reads (FTEF-14.12).
     TooDeep,
 }
@@ -512,7 +509,7 @@ impl FteIf<'_> {
         let (word, stop) = simple_get_token(self.text, self.pos);
         self.pos = stop;
         if too_long(word.as_ref()) {
-            return Err(FteIfError::Reported(WORD_TOO_LONG));
+            return Err(FteIfError::Reported(Fault::WordTooLong));
         }
         let word = word.and_then(|word| self.text.get(word));
         Ok(word.map(|word| String::from_utf8_lossy(word).into_owned()))
@@ -576,7 +573,7 @@ impl FteIf<'_> {
             let value = self.nested(Level::Top)?;
             self.skip_blanks();
             if self.peek(0) != Some(b')') {
-                return Err(FteIfError::Reported("unclosed bracket condition"));
+                return Err(FteIfError::Reported(Fault::UnclosedBracket));
             }
             self.advance(1);
             return Ok(value);
@@ -597,7 +594,7 @@ impl FteIf<'_> {
             if brackets {
                 self.skip_blanks();
                 if self.peek(0) != Some(b')') {
-                    return Err(FteIfError::Reported("unclosed defined condition"));
+                    return Err(FteIfError::Reported(Fault::UnclosedDefined));
                 }
                 self.advance(1);
             }
@@ -605,7 +602,7 @@ impl FteIf<'_> {
         }
         let word = self
             .word()?
-            .ok_or(FteIfError::Reported("unexpected end-of-line"))?;
+            .ok_or(FteIfError::Reported(Fault::UnexpectedEndOfLine))?;
         let text = (self.macros)(&word).unwrap_or(word);
         Ok(fte_atoi(text.as_bytes()))
     }

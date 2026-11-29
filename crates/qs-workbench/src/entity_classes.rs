@@ -157,7 +157,7 @@ impl<L: crate::Loader> Workbench<L> {
 
     /// The keys whose value names a file in the project's server QuakeC, with the kind of
     /// file each names (MAP-8.11): the first module's where two differ.
-    pub fn file_keys(&mut self) -> BTreeMap<String, GameFileKind> {
+    pub(crate) fn file_keys(&mut self) -> BTreeMap<String, GameFileKind> {
         let mut keys = BTreeMap::new();
         for module in self.host.project_modules() {
             if module.kind != ModuleKind::Ssqc {

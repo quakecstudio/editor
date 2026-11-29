@@ -309,3 +309,15 @@ fn undo_and_modes() {
     vim.key(&mut buffer, &mut at, VimKey::Escape);
     assert_eq!(vim.mode(), Mode::Normal);
 }
+
+// No spec statement: Vim's own behaviour (P4-37): Escape gives up a command half typed, so the
+// key after it starts a new one
+#[test]
+fn escape_gives_up_a_pending_key() {
+    let (_, at, _) = run("a\nb\nc", (2, 0), "g<Esc>g");
+    assert_eq!(at, Position::new(2, 0), "the second g waits for its own g");
+    let (_, at, _) = run("a\nb\nc", (2, 0), "g<Esc>gg");
+    assert_eq!(at, Position::new(0, 0));
+    let (text, _, _) = run("a\nb\nc", (1, 0), "\"<Esc>dd");
+    assert_eq!(text, "a\nc", "d is an operator, not a register's name");
+}

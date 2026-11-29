@@ -34,7 +34,7 @@ pub const ACCEPT_HUNKS: &str = "edit.accept";
 pub const REJECT_HUNKS: &str = "edit.reject";
 
 /// The id of the command that lists the hunks waiting for a decision.
-pub const STAGED_EDITS: &str = "edit.staged";
+pub(crate) const STAGED_EDITS: &str = "edit.staged";
 
 /// A staged hunk's number, unique while the workbench is open.
 #[derive(
@@ -202,7 +202,7 @@ pub struct ProposedFile {
 /// The parameters of `edit.stage_change`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ApplyEditParams {
+pub(crate) struct ApplyEditParams {
     /// Each file's proposed text.
     pub files: Vec<ProposedFile>,
 }
@@ -489,7 +489,7 @@ impl<C: HasWorkbench + 'static> Command<C> for StagedEdits {
 /// # Errors
 ///
 /// [`RegisterError`] when one of their ids is taken.
-pub fn register_staged<C: HasWorkbench + 'static>(
+pub(crate) fn register_staged<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(ApplyEdit)?;

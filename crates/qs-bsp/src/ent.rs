@@ -6,7 +6,7 @@
 //! description only; nothing is ported. With [`crate::replace_entities`] it gives the two
 //! ways to edit the entities of a shipped map that has no `.map` source (MAP-22).
 
-use qc_progs::crc::crc_block;
+use qs_bytes::crc::crc_block;
 
 use crate::lit::companion_name;
 

@@ -22,22 +22,22 @@ use crate::{EntityCheck, EntityProblem, HasWorkbench, MapProject, Workbench, Wor
 use qs_map_edit::{ClassInfo, EntityIndex, QuickFix};
 
 /// The id of `map.check`.
-pub const MAP_CHECK: &str = "map.check";
+pub(crate) const MAP_CHECK: &str = "map.check";
 
 /// The id of `map.rename_key`.
-pub const MAP_RENAME_KEY: &str = "map.rename_key";
+pub(crate) const MAP_RENAME_KEY: &str = "map.rename_key";
 
 /// The parameters of `map.check`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MapCheckParams {
+pub(crate) struct MapCheckParams {
     /// The `.map` file.
     pub path: PathBuf,
 }
 
 /// What `map.check` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MapChecked {
+pub(crate) struct MapChecked {
     /// Every diagnostic: the format's in file order, then the entities'.
     pub diagnostics: Vec<MapProblem>,
 }
@@ -56,7 +56,7 @@ pub struct MapProblem {
 /// The parameters of `map.rename_key`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RenameKeyParams {
+pub(crate) struct RenameKeyParams {
     /// The key as the maps write it, the field's old name.
     pub from: String,
     /// The new key.
@@ -65,7 +65,7 @@ pub struct RenameKeyParams {
 
 /// What `map.rename_key` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct KeysRenamed {
+pub(crate) struct KeysRenamed {
     /// Each open map that had the key, with how many pairs were renamed; unsaved.
     pub maps: Vec<RenamedIn>,
 }
@@ -215,7 +215,7 @@ impl<L: crate::Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::NoProject`] with no project open, [`WorkbenchError::NoFile`] for a
     /// file that cannot be read and [`WorkbenchError::Map`] for one that does not parse.
-    pub fn check_map(&mut self, path: &Path) -> Result<Vec<MapProblem>, WorkbenchError> {
+    pub(crate) fn check_map(&mut self, path: &Path) -> Result<Vec<MapProblem>, WorkbenchError> {
         let schema = self.entity_schema()?;
         let map = self.map_file(path)?;
         let mut problems: Vec<MapProblem> = map
@@ -253,7 +253,7 @@ impl<L: crate::Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::Map`] when an open map does not parse or `to` cannot be written as a
     /// key; the maps before it keep their new text.
-    pub fn rename_map_key(
+    pub(crate) fn rename_map_key(
         &mut self,
         from: &str,
         to: &str,

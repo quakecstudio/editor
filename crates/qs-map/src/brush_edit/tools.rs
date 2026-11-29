@@ -11,6 +11,7 @@ use crate::geometry::{
     MAP_ON_EPSILON, MIN_CORNERS, ON_PLANE, Plane, Turn, centroid, cross, dot, normalize,
     plane as plane_of, polygons_on, texvecs,
 };
+use crate::uv::tidied;
 use crate::{Brush, Face, TexDef};
 
 /// A turn of a circle, in degrees.
@@ -272,7 +273,8 @@ impl WorldTexture {
         let [s_axis, t_axis] = self.axes.map(flat);
         let (along, across) = (dot(s_axis, s0), dot(s_axis, s90));
         let length = along.hypot(across);
-        let rotate = tidied(across.atan2(along).to_degrees()).rem_euclid(TURN_DEGREES);
+        let rotate =
+            tidied(across.atan2(along).to_degrees(), WHOLE_DEGREES).rem_euclid(TURN_DEGREES);
         let [_, t_turned] = base(rotate);
         let t_length = dot(t_axis, t_turned);
         let scale = [
@@ -298,16 +300,6 @@ impl WorldTexture {
             rotate,
             scale,
         }
-    }
-}
-
-/// `value` as the nearest whole number when it is within [`WHOLE_DEGREES`] of one.
-fn tidied(value: f64) -> f64 {
-    let whole = value.round();
-    if (value - whole).abs() < WHOLE_DEGREES {
-        whole
-    } else {
-        value
     }
 }
 

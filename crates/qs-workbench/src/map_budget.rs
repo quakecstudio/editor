@@ -38,7 +38,7 @@ pub const MAP_BUDGET: &str = "map.budget";
 pub const MAP_BUDGET_FOUND: &str = "map.budget_found";
 
 /// The share of a bound at which a limit is near (BUDGET-1.3).
-pub const BUDGET_NEAR_SHARE: f64 = 0.9;
+pub(crate) const BUDGET_NEAR_SHARE: f64 = 0.9;
 
 /// Percent in one.
 const PERCENT: f64 = 100.0;
@@ -129,7 +129,7 @@ impl From<Bound> for LineBound {
 pub enum Standing {
     /// The map uses more than the bound.
     Past,
-    /// The map uses at least [`BUDGET_NEAR_SHARE`] of the bound.
+    /// The map uses at least `BUDGET_NEAR_SHARE` of the bound.
     Near,
     /// Below that, or the engine sets no bound.
     Within,
