@@ -604,15 +604,6 @@ fn read_field_float(
     Ok(read_field(context, number, field)?.as_f32())
 }
 
-/// Reads an integer-valued field (an entity, string or function value) of edict `number`.
-fn read_field_int(
-    context: &mut Context<'_, '_>,
-    number: EdictNumber,
-    field: SysField,
-) -> Result<i32, BuiltinError> {
-    Ok(read_field(context, number, field)?.as_i32())
-}
-
 /// Reads vector field `field` of edict `number`: all three slots, or the error.
 fn read_field_vector(
     context: &mut Context<'_, '_>,
@@ -2297,7 +2288,7 @@ impl MockBuiltins {
         let number = read_parm_edictnum(context, PARM0)?;
         // BUILTIN-12.8, BUILTIN-2.9: the model text is read here (invalid string if bad);
         // 0 for an empty model, the fatal error when not precached.
-        let model_value = read_field_int(context, number, SysField::Model)?;
+        let model_value = read_field(context, number, SysField::Model)?.as_i32();
         let model_text = resolve_string(context, &self.engine, model_value)?;
         let name = String::from_utf8_lossy(&model_text).into_owned();
         let _index = if name.is_empty() {
