@@ -12,8 +12,6 @@
 //! The format is specified in `docs/spec/progs.md` and its limits in `docs/spec/limits.md`;
 //! [`limits`] names them all.
 
-pub mod bytes;
-pub mod crc;
 pub mod fte_ops;
 pub mod fte_target;
 pub mod limits;

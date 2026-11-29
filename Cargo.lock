@@ -3458,6 +3458,7 @@ dependencies = [
  "qc-sema",
  "qc-syntax",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3527,6 +3528,7 @@ version = "2026.11.5"
 dependencies = [
  "proptest",
  "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3545,6 +3547,7 @@ version = "2026.11.5"
 dependencies = [
  "proptest",
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3685,8 +3688,15 @@ name = "qs-bsp"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
  "qs-wad",
+]
+
+[[package]]
+name = "qs-bytes"
+version = "2026.11.5"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
@@ -3943,7 +3953,7 @@ version = "2026.11.5"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -3964,7 +3974,7 @@ name = "qs-pak"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -4091,8 +4101,8 @@ version = "2026.11.5"
 dependencies = [
  "miniz_oxide 0.9.1",
  "proptest",
- "qc-progs",
  "qs-bsp",
+ "qs-bytes",
  "qs-map",
  "qs-mdl",
  "qs-pak",
@@ -4105,7 +4115,7 @@ name = "qs-wad"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -4113,7 +4123,7 @@ name = "qs-wav"
 version = "2026.11.5"
 dependencies = [
  "proptest",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -6370,6 +6380,7 @@ dependencies = [
  "qc-types",
  "qs-agent",
  "qs-bsp",
+ "qs-bytes",
  "qs-commands",
  "qs-engine",
  "qs-install",

@@ -13,7 +13,6 @@ use core::ops::Range;
 
 use qc_types::Slot;
 
-use crate::crc::crc_block;
 use crate::limits::LIMIT_MAX_PARMS;
 use crate::records::{
     Def, Format, Function, Header, PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_VERSION, Record,
@@ -21,6 +20,7 @@ use crate::records::{
 };
 use crate::records::{FteHeader, PROGS_FTE_HEADER_SIZE, PROGS_FTE_LINE_SIZE, PROGS_VERSION_FTE};
 use crate::{Layout, LayoutTable, TableId};
+use qs_bytes::crc::crc_block;
 
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
 //! Scenario tests of the trace the oracle writes: `trace.md` TRACE-1.3 and TRACE-3 to
 //! TRACE-5, checked on the records the oracle's own C encoder wrote.
 
-use qc_progs::crc::crc_block;
+use qs_bytes::crc::crc_block;
 
 use super::cases::{done, f, spawn, start_frame, worldspawn};
 use super::{

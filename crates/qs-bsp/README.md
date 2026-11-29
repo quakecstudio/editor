@@ -35,7 +35,7 @@ coloured light; and writes a BSP's entities back, for shipped maps with no `.map
   (BSP-23); the map compiler `qs-map-bsp` writes through it.
 - **`bspx`**: the named lumps tools keep after a BSP's own, read and written (BSP-24).
 
-- **Layer:** L0 formats. It depends on `qc-progs` for id's CRC. `qs-vfs`'s `walk` example loads
+- **Layer:** L0 formats. It depends on `qs-bytes` for its reads and id's CRC, and on `qs-wad`. `qs-vfs`'s `walk` example loads
   every BSP and `.lit` of an install with it.
 - **Spec sections:** BSP-1 to BSP-24 in [`bsp.md`](../../docs/spec/bsp.md); WAD3-4 in
   [`wad3.md`](../../docs/spec/wad3.md).

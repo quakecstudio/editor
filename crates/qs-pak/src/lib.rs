@@ -27,8 +27,8 @@ use core::fmt;
 use core::ops::Range;
 use std::io::{self, Read, Seek, SeekFrom};
 
-use qc_progs::bytes::read_array;
-use qc_progs::crc::{PROGS_CRC_INIT, PROGS_CRC_POLY, crc_block};
+use qs_bytes::crc::{PROGS_CRC_INIT, PROGS_CRC_POLY, crc_block};
+use qs_bytes::read_array;
 
 /// The four bytes a PAK file starts with (PAK-1.1).
 pub const PAK_MAGIC: [u8; 4] = *b"PACK";

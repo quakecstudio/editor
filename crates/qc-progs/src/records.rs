@@ -11,7 +11,7 @@
 
 use qc_types::{DefType, Slot};
 
-use crate::bytes::read_array;
+use qs_bytes::read_array;
 
 /// The format version id's engine loads, `PROG_VERSION`.
 ///

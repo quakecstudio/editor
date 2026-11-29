@@ -28,7 +28,7 @@ mod tests;
 
 use core::fmt;
 
-use qc_progs::bytes::read_array;
+use qs_bytes::read_array;
 
 pub use map_wad::{
     MapWad, MapWadEntry, MapWadError, WAD_TYP_MIPTEX_PALETTE, WAD3_MAGIC, WadKind, WadTexture,

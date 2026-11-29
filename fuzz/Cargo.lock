@@ -352,6 +352,7 @@ name = "qc-progs"
 version = "2026.11.5"
 dependencies = [
  "qc-types",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -410,9 +411,13 @@ dependencies = [
 name = "qs-bsp"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
  "qs-wad",
 ]
+
+[[package]]
+name = "qs-bytes"
+version = "2026.11.5"
 
 [[package]]
 name = "qs-commands"
@@ -437,7 +442,6 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-map",
- "qs-porting-example",
  "qs-sim",
 ]
 
@@ -489,14 +493,14 @@ name = "qs-mdl"
 version = "2026.11.5"
 dependencies = [
  "miniz_oxide",
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
 name = "qs-pak"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
@@ -505,10 +509,6 @@ version = "2026.11.5"
 dependencies = [
  "serde_json",
 ]
-
-[[package]]
-name = "qs-porting-example"
-version = "2026.11.5"
 
 [[package]]
 name = "qs-settings"
@@ -533,7 +533,6 @@ dependencies = [
  "qc-vm",
  "qs-bsp",
  "qs-mdl",
- "qs-porting-example",
  "qs-vfs",
  "serde",
 ]
@@ -554,7 +553,7 @@ name = "qs-vfs"
 version = "2026.11.5"
 dependencies = [
  "miniz_oxide",
- "qc-progs",
+ "qs-bytes",
  "qs-pak",
  "qs-wad",
 ]
@@ -563,14 +562,14 @@ dependencies = [
 name = "qs-wad"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]
 name = "qs-wav"
 version = "2026.11.5"
 dependencies = [
- "qc-progs",
+ "qs-bytes",
 ]
 
 [[package]]

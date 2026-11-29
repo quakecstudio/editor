@@ -22,7 +22,7 @@ mod tests;
 use core::cmp::Ordering;
 use core::fmt;
 
-use qc_progs::bytes::read_array;
+use qs_bytes::read_array;
 
 /// Bytes in a chunk's id and length (WAV-1.1).
 pub const WAV_CHUNK_HEADER_SIZE: usize = 8;

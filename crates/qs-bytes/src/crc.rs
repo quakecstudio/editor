@@ -32,10 +32,14 @@ pub const PROGS_CRC_XOR: u16 = 0x0000;
 /// Computed from [`PROGS_CRC_POLY`] instead of copied from id's table; the tests and the
 /// differential run check the results against id's code.
 const fn table_entry(index: u8) -> u16 {
+    /// The bit a left shift carries out of a 16-bit CRC.
+    const CARRY_BIT: u16 = 0x8000;
+    /// The shifts one byte takes, a bit each.
+    const BITS_PER_BYTE: u8 = 8;
     let mut crc = u16::from_be_bytes([index, 0]);
     let mut bit: u8 = 0;
-    while bit < 8 {
-        let carry = crc & 0x8000 != 0;
+    while bit < BITS_PER_BYTE {
+        let carry = crc & CARRY_BIT != 0;
         crc = crc.wrapping_shl(1);
         if carry {
             crc ^= PROGS_CRC_POLY;

@@ -11,7 +11,7 @@
 )]
 
 use proptest::prelude::*;
-use qc_progs::crc::crc_block;
+use qs_bytes::crc::crc_block;
 
 use super::fixtures::{BspSpec, FaceSpec, TextureSpec, from_xxd, leaf, square, texture};
 use super::lit::{companion_name, grey};

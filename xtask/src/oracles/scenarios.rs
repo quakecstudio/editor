@@ -22,10 +22,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use qc_progs::crc::crc_block;
 use qc_progs::{Def, Function, ProgsFile, Statement, write};
 use qc_trace::{Record, StringValue, Trace, decode, encode};
 use qc_types::Slot;
+use qs_bytes::crc::crc_block;
 
 use super::Oracles;
 use super::vectors::parse_statement;

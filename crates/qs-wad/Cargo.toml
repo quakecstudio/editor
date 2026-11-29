@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 # The shared fixed-size reads of id's little-endian formats.
-qc-progs = { workspace = true }
+qs-bytes = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

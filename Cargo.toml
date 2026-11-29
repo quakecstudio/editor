@@ -215,6 +215,7 @@ qc-types = { path = "crates/qc-types" }
 qc-vm = { path = "crates/qc-vm" }
 qs-bots = { path = "crates/qs-bots" }
 qs-bsp = { path = "crates/qs-bsp" }
+qs-bytes = { path = "crates/qs-bytes" }
 qs-checkpoint = { path = "crates/qs-checkpoint" }
 qs-agent = { path = "crates/qs-agent" }
 qs-commands = { path = "crates/qs-commands" }

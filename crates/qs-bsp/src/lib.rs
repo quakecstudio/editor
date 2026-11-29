@@ -36,7 +36,7 @@ mod valve_tests;
 
 use core::fmt;
 
-use qc_progs::bytes::read_array;
+use qs_bytes::read_array;
 
 pub use bspx::Bspx;
 pub use ent::{BSP_ENT_EXTENSION, ent_file_names};

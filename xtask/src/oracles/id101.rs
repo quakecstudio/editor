@@ -15,8 +15,8 @@ use std::path::Path;
 use std::process::Command;
 
 use qc_progs::Progs;
-use qc_progs::crc::crc_block;
 use qc_trace::{Record, decode, encode};
+use qs_bytes::crc::crc_block;
 
 use super::{Oracles, codegen, sha256};
 
@@ -323,9 +323,9 @@ mod tests {
     use std::process::Command;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use qc_progs::crc::crc_block;
     use qc_progs::{ProgsFile, Statement, write};
     use qc_trace::{Changes, Header, Record, Step, Text, Trace, encode};
+    use qs_bytes::crc::crc_block;
 
     use super::super::testing::{fake_oracles, fresh_dir, last_arg};
     use super::{check, compile, run_scenario};

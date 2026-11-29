@@ -18,7 +18,7 @@ use std::io::{self, Cursor};
 use std::path::{Component, Path};
 
 use miniz_oxide::deflate::compress_to_vec;
-use qc_progs::crc::{crc_block, crc_process_byte};
+use qs_bytes::crc::{crc_block, crc_process_byte};
 use qs_pak::{PAK_PAK0_COUNT, PAK_PAK0_CRC};
 
 use crate::zip::crc32;

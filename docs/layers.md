@@ -67,6 +67,7 @@ README says more.
 | L0 | `qc-progs` | Zero-copy progs.dat reader, writer and validation, for id's version 6 and FTE's version 7 |
 | L0 | `qc-types` | The eight QuakeC types, their slot layout, typed values and the reserved global slots |
 | L0 | `qs-bsp` | BSP29, BSP2 and .lit readers: id's Mod_LoadBrushModel with bounds checks, and entity lump writing for maps with no .map source |
+| L0 | `qs-bytes` | What every reader of id's binary formats shares: fixed-size reads from a file's bytes, and id's 16-bit CRC |
 | L0 | `qs-checkpoint` | Checkpoints of a project's files as git objects on private refs, in the project's git directory or a hidden store, and their restore, deletions included |
 | L0 | `qs-diff` | Line diffs: the shortest edit script between two lists of lines (Myers), the inline diff an editor shows and the hunks staged edits are reviewed by |
 | L0 | `qs-git` | Git in the window: status, hunks to stage and unstage, commits, branches, file history, blame and merge conflicts, through the git command line |
