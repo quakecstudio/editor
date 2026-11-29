@@ -13,7 +13,7 @@
 
 use qc_lexer::{Dialect, is_fteqcc_whitespace, is_name_char};
 
-use crate::fte_directive::{WORD_TOO_LONG, simple_get_token, too_long};
+use crate::fte_directive::{Fault, simple_get_token, too_long};
 
 /// Where one open conditional block stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,7 +373,7 @@ pub fn eval(expr: &str, macros: &dyn Fn(&str) -> Option<String>, dialect: Dialec
 pub(crate) enum FteIfError {
     /// An error FTEQCC reports, with its text: "unclosed bracket condition", "unclosed defined
     /// condition" or "unexpected end-of-line" (FTEF-14.33).
-    Reported(&'static str),
+    Reported(Fault),
     /// Nested deeper than this profile reads (FTEF-14.12).
     TooDeep,
 }
@@ -509,7 +509,7 @@ impl FteIf<'_> {
         let (word, stop) = simple_get_token(self.text, self.pos);
         self.pos = stop;
         if too_long(word.as_ref()) {
-            return Err(FteIfError::Reported(WORD_TOO_LONG));
+            return Err(FteIfError::Reported(Fault::WordTooLong));
         }
         let word = word.and_then(|word| self.text.get(word));
         Ok(word.map(|word| String::from_utf8_lossy(word).into_owned()))
@@ -573,7 +573,7 @@ impl FteIf<'_> {
             let value = self.nested(Level::Top)?;
             self.skip_blanks();
             if self.peek(0) != Some(b')') {
-                return Err(FteIfError::Reported("unclosed bracket condition"));
+                return Err(FteIfError::Reported(Fault::UnclosedBracket));
             }
             self.advance(1);
             return Ok(value);
@@ -594,7 +594,7 @@ impl FteIf<'_> {
             if brackets {
                 self.skip_blanks();
                 if self.peek(0) != Some(b')') {
-                    return Err(FteIfError::Reported("unclosed defined condition"));
+                    return Err(FteIfError::Reported(Fault::UnclosedDefined));
                 }
                 self.advance(1);
             }
@@ -602,7 +602,7 @@ impl FteIf<'_> {
         }
         let word = self
             .word()?
-            .ok_or(FteIfError::Reported("unexpected end-of-line"))?;
+            .ok_or(FteIfError::Reported(Fault::UnexpectedEndOfLine))?;
         let text = (self.macros)(&word).unwrap_or(word);
         Ok(fte_atoi(text.as_bytes()))
     }
