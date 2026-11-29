@@ -11,7 +11,8 @@
 //! all of them in one array that QuakeC addresses by byte offset ([`EdictLayout`]). This crate
 //! lays that array out for a loaded `progs.dat`, stores and clears field slots, allocates and
 //! frees edicts by id's reuse rules ([`EdictStore`]), and names the system globals and fields
-//! the engine reads and writes at fixed slots ([`system`]).
+//! the engine reads and writes at fixed slots ([`system`]). It also decodes the escapes of an
+//! entity string value ([`ed_new_string`], EXAMPLE-1).
 //!
 //! Implements `docs/spec/edicts.md`, EDICT-1 (entity memory and numbering), EDICT-2 (system
 //! globals), EDICT-3 (system fields), EDICT-6 (allocation) and EDICT-7 (freeing). The physics
@@ -23,6 +24,7 @@
 //! on an out-of-range value is written out as the spec fixes it.
 
 mod layout;
+mod new_string;
 mod number;
 mod store;
 pub mod system;
@@ -31,6 +33,7 @@ pub mod system;
 mod tests;
 
 pub use layout::{EdictLayout, LayoutError};
+pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};
 pub use store::{EdictCapacity, EdictError, EdictEvent, EdictStore, Tracking};
 

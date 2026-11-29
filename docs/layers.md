@@ -83,7 +83,6 @@ README says more.
 | L1 | `qc-edict` | The server's edict store: entity memory, field access, spawn and remove, and the system globals and fields |
 | L1 | `qc-trace` | The shared per-statement VM trace format, with its binary and JSON encoders and decoders |
 | L1 | `qc-vm` | The QuakeC virtual machine: id's PR_ExecuteProgram as a no-panic interpreter over a loaded progs.dat |
-| L1 | `qs-porting-example` | Worked example of the porting process: id's ED_NewString ported to Rust |
 | L2 | `qc-lexer` | The QuakeC lexer, for id's qcc and the FTEQCC dialects: tokens with byte spans, frame macro commands and lexical diagnostics |
 | L2 | `qc-preproc` | The QuakeC preprocessor: #include, #define, #ifdef, frame macros, and expansions mapped back to source spans |
 | L2 | `qc-project` | QuakeC projects: quakec.toml, bare progs.src projects, and each module's ordered file graph |

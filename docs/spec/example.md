@@ -6,7 +6,7 @@ The spec half of the worked example in [`../porting.md`](../porting.md). It desc
 function, `ED_NewString`, in
 [id-Software/Quake](https://github.com/id-Software/Quake) at commit
 `bf4ac424ce754894ac8f1dae6a3981954bc9852d`. Implemented by
-[`crates/qs-porting-example`](../../crates/qs-porting-example/).
+[`crates/qc-edict/src/new_string.rs`](../../crates/qc-edict/src/new_string.rs).
 
 ## EXAMPLE-1 Escapes in entity string values
 

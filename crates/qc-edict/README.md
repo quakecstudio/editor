@@ -16,6 +16,8 @@ and names the system globals and fields the engine reads and writes at fixed slo
   and freeing (`remove`, EDICT-7) with id's spec-exact reuse rules.
 - `system`: the fixed tables of the 64 system globals (EDICT-2.1) and 105 system fields
   (EDICT-3.1), with lookup by slot and by name.
+- `ed_new_string`: the escapes of an entity string value (EXAMPLE-1), id's `ED_NewString`;
+  `docs/porting.md` walks through it as the worked example of a port.
 
 The physics that moves entities, the map spawn loop, the engine entry points and which engine
 code writes each system global and field (EDICT-4, EDICT-5, EDICT-8 to EDICT-13) are the
@@ -24,7 +26,7 @@ the memory and the allocation rules.
 
 - **Layer:** L1 VM. It depends on `qc-progs` and `qc-types` (both L0).
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
-  `WinQuake/pr_edict.c` (`ED_Alloc`, `ED_Free`, `ED_ClearEdict`, `EDICT_NUM`, `NUM_FOR_EDICT`,
+  `WinQuake/pr_edict.c` (`ED_Alloc`, `ED_Free`, `ED_ClearEdict`, `ED_NewString`, `EDICT_NUM`, `NUM_FOR_EDICT`,
   `PR_LoadProgs`), `WinQuake/progs.h` (`EDICT_TO_PROG`, `PROG_TO_EDICT`, `NEXT_EDICT`),
   `WinQuake/progdefs.q1` (`globalvars_t`, `entvars_t`), `WinQuake/sv_main.c`
   (`SV_SpawnServer`).

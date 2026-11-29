@@ -3746,7 +3746,6 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-map",
- "qs-porting-example",
  "qs-sim",
 ]
 
@@ -3976,10 +3975,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "qs-porting-example"
-version = "2026.11.5"
-
-[[package]]
 name = "qs-render"
 version = "2026.11.5"
 dependencies = [
@@ -4021,7 +4016,6 @@ dependencies = [
  "qc-vm",
  "qs-bsp",
  "qs-mdl",
- "qs-porting-example",
  "qs-vfs",
  "serde",
 ]

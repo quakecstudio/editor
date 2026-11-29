@@ -4,11 +4,9 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_NewString
 
-//! The worked example of the porting process in `docs/porting.md`.
-//!
-//! It ports one id function, `ED_NewString`, which decodes the escapes in a string value read
-//! from a map's entity lump or a saved game. The behaviour is specified in
-//! `docs/spec/example.md`, section EXAMPLE-1.
+//! id's `ED_NewString`, which decodes the escapes in a string value read from a map's entity
+//! lump or a saved game. The behaviour is specified in `docs/spec/example.md`, section
+//! EXAMPLE-1; `docs/porting.md` walks through this file as its worked example of a port.
 
 /// Decodes the escapes in an entity-lump string value, as id's `ED_NewString` does.
 ///

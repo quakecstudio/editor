@@ -280,7 +280,7 @@ separate worktrees. See
 | Engine behaviour specs | `docs/spec/` (index `requirements.tsv`, baseline `coverage-baseline.tsv`) |
 | Command reference (generated) | `docs/commands.md`, from `crates/qs-commands` |
 | Cached public specs | `specs/` (roster `specs/manifest.tsv`) |
-| Porting process | `docs/porting.md`; worked example `crates/qs-porting-example/` |
+| Porting process | `docs/porting.md`; worked example `crates/qc-edict/src/new_string.rs` |
 | Rust conventions | `docs/conventions.md` |
 | Testing bar and readiness reports | `docs/testing.md`, `docs/readiness/` |
 | Gate reports | `docs/gates/` |
