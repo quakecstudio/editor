@@ -37,7 +37,7 @@ v1; where a later issue exists it is linked.
 | Non-goal | Status | Link |
 | --- | --- | --- |
 | Quake 2 and Quake 3 map formats, and writing Half-Life's | Not planned. The map editor reads and writes Quake .map (standard and Valve 220) and writes BSP29, BSP2 and .lit only. Reading Half-Life's BSP version 30 and WAD3 is planned for Phase 5, after the MVP (MAP-24) | [Design doc: Non-goals for v1](design/design-doc.md#summary-and-goals), [Map editor](design/design-doc.md#map-editor) |
-| GMQCC-only syntax | Planned after the MVP | [L-10](https://github.com/quakecstudio/editor/issues/194) spec, [L-02](https://github.com/quakecstudio/editor/issues/186) implementation |
+| GMQCC-only syntax | Read and resolved by the language model; not compiled yet | [L-10](https://github.com/quakecstudio/editor/issues/194) spec, [L-02](https://github.com/quakecstudio/editor/issues/186) language model, [L-90](https://github.com/quakecstudio/editor/issues/1169) compiler |
 | A web/WASM build | Planned after the MVP; the UI framework, egui, supports it ([ADR-0003](adr/0003-ui-framework.md)) | [L-07](https://github.com/quakecstudio/editor/issues/191) |
 | Japanese and Chinese input through a real input method, recorded | After the MVP; the editor takes IME events and is tested with synthetic ones (UI-4) | [P2-151](https://github.com/quakecstudio/editor/issues/644) |
 | Quake 2 or Quake 3 game code | Not planned. QuakeC Studio targets QuakeC (progs.dat, csprogs.dat, menu.dat) only | [Design doc: Non-goals for v1](design/design-doc.md#summary-and-goals) |
@@ -76,7 +76,7 @@ milestone (`MVP-3`). All of them wait for the MVP gate.
 
 | Item | Design doc | Issues |
 | --- | --- | --- |
-| GMQCC dialect | Non-goals for v1; MVP scope, Out | [L-10](https://github.com/quakecstudio/editor/issues/194) Spec: GMQCC dialect; [L-02](https://github.com/quakecstudio/editor/issues/186) GMQCC dialect |
+| GMQCC dialect | Non-goals for v1; MVP scope, Out | [L-10](https://github.com/quakecstudio/editor/issues/194) Spec: GMQCC dialect; [L-02](https://github.com/quakecstudio/editor/issues/186) GMQCC dialect; [L-90](https://github.com/quakecstudio/editor/issues/1169) Compile the GMQCC dialect |
 | CSQC and MenuQC modules | MVP scope, Out | [L-03](https://github.com/quakecstudio/editor/issues/187) Spec: CSQC and MenuQC modules; [L-09](https://github.com/quakecstudio/editor/issues/193) Implement CSQC and MenuQC modules |
 | The rest of FTEQCC, beyond the features the rerelease uses | Compiler, Dialects in order | [L-01](https://github.com/quakecstudio/editor/issues/185) Spec: FTEQCC code generation beyond the rerelease subset; [L-08](https://github.com/quakecstudio/editor/issues/192) Generate code for full FTEQCC |
 | Embedded game view | MVP scope, Out; Engine bridge, Docking; in the IDE's process by [ADR-0028](adr/0028-embedded-game-view.md), Justin, 2026-11-16 | [L-06](https://github.com/quakecstudio/editor/issues/190) Run the preview host's game loop from a library both apps use; [L-26](https://github.com/quakecstudio/editor/issues/1001) Embedded game view |
