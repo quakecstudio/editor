@@ -8,6 +8,8 @@ QuakeSpasm looks them up.
 
 - **Layer:** L4 bridges. It depends on `qs-wav` (L0) for the WAV files and `qc-vm` (L1) for
   C's conversions.
+- **Public surface:** the whole engine model is public, as `qs-sim`'s is
+  (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** SND-1 to SND-6 of [`sound.md`](../../docs/spec/engine/sound.md) and
   RRE-3 of [`rerelease.md`](../../docs/spec/engine/rerelease.md).
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:

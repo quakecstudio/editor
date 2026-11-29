@@ -9,6 +9,8 @@ them (NET), so the client knows exactly what id's client knows.
 - **Layer:** L4 bridges. It depends on `qc-builtins` and `qc-vm` (L1) and `qs-mdl` and
   `qs-bsp` (L0);
   its tests build packets with `qs-sim`'s writers.
+- **Public surface:** the whole engine model is public, as `qs-sim`'s is
+  (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** CLIENT-1 to CLIENT-10 of [`client.md`](../../docs/spec/engine/client.md),
   PART-1 to PART-3 of [`particles.md`](../../docs/spec/engine/particles.md) and VIEW-1 to
   VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), and the rerelease's
