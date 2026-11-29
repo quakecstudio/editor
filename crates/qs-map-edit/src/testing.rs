@@ -31,7 +31,7 @@ pub struct MapContext {
 
 impl MapContext {
     /// A session over `self` with every map command.
-    pub fn into_session(self) -> Session<Self> {
+    pub(crate) fn into_session(self) -> Session<Self> {
         let mut registry = Registry::new();
         register_map_edit(&mut registry).unwrap();
         register_map_game(&mut registry).unwrap();

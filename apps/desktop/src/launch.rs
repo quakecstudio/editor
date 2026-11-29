@@ -87,7 +87,7 @@ fn take_lock(lock: &Path) -> Result<File, TryLockError> {
 }
 
 /// Hands `paths` to the copy of the app answering on `socket`, through `paths.open`: true when
-/// it took them, or did not answer within [`ANSWER_WAIT`] and so has them waiting. With no
+/// it took them, or did not answer within `ANSWER_WAIT` and so has them waiting. With no
 /// paths, no copy answering, or a copy that refused the request, false.
 #[must_use]
 pub fn forward_paths(socket: &Path, paths: &[PathBuf]) -> bool {

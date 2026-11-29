@@ -60,7 +60,7 @@ impl Aim {
 
     /// A fresh error, pitch and yaw, each uniformly within plus or minus [`Aim::error`]
     /// (BOT-5.1).
-    pub fn draw_error(&self, rng: &mut BotRng) -> [f32; 2] {
+    pub(crate) fn draw_error(&self, rng: &mut BotRng) -> [f32; 2] {
         [rng.signed() * self.error, rng.signed() * self.error]
     }
 }

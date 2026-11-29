@@ -2,8 +2,8 @@
 
 //! Deterministic scenarios (`docs/spec/scenario.md`, SCN; P3-19): a route of the engine oracle
 //! (DIFF-16.1) with a seed, a player start, assertions on globals and fields, and screenshots,
-//! played in a [`World`] in the process. [`play`] runs the steps and shows the world to a
-//! visitor, which the server simulation differential reads frame by frame; [`run`] checks a
+//! played in a [`World`] in the process. `play` runs the steps and shows the world to a
+//! visitor, which the server simulation differential reads frame by frame; `run` checks a
 //! scenario's assertions and answers with a [`Report`].
 
 use std::fmt;

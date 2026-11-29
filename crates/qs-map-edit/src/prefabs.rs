@@ -24,7 +24,7 @@ pub const MAP_PLACE_PREFAB: &str = "map.place_prefab";
 pub const MAP_SAVE_PREFAB: &str = "map.save_prefab";
 
 /// The project's folder its prefabs are kept in.
-pub const PREFAB_FOLDER: &str = "prefabs";
+pub(crate) const PREFAB_FOLDER: &str = "prefabs";
 /// A prefab's file extension.
 const PREFAB_EXTENSION: &str = "map";
 /// The key marking a layer or group, whose brushes are the world's (MAP-9).

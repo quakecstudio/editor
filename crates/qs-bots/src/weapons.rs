@@ -65,7 +65,7 @@ impl Ammo {
 
     /// The ammunition box of id's `items.qc` that gives it, by classname.
     #[must_use]
-    pub fn of_box(classname: &[u8]) -> Option<Self> {
+    pub(crate) fn of_box(classname: &[u8]) -> Option<Self> {
         match classname {
             b"item_shells" => Some(Self::Shells),
             b"item_spikes" => Some(Self::Nails),
@@ -208,7 +208,7 @@ impl Weapon {
 
     /// Whether it is `body`'s weapon in hand.
     #[must_use]
-    pub fn in_hand(&self, body: &Body) -> bool {
+    pub(crate) fn in_hand(&self, body: &Body) -> bool {
         u32::try_from(float_to_int(body.weapon)).is_ok_and(|weapon| weapon == self.bit)
     }
 }
@@ -254,7 +254,7 @@ impl Weapons {
 
     /// The weapon whose pickup has `classname`.
     #[must_use]
-    pub fn by_pickup(&self, classname: &[u8]) -> Option<&Weapon> {
+    pub(crate) fn by_pickup(&self, classname: &[u8]) -> Option<&Weapon> {
         self.0
             .iter()
             .find(|weapon| !weapon.pickup.is_empty() && weapon.pickup == classname)

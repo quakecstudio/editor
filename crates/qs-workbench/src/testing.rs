@@ -25,10 +25,10 @@ use crate::{HasWorkbench, ModuleBuilt, Workbench, WorkbenchError};
 pub const RUN_TESTS: &str = "project.test";
 
 /// The prefix of a unit test's name (QCT-1.1).
-pub const UNIT_PREFIX: &str = "test_";
+pub(crate) const UNIT_PREFIX: &str = "test_";
 
 /// The directory, in the project, scenario tests are found under (QCT-1.2).
-pub const SCENARIO_DIR: &str = "tests";
+pub(crate) const SCENARIO_DIR: &str = "tests";
 
 /// The parameters of `project.test`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -236,7 +236,7 @@ impl<L: Loader> Workbench<L> {
     ///
     /// [`TestRunError`] when no project is open, no module builds, or the program does not
     /// read; a test that fails is answered in the run, not an error.
-    pub fn run_tests(&mut self, params: &RunTestsParams) -> Result<TestRun, TestRunError> {
+    pub(crate) fn run_tests(&mut self, params: &RunTestsParams) -> Result<TestRun, TestRunError> {
         let root = self
             .root()
             .map(Path::to_path_buf)
@@ -354,7 +354,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RunTests {
 /// # Errors
 ///
 /// [`RegisterError`] when its id is taken.
-pub fn register_tests<C: HasWorkbench + 'static>(
+pub(crate) fn register_tests<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(RunTests)

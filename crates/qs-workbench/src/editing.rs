@@ -300,7 +300,7 @@ impl<L: Loader> Workbench<L> {
     /// # Errors
     ///
     /// [`WorkbenchError::NoFile`] when the file has no text.
-    pub fn apply_action(&mut self, action: &CodeAction) -> Result<Change, WorkbenchError> {
+    pub(crate) fn apply_action(&mut self, action: &CodeAction) -> Result<Change, WorkbenchError> {
         let path = action.edit.path.clone();
         let before = self
             .host

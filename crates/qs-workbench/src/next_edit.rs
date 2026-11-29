@@ -381,7 +381,7 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// Drops the suggestions.
-    pub fn dismiss_next_edit(&mut self) {
+    pub(crate) fn dismiss_next_edit(&mut self) {
         self.next_edits.forget();
     }
 

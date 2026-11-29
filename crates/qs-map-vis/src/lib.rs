@@ -33,8 +33,9 @@ use qs_bsp::{Bsp, BspLoader};
 use crate::flow::{BYTE_BITS, Flow, Leaves};
 use crate::portals::{Format, PortalFile};
 
-pub use crate::flow::{Tool, VIS_FLOW_BATCH, VisCounts};
-pub use crate::lump::VIS_MAX_MAP_VISIBILITY;
+pub use crate::flow::{Tool, VisCounts};
+#[cfg(test)]
+pub(crate) use crate::lump::VIS_MAX_MAP_VISIBILITY;
 
 /// The full mode's test level: how many separating-plane clips each step of the flow makes
 /// (VIS-4.4).

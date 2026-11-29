@@ -28,7 +28,7 @@ use crate::{HasMap, MapEditError, MapProject};
 use crate::{MapDocument, MapSource};
 
 /// The id of `map.list_textures`.
-pub const MAP_TEXTURES: &str = "map.list_textures";
+pub(crate) const MAP_TEXTURES: &str = "map.list_textures";
 
 /// The game's palette, `gfx/palette.lmp` (REND-1.8).
 const PALETTE_LMP: &str = "gfx/palette.lmp";
@@ -641,7 +641,7 @@ pub(crate) fn uses_in(file: &qs_map::MapFile) -> BTreeMap<String, usize> {
 impl MapDocument {
     /// How many faces use each texture name, by name.
     #[must_use]
-    pub fn texture_uses(&self) -> BTreeMap<String, usize> {
+    pub(crate) fn texture_uses(&self) -> BTreeMap<String, usize> {
         uses_in(self.file())
     }
 }

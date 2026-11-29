@@ -32,7 +32,7 @@ const ABRUPT_STEP: i32 = 6;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StyleLerp {
     /// `r_lerplightstyles 1`, Ironwail's default: blended toward the next letter, except where
-    /// the two are [`ABRUPT_STEP`] apart or more, such as a flicker.
+    /// the two are `ABRUPT_STEP` apart or more, such as a flicker.
     #[default]
     SkipAbrupt,
     /// `r_lerplightstyles 2`: every change blended.

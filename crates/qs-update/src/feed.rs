@@ -11,7 +11,7 @@ use crate::Version;
 
 /// The feed's address: `latest.json` of quakecstudio/packages, which the release workflow
 /// writes from `packaging/latest.json` on a tag with no `-`.
-pub const FEED_URL: &str = "https://packages.quakecstudio.com/latest.json";
+pub(crate) const FEED_URL: &str = "https://packages.quakecstudio.com/latest.json";
 
 /// What every release page's address starts with; a feed naming any other page is refused,
 /// since the page is opened in the browser.
@@ -64,7 +64,7 @@ impl Feed {
 
     /// What this release is to an install of version `current`.
     #[must_use]
-    pub fn compared_to(self, current: Version) -> Found {
+    pub(crate) fn compared_to(self, current: Version) -> Found {
         if self.version > current {
             Found::Newer(self)
         } else {
@@ -141,7 +141,7 @@ pub trait Fetch: Send + Sync {
     fn latest(&self) -> Result<String, CheckError>;
 }
 
-/// The feed over HTTPS: one GET of [`FEED_URL`], with no query and no body, saying only
+/// The feed over HTTPS: one GET of `FEED_URL`, with no query and no body, saying only
 /// [`USER_AGENT`] of where it comes from. A redirect is not followed.
 pub struct Https {
     agent: ureq::Agent,
@@ -149,7 +149,7 @@ pub struct Https {
 }
 
 impl Https {
-    /// A client for [`FEED_URL`], through the proxy the environment names, if any.
+    /// A client for `FEED_URL`, through the proxy the environment names, if any.
     #[must_use]
     pub fn new() -> Self {
         let config = Self::config().build();

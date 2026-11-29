@@ -62,7 +62,7 @@ impl Diff {
     /// The base's lines removed just before line `line` of the current text, or at the end
     /// when `line` is the line count.
     #[must_use]
-    pub fn removed_before(&self, line: usize) -> &[String] {
+    pub(crate) fn removed_before(&self, line: usize) -> &[String] {
         self.removed.get(&line).map_or(&[], Vec::as_slice)
     }
 

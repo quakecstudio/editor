@@ -1096,7 +1096,7 @@ impl FogState {
 /// as density, red, green and blue, a shorter value setting only the leading fields; no
 /// fog and grey without it (REND-10.1).
 #[must_use]
-pub fn fog_parse_worldspawn(entities: &[u8]) -> Fog {
+pub(crate) fn fog_parse_worldspawn(entities: &[u8]) -> Fog {
     let mut fog = Fog::default();
     let text = String::from_utf8_lossy(entities);
     // The worldspawn is the first entity.

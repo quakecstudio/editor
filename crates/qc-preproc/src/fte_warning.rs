@@ -353,7 +353,7 @@ impl FteWarning {
     /// sets every warning to `WA_WARN`, then these to `WA_IGNORE` and `WA_ERROR`
     /// (`qccwarningaction[WARN_FTE_SPECIFIC] = WA_IGNORE;` and the rest).
     #[must_use]
-    pub const fn default_action(self) -> WarningAction {
+    pub(crate) const fn default_action(self) -> WarningAction {
         match self {
             Self::NotReferencedConst
             | Self::ExtraPrecache

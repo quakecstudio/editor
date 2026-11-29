@@ -383,7 +383,7 @@ impl Engine {
     /// The limits its source states (ENGT-5.7): id's for Vanilla, the generated tables for
     /// the five engines with sources, none for KEX.
     #[must_use]
-    pub fn limit_facts(self) -> &'static [LimitFact] {
+    pub(crate) fn limit_facts(self) -> &'static [LimitFact] {
         match self {
             Self::Vanilla => VANILLA_LIMITS.as_slice(),
             Self::QuakeSpasm => tables::QUAKESPASM_LIMITS,

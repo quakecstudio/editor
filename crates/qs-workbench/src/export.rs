@@ -7,10 +7,10 @@
 //!
 //! - each module's program, from `build/<mod>/` after a build: `progs.dat`, and `csprogs.dat`
 //!   or `menu.dat` when the project has those modules. Line maps (`.lno`) stay out;
-//! - the project's own assets: every file under its [`ASSET_DIRS`], map sources (`.map`) left
+//! - the project's own assets: every file under its `ASSET_DIRS`, map sources (`.map`) left
 //!   out, either as they are or packed into `pak0.pak`;
 //! - `README.txt`, written here: what the mod is, the game it needs and how to install it;
-//! - the project's license and notice files, as they are ([`NOTICE_PREFIXES`]).
+//! - the project's license and notice files, as they are (`NOTICE_PREFIXES`).
 //!
 //! It never reads `build/` other than the programs, so it never follows the run roots' links
 //! under `build/run/` (ADR-0008), and it never follows a link anywhere else. It refuses a file
@@ -38,14 +38,16 @@ use crate::{HasWorkbench, Workbench, WorkbenchError};
 pub const PROJECT_EXPORT: &str = "project.export";
 
 /// The folders of a project holding its own assets, as a Quake game directory names them.
-pub const ASSET_DIRS: [&str; 7] = ["maps", "progs", "sound", "gfx", "music", "textures", "env"];
+pub(crate) const ASSET_DIRS: [&str; 7] =
+    ["maps", "progs", "sound", "gfx", "music", "textures", "env"];
 
 /// The asset folder that holds maps.
 pub(crate) const MAPS_DIR: &str = "maps";
 
 /// The beginnings of the names of the project's license and notice files, matched without
 /// regard to case: `COPYING`, `LICENSE.txt`, `NOTICE.md`, `ATTRIBUTION.md` and the like.
-pub const NOTICE_PREFIXES: [&str; 5] = ["copying", "license", "licence", "notice", "attribution"];
+pub(crate) const NOTICE_PREFIXES: [&str; 5] =
+    ["copying", "license", "licence", "notice", "attribution"];
 
 /// The parameters of `project.export`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

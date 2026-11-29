@@ -34,7 +34,7 @@ pub const MAP_SET_LAYER: &str = "map.set_layer";
 /// The id of `map.layers`.
 pub const MAP_LAYERS: &str = "map.layers";
 /// The id of `map.export`.
-pub const MAP_EXPORT: &str = "map.export";
+pub(crate) const MAP_EXPORT: &str = "map.export";
 
 /// The key a member names its layer by, TrenchBroom's `_tb_layer` (MAP-9.2).
 pub const LAYER_KEY: &str = "_tb_layer";
@@ -244,7 +244,7 @@ impl MapDocument {
 
     /// Whether `entity` is locked: by `map.lock`, or in a locked layer.
     #[must_use]
-    pub fn is_locked(&self, entity: EntityIndex) -> bool {
+    pub(crate) fn is_locked(&self, entity: EntityIndex) -> bool {
         self.locked_in(&self.file).contains(&entity)
     }
 

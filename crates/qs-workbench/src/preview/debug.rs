@@ -175,14 +175,14 @@ impl Debugger {
     }
 
     /// The breakpoint at `line` of `file`, to record what the host answered.
-    pub fn breakpoint_mut(&mut self, file: &Path, line: u32) -> Option<&mut Breakpoint> {
+    pub(crate) fn breakpoint_mut(&mut self, file: &Path, line: u32) -> Option<&mut Breakpoint> {
         self.breakpoints
             .iter_mut()
             .find(|b| b.file == file && b.line == line)
     }
 
     /// Forgets every host id, as when the game stops.
-    pub fn unset_all(&mut self) {
+    pub(crate) fn unset_all(&mut self) {
         for breakpoint in &mut self.breakpoints {
             breakpoint.id = None;
         }
@@ -209,7 +209,7 @@ impl Debugger {
     }
 
     /// The watches, to set their values.
-    pub fn watches_mut(&mut self) -> &mut [Watch] {
+    pub(crate) fn watches_mut(&mut self) -> &mut [Watch] {
         &mut self.watches
     }
 
@@ -219,7 +219,7 @@ impl Debugger {
     }
 
     /// The call stack from an `inspect stack` answer (BRIDGE-4.9).
-    pub fn set_stack(&mut self, answer: &Value) {
+    pub(crate) fn set_stack(&mut self, answer: &Value) {
         self.stack = answer
             .get("stack")
             .and_then(Value::as_array)

@@ -22,7 +22,7 @@ use qs_commands::{Command, Outcome, RegisterError, Registry};
 use crate::{HasWorkbench, WorkbenchError};
 
 /// The id of the command that calls a QuakeC function in the VM over the mock engine.
-pub const VM_RUN: &str = "vm.run";
+pub(crate) const VM_RUN: &str = "vm.run";
 
 use qc_edict::EdictNumber;
 
@@ -207,7 +207,7 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
 /// # Errors
 ///
 /// [`RegisterError`] when its id is taken.
-pub fn register_vm<C: HasWorkbench + 'static>(
+pub(crate) fn register_vm<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(VmRunCommand)

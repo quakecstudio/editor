@@ -256,7 +256,7 @@ impl<L: Loader> Workbench<L> {
     /// Every match of `query` in the project's files, their current text, in path order: each
     /// with its line, from 1, and its byte range. Lines are counted by line feeds; at most
     /// `limit` matches, and whether there were more.
-    pub fn search_with(&mut self, query: &Query, limit: usize) -> (Vec<SearchMatch>, bool) {
+    pub(crate) fn search_with(&mut self, query: &Query, limit: usize) -> (Vec<SearchMatch>, bool) {
         let mut found = Vec::new();
         for path in self.project_files() {
             let Some(text) = self.host.text(&path) else {
@@ -302,7 +302,7 @@ impl<L: Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::NoFile`] when the file has no text; [`WorkbenchError::Save`] when it
     /// cannot be written.
-    pub fn replace_in(
+    pub(crate) fn replace_in(
         &mut self,
         path: &Path,
         query: &Query,
@@ -448,7 +448,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ReplaceRange {
 /// # Errors
 ///
 /// [`RegisterError`] when an id is taken.
-pub fn register_search<C: HasWorkbench + 'static>(
+pub(crate) fn register_search<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(ReplaceInFile)?;

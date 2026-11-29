@@ -138,7 +138,7 @@ impl Camera {
     /// The matrix of a view from `origin` along `angles` (pitch, yaw and roll, as
     /// `r_refdef.viewangles`) with a field of view of `fov_x` degrees across (REND-3.4).
     #[must_use]
-    pub fn clip_from_view(
+    pub(crate) fn clip_from_view(
         origin: [f32; 3],
         angles: [f32; 3],
         fov_x: f32,

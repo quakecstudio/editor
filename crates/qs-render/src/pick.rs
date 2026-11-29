@@ -28,7 +28,7 @@ pub struct Hit {
 impl MapMesh {
     /// The nearest triangle the ray from `origin` along `direction` hits from either side,
     /// each model placed by `placements`' matrix, the world's first, as
-    /// [`crate::MapRenderer::set_placements`] draws them; a model with no matrix there by its
+    /// `crate::MapRenderer::set_placements` draws them; a model with no matrix there by its
     /// placement when the mesh was built. `None` when it hits nothing.
     #[must_use]
     pub fn pick(

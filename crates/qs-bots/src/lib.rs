@@ -29,14 +29,18 @@ use qs_sim::spawn::Deathmatch;
 use qs_sim::{BotChange, BotSkill, ClientId, SlotKind, World, WorldError};
 
 pub use aim::Aim;
-pub use goals::{choose, follow_need, item_need, weigh};
+#[cfg(test)]
+pub(crate) use goals::follow_need;
+#[cfg(test)]
+pub(crate) use goals::item_need;
+pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View};
 pub use qs_map_gen::playable::Graph;
 pub use rng::BotRng;
 pub use weapons::{Ammo, Water, Weapon, Weapons};
 
 /// The seed a host gives its bots when it has none of its own (BOT-8.1).
-pub const DEFAULT_SEED: u64 = 1996;
+pub(crate) const DEFAULT_SEED: u64 = 1996;
 
 /// Why a map's graph was not made.
 #[derive(Debug)]
@@ -78,7 +82,7 @@ impl Default for Bots {
 
 impl Bots {
     /// Bots that route along `graph`, or stand where they are with none (BOT-7.2), with id's
-    /// weapons and [`DEFAULT_SEED`].
+    /// weapons and `DEFAULT_SEED`.
     #[must_use]
     pub fn new(graph: Option<Graph>) -> Self {
         Self {
@@ -91,7 +95,8 @@ impl Bots {
 
     /// The bots with a mod's weapon table (BOT-6.1).
     #[must_use]
-    pub fn with_weapons(mut self, weapons: Weapons) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_weapons(mut self, weapons: Weapons) -> Self {
         self.weapons = weapons;
         self
     }
@@ -104,7 +109,8 @@ impl Bots {
 
     /// The bots with the host's seed (BOT-8.1).
     #[must_use]
-    pub const fn with_seed(mut self, seed: u64) -> Self {
+    #[cfg(test)]
+    pub(crate) const fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
     }
@@ -116,7 +122,8 @@ impl Bots {
 
     /// Whether they have a graph.
     #[must_use]
-    pub const fn has_graph(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn has_graph(&self) -> bool {
         self.graph.is_some()
     }
 

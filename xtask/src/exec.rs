@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Running other programs: compilers, cargo, curl and the oracles, the boundary of xtask. The
-//! commands that run them take an [`Exec`], so that their tests can stand a [`Fake`] in for
+//! commands that run them take an [`Exec`], so that their tests can stand a `Fake` in for
 //! the program and check both the command line xtask builds and what it makes of each answer.
 
 use std::io::{self, Read};

@@ -28,7 +28,7 @@ use qs_agent::{Message, Model, ModelError, Reply, ToolSpec};
 pub use crate::http::{Header, Http, Transport, TransportError};
 pub use crate::keys::{KeyError, KeyStore, Keychain, MemoryKeys};
 
-/// An API key. It is never printed, logged or written: [`Secret::expose`] is the only way to
+/// An API key. It is never printed, logged or written: `Secret::expose` is the only way to
 /// read it, and only a request's header does.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
@@ -42,7 +42,7 @@ impl Secret {
 
     /// The key, for the one header that sends it.
     #[must_use]
-    pub fn expose(&self) -> &str {
+    pub(crate) fn expose(&self) -> &str {
         &self.0
     }
 }
@@ -68,7 +68,7 @@ pub enum ProviderKind {
 impl ProviderKind {
     /// The base URL used when the configuration names none.
     #[must_use]
-    pub const fn default_base_url(self) -> &'static str {
+    pub(crate) const fn default_base_url(self) -> &'static str {
         match self {
             Self::Anthropic => "https://api.anthropic.com",
             Self::OpenAiCompatible => "https://api.openai.com/v1",
@@ -111,7 +111,7 @@ pub struct ProviderConfig {
     pub kind: ProviderKind,
     /// The model's id at the provider.
     pub model: String,
-    /// Where the API is, when not [`ProviderKind::default_base_url`].
+    /// Where the API is, when not `ProviderKind::default_base_url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     /// The most tokens one reply may have.
@@ -123,7 +123,7 @@ pub struct ProviderConfig {
 }
 
 /// The reply limit when the configuration names none.
-pub const DEFAULT_MAX_TOKENS: u32 = 16_000;
+pub(crate) const DEFAULT_MAX_TOKENS: u32 = 16_000;
 /// The tokens a price is given per.
 const PRICED_TOKENS: f64 = 1_000_000.0;
 

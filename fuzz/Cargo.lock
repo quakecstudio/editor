@@ -466,6 +466,7 @@ dependencies = [
  "qc-types",
  "qc-vm",
  "qs-bsp",
+ "qs-bytes",
  "qs-commands",
  "qs-differential",
  "qs-map",

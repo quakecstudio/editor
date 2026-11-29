@@ -28,27 +28,27 @@ use serde::{Deserialize, Serialize};
 use crate::HasWorkbench;
 
 /// The id of `model.inspect`.
-pub const MODEL_INSPECT: &str = "model.inspect";
+pub(crate) const MODEL_INSPECT: &str = "model.inspect";
 /// The id of `model.copy_from_game`.
-pub const MODEL_COPY: &str = "model.copy_from_game";
+pub(crate) const MODEL_COPY: &str = "model.copy_from_game";
 /// The id of `model.export_skin`.
-pub const MODEL_EXPORT_SKIN: &str = "model.export_skin";
+pub(crate) const MODEL_EXPORT_SKIN: &str = "model.export_skin";
 /// The id of `model.set_skin`.
-pub const MODEL_SET_SKIN: &str = "model.set_skin";
+pub(crate) const MODEL_SET_SKIN: &str = "model.set_skin";
 /// The id of `model.recolor`.
-pub const MODEL_RECOLOR: &str = "model.recolor";
+pub(crate) const MODEL_RECOLOR: &str = "model.recolor";
 /// The id of `model.scale`.
-pub const MODEL_SCALE: &str = "model.scale";
+pub(crate) const MODEL_SCALE: &str = "model.scale";
 /// The id of `model.move`.
-pub const MODEL_MOVE: &str = "model.move";
+pub(crate) const MODEL_MOVE: &str = "model.move";
 /// The id of `model.rename_frames`.
-pub const MODEL_RENAME_FRAMES: &str = "model.rename_frames";
+pub(crate) const MODEL_RENAME_FRAMES: &str = "model.rename_frames";
 /// The id of `model.remove_frames`.
-pub const MODEL_REMOVE_FRAMES: &str = "model.remove_frames";
+pub(crate) const MODEL_REMOVE_FRAMES: &str = "model.remove_frames";
 /// The id of `model.add_frames`.
-pub const MODEL_ADD_FRAMES: &str = "model.add_frames";
+pub(crate) const MODEL_ADD_FRAMES: &str = "model.add_frames";
 /// The id of `model.import`.
-pub const MODEL_IMPORT: &str = "model.import";
+pub(crate) const MODEL_IMPORT: &str = "model.import";
 
 /// The colours of a row of the palette, and its rows: a skin's colours come in rows of 16
 /// shades (REND-4.13).
@@ -401,7 +401,7 @@ fn palette<C: HasWorkbench + HasMap>(context: &mut C) -> Result<Palette, ModelEr
 /// The parameters of a command that only names a model.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ModelParams {
+pub(crate) struct ModelParams {
     /// The `.mdl` file, in the project.
     pub path: PathBuf,
 }
@@ -445,7 +445,7 @@ fn rows_used(skin: &ModelSkin) -> Vec<RowUse> {
 
 /// What `model.inspect` answers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ModelInspected {
+pub(crate) struct ModelInspected {
     /// How many skins it has.
     pub skins: usize,
     /// For each skin, the rows of the palette its pixels are of, most pixels first: what
@@ -550,7 +550,7 @@ pub struct CopyParams {
 
 /// What a command that writes a model answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ModelWritten {
+pub(crate) struct ModelWritten {
     /// The model's file.
     pub path: PathBuf,
     /// How many frame entries it has now.
@@ -615,7 +615,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelCopy {
 /// The parameters of `model.export_skin`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ExportSkinParams {
+pub(crate) struct ExportSkinParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// The skin, from 0; 0 when not given.
@@ -627,7 +627,7 @@ pub struct ExportSkinParams {
 
 /// What `model.export_skin` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SkinExported {
+pub(crate) struct SkinExported {
     /// The PNG written.
     pub png_path: PathBuf,
     /// Its width and height.
@@ -689,7 +689,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelExportSkin {
 /// The parameters of `model.set_skin`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SetSkinParams {
+pub(crate) struct SetSkinParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// The skin to replace, from 0; 0 when not given.
@@ -769,7 +769,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelSetSkin {
 /// The parameters of `model.recolor`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RecolorParams {
+pub(crate) struct RecolorParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// The skin, from 0; 0 when not given.
@@ -783,7 +783,7 @@ pub struct RecolorParams {
 
 /// What `model.recolor` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Recolored {
+pub(crate) struct Recolored {
     /// The model's file.
     pub path: PathBuf,
     /// How many pixels changed colour.
@@ -840,7 +840,7 @@ impl<C: 'static> Command<C> for ModelRecolor {
 /// The parameters of `model.scale` and `model.move`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TransformParams {
+pub(crate) struct TransformParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// For `model.scale`, how many times larger on x, y and z, each above 0; for
@@ -850,7 +850,7 @@ pub struct TransformParams {
 
 /// What `model.scale` and `model.move` answer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Transformed {
+pub(crate) struct Transformed {
     /// The model's file.
     pub path: PathBuf,
     /// The box its frames fill now, lowest corner then highest.
@@ -943,7 +943,7 @@ impl<C: 'static> Command<C> for ModelMove {
 /// The parameters of `model.rename_frames`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RenameFramesParams {
+pub(crate) struct RenameFramesParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// Each a frame's name, as the file has it, and the name to give it, at most 15 bytes.
@@ -1003,7 +1003,7 @@ impl<C: 'static> Command<C> for ModelRenameFrames {
 /// The parameters of `model.remove_frames`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RemoveFramesParams {
+pub(crate) struct RemoveFramesParams {
     /// The `.mdl` file.
     pub path: PathBuf,
     /// The frames to take out, each by its name; a group goes with its first frame's name.
@@ -1050,7 +1050,7 @@ impl<C: 'static> Command<C> for ModelRemoveFrames {
 /// The parameters of `model.add_frames`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AddFramesParams {
+pub(crate) struct AddFramesParams {
     /// The `.mdl` file to add frames to.
     pub path: PathBuf,
     /// The `.mdl` file the frames come from, a model of the same vertices: another copy of
@@ -1185,7 +1185,7 @@ pub enum SkinLayout {
 /// The parameters of `model.import`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ImportParams {
+pub(crate) struct ImportParams {
     /// The mesh to read: an `.obj` file, one pose; an `.iqe` or an `.fbx` file, a pose
     /// for each frame of each of its animations; or an `.md5mesh` or an `.smd` model, posed
     /// by the files of `animation_paths`.
@@ -1345,7 +1345,7 @@ impl ImportParams {
 
 /// What `model.import` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ModelImported {
+pub(crate) struct ModelImported {
     /// The model's file.
     pub path: PathBuf,
     /// How many vertices it has.

@@ -93,7 +93,7 @@ impl Look {
     /// `Draw_FadeScreen`'s black over the view behind a menu: QuakeSpasm's "`glColor4f (0, 0,
     /// 0, 0.5)`", GLQuake's 0.8 (REND-13.7).
     #[must_use]
-    pub const fn fade_alpha(self) -> f32 {
+    pub(crate) const fn fade_alpha(self) -> f32 {
         match self {
             Self::QuakeSpasm => QUAKESPASM_FADE,
             Self::GlQuake => GLQUAKE_FADE,
@@ -105,7 +105,7 @@ impl Look {
     /// `scr_conalpha` "0.5"; GLQuake's opaque past three quarters of the screen, else
     /// `1.2 * lines` over that (CON-3.2, REND-13.7).
     #[must_use]
-    pub fn console_alpha(self, lines: i32, height: i32, forced: ConsoleHold) -> f32 {
+    pub(crate) fn console_alpha(self, lines: i32, height: i32, forced: ConsoleHold) -> f32 {
         match self {
             Self::QuakeSpasm if forced == ConsoleHold::Forced => 1.0,
             Self::QuakeSpasm => SCR_CONALPHA,

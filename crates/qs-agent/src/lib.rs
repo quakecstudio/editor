@@ -6,7 +6,7 @@
 //! makes a first pass productive and safe:
 //!
 //! - **Every tool.** The model may call every command of the registry but those in
-//!   [`DENIED`]: what is the person's (accepting or rejecting hunks, saving, restoring a
+//!   `DENIED`: what is the person's (accepting or rejecting hunks, saving, restoring a
 //!   checkpoint), what would write around the staged edits (`file.update`, `symbol.rename`),
 //!   and what only drives the window (`view.*`, tabs, the palette).
 //! - **A brief before the first turn.** The runtime records a checkpoint, compiles the project
@@ -14,7 +14,7 @@
 //!   module's kind, dialect and target engine with that engine's builtins, the project's
 //!   files, and its problems and tests as they are, so it starts from the facts instead of
 //!   exploring for them (P4-08).
-//! - **Rules it works under** ([`system_prompt`]): [`SYSTEM`], propose edits with
+//! - **Rules it works under** (`system_prompt`): `SYSTEM`, propose edits with
 //!   `edit.stage_change`, read before writing, compile and test before finishing; then the QuakeC
 //!   reference written for it, `docs/agent-reference/`.
 //! - **Guardrails.** A relative path is taken from the project; an edit outside the project is
@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 /// edits, and the window's own controls. Any command whose id starts with `view.` is denied
 /// too. The update check is the person's to ask for: it is the one command that asks the
 /// network for something the task does not need (P4-19, PRIN-9).
-pub const DENIED: [&str; 22] = [
+pub(crate) const DENIED: [&str; 22] = [
     "edit.accept",
     "edit.reject",
     "map.accept_hunks",
@@ -71,7 +71,7 @@ pub const DENIED: [&str; 22] = [
 ];
 
 /// The rules the model works under, before the task.
-pub const SYSTEM: &str = "You are QuakeC Studio's agent. You change a QuakeC project to do \
+pub(crate) const SYSTEM: &str = "You are QuakeC Studio's agent. You change a QuakeC project to do \
     the task, using the tools, which are the IDE's own commands.\n\
     - Read before you write: use project.files, project.search, file.read and the symbol tools \
     to find the code the task touches. project.reference has more than the reference below: \
@@ -311,13 +311,14 @@ impl Reply {
 }
 
 /// The QuakeC reference written for the agent (`docs/agent-reference/quakec.md`).
-pub const QUAKEC_REFERENCE: &str = include_str!("../../../docs/agent-reference/quakec.md");
+pub(crate) const QUAKEC_REFERENCE: &str = include_str!("../../../docs/agent-reference/quakec.md");
 
 /// How to work in QuakeC Studio, for the agent (`docs/agent-reference/workflow.md`).
-pub const WORKFLOW_REFERENCE: &str = include_str!("../../../docs/agent-reference/workflow.md");
+pub(crate) const WORKFLOW_REFERENCE: &str =
+    include_str!("../../../docs/agent-reference/workflow.md");
 
 /// Map authoring for the agent (`docs/agent-reference/maps.md`, P5-15).
-pub const MAPS_REFERENCE: &str = include_str!("../../../docs/agent-reference/maps.md");
+pub(crate) const MAPS_REFERENCE: &str = include_str!("../../../docs/agent-reference/maps.md");
 
 /// The system prompt of every run: [`SYSTEM`], then the three topics of the agent reference
 /// every run reads. They are the files `project.reference` serves as `quakec`, `workflow`
@@ -325,7 +326,7 @@ pub const MAPS_REFERENCE: &str = include_str!("../../../docs/agent-reference/map
 /// test holds the two to the same text (L-45). The prompt is the same for every run and
 /// every turn, so a provider's prompt cache keeps it.
 #[must_use]
-pub fn system_prompt() -> String {
+pub(crate) fn system_prompt() -> String {
     format!("{SYSTEM}\n\n{QUAKEC_REFERENCE}\n{WORKFLOW_REFERENCE}\n{MAPS_REFERENCE}")
 }
 
@@ -388,7 +389,7 @@ pub enum Message {
 
 impl Message {
     /// How many tokens it is estimated to take: four characters a token, an image a fixed
-    /// [`IMAGE_TOKENS`] (P4-31). The providers count their own; this is the window's estimate.
+    /// `IMAGE_TOKENS` (P4-31). The providers count their own; this is the window's estimate.
     #[must_use]
     pub fn estimated_tokens(&self) -> usize {
         let chars = match self {
@@ -405,9 +406,9 @@ impl Message {
 }
 
 /// How many characters one token is estimated to take.
-pub const CHARS_PER_TOKEN: usize = 4;
+pub(crate) const CHARS_PER_TOKEN: usize = 4;
 /// How many tokens an image is estimated to take.
-pub const IMAGE_TOKENS: usize = 1600;
+pub(crate) const IMAGE_TOKENS: usize = 1600;
 
 /// The estimated tokens of `transcript` ([`Message::estimated_tokens`]).
 #[must_use]
@@ -522,37 +523,37 @@ pub struct RunConfig {
     /// (P4-30).
     pub permissions: Permissions,
     /// The model's context window in tokens: the transcript is compacted before it reaches
-    /// [`COMPACT_AT_PERCENT`] of it (P4-31).
+    /// `COMPACT_AT_PERCENT` of it (P4-31).
     pub context_limit: usize,
     /// The map open in the editor, which the brief describes (P5-15).
     pub map: Option<PathBuf>,
 }
 
 /// How full of the model's context the transcript may get, in percent, before it is compacted.
-pub const COMPACT_AT_PERCENT: usize = 80;
+pub(crate) const COMPACT_AT_PERCENT: usize = 80;
 
 /// What the model is asked to write when the transcript is compacted (P4-31).
-pub const COMPACT_PROMPT: &str = "The conversation is near the model's context limit. Write a \
+pub(crate) const COMPACT_PROMPT: &str = "The conversation is near the model's context limit. Write a \
     summary of the work so far for yourself to go on from: the task, what you found, what you \
     changed and in which files, what is left to do and anything you must not forget. Write only \
     the summary; do not call a tool.";
 
 /// What the compacted transcript says before the summary.
-pub const SUMMARY_HEADING: &str = "Summary of the earlier turns, which were compacted:";
+pub(crate) const SUMMARY_HEADING: &str = "Summary of the earlier turns, which were compacted:";
 
 /// The turns a run has unless configured otherwise.
-pub const DEFAULT_TURNS: usize = 40;
+pub(crate) const DEFAULT_TURNS: usize = 40;
 /// The characters a tool's output is cut at unless configured otherwise.
-pub const DEFAULT_OUTPUT_LIMIT: usize = 20_000;
+pub(crate) const DEFAULT_OUTPUT_LIMIT: usize = 20_000;
 /// The context window, in tokens, assumed unless configured otherwise.
-pub const DEFAULT_CONTEXT_LIMIT: usize = 200_000;
+pub(crate) const DEFAULT_CONTEXT_LIMIT: usize = 200_000;
 /// What a percentage is out of.
 const PERCENT: usize = 100;
 
 impl RunConfig {
-    /// A run over the project at `project`, with [`DEFAULT_TURNS`] turns, the tests run with no
-    /// parameters, outputs cut at [`DEFAULT_OUTPUT_LIMIT`] characters, a context of
-    /// [`DEFAULT_CONTEXT_LIMIT`] tokens and the Write profile with no rules.
+    /// A run over the project at `project`, with `DEFAULT_TURNS` turns, the tests run with no
+    /// parameters, outputs cut at `DEFAULT_OUTPUT_LIMIT` characters, a context of
+    /// `DEFAULT_CONTEXT_LIMIT` tokens and the Write profile with no rules.
     #[must_use]
     pub fn new(project: impl Into<PathBuf>) -> Self {
         Self {
@@ -662,7 +663,7 @@ pub fn tools<C: 'static>(session: &Session<C>) -> Vec<ToolSpec> {
 /// owns its data, so it can go to a thread that waits on the model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
-    /// The system prompt ([`system_prompt`]).
+    /// The system prompt (`system_prompt`).
     pub system: String,
     /// The tools the model may call.
     pub tools: Vec<ToolSpec>,
@@ -698,7 +699,7 @@ pub struct Run {
 pub struct Asking {
     /// The call.
     pub call: ToolCall,
-    /// What it names ([`subjects`]), which Always allow allows.
+    /// What it names (`subjects`), which Always allow allows.
     pub subjects: Vec<String>,
     /// Why it asks.
     pub why: String,
@@ -845,7 +846,7 @@ impl Run {
     /// ([`Run::asking`]) and once the run is done or out of turns.
     ///
     /// Near the model's context limit the request is the compaction's (P4-31): the transcript
-    /// with [`COMPACT_PROMPT`] after it and no tools, whose reply is the summary.
+    /// with `COMPACT_PROMPT` after it and no tools, whose reply is the summary.
     pub fn request(&mut self) -> Option<Request> {
         if self.asking.is_some() || self.outcome.is_some() || self.turns_left == 0 {
             return None;
@@ -1363,7 +1364,9 @@ fn verify<C: 'static>(session: &mut Session<C>, test_params: &Value) -> Verifica
 pub mod history;
 mod permissions;
 
-pub use permissions::{EDIT_TOOLS, Permissions, READ_TOOLS, Verdict, glob};
-
+#[cfg(test)]
+pub(crate) use permissions::READ_TOOLS;
+pub use permissions::{Permissions, Verdict, glob};
+#[cfg(test)]
 #[cfg(test)]
 mod tests;

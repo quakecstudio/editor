@@ -33,7 +33,7 @@ pub struct FoldRegion {
 impl FoldRegion {
     /// Whether folding it hides any line: it ends two or more lines after it starts.
     #[must_use]
-    pub const fn hides_any(self) -> bool {
+    pub(crate) const fn hides_any(self) -> bool {
         self.end > self.start.saturating_add(1)
     }
 
@@ -109,7 +109,7 @@ impl Folds {
 
     /// Folds the region that starts on `line` when it is unfolded, else unfolds it; false when
     /// no region starts there.
-    pub fn toggle_start(&mut self, line: usize) -> bool {
+    pub(crate) fn toggle_start(&mut self, line: usize) -> bool {
         let Some(region) = self.regions.iter().find(|r| r.start == line).copied() else {
             return false;
         };
@@ -144,7 +144,7 @@ impl Folds {
 
     /// Whether a region starts on `line`, and if so whether it is folded.
     #[must_use]
-    pub fn start_at(&self, line: usize) -> Option<Fold> {
+    pub(crate) fn start_at(&self, line: usize) -> Option<Fold> {
         self.regions.iter().find(|r| r.start == line).map(|r| {
             if self.folded.contains(r) {
                 Fold::Folded
@@ -157,7 +157,7 @@ impl Folds {
     /// The first line at or after `line` that no fold hides: the end of the widest folded
     /// region hiding it.
     #[must_use]
-    pub fn shown_at_or_after(&self, line: usize) -> usize {
+    pub(crate) fn shown_at_or_after(&self, line: usize) -> usize {
         self.folded
             .iter()
             .filter(|r| r.hides(line))

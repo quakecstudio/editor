@@ -206,11 +206,11 @@ pub enum MapLook {
 
 /// How many motions asked for between two of the editor's frames are kept: a script or the
 /// agent may run several view commands before the window draws again.
-pub const LOOKS_KEPT: u64 = 8;
+pub(crate) const LOOKS_KEPT: u64 = 8;
 /// [`LOOKS_KEPT`], as the count of places they are kept in.
 const SLOTS: usize = 8;
 
-/// The motions commands have asked of the 3D view's camera: the last [`LOOKS_KEPT`], and how
+/// The motions commands have asked of the 3D view's camera: the last `LOOKS_KEPT`, and how
 /// many there have been, so the map editor carries out each once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MapLooks {
@@ -246,7 +246,7 @@ impl MapLooks {
     }
 
     /// The motions asked for after the first `applied`, oldest first: at most the last
-    /// [`LOOKS_KEPT`], the ones before them lost.
+    /// `LOOKS_KEPT`, the ones before them lost.
     #[must_use]
     pub fn since(mut self, applied: u64) -> Vec<MapLook> {
         let first = applied.max(self.count.saturating_sub(LOOKS_KEPT));
@@ -330,7 +330,8 @@ macro_rules! looking {
 
         /// The id of every command that moves the 3D view's camera, and what it asks for; a
         /// saved view's command is listed with its slot.
-        pub const MAP_LOOKS: [(&str, Option<MapLook>); $count] = [
+        #[cfg(test)]
+        pub(crate) const MAP_LOOKS: [(&str, Option<MapLook>); $count] = [
             $(($id, match $asked {
                 Asked::Look(look) => Some(look),
                 Asked::Recall(_) => None,

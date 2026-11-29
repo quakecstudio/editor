@@ -48,12 +48,10 @@ pub use keys::{
 pub use map_camera::{
     CameraSpeed, Direction, MAP_CAMERA, MapCamera, MapCameraError, MapCameraParams, MapFov,
 };
-pub use map_grid::{
-    GridStep, MAP_GRID, MAP_GRID_STEP, MapGrid, MapGridError, MapGridParams, MapGridStepParams,
-};
+pub use map_grid::{GridStep, MAP_GRID, MapGrid, MapGridError, MapGridParams, MapGridStepParams};
 pub use map_look::{
-    Along, KeepViewParams, LOOKS_KEPT, MAP_KEEP_VIEW, MAP_LOOKS, MapLook, MapLookError, MapLooks,
-    MapPose, MapViews, ORBIT_STEP, PAN_STEP, StandardView, ViewSlot, Way, ZOOM_STEP,
+    Along, KeepViewParams, MAP_KEEP_VIEW, MapLook, MapLookError, MapLooks, MapPose, MapViews,
+    ORBIT_STEP, PAN_STEP, StandardView, ViewSlot, Way, ZOOM_STEP,
 };
 pub use map_view::{
     MAP_PANES, MAP_SHADING, MapPanes, MapPanesParams, MapShading, MapShadingParams,
@@ -230,7 +228,7 @@ impl Layout {
     }
 
     /// The state of `panel`, to change.
-    pub const fn panel_mut(&mut self, panel: Panel) -> &mut PanelState {
+    pub(crate) const fn panel_mut(&mut self, panel: Panel) -> &mut PanelState {
         match panel {
             Panel::Left => &mut self.left,
             Panel::Right => &mut self.right,

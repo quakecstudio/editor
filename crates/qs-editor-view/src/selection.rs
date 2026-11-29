@@ -301,7 +301,7 @@ impl EditState {
 
     /// Adds a caret on the line below the last selection's head, or above the first one's,
     /// at its character column; the new caret becomes the primary one.
-    pub fn add_caret(&mut self, below: bool) {
+    pub(crate) fn add_caret(&mut self, below: bool) {
         let from = if below {
             self.selections.last()
         } else {
@@ -328,7 +328,7 @@ impl EditState {
     }
 
     /// Keeps only the primary selection, collapsed to its head.
-    pub fn single_caret(&mut self) {
+    pub(crate) fn single_caret(&mut self) {
         let head = self.primary().head;
         self.set_selections(&[Selection::caret(head)]);
     }
@@ -404,7 +404,7 @@ impl EditState {
     /// Takes `key` in Vim mode (P4-37): `vim` changes the text and moves the primary caret,
     /// the other carets go, and the change is one undo step, typing in Insert mode grouped as
     /// typing is. Vim's `u` undoes. True when the caret moved or the text changed.
-    pub fn vim_key(&mut self, vim: &mut Vim, key: VimKey) -> bool {
+    pub(crate) fn vim_key(&mut self, vim: &mut Vim, key: VimKey) -> bool {
         let before_text = self.buffer.text();
         let before = self.selections.clone();
         let inserting = vim.mode() == Mode::Insert;

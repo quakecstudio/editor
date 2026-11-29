@@ -74,7 +74,7 @@ pub struct Parse {
 impl Parse {
     /// The compiler flags the tokens were lexed and read with (FTEF-12.12, FTEF-21.1): each the
     /// byte it holds from and the flags, in order, the first at byte 0: the changes
-    /// [`parse_preprocessed_flagged`] was given and those of the `extern` blocks the parser read.
+    /// `parse_preprocessed_flagged` was given and those of the `extern` blocks the parser read.
     #[must_use]
     pub fn flags(&self) -> &[(usize, CompilerFlags)] {
         &self.flags
@@ -121,7 +121,7 @@ impl Parse {
     }
 
     /// The keywords the parser read the token at byte `at` with (FTEF-20.1): FTEQCC's defaults
-    /// unless a mark [`parse_preprocessed_flagged`] was given, or a definition named as a
+    /// unless a mark `parse_preprocessed_flagged` was given, or a definition named as a
     /// keyword, changed them before it.
     #[must_use]
     pub fn keywords_at(&self, at: usize) -> Keywords {
@@ -233,7 +233,8 @@ pub fn parse_preprocessed(source: &[u8], dialect: Dialect) -> Parse {
 /// the two come from different texts, a macro's and the source's or two macros' (FTEF-21.17);
 /// a string written beside another is joined to it.
 #[must_use]
-pub fn parse_preprocessed_flagged(
+#[cfg(test)]
+pub(crate) fn parse_preprocessed_flagged(
     source: &[u8],
     dialect: Dialect,
     flags: &[(usize, FlagEdit)],
@@ -243,7 +244,7 @@ pub fn parse_preprocessed_flagged(
     parse_preprocessed_after(source, dialect, flags, keywords, seams, &[])
 }
 
-/// [`parse_preprocessed_flagged`] of a file that follows others in its module, which declared
+/// `parse_preprocessed_flagged` of a file that follows others in its module, which declared
 /// the types `types` (FTEF-16.2): FTEQCC reads a module as one stream, so a `typedef`,
 /// `struct`, `class` or `enum` an earlier file declares names a type in a later one, and
 /// `(NAME) e` with such a name is a cast.

@@ -15,7 +15,7 @@ use crate::flow::Leaves;
 /// The longest run of zero bytes one count holds (VIS-5.1).
 const MAX_RUN: u8 = 255;
 /// `MAX_MAP_VISIBILITY` (VIS-5.2).
-pub const VIS_MAX_MAP_VISIBILITY: usize = 0x10_0000;
+pub(crate) const VIS_MAX_MAP_VISIBILITY: usize = 0x10_0000;
 /// The ambient kinds: water, sky, slime and lava (VIS-6).
 const AMBIENTS: usize = 4;
 /// The ambient slots, `AMBIENT_WATER` to `AMBIENT_LAVA` (BSP-12.4).

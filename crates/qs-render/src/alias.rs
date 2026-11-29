@@ -367,7 +367,7 @@ pub enum Shading {
 }
 
 impl Shading {
-    /// The shading of the model `name`: a torch when it is one of [`TORCHES`].
+    /// The shading of the model `name`: a torch when it is one of `TORCHES`.
     #[must_use]
     pub fn of(name: &str) -> Self {
         if TORCHES.contains(&name) {
@@ -396,7 +396,12 @@ impl Shading {
 /// 0 added, then a player's floor of 8, all in the float `ambientlight` (REND-4.11). The
 /// caps and the torches are [`Shading::light`].
 #[must_use]
-pub fn entity_light(light: i32, kind: AliasKind, origin: [f32; 3], lights: &[DynamicLight]) -> f32 {
+pub(crate) fn entity_light(
+    light: i32,
+    kind: AliasKind,
+    origin: [f32; 3],
+    lights: &[DynamicLight],
+) -> f32 {
     let mut light = f32_of_i32(light);
     if kind == AliasKind::ViewModel {
         light = light.max(VIEW_MODEL_FLOOR);

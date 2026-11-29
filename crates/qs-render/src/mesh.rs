@@ -51,7 +51,7 @@ const FULL_BRIGHT_SUM: u32 = 255 * 256;
 const TEXEL_UNITS: f32 = 16.0;
 /// `MAX_DLIGHTS`: the lights `R_PushDlights` marks, one bit each (REND-7.1), QuakeSpasm's 64
 /// (REND-7.7).
-pub const REND_MAX_DLIGHTS: usize = 64;
+pub(crate) const REND_MAX_DLIGHTS: usize = 64;
 /// The world units of one lightmap texel, `light_s*16` (REND-1.3).
 const LIGHTMAP_TEXEL: f32 = 16.0;
 /// The atlas's width in texels; its height grows with the faces it holds.
@@ -306,14 +306,15 @@ impl MapMesh {
     /// Makes [`MapMesh::lightmap`] again for `styles` where a style some face reads changed
     /// since it was made; the rectangles of the atlas made again, none when nothing changed
     /// (REND-5.5, REND-5.7).
-    pub fn relight(&mut self, styles: &LightStyles) -> Vec<LightmapPatch> {
+    #[cfg(test)]
+    pub(crate) fn relight(&mut self, styles: &LightStyles) -> Vec<LightmapPatch> {
         self.relight_with(styles, &[])
     }
 
     /// [`MapMesh::relight`] with the frame's dynamic lights added to the faces they reach
     /// (REND-7.1, REND-7.2): a face is made again when a style it reads changed, when a light
     /// marks it this frame, or when one did last frame and must be taken off.
-    pub fn relight_with(
+    pub(crate) fn relight_with(
         &mut self,
         styles: &LightStyles,
         lights: &[DynamicLight],
@@ -1488,7 +1489,7 @@ pub fn frame(animations: &[Option<Animation>], base: usize, time: f32) -> usize 
 /// powers of two (`GL_ResampleTexture`), then each level the 2 by 2 average of the one above
 /// down to 1 by 1 (`GL_MipMap`), largest first.
 #[must_use]
-pub fn mip_levels(image: &Image) -> Vec<Image> {
+pub(crate) fn mip_levels(image: &Image) -> Vec<Image> {
     let (mut width, mut height) = (power_of_two(image.width), power_of_two(image.height));
     let mut scaled = resample(image, width, height);
     let mut levels = vec![Image {

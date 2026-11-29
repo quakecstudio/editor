@@ -911,7 +911,7 @@ pub struct Binum(i32);
 
 impl Binum {
     /// A builtin bound by name alone, which FTEQCC numbers 0 (FTE-17.5).
-    pub const BY_NAME: Self = Self(0);
+    pub(crate) const BY_NAME: Self = Self(0);
 
     /// The binum `number`.
     #[must_use]

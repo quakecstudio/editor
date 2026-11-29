@@ -39,7 +39,7 @@ const FOLLOW: f32 = 100.0;
 /// How much a bot of `me` needs the item `item` (BOT-4.2): 0 for one it does not need or that
 /// cannot be picked up.
 #[must_use]
-pub fn item_need(me: &Body, item: &Body, weapons: &Weapons) -> f32 {
+pub(crate) fn item_need(me: &Body, item: &Body, weapons: &Weapons) -> f32 {
     #[expect(
         clippy::float_cmp_const,
         reason = "spec BOT-4.2: solid holds a whole number"
@@ -79,7 +79,7 @@ pub fn item_need(me: &Body, item: &Body, weapons: &Weapons) -> f32 {
 /// How much a bot `distance` from its nearest friend needs to go to it (BOT-4.3): nothing
 /// within [`FOLLOW_DISTANCE`], else 100 and 1 more for each unit past it.
 #[must_use]
-pub fn follow_need(distance: f32) -> f32 {
+pub(crate) fn follow_need(distance: f32) -> f32 {
     if distance > FOLLOW_DISTANCE {
         FOLLOW + (distance - FOLLOW_DISTANCE)
     } else {

@@ -4,7 +4,7 @@
 //! not, written to `autosave/<name>.<n>.map` beside it, as TrenchBroom keeps its autosaves in a
 //! folder beside the map, numbered from 1. `map.save` takes one of what it saved, the window
 //! takes one at an interval while the map has unsaved edits, and the last
-//! [`BACKUPS_KEPT`] are kept. After a crash, `map.backups` lists them and
+//! `BACKUPS_KEPT` are kept. After a crash, `map.backups` lists them and
 //! `map.restore_backup` puts one in the editor, as an edit that undo takes back.
 
 use std::path::{Path, PathBuf};
@@ -24,9 +24,9 @@ pub const MAP_BACKUPS: &str = "map.backups";
 /// The id of `map.restore_backup`.
 pub const MAP_RESTORE_BACKUP: &str = "map.restore_backup";
 /// The folder beside a map its backups are written to.
-pub const BACKUP_FOLDER: &str = "autosave";
+pub(crate) const BACKUP_FOLDER: &str = "autosave";
 /// How many backups of a map are kept, the oldest removed past it.
-pub const BACKUPS_KEPT: usize = 20;
+pub(crate) const BACKUPS_KEPT: usize = 20;
 
 /// One backup of the open map.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -81,7 +81,7 @@ impl MapStore {
     ///
     /// [`MapEditError::NoMap`] with no map open, [`MapEditError::NoMapSource`] for a BSP,
     /// and [`MapEditError::Save`] when the backup cannot be written.
-    pub fn backup_map(&mut self) -> Result<Backup, MapEditError> {
+    pub(crate) fn backup_map(&mut self) -> Result<Backup, MapEditError> {
         let document = self.map().ok_or(MapEditError::NoMap)?;
         if let MapSource::Bsp(_) = document.source() {
             return Err(MapEditError::NoMapSource {
@@ -114,7 +114,7 @@ impl MapStore {
     /// # Errors
     ///
     /// [`MapEditError::NoMap`] with no map open.
-    pub fn map_backups(&self) -> Result<Vec<Backup>, MapEditError> {
+    pub(crate) fn map_backups(&self) -> Result<Vec<Backup>, MapEditError> {
         let document = self.map().ok_or(MapEditError::NoMap)?;
         Ok(backups_of(document.path()))
     }

@@ -24,7 +24,7 @@ use crate::{HasWorkbench, Workbench, WorkbenchError, problems, tree};
 pub const CREATE_CHECKPOINT: &str = "checkpoint.create";
 
 /// The id of the command that lists the open project's checkpoints.
-pub const LIST_CHECKPOINTS: &str = "checkpoint.list";
+pub(crate) const LIST_CHECKPOINTS: &str = "checkpoint.list";
 
 /// The id of the command that puts the open project back as a checkpoint holds it.
 pub const RESTORE_CHECKPOINT: &str = "checkpoint.restore";
@@ -95,7 +95,7 @@ impl<L: Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::NoProject`], or [`WorkbenchError::Checkpoint`] when a file cannot be
     /// read or the store written.
-    pub fn create_checkpoint(
+    pub(crate) fn create_checkpoint(
         &mut self,
         label: &str,
         time: i64,
@@ -127,7 +127,7 @@ impl<L: Loader> Workbench<L> {
     /// [`WorkbenchError::NoProject`], [`WorkbenchError::Checkpoint`] when there is no such
     /// checkpoint or a file cannot be written, or [`WorkbenchError::Project`] when the project
     /// file put back does not open.
-    pub fn restore_checkpoint(
+    pub(crate) fn restore_checkpoint(
         &mut self,
         number: CheckpointNumber,
     ) -> Result<CheckpointRestored, WorkbenchError> {
@@ -255,7 +255,7 @@ impl<C: HasWorkbench + 'static> Command<C> for RestoreCheckpoint {
 /// # Errors
 ///
 /// [`RegisterError`] when one of their ids is taken.
-pub fn register_checkpoints<C: HasWorkbench + 'static>(
+pub(crate) fn register_checkpoints<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(CreateCheckpoint)?;

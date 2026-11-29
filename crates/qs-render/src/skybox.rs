@@ -15,7 +15,7 @@ use crate::picture::{read_pcx, read_tga};
 use crate::{CHANNEL_MAX, RGBA_BYTES};
 
 /// `suf` in `Sky_LoadSkyBox`: the six faces' suffixes, in the order they are loaded.
-pub const SKY_SIDES: [&str; 6] = ["rt", "bk", "lf", "ft", "up", "dn"];
+pub(crate) const SKY_SIDES: [&str; 6] = ["rt", "bk", "lf", "ft", "up", "dn"];
 
 /// What `Sky_NewMap` reads from the worldspawn (REND-8.1, REND-8.2).
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +39,7 @@ impl Default for SkyKeys {
 /// skybox in turn, and its `skyfog` read as `atof` reads it; a key's leading `_` and
 /// trailing spaces are dropped (REND-8.2).
 #[must_use]
-pub fn sky_parse_worldspawn(entities: &[u8]) -> SkyKeys {
+pub(crate) fn sky_parse_worldspawn(entities: &[u8]) -> SkyKeys {
     let mut keys = SkyKeys::default();
     let text = String::from_utf8_lossy(entities);
     let Some(block) = text.split('}').next() else {
@@ -67,7 +67,7 @@ fn atof(value: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// A map's skybox: its six faces, in [`SKY_SIDES`]' order, `None` for one that could not be
+/// A map's skybox: its six faces, in `SKY_SIDES`' order, `None` for one that could not be
 /// read (REND-8.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skybox {

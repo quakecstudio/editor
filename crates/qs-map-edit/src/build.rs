@@ -20,9 +20,9 @@ use crate::{
 };
 
 /// The id of `map.build_room`.
-pub const MAP_BUILD_ROOM: &str = "map.build_room";
+pub(crate) const MAP_BUILD_ROOM: &str = "map.build_room";
 /// The id of `map.build_passage`.
-pub const MAP_BUILD_PASSAGE: &str = "map.build_passage";
+pub(crate) const MAP_BUILD_PASSAGE: &str = "map.build_passage";
 
 /// The shape of a room to build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

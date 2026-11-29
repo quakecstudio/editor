@@ -11,7 +11,7 @@
 //! file Blender wrote needs more than the converter reads, the models of every kind as one
 //! tree and the clusters' bind matrices, the reader is held to Blender's poses
 //! (MDL-10.10). The binary form (MDL-11) is written out as text first, by
-//! [`binary`], and read the same way.
+//! `binary`, and read the same way.
 
 mod binary;
 

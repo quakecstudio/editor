@@ -17,6 +17,7 @@ qc-builtins = { path = "../crates/qc-builtins" }
 qc-engines = { path = "../crates/qc-engines" }
 qc-lexer = { path = "../crates/qc-lexer" }
 qc-progs = { path = "../crates/qc-progs" }
+qs-bytes = { path = "../crates/qs-bytes" }
 qc-preproc = { path = "../crates/qc-preproc" }
 qc-project = { path = "../crates/qc-project" }
 qc-sema = { path = "../crates/qc-sema" }

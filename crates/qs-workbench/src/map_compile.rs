@@ -292,7 +292,7 @@ impl<C: HasPreview + 'static> Command<C> for MapLeaks {
 
 /// The parameters of `map.compile`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct MapCompileParams {
+pub(crate) struct MapCompileParams {
     /// Only this part of the map, sealed (MAP-16); the whole map when not given.
     #[serde(default)]
     pub region: Option<CompileRegion>,
@@ -441,7 +441,7 @@ impl PlayFromHereParams {
     /// # Errors
     ///
     /// [`WorkbenchError::NoPlayerStart`] when no eye is given and the map has no start.
-    pub fn view_in(
+    pub(crate) fn view_in(
         &self,
         file: &qs_map::MapFile,
     ) -> Result<([f64; 3], Option<[f64; 3]>), WorkbenchError> {
@@ -460,7 +460,7 @@ impl PlayFromHereParams {
 
     /// Where the player's origin goes in `bsp` for the eye `eye`: `view_ofs` (id's
     /// `'0 0 22'`, NET-4.4) below the eye, at the nearest height within
-    /// [`PLAYER_ROOM_SEARCH`] units where hull 1, the player's box, is not in solid; looked
+    /// `PLAYER_ROOM_SEARCH` units where hull 1, the player's box, is not in solid; looked
     /// for first above, then below, a unit at a time.
     ///
     /// # Errors
@@ -560,7 +560,7 @@ impl PlaceLight {
 
     /// The light where the player was put, at `origin`, and the entities of the lit map `bsp`
     /// that stand in the dark: each entity of its entity lump, which is what the game spawns,
-    /// that the game draws or a player enters at, where the light is below [`DARK_BELOW`].
+    /// that the game draws or a player enters at, where the light is below `DARK_BELOW`.
     /// `drawn` says whether a classname's entities are drawn, which the project's QuakeC
     /// tells by the model its spawn function sets; a path corner, a trigger's target or a
     /// sound has nothing to see. An entity with a model of the map's is passed over: its
@@ -602,7 +602,7 @@ impl PlaceLight {
 
 /// What `map.play_from_here` played.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct PlayedHere {
+pub(crate) struct PlayedHere {
     /// The map's name, as the game's `map` command takes it.
     pub map: String,
     /// Where the game put the player: its origin, in the map's units. It is the eye less

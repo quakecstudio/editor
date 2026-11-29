@@ -118,6 +118,7 @@ impl Checker {
     }
 
     /// The next result, waiting for it; `None` when the thread has stopped.
+    #[cfg(test)]
     pub(crate) fn wait(&self) -> Option<Checked> {
         self.results.recv().ok()
     }

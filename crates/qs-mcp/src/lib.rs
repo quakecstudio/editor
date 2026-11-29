@@ -366,7 +366,8 @@ impl Server {
 
     /// The names of the tools offered.
     #[must_use]
-    pub fn tool_names(&self) -> Vec<&str> {
+    #[cfg(test)]
+    pub(crate) fn tool_names(&self) -> Vec<&str> {
         self.tools.iter().map(|(tool, _)| &*tool.id).collect()
     }
 

@@ -16,9 +16,9 @@ use crate::search::{Query, SearchOptions};
 use crate::{Gravity, HasWorkbench, Location, ModuleBuilt, WorkbenchError};
 
 /// The id of the command that lists the open project's symbols.
-pub const PROJECT_SYMBOLS: &str = "project.symbols";
+pub(crate) const PROJECT_SYMBOLS: &str = "project.symbols";
 /// The id of the command that lists an engine's builtins.
-pub const ENGINE_BUILTINS: &str = "engine.builtins";
+pub(crate) const ENGINE_BUILTINS: &str = "engine.builtins";
 /// The id of the command that compiles the open project and says whether it is clean.
 pub const COMPILE: &str = "project.compile";
 /// The id of the command that lists the open project's source files.
@@ -26,12 +26,12 @@ pub const PROJECT_FILES: &str = "project.files";
 /// The id of the command that searches the open project's text.
 pub const PROJECT_SEARCH: &str = "project.search";
 /// The id of the command that describes the open project's modules.
-pub const PROJECT_INFO: &str = "project.info";
+pub(crate) const PROJECT_INFO: &str = "project.info";
 /// The id of the command that lists the functions the project's server QuakeC defines.
 pub const PROJECT_FUNCTIONS: &str = "project.functions";
 
 /// The most matches `project.search` answers.
-pub const SEARCH_LIMIT: usize = 200;
+pub(crate) const SEARCH_LIMIT: usize = 200;
 
 /// The parameters of `project.search`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -68,7 +68,7 @@ pub struct SearchMatch {
 /// What `project.search` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchFound {
-    /// The lines found, by file and line, at most [`SEARCH_LIMIT`].
+    /// The lines found, by file and line, at most `SEARCH_LIMIT`.
     pub matches: Vec<SearchMatch>,
     /// Whether there were more than these.
     pub truncated: bool,
@@ -146,7 +146,7 @@ pub struct ProjectInfo {
 
 impl<L: qc_project::Loader> crate::Workbench<L> {
     /// The open project's directory and modules, `None` with no project.
-    pub fn project_info(&mut self) -> Option<ProjectInfo> {
+    pub(crate) fn project_info(&mut self) -> Option<ProjectInfo> {
         let root = self.root()?.to_path_buf();
         let modules = self
             .host
@@ -324,7 +324,7 @@ impl<C: HasWorkbench + 'static> Command<C> for CompileCommand {
 /// The parameters of `project.symbols`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ProjectSymbolsParams {
+pub(crate) struct ProjectSymbolsParams {
     /// Only the symbols whose name contains this, without case; every one when absent.
     #[serde(default)]
     pub query: Option<String>,
@@ -332,7 +332,7 @@ pub struct ProjectSymbolsParams {
 
 /// One global definition of the project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct SymbolFound {
+pub(crate) struct SymbolFound {
     /// Its name.
     pub name: String,
     /// What it is: a function, a global, a field and so on.
@@ -402,7 +402,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectSymbols {
 /// The parameters of `engine.builtins`.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct EngineBuiltinsParams {
+pub(crate) struct EngineBuiltinsParams {
     /// The engine's id, such as `ironwail` (ENGT-3.4); the open project's when absent.
     #[serde(default)]
     pub engine: Option<String>,
@@ -428,7 +428,7 @@ pub struct BuiltinFound {
 
 /// What `engine.builtins` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct EngineBuiltins {
+pub(crate) struct EngineBuiltins {
     /// The engine's id.
     pub engine: String,
     /// Its builtins for the kind, in table order (ENGT-3.9, ENGT-3.11).
@@ -437,7 +437,7 @@ pub struct EngineBuiltins {
 
 /// Why `engine.builtins` could not answer.
 #[derive(Debug)]
-pub enum EngineBuiltinsError {
+pub(crate) enum EngineBuiltinsError {
     /// No engine was named and no project is open.
     NoEngine,
     /// No engine has the id.
@@ -534,7 +534,7 @@ impl<L: crate::Loader> crate::Workbench<L> {
     /// The functions the project's server modules define with a body, by name, each once: the
     /// ones a function field of the server's entities may hold. A builtin, which has no body,
     /// and a client or menu module's function are left out.
-    pub fn server_functions(&mut self) -> Vec<FunctionFound> {
+    pub(crate) fn server_functions(&mut self) -> Vec<FunctionFound> {
         let mut found: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();
         for module in self.host.project_modules() {
@@ -587,7 +587,7 @@ impl<C: HasWorkbench + 'static> Command<C> for ProjectFunctions {
 /// # Errors
 ///
 /// [`RegisterError`] when one of their ids is taken.
-pub fn register_tools<C: HasWorkbench + 'static>(
+pub(crate) fn register_tools<C: HasWorkbench + 'static>(
     registry: &mut Registry<C>,
 ) -> Result<(), RegisterError> {
     registry.register(ProjectSymbols)?;

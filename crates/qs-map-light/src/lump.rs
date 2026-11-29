@@ -16,7 +16,7 @@ use crate::face::Lit;
 use crate::{AXES, LightError, NO_STYLE, Rgb};
 
 /// `MAX_MAP_LIGHTING` (LIGHT-1.5).
-pub const LIGHT_MAX_MAP_LIGHTING: usize = 0x10_0000;
+pub(crate) const LIGHT_MAX_MAP_LIGHTING: usize = 0x10_0000;
 /// Lightmaps and lumps start on four-byte boundaries (LIGHT-1.5).
 const ALIGN: usize = 4;
 /// The `lightofs` of an unlit face (LIGHT-5.1).

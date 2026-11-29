@@ -411,7 +411,7 @@ impl Preview {
     /// # Errors
     ///
     /// The bridge's error; the breakpoint is kept for the next game.
-    pub fn toggle_breakpoint(&mut self, file: &Path, line: u32) -> Result<(), PreviewError> {
+    pub(crate) fn toggle_breakpoint(&mut self, file: &Path, line: u32) -> Result<(), PreviewError> {
         match self.debugger.toggle(file, line) {
             Some(removed) => {
                 if let (Some(id), Some(client)) = (removed.id, self.client()) {
@@ -437,7 +437,7 @@ impl Preview {
 
     /// Whether a breakpoint is at `line` of `file`.
     #[must_use]
-    pub fn has_breakpoint(&self, file: &Path, line: u32) -> bool {
+    pub(crate) fn has_breakpoint(&self, file: &Path, line: u32) -> bool {
         self.debugger
             .breakpoints()
             .iter()
@@ -521,7 +521,7 @@ impl Preview {
     /// # Errors
     ///
     /// [`PreviewError::NotRunning`] with no host, or the bridge's error.
-    pub fn console_command(&mut self, command: &str) -> Result<(), PreviewError> {
+    pub(crate) fn console_command(&mut self, command: &str) -> Result<(), PreviewError> {
         self.push_line(&format!("] {command}"), "print");
         self.live_client()?.console(command)?;
         Ok(())
@@ -1262,7 +1262,7 @@ impl Preview {
 
     /// Puts the game playing the map at `path` out of step with the editor, which read the map
     /// again from disk: its edits reach the game at the next compile (P5-17), said once.
-    pub fn map_read_again(&mut self, path: &Path) {
+    pub(crate) fn map_read_again(&mut self, path: &Path) {
         if !self.plays_in_step(path) {
             return;
         }
@@ -1282,7 +1282,12 @@ impl Preview {
     /// entities into the world, is out of step, and its changes reach the game at the next
     /// compile. A change the game refuses, or a brush entity placed, which needs a compile,
     /// puts the two out of step too; each case is said once in the console.
-    pub fn send_map_changes(&mut self, path: &Path, before: &[Entity], changes: &[LiveChange]) {
+    pub(crate) fn send_map_changes(
+        &mut self,
+        path: &Path,
+        before: &[Entity],
+        changes: &[LiveChange],
+    ) {
         if !self.plays_in_step(path) {
             return;
         }
@@ -1861,7 +1866,7 @@ pub const POLL: &str = "preview.poll";
 /// The id of the command that selects an edict.
 pub const SELECT: &str = "preview.select";
 /// The id of the command that selects the edict under a point of the game's window.
-pub const PICK: &str = "preview.pick";
+pub(crate) const PICK: &str = "preview.pick";
 /// The id of the command that sets a field of the selected edict.
 pub const SET_FIELD: &str = "preview.set_field";
 /// The id of the command that adds or takes away a breakpoint.
@@ -1877,7 +1882,7 @@ pub const WATCH_NAMES: &str = "preview.watch_names";
 /// The id of the command that docks the game's window beside the IDE's.
 pub const DOCK: &str = "preview.dock";
 /// The id of the command that plays a scenario file (SCN-2.6).
-pub const SCENARIO_RUN: &str = "scenario.run";
+pub(crate) const SCENARIO_RUN: &str = "scenario.run";
 /// The id of the command that steps the stopped game by a statement, into, over or out.
 pub const STEP_BY: &str = "preview.step_by";
 

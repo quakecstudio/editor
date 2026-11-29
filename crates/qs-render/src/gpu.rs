@@ -208,7 +208,7 @@ pub enum ModelDepth {
     #[default]
     AsDrawn,
     /// Ironwail's z-fighting work-around, `CF_USE_POLYGON_OFFSET`: the clip depth moved back
-    /// by [`ZFIX_BIAS`], so of a brush entity's face and a world face at one depth the world's
+    /// by `ZFIX_BIAS`, so of a brush entity's face and a world face at one depth the world's
     /// is seen.
     Behind,
 }
@@ -877,7 +877,7 @@ impl MapRenderer {
     /// Moves the models to `placements`, the world's first, as the entities stand now
     /// (REND-1.9), each at its depth (REND-1.16); a model given `None` is not drawn, and a
     /// placement past the mesh's models is left out.
-    pub fn set_placements(&mut self, queue: &Queue, placements: &[Option<ModelPlacement>]) {
+    pub(crate) fn set_placements(&mut self, queue: &Queue, placements: &[Option<ModelPlacement>]) {
         let take = placements.len().min(self.model_count);
         let placements = placements.get(..take).unwrap_or(&[]);
         for (shown, placement) in self.shown.iter_mut().zip(placements) {
@@ -903,7 +903,7 @@ impl MapRenderer {
     /// Sets player skin `skin.slot`, a client slot's skin in its colours (REND-4.13), to its
     /// image, mipmapped and filtered as any skin is (REND-4.3), unless the slot already holds
     /// its key. The skin a draw names is the models' skins' count plus the slot.
-    pub fn set_player_skin(&mut self, device: &Device, queue: &Queue, skin: &PlayerSkin) {
+    pub(crate) fn set_player_skin(&mut self, device: &Device, queue: &Queue, skin: &PlayerSkin) {
         let Some(held) = self.player_keys.get_mut(skin.slot.get()) else {
             return;
         };
@@ -942,14 +942,14 @@ impl MapRenderer {
     }
 
     /// Sets the view model drawn next, in the nearest 0.3 of the depth range (REND-4.11).
-    pub fn set_weapon(&mut self, device: &Device, queue: &Queue, weapon: &ModelFrame) {
+    pub(crate) fn set_weapon(&mut self, device: &Device, queue: &Queue, weapon: &ModelFrame) {
         self.weapon
             .write(device, queue, &alias_bytes(&weapon.vertices));
         self.weapon_draws.clone_from(&weapon.draws);
     }
 
     /// Sets the sprites drawn next (REND-11).
-    pub fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
+    pub(crate) fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
         let bytes: Vec<u8> = sprites
             .vertices
             .iter()
@@ -965,7 +965,12 @@ impl MapRenderer {
     }
 
     /// Sets the particles drawn next (PART-3.2).
-    pub fn set_particles(&mut self, device: &Device, queue: &Queue, particles: &[ParticleVertex]) {
+    pub(crate) fn set_particles(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        particles: &[ParticleVertex],
+    ) {
         let bytes: Vec<u8> = particles
             .iter()
             .flat_map(|v| {
@@ -981,7 +986,7 @@ impl MapRenderer {
     }
 
     /// Sets the 2D layer drawn next (HUD-1 to HUD-3, VIEW-4.6).
-    pub fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
+    pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
         self.flat_draws.clone_from(&flat.draws);
     }
@@ -990,7 +995,7 @@ impl MapRenderer {
     /// ([`crate::MapMesh::relight`]), over the texels drawn (REND-5.5, REND-5.7). A patch
     /// reaching past the lightmap's edge, or whose texels are not its width by its height, is
     /// not written.
-    pub fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
+    pub(crate) fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
         let size = self.lightmap.size();
         let image = &patch.image;
         let [x, y] = patch.at;
@@ -1028,7 +1033,7 @@ impl MapRenderer {
     /// Sets the view for the next draw: the matrix from map coordinates to clip space, the
     /// eye's position (REND-2.3), the time in seconds (REND-2.2, REND-2.3), the fog
     /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8) and the 2D layer's size.
-    pub fn set_view(&self, queue: &Queue, view: &View) {
+    pub(crate) fn set_view(&self, queue: &Queue, view: &View) {
         let eye_time = [view.eye[0], view.eye[1], view.eye[2], view.time];
         let [r, g, b] = view.fog.color;
         let fog = [r, g, b, view.fog.density / REND_FOG_DENSITY_SCALE];

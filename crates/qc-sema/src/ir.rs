@@ -230,7 +230,7 @@ impl Name {
     /// Whether it names something the compiler makes the first time it is named: a
     /// definition, an immediate, an array function, an extra parameter slot, the `ret*` local.
     #[must_use]
-    pub const fn is_made_once(&self) -> bool {
+    pub(crate) const fn is_made_once(&self) -> bool {
         match self {
             Self::Def(..)
             | Self::Immediate(_)

@@ -30,11 +30,11 @@ pub const MAP_FIRE: &str = "map.fire";
 pub const MAP_LOGIC_ISSUES: &str = "map.logic_issues";
 
 /// The uses of one entity in one trace above which the chain comes back to it (FIRE-4.4).
-pub const FIRE_LOOP_USES: usize = 8;
+pub(crate) const FIRE_LOOP_USES: usize = 8;
 /// The most firings an entity is given to fire its targets (FIRE-4.5).
-pub const FIRE_COUNT_USES: usize = 16;
+pub(crate) const FIRE_COUNT_USES: usize = 16;
 /// The length of each trace `map.logic_issues` takes, in seconds (FIRE-4.1).
-pub const FIRE_ISSUE_SECONDS: Seconds = Seconds::new(5.0);
+pub(crate) const FIRE_ISSUE_SECONDS: Seconds = Seconds::new(5.0);
 /// The key an entity is fired by (MAP-8.8).
 const TARGETNAME: &[u8] = b"targetname";
 /// The key id's `SUB_UseTargets` removes entities by, rather than firing them (FIRE-4.3).

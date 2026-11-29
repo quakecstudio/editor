@@ -77,30 +77,28 @@ pub use crate::preview::game_options::{
     SetGameParams,
 };
 pub use crate::preview::{
-    BREAKPOINT, BreakpointParams, CONSOLE, ConsoleParams, DOCK, SCENARIO_RUN, STEP_BY,
-    ScenarioRunParams, StepBy, StepByParams, UNWATCH, UnwatchParams, WATCH, WATCH_NAMES, WatchName,
-    WatchParams, debug, dock, engine, game_files, scenario,
+    BREAKPOINT, BreakpointParams, CONSOLE, ConsoleParams, DOCK, STEP_BY, ScenarioRunParams, StepBy,
+    StepByParams, UNWATCH, UnwatchParams, WATCH, WATCH_NAMES, WatchName, WatchParams, debug, dock,
+    engine, game_files, scenario,
 };
 pub use crate::preview::{
     CHOOSE_GAME, ChooseGameParams, ConsoleLine, FieldSet, GAME, GameStart, HasPreview, HeldEdit,
-    OnLoss, PAUSE, PICK, PLAY, POLL, PickParams, PlayParams, PlayState, Preview, PreviewConfig,
+    OnLoss, PAUSE, PLAY, POLL, PickParams, PlayParams, PlayState, Preview, PreviewConfig,
     PreviewError, PreviewStatus, RELOAD, RESTART, RESUME, ReloadParams, SELECT, SET_FIELD, STEP,
     STOP, SelectParams, SelectedEntity, SendLive, SetFieldParams, Stopped, entities,
     register_preview,
 };
-pub use crate::recent::{RECENT_LIMIT, RecentProjects, recent_path};
+pub use crate::recent::{RecentProjects, recent_path};
+#[cfg(test)]
+pub(crate) use crate::staged::STAGED_EDITS;
 pub use crate::staged::{
-    ACCEPT_HUNKS, APPLY_EDIT, Decision, HunkId, REJECT_HUNKS, STAGED_EDITS, StagedHunk, Waiting,
-    register_staged,
+    ACCEPT_HUNKS, APPLY_EDIT, Decision, HunkId, REJECT_HUNKS, StagedHunk, Waiting,
 };
 pub use crate::terminal::{
     TASK_LIST, TASK_RUN, TERMINAL_CLOSE, TERMINAL_NEW, TERMINAL_POLL, TERMINAL_SEND,
-    register_terminal,
 };
-pub use crate::testing::{
-    RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, Verdict, register_tests,
-};
-pub use crate::vm_run::{VM_RUN, VmRunParams, register_vm};
+pub use crate::testing::{RUN_TESTS, RunTestsParams, TestKind, TestResult, TestRun, Verdict};
+pub use crate::vm_run::VmRunParams;
 use qc_project::{ProjectError, normalize};
 use serde::{Deserialize, Serialize};
 
@@ -455,7 +453,7 @@ impl<L: Loader> Workbench<L> {
     /// editor sets the text at once, and the problems, symbols and the open file's outline and
     /// highlighting follow when [`Workbench::take_checked`] finds them worked out on another
     /// thread, which reads files through its own copy of `loader`.
-    pub fn checked_in_background(loader: L, config: Config) -> Self
+    pub(crate) fn checked_in_background(loader: L, config: Config) -> Self
     where
         L: Clone + Send + 'static,
     {
@@ -479,7 +477,8 @@ impl<L: Loader> Workbench<L> {
     /// Waits for the background check to finish the latest edit and takes its result, as
     /// [`Workbench::take_checked`] does; for tests and benchmarks, never the frame. `false`
     /// with no background check.
-    pub fn wait_checked(&mut self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn wait_checked(&mut self) -> bool {
         let Some(checker) = &self.checker else {
             return false;
         };
@@ -607,7 +606,7 @@ impl<L: Loader> Workbench<L> {
     ///
     /// [`WorkbenchError::NoFile`] when `path` has no tab, or the tab to open next cannot be
     /// read.
-    pub fn close_file(&mut self, path: &Path) -> Result<(), WorkbenchError> {
+    pub(crate) fn close_file(&mut self, path: &Path) -> Result<(), WorkbenchError> {
         let path = normalize(path);
         let at = self
             .tabs
@@ -651,7 +650,7 @@ impl<L: Loader> Workbench<L> {
     }
 
     /// The terminal tabs, to poll or write to.
-    pub const fn terminals_mut(&mut self) -> &mut terminal::Terminals {
+    pub(crate) const fn terminals_mut(&mut self) -> &mut terminal::Terminals {
         &mut self.terminals
     }
 
