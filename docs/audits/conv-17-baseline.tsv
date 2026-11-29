@@ -40,7 +40,6 @@ bool-argument	crates/qc-sema/src/check/convert.rs	choose_opcode
 bool-argument	crates/qc-sema/src/check/expr.rs	Checker::def_value
 bool-argument	crates/qc-sema/src/check/fold.rs	builtin_call
 bool-argument	crates/qc-sema/src/check/fold.rs	float_bool
-bool-argument	crates/qc-sema/src/check/fold.rs	fold_builtin_call
 bool-argument	crates/qc-sema/src/check/fold.rs	int_bool
 bool-argument	crates/qc-sema/src/check/format.rs	requirement
 bool-argument	crates/qc-sema/src/check/mod.rs	Reference::element
@@ -896,7 +895,6 @@ magic-number	crates/qs-pak/src/lib.rs	Header::parse:8
 magic-number	crates/qs-pak/src/lib.rs	Pak::with_directory:4
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:0.5
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:3
-magic-number	crates/qs-render/src/alias.rs	bob_rotate:65535
 magic-number	crates/qs-render/src/alias.rs	skin_images:4
 magic-number	crates/qs-render/src/alias.rs	word:4
 magic-number	crates/qs-render/src/camera.rs	multiply:4
