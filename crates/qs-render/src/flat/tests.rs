@@ -7,7 +7,7 @@
 
 use super::{FlatFace, Shade};
 use crate::look::Look;
-use crate::mesh::{Image, MapMesh, Surface};
+use crate::mesh::{Image, MapMesh, ModelIndex, Surface, TextureIndex};
 
 /// A 2 by 2 image of one colour.
 fn image(value: u8) -> Image {
@@ -27,7 +27,7 @@ fn square(z: f32, texture: usize, shade: Shade) -> FlatFace {
             ([64.0, 64.0, z], [1.0, 1.0]),
             ([0.0, 64.0, z], [0.0, 1.0]),
         ],
-        texture,
+        texture: TextureIndex::new(texture),
         shade,
     }
 }
@@ -42,21 +42,21 @@ fn faces_become_batches_of_triangles_by_texture() {
         square(64.0, 1, Shade::new(128)),
         FlatFace {
             corners: vec![([0.0; 3], [0.0; 2]); 2],
-            texture: 0,
+            texture: TextureIndex::new(0),
             shade: Shade::FULL,
         },
         square(96.0, 7, Shade::FULL),
     ];
     let mesh = MapMesh::flat(&faces, vec![image(10), image(20)], Look::QuakeSpasm);
     assert_eq!(mesh.batches.len(), 2);
-    assert_eq!(mesh.batches[0].texture, 0);
+    assert_eq!(mesh.batches[0].texture.get(), 0);
     assert_eq!(mesh.batches[0].count, 6);
-    assert_eq!(mesh.batches[1].texture, 1);
+    assert_eq!(mesh.batches[1].texture.get(), 1);
     assert_eq!(mesh.batches[1].count, 12);
     assert!(
         mesh.batches
             .iter()
-            .all(|b| b.surface == Surface::Lit && b.model == 0)
+            .all(|b| b.surface == Surface::Lit && b.model == ModelIndex::WORLD)
     );
     assert_eq!(mesh.indices.len(), 18);
     assert_eq!(mesh.vertices.len(), 12);

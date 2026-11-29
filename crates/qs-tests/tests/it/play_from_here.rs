@@ -201,7 +201,11 @@ fn a_map_with_no_wad_draws_with_the_stand_in() {
     let stand_in = mesh.textures.len() - 1;
     assert!(!mesh.vertices.is_empty() && !mesh.indices.is_empty());
     assert!(!mesh.batches.is_empty());
-    assert!(mesh.batches.iter().all(|batch| batch.texture == stand_in));
+    assert!(
+        mesh.batches
+            .iter()
+            .all(|batch| batch.texture.get() == stand_in)
+    );
     let image = &mesh.textures[stand_in];
     assert_eq!((image.width, image.height), (32, 32));
     assert_eq!(

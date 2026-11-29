@@ -52,7 +52,7 @@ pub use look::Look;
 pub use md5::Md5Model;
 pub use mesh::{
     Animation, Batch, Extras, GAMMA, Image, LightmapPatch, Lightmaps, LitWater, MapMesh,
-    MeshBuilder, MeshError, Palette, Placement, Surface, Vertex, frame,
+    MeshBuilder, MeshError, ModelIndex, Palette, Placement, Surface, TextureIndex, Vertex, frame,
 };
 pub use offscreen::{Offscreen, OffscreenError, Pixels};
 pub use particles::ParticleVertex;

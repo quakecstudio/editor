@@ -24,8 +24,8 @@ use eframe::egui_wgpu::{self, ScreenDescriptor};
 use egui_kittest::kittest::Queryable as _;
 use egui_kittest::{Harness, OsThreshold, SnapshotOptions, TestRenderer};
 use qs_render::{
-    Batch, Camera, Degrees, Image, Look, MeshBuilder, Offscreen, Palette, Placement, Surface,
-    Vertex,
+    Batch, Camera, Degrees, Image, Look, MeshBuilder, ModelIndex, Offscreen, Palette, Placement,
+    Surface, TextureIndex, Vertex,
 };
 
 use super::DEPTH_FORMAT;
@@ -86,11 +86,11 @@ fn checker_floor() -> qs_render::MapMesh {
     // Quake winds a face clockwise seen from its front (REND-1.10).
     mesh.indices = vec![0, 2, 1, 0, 3, 2];
     mesh.batches = vec![Batch {
-        texture: 0,
+        texture: TextureIndex::new(0),
         surface: Surface::Lit,
         first: 0,
         count: 6,
-        model: 0,
+        model: ModelIndex::WORLD,
     }];
     let ember = [238, 139, 69, 255];
     let stone = [70, 64, 60, 255];

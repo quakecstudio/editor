@@ -16,7 +16,8 @@ use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use crate::alias::AliasVertex;
 use crate::look::Look;
 use crate::mesh::{
-    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, Surface, frame, mip_levels,
+    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, frame,
+    mip_levels,
 };
 use crate::particles::{ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
@@ -1112,11 +1113,15 @@ impl MapRenderer {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for batch in self.batches.iter().filter(|b| b.surface == kind) {
-            if !self.shown.get(batch.model).copied().unwrap_or(true) {
+            if !self.shown.get(batch.model.get()).copied().unwrap_or(true) {
                 continue;
             }
             let model_pass = match kind {
-                Surface::Lit => self.passes.get(batch.model).copied().unwrap_or_default(),
+                Surface::Lit => self
+                    .passes
+                    .get(batch.model.get())
+                    .copied()
+                    .unwrap_or_default(),
                 Surface::Turbulent | Surface::Sky => EntityPass::Opaque,
             };
             if model_pass != entity_pass {
@@ -1127,10 +1132,10 @@ impl MapRenderer {
                 EntityPass::Opaque => self.pipelines.get(pipeline_of(batch.surface)),
                 EntityPass::Alpha => Some(&self.lit_alpha_pipeline),
             };
-            if let (Some(texture), Some(pipeline)) = (self.textures.get(frame), pipeline) {
+            if let (Some(texture), Some(pipeline)) = (self.textures.get(frame.get()), pipeline) {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(1, texture, &[]);
-                pass.set_bind_group(2, &self.model_group, &[model_offset(batch.model)]);
+                pass.set_bind_group(2, &self.model_group, &[batch.model.matrix_offset()]);
                 pass.draw_indexed(
                     batch.first..batch.first.saturating_add(batch.count),
                     0,
@@ -1248,12 +1253,15 @@ fn model_bytes(placements: &[ModelPlacement]) -> Vec<u8> {
     bytes
 }
 
-/// The dynamic offset of model `model`'s matrix.
-fn model_offset(model: usize) -> u32 {
-    u32::try_from(model)
-        .ok()
-        .and_then(|m| m.checked_mul(u32::try_from(MODEL_STRIDE).unwrap_or(256)))
-        .unwrap_or(0)
+impl ModelIndex {
+    /// The dynamic offset of the model's matrix.
+    fn matrix_offset(self) -> u32 {
+        u64::try_from(self.get())
+            .ok()
+            .and_then(|m| m.checked_mul(MODEL_STRIDE))
+            .and_then(|offset| u32::try_from(offset).ok())
+            .unwrap_or(0)
+    }
 }
 
 /// `vertices` as the alias pipeline reads them: position, skin coordinates, shade and alpha.
