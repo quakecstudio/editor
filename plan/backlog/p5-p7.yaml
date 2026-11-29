@@ -3633,11 +3633,13 @@ groups:
     - L-08
     summary: |
       Asked for by Justin on 2026-11-29, after the v2026.11.5 release notes said "GMQCC, CSQC and MenuQC are not supported yet". That line is out of date for two of the three: CSQC and menu modules are read and compiled (L-09, #193; docs/compatibility.md lists FreeHL's `client` and `menu` and crmod7's `csprogs` as compiling), and the language model reads and resolves GMQCC (L-02, #186). What is missing is the compiler: `qc_codegen::compile_module` returns `CompileError::Dialect` for `Dialect::Gmqcc`, so docs/compatibility.md reports Xonotic's `server`, `client` and `menu` as "does not compile: Dialect(Gmqcc)". COMP-3 puts GMQCC last in the dialect order, and this is that last step.
+      What a modder sees today reads as a crash, not a known limit: `quakec-ide build` on a project with `dialect = "gmqcc"` prints `error internal: the compiler stopped: Dialect(Gmqcc)` and `<module> has errors; nothing was written` for each module, while `quakec-ide check` on the same project reports `0 errors, 0 warnings` (run on 2026-11-29 on main at f0b56f4, on a project with a server, a `csqc` and a `menuqc` module; the same project under `dialect = "fteqcc"` builds all three). The wording comes from crates/qs-workbench/src/build.rs, which formats every `CompileError` that is not a diagnostic as "the compiler stopped: {error:?}".
       docs/spec/dialect-gmqcc.md describes what GMQCC accepts, from its manual; it has no statements on the code GMQCC generates. GMQCC (graphitemaster/gmqcc, MIT) is not a registered porting upstream (docs/porting.md, Upstreams), so before any of its code generator is ported Justin decides whether it becomes one, as ADR-0017 did for FTEQCC; without that, its behaviour is specified from its documentation and from what a pinned build of it writes. docs/design/back-end.md expects the GMQCC profile to be passes and a writer over `qc_sema::ir`, not a second code generator.
     deliverable:
     - 'docs/spec/dialect-gmqcc.md: code generation sections for the dialect Xonotic compiles with (GMQ-1), each statement citing GMQCC at the pinned commit 888ad563c7ff825ef049105adc9142e46a7cfb83'
     - 'oracles/ and xtask: GMQCC built at that commit as an oracle, fetched by commit and checksum, and its `tests/` programs with their `.tmpl` expectations fetched as a corpus with the MIT notice kept'
     - 'crates/qc-codegen: the GMQCC profile over `qc_sema::ir`; `compile_module` compiles `Dialect::Gmqcc` and `CompileError::Dialect` goes if no dialect is left to refuse'
+    - 'crates/qs-workbench/src/build.rs: a part of the dialect the compiler still refuses is reported as a diagnostic of its own that names what is not compiled, at the construct where there is one, never as `error internal: the compiler stopped`'
     - 'corpus/compatibility.toml and docs/compatibility.md: Xonotic''s row with what compiles and how it compares'
     - 'docs/scope.md and the release notes'' known limits: say what is supported for GMQCC, CSQC and MenuQC as it then stands'
     acceptance:
@@ -3645,6 +3647,7 @@ groups:
     - 'Each of GMQCC''s `tests/` programs that its `.tmpl` runs with `-execute` prints the same output when compiled by qc-codegen as when compiled by the GMQCC oracle, or is listed as an expected divergence with its spec statement'
     - 'Every new GMQ statement has a citing test, and docs/spec/coverage-baseline.tsv does not grow'
     - 'A test: a GMQCC module with an error gets the same diagnostics from the build as from the editor (COMP-2)'
+    - 'A test: `project.build` on a GMQCC project with a server, a `csqc` and a `menuqc` module writes progs.dat, csprogs.dat and menu.dat, and no diagnostic says "the compiler stopped"'
     verify:
     - cargo nextest run -p qc-codegen -p qs-tests
     - cargo xtask codegen-corpus <xonotic>
