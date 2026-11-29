@@ -203,7 +203,7 @@ impl Area {
 /// The drawing nodes of the world, which an entity's leaves are found in (WORLD-6.3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeafTree {
-    planes: Vec<(Plane, u8)>,
+    planes: Vec<Plane>,
     /// Each node's plane and children: a node when 0 or more, else leaf `-1 - c`.
     nodes: Vec<(usize, [i32; 2])>,
     leaf_contents: Vec<i32>,
@@ -214,18 +214,7 @@ impl LeafTree {
     #[must_use]
     pub fn new(bsp: &qs_bsp::Bsp<'_>) -> Self {
         Self {
-            planes: bsp
-                .planes
-                .iter()
-                .map(|p| {
-                    let plane = Plane {
-                        normal: p.normal,
-                        dist: p.dist,
-                        kind: p.plane_type,
-                    };
-                    (plane, p.signbits)
-                })
-                .collect(),
+            planes: bsp.planes.clone(),
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
             leaf_contents: bsp.leafs.iter().map(|l| l.contents).collect(),
         }
@@ -263,10 +252,10 @@ impl LeafTree {
         else {
             return;
         };
-        let Some(&(plane, signbits)) = self.planes.get(plane) else {
+        let Some(plane) = self.planes.get(plane) else {
             return;
         };
-        let sides = box_on_plane_side(bounds, &plane, signbits);
+        let sides = box_on_plane_side(bounds, plane);
         if sides & 1 != 0 {
             self.find(front, bounds, out, depth);
         }
@@ -279,8 +268,8 @@ impl LeafTree {
 /// `BOX_ON_PLANE_SIDE`: 1 when the box is in front of the plane, 2 when behind it, 3 when it
 /// crosses it (WORLD-6.4).
 #[must_use]
-pub fn box_on_plane_side((emins, emaxs): ([f32; 3], [f32; 3]), p: &Plane, signbits: u8) -> u8 {
-    if let Some(axis) = usize::try_from(p.kind).ok().filter(|&k| k < 3) {
+pub fn box_on_plane_side((emins, emaxs): ([f32; 3], [f32; 3]), p: &Plane) -> u8 {
+    if let Some(axis) = usize::try_from(p.plane_type).ok().filter(|&k| k < 3) {
         let (lo, hi) = (emins.get(axis).copied(), emaxs.get(axis).copied());
         if lo.is_some_and(|lo| p.dist <= lo) {
             return 1;
@@ -294,7 +283,7 @@ pub fn box_on_plane_side((emins, emaxs): ([f32; 3], [f32; 3]), p: &Plane, signbi
     let mut near = [0.0_f32; 3];
     let mut far = [0.0_f32; 3];
     for (axis, (n, f)) in near.iter_mut().zip(&mut far).enumerate() {
-        let negative = signbits & (1 << axis) != 0;
+        let negative = p.signbits & (1 << axis) != 0;
         let (lo, hi) = (
             emins.get(axis).copied().unwrap_or(0.0),
             emaxs.get(axis).copied().unwrap_or(0.0),

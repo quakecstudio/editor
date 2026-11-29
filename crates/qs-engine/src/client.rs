@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericFilePath, Stream, ToFsName as _};
 use qs_bridge::{
-    Applied, BRIDGE_PROTOCOL_VERSION, ErrorCode, Id, Message, is_flagged, read_frame, write_frame,
+    Applied, BRIDGE_PROTOCOL_VERSION, BreakpointId, ErrorCode, Id, Message, is_flagged, read_frame,
+    write_frame,
 };
 use serde_json::{Value, json};
 
@@ -796,42 +797,5 @@ fn read_messages(read: impl Read, sender: &Sender<Option<Message>>) {
         if sender.send(message).is_err() || closed {
             return;
         }
-    }
-}
-
-/// The host's id for a breakpoint it took (BRIDGE-4.9); written to JSON as the bare number.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(transparent)]
-pub struct BreakpointId(u64);
-
-impl BreakpointId {
-    /// The breakpoint the host numbered `id`.
-    #[must_use]
-    pub const fn new(id: u64) -> Self {
-        Self(id)
-    }
-
-    /// The host's number for it.
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-impl std::fmt::Display for BreakpointId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
     }
 }

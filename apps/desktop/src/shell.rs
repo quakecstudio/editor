@@ -570,10 +570,10 @@ impl Shell {
         let settings = SettingsFile::load(&file)
             .map_err(|error| tracing::warn!(%error, "settings not read"))
             .ok();
-        self.key_mode = match settings.as_ref().and_then(|s| s.editor.key_mode) {
-            Some(qs_settings::KeyMode::Vim) => KeyMode::Vim,
-            Some(qs_settings::KeyMode::Standard) | None => KeyMode::Standard,
-        };
+        self.key_mode = settings
+            .as_ref()
+            .and_then(|s| s.editor.key_mode)
+            .unwrap_or_default();
         self.update.read_settings(settings.as_ref(), &file);
         let saved = settings.and_then(|settings| settings.game.folder);
         self.features.agent.load_external(&file);

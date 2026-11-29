@@ -3768,6 +3768,7 @@ dependencies = [
  "egui",
  "proptest",
  "qs-diff",
+ "qs-settings",
 ]
 
 [[package]]

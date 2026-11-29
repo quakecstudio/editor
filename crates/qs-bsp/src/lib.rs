@@ -686,6 +686,26 @@ pub struct Plane {
     pub signbits: u8,
 }
 
+impl Plane {
+    /// The distance of `p` from the plane, `p[type] - dist` for a plane on an axis, else
+    /// `DotProduct (normal, p) - dist` (WORLD-2.1).
+    #[must_use]
+    pub fn distance(&self, p: [f32; 3]) -> f32 {
+        // Types 0 to 2 are the axes `p` has; any other is a general plane.
+        match usize::try_from(self.plane_type)
+            .ok()
+            .and_then(|axis| p.get(axis))
+        {
+            Some(&value) => value - self.dist,
+            None => {
+                let [a, b, c] = self.normal;
+                let [x, y, z] = p;
+                a * x + b * y + c * z - self.dist
+            }
+        }
+    }
+}
+
 /// A texture's place in an animation (BSP-4.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Animation {

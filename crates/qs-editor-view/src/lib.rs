@@ -31,10 +31,9 @@ pub mod vim;
 
 pub use buffer::{Buffer, LineId, Position};
 pub use layout::{LayoutCache, Plain, StyleRevision, StyledSpan, Styler};
+pub use qs_settings::KeyMode;
 pub use selection::{EditState, Extend, Motion, Selection};
-pub use view::{
-    EditorView, Fixable, KeyMode, LineNote, LineSuggestion, NoteSeverity, ViewStyle, Wrap,
-};
+pub use view::{EditorView, Fixable, LineNote, LineSuggestion, NoteSeverity, ViewStyle, Wrap};
 
 #[cfg(test)]
 mod tests;

@@ -1628,7 +1628,7 @@ fn window_place_refuses_a_bad_frame() {
 // No spec statement: a breakpoint's id reads back as the number it was given
 #[test]
 fn a_breakpoint_id_reads_back() {
-    assert_eq!(super::debug::BreakpointId::new(7).get(), 7);
+    assert_eq!(qs_bridge::BreakpointId::new(7).get(), 7);
 }
 
 /// A BSP file of a floor at z = `height`, solid below; for the player's hull, 24 higher.

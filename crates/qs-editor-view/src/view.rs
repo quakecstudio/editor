@@ -2,6 +2,7 @@
 
 //! The editor widget: input to edits, and the visible rows drawn from the layout cache.
 
+use qs_settings::KeyMode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -187,17 +188,6 @@ pub enum Wrap {
     Off,
     /// A line longer than the view is wide wraps onto more rows, at word ends where it can.
     Width,
-}
-
-/// How the editor reads keys (P4-37).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum KeyMode {
-    /// As every code editor does: typing inserts, the arrows move.
-    #[default]
-    Standard,
-    /// Vim's modes, motions and operators ([`crate::vim`]); the arrows and the command
-    /// shortcuts still work as in [`KeyMode::Standard`].
-    Vim,
 }
 
 /// The editor: its text, selections, scroll position, IME composition and layout cache.

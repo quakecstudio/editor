@@ -6,7 +6,7 @@
 
 use qc_progs::Progs;
 use qc_vm::{ErrorKind, StackEntry};
-use qs_bridge::{ErrorCode, RpcError};
+use qs_bridge::{BreakpointId, ErrorCode, RpcError};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::debug::{Debugger, StepKind, Stop, locate, resolve};
 use qs_sim::spawn::LoadError;
@@ -16,22 +16,6 @@ use serde_json::{Map, Value, json};
 use super::{FrameEnd, Game, NextLevel, Reason, State};
 use crate::seats::Loopback;
 use crate::values::to_json;
-
-/// The host's id for a breakpoint it took, which `breakpoint/set` answers (BRIDGE-4.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BreakpointId(u64);
-
-impl BreakpointId {
-    /// The breakpoint numbered `id`.
-    pub(crate) const fn new(id: u64) -> Self {
-        Self(id)
-    }
-
-    /// Its number.
-    pub(crate) const fn get(self) -> u64 {
-        self.0
-    }
-}
 
 /// A breakpoint the client set: its id and the statement it stops before.
 #[derive(Clone, Debug, PartialEq, Eq)]

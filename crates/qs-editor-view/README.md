@@ -6,7 +6,8 @@ The code editor widget (UI-4, P2-27): the UI spike's egui editor
 crate. P2-18 builds the code editor on it: the rope buffer, semantic highlighting through the
 `Styler` hook, find and replace, the inline diff and the language features.
 
-- **Layer:** L7 UI. It depends on `egui` alone; `eframe` is a dev-dependency of the benchmark.
+- **Layer:** L7 UI. It depends on `egui`, on `qs-diff` for its inline diffs and on
+  `qs-settings` for the key mode; `eframe` is a dev-dependency of the benchmark.
 - **Decision:** ADR-0003 (egui with a custom editor widget); not engine behaviour.
 - **Spec sections:** none; it implements plan requirements UI-4, PRIN-5 and QA-9, not engine
   behaviour.
