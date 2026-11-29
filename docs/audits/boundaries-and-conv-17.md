@@ -269,6 +269,45 @@ What the audit did not do: it did not read each of the 167 error variants that h
 each of the 200 `bool` fields, or each of the 736 internally used public items one by one; it
 did not compare near-duplicate code that differs in more than whitespace and comments.
 
+## What was done (L-89, #1166)
+
+The findings above are as the audit found them on `3e9274d9`. What the fix did with each:
+
+| # | Outcome |
+| --- | --- |
+| F1 | Fixed. `ed_new_string` is `qc_edict::ed_new_string` (`crates/qc-edict/src/new_string.rs`), which `docs/porting.md` now walks through; `qs-porting-example` is removed. The EXAMPLE-1 statements keep their IDs: their meaning did not change |
+| F2 | Fixed. `qs-bytes`, a new L0 crate, holds `read_array` and id's CRC. The six format crates depend on it and no longer on `qc-progs` |
+| F3, F4 | Fixed for the crates whose policy is to narrow and the crates added since P2-154: 260 of their 293 candidates are `pub(crate)`, 11 of them under `#[cfg(test)]` because only tests read them. Of the 33 left, 26 are the parameter, result and error types of commands, which a public signature names, and 7 are F12's. The policy for the new crates is the default one: a public item has a dependent in another crate. `qs-client` and `qs-sound` are the exception: they keep their whole model public, as `qs-sim` does, because narrowing them put 27 ported engine functions under `#[cfg(test)]` |
+| F5 | Fixed: one `BreakpointId` (`qs-bridge`), one `KeyMode` (`qs-settings`), one BSP `Plane` (`qs-bsp`, with `distance` as its method), one `Degrees` and `Seconds` (`qs-units`, a new L0 crate), one C `isspace` (`qs_bytes::is_c_space`, which replaced seven copies, not four), one `tidied` in `qs-map`. Accepted: `FaceId` and `ClipNode` name different index spaces and records; `Skill` and `BotSkill` are two settings the app shows separately; `BspLump` mirrors `qs_bsp::LumpId` so a command result can be JSON without `qs-bsp` taking serde; the search options repeat because serde cannot flatten into a `deny_unknown_fields` struct; `set` in `qc-preproc` is a `const fn` on two widths, which a generic cannot be. The map compilers' `Plane`, `Winding`, `Vec3` and `Bounds` stay separate: three upstream programs, and `f64` where id's has `f32` |
+| F6 | One fixed: `Vim`'s `awaiting_register` and `awaiting_g`, which could not both hold, are one `Pending` enum. The rest are accepted: each field is a fact that holds or not on its own (id's `trace_t` and `client_t`, ericw-tools' `surfflags_t` and `triinfo`, FTEQCC's parser and definition flags, `printf` flags, command-line flags and command parameters), not one choice among several |
+| F7 | Accepted. `BoxError` erases the typed error of each undo step (`SettingsError`, `io::Error`, `MapEditError`); no site makes one from text, which is what the rule forbids |
+| F8 | Fixed. `qc_preproc::fte_directive::Fault` names each of FTEQCC's eight directive errors and gives its text |
+| F9 | Not changed: see "Left for a decision" |
+| F10 | Fixed for angles and times: `qs-layout`'s camera pose and standard views use `Degrees`; `qs-workbench`'s task and trace timings use `Seconds`. The JSON is the bare number as before, and `docs/commands.md` did not change. Distances stay `f32`/`f64` in map units, which every coordinate is |
+| F11 | Four inlined (`floor_of`, `pair_names_equal`, `read_field_int`, `float_field`). The rest are accepted under the rule's own exception: the name states a spec rule or a C idiom (`is_space`, `unzigzag`, `itoa`, `fused_dot`, `letter_value`), or the function is a trait method, a serde default or a builtin's entry |
+| F12 | The items only tests read are `pub(crate)` under `#[cfg(test)]` in the narrowed crates. Seven have no caller anywhere and are left public: see "Left for a decision" |
+| F13 | Fixed |
+| F14 | Not changed. The format and engine-model crates keep their policy; 508 candidates remain in them |
+| F15 | Out of scope. The baseline went from 1,009 to 1,007 entries: the CRC's two moved with it and were named |
+
+### Left for a decision
+
+- **Seven public items with no caller in any crate or test:** `qc_sema::fold_builtin_call` and
+  `fold_floats` (FTEF-32.32), `qs_map_bsp` `with_subdivide`, `qs_map_gen::KIT_DOORWAY_WIDTH`
+  and `KIT_DOORWAY_HEIGHT`, `qs_mcp::Server::serve_on`, `qs_render::bob_rotate`. Deleting ported
+  or spec-cited code is not a narrowing; each is deleted or given its caller by whoever decides.
+- **F9, raw-integer indices.** The renderer's `model: usize` and `texture: usize` (9 fields,
+  about 190 use sites with the app and the game) want `ModelIndex` and `TextureIndex`
+  newtypes. The other 26 are fields of ported records (`frame: i32` in `qs-client`, ericw-tools'
+  `triinfo`), accepted as P5-19 accepted id's `float` fields.
+- **F14.** Whether the "keep the model" crates are narrowed now that their dependents exist.
+- **The checker.** `xtask/src/conv17.rs` still reads none of A2's gaps, so the same findings can
+  come back.
+- **`make docs-build` fails on `main`** with about 20 errors that predate this work (unclosed
+  HTML tags in `xtask/src/oracles.rs`, ambiguous links in `qc-ide`, `qs-settings` and
+  `qs-differential`, bracketed text read as links in `qc-diag`). It is not a step of
+  `cargo xtask ci`. The 61 links this work broke by narrowing are plain code text now.
+
 ## Appendix: public items with no use outside their own definition or tests
 
 | Crate | Item | Where | Used by |
