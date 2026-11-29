@@ -4477,8 +4477,8 @@ mod bodies {
     }
 
     // spec BUILTIN-12.8: makestatic of an edict whose model field names an engine string that
-    // is not a precached model is the fatal not-precached error, exercising read_field_int and
-    // resolve_string on an engine-made value.
+    // is not a precached model is the fatal not-precached error, exercising the model field's
+    // read and resolve_string on an engine-made value.
     #[test]
     fn makestatic_unprecached_model_errors() {
         let mut f = Fixture::new(69, 1, vec![0], 0);
