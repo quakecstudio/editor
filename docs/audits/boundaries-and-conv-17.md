@@ -288,7 +288,7 @@ The findings above are as the audit found them on `3e9274d9`. What the fix did w
 | F12 | The items only tests read are `pub(crate)` under `#[cfg(test)]` in the narrowed crates. Seven had no caller anywhere. Six are deleted, by Justin's decision of 2026-11-28, with what only they used: see the table below. `Compiler::with_subdivide` stays: it is qbsp's `-subdivide`, which a compile profile may yet set |
 | F13 | Fixed |
 | F14 | Not changed, by Justin's decision of 2026-11-28: the format and engine-model crates keep their policy; 508 candidates remain in them |
-| F15 | Out of scope. The baseline went from 1,009 to 1,006 entries: the CRC's two moved with it and were named, and the model matrix offset lost its literal |
+| F15 | Out of scope. The baseline went from 1,009 to 1,004 entries: the CRC's two moved with it and were named, the model matrix offset lost its literal, and two were for the deleted `fold_builtin_call` and `bob_rotate` |
 
 ### Decided, and left as it is
 
