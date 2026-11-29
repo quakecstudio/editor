@@ -671,14 +671,12 @@ fn a_shear_keeps_standard_textures_it_does_not_shear() {
 // spec MAP-15.1: a rotation is written whole within 2^-20 degrees of a whole one, not past it
 #[test]
 fn rotations_near_whole_are_whole() {
+    use super::{WHOLE_DEGREES, tidied};
     let tolerance = 1.0 / 1_048_576.0;
-    assert_eq!(super::WHOLE_DEGREES, tolerance);
-    assert_eq!(crate::uv::tidied(30.0 + tolerance / 2.0, tolerance), 30.0);
-    assert_eq!(
-        crate::uv::tidied(30.0 + tolerance, tolerance),
-        30.0 + tolerance
-    );
-    assert_eq!(crate::uv::tidied(30.0 - tolerance / 2.0, tolerance), 30.0);
+    assert!((WHOLE_DEGREES - tolerance).abs() < f64::EPSILON);
+    assert_eq!(tidied(30.0 + tolerance / 2.0, tolerance), 30.0);
+    assert_eq!(tidied(30.0 + tolerance, tolerance), 30.0 + tolerance);
+    assert_eq!(tidied(30.0 - tolerance / 2.0, tolerance), 30.0);
 }
 
 /// The box from `min` to `max` made of its six faces' planes, not as a hull.
