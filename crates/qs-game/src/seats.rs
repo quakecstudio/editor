@@ -11,6 +11,8 @@ use qc_progs::Progs;
 use qs_client::{Client, Event, Models, Random};
 use qs_sim::{ClientId, UserCmd, World, WorldError};
 
+use crate::settings::HostSettings;
+
 /// A local client's connection to its server slot (NET-7.3): the moves it sends are its slot's
 /// moves, and the messages it reads are the ones its slot was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +134,9 @@ impl Seat {
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, qs_client::ParseError> {
         let packets = self.player.loopback.receive(world);
+        // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
+        self.client
+            .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
         self.client.frame(frametime, &packets, models, rand)
     }
 

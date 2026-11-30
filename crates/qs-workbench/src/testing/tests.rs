@@ -253,6 +253,67 @@ fn scenario_tests_play_over_the_game_given() {
     assert!(!run.passed);
 }
 
+// spec PRJ-2.14: the scenarios of a project built on an add-on are played over the add-on's
+// files too: a map only the add-on has is found, where a project naming no base does not
+// find it; with a game that lacks the add-on each is skipped, saying which add-on
+#[test]
+fn scenario_tests_play_over_the_add_on_the_project_is_built_on() {
+    const BUILT_ON: &str = "[project]\nmod = \"onpack\"\nbase = \"pack\"\n\n\
+        [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    const ON_THE_GAME: &str =
+        "[project]\nmod = \"onpack\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let played = |name: &str, manifest: &'static str, with_pack: bool| {
+        let spec = ProjectSpec {
+            code: String::new(),
+            scenarios: vec![("tests/packmap.scenario", "map packmap\nframes 1\n")],
+            manifest: Some(manifest),
+        };
+        let (root, mut workbench) = project(name, &spec);
+        let game = root.join("game");
+        std::fs::create_dir_all(game.join("id1")).unwrap();
+        let pop: Vec<u8> = qs_vfs::FS_POP_TABLE
+            .iter()
+            .flat_map(|value| value.to_be_bytes())
+            .collect();
+        let pak0 = qs_pak::write_pak(&[(qs_vfs::FS_POP_PATH, pop)]).unwrap();
+        std::fs::write(game.join("id1/pak0.pak"), pak0).unwrap();
+        if with_pack {
+            std::fs::create_dir_all(game.join("pack")).unwrap();
+            let map = ("maps/packmap.bsp", b"the add-on's, and no BSP".to_vec());
+            let pak = qs_pak::write_pak(&[map]).unwrap();
+            std::fs::write(game.join("pack/pak0.pak"), pak).unwrap();
+        }
+        let params = RunTestsParams {
+            game: Some(game),
+            ..RunTestsParams::default()
+        };
+        let run = workbench.run_tests(&params).unwrap();
+        let test = run.tests.into_iter().next().unwrap();
+        (root, test.verdict, test.message.unwrap_or_default())
+    };
+
+    let (root, verdict, message) = played("addon-found", BUILT_ON, true);
+    // The add-on's map was found and read: it fails as no BSP, not as missing.
+    assert_eq!(verdict, Verdict::Failed);
+    assert!(!message.contains("search path"), "{message}");
+    assert!(
+        root.join("build/run/original/pack").exists(),
+        "the add-on is linked"
+    );
+
+    let (root, verdict, message) = played("addon-unnamed", ON_THE_GAME, true);
+    assert_eq!(verdict, Verdict::Failed);
+    assert!(message.contains("maps/packmap.bsp"), "{message}");
+    assert!(!root.join("build/run/original/pack").exists());
+
+    let (_, verdict, message) = played("addon-missing", BUILT_ON, false);
+    assert_eq!(verdict, Verdict::Skipped);
+    assert!(
+        message.starts_with("the project is built on \"pack\""),
+        "{message}"
+    );
+}
+
 // spec QCT-3.2: a scenario passes when its report passed, and fails naming each failed
 // assertion's line, text and value, and the frame's error
 #[test]

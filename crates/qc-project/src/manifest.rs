@@ -15,6 +15,7 @@ pub(crate) struct ProjectTable {
     pub(crate) name: Option<String>,
     #[serde(rename = "mod")]
     pub(crate) mod_name: Option<String>,
+    pub(crate) base: Option<String>,
     pub(crate) dialect: Option<Dialect>,
     pub(crate) target: Option<Target>,
 }
@@ -95,6 +96,8 @@ pub enum ManifestError {
     NoModule,
     /// The mod name is not one directory name (PRJ-2.3).
     BadModName(String),
+    /// The base is not one directory name, or is `id1` or the mod's own (PRJ-2.13).
+    BadBase(String),
     /// Two modules have this name (PRJ-2.4).
     DuplicateModule(String),
     /// The module's `src` has a root (PRJ-2.5).
@@ -127,6 +130,10 @@ impl fmt::Display for ManifestError {
             Self::BadModName(name) => {
                 write!(f, "mod name {name:?} is not a single directory name")
             }
+            Self::BadBase(name) => write!(
+                f,
+                "base {name:?} is not a single directory name other than {GAME_NAME} and the mod's"
+            ),
             Self::DuplicateModule(name) => write!(f, "module name {name:?} is used twice"),
             Self::RootedSrc(module) => write!(f, "module {module}: src must be a relative path"),
             Self::OutputOutside(module) => write!(
@@ -180,6 +187,11 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
         && !valid_mod_name(name)
     {
         return Err(ManifestError::BadModName(name.clone()));
+    }
+    if let Some(base) = &manifest.project.base
+        && !valid_base(base, manifest.project.mod_name.as_deref())
+    {
+        return Err(ManifestError::BadBase(base.clone()));
     }
     let mut modules: Vec<CheckedModule> = Vec::new();
     for module in manifest.modules {
@@ -246,6 +258,18 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
 /// Whether `path` has a root (`/x`) or, on Windows, a drive (`C:`) (PRJ-2.5).
 fn rooted(path: &Path) -> bool {
     path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_)))
+}
+
+/// The game's own directory, which every game is played over and no base names (PRJ-2.13):
+/// id's `GAMENAME`.
+const GAME_NAME: &str = "id1";
+
+/// Whether `base` is a single directory name that is neither the game's own nor the mod's
+/// `mod_name`, when it is known, in any letter case (PRJ-2.13).
+pub(crate) fn valid_base(base: &str, mod_name: Option<&str>) -> bool {
+    valid_mod_name(base)
+        && !base.eq_ignore_ascii_case(GAME_NAME)
+        && !mod_name.is_some_and(|name| base.eq_ignore_ascii_case(name))
 }
 
 /// Whether `name` is a single directory name (PRJ-2.3).

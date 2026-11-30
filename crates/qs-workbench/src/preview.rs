@@ -741,15 +741,16 @@ impl Preview {
             project,
             progs,
             mod_name,
+            base: built_on,
             flavour,
         } = built;
         self.stop();
         place_project_assets(&project, &mod_name, map.as_deref())?;
         // ADR-0008: the project's own game, the rerelease's files for a rerelease project.
-        let (base, flavour) = game_base(self.config.game.as_deref(), flavour)?;
+        let (base, flavour) = game_base(self.config.game.as_deref(), flavour, built_on.as_deref())?;
         self.flavour = flavour;
-        let run_root =
-            prepare_run_root(&project, flavour, &base, &mod_name).map_err(PreviewError::RunRoot)?;
+        let run_root = prepare_run_root(&project, flavour, &base, &mod_name, built_on.as_deref())
+            .map_err(PreviewError::RunRoot)?;
         // A game embedded in the app's window needs no host program.
         let embeds = self.embedded.as_ref().is_some_and(|host| host.shows());
         let host = if embeds {
@@ -815,8 +816,8 @@ impl Preview {
     /// is the only game there, as before the first Play of a project for the rerelease.
     pub(crate) fn game_base(&self) -> Result<qs_install::GameBase, PreviewError> {
         let folder = self.config.game.as_deref();
-        game_base(folder, self.flavour)
-            .or_else(|_| game_base(folder, Flavour::Rerelease))
+        game_base(folder, self.flavour, None)
+            .or_else(|_| game_base(folder, Flavour::Rerelease, None))
             .map(|(base, _)| base)
     }
 
@@ -1473,6 +1474,7 @@ impl<L: Loader> Workbench<L> {
             project,
             progs,
             mod_name,
+            base: self.host.project_base().map(str::to_owned),
             flavour,
         })
     }
@@ -1499,13 +1501,14 @@ impl<L: Loader> Workbench<L> {
     }
 }
 
-/// A project built to play: its root, its first program, the mod folder the program is in and
-/// the game it is for.
+/// A project built to play: its root, its first program, the mod folder the program is in,
+/// the add-on of the game it is built on (PRJ-2.13) and the game it is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BuiltProgram {
     pub(crate) project: PathBuf,
     pub(crate) progs: PathBuf,
     pub(crate) mod_name: String,
+    pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
 }
 
@@ -1731,32 +1734,56 @@ pub(crate) fn place_project_assets(
 
 /// The base directory of the game of `flavour`, with the flavour it is: `folder`'s, else the
 /// first install found with that game. Where no install has the rerelease a rerelease project
-/// plays on the original game's files, as the original.
+/// plays on the original game's files, as the original. For a project built on the add-on
+/// `built_on` (PRJ-2.14) the first install that has the add-on is taken before one that
+/// lacks it.
 pub(crate) fn game_base(
     folder: Option<&Path>,
     flavour: Flavour,
+    built_on: Option<&str>,
 ) -> Result<(qs_install::GameBase, Flavour), PreviewError> {
     let installs = match folder {
         Some(folder) => qs_install::examine_folder(folder).into_iter().collect(),
         None => qs_install::find_installs(),
     };
-    let rerelease = || {
-        installs
-            .iter()
-            .find_map(|install| install.rerelease.clone())
-            .map(|base| (base, Flavour::Rerelease))
-    };
-    let original = || {
-        installs
-            .iter()
-            .find_map(|install| install.original.clone())
-            .map(|base| (base, Flavour::Original))
-    };
+    let rereleases: Vec<_> = installs
+        .iter()
+        .filter_map(|i| i.rerelease.as_ref())
+        .collect();
+    let originals: Vec<_> = installs
+        .iter()
+        .filter_map(|i| i.original.as_ref())
+        .collect();
+    let rerelease =
+        || base_with(&rereleases, built_on).map(|base| (base.clone(), Flavour::Rerelease));
+    let original = || base_with(&originals, built_on).map(|base| (base.clone(), Flavour::Original));
     let found = match flavour {
         Flavour::Rerelease => rerelease().or_else(original),
         Flavour::Original => original(),
     };
     found.ok_or_else(|| PreviewError::NoGame(folder.map(Path::to_path_buf)))
+}
+
+/// The base directory to play over of `bases`, in the order the installs were found: the first
+/// that holds the add-on `built_on`, whatever its case (FS-3.7), else the first, which a
+/// project built on no add-on takes and one whose add-on no install has is refused on
+/// (PRJ-2.14).
+fn base_with<'a>(
+    bases: &[&'a qs_install::GameBase],
+    built_on: Option<&str>,
+) -> Option<&'a qs_install::GameBase> {
+    let holds = |base: &&qs_install::GameBase| {
+        built_on.is_some_and(|name| {
+            base.game_dirs
+                .iter()
+                .any(|dir| dir.name.eq_ignore_ascii_case(name))
+        })
+    };
+    bases
+        .iter()
+        .copied()
+        .find(holds)
+        .or_else(|| bases.first().copied())
 }
 
 /// The folder name `<mod>` of a program at `<project>/build/<mod>/<file>`.

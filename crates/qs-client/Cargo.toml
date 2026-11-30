@@ -19,5 +19,9 @@ qs-mdl = { workspace = true }
 # The protocols the server writes in and their codecs (NET-6), which the client reads.
 qs-sim = { workspace = true }
 
+[dev-dependencies]
+# The word wrap's stated invariants (RRE-5.4), as the testing bar asks of them.
+proptest = { workspace = true, features = ["std"] }
+
 [lints]
 workspace = true

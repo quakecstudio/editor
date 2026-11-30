@@ -3763,29 +3763,33 @@ groups:
     - L4-bridges
     - area:preview
     - type:feature
-    size: M
+    size: L
     reqs:
     - ENG-16
     - ENG-15
     - PLAT-6
+    - QA-12
     depends: []
     summary: |
       Found on 2026-11-30 reading the engine releases func_arena reports. QuakeSpasm 0.97.0's readme lists "Quake rerelease: Support for playing 2026 (30th aniversary) update: Proper loading of localization file and word-wrapped centerprints." Ironwail 0.8.2's release notes lead with "Initial compatibility with the 30th anniversary Quake update", and vkQuake 1.37.0 adds "support for loading the rerelease's newer save format (from Ironwail)".
       What is in our tree and what is not, read the same day. Localization: RRE-1.10 already has `LOC_LoadFile` look on the search path before `QuakeEX.kpf`; QuakeSpasm's commit `08b79725`, "rerelease: Look for localization in gamedir paks first.", is in the tag and its relation to our pin's `LOC_LoadFile` is to be read, not assumed. Centerprints: QuakeSpasm 0.97.0's `gl_screen.c` has `COM_WordWrap(scr_centerstring, str, sizeof(scr_centerstring), scr_usekfont.value ? 40 : 0);` (commit `38935b4c`, "Word-wrap centerprints if scr_usekfont is on"), and neither `COM_WordWrap` nor `scr_usekfont` appears in crates/ or docs/spec/. Dawn of the Machine: its QuakeC is the corpus codebase `rerelease-mg3` and qs-install lists an `mg3` directory, but no run of its maps in the preview host is recorded.
       Ironwail's notes give the layout a custom install needs: "copy steamapps\common\Quake\rerelease\mg3 to your Quake directory, alongside id1", "rename mg3\pak0.pak in your custom Quake dir to pak1.pak", "copy pak0.pak from steamapps\common\Quake\rerelease\id1 to mg3 in your custom Quake dir". That an engine needs the updated `id1` pak beside mg3's is a claim about the game data to check against the install, and decides what the rerelease run root (ADR-0008) links.
       The game data is the user's: nothing of it is committed, and the runs are recorded on a reference machine with the update installed.
+      Widened by Justin on 2026-11-30, once the work showed what was wrong with the first plan. The stock install plays `mg3` with `-game mg3` and needs nothing of the run root. What cannot be played is a project built on `mg3`, or on any other add-on: the run root links `id1` and the mod alone, so Play never finds the add-on's maps. He chose one key in `quakec.toml`, `base`, naming the add-on's directory, with the host given a `-game` for it before the mod's, as Ironwail reads every `-game` in turn (`Quake/common.c`, `COM_InitFilesystem`), and starters for the rerelease's add-ons in this issue. The first plan's criterion, `preview.play` of mg3's start map played to its first exit, named a project that could not exist then and a play no agent can record; it is replaced by what a scenario and a headless screenshot record.
     deliverable:
-    - 'docs/spec/engine/rerelease.md: what QuakeSpasm at the pinned commit does for the 2026 update, as statements citing its functions: where the localization file is looked for, and `COM_WordWrap` with the column count and when it applies'
-    - 'crates/qs-game, qs-client or qs-render, wherever centerprints are laid out: the wrap, ported with its header and citing tests (docs/porting.md)'
-    - 'crates/qs-engine and qs-install: the rerelease run root gives `mg3` the paks it needs, as the statements say, with no file of the install copied or changed'
-    - 'docs/compatibility.md or docs/scope.md: what of the 2026 update is supported, and that the newer save format is or is not read'
+    - 'docs/spec/engine/rerelease.md: what QuakeSpasm at the pinned commit does for the 2026 update, as statements citing its functions: `scr_usekfont` and `COM_WordWrap` with the column count and when it applies; and what of the update the preview host supports, the rerelease''s saved games among what it does not claim'
+    - 'crates/qs-client: the wrap, ported with its header and citing tests (docs/porting.md), and the setting read each frame by the host'
+    - 'docs/spec/filesystem.md and crates/qs-vfs, qs-game: every `-game` adds its directory, as Ironwail''s `COM_InitFilesystem` does, a stated divergence from id''s'
+    - 'docs/spec/project-file.md, crates/qc-project, qc-ide, qs-engine and qs-workbench: `base` in `quakec.toml`; the run root links the install''s directory of it and Play and scenarios are given it before the mod, with no file of the install copied or changed; the export''s README says the mod needs it'
+    - 'crates/qs-templates and apps/cli: starters for `hipnotic`, `rogue`, `mg1`, `mg3` and `ctf` from the rerelease''s QuakeC, each with its `base`'
     acceptance:
     - 'Each new statement has a citing test, and docs/spec/coverage-baseline.tsv does not grow'
     - 'A test: a centerprint longer than the column count wraps where QuakeSpasm''s `COM_WordWrap` wraps it, on vectors recorded from QuakeSpasm at the pinned commit'
-    - 'Recorded result on a reference machine with the 2026 update installed: `preview.play` of mg3''s start map shows its localized centerprint text, not a `$` key, and the map plays to its first exit'
+    - 'Tests: a project''s `base` is read and refused as PRJ-2.13 says; its run root links the add-on and the host''s words name it before the mod; a scenario finds a map only the add-on has'
+    - 'Recorded result on a reference machine with the 2026 update installed: a project made from each add-on''s starter builds and passes its sample tests over the install, and for `mg3` a scenario places the player in the start map''s exit and the game asks for the next map, and a headless screenshot through `scenario.run` shows a localized centerprint, not a `$` key'
     - 'Every existing rerelease corpus and differential run gives the result it gave before'
     verify:
-    - cargo nextest run -p qs-sim -p qs-game -p qs-engine -p qs-install -p qs-tests
+    - cargo nextest run -p qs-vfs -p qc-project -p qs-client -p qs-sim -p qs-game -p qs-engine -p qs-templates -p qs-workbench -p qs-tests
     - cargo xtask ci
   - key: L-96
     title: Add the map jams engines raise their limits for to the map corpus
@@ -3921,4 +3925,74 @@ groups:
     - 'Every commit named above has a row with both quotes, or the reason it does not bear on the simulation'
     - 'Each row with the verdict "agrees with id" names the existing test that pins it'
     verify:
+    - cargo xtask ci
+  - key: L-101
+    title: Play the mission packs with their own status bar and weapons
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - ENG-15
+    - ENG-2
+    depends: []
+    summary: |
+      Found on 2026-11-30 doing L-95, which lets a project be built on `hipnotic` or `rogue` and played over it. The preview host never plays a mission pack as one: every client it makes is `Client::new(qs_client::Game::Standard)` (`crates/qs-game/src/load.rs`, `seats.rs`, `demos.rs`), so the weapon a mission pack's server sends as a bit number (`Game::MissionPack`, CLIENT-3.2) is read as an item bit, and `crates/qs-client/src/hud.rs` has none of the two packs' status bars, which HUD-1 describes only in passing ("Rogue's items read its `RIT_` bits and its own pictures instead"). The server's side has `GameKind::MissionPack` and nothing in `qs-game` chooses it either.
+      What chooses it in the engines, read the same day: QuakeSpasm's and Ironwail's `Quake/common.c` test `COM_CheckParm ("-rogue")` and `COM_CheckParm ("-hipnotic")`; Ironwail's `COM_AddGameDirectory` also sets the two from the directory's name, "quakespasm enables mission pack flags automatically, so e.g. -game rogue works without breaking the hud" (`Quake/common.c`, andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`). With L-95 a mission pack reaches the host as a `-game` of its name, so the second is the one that matters.
+    deliverable:
+    - 'docs/spec/engine/hud.md and client.md: the mission packs'' status bars (`Sbar_Draw`''s `hipnotic` and `rogue` branches, their pictures and item bits) and what chooses the game, each a statement citing id''s `sbar.c` and `common.c` and Ironwail''s `COM_AddGameDirectory`'
+    - 'crates/qs-game: the game chosen from `-rogue`, `-hipnotic` and a game directory of either name, given to the server and to every client it makes'
+    - 'crates/qs-client: the two status bars'
+    acceptance:
+    - 'Each new statement has a citing test'
+    - 'A test: with a game directory named `hipnotic`, in any letter case, the client and the server are the mission pack''s, and with any other name id''s'
+    - 'Recorded result: `cargo xtask view-diff` or a headless screenshot of each pack''s start map shows its status bar, compared with id''s engine started with the pack''s option'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-tests
+    - cargo xtask ci
+  - key: L-102
+    title: Offer the add-ons' starters in the New Project dialog
+    labels:
+    - L7-ui
+    - area:editor
+    - type:feature
+    size: S
+    reqs:
+    - QA-12
+    depends: []
+    summary: |
+      Found on 2026-11-30 doing L-95, which added starters for the rerelease's five add-ons (`hipnotic`, `rogue`, `mg1`, `mg3`, `ctf`) to `quakec-ide new` and `project.new`. The New Project dialog (`apps/desktop/src/new_project.rs`, L-28) still asks one question with two answers, the original game or the rerelease, and was left as it is: it was designed to ask once in plain words, and seven radio buttons are not that. How the add-ons are offered there (a second question only for the rerelease, a list under it, or not at all) is a design to show against the mockups in docs/design/ before it is built.
+    deliverable:
+    - 'docs/design/: the dialog with the add-ons offered, the screen and its exact text'
+    - 'apps/desktop/src/new_project.rs and its strings: the dialog as designed, only the add-ons the game found on this machine has being offered'
+    acceptance:
+    - 'A test of the dialog: each add-on''s starter can be chosen and is the one made; an add-on the install lacks is not offered'
+    - 'The design is linked from the PR and matches what is drawn'
+    verify:
+    - cargo nextest run -p quakec-studio
+    - cargo xtask ci
+  - key: L-103
+    title: A headless screenshot draws the centre print left of centre
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-12
+    - ENG-15
+    depends: []
+    summary: |
+      Seen on 2026-11-30 doing L-95: the screenshot `scenario.run` takes of a scenario on `mg3`'s start map, the player standing in the easy-skill trigger, shows the centre print "Pass into the maw for EASY" starting near x 115 of 1280, where the status bar below it is centred. HUD-3.2 centres each line, `x = (width - 8 * length) / 2`. The cause was not found. One reading that fits the numbers: 26 characters centred in a width of 320 start at x 56, which is 112 at the picture's scale of 2, so the client may have laid the text out for 320 before the offscreen frame set its screen (`crates/qs-game/src/headless.rs` sets `play.screen` and the client's screen when the frame is drawn, after the messages were read). That is a guess to check, not a finding. Whether the window draws it centred was not looked at.
+    environment: |
+      macOS, branch feat/1179-rerelease-2026-update, `quakec-ide mcp --game <GOG Quake Enhanced with the 2026 update>`, `scenario.run` of a scenario with `start -416 1390 100 90`, 12 frames and `screenshot`, on a project made from the `mg3` starter
+    deliverable:
+    - 'The cause, found in `crates/qs-game/src/headless.rs`, `crates/qs-client/src/hud.rs` or `crates/qs-render/src/play.rs`'
+    - 'The fix where the rule is, and a test that a centre print in a headless screenshot is centred as HUD-3.2 says'
+    acceptance:
+    - 'A test fails before the fix and passes after it, citing HUD-3.2'
+    - 'The scenario above gives a screenshot with the centre print centred, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-game -p qs-client -p qs-render
     - cargo xtask ci

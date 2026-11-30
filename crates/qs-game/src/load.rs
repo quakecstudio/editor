@@ -32,6 +32,7 @@ use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::{STARTUP, config_path, host_files};
 use crate::map_bsp::MapBsp;
 use crate::seats::Loopback;
+use crate::settings::HostSettings;
 
 /// `rand ()`'s linear congruential step, `next = next * 1103515245 + 12345`.
 const RAND_MULTIPLIER: u32 = 1_103_515_245;
@@ -517,10 +518,11 @@ impl Args {
         }
     }
 
-    /// The game directory, id's `com_gamedir`: the base directory's `-game` folder, else `id1`.
+    /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
+    /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-        base.join(self.game.as_deref().unwrap_or("id1"))
+        base.join(self.game.last().map_or("id1", String::as_str))
     }
 
     /// Whether the game starts paused (BRIDGE-3.6): `--paused` with a bridge, whose client
@@ -732,6 +734,8 @@ impl Args {
         }
         // The client reads the serverinfo and the spawn messages the connection wrote.
         let mut client = Client::new(qs_client::Game::Standard);
+        // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
+        client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut describer = Describer { read: reader()? };
         let mut rand = Rand::new();
         let packets = Loopback::FIRST.receive(game.world_mut());

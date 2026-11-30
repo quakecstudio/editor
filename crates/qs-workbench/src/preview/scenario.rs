@@ -121,9 +121,19 @@ impl Preview {
             &scenario.map,
             beside.as_deref(),
         )?;
-        let (base, flavour) = game_base(self.config.game.as_deref(), built.flavour)?;
-        let run_root = prepare_run_root(&built.project, flavour, &base, &built.mod_name)
-            .map_err(ScenarioRunError::RunRoot)?;
+        let (base, flavour) = game_base(
+            self.config.game.as_deref(),
+            built.flavour,
+            built.base.as_deref(),
+        )?;
+        let run_root = prepare_run_root(
+            &built.project,
+            flavour,
+            &base,
+            &built.mod_name,
+            built.base.as_deref(),
+        )
+        .map_err(ScenarioRunError::RunRoot)?;
         let report = play_on_game(&engine_words(&run_root, &scenario), &scenario)?;
         let mut images = Vec::new();
         if report.screenshots.is_empty() {
@@ -161,8 +171,8 @@ pub(crate) fn engine_words(run_root: &RunRoot, scenario: &Scenario) -> Vec<Strin
         "-basedir".to_owned(),
         run_root.path.to_string_lossy().into_owned(),
     ];
-    if let Some(game) = &run_root.game {
-        words.extend(["-game".to_owned(), game.clone()]);
+    for game in run_root.games() {
+        words.extend(["-game".to_owned(), game.to_owned()]);
     }
     words.extend(scenario.engine.iter().cloned());
     words

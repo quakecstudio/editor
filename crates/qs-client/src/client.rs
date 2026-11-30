@@ -31,7 +31,9 @@ pub use demo::{
 };
 
 use crate::entity::{Baseline, Entity};
-use crate::hud::{CenterMode, CenterPrint, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed};
+use crate::hud::{
+    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed,
+};
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
@@ -829,6 +831,11 @@ impl Client {
     /// Changes the interpolation settings.
     pub const fn set_lerp(&mut self, lerp: LerpSettings) {
         self.lerp = lerp;
+    }
+
+    /// Changes how the next centre print is kept, as `scr_usekfont` says (RRE-5.2).
+    pub const fn set_center_wrap(&mut self, wrap: CenterWrap) {
+        self.center.set_wrap(wrap);
     }
 
     /// Changes the view settings.

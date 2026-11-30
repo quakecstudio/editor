@@ -3,7 +3,7 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::ViewSettings;
+use qs_client::{CenterWrap, ViewSettings};
 use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
@@ -71,6 +71,14 @@ impl DrawingSettings {
 }
 
 impl HostSettings {
+    /// How a centre print the client is about to read is kept: the rerelease's
+    /// `scr_usekfont` as `setting` gives it now, one it lacks 0 (RRE-5.2). `SCR_CenterPrint`
+    /// reads the setting when the text is printed, so the host gives this to a client before
+    /// each read of its messages, the first of a new client among them.
+    pub(crate) fn center_wrap(setting: impl Fn(&str) -> Option<f32>) -> CenterWrap {
+        CenterWrap::from_setting(setting("scr_usekfont").unwrap_or(0.0))
+    }
+
     /// The settings `setting` gives by name, one it lacks 0 (CON-7.4), over the client's
     /// current `view` in the look `look`.
     pub(crate) fn read(

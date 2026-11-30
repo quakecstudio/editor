@@ -256,6 +256,51 @@ fn mod_names() {
     }
 }
 
+// spec PRJ-2.13: base names one directory of the install beside id1: a single directory name
+// that is not id1 and not the mod's, named or by default, in any letter case; a project
+// without it has none
+#[test]
+fn bases() {
+    let project = open_manifest(&format!("[project]\nbase = \"mg3\"\n{ONE_MODULE}"), &[]);
+    assert_eq!(project.unwrap().base.as_deref(), Some("mg3"));
+    assert_eq!(open_manifest(ONE_MODULE, &[]).unwrap().base, None);
+    let named = format!("[project]\nmod = \"mymod\"\nbase = \"Hipnotic\"\n{ONE_MODULE}");
+    assert_eq!(
+        open_manifest(&named, &[]).unwrap().base.as_deref(),
+        Some("Hipnotic")
+    );
+    for bad in ["", ".", "..", "a/b", "a\\b", "c:d", "id1", "ID1"] {
+        let manifest = format!("[project]\nbase = {bad:?}\n{ONE_MODULE}");
+        let error = manifest_error(&manifest);
+        assert_eq!(error, ManifestError::BadBase(bad.to_owned()));
+        assert_eq!(
+            error.to_string(),
+            format!("base {bad:?} is not a single directory name other than id1 and the mod's")
+        );
+    }
+    // The mod's own name, as named and as the project directory's.
+    for (project, bad) in [
+        ("mod = \"mymod\"\nbase = \"mymod\"\n", "mymod"),
+        ("mod = \"mymod\"\nbase = \"MyMod\"\n", "MyMod"),
+        ("base = \"proj\"\n", "proj"),
+        ("base = \"PROJ\"\n", "PROJ"),
+    ] {
+        let manifest = format!("[project]\n{project}{ONE_MODULE}");
+        assert_eq!(
+            manifest_error(&manifest),
+            ManifestError::BadBase(bad.to_owned())
+        );
+    }
+    // A mod named otherwise leaves the directory's name free.
+    let free = format!("[project]\nmod = \"mymod\"\nbase = \"proj\"\n{ONE_MODULE}");
+    assert_eq!(
+        open_manifest(&free, &[]).unwrap().base.as_deref(),
+        Some("proj")
+    );
+    let wrong = format!("[project]\nbase = 3\n{ONE_MODULE}");
+    assert!(matches!(manifest_error(&wrong), ManifestError::Toml { .. }));
+}
+
 // spec PRJ-2.4: module names are unique, and a module without name is named after its kind
 #[test]
 fn module_names_are_unique() {

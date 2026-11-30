@@ -18,7 +18,7 @@ use qs_bridge::{
     Answer, Capabilities, ErrorCode, Host, HostInfo, Id, Message, Session, event, read_frame,
     write_frame,
 };
-use qs_install::GameBase;
+use qs_install::{GameBase, GameDir};
 use serde_json::{Value, json};
 
 use crate::{
@@ -79,7 +79,7 @@ fn a_run_root_links_the_install_and_the_mod() {
     let dir = TempDir::new("root");
     let base = install(&dir.0, "quake", false);
     let project = dir.0.join("project");
-    let root = prepare_run_root(&project, Flavour::Original, &base, "mymod").unwrap();
+    let root = prepare_run_root(&project, Flavour::Original, &base, "mymod", None).unwrap();
     assert_eq!(root.path, project.join("build/run/original"));
     assert_eq!(root.game.as_deref(), Some("mymod"));
     assert_eq!(root.kpf, None);
@@ -100,7 +100,7 @@ fn the_rerelease_root_has_the_kpf() {
     let dir = TempDir::new("kpf");
     let base = install(&dir.0, "rerelease", true);
     let project = dir.0.join("project");
-    let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod").unwrap();
+    let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", None).unwrap();
     if cfg!(windows) {
         assert_eq!(root.kpf, base.kpf);
     } else {
@@ -111,7 +111,7 @@ fn the_rerelease_root_has_the_kpf() {
         ));
     }
     // The original game has no kpf to link.
-    let original = prepare_run_root(&project, Flavour::Original, &base, "mymod").unwrap();
+    let original = prepare_run_root(&project, Flavour::Original, &base, "mymod", None).unwrap();
     assert!(!original.path.join("QuakeEX.kpf").exists());
 }
 
@@ -123,15 +123,15 @@ fn run_root_links_are_repaired() {
     let base = install(&dir.0, "quake", false);
     let other = install(&dir.0, "other", false);
     let project = dir.0.join("project");
-    prepare_run_root(&project, Flavour::Original, &other, "mymod").unwrap();
-    let root = prepare_run_root(&project, Flavour::Original, &base, "mymod").unwrap();
+    prepare_run_root(&project, Flavour::Original, &other, "mymod", None).unwrap();
+    let root = prepare_run_root(&project, Flavour::Original, &base, "mymod", None).unwrap();
     assert!(
         resolves_to(&root.path.join("id1"), &base.id1),
         "wrongly targeted, repaired"
     );
     fs::remove_dir_all(&base.path).unwrap();
     let again = install(&dir.0, "quake", false);
-    assert!(prepare_run_root(&project, Flavour::Original, &again, "mymod").is_ok());
+    assert!(prepare_run_root(&project, Flavour::Original, &again, "mymod", None).is_ok());
     assert!(
         resolves_to(&root.path.join("id1"), &again.id1),
         "broken, repaired"
@@ -143,14 +143,14 @@ fn run_root_links_are_repaired() {
         .unwrap();
     fs::create_dir_all(real.join("kept")).unwrap();
     assert!(matches!(
-        prepare_run_root(&project, Flavour::Original, &again, "mymod"),
+        prepare_run_root(&project, Flavour::Original, &again, "mymod", None),
         Err(RunRootError::Link(_))
     ));
     assert!(real.join("kept").is_dir(), "a real folder is never removed");
     for bad in ["", ".", "..", "a/b", "c:d", "id1", "ID1"] {
         assert!(
             matches!(
-                prepare_run_root(&project, Flavour::Original, &again, bad),
+                prepare_run_root(&project, Flavour::Original, &again, bad, None),
                 Err(RunRootError::BadModName(_))
             ),
             "{bad:?}"
@@ -167,6 +167,7 @@ fn the_host_command_line() {
         run_root: RunRoot {
             path: PathBuf::from("/p/build/run/rerelease"),
             game: Some("mymod".to_owned()),
+            base: None,
             kpf: Some(PathBuf::from("/q/QuakeEX.kpf")),
         },
         map: Some("e1m1".to_owned()),
@@ -231,6 +232,97 @@ fn the_host_command_line() {
             "/tmp/b.sock"
         ]
     );
+}
+
+// spec PRJ-2.14, FS-1.11: a mod built on an add-on is launched with a -game for the add-on
+// before the mod's, so the mod is searched first; with no mod played the add-on is not named
+#[test]
+fn the_host_command_line_names_the_add_on_before_the_mod() {
+    let run_root = RunRoot {
+        path: PathBuf::from("/p/build/run/rerelease"),
+        game: Some("mymod".to_owned()),
+        base: Some("mg3".to_owned()),
+        kpf: None,
+    };
+    assert_eq!(run_root.games().collect::<Vec<_>>(), ["mg3", "mymod"]);
+    let spec = LaunchSpec {
+        host: PathBuf::from("/app/quakec-engine"),
+        run_root: run_root.clone(),
+        map: None,
+        socket: PathBuf::from("/tmp/b.sock"),
+        extra: Vec::new(),
+    };
+    assert_eq!(
+        spec.game_words(),
+        [
+            "-basedir",
+            "/p/build/run/rerelease",
+            "-game",
+            "mg3",
+            "-game",
+            "mymod"
+        ]
+    );
+    let no_mod = RunRoot {
+        game: None,
+        ..run_root
+    };
+    assert_eq!(no_mod.games().count(), 0);
+}
+
+// spec PRJ-2.14: the run root of a project built on an add-on links the install's directory
+// of it, found whatever its case and linked under its name on disk, beside id1 and the mod;
+// an add-on the install lacks, or one of the mod's own name, is refused
+#[test]
+fn a_run_root_links_the_add_on_the_mod_is_built_on() {
+    let dir = TempDir::new("addon");
+    let mut base = install(&dir.0, "rerelease", true);
+    let addon = base.path.join("MG3");
+    fs::create_dir_all(&addon).unwrap();
+    fs::write(addon.join("pak0.pak"), b"PACK").unwrap();
+    base.game_dirs.push(GameDir {
+        name: "MG3".to_owned(),
+        path: addon.clone(),
+        pak0: addon.join("pak0.pak"),
+    });
+    let project = dir.0.join("project");
+    let root = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", Some("mg3")).unwrap();
+    assert_eq!(root.base.as_deref(), Some("MG3"));
+    assert_eq!(root.game.as_deref(), Some("mymod"));
+    assert!(resolves_to(&root.path.join("MG3"), &addon));
+    assert!(resolves_to(&root.path.join("id1"), &base.id1));
+    assert!(resolves_to(
+        &root.path.join("mymod"),
+        &project.join("build/mymod")
+    ));
+    let in_addon: Vec<_> = fs::read_dir(&addon).unwrap().collect();
+    assert_eq!(in_addon.len(), 1, "only pak0.pak, as it was");
+
+    let none = prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", None).unwrap();
+    assert_eq!(none.base, None);
+
+    let missing =
+        prepare_run_root(&project, Flavour::Rerelease, &base, "mymod", Some("rogue")).unwrap_err();
+    assert!(
+        matches!(&missing, RunRootError::NoBase { base: name, install }
+            if name == "rogue" && *install == base.path),
+        "{missing:?}"
+    );
+    assert_eq!(
+        missing.to_string(),
+        format!(
+            "the project is built on \"rogue\", and {} has no rogue/pak0.pak",
+            base.path.display()
+        )
+    );
+    let same = prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", Some("mg3"));
+    assert!(matches!(&same, Err(RunRootError::ModIsBase(name)) if name == "Mg3"));
+    assert_eq!(
+        same.unwrap_err().to_string(),
+        "the mod's folder \"Mg3\" has the name of the add-on the project is built on"
+    );
+    // The same folder with no add-on named is a mod like any other.
+    assert!(prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None).is_ok());
 }
 
 // P3-06: the host comes from the path the user set, else from beside the app; a missing one
@@ -642,6 +734,7 @@ fn a_host_that_stops_as_it_starts_says_why() {
             run_root: RunRoot {
                 path: dir.clone(),
                 game: None,
+                base: None,
                 kpf: None,
             },
             map: None,

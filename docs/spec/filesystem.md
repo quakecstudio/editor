@@ -28,10 +28,8 @@ directory added later comes before everything added earlier.
 
 ### Behaviour
 
-- **FS-1.1** Command-line options are matched against the arguments after the program
-  name, exactly and case-sensitively (`Q_strcmp`), and the first occurrence wins. An
-  option that takes a value (`-basedir`, `-game`, `-cachedir`) is ignored when it is the
-  last argument.
+- **FS-1.1** **Withdrawn** 2026-11-30: it said the first occurrence of every option wins,
+  which `-game` no longer follows (FS-1.11). Replaced by FS-1.10.
 - **FS-1.2** The base directory is the argument after `-basedir` if there is one;
   otherwise the host's default, which is the current working directory on Windows
   (`sys_win.c`) and DOS (`sys_dos.c`) and `.` on Linux (`sys_linux.c`).
@@ -57,8 +55,28 @@ directory added later comes before everything added earlier.
 - **FS-1.8** The value of `-game` is appended to `<base>/` as given: it is not checked,
   and it may contain `/` or `..`. `-game` marks the game as modified (FS-4.3). `-game id1`
   adds `id1` a second time, which changes no lookup result.
-- **FS-1.9** The game directory the engine writes to (`com_gamedir`, used by
-  `COM_WriteFile`) is the last directory added by FS-1.7.
+- **FS-1.9** **Withdrawn** 2026-11-30: it named the last directory FS-1.7 adds, before
+  `-game` could add more than one (FS-1.11). Replaced by FS-1.12.
+- **FS-1.10** Command-line options are matched against the arguments after the program
+  name, exactly and case-sensitively (`Q_strcmp`), and the first occurrence wins, except
+  `-game`'s (FS-1.11). An option that takes a value (`-basedir`, `-game`, `-cachedir`) is
+  ignored when it is the last argument.
+- **FS-1.11** Every `-game <value>` after the first adds `<base>/<value>` too, in the order
+  of the command line, each in front of the ones before: `-game mg3 -game mymod` searches
+  `mymod`, then `mg3`, then `id1`. This is a deliberate divergence from id's engine, which
+  reads the first `-game` alone: it is Ironwail's `COM_InitFilesystem`, "`for(i = 0;;) { i =
+  COM_CheckParmNext (i, "-game"); if (!i || i >= com_argc-1) break; ... COM_AddGameDirectory
+  (p); }`" (`Quake/common.c`,
+  andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`), and it is how a mod
+  built on an add-on of the game is played over that add-on's files (PRJ-2.13). A command
+  line with one `-game` reads as id's does. A `-game` that is the last argument adds nothing,
+  as "`i >= com_argc-1`" stops there. Ironwail's loop also stops the engine for a value that
+  is not one directory name ("`gamedir should be a single directory name, not a path`") and
+  for one that names no directory ("`No such game directory`"); neither check is made here,
+  where every value is added as id adds the first (FS-1.5, FS-1.8). The preview host checks
+  the name on its own command line (ADR-0008).
+- **FS-1.12** The game directory the engine writes to (`com_gamedir`, used by
+  `COM_WriteFile`) is the last directory FS-1.7 and FS-1.11 add.
 
 ### Constants
 
@@ -89,9 +107,9 @@ tree, built by a script under the base directory:
 | Options | Search path, head first | Lookups | Statements |
 | --- | --- | --- | --- |
 | none | `./id1/pak1.pak`, `./id1/pak0.pak`, `./id1` | `a.txt` = `id1-pak1`; `b.txt` = `id1-loose-b`; `d.txt` not found | FS-1.4, FS-1.5, FS-3.1 |
-| `-game mod` | `./mod/pak0.pak`, `./mod`, then the three above; game directory `./mod` | `a.txt` = `mod-loose`; `e.txt` = `mod-pak0`; `progs.dat` = `mod-progs` | FS-1.7, FS-1.9, FS-3.1 |
+| `-game mod` | `./mod/pak0.pak`, `./mod`, then the three above; game directory `./mod` | `a.txt` = `mod-loose`; `e.txt` = `mod-pak0`; `progs.dat` = `mod-progs` | FS-1.7, FS-1.12, FS-3.1 |
 | `-hipnotic -rogue -game mod` | `mod` (2), `hipnotic` (2), `rogue` (2), `id1` (3) | `f.txt` = `hipnotic-f` | FS-1.7 |
-| `-game` as the last argument | as with no options | `a.txt` = `id1-pak1` | FS-1.1 |
+| `-game` as the last argument | as with no options | `a.txt` = `id1-pak1` | FS-1.10 |
 | `-basedir ..//base//` | `..//base//id1/pak1.pak`, ... | `a.txt` = `id1-pak1` | FS-1.3 |
 
 ## FS-2 Options that replace or bend the search path
@@ -101,11 +119,13 @@ tree, built by a script under the base directory:
 
 ### Behaviour
 
-- **FS-2.1** `-path` discards the search path built by FS-1 and builds a new one from the
+- **FS-2.1** **Withdrawn** 2026-11-30: it named the game directory of FS-1.9, itself
+  withdrawn. Replaced by FS-2.6, the same but for that.
+- **FS-2.6** `-path` discards the search path built by FS-1 and builds a new one from the
   arguments that follow it, up to the end or the first argument starting with `+` or `-`.
   Each is put at the head in turn, so the last one listed is searched first. `-path` with
   no such argument leaves the search path empty. It does not change the game directory of
-  FS-1.9, and it marks the game as modified (FS-4.3).
+  FS-1.12, and it marks the game as modified (FS-4.3).
 - **FS-2.2** A `-path` argument whose extension (FS-2.3) is exactly `pak` is loaded as an
   archive; if it cannot be opened, the engine stops with the fatal error `Couldn't load
   packfile: <argument>`. Any other argument is a directory, and it is not checked to exist.
@@ -128,10 +148,10 @@ Same build and tree as FS-1.
 
 | Options | Search path, head first | Lookups | Statements |
 | --- | --- | --- | --- |
-| `-path id1 mod/pak0.pak` | `mod/pak0.pak`, `id1`; game directory still `./id1` | `a.txt` = `id1-loose`; `e.txt` = `mod-pak0`; `f.txt` not found | FS-2.1, FS-2.2 |
+| `-path id1 mod/pak0.pak` | `mod/pak0.pak`, `id1`; game directory still `./id1` | `a.txt` = `id1-loose`; `e.txt` = `mod-pak0`; `f.txt` not found | FS-2.6, FS-2.2 |
 | `-path ./id1/pak0.pak` | the directory `./id1/pak0.pak` | `a.txt` not found | FS-2.3 |
 | `-path id1/PAK1.PAK` | the directory `id1/PAK1.PAK` | `a.txt` not found | FS-2.3 |
-| `-path id1 +map start mod` | `id1` | `a.txt` = `id1-loose` | FS-2.1 |
+| `-path id1 +map start mod` | `id1` | `a.txt` = `id1-loose` | FS-2.6 |
 | `-path nope.pak` | none | Error `Couldn't load packfile: nope.pak` | FS-2.2 |
 | `-game mod -proghack` | as `-game mod` | `progs.dat` = `mod-progs` (the archive `mod/pak0.pak` is skipped, the directory `mod` is not) | FS-2.4 |
 

@@ -205,7 +205,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`project.files`](#projectfiles) | Lists every source file the open project compiles, by path. |
 | [`project.functions`](#projectfunctions) | Lists the functions the open project's server QuakeC defines with a body, each with its file: those a function field of the running game may hold. |
 | [`project.info`](#projectinfo) | Describes the open project: its directory and each module's kind, dialect, target engine and output. |
-| [`project.new`](#projectnew) | Makes a new project from a starter template, id's QuakeC 1.01 or the rerelease's, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once. |
+| [`project.new`](#projectnew) | Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once. |
 | [`project.open`](#projectopen) | Opens the QuakeC project in a directory: its quakec.toml, or its progs.src and csprogs.src. |
 | [`project.reference`](#projectreference) | The reference to read before writing or debugging QuakeC or building a map, by topic: quakec (the language in short, how a mod runs, pitfalls); the dialect in full, with the mistakes a model makes in it: vanilla (id's QuakeC) when project.info says vanilla; when it says fteqcc, rerelease (what FTEQCC adds for id's VM), and fteqcc too (integers, pointers, classes) where the project's own code uses them; entities (what the engine calls, movetype and solid, the builtins by purpose, debugging); monsters, weapons, items and triggers (how each is written, from id's own, and every place a new one is added); models (what a model is, and how to recolour, scale and reframe one); maps; workflow (tests and scenarios). Written from id's QuakeC and the engine's specs; a mod's own code comes first where it differs. |
 | [`project.search`](#projectsearch) | Finds every match of a text in the open project's files, unsaved edits included, by file, line and byte range; matching case, whole words only or as a regular expression. |
@@ -9615,7 +9615,7 @@ Parameters:
 
 ## `project.new`
 
-Makes a new project from a starter template, id's QuakeC 1.01 or the rerelease's, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once.
+Makes a new project from a starter template, id's QuakeC 1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a sample test and the GPLv2 notices; it builds and plays at once.
 
 Parameters:
 
@@ -9634,6 +9634,31 @@ Parameters:
           "const": "rerelease",
           "description": "The rerelease's QuakeC, for Quake's 2021 rerelease.",
           "type": "string"
+        },
+        {
+          "const": "hipnotic",
+          "description": "The rerelease's QuakeC of Scourge of Armagon, a mod built on `hipnotic`.",
+          "type": "string"
+        },
+        {
+          "const": "rogue",
+          "description": "The rerelease's QuakeC of Dissolution of Eternity, a mod built on `rogue`.",
+          "type": "string"
+        },
+        {
+          "const": "mg1",
+          "description": "The rerelease's QuakeC of Dimension of the Machine, a mod built on `mg1`.",
+          "type": "string"
+        },
+        {
+          "const": "mg3",
+          "description": "The rerelease's QuakeC of Dawn of the Machine, a mod built on `mg3`.",
+          "type": "string"
+        },
+        {
+          "const": "ctf",
+          "description": "The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.",
+          "type": "string"
         }
       ]
     }
@@ -9648,7 +9673,7 @@ Parameters:
     },
     "template": {
       "$ref": "#/$defs/Template",
-      "description": "The starter: `id1` for the original game, `rerelease` for the 2021 rerelease."
+      "description": "The starter: `id1` for the original game, `rerelease` for the 2021 rerelease, or one\nof the rerelease's add-ons to build on, `hipnotic`, `rogue`, `mg1`, `mg3` or `ctf`."
     }
   },
   "required": [

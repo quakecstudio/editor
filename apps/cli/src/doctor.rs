@@ -145,7 +145,7 @@ fn host(game: Option<&Path>, installs: &[Install]) -> Outcome {
         .original
         .ok_or_else(|| format!("{}: no original game here", install.root.display()))?;
     let scratch = std::env::temp_dir().join(format!("quakec-ide-doctor-{}", std::process::id()));
-    let mut run_root = prepare_run_root(&scratch, Flavour::Original, &base, "doctor")
+    let mut run_root = prepare_run_root(&scratch, Flavour::Original, &base, "doctor", None)
         .map_err(|e| e.to_string())?;
     // A game that is not the registered one refuses a mod (FS-4.5); `id1` alone always plays.
     run_root.game = None;

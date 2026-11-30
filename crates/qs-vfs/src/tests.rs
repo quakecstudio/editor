@@ -136,7 +136,7 @@ fn bad_archive_is_fatal() {
 }
 
 // spec FS-1.7: -game adds its directory in front of id1.
-// spec FS-1.9: the game directory is the last one added.
+// spec FS-1.12: the game directory is the last one added.
 #[test]
 fn game_option() {
     let vfs = spec_vfs(&["-game", "mod"]);
@@ -187,7 +187,55 @@ fn mission_pack_order() {
     assert_eq!(vfs.game_dir(), "./rogue");
 }
 
-// spec FS-1.1: options match exactly and case-sensitively, the first occurrence wins, and an
+// spec FS-1.11: every -game adds its directory, in the order given, each in front of the
+// ones before, after the mission packs; one -game reads as id's does, and a -game that ends
+// the arguments adds nothing
+// spec FS-1.12: the game directory is the last one any of them added
+#[test]
+fn every_game_option_adds_its_directory() {
+    let vfs = spec_vfs(&["-game", "rogue", "-game", "mod"]);
+    assert_eq!(
+        path_names(&vfs),
+        [
+            "./mod/pak0.pak",
+            "./mod",
+            "./rogue/pak0.pak",
+            "./rogue",
+            "./id1/pak1.pak",
+            "./id1/pak0.pak",
+            "./id1"
+        ]
+    );
+    assert_eq!(vfs.game_dir(), "./mod");
+    assert_eq!(lookup(&vfs, "progs.dat").as_deref(), Some("mod-progs"));
+    assert_eq!(lookup(&vfs, "f.txt").as_deref(), Some("rogue-f"));
+    assert_eq!(lookup(&vfs, "a.txt").as_deref(), Some("mod-loose"));
+
+    let turned = spec_vfs(&["-game", "mod", "-game", "rogue"]);
+    assert_eq!(turned.game_dir(), "./rogue");
+    assert_eq!(path_names(&turned)[0], "./rogue/pak0.pak");
+    assert_eq!(path_names(&turned)[2], "./mod/pak0.pak");
+
+    // The mission pack options come first whatever the order, then each -game.
+    let packed = spec_vfs(&["-game", "mod", "-hipnotic", "-game", "nothere"]);
+    assert_eq!(
+        path_names(&packed)[..5],
+        [
+            "./nothere",
+            "./mod/pak0.pak",
+            "./mod",
+            "./hipnotic/pak0.pak",
+            "./hipnotic"
+        ]
+    );
+
+    let ended = spec_vfs(&["-game", "mod", "-game"]);
+    assert_eq!(path_names(&ended), path_names(&spec_vfs(&["-game", "mod"])));
+    assert_eq!(ended.game_dir(), "./mod");
+    assert!(spec_vfs(&["-game", "mod", "-game", "rogue"]).is_modified());
+}
+
+// spec FS-1.10: options match exactly and case-sensitively, the first occurrence wins, and an
 // option with a value is ignored when it is the last argument.
 #[test]
 fn option_matching() {
@@ -196,8 +244,8 @@ fn option_matching() {
     assert_eq!(lookup(&vfs, "a.txt").as_deref(), Some("id1-pak1"));
     let vfs = spec_vfs(&["-GAME", "mod", "-Rogue", "--game", "mod"]);
     assert_eq!(path_names(&vfs).len(), 3);
-    let vfs = spec_vfs(&["-game", "mod", "-game", "rogue"]);
-    assert_eq!(vfs.game_dir(), "./mod");
+    let vfs = spec_vfs(&["-basedir", ".", "-basedir", "nowhere"]);
+    assert_eq!(path_names(&vfs)[2], "./id1", "the first -basedir");
     let vfs = spec_vfs(&["-basedir"]);
     assert_eq!(path_names(&vfs)[2], "./id1");
 }
@@ -245,7 +293,7 @@ fn game_value_as_given() {
     assert_eq!(lookup(&vfs, "b.txt").as_deref(), Some("id1-loose-b"));
 }
 
-// spec FS-2.1: -path replaces the search path with its arguments, last first, up to the end or
+// spec FS-2.6: -path replaces the search path with its arguments, last first, up to the end or
 // an argument starting with `+` or `-`; the game directory is unchanged and the game modified.
 // spec FS-2.2: a `pak` argument is loaded as an archive; anything else is a directory.
 #[test]
@@ -265,7 +313,7 @@ fn path_option() {
     assert_eq!(vfs.game_dir(), "./mod");
 }
 
-// spec FS-2.1: -path with no arguments leaves the search path empty.
+// spec FS-2.6: -path with no arguments leaves the search path empty.
 #[test]
 fn empty_path_option() {
     let tree = MemFs::default().file("id1/gfx/pop.lmp", &pop_lmp(&[]));

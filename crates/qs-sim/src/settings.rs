@@ -39,7 +39,7 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
 /// `WinQuake/cl_input.c` (the speeds), `cl_main.c` (the mouse and look settings),
 /// `gl_screen.c` (`viewsize`), `view.c` (`gamma`) and `snd_dma.c` (the volumes). One
 /// table, as id's one executable has one, so the console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 22] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -64,6 +64,9 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 22] = [
     ("r_lerplightstyles", "1"),
     ("gl_zfix", "1"),
     ("r_litwater", "1"),
+    // RRE-5.1: QuakeSpasm's `scr_usekfont`, "`0`" (`Quake/gl_screen.c`), which the
+    // rerelease's `quake.rc` sets.
+    ("scr_usekfont", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which

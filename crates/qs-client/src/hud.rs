@@ -15,6 +15,7 @@ use qc_vm::convert::{float_to_int, int_to_float};
 
 use crate::client::{Score, Scores, stat};
 use crate::console::ConsoleHold;
+use crate::word_wrap::com_word_wrap;
 
 /// `SBAR_HEIGHT` (HUD-1).
 pub const HUD_SBAR_HEIGHT: i32 = 24;
@@ -34,8 +35,11 @@ pub const HUD_CENTERTIME: f32 = 2.0;
 pub const HUD_PRINTSPEED: f32 = 8.0;
 /// The most characters of a centre print line (HUD-3.2).
 pub const HUD_CENTER_LINE_LENGTH: usize = 40;
-/// The most bytes a centre print keeps (HUD-3.1).
-pub const HUD_CENTER_MAX: usize = 1023;
+/// `sizeof(scr_centerstring)`, the bytes a centre print is kept in with its ending zero, so
+/// it keeps at most 1023 (HUD-3.1, RRE-5.2).
+const RRE_CENTER_SIZE: usize = 1024;
+/// The columns a centre print is wrapped at while `scr_usekfont` is set (RRE-5.2).
+pub const RRE_CENTER_WRAP_COLUMNS: usize = 40;
 /// `GAME_DEATHMATCH` (HUD-1).
 pub const HUD_GAME_DEATHMATCH: i32 = 1;
 
@@ -899,10 +903,41 @@ impl Score {
     }
 }
 
+/// Whether a centre print is word-wrapped when it is kept: the rerelease's `scr_usekfont`
+/// (RRE-5.1, RRE-5.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CenterWrap {
+    /// `scr_usekfont 0`, its default: the text is kept as it came.
+    #[default]
+    Off,
+    /// `scr_usekfont` set: lines longer than [`RRE_CENTER_WRAP_COLUMNS`] are wrapped.
+    Kfont,
+}
+
+impl CenterWrap {
+    /// The wrap for a value of `scr_usekfont`, as "`scr_usekfont.value ? 40 : 0`" reads it
+    /// (RRE-5.2).
+    #[must_use]
+    pub fn from_setting(value: f32) -> Self {
+        // C's truth of the value: any value but zero, a NaN among them.
+        if value == 0.0 { Self::Off } else { Self::Kfont }
+    }
+
+    /// `COM_WordWrap`'s `maxcols`: none for its 0 (RRE-5.2).
+    const fn columns(self) -> Option<usize> {
+        match self {
+            Self::Off => None,
+            Self::Kfont => Some(RRE_CENTER_WRAP_COLUMNS),
+        }
+    }
+}
+
 /// The centre print (HUD-3).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CenterPrint {
     text: Vec<u8>,
+    /// How the next text is kept (RRE-5.2).
+    wrap: CenterWrap,
     /// `scr_centertime_off`.
     time_off: f32,
     /// `scr_centertime_start`.
@@ -911,12 +946,16 @@ pub struct CenterPrint {
 }
 
 impl CenterPrint {
-    /// `SCR_CenterPrint (str)` (HUD-3.1).
+    /// Changes how the next text is kept, as `scr_usekfont` says when it is printed
+    /// (RRE-5.2); the text already kept stays as it is.
+    pub const fn set_wrap(&mut self, wrap: CenterWrap) {
+        self.wrap = wrap;
+    }
+
+    /// `SCR_CenterPrint (str)` (HUD-3.1), keeping `str` through QuakeSpasm's `COM_WordWrap`
+    /// (RRE-5.2): at most 1023 bytes, wrapped while `scr_usekfont` is set.
     pub fn set(&mut self, text: &[u8], time: f32) {
-        self.text = text
-            .get(..text.len().min(HUD_CENTER_MAX))
-            .unwrap_or_default()
-            .to_vec();
+        self.text = com_word_wrap(text, RRE_CENTER_SIZE, self.wrap.columns());
         self.time_off = HUD_CENTERTIME;
         self.start = time;
         self.lines = self

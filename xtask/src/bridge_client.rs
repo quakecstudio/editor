@@ -65,8 +65,8 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         .original
         .ok_or_else(|| format!("{}: no original game here", args.basedir.display()))?;
     let project = root.join("target/bridge-client");
-    let mut run_root =
-        prepare_run_root(&project, Flavour::Original, &base, MOD).map_err(|e| e.to_string())?;
+    let mut run_root = prepare_run_root(&project, Flavour::Original, &base, MOD, None)
+        .map_err(|e| e.to_string())?;
     // LibreQuake's `id1` is not the registered game, and id's engine refuses a mod on it
     // (FS-4.5), so the host plays the run root's `id1` alone.
     run_root.game = None;

@@ -34,14 +34,11 @@ fn the_engine_options_take_one_dash() {
     ])
     .unwrap();
     assert_eq!(args.basedir, Some(PathBuf::from("/run/rerelease")));
-    assert_eq!(args.game.as_deref(), Some("mymod"));
+    assert_eq!(args.game, ["mymod"]);
     assert_eq!(args.kpf, Some(PathBuf::from("/g/QuakeEX.kpf")));
     assert_eq!(args.bridge, Some(PathBuf::from("/tmp/b.sock")));
     assert_eq!(args.map, "e1m1");
-    assert_eq!(
-        parse(&["--game", "mymod"]).unwrap().game.as_deref(),
-        Some("mymod")
-    );
+    assert_eq!(parse(&["--game", "mymod"]).unwrap().game, ["mymod"]);
     assert_eq!(parse(&[]).unwrap().map, "start");
 }
 
@@ -69,6 +66,18 @@ fn the_game_filesystem_gets_the_engine_options() {
     assert_eq!(parse(&["--hipnotic"]).unwrap().engine(), ["-hipnotic"]);
 }
 
+// spec FS-1.11: -game given more than once reaches the game filesystem each time, in order
+#[test]
+fn every_game_option_reaches_the_game_filesystem() {
+    let args = parse(&["-basedir", "/g", "-game", "mg3", "-game", "mymod"]).unwrap();
+    assert_eq!(args.game, ["mg3", "mymod"]);
+    assert_eq!(
+        args.engine(),
+        ["-basedir", "/g", "-game", "mg3", "-game", "mymod"]
+    );
+    assert!(parse(&["-game", "mg3", "-game", "a/b"]).is_err());
+}
+
 // spec SND-6.5: GOG's gamea.cue is Scourge of Armagon's CD and gamed.cue Dissolution of
 // Eternity's, by the engine's switch or the game's directory; any other game plays game.cue
 #[test]
@@ -82,6 +91,13 @@ fn each_mission_pack_plays_its_own_cd() {
     assert_eq!(parse(&["-game", "Rogue"]).unwrap().cd_sheet(), "gamed.cue");
     assert_eq!(parse(&[]).unwrap().cd_sheet(), "game.cue");
     assert_eq!(parse(&["-game", "mymod"]).unwrap().cd_sheet(), "game.cue");
+    // A mod over a mission pack plays the pack's CD.
+    assert_eq!(
+        parse(&["-game", "hipnotic", "-game", "mymod"])
+            .unwrap()
+            .cd_sheet(),
+        "gamea.cue"
+    );
 }
 
 // spec NET-6.11: --protocol, or -protocol, is the host's first sv_protocol, 666 when not given

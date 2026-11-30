@@ -183,6 +183,9 @@ pub struct Project {
     pub name: String,
     /// The single directory name its build output goes in (PRJ-2.3, ADR-0008).
     pub mod_name: String,
+    /// The add-on of the game the mod is built on, a directory of the install beside `id1`
+    /// (PRJ-2.13); none for a mod built on the game alone.
+    pub base: Option<String>,
     /// The project's dialect; a module may override it.
     pub dialect: Dialect,
     /// The project's target engine; a module may override it.
@@ -354,6 +357,15 @@ fn from_manifest<L: Loader>(
         error,
     })?;
     let mod_name = project.mod_name.unwrap_or_else(|| default_mod_name(root));
+    // PRJ-2.13: the base is not the mod's own directory, whether named or the default.
+    if let Some(base) = &project.base
+        && !manifest::valid_base(base, Some(&mod_name))
+    {
+        return Err(ProjectError::Manifest {
+            path: path.to_path_buf(),
+            error: ManifestError::BadBase(base.clone()),
+        });
+    }
     let dialect = project.dialect.unwrap_or(Dialect::Vanilla);
     let target = project.target.unwrap_or(Target::Quake);
     let mut out = Vec::new();
@@ -404,6 +416,7 @@ fn from_manifest<L: Loader>(
             .or_else(|| dir_name(root))
             .unwrap_or_else(|| "project".to_owned()),
         mod_name,
+        base: project.base,
         dialect,
         target,
         modules: out,
@@ -475,6 +488,7 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
         manifest: None,
         name: dir_name(root).unwrap_or_else(|| "project".to_owned()),
         mod_name,
+        base: None,
         dialect: Dialect::Vanilla,
         target: Target::Quake,
         modules,

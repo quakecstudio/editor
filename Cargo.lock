@@ -3718,6 +3718,7 @@ dependencies = [
 name = "qs-client"
 version = "2026.11.5"
 dependencies = [
+ "proptest",
  "qc-builtins",
  "qc-edict",
  "qc-vm",

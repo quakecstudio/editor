@@ -26,6 +26,7 @@ use qs_sim::ClientCommand;
 
 use crate::args::Args;
 use crate::game::Game;
+use crate::settings::HostSettings;
 
 /// The stage of the signon from which a recording may start while connected,
 /// "`if (cls.signon < 2)`" it may not (CLIENT-10.3).
@@ -543,6 +544,8 @@ impl Demos {
         (models, rand): (&mut dyn Models, &mut dyn Random),
         game: &mut Game,
     ) -> Result<Vec<Event>, DemoFrameError> {
+        // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
+        client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut events =
             self.read_frame(client, (frametime, realtime, packets), (models, rand), game)?;
         // "`if ( (cls.demoplayback || cls.demorecording) && (cls.forcetrack != -1) )

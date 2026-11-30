@@ -234,6 +234,7 @@ mod tests {
             run_root: RunRoot {
                 path: PathBuf::from("/nowhere"),
                 game: None,
+                base: None,
                 kpf: None,
             },
             map: None,
