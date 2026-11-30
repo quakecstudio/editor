@@ -517,10 +517,11 @@ impl Args {
         }
     }
 
-    /// The game directory, id's `com_gamedir`: the base directory's `-game` folder, else `id1`.
+    /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
+    /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
         let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-        base.join(self.game.as_deref().unwrap_or("id1"))
+        base.join(self.game.last().map_or("id1", String::as_str))
     }
 
     /// Whether the game starts paused (BRIDGE-3.6): `--paused` with a bridge, whose client

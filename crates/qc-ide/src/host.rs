@@ -215,6 +215,8 @@ pub struct AnalysisHost<L> {
     pub(crate) modules: Vec<ModuleState>,
     /// The text of each open file, by normalized path.
     overlays: HashMap<PathBuf, Vec<u8>>,
+    /// The add-on of the game the open project is built on (PRJ-2.13), when it names one.
+    base: Option<String>,
 }
 
 /// A loader that reads an open file's text before the disk.
@@ -245,7 +247,15 @@ impl<L: Loader> AnalysisHost<L> {
             root: None,
             modules: Vec::new(),
             overlays: HashMap::new(),
+            base: None,
         }
+    }
+
+    /// The add-on of the game the open project is built on, its `base` (PRJ-2.13); `None`
+    /// for a project that names none, a bare project and no project.
+    #[must_use]
+    pub fn project_base(&self) -> Option<&str> {
+        self.base.as_deref()
     }
 
     /// Replaces what the editor says over the project; it takes effect when the project is
@@ -304,10 +314,17 @@ impl<L: Loader> AnalysisHost<L> {
         let result = match opened {
             Ok(Some(project)) => {
                 self.add_project(&project, &mut old);
+                self.base = project.base;
                 Ok(())
             }
-            Ok(None) => Ok(()),
-            Err(err) => Err(err),
+            Ok(None) => {
+                self.base = None;
+                Ok(())
+            }
+            Err(err) => {
+                self.base = None;
+                Err(err)
+            }
         };
         let orphans: Vec<PathBuf> = self
             .overlays

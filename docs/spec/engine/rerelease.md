@@ -13,6 +13,16 @@ public source; QuakeSpasm's reading of its data is the one described. The builti
 rerelease's QuakeC calls are BUILTIN-18's rerelease rows and ENGT-3; the FTEQCC constructs
 it compiles with are FTE-1 onward. To be implemented by the preview host (P3-26, P3-27).
 
+**The 2026 update.** The rerelease's 30th anniversary update (read from GOG's Quake Enhanced
+on 2026-11-30) adds the add-on Dawn of the Machine, `mg3`, and moves the localization files
+from `QuakeEX.kpf` into `id1/pak0.pak`, where RRE-1.10's first lookup finds them. What the
+preview host does with it: the base game and `mg3` are played from the stock install, with
+their strings localized (RRE-1) and their centre prints wrapped (RRE-5); a mod built on `mg3`
+or another add-on is played over it (PRJ-2.14, FS-1.11). What it does not: the rerelease's font
+is not drawn, its text being id's characters (RRE-5). The host reads and writes id's saved
+games (PHYS-10.5); reading the rerelease's own, in the update's newer format or the earlier
+one, has not been tried and is not claimed.
+
 ## RRE-1 Localization
 
 **Source:** `Quake/common.c`, `COM_HashString`, `LOC_LoadFile`, `LOC_GetRawString`,

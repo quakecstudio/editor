@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_CheckParm, COM_FileExtension, COM_InitFilesystem, COM_AddGameDirectory, COM_FindFile, COM_LoadFile, COM_CheckRegistered
+// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_InitFilesystem
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/wad.c, W_LoadWadFile
 
 //! The game filesystem: the search path of game directories and PAK archives id's engine
@@ -374,9 +378,13 @@ impl<H: HostFs> Vfs<H> {
         if com_check_parm(args, "-hipnotic").is_some() {
             self.com_add_game_directory(&basedir, "hipnotic")?;
         }
-        if let Some(game) = com_check_parm(args, "-game").and_then(|i| value(args, i)) {
-            self.modified = true;
-            self.com_add_game_directory(&basedir, game)?;
+        // FS-1.11: every `-game` adds its directory, as Ironwail's loop over
+        // `COM_CheckParmNext (i, "-game")` does; one that ends the arguments adds nothing.
+        for (index, _) in args.iter().enumerate().filter(|&(_, &arg)| arg == "-game") {
+            if let Some(game) = value(args, index) {
+                self.modified = true;
+                self.com_add_game_directory(&basedir, game)?;
+            }
         }
         if let Some(index) = com_check_parm(args, "-path") {
             self.modified = true;
@@ -408,7 +416,7 @@ impl<H: HostFs> Vfs<H> {
 
     /// id's `COM_AddGameDirectory` for `<basedir>/<game>`.
     ///
-    /// Implements FS-1.4 to FS-1.6 and FS-1.9; game directory and archive names are matched
+    /// Implements FS-1.4 to FS-1.6 and FS-1.12; game directory and archive names are matched
     /// as FS-3.7 says.
     fn com_add_game_directory(&mut self, basedir: &str, game: &str) -> Result<(), VfsError> {
         let name = format!("{basedir}/{game}");
@@ -507,7 +515,7 @@ impl<H: HostFs> Vfs<H> {
     }
 
     /// The game directory the engine writes to, id's `com_gamedir`: the last game directory
-    /// added (FS-1.9).
+    /// added (FS-1.12).
     #[must_use]
     pub fn game_dir(&self) -> &str {
         &self.game_dir
@@ -744,13 +752,13 @@ impl<H: HostFs> Vfs<H> {
     }
 }
 
-/// id's `COM_CheckParm`: the index of the first argument equal to `parm` (FS-1.1). `args`
+/// id's `COM_CheckParm`: the index of the first argument equal to `parm` (FS-1.10). `args`
 /// excludes the program name, so the result is id's index minus one.
 fn com_check_parm(args: &[&str], parm: &str) -> Option<usize> {
     args.iter().position(|&arg| arg == parm)
 }
 
-/// The argument after the option at `index`, if there is one (FS-1.1).
+/// The argument after the option at `index`, if there is one (FS-1.10).
 fn value<'a>(args: &[&'a str], index: usize) -> Option<&'a str> {
     args.get(index.checked_add(1)?).copied()
 }

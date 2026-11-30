@@ -260,21 +260,34 @@ impl<L: Loader> Workbench<L> {
             .filter(|(name, _)| kept(name))
             .collect();
         if !scenarios.is_empty() {
-            let game = (params.game.as_deref(), self.flavour());
+            let game = PlayedOver {
+                folder: params.game.as_deref(),
+                flavour: self.flavour(),
+                built_on: self.host.project_base().map(str::to_owned),
+            };
             let beside = |map: &str| self.beside_open_map(map);
-            tests.extend(play_scenarios(&root, &progs, game, &scenarios, &beside));
+            tests.extend(play_scenarios(&root, &progs, &game, &scenarios, &beside));
         }
         Ok(TestRun::of(tests))
     }
 }
 
+/// The game a project's scenarios are played over (QCT-3.3).
+struct PlayedOver<'a> {
+    /// The game's folder; the first install found without one.
+    folder: Option<&'a Path>,
+    /// The game the project is for.
+    flavour: Flavour,
+    /// The add-on of the game the project is built on (PRJ-2.13).
+    built_on: Option<String>,
+}
+
 /// Each of `scenarios` played on the program `progs` of the project at `root`, over the game
-/// `game` names, a folder or the first install found, and the game the project is for (QCT-3),
-/// `beside` giving the folder of the open map of a name.
+/// `game` names (QCT-3), `beside` giving the folder of the open map of a name.
 fn play_scenarios(
     root: &Path,
     progs: &Path,
-    (game, flavour): (Option<&Path>, Flavour),
+    game: &PlayedOver<'_>,
     scenarios: &[(String, PathBuf)],
     beside: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Vec<TestResult> {
@@ -291,7 +304,7 @@ fn play_scenarios(
             .collect()
     };
     // QCT-3.3: the game, and a program where a run root can take it.
-    let (base, flavour) = match game_base(game, flavour) {
+    let (base, flavour) = match game_base(game.folder, game.flavour) {
         Ok(found) => found,
         Err(error) => return skip_all(error.to_string()),
     };
@@ -301,7 +314,8 @@ fn play_scenarios(
             progs.display()
         ));
     };
-    let run_root = match prepare_run_root(root, flavour, &base, &mod_name) {
+    let run_root = match prepare_run_root(root, flavour, &base, &mod_name, game.built_on.as_deref())
+    {
         Ok(run_root) => run_root,
         Err(error) => return skip_all(error.to_string()),
     };

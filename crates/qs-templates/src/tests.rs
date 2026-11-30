@@ -10,7 +10,10 @@ use std::path::PathBuf;
 
 use sha2::{Digest as _, Sha256};
 
-use super::{COPYING, Fetch, FetchError, Folder, Template, TemplateError, hex};
+use super::{
+    ADD_ON_START_SCENARIO, COPYING, Fetch, FetchError, Folder, START_SCENARIO, TESTS_QC,
+    TESTS_QC_RINT, Template, TemplateError, hex, with_tests,
+};
 
 /// A fresh directory for test `name`.
 fn dir(name: &str) -> PathBuf {
@@ -76,6 +79,128 @@ fn a_new_project_holds_the_starter_and_ours() {
     assert_eq!(created.files.len(), 9, "{:?}", created.files);
 }
 
+/// A fetch answering `progs.src` in the form the preprocessor reads, as Dimension and Dawn of
+/// the Machine write theirs, with no line end after its list.
+struct Listed;
+
+impl Fetch for Listed {
+    fn get(&self, _template: Template, path: &str) -> Result<Vec<u8>, FetchError> {
+        Ok(match path {
+            "progs.src" => b"#output \"../progs.dat\"\n\n#includelist\ndefs.qc\n#endlist".to_vec(),
+            other => format!("// {other}\n").into_bytes(),
+        })
+    }
+}
+
+// spec PRJ-2.13: a starter built on an add-on names the add-on's directory as its base, and
+// the two built on the game alone name none
+// No spec statement: L-95, each add-on's starter comes from its own directory of the
+// rerelease's QuakeC at the pinned commit; its sample scenario asks only that the player is
+// alive on the add-on's start map; Capture the Flag's sample test calls rint, having no
+// anglemod; Dawn of the Machine's progs.src gets `#pragma autoproto` before its list, and
+// its notice says so
+#[test]
+fn a_starter_built_on_an_add_on_says_so() {
+    let expected = [
+        (Template::Id1, None, "qcc/v101qc"),
+        (Template::Rerelease, None, "quakec"),
+        (Template::Hipnotic, Some("hipnotic"), "quakec_hipnotic"),
+        (Template::Rogue, Some("rogue"), "quakec_rogue"),
+        (Template::Mg1, Some("mg1"), "quakec_mg1"),
+        (Template::Mg3, Some("mg3"), "quakec_mg3"),
+        (Template::Ctf, Some("ctf"), "quakec_ctf"),
+    ];
+    assert_eq!(expected.map(|(template, ..)| template), Template::ALL);
+    for (template, base, directory) in expected {
+        assert_eq!(template.base(), base, "{template:?}");
+        assert_eq!(template.upstream().directory, directory);
+        if base.is_some() {
+            assert_eq!(
+                template.upstream().repository,
+                "id-Software/quake-rerelease-qc"
+            );
+            assert_eq!(
+                template.upstream().commit,
+                "634eefab09a77eb7b5f5ca7078ba3d8784a91142"
+            );
+        }
+        let root = dir(&format!("addon-{directory}")).join("m");
+        let hash = |path: &str| hex(&Sha256::digest(Listed.get(template, path).unwrap()));
+        let (progs, defs) = (hash("progs.src"), hash("defs.qc"));
+        let table = [("progs.src", progs.as_str()), ("defs.qc", defs.as_str())];
+        template.make(&table, &root, &Listed).unwrap();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        let toml = read("quakec.toml");
+        match base {
+            Some(base) => {
+                assert!(toml.contains(&format!("name = \"m\"\nbase = \"{base}\"\ndialect")));
+                assert_eq!(read("tests/start.scenario"), ADD_ON_START_SCENARIO);
+            }
+            None => {
+                assert!(!toml.contains("base"), "{toml}");
+                assert_eq!(read("tests/start.scenario"), START_SCENARIO);
+            }
+        }
+        let rint = template == Template::Ctf;
+        assert_eq!(
+            read("tests.qc"),
+            if rint { TESTS_QC_RINT } else { TESTS_QC }
+        );
+        let autoproto = template == Template::Mg3;
+        assert_eq!(
+            read("progs.src"),
+            if autoproto {
+                "#output \"../progs.dat\"\n\n#pragma autoproto\n\n#includelist\ndefs.qc\ntests.qc\n\n#endlist"
+            } else {
+                "#output \"../progs.dat\"\n\n#includelist\ndefs.qc\ntests.qc\n\n#endlist"
+            }
+        );
+        assert_eq!(read("NOTICE.md").contains("`-Fautoproto`"), autoproto);
+    }
+    assert!(ADD_ON_START_SCENARIO.contains("expect field player health > 0"));
+    assert!(TESTS_QC_RINT.contains("void() test_rint_rounds ="));
+}
+
+// No spec statement: L-95, tests.qc is listed last: before the last #endlist of a list the
+// preprocessor reads, else on a line of its own, whether or not the file ends with a line end
+#[test]
+fn tests_qc_is_listed_last() {
+    assert_eq!(with_tests(b"p.dat\na.qc"), b"p.dat\na.qc\n\ntests.qc\n");
+    assert_eq!(with_tests(b"p.dat\na.qc\n"), b"p.dat\na.qc\n\ntests.qc\n");
+    assert_eq!(
+        with_tests(b"#includelist\na.qc\n#endlist\n"),
+        b"#includelist\na.qc\ntests.qc\n\n#endlist\n"
+    );
+    assert_eq!(
+        with_tests(b"#includelist\na.qc\n#endlist\n#includelist\nb.qc#endlist"),
+        b"#includelist\na.qc\n#endlist\n#includelist\nb.qc\ntests.qc\n\n#endlist"
+    );
+}
+
+// No spec statement: L-95, a local copy given for one starter is that starter's alone
+#[test]
+fn a_local_copy_is_of_one_starter() {
+    let folder = dir("copy");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("defs.qc"), "x").unwrap();
+    let copy = Folder::of(Template::Mg3, folder.clone());
+    assert_eq!(copy.get(Template::Mg3, "defs.qc").unwrap(), b"x");
+    assert!(matches!(
+        copy.get(Template::Mg1, "defs.qc"),
+        Err(FetchError::NoCopy(Template::Mg1))
+    ));
+    assert!(matches!(
+        copy.get(Template::Mg3, "none.qc"),
+        Err(FetchError::Read { .. })
+    ));
+    let both = Folder::new(Some(folder), None);
+    assert_eq!(both.get(Template::Id1, "defs.qc").unwrap(), b"x");
+    assert!(matches!(
+        both.get(Template::Rerelease, "defs.qc"),
+        Err(FetchError::NoCopy(Template::Rerelease))
+    ));
+}
+
 // No spec statement: P4-17, LIC-5, a file whose SHA-256 is not the pinned one, a failed fetch, a
 // directory that is not empty or cannot name a mod make no project, and nothing is written
 // before every file is checked
@@ -114,8 +239,11 @@ fn the_tables_and_the_license_are_whole() {
         let paths: BTreeSet<&str> = files.iter().map(|(path, _)| *path).collect();
         assert_eq!(paths.len(), files.len(), "{template:?}");
         assert!(files.iter().all(|(_, sha)| sha.len() == 64));
-        assert!(paths.contains("defs.qc") && paths.contains("ai.qc"));
+        assert!(paths.contains("defs.qc"));
+        // Capture the Flag has no monsters, so no ai.qc.
+        assert_eq!(paths.contains("ai.qc"), template != Template::Ctf);
     }
+    assert_eq!(Template::ALL.len(), 7);
     assert_eq!(
         hex(&Sha256::digest(COPYING.as_bytes())),
         "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"

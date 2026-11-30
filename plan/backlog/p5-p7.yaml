@@ -3763,29 +3763,33 @@ groups:
     - L4-bridges
     - area:preview
     - type:feature
-    size: M
+    size: L
     reqs:
     - ENG-16
     - ENG-15
     - PLAT-6
+    - QA-12
     depends: []
     summary: |
       Found on 2026-11-30 reading the engine releases func_arena reports. QuakeSpasm 0.97.0's readme lists "Quake rerelease: Support for playing 2026 (30th aniversary) update: Proper loading of localization file and word-wrapped centerprints." Ironwail 0.8.2's release notes lead with "Initial compatibility with the 30th anniversary Quake update", and vkQuake 1.37.0 adds "support for loading the rerelease's newer save format (from Ironwail)".
       What is in our tree and what is not, read the same day. Localization: RRE-1.10 already has `LOC_LoadFile` look on the search path before `QuakeEX.kpf`; QuakeSpasm's commit `08b79725`, "rerelease: Look for localization in gamedir paks first.", is in the tag and its relation to our pin's `LOC_LoadFile` is to be read, not assumed. Centerprints: QuakeSpasm 0.97.0's `gl_screen.c` has `COM_WordWrap(scr_centerstring, str, sizeof(scr_centerstring), scr_usekfont.value ? 40 : 0);` (commit `38935b4c`, "Word-wrap centerprints if scr_usekfont is on"), and neither `COM_WordWrap` nor `scr_usekfont` appears in crates/ or docs/spec/. Dawn of the Machine: its QuakeC is the corpus codebase `rerelease-mg3` and qs-install lists an `mg3` directory, but no run of its maps in the preview host is recorded.
       Ironwail's notes give the layout a custom install needs: "copy steamapps\common\Quake\rerelease\mg3 to your Quake directory, alongside id1", "rename mg3\pak0.pak in your custom Quake dir to pak1.pak", "copy pak0.pak from steamapps\common\Quake\rerelease\id1 to mg3 in your custom Quake dir". That an engine needs the updated `id1` pak beside mg3's is a claim about the game data to check against the install, and decides what the rerelease run root (ADR-0008) links.
       The game data is the user's: nothing of it is committed, and the runs are recorded on a reference machine with the update installed.
+      Widened by Justin on 2026-11-30, once the work showed what was wrong with the first plan. The stock install plays `mg3` with `-game mg3` and needs nothing of the run root. What cannot be played is a project built on `mg3`, or on any other add-on: the run root links `id1` and the mod alone, so Play never finds the add-on's maps. He chose one key in `quakec.toml`, `base`, naming the add-on's directory, with the host given a `-game` for it before the mod's, as Ironwail reads every `-game` in turn (`Quake/common.c`, `COM_InitFilesystem`), and starters for the rerelease's add-ons in this issue. The first plan's criterion, `preview.play` of mg3's start map played to its first exit, named a project that could not exist then and a play no agent can record; it is replaced by what a scenario and a headless screenshot record.
     deliverable:
-    - 'docs/spec/engine/rerelease.md: what QuakeSpasm at the pinned commit does for the 2026 update, as statements citing its functions: where the localization file is looked for, and `COM_WordWrap` with the column count and when it applies'
-    - 'crates/qs-game, qs-client or qs-render, wherever centerprints are laid out: the wrap, ported with its header and citing tests (docs/porting.md)'
-    - 'crates/qs-engine and qs-install: the rerelease run root gives `mg3` the paks it needs, as the statements say, with no file of the install copied or changed'
-    - 'docs/compatibility.md or docs/scope.md: what of the 2026 update is supported, and that the newer save format is or is not read'
+    - 'docs/spec/engine/rerelease.md: what QuakeSpasm at the pinned commit does for the 2026 update, as statements citing its functions: `scr_usekfont` and `COM_WordWrap` with the column count and when it applies; and what of the update the preview host supports, the rerelease''s saved games among what it does not claim'
+    - 'crates/qs-client: the wrap, ported with its header and citing tests (docs/porting.md), and the setting read each frame by the host'
+    - 'docs/spec/filesystem.md and crates/qs-vfs, qs-game: every `-game` adds its directory, as Ironwail''s `COM_InitFilesystem` does, a stated divergence from id''s'
+    - 'docs/spec/project-file.md, crates/qc-project, qc-ide, qs-engine and qs-workbench: `base` in `quakec.toml`; the run root links the install''s directory of it and Play and scenarios are given it before the mod, with no file of the install copied or changed; the export''s README says the mod needs it'
+    - 'crates/qs-templates and apps/cli: starters for `hipnotic`, `rogue`, `mg1`, `mg3` and `ctf` from the rerelease''s QuakeC, each with its `base`'
     acceptance:
     - 'Each new statement has a citing test, and docs/spec/coverage-baseline.tsv does not grow'
     - 'A test: a centerprint longer than the column count wraps where QuakeSpasm''s `COM_WordWrap` wraps it, on vectors recorded from QuakeSpasm at the pinned commit'
-    - 'Recorded result on a reference machine with the 2026 update installed: `preview.play` of mg3''s start map shows its localized centerprint text, not a `$` key, and the map plays to its first exit'
+    - 'Tests: a project''s `base` is read and refused as PRJ-2.13 says; its run root links the add-on and the host''s words name it before the mod; a scenario finds a map only the add-on has'
+    - 'Recorded result on a reference machine with the 2026 update installed: a project made from each add-on''s starter builds and passes its sample tests over the install, and for `mg3` a scenario places the player in the start map''s exit and the game asks for the next map, and a headless screenshot through `scenario.run` shows a localized centerprint, not a `$` key'
     - 'Every existing rerelease corpus and differential run gives the result it gave before'
     verify:
-    - cargo nextest run -p qs-sim -p qs-game -p qs-engine -p qs-install -p qs-tests
+    - cargo nextest run -p qs-vfs -p qc-project -p qs-client -p qs-sim -p qs-game -p qs-engine -p qs-templates -p qs-workbench -p qs-tests
     - cargo xtask ci
   - key: L-96
     title: Add the map jams engines raise their limits for to the map corpus

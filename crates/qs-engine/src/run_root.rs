@@ -2,7 +2,8 @@
 
 //! ADR-0008's run roots: `<project>/build/run/<flavour>`, holding `id1`, a directory link to
 //! the install's, and `<mod>`, a directory link to the build output `<project>/build/<mod>`;
-//! the rerelease's also links `QuakeEX.kpf` on macOS and Linux. Each is made, or repaired,
+//! a project built on an add-on of the game (PRJ-2.14) has a link to the install's directory
+//! of it too, and the rerelease's also links `QuakeEX.kpf` on macOS and Linux. Each is made, or repaired,
 //! before every launch, and nothing is written inside the install.
 
 use std::fmt;
@@ -40,9 +41,23 @@ pub struct RunRoot {
     /// `id1` alone, as a game root whose `id1` is not the registered game must be played: id's
     /// engine refuses a mod there (`COM_CheckRegistered`, FS-4.5).
     pub game: Option<String>,
+    /// The add-on the mod is built on, its folder name in the run root (PRJ-2.14): given to
+    /// the host with a `-game` of its own before the mod's, so the mod is searched first and
+    /// the add-on next (FS-1.11). It is played only with a mod over it.
+    pub base: Option<String>,
     /// The rerelease's `QuakeEX.kpf` to give the host with `-kpf`, on Windows, where a
     /// junction cannot link a file (ADR-0008).
     pub kpf: Option<PathBuf>,
+}
+
+impl RunRoot {
+    /// The folders the host is given with `-game`, in the order it adds them (FS-1.11): the
+    /// add-on the mod is built on, then the mod; none when no mod is played.
+    pub fn games(&self) -> impl Iterator<Item = &str> {
+        let mod_name = self.game.as_deref();
+        let base = self.base.as_deref().filter(|_| mod_name.is_some());
+        base.into_iter().chain(mod_name)
+    }
 }
 
 /// Why a run root could not be made.
@@ -50,6 +65,14 @@ pub struct RunRoot {
 pub enum RunRootError {
     /// The mod's name is not a single folder name.
     BadModName(String),
+    /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
+    /// is built on (PRJ-2.14) is not there to play over.
+    NoBase {
+        /// The add-on's name.
+        base: String,
+        /// The install's base directory.
+        install: PathBuf,
+    },
     /// A link could not be made or repaired.
     Link(LinkError),
     /// A folder could not be made.
@@ -65,6 +88,11 @@ impl fmt::Display for RunRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BadModName(name) => write!(f, "{name:?} is not a single folder name"),
+            Self::NoBase { base, install } => write!(
+                f,
+                "the project is built on {base:?}, and {} has no {base}/pak0.pak",
+                install.display()
+            ),
             Self::Link(error) => write!(f, "{error}"),
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
         }
@@ -76,7 +104,7 @@ impl std::error::Error for RunRootError {
         match self {
             Self::Link(error) => Some(error),
             Self::Io { error, .. } => Some(error),
-            Self::BadModName(_) => None,
+            Self::BadModName(_) | Self::NoBase { .. } => None,
         }
     }
 }
@@ -90,23 +118,28 @@ impl From<LinkError> for RunRootError {
 /// Makes or repairs the `flavour` run root of `project` for the mod `mod_name` over the
 /// install's base directory `base` (ADR-0008): its `id1` link, its `<mod>` link to
 /// `<project>/build/<mod>` (made if it is not there yet) and, for the rerelease on macOS and
-/// Linux, its `QuakeEX.kpf` link.
+/// Linux, its `QuakeEX.kpf` link. With `built_on`, the add-on the project is built on
+/// (PRJ-2.14), it also links the install's directory of that name, found whatever its case
+/// (FS-3.7) and linked under the name it has on disk.
 ///
 /// # Errors
 ///
-/// [`RunRootError`] for a mod name that is not one folder name or is `id1` in any case, a link that cannot be made
-/// (a real folder in its place, an install that is gone) or a folder that cannot be made.
+/// [`RunRootError`] for a mod name that is not one folder name or is `id1` or the add-on's in
+/// any case, an add-on the install does not have, a link that cannot be made (a real folder
+/// in its place, an install that is gone) or a folder that cannot be made.
 pub fn prepare_run_root(
     project: &Path,
     flavour: Flavour,
     base: &GameBase,
     mod_name: &str,
+    built_on: Option<&str>,
 ) -> Result<RunRoot, RunRootError> {
     // The run root's own `id1` link holds the install's; a mod of that name would repoint it.
     let plain = !mod_name.is_empty()
         && mod_name != "."
         && mod_name != ".."
         && !mod_name.eq_ignore_ascii_case(qs_vfs::FS_GAMENAME)
+        && !built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on))
         && !mod_name.contains(['/', '\\', ':']);
     if !plain {
         return Err(RunRootError::BadModName(mod_name.to_owned()));
@@ -119,6 +152,21 @@ pub fn prepare_run_root(
     })?;
     let root = build.join("run").join(flavour.dir_name());
     link_dir(&base.id1, &root.join("id1"))?;
+    let built_on = match built_on {
+        Some(name) => {
+            let dir = base
+                .game_dirs
+                .iter()
+                .find(|dir| dir.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| RunRootError::NoBase {
+                    base: name.to_owned(),
+                    install: base.path.clone(),
+                })?;
+            link_dir(&dir.path, &root.join(&dir.name))?;
+            Some(dir.name.clone())
+        }
+        None => None,
+    };
     link_dir(&output, &root.join(mod_name))?;
     let kpf = match (flavour, &base.kpf) {
         (Flavour::Rerelease, Some(kpf)) => link_kpf(kpf, &root)?,
@@ -127,6 +175,7 @@ pub fn prepare_run_root(
     Ok(RunRoot {
         path: root,
         game: Some(mod_name.to_owned()),
+        base: built_on,
         kpf,
     })
 }

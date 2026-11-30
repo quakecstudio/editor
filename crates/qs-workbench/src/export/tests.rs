@@ -82,6 +82,44 @@ fn a_rerelease_project_needs_the_rerelease() {
     assert_eq!(exported.game, GameNeeded::Rerelease);
 }
 
+// spec PRJ-2.13: the export of a mod built on an add-on says it needs the add-on and how an
+// engine is started with both: each -game in turn, and a mission pack's own option
+#[test]
+fn a_mod_built_on_an_add_on_says_how_to_start_it() {
+    for (base, with_option) in [("mg3", false), ("Hipnotic", true), ("rogue", true)] {
+        let manifest = format!(
+            "[project]\nname = \"m\"\nbase = \"{base}\"\ndialect = \"fteqcc\"\n\
+             target = \"rerelease\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+        );
+        let root = project(
+            "addon",
+            &ProjectSpec {
+                files: vec![("quakec.toml", manifest.into_bytes())],
+                ..ProjectSpec::default()
+            },
+        );
+        let exported = export(&root, &ExportParams::default()).unwrap();
+        let zip = std::fs::read(&exported.path).unwrap();
+        let readme = String::from_utf8(member(&zip, "addonmod/README.txt").unwrap()).unwrap();
+        for part in [
+            format!("Quake's 2021 rerelease (Quake Enhanced) and its add-on {base}."),
+            format!("the folder of your Quake install that holds {base},"),
+            format!("ironwail -game {base} -game addonmod\n"),
+        ] {
+            assert!(readme.contains(&part), "{part} in {readme}");
+        }
+        let option = format!("quakespasm -{} -game addonmod\n", base.to_ascii_lowercase());
+        assert_eq!(readme.contains(&option), with_option, "{readme}");
+        assert!(!readme.contains("vkquake"), "{readme}");
+    }
+    // A mod on the game alone is started as before.
+    let plain = project("noaddon", &ProjectSpec::default());
+    let exported = export(&plain, &ExportParams::default()).unwrap();
+    let zip = std::fs::read(&exported.path).unwrap();
+    let readme = String::from_utf8(member(&zip, "noaddonmod/README.txt").unwrap()).unwrap();
+    assert!(readme.contains("quakespasm -game noaddonmod") && !readme.contains("add-on"));
+}
+
 fn export(root: &Path, params: &ExportParams) -> Result<Exported, ExportError> {
     let mut workbench = Workbench::new(FsLoader, Config::default());
     workbench

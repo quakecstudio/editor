@@ -118,7 +118,7 @@ enum Verb {
     },
     /// Make a new project from a starter template, fetched from GitHub by its pinned commit.
     New {
-        /// The starter: id's QuakeC 1.01 or the rerelease's.
+        /// The starter: id's QuakeC 1.01, the rerelease's, or one of the rerelease's add-ons to build on.
         #[arg(value_enum)]
         template: TemplateArg,
         /// The new project's directory, new or empty; its name is the mod's.
@@ -183,6 +183,16 @@ enum TemplateArg {
     Id1,
     /// The rerelease's QuakeC, for Quake's 2021 rerelease.
     Rerelease,
+    /// A mod built on Scourge of Armagon, from the rerelease's QuakeC of it.
+    Hipnotic,
+    /// A mod built on Dissolution of Eternity, from the rerelease's QuakeC of it.
+    Rogue,
+    /// A mod built on Dimension of the Machine, from the rerelease's QuakeC of it.
+    Mg1,
+    /// A mod built on Dawn of the Machine, from the rerelease's QuakeC of it.
+    Mg3,
+    /// A mod built on Capture the Flag, from the rerelease's QuakeC of it.
+    Ctf,
 }
 
 /// The dialects `--dialect` names.
@@ -381,10 +391,7 @@ fn run_on<L: Loader + Send + 'static>(
             template,
             from: Some(folder),
             ..
-        } => Arc::new(match template {
-            Template::Id1 => Folder::new(Some(folder.clone()), None),
-            Template::Rerelease => Folder::new(None, Some(folder.clone())),
-        }),
+        } => Arc::new(Folder::of(*template, folder.clone())),
         _ => Arc::new(GitHub::new()),
     };
     if let Err(error) = qs_workbench::register(&mut registry)
@@ -887,6 +894,11 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             template: match template {
                 TemplateArg::Id1 => Template::Id1,
                 TemplateArg::Rerelease => Template::Rerelease,
+                TemplateArg::Hipnotic => Template::Hipnotic,
+                TemplateArg::Rogue => Template::Rogue,
+                TemplateArg::Mg1 => Template::Mg1,
+                TemplateArg::Mg3 => Template::Mg3,
+                TemplateArg::Ctf => Template::Ctf,
             },
             path,
             from,

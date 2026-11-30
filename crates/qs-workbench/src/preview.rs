@@ -741,6 +741,7 @@ impl Preview {
             project,
             progs,
             mod_name,
+            base: built_on,
             flavour,
         } = built;
         self.stop();
@@ -748,8 +749,8 @@ impl Preview {
         // ADR-0008: the project's own game, the rerelease's files for a rerelease project.
         let (base, flavour) = game_base(self.config.game.as_deref(), flavour)?;
         self.flavour = flavour;
-        let run_root =
-            prepare_run_root(&project, flavour, &base, &mod_name).map_err(PreviewError::RunRoot)?;
+        let run_root = prepare_run_root(&project, flavour, &base, &mod_name, built_on.as_deref())
+            .map_err(PreviewError::RunRoot)?;
         // A game embedded in the app's window needs no host program.
         let embeds = self.embedded.as_ref().is_some_and(|host| host.shows());
         let host = if embeds {
@@ -1473,6 +1474,7 @@ impl<L: Loader> Workbench<L> {
             project,
             progs,
             mod_name,
+            base: self.host.project_base().map(str::to_owned),
             flavour,
         })
     }
@@ -1499,13 +1501,14 @@ impl<L: Loader> Workbench<L> {
     }
 }
 
-/// A project built to play: its root, its first program, the mod folder the program is in and
-/// the game it is for.
+/// A project built to play: its root, its first program, the mod folder the program is in,
+/// the add-on of the game it is built on (PRJ-2.13) and the game it is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BuiltProgram {
     pub(crate) project: PathBuf,
     pub(crate) progs: PathBuf,
     pub(crate) mod_name: String,
+    pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
 }
 

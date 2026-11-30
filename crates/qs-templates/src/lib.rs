@@ -8,12 +8,17 @@
 //! - [`Template::Rerelease`]: the rerelease's base-campaign QuakeC, `quakec` of
 //!   `id-Software/quake-rerelease-qc` at `634eefab09a77eb7b5f5ca7078ba3d8784a91142`, in the
 //!   FTEQCC dialect for the rerelease.
+//! - [`Template::Hipnotic`], [`Template::Rogue`], [`Template::Mg1`], [`Template::Mg3`] and
+//!   [`Template::Ctf`]: the QuakeC of the rerelease's add-ons, `quakec_hipnotic`,
+//!   `quakec_rogue`, `quakec_mg1`, `quakec_mg3` and `quakec_ctf` of the same repository and
+//!   commit, each a mod built on that add-on: its `quakec.toml` names the add-on's directory
+//!   as its `base` (PRJ-2.13), so it is played over the add-on's maps, models and sounds.
 //!
 //! Each file is fetched by that commit ([`GitHub`]) or read from a local copy ([`Folder`]) and
 //! checked against its SHA-256 before it is written. The project then gets what makes it ours
 //! to build and test:
 //!
-//! - `quakec.toml` with the template's dialect and target;
+//! - `quakec.toml` with the template's dialect and target, and its base when it has one;
 //! - `.gitignore` excluding `build/`, where the build output and the run roots go (ADR-0008);
 //! - `COPYING`, the GPLv2 text both upstreams carry, and `NOTICE.md`, saying where the code
 //!   came from, under what terms, and what was added;
@@ -55,6 +60,27 @@ void() test_anglemod_wraps =\n\
 \t\terror (\"anglemod (-90) is not 270\");\n\
 };\n";
 
+/// The sample unit test of a starter whose code has no `anglemod`, Capture the Flag's: the
+/// engine's own `rint`, which every starter declares.
+const TESTS_QC_RINT: &str = "// SPDX-License-Identifier: GPL-3.0-or-later\n\
+// A sample unit test (docs/spec/qc-tests.md): a function named test_ that takes no\n\
+// parameters passes when it returns and fails when it calls error. `quakec-ide test` and\n\
+// the IDE's project.test run it.\n\
+\n\
+void() test_rint_rounds =\n\
+{\n\
+\tif (rint (1.6) != 2)\n\
+\t\terror (\"rint (1.6) is not 2\");\n\
+\tif (rint (-1.6) != -2)\n\
+\t\terror (\"rint (-1.6) is not -2\");\n\
+};\n";
+
+/// FTEQCC's pragma that collects every prototype in a first pass (FTE-1.2, FTEF-12.18), and
+/// the line of a `progs.src` it goes before.
+const AUTOPROTO: &[u8] = b"#pragma autoproto\n\n";
+/// The line that starts the list of a `progs.src` of the form the preprocessor reads.
+const INCLUDE_LIST: &[u8] = b"#includelist";
+
 /// The sample scenario test (QCT-3, SCN-1): the player enters the start map with full health.
 const START_SCENARIO: &str = "# A sample scenario test (docs/spec/scenario.md), played on the \
 game's start map\n\
@@ -64,6 +90,16 @@ frames 4\n\
 expect field player classname == \"player\"\n\
 expect field player health == 100\n";
 
+/// The sample scenario test of a mod built on an add-on (QCT-3, SCN-1): the player enters the
+/// add-on's start map alive, at whatever health the add-on starts it with.
+const ADD_ON_START_SCENARIO: &str = "# A sample scenario test (docs/spec/scenario.md), played \
+on the start map of the\n\
+# add-on this mod is built on (quakec.toml, base) when a game with it is found.\n\
+map start\n\
+frames 4\n\
+expect field player classname == \"player\"\n\
+expect field player health > 0\n";
+
 /// A starter project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -72,6 +108,30 @@ pub enum Template {
     Id1,
     /// The rerelease's QuakeC, for Quake's 2021 rerelease.
     Rerelease,
+    /// The rerelease's QuakeC of Scourge of Armagon, a mod built on `hipnotic`.
+    Hipnotic,
+    /// The rerelease's QuakeC of Dissolution of Eternity, a mod built on `rogue`.
+    Rogue,
+    /// The rerelease's QuakeC of Dimension of the Machine, a mod built on `mg1`.
+    Mg1,
+    /// The rerelease's QuakeC of Dawn of the Machine, a mod built on `mg3`.
+    Mg3,
+    /// The rerelease's QuakeC of Capture the Flag, a mod built on `ctf`.
+    Ctf,
+}
+
+/// The repository of the rerelease's QuakeC.
+const RERELEASE_REPOSITORY: &str = "id-Software/quake-rerelease-qc";
+/// The commit of it every rerelease template is fetched at.
+const RERELEASE_COMMIT: &str = "634eefab09a77eb7b5f5ca7078ba3d8784a91142";
+
+/// Whether a starter's code is compiled with prototypes collected first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ForwardReferences {
+    /// Every name is declared before it is used.
+    None,
+    /// Names are used before they are declared: `#pragma autoproto` (FTE-1.2).
+    Autoprototyped,
 }
 
 /// Where a template's files come from.
@@ -86,8 +146,16 @@ pub struct Upstream {
 }
 
 impl Template {
-    /// Both templates.
-    pub const ALL: [Self; 2] = [Self::Id1, Self::Rerelease];
+    /// Every template.
+    pub const ALL: [Self; 7] = [
+        Self::Id1,
+        Self::Rerelease,
+        Self::Hipnotic,
+        Self::Rogue,
+        Self::Mg1,
+        Self::Mg3,
+        Self::Ctf,
+    ];
 
     /// Where its files come from.
     #[must_use]
@@ -98,11 +166,36 @@ impl Template {
                 commit: "c0d1b91c74eb654365ac7755bc837e497caaca73",
                 directory: "qcc/v101qc",
             },
-            Self::Rerelease => Upstream {
-                repository: "id-Software/quake-rerelease-qc",
-                commit: "634eefab09a77eb7b5f5ca7078ba3d8784a91142",
-                directory: "quakec",
-            },
+            Self::Rerelease => Self::rerelease_directory("quakec"),
+            Self::Hipnotic => Self::rerelease_directory("quakec_hipnotic"),
+            Self::Rogue => Self::rerelease_directory("quakec_rogue"),
+            Self::Mg1 => Self::rerelease_directory("quakec_mg1"),
+            Self::Mg3 => Self::rerelease_directory("quakec_mg3"),
+            Self::Ctf => Self::rerelease_directory("quakec_ctf"),
+        }
+    }
+
+    /// `directory` of the rerelease's QuakeC at its pinned commit.
+    const fn rerelease_directory(directory: &'static str) -> Upstream {
+        Upstream {
+            repository: RERELEASE_REPOSITORY,
+            commit: RERELEASE_COMMIT,
+            directory,
+        }
+    }
+
+    /// The add-on of the game its mod is built on, the `base` of its `quakec.toml`
+    /// (PRJ-2.13): the add-on's directory in the rerelease's install; none for the two
+    /// built on the game alone.
+    #[must_use]
+    pub const fn base(self) -> Option<&'static str> {
+        match self {
+            Self::Id1 | Self::Rerelease => None,
+            Self::Hipnotic => Some("hipnotic"),
+            Self::Rogue => Some("rogue"),
+            Self::Mg1 => Some("mg1"),
+            Self::Mg3 => Some("mg3"),
+            Self::Ctf => Some("ctf"),
         }
     }
 
@@ -112,6 +205,11 @@ impl Template {
         match self {
             Self::Id1 => files::ID1,
             Self::Rerelease => files::RERELEASE,
+            Self::Hipnotic => files::HIPNOTIC,
+            Self::Rogue => files::ROGUE,
+            Self::Mg1 => files::MG1,
+            Self::Mg3 => files::MG3,
+            Self::Ctf => files::CTF,
         }
     }
 
@@ -119,7 +217,57 @@ impl Template {
     const fn dialect_and_target(self) -> (&'static str, &'static str) {
         match self {
             Self::Id1 => ("vanilla", "quake"),
-            Self::Rerelease => ("fteqcc", "rerelease"),
+            Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Mg3 | Self::Ctf => {
+                ("fteqcc", "rerelease")
+            }
+        }
+    }
+
+    /// The sample scenario test: full health on the game's own start map, and alive on an
+    /// add-on's, which starts the player as it likes.
+    const fn start_scenario(self) -> &'static str {
+        match self.base() {
+            None => START_SCENARIO,
+            Some(_) => ADD_ON_START_SCENARIO,
+        }
+    }
+
+    /// The sample unit test: `anglemod`, which every starter's `ai.qc` has but Capture the
+    /// Flag, which has no monsters; `rint` there.
+    const fn tests_qc(self) -> &'static str {
+        match self {
+            Self::Id1 | Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Mg3 => {
+                TESTS_QC
+            }
+            Self::Ctf => TESTS_QC_RINT,
+        }
+    }
+
+    /// Whether the code names functions and constants before it declares them, so that FTEQCC
+    /// compiles it only with `-Fautoproto` (FTE-1.2): Dawn of the Machine's does.
+    const fn forward_references(self) -> ForwardReferences {
+        match self {
+            Self::Id1 | Self::Rerelease | Self::Hipnotic | Self::Rogue | Self::Mg1 | Self::Ctf => {
+                ForwardReferences::None
+            }
+            Self::Mg3 => ForwardReferences::Autoprototyped,
+        }
+    }
+
+    /// `progs.src` with what a project needs in place of the upstream's compiler options: for
+    /// code with forward references, `#pragma autoproto` before its list, since a project has
+    /// no command line to give `-Fautoproto` on.
+    fn with_pragmas(self, progs_src: &[u8]) -> Vec<u8> {
+        let list = progs_src
+            .windows(INCLUDE_LIST.len())
+            .position(|window| window == INCLUDE_LIST);
+        match (self.forward_references(), list) {
+            (ForwardReferences::Autoprototyped, Some(at)) => {
+                let (before, rest) = progs_src.split_at(at);
+                [before, AUTOPROTO, rest].concat()
+            }
+            (ForwardReferences::Autoprototyped, None) => [AUTOPROTO, progs_src].concat(),
+            (ForwardReferences::None, _) => progs_src.to_vec(),
         }
     }
 
@@ -128,6 +276,11 @@ impl Template {
         match self {
             Self::Id1 => "id Software's QuakeC 1.01",
             Self::Rerelease => "id Software's QuakeC for the Quake rerelease (base campaign)",
+            Self::Hipnotic => "id Software's QuakeC for the Quake rerelease (Scourge of Armagon)",
+            Self::Rogue => "id Software's QuakeC for the Quake rerelease (Dissolution of Eternity)",
+            Self::Mg1 => "id Software's QuakeC for the Quake rerelease (Dimension of the Machine)",
+            Self::Mg3 => "id Software's QuakeC for the Quake rerelease (Dawn of the Machine)",
+            Self::Ctf => "id Software's QuakeC for the Quake rerelease (Capture the Flag)",
         }
     }
 }
@@ -234,25 +387,36 @@ impl Fetch for GitHub {
 /// A local copy of each upstream directory, as `cargo xtask corpus fetch` writes it: the
 /// template's files under the folder given for it.
 pub struct Folder {
-    id1: Option<PathBuf>,
-    rerelease: Option<PathBuf>,
+    copies: Vec<(Template, PathBuf)>,
 }
 
 impl Folder {
-    /// The copies of id1's and the rerelease's QuakeC, where there are any.
+    /// The copies of id1's and the rerelease's base-campaign QuakeC, where there are any.
     #[must_use]
-    pub const fn new(id1: Option<PathBuf>, rerelease: Option<PathBuf>) -> Self {
-        Self { id1, rerelease }
+    pub fn new(id1: Option<PathBuf>, rerelease: Option<PathBuf>) -> Self {
+        let id1 = id1.map(|folder| (Template::Id1, folder));
+        let rerelease = rerelease.map(|folder| (Template::Rerelease, folder));
+        Self {
+            copies: id1.into_iter().chain(rerelease).collect(),
+        }
+    }
+
+    /// The copy of one template's upstream directory at `folder`, and of no other.
+    #[must_use]
+    pub fn of(template: Template, folder: PathBuf) -> Self {
+        Self {
+            copies: vec![(template, folder)],
+        }
     }
 }
 
 impl Fetch for Folder {
     fn get(&self, template: Template, path: &str) -> Result<Vec<u8>, FetchError> {
-        let folder = match template {
-            Template::Id1 => self.id1.as_ref(),
-            Template::Rerelease => self.rerelease.as_ref(),
-        }
-        .ok_or(FetchError::NoCopy(template))?;
+        let (_, folder) = self
+            .copies
+            .iter()
+            .find(|(copied, _)| *copied == template)
+            .ok_or(FetchError::NoCopy(template))?;
         let path = folder.join(path);
         std::fs::read(&path).map_err(|error| FetchError::Read { path, error })
     }
@@ -353,16 +517,16 @@ impl Template {
         let mut files = Vec::new();
         for (path, mut bytes) in fetched {
             if path == "progs.src" {
-                if !bytes.ends_with(b"\n") {
-                    bytes.push(b'\n');
-                }
-                bytes.extend_from_slice(b"\ntests.qc\n");
+                bytes = with_tests(&self.with_pragmas(&bytes));
             }
             write(dir, &path, &bytes, &mut files)?;
         }
         let (dialect, target) = self.dialect_and_target();
+        let base = self
+            .base()
+            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
         let toml = format!(
-            "[project]\nname = \"{name}\"\ndialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
+            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
              [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
         );
         write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
@@ -372,11 +536,11 @@ impl Template {
             b"# The build output and the run roots (ADR-0008).\nbuild/\n",
             &mut files,
         )?;
-        write(dir, "tests.qc", TESTS_QC.as_bytes(), &mut files)?;
+        write(dir, "tests.qc", self.tests_qc().as_bytes(), &mut files)?;
         write(
             dir,
             "tests/start.scenario",
-            START_SCENARIO.as_bytes(),
+            self.start_scenario().as_bytes(),
             &mut files,
         )?;
         write(dir, "COPYING", COPYING.as_bytes(), &mut files)?;
@@ -399,13 +563,43 @@ impl Template {
              text is in `COPYING`; each file's header grants version 2 or any later version. This\n\
              mod is distributed under the same terms.\n\n\
              QuakeC Studio added `quakec.toml`, `.gitignore`, `tests.qc` (listed last in\n\
-             `progs.src`) and `tests/start.scenario`, and this notice.\n",
+             `progs.src`) and `tests/start.scenario`, and this notice.{pragma}\n",
+            pragma = match self.forward_references() {
+                ForwardReferences::None => "",
+                ForwardReferences::Autoprototyped =>
+                    " It also added `#pragma\nautoproto` to `progs.src`, in place of the \
+                     `-Fautoproto` option the code is compiled with.",
+            },
             title = self.title(),
             directory = upstream.directory,
             repository = upstream.repository,
             commit = upstream.commit,
         )
     }
+}
+
+/// The list that ends a `progs.src` of the form the preprocessor reads (PRJ-4): the files
+/// between `#includelist` and it are the program's.
+const END_LIST: &[u8] = b"#endlist";
+
+/// `progs.src` with `tests.qc` listed last: before the `#endlist` that ends its list when it
+/// has one, else as a line of its own after the others.
+fn with_tests(progs_src: &[u8]) -> Vec<u8> {
+    let ends = progs_src
+        .windows(END_LIST.len())
+        .rposition(|window| window == END_LIST);
+    let (listed, rest) = ends.map_or((progs_src, &[][..]), |at| progs_src.split_at(at));
+    let mut out = listed.to_vec();
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    if rest.is_empty() {
+        out.extend_from_slice(b"\ntests.qc\n");
+    } else {
+        out.extend_from_slice(b"tests.qc\n\n");
+        out.extend_from_slice(rest);
+    }
+    out
 }
 
 /// Writes `bytes` to `path` below `dir`, making its folders, and records it.
@@ -437,7 +631,8 @@ fn hex(bytes: &[u8]) -> String {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewProjectParams {
-    /// The starter: `id1` for the original game, `rerelease` for the 2021 rerelease.
+    /// The starter: `id1` for the original game, `rerelease` for the 2021 rerelease, or one
+    /// of the rerelease's add-ons to build on, `hipnotic`, `rogue`, `mg1`, `mg3` or `ctf`.
     pub template: Template,
     /// The new project's directory, which must be new or empty; its name is the mod's.
     pub path: PathBuf,
@@ -451,8 +646,8 @@ struct NewProject {
 impl<C: 'static> Command<C> for NewProject {
     const ID: &'static str = NEW_PROJECT;
     const SUMMARY: &'static str = "Makes a new project from a starter template, id's QuakeC \
-        1.01 or the rerelease's, with quakec.toml, a sample test and the GPLv2 notices; it \
-        builds and plays at once.";
+        1.01, the rerelease's or that of one of the rerelease's add-ons, with quakec.toml, a \
+        sample test and the GPLv2 notices; it builds and plays at once.";
     type Params = NewProjectParams;
     type Output = Created;
     type Error = TemplateError;

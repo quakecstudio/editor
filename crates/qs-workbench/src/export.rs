@@ -246,7 +246,8 @@ impl<L: qc_project::Loader> Workbench<L> {
         }
         pieces.extend(notices);
         pieces.sort_by(|a, b| a.name.cmp(&b.name));
-        let readme = readme(&mod_name, game, &pieces);
+        let built_on = self.host.project_base().map(str::to_owned);
+        let readme = readme(&mod_name, game, built_on.as_deref(), &pieces);
         pieces.push(Piece {
             name: "README.txt".to_owned(),
             data: readme.into_bytes(),
@@ -416,27 +417,64 @@ fn unknown_licenses(root: &Path, assets: &[Piece]) -> Vec<String> {
         .collect()
 }
 
-/// The README of the mod `mod_name`, which needs `game`, holding `pieces`.
-fn readme(mod_name: &str, game: GameNeeded, pieces: &[Piece]) -> String {
-    let install = match game {
-        GameNeeded::Original => format!(
-            "1. Unzip this archive into your Quake folder, the one that holds id1, so that\n   \
+/// How a mod built on the add-on `base` (PRJ-2.13) is started, for the README: Ironwail adds
+/// a directory for each `-game` in turn (FS-1.11), and QuakeSpasm takes the two mission
+/// packs by their own options before one `-game` (FS-1.7).
+fn built_on(mod_name: &str, base: &str) -> String {
+    let mut text = format!(
+        "\n{mod_name} is built on {base}, which the engine must load under it. An engine that\n\
+         adds a folder for each -game in turn, as Ironwail does, takes them in that order:\n   \
+         ironwail -game {base} -game {mod_name}\n"
+    );
+    if MISSION_PACK_OPTIONS
+        .iter()
+        .any(|pack| pack.eq_ignore_ascii_case(base))
+    {
+        let option = base.to_ascii_lowercase();
+        _ = write!(
+            text,
+            "QuakeSpasm takes this mission pack by its own option:\n   \
+             quakespasm -{option} -game {mod_name}\n"
+        );
+    }
+    text
+}
+
+/// The add-ons QuakeSpasm's `COM_InitFilesystem` adds for an option of their own name
+/// (FS-1.7).
+const MISSION_PACK_OPTIONS: [&str; 2] = ["hipnotic", "rogue"];
+
+/// The README of the mod `mod_name`, which needs `game` and the add-on `base` when it is
+/// built on one, holding `pieces`.
+fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]) -> String {
+    let install = match (base, game) {
+        (Some(base), GameNeeded::Original | GameNeeded::Rerelease) => format!(
+            "1. Unzip this archive into the folder of your Quake install that holds {base},\n   \
+             so that {mod_name} sits beside it and id1.\n\
+             2. Start an engine with both.{}",
+            built_on(mod_name, base)
+        ),
+        (None, game) => match game {
+            GameNeeded::Original => format!(
+                "1. Unzip this archive into your Quake folder, the one that holds id1, so that\n   \
              {mod_name} sits beside id1.\n\
              2. Start a Quake engine with -game {mod_name}, for example:\n   \
              quakespasm -game {mod_name}\n   ironwail -game {mod_name}\n   \
              vkquake -game {mod_name}\n"
-        ),
-        GameNeeded::Rerelease => format!(
-            "1. Unzip this archive into the rerelease folder of your Quake install, the one\n   \
+            ),
+            GameNeeded::Rerelease => format!(
+                "1. Unzip this archive into the rerelease folder of your Quake install, the one\n   \
              that holds the rerelease's id1, so that {mod_name} sits beside it.\n\
              2. Start an engine that plays the rerelease with -game {mod_name}, for example:\n   \
              ironwail -game {mod_name}\n   vkquake -game {mod_name}\n"
-        ),
+            ),
+        },
     };
+    let needs = base.map_or_else(String::new, |base| format!(" and its add-on {base}"));
     let mut text = format!(
         "{mod_name}\n{}\n\nA Quake mod, made with QuakeC Studio.\n\n\
-         It needs {}. It does not include any of id Software's game data: you need your own\n\
-         copy of the game.\n\nInstalling\n----------\n\n{install}\nContents\n--------\n\n",
+         It needs {}{needs}. It does not include any of id Software's game data: you need your\n\
+         own copy of the game.\n\nInstalling\n----------\n\n{install}\nContents\n--------\n\n",
         "=".repeat(mod_name.chars().count()),
         game.described()
     );

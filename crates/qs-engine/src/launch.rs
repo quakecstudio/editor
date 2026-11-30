@@ -163,14 +163,17 @@ impl LaunchSpec {
     }
 
     /// The words that name the game to play (ADR-0008): `-basedir`, `-game` when there is a
-    /// mod, and `-kpf` when the run root passes the file.
+    /// mod, before it a `-game` for the add-on the mod is built on (PRJ-2.14, FS-1.11), and
+    /// `-kpf` when the run root passes the file.
     #[must_use]
     pub fn game_words(&self) -> Vec<std::ffi::OsString> {
         let mut words: Vec<std::ffi::OsString> =
             vec!["-basedir".into(), self.run_root.path.clone().into()];
-        if let Some(game) = &self.run_root.game {
-            words.extend(["-game".into(), game.into()]);
-        }
+        words.extend(
+            self.run_root
+                .games()
+                .flat_map(|game| ["-game".into(), game.into()]),
+        );
         if let Some(kpf) = &self.run_root.kpf {
             words.extend(["-kpf".into(), kpf.clone().into()]);
         }

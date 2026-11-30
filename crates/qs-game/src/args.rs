@@ -32,9 +32,11 @@ pub struct Args {
     /// The game root holding `id1`.
     #[arg(long)]
     pub basedir: Option<PathBuf>,
-    /// A mod: a single directory name under the game root.
+    /// A mod: a single directory name under the game root. Given more than once, each is
+    /// added in turn and searched before the ones before it, as Ironwail reads `-game`
+    /// (FS-1.11): `-game mg3 -game mymod` plays `mymod` over `mg3`.
     #[arg(long, value_parser = single_name)]
-    pub game: Option<String>,
+    pub game: Vec<String>,
     /// The rerelease's `QuakeEX.kpf`, read from this path instead of the game root.
     #[arg(long)]
     pub kpf: Option<PathBuf>,
@@ -262,7 +264,7 @@ impl Args {
         if let Some(basedir) = &self.basedir {
             engine.extend(["-basedir".to_owned(), basedir.display().to_string()]);
         }
-        if let Some(game) = &self.game {
+        for game in &self.game {
             engine.extend(["-game".to_owned(), game.clone()]);
         }
         if self.rogue {
@@ -327,10 +329,10 @@ impl Args {
     /// GOG's `gamea.cue` for Scourge of Armagon (`-hipnotic`), `gamed.cue` for Dissolution of
     /// Eternity (`-rogue`), else `game.cue`, Quake's own.
     pub(crate) fn cd_sheet(&self) -> &'static str {
-        let game = self.game.as_deref().map(str::to_ascii_lowercase);
-        if self.hipnotic || game.as_deref() == Some("hipnotic") {
+        let named = |pack: &str| self.game.iter().any(|game| game.eq_ignore_ascii_case(pack));
+        if self.hipnotic || named("hipnotic") {
             "gamea.cue"
-        } else if self.rogue || game.as_deref() == Some("rogue") {
+        } else if self.rogue || named("rogue") {
             "gamed.cue"
         } else {
             "game.cue"

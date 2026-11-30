@@ -13,11 +13,15 @@ protocol, [`bridge-protocol.md`](../../docs/spec/bridge-protocol.md), spoken to 
 
 ## Public shape
 
-- `prepare_run_root(project, flavour, base, mod)`: makes or repairs
+- `prepare_run_root(project, flavour, base, mod, built_on)`: makes or repairs
   `<project>/build/run/original` or `rerelease`, holding `id1`, a directory link to the
   install's, and `<mod>`, a directory link to `<project>/build/<mod>`; the rerelease's also
-  links `QuakeEX.kpf` on macOS and Linux and passes it with `-kpf` on Windows. Nothing is
-  written inside the install. A `RunRoot` whose `game` is `None` plays `id1` alone.
+  links `QuakeEX.kpf` on macOS and Linux and passes it with `-kpf` on Windows. For a project
+  built on an add-on of the game (`base` in `quakec.toml`, PRJ-2.14) it also links the
+  install's directory of that add-on, and the host is launched with a `-game` for the add-on
+  before the mod's (`RunRoot::games`, FS-1.11); an add-on the install lacks is
+  `RunRootError::NoBase`. Nothing is written inside the install. A `RunRoot` whose `game` is
+  `None` plays `id1` alone.
 - `locate_host(configured, app)`: the host at the path the user set, else beside the app;
   never downloaded.
 - `LaunchSpec::command()` and `LaunchSpec::launch(name)`: the host started with `-basedir`, `-game`,
