@@ -315,10 +315,14 @@ fn a_run_root_links_the_add_on_the_mod_is_built_on() {
             base.path.display()
         )
     );
-    assert!(matches!(
-        prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", Some("mg3")),
-        Err(RunRootError::BadModName(_))
-    ));
+    let same = prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", Some("mg3"));
+    assert!(matches!(&same, Err(RunRootError::ModIsBase(name)) if name == "Mg3"));
+    assert_eq!(
+        same.unwrap_err().to_string(),
+        "the mod's folder \"Mg3\" has the name of the add-on the project is built on"
+    );
+    // The same folder with no add-on named is a mod like any other.
+    assert!(prepare_run_root(&project, Flavour::Rerelease, &base, "Mg3", None).is_ok());
 }
 
 // P3-06: the host comes from the path the user set, else from beside the app; a missing one

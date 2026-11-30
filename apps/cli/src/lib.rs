@@ -118,7 +118,8 @@ enum Verb {
     },
     /// Make a new project from a starter template, fetched from GitHub by its pinned commit.
     New {
-        /// The starter: id's QuakeC 1.01, the rerelease's, or one of the rerelease's add-ons to build on.
+        /// The starter: id's QuakeC 1.01, the rerelease's, or one of the rerelease's add-ons to
+        /// build on.
         #[arg(value_enum)]
         template: TemplateArg,
         /// The new project's directory, new or empty; its name is the mod's.

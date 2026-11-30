@@ -32,6 +32,7 @@ use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::{STARTUP, config_path, host_files};
 use crate::map_bsp::MapBsp;
 use crate::seats::Loopback;
+use crate::settings::HostSettings;
 
 /// `rand ()`'s linear congruential step, `next = next * 1103515245 + 12345`.
 const RAND_MULTIPLIER: u32 = 1_103_515_245;
@@ -733,6 +734,8 @@ impl Args {
         }
         // The client reads the serverinfo and the spawn messages the connection wrote.
         let mut client = Client::new(qs_client::Game::Standard);
+        // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
+        client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut describer = Describer { read: reader()? };
         let mut rand = Rand::new();
         let packets = Loopback::FIRST.receive(game.world_mut());

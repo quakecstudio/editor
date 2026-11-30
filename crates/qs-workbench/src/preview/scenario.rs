@@ -121,7 +121,11 @@ impl Preview {
             &scenario.map,
             beside.as_deref(),
         )?;
-        let (base, flavour) = game_base(self.config.game.as_deref(), built.flavour)?;
+        let (base, flavour) = game_base(
+            self.config.game.as_deref(),
+            built.flavour,
+            built.base.as_deref(),
+        )?;
         let run_root = prepare_run_root(
             &built.project,
             flavour,

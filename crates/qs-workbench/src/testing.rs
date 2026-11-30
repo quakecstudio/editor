@@ -304,7 +304,7 @@ fn play_scenarios(
             .collect()
     };
     // QCT-3.3: the game, and a program where a run root can take it.
-    let (base, flavour) = match game_base(game.folder, game.flavour) {
+    let (base, flavour) = match game_base(game.folder, game.flavour, game.built_on.as_deref()) {
         Ok(found) => found,
         Err(error) => return skip_all(error.to_string()),
     };

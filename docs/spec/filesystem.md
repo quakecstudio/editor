@@ -70,7 +70,11 @@ directory added later comes before everything added earlier.
   andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`), and it is how a mod
   built on an add-on of the game is played over that add-on's files (PRJ-2.13). A command
   line with one `-game` reads as id's does. A `-game` that is the last argument adds nothing,
-  as "`i >= com_argc-1`" stops there.
+  as "`i >= com_argc-1`" stops there. Ironwail's loop also stops the engine for a value that
+  is not one directory name ("`gamedir should be a single directory name, not a path`") and
+  for one that names no directory ("`No such game directory`"); neither check is made here,
+  where every value is added as id adds the first (FS-1.5, FS-1.8). The preview host checks
+  the name on its own command line (ADR-0008).
 - **FS-1.12** The game directory the engine writes to (`com_gamedir`, used by
   `COM_WriteFile`) is the last directory FS-1.7 and FS-1.11 add.
 
@@ -115,11 +119,13 @@ tree, built by a script under the base directory:
 
 ### Behaviour
 
-- **FS-2.1** `-path` discards the search path built by FS-1 and builds a new one from the
+- **FS-2.1** **Withdrawn** 2026-11-30: it named the game directory of FS-1.9, itself
+  withdrawn. Replaced by FS-2.6, the same but for that.
+- **FS-2.6** `-path` discards the search path built by FS-1 and builds a new one from the
   arguments that follow it, up to the end or the first argument starting with `+` or `-`.
   Each is put at the head in turn, so the last one listed is searched first. `-path` with
   no such argument leaves the search path empty. It does not change the game directory of
-  FS-1.9, and it marks the game as modified (FS-4.3).
+  FS-1.12, and it marks the game as modified (FS-4.3).
 - **FS-2.2** A `-path` argument whose extension (FS-2.3) is exactly `pak` is loaded as an
   archive; if it cannot be opened, the engine stops with the fatal error `Couldn't load
   packfile: <argument>`. Any other argument is a directory, and it is not checked to exist.
@@ -142,10 +148,10 @@ Same build and tree as FS-1.
 
 | Options | Search path, head first | Lookups | Statements |
 | --- | --- | --- | --- |
-| `-path id1 mod/pak0.pak` | `mod/pak0.pak`, `id1`; game directory still `./id1` | `a.txt` = `id1-loose`; `e.txt` = `mod-pak0`; `f.txt` not found | FS-2.1, FS-2.2 |
+| `-path id1 mod/pak0.pak` | `mod/pak0.pak`, `id1`; game directory still `./id1` | `a.txt` = `id1-loose`; `e.txt` = `mod-pak0`; `f.txt` not found | FS-2.6, FS-2.2 |
 | `-path ./id1/pak0.pak` | the directory `./id1/pak0.pak` | `a.txt` not found | FS-2.3 |
 | `-path id1/PAK1.PAK` | the directory `id1/PAK1.PAK` | `a.txt` not found | FS-2.3 |
-| `-path id1 +map start mod` | `id1` | `a.txt` = `id1-loose` | FS-2.1 |
+| `-path id1 +map start mod` | `id1` | `a.txt` = `id1-loose` | FS-2.6 |
 | `-path nope.pak` | none | Error `Couldn't load packfile: nope.pak` | FS-2.2 |
 | `-game mod -proghack` | as `-game mod` | `progs.dat` = `mod-progs` (the archive `mod/pak0.pak` is skipped, the directory `mod` is not) | FS-2.4 |
 

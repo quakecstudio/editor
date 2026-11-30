@@ -168,6 +168,37 @@ impl Host {
     }
 }
 
+// spec RRE-5.2: a centre print is kept as scr_usekfont is when the client reads it: set at
+// the console, the very next read wraps, and set back, the next is kept as it came
+#[test]
+fn a_centre_print_is_kept_as_the_font_setting_is_when_it_is_read() {
+    /// `svc_centerprint`.
+    const SVC_CENTERPRINT: u8 = 26;
+    let mut host = Host::connected("kfont");
+    let mut packet = vec![SVC_CENTERPRINT];
+    packet.extend_from_slice(&[b'a'; 30]);
+    packet.push(b' ');
+    packet.extend_from_slice(&[b'b'; 30]);
+    packet.push(0);
+    let shown = |host: &mut Host| {
+        host.demos
+            .frame(
+                &mut host.client,
+                (frametime_f32(FRAME), 0.0, core::slice::from_ref(&packet)),
+                (&mut Brushes, &mut NoRand),
+                &mut host.game,
+            )
+            .unwrap();
+        host.client.hud().center.len()
+    };
+    assert_eq!(shown(&mut host), 40, "one line, cut at 40 characters");
+    host.say("scr_usekfont 1");
+    // RRE-5.3: the space before the word that does not fit stays on the first line.
+    assert_eq!(shown(&mut host), 61, "a line of 31 and a line of 30");
+    host.say("scr_usekfont 0");
+    assert_eq!(shown(&mut host), 40);
+}
+
 // spec CLIENT-10.3: a demo's name is given `.dem` unless that is its extension already.
 #[test]
 fn a_demo_name_is_given_its_extension() {

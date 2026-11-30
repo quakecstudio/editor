@@ -521,7 +521,7 @@ impl<H: HostFs> Vfs<H> {
         &self.game_dir
     }
 
-    /// Whether the game is marked as modified, id's `com_modified` (FS-1.8, FS-2.1, PAK-4.2).
+    /// Whether the game is marked as modified, id's `com_modified` (FS-1.8, FS-2.6, PAK-4.2).
     #[must_use]
     pub const fn is_modified(&self) -> bool {
         self.modified

@@ -313,7 +313,6 @@ impl SeatView {
             shared.mesh.look,
         );
         client.set_view_settings(read.view);
-        client.set_center_wrap(read.center_wrap);
         // `V_SetContentsColor`: the leaf the eye was in last frame tints this one (VIEW-4.3).
         client.set_contents(contents_at(shared.bsp.bsp(), self.eye));
         let scene = client.scene();

@@ -55,6 +55,44 @@ fn preview(game: Option<PathBuf>, host: Option<PathBuf>) -> Preview {
     })
 }
 
+// spec PRJ-2.14: of several installs, a project built on an add-on is played over the first
+// that has the add-on, found whatever its case; with none that has it, or no add-on named,
+// over the first
+#[test]
+fn the_install_with_the_add_on_is_played_over() {
+    let install = |path: &str, dirs: &[&str]| qs_install::GameBase {
+        path: PathBuf::from(path),
+        id1: PathBuf::from(path).join("id1"),
+        pak0: PathBuf::from(path).join("id1/pak0.pak"),
+        pak1: None,
+        game_dirs: dirs
+            .iter()
+            .map(|name| qs_install::GameDir {
+                name: (*name).to_owned(),
+                path: PathBuf::from(path).join(name),
+                pak0: PathBuf::from(path).join(name).join("pak0.pak"),
+            })
+            .collect(),
+        kpf: None,
+    };
+    let bases = [
+        install("/steam", &["hipnotic"]),
+        install("/gog", &["hipnotic", "MG3"]),
+        install("/other", &["mg3"]),
+    ];
+    let found: Vec<&qs_install::GameBase> = bases.iter().collect();
+    let over = |built_on| super::base_with(&found, built_on).map(|base| base.path.clone());
+    assert_eq!(over(None), Some(PathBuf::from("/steam")));
+    assert_eq!(over(Some("hipnotic")), Some(PathBuf::from("/steam")));
+    assert_eq!(over(Some("mg3")), Some(PathBuf::from("/gog")));
+    assert_eq!(
+        over(Some("rogue")),
+        Some(PathBuf::from("/steam")),
+        "refused there"
+    );
+    assert_eq!(super::base_with(&[], Some("mg3")), None);
+}
+
 // No spec statement: playing builds the open project first, so no project or a project with
 // errors starts no game, and the state stays stopped
 #[test]

@@ -427,7 +427,8 @@ impl Fetch for Folder {
 pub enum TemplateError {
     /// The directory exists and is not empty.
     NotEmpty(PathBuf),
-    /// The directory's name cannot be a mod name (PRJ-2.3).
+    /// The directory's name cannot be a mod name (PRJ-2.3), or is the name of the add-on the
+    /// starter is built on, which a mod's name may not be (PRJ-2.13).
     BadName(PathBuf),
     /// A file could not be fetched.
     Fetch(FetchError),
@@ -446,7 +447,12 @@ impl std::fmt::Display for TemplateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotEmpty(dir) => write!(f, "{} is not empty", dir.display()),
-            Self::BadName(dir) => write!(f, "{} cannot name a mod", dir.display()),
+            Self::BadName(dir) => write!(
+                f,
+                "{} cannot name a mod: it must be a single folder name, and not that of the \
+                 add-on the starter is built on",
+                dir.display()
+            ),
             Self::Fetch(why) => write!(f, "a template file could not be fetched: {why}"),
             Self::Checksum { path, found } => {
                 write!(f, "{path} is not the pinned file: its SHA-256 is {found}")
@@ -492,6 +498,12 @@ impl Template {
             .file_name()
             .and_then(|name| name.to_str())
             .filter(|name| !name.is_empty() && !name.contains([':', '\\', '/']))
+            // PRJ-2.13: the directory names the mod, which is not the add-on it is built on.
+            .filter(|name| {
+                !self
+                    .base()
+                    .is_some_and(|base| name.eq_ignore_ascii_case(base))
+            })
             .ok_or_else(|| TemplateError::BadName(dir.to_path_buf()))?
             .to_owned();
         if dir.exists() {

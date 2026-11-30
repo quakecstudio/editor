@@ -107,27 +107,23 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
     assert_eq!((none.volume, none.music), (0.0, 0.0));
 }
 
-// spec RRE-5.2: scr_usekfont at any value but 0 wraps the centre prints the client keeps;
-// at 0, or with no such setting, it does not; it changes nothing else the host reads
+// spec RRE-5.2: scr_usekfont at any value but 0 wraps the centre prints a client is about to
+// read; at 0, or with no such setting, it does not
 #[test]
 fn the_font_setting_wraps_centre_prints() {
-    let base = read(&[], Look::QuakeSpasm);
-    assert_eq!(base.center_wrap, CenterWrap::Off);
+    let wrap = |value: Option<f32>| {
+        HostSettings::center_wrap(|name| (name == "scr_usekfont").then_some(value).flatten())
+    };
+    assert_eq!(wrap(None), CenterWrap::Off);
+    assert_eq!(wrap(Some(0.0)), CenterWrap::Off);
+    for value in [1.0, -1.0, 0.5] {
+        assert_eq!(wrap(Some(value)), CenterWrap::Kfont, "{value}");
+    }
+    // Only that setting is asked for.
     assert_eq!(
-        read(&[("scr_usekfont", 0.0)], Look::QuakeSpasm).center_wrap,
+        HostSettings::center_wrap(|name| (name != "scr_usekfont").then_some(1.0)),
         CenterWrap::Off
     );
-    for value in [1.0, -1.0, 0.5] {
-        let wrapped = read(&[("scr_usekfont", value)], Look::QuakeSpasm);
-        assert_eq!(wrapped.center_wrap, CenterWrap::Kfont, "{value}");
-        assert_eq!(
-            HostSettings {
-                center_wrap: CenterWrap::Off,
-                ..wrapped
-            },
-            base
-        );
-    }
 }
 
 // spec CON-7.6: the later engines' drawing settings reach the frame: r_lerplightstyles 0 holds,

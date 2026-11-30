@@ -228,7 +228,9 @@ no such font; it reads the setting in one place, to wrap a centre print. Test ve
   1024 bytes: with the setting at 0 the copy of HUD-3.1, and at any other value wrapped at
   `RRE_CENTER_WRAP_COLUMNS` (40) columns, as the setting is when the text is printed. The
   lines of HUD-3.1 are then counted in the text as kept, so a wrapped text has its added
-  lines among them. The preview host reads the setting each frame with the others of CON-7.4.
+  lines among them. The preview host reads the setting before each read of a client's
+  messages, the first of a new client among them, so a text is kept as the setting is when
+  it arrives.
 - **RRE-5.3** `COM_AdvanceLineWrapped (&text, maxchars)` takes one line from the head of a
   text, going through at most `maxchars` bytes: a newline ends the line and is used up with
   it. At the first byte of a word (a byte that is not a space, at the head or after a space)

@@ -150,7 +150,8 @@ fn a_starter_built_on_an_add_on_says_so() {
         assert_eq!(
             read("progs.src"),
             if autoproto {
-                "#output \"../progs.dat\"\n\n#pragma autoproto\n\n#includelist\ndefs.qc\ntests.qc\n\n#endlist"
+                "#output \"../progs.dat\"\n\n#pragma autoproto\n\n\
+                 #includelist\ndefs.qc\ntests.qc\n\n#endlist"
             } else {
                 "#output \"../progs.dat\"\n\n#includelist\ndefs.qc\ntests.qc\n\n#endlist"
             }
@@ -159,6 +160,29 @@ fn a_starter_built_on_an_add_on_says_so() {
     }
     assert!(ADD_ON_START_SCENARIO.contains("expect field player health > 0"));
     assert!(TESTS_QC_RINT.contains("void() test_rint_rounds ="));
+}
+
+// spec PRJ-2.13: a starter built on an add-on is not made in a folder of the add-on's name,
+// in any letter case, since the folder names the mod; nothing is written, and the starters
+// built on the game alone take any name
+#[test]
+fn a_starter_is_not_made_in_a_folder_named_after_its_add_on() {
+    for name in ["mg3", "MG3"] {
+        let root = dir("named-after").join(name);
+        let error = Template::Mg3.create(&root, &Fake).unwrap_err();
+        assert!(matches!(&error, TemplateError::BadName(dir) if *dir == root));
+        assert!(error.to_string().contains("add-on the starter is built on"));
+        assert!(!root.exists(), "nothing was written");
+    }
+    let other = dir("named-after").join("hipnotic");
+    let table = table();
+    let pairs: Vec<(&str, &str)> = table.iter().map(|(p, h)| (*p, h.as_str())).collect();
+    assert!(
+        Template::Mg3.make(&pairs, &other, &Fake).is_ok(),
+        "another add-on's name"
+    );
+    let plain = dir("named-after-plain").join("mg3");
+    assert!(Template::Rerelease.make(&pairs, &plain, &Fake).is_ok());
 }
 
 // No spec statement: L-95, tests.qc is listed last: before the last #endlist of a list the

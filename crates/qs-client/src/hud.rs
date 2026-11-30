@@ -35,10 +35,8 @@ pub const HUD_CENTERTIME: f32 = 2.0;
 pub const HUD_PRINTSPEED: f32 = 8.0;
 /// The most characters of a centre print line (HUD-3.2).
 pub const HUD_CENTER_LINE_LENGTH: usize = 40;
-/// The most bytes a centre print keeps (HUD-3.1).
-pub const HUD_CENTER_MAX: usize = 1023;
-/// `sizeof(scr_centerstring)`, the bytes a centre print is kept in with its ending zero
-/// (RRE-5.2).
+/// `sizeof(scr_centerstring)`, the bytes a centre print is kept in with its ending zero, so
+/// it keeps at most 1023 (HUD-3.1, RRE-5.2).
 const RRE_CENTER_SIZE: usize = 1024;
 /// The columns a centre print is wrapped at while `scr_usekfont` is set (RRE-5.2).
 pub const RRE_CENTER_WRAP_COLUMNS: usize = 40;

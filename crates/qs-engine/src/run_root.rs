@@ -3,8 +3,8 @@
 //! ADR-0008's run roots: `<project>/build/run/<flavour>`, holding `id1`, a directory link to
 //! the install's, and `<mod>`, a directory link to the build output `<project>/build/<mod>`;
 //! a project built on an add-on of the game (PRJ-2.14) has a link to the install's directory
-//! of it too, and the rerelease's also links `QuakeEX.kpf` on macOS and Linux. Each is made, or repaired,
-//! before every launch, and nothing is written inside the install.
+//! of it too, and the rerelease's also links `QuakeEX.kpf` on macOS and Linux. Each is made,
+//! or repaired, before every launch, and nothing is written inside the install.
 
 use std::fmt;
 use std::fs;
@@ -65,6 +65,9 @@ impl RunRoot {
 pub enum RunRootError {
     /// The mod's name is not a single folder name.
     BadModName(String),
+    /// The mod's folder has the name of the add-on the project is built on, in some letter
+    /// case, so one link in the run root would have to be both (PRJ-2.14).
+    ModIsBase(String),
     /// The install has no directory of this name with a `pak0.pak`, so the add-on the project
     /// is built on (PRJ-2.14) is not there to play over.
     NoBase {
@@ -88,6 +91,10 @@ impl fmt::Display for RunRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BadModName(name) => write!(f, "{name:?} is not a single folder name"),
+            Self::ModIsBase(name) => write!(
+                f,
+                "the mod's folder {name:?} has the name of the add-on the project is built on"
+            ),
             Self::NoBase { base, install } => write!(
                 f,
                 "the project is built on {base:?}, and {} has no {base}/pak0.pak",
@@ -104,7 +111,7 @@ impl std::error::Error for RunRootError {
         match self {
             Self::Link(error) => Some(error),
             Self::Io { error, .. } => Some(error),
-            Self::BadModName(_) | Self::NoBase { .. } => None,
+            Self::BadModName(_) | Self::ModIsBase(_) | Self::NoBase { .. } => None,
         }
     }
 }
@@ -124,9 +131,9 @@ impl From<LinkError> for RunRootError {
 ///
 /// # Errors
 ///
-/// [`RunRootError`] for a mod name that is not one folder name or is `id1` or the add-on's in
-/// any case, an add-on the install does not have, a link that cannot be made (a real folder
-/// in its place, an install that is gone) or a folder that cannot be made.
+/// [`RunRootError`] for a mod name that is not one folder name or is `id1` in any case, a mod
+/// folder of the add-on's name, an add-on the install does not have, a link that cannot be
+/// made (a real folder in its place, an install that is gone) or a folder that cannot be made.
 pub fn prepare_run_root(
     project: &Path,
     flavour: Flavour,
@@ -139,10 +146,12 @@ pub fn prepare_run_root(
         && mod_name != "."
         && mod_name != ".."
         && !mod_name.eq_ignore_ascii_case(qs_vfs::FS_GAMENAME)
-        && !built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on))
         && !mod_name.contains(['/', '\\', ':']);
     if !plain {
         return Err(RunRootError::BadModName(mod_name.to_owned()));
+    }
+    if built_on.is_some_and(|built_on| mod_name.eq_ignore_ascii_case(built_on)) {
+        return Err(RunRootError::ModIsBase(mod_name.to_owned()));
     }
     let build = project.join("build");
     let output = build.join(mod_name);

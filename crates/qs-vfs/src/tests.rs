@@ -293,7 +293,7 @@ fn game_value_as_given() {
     assert_eq!(lookup(&vfs, "b.txt").as_deref(), Some("id1-loose-b"));
 }
 
-// spec FS-2.1: -path replaces the search path with its arguments, last first, up to the end or
+// spec FS-2.6: -path replaces the search path with its arguments, last first, up to the end or
 // an argument starting with `+` or `-`; the game directory is unchanged and the game modified.
 // spec FS-2.2: a `pak` argument is loaded as an archive; anything else is a directory.
 #[test]
@@ -313,7 +313,7 @@ fn path_option() {
     assert_eq!(vfs.game_dir(), "./mod");
 }
 
-// spec FS-2.1: -path with no arguments leaves the search path empty.
+// spec FS-2.6: -path with no arguments leaves the search path empty.
 #[test]
 fn empty_path_option() {
     let tree = MemFs::default().file("id1/gfx/pop.lmp", &pop_lmp(&[]));

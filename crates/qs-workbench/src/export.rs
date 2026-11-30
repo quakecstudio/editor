@@ -463,8 +463,8 @@ fn readme(mod_name: &str, game: GameNeeded, base: Option<&str>, pieces: &[Piece]
              vkquake -game {mod_name}\n"
             ),
             GameNeeded::Rerelease => format!(
-                "1. Unzip this archive into the rerelease folder of your Quake install, the one\n   \
-             that holds the rerelease's id1, so that {mod_name} sits beside it.\n\
+                "1. Unzip this archive into the rerelease folder of your Quake install, the\n   \
+             one that holds the rerelease's id1, so that {mod_name} sits beside it.\n\
              2. Start an engine that plays the rerelease with -game {mod_name}, for example:\n   \
              ironwail -game {mod_name}\n   vkquake -game {mod_name}\n"
             ),

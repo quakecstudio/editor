@@ -140,9 +140,11 @@ command = "make pak"       # required; run by the user's shell in the project di
   (ADR-0008) that also links the install's directory of that name, found whatever its case
   (FS-3.7) among the install's directories that hold a `pak0.pak` and linked under the name it
   has on disk, and the host is given a `-game` for it before the mod's, so the mod's files
-  are searched first, then the add-on's, then `id1`'s (FS-1.11). An install without the
-  add-on is an error that names the add-on and the install, and nothing is played; a scenario
-  test is then skipped with that reason (QCT-3.3). Nothing is written inside the install.
+  are searched first, then the add-on's, then `id1`'s (FS-1.11). Where several installs are
+  found, the first that has the add-on is the one played over. With none that has it the
+  error names the add-on and the first install, and nothing is played; a scenario test is
+  then skipped with that reason (QCT-3.3). A mod whose folder has the add-on's own name is
+  an error too, since one link cannot be both. Nothing is written inside the install.
   The model, one key naming one add-on with the engine given each `-game` in turn as Ironwail
   reads them, was chosen by Justin on 2026-11-30.
 
