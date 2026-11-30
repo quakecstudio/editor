@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_InitArgv
+// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
 
 //! The command line (ADR-0008, BRIDGE-1.1): `-basedir PATH`, `-game NAME`, `-kpf PATH` and
 //! `-bridge PATH`, the engine's own single-dash options, which the IDE launches the host with.
@@ -338,6 +346,8 @@ impl Args {
     /// The game its server and clients play (CLIENT-3.4): Hipnotic's with `-hipnotic` or a
     /// game directory named `hipnotic` or `quoth`, Rogue's with `-rogue` or one named `rogue`,
     /// in any letter case, each flag added to the other; id's otherwise.
+    ///
+    /// id's `COM_InitArgv` and Ironwail's `COM_AddGameDirectory`. Implements CLIENT-3.4.
     pub(crate) fn mission_pack(&self) -> qs_client::Game {
         let mut game = qs_client::Game::Standard;
         let flags = [
