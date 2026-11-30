@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
@@ -10,6 +11,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
+// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
 
 //! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
 //! server's messages read into the entity slots, the client data and the sounds; the
@@ -577,7 +579,7 @@ pub enum Event {
     SellScreen,
 }
 
-/// What is drawn over the view this frame (HUD-1 to HUD-3).
+/// What is drawn over the view this frame (HUD-1 to HUD-5).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
@@ -654,7 +656,34 @@ pub enum MissionPack {
     Rogue,
 }
 
+/// The game directories that turn a mission pack's flag on, Ironwail's `COM_AddGameDirectory`
+/// (CLIENT-3.4): "quakespasm enables mission pack flags automatically, so e.g. -game rogue
+/// works without breaking the hud".
+const MISSION_PACK_DIRS: [(&str, MissionPack); 3] = [
+    ("rogue", MissionPack::Rogue),
+    ("hipnotic", MissionPack::Hipnotic),
+    ("quoth", MissionPack::Hipnotic),
+];
+
 impl Game {
+    /// The game of a filesystem whose game directories after `id1` are `names` (FS-1.13): each
+    /// named `hipnotic` or `quoth` turns Hipnotic's flag on and each named `rogue` Rogue's, in
+    /// any letter case; any other name neither. `-hipnotic` and `-rogue` add their directories,
+    /// so their flags come with them. Ironwail's `COM_AddGameDirectory`; implements CLIENT-3.4.
+    #[must_use]
+    pub fn for_game_dirs<S: AsRef<str>>(names: &[S]) -> Self {
+        let mut game = Self::Standard;
+        for name in names {
+            let pack = MISSION_PACK_DIRS
+                .iter()
+                .find(|(dir, _)| name.as_ref().eq_ignore_ascii_case(dir));
+            if let Some(&(_, pack)) = pack {
+                game = game.with(pack);
+            }
+        }
+        game
+    }
+
     /// This game with `pack` turned on as well, as setting its flag does (CLIENT-3.4).
     #[must_use]
     pub const fn with(self, pack: MissionPack) -> Self {
@@ -947,7 +976,7 @@ impl Client {
         self.teamplay = teamplay;
     }
 
-    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-3).
+    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5).
     #[must_use]
     pub fn hud(&self) -> Hud {
         let input = HudInput {

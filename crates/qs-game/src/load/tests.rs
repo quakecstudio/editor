@@ -189,3 +189,88 @@ fn rand_steps_as_cs_does() {
         [551_763_795, 1_262_442_611, 331_412_042]
     );
 }
+
+/// The game directories (FS-1.13) of a registered game root's filesystem started with `words`.
+fn game_names(root: &Root, words: &[&str]) -> Vec<String> {
+    let basedir = text(&root.0);
+    let mut line = vec!["-basedir", basedir.as_str()];
+    line.extend_from_slice(words);
+    vfs(&args(&line)).game_names().to_vec()
+}
+
+/// A registered game root, as `gfx/pop.lmp` marks one (FS-4.2): a mod needs it (FS-4.3).
+fn registered(name: &str) -> Root {
+    let root = Root::new(name);
+    let pop: Vec<u8> = FS_POP_TABLE.iter().flat_map(|v| v.to_be_bytes()).collect();
+    root.write(&format!("id1/{FS_POP_PATH}"), &pop);
+    root
+}
+
+// spec CLIENT-3.4: a game directory named hipnotic or quoth in any letter case is Hipnotic's
+// client and server, rogue Rogue's, from -hipnotic, -rogue, -game or the words after --; any
+// other name is id's
+#[test]
+fn a_mission_pack_directory_chooses_the_game() {
+    use qs_client::Game;
+    use qs_sim::GameKind;
+    let root = registered("mission-pack");
+    let game = |words: &[&str]| Game::for_game_dirs(&game_names(&root, words));
+    for name in [
+        "hipnotic", "HIPNOTIC", "Hipnotic", "hIpNoTiC", "quoth", "Quoth",
+    ] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Hipnotic, "{name}");
+        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
+    }
+    for name in ["rogue", "ROGUE", "Rogue"] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Rogue, "{name}");
+        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
+    }
+    for name in ["id1", "mymod", "hipnotic2", "hip", "rogues", "ad"] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Standard, "{name}");
+        assert_eq!(chosen.server(), GameKind::Standard, "{name}");
+    }
+    assert_eq!(game(&[]), Game::Standard);
+    assert_eq!(game(&["-hipnotic"]), Game::Hipnotic);
+    assert_eq!(game(&["--rogue"]), Game::Rogue);
+    assert_eq!(game(&["-rogue", "-hipnotic"]), Game::HipnoticRogue);
+    assert_eq!(
+        game(&["-game", "rogue", "-game", "hipnotic"]),
+        Game::HipnoticRogue
+    );
+    assert_eq!(game(&["-hipnotic", "-game", "hipnotic"]), Game::Hipnotic);
+    // A mod over a mission pack keeps the pack's game, as each -game adds its directory.
+    assert_eq!(game(&["-game", "rogue", "-game", "mymod"]), Game::Rogue);
+    assert_eq!(
+        game(&["-game", "mymod", "-game", "Hipnotic"]),
+        Game::Hipnotic
+    );
+    // The words after `--` mount what they name, so they choose the game too.
+    assert_eq!(game(&["--", "-rogue"]), Game::Rogue);
+    assert_eq!(game(&["--", "-game", "hipnotic"]), Game::Hipnotic);
+}
+
+// spec SND-6.5: GOG's gamea.cue is Scourge of Armagon's CD and gamed.cue Dissolution of
+// Eternity's, by the engine's switch or the game's directory; any other game plays game.cue
+#[test]
+fn each_mission_pack_plays_its_own_cd() {
+    let root = registered("cd-sheet");
+    let sheet = |words: &[&str]| super::cd_sheet(&game_names(&root, words));
+    assert_eq!(sheet(&["--hipnotic"]), "gamea.cue");
+    assert_eq!(sheet(&["-game", "hipnotic"]), "gamea.cue");
+    assert_eq!(sheet(&["--rogue"]), "gamed.cue");
+    assert_eq!(sheet(&["-game", "Rogue"]), "gamed.cue");
+    assert_eq!(sheet(&["--", "-rogue"]), "gamed.cue");
+    assert_eq!(sheet(&[]), "game.cue");
+    assert_eq!(sheet(&["-game", "mymod"]), "game.cue");
+    assert_eq!(
+        sheet(&["-game", "quoth"]),
+        "game.cue",
+        "Quoth has no CD of its own"
+    );
+    // A mod over a mission pack plays the pack's CD, and Scourge of Armagon's with both.
+    assert_eq!(sheet(&["-game", "hipnotic", "-game", "mymod"]), "gamea.cue");
+    assert_eq!(sheet(&["-rogue", "-hipnotic"]), "gamea.cue");
+}

@@ -6,7 +6,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_CenterPrint, SCR_DrawCenterString, SCR_CheckDrawCenterString
 
 //! The status bar, the scoreboards and the overlays, and the centre print
-//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-3), as a list of pictures, characters and fills
+//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-5), as a list of pictures, characters and fills
 //! at the positions id draws them, for the renderer to put on the screen.
 //!
 //! Implements HUD-1 to HUD-5.

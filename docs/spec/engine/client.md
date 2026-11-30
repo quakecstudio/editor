@@ -156,11 +156,13 @@ bits.
   andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`) also sets them from each
   game directory it adds, compared with `q_strcasecmp`, so in any letter case: "quakespasm
   enables mission pack flags automatically, so e.g. -game rogue works without breaking the
-  hud", `rogue` for `rogue` and `hipnotic` for `hipnotic` or `quoth`. The preview host adds
-  each `-game` in turn (FS-1.11), so a mod over a pack keeps the pack's flag, and any other
-  name sets neither. The game is the server's (NET-4.4: either flag sends the weapon as its
-  bit number) and every client's the host makes, its first player's, each other local
-  player's (NET-7.13) and a demo's.
+  hud", `rogue` for `rogue` and `hipnotic` for `hipnotic` or `quoth`. The preview host
+  reads the names of the game directories its filesystem added (FS-1.13), from the same words
+  that mount them, those after `--` among them: `-rogue` and `-hipnotic` add their
+  directories, so their flags come with them, a mod over a pack keeps the pack's flag, and
+  any other name sets neither. The game is the server's (NET-4.4: either flag sends the
+  weapon as its bit number) and every client's the host makes, its first player's, each
+  other local player's (NET-7.13) and a demo's.
 
 ### Constants
 

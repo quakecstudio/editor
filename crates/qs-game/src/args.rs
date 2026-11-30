@@ -1,12 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 1996-1997 Id Software, Inc.
-// Copyright (C) 1996-2001 Id Software, Inc.
-// Copyright (C) 2002-2009 John Fitzgibbons and others
-// Copyright (C) 2010-2014 QuakeSpasm developers
-// Copyright (C) 2026 QuakeC Studio contributors
-//
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_InitArgv
-// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
 
 //! The command line (ADR-0008, BRIDGE-1.1): `-basedir PATH`, `-game NAME`, `-kpf PATH` and
 //! `-bridge PATH`, the engine's own single-dash options, which the IDE launches the host with.
@@ -14,29 +6,21 @@
 use std::path::PathBuf;
 
 use crate::Error;
-use qs_client::MissionPack;
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
 
 /// The engine-style options, each written with one dash as the engines and ADR-0008 write
 /// them; clap reads them with two.
-const ENGINE_OPTIONS: [&str; 6] = [
+const ENGINE_OPTIONS: [&str; 8] = [
     "-basedir",
     "-game",
+    "-rogue",
+    "-hipnotic",
     "-kpf",
     "-bridge",
     "-protocol",
     "-listen",
-];
-
-/// The game directories that turn a mission pack's flag on, Ironwail's `COM_AddGameDirectory`
-/// (CLIENT-3.4): "quakespasm enables mission pack flags automatically, so e.g. -game rogue
-/// works without breaking the hud".
-const MISSION_PACK_DIRS: [(&str, MissionPack); 3] = [
-    ("rogue", MissionPack::Rogue),
-    ("hipnotic", MissionPack::Hipnotic),
-    ("quoth", MissionPack::Hipnotic),
 ];
 
 /// `quakec-engine [-basedir PATH] [-game NAME] [-kpf PATH] [-bridge PATH] [-protocol
@@ -342,48 +326,6 @@ impl Args {
             .map_or_else(String::new, |skill| format!(" {}", skill.skill().level()));
         (0..self.bots).map(|_| format!("addbot{skill}\n")).collect()
     }
-
-    /// The game its server and clients play (CLIENT-3.4): Hipnotic's with `-hipnotic` or a
-    /// game directory named `hipnotic` or `quoth`, Rogue's with `-rogue` or one named `rogue`,
-    /// in any letter case, each flag added to the other; id's otherwise.
-    ///
-    /// id's `COM_InitArgv` and Ironwail's `COM_AddGameDirectory`. Implements CLIENT-3.4.
-    pub(crate) fn mission_pack(&self) -> qs_client::Game {
-        let mut game = qs_client::Game::Standard;
-        let flags = [
-            (self.hipnotic, MissionPack::Hipnotic),
-            (self.rogue, MissionPack::Rogue),
-        ];
-        for pack in flags
-            .into_iter()
-            .filter_map(|(set, pack)| set.then_some(pack))
-        {
-            game = game.with(pack);
-        }
-        for dir in &self.game {
-            let pack = MISSION_PACK_DIRS
-                .iter()
-                .find(|(name, _)| dir.eq_ignore_ascii_case(name));
-            if let Some(&(_, pack)) = pack {
-                game = game.with(pack);
-            }
-        }
-        game
-    }
-
-    /// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
-    /// GOG's `gamea.cue` for Scourge of Armagon (`-hipnotic`), `gamed.cue` for Dissolution of
-    /// Eternity (`-rogue`), else `game.cue`, Quake's own.
-    pub(crate) fn cd_sheet(&self) -> &'static str {
-        let named = |pack: &str| self.game.iter().any(|game| game.eq_ignore_ascii_case(pack));
-        if self.hipnotic || named("hipnotic") {
-            "gamea.cue"
-        } else if self.rogue || named("rogue") {
-            "gamed.cue"
-        } else {
-            "game.cue"
-        }
-    }
 }
 
 /// `-game`'s value, a single directory name: "gamedir should be a single directory name, not
@@ -400,17 +342,20 @@ fn single_name(text: &str) -> Result<String, Error> {
 }
 
 /// `args` with each of [`ENGINE_OPTIONS`] given its second dash, so clap reads it; every
-/// other word is as it was.
+/// other word, and every word after `--`, is as it was.
 pub(crate) fn engine_style(args: impl IntoIterator<Item = String>) -> Vec<String> {
-    args.into_iter()
-        .map(|arg| {
-            if ENGINE_OPTIONS.contains(&arg.as_str()) {
-                format!("-{arg}")
-            } else {
-                arg
-            }
-        })
-        .collect()
+    let mut passed_on = false;
+    let mut out = Vec::new();
+    for arg in args {
+        if passed_on || !ENGINE_OPTIONS.contains(&arg.as_str()) {
+            // The words after `--` go to the game filesystem as they were written.
+            passed_on |= arg == "--";
+            out.push(arg);
+        } else {
+            out.push(format!("-{arg}"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

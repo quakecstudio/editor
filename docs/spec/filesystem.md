@@ -77,6 +77,14 @@ directory added later comes before everything added earlier.
   the name on its own command line (ADR-0008).
 - **FS-1.12** The game directory the engine writes to (`com_gamedir`, used by
   `COM_WriteFile`) is the last directory FS-1.7 and FS-1.11 add.
+- **FS-1.13** The game's names are those of the directories FS-1.7 and FS-1.11 add after
+  `id1`, as the command line gives them and in the order they are added: `-rogue`'s
+  `rogue`, `-hipnotic`'s `hipnotic`, then each `-game`'s value. `id1` is not among them, and
+  with none of the options there are none. They are Ironwail's `com_gamenames`,
+  "`//eg: "hipnotic;quoth;warp" ... no id1`", which its `COM_AddGameDirectory` appends each
+  directory's name to after `COM_ResetGameDirectories("")` empties it behind `id1`
+  (`Quake/common.c`, andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`). The
+  same function reads each name to turn the mission packs' flags on (CLIENT-3.4).
 
 ### Constants
 

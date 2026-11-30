@@ -14,9 +14,8 @@ view.
   and reload as the host drives them; INPUT-4's host files; VIEWDIFF-1 and VIEWDIFF-2's view
   scripts; the console's demo commands of CLIENT-10 (`record`, `stop`, `playdemo`,
   `timedemo`, `startdemos`, `demos`, `stopdemo`), ported from QuakeSpasm's `cl_demo.c` and
-  `host_cmd.c`; and CLIENT-3.4, the game its server and clients play, chosen from `-hipnotic`,
-  `-rogue` and a game directory named after either pack. Its tests cite the statements they
-  pin.
+  `host_cmd.c`; and CLIENT-3.4, the game its server and clients play, chosen from the game
+  directories its filesystem adds (FS-1.13). Its tests cite the statements they pin.
 - **Local players (L-86, ADR-0031):** `seats.rs` joins each local player after the first to its
   own server slot through a loopback connection (NET-7.3) and gives it a client of its own;
   `window/seat.rs` draws each in a window of its own, its keys run as its console lines

@@ -440,7 +440,8 @@ fn rogue_team_modes_draw_the_team_colours() {
     assert!(named(&both.pics(), "r_teambord"));
 }
 
-// spec CLIENT-3.4: each pack's flag adds to the other's, and either clears standard_quake
+// spec CLIENT-3.4: each pack's flag adds to the other's, either clears standard_quake, and a
+// directory named after a pack, in any letter case, turns its flag on
 #[test]
 fn the_game_holds_each_pack_flag() {
     use MissionPack::{Hipnotic, Rogue};
@@ -452,6 +453,14 @@ fn the_game_holds_each_pack_flag() {
     assert_eq!(Game::Rogue.with(Hipnotic), Game::HipnoticRogue);
     assert_eq!(Game::HipnoticRogue.with(Hipnotic), Game::HipnoticRogue);
     assert_eq!(Game::HipnoticRogue.with(Rogue), Game::HipnoticRogue);
+    assert_eq!(Game::for_game_dirs::<&str>(&[]), Game::Standard);
+    assert_eq!(Game::for_game_dirs(&["Quoth"]), Game::Hipnotic);
+    assert_eq!(Game::for_game_dirs(&["mymod", "ROGUE"]), Game::Rogue);
+    assert_eq!(
+        Game::for_game_dirs(&["rogue", "hipnotic"]),
+        Game::HipnoticRogue
+    );
+    assert_eq!(Game::for_game_dirs(&["id1", "rogue2"]), Game::Standard);
     for (game, hipnotic, rogue) in [
         (Game::Standard, false, false),
         (Game::Hipnotic, true, false),

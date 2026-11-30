@@ -187,6 +187,28 @@ fn mission_pack_order() {
     assert_eq!(vfs.game_dir(), "./rogue");
 }
 
+// spec FS-1.13: the game's names are the directories added after id1, as given and in the
+// order added: -rogue's, -hipnotic's, then each -game's; none without the options
+#[test]
+fn the_game_names_are_the_directories_after_id1() {
+    let names = |args: &[&str]| spec_vfs(args).game_names().to_vec();
+    assert!(names(&[]).is_empty());
+    assert_eq!(names(&["-game", "Hipnotic"]), ["Hipnotic"]);
+    assert_eq!(
+        names(&["-game", "mod", "-hipnotic", "-rogue", "-game", "other"]),
+        ["rogue", "hipnotic", "mod", "other"]
+    );
+    assert_eq!(
+        names(&["-game", "id1"]),
+        ["id1"],
+        "only the base's id1 is left out"
+    );
+    assert!(
+        names(&["-game"]).is_empty(),
+        "a -game that ends the arguments adds nothing"
+    );
+}
+
 // spec FS-1.11: every -game adds its directory, in the order given, each in front of the
 // ones before, after the mission packs; one -game reads as id's does, and a -game that ends
 // the arguments adds nothing

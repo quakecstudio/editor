@@ -64,6 +64,16 @@ fn the_game_filesystem_gets_the_engine_options() {
     );
     assert!(parse(&[]).unwrap().engine().is_empty());
     assert_eq!(parse(&["--hipnotic"]).unwrap().engine(), ["-hipnotic"]);
+    // The mission packs' options take one dash too, as the engines write them.
+    assert_eq!(parse(&["-hipnotic"]).unwrap().engine(), ["-hipnotic"]);
+    assert_eq!(parse(&["-rogue", "e1m1"]).unwrap().engine(), ["-rogue"]);
+    // The words after `--` reach the filesystem as written, an engine option's one dash kept.
+    let passed = parse(&["--", "-game", "rogue", "-hipnotic", "--", "-basedir"]).unwrap();
+    assert_eq!(
+        passed.engine(),
+        ["-game", "rogue", "-hipnotic", "--", "-basedir"]
+    );
+    assert!(passed.game.is_empty() && !passed.hipnotic);
 }
 
 // spec FS-1.11: -game given more than once reaches the game filesystem each time, in order
@@ -76,28 +86,6 @@ fn every_game_option_reaches_the_game_filesystem() {
         ["-basedir", "/g", "-game", "mg3", "-game", "mymod"]
     );
     assert!(parse(&["-game", "mg3", "-game", "a/b"]).is_err());
-}
-
-// spec SND-6.5: GOG's gamea.cue is Scourge of Armagon's CD and gamed.cue Dissolution of
-// Eternity's, by the engine's switch or the game's directory; any other game plays game.cue
-#[test]
-fn each_mission_pack_plays_its_own_cd() {
-    assert_eq!(parse(&["--hipnotic"]).unwrap().cd_sheet(), "gamea.cue");
-    assert_eq!(
-        parse(&["-game", "hipnotic"]).unwrap().cd_sheet(),
-        "gamea.cue"
-    );
-    assert_eq!(parse(&["--rogue"]).unwrap().cd_sheet(), "gamed.cue");
-    assert_eq!(parse(&["-game", "Rogue"]).unwrap().cd_sheet(), "gamed.cue");
-    assert_eq!(parse(&[]).unwrap().cd_sheet(), "game.cue");
-    assert_eq!(parse(&["-game", "mymod"]).unwrap().cd_sheet(), "game.cue");
-    // A mod over a mission pack plays the pack's CD.
-    assert_eq!(
-        parse(&["-game", "hipnotic", "-game", "mymod"])
-            .unwrap()
-            .cd_sheet(),
-        "gamea.cue"
-    );
 }
 
 // spec NET-6.11: --protocol, or -protocol, is the host's first sv_protocol, 666 when not given
@@ -207,45 +195,4 @@ fn the_local_players_are_one_to_four() {
     assert!(two.check_players(two.maxplayers()).is_err(), "one slot");
     let room = parse(&["--players", "2", "-listen", "2"]).unwrap();
     assert!(room.check_players(room.maxplayers()).is_ok());
-}
-
-// spec CLIENT-3.4: -hipnotic and -rogue, or a game directory named hipnotic, quoth or rogue
-// in any letter case, choose the mission pack's client and server; any other name is id's
-#[test]
-fn a_mission_pack_directory_chooses_its_game() {
-    use qs_client::Game;
-    use qs_sim::GameKind;
-    let game = |words: &[&str]| parse(words).unwrap().mission_pack();
-    for name in [
-        "hipnotic", "HIPNOTIC", "Hipnotic", "hIpNoTiC", "quoth", "Quoth",
-    ] {
-        let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Hipnotic, "{name}");
-        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
-    }
-    for name in ["rogue", "ROGUE", "Rogue"] {
-        let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Rogue, "{name}");
-        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
-    }
-    for name in ["id1", "mymod", "hipnotic2", "hip", "rogues", "ad"] {
-        let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Standard, "{name}");
-        assert_eq!(chosen.server(), GameKind::Standard, "{name}");
-    }
-    assert_eq!(game(&[]), Game::Standard);
-    assert_eq!(game(&["--hipnotic"]), Game::Hipnotic);
-    assert_eq!(game(&["--rogue"]), Game::Rogue);
-    assert_eq!(game(&["--rogue", "--hipnotic"]), Game::HipnoticRogue);
-    assert_eq!(
-        game(&["-game", "rogue", "-game", "hipnotic"]),
-        Game::HipnoticRogue
-    );
-    assert_eq!(game(&["--hipnotic", "-game", "hipnotic"]), Game::Hipnotic);
-    // A mod over a mission pack keeps the pack's game, as each -game adds its directory.
-    assert_eq!(game(&["-game", "rogue", "-game", "mymod"]), Game::Rogue);
-    assert_eq!(
-        game(&["-game", "mymod", "-game", "Hipnotic"]),
-        Game::Hipnotic
-    );
 }
