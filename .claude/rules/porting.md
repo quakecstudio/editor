@@ -31,7 +31,10 @@ GPL source may be ported directly. A port is done when four things exist togethe
 
 Rules that are easy to miss:
 
-- Port only from an upstream and commit listed in `docs/porting.md`. `Quake-Tools/qutils/`
+- Port only from an upstream and commit listed in `docs/porting.md`. A source whose license is
+  compatible with GPL-3.0-or-later may always be read and ported (Justin, 2026-11-29): adding it
+  is a row there, with its license read from its own files, its commit and its copyright lines,
+  and needs no decision or ADR; never write an issue that waits on one. `Quake-Tools/qutils/`
   (the map tools) is portable since ADR-0029 ruled it GPL with no version stated; a port keeps
   `Copyright (C) 1996-1997 Id Software, Inc.` as the `qcc/` ports do.
 - FTEQCC (`fte-team/fteqw`, `engine/qclib/`) is portable under ADR-0017's clean-port policy:

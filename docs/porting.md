@@ -44,9 +44,13 @@ the row (vkQuake's files that carry only `Copyright (C) 2023 Axel Gneiting`, say
 line added to the row before it is ported. Bundled third-party files (`lodepng.c`, `miniz.c`,
 `strlcpy.c`, ...) and files with no notice are not portable.
 
-Adding an upstream (GMQCC, ...) is a PR that adds a row here after
-checking that its license allows use under GPL-3.0-or-later, and records the copyright lines its
-files carry. FTEQW was added by Justin Plock's decision of 2026-10-20 (ADR-0017); the licence
+A source whose license is compatible with GPL-3.0-or-later may always be read and ported (Justin
+Plock's rule of 2026-11-29): it needs no decision and no ADR of its own. Adding an upstream
+(GMQCC, uHexen2, ...) is a PR that adds a row here after reading its license from its own files
+and checking that it allows use under GPL-3.0-or-later, and records the commit and the copyright
+lines its files carry; the port then follows the clean-port policy of ADR-0017. An ADR is for a
+license that needs a ruling, as ADR-0029 gave `qutils/`. The upstreams below were each added by a
+decision, before that rule. FTEQW was added by Justin Plock's decision of 2026-10-20 (ADR-0017); the licence
 compliance review (P4-22) confirms how its version 2 terms combine with ours. QuakeSpasm,
 Ironwail and vkQuake were added by his decision of the same day (ADR-0018), as porting sources
 for the preview host; id's engine stays its oracle ([ADR-0005](adr/0005-default-preview-target.md)),
