@@ -41,6 +41,7 @@ use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, Scen
 use crate::view::{
     AXES, Contents, FULL_TURN, Footing, HALF_TURN, Refdef, ViewInput, ViewSettings, ViewState,
 };
+use qs_sim::GameKind;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -627,15 +628,64 @@ struct Beam {
     end: [f32; 3],
 }
 
-/// The game type (CLIENT-3.2): standard Quake, or Rogue and Hipnotic, which send the
-/// active weapon as a bit index.
+/// The game the client plays (CLIENT-3.2, CLIENT-3.4): standard Quake, or either mission pack
+/// or both, id's `standard_quake`, `hipnotic` and `rogue`. A mission pack's server sends the
+/// active weapon as a bit number, and its status bar has its own branches (HUD-4, HUD-5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Game {
-    /// `standard_quake`.
+    /// `standard_quake`: neither mission pack.
     #[default]
     Standard,
-    /// `-rogue` or `-hipnotic`.
-    MissionPack,
+    /// `hipnotic` alone.
+    Hipnotic,
+    /// `rogue` alone.
+    Rogue,
+    /// `hipnotic` and `rogue` both, as `-hipnotic -rogue` sets them: each pack's branches run.
+    HipnoticRogue,
+}
+
+/// One of the two mission packs, which id's engine turns on with a flag of its own
+/// (CLIENT-3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionPack {
+    /// Hipnotic's *Scourge of Armagon*, `-hipnotic`.
+    Hipnotic,
+    /// Rogue's *Dissolution of Eternity*, `-rogue`.
+    Rogue,
+}
+
+impl Game {
+    /// This game with `pack` turned on as well, as setting its flag does (CLIENT-3.4).
+    #[must_use]
+    pub const fn with(self, pack: MissionPack) -> Self {
+        match (self, pack) {
+            (Self::Standard | Self::Hipnotic, MissionPack::Hipnotic) => Self::Hipnotic,
+            (Self::Standard | Self::Rogue, MissionPack::Rogue) => Self::Rogue,
+            (Self::Rogue | Self::HipnoticRogue, MissionPack::Hipnotic)
+            | (Self::Hipnotic | Self::HipnoticRogue, MissionPack::Rogue) => Self::HipnoticRogue,
+        }
+    }
+
+    /// Whether `pack`'s flag is set (HUD-4, HUD-5).
+    #[must_use]
+    pub const fn has(self, pack: MissionPack) -> bool {
+        match (self, pack) {
+            (Self::Hipnotic | Self::HipnoticRogue, MissionPack::Hipnotic)
+            | (Self::Rogue | Self::HipnoticRogue, MissionPack::Rogue) => true,
+            (Self::Standard | Self::Rogue, MissionPack::Hipnotic)
+            | (Self::Standard | Self::Hipnotic, MissionPack::Rogue) => false,
+        }
+    }
+
+    /// How the server of this game sends the weapon (NET-4.4): as item bits in standard Quake,
+    /// as a bit number with either pack, since both clear `standard_quake`.
+    #[must_use]
+    pub const fn server(self) -> GameKind {
+        match self {
+            Self::Standard => GameKind::Standard,
+            Self::Hipnotic | Self::Rogue | Self::HipnoticRogue => GameKind::MissionPack,
+        }
+    }
 }
 
 /// Whether the client interpolates animation and stepping moves (CLIENT-7): the FitzQuake
@@ -727,6 +777,8 @@ pub struct Client {
     showscores: Scores,
     /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
     bar_lines: i32,
+    /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
+    teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
     protocol: Protocol,
 }
@@ -799,6 +851,7 @@ impl Client {
             screen: DEFAULT_SCREEN,
             showscores: Scores::Hidden,
             bar_lines: HUD_DEFAULT_LINES,
+            teamplay: 0.0,
         }
     }
 
@@ -811,6 +864,7 @@ impl Client {
         let gravity = self.gravity;
         let screen = self.screen;
         let bar_lines = self.bar_lines;
+        let teamplay = self.teamplay;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -825,7 +879,14 @@ impl Client {
         self.gravity = gravity;
         self.screen = screen;
         self.bar_lines = bar_lines;
+        self.teamplay = teamplay;
         self.particles.clear();
+    }
+
+    /// The game it plays (CLIENT-3.4), which a client made for the same server takes.
+    #[must_use]
+    pub const fn game(&self) -> Game {
+        self.game
     }
 
     /// Changes the interpolation settings.
@@ -880,6 +941,12 @@ impl Client {
         self.bar_lines = lines;
     }
 
+    /// The server's `teamplay` setting, which id's status bar reads from the server's
+    /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
+    pub const fn set_teamplay(&mut self, teamplay: f32) {
+        self.teamplay = teamplay;
+    }
+
     /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-3).
     #[must_use]
     pub fn hud(&self) -> Hud {
@@ -898,6 +965,8 @@ impl Client {
             completed_time: self.completed_time,
             showscores: self.showscores,
             lines: self.bar_lines,
+            game: self.game,
+            teamplay: self.teamplay,
         };
         let (bar, overlay) = if self.intermission == 0 {
             (input.status_bar(self.screen.1), Vec::new())
@@ -1832,9 +1901,9 @@ impl Client {
             }
         }
         let weapon = r.byte();
-        self.stats[stat::ACTIVEWEAPON] = match self.game {
-            Game::Standard => weapon,
-            Game::MissionPack => 1_i32.wrapping_shl(u32::try_from(weapon).unwrap_or(0)),
+        self.stats[stat::ACTIVEWEAPON] = match self.game.server() {
+            GameKind::Standard => weapon,
+            GameKind::MissionPack => 1_i32.wrapping_shl(u32::try_from(weapon).unwrap_or(0)),
         };
         // CLIENT-9.6: FitzQuake's high bytes, then the weapon's alpha.
         for (bit, slot) in [

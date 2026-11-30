@@ -22,6 +22,9 @@ pub(crate) struct HostSettings {
     pub(crate) volume: f32,
     /// The CD music's volume, `bgmvolume` (SND-6.2).
     pub(crate) music: f32,
+    /// The server's `teamplay`, which id's status bar reads for Rogue's team colours
+    /// (HUD-5.4).
+    pub(crate) teamplay: f32,
     /// The later engines' drawing settings (CON-7.6).
     pub(crate) drawing: DrawingSettings,
 }
@@ -98,6 +101,7 @@ impl HostSettings {
             frame_gamma: gamma,
             volume: setting("volume"),
             music: setting("bgmvolume"),
+            teamplay: setting("teamplay"),
             drawing,
         }
     }

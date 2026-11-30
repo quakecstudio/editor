@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use crate::Error;
+use qs_client::MissionPack;
 use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
@@ -19,6 +20,15 @@ const ENGINE_OPTIONS: [&str; 6] = [
     "-bridge",
     "-protocol",
     "-listen",
+];
+
+/// The game directories that turn a mission pack's flag on, Ironwail's `COM_AddGameDirectory`
+/// (CLIENT-3.4): "quakespasm enables mission pack flags automatically, so e.g. -game rogue
+/// works without breaking the hud".
+const MISSION_PACK_DIRS: [(&str, MissionPack); 3] = [
+    ("rogue", MissionPack::Rogue),
+    ("hipnotic", MissionPack::Hipnotic),
+    ("quoth", MissionPack::Hipnotic),
 ];
 
 /// `quakec-engine [-basedir PATH] [-game NAME] [-kpf PATH] [-bridge PATH] [-protocol
@@ -323,6 +333,32 @@ impl Args {
             .bot_skill
             .map_or_else(String::new, |skill| format!(" {}", skill.skill().level()));
         (0..self.bots).map(|_| format!("addbot{skill}\n")).collect()
+    }
+
+    /// The game its server and clients play (CLIENT-3.4): Hipnotic's with `-hipnotic` or a
+    /// game directory named `hipnotic` or `quoth`, Rogue's with `-rogue` or one named `rogue`,
+    /// in any letter case, each flag added to the other; id's otherwise.
+    pub(crate) fn mission_pack(&self) -> qs_client::Game {
+        let mut game = qs_client::Game::Standard;
+        let flags = [
+            (self.hipnotic, MissionPack::Hipnotic),
+            (self.rogue, MissionPack::Rogue),
+        ];
+        for pack in flags
+            .into_iter()
+            .filter_map(|(set, pack)| set.then_some(pack))
+        {
+            game = game.with(pack);
+        }
+        for dir in &self.game {
+            let pack = MISSION_PACK_DIRS
+                .iter()
+                .find(|(name, _)| dir.eq_ignore_ascii_case(name));
+            if let Some(&(_, pack)) = pack {
+                game = game.with(pack);
+            }
+        }
+        game
     }
 
     /// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):

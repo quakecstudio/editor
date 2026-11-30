@@ -693,6 +693,8 @@ impl Args {
         let failed = |error: WorldError| Error::Load(load_failure(&progs, &lines, &error));
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
+        // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
+        world.set_game(self.mission_pack().server());
         // WORLD-9.6, WORLD-9.7: a level started from a debugged one spawns watched by its
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
         let held = match watched {
@@ -733,7 +735,7 @@ impl Args {
             None => game.announce("progs.dat", &map),
         }
         // The client reads the serverinfo and the spawn messages the connection wrote.
-        let mut client = Client::new(qs_client::Game::Standard);
+        let mut client = Client::new(self.mission_pack());
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut describer = Describer { read: reader()? };

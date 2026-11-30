@@ -2233,7 +2233,7 @@ fn two_local_players_each_read_their_own_messages() {
     assert_eq!(player.number, 2);
     assert_eq!(player.loopback.id().slot(), 1, "the slot after the first");
     assert_eq!(game.local_players(), [player]);
-    let mut seat = Seat::new(player);
+    let mut seat = Seat::new(player, qs_client::Game::Standard);
     seat.read(game.world_mut(), 0.0, (&mut describer, &mut rand))
         .unwrap();
     assert_eq!(first.viewentity(), 1);

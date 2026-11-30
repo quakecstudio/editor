@@ -1178,6 +1178,7 @@ impl Viewer {
             self.mesh.look,
         );
         self.client.set_view_settings(read.view);
+        self.client.set_teamplay(read.teamplay);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
@@ -1342,7 +1343,7 @@ impl Viewer {
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
         for player in self.game.local_players() {
-            let seat = Seat::new(*player);
+            let seat = Seat::new(*player, self.client.game());
             match views
                 .iter()
                 .position(|view| view.seat().player().number == player.number)

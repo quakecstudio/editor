@@ -150,6 +150,17 @@ bits.
   `common.c`).
 - **CLIENT-3.3** `onground` is cleared at the start of every server message ("unless the
   server says otherwise") and set by `SU_ONGROUND`.
+- **CLIENT-3.4** What chooses the game: id's `COM_InitArgv` (`WinQuake/common.c`) sets
+  `rogue` with `-rogue` and `hipnotic` with `-hipnotic`, each clearing `standard_quake`;
+  both may be set. Ironwail's `COM_AddGameDirectory` (`Quake/common.c`,
+  andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`) also sets them from each
+  game directory it adds, compared with `q_strcasecmp`, so in any letter case: "quakespasm
+  enables mission pack flags automatically, so e.g. -game rogue works without breaking the
+  hud", `rogue` for `rogue` and `hipnotic` for `hipnotic` or `quoth`. The preview host adds
+  each `-game` in turn (FS-1.11), so a mod over a pack keeps the pack's flag, and any other
+  name sets neither. The game is the server's (NET-4.4: either flag sends the weapon as its
+  bit number) and every client's the host makes, its first player's, each other local
+  player's (NET-7.13) and a demo's.
 
 ### Constants
 

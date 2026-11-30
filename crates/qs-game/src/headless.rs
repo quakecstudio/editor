@@ -463,8 +463,7 @@ impl Headless {
             .game
             .local_players()
             .iter()
-            .copied()
-            .map(Seat::new)
+            .map(|&player| Seat::new(player, self.client.game()))
             .collect();
     }
 
@@ -620,6 +619,7 @@ impl Headless {
             self.mesh.look,
         );
         self.client.set_view_settings(read.view);
+        self.client.set_teamplay(read.teamplay);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
     }

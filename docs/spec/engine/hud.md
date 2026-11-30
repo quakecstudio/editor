@@ -35,14 +35,14 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
   `IT_ARMOR2`, `IT_ARMOR1` set. Health: `STAT_HEALTH` at (136, 0), red when 25 or less. The
   ammo icon at (224, 0) is `sb_shells`, `sb_nails`, `sb_rocket` or `sb_cells` by the first of
   `IT_SHELLS`, `IT_NAILS`, `IT_ROCKETS`, `IT_CELLS` set; `STAT_AMMO` at (248, 0), red when 10
-  or less. Rogue's items read its `RIT_` bits and its own pictures instead, and Hipnotic draws
-  its two keys at (209, 3) and (209, 12).
+  or less. Rogue's items read its `RIT_` bits and its own pictures instead (HUD-5.3), and
+  Hipnotic draws its two keys at (209, 3) and (209, 12) (HUD-4.1).
 - **HUD-1.3** The face at (112, 0): `face_inv2` with both `IT_INVISIBILITY` and
   `IT_INVULNERABILITY`, else `face_quad` with `IT_QUAD`, `face_invis` with
   `IT_INVISIBILITY`, `face_invul2` with `IT_INVULNERABILITY`; otherwise `face<n>` with
   `n = 5 - f` for `f = 4` at health 100 or more and `health / 20` below, and the pain face
   `face_p<n>` while `cl.time <= faceanimtime` (VIEW-4.1). Rogue's team modes (teamplay 4 to
-  6) draw a team border and the frags there instead.
+  6) draw a team border and the frags there instead (HUD-5.4).
 - **HUD-1.4** The inventory at 24 pixels above the bar: the `ibar` picture; for each weapon
   bit `IT_SHOTGUN << i` (`i` 0 to 6) that is set, the picture `inv_<weapon>`, `inv2_<weapon>`
   when it is the active weapon, or `inva<k>_<weapon>` with `k = flashon - 1` while
@@ -120,3 +120,86 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 | `HUD_CENTERTIME` | 2 | `screen.c`, `scr_centertime` default (seconds) |
 | `HUD_PRINTSPEED` | 8 | `screen.c`, `scr_printspeed` default (characters per second) |
 | `HUD_CENTER_LINE_LENGTH` | 40 | `screen.c`, `SCR_DrawCenterString` |
+
+## HUD-4 Hipnotic's status bar
+
+**Source:** `WinQuake/sbar.c`, `Sbar_Init`, `Sbar_DrawInventory`, `Sbar_Draw`, each where it
+tests `hipnotic`; `WinQuake/quakedef.h`, the `HIT_` bits. The game is Hipnotic's as
+CLIENT-3.4 chooses it. Positions are the bar's, as HUD-1's.
+
+### Behaviour
+
+- **HUD-4.1** After the `sbar` picture, before the armour, the keys are drawn on the bar:
+  `sb_key1` at (209, 3) with `IT_KEY1` and `sb_key2` at (209, 12) with `IT_KEY2`. The
+  inventory's items (HUD-1.4) leave out the first two, the keys (`if (!hipnotic || (i>1))`);
+  the other four stay where they are.
+- **HUD-4.2** After the seven weapons, `hipweapons` is `{HIT_LASER_CANNON_BIT,
+  HIT_MJOLNIR_BIT, 4, HIT_PROXIMITY_GUN_BIT}`, bits 23, 7, 4 and 16. For each bit `b` set in
+  `cl.items`, the frame `flashon` is HUD-1.4's, read from `item_gettime[b]` and compared with
+  `1 << b` for the active weapon, and the picture is `hsb_weapons[flashon][column]`: `inv_`,
+  `inv2_` or `inva1_` to `inva5_` of `laser`, `mjolnir`, `gren_prox`, `prox_gren` or
+  `prox`, columns 0 to 4. The laser cannon (entry 0) and Mjolnir (entry 1) are drawn at
+  (`176 + i * 24`, -16), their own columns.
+- **HUD-4.3** The grenade launcher (entry 2) and the proximity gun (entry 3) share the
+  grenade launcher's slot at (96, -16), over the launcher's own picture of HUD-1.4. With the
+  proximity gun (`HIT_PROXIMITY_GUN`) also held and a `flashon` not 0, the launcher draws
+  `gren_prox` in its frame and marks `grenadeflashing`; else it adds nothing. The proximity
+  gun then draws, with `IT_GRENADE_LAUNCHER` held, nothing when `grenadeflashing` is set,
+  `prox_gren` in its frame when its `flashon` is not 0, and `inv_prox_gren` otherwise;
+  without the launcher, `prox` in its frame.
+- **HUD-4.4** Bits 24 and 25 (`1<<(24+i)`) draw `sb_wsuit` and `sb_eshld` at
+  (`288 + i * 16`, -16), each while it is held. These are the bits `Sbar_DrawInventory`
+  reads; `quakedef.h`'s `HIT_WETSUIT` and `HIT_EMPATHY_SHIELDS` are bits 25 and 26, which
+  it does not. The sigils of HUD-1.4 are still
+  drawn after them, over the same columns.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `HIT_PROXIMITY_GUN_BIT` | 16 | `quakedef.h` |
+| `HIT_MJOLNIR_BIT` | 7 | `quakedef.h` |
+| `HIT_LASER_CANNON_BIT` | 23 | `quakedef.h` |
+| `HIT_WETSUIT`, `HIT_EMPATHY_SHIELDS` | `1 << 25`, `1 << 26` | `quakedef.h`, `(1<<(23+2))`, `(1<<(23+3))`; not read by `Sbar_DrawInventory` (HUD-4.4) |
+
+## HUD-5 Rogue's status bar
+
+**Source:** `WinQuake/sbar.c`, `Sbar_Init`, `Sbar_DrawInventory`, `Sbar_DrawFace`,
+`Sbar_Draw`, each where it tests `rogue`; `WinQuake/quakedef.h`, the `RIT_` bits. The game
+is Rogue's as CLIENT-3.4 chooses it.
+
+### Behaviour
+
+- **HUD-5.1** The inventory bar is `r_invbar1` when `STAT_ACTIVEWEAPON >= RIT_LAVA_NAILGUN`
+  (4096), a signed comparison, and `r_invbar2` otherwise, in place of `ibar`. After the
+  weapons of HUD-1.4, while the active weapon is at least `RIT_LAVA_NAILGUN`, the one of
+  `RIT_LAVA_NAILGUN << i` (`i` 0 to 4) that equals it is drawn at (`(i + 2) * 24`, -16) as
+  `r_lava`, `r_superlava`, `r_gren`, `r_multirock` or `r_plasma`, over the plain weapon
+  there; an active weapon equal to none of them draws none.
+- **HUD-5.2** In place of the sigils, bits 29 and 30 (`RIT_SHIELD` and `RIT_ANTIGRAV`) draw
+  `r_shield1` and `r_agrav1` at (`288 + i * 16`, -16), each while it is held.
+- **HUD-5.3** The armour picture is `sb_armor3`, `sb_armor2` or `sb_armor1` by the first of
+  `RIT_ARMOR3`, `RIT_ARMOR2`, `RIT_ARMOR1` set. The ammo icon is the first set of
+  `RIT_SHELLS` (`sb_shells`), `RIT_NAILS` (`sb_nails`), `RIT_ROCKETS` (`sb_rocket`),
+  `RIT_CELLS` (`sb_cells`), `RIT_LAVA_NAILS` (`r_ammolava`), `RIT_PLASMA_AMMO`
+  (`r_ammomulti`) and `RIT_MULTI_ROCKETS` (`r_ammoplasma`): `Sbar_Init` loads `rsb_ammo` as
+  lava, multi, plasma and `Sbar_Draw` indexes it as lava, plasma, multi, so the plasma's and
+  the multi-rockets' pictures are swapped, as Ironwail's `sbar.c` still draws them.
+- **HUD-5.4** With more than one client and `teamplay` above 3 and below 7, the face is
+  replaced: `r_teambord` at (112, 0), then the viewer's (`cl.viewentity - 1`) shirt and
+  trousers rows (`Sbar_ColorForMap` of HUD-1.5) as fills 22 by 9 at (113, 3) and (113, 12)
+  on the bar, then the viewer's frags as `%3i` at x 109, 116 and 123, y 3, through
+  `Sbar_DrawCharacter`. When the shirt's colour is 8 (row 0) each character but a space is
+  drawn as `18 + c - '0'` in the small yellow digits, so a `-` is character 15; otherwise
+  all three are drawn as they are, spaces too. `teamplay` is the server's variable, which
+  the client reads as id's single process does.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `RIT_SHELLS` .. `RIT_CELLS` | 128, 256, 512, 1024 | `quakedef.h` |
+| `RIT_LAVA_NAILGUN` | 4096 | `quakedef.h` |
+| `RIT_ARMOR1` .. `RIT_ARMOR3` | `1 << 23` .. `1 << 25` | `quakedef.h` |
+| `RIT_LAVA_NAILS`, `RIT_PLASMA_AMMO`, `RIT_MULTI_ROCKETS` | `1 << 26`, `1 << 27`, `1 << 28` | `quakedef.h` |
+| `RIT_SHIELD`, `RIT_ANTIGRAV` | `1 << 29`, `1 << 30` | `quakedef.h` |

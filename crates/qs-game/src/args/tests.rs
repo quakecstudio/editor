@@ -208,3 +208,44 @@ fn the_local_players_are_one_to_four() {
     let room = parse(&["--players", "2", "-listen", "2"]).unwrap();
     assert!(room.check_players(room.maxplayers()).is_ok());
 }
+
+// spec CLIENT-3.4: -hipnotic and -rogue, or a game directory named hipnotic, quoth or rogue
+// in any letter case, choose the mission pack's client and server; any other name is id's
+#[test]
+fn a_mission_pack_directory_chooses_its_game() {
+    use qs_client::Game;
+    use qs_sim::GameKind;
+    let game = |words: &[&str]| parse(words).unwrap().mission_pack();
+    for name in [
+        "hipnotic", "HIPNOTIC", "Hipnotic", "hIpNoTiC", "quoth", "Quoth",
+    ] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Hipnotic, "{name}");
+        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
+    }
+    for name in ["rogue", "ROGUE", "Rogue"] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Rogue, "{name}");
+        assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
+    }
+    for name in ["id1", "mymod", "hipnotic2", "hip", "rogues", "ad"] {
+        let chosen = game(&["-game", name]);
+        assert_eq!(chosen, Game::Standard, "{name}");
+        assert_eq!(chosen.server(), GameKind::Standard, "{name}");
+    }
+    assert_eq!(game(&[]), Game::Standard);
+    assert_eq!(game(&["--hipnotic"]), Game::Hipnotic);
+    assert_eq!(game(&["--rogue"]), Game::Rogue);
+    assert_eq!(game(&["--rogue", "--hipnotic"]), Game::HipnoticRogue);
+    assert_eq!(
+        game(&["-game", "rogue", "-game", "hipnotic"]),
+        Game::HipnoticRogue
+    );
+    assert_eq!(game(&["--hipnotic", "-game", "hipnotic"]), Game::Hipnotic);
+    // A mod over a mission pack keeps the pack's game, as each -game adds its directory.
+    assert_eq!(game(&["-game", "rogue", "-game", "mymod"]), Game::Rogue);
+    assert_eq!(
+        game(&["-game", "mymod", "-game", "Hipnotic"]),
+        Game::Hipnotic
+    );
+}
