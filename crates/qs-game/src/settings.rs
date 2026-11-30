@@ -3,7 +3,7 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::ViewSettings;
+use qs_client::{CenterWrap, ViewSettings};
 use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
@@ -24,6 +24,8 @@ pub(crate) struct HostSettings {
     pub(crate) music: f32,
     /// The later engines' drawing settings (CON-7.6).
     pub(crate) drawing: DrawingSettings,
+    /// How a centre print is kept, the rerelease's `scr_usekfont` (RRE-5.2).
+    pub(crate) center_wrap: CenterWrap,
 }
 
 /// The later engines' drawing settings as the host reads them each frame (CON-7.6): Ironwail's
@@ -91,6 +93,7 @@ impl HostSettings {
             volume: setting("volume"),
             music: setting("bgmvolume"),
             drawing,
+            center_wrap: CenterWrap::from_setting(setting("scr_usekfont")),
         }
     }
 }

@@ -14,7 +14,8 @@ them (NET), so the client knows exactly what id's client knows.
 - **Spec sections:** CLIENT-1 to CLIENT-10 of [`client.md`](../../docs/spec/engine/client.md),
   PART-1 to PART-3 of [`particles.md`](../../docs/spec/engine/particles.md) and VIEW-1 to
   VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), and the rerelease's
-  `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5); CON-1 to CON-5 of
+  `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5) and its wrapped centre
+  prints (RRE-5.2 to RRE-5.4, `word_wrap`); CON-1 to CON-5 of
   [`console.md`](../../docs/spec/engine/console.md) and MENU-1 to MENU-5 of
   [`menu.md`](../../docs/spec/engine/menu.md).
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
@@ -22,8 +23,8 @@ them (NET), so the client knows exactly what id's client knows.
   (the readers), `console.c`, `keys.c` and `menu.c`, and `gl_rlight.c` (`R_LightPoint`,
   REND-4.10: the light at a point of a lit map, here so the layers below the renderer can
   say how dark a place is); and sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`:
-  `Quake/cl_parse.c` (the lerp flags), `cl_demo.c` (demos, CLIENT-10), `console.c` (`Con_DrawConsole`, CON-5) and `r_alias.c` (`R_SetupAliasFrame`,
-  `R_SetupEntityTransform`), under ADR-0018. Each file's header lists its functions.
+  `Quake/cl_parse.c` (the lerp flags), `cl_demo.c` (demos, CLIENT-10), `console.c` (`Con_DrawConsole`, CON-5), `r_alias.c` (`R_SetupAliasFrame`,
+  `R_SetupEntityTransform`) and `common.c` (`COM_WordWrap`, RRE-5.4), under ADR-0018. Each file's header lists its functions.
 - **Shipped:** yes.
 
 ## Public shape

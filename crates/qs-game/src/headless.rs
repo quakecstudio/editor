@@ -620,6 +620,7 @@ impl Headless {
             self.mesh.look,
         );
         self.client.set_view_settings(read.view);
+        self.client.set_center_wrap(read.center_wrap);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
     }

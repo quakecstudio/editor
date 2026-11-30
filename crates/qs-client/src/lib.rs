@@ -6,7 +6,8 @@
 //!
 //! Implements `docs/spec/engine/client.md` CLIENT-1 to CLIENT-7,
 //! `docs/spec/engine/particles.md` PART-1 to PART-3 and `docs/spec/engine/view.md` VIEW-1
-//! to VIEW-4.
+//! to VIEW-4, and the rerelease's wrapped centre prints, `docs/spec/engine/rerelease.md`
+//! RRE-5.2 to RRE-5.4 (`word_wrap`).
 
 mod client;
 mod console;
@@ -23,6 +24,7 @@ mod scene;
 #[cfg(test)]
 mod tests;
 mod view;
+mod word_wrap;
 
 pub use client::{
     CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP, CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT,
@@ -42,10 +44,10 @@ pub use console::{
 };
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
-    Anchor, CenterMode, CenterPrint, HUD_CENTER_LINE_LENGTH, HUD_CENTER_MAX, HUD_CENTERTIME,
-    HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH,
-    HUD_NUM_WIDTH, HUD_PRINTSPEED, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Placed,
-    color_for_map, sort_frags,
+    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_CENTER_MAX,
+    HUD_CENTERTIME, HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR,
+    HUD_LOW_HEALTH, HUD_NUM_WIDTH, HUD_PRINTSPEED, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem,
+    Placed, RRE_CENTER_WRAP_COLUMNS, color_for_map, sort_frags,
 };
 pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{

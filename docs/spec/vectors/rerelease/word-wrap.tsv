@@ -1,0 +1,34 @@
+empty	40	1024		
+short	40	1024	You got the shells	You got the shells
+exactly-40	40	1024	aaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb	aaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb
+41-one-space	40	1024	aaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbb	aaaaaaaaaaaaaaaaaaaa \nbbbbbbbbbbbbbbbbbbbb
+long-sentence	40	1024	the quick brown fox jumps over the lazy dog and keeps on running far away	the quick brown fox jumps over the lazy \ndog and keeps on running far away
+no-wrap-cols-0	0	1024	the quick brown fox jumps over the lazy dog and keeps on running far away	the quick brown fox jumps over the lazy dog and keeps on running far away
+no-wrap-cols-negative	-1	1024	the quick brown fox jumps over the lazy dog and keeps on running far away	the quick brown fox jumps over the lazy dog and keeps on running far away
+word-longer-than-line	40	1024	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx tail	xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxx tail
+word-of-exactly-40	40	1024	yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy tail	yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\ntail
+word-80	40	1024	zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz	zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+kept-newlines	40	1024	first line\nsecond line that is long enough to wrap past forty columns\nthird	first line\nsecond line that is long enough to wrap \npast forty columns\nthird
+newline-at-40	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbb
+newline-at-39	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbb
+blank-lines	40	1024	one\n\ntwo	one\n\ntwo
+trailing-newline	40	1024	one\n	one
+space-at-40	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+two-spaces-at-wrap	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  bbbbbbbbbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  \nbbbbbbbbbb
+many-spaces	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa                    bbbbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa          \n         bbbbb
+leading-spaces	40	1024	   lead then words that go on and on past the forty column limit ok	   lead then words that go on and on \npast the forty column limit ok
+tab-is-space	40	1024	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t\nbbbbbbbbbb
+high-bytes	40	1024	\xd9ou got \xe1 key and a long run of words after it for a wrap here	\xd9ou got \xe1 key and a long run of words \nafter it for a wrap here
+space-then-long-word	40	1024	go wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww	go wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\nwwwwwwww
+cols-1	1	1024	ab cd	a\nb\nc\nd
+cols-5	5	1024	hello world foo	hello\nworld\nfoo
+dst-1	40	1	abc	
+dst-2	40	2	abc def	a
+dst-0	40	0	abc	
+dst-cut-mid-line	40	10	hello world again	hello wor
+dst-cut-at-break	40	42	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb c	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab
+dst-cut-newline-edge	40	41	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+dst-cut-newline-edge-2	40	43	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nb
+plain-copy-cut	0	6	abcdefgh	abcde
+full-1024	40	1024	word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word	word word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word \nword word word word word word word word
+mg3-style	40	1024	The Machine stirs. Gather the four runes of the old ones and bring them to the gate before it wakes.	The Machine stirs. Gather the four runes\nof the old ones and bring them to the \ngate before it wakes.

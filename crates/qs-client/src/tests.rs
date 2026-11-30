@@ -2528,7 +2528,10 @@ fn colour_shifts_and_the_blend() {
     );
 }
 
-use crate::{Anchor, CenterMode, CenterPrint, HudInput, HudItem, Placed, Score, sort_frags};
+use crate::{
+    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem, Placed,
+    RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
+};
 
 fn hud_input<'a>(
     stats: &'a [i32; 32],
@@ -3028,6 +3031,65 @@ fn the_intermission_overlay() {
         matches!(&overlay[0].item, HudItem::Lmp { path, x: None, y: 16 } if path == "gfx/finale.lmp")
     );
     assert_eq!(crate::color_for_map(0x90), 0x98);
+}
+
+// spec RRE-5.2: with scr_usekfont set a centre print is kept wrapped at 40 columns, its
+// added lines counted and drawn as lines; a text already kept stays as it was, and with the
+// setting back at 0 the next is kept as it came
+#[test]
+fn a_centre_print_wraps_while_the_font_setting_is_set() {
+    let text = b"The Machine stirs. Gather the four runes of the old ones and bring them here.";
+    let mut center = CenterPrint::default();
+    center.set(text, 1.0);
+    assert_eq!(center.lines(), 1);
+    let unwrapped = center.draw(0.1, 1.1, CenterMode::Timed, 640, 480);
+    assert_eq!(unwrapped.len(), HUD_CENTER_LINE_LENGTH, "one line, cut");
+
+    center.set_wrap(CenterWrap::Kfont);
+    assert_eq!(center.lines(), 1, "the text kept is not wrapped again");
+    center.set(text, 1.0);
+    assert_eq!(center.lines(), 2);
+    let items = center.draw(0.1, 1.1, CenterMode::Timed, 640, 480);
+    // "The Machine stirs. Gather the four runes" is 40 columns; the space after it is used up.
+    let second = b"of the old ones and bring them here.";
+    assert_eq!(second.len(), 36);
+    assert_eq!(items.len(), RRE_CENTER_WRAP_COLUMNS + second.len());
+    assert_eq!(
+        items[RRE_CENTER_WRAP_COLUMNS],
+        HudItem::Char {
+            // (640 - 8 * 36) / 2
+            x: 176,
+            y: 168 + 8,
+            ch: b'o'
+        }
+    );
+
+    // The 1024 bytes hold the wrapped text: 1023 bytes at most.
+    // Eight words and their spaces fill a line: 40 bytes and a newline, 24 times, then 39.
+    center.set(&b"word ".repeat(400), 1.0);
+    assert_eq!(center.lines(), 25);
+    let mut long = CenterPrint::default();
+    long.set_wrap(CenterWrap::Kfont);
+    long.set(&[b'x'; 2000], 1.0);
+    assert_eq!(
+        long.lines(),
+        25,
+        "24 lines of 40 and their newlines, then 39 bytes"
+    );
+
+    center.set_wrap(CenterWrap::Off);
+    center.set(text, 1.0);
+    assert_eq!(center.lines(), 1);
+}
+
+// spec RRE-5.2: the setting is C's truth of the value
+#[test]
+fn any_value_but_zero_sets_the_font_setting() {
+    assert_eq!(CenterWrap::from_setting(0.0), CenterWrap::Off);
+    assert_eq!(CenterWrap::from_setting(-0.0), CenterWrap::Off);
+    for value in [1.0, -1.0, 0.25, f32::NAN] {
+        assert_eq!(CenterWrap::from_setting(value), CenterWrap::Kfont);
+    }
 }
 
 // spec HUD-3.1: a centre print keeps at most 1023 bytes, resets its time and counts lines

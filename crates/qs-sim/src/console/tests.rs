@@ -698,3 +698,18 @@ fn the_later_engines_settings_are_registered() {
     assert!(!text.contains("r_litwater"));
     assert_eq!(run.world.complete("gl_z").as_deref(), Some("gl_zfix"));
 }
+
+// spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc
+// sets it and never written to a configuration
+#[test]
+fn the_font_setting_is_registered_and_not_archived() {
+    let mut run = connected();
+    assert_eq!(run.world.setting("scr_usekfont"), Some(0.0));
+    console(
+        &mut run,
+        "// opt into unicode font rendering\nscr_usekfont 1\n",
+    );
+    assert_eq!(run.world.setting("scr_usekfont"), Some(1.0));
+    assert!(!run.world.archived_settings().contains("scr_usekfont"));
+    assert_eq!(run.world.complete("scr_u").as_deref(), Some("scr_usekfont"));
+}

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use qs_client::ViewSettings;
+use qs_client::{CenterWrap, ViewSettings};
 use qs_render::Look;
 
 use super::HostSettings;
@@ -105,6 +105,29 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
         (0.0, 0.0, 0.0)
     );
     assert_eq!((none.volume, none.music), (0.0, 0.0));
+}
+
+// spec RRE-5.2: scr_usekfont at any value but 0 wraps the centre prints the client keeps;
+// at 0, or with no such setting, it does not; it changes nothing else the host reads
+#[test]
+fn the_font_setting_wraps_centre_prints() {
+    let base = read(&[], Look::QuakeSpasm);
+    assert_eq!(base.center_wrap, CenterWrap::Off);
+    assert_eq!(
+        read(&[("scr_usekfont", 0.0)], Look::QuakeSpasm).center_wrap,
+        CenterWrap::Off
+    );
+    for value in [1.0, -1.0, 0.5] {
+        let wrapped = read(&[("scr_usekfont", value)], Look::QuakeSpasm);
+        assert_eq!(wrapped.center_wrap, CenterWrap::Kfont, "{value}");
+        assert_eq!(
+            HostSettings {
+                center_wrap: CenterWrap::Off,
+                ..wrapped
+            },
+            base
+        );
+    }
 }
 
 // spec CON-7.6: the later engines' drawing settings reach the frame: r_lerplightstyles 0 holds,

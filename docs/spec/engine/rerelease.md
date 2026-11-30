@@ -191,3 +191,56 @@ it loads the progs. The preview host runs the rerelease's progs as QuakeSpasm do
   the run error `unimplemented builtin`. The preview host puts 79 to 92 in its table only for
   a progs RRE-4.1 changed, so another progs keeps id's 79 builtins (LIMIT-5.1) and its
   `BadBuiltin` past them.
+
+## RRE-5 The font setting and wrapped centre prints
+
+**Source:** `Quake/gl_screen.c`, `scr_usekfont`, `SCR_CenterPrint`, `SCR_Init`;
+`Quake/common.c`, `COM_WordLength`, `COM_AdvanceLineWrapped`, `COM_WordWrap`;
+`Quake/q_ctype.h`, `q_isspace`.
+
+The rerelease draws its text in a font of its own, and its strings are written for it: a
+centre print is one long line the rerelease's engine breaks, where id's QuakeC broke its own
+with `\n`. The rerelease's `quake.rc` says so to an engine that reads it: in the 2026
+update's `id1/pak0.pak` and `hipnotic/pak0.pak` (GOG's Quake Enhanced, read on 2026-11-30)
+it has the lines "`// opt into unicode font rendering`" and "`scr_usekfont 1`". QuakeSpasm has
+no such font; it reads the setting in one place, to wrap a centre print. Test vectors:
+[`../vectors/rerelease/README.md`](../vectors/rerelease/README.md).
+
+### Behaviour
+
+- **RRE-5.1** `scr_usekfont` is a setting declared "`cvar_t scr_usekfont = {"scr_usekfont",
+  "0", CVAR_NONE}; // 2021 re-release`" and registered by `SCR_Init`: 0 by default and not
+  archived, so it is in no configuration `Cvar_WriteVariables` writes (INPUT-4.1). In the
+  preview host it is in the one table with the client's others (CON-7.1), so the console, the
+  `quake.rc` a windowed host runs (INPUT-3.7) and the progs' `cvar` read and set it.
+- **RRE-5.2** `SCR_CenterPrint (str)` keeps the text with "`COM_WordWrap(scr_centerstring,
+  str, sizeof(scr_centerstring), scr_usekfont.value ? 40 : 0);`", where `scr_centerstring` is
+  1024 bytes: with the setting at 0 the copy of HUD-3.1, and at any other value wrapped at
+  `RRE_CENTER_WRAP_COLUMNS` (40) columns, as the setting is when the text is printed. The
+  lines of HUD-3.1 are then counted in the text as kept, so a wrapped text has its added
+  lines among them. The preview host reads the setting each frame with the others of CON-7.4.
+- **RRE-5.3** `COM_AdvanceLineWrapped (&text, maxchars)` takes one line from the head of a
+  text, going through at most `maxchars` bytes: a newline ends the line and is used up with
+  it. At the first byte of a word (a byte that is not a space, at the head or after a space)
+  the word's length is taken, the bytes to the next space or the end (`COM_WordLength`): a
+  word longer than `maxchars` ends the line at `maxchars` bytes from its head, in the word
+  ("`*text += maxchars; return maxchars;`", whatever came before the word on the line); one
+  that would end past `maxchars` ends the line before it, the space before it kept on the
+  line; one that fits is taken whole. A line that runs to `maxchars` or the text's end also
+  uses up one space after it, when there is one ("`*text += i + (q_isspace (str[i]) ? 1 :
+  0);`"). A space is `q_isspace`'s: a space, a tab, a newline, a carriage return, a form feed
+  or a vertical tab.
+- **RRE-5.4** `COM_WordWrap (dst, src, dstsize, maxcols)` with `maxcols` at or below 0 is
+  `q_strlcpy (dst, src, dstsize)`: at most `dstsize - 1` bytes and a zero. Otherwise a
+  `dstsize` of 0 leaves `dst` alone, and the rest keeps `dstsize - 1` bytes of room: while
+  text is left, the line RRE-5.3 takes is copied, cut to the room left ("`len = q_min (len,
+  remaining);`"), and a newline follows it when text is still left and "`ofs + 1 <
+  dstsize`", `dstsize` being the room. So the lines stop being told apart one byte before the
+  room runs out, and the text read past the room is dropped. A zero ends it.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `RRE_CENTER_WRAP_COLUMNS` | 40 | `gl_screen.c`, `SCR_CenterPrint` |
+| `RRE_CENTER_SIZE` | 1024 | `gl_screen.c`, `char scr_centerstring[1024];` |
