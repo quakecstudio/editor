@@ -3689,3 +3689,43 @@ groups:
     - cargo nextest run -p qc-progs -p qc-vm -p qs-sim -p qs-tests
     - cargo xtask sim-diff <route> --map demo1
     - cargo xtask ci
+  - key: L-92
+    title: Support Team Fortress
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: L
+    reqs:
+    - COMP-8
+    - ENG-2
+    - ENG-15
+    - FND-1
+    - FND-9
+    depends: []
+    summary: |
+      Asked for by Justin on 2026-11-29: add Team Fortress, the QuakeC mod of 1996 to 1998 by Robin Walker, John Cook and Ian Caughley, to the conformance corpus, and port what the preview host needs to play it. This is the Quake mod; Team Fortress Classic and Team Fortress 2 are C++ on Valve's engines, and the Source 1 SDK's license forbids porting from it.
+      Where the source is, read on 2026-11-29: Jason2Brownlee/TeamFortressQuakeArchive at `97307db624a2de22845bf7f84ef8f75496bc6f5a` holds every known release as a zip under `bin/`. `tf25src.zip` (sha256 `ddfd8fed...8f0226`) is version 2.5, the last source its authors released; `tf282Bsrc.zip` (`b6b3de22...fc9e7b86`) is 2.82 and `tf_29src_alt.zip` (`43c84cbb...f481ff`) is 2.9, and the archive's `tf_29src.txt` says of 2.9 "This archive never saw an official release". `tf29qw.zip` (`85b24b67...94e4d`) is the 2.9 release itself: two `qwprogs.dat`, both header version 6 and CRC 54730, and no `progs.dat`.
+      The license, from `README.TXT` in `tf29qw.zip`: "Authors may use this code for the basis of other freeware quakec code, but not for any for-profit code" and "You may distribute this patch in any electronic format as long as this textfile remains unmodified and all of the files in the archive are present, and as long as no charge is made for it." That cannot be combined with GPL-3.0-or-later, so every entry is `fetch-at-test`: fetched by checksum, never committed, and nothing is ported from it. The 2.9 source zip carries no license file of its own. The manifest's sources are repositories whose codebases are directories, so a codebase inside a zip needs the manifest to say so, as `[[asset]]` does for a release archive.
+      How it builds: 2.5 and 2.82 go through PreQCC, a preprocessor shipped in the zip as `PREQCC.EXE`, from `PREPROGS.SRC` (`#pragma PROGS_DAT`, `#includelist`, `#ifdef`, and values such as `#OFF`); `OPTIONS.QC` chooses the build with `QUAKE_WORLD`, `NET_SERVER` and `COOP_MODE`, which the readme calls LAN TF, Internet TF, QuakeWorld TF and LAN QuakeWorld TF, "produced from the same source code". The 2.9 source has no `OPTIONS.QC`: its `MAKEFILE` runs each file through `gcc -E -P -nostdinc -imacros defs.h`, and it builds `qwprogs.dat` only.
+      What the engine lacks: the QuakeWorld builds are for id's QuakeWorld server, whose `QW/server/progdefs.h` has `PROGHEADER_CRC 54730` where WinQuake's has 5927, the only one qc-progs accepts (PROGS-3.2), and whose builtins run past WinQuake's (`logfrag` #79, `infokey` #80, `stof` #81, `multicast` #82 in the 2.9 `DEFS.QC`). `QW/` is in id-Software/Quake at the commit docs/porting.md already pins, under the same GPL header, so no new upstream is needed; docs/porting.md says "WinQuake wins over QuakeWorld", so QuakeWorld goes in as a second game definition beside Quake's, not as a change to it. The first deliverable is the inventory of what `QW/server` and `QW/client` do that WinQuake does not, written from that source; nothing here lists the differences from memory. The LAN and Internet builds of 2.5 and 2.82 are plain `progs.dat` and may run on the engine as it is: that is checked first. Team Fortress is a team game, so playing it rests on the multiplayer work (L-84 to L-88).
+    deliverable:
+    - 'corpus/manifest.toml and corpus/README.md: Team Fortress 2.5, 2.82 and 2.9 as `fetch-at-test` codebases read from the archive''s zips at the pinned commit, each zip and license file pinned by SHA-256; `cargo xtask corpus` fetches a codebase from a zip'
+    - 'crates/qc-preproc and qc-project: the PreQCC project of 2.5 and 2.82 (`PREPROGS.SRC`, its directives and `OPTIONS.QC`) and the 2.9 tree build with no outside preprocessor, each of the four builds chosen by its defines'
+    - 'docs/spec/: an inventory of what id''s QuakeWorld does that WinQuake does not (progs header and system definitions, builtins, server physics and player movement, the protocol, serverinfo and userinfo, spectators), each difference a statement citing `QW/` at the pinned commit'
+    - 'crates/qc-progs, qc-vm, qc-edict, qc-builtins: QuakeWorld''s progs, system definitions and builtins behind a game definition, with the Quake path unchanged'
+    - 'crates/qs-sim, qs-game and apps/quakec-engine: the QuakeWorld server''s simulation and what the client needs to play it, behind the same game definition'
+    - 'docs/compatibility.md: Team Fortress''s rows; docs/scope.md: what is supported for QuakeWorld as it then stands'
+    acceptance:
+    - '`cargo xtask corpus verify` passes with the Team Fortress entries, and no file of Team Fortress is tracked in the repository'
+    - 'Each of the four builds of 2.82 and the QuakeWorld build of 2.9 compiles with our compiler from the files as shipped, and each matches the oracle compiler''s output on the same preprocessed source, or each difference is a listed divergence'
+    - 'A test: the `qwprogs.dat` files of `tf29qw.zip` load under the QuakeWorld game definition, and a progs with CRC 54730 is still refused under Quake''s'
+    - 'Each statement of the inventory has a citing test, and docs/spec/coverage-baseline.tsv does not grow'
+    - 'The server simulation matches id''s QuakeWorld server frame by frame on a recorded route, or each difference is a listed divergence with its spec statement'
+    - 'Recorded result: in the preview host, a Team Fortress map (`2fort4` of the 2.8 release, from a copy the tester supplies) is started with the QuakeWorld build of 2.9, a class is chosen on each team, a flag is captured and the score changes'
+    - 'Every differential and corpus run for Quake gives the result it gave before'
+    verify:
+    - cargo xtask corpus verify --online
+    - cargo xtask codegen-corpus <team fortress>
+    - cargo nextest run -p qc-progs -p qc-vm -p qs-sim -p qs-tests
+    - cargo xtask ci
