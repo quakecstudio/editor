@@ -198,6 +198,39 @@ fn the_build_gets_each_project_module() {
     assert_eq!(module.input.compiled.len(), 2);
 }
 
+// spec PRJ-2.13: the host answers the open project's base, as its project file reads when it
+// is read again: none for a project file that names none, a bare project, no project and a
+// project file that no longer reads
+#[test]
+fn the_host_answers_the_projects_base() {
+    const BUILT_ON: &[(&str, &str)] = &[(
+        "quakec.toml",
+        "[project]\nbase = \"mg3\"\n\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )];
+    let mut built_on = host(&ProjectSpec {
+        extra: BUILT_ON,
+        ..ProjectSpec::default()
+    });
+    assert_eq!(built_on.project_base(), Some("mg3"));
+    assert_eq!(host(&ProjectSpec::default()).project_base(), None, "bare");
+    let nothing = AnalysisHost::new(MemoryLoader::new(), Config::default());
+    assert_eq!(nothing.project_base(), None);
+
+    // The project file as it is typed: another base, none, then one that does not read.
+    let edit = |host: &mut AnalysisHost<MemoryLoader>, project: &str| {
+        let text = format!("{project}[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n");
+        host.set_overlay(&path("quakec.toml"), text.as_bytes())
+    };
+    edit(&mut built_on, "[project]\nbase = \"rogue\"\n\n").unwrap();
+    assert_eq!(built_on.project_base(), Some("rogue"));
+    edit(&mut built_on, "").unwrap();
+    assert_eq!(built_on.project_base(), None);
+    edit(&mut built_on, "[project]\nbase = \"mg1\"\n\n").unwrap();
+    assert_eq!(built_on.project_base(), Some("mg1"));
+    assert!(edit(&mut built_on, "[project]\nbase = \"id1\"\n\n").is_err());
+    assert_eq!(built_on.project_base(), None);
+}
+
 // spec PRJ-2.8: the editor's dialect reads a project with no `quakec.toml`; a project file's
 // dialect, vanilla when it names none, wins over it
 #[test]
