@@ -3926,3 +3926,73 @@ groups:
     - 'Each row with the verdict "agrees with id" names the existing test that pins it'
     verify:
     - cargo xtask ci
+  - key: L-101
+    title: Play the mission packs with their own status bar and weapons
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:feature
+    size: M
+    reqs:
+    - ENG-15
+    - ENG-2
+    depends: []
+    summary: |
+      Found on 2026-11-30 doing L-95, which lets a project be built on `hipnotic` or `rogue` and played over it. The preview host never plays a mission pack as one: every client it makes is `Client::new(qs_client::Game::Standard)` (`crates/qs-game/src/load.rs`, `seats.rs`, `demos.rs`), so the weapon a mission pack's server sends as a bit number (`Game::MissionPack`, CLIENT-3.2) is read as an item bit, and `crates/qs-client/src/hud.rs` has none of the two packs' status bars, which HUD-1 describes only in passing ("Rogue's items read its `RIT_` bits and its own pictures instead"). The server's side has `GameKind::MissionPack` and nothing in `qs-game` chooses it either.
+      What chooses it in the engines, read the same day: QuakeSpasm's and Ironwail's `Quake/common.c` test `COM_CheckParm ("-rogue")` and `COM_CheckParm ("-hipnotic")`; Ironwail's `COM_AddGameDirectory` also sets the two from the directory's name, "quakespasm enables mission pack flags automatically, so e.g. -game rogue works without breaking the hud" (`Quake/common.c`, andrei-drexler/ironwail@`08d578136ff43d7d1ef38e636dfbfd3e844be7cd`). With L-95 a mission pack reaches the host as a `-game` of its name, so the second is the one that matters.
+    deliverable:
+    - 'docs/spec/engine/hud.md and client.md: the mission packs'' status bars (`Sbar_Draw`''s `hipnotic` and `rogue` branches, their pictures and item bits) and what chooses the game, each a statement citing id''s `sbar.c` and `common.c` and Ironwail''s `COM_AddGameDirectory`'
+    - 'crates/qs-game: the game chosen from `-rogue`, `-hipnotic` and a game directory of either name, given to the server and to every client it makes'
+    - 'crates/qs-client: the two status bars'
+    acceptance:
+    - 'Each new statement has a citing test'
+    - 'A test: with a game directory named `hipnotic`, in any letter case, the client and the server are the mission pack''s, and with any other name id''s'
+    - 'Recorded result: `cargo xtask view-diff` or a headless screenshot of each pack''s start map shows its status bar, compared with id''s engine started with the pack''s option'
+    verify:
+    - cargo nextest run -p qs-client -p qs-game -p qs-tests
+    - cargo xtask ci
+  - key: L-102
+    title: Offer the add-ons' starters in the New Project dialog
+    labels:
+    - L7-ui
+    - area:editor
+    - type:feature
+    size: S
+    reqs:
+    - QA-12
+    depends: []
+    summary: |
+      Found on 2026-11-30 doing L-95, which added starters for the rerelease's five add-ons (`hipnotic`, `rogue`, `mg1`, `mg3`, `ctf`) to `quakec-ide new` and `project.new`. The New Project dialog (`apps/desktop/src/new_project.rs`, L-28) still asks one question with two answers, the original game or the rerelease, and was left as it is: it was designed to ask once in plain words, and seven radio buttons are not that. How the add-ons are offered there (a second question only for the rerelease, a list under it, or not at all) is a design to show against the mockups in docs/design/ before it is built.
+    deliverable:
+    - 'docs/design/: the dialog with the add-ons offered, the screen and its exact text'
+    - 'apps/desktop/src/new_project.rs and its strings: the dialog as designed, only the add-ons the game found on this machine has being offered'
+    acceptance:
+    - 'A test of the dialog: each add-on''s starter can be chosen and is the one made; an add-on the install lacks is not offered'
+    - 'The design is linked from the PR and matches what is drawn'
+    verify:
+    - cargo nextest run -p quakec-studio
+    - cargo xtask ci
+  - key: L-103
+    title: A headless screenshot draws the centre print left of centre
+    labels:
+    - L4-bridges
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-12
+    - ENG-15
+    depends: []
+    summary: |
+      Seen on 2026-11-30 doing L-95: the screenshot `scenario.run` takes of a scenario on `mg3`'s start map, the player standing in the easy-skill trigger, shows the centre print "Pass into the maw for EASY" starting near x 115 of 1280, where the status bar below it is centred. HUD-3.2 centres each line, `x = (width - 8 * length) / 2`. The cause was not found. One reading that fits the numbers: 26 characters centred in a width of 320 start at x 56, which is 112 at the picture's scale of 2, so the client may have laid the text out for 320 before the offscreen frame set its screen (`crates/qs-game/src/headless.rs` sets `play.screen` and the client's screen when the frame is drawn, after the messages were read). That is a guess to check, not a finding. Whether the window draws it centred was not looked at.
+    environment: |
+      macOS, branch feat/1179-rerelease-2026-update, `quakec-ide mcp --game <GOG Quake Enhanced with the 2026 update>`, `scenario.run` of a scenario with `start -416 1390 100 90`, 12 frames and `screenshot`, on a project made from the `mg3` starter
+    deliverable:
+    - 'The cause, found in `crates/qs-game/src/headless.rs`, `crates/qs-client/src/hud.rs` or `crates/qs-render/src/play.rs`'
+    - 'The fix where the rule is, and a test that a centre print in a headless screenshot is centred as HUD-3.2 says'
+    acceptance:
+    - 'A test fails before the fix and passes after it, citing HUD-3.2'
+    - 'The scenario above gives a screenshot with the centre print centred, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-game -p qs-client -p qs-render
+    - cargo xtask ci
