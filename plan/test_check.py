@@ -225,8 +225,8 @@ class ScopeRule(unittest.TestCase):
         self.assertEqual(len(check.check_scope(issues)), 1)
 
     def test_new_later_issue_flagged(self):
-        issues = copy.deepcopy(self.issues) + [{"key": "L-99", "milestone": "LATER"}]
-        self.assertTrue(any(e.startswith("L-99:") for e in check.check_scope(issues)))
+        issues = copy.deepcopy(self.issues) + [{"key": "L-UNLINKED", "milestone": "LATER"}]
+        self.assertTrue(any(e.startswith("L-UNLINKED:") for e in check.check_scope(issues)))
 
     def test_missing_scope_file(self):
         errors = check.check_scope(self.issues, Path("/nonexistent/scope.md"))
