@@ -156,14 +156,18 @@ fn version() {
     );
 }
 
-// spec MDL-1.1: each of the header's three scales is read from its own word
+// spec MDL-1.1: each float of the header's vectors is read from its own word
 #[test]
 fn each_scale_is_its_own() {
     let spec = MdlSpec {
         scale: Some([1.0, 2.0, 3.0]),
         ..MdlSpec::default()
     };
-    assert_eq!(read(&spec).unwrap().header.scale, [1.0, 2.0, 3.0]);
+    let header = read(&spec).unwrap().header;
+    assert_eq!(header.scale, [1.0, 2.0, 3.0]);
+    // The fixture's origin and eye, each read from its own three words.
+    assert_eq!(header.scale_origin, [-8.0, -8.0, -8.0]);
+    assert_eq!(header.eye_position, [0.0, 0.0, 22.0]);
 }
 
 // spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices

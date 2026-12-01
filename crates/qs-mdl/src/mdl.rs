@@ -656,23 +656,13 @@ impl<'a> Mdl<'a> {
         if version != MDL_VERSION {
             return Err(MdlError::WrongVersion { version });
         }
+        // A vector's three floats, from its first word on.
+        let vector = |first: usize| [float(first), float(first + 1), float(first + 2)];
         let header = MdlHeader {
-            scale: [
-                float(header_word::SCALE),
-                float(header_word::SCALE + 1),
-                float(header_word::SCALE + 2),
-            ],
-            scale_origin: [
-                float(header_word::SCALE_ORIGIN),
-                float(header_word::SCALE_ORIGIN + 1),
-                float(header_word::SCALE_ORIGIN + 2),
-            ],
+            scale: vector(header_word::SCALE),
+            scale_origin: vector(header_word::SCALE_ORIGIN),
             bounding_radius: float(header_word::BOUNDING_RADIUS),
-            eye_position: [
-                float(header_word::EYE_POSITION),
-                float(header_word::EYE_POSITION + 1),
-                float(header_word::EYE_POSITION + 2),
-            ],
+            eye_position: vector(header_word::EYE_POSITION),
             numskins: word(header_word::NUMSKINS),
             skinwidth: word(header_word::SKINWIDTH),
             skinheight: word(header_word::SKINHEIGHT),
