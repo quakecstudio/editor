@@ -137,6 +137,41 @@ fn deathmatch_and_unknown_commands_change_nothing() {
     );
 }
 
+// spec PHYS-11.6: give is read by its first character, and `give all` gives nothing, id's
+// Host_Give_f having no case for `a`: nor does it send an impulse, as vkQuake's does
+#[test]
+fn give_all_gives_nothing() {
+    let mut run = player(
+        &ledge(),
+        "setorigin(self, '0 0 200'); self.items = 0;",
+        "",
+        "",
+    );
+    run.world.client_command(crate::ClientId::FIRST, "give all");
+    run.frames(1, FRAME).unwrap();
+    let w = &run.world;
+    assert_eq!(w.float(P, "items"), 0.0);
+    assert_eq!(w.float(P, "health"), 100.0);
+    assert_eq!(w.float(P, "ammo_shells"), 0.0);
+    assert_eq!(w.float(P, "impulse"), 0.0);
+}
+
+// spec PHYS-8.2: a client in noclip moves by frametime * velocity and writes nothing else of its
+// own: its oldorigin stays as QuakeC left it
+#[test]
+fn a_noclip_client_keeps_its_oldorigin() {
+    let mut run = player(
+        &ledge(),
+        "setorigin(self, '0 0 200'); self.movetype = 8; self.oldorigin = '1 2 3';",
+        "self.velocity = '100 0 0';",
+        "",
+    );
+    let before = run.world.vector(P, "origin")[0];
+    run.frames(3, FRAME).unwrap();
+    assert!(run.world.vector(P, "origin")[0] > before, "it moved");
+    assert_eq!(run.world.vector(P, "oldorigin"), [1.0, 2.0, 3.0]);
+}
+
 // spec PHYS-11.6: give sets ammunition and health to the number and adds a weapon by digit
 #[test]
 fn give_gives() {

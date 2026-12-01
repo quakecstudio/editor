@@ -621,6 +621,7 @@ fn crate_obj(textured: bool) -> String {
 // spec MDL-9.1, MDL-9.3: an .obj with texture vertices is imported as a model that keeps
 // them, on the PNG given as its skin, scaled and with y made up; the model loads, has the
 // file's one pose, and is where the file's positions are
+// spec BUDGET-4.4: the import answers the budget of the model it wrote, as model.budget does
 #[test]
 fn an_obj_is_imported_with_its_own_skin() {
     let (root, mut session) = project("import-obj", &[]);
@@ -647,6 +648,11 @@ fn an_obj_is_imported_with_its_own_skin() {
     assert_eq!(made["skin_size"], json!([8, 4]));
     assert_eq!(made["triangles"], 12);
     assert_eq!(made["frame_line"], "base");
+    let budget = session
+        .execute("model.budget", json!({ "path": path }))
+        .unwrap();
+    assert_eq!(made["budget"], budget);
+    assert_eq!(budget["engines"][0]["engine"], "vanilla");
     let model = read(&path);
     assert_eq!(model.skins, [ModelSkin::Single((32..64).collect())]);
     // With y up, the file's z of 0 to 1 is Quake's x of -32 to 0, and its y is z.

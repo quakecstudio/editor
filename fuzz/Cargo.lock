@@ -316,6 +316,7 @@ dependencies = [
  "qc-sema",
  "qc-syntax",
  "qs-bsp",
+ "qs-mdl",
  "schemars",
  "serde",
 ]

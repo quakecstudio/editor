@@ -84,6 +84,16 @@ pub enum QuickFix {
         /// Its new origin.
         origin: [f64; 3],
     },
+    /// Set a key of an entity to a value, such as the world's `message`, the level's title
+    /// (L-99).
+    SetKey {
+        /// The entity.
+        entity: EntityIndex,
+        /// The key.
+        key: String,
+        /// Its value.
+        value: String,
+    },
 }
 
 /// One issue of the open map.
@@ -407,6 +417,13 @@ impl MapDocument {
                 let set = self
                     .entity_mut(*entity)?
                     .set(b"origin", origin_text(*origin).as_bytes());
+                set.map_err(|error| self.map_error(error))?;
+                Ok(Some(*entity))
+            }
+            QuickFix::SetKey { entity, key, value } => {
+                let set = self
+                    .entity_mut(*entity)?
+                    .set(key.as_bytes(), value.as_bytes());
                 set.map_err(|error| self.map_error(error))?;
                 Ok(Some(*entity))
             }

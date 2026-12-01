@@ -156,6 +156,58 @@ fn version() {
     );
 }
 
+// spec MDL-1.1: each float of the header's vectors is read from its own word
+#[test]
+fn each_scale_is_its_own() {
+    let spec = MdlSpec {
+        scale: Some([1.0, 2.0, 3.0]),
+        ..MdlSpec::default()
+    };
+    let header = read(&spec).unwrap().header;
+    assert_eq!(header.scale, [1.0, 2.0, 3.0]);
+    // The fixture's origin and eye, each read from its own three words.
+    assert_eq!(header.scale_origin, [-8.0, -8.0, -8.0]);
+    assert_eq!(header.eye_position, [0.0, 0.0, 22.0]);
+}
+
+// spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices
+// are read, and every other check stays
+#[test]
+fn a_read_without_ids_limits_keeps_the_others() {
+    let unchecked = |spec: &MdlSpec| {
+        let bytes: &'static [u8] = Vec::leak(spec.build());
+        Mdl::read_with(bytes, IdLimits::Unchecked)
+    };
+    let tall = MdlSpec {
+        skinheight: 481,
+        counting_skin: true,
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&tall), Err(MdlError::SkinTooTall));
+    assert_eq!(unchecked(&tall).unwrap().header.skinheight, 481);
+    assert_eq!(read(&with_verts(2001)), Err(MdlError::TooManyVertices));
+    assert_eq!(unchecked(&with_verts(2001)).unwrap().header.numverts, 2001);
+    let none = MdlSpec {
+        numverts: Some(0),
+        numtris: Some(0),
+        ..MdlSpec::default()
+    };
+    assert_eq!(unchecked(&none), Err(MdlError::NoVertices));
+    let narrow = MdlSpec {
+        skinwidth: 6,
+        numskins: Some(0),
+        ..MdlSpec::default()
+    };
+    assert_eq!(unchecked(&narrow), Err(MdlError::SkinWidth));
+    assert_eq!(IdLimits::default(), IdLimits::Checked);
+    // A count with no file behind it fails on the bytes it lacks, never allocated first.
+    let huge = MdlSpec {
+        numverts: Some(i32::MAX),
+        ..MdlSpec::default()
+    };
+    assert!(matches!(unchecked(&huge), Err(MdlError::Truncated { .. })));
+}
+
 // spec MDL-1.4: the header checks and their order.
 #[test]
 fn header_checks() {

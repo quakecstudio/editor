@@ -214,3 +214,30 @@ is Rogue's as CLIENT-3.4 chooses it.
 | `RIT_ARMOR1` .. `RIT_ARMOR3` | `1 << 23` .. `1 << 25` | `quakedef.h` |
 | `RIT_LAVA_NAILS`, `RIT_PLASMA_AMMO`, `RIT_MULTI_ROCKETS` | `1 << 26`, `1 << 27`, `1 << 28` | `quakedef.h` |
 | `RIT_SHIELD`, `RIT_ANTIGRAV` | `1 << 29`, `1 << 30` | `quakedef.h` |
+
+## HUD-6 What the screen draws
+
+**Source:** `WinQuake/screen.c`, `SCR_UpdateScreen`, `SCR_CheckDrawCenterString`,
+`SCR_DrawCenterString`, `SCR_BeginLoadingPlaque`.
+
+### Behaviour
+
+- **HUD-6.1** After the view, `SCR_UpdateScreen` draws the 2D layer by one branch of
+  "`else if (cl.intermission == 1 && key_dest == key_game) { Sbar_IntermissionOverlay (); }
+  else if (cl.intermission == 2 && key_dest == key_game) { Sbar_FinaleOverlay ();
+  SCR_CheckDrawCenterString (); } else if (cl.intermission == 3 && key_dest == key_game) {
+  SCR_CheckDrawCenterString (); } else { ... SCR_CheckDrawCenterString (); Sbar_Draw (); ...
+  }`", after the modal dialog's (MENU-3.2) and the loading plaque's branches. So with the
+  game's keys the level's end draws its overlay (HUD-2.3) and no centre print, the finale
+  its picture and the centre print, a cutscene the centre print alone, and any other frame
+  the centre print and the bar; with the keys the console's or the menu's, the last branch
+  is taken whatever the intermission, and `SCR_CheckDrawCenterString` returns before
+  drawing ("`if (key_dest != key_game) return;`"), so the bar is drawn and no centre print.
+  The level's end does not take `frametime` off the centre print's time (HUD-3.2), which
+  no frame can see: the typed-out print of an intermission does not read that time, and the
+  level's end lasts until the next level loads, when `SCR_BeginLoadingPlaque` sets
+  "`scr_centertime_off = 0;`". So the time is taken off every frame here.
+- **HUD-6.2** The centre print is laid out on the screen it is drawn on, as
+  `SCR_DrawCenterString` reads it as it draws: "`y = vid.height*0.35;`" and
+  "`x = (vid.width - l*8)/2;`". A centre print read while the screen had another size is
+  placed on the screen of the frame that draws it.

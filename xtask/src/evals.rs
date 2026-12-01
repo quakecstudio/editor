@@ -194,10 +194,23 @@ struct Task {
 /// The name a task's scenario takes in the project, and the test filter that finds it.
 const SCENARIO: &str = "eval-success";
 
-/// What the agent works on in an eval: the workbench and the preview, as the window has them.
-struct Context {
+/// What the agent works on in an eval, and what a corpus check that runs the map commands needs:
+/// the workbench and the preview, as the window has them.
+pub(crate) struct Context {
     workbench: Workbench<FsLoader>,
     preview: Preview,
+}
+
+impl Context {
+    /// A workbench with no project and a preview of the game at `game`, when one is given.
+    pub(crate) fn new(game: Option<&Path>) -> Self {
+        let mut preview = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
+        preview.game = game.map(Path::to_path_buf);
+        Self {
+            workbench: Workbench::new(FsLoader, Config::default()),
+            preview: Preview::new(preview),
+        }
+    }
 }
 
 impl qs_map_edit::HasMap for Context {
@@ -392,15 +405,7 @@ fn session(dir: &Path, game: &Path) -> Result<Session<Context>, String> {
     let mut registry = Registry::new();
     qs_workbench::register(&mut registry).map_err(|e| e.to_string())?;
     qs_workbench::register_preview(&mut registry).map_err(|e| e.to_string())?;
-    let mut preview = PreviewConfig::from_env(std::env::current_exe().unwrap_or_default());
-    preview.game = Some(game.to_path_buf());
-    let mut session = Session::new(
-        Context {
-            workbench: Workbench::new(FsLoader, Config::default()),
-            preview: Preview::new(preview),
-        },
-        registry,
-    );
+    let mut session = Session::new(Context::new(Some(game)), registry);
     session
         .execute(OPEN_PROJECT, json!({ "path": dir }))
         .map_err(|e| e.to_string())?;

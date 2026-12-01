@@ -145,6 +145,7 @@ map.unlink_group
 map.unlock_all
 map.unstage
 model.add_frames
+model.budget
 model.copy_from_game
 model.export_skin
 model.import

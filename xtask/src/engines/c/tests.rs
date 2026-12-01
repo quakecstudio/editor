@@ -73,6 +73,7 @@ fn pin(path: &str, tables: Vec<Table>) -> Pin {
         license: "GPL-2.0-or-later".to_owned(),
         license_file: "LICENSE.txt".to_owned(),
         license_sha256: "0".repeat(64),
+        release: None,
         tables,
     }
 }

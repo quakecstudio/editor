@@ -35,3 +35,16 @@ regenerates this list on every release; `corpus/compatibility.toml` records the 
 | CRMod 7 (`crmod7`) | GPL-3.0-only | `progs`: compiles, 222550 statements<br>`csprogs`: compiles, 2095 statements | Compared in the nightly differential, held to its accepted 87.7% of statements reached, below DIFF-12.5's 90% (accepted in #661): its match, team and client paths want a connected client and a running match the scenarios do not set up. |  |
 | Starts with a Bang (sm231 progs) (`swab`) | GPL-2.0-or-later | `progs`: compiles, 45189 statements<br>`csprogs`: compiles, 3073 statements | Matches the reference compiler's program in the nightly differential, at DIFF-12.5's bar. |  |
 | Xonotic QuakeC (`xonotic`) | GPL-3.0-or-later | `server`: does not compile: Dialect(Gmqcc)<br>`client`: does not compile: Dialect(Gmqcc)<br>`menu`: does not compile: Dialect(Gmqcc) | Not compared: written for GMQCC and DarkPlaces. The language model reads and resolves GMQCC (#186); the compiler does not compile it. |  |
+
+## Engines that differ from id's
+
+The preview host follows id's engine (ADR-0005). These engines do otherwise on purpose, so a mod
+that relies on one of them behaves differently in the preview than in that engine. `corpus/compatibility.toml`
+records them, each from the document that found it.
+
+| Engine | What it does | What id's engine does | Found in |
+| --- | --- | --- | --- |
+| vkQuake 1.37.0 | Keeps an entity that rides a pusher carried between moves, and adopts the ground state QuakeC gives it (`sv_gameplayfix_elevators`, 3 by default). | Moves what stands on the pusher each time it moves and keeps nothing between moves (PHYS-3.3). | [docs/spikes/vkquake-1.37-physics.md](spikes/vkquake-1.37-physics.md) |
+| vkQuake 1.37.0 | Gives an alias model its real bounds on `setmodel` (`sv_gameplayfix_setmodelrealbox`, 1 by default). | Gives every alias model the box '-16 -16 -16' to '16 16 16' (BUILTIN-9.4). | [docs/spikes/vkquake-1.37-physics.md](spikes/vkquake-1.37-physics.md) |
+| vkQuake 1.37.0 | `give all` runs the mod's own impulse 9. | `give all` does nothing: `give` has no `all` (PHYS-11.6). | [docs/spikes/vkquake-1.37-physics.md](spikes/vkquake-1.37-physics.md) |
+| QuakeSpasm 0.97.0 | A pusher keeps its own `solid`, and pushes nothing unless it is `SOLID_BSP`, `SOLID_BBOX` or `SOLID_SLIDEBOX`. | A pusher is `SOLID_BSP` after each push, whatever it was (PHYS-3.4). | [docs/spikes/vkquake-1.37-physics.md](spikes/vkquake-1.37-physics.md) |
