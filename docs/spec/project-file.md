@@ -155,14 +155,16 @@ command = "+hook"
   reads them, was chosen by Justin on 2026-11-30.
 - **PRJ-2.15** `title` is the mod's name as the engines' Mods menu shows it, written to
   `descript.ion` (MODF-1). It is a string that is not blank (not only white space) and holds no
-  line break, since an engine reads the file's first line; any other value is an error. A
+  control character, since an engine reads the file's first line as a C string, so a line break
+  or a NUL would end it; any other value is an error. A
   project without `title`, and a bare project, has none.
 - **PRJ-2.16** Zero or more `[[action]]` tables each declare one of the mod's actions for the
   engines' key setup menu, written to `bindlist.lst` (MODF-2) in the order declared: `label`, a
   required string, names it; exactly one of `impulse`, a whole number from 1 to 255 (the client
   sends `in_impulse` as one byte, and 0 is none), and `command`, a string, says what the key
   does, `impulse N` being the command `impulse N`. The label and the command are not empty and
-  hold no `"` or line break, since each is written as one quoted token; the command is not `-`,
+  hold no `"` and no control character, a line break or a NUL among them, since each is written
+  as one quoted token on one line of a C string; the command is not `-`,
   which marks a separator; and the line `"command" "label"` with its newline is shorter than the
   1024 bytes QSS reads a line into (`char line[1024]`, `fgets(line, sizeof(line), file)` in
   `M_Keys_Populate`). An error names the table's line. A bare project has no actions.

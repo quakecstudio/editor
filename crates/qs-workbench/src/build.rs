@@ -83,7 +83,7 @@ impl<L: Loader> Workbench<L> {
         for module in self.host.project_modules() {
             let kind = module.kind;
             let one = build_module(module)?;
-            if kind == ModuleKind::Ssqc && one.built && server.is_none() {
+            if kind == ModuleKind::Ssqc && server.is_none() {
                 server = Some(built.len());
             }
             built.push(one);
@@ -92,10 +92,10 @@ impl<L: Loader> Workbench<L> {
         Ok(built)
     }
 
-    /// Writes the mod's `descript.ion` and `bindlist.lst` into its folder of the build output,
-    /// removing those the project gives nothing for (MODF-3.1), and adds to the module at
-    /// `server` in `built`, the server program written, the warning of each action whose
-    /// impulse it never tests (MODF-3.3).
+    /// Writes the mod's `descript.ion` and `bindlist.lst` beside its server program, the
+    /// module at `server` in `built`, removing those the project gives nothing for (MODF-3.1);
+    /// and, when that program was written, adds to it the warning of each action whose impulse
+    /// it never tests (MODF-3.3).
     fn write_mod_files(
         &self,
         built: &mut [ModuleBuilt],
@@ -103,20 +103,24 @@ impl<L: Loader> Workbench<L> {
     ) -> Result<(), WorkbenchError> {
         let files = self.host.project_mod_files();
         let texts = ModFileTexts(files);
-        if let Some(folder) = &files.folder {
-            texts.write(folder)?;
-        }
-        let (Some(module), Some(manifest)) =
-            (server.and_then(|i| built.get_mut(i)), &files.manifest)
-        else {
+        let Some(module) = server.and_then(|i| built.get_mut(i)) else {
             return Ok(());
         };
-        let (Ok(progs), Ok(text)) = (std::fs::read(&module.output), std::fs::read(manifest)) else {
+        if let Some(folder) = module.output.parent() {
+            texts.write(folder)?;
+        }
+        let Some(manifest) = &files.manifest else {
+            return Ok(());
+        };
+        if !module.built {
+            return Ok(());
+        }
+        let Ok(progs) = std::fs::read(&module.output) else {
             return Ok(());
         };
         module
             .problems
-            .extend(texts.untested(&progs, manifest, &text));
+            .extend(texts.untested(&progs, manifest, &files.manifest_text));
         Ok(())
     }
 

@@ -136,7 +136,8 @@ pub enum ActionFault {
     ImpulseRange(i64),
     /// Its `label` or `command` is empty.
     Empty,
-    /// Its `label` or `command` holds a `"` or a line break, which a quoted token cannot.
+    /// Its `label` or `command` holds a `"` or a control character, a line break or a NUL
+    /// among them, which a quoted token on one line of a C string cannot.
     Unquotable,
     /// Its `command` is `-`, which marks a separator.
     Separator,
@@ -152,7 +153,7 @@ impl fmt::Display for ActionFault {
             Self::ImpulseRange(value) => write!(f, "impulse {value} is not 1 to 255"),
             Self::Empty => f.write_str("its label or command is empty"),
             Self::Unquotable => {
-                f.write_str("its label or command holds a double quote or a line break")
+                f.write_str("its label or command holds a double quote or a control character")
             }
             Self::Separator => f.write_str("its command is \"-\", which marks a separator"),
             Self::TooLong => write!(
@@ -183,7 +184,7 @@ impl Action {
         }
         if [&label, &command]
             .iter()
-            .any(|text| text.contains(['"', '\n', '\r']))
+            .any(|text| text.contains('"') || text.contains(char::is_control))
         {
             return Err(fault(ActionFault::Unquotable));
         }
@@ -273,7 +274,8 @@ pub enum ManifestError {
     },
     /// Two tasks have this name, or a task's name is empty (PRJ-2.10).
     BadTaskName(String),
-    /// The title is blank or holds a line break (PRJ-2.15).
+    /// The title is blank or holds a control character, a line break or a NUL among them
+    /// (PRJ-2.15).
     BadTitle(String),
     /// The `[[action]]` table on this 1-based line is refused (PRJ-2.16).
     BadAction {
@@ -312,7 +314,7 @@ impl fmt::Display for ManifestError {
             Self::BadTaskName(name) if name.is_empty() => f.write_str("a task has no name"),
             Self::BadTaskName(name) => write!(f, "task name {name:?} is used twice"),
             Self::BadTitle(title) => {
-                write!(f, "title {title:?} is blank or holds a line break")
+                write!(f, "title {title:?} is blank or holds a control character")
             }
             Self::BadAction { line, fault } => write!(f, "line {line}: [[action]]: {fault}"),
         }
@@ -345,7 +347,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
         message: e.message().to_owned(),
     })?;
     if let Some(title) = &manifest.project.title
-        && (title.trim().is_empty() || title.contains(['\n', '\r']))
+        && (title.trim().is_empty() || title.contains(char::is_control))
     {
         return Err(ManifestError::BadTitle(title.clone()));
     }

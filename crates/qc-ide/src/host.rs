@@ -225,11 +225,11 @@ pub struct AnalysisHost<L> {
 /// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModFiles {
-    /// The mod's folder of the build output, `build/<mod>` (ADR-0008, MODF-3.1); none with no
-    /// project.
-    pub folder: Option<PathBuf>,
     /// The project's `quakec.toml`; none for a bare project.
     pub manifest: Option<PathBuf>,
+    /// Its text as the project was read from it, the editor's when the file is open, which
+    /// the actions' lines count in.
+    pub manifest_text: Vec<u8>,
     /// The mod's name in the engines' Mods menu (PRJ-2.15).
     pub title: Option<String>,
     /// The mod's actions for the engines' key setup menu, in the order declared (PRJ-2.16).
@@ -325,7 +325,16 @@ impl<L: Loader> AnalysisHost<L> {
                     inner: &mut self.loader,
                 };
                 match qc_project::open_dir(&mut loader, &root) {
-                    Ok(project) => Ok(Some(project)),
+                    // The project file's text as the project was read from it, the editor's
+                    // when it is open, which its actions' lines count in.
+                    Ok(project) => {
+                        let text = project
+                            .manifest
+                            .as_ref()
+                            .and_then(|manifest| loader.load(manifest).ok())
+                            .unwrap_or_default();
+                        Ok(Some((project, text)))
+                    }
                     Err(ProjectError::NoProject { .. }) => Ok(None),
                     Err(err) => Err(err),
                 }
@@ -337,11 +346,11 @@ impl<L: Loader> AnalysisHost<L> {
         }
         let mut old = std::mem::take(&mut self.modules);
         let result = match opened {
-            Ok(Some(project)) => {
+            Ok(Some((project, manifest_text))) => {
                 self.add_project(&project, &mut old);
                 self.mod_files = ModFiles {
-                    folder: Some(project.root.join("build").join(&project.mod_name)),
                     manifest: project.manifest,
+                    manifest_text,
                     title: project.title,
                     actions: project.actions,
                 };

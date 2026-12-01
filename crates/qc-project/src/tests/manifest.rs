@@ -570,8 +570,8 @@ fn a_module_whose_src_is_missing_is_the_manifests_error() {
 
 const FILES: &[(&str, &str)] = &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")];
 
-// spec PRJ-2.15: title is the mod's name, none when absent; a blank title or one with a line
-// break is an error
+// spec PRJ-2.15: title is the mod's name, none when absent; a blank title or one with a control
+// character, a line break or a NUL among them, is an error
 #[test]
 fn the_title_is_read_and_checked() {
     let project = open_manifest(ONE_MODULE, FILES).unwrap();
@@ -589,6 +589,12 @@ fn the_title_is_read_and_checked() {
             "{title:?}"
         );
     }
+    assert_eq!(
+        manifest_error(&format!(
+            "[project]\ntitle = \"\\u0000Copper\"\n{ONE_MODULE}"
+        )),
+        ManifestError::BadTitle("\u{0}Copper".to_owned())
+    );
 }
 
 // spec PRJ-2.16: [[action]] tables are the mod's actions in order, each a label and an impulse
@@ -659,6 +665,8 @@ fn a_bad_action_is_an_error_naming_its_line() {
         "label = \"a\\nb\"\nimpulse = 1\n",
         "label = \"a\"\ncommand = 'x\"y'\n",
         "label = \"a\"\ncommand = \"x\\ry\"\n",
+        "label = \"a\\u0000\"\nimpulse = 1\n",
+        "label = \"a\"\ncommand = \"x\\ty\"\n",
     ] {
         assert_eq!(action(body), at(ActionFault::Unquotable), "{body}");
     }

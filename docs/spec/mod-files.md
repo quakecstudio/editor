@@ -80,22 +80,32 @@ mod-defined actions to the key bindings menu (from Ironwail)"). Implemented by `
 ### Behaviour
 
 - **MODF-3.1** `project.build` writes `descript.ion` when the project has a `title`, and
-  `bindlist.lst` when it has one or more actions, into the mod's folder of the build output,
-  `build/<mod>/`, where its programs go. A file the project gives nothing for is not written,
+  `bindlist.lst` when it has one or more actions, into the folder its server program is written
+  to, `build/<mod>/` unless the module sets its own `output` (PRJ-3.2), which is the folder Play
+  runs and the export packs. A file the project gives nothing for is not written,
   and one left there by an earlier build is removed, so the folder never holds a stale file.
 - **MODF-3.2** `project.export` packs each of the two files the build output holds into the
   mod's folder of the zip, beside the programs, and neither when the project gives nothing
   for them.
 - **MODF-3.3** After a build whose server program was written, an action whose impulse no
-  QuakeC of the project tests is a warning on its `[[action]]` table's line of `quakec.toml`:
-  a key bound to it sends an impulse the mod does nothing with. An impulse is tested when, in
-  some function of the server program, a value read from the `impulse` field is compared with
-  it (`EQ_F`), or lies between a lower bound (`GE` or `GT`) and an upper bound (`LE` or `LT`)
-  that function compares such a value with, as id's `ImpulseCommands` tests `if
-  (self.impulse >= 1 && self.impulse <= 8)`; or it is a `CASE`, or within a `CASERANGE`, of a
-  `SWITCH_F` on such a value. The program is read whatever its header CRC, which a mod's own
-  system definitions change (PROGS-15.8). A program with no `impulse` field tests none. This is the
-  project's own reading of the program, not an engine's rule: no engine checks it.
+  QuakeC of the project tests is a warning on its `[[action]]` table's line of `quakec.toml`,
+  counted in the text the project was read from: a key bound to it sends an impulse the mod
+  does nothing with. Each function of the program is read in statement order, following the
+  globals that hold a value of the `impulse` field: a `LOAD_F` of the field makes its result
+  one; a plain store (`STORE_*`) of one makes its destination one, and of anything else
+  makes it not; any other statement that writes a global makes it not; and a call passing
+  one as an argument makes the callee's parameter one on entry, followed from call to call
+  until nothing changes. An impulse is tested when such a value is compared equal or not
+  equal to it (`EQ_F`, `NE_F`); when it lies between a lower bound (`GE` or `GT`) and an
+  upper bound (`LE` or `LT`) one function compares such a value with, on either side of the
+  comparison, as id's `ImpulseCommands` tests `if (self.impulse >= 1 && self.impulse <= 8)`;
+  or when it is a `CASE`, or within a `CASERANGE`, of the case table a `SWITCH_F` on such a
+  value jumps to. The other side of a comparison counts only when it is a constant: a global
+  past the reserved ones (`RESERVED_OFS`, 28) that no statement writes and no call passes a
+  parameter in. A value of the field compared with anything else may test any impulse, so
+  then nothing is warned of. The program is read whatever its header CRC, which a mod's own
+  system definitions change (PROGS-15.8). A program with no `impulse` field tests none. This
+  is the project's own reading of the program, not an engine's rule: no engine checks it.
 
 ### Constants
 

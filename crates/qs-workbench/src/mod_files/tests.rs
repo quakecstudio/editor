@@ -32,8 +32,8 @@ fn impulse(value: i64) -> Binding {
 /// What a project file gives: the ordinary case has a title and two actions.
 fn given() -> ModFiles {
     ModFiles {
-        folder: None,
         manifest: None,
+        manifest_text: Vec::new(),
         title: Some("Copper".to_owned()),
         actions: vec![
             action("Grappling hook", impulse(22)),
@@ -162,18 +162,86 @@ fn the_files_read_back_to_the_title_and_the_actions() {
     assert_eq!(ironwail_added(&partial), None);
 }
 
-/// A project on disk for test `name`: `toml`'s `[project]` and `[[action]]` around one server
-/// module of `world`; its directory.
-fn project(name: &str, toml: &str, world: &str) -> PathBuf {
-    let root = std::env::temp_dir()
-        .join(format!("qs-modfiles-{name}-{}", std::process::id()))
-        .join("modded");
-    let _gone = std::fs::remove_dir_all(root.parent().unwrap());
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("quakec.toml"), toml).unwrap();
-    std::fs::write(root.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
-    std::fs::write(root.join("world.qc"), world).unwrap();
-    root
+/// A project on disk to build: the ordinary case is a vanilla project with a title and one
+/// command action over a server program of nothing but `worldspawn`.
+struct ProjectSpec {
+    /// The test's own name, which names its folder.
+    name: &'static str,
+    /// The `[project]` table's keys.
+    project: &'static str,
+    /// A `[[module]]` table's `output` line, when it sets one.
+    output: &'static str,
+    /// The actions' impulses, each an `[[action]]` labelled `I<impulse>`, after a command
+    /// action.
+    impulses: Vec<i64>,
+    /// The server program's QuakeC.
+    world: &'static str,
+}
+
+impl Default for ProjectSpec {
+    fn default() -> Self {
+        Self {
+            name: "plain",
+            project: "title = \"Copper\"\n",
+            output: "",
+            impulses: Vec::new(),
+            world: "void() worldspawn = {};\n",
+        }
+    }
+}
+
+impl ProjectSpec {
+    /// Its `quakec.toml`.
+    fn toml(&self) -> String {
+        let mut toml = format!(
+            "[project]\n{}\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{}\n\
+             [[action]]\nlabel = \"Dash\"\ncommand = \"+dash\"\n",
+            self.project, self.output
+        );
+        for value in &self.impulses {
+            let _infallible = write!(
+                toml,
+                "\n[[action]]\nlabel = \"I{value}\"\nimpulse = {value}\n"
+            );
+        }
+        toml
+    }
+
+    /// Writes it under a folder of its own; the project's directory.
+    fn write(&self) -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!("qs-modfiles-{}-{}", self.name, std::process::id()))
+            .join("modded");
+        let _gone = std::fs::remove_dir_all(root.parent().unwrap());
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("quakec.toml"), self.toml()).unwrap();
+        std::fs::write(root.join("progs.src"), "progs.dat\nworld.qc\n").unwrap();
+        std::fs::write(root.join("world.qc"), self.world).unwrap();
+        root
+    }
+
+    /// The labels of the actions the build warns of, its server module built.
+    fn untested(&self) -> Vec<String> {
+        let built = build(&self.write());
+        assert!(built[0].built, "{:?}", built[0].problems);
+        built[0]
+            .problems
+            .iter()
+            .filter(|problem| problem.code == "impulse")
+            .map(|problem| {
+                assert_eq!(problem.gravity, Gravity::Warning);
+                assert!(
+                    problem
+                        .place
+                        .as_ref()
+                        .unwrap()
+                        .path
+                        .ends_with("quakec.toml")
+                );
+                problem.message.split('"').nth(1).unwrap().to_owned()
+            })
+            .collect()
+    }
 }
 
 /// Builds the project at `root`; what each module did.
@@ -183,18 +251,18 @@ fn build(root: &Path) -> Vec<ModuleBuilt> {
     workbench.build().unwrap()
 }
 
-const MODULE: &str = "\n[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
-const WORLD: &str = "void() worldspawn = {};\n";
+/// The program's start: the entity `self` and the `impulse` field.
+const DEFS: &str = "entity self;\n.float impulse;\n.float health;\n";
 
-// spec MODF-3.1: the build writes descript.ion and bindlist.lst into build/<mod>/ when the
-// project gives them, and removes one an earlier build left when it no longer does
+// spec MODF-3.1: the build writes descript.ion and bindlist.lst beside the server program when
+// the project gives them, and removes one an earlier build left when it no longer does
 #[test]
 fn the_build_writes_the_files_and_removes_stale_ones() {
-    let toml = format!(
-        "[project]\ntitle = \"Copper\"\n{MODULE}\n[[action]]\nlabel = \"Dash\"\n\
-         command = \"+dash\"\n"
-    );
-    let root = project("write", &toml, WORLD);
+    let spec = ProjectSpec {
+        name: "write",
+        ..ProjectSpec::default()
+    };
+    let root = spec.write();
     assert!(build(&root).iter().all(|module| module.built));
     let folder = root.join("build").join("modded");
     assert_eq!(
@@ -206,78 +274,131 @@ fn the_build_writes_the_files_and_removes_stale_ones() {
             .unwrap()
             .ends_with("\"+dash\" \"Dash\"\n")
     );
-    std::fs::write(root.join("quakec.toml"), MODULE).unwrap();
+    std::fs::write(
+        root.join("quakec.toml"),
+        "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n",
+    )
+    .unwrap();
     build(&root);
     assert!(!folder.join(DESCRIPT_ION).exists());
     assert!(!folder.join(BINDLIST).exists());
     assert!(folder.join("progs.dat").exists());
 }
 
-/// The impulse warnings of building `world` with actions of `impulses`, a command action too,
-/// under the project table `project`.
-fn untested(project_table: &str, world: &str, impulses: &[i64]) -> Vec<String> {
-    let mut toml = format!("{project_table}{MODULE}");
-    for value in impulses {
-        let _infallible = write!(
-            toml,
-            "
-[[action]]
-label = \"I{value}\"
-impulse = {value}
-"
-        );
+// spec MODF-3.1: a server module with its own output gets the files beside its program, the
+// folder Play runs
+#[test]
+fn the_files_go_beside_a_program_with_its_own_output() {
+    let root = ProjectSpec {
+        name: "output",
+        output: "output = \"build/custom/progs.dat\"",
+        ..ProjectSpec::default()
     }
-    toml.push_str("\n[[action]]\nlabel = \"Cmd\"\ncommand = \"+dash\"\n");
-    let root = project("untested", &toml, world);
-    let built = build(&root);
-    assert!(built[0].built, "{:?}", built[0].problems);
-    built[0]
-        .problems
-        .iter()
-        .filter(|problem| problem.code == "impulse")
-        .map(|problem| {
-            assert_eq!(problem.gravity, Gravity::Warning);
-            let place = problem.place.as_ref().unwrap();
-            assert!(place.path.ends_with("quakec.toml"));
-            problem.message.clone()
-        })
-        .collect()
+    .write();
+    build(&root);
+    assert!(root.join("build/custom").join(DESCRIPT_ION).exists());
+    assert!(!root.join("build/modded").join(DESCRIPT_ION).exists());
 }
 
-// spec MODF-3.3: an action whose impulse the server program never compares a read impulse with,
-// directly or inside a range one function bounds it to, is a warning on its table's line; a
-// command action is never one
+// spec MODF-3.3: an impulse compared equal or not equal to a read impulse, or inside a range one
+// function bounds it to on either side, is tested; one only bounded on one side is not, and an
+// action whose impulse nothing tests is a warning on its table's line
 #[test]
 fn an_untested_impulse_is_a_warning() {
     let world = "entity self;\n.float impulse;\n\
                  void() ImpulseCommands = {\n\
                  \tif (self.impulse >= 1 && self.impulse <= 8) self.impulse = 0;\n\
                  \tif (self.impulse == 22) self.impulse = 0;\n\
+                 \tif (self.impulse != 50) return;\n\
                  };\n\
                  void() Between = { if (40 > self.impulse && self.impulse > 30) self.impulse = 0; };\n\
+                 void() Above = { if (self.impulse > 100) self.impulse = 0; };\n\
                  void() worldspawn = {};\n";
-    let found = untested("", world, &[1, 5, 8, 9, 22, 23, 30, 31, 39, 40]);
-    let named: Vec<&str> = found
-        .iter()
-        .map(|message| message.split(" binds ").next().unwrap())
-        .collect();
-    assert_eq!(
-        named,
-        [
-            "action \"I9\"",
-            "action \"I23\"",
-            "action \"I30\"",
-            "action \"I40\""
-        ],
-        "{found:?}"
+    let found = ProjectSpec {
+        name: "untested",
+        impulses: vec![1, 5, 8, 9, 22, 23, 30, 31, 39, 40, 50, 150],
+        world,
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(found, ["I9", "I23", "I30", "I40", "I150"]);
+}
+
+// spec MODF-3.3: a temporary that held a read impulse and then another value tests nothing of
+// the impulse; nor does the case table of a second switch on another value
+#[test]
+fn a_reused_temporary_or_another_switch_tests_nothing() {
+    let reused = format!(
+        "{DEFS}void() f = {{\n\tif (self.impulse == 1) self.impulse = 0;\n\
+         \tif (self.health == 22) self.health = 0;\n}};\nvoid() worldspawn = {{}};\n"
     );
-    // A lower bound alone is no range.
-    let lower_only = "entity self;\n.float impulse;\n\
-                      void() f = { if (self.impulse > 100) self.impulse = 0; };\n\
-                      void() worldspawn = {};\n";
-    assert_eq!(untested("", lower_only, &[150]).len(), 1);
-    // A program with no impulse field tests none.
-    assert_eq!(untested("", WORLD, &[1]).len(), 1);
+    let found = ProjectSpec {
+        name: "reused",
+        impulses: vec![1, 22],
+        world: Box::leak(reused.into_boxed_str()),
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(found, ["I22"]);
+    let switches = format!(
+        "#pragma target fte\n{DEFS}float g;\nvoid() f = {{\n\
+         \tswitch (self.impulse) {{ case 30: g = 1; break; }}\n\
+         \tswitch (self.health) {{ case 60: g = 2; break; }}\n}};\nvoid() worldspawn = {{}};\n"
+    );
+    let found = ProjectSpec {
+        name: "switches",
+        project: "dialect = \"fteqcc\"\ntarget = \"fte\"\n",
+        impulses: vec![30, 60],
+        world: Box::leak(switches.into_boxed_str()),
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(found, ["I60"]);
+}
+
+// spec MODF-3.3: an impulse copied into a local, or passed to a function as an argument, is
+// followed to the comparison that tests it
+#[test]
+fn a_copied_or_passed_impulse_is_followed() {
+    let world = format!(
+        "{DEFS}void(float imp) Admin = {{ if (imp == 22) self.health = 0; }};\n\
+         void() f = {{\n\tlocal float i;\n\ti = self.impulse;\n\
+         \tif (i == 33) self.health = 0;\n\tAdmin(self.impulse);\n}};\n\
+         void() worldspawn = {{}};\n"
+    );
+    let found = ProjectSpec {
+        name: "followed",
+        impulses: vec![22, 33, 44],
+        world: Box::leak(world.into_boxed_str()),
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(found, ["I44"]);
+}
+
+// spec MODF-3.3: a read impulse compared with a value the program changes may test any impulse,
+// so nothing is warned of; a program with no impulse field tests none
+#[test]
+fn a_comparison_it_cannot_read_warns_of_nothing() {
+    let world = format!(
+        "{DEFS}float first_imp;\nvoid() f = {{ if (self.impulse >= first_imp) self.health = 0; }};\n\
+         void() worldspawn = {{ first_imp = 20; }};\n"
+    );
+    let found = ProjectSpec {
+        name: "unknown",
+        impulses: vec![22],
+        world: Box::leak(world.into_boxed_str()),
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert!(found.is_empty(), "{found:?}");
+    let none = ProjectSpec {
+        name: "nofield",
+        impulses: vec![1],
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(none, ["I1"]);
 }
 
 // spec MODF-3.3: a switch on a read impulse tests each case and each case range
@@ -289,11 +410,38 @@ fn a_switch_on_the_impulse_tests_its_cases() {
                  \tcase 30: g = 1; break;\n\
                  \tcase 40 .. 45: g = 2; break;\n\
                  \t}\n};\nvoid() worldspawn = {};\n";
-    let found = untested(
-        "[project]\ndialect = \"fteqcc\"\ntarget = \"fte\"\n",
+    let found = ProjectSpec {
+        name: "switch",
+        project: "dialect = \"fteqcc\"\ntarget = \"fte\"\n",
+        impulses: vec![30, 40, 45, 46],
         world,
-        &[30, 40, 45, 46],
+        ..ProjectSpec::default()
+    }
+    .untested();
+    assert_eq!(found, ["I46"]);
+}
+
+// spec MODF-3.3: the warning is placed on its table's line of the project file as the project
+// read it
+#[test]
+fn the_warning_is_placed_on_the_actions_line() {
+    let spec = ProjectSpec {
+        name: "placed",
+        impulses: vec![7],
+        ..ProjectSpec::default()
+    };
+    let root = spec.write();
+    let built = build(&root);
+    let warning = built[0]
+        .problems
+        .iter()
+        .find(|problem| problem.code == "impulse")
+        .unwrap();
+    let place = warning.place.as_ref().unwrap();
+    let toml = spec.toml();
+    assert_eq!(
+        place.location,
+        crate::Location::of(toml.as_bytes(), place.start)
     );
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("impulse 46"), "{found:?}");
+    assert_eq!(&toml.as_bytes()[place.start..place.end], b"[[action]]");
 }

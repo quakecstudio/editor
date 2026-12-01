@@ -221,21 +221,19 @@ impl<L: qc_project::Loader> Workbench<L> {
         let mod_name = mod_name.ok_or(ExportError::NotBuilt(Vec::new()))?;
         // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote beside
         // its programs, when the project gives them.
-        let files = self.host.project_mod_files();
-        let texts = ModFileTexts(files);
-        if let Some(folder) = &files.folder {
-            for (name, given) in [
-                (DESCRIPT_ION, texts.descript().is_some()),
-                (BINDLIST, texts.bindlist().is_some()),
-            ] {
-                if given {
-                    let from = folder.join(name);
-                    programs.push(Piece {
-                        name: name.to_owned(),
-                        data: read(&from)?,
-                        from,
-                    });
-                }
+        let texts = ModFileTexts(self.host.project_mod_files());
+        let folder = build.join(&mod_name);
+        for (name, given) in [
+            (DESCRIPT_ION, texts.descript().is_some()),
+            (BINDLIST, texts.bindlist().is_some()),
+        ] {
+            if given {
+                let from = folder.join(name);
+                programs.push(Piece {
+                    name: name.to_owned(),
+                    data: read(&from)?,
+                    from,
+                });
             }
         }
         let game = match self.flavour() {
