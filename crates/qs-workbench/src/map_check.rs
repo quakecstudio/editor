@@ -107,25 +107,38 @@ impl<L: crate::Loader> MapProject for Workbench<L> {
             move |text: &[u8]| budget.problems(&BudgetKey::of(text.to_vec(), inputs));
         // L-88: the player starts, for the game chosen.
         let game = self.game();
+        // L-99: Ironwail's map checklist, of the released BSP and the map's sky textures as
+        // they are now.
+        let release = self.release();
         let Ok(schema) = self.entity_schema() else {
-            return Some(Box::new(move |map| {
+            return Some(Box::new(move |map, textures| {
                 let text = map.to_bytes();
                 let mut problems = game.start_problems(map);
                 problems.extend(playable.problems(&text));
                 problems.extend(budget_problems(&text));
+                problems.extend(
+                    release
+                        .iter()
+                        .flat_map(|release| release.problems(map, textures)),
+                );
                 problems
             }));
         };
         // FIRE-5.3: what `map.logic_issues` last found, while the map and the sources are the same.
         let logic = self.logic.clone();
         let sources = self.source_key();
-        Some(Box::new(move |map| {
+        Some(Box::new(move |map, textures| {
             let text = map.to_bytes();
             let mut problems = entity_problems(&schema, map);
             problems.extend(game.start_problems(map));
             problems.extend(logic.problems(&text, sources));
             problems.extend(playable.problems(&text));
             problems.extend(budget_problems(&text));
+            problems.extend(
+                release
+                    .iter()
+                    .flat_map(|release| release.problems(map, textures)),
+            );
             problems
         }))
     }

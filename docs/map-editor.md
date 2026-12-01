@@ -118,6 +118,22 @@ it too.
   and a skill's heading shows the map as that skill spawns it with the view's entity filter:
   every skill in single player, and normal in coop and deathmatch, which is the one the filter
   offers there.
+- **Release checklist (L-99, MAP-36, MAP-39):** `map.issues` makes the checks of Ironwail's
+  "Map checklist", which it prints when a map editor starts it, so they are seen before any
+  engine runs. Each issue says it is Ironwail's checklist that asks for it, since these are its
+  author's judgement of a released map, not id's rules, and quotes the line it comes from. The
+  rules are [`spec/map-release.md`](spec/map-release.md):
+  - the BSP of the map's name beside it, the one `project.export` packs, with no lightmap data
+    (id's engine draws it at full brightness) or no vis data (it draws the whole level from
+    everywhere), the second saying the map leaks when its pointfile is there;
+  - no `info_intermission`, so the level's end views the level from the player's start;
+  - every skill spawning the same entities with nothing setting the skill;
+  - no music track, or one outside 2 to 255; Set sounds to 2 puts it right;
+  - no title in the world's `message`; Set message writes the map's name, to write over;
+  - more than one sky texture, or one a WAD gives as other than 256 by 128.
+
+  The `trigger_changelevel` and the coop and deathmatch starts on Ironwail's list are checked
+  as playability (MAP-36) and the starts below are.
 - **Coop and deathmatch starts (L-88, MAP-39):** `map.issues` checks the player starts for
   the game the run toolbar's play options chose (`preview.set_game`), checked again when the
   choice changes, and the issue browser lists what it finds, each quoting what id1's QuakeC

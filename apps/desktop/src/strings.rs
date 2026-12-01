@@ -3324,6 +3324,7 @@ pub fn fix_label(fix: &QuickFix) -> String {
         QuickFix::MoveTo {
             origin: [x, y, z], ..
         } => format!("Move to ({x} {y} {z})"),
+        QuickFix::SetKey { key, value, .. } => format!("Set {key} to {value}"),
     }
 }
 

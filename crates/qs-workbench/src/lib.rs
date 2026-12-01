@@ -32,6 +32,7 @@ pub mod map_filter;
 pub mod map_logic;
 pub mod map_playable;
 pub mod map_profile;
+mod map_release;
 pub mod map_starts;
 pub mod models;
 pub mod next_edit;

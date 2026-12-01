@@ -84,6 +84,16 @@ pub enum QuickFix {
         /// Its new origin.
         origin: [f64; 3],
     },
+    /// Set a key of an entity to a value, such as the world's `message`, the level's title
+    /// (L-99).
+    SetKey {
+        /// The entity.
+        entity: EntityIndex,
+        /// The key.
+        key: String,
+        /// Its value.
+        value: String,
+    },
 }
 
 /// One issue of the open map.
@@ -410,6 +420,13 @@ impl MapDocument {
                 set.map_err(|error| self.map_error(error))?;
                 Ok(Some(*entity))
             }
+            QuickFix::SetKey { entity, key, value } => {
+                let set = self
+                    .entity_mut(*entity)?
+                    .set(key.as_bytes(), value.as_bytes());
+                set.map_err(|error| self.map_error(error))?;
+                Ok(Some(*entity))
+            }
         }
     }
 
@@ -515,7 +532,7 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
         };
         let mut issues = document.own_issues(&places, textures);
         if let Some(check) = &check {
-            issues.extend(entity_issues(&places, check(document.file())));
+            issues.extend(entity_issues(&places, check(document.file(), &sources)));
         }
         issues.extend(missing);
         Ok(Outcome::outside_history(MapIssues { issues }))

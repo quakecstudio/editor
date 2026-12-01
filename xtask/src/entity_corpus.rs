@@ -39,6 +39,11 @@
 //! fails; a map past id's limits, which that game cannot start, is listed and compared with
 //! nothing. Each map's target line is printed, the record of a run.
 //!
+//! With `--release`, each map's BSP is opened alone and `map.issues` run on it, and the issues
+//! of the release checklist (L-99, RELEASE-1, RELEASE-2) printed for each, the record of a run.
+//! [`CLEAN_MAP`], a LibreQuake level that Ironwail's checklist passes, must have none, or the
+//! check fails.
+//!
 //! The codebases come from `cargo xtask corpus fetch id-1.01 rerelease`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,9 +53,10 @@ use std::path::{Path, PathBuf};
 use qc_entities::{EntitySchema, MapDiagnosticKind};
 
 use crate::codegen_corpus::server_progs;
+use crate::evals::Context;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::MapFile;
-use qs_map_edit::{EntityIndex, MAP_OPEN};
+use qs_map_edit::{EntityIndex, MAP_ISSUES, MAP_OPEN, MapIssues};
 use qs_map_gen::playable::{ExitReach, Ground, Moves, Skill};
 use qs_pak::Pak;
 use qs_workbench::entity_classes::PROJECT_ENTITIES;
@@ -90,6 +96,10 @@ pub(crate) struct Args {
     /// its spawn counts with the game's.
     #[arg(long)]
     budget: bool,
+    /// Also print each map's release checklist issues (`map.issues`), and fail when
+    /// [`CLEAN_MAP`] has any.
+    #[arg(long)]
+    release: bool,
     /// Each codebase directory.
     #[arg(required = true)]
     codebases: Vec<PathBuf>,
@@ -105,7 +115,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
                 let classname = String::from_utf8_lossy(classname).into_owned();
                 used.entry(classname).or_default().insert(label.clone());
             }
-            if args.logic || args.playable || args.balance || args.budget {
+            if args.logic || args.playable || args.balance || args.budget || args.release {
                 compiled.push((label.clone(), bsp));
             }
             maps.push((label, map));
@@ -114,6 +124,9 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let mut ok = true;
     if args.playable {
         check_playable(&compiled)?;
+    }
+    if args.release {
+        ok &= check_release(&compiled)?;
     }
     let corpus = compiled.clone();
     if args.logic {
@@ -697,6 +710,74 @@ fn check_playable(maps: &[(String, Vec<u8>)]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The phrase each issue of the release checklist says, which tells them from `map.issues`'s
+/// others (`qs-workbench`'s `map_release.rs`).
+const CHECKLIST: &str = "Ironwail's map checklist";
+/// A LibreQuake level Ironwail's whole checklist passes: lit and vised, two
+/// `trigger_changelevel`s with their `map`, an intermission camera, entities left out of a
+/// skill, 10 coop and 10 deathmatch starts, music track 9, a title and one sky of 256 by 128.
+const CLEAN_MAP: &str = "lq_e0m2.bsp";
+
+/// Opens each map's BSP alone and prints the release checklist's issues `map.issues` gives
+/// (L-99); fails when [`CLEAN_MAP`] has any or is not among the maps.
+fn check_release(maps: &[(String, Vec<u8>)]) -> Result<bool, String> {
+    let mut registry = qs_commands::Registry::new();
+    register(&mut registry).map_err(|e| e.to_string())?;
+    qs_workbench::register_preview(&mut registry).map_err(|e| e.to_string())?;
+    let mut session = qs_commands::Session::new(Context::new(None), registry);
+    let scratch = std::env::temp_dir().join(format!("xtask-release-corpus-{}", std::process::id()));
+    fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    let checked = release_maps(&mut session, &scratch, maps);
+    // The scratch directory holds nothing else, and goes whether the maps were checked or not.
+    fs::remove_dir_all(&scratch).ok();
+    checked
+}
+
+/// [`check_release`]'s issues of each map, in `scratch`.
+fn release_maps(
+    session: &mut qs_commands::Session<Context>,
+    scratch: &Path,
+    maps: &[(String, Vec<u8>)],
+) -> Result<bool, String> {
+    let mut clean = None;
+    for (label, bsp) in maps {
+        let path = scratch.join("map.bsp");
+        fs::write(&path, bsp).map_err(|e| format!("{}: {e}", path.display()))?;
+        session
+            .execute(MAP_OPEN, serde_json::json!({ "path": path }))
+            .map_err(|e| format!("{label}: {e}"))?;
+        let found = session
+            .execute(MAP_ISSUES, serde_json::json!({}))
+            .map_err(|e| format!("{label}: {e}"))?;
+        let found: MapIssues =
+            serde_json::from_value(found).map_err(|e| format!("{label}: {e}"))?;
+        let checklist: Vec<&str> = found
+            .issues
+            .iter()
+            .map(|issue| issue.message.as_str())
+            .filter(|message| message.contains(CHECKLIST))
+            .collect();
+        println!(
+            "info  {label}: {} release checklist issues",
+            checklist.len()
+        );
+        for message in &checklist {
+            println!("        {message}");
+        }
+        if label.ends_with(CLEAN_MAP) {
+            clean = Some(checklist.is_empty());
+        }
+    }
+    match clean {
+        Some(true) => Ok(true),
+        Some(false) => {
+            println!("FAIL  {CLEAN_MAP}, which Ironwail's checklist passes, has checklist issues");
+            Ok(false)
+        }
+        None => Err(format!("{CLEAN_MAP} is not among the maps")),
+    }
 }
 
 /// How many generated levels `--logic` fires (L-76).
