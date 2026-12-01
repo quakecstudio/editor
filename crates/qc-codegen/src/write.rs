@@ -178,7 +178,8 @@ impl Program {
     }
 
     /// FTE-13.19: the records of the members of the struct value `name` at `ofs`, `name.member`,
-    /// each member that starts at a word: a struct member's own members, an array member's elements.
+    /// each member that starts at a word: a struct member's own members, an array member's
+    /// elements.
     fn member_records(
         &mut self,
         out: &mut Vec<DefRecord>,

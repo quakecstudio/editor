@@ -492,8 +492,8 @@ fn path_params(path: &Path) -> GitPathParams {
 
 impl GitData {
     /// What the Git tab shows, read through the `git.*` commands (P4-35): the status, each changed
-    /// file's hunks or a conflicted file's conflicts, the branches, and the open file's history and,
-    /// when shown, its blame. Outside a repository there is no status and no error.
+    /// file's hunks or a conflicted file's conflicts, the branches, and the open file's history
+    /// and, when shown, its blame. Outside a repository there is no status and no error.
     fn read(commands: &mut Commands<'_>, open: Option<&Path>, blame: BlameShown) -> Self {
         let mut data = Self::default();
         let mut read = |id: &str, params: serde_json::Value| {

@@ -393,7 +393,8 @@ fn a_program_that_does_not_build() {
     );
 }
 
-// spec ENGT-5.7, BUDGET-1.3, BUDGET-3.1: for every engine and every limit with a bound, a map at the bound
+// spec ENGT-5.7, BUDGET-1.3, BUDGET-3.1: for every engine and every limit with a bound, a map at
+// the bound
 // is not past it and one above it is, and the issue names the limit and the engine
 #[test]
 fn each_limit_at_and_above_its_bound() {

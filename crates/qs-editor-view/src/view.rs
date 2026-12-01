@@ -1561,8 +1561,8 @@ impl ViewStyle {
     }
 
     /// Paints the bands of `selections` on `line`, whose text ends at byte `line_end`, drawn as
-    /// `galley` at `text_left` and `text_top` in its row from `top`, `height` tall; `chars_of` turns
-    /// a byte column into the galley's character index.
+    /// `galley` at `text_left` and `text_top` in its row from `top`, `height` tall; `chars_of`
+    /// turns a byte column into the galley's character index.
     fn paint_selections(
         &self,
         painter: &egui::Painter,

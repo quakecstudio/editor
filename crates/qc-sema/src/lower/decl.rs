@@ -191,7 +191,7 @@ impl Qualifier {
         })
     }
 
-    /// Whether the declaration or local declaration `node` is written with `qualifier`
+    /// Whether the declaration or local declaration `node` is written with this qualifier
     /// (FTEF-15.1): `wrap` for a definition that replaces the one before it and may call it as
     /// `prior` (FTEF-15.5), `static` for a nested function that keeps its name (FTEF-18.2).
     #[must_use]
@@ -1199,7 +1199,7 @@ pub(super) fn declarator_type(base: &Type, declarator: &ast::Declarator, cx: Cx<
 }
 
 impl Type {
-    /// The names `declarators` declare with the type `base`, whose syntax is `ty` when it has
+    /// The names `declarators` declare with this type, whose syntax is `ty` when it has
     /// default values to read.
     pub(super) fn lower_declarators(
         &self,

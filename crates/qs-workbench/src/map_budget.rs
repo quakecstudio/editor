@@ -402,7 +402,7 @@ impl Measured {
         }
     }
 
-    /// The budget of `engine` for what `measured` holds.
+    /// The budget of `engine` for what this measure holds.
     fn engine_budget(&self, engine: Engine) -> EngineBudget {
         let mut lines: Vec<BudgetLine> = MapLimit::ALL
             .into_iter()

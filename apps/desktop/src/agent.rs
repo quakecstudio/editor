@@ -168,8 +168,8 @@ impl Thread {
         kept
     }
 
-    /// Keeps `thread`, which has ended, in its project's thread history (P4-31): its messages, its
-    /// checkpoint and the ids of the hunks staged when it ended.
+    /// Keeps this thread, which has ended, in its project's thread history (P4-31): its messages,
+    /// its checkpoint and the ids of the hunks staged when it ended.
     fn keep_thread<C: 'static>(&self, _session: &mut Session<C>) {
         let Some(report) = &self.report else {
             return;

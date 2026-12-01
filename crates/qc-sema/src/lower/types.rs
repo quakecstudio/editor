@@ -750,7 +750,8 @@ impl FileDecls {
             // FTEF-19.9: the type it names, which a typedef of the same name must name again. An
             // array typedef names a type the model does not follow.
             let array = declarator.array_suffixes().next().is_some();
-            // FTEF-21.7: the name is a declarator's, so its parameter lists and C's `(*name)(params)`
+            // FTEF-21.7: the name is a declarator's, so its parameter lists and C's
+            // `(*name)(params)`
             // make the function type it names.
             let pointer = declarator.pointer_depth() > 0
                 || declarator.pointer_form().is_some_and(|stars| stars > 1);
@@ -930,8 +931,8 @@ pub(super) enum TypedefScope {
 /// type, a warning; a qualifier is "bad combination of modifiers with typedef", but `auto`,
 /// `register` and `nonstatic`, and `static`, `noref` and `nosave` when a `#pragma` makes them the
 /// default (FTEF-21.14). Before it, as for any declaration at file level, `extern` on a type that
-/// is no function's is dropped, with its warning when `qcfuncs` is on (FTEF-21.10), and more than one
-/// storage class, `typedef` among them and `static` by its default, is "Conflicting storage
+/// is no function's is dropped, with its warning when `qcfuncs` is on (FTEF-21.10), and more than
+/// one storage class, `typedef` among them and `static` by its default, is "Conflicting storage
 /// classes." (FTEF-19.16).
 pub(super) fn typedef_diagnostics(
     td: &ast::TypedefDecl,

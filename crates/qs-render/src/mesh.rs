@@ -148,7 +148,7 @@ impl Palette {
         }
     }
 
-    /// The texture `texture`'s first mip level through `palette` (REND-1.8).
+    /// The texture `texture`'s first mip level through this palette (REND-1.8).
     fn image(&self, texture: &qs_bsp::Texture<'_>) -> Image {
         let pixels = texture.mip(0).unwrap_or_default();
         Image {

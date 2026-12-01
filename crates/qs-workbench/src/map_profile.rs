@@ -134,7 +134,7 @@ impl Task {
         }
     }
 
-    /// Runs `task` for the map `expansions` describes; what compiling found, for a `bsp` task.
+    /// Runs this task for the map `expansions` describes; what compiling found, for a `bsp` task.
     fn run_task<C: HasPreview>(
         &self,
         context: &mut C,

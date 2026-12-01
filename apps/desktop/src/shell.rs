@@ -3360,8 +3360,8 @@ impl Editor {
         });
     }
 
-    /// The diagnostics' notes at the ends of `editor`'s lines (P4-34): each problem of its file at
-    /// the line its span starts on, a lightbulb on one of a code a quick fix may fix.
+    /// The diagnostics' notes at the ends of this editor's lines (P4-34): each problem of its file
+    /// at the line its span starts on, a lightbulb on one of a code a quick fix may fix.
     fn line_notes(&self, workbench: &Workbench<FsLoader>) -> Vec<LineNote> {
         let buffer = self.view.state().buffer();
         workbench
@@ -3388,7 +3388,7 @@ impl Editor {
             .collect()
     }
 
-    /// The suggested edit `next` as `editor` shows it (P4-11): at the end of the line of the
+    /// The suggested edit `next` as this editor shows it (P4-11): at the end of the line of the
     /// next place when that is in the editor's file and in sight, else of the name typed over,
     /// else of the caret; the old name and the new, the file of a place in another one or the
     /// line of one out of sight, and how many are left when more than this one.
@@ -3646,7 +3646,7 @@ pub(crate) fn name_area(ui: &Ui, role: accesskit::Role, name: Text) {
 }
 
 impl Topic {
-    /// A panel section: its heading, named for `topic`, with its help and, until it has content,
+    /// A panel section: its heading, named for this topic, with its help and, until it has content,
     /// one line of explanation; the heading's response.
     pub(crate) fn section(self, ui: &mut Ui, theme: &Theme, empty: Text) -> Response {
         let heading = self.heading_with_help(ui, theme, self.title());

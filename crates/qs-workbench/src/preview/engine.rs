@@ -212,8 +212,8 @@ pub struct ConsoleOutput {
 }
 
 impl EngineInspectParams {
-    /// Reads what `params` asks of the game behind `client` (BRIDGE-4.9), answered as the host
-    /// answers it.
+    /// Reads what these parameters ask of the game behind `client` (BRIDGE-4.9), answered as the
+    /// host answers it.
     ///
     /// # Errors
     ///

@@ -462,7 +462,7 @@ impl Type {
         }
     }
 
-    /// The constant a parameter of type `ty` is given by the default `value`: a float's or an
+    /// The constant a parameter of this type is given by the default `value`: a float's or an
     /// integer's number, and a null for any type (`__NULL__`, `0`); `None` for any other value.
     fn default_immediate(&self, value: &ast::Expr) -> Option<Immediate> {
         let written = String::from_utf8_lossy(&value.syntax().text())
@@ -492,8 +492,8 @@ impl Type {
         }
     }
 
-    /// A default value as `QCC_VarAtOffset` prints the constant it is once cast to the parameter's
-    /// type `ty` (FTEF-24.7): a float `%gf`, a double `%gd`, an `int` `%#xi`, a `uint` `%#xu`, a
+    /// A default value as `QCC_VarAtOffset` prints the constant it is once cast to
+    /// this type (FTEF-24.7): a float `%gf`, a double `%gd`, an `int` `%#xi`, a `uint` `%#xu`, a
     /// 64-bit integer `%#xill` or `%#xull` (`0` for zero), a vector `'%g %g %g'`, a string quoted;
     /// any other expression as written.
     fn default_text(&self, value: &ast::Expr) -> String {

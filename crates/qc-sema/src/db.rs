@@ -739,8 +739,9 @@ struct FirstRead {
 }
 
 impl Rendered {
-    /// The diagnostics of the parse of compiled file `id`, whose expansion is `rendered`, at their
-    /// source spans (QC-9.7), each warning as the settings where it stands report it (FTEF-19.22).
+    /// The diagnostics of the parse of compiled file `id`, whose expansion is this expansion, at
+    /// their source spans (QC-9.7), each warning as the settings where it stands report it
+    /// (FTEF-19.22).
     fn parse_diagnostics<'a>(
         &'a self,
         parse: &'a Parse,

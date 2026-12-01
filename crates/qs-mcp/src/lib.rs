@@ -90,14 +90,15 @@ impl Tool {
         HISTORY.contains(&&*self.id)
     }
 
-    /// Runs `tool` on `session` with `arguments`. A map tool that writes runs only when the open
+    /// Runs this tool on `session` with `arguments`. A map tool that writes runs only when the open
     /// map's file lies under a write root, since it may write beside it; `map.open`, `map.new` and
-    /// `map.generate` replace the open map, and their path is checked as an argument; `edit.undo` and
-    /// `edit.redo`, which may take back or make again an edit of the open map, are held to the
+    /// `map.generate` replace the open map, and their path is checked as an argument; `edit.undo`
+    /// and `edit.redo`, which may take back or make again an edit of the open map, are held to the
     /// same root while a map is open. Its edit is made at once,
     /// as an outside agent's edit of a file is (L-43): no review is begun for it, and undo, or a
-    /// checkpoint restored, which reads the open map again from its file, takes it back. An edit made while a person has the map's
-    /// review open in the app joins that review, as any edit there does.
+    /// checkpoint restored, which reads the open map again from its file, takes it back. An edit
+    /// made while a person has the map's review open in the app joins that review, as any edit
+    /// there does.
     fn run_tool<K: Commands>(
         &self,
         session: &mut K,

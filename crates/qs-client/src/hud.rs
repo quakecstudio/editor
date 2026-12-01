@@ -721,11 +721,12 @@ impl HudInput<'_> {
                 Flash::Owned
             }
         } else {
-            Flash::Picked(
+            // `(flashon%5) + 2`, C's remainder, so a time behind the pickup can give 0 or 1.
+            Flash::from_index(
                 flashon
                     .checked_rem(FLASH_CYCLE)
                     .unwrap_or(0)
-                    .saturating_add(1),
+                    .saturating_add(2),
             )
         }
     }
@@ -1123,11 +1124,22 @@ enum Flash {
     Owned,
     /// 1: `inv2_`, the active weapon.
     Active,
-    /// 2 to 6: `inva1_` to `inva5_`, the frame `k` of 1 to 5 after it was picked up.
+    /// 2 to 6: `inva1_` to `inva5_`, the frame `k` of 1 to 5 after it was picked up; `k` is
+    /// the index less one whatever it is, as id indexes the array with it.
     Picked(i32),
 }
 
 impl Flash {
+    /// The picture `sb_weapons[flashon]` indexes: 0 and 1 the plain and the active one, any
+    /// other `k` the frame `inva<k - 1>_`.
+    const fn from_index(flashon: i32) -> Self {
+        match flashon {
+            0 => Self::Owned,
+            1 => Self::Active,
+            k => Self::Picked(k.saturating_sub(1)),
+        }
+    }
+
     /// The weapon's picture in this frame.
     fn picture(self, weapon: &str) -> String {
         match self {

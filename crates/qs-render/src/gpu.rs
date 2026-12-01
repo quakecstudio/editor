@@ -1440,7 +1440,7 @@ fn upload_skybox(device: &Device, queue: &Queue, skybox: Option<&Skybox>) -> wgp
 }
 
 impl Image {
-    /// `image` as a texture's view, with no mipmaps.
+    /// This image as a texture's view, with no mipmaps.
     fn upload(&self, device: &Device, queue: &Queue) -> wgpu::TextureView {
         upload_levels(device, queue, core::slice::from_ref(self))
     }

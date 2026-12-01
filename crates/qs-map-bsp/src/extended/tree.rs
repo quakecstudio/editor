@@ -635,8 +635,8 @@ impl Cutter<'_> {
     /// Whether plane `planenum` cuts `brush` into two sound parts, `CheckSplitBrush`
     /// (QBSP-15.27): what [`Self::cut`] finds, without the parts made, and with a part's box
     /// checked as `CheckSplitBrush`'s stack brush checks it, whose `update_bounds` tests the
-    /// first axis three times. Each part's sides are counted, its box widened and its volume summed as its
-    /// sides' polygons are cut, the plane's polygon last as the skip side it would be given.
+    /// first axis three times. Each part's sides are counted, its box widened and its volume summed
+    /// as its sides' polygons are cut, the plane's polygon last as the skip side it would be given.
     fn splits_in_two(&self, brush: &BspBrush, planenum: PlaneNum) -> bool {
         let Some(split) = self.plane(planenum) else {
             return false;

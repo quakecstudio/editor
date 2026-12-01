@@ -284,7 +284,7 @@ struct PlayedOver<'a> {
 
 impl PlayedOver<'_> {
     /// Each of `scenarios` played on the program `progs` of the project at `root`, over the game
-    /// `game` names (QCT-3), `beside` giving the folder of the open map of a name.
+    /// This game names (QCT-3), `beside` giving the folder of the open map of a name.
     fn play_scenarios(
         &self,
         root: &Path,

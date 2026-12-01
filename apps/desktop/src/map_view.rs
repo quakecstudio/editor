@@ -99,7 +99,7 @@ pub fn install(state: &RenderState, mesh: &MapMesh) {
 }
 
 impl PosedModels {
-    /// Puts a renderer of `mesh` and the class models `posed` in `state`'s callback resources as
+    /// Puts a renderer of `mesh` and these posed class models in `state`'s callback resources as
     /// the map editor's (P7-13, P7-08), beside the map view's, replacing the editor's one there.
     pub(crate) fn install_editor(&self, state: &RenderState, mesh: &MapMesh) {
         let assets = qs_render::Assets {

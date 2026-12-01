@@ -618,8 +618,8 @@ impl Scene {
 
     /// Where the camera starts: behind and above the first player start, facing as it does and
     /// looking down at it, else at the map's origin; pulled back only as far as the first brush
-    /// of `scene` behind it, less [`START_CLEAR`], so it starts inside the room the player starts
-    /// in, where the textured and lit views show the room and not a wall's back (P7-13).
+    /// of this scene behind it, less [`START_CLEAR`], so it starts inside the room the player
+    /// starts in, where the textured and lit views show the room and not a wall's back (P7-13).
     #[must_use]
     pub(crate) fn start_camera(&self, document: &MapDocument) -> Camera {
         let start = document

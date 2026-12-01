@@ -110,8 +110,8 @@ impl ValueType {
         }
     }
 
-    /// The words a value of `ty` takes: a struct's layout's (FTE-14.5), a named type's record's,
-    /// else `type_size`.
+    /// The words a value of this type takes: a struct's layout's (FTE-14.5), a named type's
+    /// record's, else `type_size`.
     pub(crate) fn type_words(&self, index: &ModuleIndex) -> u32 {
         match self {
             ValueType::Of(t) => index
@@ -123,7 +123,7 @@ impl ValueType {
         }
     }
 
-    /// The type number of a definition's record of type `ty`: a named type's own, which the model
+    /// The type number of a definition's record of this type: a named type's own, which the model
     /// gives (`ModuleIndex::record`), else its basic type's.
     pub(crate) fn type_number(&self, index: &ModuleIndex) -> u16 {
         let record = match self {

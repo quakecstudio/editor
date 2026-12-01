@@ -315,7 +315,7 @@ impl Plane<f64> {
         vec![at(-r, -r), at(r, -r), at(r, r), at(-r, r)]
     }
 
-    /// The part of `polygon` on the back of `plane` (Sutherland and Hodgman's clip).
+    /// The part of `polygon` on the back of this plane (Sutherland and Hodgman's clip).
     pub(crate) fn clip_behind(&self, polygon: &[[f64; 3]]) -> Vec<[f64; 3]> {
         let side = |p: [f64; 3]| dot(p, self.normal) - self.dist;
         let mut out = Vec::with_capacity(polygon.len().saturating_add(1));

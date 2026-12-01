@@ -892,8 +892,8 @@ impl Target {
 }
 
 impl Expected {
-    /// How `value` compares with the expected value; `None` when they are of different types. A vector, a
-    /// string or an edict is equal or not: `Less` stands for not equal.
+    /// How `value` compares with the expected value; `None` when they are of different types. A
+    /// vector, a string or an edict is equal or not: `Less` stands for not equal.
     fn compare(&self, value: &QcValue) -> Option<Option<std::cmp::Ordering>> {
         use std::cmp::Ordering::{Equal, Less};
         let equal = |same: bool| Some(Some(if same { Equal } else { Less }));

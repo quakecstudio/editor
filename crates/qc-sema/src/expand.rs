@@ -64,8 +64,8 @@ impl ModuleInput {
     /// The input for a module's file graph, each file named by its index in
     /// `graph.files` (as [`Location::file`] is): the root `progs.src` of the source form is
     /// the prelude, and every file the graph lists but did not reach by an `#include` of
-    /// another file is compiled, in the graph's order, by the graph's name for it, in the graph's directory
-    /// (FTEF-14.75).
+    /// another file is compiled, in the graph's order, by the graph's name for it, in the graph's
+    /// directory (FTEF-14.75).
     #[must_use]
     pub fn from_graph(graph: &FileGraph) -> Self {
         let mut input = Self {
@@ -385,7 +385,8 @@ impl Files<'_> {
         for (id, compiled) in listed {
             let read = match self.paths.get(id) {
                 Some(path) => {
-                    // FTEF-14.75: the preprocessor is given the file's name where the input has one.
+                    // FTEF-14.75: the preprocessor is given the file's name where the input has
+                    // one.
                     // PRJ-4.10: the prelude is the module's source, read as `QCC_main` reads it.
                     let output = match (input.names.get(id), compiled) {
                         (Some(name), true) => pp.preprocess_file_named(path, name.as_bytes()),

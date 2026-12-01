@@ -207,7 +207,7 @@ impl Topic {
         format!("{GUIDE}{}", self.link())
     }
 
-    /// A `?` button for `topic`: its tooltip names what it helps with, and a click opens a popup
+    /// A `?` button for this topic: its tooltip names what it helps with, and a click opens a popup
     /// with the explanation and a link to the guide.
     pub(crate) fn button(self, ui: &mut Ui, theme: &Theme) -> Response {
         // Keyed by the topic, so the popup's state does not move with the widgets before it, and a

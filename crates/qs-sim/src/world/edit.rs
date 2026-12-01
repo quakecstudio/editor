@@ -425,7 +425,7 @@ pub struct LineHit {
 }
 
 impl QcValue {
-    /// Whether `value` is of the type `etype` holds.
+    /// Whether this value is of the type `etype` holds.
     pub(crate) fn matches_type(&self, etype: Etype) -> bool {
         matches!(
             (etype, self),

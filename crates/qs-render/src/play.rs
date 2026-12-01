@@ -188,7 +188,7 @@ impl Pics {
 }
 
 impl Palette {
-    /// A picture's pixels through `palette`, index 255 transparent.
+    /// A picture's pixels through this palette, index 255 transparent.
     pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
         Image {
             width: u32::try_from(pic.width).unwrap_or(0).max(1),
@@ -207,7 +207,7 @@ impl Palette {
         }
     }
 
-    /// `conchars` through `palette`, index 0 transparent: `Draw_Init` sets every 0 to 255,
+    /// `conchars` through this palette, index 0 transparent: `Draw_Init` sets every 0 to 255,
     /// "proper transparent color" (WAD-4.2).
     fn conchars_image(&self, chars: &Conchars<'_>) -> Image {
         let mut rgba = Vec::new();

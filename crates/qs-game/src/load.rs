@@ -647,7 +647,8 @@ impl Args {
                 _ => None,
             })
             .collect();
-        // SND-6.4, SND-6.5: the CD's music, the mission pack's own CD for its game, never in a capture, which id's engine has none of to compare.
+        // SND-6.4, SND-6.5: the CD's music, the mission pack's own CD for its game, never in a
+        // capture, which id's engine has none of to compare.
         let cd = match output {
             Device::Capture => None,
             Device::Default | Device::None if self.nocdaudio => None,

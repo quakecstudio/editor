@@ -1220,7 +1220,7 @@ impl ToolCall {
         }
     }
 
-    /// The result of `call`: the command's output, or why it did not run; a map command begins
+    /// The result of this call: the command's output, or why it did not run; a map command begins
     /// the map's review first, so its edits wait as hunks.
     fn call_tool<C: 'static>(
         &self,

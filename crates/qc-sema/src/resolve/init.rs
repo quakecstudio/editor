@@ -925,8 +925,9 @@ impl Resolver<'_> {
 }
 
 impl Type {
-    /// FTEF-19.8: whether `value` is a string initialising an array of 8-bit integers, `def.cast->type
-    /// == ev_bitfld && def.cast->bits == 8`, its characters each its element, with no cast.
+    /// FTEF-19.8: whether `value` is a string initialising an array of 8-bit integers,
+    /// `def.cast->type == ev_bitfld && def.cast->bits == 8`, its characters each its element, with
+    /// no cast.
     pub(in crate::resolve) fn string_of_chars(
         &self,
         array: Option<ArrayDim>,

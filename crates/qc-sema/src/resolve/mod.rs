@@ -596,7 +596,7 @@ impl Prototyping<'_> {
 
 impl Sources<'_> {
     /// [`resolve_module`] for files the parser read after preprocessing, located through
-    /// `sources`, so every location in the index is a span of a source file.
+    /// These sources, so every location in the index is a span of a source file.
     ///
     /// With autoprototyping FTEQCC reads the module twice (FTE-22.3, FTEF-12.18): the first pass,
     /// where `autoprototype` is on, only declares what it reads, and the second compiles it all

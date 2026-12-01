@@ -970,7 +970,7 @@ impl MockBuiltins {
         let text = self.engine.read_parm_string(context, PARM0)?;
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "BUILTIN-18.25: G_FLOAT of a double rounds it to the nearest float, as this does"
+            reason = "BUILTIN-18.25: G_FLOAT of a double rounds it to the nearest float, as here"
         )]
         let value = atof::atof(&text) as f32;
         write_return_float(context, value)
@@ -1854,7 +1854,7 @@ impl MockBuiltins {
         let current = math::anglemod(angles_y);
         #[expect(
             clippy::float_cmp,
-            reason = "spec BUILTIN-15.4: nothing changes if current == ideal_yaw, an exact IEEE comparison"
+            reason = "spec BUILTIN-15.4: exact IEEE comparison of current and ideal_yaw"
         )]
         if current == ideal {
             return Ok(());

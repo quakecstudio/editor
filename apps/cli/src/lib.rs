@@ -472,7 +472,7 @@ fn project_dir(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 impl Request {
-    /// Runs `request` in `session`, printing to `out`.
+    /// Runs this request in `session`, printing to `out`.
     fn execute<L: Loader + 'static>(
         &self,
         session: &mut Session<Cli<L>>,
