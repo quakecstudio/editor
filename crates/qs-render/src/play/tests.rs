@@ -262,6 +262,29 @@ fn bar_characters_are_off_screen_by_the_screens_y() {
         out[0].1,
         [([168.0, 432.0], [8.0, 8.0]), ([168.0, -7.0], [8.0, 8.0])]
     );
+    // The deathmatch bar is at the left, tested the same way.
+    let deathmatch = Hud {
+        deathmatch: true,
+        ..hud(Anchor::Bar, vec![ch(-24), ch(-464), ch(-463)])
+    };
+    assert_eq!(
+        layer(&mut play, &deathmatch)[0].1,
+        [([8.0, 432.0], [8.0, 8.0]), ([8.0, -7.0], [8.0, 8.0])]
+    );
+    // QuakeSpasm tests its canvas's y, the bar's 24 lower, as its `Sbar_DrawCharacter` draws
+    // at `y + 24`: a bar character is skipped at -32, and a centred one at -8 though the
+    // canvas is 140 down the screen.
+    play.look = Look::QuakeSpasm;
+    let bar = layer(
+        &mut play,
+        &hud(Anchor::Bar, vec![ch(-24), ch(-32), ch(-31)]),
+    );
+    assert_eq!(
+        bar[0].1,
+        [([168.0, 432.0], [8.0, 8.0]), ([168.0, 425.0], [8.0, 8.0])]
+    );
+    let centred = layer(&mut play, &hud(Anchor::Centered, vec![ch(-8), ch(-7)]));
+    assert_eq!(centred[0].1, [([168.0, 133.0], [8.0, 8.0])]);
 }
 
 // spec HUD-1.7: a character is 8 by 8 at its position from the 16 by 16 grid of `conchars`,

@@ -739,14 +739,23 @@ impl Play {
     /// with the bar at its bottom, centred unless deathmatch (HUD-1), and the menus' 320 wide
     /// area centred across it; or QuakeSpasm's `GL_SetCanvas`, the window's own size, with the
     /// bar's canvas at its bottom centre and the menus' 320 by 200 centred both ways, each at
-    /// scale 1.
+    /// scale 1. `Draw_Character` tests its y in the coordinates of the layer it draws on
+    /// (HUD-1.7): GLQuake's one layer, where the canvas's y 0 is at its origin, or QuakeSpasm's
+    /// canvas, where it is 0, or 24 on the bar's, whose `Sbar_DrawCharacter` draws at
+    /// `y + 24` on a canvas 48 high.
     fn canvas(&self, anchor: Anchor, bar: BarWidth) -> Canvas {
         let [width, height] = self.screen;
         let centring = width.saturating_sub(BAR_WIDTH) >> 1;
+        let look = self.look;
         let at = |x: i32, y: i32, w: i32| Canvas {
             origin: [f32_of_i32(x), f32_of_i32(y)],
             scale: 1.0,
             width: w,
+            char_top: match (look, anchor) {
+                (Look::GlQuake, _) => y,
+                (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
+                (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+            },
         };
         match (anchor, self.look) {
             (Anchor::Bar, _) if bar == BarWidth::Screen => {
@@ -930,6 +939,8 @@ struct Canvas {
     origin: [f32; 2],
     scale: f32,
     width: i32,
+    /// Where the canvas's y 0 is in the coordinates `Draw_Character` tests (HUD-1.7).
+    char_top: i32,
 }
 
 impl Canvas {
@@ -945,9 +956,9 @@ impl Canvas {
     }
 
     /// Whether a character at the canvas's `y` is wholly above the screen: `Draw_Character`'s
-    /// "`if (y <= -8)`", a test of the screen's y once the canvas places it (HUD-1.7).
-    fn above_screen(self, y: i32) -> bool {
-        self.origin[1] + f32_of_i32(y) * self.scale <= f32_of_i32(CHAR_OFF_TOP) * self.scale
+    /// "`if (y <= -8)`", on the y of the layer it draws on (HUD-1.7).
+    const fn above_screen(self, y: i32) -> bool {
+        self.char_top.saturating_add(y) <= CHAR_OFF_TOP
     }
 }
 
