@@ -55,3 +55,30 @@ issues = []
 codebase = "xonotic"
 behaviour = "Not compared: written for GMQCC and DarkPlaces. The language model reads and resolves GMQCC (#186); the compiler does not compile it."
 issues = []
+
+# Engines that do other than id's on purpose, which the preview host does not follow (ADR-0005),
+# each from the document that found it; docs/compatibility.md lists them for mods.
+
+[[engine]]
+engine = "vkQuake 1.37.0"
+behaviour = "Keeps an entity that rides a pusher carried between moves, and adopts the ground state QuakeC gives it (`sv_gameplayfix_elevators`, 3 by default)."
+id = "Moves what stands on the pusher each time it moves and keeps nothing between moves (PHYS-3.3)."
+source = "docs/spikes/vkquake-1.37-physics.md"
+
+[[engine]]
+engine = "vkQuake 1.37.0"
+behaviour = "Gives an alias model its real bounds on `setmodel` (`sv_gameplayfix_setmodelrealbox`, 1 by default)."
+id = "Gives every alias model the box '-16 -16 -16' to '16 16 16' (BUILTIN-9.4)."
+source = "docs/spikes/vkquake-1.37-physics.md"
+
+[[engine]]
+engine = "vkQuake 1.37.0"
+behaviour = "`give all` runs the mod's own impulse 9."
+id = "`give all` does nothing: `give` has no `all` (PHYS-11.6)."
+source = "docs/spikes/vkquake-1.37-physics.md"
+
+[[engine]]
+engine = "QuakeSpasm 0.97.0"
+behaviour = "A pusher keeps its own `solid`, and pushes nothing unless it is `SOLID_BSP`, `SOLID_BBOX` or `SOLID_SLIDEBOX`."
+id = "A pusher is `SOLID_BSP` after each push, whatever it was (PHYS-3.4)."
+source = "docs/spikes/vkquake-1.37-physics.md"
