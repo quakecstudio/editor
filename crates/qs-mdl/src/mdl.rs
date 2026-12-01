@@ -657,7 +657,13 @@ impl<'a> Mdl<'a> {
             return Err(MdlError::WrongVersion { version });
         }
         // A vector's three floats, from its first word on.
-        let vector = |first: usize| [float(first), float(first + 1), float(first + 2)];
+        let vector = |first: usize| {
+            [
+                float(first),
+                float(first.saturating_add(1)),
+                float(first.saturating_add(2)),
+            ]
+        };
         let header = MdlHeader {
             scale: vector(header_word::SCALE),
             scale_origin: vector(header_word::SCALE_ORIGIN),
