@@ -6,10 +6,10 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_CenterPrint, SCR_DrawCenterString, SCR_CheckDrawCenterString
 
 //! The status bar, the scoreboards and the overlays, and the centre print
-//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-5), as a list of pictures, characters and fills
+//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-6), as a list of pictures, characters and fills
 //! at the positions id draws them, for the renderer to put on the screen.
 //!
-//! Implements HUD-1 to HUD-5.
+//! Implements HUD-1 to HUD-6.
 
 use qc_vm::convert::{float_to_int, int_to_float};
 
@@ -1250,18 +1250,18 @@ impl CenterPrint {
         self.lines
     }
 
-    /// `SCR_CheckDrawCenterString` then `SCR_DrawCenterString` (HUD-3.2, HUD-3.3): the
-    /// characters to draw this frame on a screen `width` by `height` in `mode`, none once the
-    /// time is up outside an intermission; `frametime` is taken off the time first.
-    pub fn draw(
-        &mut self,
-        frametime: f32,
-        time: f32,
-        mode: CenterMode,
-        width: i32,
-        height: i32,
-    ) -> Vec<HudItem> {
+    /// `SCR_CheckDrawCenterString`'s `scr_centertime_off -= host_frametime` (HUD-3.2): a
+    /// frame's time taken off the time the text is shown.
+    pub fn advance(&mut self, frametime: f32) {
         self.time_off -= frametime;
+    }
+
+    /// The rest of `SCR_CheckDrawCenterString`, then `SCR_DrawCenterString` (HUD-3.2,
+    /// HUD-3.3): the characters to draw at `time` on a screen `width` by `height` in `mode`,
+    /// none once the time is up outside an intermission. The screen is the one drawn on, not
+    /// the one the text was printed on (HUD-6.2).
+    #[must_use]
+    pub fn draw(&self, time: f32, mode: CenterMode, width: i32, height: i32) -> Vec<HudItem> {
         if self.time_off <= 0.0 && mode == CenterMode::Timed {
             return Vec::new();
         }

@@ -13,7 +13,7 @@ them (NET), so the client knows exactly what id's client knows.
   (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** CLIENT-1 to CLIENT-10 of [`client.md`](../../docs/spec/engine/client.md),
   PART-1 to PART-3 of [`particles.md`](../../docs/spec/engine/particles.md) and VIEW-1 to
-  VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), HUD-1 to HUD-5 of
+  VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), HUD-1 to HUD-6 of
   [`hud.md`](../../docs/spec/engine/hud.md) (the status bar, Hipnotic's and Rogue's among it), and the rerelease's
   `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5) and its wrapped centre
   prints (RRE-5.2 to RRE-5.4, `word_wrap`); CON-1 to CON-5 of

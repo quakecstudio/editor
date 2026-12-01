@@ -9,6 +9,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_ClearState, CL_AllocDlight, CL_DecayLights, CL_LerpPoint, CL_RelinkEntities, CL_ReadFromServer
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseStartSoundPacket, CL_ParseServerInfo, CL_ParseUpdate, CL_ParseBaseline, CL_ParseClientdata, CL_NewTranslation, CL_ParseStatic, CL_ParseStaticSound, CL_ParseServerMessage
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_UpdateScreen
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
@@ -32,6 +33,7 @@ pub use demo::{
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
 };
 
+use crate::console::KeyDest;
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
     CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed,
@@ -145,8 +147,6 @@ pub const CLIENT_LERP_SINGLE_POSE: f32 = 0.1;
 pub const CLIENT_LERP_MOVE_TIME: f32 = 0.1;
 /// The items whose pickup time is kept, `client.h`'s "`float item_gettime[32];`".
 const ITEM_TIMES: usize = 32;
-/// The screen's size until the window gives one: id's lowest video mode, 320 by 200.
-const DEFAULT_SCREEN: (i32, i32) = (320, 200);
 /// The bits of a palette index.
 const PALETTE_MASK: i32 = 255;
 /// `protocol.h`'s "`#define U_SIGNAL (1<<7)`": a message byte with it set is an entity update,
@@ -162,6 +162,8 @@ const SOUND_CHANNEL_MASK: i32 = (1 << SOUND_CHANNEL_SHIFT) - 1;
 const PARTICLE_DIRECTION_STEP: f64 = 1.0 / 16.0;
 /// The count byte that means an explosion, `if (msgcount == 255) count = 1024;`.
 const PARTICLE_EXPLOSION_MARKER: i32 = 255;
+/// `cl.intermission` for `svc_intermission`, the level's end.
+const INTERMISSION_LEVEL_END: i32 = 1;
 /// `cl.intermission` for `svc_finale` (CLIENT-1.4).
 const INTERMISSION_FINALE: i32 = 2;
 /// `cl.intermission` for `svc_cutscene`.
@@ -579,7 +581,7 @@ pub enum Event {
     SellScreen,
 }
 
-/// What is drawn over the view this frame (HUD-1 to HUD-5).
+/// What is drawn over the view this frame (HUD-1 to HUD-6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
@@ -798,10 +800,6 @@ pub struct Client {
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
-    /// This frame's centre print characters.
-    center_items: Vec<HudItem>,
-    /// The screen's size in pixels, for the centre print and the frag list.
-    screen: (i32, i32),
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
     /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
@@ -876,8 +874,6 @@ impl Client {
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
-            center_items: Vec::new(),
-            screen: DEFAULT_SCREEN,
             showscores: Scores::Hidden,
             bar_lines: HUD_DEFAULT_LINES,
             teamplay: 0.0,
@@ -891,7 +887,6 @@ impl Client {
         let lerp = self.lerp;
         let view_settings = self.view_settings;
         let gravity = self.gravity;
-        let screen = self.screen;
         let bar_lines = self.bar_lines;
         let teamplay = self.teamplay;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
@@ -906,7 +901,6 @@ impl Client {
         self.lerp = lerp;
         self.view_settings = view_settings;
         self.gravity = gravity;
-        self.screen = screen;
         self.bar_lines = bar_lines;
         self.teamplay = teamplay;
         self.particles.clear();
@@ -955,11 +949,6 @@ impl Client {
         self.forwardmove = forwardmove;
     }
 
-    /// The screen's size in pixels, which places the centre print and the frag list.
-    pub const fn set_screen(&mut self, width: i32, height: i32) {
-        self.screen = (width, height);
-    }
-
     /// `+showscores` and `-showscores` (HUD-1.1).
     pub const fn set_showscores(&mut self, scores: Scores) {
         self.showscores = scores;
@@ -976,9 +965,13 @@ impl Client {
         self.teamplay = teamplay;
     }
 
-    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5).
+    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
+    /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on, as
+    /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
+    /// go, is the game (HUD-6.1).
     #[must_use]
-    pub fn hud(&self) -> Hud {
+    pub fn hud(&self, screen: [i32; 2], dest: KeyDest) -> Hud {
+        let [width, height] = screen;
         let input = HudInput {
             time: self.time,
             items: self.items,
@@ -997,15 +990,27 @@ impl Client {
             game: self.game,
             teamplay: self.teamplay,
         };
-        let (bar, overlay) = if self.intermission == 0 {
-            (input.status_bar(self.screen.1), Vec::new())
-        } else {
-            (Vec::new(), input.intermission_overlay())
+        let center = || {
+            self.center
+                .draw(self.time, self.center_mode(), width, height)
+        };
+        let (bar, overlay, center) = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END) => {
+                (Vec::new(), input.intermission_overlay(), Vec::new())
+            }
+            (KeyDest::Game, INTERMISSION_FINALE) => {
+                (Vec::new(), input.intermission_overlay(), center())
+            }
+            (KeyDest::Game, INTERMISSION_CUTSCENE) => (Vec::new(), Vec::new(), center()),
+            (KeyDest::Game, _) => (input.status_bar(height), Vec::new(), center()),
+            (KeyDest::Console | KeyDest::Menu, _) => {
+                (input.status_bar(height), Vec::new(), Vec::new())
+            }
         };
         Hud {
             bar,
             overlay,
-            center: self.center_items.clone(),
+            center,
             deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
             console: Vec::new(),
             menu: Vec::new(),
@@ -1244,13 +1249,17 @@ impl Client {
                 self.center.set(text, self.time);
             }
         }
-        let (width, height) = self.screen;
-        let mode = if self.intermission == 0 {
+        self.center.advance(frametime);
+    }
+
+    /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for
+    /// its time (HUD-3.2).
+    const fn center_mode(&self) -> CenterMode {
+        if self.intermission == 0 {
             CenterMode::Timed
         } else {
             CenterMode::Intermission
-        };
-        self.center_items = self.center.draw(frametime, self.time, mode, width, height);
+        }
     }
 
     /// The scene after [`Client::frame`]: what the renderer draws.
@@ -1567,7 +1576,7 @@ impl Client {
                     });
                 }
                 SVC_INTERMISSION => {
-                    self.intermission = 1;
+                    self.intermission = INTERMISSION_LEVEL_END;
                     self.completed_time = self.time;
                 }
                 SVC_FINALE | SVC_CUTSCENE => {
