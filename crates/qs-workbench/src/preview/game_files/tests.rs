@@ -114,3 +114,28 @@ fn the_games_a_folder_holds() {
         assert_eq!(Games::check(Some(&folder(name, files))), games, "{name}");
     }
 }
+
+// No spec statement: L-102, the add-ons a starter can be built on are the rerelease's game
+// directories with a pak0.pak, each once whatever its case; none with no rerelease, and none
+// from an original game's mission pack folders
+#[test]
+fn the_rereleases_add_ons_are_found() {
+    use super::Games;
+    let rerelease = folder(
+        "add-ons-rerelease",
+        &[
+            "QuakeEX.kpf",
+            "id1/pak0.pak",
+            "hipnotic/pak0.pak",
+            "MG3/pak0.pak",
+            "notes/readme.txt",
+        ],
+    );
+    let mut found = Games::add_ons(Some(&rerelease));
+    found.sort();
+    assert_eq!(found, ["MG3", "hipnotic"]);
+    let original = folder("add-ons-original", &["id1/pak0.pak", "hipnotic/pak0.pak"]);
+    assert!(Games::add_ons(Some(&original)).is_empty());
+    let none = folder("add-ons-none", &["readme.txt"]);
+    assert!(Games::add_ons(Some(&none)).is_empty());
+}

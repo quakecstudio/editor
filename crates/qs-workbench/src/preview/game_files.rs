@@ -71,6 +71,33 @@ impl Games {
             (None, None) => Self::None,
         }
     }
+
+    /// The game directories beside `id1` of the rerelease at `folder`, or with `None` of every
+    /// install found with the rerelease, as a project built on one is played over the first
+    /// install that has it (PRJ-2.14): the add-ons a starter can be built on, each named once
+    /// whatever its case on disk (FS-3.7), in the order found.
+    #[must_use]
+    pub fn add_ons(folder: Option<&Path>) -> Vec<String> {
+        let installs: Vec<Install> = match folder {
+            Some(folder) => qs_install::examine_folder(folder).into_iter().collect(),
+            None => qs_install::find_installs(),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for base in installs
+            .iter()
+            .filter_map(|install| install.rerelease.as_ref())
+        {
+            for dir in &base.game_dirs {
+                if !names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&dir.name))
+                {
+                    names.push(dir.name.clone());
+                }
+            }
+        }
+        names
+    }
 }
 
 /// The game data a folder holds, or the first install found holds.

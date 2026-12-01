@@ -41,7 +41,7 @@ drives the fixed control as a modder would.
 | Status bar | The panel buttons, the problem counts, the preview host's status | None |
 | Command line | The command line and its offers | None |
 | Command palette | The palette and its prompts, whose choices are pickers | None |
-| New project | Which game the mod is for, as radio buttons with what each starts from | None |
+| New project | Which game the mod is for, as radio buttons with what each starts from; under the rerelease, the add-ons its game data has, by name (`docs/design/new-project.md`) | None |
 | Welcome | The three numbered steps, each with its button | None |
 
 Checked and kept as they are, with the reason:
