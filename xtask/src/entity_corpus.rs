@@ -64,7 +64,9 @@ use qs_workbench::map_balance::{MAP_BALANCE, MapBalance, SKILLS};
 use qs_workbench::map_budget::{MAP_BUDGET, MapBudget, MapLimit, Used};
 use qs_workbench::map_filter::GameMode;
 use qs_workbench::map_logic::MAP_LOGIC_ISSUES;
-use qs_workbench::{Config, Dialect, FsLoader, OPEN_PROJECT, Workbench, register};
+use qs_workbench::{
+    Config, Dialect, FsLoader, OPEN_PROJECT, RELEASE_CHECKLIST, Workbench, register,
+};
 
 /// Where the golden files are, under the repository root.
 const GOLDEN: &str = "docs/spec/vectors/entities";
@@ -712,9 +714,6 @@ fn check_playable(maps: &[(String, Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
-/// The phrase each issue of the release checklist says, which tells them from `map.issues`'s
-/// others (`qs-workbench`'s `map_release.rs`).
-const CHECKLIST: &str = "Ironwail's map checklist";
 /// A LibreQuake level Ironwail's whole checklist passes: lit and vised, two
 /// `trigger_changelevel`s with their `map`, an intermission camera, entities left out of a
 /// skill, 10 coop and 10 deathmatch starts, music track 9, a title and one sky of 256 by 128.
@@ -757,7 +756,7 @@ fn release_maps(
             .issues
             .iter()
             .map(|issue| issue.message.as_str())
-            .filter(|message| message.contains(CHECKLIST))
+            .filter(|message| message.contains(RELEASE_CHECKLIST))
             .collect();
         println!(
             "info  {label}: {} release checklist issues",

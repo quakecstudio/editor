@@ -532,7 +532,7 @@ impl<C: HasMap + 'static> Command<C> for MapIssuesCommand {
         };
         let mut issues = document.own_issues(&places, textures);
         if let Some(check) = &check {
-            issues.extend(entity_issues(&places, check(document.file(), &sources)));
+            issues.extend(entity_issues(&places, check(document.file())));
         }
         issues.extend(missing);
         Ok(Outcome::outside_history(MapIssues { issues }))

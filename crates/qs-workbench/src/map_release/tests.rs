@@ -14,21 +14,16 @@ use std::path::PathBuf;
 use qs_commands::Session;
 use qs_map::MapFile;
 use qs_map_edit::testing::level_bsp;
-use qs_map_edit::textures::TextureSources;
-use qs_map_edit::{EntityIndex, MAP_FIX, MAP_ISSUES, MapIssue, MapIssues, QuickFix};
-use qs_wad::WAD_TYP_MIPTEX;
-use qs_wad::write::WadBuilder;
+use qs_map_edit::{EntityIndex, EntityProblem, MAP_FIX, MAP_ISSUES, MapIssue, MapIssues, QuickFix};
 use serde_json::json;
 
-use super::{Lump, Pointfile, Release, Shipped};
+use super::{CHECKLIST, Lump, Pointfile, Release, Shipped, Sky, Title};
 use crate::map_compile::tests::{Context, open};
 
-/// A level, as its text gives it: the ordinary case passes every check of the checklist.
+/// A level, as its text gives it: the ordinary case passes every check of RELEASE-2.
 struct Level {
     /// The world's keys.
     world: Vec<(&'static str, &'static str)>,
-    /// The sky textures, each on a brush of its own in the world.
-    skies: Vec<&'static str>,
     /// The other entities, each its keys.
     entities: Vec<Vec<(&'static str, &'static str)>>,
 }
@@ -37,7 +32,6 @@ impl Default for Level {
     fn default() -> Self {
         Self {
             world: vec![("message", "The Test"), ("sounds", "2")],
-            skies: vec!["sky1"],
             entities: vec![
                 vec![("classname", "info_player_start"), ("origin", "0 0 24")],
                 vec![("classname", "info_intermission"), ("origin", "0 0 64")],
@@ -58,19 +52,6 @@ impl Level {
         for (key, value) in &self.world {
             _ = writeln!(out, "\"{key}\" \"{value}\"");
         }
-        for (i, sky) in self.skies.iter().enumerate() {
-            let low = i * 64;
-            let high = low + 32;
-            _ = writeln!(
-                out,
-                "{{\n( {low} 0 0 ) ( {low} 1 0 ) ( {low} 0 1 ) {sky} 0 0 0 1 1\n\
-                 ( {high} 0 0 ) ( {high} 0 1 ) ( {high} 1 0 ) {sky} 0 0 0 1 1\n\
-                 ( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) {sky} 0 0 0 1 1\n\
-                 ( 0 32 0 ) ( 1 32 0 ) ( 0 32 1 ) {sky} 0 0 0 1 1\n\
-                 ( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) {sky} 0 0 0 1 1\n\
-                 ( 0 0 32 ) ( 0 1 32 ) ( 1 0 32 ) {sky} 0 0 0 1 1\n}}"
-            );
-        }
         out.push_str("}\n");
         for entity in &self.entities {
             out.push_str("{\n");
@@ -82,59 +63,48 @@ impl Level {
         out
     }
 
-    /// Its map.
-    fn map(&self) -> MapFile {
-        MapFile::parse(self.text().as_bytes()).unwrap()
-    }
-
-    /// The checklist's messages of it, with `shipped` beside it and its textures in `sources`.
-    fn messages(&self, shipped: Option<Shipped>, sources: &TextureSources) -> Vec<String> {
+    /// The checklist's issues of it, with `shipped` released with it and `pointfile`.
+    fn problems(&self, shipped: Option<Shipped>, pointfile: Pointfile) -> Vec<EntityProblem> {
         let release = Release {
             shipped,
+            pointfile,
             name: "test".to_owned(),
         };
-        release
-            .problems(&self.map(), sources)
+        release.problems(&MapFile::parse(self.text().as_bytes()).unwrap())
+    }
+
+    /// The checklist's messages of it alone, no BSP released with it.
+    fn alone(&self) -> Vec<String> {
+        self.problems(None, Pointfile::Absent)
             .into_iter()
             .map(|problem| problem.message)
             .collect()
     }
+}
 
-    /// The checklist's messages of it alone, no BSP beside it and no WAD.
-    fn alone(&self) -> Vec<String> {
-        self.messages(None, &TextureSources::default())
+/// A released BSP with lighting, visibility and one sky of 256 by 128: the ordinary case.
+fn shipped() -> Shipped {
+    Shipped {
+        lighting: Lump::Held,
+        visibility: Lump::Held,
+        skies: vec![sky("sky1", 256, 128)],
     }
 }
 
-/// A miptex lump of `name`, `width` by `height`, its pixels index 1.
-fn miptex(name: &str, width: u32, height: u32) -> Vec<u8> {
-    let mut lump = name.as_bytes().to_vec();
-    lump.resize(16, 0);
-    let area = width * height;
-    lump.extend_from_slice(&width.to_le_bytes());
-    lump.extend_from_slice(&height.to_le_bytes());
-    let mut offset = 40_u32;
-    for level in 0..4 {
-        lump.extend_from_slice(&offset.to_le_bytes());
-        offset += area >> (2 * level);
+fn sky(name: &str, width: u32, height: u32) -> Sky {
+    Sky {
+        name: name.to_owned(),
+        size: [width, height],
     }
-    lump.resize(offset as usize, 1);
-    lump
 }
 
-/// Texture sources of one WAD holding `textures`, each a name and a size.
-fn sources(textures: &[(&str, u32, u32)]) -> TextureSources {
-    let mut builder = WadBuilder::new();
-    for &(name, width, height) in textures {
-        builder
-            .add(name.as_bytes(), WAD_TYP_MIPTEX, miptex(name, width, height))
-            .unwrap();
-    }
-    TextureSources::from_files(
-        vec![("test.wad".to_owned(), builder.to_bytes().unwrap())],
-        None,
-        None,
-    )
+/// The messages `shipped` gives with `pointfile`.
+fn messages(shipped: &Shipped, pointfile: Pointfile) -> Vec<String> {
+    shipped
+        .problems(pointfile)
+        .into_iter()
+        .map(|problem| problem.message)
+        .collect()
 }
 
 /// Whether one message of `messages` holds `text`.
@@ -152,68 +122,90 @@ const BAD_TRACK: &str = "music track is";
 const TITLE: &str = "no title";
 const SKY: &str = "sky texture";
 
-// spec RELEASE-2.1, RELEASE-2.2, RELEASE-2.3, RELEASE-2.4, RELEASE-2.5: a level with an
-// intermission camera, an entity left out of a skill, a music track, a title and one sky
-// texture of 256 by 128 has none of the checklist's issues
+// spec RELEASE-2.1, RELEASE-2.2, RELEASE-2.3, RELEASE-2.4: a level with an intermission camera,
+// an entity left out of a skill, a music track and a title has none of the checklist's issues,
+// and with a lit, vised BSP of one sky of 256 by 128 released with it none at all
 #[test]
 fn a_level_ready_for_release_has_no_issue() {
     let level = Level::default();
     assert_eq!(level.alone(), Vec::<String>::new());
-    assert_eq!(
-        level.messages(None, &sources(&[("sky1", 256, 128)])),
-        Vec::<String>::new()
+    assert!(
+        level
+            .problems(Some(shipped()), Pointfile::Absent)
+            .is_empty()
     );
 }
 
-// spec RELEASE-1.1: with no BSP released beside the map, neither the light nor the vis check is
-// made
+// spec RELEASE-1.1: with no BSP released with the map, none of the BSP's checks is made
 #[test]
-fn no_bsp_beside_the_map_checks_no_light_or_vis() {
+fn no_bsp_released_checks_nothing_of_one() {
     let found = Level::default().alone();
-    assert!(!has(&found, LIGHTMAP) && !has(&found, VIS), "{found:?}");
+    assert!(
+        !has(&found, LIGHTMAP) && !has(&found, VIS) && !has(&found, SKY),
+        "{found:?}"
+    );
 }
 
 // spec RELEASE-1.2: a released BSP with an empty lighting lump is an issue, one with lighting is
 // not
 #[test]
 fn a_bsp_with_no_lightmap_data_is_an_issue() {
-    let level = Level::default();
-    let shipped = |lighting| Shipped {
-        lighting,
-        visibility: Lump::Held,
-        pointfile: Pointfile::Absent,
+    let unlit = Shipped {
+        lighting: Lump::Empty,
+        ..shipped()
     };
-    let found = level.messages(Some(shipped(Lump::Empty)), &TextureSources::default());
+    let found = messages(&unlit, Pointfile::Absent);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains(LIGHTMAP) && found[0].contains("full brightness"));
-    assert!(
-        level
-            .messages(Some(shipped(Lump::Held)), &TextureSources::default())
-            .is_empty()
-    );
+    assert!(messages(&shipped(), Pointfile::Absent).is_empty());
 }
 
 // spec RELEASE-1.3: a released BSP with an empty visibility lump is an issue, which says the map
-// leaks when its pointfile is beside it; one with visibility is not
+// leaks when its pointfile is beside it; one with visibility is not, pointfile or not
 #[test]
 fn a_bsp_with_no_vis_data_is_an_issue_and_says_when_it_leaks() {
-    let level = Level::default();
-    let shipped = |visibility, pointfile| Shipped {
-        lighting: Lump::Held,
-        visibility,
-        pointfile,
+    let unvised = Shipped {
+        visibility: Lump::Empty,
+        ..shipped()
     };
-    let none = TextureSources::default();
-    let sealed = level.messages(Some(shipped(Lump::Empty, Pointfile::Absent)), &none);
+    let sealed = messages(&unvised, Pointfile::Absent);
     assert_eq!(sealed.len(), 1, "{sealed:?}");
     assert!(has(&sealed, VIS) && !has(&sealed, LEAKS), "{sealed:?}");
-    let leaks = level.messages(Some(shipped(Lump::Empty, Pointfile::Beside)), &none);
+    let leaks = messages(&unvised, Pointfile::Beside);
     assert!(has(&leaks, VIS) && has(&leaks, LEAKS), "{leaks:?}");
+    assert!(messages(&shipped(), Pointfile::Beside).is_empty());
+}
+
+// spec RELEASE-1.4: more than one sky texture, or one of another size than 256 by 128, is an
+// issue naming them; one sky of 256 by 128, or none, is not
+#[test]
+fn the_sky_textures_are_checked() {
+    let with = |skies: Vec<Sky>| messages(&Shipped { skies, ..shipped() }, Pointfile::Absent);
+    assert!(with(vec![sky("sky1", 256, 128)]).is_empty());
+    assert!(with(Vec::new()).is_empty(), "no sky");
+    let two = with(vec![sky("sky1", 256, 128), sky("SKY2", 256, 128)]);
+    assert_eq!(two.len(), 1, "{two:?}");
     assert!(
-        level
-            .messages(Some(shipped(Lump::Held, Pointfile::Beside)), &none)
-            .is_empty()
+        two[0].starts_with("the map's released BSP has 2 sky textures (sky1, SKY2)"),
+        "{two:?}"
     );
+    let odd = with(vec![sky("sky3", 128, 128)]);
+    assert_eq!(odd.len(), 1, "{odd:?}");
+    assert!(
+        odd[0].contains("1 sky texture (sky3), not 256 by 128: sky3 is 128 by 128"),
+        "{odd:?}"
+    );
+    assert!(has(&two, SKY) && has(&odd, SKY));
+}
+
+// spec RELEASE-1.4: the skies are the texture slots the world model's surfaces use whose names
+// begin with sky in any case, each once, with the size the BSP gives them
+#[test]
+fn the_skies_are_read_from_the_world_models_surfaces() {
+    let read = Shipped::read(&level_bsp(&["sky1", "wall", "SKYB"])).unwrap();
+    assert_eq!(read.skies, vec![sky("sky1", 16, 16), sky("SKYB", 16, 16)]);
+    assert_eq!((read.lighting, read.visibility), (Lump::Empty, Lump::Empty));
+    assert!(Shipped::read(b"not a BSP").is_none());
 }
 
 // spec RELEASE-2.1: a map with no info_intermission is an issue
@@ -282,11 +274,7 @@ fn the_music_track_is_checked() {
         if let Some(sounds) = sounds {
             level.world.push(("sounds", sounds));
         }
-        let release = Release {
-            shipped: None,
-            name: "test".to_owned(),
-        };
-        release.problems(&level.map(), &TextureSources::default())
+        level.problems(None, Pointfile::Absent)
     };
     for (sounds, text) in [
         (None, NO_TRACK),
@@ -336,11 +324,12 @@ fn a_map_with_no_title_is_an_issue() {
     }
     let release = Release {
         shipped: None,
+        pointfile: Pointfile::Absent,
         name: "e9m9".to_owned(),
     };
     let mut level = Level::default();
     level.world.retain(|(key, _)| *key != "message");
-    let found = release.problems(&level.map(), &TextureSources::default());
+    let found = release.problems(&MapFile::parse(level.text().as_bytes()).unwrap());
     assert_eq!(
         found[0].fix,
         Some(QuickFix::SetKey {
@@ -351,11 +340,10 @@ fn a_map_with_no_title_is_an_issue() {
     );
 }
 
-// spec RELEASE-2.4: the title's bytes are read with their colour bit cleared: a newline or
-// carriage return is a space, and a byte of 128 ends the title
+// spec RELEASE-2.4: the title is read through ED_NewString's escapes, then with each byte's
+// colour bit cleared: a newline or carriage return is a space, and a byte of 128 ends the title
 #[test]
-fn a_title_is_read_as_ironwail_sanitizes_it() {
-    use super::Title;
+fn a_title_is_read_as_ironwail_reads_it() {
     assert!(Title(b" \n\r ").is_blank());
     assert!(
         Title(&[0xa0, 0x8a]).is_blank(),
@@ -363,42 +351,35 @@ fn a_title_is_read_as_ironwail_sanitizes_it() {
     );
     assert!(Title(&[b' ', 0x80, b'A']).is_blank(), "a 128 ends it");
     assert!(!Title(&[0xc1]).is_blank(), "a coloured A");
-    assert!(!Title(b"\\x").is_blank(), "a backslash not before n");
+    assert!(Title(b"\\n").is_blank(), "ED_NewString's newline");
+    assert!(
+        Title(b"\\\\n").is_blank(),
+        "a backslash and a backslash read as one, then n: a newline once sanitized"
+    );
+    assert!(
+        !Title(b"\\x").is_blank(),
+        "a backslash and x read as a backslash"
+    );
 }
 
-// spec RELEASE-2.5: more than one sky texture, counted once in any case, or one of another size
-// than 256 by 128 is an issue; a sky no WAD holds has no size to check
+// spec RELEASE-1.1, RELEASE-2.1, RELEASE-2.2, RELEASE-2.3, RELEASE-2.4: every issue of the
+// checklist says the checklist's phrase, which tells them from map.issues's others
 #[test]
-fn the_sky_textures_are_checked() {
-    let with = |skies: Vec<&'static str>, textures: &[(&str, u32, u32)]| {
-        let level = Level {
-            skies,
-            ..Level::default()
-        };
-        level.messages(None, &sources(textures))
+fn every_issue_names_the_checklist() {
+    let level = Level {
+        world: Vec::new(),
+        entities: Vec::new(),
     };
-    let square = [("sky1", 256, 128), ("sky2", 256, 128), ("sky3", 128, 128)];
-    assert!(with(vec!["sky1"], &square).is_empty());
-    assert!(
-        with(vec!["sky1", "SKY1"], &square).is_empty(),
-        "one name in any case"
-    );
-    assert!(with(vec![], &square).is_empty(), "no sky");
-    assert!(with(vec!["skyfoo"], &[]).is_empty(), "no size to check");
-    assert!(
-        with(vec!["wall"], &[("wall", 64, 64)]).is_empty(),
-        "not a sky"
-    );
-    let two = with(vec!["sky1", "sky2"], &square);
-    assert_eq!(two.len(), 1, "{two:?}");
-    assert!(two[0].starts_with("2 sky textures (sky1, sky2)"), "{two:?}");
-    let odd = with(vec!["Sky3"], &square);
-    assert_eq!(odd.len(), 1, "{odd:?}");
-    assert!(
-        odd[0].starts_with("1 sky texture (sky3), not 256 by 128: sky3 is 128 by 128"),
-        "{odd:?}"
-    );
-    assert!(has(&odd, SKY));
+    let bare = Shipped {
+        lighting: Lump::Empty,
+        visibility: Lump::Empty,
+        skies: vec![sky("sky1", 1, 1), sky("sky2", 1, 1)],
+    };
+    let found = level.problems(Some(bare), Pointfile::Beside);
+    assert_eq!(found.len(), 7, "{found:?}");
+    for problem in found {
+        assert!(problem.message.contains(CHECKLIST), "{}", problem.message);
+    }
 }
 
 /// The BSP `bsp` with its visibility and lighting lumps each pointed at the first bytes of the
@@ -434,44 +415,45 @@ fn issues(session: &mut Session<Context>) -> Vec<MapIssue> {
 }
 
 /// The messages of the issues `map.issues` gives.
-fn messages(session: &mut Session<Context>) -> Vec<String> {
+fn found(session: &mut Session<Context>) -> Vec<String> {
     issues(session)
         .into_iter()
         .map(|issue| issue.message)
         .collect()
 }
 
-// spec RELEASE-1.1, RELEASE-1.2, RELEASE-1.3: through the workbench, map.issues reads the BSP of
-// the map's name beside it: one qbsp alone wrote has neither lightmap nor vis data, its
-// pointfile beside it says it leaks, and one with both has neither issue
+// spec RELEASE-1.1, RELEASE-1.2, RELEASE-1.3, RELEASE-1.4: through the workbench, map.issues reads
+// the BSP of the map's name beside it, again when the file changes: one qbsp alone wrote has
+// neither lightmap nor vis data, its pointfile beside it says it leaks, its skies are its own,
+// and one lit and vised has neither of those issues
 #[test]
 fn map_issues_reads_the_bsp_beside_the_map() {
     let path = level_folder("bsp", &Level::default());
     let mut session = open(&path);
-    let found = messages(&mut session);
+    let none = found(&mut session);
+    assert!(!has(&none, CHECKLIST), "no BSP yet: {none:?}");
+    std::fs::write(path.with_extension("bsp"), level_bsp(&["sky1", "sky2"])).unwrap();
+    let compiled = found(&mut session);
     assert!(
-        !has(&found, LIGHTMAP) && !has(&found, VIS),
-        "no BSP yet: {found:?}"
+        has(&compiled, LIGHTMAP) && has(&compiled, VIS) && !has(&compiled, LEAKS),
+        "{compiled:?}"
     );
-    let bsp = level_bsp(&["wall"]);
-    std::fs::write(path.with_extension("bsp"), &bsp).unwrap();
-    let found = messages(&mut session);
     assert!(
-        has(&found, LIGHTMAP) && has(&found, VIS) && !has(&found, LEAKS),
-        "{found:?}"
+        has(&compiled, "2 sky textures (sky1, sky2)"),
+        "{compiled:?}"
     );
     std::fs::write(path.with_extension("pts"), b"0 0 0\n").unwrap();
-    let found = messages(&mut session);
-    assert!(has(&found, LEAKS), "{found:?}");
-    std::fs::write(
-        path.with_extension("bsp"),
-        with_lumps(bsp, Lump::Held, Lump::Held),
-    )
-    .unwrap();
-    let found = messages(&mut session);
+    assert!(has(&found(&mut session), LEAKS));
+    let lit = with_lumps(level_bsp(&["wall", "sky1"]), Lump::Held, Lump::Held);
+    std::fs::write(path.with_extension("bsp"), lit).unwrap();
+    let ready = found(&mut session);
     assert!(
-        !has(&found, LIGHTMAP) && !has(&found, VIS),
-        "lit and vised: {found:?}"
+        !has(&ready, LIGHTMAP) && !has(&ready, VIS),
+        "read again once changed: {ready:?}"
+    );
+    assert!(
+        has(&ready, "1 sky texture (sky1), not 256 by 128"),
+        "{ready:?}"
     );
 }
 

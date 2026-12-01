@@ -7,18 +7,18 @@
 //! or more than one sky texture or one of another size.
 
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
+use qc_edict::ed_new_string;
 use qc_vm::convert::float_to_int;
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Entity, MapFile};
-use qs_map_edit::textures::TextureSources;
-use qs_map_edit::{EntityIndex, EntityProblem, MapDocument, MapSource, QuickFix};
+use qs_map_edit::{BSP_EXTENSION, EntityIndex, EntityProblem, MapDocument, MapSource, QuickFix};
 use qs_sim::spawn::c_atof;
 
 use crate::Workbench;
 
-/// The extension of a compiled map.
-const BSP_EXTENSION: &str = "bsp";
 /// The extension of the pointfile qbsp writes beside a map that leaks.
 const POINTFILE_EXTENSION: &str = "pts";
 /// `SPAWNFLAG_NOT_EASY`, `SPAWNFLAG_NOT_MEDIUM` and `SPAWNFLAG_NOT_HARD`, id's `server.h`, in
@@ -39,14 +39,17 @@ const RELEASE_FIRST_TRACK: i32 = 2;
 /// The last track the byte `SV_SendServerinfo` sends holds, `track > 255` (RELEASE-2.3).
 const RELEASE_LAST_TRACK: i32 = 255;
 /// The size a sky texture should be, `tex->width != 256 || tex->height != 128`
-/// (RELEASE-2.5).
+/// (RELEASE-1.4).
 const RELEASE_SKY_SIZE: [u32; 2] = [256, 128];
-/// The prefix of a sky texture's name, in any case (RELEASE-2.5).
+/// The prefix of a sky texture's name, in any case (RELEASE-1.4).
 const SKY_PREFIX: &[u8] = b"sky";
 /// The bits of a character `Mod_SanitizeMapDescription` keeps, its colour bit cleared.
 const CHARACTER_BITS: u8 = 0x7f;
 /// The world's entity.
 const WORLD: EntityIndex = EntityIndex::new(0);
+/// The phrase every issue of the release checklist says, which tells them from `map.issues`'s
+/// others.
+pub const CHECKLIST: &str = "Ironwail's map checklist";
 
 /// Whether a BSP lump holds anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,67 +71,179 @@ enum Pointfile {
     Absent,
 }
 
+/// A sky texture the world model's surfaces use, by its name and size (RELEASE-1.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sky {
+    name: String,
+    size: [u32; 2],
+}
+
 /// What the released BSP holds of what the checklist reads (RELEASE-1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Shipped {
     lighting: Lump,
     visibility: Lump,
-    pointfile: Pointfile,
+    /// Each texture slot the world model's surfaces use whose name begins with `sky`, once.
+    skies: Vec<Sky>,
 }
 
 impl Shipped {
-    /// The BSP released with `document` (RELEASE-1.1): its own bytes when it was opened from
-    /// one, else the BSP of its name beside it; none when there is none or it does not read.
-    fn of(document: &MapDocument) -> Option<Self> {
-        let path = document.path();
-        let beside;
-        let bytes = match document.source() {
-            MapSource::Bsp(bytes) => bytes.as_slice(),
-            MapSource::Map => {
-                beside = std::fs::read(path.with_extension(BSP_EXTENSION)).ok()?;
-                beside.as_slice()
+    /// What `bytes`, a BSP, holds; none when they do not read as one.
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let bsp = Bsp::read(bytes, BspLoader::default()).ok()?;
+        let mut skies = Vec::new();
+        let mut seen = Vec::new();
+        // `Mod_FindUsedTextures`: each texture slot of the world model's surfaces, once.
+        if let Some(world) = bsp.models.first() {
+            let faces = bsp.faces.iter().skip(world.firstface).take(world.numfaces);
+            for face in faces {
+                let Some(slot) = bsp.texinfo.get(face.texinfo).and_then(|t| t.texture) else {
+                    continue;
+                };
+                let Some(Some(texture)) = bsp.textures.get(slot) else {
+                    continue;
+                };
+                if seen.contains(&slot) {
+                    continue;
+                }
+                seen.push(slot);
+                if texture
+                    .name
+                    .get(..SKY_PREFIX.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(SKY_PREFIX))
+                {
+                    skies.push(Sky {
+                        name: String::from_utf8_lossy(&texture.name).into_owned(),
+                        size: [texture.width, texture.height],
+                    });
+                }
             }
-        };
-        let counts = Bsp::read(bytes, BspLoader::default()).ok()?.counts();
-        let pointfile = if path.with_extension(POINTFILE_EXTENSION).is_file() {
-            Pointfile::Beside
-        } else {
-            Pointfile::Absent
-        };
+        }
         Some(Self {
-            lighting: Lump::of(counts.lighting),
-            visibility: Lump::of(counts.visibility),
-            pointfile,
+            lighting: Lump::of(bsp.lighting.len()),
+            visibility: Lump::of(bsp.visibility.len()),
+            skies,
         })
     }
 
-    /// No lightmap data (RELEASE-1.2), then no vis data (RELEASE-1.3).
-    fn problems(self) -> Vec<EntityProblem> {
+    /// No lightmap data (RELEASE-1.2), no vis data, which says the map leaks when `pointfile`
+    /// is beside it (RELEASE-1.3), and more than one sky or one of another size (RELEASE-1.4).
+    fn problems(&self, pointfile: Pointfile) -> Vec<EntityProblem> {
         let mut out = Vec::new();
         if self.lighting == Lump::Empty {
-            out.push(Release::whole_map(
+            out.push(Release::whole_map(&format!(
                 "the map's released BSP has no lightmap data, so id's engine draws every \
                  surface at full brightness (`if (r_fullbright.value || \
-                 !cl.worldmodel->lightdata)`): run light on it. Ironwail's map checklist marks \
-                 it (`lightmap data`)",
-            ));
+                 !cl.worldmodel->lightdata)`): run light on it. {CHECKLIST} marks it (`lightmap \
+                 data`)"
+            )));
         }
         if self.visibility == Lump::Empty {
-            out.push(Release::whole_map(match self.pointfile {
-                Pointfile::Beside => {
+            out.push(Release::whole_map(&match pointfile {
+                Pointfile::Beside => format!(
                     "the map's released BSP has no vis data and its pointfile is there: the \
                      map leaks, and vis needs it sealed. Without vis id's engine draws the whole \
-                     level from everywhere (`// no vis info, so make all visible`). Ironwail's \
-                     map checklist marks it (`vis data (unsealed map?)`)"
-                }
-                Pointfile::Absent => {
+                     level from everywhere (`// no vis info, so make all visible`). {CHECKLIST} \
+                     marks it (`vis data (unsealed map?)`)"
+                ),
+                Pointfile::Absent => format!(
                     "the map's released BSP has no vis data, so id's engine draws the whole \
                      level from everywhere (`// no vis info, so make all visible`): run vis on \
-                     it. Ironwail's map checklist marks it (`vis data`)"
-                }
+                     it. {CHECKLIST} marks it (`vis data`)"
+                ),
             }));
         }
+        out.extend(self.sky_problem());
         out
+    }
+
+    /// More than one sky texture, or one of another size than 256 by 128 (RELEASE-1.4).
+    fn sky_problem(&self) -> Option<EntityProblem> {
+        let odd: Vec<String> = self
+            .skies
+            .iter()
+            .filter(|sky| sky.size != RELEASE_SKY_SIZE)
+            .map(|sky| {
+                let [width, height] = sky.size;
+                format!("{} is {width} by {height}", sky.name)
+            })
+            .collect();
+        let count = self.skies.len();
+        if count <= 1 && odd.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = self.skies.iter().map(|sky| sky.name.as_str()).collect();
+        let mut message = format!(
+            "the map's released BSP has {count} sky texture{} ({})",
+            if count == 1 { "" } else { "s" },
+            names.join(", ")
+        );
+        if !odd.is_empty() {
+            let _infallible = write!(message, ", not 256 by 128: {}", odd.join(", "));
+        }
+        let _infallible = write!(
+            message,
+            ". Of several skies \"only the last would get rendered in other engines\", and a sky \
+             of another size \"could even crash older engines\", in Ironwail's comment. \
+             {CHECKLIST} marks it (`compat: single 256 x 128 sky texture`)"
+        );
+        Some(Release::whole_map(&message))
+    }
+}
+
+/// The file a released BSP was read from, as it was then: its path, when it was last written
+/// and its length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stamp {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+impl Stamp {
+    /// The stamp of the file at `path` now; none when there is no file there.
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)?;
+        Some(Self {
+            path: path.to_path_buf(),
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+        })
+    }
+}
+
+/// What the release checklist last read of a released BSP, kept while its file is unchanged so
+/// that `map.issues` reads each BSP once (RELEASE-1.1).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReleasedRead {
+    read: Option<(Stamp, Option<Shipped>)>,
+}
+
+impl ReleasedRead {
+    /// What the BSP released with `document` holds (RELEASE-1.1): its own bytes when it was
+    /// opened from one, else the BSP of its name beside it, read again only when its file has
+    /// changed; none when there is none or it does not read.
+    fn of(&mut self, document: &MapDocument) -> Option<Shipped> {
+        let path = match document.source() {
+            MapSource::Bsp(_) => document.path().to_path_buf(),
+            MapSource::Map => document.path().with_extension(BSP_EXTENSION),
+        };
+        let stamp = Stamp::of(&path)?;
+        if let Some((kept, shipped)) = &self.read
+            && *kept == stamp
+        {
+            return shipped.clone();
+        }
+        let shipped = match document.source() {
+            MapSource::Bsp(bytes) => Shipped::read(bytes),
+            MapSource::Map => std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| Shipped::read(&bytes)),
+        };
+        self.read = Some((stamp, shipped.clone()));
+        shipped
     }
 }
 
@@ -150,16 +265,17 @@ impl Track {
     fn problem(self, line: u32) -> Option<EntityProblem> {
         let Self(track) = self;
         let message = if track == 0 {
-            "the world has no music track: set its `sounds` to the CD track to play, as id's \
-             world.qc says (\"Set sounds to the cd track to play.\"). Ironwail's map checklist \
-             marks it (`music track (worldspawn \"sounds\" field)`)"
-                .to_owned()
+            format!(
+                "the world has no music track: set its `sounds` to the CD track to play, as id's \
+                 world.qc says (\"Set sounds to the cd track to play.\"). {CHECKLIST} marks it \
+                 (`music track (worldspawn \"sounds\" field)`)"
+            )
         } else if (RELEASE_FIRST_TRACK..=RELEASE_LAST_TRACK).contains(&track) {
             return None;
         } else {
             format!(
                 "the world's music track is {track}: id's SV_SendServerinfo sends `sounds` as one \
-                 byte, and track 1 is the CD's data. Ironwail's map checklist marks it (`should \
+                 byte, and track 1 is the CD's data. {CHECKLIST} marks it (`should \
                  be between 2 and 255`)"
             )
         };
@@ -177,17 +293,19 @@ impl Track {
     }
 }
 
-/// The world's `message`, the level's title (RELEASE-2.4).
+/// The world's `message` as the map gives it, the level's title (RELEASE-2.4).
 #[derive(Clone, Copy, Debug)]
 struct Title<'a>(&'a [u8]);
 
 impl Title<'_> {
-    /// Whether `Mod_SanitizeMapDescription` leaves nothing of it: every byte, its colour bit
-    /// cleared, is a space, a newline or a carriage return, or a backslash followed by `n`, up
-    /// to the end or a byte that is 0 once its colour bit is cleared, which ends the title it
-    /// writes.
+    /// Whether `Mod_SanitizeMapDescription` leaves nothing of it once `ED_NewString` has read
+    /// its escapes: every byte, its colour bit cleared, is a space, a newline or a carriage
+    /// return, or a backslash followed by `n`, up to the end or a byte that is 0 once its colour
+    /// bit is cleared, which ends the title it writes.
     fn is_blank(self) -> bool {
-        let Self(mut rest) = self;
+        let Self(text) = self;
+        let read = ed_new_string(text);
+        let mut rest = read.as_slice();
         while let Some((&byte, tail)) = rest.split_first() {
             match byte & CHARACTER_BITS {
                 0 => return true,
@@ -200,11 +318,12 @@ impl Title<'_> {
     }
 }
 
-/// What the release checklist reads besides the map and its textures: the released BSP and
-/// the map's name.
+/// What the release checklist reads besides the map's entities: the released BSP, whether
+/// the map's pointfile is beside it, and the map's name.
 #[derive(Clone, Debug)]
 pub(crate) struct Release {
     shipped: Option<Shipped>,
+    pointfile: Pointfile,
     /// The map's file name without its extension, the title the quick fix writes.
     name: String,
 }
@@ -221,22 +340,31 @@ impl Release {
         }
     }
 
-    /// What the checklist reads of `document` besides its entities.
-    pub(crate) fn of(document: &MapDocument) -> Self {
-        let name = document
-            .path()
-            .file_stem()
-            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    /// What the checklist reads of `document` besides its entities, its released BSP through
+    /// `released`.
+    fn of(document: &MapDocument, released: &mut ReleasedRead) -> Self {
+        let path = document.path();
+        let pointfile = if path.with_extension(POINTFILE_EXTENSION).is_file() {
+            Pointfile::Beside
+        } else {
+            Pointfile::Absent
+        };
         Self {
-            shipped: Shipped::of(document),
-            name,
+            shipped: released.of(document),
+            pointfile,
+            name: path
+                .file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
         }
     }
 
-    /// The release checklist's issues of `map`, its textures' sizes from `sources` (RELEASE-1,
-    /// RELEASE-2), each with a quick fix where one puts it right.
-    pub(crate) fn problems(&self, map: &MapFile, sources: &TextureSources) -> Vec<EntityProblem> {
-        let mut out = self.shipped.map_or_else(Vec::new, Shipped::problems);
+    /// The release checklist's issues of `map` (RELEASE-1, RELEASE-2), each with a quick fix
+    /// where one puts it right.
+    pub(crate) fn problems(&self, map: &MapFile) -> Vec<EntityProblem> {
+        let mut out = self
+            .shipped
+            .as_ref()
+            .map_or_else(Vec::new, |shipped| shipped.problems(self.pointfile));
         let world = map.entities.first();
         let world_line = world.map_or(0, Entity::line);
         if !map
@@ -244,19 +372,18 @@ impl Release {
             .iter()
             .any(|entity| entity.classname() == Some(INTERMISSION))
         {
-            out.push(Self::whole_map(
+            out.push(Self::whole_map(&format!(
                 "no info_intermission: at the level's end id1's FindIntermission looks for one \
                  (`spot = find (world, classname, \"info_intermission\");`) and with none views \
-                 the level from the player's start. Ironwail's map checklist marks it \
-                 (`info_intermission`)",
-            ));
+                 the level from the player's start. {CHECKLIST} marks it (`info_intermission`)"
+            )));
         }
         if Self::same_on_every_skill(map) {
-            out.push(Self::whole_map(
+            out.push(Self::whole_map(&format!(
                 "every skill spawns the same entities: no entity has a spawnflag 256, 512 or \
-                 1024 (not on easy, medium or hard) and nothing sets the skill. Ironwail's map \
-                 checklist marks it (`skill spawnflags/triggers`)",
-            ));
+                 1024 (not on easy, medium or hard) and nothing sets the skill. {CHECKLIST} marks \
+                 it (`skill spawnflags/triggers`)"
+            )));
         }
         out.extend(Track::of(world).problem(world_line));
         if Title(
@@ -269,10 +396,11 @@ impl Release {
             out.push(EntityProblem {
                 entity: Some(WORLD),
                 line: world_line,
-                message: "the world has no title: set its `message`, which the game shows as \
-                          the level's name. Ironwail's map checklist marks it (`map title \
-                          (worldspawn \"message\" field)`)"
-                    .to_owned(),
+                message: format!(
+                    "the world has no title: set its `message`, which the game shows as the \
+                     level's name. {CHECKLIST} marks it (`map title (worldspawn \"message\" \
+                     field)`)"
+                ),
                 fix: Some(QuickFix::SetKey {
                     entity: WORLD,
                     key: "message".to_owned(),
@@ -281,7 +409,6 @@ impl Release {
                 point: None,
             });
         }
-        out.extend(Self::sky_problem(map, sources));
         out
     }
 
@@ -330,65 +457,14 @@ impl Release {
             .unwrap_or(rest);
         rest.first().is_some_and(u8::is_ascii_digit)
     }
-
-    /// The names of the sky textures the faces of `map` use, each once in lower case
-    /// (RELEASE-2.5).
-    fn skies(map: &MapFile) -> Vec<Vec<u8>> {
-        let mut names = Vec::new();
-        for entity in &map.entities {
-            for brush in entity.brushes() {
-                for face in &brush.faces {
-                    let name = face.texture().to_ascii_lowercase();
-                    if name.starts_with(SKY_PREFIX) && !names.contains(&name) {
-                        names.push(name);
-                    }
-                }
-            }
-        }
-        names
-    }
-
-    /// More than one sky texture, or one of another size than 256 by 128 (RELEASE-2.5).
-    fn sky_problem(map: &MapFile, sources: &TextureSources) -> Option<EntityProblem> {
-        let skies = Self::skies(map);
-        let odd: Vec<String> = skies
-            .iter()
-            .filter_map(|name| {
-                let size @ [width, height] = sources.size(&String::from_utf8_lossy(name))?;
-                (size != RELEASE_SKY_SIZE)
-                    .then(|| format!("{} is {width} by {height}", String::from_utf8_lossy(name)))
-            })
-            .collect();
-        if skies.len() <= 1 && odd.is_empty() {
-            return None;
-        }
-        let names: Vec<String> = skies
-            .iter()
-            .map(|name| String::from_utf8_lossy(name).into_owned())
-            .collect();
-        let mut message = format!(
-            "{} sky texture{} ({})",
-            skies.len(),
-            if skies.len() == 1 { "" } else { "s" },
-            names.join(", ")
-        );
-        if !odd.is_empty() {
-            let _infallible = write!(message, ", not 256 by 128: {}", odd.join(", "));
-        }
-        message.push_str(
-            ". Of several skies \"only the last would get rendered in other engines\", and a sky \
-             of another size \"could even crash older engines\", in Ironwail's comment on its map \
-             checklist (`compat: single 256 x 128 sky texture`)",
-        );
-        Some(Self::whole_map(&message))
-    }
 }
 
 impl<L: crate::Loader> Workbench<L> {
     /// What the release checklist reads of the open map besides its entities and textures
     /// (L-99); none with no map open.
     pub(crate) fn release(&mut self) -> Option<Release> {
-        self.map().map(Release::of)
+        let document = self.maps.map()?;
+        Some(Release::of(document, &mut self.released))
     }
 }
 

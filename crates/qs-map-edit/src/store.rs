@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use qs_map::{Entity, MapFile};
 
-use crate::textures::{Game, GameTextures, TextureSources};
+use crate::textures::{Game, GameTextures};
 use crate::{ClassInfo, EntityIndex, LiveChange, MapDocument, QuickFix};
 
 /// The map open in the map view, if one is.
@@ -85,9 +85,8 @@ pub trait MapProject {
     fn entity_check(&mut self) -> Option<EntityCheck>;
 }
 
-/// A check of a map's entities against a project's code: the problems of a map, whose
-/// textures are found in the sources given, as `map.issues` loads them for the map.
-pub type EntityCheck = Box<dyn Fn(&MapFile, &TextureSources) -> Vec<EntityProblem>>;
+/// A check of a map's entities against a project's code: the problems of a map.
+pub type EntityCheck = Box<dyn Fn(&MapFile) -> Vec<EntityProblem>>;
 
 /// What is wrong with an entity of a map, by the project's code.
 #[derive(Clone, Debug, PartialEq)]

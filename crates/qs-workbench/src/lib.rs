@@ -33,6 +33,7 @@ pub mod map_logic;
 pub mod map_playable;
 pub mod map_profile;
 mod map_release;
+pub use map_release::CHECKLIST as RELEASE_CHECKLIST;
 pub mod map_starts;
 pub mod models;
 pub mod next_edit;
@@ -382,6 +383,8 @@ pub struct Workbench<L> {
     budget: map_budget::BudgetFound,
     /// A budget being made on its own thread (BUDGET-1).
     budget_run: Option<map_budget::BudgetRun>,
+    /// What the release checklist last read of the open map's released BSP (RELEASE-1.1).
+    released: map_release::ReleasedRead,
     /// A `map.playability` search running on its own thread (L-77).
     play_run: Option<map_playable::PlayRun>,
     /// The whole open map as it was last compiled, which `map.playability` reads again.
@@ -432,6 +435,7 @@ impl<L: Loader> Workbench<L> {
             playable: map_playable::PlayFound::default(),
             budget: map_budget::BudgetFound::default(),
             budget_run: None,
+            released: map_release::ReleasedRead::default(),
             play_run: None,
             last_compile: None,
             spawn_world: map_filter::SpawnWorld::default(),

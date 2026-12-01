@@ -115,7 +115,7 @@ impl MapProject for TestProject {
 
     fn entity_check(&mut self) -> Option<EntityCheck> {
         let check = self.check?;
-        Some(Box::new(move |map, _| check(map)))
+        Some(Box::new(check))
     }
 }
 

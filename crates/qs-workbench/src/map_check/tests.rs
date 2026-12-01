@@ -13,7 +13,6 @@ use qs_commands::{Registry, Session};
 use serde_json::{Value, json};
 
 use qs_map::MapFile;
-use qs_map_edit::textures::TextureSources;
 
 use super::{MAP_CHECK, MAP_RENAME_KEY};
 use crate::map_compile::tests::{Context, open};
@@ -207,7 +206,7 @@ fn no_project_answers_the_map_editor_nothing() {
     assert_eq!(workbench.entity_class("path_corner"), None);
     assert!(MapProject::targeting_keys(&mut workbench).is_empty());
     let check = workbench.entity_check().unwrap();
-    assert!(check(&MapFile::new(), &TextureSources::default()).is_empty());
+    assert!(check(&MapFile::new()).is_empty());
 }
 
 // spec MAP-8.2: the entity check the workbench gives the map editor finds a misspelled key and
@@ -224,7 +223,7 @@ fn the_entity_check_gives_problems_with_their_fixes() {
           {\n\"origin\" \"0 0 0\"\n}\n",
     )
     .unwrap();
-    let problems = check(&map, &TextureSources::default());
+    let problems = check(&map);
     let fixes: Vec<_> = problems
         .iter()
         .map(|problem| {
