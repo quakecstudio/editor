@@ -217,6 +217,23 @@ pub struct AnalysisHost<L> {
     overlays: HashMap<PathBuf, Vec<u8>>,
     /// The add-on of the game the open project is built on (PRJ-2.13), when it names one.
     base: Option<String>,
+    /// What the open project's file gives for the mod's own files: its title (PRJ-2.15), its
+    /// actions (PRJ-2.16) and the file itself.
+    mod_files: ModFiles,
+}
+
+/// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModFiles {
+    /// The mod's folder of the build output, `build/<mod>` (ADR-0008, MODF-3.1); none with no
+    /// project.
+    pub folder: Option<PathBuf>,
+    /// The project's `quakec.toml`; none for a bare project.
+    pub manifest: Option<PathBuf>,
+    /// The mod's name in the engines' Mods menu (PRJ-2.15).
+    pub title: Option<String>,
+    /// The mod's actions for the engines' key setup menu, in the order declared (PRJ-2.16).
+    pub actions: Vec<qc_project::Action>,
 }
 
 /// A loader that reads an open file's text before the disk.
@@ -248,7 +265,15 @@ impl<L: Loader> AnalysisHost<L> {
             modules: Vec::new(),
             overlays: HashMap::new(),
             base: None,
+            mod_files: ModFiles::default(),
         }
+    }
+
+    /// What the open project's file gives for the mod's own files (PRJ-2.15, PRJ-2.16); empty
+    /// for a bare project and no project.
+    #[must_use]
+    pub const fn project_mod_files(&self) -> &ModFiles {
+        &self.mod_files
     }
 
     /// The add-on of the game the open project is built on, its `base` (PRJ-2.13); `None`
@@ -314,15 +339,23 @@ impl<L: Loader> AnalysisHost<L> {
         let result = match opened {
             Ok(Some(project)) => {
                 self.add_project(&project, &mut old);
+                self.mod_files = ModFiles {
+                    folder: Some(project.root.join("build").join(&project.mod_name)),
+                    manifest: project.manifest,
+                    title: project.title,
+                    actions: project.actions,
+                };
                 self.base = project.base;
                 Ok(())
             }
             Ok(None) => {
                 self.base = None;
+                self.mod_files = ModFiles::default();
                 Ok(())
             }
             Err(err) => {
                 self.base = None;
+                self.mod_files = ModFiles::default();
                 Err(err)
             }
         };

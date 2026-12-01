@@ -90,6 +90,19 @@ frames 4\n\
 expect field player classname == \"player\"\n\
 expect field player health == 100\n";
 
+/// The project file's keys for the files a mod ships beside its programs, as comments: the
+/// mod's name in the engines' Mods menu (PRJ-2.15) and its actions in their key setup menu
+/// (PRJ-2.16), written to `descript.ion` and `bindlist.lst` once uncommented (MODF-3.1).
+const MOD_FILES_EXAMPLE: &str = "\n\
+# The mod's name in the engines' Mods menu, written to build/<mod>/descript.ion:\n\
+# title = \"My Mod\"   (in [project] above)\n\
+#\n\
+# One of the mod's actions in the engines' key setup menu, written to\n\
+# build/<mod>/bindlist.lst; an impulse (1 to 255) or a console command:\n\
+# [[action]]\n\
+# label = \"Grappling hook\"\n\
+# impulse = 22\n";
+
 /// The sample scenario test of a mod built on an add-on (QCT-3, SCN-1): the player enters the
 /// add-on's start map alive, at whatever health the add-on starts it with.
 const ADD_ON_START_SCENARIO: &str = "# A sample scenario test (docs/spec/scenario.md), played \
@@ -347,7 +360,7 @@ impl Template {
             .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
         let toml = format!(
             "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
-             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n{MOD_FILES_EXAMPLE}"
         );
         write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
         write(

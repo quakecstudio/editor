@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use qc_codegen::{CompileError, Compiled, compile_module};
 use qc_engines::Unloadable;
 use qc_ide::ModuleBuild;
-use qc_project::Loader;
+use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::Place;
+use crate::mod_files::ModFileTexts;
 use crate::{Diagnostic, Location, Workbench, WorkbenchError};
 
 /// How serious a reported problem is (QCD-1.1).
@@ -78,10 +79,45 @@ impl<L: Loader> Workbench<L> {
             return Err(WorkbenchError::NoProject);
         }
         let mut built = Vec::new();
+        let mut server = None;
         for module in self.host.project_modules() {
-            built.push(build_module(module)?);
+            let kind = module.kind;
+            let one = build_module(module)?;
+            if kind == ModuleKind::Ssqc && one.built && server.is_none() {
+                server = Some(built.len());
+            }
+            built.push(one);
         }
+        self.write_mod_files(&mut built, server)?;
         Ok(built)
+    }
+
+    /// Writes the mod's `descript.ion` and `bindlist.lst` into its folder of the build output,
+    /// removing those the project gives nothing for (MODF-3.1), and adds to the module at
+    /// `server` in `built`, the server program written, the warning of each action whose
+    /// impulse it never tests (MODF-3.3).
+    fn write_mod_files(
+        &self,
+        built: &mut [ModuleBuilt],
+        server: Option<usize>,
+    ) -> Result<(), WorkbenchError> {
+        let files = self.host.project_mod_files();
+        let texts = ModFileTexts(files);
+        if let Some(folder) = &files.folder {
+            texts.write(folder)?;
+        }
+        let (Some(module), Some(manifest)) =
+            (server.and_then(|i| built.get_mut(i)), &files.manifest)
+        else {
+            return Ok(());
+        };
+        let (Ok(progs), Ok(text)) = (std::fs::read(&module.output), std::fs::read(manifest)) else {
+            return Ok(());
+        };
+        module
+            .problems
+            .extend(texts.untested(&progs, manifest, &text));
+        Ok(())
     }
 
     /// Every problem of the open project, as the Problems panel lists them.

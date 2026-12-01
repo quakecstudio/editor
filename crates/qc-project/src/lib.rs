@@ -22,7 +22,7 @@ pub(crate) use graph::PRJ_MAX_DEPTH;
 pub use graph::{
     Define, Diagnostic, FileGraph, Form, GraphFile, GraphIndex, PRJ_MAX_FILES, Via, build_graph,
 };
-pub use manifest::{ManifestError, Task, tasks};
+pub use manifest::{Action, ActionFault, Binding, Impulse, ManifestError, Task, tasks};
 pub use qc_lexer::Code;
 pub use qc_preproc::{FsLoader, Loader, MemoryLoader, normalize};
 
@@ -194,6 +194,12 @@ pub struct Project {
     pub modules: Vec<Module>,
     /// Its tasks, in the order declared (PRJ-2.10); none for a bare project.
     pub tasks: Vec<Task>,
+    /// The mod's name in the engines' Mods menu, written to `descript.ion` (PRJ-2.15); none
+    /// when `quakec.toml` gives none, and for a bare project.
+    pub title: Option<String>,
+    /// The mod's actions for the engines' key setup menu, in the order declared, written to
+    /// `bindlist.lst` (PRJ-2.16); none for a bare project.
+    pub actions: Vec<Action>,
 }
 
 /// Why a project did not open.
@@ -352,6 +358,7 @@ fn from_manifest<L: Loader>(
         project,
         modules,
         tasks,
+        actions,
     } = manifest::parse(&text).map_err(|error| ProjectError::Manifest {
         path: path.to_path_buf(),
         error,
@@ -421,6 +428,8 @@ fn from_manifest<L: Loader>(
         target,
         modules: out,
         tasks,
+        title: project.title,
+        actions,
     })
 }
 
@@ -493,5 +502,7 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
         target: Target::Quake,
         modules,
         tasks: Vec::new(),
+        title: None,
+        actions: Vec::new(),
     }
 }
