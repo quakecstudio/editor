@@ -28,10 +28,12 @@
 
 pub mod check;
 pub mod limits;
+pub mod model_limits;
 mod tables;
 
 pub use check::{BuiltinRef, declared_builtins};
 pub use limits::{Applies, Bound, Bsp2, LimitFact, MapFormat, MapLimit, Measure, Past};
+pub use model_limits::{ModelBound, ModelLimit, ModelLimitFact};
 pub use tables::{LIMIT_SOURCES, SOURCES};
 
 use qc_builtins::table::BUILTINS;
@@ -82,6 +84,9 @@ pub struct Source {
     pub license_file: &'static str,
     /// The license file's SHA-256.
     pub license_sha256: &'static str,
+    /// The release the pinned commit is, or is nearest, as `sources.toml` gives it (ENGT-1.6);
+    /// none when it gives none.
+    pub release: Option<&'static str>,
 }
 
 /// An engine a project can target (ENGT-3.9), written by its id (ENGT-3.4).

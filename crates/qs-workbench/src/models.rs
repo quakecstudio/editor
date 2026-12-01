@@ -26,6 +26,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::HasWorkbench;
+use crate::model_budget::{ModelBudget, ModelBudgetCommand};
 
 /// The id of `model.inspect`.
 pub(crate) const MODEL_INSPECT: &str = "model.inspect";
@@ -1344,7 +1345,7 @@ impl ImportParams {
 }
 
 /// What `model.import` answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ModelImported {
     /// The model's file.
     pub path: PathBuf,
@@ -1358,6 +1359,8 @@ pub(crate) struct ModelImported {
     pub layout: SkinLayout,
     /// The names of its frames, as QuakeC's `$frame` line lists them.
     pub frame_line: String,
+    /// How much of the target engine's model limits it uses, and of id's (BUDGET-4).
+    pub budget: ModelBudget,
 }
 
 /// `model.import`.
@@ -1432,6 +1435,9 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
         };
         let model = mesh.model(&skin).map_err(ModelError::Mesh)?;
         let bytes = model.to_bytes().map_err(ModelError::Unwritable)?;
+        // BUDGET-4.4: the budget of the bytes to be written, made before the write so that
+        // nothing after it can fail.
+        let budget = context.workbench().model_budget_of(&bytes, &params.path)?;
         let wrote = |error| ModelError::Write {
             path: params.path.clone(),
             error,
@@ -1454,6 +1460,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
             skin_size: [model.header.skinwidth, model.header.skinheight],
             layout,
             frame_line: frames(&model).map(name_of).collect::<Vec<_>>().join(" "),
+            budget,
         }))
     }
 }
@@ -1476,6 +1483,7 @@ pub(crate) fn register_models<C: HasWorkbench + HasMap + 'static>(
     registry.register(ModelRenameFrames)?;
     registry.register(ModelRemoveFrames)?;
     registry.register(ModelAddFrames)?;
+    registry.register(ModelBudgetCommand)?;
     registry.register(ModelImport)
 }
 

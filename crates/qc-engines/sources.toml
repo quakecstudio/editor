@@ -31,6 +31,7 @@ sha256 = "21322f15aca52dae3a75b98a46be0491ed9a1f5d136511228bf52725ac81ccb0"
 license = "GPL-2.0"
 license_file = "LICENSE"
 license_sha256 = "b1119350db1dc0964bf5a786784632fd7769d958c1166fd1bfc3e873f24ceccb"
+release = "the 2025-09-27 build and ten commits after it"
 tables = [
   { kind = "ssqc", defines = ["NQSSQC", "SSQC"] },
   { kind = "csqc", defines = ["CSQC"] },
@@ -46,6 +47,7 @@ sha256 = "73237e430e8d36009bf0518c0105b15fb37d7710cdc47120c67da8e5e85e33e5"
 license = "GPL-2.0"
 license_file = "COPYING"
 license_sha256 = "ba9ed2269151ad63b922598f3c5c19ddf781b2bbb6cb843ed9f085ecd1679c5d"
+release = "a development commit, 1623 after its last tag, v20140513"
 tables = [{ kind = "ssqc", defines = [] }]
 
 # DarkPlaces' client and menu QuakeC definitions, at the same commit as its extension list:
@@ -98,6 +100,7 @@ sha256 = "47081c0293520bbe2a3adefd6629dfbbe051b1e7ce6bfb0d29d79ec94b7a84a1"
 license = "GPL-2.0-or-later"
 license_file = "LICENSE.txt"
 license_sha256 = "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+release = "0.97.0, two commits before its tag"
 tables = [{ kind = "ssqc", array = "pr_builtin", absent = ["PF_Fixme"] }]
 
 # QuakeSpasm's names for the 2021 rerelease's `#0:ex_` builtins, at the same commit.
@@ -123,6 +126,7 @@ sha256 = "7a5799ab25c4ffbbc69b20cc288a0e49b553ab2f22a0357e3dfd6113708a20c0"
 license = "GPL-2.0-or-later"
 license_file = "LICENSE.txt"
 license_sha256 = "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+release = "v0.8.2 and six commits after it"
 tables = [
   { kind = "ssqc", array = "pr_builtindefs", name = 0, function = 1, number = 3, extension = 4, absent = ["NULL"] },
   { kind = "csqc", array = "pr_builtindefs", name = 0, function = 2, number = 3, extension = 4, absent = ["NULL"] },
@@ -137,6 +141,7 @@ sha256 = "fdcfdd176306cfc7ba7c56bc1acd73c4008e9e1749f3bfadc19e262cad862b80"
 license = "GPL-2.0-or-later"
 license_file = "LICENSE.txt"
 license_sha256 = "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+release = "1.37.0 and six commits after it"
 tables = [
   { kind = "ssqc", array = "pr_ssqcbuiltins", absent = ["PF_Fixme"] },
   { kind = "csqc", array = "pr_csqcbuiltins", absent = ["PF_Fixme"] },
@@ -324,4 +329,87 @@ sha256 = "31d1023442fe965f29efb61196ec0d2e423f1e304e37b70e3fa621a3921d67ea"
 bsp2 = '"Quake1 BSP2 Map (bsp)"'
 limits = [
   { limit = "clipnodes", quote = "if (count > (1u<<16)) {", reading = "shift", past = "refused", applies = "bsp29" },
+]
+
+# The model limits of each engine (ENGT-5.10): its alias model loader's bounds on a model's
+# vertices, triangles, frames (the header's), poses (each frame of a group too), skins and skin
+# height, read as the map limits are. FTEQW's
+# loader checks no upper bound on any of them. Pins recorded on 2026-12-01.
+
+[[limit_file]]
+source = "quakespasm"
+engine = "quakespasm"
+path = "Quake/gl_model.h"
+sha256 = "8a19c3245710eac0fd878e032dd0e59a743d529fd204995c1229878a4db9e1ac"
+limits = [
+  { limit = "model_vertices", quote = "#define MAXALIASVERTS 2400", reading = "number", past = "refused" },
+  { limit = "model_triangles", quote = "#define MAXALIASTRIS 4096", reading = "number", past = "refused" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
+  { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
+]
+
+[[limit_file]]
+source = "quakespasm"
+engine = "quakespasm"
+path = "Quake/glquake.h"
+sha256 = "cd5cc368b66d1a3c56553a84bfa3ee3871b22c9c83883be1889c69fa84f4d27a"
+limits = [
+  { limit = "model_skin_height", quote = "#define MAX_LBM_HEIGHT 480", reading = "number", past = "warned" },
+]
+
+[[limit_file]]
+source = "ironwail"
+engine = "ironwail"
+path = "Quake/gl_model.h"
+sha256 = "f8b1422f7ab750d6636027781162453c15df3b6aafdbb653ac9074326e9415ee"
+limits = [
+  { limit = "model_vertices", quote = "#define MAXALIASVERTS 0x7fff", reading = "number", past = "refused" },
+  { limit = "model_vertices", quote = "#define MAXALIASVERTS_QS 2000", reading = "number", past = "warned" },
+  { limit = "model_triangles", quote = "#define MAXALIASTRIS_QS 4096", reading = "number", past = "warned" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
+  { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
+]
+
+[[limit_file]]
+source = "ironwail"
+engine = "ironwail"
+path = "Quake/glquake.h"
+sha256 = "76085825974a4a8af0ace5f8e5b7ae6486a304f19757c075011ee413a63efc91"
+limits = [
+  { limit = "model_skin_height", quote = "#define MAX_LBM_HEIGHT 480", reading = "number", past = "warned" },
+]
+
+[[limit_file]]
+source = "vkquake"
+engine = "vkquake"
+path = "Quake/gl_model.h"
+sha256 = "5ab8369a8b3c197c2eb38d82363307ba7518d555eb5b01dcde51849ac1f0798c"
+limits = [
+  { limit = "model_vertices", quote = "#define MAXALIASVERTS 0x7fff", reading = "number", past = "refused" },
+  { limit = "model_vertices", quote = "#define MAXALIASVERTS_QS 2400", reading = "number", past = "warned" },
+  { limit = "model_triangles", quote = "#define MAXALIASTRIS_QS 4096", reading = "number", past = "warned" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 2048", reading = "number", past = "refused" },
+  { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
+]
+
+[[limit_file]]
+source = "vkquake"
+engine = "vkquake"
+path = "Quake/glquake.h"
+sha256 = "f0ea6b8644b1cf52ea2beadd42ba45727537efae03dddbf6ab6d28ced7800ee4"
+limits = [
+  { limit = "model_skin_height", quote = "#define MAX_LBM_HEIGHT 480", reading = "number", past = "warned" },
+]
+
+[[limit_file]]
+source = "darkplaces"
+engine = "darkplaces"
+path = "model_alias.c"
+sha256 = "656b882a0930681bc80616596a1986e1e3a8d8580d6e7d52a9ebe86c86adc62a"
+limits = [
+  { limit = "model_vertices", quote = "BOUNDI(numverts,0,65536);", at = "65536", reading = "below", past = "refused" },
+  { limit = "model_triangles", quote = "BOUNDI(loadmodel->surfmesh.num_triangles,0,65536);", at = "65536", reading = "below", past = "refused" },
+  { limit = "model_frames", quote = "BOUNDI(loadmodel->numframes,0,65536);", at = "65536", reading = "below", past = "refused" },
+  { limit = "model_skins", quote = "BOUNDI(loadmodel->numskins,0,65536);", at = "65536", reading = "below", past = "refused" },
+  { limit = "model_skin_height", quote = "BOUNDI(skinheight,0,65536);", at = "65536", reading = "below", past = "refused" },
 ]

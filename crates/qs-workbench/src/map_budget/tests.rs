@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use super::{
     BUDGET_NEAR_SHARE, BudgetLine, EngineBudget, LineBound, LumpSource, MAP_BUDGET,
-    MAP_BUDGET_FOUND, MapBudget, Measured, SpawnUse, Spawned, Standing, Styles, Unmeasured, Used,
-    room, worst_first,
+    MAP_BUDGET_FOUND, MapBudget, Measured, Ranked, SpawnUse, Spawned, Standing, Styles, Unmeasured,
+    Used, room,
 };
 use crate::map_compile::MAP_COMPILE;
 use crate::map_compile::tests::Context;
@@ -480,7 +480,7 @@ fn the_worst_comes_first() {
     assert_eq!(budget.lines.last().unwrap().standing, Standing::Unknown);
     let mut lines = budget.lines.clone();
     lines.reverse();
-    worst_first(&mut lines);
+    BudgetLine::worst_first(&mut lines);
     assert_eq!(lines, budget.lines);
 }
 

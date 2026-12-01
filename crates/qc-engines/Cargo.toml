@@ -17,6 +17,7 @@ qc-project = { workspace = true }
 qc-sema = { workspace = true }
 qc-syntax = { workspace = true }
 qs-bsp = { workspace = true }
+qs-mdl = { workspace = true }
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive", "std"] }
 

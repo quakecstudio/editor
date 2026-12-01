@@ -61,6 +61,11 @@ The vanilla builtins are not extracted: they are id's own table, ported from id'
   commit and SHA-256 together with its repository's license file, and from id's vanilla table
   of `qc-builtins` (BUILTIN-5). The generated `crates/qc-engines/src/tables.rs` records every
   pin, so the checked-in tables carry their source checksums.
+- **ENGT-1.6** A source may name its `release`: the release its pinned commit is, or the
+  release nearest it and how far, as found when the pin was recorded (QuakeSpasm's is "0.97.0,
+  two commits before its tag"). `tables.rs` records it with the pin, and an engine's release is
+  its source's, the source whose id is the engine's (ENGT-3.4). id's limits are read from the
+  pinned commit of id's source and name no release, and KEX has no source.
 
 ## ENGT-2 Extraction
 
@@ -437,6 +442,13 @@ says:
 | FTEQW | `fteqw` | `engine/common/bothdefs.h` | `42286821361025dedbdb537327243c22e5c7bb74eb142fa8e8a83b2d5069556b` |
 | FTEQW | `fteqw` | `engine/server/pr_cmds.c` | `2bd90c0efb94e35247cde061d8d1d2f06d9d2fea4370fb0b0aa499dac544ff59` |
 | FTEQW | `fteqw` | `engine/gl/gl_model.c` | `31d1023442fe965f29efb61196ec0d2e423f1e304e37b70e3fa621a3921d67ea` |
+| QuakeSpasm | `quakespasm` | `Quake/gl_model.h` | `8a19c3245710eac0fd878e032dd0e59a743d529fd204995c1229878a4db9e1ac` |
+| QuakeSpasm | `quakespasm` | `Quake/glquake.h` | `cd5cc368b66d1a3c56553a84bfa3ee3871b22c9c83883be1889c69fa84f4d27a` |
+| Ironwail | `ironwail` | `Quake/gl_model.h` | `f8b1422f7ab750d6636027781162453c15df3b6aafdbb653ac9074326e9415ee` |
+| Ironwail | `ironwail` | `Quake/glquake.h` | `76085825974a4a8af0ace5f8e5b7ae6486a304f19757c075011ee413a63efc91` |
+| vkQuake | `vkquake` | `Quake/gl_model.h` | `5ab8369a8b3c197c2eb38d82363307ba7518d555eb5b01dcde51849ac1f0798c` |
+| vkQuake | `vkquake` | `Quake/glquake.h` | `f0ea6b8644b1cf52ea2beadd42ba45727537efae03dddbf6ab6d28ced7800ee4` |
+| DarkPlaces | `darkplaces` | `model_alias.c` | `656b882a0930681bc80616596a1986e1e3a8d8580d6e7d52a9ebe86c86adc62a` |
 
 Each carries its repository's license as its builtin source does (ENGT-1); only numbers are
 taken from them, as from the builtin sources. The KEX rerelease's engine has no source.
@@ -501,3 +513,40 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   The QuakeSpasm lineage's `max_edicts` is a setting, clamped to `MIN_EDICTS` 256 and
   `MAX_EDICTS` 32000, so its default is the bound; FTEQW's `pr_maxedicts` likewise, below its
   `MAX_EDICTS` of `(1<<22)-1`.
+- **ENGT-5.9** A limit may also be read `below`: the first number is the first value the
+  engine refuses, its bound tested `>=`, so one fewer is the most, as DarkPlaces' `BOUNDI`
+  (`if (VALUE < MIN || VALUE >= MAX) Host_Error(...)`).
+- **ENGT-5.10** A limit file may also give an engine's model limits, which an alias model
+  (`.mdl`, MDL) reaches: its vertices, triangles, frames, poses, skins and skin height. Frames
+  are the header's `numframes`, a frame group counting once, as DarkPlaces' check counts them
+  (`BOUNDI(loadmodel->numframes,0,65536);`); poses count each single frame and each frame of a
+  frame group, as the QuakeSpasm lineage's loaders count them (`if (posenum >= MAXALIASFRAMES)
+  Sys_Error ("posenum >= MAXALIASFRAMES");`). An engine bounds whichever its code counts. A
+  model limit is read as a map
+  limit is (ENGT-5.2, ENGT-5.3, ENGT-5.9), applies to every format, and is an error with
+  `applies`. The generated `tables.rs` holds each engine's model limits beside its map limits.
+- **ENGT-5.11** id's model limits are those of its two programs, WinQuake and GLQuake, at
+  id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the lower of the two, since a
+  model of the game loads in both: 1024 vertices, refused (`MDL_GL_MAX_VERTS`, GLQuake's
+  `if (pheader->numverts > MAXALIASVERTS) Sys_Error ("model %s has too many vertices",
+  mod->name);`; WinQuake takes 2000, `MDL_MAX_VERTS`); 2048 triangles and 256 poses,
+  undefined past them (`MDL_GL_MAX_TRIS` and `MDL_GL_MAX_POSES`: GLQuake's `mtriangle_t
+  triangles[MAXALIASTRIS];` and `trivertx_t *poseverts[MAXALIASFRAMES];` are filled unchecked,
+  and WinQuake has neither array); 32 skins, refused (`MDL_GL_MAX_SKINS`, `if (numskins < 1 ||
+  numskins > MAX_SKINS) Sys_Error ("Mod_LoadAliasModel: Invalid # of skins: %d\n",
+  numskins);`); and 480 texels of skin height, refused by both (`MDL_MAX_SKIN_HEIGHT`, `if
+  (pheader->skinheight > MAX_LBM_HEIGHT) Sys_Error ("model %s has a skin taller than %d", ...`).
+  Neither bounds the header's frames beyond there being one.
+- **ENGT-5.12** An engine's bound on a model limit is the least of its model limits of that
+  limit. An engine with a source and no model limit for a limit sets none: its loader at the
+  pinned commit has no check on that count. Every model limit of KEX is unknown.
+- **ENGT-5.13** The model limits read are, each line read at the engine's release (ENGT-1.6):
+
+  | Limit | QuakeSpasm | Ironwail | vkQuake | FTEQW | DarkPlaces |
+  | --- | --- | --- | --- | --- | --- |
+  | vertices | 2400 refused: `gl_model.h`, `#define MAXALIASVERTS 2400`, and `Sys_Error ("model %s has too many vertices (%d; max = %d)", ...)` | 2000 warned: `#define MAXALIASVERTS_QS 2000`, `Con_Warning ("model %s vertex count of %d exceeds QS limit of %d\n", ...)` under `developer` or `map_checks`; 32767 refused, `#define MAXALIASVERTS 0x7fff` | 2400 warned: `#define MAXALIASVERTS_QS 2400` and `Con_DWarning`; 32767 refused | none: its loader checks only that there are some | 65535 refused: `model_alias.c`, `BOUNDI(numverts,0,65536);` |
+  | triangles | 4096 refused: `#define MAXALIASTRIS 4096` | 4096 warned: `#define MAXALIASTRIS_QS 4096` | 4096 warned: `#define MAXALIASTRIS_QS 4096` | none | 65535 refused: `BOUNDI(loadmodel->surfmesh.num_triangles,0,65536);` |
+  | frames | none | none | none | none | 65535 refused: `BOUNDI(loadmodel->numframes,0,65536);` |
+  | poses | 1024 refused: `#define MAXALIASFRAMES 1024` | 1024 refused | 2048 refused: `#define MAXALIASFRAMES 2048` | none | none |
+  | skins | 32 refused: `#define MAX_SKINS 32` | 32 refused | 32 refused | none | 65535 refused: `BOUNDI(loadmodel->numskins,0,65536);` |
+  | skin height | 480 warned: `glquake.h`, `#define MAX_LBM_HEIGHT 480`, and `Con_DWarning ("model %s has a skin taller than %d", ...)` | 480 warned | 480 warned | none | 65535 refused: `BOUNDI(skinheight,0,65536);` |
