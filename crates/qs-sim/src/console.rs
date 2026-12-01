@@ -177,42 +177,43 @@ const DEMO_COMMANDS: [&str; 7] = [
     "timedemo",
 ];
 
-/// The client's command `name` with `words`, when it is one (CON-6.4, INPUT-1.2, INPUT-2.1,
-/// CLIENT-10).
-fn client_command(name: &str, words: &Words) -> Option<ClientCommand> {
-    if let Some((_, command)) = ClientCommand::ALL.iter().find(|(n, _)| *n == name) {
-        return Some(command.clone());
-    }
-    // `KeyDown` and `KeyUp`: "`c = Cmd_Argv(1); if (c[0]) k = atoi(c); else k = -1;`".
-    let key = || {
-        words
-            .argv
-            .get(1)
-            .filter(|word| !word.is_empty())
-            .map(|word| atoi(word))
-    };
-    if let Some(button) = name.strip_prefix('+').and_then(Button::named) {
-        return Some(ClientCommand::Press(button, key()));
-    }
-    if let Some(button) = name.strip_prefix('-').and_then(Button::named) {
-        return Some(ClientCommand::Release(button, key()));
-    }
-    match name {
-        "bind" => Some(ClientCommand::Bind(words.argv.clone())),
-        "unbind" => Some(ClientCommand::Unbind(words.argv.clone())),
-        "unbindall" => Some(ClientCommand::UnbindAll),
-        "record" => Some(ClientCommand::Record(words.argv.clone())),
-        "stop" => Some(ClientCommand::StopDemo),
-        "playdemo" => Some(ClientCommand::PlayDemo(words.argv.clone())),
-        "timedemo" => Some(ClientCommand::TimeDemo(words.argv.clone())),
-        "startdemos" => Some(ClientCommand::StartDemos(words.argv.clone())),
-        "demos" => Some(ClientCommand::DemoLoop),
-        "stopdemo" => Some(ClientCommand::StopPlayback),
-        "impulse" => {
-            let n = words.argv.get(1).map_or(0, |word| atoi(word));
-            Some(ClientCommand::Impulse(n.to_le_bytes()[0]))
+impl Words {
+    /// The client's command `name` with these words, when it is one (CON-6.4, INPUT-1.2, INPUT-2.1,
+    /// CLIENT-10).
+    fn client_command(&self, name: &str) -> Option<ClientCommand> {
+        if let Some((_, command)) = ClientCommand::ALL.iter().find(|(n, _)| *n == name) {
+            return Some(command.clone());
         }
-        _ => None,
+        // `KeyDown` and `KeyUp`: "`c = Cmd_Argv(1); if (c[0]) k = atoi(c); else k = -1;`".
+        let key = || {
+            self.argv
+                .get(1)
+                .filter(|word| !word.is_empty())
+                .map(|word| atoi(word))
+        };
+        if let Some(button) = name.strip_prefix('+').and_then(Button::named) {
+            return Some(ClientCommand::Press(button, key()));
+        }
+        if let Some(button) = name.strip_prefix('-').and_then(Button::named) {
+            return Some(ClientCommand::Release(button, key()));
+        }
+        match name {
+            "bind" => Some(ClientCommand::Bind(self.argv.clone())),
+            "unbind" => Some(ClientCommand::Unbind(self.argv.clone())),
+            "unbindall" => Some(ClientCommand::UnbindAll),
+            "record" => Some(ClientCommand::Record(self.argv.clone())),
+            "stop" => Some(ClientCommand::StopDemo),
+            "playdemo" => Some(ClientCommand::PlayDemo(self.argv.clone())),
+            "timedemo" => Some(ClientCommand::TimeDemo(self.argv.clone())),
+            "startdemos" => Some(ClientCommand::StartDemos(self.argv.clone())),
+            "demos" => Some(ClientCommand::DemoLoop),
+            "stopdemo" => Some(ClientCommand::StopPlayback),
+            "impulse" => {
+                let n = self.argv.get(1).map_or(0, |word| atoi(word));
+                Some(ClientCommand::Impulse(n.to_le_bytes()[0]))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -439,7 +440,7 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
-        if let Some(command) = client_command(&name, &words) {
+        if let Some(command) = words.client_command(&name) {
             self.client_commands.push(command);
             return Flow::Next;
         }

@@ -15,7 +15,7 @@ mod tests;
 use core::fmt;
 
 use crate::cnum::{c_atof, c_atoi, scan_vector};
-use crate::geometry::{Plane, TexVecs, on_plane, qbsp_plane, texvecs, to_f32};
+use crate::geometry::{Plane, TexVecs, qbsp_plane, texvecs, to_f32};
 use crate::lexer::{Gap, LexError, Lexer, Token, TokenLimit};
 
 /// The most entities a map may hold, `MAX_MAP_ENTITIES` (MAP-2.8).
@@ -379,7 +379,7 @@ impl QbspMap {
             let rotate = int_to_f32(c_atoi(reader.same_line()?.text));
             let scale_s = to_f32(c_atof(reader.same_line()?.text));
             let scale_t = to_f32(c_atof(reader.same_line()?.text));
-            if faces.iter().any(|face| on_plane(&points, &face.plane)) {
+            if faces.iter().any(|face| face.plane.holds(&points)) {
                 self.warnings.push(QbspWarning::DuplicatePlane { line });
                 continue;
             }

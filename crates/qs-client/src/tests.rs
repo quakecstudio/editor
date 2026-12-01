@@ -1618,7 +1618,8 @@ fn animation_lerps() {
         )],
     );
     let poses = client.scene().entities[0].poses.unwrap();
-    // Frame 1 is a group of 3 poses at 0.2 seconds: at 1.05 its pose is 1 + (int)(1.05 / 0.2) % 3 = 1 + 5 % 3 = 3.
+    // Frame 1 is a group of 3 poses at 0.2 seconds: at 1.05 its pose is 1 + (int)(1.05 / 0.2) % 3 =
+    // 1 + 5 % 3 = 3.
     assert_eq!((poses.previous, poses.current), (0, 3));
     assert!(poses.blend < 0.01, "the lerp just started: {}", poses.blend);
     frame(
@@ -2712,6 +2713,28 @@ fn the_face_follows_health_and_powerups() {
     assert_eq!(face(50, 4_194_304, false), "face_quad");
     assert_eq!(face(50, 524_288, false), "face_invis");
     assert_eq!(face(50, 1_048_576, false), "face_invul2");
+}
+
+// spec HUD-1.4: `flashon` is `(flashon % 5) + 2` with C's remainder, so a clock behind the
+// pickup time gives index 0 or 1, the plain or the active weapon's picture
+#[test]
+fn a_clock_behind_the_pickup_draws_the_plain_or_active_picture() {
+    let stats = [0; 32];
+    let mut gettime = [0.0; 32];
+    gettime[0] = 10.25;
+    gettime[1] = 10.125;
+    let scores = [];
+    let mut input = hud_input(&stats, &gettime, &scores);
+    input.items = 1 | 2;
+    let p = pics(&input.status_bar(200));
+    assert!(
+        p.contains(&("inv_shotgun".to_owned(), 0, -16)),
+        "-2: index 0 {p:?}"
+    );
+    assert!(
+        p.contains(&("inv2_sshotgun".to_owned(), 24, -16)),
+        "-1: index 1 {p:?}"
+    );
 }
 
 // spec HUD-1.4: each owned weapon's picture, flashing for a second after it is taken and

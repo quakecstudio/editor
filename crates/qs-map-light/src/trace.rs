@@ -161,9 +161,7 @@ impl Tree {
             child = node.children.get(side).copied().unwrap_or(behind);
         }
     }
-}
 
-impl Tree {
     /// `CastRay`: the distance between the points when the line between them reaches, 1 for two
     /// equal points; none when it is blocked (LIGHT-4.1).
     pub(crate) fn cast_ray(&self, from: Vec3, to: Vec3) -> Option<f32> {

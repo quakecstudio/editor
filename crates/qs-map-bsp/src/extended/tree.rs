@@ -260,6 +260,51 @@ impl Tree {
         }
         out
     }
+
+    /// The tree with each node of two leaves that are both any solid made one leaf,
+    /// `PruneNodes` (QBSP-15.47): children first; a detail wall leaf made solid; the merged
+    /// leaf's contents combined and its originals both lists' without repeats; the node's faces
+    /// dropped.
+    pub(crate) fn prune(&mut self) {
+        self.prune_below(Self::HEAD);
+    }
+
+    fn prune_below(&mut self, id: NodeId) {
+        let Some((_, [front, back], _)) = self.split_of(id) else {
+            if let Some(leaf) = self.leaf_data_mut(id)
+                && leaf.contents.is_detail_wall()
+            {
+                leaf.contents = Contents::new(Contents::SOLID);
+            }
+            return;
+        };
+        self.prune_below(front);
+        self.prune_below(back);
+        let (Some(a), Some(b)) = (self.leaf_data(front), self.leaf_data(back)) else {
+            return;
+        };
+        if !a.contents.is_any_solid() || !b.contents.is_any_solid() {
+            return;
+        }
+        let contents = Contents::combine(a.contents, b.contents);
+        let (base, other) = if a.original_brushes.len() > b.original_brushes.len() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let mut original_brushes = base.original_brushes.clone();
+        original_brushes.extend(&other.original_brushes);
+        original_brushes.sort_unstable();
+        original_brushes.dedup();
+        if let Some(node) = self.node_mut(id) {
+            node.kind = NodeKind::Leaf(Leaf {
+                contents,
+                original_brushes,
+                ..Leaf::default()
+            });
+            node.faces.clear();
+        }
+    }
 }
 
 impl Bounds {
@@ -590,8 +635,8 @@ impl Cutter<'_> {
     /// Whether plane `planenum` cuts `brush` into two sound parts, `CheckSplitBrush`
     /// (QBSP-15.27): what [`Self::cut`] finds, without the parts made, and with a part's box
     /// checked as `CheckSplitBrush`'s stack brush checks it, whose `update_bounds` tests the
-    /// first axis three times. Each part's sides are counted, its box widened and its volume summed as its
-    /// sides' polygons are cut, the plane's polygon last as the skip side it would be given.
+    /// first axis three times. Each part's sides are counted, its box widened and its volume summed
+    /// as its sides' polygons are cut, the plane's polygon last as the skip side it would be given.
     fn splits_in_two(&self, brush: &BspBrush, planenum: PlaneNum) -> bool {
         let Some(split) = self.plane(planenum) else {
             return false;
@@ -1202,53 +1247,6 @@ impl Grown {
     const fn bounds(&self) -> Bounds {
         match self {
             Self::Leaf(node) | Self::Split { node, .. } => node.bounds,
-        }
-    }
-}
-
-impl Tree {
-    /// The tree with each node of two leaves that are both any solid made one leaf,
-    /// `PruneNodes` (QBSP-15.47): children first; a detail wall leaf made solid; the merged
-    /// leaf's contents combined and its originals both lists' without repeats; the node's faces
-    /// dropped.
-    pub(crate) fn prune(&mut self) {
-        self.prune_below(Self::HEAD);
-    }
-
-    fn prune_below(&mut self, id: NodeId) {
-        let Some((_, [front, back], _)) = self.split_of(id) else {
-            if let Some(leaf) = self.leaf_data_mut(id)
-                && leaf.contents.is_detail_wall()
-            {
-                leaf.contents = Contents::new(Contents::SOLID);
-            }
-            return;
-        };
-        self.prune_below(front);
-        self.prune_below(back);
-        let (Some(a), Some(b)) = (self.leaf_data(front), self.leaf_data(back)) else {
-            return;
-        };
-        if !a.contents.is_any_solid() || !b.contents.is_any_solid() {
-            return;
-        }
-        let contents = Contents::combine(a.contents, b.contents);
-        let (base, other) = if a.original_brushes.len() > b.original_brushes.len() {
-            (a, b)
-        } else {
-            (b, a)
-        };
-        let mut original_brushes = base.original_brushes.clone();
-        original_brushes.extend(&other.original_brushes);
-        original_brushes.sort_unstable();
-        original_brushes.dedup();
-        if let Some(node) = self.node_mut(id) {
-            node.kind = NodeKind::Leaf(Leaf {
-                contents,
-                original_brushes,
-                ..Leaf::default()
-            });
-            node.faces.clear();
         }
     }
 }

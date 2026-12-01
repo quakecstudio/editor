@@ -110,7 +110,7 @@ pub fn write_zip(members: &[NewMember]) -> Result<Vec<u8>, ZipWriteError> {
         // 4.3.7: the local file header, then the name and the data.
         put32(&mut out, LOCAL);
         put16(&mut out, entry.version);
-        put_common(&mut out, &entry)?;
+        entry.put_common(&mut out)?;
         out.extend_from_slice(entry.name.as_bytes());
         out.extend_from_slice(&body);
         written.push(entry);
@@ -121,7 +121,7 @@ pub fn write_zip(members: &[NewMember]) -> Result<Vec<u8>, ZipWriteError> {
         put32(&mut out, CENTRAL);
         put16(&mut out, MADE_BY);
         put16(&mut out, entry.version);
-        put_common(&mut out, entry)?;
+        entry.put_common(&mut out)?;
         put16(&mut out, 0); // file comment length
         put16(&mut out, 0); // disk number start
         put16(&mut out, 0); // internal file attributes
@@ -146,22 +146,24 @@ pub fn write_zip(members: &[NewMember]) -> Result<Vec<u8>, ZipWriteError> {
     Ok(out)
 }
 
-/// The fields a local header and a central directory header share, from the flags to the
-/// extra field's length.
-fn put_common(out: &mut Vec<u8>, entry: &Written) -> Result<(), ZipWriteError> {
-    put16(out, entry.flags);
-    put16(out, entry.method);
-    put16(out, 0); // last mod file time: 00:00:00
-    put16(out, DOS_DATE);
-    put32(out, entry.crc);
-    put32(out, entry.compressed);
-    put32(out, entry.size);
-    put16(
-        out,
-        u16::try_from(entry.name.len()).map_err(|_| ZipWriteError::TooLarge)?,
-    );
-    put16(out, 0); // extra field length
-    Ok(())
+impl Written {
+    /// The fields a local header and a central directory header share, from the flags to the
+    /// extra field's length.
+    fn put_common(&self, out: &mut Vec<u8>) -> Result<(), ZipWriteError> {
+        put16(out, self.flags);
+        put16(out, self.method);
+        put16(out, 0); // last mod file time: 00:00:00
+        put16(out, DOS_DATE);
+        put32(out, self.crc);
+        put32(out, self.compressed);
+        put32(out, self.size);
+        put16(
+            out,
+            u16::try_from(self.name.len()).map_err(|_| ZipWriteError::TooLarge)?,
+        );
+        put16(out, 0); // extra field length
+        Ok(())
+    }
 }
 
 /// Refuses a name that is not a relative path of `/`-separated parts (4.4.17.1: "The path

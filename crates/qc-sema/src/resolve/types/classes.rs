@@ -989,9 +989,7 @@ impl<'a> Resolver<'a> {
             MemberBase::Unknown => None,
         }
     }
-}
 
-impl Resolver<'_> {
     /// The member `name` of the class `ty` names, in it or its parents (FTEF-24.6).
     pub(in crate::resolve) fn class_member(&self, ty: &Type, name: &str) -> Option<DefId> {
         let mut class = self.class_of(ty);

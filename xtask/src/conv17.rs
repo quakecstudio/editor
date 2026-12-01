@@ -56,6 +56,9 @@ pub(crate) enum Rule {
     BareId,
     /// A numeric literal in a function body that is not a named constant.
     MagicNumber,
+    /// A second inherent `impl` of one type in one module of a file: its methods belong in the
+    /// first.
+    SplitImpl,
 }
 
 impl Rule {
@@ -66,6 +69,7 @@ impl Rule {
             Self::FreeFnOnType => "free-fn-on-type",
             Self::BareId => "bare-id",
             Self::MagicNumber => "magic-number",
+            Self::SplitImpl => "split-impl",
         }
     }
 
@@ -76,6 +80,7 @@ impl Rule {
             "free-fn-on-type" => Some(Self::FreeFnOnType),
             "bare-id" => Some(Self::BareId),
             "magic-number" => Some(Self::MagicNumber),
+            "split-impl" => Some(Self::SplitImpl),
             _ => None,
         }
     }
@@ -119,6 +124,9 @@ pub(crate) fn check(root: &Path, report: &mut Report) -> Result<(), String> {
             }
             Rule::BareId => "is an ID as a raw integer; give it a named type (CONV-17)",
             Rule::MagicNumber => "is a magic number; name it as a constant (CONV-17)",
+            Rule::SplitImpl => {
+                "has a second impl block here; put its methods in the first (CONV-17)"
+            }
         };
         report.record(
             false,
@@ -185,16 +193,21 @@ pub(crate) fn violations(root: &Path) -> Result<Vec<Violation>, String> {
             // the bare-ID rule.
             let mut local = BTreeSet::new();
             let mut newtypes = BTreeSet::new();
+            let mut modules = BTreeSet::new();
             for (_, _, parsed) in &parsed_files {
                 local_types(&parsed.items, &mut local, &mut newtypes);
+                module_names(&parsed.items, &mut modules);
             }
             for (_, relative, parsed) in &parsed_files {
                 let mut scan = Scan {
                     file: relative,
                     kind,
                     local: &local,
+                    foreign: foreign_imports(&parsed.items),
+                    modules: &modules,
                     newtypes: &newtypes,
                     in_newtype: false,
+                    impls: BTreeSet::new(),
                     out: &mut out,
                 };
                 scan.items(&parsed.items, "");
@@ -323,10 +336,17 @@ struct Scan<'a> {
     kind: Kind,
     /// The names of the types the crate defines.
     local: &'a BTreeSet<String>,
+    /// The names this file imports from other crates, which shadow a local type of the same
+    /// name and name the crate a path starts from.
+    foreign: BTreeSet<String>,
+    /// The names of the crate's modules, which a path to a local type may start from.
+    modules: &'a BTreeSet<String>,
     /// The names of its one-field tuple structs.
     newtypes: &'a BTreeSet<String>,
     /// Whether the items being read are in the `impl` of one of [`Scan::newtypes`].
     in_newtype: bool,
+    /// The types an inherent `impl` with no attribute has been read for, by module.
+    impls: BTreeSet<String>,
     out: &'a mut Vec<Violation>,
 }
 
@@ -354,11 +374,25 @@ impl Scan<'_> {
                 }
                 Item::Mod(m) if !is_test(&m.attrs) => {
                     if let Some((_, inner)) = &m.content {
+                        // A module sees its own imports, not its parent's.
+                        let outer = core::mem::replace(&mut self.foreign, foreign_imports(inner));
                         self.items(inner, &format!("{prefix}{}::", m.ident));
+                        self.foreign = outer;
                     }
                 }
                 Item::Impl(i) if !is_test(&i.attrs) => {
                     let owner = format!("{prefix}{}::", type_name(&i.self_ty));
+                    // A block under a `cfg` is kept apart on purpose; a doc or a lint
+                    // expectation is not a reason to split one.
+                    let conditional = i.attrs.iter().any(|attr| {
+                        attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
+                    });
+                    if i.trait_.is_none()
+                        && !conditional
+                        && !self.impls.insert(format!("{prefix}{}", impl_key(i)))
+                    {
+                        self.push(Rule::SplitImpl, owner.trim_end_matches("::"));
+                    }
                     self.in_newtype = self.newtypes.contains(&type_name(&i.self_ty));
                     for inner in &i.items {
                         // A trait impl's signature is the trait's, checked where the trait is
@@ -430,22 +464,39 @@ impl Scan<'_> {
         }
     }
 
-    /// A free function whose first parameter is one of the crate's own types.
+    /// A free function that reads one of the crate's own types: its first parameter is one, by
+    /// value or by reference, or a later one is a reference to one. A later one by value, a
+    /// mode such as an enum's variant, does not make it the type's.
     fn free_function(&mut self, sig: &Signature, prefix: &str) {
-        let Some(FnArg::Typed(first)) = sig.inputs.first() else {
-            return;
-        };
-        let mut ty = &*first.ty;
-        while let Type::Reference(reference) = ty {
-            ty = &reference.elem;
-        }
-        let Type::Path(path) = ty else {
-            return;
-        };
-        if path.qself.is_none()
-            && let Some(last) = path.path.segments.last()
-            && self.local.contains(&last.ident.to_string())
-        {
+        let on_type = sig.inputs.iter().enumerate().any(|(n, input)| {
+            let FnArg::Typed(arg) = input else {
+                return false;
+            };
+            let mut ty = &*arg.ty;
+            if n > 0 && !matches!(ty, Type::Reference(_)) {
+                return false;
+            }
+            while let Type::Reference(reference) = ty {
+                ty = &reference.elem;
+            }
+            let Type::Path(path) = ty else {
+                return false;
+            };
+            let segments = &path.path.segments;
+            let from_another_crate = segments.first().is_some_and(|first| {
+                let first = first.ident.to_string();
+                self.foreign.contains(&first)
+                    || (segments.len() > 1
+                        && !self.modules.contains(&first)
+                        && !matches!(first.as_str(), "crate" | "self" | "super" | "Self"))
+            });
+            path.qself.is_none()
+                && !from_another_crate
+                && segments
+                    .last()
+                    .is_some_and(|last| self.local.contains(&last.ident.to_string()))
+        });
+        if on_type {
             self.push(Rule::FreeFnOnType, &format!("{prefix}{}", sig.ident));
         }
     }
@@ -484,6 +535,61 @@ impl<'ast> syn::visit::Visit<'ast> for Literals {
     fn visit_item(&mut self, _: &'ast Item) {}
 
     fn visit_pat(&mut self, _: &'ast Pat) {}
+}
+
+/// The names a module's `use` items bring in from other crates: each one's last name, the name
+/// it is renamed to, or for `self` in a group the module it names, when its path does not start
+/// at `crate`, `self` or `super`; an `as _` import brings in no name.
+fn foreign_imports(items: &[Item]) -> BTreeSet<String> {
+    fn walk(tree: &syn::UseTree, parent: Option<&syn::Ident>, out: &mut BTreeSet<String>) {
+        match tree {
+            syn::UseTree::Path(path) => walk(&path.tree, Some(&path.ident), out),
+            syn::UseTree::Name(name) if name.ident == "self" => {
+                if let Some(parent) = parent {
+                    out.insert(parent.to_string());
+                }
+            }
+            syn::UseTree::Name(name) => {
+                out.insert(name.ident.to_string());
+            }
+            syn::UseTree::Rename(rename) if rename.rename != "_" => {
+                out.insert(rename.rename.to_string());
+            }
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    walk(tree, parent, out);
+                }
+            }
+            syn::UseTree::Rename(_) | syn::UseTree::Glob(_) => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    for item in items {
+        if let Item::Use(item) = item {
+            let foreign = match &item.tree {
+                syn::UseTree::Path(path) => {
+                    !matches!(path.ident.to_string().as_str(), "crate" | "self" | "super")
+                }
+                _ => true,
+            };
+            if foreign {
+                walk(&item.tree, None, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The names of the modules `items` declare, nested ones included.
+fn module_names(items: &[Item], out: &mut BTreeSet<String>) {
+    for item in items {
+        if let Item::Mod(m) = item {
+            out.insert(m.ident.to_string());
+            if let Some((_, inner)) = &m.content {
+                module_names(inner, out);
+            }
+        }
+    }
 }
 
 /// The structs, enums and unions `items` define (an alias may name a foreign type, which takes
@@ -643,6 +749,104 @@ fn type_name(ty: &Type) -> String {
         Type::Reference(reference) => type_name(&reference.elem),
         _ => String::from("_"),
     }
+}
+
+/// What makes two inherent `impl`s one block: the type with its generic arguments, each
+/// lifetime as `'_`, each of the impl's type and const parameters by its place, and each bound
+/// those parameters and the `where` clause put on them. `Setting<T>` and `Setting<f32>` are
+/// two types, `Parser<'a>` and `Parser<'_>` one, `Wrap<T>` and `Wrap<U>` one, `Set<T>` and
+/// `Set<T: Ord>` two.
+fn impl_key(i: &syn::ItemImpl) -> String {
+    let params: Vec<String> = i
+        .generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            syn::GenericParam::Type(t) => Some(t.ident.to_string()),
+            syn::GenericParam::Const(c) => Some(c.ident.to_string()),
+            syn::GenericParam::Lifetime(_) => None,
+        })
+        .collect();
+    let mut key = type_key(&i.self_ty, &params);
+    for param in &i.generics.params {
+        if let syn::GenericParam::Type(t) = param {
+            key.push_str(&bounds_key(&t.ident.to_string(), &t.bounds, &params));
+        }
+    }
+    if let Some(clause) = &i.generics.where_clause {
+        for predicate in &clause.predicates {
+            if let syn::WherePredicate::Type(p) = predicate {
+                key.push_str(&bounds_key(
+                    &type_key(&p.bounded_ty, &params),
+                    &p.bounds,
+                    &params,
+                ));
+            }
+        }
+    }
+    key
+}
+
+/// A type as [`impl_key`] compares it, each of the impl's `params` by its place.
+fn type_key(ty: &Type, params: &[String]) -> String {
+    let Type::Path(path) = ty else {
+        return type_name(ty);
+    };
+    let Some(last) = path.path.segments.last() else {
+        return String::new();
+    };
+    let name = last.ident.to_string();
+    if path.path.segments.len() == 1
+        && let Some(place) = params.iter().position(|p| *p == name)
+    {
+        return format!("#{place}");
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return name;
+    };
+    let args: Vec<String> = args
+        .args
+        .iter()
+        .map(|arg| match arg {
+            syn::GenericArgument::Lifetime(_) => "'_".to_owned(),
+            syn::GenericArgument::Type(ty) => type_key(ty, params),
+            syn::GenericArgument::Const(syn::Expr::Lit(lit)) => match &lit.lit {
+                syn::Lit::Int(int) => int.base10_digits().to_owned(),
+                _ => "?".to_owned(),
+            },
+            syn::GenericArgument::Const(syn::Expr::Path(p)) => p
+                .path
+                .get_ident()
+                .and_then(|ident| params.iter().position(|q| ident == q))
+                .map_or_else(|| "?".to_owned(), |place| format!("#{place}")),
+            _ => "?".to_owned(),
+        })
+        .collect();
+    format!("{name}<{}>", args.join(","))
+}
+
+/// The traits `bounds` put on `on`, by their last names, sorted.
+fn bounds_key(
+    on: &str,
+    bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::token::Plus>,
+    params: &[String],
+) -> String {
+    let mut traits: Vec<String> = bounds
+        .iter()
+        .filter_map(|bound| match bound {
+            syn::TypeParamBound::Trait(t) => t.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    if traits.is_empty() {
+        return String::new();
+    }
+    traits.sort();
+    let on = params
+        .iter()
+        .position(|p| p == on)
+        .map_or_else(|| on.to_owned(), |place| format!("#{place}"));
+    format!(" {on}: {}", traits.join("+"))
 }
 
 #[cfg(test)]

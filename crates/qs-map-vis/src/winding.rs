@@ -283,9 +283,7 @@ impl Winding {
             }
         }
     }
-}
 
-impl Winding {
     /// Whether the winding's points go round `plane`'s normal the other way from the way a
     /// plane through an edge and a point in front of `plane` has the winding behind it: the
     /// sum of the crosses of its edges from its first point lies against the normal.

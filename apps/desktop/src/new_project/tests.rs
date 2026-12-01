@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 use qs_templates::Template;
 use qs_workbench::game_files::Games;
 
-use super::{NewProject, NewProjectAction, body};
+use super::{NewProject, NewProjectAction};
 use crate::strings::Text;
 use crate::theme::{Mode, Theme};
 
@@ -22,7 +22,7 @@ fn drawn(chosen: Template) -> Harness<'static, (Template, Option<NewProjectActio
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, (chosen, action): &mut (Template, Option<NewProjectAction>)| {
-            if let Some(clicked) = body(ui, &theme, chosen) {
+            if let Some(clicked) = theme.body(ui, chosen) {
                 *action = Some(clicked);
             }
         },

@@ -407,7 +407,7 @@ impl<L: Loader> AnalysisHost<L> {
             let empty = HashSet::new();
             let renamed = renamed.get(index).unwrap_or(&empty);
             if let Some(location) =
-                first_difference(&data.analysis, &after, &moved, renamed, old, new)
+                moved.first_difference(&data.analysis, &after, renamed, old, new)
             {
                 return Err(RenameError::Conflict(FileRange {
                     path: state.path(location.file).map_or_default(Path::to_path_buf),
@@ -503,77 +503,78 @@ impl Moved<'_> {
             ),
         }
     }
-}
 
-/// The first place where the analysis after the edits differs from the one before, the
-/// renamed definitions' names aside; `None` when they agree.
-fn first_difference(
-    before: &ModuleAnalysis,
-    after: &ModuleAnalysis,
-    moved: &Moved<'_>,
-    renamed: &HashSet<DefId>,
-    old: &str,
-    new: &str,
-) -> Option<Location> {
-    let (b, a) = (&before.index, &after.index);
-    for (id, def) in b.definitions() {
-        let location = moved.location(def.location);
-        let name = if renamed.contains(&id) {
-            def.name.replacen(old, new, 1)
-        } else {
-            def.name.clone()
-        };
-        let Some(other) = a.def(id) else {
-            return Some(location);
-        };
-        if other.name != name || other.kind != def.kind || other.location != location {
-            return Some(location);
-        }
-    }
-    if let Some(extra) = a.defs().get(b.defs().len()) {
-        return Some(extra.location);
-    }
-    let pairs = [
-        (&b.refs(), &a.refs()),
-        (&b.redeclarations(), &a.redeclarations()),
-    ];
-    for (was, now) in pairs {
-        for (index, reference) in was.iter().enumerate() {
-            let location = moved.location(reference.location);
-            match now.get(index) {
-                Some(other) if other.def == reference.def && other.location == location => {}
-                Some(_) | None => return Some(location),
+    /// The first place where the analysis after the edits differs from the one before, the
+    /// renamed definitions' names aside; `None` when they agree.
+    fn first_difference(
+        &self,
+        before: &ModuleAnalysis,
+        after: &ModuleAnalysis,
+        renamed: &HashSet<DefId>,
+        old: &str,
+        new: &str,
+    ) -> Option<Location> {
+        let (b, a) = (&before.index, &after.index);
+        for (id, def) in b.definitions() {
+            let location = self.location(def.location);
+            let name = if renamed.contains(&id) {
+                def.name.replacen(old, new, 1)
+            } else {
+                def.name.clone()
+            };
+            let Some(other) = a.def(id) else {
+                return Some(location);
+            };
+            if other.name != name || other.kind != def.kind || other.location != location {
+                return Some(location);
             }
         }
-        if let Some(extra) = now.get(was.len()) {
+        if let Some(extra) = a.defs().get(b.defs().len()) {
             return Some(extra.location);
         }
+        let pairs = [
+            (&b.refs(), &a.refs()),
+            (&b.redeclarations(), &a.redeclarations()),
+        ];
+        for (was, now) in pairs {
+            for (index, reference) in was.iter().enumerate() {
+                let location = self.location(reference.location);
+                match now.get(index) {
+                    Some(other) if other.def == reference.def && other.location == location => {}
+                    Some(_) | None => return Some(location),
+                }
+            }
+            if let Some(extra) = now.get(was.len()) {
+                return Some(extra.location);
+            }
+        }
+        let codes =
+            |analysis: &ModuleAnalysis, move_it: bool| -> Vec<(FileId, Span, &'static str)> {
+                let mut out: Vec<(FileId, Span, &'static str)> = analysis
+                    .diagnostics()
+                    .map(|d| {
+                        let at = Location {
+                            file: d.file,
+                            span: d.diagnostic.span,
+                        };
+                        let at = if move_it { self.location(at) } else { at };
+                        (at.file, at.span, d.diagnostic.code.as_str())
+                    })
+                    .collect();
+                out.sort_unstable();
+                out
+            };
+        let (was, now) = (codes(before, true), codes(after, false));
+        if was != now {
+            let differs = was
+                .iter()
+                .zip(&now)
+                .find(|(x, y)| x != y)
+                .map(|(x, _)| *x)
+                .or_else(|| was.get(now.len()).copied())
+                .or_else(|| now.get(was.len()).copied());
+            return differs.map(|(file, span, _)| Location { file, span });
+        }
+        None
     }
-    let codes = |analysis: &ModuleAnalysis, move_it: bool| -> Vec<(FileId, Span, &'static str)> {
-        let mut out: Vec<(FileId, Span, &'static str)> = analysis
-            .diagnostics()
-            .map(|d| {
-                let at = Location {
-                    file: d.file,
-                    span: d.diagnostic.span,
-                };
-                let at = if move_it { moved.location(at) } else { at };
-                (at.file, at.span, d.diagnostic.code.as_str())
-            })
-            .collect();
-        out.sort_unstable();
-        out
-    };
-    let (was, now) = (codes(before, true), codes(after, false));
-    if was != now {
-        let differs = was
-            .iter()
-            .zip(&now)
-            .find(|(x, y)| x != y)
-            .map(|(x, _)| *x)
-            .or_else(|| was.get(now.len()).copied())
-            .or_else(|| now.get(was.len()).copied());
-        return differs.map(|(file, span, _)| Location { file, span });
-    }
-    None
 }

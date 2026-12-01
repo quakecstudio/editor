@@ -14,7 +14,6 @@ use crate::extended::brush::is_world_brush_entity;
 use crate::extended::process as extended;
 
 use crate::math::{Vec3, each};
-use crate::merge::merge_all;
 use crate::output::{ClipHull, Output};
 use crate::outside::Fill;
 use crate::planes::Planes;
@@ -222,7 +221,7 @@ impl Run<'_> {
                             .gather()
                             .into_iter()
                             .map(|surface| Surface {
-                                faces: merge_all(surface.faces, self.planes),
+                                faces: self.planes.merge_all(surface.faces),
                                 ..surface
                             })
                             .collect();

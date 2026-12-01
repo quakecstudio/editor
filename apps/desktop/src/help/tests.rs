@@ -11,7 +11,7 @@ use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
-use super::{GUIDE, Topic, button, take_links};
+use super::{GUIDE, Topic, take_links};
 use crate::strings::{Text, help_for};
 use crate::theme::{Mode, Theme};
 
@@ -59,7 +59,7 @@ fn the_link_list_the_site_checks_is_every_topics_link() {
 fn a_help_button_explains_and_links_to_the_guide() {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui(|ui| {
-        button(ui, &theme, Topic::Debugger);
+        Topic::Debugger.button(ui, &theme);
     });
     harness.run();
     let name = help_for(Topic::Debugger.title().get());
@@ -81,7 +81,7 @@ fn the_guide_link_is_taken_to_the_browser_and_nothing_else_is() {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         |ui, taken: &mut Vec<String>| {
-            button(ui, &theme, Topic::MapIssues);
+            Topic::MapIssues.button(ui, &theme);
             taken.extend(take_links(ui.ctx()));
         },
         Vec::new(),

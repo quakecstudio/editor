@@ -117,264 +117,268 @@ fn short(id: &str) -> &str {
     id.get(..SHORT_ID).unwrap_or(id)
 }
 
-/// A line of muted text.
-fn muted(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(RichText::new(text).color(theme.color(Token::TextMuted)));
-}
-
-/// A heading within the tab.
-fn heading(ui: &mut Ui, theme: &Theme, text: Text) {
-    ui.add_space(theme.space(1));
-    ui.label(RichText::new(text.get()).strong());
-}
-
-/// The Git tab: what a click asked for, if anything. `open` is the file in the editor.
-pub(crate) fn git_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    view: &mut GitView,
-    open: Option<&PathBuf>,
-) -> Option<GitAction> {
-    let mut action = None;
-    let GitView {
-        data,
-        message,
-        new_branch,
-        blame,
-        ..
-    } = view;
-    let data = &*data;
-    ui.horizontal(|ui| {
-        if let Some(status) = &data.status {
-            ui.label(Text::Branch.get());
-            let current = status.branch.clone().unwrap_or_default();
-            let picker = egui::ComboBox::from_id_salt(Text::Branch.get())
-                .selected_text(current.as_str())
-                .show_ui(ui, |ui| {
-                    for branch in &data.branches {
-                        if ui.selectable_label(branch.current, &branch.name).clicked()
-                            && !branch.current
-                        {
-                            action = Some(GitAction::Switch(branch.name.clone()));
-                        }
-                    }
-                });
-            picker.response.accessible_name(Text::Branch.get());
-            let typed = ui.add(
-                egui::TextEdit::singleline(new_branch)
-                    .hint_text(Text::NewBranchName.get())
-                    .desired_width(BRANCH_FIELD_WIDTH),
-            );
-            typed.accessible_name(Text::NewBranchName.get());
-            let name = new_branch.trim().to_owned();
-            if ui
-                .add_enabled(
-                    !name.is_empty(),
-                    egui::Button::new(Text::CreateBranch.get()),
-                )
-                .clicked()
-            {
-                action = Some(GitAction::CreateBranch(name));
-                new_branch.clear();
-            }
-        }
-        if ui.button(Text::Refresh.get()).clicked() {
-            action = Some(GitAction::Refresh);
-        }
-    });
-    if let Some(error) = &data.error {
-        ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
+impl Theme {
+    /// A line of muted text.
+    fn muted_line(&self, ui: &mut Ui, text: &str) {
+        ui.label(RichText::new(text).color(self.color(Token::TextMuted)));
     }
-    let Some(status) = &data.status else {
-        muted(ui, theme, Text::NotARepository.get());
-        return action;
-    };
-    egui::ScrollArea::vertical()
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            heading(ui, theme, Text::Changes);
-            if status.files.is_empty() {
-                muted(ui, theme, Text::NoChanges.get());
-            }
-            for file in &status.files {
-                if let Some(asked) = file_ui(ui, theme, data, file) {
-                    action = Some(asked);
-                }
-            }
-            heading(ui, theme, Text::Commit);
-            let typed = ui.add(
-                egui::TextEdit::multiline(message)
-                    .hint_text(Text::CommitMessage.get())
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY),
+
+    /// A heading within the tab.
+    fn tab_heading(&self, ui: &mut Ui, text: Text) {
+        ui.add_space(self.space(1));
+        ui.label(RichText::new(text.get()).strong());
+    }
+
+    /// One changed file: its status letters and path, Stage and Unstage, its hunks each with its
+    /// own, and its conflicts each with a side to keep.
+    fn file_ui(&self, ui: &mut Ui, data: &GitData, file: &GitFile) -> Option<GitAction> {
+        let mut action = None;
+        let path = &file.full_path;
+        ui.horizontal(|ui| {
+            let letters = format!("{}{}", letter(file.staged), letter(file.unstaged));
+            ui.label(
+                RichText::new(letters)
+                    .monospace()
+                    .color(self.color(Token::Accent)),
             );
-            typed.accessible_name(Text::CommitMessage.get());
-            let text = message.trim().to_owned();
-            if ui
-                .add_enabled(!text.is_empty(), egui::Button::new(Text::Commit.get()))
-                .clicked()
-            {
-                action = Some(GitAction::Commit(text));
-                message.clear();
+            if ui.link(&file.path).clicked() {
+                action = Some(GitAction::Open(path.clone(), 1));
             }
-            if let Some(path) = open
-                && let Some(asked) = history_ui(ui, theme, data, *blame, path)
+            if file.unstaged != GitChange::None && ui.button(Text::Stage.get()).clicked() {
+                action = Some(GitAction::Stage(path.clone(), None));
+            }
+            if !matches!(file.staged, GitChange::None | GitChange::Untracked)
+                && ui.button(Text::Unstage.get()).clicked()
             {
-                action = Some(asked);
+                action = Some(GitAction::Unstage(path.clone(), None));
             }
         });
-    action
-}
-
-/// One changed file: its status letters and path, Stage and Unstage, its hunks each with its
-/// own, and its conflicts each with a side to keep.
-fn file_ui(ui: &mut Ui, theme: &Theme, data: &GitData, file: &GitFile) -> Option<GitAction> {
-    let mut action = None;
-    let path = &file.full_path;
-    ui.horizontal(|ui| {
-        let letters = format!("{}{}", letter(file.staged), letter(file.unstaged));
-        ui.label(
-            RichText::new(letters)
-                .monospace()
-                .color(theme.color(Token::Accent)),
-        );
-        if ui.link(&file.path).clicked() {
-            action = Some(GitAction::Open(path.clone(), 1));
-        }
-        if file.unstaged != GitChange::None && ui.button(Text::Stage.get()).clicked() {
-            action = Some(GitAction::Stage(path.clone(), None));
-        }
-        if !matches!(file.staged, GitChange::None | GitChange::Untracked)
-            && ui.button(Text::Unstage.get()).clicked()
-        {
-            action = Some(GitAction::Unstage(path.clone(), None));
-        }
-    });
-    let hunks = data.hunks.iter().find(|(p, _, _)| p == path);
-    if let Some((_, unstaged, staged)) = hunks {
-        for (index, hunk) in unstaged.iter().enumerate() {
-            if hunk_ui(ui, theme, hunk, Text::StageHunk) {
-                action = Some(GitAction::Stage(path.clone(), Some(HunkIndex::new(index))));
+        let hunks = data.hunks.iter().find(|(p, _, _)| p == path);
+        if let Some((_, unstaged, staged)) = hunks {
+            for (index, hunk) in unstaged.iter().enumerate() {
+                if self.hunk_ui(ui, hunk, Text::StageHunk) {
+                    action = Some(GitAction::Stage(path.clone(), Some(HunkIndex::new(index))));
+                }
             }
-        }
-        for (index, hunk) in staged.iter().enumerate() {
-            if hunk_ui(ui, theme, hunk, Text::UnstageHunk) {
-                action = Some(GitAction::Unstage(
-                    path.clone(),
-                    Some(HunkIndex::new(index)),
-                ));
-            }
-        }
-    }
-    let conflicts = data.conflicts.iter().find(|(p, _)| p == path);
-    for (index, conflict) in conflicts
-        .map_or_default(|(_, c)| c.as_slice())
-        .iter()
-        .enumerate()
-    {
-        ui.horizontal(|ui| {
-            ui.add_space(theme.space(2));
-            if ui.link(conflict_at(conflict.start)).clicked() {
-                action = Some(GitAction::Open(path.clone(), conflict.start));
-            }
-            for (side, text) in [
-                (ConflictSide::Ours, Text::KeepOurs),
-                (ConflictSide::Theirs, Text::KeepTheirs),
-                (ConflictSide::Both, Text::KeepBoth),
-            ] {
-                if ui.button(text.get()).clicked() {
-                    action = Some(GitAction::Resolve(
+            for (index, hunk) in staged.iter().enumerate() {
+                if self.hunk_ui(ui, hunk, Text::UnstageHunk) {
+                    action = Some(GitAction::Unstage(
                         path.clone(),
-                        ConflictIndex::new(index),
-                        side,
+                        Some(HunkIndex::new(index)),
                     ));
                 }
             }
-        });
-    }
-    action
-}
-
-/// One hunk: its `@@` line and its changed lines, and a button; whether it was clicked.
-fn hunk_ui(ui: &mut Ui, theme: &Theme, hunk: &GitHunk, button: Text) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.add_space(theme.space(2));
-        let header = hunk.text.lines().next().unwrap_or_default();
-        ui.label(
-            RichText::new(header)
-                .monospace()
-                .color(theme.color(Token::TextMuted)),
-        );
-        clicked = ui.small_button(button.get()).clicked();
-    });
-    for line in hunk.text.lines().skip(1) {
-        let color = if line.starts_with('+') {
-            theme.color(Token::StatusOk)
-        } else if line.starts_with('-') {
-            theme.color(Token::StatusError)
-        } else {
-            continue;
-        };
-        ui.horizontal(|ui| {
-            ui.add_space(theme.space(SECTION_GAP));
-            ui.label(RichText::new(line).monospace().color(color));
-        });
-    }
-    clicked
-}
-
-/// The open file's history and, when shown, its blame; a click on a blamed line opens it.
-fn history_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    data: &GitData,
-    blame: BlameShown,
-    path: &Path,
-) -> Option<GitAction> {
-    let mut action = None;
-    heading(ui, theme, Text::History);
-    for commit in &data.history {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(short(&commit.id))
-                    .monospace()
-                    .color(theme.color(Token::TextMuted)),
-            );
-            ui.label(RichText::new(&commit.date).color(theme.color(Token::TextMuted)));
-            ui.label(&commit.author);
-            ui.label(&commit.summary);
-        });
-    }
-    let toggle = match blame {
-        BlameShown::Hidden => Text::ShowBlame,
-        BlameShown::Shown => Text::HideBlame,
-    };
-    if ui.button(toggle.get()).clicked() {
-        action = Some(GitAction::ToggleBlame);
-    }
-    if blame == BlameShown::Shown {
-        for line in &data.blame {
-            let row = ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(line.line.to_string())
-                        .monospace()
-                        .color(theme.color(Token::TextFaint)),
-                );
-                ui.label(
-                    RichText::new(short(&line.commit))
-                        .monospace()
-                        .color(theme.color(Token::TextMuted)),
-                );
-                ui.label(&line.author);
-                ui.label(RichText::new(&line.summary).color(theme.color(Token::TextMuted)));
+        }
+        let conflicts = data.conflicts.iter().find(|(p, _)| p == path);
+        for (index, conflict) in conflicts
+            .map_or_default(|(_, c)| c.as_slice())
+            .iter()
+            .enumerate()
+        {
+            ui.horizontal(|ui| {
+                ui.add_space(self.space(2));
+                if ui.link(conflict_at(conflict.start)).clicked() {
+                    action = Some(GitAction::Open(path.clone(), conflict.start));
+                }
+                for (side, text) in [
+                    (ConflictSide::Ours, Text::KeepOurs),
+                    (ConflictSide::Theirs, Text::KeepTheirs),
+                    (ConflictSide::Both, Text::KeepBoth),
+                ] {
+                    if ui.button(text.get()).clicked() {
+                        action = Some(GitAction::Resolve(
+                            path.clone(),
+                            ConflictIndex::new(index),
+                            side,
+                        ));
+                    }
+                }
             });
-            if row.response.interact(egui::Sense::click()).clicked() {
-                action = Some(GitAction::Open(path.to_path_buf(), line.line));
+        }
+        action
+    }
+
+    /// One hunk: its `@@` line and its changed lines, and a button; whether it was clicked.
+    fn hunk_ui(&self, ui: &mut Ui, hunk: &GitHunk, button: Text) -> bool {
+        let mut clicked = false;
+        ui.horizontal(|ui| {
+            ui.add_space(self.space(2));
+            let header = hunk.text.lines().next().unwrap_or_default();
+            ui.label(
+                RichText::new(header)
+                    .monospace()
+                    .color(self.color(Token::TextMuted)),
+            );
+            clicked = ui.small_button(button.get()).clicked();
+        });
+        for line in hunk.text.lines().skip(1) {
+            let color = if line.starts_with('+') {
+                self.color(Token::StatusOk)
+            } else if line.starts_with('-') {
+                self.color(Token::StatusError)
+            } else {
+                continue;
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(self.space(SECTION_GAP));
+                ui.label(RichText::new(line).monospace().color(color));
+            });
+        }
+        clicked
+    }
+
+    /// The open file's history and, when shown, its blame; a click on a blamed line opens it.
+    fn history_ui(
+        &self,
+        ui: &mut Ui,
+        data: &GitData,
+        blame: BlameShown,
+        path: &Path,
+    ) -> Option<GitAction> {
+        let mut action = None;
+        self.tab_heading(ui, Text::History);
+        for commit in &data.history {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(short(&commit.id))
+                        .monospace()
+                        .color(self.color(Token::TextMuted)),
+                );
+                ui.label(RichText::new(&commit.date).color(self.color(Token::TextMuted)));
+                ui.label(&commit.author);
+                ui.label(&commit.summary);
+            });
+        }
+        let toggle = match blame {
+            BlameShown::Hidden => Text::ShowBlame,
+            BlameShown::Shown => Text::HideBlame,
+        };
+        if ui.button(toggle.get()).clicked() {
+            action = Some(GitAction::ToggleBlame);
+        }
+        if blame == BlameShown::Shown {
+            for line in &data.blame {
+                let row = ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(line.line.to_string())
+                            .monospace()
+                            .color(self.color(Token::TextFaint)),
+                    );
+                    ui.label(
+                        RichText::new(short(&line.commit))
+                            .monospace()
+                            .color(self.color(Token::TextMuted)),
+                    );
+                    ui.label(&line.author);
+                    ui.label(RichText::new(&line.summary).color(self.color(Token::TextMuted)));
+                });
+                if row.response.interact(egui::Sense::click()).clicked() {
+                    action = Some(GitAction::Open(path.to_path_buf(), line.line));
+                }
             }
         }
+        action
     }
-    action
+}
+
+impl GitView {
+    /// The Git tab: what a click asked for, if anything. `open` is the file in the editor.
+    pub(crate) fn git_ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        open: Option<&PathBuf>,
+    ) -> Option<GitAction> {
+        let mut action = None;
+        let GitView {
+            data,
+            message,
+            new_branch,
+            blame,
+            ..
+        } = self;
+        let data = &*data;
+        ui.horizontal(|ui| {
+            if let Some(status) = &data.status {
+                ui.label(Text::Branch.get());
+                let current = status.branch.clone().unwrap_or_default();
+                let picker = egui::ComboBox::from_id_salt(Text::Branch.get())
+                    .selected_text(current.as_str())
+                    .show_ui(ui, |ui| {
+                        for branch in &data.branches {
+                            if ui.selectable_label(branch.current, &branch.name).clicked()
+                                && !branch.current
+                            {
+                                action = Some(GitAction::Switch(branch.name.clone()));
+                            }
+                        }
+                    });
+                picker.response.accessible_name(Text::Branch.get());
+                let typed = ui.add(
+                    egui::TextEdit::singleline(new_branch)
+                        .hint_text(Text::NewBranchName.get())
+                        .desired_width(BRANCH_FIELD_WIDTH),
+                );
+                typed.accessible_name(Text::NewBranchName.get());
+                let name = new_branch.trim().to_owned();
+                if ui
+                    .add_enabled(
+                        !name.is_empty(),
+                        egui::Button::new(Text::CreateBranch.get()),
+                    )
+                    .clicked()
+                {
+                    action = Some(GitAction::CreateBranch(name));
+                    new_branch.clear();
+                }
+            }
+            if ui.button(Text::Refresh.get()).clicked() {
+                action = Some(GitAction::Refresh);
+            }
+        });
+        if let Some(error) = &data.error {
+            ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
+        }
+        let Some(status) = &data.status else {
+            theme.muted_line(ui, Text::NotARepository.get());
+            return action;
+        };
+        egui::ScrollArea::vertical()
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                theme.tab_heading(ui, Text::Changes);
+                if status.files.is_empty() {
+                    theme.muted_line(ui, Text::NoChanges.get());
+                }
+                for file in &status.files {
+                    if let Some(asked) = theme.file_ui(ui, data, file) {
+                        action = Some(asked);
+                    }
+                }
+                theme.tab_heading(ui, Text::Commit);
+                let typed = ui.add(
+                    egui::TextEdit::multiline(message)
+                        .hint_text(Text::CommitMessage.get())
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+                typed.accessible_name(Text::CommitMessage.get());
+                let text = message.trim().to_owned();
+                if ui
+                    .add_enabled(!text.is_empty(), egui::Button::new(Text::Commit.get()))
+                    .clicked()
+                {
+                    action = Some(GitAction::Commit(text));
+                    message.clear();
+                }
+                if let Some(path) = open
+                    && let Some(asked) = theme.history_ui(ui, data, *blame, path)
+                {
+                    action = Some(asked);
+                }
+            });
+        action
+    }
 }
 
 /// Whether the Git tab is on screen.
@@ -488,8 +492,8 @@ fn path_params(path: &Path) -> GitPathParams {
 
 impl GitData {
     /// What the Git tab shows, read through the `git.*` commands (P4-35): the status, each changed
-    /// file's hunks or a conflicted file's conflicts, the branches, and the open file's history and,
-    /// when shown, its blame. Outside a repository there is no status and no error.
+    /// file's hunks or a conflicted file's conflicts, the branches, and the open file's history
+    /// and, when shown, its blame. Outside a repository there is no status and no error.
     fn read(commands: &mut Commands<'_>, open: Option<&Path>, blame: BlameShown) -> Self {
         let mut data = Self::default();
         let mut read = |id: &str, params: serde_json::Value| {

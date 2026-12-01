@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::{
     BUDGET_NEAR_SHARE, BudgetLine, EngineBudget, LineBound, LumpSource, MAP_BUDGET,
     MAP_BUDGET_FOUND, MapBudget, Measured, SpawnUse, Spawned, Standing, Styles, Unmeasured, Used,
-    engine_budget, room, worst_first,
+    room, worst_first,
 };
 use crate::map_compile::MAP_COMPILE;
 use crate::map_compile::tests::Context;
@@ -393,7 +393,8 @@ fn a_program_that_does_not_build() {
     );
 }
 
-// spec ENGT-5.7, BUDGET-1.3, BUDGET-3.1: for every engine and every limit with a bound, a map at the bound
+// spec ENGT-5.7, BUDGET-1.3, BUDGET-3.1: for every engine and every limit with a bound, a map at
+// the bound
 // is not past it and one above it is, and the issue names the limit and the engine
 #[test]
 fn each_limit_at_and_above_its_bound() {
@@ -402,11 +403,11 @@ fn each_limit_at_and_above_its_bound() {
             let Bound::At(fact) = engine.bound(limit, MapFormat::Bsp29) else {
                 continue;
             };
-            let at = engine_budget(engine, &measured(fact.most, MapFormat::Bsp29));
+            let at = (measured(fact.most, MapFormat::Bsp29)).engine_budget(engine);
             let at_line = line(&at, limit);
             assert_ne!(at_line.standing, Standing::Past, "{engine:?} {limit:?}");
             assert_eq!(at_line.standing, Standing::Near, "{engine:?} {limit:?}");
-            let above = engine_budget(engine, &measured(fact.most + 1, MapFormat::Bsp29));
+            let above = (measured(fact.most + 1, MapFormat::Bsp29)).engine_budget(engine);
             assert_eq!(
                 line(&above, limit).standing,
                 Standing::Past,
@@ -432,20 +433,20 @@ fn each_limit_at_and_above_its_bound() {
 // with no share where the engine sets no bound, unknown for KEX
 #[test]
 fn shares_and_standings() {
-    let near = engine_budget(Engine::Vanilla, &measured(540, MapFormat::Bsp29));
+    let near = (measured(540, MapFormat::Bsp29)).engine_budget(Engine::Vanilla);
     let edicts = line(&near, MapLimit::Edicts);
     assert_eq!(edicts.share, Some(0.9));
     assert!(edicts.share.unwrap() >= BUDGET_NEAR_SHARE);
     assert_eq!(edicts.standing, Standing::Near);
-    let within = engine_budget(Engine::Vanilla, &measured(539, MapFormat::Bsp29));
+    let within = (measured(539, MapFormat::Bsp29)).engine_budget(Engine::Vanilla);
     assert_eq!(line(&within, MapLimit::Edicts).standing, Standing::Within);
-    let unlimited = engine_budget(Engine::DarkPlaces, &measured(70000, MapFormat::Bsp29));
+    let unlimited = (measured(70000, MapFormat::Bsp29)).engine_budget(Engine::DarkPlaces);
     let clipnodes = line(&unlimited, MapLimit::Clipnodes);
     assert_eq!(
         (clipnodes.share, clipnodes.standing),
         (None, Standing::Within)
     );
-    let kex = engine_budget(Engine::Kex, &measured(1, MapFormat::Bsp29));
+    let kex = (measured(1, MapFormat::Bsp29)).engine_budget(Engine::Kex);
     assert!(kex.lines.iter().all(|l| l.standing == Standing::Unknown));
     assert!(kex.lines.iter().all(|l| l.bound == LineBound::Unknown));
     // Near is an issue too.
@@ -466,7 +467,7 @@ fn the_worst_comes_first() {
         lumps.entities = 1000;
     }
     measured.spawned = Err(Unmeasured::Spawn("no project".to_owned()));
-    let budget = engine_budget(Engine::Vanilla, &measured);
+    let budget = measured.engine_budget(Engine::Vanilla);
     let order: Vec<MapLimit> = budget.lines.iter().take(3).map(|l| l.limit).collect();
     assert_eq!(
         order,
@@ -494,7 +495,7 @@ fn past_bsp29_is_offered_bsp2() {
     let written = Written::Bsp2 {
         lump: Some(BspLump::Clipnodes),
     };
-    let quakespasm = engine_budget(Engine::QuakeSpasm, &measured);
+    let quakespasm = measured.engine_budget(Engine::QuakeSpasm);
     // QuakeSpasm's 32767 is BSP29's loader's: a BSP2 map is within.
     assert_eq!(
         line(&quakespasm, MapLimit::Clipnodes).standing,
@@ -508,7 +509,7 @@ fn past_bsp29_is_offered_bsp2() {
           QuakeSpasm reads"
         ]
     );
-    let vanilla = engine_budget(Engine::Vanilla, &measured);
+    let vanilla = measured.engine_budget(Engine::Vanilla);
     let said = vanilla.issues(Some(&written));
     assert!(
         said.contains(
@@ -523,7 +524,7 @@ fn past_bsp29_is_offered_bsp2() {
                 .to_owned()
         )
     );
-    let kex = engine_budget(Engine::Kex, &measured);
+    let kex = measured.engine_budget(Engine::Kex);
     let said = kex.issues(Some(&written));
     assert_eq!(
         said,
@@ -544,14 +545,14 @@ fn past_bsp29_is_offered_bsp2() {
 #[test]
 fn what_each_past_says() {
     let measured = measured(1_000_000, MapFormat::Bsp29);
-    let said = engine_budget(Engine::QuakeSpasm, &measured).issues(None);
+    let said = measured.engine_budget(Engine::QuakeSpasm).issues(None);
     for end in [
         "QuakeSpasm refuses it",
         "QuakeSpasm loads it with a warning",
     ] {
         assert!(said.iter().any(|m| m.ends_with(end)), "{end}: {said:?}");
     }
-    let said = engine_budget(Engine::Vanilla, &measured).issues(None);
+    let said = measured.engine_budget(Engine::Vanilla).issues(None);
     for end in [
         "id's compiler cannot write it",
         "Vanilla writes past its array, which is undefined",

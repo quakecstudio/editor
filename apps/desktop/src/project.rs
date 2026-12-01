@@ -51,134 +51,138 @@ pub(crate) struct Rows<'a> {
     pub(crate) review_mark: egui::Color32,
 }
 
-/// The Project section's tree: each directory a collapsible header, each file a row that opens
-/// it.
-pub(crate) fn tree_ui(ui: &mut Ui, entries: &[TreeEntry], rows: &Rows<'_>) -> Option<Jump> {
-    let mut jump = None;
-    level(ui, entries, rows, &mut jump);
-    jump
+impl Rows<'_> {
+    /// The Project section's tree: each directory a collapsible header, each file a row that opens
+    /// it.
+    pub(crate) fn tree_ui(&self, ui: &mut Ui, entries: &[TreeEntry]) -> Option<Jump> {
+        let mut jump = None;
+        self.level(ui, entries, &mut jump);
+        jump
+    }
+
+    /// Draws `entries`, whose first is at the shallowest depth among them, recursing into each
+    /// directory's entries.
+    fn level(&self, ui: &mut Ui, entries: &[TreeEntry], jump: &mut Option<Jump>) {
+        let mut rest = entries;
+        while let Some((entry, after)) = rest.split_first() {
+            let children = after
+                .iter()
+                .take_while(|child| child.depth > entry.depth)
+                .count();
+            let (inside, next) = after.split_at(children);
+            match &entry.kind {
+                EntryKind::Directory => {
+                    let header = CollapsingHeader::new(Icon::Project.before(&entry.name))
+                        .id_salt((entry.depth, entry.name.as_str(), inside.len()))
+                        .default_open(true)
+                        .show(ui, |ui| self.level(ui, inside, jump));
+                    icons::mark(ui, &header.header_response, &entry.name, icons::ROW);
+                }
+                EntryKind::File(path) => {
+                    let selected = if self.open == Some(path.as_path()) {
+                        Toggled::On
+                    } else {
+                        Toggled::Off
+                    };
+                    let row = ui
+                        .horizontal(|ui| {
+                            let row = Icon::of_file(path).row(ui, selected, &entry.name);
+                            // A screen reader hears the marks with the name.
+                            let mut name = entry.name.clone();
+                            if (self.unsaved)(path) {
+                                ui.label(RichText::new(Text::ModifiedMark.get()).color(self.mark));
+                                name = format!("{name} {}", Text::ModifiedMark.get());
+                            }
+                            if (self.review)(path) {
+                                let mark = RichText::new(Text::ReviewMark.get());
+                                ui.label(mark.color(self.review_mark));
+                                name = format!("{name} {}", Text::ReviewMarkName.get());
+                            }
+                            if name != entry.name {
+                                icons::mark(ui, &row, &name, icons::ROW);
+                            }
+                            row
+                        })
+                        .inner;
+                    if row.clicked() {
+                        *jump = Some(Jump {
+                            path: path.clone(),
+                            offset: 0,
+                        });
+                    }
+                }
+            }
+            rest = next;
+        }
+    }
 }
 
-/// Draws `entries`, whose first is at the shallowest depth among them, recursing into each
-/// directory's entries.
-fn level(ui: &mut Ui, entries: &[TreeEntry], rows: &Rows<'_>, jump: &mut Option<Jump>) {
-    let mut rest = entries;
-    while let Some((entry, after)) = rest.split_first() {
-        let children = after
-            .iter()
-            .take_while(|child| child.depth > entry.depth)
-            .count();
-        let (inside, next) = after.split_at(children);
-        match &entry.kind {
-            EntryKind::Directory => {
-                let header = CollapsingHeader::new(Icon::Project.before(&entry.name))
-                    .id_salt((entry.depth, entry.name.as_str(), inside.len()))
-                    .default_open(true)
-                    .show(ui, |ui| level(ui, inside, rows, jump));
-                icons::mark(ui, &header.header_response, &entry.name, icons::ROW);
-            }
-            EntryKind::File(path) => {
-                let selected = if rows.open == Some(path.as_path()) {
+impl SymbolScope {
+    /// The Symbols section: the scope's switch and its symbols, each a row that opens its
+    /// definition.
+    pub(crate) fn symbols_ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        open: Option<&OpenFile>,
+        project: &[Symbol],
+        max_height: f32,
+    ) -> Option<Jump> {
+        ui.horizontal(|ui| {
+            for (value, icon, name, detail) in [
+                (
+                    SymbolScope::File,
+                    Icon::File,
+                    Text::File,
+                    Text::SymbolsOfFileHelp,
+                ),
+                (
+                    SymbolScope::Project,
+                    Icon::Project,
+                    Text::SymbolsAll,
+                    Text::SymbolsOfProjectHelp,
+                ),
+            ] {
+                let state = if *self == value {
                     Toggled::On
                 } else {
                     Toggled::Off
                 };
-                let row = ui
-                    .horizontal(|ui| {
-                        let row = Icon::of_file(path).row(ui, selected, &entry.name);
-                        // A screen reader hears the marks with the name.
-                        let mut name = entry.name.clone();
-                        if (rows.unsaved)(path) {
-                            ui.label(RichText::new(Text::ModifiedMark.get()).color(rows.mark));
-                            name = format!("{name} {}", Text::ModifiedMark.get());
-                        }
-                        if (rows.review)(path) {
-                            let mark = RichText::new(Text::ReviewMark.get());
-                            ui.label(mark.color(rows.review_mark));
-                            name = format!("{name} {}", Text::ReviewMarkName.get());
-                        }
-                        if name != entry.name {
-                            icons::mark(ui, &row, &name, icons::ROW);
-                        }
-                        row
-                    })
-                    .inner;
-                if row.clicked() {
-                    *jump = Some(Jump {
-                        path: path.clone(),
-                        offset: 0,
-                    });
-                }
-            }
-        }
-        rest = next;
-    }
-}
-
-/// The Symbols section: the scope's switch and its symbols, each a row that opens its
-/// definition.
-pub(crate) fn symbols_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    scope: &mut SymbolScope,
-    open: Option<&OpenFile>,
-    project: &[Symbol],
-    max_height: f32,
-) -> Option<Jump> {
-    ui.horizontal(|ui| {
-        for (value, icon, name, detail) in [
-            (
-                SymbolScope::File,
-                Icon::File,
-                Text::File,
-                Text::SymbolsOfFileHelp,
-            ),
-            (
-                SymbolScope::Project,
-                Icon::Project,
-                Text::SymbolsAll,
-                Text::SymbolsOfProjectHelp,
-            ),
-        ] {
-            let state = if *scope == value {
-                Toggled::On
-            } else {
-                Toggled::Off
-            };
-            if icon.toggle(ui, state, name, detail).clicked() {
-                *scope = value;
-            }
-        }
-    });
-    let symbols = match scope {
-        SymbolScope::File => open.map_or(&[][..], OpenFile::outline),
-        SymbolScope::Project => project,
-    };
-    if symbols.is_empty() {
-        ui.label(RichText::new(Text::NoSymbols.get()).color(theme.color(Token::TextMuted)));
-        return None;
-    }
-    let mut jump = None;
-    let row_height = ui.spacing().interact_size.y;
-    ScrollArea::vertical()
-        .id_salt(*scope)
-        .max_height(max_height)
-        .auto_shrink([false, true])
-        .show_rows(ui, row_height, symbols.len(), |ui, rows| {
-            for symbol in symbols.get(rows).unwrap_or_default() {
-                // The kind is the row's icon, and its word the row's hover.
-                let response = kind_icon(symbol.kind)
-                    .row(ui, Toggled::Off, &symbol.name)
-                    .on_hover_text(kind(symbol.kind).get());
-                if response.clicked() {
-                    jump = Some(Jump {
-                        path: symbol.range.path.clone(),
-                        offset: symbol.range.span.start,
-                    });
+                if icon.toggle(ui, state, name, detail).clicked() {
+                    *self = value;
                 }
             }
         });
-    jump
+        let symbols = match self {
+            SymbolScope::File => open.map_or(&[][..], OpenFile::outline),
+            SymbolScope::Project => project,
+        };
+        if symbols.is_empty() {
+            ui.label(RichText::new(Text::NoSymbols.get()).color(theme.color(Token::TextMuted)));
+            return None;
+        }
+        let mut jump = None;
+        let row_height = ui.spacing().interact_size.y;
+        ScrollArea::vertical()
+            .id_salt(*self)
+            .max_height(max_height)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_height, symbols.len(), |ui, rows| {
+                for symbol in symbols.get(rows).unwrap_or_default() {
+                    // The kind is the row's icon, and its word the row's hover.
+                    let response = kind_icon(symbol.kind)
+                        .row(ui, Toggled::Off, &symbol.name)
+                        .on_hover_text(kind(symbol.kind).get());
+                    if response.clicked() {
+                        jump = Some(Jump {
+                            path: symbol.range.path.clone(),
+                            offset: symbol.range.span.start,
+                        });
+                    }
+                }
+            });
+        jump
+    }
 }
 
 /// The icon of a symbol's kind.
@@ -201,37 +205,39 @@ const fn kind(kind: SymbolKind) -> Text {
     }
 }
 
-/// The Problems tab: every problem, each a row that opens its file at its span. `root` is the
-/// project directory, which the rows' paths are shown under.
-pub(crate) fn problems_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    problems: &[Problem],
-    root: Option<&Path>,
-) -> Option<Jump> {
-    if problems.is_empty() {
-        ui.label(RichText::new(Text::NoProblems.get()).color(theme.color(Token::TextMuted)));
-        return None;
-    }
-    let mut jump = None;
-    let row_height = ui.spacing().interact_size.y;
-    ScrollArea::vertical()
-        .id_salt(Text::Problems)
-        .auto_shrink([false, false])
-        .show_rows(ui, row_height, problems.len(), |ui, rows| {
-            for problem in problems.get(rows).unwrap_or_default() {
-                if ui
-                    .add(Button::new(problem_label(theme, problem, root)).frame(false))
-                    .clicked()
-                {
-                    jump = Some(Jump {
-                        path: problem.path.clone(),
-                        offset: problem.diagnostic.span.start,
-                    });
+impl Theme {
+    /// The Problems tab: every problem, each a row that opens its file at its span. `root` is the
+    /// project directory, which the rows' paths are shown under.
+    pub(crate) fn problems_ui(
+        &self,
+        ui: &mut Ui,
+        problems: &[Problem],
+        root: Option<&Path>,
+    ) -> Option<Jump> {
+        if problems.is_empty() {
+            ui.label(RichText::new(Text::NoProblems.get()).color(self.color(Token::TextMuted)));
+            return None;
+        }
+        let mut jump = None;
+        let row_height = ui.spacing().interact_size.y;
+        ScrollArea::vertical()
+            .id_salt(Text::Problems)
+            .auto_shrink([false, false])
+            .show_rows(ui, row_height, problems.len(), |ui, rows| {
+                for problem in problems.get(rows).unwrap_or_default() {
+                    if ui
+                        .add(Button::new(problem_label(self, problem, root)).frame(false))
+                        .clicked()
+                    {
+                        jump = Some(Jump {
+                            path: problem.path.clone(),
+                            offset: problem.diagnostic.span.start,
+                        });
+                    }
                 }
-            }
-        });
-    jump
+            });
+        jump
+    }
 }
 
 /// A problem's row: its severity's icon, its code and message, then where it is, as

@@ -19,7 +19,7 @@ pub(crate) use decl::{
     ArrayDim, BuiltinFunction, ExternBase, RawAggregate, RawBraces, RawDecl, RawElement, RawInit,
     RawParamInfo, RawValue,
 };
-pub use decl::{Binum, LiteralValue, Qualifier, ValueKind, declares};
+pub use decl::{Binum, LiteralValue, Qualifier, ValueKind};
 pub(crate) use expr::{MemberBase, RawUse, UseKind};
 pub(crate) use types::{
     EnumItem, IntConst, MemberKind, MemberStorage, Qualification, RawClass, RawMember, RawStruct,
@@ -36,11 +36,8 @@ use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, Sy
 
 use crate::ty::{FunctionType, Type, TypeContext};
 
-use decl::{decl_base, lower_declaration, lower_declarators};
-use types::{
-    anonymous_tag, lower_accessor, lower_class, lower_enum, lower_struct, lower_typedef,
-    nested_type, record_fields,
-};
+use decl::{decl_base, lower_declaration};
+use types::{anonymous_tag, lower_enum, lower_struct, nested_type, record_fields};
 
 /// Every declaration a file contributes, in source order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -318,12 +315,12 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                 }
                 SyntaxKind::ClassDecl => {
                     if let Some(class) = ast::ClassDecl::cast(nested) {
-                        lower_class(&class, cx, &mut out);
+                        out.lower_class(&class, cx);
                     }
                 }
                 SyntaxKind::AccessorDecl => {
                     if let Some(acc) = ast::AccessorDecl::cast(nested) {
-                        lower_accessor(&acc, cx, &mut out);
+                        out.lower_accessor(&acc, cx);
                     }
                 }
                 _ => {}
@@ -342,7 +339,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                     // FTEF-8.5: `enum E { A } x;` declares `x` of the enum's type, an anonymous
                     // enum's of its base.
                     let first = out.decls.len();
-                    lower_declarators(en.declarators(), &base, None, cx, &mut out.decls);
+                    base.lower_declarators(en.declarators(), None, cx, &mut out.decls);
                     let flags = cx.flags_at(en.syntax().span().start);
                     for raw in out.decls.iter_mut().skip(first) {
                         raw.flags = flags;
@@ -351,12 +348,12 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
             }
             SyntaxKind::TypedefDecl => {
                 if let Some(td) = ast::TypedefDecl::cast(node) {
-                    lower_typedef(&td, cx, &mut out);
+                    out.lower_typedef(&td, cx);
                 }
             }
             SyntaxKind::ClassDecl => {
                 if let Some(class) = ast::ClassDecl::cast(node) {
-                    lower_class(&class, cx, &mut out);
+                    out.lower_class(&class, cx);
                 }
             }
             SyntaxKind::StructDecl => {
@@ -384,7 +381,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                     let base = decl_base(st.syntax(), base, cx, &mut out.decls);
                     // FTEF-6.1: `struct { ... } a[4], *p;` declares variables too.
                     let first = out.decls.len();
-                    lower_declarators(st.declarators(), &base, None, cx, &mut out.decls);
+                    base.lower_declarators(st.declarators(), None, cx, &mut out.decls);
                     let flags = cx.flags_at(st.syntax().span().start);
                     for raw in out.decls.iter_mut().skip(first) {
                         raw.flags = flags;
@@ -393,7 +390,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
             }
             SyntaxKind::AccessorDecl => {
                 if let Some(acc) = ast::AccessorDecl::cast(node) {
-                    lower_accessor(&acc, cx, &mut out);
+                    out.lower_accessor(&acc, cx);
                 }
             }
             _ => {}

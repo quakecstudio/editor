@@ -999,19 +999,21 @@ impl TypedBody {
     }
 }
 
-/// FTEF-34.9: checks the initialiser `expr` of the global `name` of type `ty` at global scope:
-/// read, cast to `ty`, and "initializer for 'NAME' is not constant" when it is no constant.
-/// FTEF-34.9: checks a global's initialiser `expr` at global scope, and returns what it folds
-/// to.
-pub(crate) fn check_initialiser(
-    env: &mut dyn Env,
-    expr: &ast::Expr,
-    ty: &Type,
-    name: &str,
-) -> Option<crate::InitialValue> {
-    let mut checker = expr::Checker::new(env);
-    checker.global = true;
-    checker.initialiser(expr, ty, name)
+impl Type {
+    /// FTEF-34.9: checks the initialiser `expr` of the global `name` of this type at global scope:
+    /// read, cast to this type, and "initializer for 'NAME' is not constant" when it is no
+    /// constant. FTEF-34.9: checks a global's initialiser `expr` at global scope, and returns what
+    /// it folds to.
+    pub(crate) fn check_initialiser(
+        &self,
+        env: &mut dyn Env,
+        expr: &ast::Expr,
+        name: &str,
+    ) -> Option<crate::InitialValue> {
+        let mut checker = expr::Checker::new(env);
+        checker.global = true;
+        checker.initialiser(expr, self, name)
+    }
 }
 
 /// Whether a value of basic type `from` stored to `to` is converted by opcodes (FTEF-22).
@@ -1040,7 +1042,8 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         .any(|node| node.kind() == qc_syntax::SyntaxKind::FunctionBody);
     // FTEF-32.26: the parameters past the eighth slot are copied from their `$parmN` globals.
     checker.extra_parameters(body.syntax().span());
-    // FTE-18.6: a variadic function first stores, before its `STATE`, each parameter slot after its named ones to
+    // FTE-18.6: a variadic function first stores, before its `STATE`, each parameter slot after its
+    // named ones to
     // its `__va_list`.
     if checker.function.variadic {
         checker.variadic_prologue();

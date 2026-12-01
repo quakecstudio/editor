@@ -117,6 +117,19 @@ impl Platform {
             }
         }
     }
+
+    /// Whether `value` is an absolute path on this platform, whatever the host is.
+    fn is_absolute(self, value: &OsStr) -> bool {
+        let bytes = value.as_encoded_bytes();
+        match self {
+            Self::MacOs | Self::Linux => bytes.starts_with(b"/"),
+            Self::Windows => match bytes {
+                [drive, b':', b'\\' | b'/', ..] => drive.is_ascii_alphabetic(),
+                [b'\\', b'\\', ..] => true,
+                _ => false,
+            },
+        }
+    }
 }
 
 /// Why the application directories could not be resolved.
@@ -226,21 +239,6 @@ where
         return Err(PathsError::RelativeVar { name, value });
     }
     Ok(PathBuf::from(value))
-}
-
-impl Platform {
-    /// Whether `value` is an absolute path on this platform, whatever the host is.
-    fn is_absolute(self, value: &OsStr) -> bool {
-        let bytes = value.as_encoded_bytes();
-        match self {
-            Self::MacOs | Self::Linux => bytes.starts_with(b"/"),
-            Self::Windows => match bytes {
-                [drive, b':', b'\\' | b'/', ..] => drive.is_ascii_alphabetic(),
-                [b'\\', b'\\', ..] => true,
-                _ => false,
-            },
-        }
-    }
 }
 
 /// The environment variable `name` as a path, when it is set to an absolute one on `platform`.

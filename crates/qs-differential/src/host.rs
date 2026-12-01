@@ -200,19 +200,7 @@ impl<'s> Host<'s> {
             entered: vec![false; maxclients],
         })
     }
-}
 
-/// The whole running server: the VM, the mock engine, the trace and the scenario (DIFF-1.2).
-pub(crate) struct Host<'s> {
-    pub(crate) machine: Machine,
-    pub(crate) builtins: MockBuiltins,
-    pub(crate) trace: TraceBuilder,
-    pub(crate) scenario: &'s Scenario,
-    /// Whether each client slot's player has entered (DIFF-4.2); index `n - 1` is slot `n`.
-    entered: Vec<bool>,
-}
-
-impl Host<'_> {
     /// Runs the scenario: the map, the clients, the frames and the shutdown (DIFF-3 to DIFF-8).
     fn run(&mut self, progs: &Progs<'_>, entities: &[u8]) -> Ended {
         // DIFF-8.1, DIFF-8.3: an error while the map loads ends the scenario with no shutdown,
@@ -505,6 +493,16 @@ impl Host<'_> {
             .and_then(|n| n.checked_mul(size))
             .unwrap_or(0)
     }
+}
+
+/// The whole running server: the VM, the mock engine, the trace and the scenario (DIFF-1.2).
+pub(crate) struct Host<'s> {
+    pub(crate) machine: Machine,
+    pub(crate) builtins: MockBuiltins,
+    pub(crate) trace: TraceBuilder,
+    pub(crate) scenario: &'s Scenario,
+    /// Whether each client slot's player has entered (DIFF-4.2); index `n - 1` is slot `n`.
+    entered: Vec<bool>,
 }
 
 /// A `movetype` field value as its `f32` bits (the field is a float, EDICT-3.1).

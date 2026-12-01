@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::preview::scenario::{engine_words, play_on_game};
 use crate::preview::{game_base, mod_folder, place_played};
-use crate::vm_run::{VmRunParams, run};
+use crate::vm_run::VmRunParams;
 use crate::{HasWorkbench, ModuleBuilt, Workbench, WorkbenchError};
 
 /// The id of the command that runs a project's tests.
@@ -194,7 +194,7 @@ fn unit_result(name: String, progs: &Path, bytes: &[u8]) -> TestResult {
         function: name.clone(),
         ..VmRunParams::default()
     };
-    let (verdict, message) = match run(progs.to_path_buf(), bytes, &params) {
+    let (verdict, message) = match params.run(progs.to_path_buf(), bytes) {
         Ok(ran) => match ran.error {
             None => (Verdict::Passed, None),
             Some(error) => (Verdict::Failed, Some(error)),
@@ -266,7 +266,7 @@ impl<L: Loader> Workbench<L> {
                 built_on: self.host.project_base().map(str::to_owned),
             };
             let beside = |map: &str| self.beside_open_map(map);
-            tests.extend(play_scenarios(&root, &progs, &game, &scenarios, &beside));
+            tests.extend(game.play_scenarios(&root, &progs, &scenarios, &beside));
         }
         Ok(TestRun::of(tests))
     }
@@ -282,62 +282,64 @@ struct PlayedOver<'a> {
     built_on: Option<String>,
 }
 
-/// Each of `scenarios` played on the program `progs` of the project at `root`, over the game
-/// `game` names (QCT-3), `beside` giving the folder of the open map of a name.
-fn play_scenarios(
-    root: &Path,
-    progs: &Path,
-    game: &PlayedOver<'_>,
-    scenarios: &[(String, PathBuf)],
-    beside: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Vec<TestResult> {
-    let result = |name: String, (verdict, message): (Verdict, Option<String>)| TestResult {
-        kind: TestKind::Scenario,
-        name,
-        verdict,
-        message,
-    };
-    let skip_all = |why: String| {
-        scenarios
-            .iter()
-            .map(|(name, _)| result(name.clone(), (Verdict::Skipped, Some(why.clone()))))
-            .collect()
-    };
-    // QCT-3.3: the game, and a program where a run root can take it.
-    let (base, flavour) = match game_base(game.folder, game.flavour, game.built_on.as_deref()) {
-        Ok(found) => found,
-        Err(error) => return skip_all(error.to_string()),
-    };
-    let Some(mod_name) = mod_folder(root, progs) else {
-        return skip_all(format!(
-            "{} is not in the project's build/<mod>/ folder",
-            progs.display()
-        ));
-    };
-    let run_root = match prepare_run_root(root, flavour, &base, &mod_name, game.built_on.as_deref())
-    {
-        Ok(run_root) => run_root,
-        Err(error) => return skip_all(error.to_string()),
-    };
-    let mut out = Vec::new();
-    for (name, path) in scenarios {
-        let played = std::fs::read_to_string(path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| Scenario::parse(&text).map_err(|e| e.to_string()))
-            .and_then(|scenario| {
-                // SCN-2.7: the map and the project's files, where the game reads them.
-                let beside = beside(&scenario.map);
-                place_played(root, &mod_name, &scenario.map, beside.as_deref())
-                    .map_err(|e| e.to_string())?;
-                play_on_game(&engine_words(&run_root, &scenario), &scenario)
-                    .map_err(|e| e.to_string())
+impl PlayedOver<'_> {
+    /// Each of `scenarios` played on the program `progs` of the project at `root`, over the game
+    /// This game names (QCT-3), `beside` giving the folder of the open map of a name.
+    fn play_scenarios(
+        &self,
+        root: &Path,
+        progs: &Path,
+        scenarios: &[(String, PathBuf)],
+        beside: &dyn Fn(&str) -> Option<PathBuf>,
+    ) -> Vec<TestResult> {
+        let result = |name: String, (verdict, message): (Verdict, Option<String>)| TestResult {
+            kind: TestKind::Scenario,
+            name,
+            verdict,
+            message,
+        };
+        let skip_all = |why: String| {
+            scenarios
+                .iter()
+                .map(|(name, _)| result(name.clone(), (Verdict::Skipped, Some(why.clone()))))
+                .collect()
+        };
+        // QCT-3.3: the game, and a program where a run root can take it.
+        let (base, flavour) = match game_base(self.folder, self.flavour, self.built_on.as_deref()) {
+            Ok(found) => found,
+            Err(error) => return skip_all(error.to_string()),
+        };
+        let Some(mod_name) = mod_folder(root, progs) else {
+            return skip_all(format!(
+                "{} is not in the project's build/<mod>/ folder",
+                progs.display()
+            ));
+        };
+        let run_root =
+            match prepare_run_root(root, flavour, &base, &mod_name, self.built_on.as_deref()) {
+                Ok(run_root) => run_root,
+                Err(error) => return skip_all(error.to_string()),
+            };
+        let mut out = Vec::new();
+        for (name, path) in scenarios {
+            let played = std::fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| Scenario::parse(&text).map_err(|e| e.to_string()))
+                .and_then(|scenario| {
+                    // SCN-2.7: the map and the project's files, where the game reads them.
+                    let beside = beside(&scenario.map);
+                    place_played(root, &mod_name, &scenario.map, beside.as_deref())
+                        .map_err(|e| e.to_string())?;
+                    play_on_game(&engine_words(&run_root, &scenario), &scenario)
+                        .map_err(|e| e.to_string())
+                });
+            out.push(match played {
+                Ok(report) => result(name.clone(), scenario_verdict(&report)),
+                Err(why) => result(name.clone(), (Verdict::Failed, Some(why))),
             });
-        out.push(match played {
-            Ok(report) => result(name.clone(), scenario_verdict(&report)),
-            Err(why) => result(name.clone(), (Verdict::Failed, Some(why))),
-        });
+        }
+        out
     }
-    out
 }
 
 /// `project.test`: builds the project and runs its tests.

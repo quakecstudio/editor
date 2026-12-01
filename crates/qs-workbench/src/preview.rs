@@ -1241,9 +1241,7 @@ impl Preview {
             }
         }
     }
-}
 
-impl Preview {
     /// Whether the map editor's changes to the map at `path` go to the game: it plays that
     /// map, the map named by the file's stem in any case, and has not been found out of step
     /// with the editor since the map loaded (P5-07).
@@ -1499,6 +1497,14 @@ impl<L: Loader> Workbench<L> {
             Flavour::Original
         }
     }
+
+    /// The folder of the open map when its name is `name`: a BSP beside it is the one a
+    /// game on that map plays (P6-44).
+    pub(crate) fn beside_open_map(&self, name: &str) -> Option<PathBuf> {
+        self.map()
+            .filter(|open| open.path().file_stem().is_some_and(|stem| stem == name))
+            .and_then(|open| open.path().parent().map(Path::to_path_buf))
+    }
 }
 
 /// A project built to play: its root, its first program, the mod folder the program is in,
@@ -1510,16 +1516,6 @@ pub(crate) struct BuiltProgram {
     pub(crate) mod_name: String,
     pub(crate) base: Option<String>,
     pub(crate) flavour: Flavour,
-}
-
-impl<L: Loader> Workbench<L> {
-    /// The folder of the open map when its name is `name`: a BSP beside it is the one a
-    /// game on that map plays (P6-44).
-    pub(crate) fn beside_open_map(&self, name: &str) -> Option<PathBuf> {
-        self.map()
-            .filter(|open| open.path().file_stem().is_some_and(|stem| stem == name))
-            .and_then(|open| open.path().parent().map(Path::to_path_buf))
-    }
 }
 
 /// Puts what a game on the map `map` reads of the project at `project` where the game

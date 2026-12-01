@@ -61,6 +61,19 @@ impl Portals {
     fn get_mut(&mut self, id: PortalId) -> Option<&mut Portal> {
         self.list.get_mut(id.0).and_then(Option::as_mut)
     }
+
+    /// Puts portal `id`, changed, back on its nodes' lists, at their heads.
+    fn reattach(&mut self, tree: &mut Tree, id: PortalId, portal: Portal) {
+        let [front, back] = portal.nodes;
+        if let Some(slot) = self.list.get_mut(id.0) {
+            *slot = Some(portal);
+        }
+        for node in [front, back] {
+            if let Some(n) = tree.nodes.get_mut(node) {
+                n.portals.insert(0, id);
+            }
+        }
+    }
 }
 
 impl Tree {
@@ -155,9 +168,7 @@ impl Tree {
         }
         Ok(portals)
     }
-}
 
-impl Tree {
     /// `CutNodePortals_r` at one node: its own portal made and its portals divided between its
     /// children; the children, or `None` at a leaf (QBSP-8.2, QBSP-8.3).
     pub(crate) fn cut_node(
@@ -264,20 +275,5 @@ impl Tree {
             }
         }
         Ok(Some([front, back]))
-    }
-}
-
-impl Portals {
-    /// Puts portal `id`, changed, back on its nodes' lists, at their heads.
-    fn reattach(&mut self, tree: &mut Tree, id: PortalId, portal: Portal) {
-        let [front, back] = portal.nodes;
-        if let Some(slot) = self.list.get_mut(id.0) {
-            *slot = Some(portal);
-        }
-        for node in [front, back] {
-            if let Some(n) = tree.nodes.get_mut(node) {
-                n.portals.insert(0, id);
-            }
-        }
     }
 }

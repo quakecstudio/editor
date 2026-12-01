@@ -31,8 +31,6 @@ use qs_sim::{BotChange, BotSkill, ClientId, SlotKind, World, WorldError};
 pub use aim::Aim;
 #[cfg(test)]
 pub(crate) use goals::follow_need;
-#[cfg(test)]
-pub(crate) use goals::item_need;
 pub use goals::{choose, weigh};
 pub use mind::{Mind, Mode, View};
 pub use qs_map_gen::playable::Graph;

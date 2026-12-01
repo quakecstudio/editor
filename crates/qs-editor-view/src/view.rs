@@ -1262,10 +1262,9 @@ impl EditorView {
                         Pos2::new(rect.left(), top),
                         Vec2::new(rect.width(), row_height),
                     );
-                    removed_row(
+                    style.removed_row(
                         ui,
                         (&painter, &text_painter),
-                        style,
                         &text,
                         (row_rect, text_left, text_x),
                     );
@@ -1297,26 +1296,23 @@ impl EditorView {
             // A byte column's character index in the galley, past the preedit when after it.
             let chars_of = |col: usize| self.char_index(line, col, preedit);
             let text_top = top + (height - galley.size().y).max(0.0) / 2.0;
-            indent_guides(
+            style.indent_guides(
                 &text_painter,
-                style,
                 &galley,
                 buffer.line(line),
                 (text_x, text_top),
             );
             let line_end = buffer.line(line).len();
-            paint_selections(
+            style.paint_selections(
                 &text_painter,
-                style,
                 &galley,
                 (&selections, line, line_end),
                 &chars_of,
                 (text_x, text_top, top, height),
             );
             let number = (line.saturating_add(1).to_string(), style.line_number);
-            text_row(
+            style.text_row(
                 (&painter, &text_painter),
-                style,
                 Arc::clone(&galley),
                 (top, height),
                 (text_left, text_x),
@@ -1325,16 +1321,15 @@ impl EditorView {
             let end = galley.rows.last().map_or(0.0, |row| row.rect().right());
             let at = Pos2::new(text_x + end + NOTE_GAP, text_top);
             if let Some(suggestion) = self.suggestion.as_ref().filter(|s| s.line == line) {
-                paint_suggestion(&text_painter, style, suggestion, at, row_height);
+                style.paint_suggestion(&text_painter, suggestion, at, row_height);
             } else if let Some(note) = self.notes.get(&line)
-                && let Some(clickable) = paint_note(&text_painter, style, note, at, row_height)
+                && let Some(clickable) = style.paint_note(&text_painter, note, at, row_height)
             {
                 note_rects.push((clickable, line));
             }
             if let Some(fold) = self.folds.start_at(line) {
-                fold_mark(
+                style.fold_mark(
                     (&painter, &text_painter),
-                    style,
                     &galley,
                     fold,
                     (text_left, text_x, top),
@@ -1347,7 +1342,7 @@ impl EditorView {
             };
             marks.paint(&painter, style, Pos2::new(rect.left(), top), row_height);
             if let Some(diff) = &changes {
-                change_mark(&painter, style, diff, line, (rect.left(), top, height));
+                style.change_mark(&painter, diff, line, (rect.left(), top, height));
             }
             for selection in selections.iter().filter(|s| s.head.line == line) {
                 let chars = match preedit {
@@ -1541,127 +1536,276 @@ impl Marks {
     }
 }
 
-/// Draws one row's text `galley` at `text_left`, centred in the row at `top` of `row_height`,
-/// and `gutter`'s text right-aligned before it in its colour: a line's number, or a removed
-/// line's mark.
-fn text_row(
-    (painter, text_painter): (&egui::Painter, &egui::Painter),
-    style: &ViewStyle,
-    galley: Arc<Galley>,
-    (top, row_height): (f32, f32),
-    (text_left, text_x): (f32, f32),
-    gutter: (String, Color32),
-) {
-    let text_top = top + (row_height - galley.size().y).max(0.0) / 2.0;
-    let (label, color) = gutter;
-    text_painter.galley(Pos2::new(text_x, text_top), galley, style.text);
-    painter.text(
-        Pos2::new(text_left - GUTTER_PAD, text_top),
-        egui::Align2::RIGHT_TOP,
-        label,
-        style.font.clone(),
-        color,
-    );
-}
+impl ViewStyle {
+    /// Draws one row's text `galley` at `text_left`, centred in the row at `top` of `row_height`,
+    /// and `gutter`'s text right-aligned before it in its colour: a line's number, or a removed
+    /// line's mark.
+    fn text_row(
+        &self,
+        (painter, text_painter): (&egui::Painter, &egui::Painter),
+        galley: Arc<Galley>,
+        (top, row_height): (f32, f32),
+        (text_left, text_x): (f32, f32),
+        gutter: (String, Color32),
+    ) {
+        let text_top = top + (row_height - galley.size().y).max(0.0) / 2.0;
+        let (label, color) = gutter;
+        text_painter.galley(Pos2::new(text_x, text_top), galley, self.text);
+        painter.text(
+            Pos2::new(text_left - GUTTER_PAD, text_top),
+            egui::Align2::RIGHT_TOP,
+            label,
+            self.font.clone(),
+            color,
+        );
+    }
 
-/// Paints the bands of `selections` on `line`, whose text ends at byte `line_end`, drawn as
-/// `galley` at `text_left` and `text_top` in its row from `top`, `height` tall; `chars_of` turns
-/// a byte column into the galley's character index.
-fn paint_selections(
-    painter: &egui::Painter,
-    style: &ViewStyle,
-    galley: &Galley,
-    (selections, line, line_end): (&[Selection], usize, usize),
-    chars_of: &dyn Fn(usize) -> usize,
-    (text_left, text_top, top, height): (f32, f32, f32, f32),
-) {
-    for selection in selections {
-        let (start, finish) = (selection.start(), selection.end());
-        if selection.is_caret() || line < start.line || line > finish.line {
-            continue;
-        }
-        let from = if line == start.line { start.col } else { 0 };
-        let to = if line == finish.line {
-            finish.col
-        } else {
-            line_end
-        };
-        let past_end = if line == finish.line {
-            0.0
-        } else {
-            char_width_of(galley).max(CARET_WIDTH)
-        };
-        let one_row = galley.rows.len() <= 1;
-        for band in bands(galley, chars_of(from), chars_of(to), past_end) {
-            let mut band = band.translate(Vec2::new(text_left, text_top));
-            if one_row {
-                // An unwrapped line's band fills its row, as the line's tint does.
-                band = Rect::from_x_y_ranges(band.x_range(), top..=top + height);
+    /// Paints the bands of `selections` on `line`, whose text ends at byte `line_end`, drawn as
+    /// `galley` at `text_left` and `text_top` in its row from `top`, `height` tall; `chars_of`
+    /// turns a byte column into the galley's character index.
+    fn paint_selections(
+        &self,
+        painter: &egui::Painter,
+        galley: &Galley,
+        (selections, line, line_end): (&[Selection], usize, usize),
+        chars_of: &dyn Fn(usize) -> usize,
+        (text_left, text_top, top, height): (f32, f32, f32, f32),
+    ) {
+        for selection in selections {
+            let (start, finish) = (selection.start(), selection.end());
+            if selection.is_caret() || line < start.line || line > finish.line {
+                continue;
             }
-            painter.rect_filled(band, CornerRadius::ZERO, style.selection);
+            let from = if line == start.line { start.col } else { 0 };
+            let to = if line == finish.line {
+                finish.col
+            } else {
+                line_end
+            };
+            let past_end = if line == finish.line {
+                0.0
+            } else {
+                char_width_of(galley).max(CARET_WIDTH)
+            };
+            let one_row = galley.rows.len() <= 1;
+            for band in bands(galley, chars_of(from), chars_of(to), past_end) {
+                let mut band = band.translate(Vec2::new(text_left, text_top));
+                if one_row {
+                    // An unwrapped line's band fills its row, as the line's tint does.
+                    band = Rect::from_x_y_ranges(band.x_range(), top..=top + height);
+                }
+                painter.rect_filled(band, CornerRadius::ZERO, self.selection);
+            }
         }
     }
-}
 
-/// Paints a line the diff's base had, `text`, in `row_rect` with its text at `text_left`.
-fn removed_row(
-    ui: &Ui,
-    painters: (&egui::Painter, &egui::Painter),
-    style: &ViewStyle,
-    text: &str,
-    (row_rect, text_left, text_x): (Rect, f32, f32),
-) {
-    painters
-        .0
-        .rect_filled(row_rect, CornerRadius::ZERO, style.removed);
-    let galley =
-        ui.fonts_mut(|f| f.layout_job(line_job(text, &[], &style.font, style.removed_text, None)));
-    let gutter = (REMOVED_MARK.to_owned(), style.removed_text);
-    text_row(
-        painters,
-        style,
-        galley,
-        (row_rect.top(), row_rect.height()),
-        (text_left, text_x),
-        gutter,
-    );
+    /// Paints a line the diff's base had, `text`, in `row_rect` with its text at `text_left`.
+    fn removed_row(
+        &self,
+        ui: &Ui,
+        painters: (&egui::Painter, &egui::Painter),
+        text: &str,
+        (row_rect, text_left, text_x): (Rect, f32, f32),
+    ) {
+        painters
+            .0
+            .rect_filled(row_rect, CornerRadius::ZERO, self.removed);
+        let galley = ui
+            .fonts_mut(|f| f.layout_job(line_job(text, &[], &self.font, self.removed_text, None)));
+        let gutter = (REMOVED_MARK.to_owned(), self.removed_text);
+        self.text_row(
+            painters,
+            galley,
+            (row_rect.top(), row_rect.height()),
+            (text_left, text_x),
+            gutter,
+        );
+    }
+
+    /// Paints `note` from `at`, the lightbulb first when it has a quick fix; the rectangle a click
+    /// opens the fix from, for a fixable note.
+    fn paint_note(
+        &self,
+        painter: &egui::Painter,
+        note: &LineNote,
+        at: Pos2,
+        row_height: f32,
+    ) -> Option<Rect> {
+        let color = match note.severity {
+            NoteSeverity::Error => self.note_error,
+            NoteSeverity::Warning => self.note_warning,
+        };
+        let mut x = at.x;
+        if note.fixable == Fixable::Yes {
+            let radius = row_height / FIX_DOT_PARTS;
+            painter.circle_filled(
+                Pos2::new(x + radius, at.y + row_height / 2.0),
+                radius,
+                self.lightbulb,
+            );
+            x += radius * 2.0 + radius;
+        }
+        let drawn = painter.text(
+            Pos2::new(x, at.y),
+            egui::Align2::LEFT_TOP,
+            &note.text,
+            self.font.clone(),
+            color,
+        );
+        (note.fixable == Fixable::Yes).then(|| Rect::from_min_max(at, drawn.max))
+    }
+
+    /// Paints `suggestion` from `at`: its text in the inlay hints' faint colour, then its pill,
+    /// a rounded outline around the key's words.
+    fn paint_suggestion(
+        &self,
+        painter: &egui::Painter,
+        suggestion: &LineSuggestion,
+        at: Pos2,
+        row_height: f32,
+    ) {
+        let text = painter.text(
+            at,
+            egui::Align2::LEFT_TOP,
+            &suggestion.text,
+            self.font.clone(),
+            self.inlay,
+        );
+        let words = Pos2::new(text.right() + PILL_GAP + PILL_PAD, at.y);
+        let words = painter.text(
+            words,
+            egui::Align2::LEFT_TOP,
+            &suggestion.accept,
+            self.font.clone(),
+            self.inlay,
+        );
+        let pill = Rect::from_min_max(
+            Pos2::new(words.left() - PILL_PAD, at.y),
+            Pos2::new(words.right() + PILL_PAD, at.y + row_height),
+        );
+        painter.rect_stroke(
+            pill,
+            PILL_RADIUS,
+            egui::Stroke::new(1.0, self.indent_guide),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    /// Paints `line`'s change mark against `HEAD` at the gutter's left edge, `left`, in its row
+    /// from `top`, `height` tall: a solid bar on an added line, a dashed one on a changed line
+    /// (one with lines removed before it too), and a short square at the top where lines were
+    /// removed. The three differ in shape as well as colour, so colour is never the only sign
+    /// (P7-12; Apple's Human Interface Guidelines, Accessibility: "Convey information with more
+    /// than color alone").
+    fn change_mark(
+        &self,
+        painter: &egui::Painter,
+        diff: &Diff,
+        line: usize,
+        (left, top, height): (f32, f32, f32),
+    ) {
+        let removed = !diff.removed_before(line).is_empty();
+        let (color, bar_height, dashed) = match (diff.is_added(line), removed) {
+            (true, false) => (self.added_mark, height, false),
+            (true, true) => (self.modified_mark, height, true),
+            (false, true) => (self.removed_mark, CHANGE_MARK_WIDTH, false),
+            (false, false) => return,
+        };
+        if !dashed {
+            let bar = Rect::from_min_size(
+                Pos2::new(left, top),
+                Vec2::new(CHANGE_MARK_WIDTH, bar_height),
+            );
+            painter.rect_filled(bar, CornerRadius::ZERO, color);
+            return;
+        }
+        let bottom = top + bar_height;
+        let mut from = top;
+        while from < bottom {
+            let to = (from + CHANGE_DASH).min(bottom);
+            let dash = Rect::from_min_max(
+                Pos2::new(left, from),
+                Pos2::new(left + CHANGE_MARK_WIDTH, to),
+            );
+            painter.rect_filled(dash, CornerRadius::ZERO, color);
+            from = to + CHANGE_DASH;
+        }
+    }
+
+    /// Paints a thin vertical guide at each indent level of `text`, drawn as `galley` at `origin`,
+    /// over the first row (P4-32).
+    fn indent_guides(
+        &self,
+        painter: &egui::Painter,
+        galley: &Galley,
+        text: &str,
+        origin: (f32, f32),
+    ) {
+        let Some(first) = galley.rows.first() else {
+            return;
+        };
+        let (left, top) = origin;
+        for level in indent_levels(text) {
+            let x = left + galley.pos_from_cursor(CCursor::new(level)).min.x;
+            let height = galley.size().y;
+            painter.line_segment(
+                [
+                    Pos2::new(x, top),
+                    Pos2::new(x, top + height.max(first.rect().height())),
+                ],
+                egui::Stroke::new(1.0, self.indent_guide),
+            );
+        }
+    }
+
+    /// Paints a fold region's mark in the gutter before the text at `origin`: a right-pointing
+    /// triangle when folded, a down-pointing one when open; a folded line also gets an ellipsis
+    /// after its text.
+    fn fold_mark(
+        &self,
+        (painter, text_painter): (&egui::Painter, &egui::Painter),
+        galley: &Galley,
+        fold: Fold,
+        origin: (f32, f32, f32),
+        row_height: f32,
+    ) {
+        let (text_left, text_x, top) = origin;
+        let centre = Pos2::new(text_left - GUTTER_PAD / 2.0, top + row_height / 2.0);
+        let r = (GUTTER_PAD / 2.0 - 2.0).min(row_height / FOLD_MARK_PARTS);
+        let points = if fold == Fold::Folded {
+            vec![
+                Pos2::new(centre.x - r / 2.0, centre.y - r),
+                Pos2::new(centre.x + r / 2.0, centre.y),
+                Pos2::new(centre.x - r / 2.0, centre.y + r),
+            ]
+        } else {
+            vec![
+                Pos2::new(centre.x - r, centre.y - r / 2.0),
+                Pos2::new(centre.x + r, centre.y - r / 2.0),
+                Pos2::new(centre.x, centre.y + r / 2.0),
+            ]
+        };
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            self.line_number,
+            egui::Stroke::NONE,
+        ));
+        if fold == Fold::Folded {
+            let end = galley.rows.last().map_or(0.0, |row| row.rect().right());
+            let at = Pos2::new(text_x + end + GUTTER_PAD / 2.0, top);
+            text_painter.text(
+                at,
+                egui::Align2::LEFT_TOP,
+                FOLDED_MARK,
+                self.font.clone(),
+                self.line_number,
+            );
+        }
+    }
 }
 
 /// The space between a line's text and its note, in points.
 const NOTE_GAP: f32 = 24.0;
-
-/// Paints `note` from `at`, the lightbulb first when it has a quick fix; the rectangle a click
-/// opens the fix from, for a fixable note.
-fn paint_note(
-    painter: &egui::Painter,
-    style: &ViewStyle,
-    note: &LineNote,
-    at: Pos2,
-    row_height: f32,
-) -> Option<Rect> {
-    let color = match note.severity {
-        NoteSeverity::Error => style.note_error,
-        NoteSeverity::Warning => style.note_warning,
-    };
-    let mut x = at.x;
-    if note.fixable == Fixable::Yes {
-        let radius = row_height / FIX_DOT_PARTS;
-        painter.circle_filled(
-            Pos2::new(x + radius, at.y + row_height / 2.0),
-            radius,
-            style.lightbulb,
-        );
-        x += radius * 2.0 + radius;
-    }
-    let drawn = painter.text(
-        Pos2::new(x, at.y),
-        egui::Align2::LEFT_TOP,
-        &note.text,
-        style.font.clone(),
-        color,
-    );
-    (note.fixable == Fixable::Yes).then(|| Rect::from_min_max(at, drawn.max))
-}
 
 /// The space between a suggestion's text and its pill, and the pill's padding at each side
 /// and its corners' radius, in points: the mockup's 12, 6 and 4.
@@ -1669,88 +1813,11 @@ const PILL_GAP: f32 = 12.0;
 const PILL_PAD: f32 = 6.0;
 const PILL_RADIUS: f32 = 4.0;
 
-/// Paints `suggestion` from `at`: its text in the inlay hints' faint colour, then its pill,
-/// a rounded outline around the key's words.
-fn paint_suggestion(
-    painter: &egui::Painter,
-    style: &ViewStyle,
-    suggestion: &LineSuggestion,
-    at: Pos2,
-    row_height: f32,
-) {
-    let text = painter.text(
-        at,
-        egui::Align2::LEFT_TOP,
-        &suggestion.text,
-        style.font.clone(),
-        style.inlay,
-    );
-    let words = Pos2::new(text.right() + PILL_GAP + PILL_PAD, at.y);
-    let words = painter.text(
-        words,
-        egui::Align2::LEFT_TOP,
-        &suggestion.accept,
-        style.font.clone(),
-        style.inlay,
-    );
-    let pill = Rect::from_min_max(
-        Pos2::new(words.left() - PILL_PAD, at.y),
-        Pos2::new(words.right() + PILL_PAD, at.y + row_height),
-    );
-    painter.rect_stroke(
-        pill,
-        PILL_RADIUS,
-        egui::Stroke::new(1.0, style.indent_guide),
-        egui::StrokeKind::Inside,
-    );
-}
-
 /// The width of a change mark in the gutter, in points.
 const CHANGE_MARK_WIDTH: f32 = 3.0;
 
 /// The length of each dash of a changed line's mark, and of the gap after it, in points.
 const CHANGE_DASH: f32 = 3.0;
-
-/// Paints `line`'s change mark against `HEAD` at the gutter's left edge, `left`, in its row
-/// from `top`, `height` tall: a solid bar on an added line, a dashed one on a changed line
-/// (one with lines removed before it too), and a short square at the top where lines were
-/// removed. The three differ in shape as well as colour, so colour is never the only sign
-/// (P7-12; Apple's Human Interface Guidelines, Accessibility: "Convey information with more
-/// than color alone").
-fn change_mark(
-    painter: &egui::Painter,
-    style: &ViewStyle,
-    diff: &Diff,
-    line: usize,
-    (left, top, height): (f32, f32, f32),
-) {
-    let removed = !diff.removed_before(line).is_empty();
-    let (color, bar_height, dashed) = match (diff.is_added(line), removed) {
-        (true, false) => (style.added_mark, height, false),
-        (true, true) => (style.modified_mark, height, true),
-        (false, true) => (style.removed_mark, CHANGE_MARK_WIDTH, false),
-        (false, false) => return,
-    };
-    if !dashed {
-        let bar = Rect::from_min_size(
-            Pos2::new(left, top),
-            Vec2::new(CHANGE_MARK_WIDTH, bar_height),
-        );
-        painter.rect_filled(bar, CornerRadius::ZERO, color);
-        return;
-    }
-    let bottom = top + bar_height;
-    let mut from = top;
-    while from < bottom {
-        let to = (from + CHANGE_DASH).min(bottom);
-        let dash = Rect::from_min_max(
-            Pos2::new(left, from),
-            Pos2::new(left + CHANGE_MARK_WIDTH, to),
-        );
-        painter.rect_filled(dash, CornerRadius::ZERO, color);
-        from = to + CHANGE_DASH;
-    }
-}
 
 /// How tall line `galley` is drawn: one row, or each of its wrapped rows.
 fn line_height(galley: &Galley, row_height: f32) -> f32 {
@@ -1827,32 +1894,6 @@ fn indent_levels(text: &str) -> Vec<usize> {
     levels
 }
 
-/// Paints a thin vertical guide at each indent level of `text`, drawn as `galley` at `origin`,
-/// over the first row (P4-32).
-fn indent_guides(
-    painter: &egui::Painter,
-    style: &ViewStyle,
-    galley: &Galley,
-    text: &str,
-    origin: (f32, f32),
-) {
-    let Some(first) = galley.rows.first() else {
-        return;
-    };
-    let (left, top) = origin;
-    for level in indent_levels(text) {
-        let x = left + galley.pos_from_cursor(CCursor::new(level)).min.x;
-        let height = galley.size().y;
-        painter.line_segment(
-            [
-                Pos2::new(x, top),
-                Pos2::new(x, top + height.max(first.rect().height())),
-            ],
-            egui::Stroke::new(1.0, style.indent_guide),
-        );
-    }
-}
-
 /// Whether the view has the keyboard focus, which draws its caret and takes its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
@@ -1860,49 +1901,4 @@ enum Focus {
     Focused,
     /// Not focused.
     Unfocused,
-}
-
-/// Paints a fold region's mark in the gutter before the text at `origin`: a right-pointing
-/// triangle when folded, a down-pointing one when open; a folded line also gets an ellipsis
-/// after its text.
-fn fold_mark(
-    (painter, text_painter): (&egui::Painter, &egui::Painter),
-    style: &ViewStyle,
-    galley: &Galley,
-    fold: Fold,
-    origin: (f32, f32, f32),
-    row_height: f32,
-) {
-    let (text_left, text_x, top) = origin;
-    let centre = Pos2::new(text_left - GUTTER_PAD / 2.0, top + row_height / 2.0);
-    let r = (GUTTER_PAD / 2.0 - 2.0).min(row_height / FOLD_MARK_PARTS);
-    let points = if fold == Fold::Folded {
-        vec![
-            Pos2::new(centre.x - r / 2.0, centre.y - r),
-            Pos2::new(centre.x + r / 2.0, centre.y),
-            Pos2::new(centre.x - r / 2.0, centre.y + r),
-        ]
-    } else {
-        vec![
-            Pos2::new(centre.x - r, centre.y - r / 2.0),
-            Pos2::new(centre.x + r, centre.y - r / 2.0),
-            Pos2::new(centre.x, centre.y + r / 2.0),
-        ]
-    };
-    painter.add(egui::Shape::convex_polygon(
-        points,
-        style.line_number,
-        egui::Stroke::NONE,
-    ));
-    if fold == Fold::Folded {
-        let end = galley.rows.last().map_or(0.0, |row| row.rect().right());
-        let at = Pos2::new(text_x + end + GUTTER_PAD / 2.0, top);
-        text_painter.text(
-            at,
-            egui::Align2::LEFT_TOP,
-            FOLDED_MARK,
-            style.font.clone(),
-            style.line_number,
-        );
-    }
 }

@@ -165,6 +165,27 @@ impl Particle {
             kind,
         }
     }
+
+    /// The origin and velocity of an explosion's particle (PART-2.1): each component of the
+    /// origin `org + (r % 32) - 16` and of the velocity `(r % 512) - 256`.
+    fn scatter(&mut self, rand: &mut dyn Random, org: [f32; 3]) {
+        let mut origin = NOWHERE;
+        let mut velocity = NOWHERE;
+        let mut spread = |range: i32, centre: i32| {
+            int_to_float(
+                rand.rand()
+                    .checked_rem(range)
+                    .unwrap_or(0)
+                    .wrapping_sub(centre),
+            )
+        };
+        for (o, (v, base)) in origin.iter_mut().zip(velocity.iter_mut().zip(org)) {
+            *o = base + spread(SCATTER_ORIGIN, SCATTER_ORIGIN_CENTRE);
+            *v = spread(SCATTER_SPEED, SCATTER_SPEED_CENTRE);
+        }
+        self.origin = origin;
+        self.velocity = velocity;
+    }
 }
 
 /// A rocket trail's kind, `R_RocketTrail`'s `type` below 128 (PART-2.7).
@@ -294,7 +315,7 @@ impl Particles {
             if i & 1 == 0 {
                 p.kind = ParticleType::Explode2;
             }
-            scatter(rand, &mut p, org);
+            p.scatter(rand, org);
             if !self.alloc(p) {
                 return;
             }
@@ -313,7 +334,7 @@ impl Particles {
         for i in 0..EXPLOSION2_PARTICLES {
             let color = color_start.wrapping_add(i.checked_rem(color_length).unwrap_or(0));
             let mut p = Particle::at(NOWHERE, color, time + EXPLOSION2_LIFE, ParticleType::Blob);
-            scatter(rand, &mut p, org);
+            p.scatter(rand, org);
             if !self.alloc(p) {
                 return;
             }
@@ -331,7 +352,7 @@ impl Particles {
             };
             let color = base.wrapping_add(rand.rand().checked_rem(BLOB_COLORS).unwrap_or(0));
             let mut p = Particle::at(NOWHERE, color, die, kind);
-            scatter(rand, &mut p, org);
+            p.scatter(rand, org);
             if !self.alloc(p) {
                 return;
             }
@@ -639,25 +660,4 @@ fn ramp(table: &[i32; 8], ramp: f32) -> i32 {
 
 fn ramp3(value: f32) -> i32 {
     ramp(&PART_RAMP3, value)
-}
-
-/// The origin and velocity of an explosion's particle (PART-2.1): each component of the
-/// origin `org + (r % 32) - 16` and of the velocity `(r % 512) - 256`.
-fn scatter(rand: &mut dyn Random, p: &mut Particle, org: [f32; 3]) {
-    let mut origin = NOWHERE;
-    let mut velocity = NOWHERE;
-    let mut spread = |range: i32, centre: i32| {
-        int_to_float(
-            rand.rand()
-                .checked_rem(range)
-                .unwrap_or(0)
-                .wrapping_sub(centre),
-        )
-    };
-    for (o, (v, base)) in origin.iter_mut().zip(velocity.iter_mut().zip(org)) {
-        *o = base + spread(SCATTER_ORIGIN, SCATTER_ORIGIN_CENTRE);
-        *v = spread(SCATTER_SPEED, SCATTER_SPEED_CENTRE);
-    }
-    p.origin = origin;
-    p.velocity = velocity;
 }

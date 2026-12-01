@@ -1305,6 +1305,29 @@ impl Checker<'_> {
             }
         }
     }
+
+    /// FTEF-24.11: a type's own name, `type->name`: a pointer's `ptr` (`QCC_PointerTypeTo`), a
+    /// function's `__function` (`type_function->name`), a field's its type's after a `.`
+    /// (`QCC_PR_FieldType`), and a struct's, union's, class's or enum's its name without its
+    /// keyword or base.
+    pub(super) fn own_name(&self, ty: &Type) -> String {
+        match ty {
+            Type::Pointer(_) => return "ptr".to_owned(),
+            Type::Function(_) => return "__function".to_owned(),
+            Type::Field(inner) => return format!(".{}", self.own_name(inner)),
+            Type::Unknown | Type::Simple(_) | Type::Named(_) => {}
+        }
+        let type_name = self.env.type_name(ty);
+        for keyword in ["struct ", "union ", "class "] {
+            if let Some(name) = type_name.strip_prefix(keyword) {
+                return name.to_owned();
+            }
+        }
+        match type_name.strip_prefix("enum ") {
+            Some(name) => name.split(':').next().unwrap_or(name).to_owned(),
+            None => type_name,
+        }
+    }
 }
 
 /// The bodies of the functions a local declaration defines, not those defined inside them.
@@ -1349,31 +1372,6 @@ fn generates(expr: &ast::Expr) -> bool {
         ast::Expr::Name(_) | ast::Expr::Literal(_) => false,
         ast::Expr::Paren(paren) => paren.expr().as_ref().is_some_and(generates),
         _ => true,
-    }
-}
-
-impl Checker<'_> {
-    /// FTEF-24.11: a type's own name, `type->name`: a pointer's `ptr` (`QCC_PointerTypeTo`), a
-    /// function's `__function` (`type_function->name`), a field's its type's after a `.`
-    /// (`QCC_PR_FieldType`), and a struct's, union's, class's or enum's its name without its
-    /// keyword or base.
-    pub(super) fn own_name(&self, ty: &Type) -> String {
-        match ty {
-            Type::Pointer(_) => return "ptr".to_owned(),
-            Type::Function(_) => return "__function".to_owned(),
-            Type::Field(inner) => return format!(".{}", self.own_name(inner)),
-            Type::Unknown | Type::Simple(_) | Type::Named(_) => {}
-        }
-        let type_name = self.env.type_name(ty);
-        for keyword in ["struct ", "union ", "class "] {
-            if let Some(name) = type_name.strip_prefix(keyword) {
-                return name.to_owned();
-            }
-        }
-        match type_name.strip_prefix("enum ") {
-            Some(name) => name.split(':').next().unwrap_or(name).to_owned(),
-            None => type_name,
-        }
     }
 }
 

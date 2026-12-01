@@ -283,6 +283,119 @@ impl Template {
             Self::Ctf => "id Software's QuakeC for the Quake rerelease (Capture the Flag)",
         }
     }
+
+    /// Makes a project of this template in `dir`, which must be new or empty, with files from
+    /// `fetch`.
+    ///
+    /// # Errors
+    ///
+    /// [`TemplateError`] when the directory is not empty or cannot name a mod, a file cannot be
+    /// fetched or is not the pinned one, or a file cannot be written.
+    pub fn create(self, dir: &Path, fetch: &dyn Fetch) -> Result<Created, TemplateError> {
+        self.make(self.files(), dir, fetch)
+    }
+
+    /// [`Template::create`] with the files of `table` in place of the template's own.
+    fn make(
+        self,
+        table: &[(&str, &str)],
+        dir: &Path,
+        fetch: &dyn Fetch,
+    ) -> Result<Created, TemplateError> {
+        let name = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty() && !name.contains([':', '\\', '/']))
+            // PRJ-2.13: the directory names the mod, which is not the add-on it is built on.
+            .filter(|name| {
+                !self
+                    .base()
+                    .is_some_and(|base| name.eq_ignore_ascii_case(base))
+            })
+            .ok_or_else(|| TemplateError::BadName(dir.to_path_buf()))?
+            .to_owned();
+        if dir.exists() {
+            let mut entries = std::fs::read_dir(dir)
+                .map_err(|error| TemplateError::Write(dir.to_path_buf(), error))?;
+            if entries.next().is_some() {
+                return Err(TemplateError::NotEmpty(dir.to_path_buf()));
+            }
+        }
+        // Everything is fetched and checked before anything is written.
+        let mut fetched = Vec::new();
+        for (path, sha256) in table {
+            let bytes = fetch.get(self, path).map_err(TemplateError::Fetch)?;
+            let found = hex(&Sha256::digest(&bytes));
+            if found != *sha256 {
+                return Err(TemplateError::Checksum {
+                    path: (*path).to_owned(),
+                    found,
+                });
+            }
+            fetched.push(((*path).to_owned(), bytes));
+        }
+        let mut files = Vec::new();
+        for (path, mut bytes) in fetched {
+            if path == "progs.src" {
+                bytes = with_tests(&self.with_pragmas(&bytes));
+            }
+            write(dir, &path, &bytes, &mut files)?;
+        }
+        let (dialect, target) = self.dialect_and_target();
+        let base = self
+            .base()
+            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
+        let toml = format!(
+            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
+             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
+        );
+        write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
+        write(
+            dir,
+            ".gitignore",
+            b"# The build output and the run roots (ADR-0008).\nbuild/\n",
+            &mut files,
+        )?;
+        write(dir, "tests.qc", self.tests_qc().as_bytes(), &mut files)?;
+        write(
+            dir,
+            "tests/start.scenario",
+            self.start_scenario().as_bytes(),
+            &mut files,
+        )?;
+        write(dir, "COPYING", COPYING.as_bytes(), &mut files)?;
+        write(dir, "NOTICE.md", self.notice().as_bytes(), &mut files)?;
+        Ok(Created {
+            path: dir.to_path_buf(),
+            name,
+            files,
+        })
+    }
+
+    /// The notice: where the code came from, its terms, and what the template added.
+    fn notice(self) -> String {
+        let upstream = self.upstream();
+        format!(
+            "# Notice\n\n\
+             This mod starts from {title}, copyright (C) 1996-1997 Id Software, Inc., from\n\
+             `{directory}` of https://github.com/{repository} at commit `{commit}`.\n\n\
+             id Software released that code under the GNU General Public License version 2, whose\n\
+             text is in `COPYING`; each file's header grants version 2 or any later version. This\n\
+             mod is distributed under the same terms.\n\n\
+             QuakeC Studio added `quakec.toml`, `.gitignore`, `tests.qc` (listed last in\n\
+             `progs.src`) and `tests/start.scenario`, and this notice.{pragma}\n",
+            pragma = match self.forward_references() {
+                ForwardReferences::None => "",
+                ForwardReferences::Autoprototyped =>
+                    " It also added `#pragma\nautoproto` to `progs.src`, in place of the \
+                     `-Fautoproto` option the code is compiled with.",
+            },
+            title = self.title(),
+            directory = upstream.directory,
+            repository = upstream.repository,
+            commit = upstream.commit,
+        )
+    }
 }
 
 /// Reads one file of a template's upstream directory.
@@ -473,121 +586,6 @@ pub struct Created {
     pub name: String,
     /// The files written, relative to the directory.
     pub files: Vec<String>,
-}
-
-impl Template {
-    /// Makes a project of this template in `dir`, which must be new or empty, with files from
-    /// `fetch`.
-    ///
-    /// # Errors
-    ///
-    /// [`TemplateError`] when the directory is not empty or cannot name a mod, a file cannot be
-    /// fetched or is not the pinned one, or a file cannot be written.
-    pub fn create(self, dir: &Path, fetch: &dyn Fetch) -> Result<Created, TemplateError> {
-        self.make(self.files(), dir, fetch)
-    }
-
-    /// [`Template::create`] with the files of `table` in place of the template's own.
-    fn make(
-        self,
-        table: &[(&str, &str)],
-        dir: &Path,
-        fetch: &dyn Fetch,
-    ) -> Result<Created, TemplateError> {
-        let name = dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty() && !name.contains([':', '\\', '/']))
-            // PRJ-2.13: the directory names the mod, which is not the add-on it is built on.
-            .filter(|name| {
-                !self
-                    .base()
-                    .is_some_and(|base| name.eq_ignore_ascii_case(base))
-            })
-            .ok_or_else(|| TemplateError::BadName(dir.to_path_buf()))?
-            .to_owned();
-        if dir.exists() {
-            let mut entries = std::fs::read_dir(dir)
-                .map_err(|error| TemplateError::Write(dir.to_path_buf(), error))?;
-            if entries.next().is_some() {
-                return Err(TemplateError::NotEmpty(dir.to_path_buf()));
-            }
-        }
-        // Everything is fetched and checked before anything is written.
-        let mut fetched = Vec::new();
-        for (path, sha256) in table {
-            let bytes = fetch.get(self, path).map_err(TemplateError::Fetch)?;
-            let found = hex(&Sha256::digest(&bytes));
-            if found != *sha256 {
-                return Err(TemplateError::Checksum {
-                    path: (*path).to_owned(),
-                    found,
-                });
-            }
-            fetched.push(((*path).to_owned(), bytes));
-        }
-        let mut files = Vec::new();
-        for (path, mut bytes) in fetched {
-            if path == "progs.src" {
-                bytes = with_tests(&self.with_pragmas(&bytes));
-            }
-            write(dir, &path, &bytes, &mut files)?;
-        }
-        let (dialect, target) = self.dialect_and_target();
-        let base = self
-            .base()
-            .map_or_else(String::new, |base| format!("base = \"{base}\"\n"));
-        let toml = format!(
-            "[project]\nname = \"{name}\"\n{base}dialect = \"{dialect}\"\ntarget = \"{target}\"\n\n\
-             [[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n"
-        );
-        write(dir, "quakec.toml", toml.as_bytes(), &mut files)?;
-        write(
-            dir,
-            ".gitignore",
-            b"# The build output and the run roots (ADR-0008).\nbuild/\n",
-            &mut files,
-        )?;
-        write(dir, "tests.qc", self.tests_qc().as_bytes(), &mut files)?;
-        write(
-            dir,
-            "tests/start.scenario",
-            self.start_scenario().as_bytes(),
-            &mut files,
-        )?;
-        write(dir, "COPYING", COPYING.as_bytes(), &mut files)?;
-        write(dir, "NOTICE.md", self.notice().as_bytes(), &mut files)?;
-        Ok(Created {
-            path: dir.to_path_buf(),
-            name,
-            files,
-        })
-    }
-
-    /// The notice: where the code came from, its terms, and what the template added.
-    fn notice(self) -> String {
-        let upstream = self.upstream();
-        format!(
-            "# Notice\n\n\
-             This mod starts from {title}, copyright (C) 1996-1997 Id Software, Inc., from\n\
-             `{directory}` of https://github.com/{repository} at commit `{commit}`.\n\n\
-             id Software released that code under the GNU General Public License version 2, whose\n\
-             text is in `COPYING`; each file's header grants version 2 or any later version. This\n\
-             mod is distributed under the same terms.\n\n\
-             QuakeC Studio added `quakec.toml`, `.gitignore`, `tests.qc` (listed last in\n\
-             `progs.src`) and `tests/start.scenario`, and this notice.{pragma}\n",
-            pragma = match self.forward_references() {
-                ForwardReferences::None => "",
-                ForwardReferences::Autoprototyped =>
-                    " It also added `#pragma\nautoproto` to `progs.src`, in place of the \
-                     `-Fautoproto` option the code is compiled with.",
-            },
-            title = self.title(),
-            directory = upstream.directory,
-            repository = upstream.repository,
-            commit = upstream.commit,
-        )
-    }
 }
 
 /// The list that ends a `progs.src` of the form the preprocessor reads (PRJ-4): the files

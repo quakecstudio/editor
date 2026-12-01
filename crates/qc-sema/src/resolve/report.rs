@@ -15,7 +15,7 @@ use crate::resolve::FileSource;
 use crate::resolve::{FileDiagnostic, Resolver};
 use crate::symbol::{FileId, Location};
 
-impl Resolver<'_> {
+impl<'a> Resolver<'a> {
     /// The source location of the span `span` of file `file`'s parsed text: through the
     /// file's origin map when it was preprocessed (QC-9.7), else the span itself.
     pub(in crate::resolve) fn at(&self, file: FileId, span: Span) -> Location {
@@ -51,9 +51,7 @@ impl Resolver<'_> {
             self.keywords = Keywords::at(source.keywords, at);
         }
     }
-}
 
-impl<'a> Resolver<'a> {
     /// What was read with the compiled file `file`, when the files were preprocessed.
     pub(in crate::resolve) fn source(&self, file: FileId) -> Option<FileSource<'a>> {
         self.sources.get(file.index()).copied()

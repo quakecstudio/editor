@@ -17,7 +17,7 @@ use qc_sema::{DefId, DefKind, ModuleIndex, SimpleType, Type};
 use qc_types::Etype;
 
 use crate::Internal;
-use crate::program::{ValueType, type_number, type_words};
+use crate::program::ValueType;
 
 /// How many classes a class may have above it before the walk stops, against a cycle.
 const MAX_CLASS_DEPTH: usize = 64;
@@ -150,7 +150,7 @@ impl Pools {
                 layout.members.push(id);
                 continue;
             };
-            let element_words = type_words(index, &ValueType::Of(held.clone()));
+            let element_words = (ValueType::Of(held.clone())).type_words(index);
             let count = index.array_len(id).unwrap_or(1);
             // `for(pc = newt; pc && !found; pc = pc->parentclass)`: the first word past every
             // member of the type in the class and the classes above it, or the word of the
@@ -263,7 +263,7 @@ fn basic_number(index: &ModuleIndex, held: &Type) -> u16 {
     if is_class(index, held) {
         Etype::Entity.number()
     } else {
-        type_number(index, &ValueType::Of(held.clone()))
+        (ValueType::Of(held.clone())).type_number(index)
     }
 }
 

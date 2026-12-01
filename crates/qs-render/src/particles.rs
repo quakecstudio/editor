@@ -73,42 +73,44 @@ pub(crate) fn particle_texture() -> Image {
     Image::square(DOT_SIDE, rgba)
 }
 
-/// `R_DrawParticles`' triangles for `particles` seen from `eye`, each in its palette colour
-/// (PART-3.2).
-#[must_use]
-pub(crate) fn particle_triangles(
-    particles: &[SceneParticle],
-    palette: &Palette,
-    eye: &Eye,
-) -> Vec<ParticleVertex> {
-    let up = scale(eye.up, SIDE);
-    let right = scale(eye.right, SIDE);
-    let mut out = Vec::with_capacity(particles.len().saturating_mul(TRIANGLE_CORNERS));
-    for particle in particles {
-        // "hack a scale up to keep particles from disapearing"
-        let distance = {
-            let d = sub(particle.origin, eye.origin);
-            d[0] * eye.forward[0] + d[1] * eye.forward[1] + d[2] * eye.forward[2]
-        };
-        let scale_by = if distance < NEAR {
-            1.0
-        } else {
-            1.0 + distance * GROWTH
-        };
-        let [r, g, b, a] = palette.rgba(particle.color);
-        let color = [r, g, b, a].map(|c| f32::from(c) / f32::from(CHANNEL_MAX));
-        let corner = |position, texture| ParticleVertex {
-            position,
-            texture,
-            color,
-        };
-        out.extend([
-            corner(particle.origin, [0.0, 0.0]),
-            corner(add(particle.origin, scale(up, scale_by)), [1.0, 0.0]),
-            corner(add(particle.origin, scale(right, scale_by)), [0.0, 1.0]),
-        ]);
+impl Palette {
+    /// `R_DrawParticles`' triangles for `particles` seen from `eye`, each in its palette colour
+    /// (PART-3.2).
+    #[must_use]
+    pub(crate) fn particle_triangles(
+        &self,
+        particles: &[SceneParticle],
+        eye: &Eye,
+    ) -> Vec<ParticleVertex> {
+        let up = scale(eye.up, SIDE);
+        let right = scale(eye.right, SIDE);
+        let mut out = Vec::with_capacity(particles.len().saturating_mul(TRIANGLE_CORNERS));
+        for particle in particles {
+            // "hack a scale up to keep particles from disapearing"
+            let distance = {
+                let d = sub(particle.origin, eye.origin);
+                d[0] * eye.forward[0] + d[1] * eye.forward[1] + d[2] * eye.forward[2]
+            };
+            let scale_by = if distance < NEAR {
+                1.0
+            } else {
+                1.0 + distance * GROWTH
+            };
+            let [r, g, b, a] = self.rgba(particle.color);
+            let color = [r, g, b, a].map(|c| f32::from(c) / f32::from(CHANNEL_MAX));
+            let corner = |position, texture| ParticleVertex {
+                position,
+                texture,
+                color,
+            };
+            out.extend([
+                corner(particle.origin, [0.0, 0.0]),
+                corner(add(particle.origin, scale(up, scale_by)), [1.0, 0.0]),
+                corner(add(particle.origin, scale(right, scale_by)), [0.0, 1.0]),
+            ]);
+        }
+        out
     }
-    out
 }
 
 #[cfg(test)]
@@ -121,7 +123,7 @@ mod tests {
 
     use qs_client::SceneParticle;
 
-    use super::{particle_texture, particle_triangles};
+    use super::particle_texture;
     use crate::mesh::Palette;
     use crate::sprite::Eye;
 
@@ -172,7 +174,7 @@ mod tests {
                 color: 250,
             },
         ];
-        let out = particle_triangles(&particles, &palette(), &eye());
+        let out = palette().particle_triangles(&particles, &eye());
         assert_eq!(out.len(), 6);
         let positions: Vec<[f32; 3]> = out.iter().map(|v| v.position).collect();
         assert_eq!(
@@ -188,12 +190,11 @@ mod tests {
         assert_eq!(out[0].color, [9.0 / 255.0, 1.0 / 255.0, 0.0, 1.0]);
         assert_eq!(out[5].color, [250.0 / 255.0, 1.0 / 255.0, 0.0, 1.0]);
         // At exactly 20 the scale is already 1 + 0.08.
-        let edge = particle_triangles(
+        let edge = palette().particle_triangles(
             &[SceneParticle {
                 origin: [20.0, 0.0, 0.0],
                 color: 0,
             }],
-            &palette(),
             &eye(),
         );
         assert_eq!(edge[1].position, [20.0, 0.0, 1.5 * 1.08]);

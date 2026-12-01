@@ -207,29 +207,24 @@ fn screenshots(client: &mut Client) -> Result<(), String> {
 /// `engine.screenshot` run, against the real host.
 fn engine_tools(client: &mut Client) -> Result<(), String> {
     use qs_workbench::engine::{
-        CONSOLE_QUIET, EngineInspectParams, Inspected, ShotSize, console_output, inspect,
-        screenshot_to,
+        CONSOLE_QUIET, EngineInspectParams, Inspected, ShotSize, console_output, screenshot_to,
     };
-    let entities = inspect(
-        client,
-        &EngineInspectParams {
-            what: Inspected::Entities,
-            edict: None,
-        },
-    )
+    let entities = (EngineInspectParams {
+        what: Inspected::Entities,
+        edict: None,
+    })
+    .inspect(client)
     .map_err(|e| format!("engine.inspect entities: {e}"))?;
     let listed = entities
         .get("entities")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     expect(listed > 0, "engine.inspect lists the map's edicts")?;
-    let world = inspect(
-        client,
-        &EngineInspectParams {
-            what: Inspected::Edict,
-            edict: Some(Edict::new(0)),
-        },
-    )
+    let world = (EngineInspectParams {
+        what: Inspected::Edict,
+        edict: Some(Edict::new(0)),
+    })
+    .inspect(client)
     .map_err(|e| format!("engine.inspect edict 0: {e}"))?;
     expect(
         text(&world, "classname") == "worldspawn",
@@ -437,8 +432,8 @@ fn suite(
 }
 
 /// `map/swap` of the running map's own BSP, each brush entity by its place in the entity lump
-/// (P7-02, BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.18): the player stands where they stood and every entity
-/// keeps its place and model.
+/// (P7-02, BRIDGE-4.14, BRIDGE-4.15, BRIDGE-4.18): the player stands where they stood and every
+/// entity keeps its place and model.
 fn swap_keeps_the_game(
     client: &mut Client,
     map: &str,

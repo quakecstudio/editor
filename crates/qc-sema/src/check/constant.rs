@@ -31,19 +31,7 @@ impl Constant {
         };
         Some(crate::InitialValue::new(words))
     }
-}
 
-/// A constant: the words of its `QCC_eval_t` and the type it was made with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Constant {
-    /// The type it was made with.
-    pub(crate) ty: ConstType,
-    /// Its words: one for a float, an integer or a string, two for a 64-bit value (low word
-    /// first), three for a vector.
-    words: [u32; 3],
-}
-
-impl Constant {
     /// `QCC_MakeFloatConst`.
     pub(crate) const fn float(value: f32) -> Self {
         Self {
@@ -253,6 +241,16 @@ impl Constant {
             ConstType::Vector | ConstType::String => Self::float(0.0),
         }
     }
+}
+
+/// A constant: the words of its `QCC_eval_t` and the type it was made with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Constant {
+    /// The type it was made with.
+    pub(crate) ty: ConstType,
+    /// Its words: one for a float, an integer or a string, two for a 64-bit value (low word
+    /// first), three for a vector.
+    words: [u32; 3],
 }
 
 /// C's `(float)` of a `long long`, rounding to nearest.

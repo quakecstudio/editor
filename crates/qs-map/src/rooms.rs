@@ -157,6 +157,72 @@ impl MapFile {
             .unwrap_or(0);
         ContainerId::new(most.saturating_add(1))
     }
+
+    /// The map's rooms (MAP-9.1, MAP-9.3).
+    #[must_use]
+    pub fn rooms(&self) -> Rooms {
+        let mut rooms = Rooms::default();
+        for entity in &self.entities {
+            let Some(kind) = RoomKind::of(entity) else {
+                continue;
+            };
+            let Some(id) = entity
+                .value(b"_tb_id")
+                .and_then(container_id)
+                .filter(|&id| id > 0)
+            else {
+                continue;
+            };
+            let name = entity
+                .value(b"_tb_name")
+                .filter(|n| !n.trim_ascii().is_empty());
+            let room = name.map(|name| {
+                rooms.list.push(Room {
+                    name: String::from_utf8_lossy(name).into_owned(),
+                    kind,
+                    bounds: None,
+                    parent: None,
+                });
+                rooms.list.len().saturating_sub(1)
+            });
+            rooms.containers.push(Container {
+                kind,
+                id,
+                room,
+                parent: entity.named_container(),
+            });
+        }
+        for index in 0..rooms.containers.len() {
+            let Some(container) = rooms.containers.get(index) else {
+                continue;
+            };
+            let (room, parent) = (container.room, container.parent);
+            let parent = parent.and_then(|parent| rooms.named(parent));
+            if let Some(slot) = room.and_then(|room| rooms.list.get_mut(room)) {
+                slot.parent = parent.filter(|&p| Some(p) != room);
+            }
+        }
+        for entity in &self.entities {
+            let Some(innermost) = rooms.keyed(entity) else {
+                continue;
+            };
+            for brush in entity.brushes() {
+                for polygon in brush.polygons() {
+                    for point in polygon {
+                        let mut at = Some(innermost);
+                        for _ in 0..=rooms.list.len() {
+                            let Some(room) = at.and_then(|index| rooms.list.get_mut(index)) else {
+                                break;
+                            };
+                            room.bounds = Some(grow(room.bounds, point));
+                            at = room.parent;
+                        }
+                    }
+                }
+            }
+        }
+        rooms
+    }
 }
 
 impl Rooms {
@@ -255,74 +321,6 @@ impl Rooms {
         self.list
             .iter()
             .any(|room| room.name.eq_ignore_ascii_case(name))
-    }
-}
-
-impl MapFile {
-    /// The map's rooms (MAP-9.1, MAP-9.3).
-    #[must_use]
-    pub fn rooms(&self) -> Rooms {
-        let mut rooms = Rooms::default();
-        for entity in &self.entities {
-            let Some(kind) = RoomKind::of(entity) else {
-                continue;
-            };
-            let Some(id) = entity
-                .value(b"_tb_id")
-                .and_then(container_id)
-                .filter(|&id| id > 0)
-            else {
-                continue;
-            };
-            let name = entity
-                .value(b"_tb_name")
-                .filter(|n| !n.trim_ascii().is_empty());
-            let room = name.map(|name| {
-                rooms.list.push(Room {
-                    name: String::from_utf8_lossy(name).into_owned(),
-                    kind,
-                    bounds: None,
-                    parent: None,
-                });
-                rooms.list.len().saturating_sub(1)
-            });
-            rooms.containers.push(Container {
-                kind,
-                id,
-                room,
-                parent: entity.named_container(),
-            });
-        }
-        for index in 0..rooms.containers.len() {
-            let Some(container) = rooms.containers.get(index) else {
-                continue;
-            };
-            let (room, parent) = (container.room, container.parent);
-            let parent = parent.and_then(|parent| rooms.named(parent));
-            if let Some(slot) = room.and_then(|room| rooms.list.get_mut(room)) {
-                slot.parent = parent.filter(|&p| Some(p) != room);
-            }
-        }
-        for entity in &self.entities {
-            let Some(innermost) = rooms.keyed(entity) else {
-                continue;
-            };
-            for brush in entity.brushes() {
-                for polygon in brush.polygons() {
-                    for point in polygon {
-                        let mut at = Some(innermost);
-                        for _ in 0..=rooms.list.len() {
-                            let Some(room) = at.and_then(|index| rooms.list.get_mut(index)) else {
-                                break;
-                            };
-                            room.bounds = Some(grow(room.bounds, point));
-                            at = room.parent;
-                        }
-                    }
-                }
-            }
-        }
-        rooms
     }
 }
 

@@ -72,21 +72,7 @@ impl<L: Loader> AnalysisHost<L> {
         }
         out
     }
-}
 
-/// A project graph diagnostic (PRJ-6.5) placed in its file: the line it names as a span of
-/// the file's current text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GraphDiagnostic {
-    /// The file, normalized.
-    pub path: PathBuf,
-    /// The diagnostic, its span the line's.
-    pub diagnostic: Diagnostic,
-    /// The file's text the span is in; empty when it cannot be read.
-    pub text: Vec<u8>,
-}
-
-impl<L: Loader> AnalysisHost<L> {
     /// `d` placed in its file's current text.
     pub(crate) fn graph_diagnostic(&mut self, d: &qc_project::Diagnostic) -> GraphDiagnostic {
         let path = normalize(&d.file);
@@ -102,6 +88,18 @@ impl<L: Loader> AnalysisHost<L> {
             text,
         }
     }
+}
+
+/// A project graph diagnostic (PRJ-6.5) placed in its file: the line it names as a span of
+/// the file's current text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphDiagnostic {
+    /// The file, normalized.
+    pub path: PathBuf,
+    /// The diagnostic, its span the line's.
+    pub diagnostic: Diagnostic,
+    /// The file's text the span is in; empty when it cannot be read.
+    pub text: Vec<u8>,
 }
 
 /// The span of 1-based line `line` of `text`, without its line break; line 0, the whole source

@@ -42,6 +42,34 @@ impl WorldType {
             Self::Base => "2",
         }
     }
+
+    /// The parts its rooms may be dressed with besides those every room takes
+    /// ([`RoomPart::EVERY_ROOM`]): a base's walls are trimmed and its halls columned; a
+    /// castle's and a runic temple's rooms grow bays with braziers in them.
+    pub(crate) const fn parts(self) -> &'static [RoomPart] {
+        match self {
+            Self::Base => &[
+                RoomPart::Cornice,
+                RoomPart::Skirting,
+                RoomPart::Columns,
+                RoomPart::Beams,
+            ],
+            Self::Medieval => &[
+                RoomPart::Bays,
+                RoomPart::Braziers,
+                RoomPart::Skirting,
+                RoomPart::Columns,
+                RoomPart::Beams,
+            ],
+            Self::Metal => &[
+                RoomPart::Bays,
+                RoomPart::Braziers,
+                RoomPart::Cornice,
+                RoomPart::Columns,
+                RoomPart::Beams,
+            ],
+        }
+    }
 }
 
 /// A theme: the names it would paint each part with, the first choices first.
@@ -323,36 +351,6 @@ impl Names {
                     && !TOOL_NAMES.contains(&name.as_str())
             })
             .collect()
-    }
-}
-
-impl WorldType {
-    /// The parts its rooms may be dressed with besides those every room takes
-    /// ([`RoomPart::EVERY_ROOM`]): a base's walls are trimmed and its halls columned; a
-    /// castle's and a runic temple's rooms grow bays with braziers in them.
-    pub(crate) const fn parts(self) -> &'static [RoomPart] {
-        match self {
-            Self::Base => &[
-                RoomPart::Cornice,
-                RoomPart::Skirting,
-                RoomPart::Columns,
-                RoomPart::Beams,
-            ],
-            Self::Medieval => &[
-                RoomPart::Bays,
-                RoomPart::Braziers,
-                RoomPart::Skirting,
-                RoomPart::Columns,
-                RoomPart::Beams,
-            ],
-            Self::Metal => &[
-                RoomPart::Bays,
-                RoomPart::Braziers,
-                RoomPart::Cornice,
-                RoomPart::Columns,
-                RoomPart::Beams,
-            ],
-        }
     }
 }
 

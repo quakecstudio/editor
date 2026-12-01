@@ -13,7 +13,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use qs_workbench::game_files::{GameFiles, GameState};
 
-use super::{Page, WelcomeAction, page};
+use super::{Page, WelcomeAction};
 use crate::features::LeftAction;
 use crate::strings::Text;
 use crate::theme::{Mode, Theme};
@@ -44,7 +44,7 @@ fn drawn(spec: Spec) -> Harness<'static, (Spec, Option<WelcomeAction>)> {
                 play_key: spec.play_key.clone(),
                 palette_key: "Cmd+Shift+P".to_owned(),
             };
-            if let Some(clicked) = page(ui, &theme, &shown) {
+            if let Some(clicked) = shown.page(ui, &theme) {
                 *action = Some(clicked);
             }
         },

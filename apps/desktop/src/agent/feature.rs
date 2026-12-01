@@ -60,7 +60,7 @@ impl AgentFeature {
     ) -> Result<(), String> {
         let root = session.context().agent_root()?;
         let live = session.context().live();
-        let task = qs_agent::expand_mentions(session, &root, task, &live);
+        let task = live.expand_mentions(session, &root, task);
         self.start_thread(session, &root, &task, settings_file, ctx)
     }
 

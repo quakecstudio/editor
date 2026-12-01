@@ -206,36 +206,36 @@ impl Topic {
     pub(crate) fn url(self) -> String {
         format!("{GUIDE}{}", self.link())
     }
-}
 
-/// A `?` button for `topic`: its tooltip names what it helps with, and a click opens a popup
-/// with the explanation and a link to the guide.
-pub(crate) fn button(ui: &mut Ui, theme: &Theme, topic: Topic) -> Response {
-    // Keyed by the topic, so the popup's state does not move with the widgets before it, and a
-    // tab row's button for another tab is another button, whose popup starts closed.
-    ui.push_id(topic, |ui| {
-        let name = strings::help_for(topic.title().get());
-        let button = Button::new(
-            RichText::new("?")
-                .small()
-                .color(theme.color(Token::TextMuted)),
-        )
-        .min_size(Vec2::splat(HELP_SIZE))
-        .corner_radius(HELP_SIZE / 2.0);
-        let response = ui.add(button).on_hover_text(&name);
-        // A screen reader reads the button by what it helps with, not by its `?`.
-        mark(ui, &response, &name, ICON_BUTTON);
-        egui::Popup::from_toggle_button_response(&response).show(|ui| {
-            ui.set_max_width(HELP_WIDTH);
-            ui.label(topic.summary().get());
-            let link = ui.link(Text::HelpReadMore.get());
-            if link.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(topic.url()));
-            }
-        });
-        response
-    })
-    .inner
+    /// A `?` button for this topic: its tooltip names what it helps with, and a click opens a popup
+    /// with the explanation and a link to the guide.
+    pub(crate) fn button(self, ui: &mut Ui, theme: &Theme) -> Response {
+        // Keyed by the topic, so the popup's state does not move with the widgets before it, and a
+        // tab row's button for another tab is another button, whose popup starts closed.
+        ui.push_id(self, |ui| {
+            let name = strings::help_for(self.title().get());
+            let button = Button::new(
+                RichText::new("?")
+                    .small()
+                    .color(theme.color(Token::TextMuted)),
+            )
+            .min_size(Vec2::splat(HELP_SIZE))
+            .corner_radius(HELP_SIZE / 2.0);
+            let response = ui.add(button).on_hover_text(&name);
+            // A screen reader reads the button by what it helps with, not by its `?`.
+            mark(ui, &response, &name, ICON_BUTTON);
+            egui::Popup::from_toggle_button_response(&response).show(|ui| {
+                ui.set_max_width(HELP_WIDTH);
+                ui.label(self.summary().get());
+                let link = ui.link(Text::HelpReadMore.get());
+                if link.clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(self.url()));
+                }
+            });
+            response
+        })
+        .inner
+    }
 }
 
 /// Opens each guide link the frame asked for in the system's browser.

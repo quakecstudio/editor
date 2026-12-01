@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use super::{
     BotSkillParam, ENGINE_CONSOLE, ENGINE_INSPECT, ENGINE_SCREENSHOT, EngineInspectParams,
     GAME_ADD_BOT, GAME_REMOVE_BOT, GameAddBotParams, GameRemoveBotParams, Inspected, ShotSize,
-    console_output, inspect, next_screenshot_path, register_engine, screenshot_to,
+    console_output, next_screenshot_path, register_engine, screenshot_to,
 };
 use crate::ids::Edict;
 use crate::preview::{HasPreview, Preview, PreviewConfig, PreviewError, register_preview};
@@ -125,7 +125,7 @@ fn client() -> Client {
 fn inspect_asks_the_bridge() {
     let mut client = client();
     let ask = |what, edict| EngineInspectParams { what, edict };
-    let mut answer = |what, edict| inspect(&mut client, &ask(what, edict)).unwrap();
+    let mut answer = |what, edict| (ask(what, edict)).inspect(&mut client).unwrap();
     assert_eq!(
         answer(Inspected::Entities, None),
         json!({ "what": "entities" })
@@ -140,7 +140,7 @@ fn inspect_asks_the_bridge() {
         json!({ "what": "edict", "edict": 7 })
     );
     assert!(matches!(
-        inspect(&mut client, &ask(Inspected::Edict, None)),
+        (ask(Inspected::Edict, None)).inspect(&mut client),
         Err(PreviewError::BadValue { field, .. }) if field == "edict"
     ));
 }

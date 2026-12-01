@@ -14,7 +14,7 @@ use serde_json::json;
 
 use qs_render::Look;
 
-use crate::entities::{Outliner, outliner as draw_outliner};
+use crate::entities::Outliner;
 use crate::map_scene::Scene;
 use crate::map_shading::missing;
 use crate::theme::{Mode, Theme};
@@ -124,7 +124,7 @@ pub fn outliner(ui: &mut Ui, entities: &Entities, filter: &str) {
         return;
     };
     let mut state = Outliner::with_filter(filter);
-    let _ = draw_outliner(ui, &theme, entities, &mut state);
+    let _ = state.outliner(ui, &theme, entities);
 }
 
 /// The textured view's mesh of `document` (P7-13): the scene built as an edit rebuilds it, and

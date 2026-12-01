@@ -2,10 +2,12 @@
 # (P5-18): rule, file, item. Only shrinks: cargo xtask conv17-baseline removes a
 # line when its item is fixed (P5-19) and never adds one. A line added by hand is a
 # reviewed exception, such as listed code moved or renamed; say why in a comment above it.
-bool-argument	apps/desktop/src/palette.rs	field_ui
+# moved unchanged: L-105 made field_ui a method, Theme::field_ui
+bool-argument	apps/desktop/src/palette.rs	Theme::field_ui
 bool-argument	apps/desktop/src/shell.rs	commanded_size
 bool-argument	apps/desktop/src/shell.rs	dragged_size
-bool-argument	crates/qc-ide/src/highlight.rs	modifiers
+# moved unchanged: L-105 made modifiers a method, ModuleData::modifiers
+bool-argument	crates/qc-ide/src/highlight.rs	ModuleData::modifiers
 bool-argument	crates/qc-ide/src/navigation.rs	AnalysisHost::references
 bool-argument	crates/qc-lexer/src/flags.rs	LexFlags::with
 bool-argument	crates/qc-lexer/src/fte_string.rs	Lexer::fte_string
@@ -82,8 +84,6 @@ free-fn-on-type	apps/desktop/src/project.rs	problem_label
 free-fn-on-type	apps/desktop/src/shell.rs	count
 free-fn-on-type	apps/desktop/src/shell.rs	labelled
 free-fn-on-type	apps/desktop/src/theme.rs	parse_color
-free-fn-on-type	apps/lsp/src/render.rs	hover
-free-fn-on-type	crates/qc-codegen/src/compile.rs	literal_of_token
 free-fn-on-type	crates/qc-codegen/src/ops.rs	row
 free-fn-on-type	crates/qc-codegen/src/ops.rs	select
 free-fn-on-type	crates/qc-codegen/src/write.rs	progdefs
@@ -116,9 +116,6 @@ free-fn-on-type	crates/qc-sema/src/expand.rs	preprocess
 free-fn-on-type	crates/qc-sema/src/lower/body.rs	collect_params
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	declarator_type
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	no_function
-free-fn-on-type	crates/qc-sema/src/lower/decl.rs	string_len
-free-fn-on-type	crates/qc-sema/src/lower/expr.rs	type_uses
-free-fn-on-type	crates/qc-sema/src/lower/types.rs	nested_type
 free-fn-on-type	crates/qc-sema/src/resolve/types/enums.rs	integer_item
 free-fn-on-type	crates/qc-sema/src/resolve/types/layout.rs	array_count
 free-fn-on-type	crates/qc-syntax/src/ast.rs	around
@@ -248,8 +245,10 @@ magic-number	apps/desktop/src/main.rs	main:600.0
 magic-number	apps/desktop/src/main.rs	main:900.0
 magic-number	apps/desktop/src/main.rs	main:960.0
 magic-number	apps/desktop/src/palette.rs	Palette::list_ui:200.0
-magic-number	apps/desktop/src/palette.rs	field_ui:32.0
-magic-number	apps/desktop/src/palette.rs	row:48.0
+# moved unchanged: L-105 made field_ui a method, Theme::field_ui
+magic-number	apps/desktop/src/palette.rs	Theme::field_ui:32.0
+# moved unchanged: L-105 made row a method, Theme::row
+magic-number	apps/desktop/src/palette.rs	Theme::row:48.0
 magic-number	apps/desktop/src/shell.rs	Shell::centre:8
 magic-number	apps/desktop/src/shell.rs	Shell::new:3
 magic-number	apps/desktop/src/shell.rs	Shell::resize:0.5
@@ -606,9 +605,12 @@ magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::layout_at:8
 magic-number	crates/qc-sema/src/resolve/types/layout.rs	Resolver::member_layout:32
 magic-number	crates/qc-sema/src/resolve/types/structs.rs	Resolver::check_struct_members:64
 magic-number	crates/qc-sema/src/ty.rs	Type::word_size:3
-magic-number	crates/qc-sema/src/ty.rs	default_text:16
-magic-number	crates/qc-sema/src/ty.rs	default_text:32
-magic-number	crates/qc-sema/src/ty.rs	default_text:64
+# moved unchanged: L-105 made default_text a method, Type::default_text
+magic-number	crates/qc-sema/src/ty.rs	Type::default_text:16
+# moved unchanged: L-105 made default_text a method, Type::default_text
+magic-number	crates/qc-sema/src/ty.rs	Type::default_text:32
+# moved unchanged: L-105 made default_text a method, Type::default_text
+magic-number	crates/qc-sema/src/ty.rs	Type::default_text:64
 magic-number	crates/qc-syntax/src/binum.rs	fteqcc_int:10
 magic-number	crates/qc-syntax/src/binum.rs	fteqcc_int:16
 magic-number	crates/qc-syntax/src/binum.rs	fteqcc_int:8
@@ -895,7 +897,8 @@ magic-number	crates/qs-pak/src/lib.rs	Header::parse:8
 magic-number	crates/qs-pak/src/lib.rs	Pak::with_directory:4
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:0.5
 magic-number	crates/qs-render/src/alias.rs	AliasModel::read:3
-magic-number	crates/qs-render/src/alias.rs	skin_images:4
+# moved unchanged: L-105 made skin_images a method, Palette::skin_images
+magic-number	crates/qs-render/src/alias.rs	Palette::skin_images:4
 magic-number	crates/qs-render/src/alias.rs	word:4
 magic-number	crates/qs-render/src/camera.rs	multiply:4
 magic-number	crates/qs-render/src/gpu.rs	model_bytes:256
@@ -923,10 +926,14 @@ magic-number	crates/qs-render/src/mesh.rs	mip_map:8
 magic-number	crates/qs-render/src/mesh.rs	resample:16
 magic-number	crates/qs-render/src/mesh.rs	resample:255
 magic-number	crates/qs-render/src/mesh.rs	resample:4
-magic-number	crates/qs-render/src/mesh.rs	sky_layers:128
-magic-number	crates/qs-render/src/mesh.rs	sky_layers:256
-magic-number	crates/qs-render/src/mesh.rs	sky_layers:3
-magic-number	crates/qs-render/src/mesh.rs	sky_layers:4
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:128
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:3
+# moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
+magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3
 magic-number	crates/qs-sim/src/builtins.rs	SimCall::traceline:3
 magic-number	crates/qs-sim/src/client.rs	SimCall::air_move:3

@@ -361,9 +361,7 @@ impl Resolver<'_> {
             Type::Simple(_) | Type::Unknown => None,
         }
     }
-}
 
-impl Resolver<'_> {
     /// What `ty` is at bottom for the check stage (FTEF-23.3): through typedefs, accessors and
     /// strict enums; `None` for a type the model does not follow, on which nothing is checked.
     pub(in crate::resolve) fn shape(&self, ty: &Type) -> Option<Shape> {
@@ -432,9 +430,7 @@ impl Resolver<'_> {
         }
         None
     }
-}
 
-impl Resolver<'_> {
     /// Whether `ty` names the type `name` itself, or through a field, a pointer or a function's
     /// return or parameter: a base that `QCC_PR_ParseType` reads before that type is made
     /// (FTEF-19.85).
@@ -474,9 +470,7 @@ impl Resolver<'_> {
         }
         false
     }
-}
 
-impl Resolver<'_> {
     /// `TypeName`: a type as FTEQCC's messages print it (FTEF-24.7): a class `class NAME`, a
     /// struct or union `struct NAME` or `union NAME`, a strict enum `enum NAME:BASE`, a pointer
     /// `T*`, a field `.T`, and every other type by its name.
@@ -535,9 +529,7 @@ impl Resolver<'_> {
         self.has_name_key(&self.class_names, name)
             .then(|| format!("class {name}"))
     }
-}
 
-impl Resolver<'_> {
     /// `typecmp_lax` (`qcc_pr_lex.c`), whether `a` and `b` are one type to a conditional's arms
     /// and a store (FTEF-30.3, FTEF-29.7): of one basic type and size, or one a `variant` with
     /// nothing held, and what a field, a pointer or a function holds the same in turn; a

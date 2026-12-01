@@ -15,7 +15,7 @@ use qc_project::MemoryLoader;
 use qc_types::Etype;
 use serde_json::json;
 
-use super::{VmRunError, VmRunParams, run};
+use super::{VmRunError, VmRunParams};
 use crate::{Config, Workbench};
 
 /// id's system globals and fields (EDICT-2.1, EDICT-3.1), which the VM checks a program has,
@@ -91,15 +91,12 @@ fn params(
 fn a_weapon_function_runs_over_the_mock_engine() {
     let (progs, bytes) = built("weapon");
     let started = Instant::now();
-    let ran = run(
-        progs,
-        &bytes,
-        &params(
-            "W_FireShotgun",
-            &[],
-            &[("ammo_shells", json!(5)), ("angles", json!([0, 90, 0]))],
-        ),
-    )
+    let ran = (params(
+        "W_FireShotgun",
+        &[],
+        &[("ammo_shells", json!(5)), ("angles", json!([0, 90, 0]))],
+    ))
+    .run(progs, &bytes)
     .unwrap();
     assert!(started.elapsed().as_millis() < 50, "P4-02: under 50 ms");
     assert_eq!(ran.error, None);
@@ -122,24 +119,18 @@ fn a_weapon_function_runs_over_the_mock_engine() {
 #[test]
 fn globals_are_set_and_an_early_return_changes_nothing() {
     let (progs, bytes) = built("globals");
-    let hurt = run(
-        progs.clone(),
-        &bytes,
-        &params("Hurt", &[("time", json!(30))], &[("health", json!(100))]),
-    )
-    .unwrap();
+    let hurt = (params("Hurt", &[("time", json!(30))], &[("health", json!(100))]))
+        .run(progs.clone(), &bytes)
+        .unwrap();
     let health = hurt
         .changes
         .iter()
         .find(|c| c.place.ends_with(".health"))
         .unwrap();
     assert_eq!(health.after, json!({ "type": "float", "value": 70.0 }));
-    let empty = run(
-        progs,
-        &bytes,
-        &params("W_FireShotgun", &[], &[("ammo_shells", json!(0))]),
-    )
-    .unwrap();
+    let empty = (params("W_FireShotgun", &[], &[("ammo_shells", json!(0))]))
+        .run(progs, &bytes)
+        .unwrap();
     assert!(empty.changes.is_empty(), "{:?}", empty.changes);
 }
 
@@ -148,30 +139,24 @@ fn globals_are_set_and_an_early_return_changes_nothing() {
 #[test]
 fn errors_are_answered() {
     let (progs, bytes) = built("errors");
-    let broken = run(progs.clone(), &bytes, &params("Broken", &[], &[])).unwrap();
+    let broken = (params("Broken", &[], &[]))
+        .run(progs.clone(), &bytes)
+        .unwrap();
     assert!(broken.error.is_some());
     assert!(matches!(
-        run(progs.clone(), &bytes, &params("Nope", &[], &[])),
+        (params("Nope", &[], &[])).run(progs.clone(), &bytes),
         Err(VmRunError::NoFunction(_))
     ));
     assert!(matches!(
-        run(
-            progs.clone(),
-            &bytes,
-            &params("Hurt", &[("nope", json!(1))], &[])
-        ),
+        (params("Hurt", &[("nope", json!(1))], &[])).run(progs.clone(), &bytes),
         Err(VmRunError::Bad(_))
     ));
     assert!(matches!(
-        run(
-            progs.clone(),
-            &bytes,
-            &params("Hurt", &[], &[("angles", json!(1))])
-        ),
+        (params("Hurt", &[], &[("angles", json!(1))])).run(progs.clone(), &bytes),
         Err(VmRunError::Bad(_))
     ));
     assert!(matches!(
-        run(progs, b"not a progs", &params("Hurt", &[], &[])),
+        (params("Hurt", &[], &[])).run(progs, b"not a progs"),
         Err(VmRunError::Progs(_))
     ));
 }

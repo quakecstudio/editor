@@ -186,6 +186,35 @@ impl<L: qc_project::Loader> crate::Workbench<L> {
             },
         )
     }
+
+    /// The functions the project's server modules define with a body, by name, each once: the
+    /// ones a function field of the server's entities may hold. A builtin, which has no body,
+    /// and a client or menu module's function are left out.
+    pub(crate) fn server_functions(&mut self) -> Vec<FunctionFound> {
+        let mut found: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for module in self.host.project_modules() {
+            if module.kind != ModuleKind::Ssqc {
+                continue;
+            }
+            let analysis = module.db.analyze_module(module.input);
+            for (id, def) in analysis.index.definitions() {
+                if def.kind != qc_sema::DefKind::Function || analysis.index.body(id).is_none() {
+                    continue;
+                }
+                let file = module
+                    .db
+                    .file_path(def.location.file)
+                    .and_then(|path| path.file_name())
+                    .map_or_default(|name| name.to_string_lossy().into_owned());
+                found.entry(def.name.clone()).or_insert(file);
+            }
+        }
+        found
+            .into_iter()
+            .map(|(name, file)| FunctionFound { name, file })
+            .collect()
+    }
 }
 
 /// `project.files`: the open project's files.
@@ -528,37 +557,6 @@ pub struct FunctionFound {
     pub name: String,
     /// The name of the file its name is first declared in, as the Symbols panel gives it.
     pub file: String,
-}
-
-impl<L: crate::Loader> crate::Workbench<L> {
-    /// The functions the project's server modules define with a body, by name, each once: the
-    /// ones a function field of the server's entities may hold. A builtin, which has no body,
-    /// and a client or menu module's function are left out.
-    pub(crate) fn server_functions(&mut self) -> Vec<FunctionFound> {
-        let mut found: std::collections::BTreeMap<String, String> =
-            std::collections::BTreeMap::new();
-        for module in self.host.project_modules() {
-            if module.kind != ModuleKind::Ssqc {
-                continue;
-            }
-            let analysis = module.db.analyze_module(module.input);
-            for (id, def) in analysis.index.definitions() {
-                if def.kind != qc_sema::DefKind::Function || analysis.index.body(id).is_none() {
-                    continue;
-                }
-                let file = module
-                    .db
-                    .file_path(def.location.file)
-                    .and_then(|path| path.file_name())
-                    .map_or_default(|name| name.to_string_lossy().into_owned());
-                found.entry(def.name.clone()).or_insert(file);
-            }
-        }
-        found
-            .into_iter()
-            .map(|(name, file)| FunctionFound { name, file })
-            .collect()
-    }
 }
 
 /// `project.functions`.

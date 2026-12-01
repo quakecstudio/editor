@@ -424,7 +424,11 @@ licenses, recorded in `specs/README.md`, and are not scanned. A file of a type w
 2026-10-19), not taken from vouch. They apply to shipped crates; test code may bend them where a test reads better for
 it. `cargo xtask conventions` checks what a parser can (P5-18, `xtask/src/conv17.rs`): a
 function taking a `bool`; a library crate function returning `Result<_, String>`; a free
-function whose first parameter is a type its crate defines; a visible field or parameter named
+function that reads a type its crate defines, its first parameter one by value or by reference
+or a later one a reference to one (a later one by value is a mode, such as an enum's variant,
+and a name the module imports from another crate is not the crate's own); a second inherent
+`impl` of one type, with the same generic arguments, in one module of a file, whose methods
+belong in the first (a block under an attribute such as `cfg` is apart on purpose); a visible field or parameter named
 as an ID (`id`, `index`, `entity`, `edict`, `slot`, `revision`, or ending `_id`, `_index`,
 `_slot`, `_edict`) and typed as a raw integer; and a numeric literal other than 0, 1 and 2 in a
 function body, where a named constant belongs. The violations that existed when the check

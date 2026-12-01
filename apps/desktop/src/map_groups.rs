@@ -64,74 +64,76 @@ impl Grouping<'_> {
     }
 }
 
-/// The map's layers, each with its settings as checkboxes; what was changed.
-pub(crate) fn layers_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    layers: &[LayerInfo],
-    current: &mut Option<EntityIndex>,
-) -> Vec<GroupAction> {
-    let mut actions = Vec::new();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(Text::MapLayers.get()).strong());
-        if Icon::Add.tool(ui, Text::MapAddLayer).clicked() {
-            actions.push(GroupAction::AddLayer);
-        }
-    });
-    // TrenchBroom's current layer: what new brushes and entities go into (P7-08).
-    if !layers.is_empty() {
+impl Theme {
+    /// The map's layers, each with its settings as checkboxes; what was changed.
+    pub(crate) fn layers_ui(
+        &self,
+        ui: &mut Ui,
+        layers: &[LayerInfo],
+        current: &mut Option<EntityIndex>,
+    ) -> Vec<GroupAction> {
+        let mut actions = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            ui.label(Text::MapCurrentLayer.get());
-            ui.radio_value(current, None, Text::MapDefaultLayer.get());
-            for layer in layers {
-                ui.radio_value(current, Some(layer.entity), &layer.name);
+            ui.label(RichText::new(Text::MapLayers.get()).strong());
+            if Icon::Add.tool(ui, Text::MapAddLayer).clicked() {
+                actions.push(GroupAction::AddLayer);
             }
         });
-    }
-    if current.is_some_and(|entity| layers.iter().all(|l| l.entity != entity)) {
-        *current = None;
-    }
-    for layer in layers {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(Icon::Layers.before(&layer.name));
-            ui.label(
-                RichText::new(layer_count(layer.entities)).color(theme.color(Token::TextMuted)),
-            );
-            // Each setting an icon, framed while it is on, as Zed's panel toggles.
-            let settings = [
-                (
-                    LayerOption::Hidden,
-                    layer.hidden,
-                    Icon::Hide,
-                    Text::MapLayerHidden,
-                ),
-                (
-                    LayerOption::Locked,
-                    layer.locked,
-                    Icon::Lock,
-                    Text::MapLayerLocked,
-                ),
-                (
-                    LayerOption::OmitFromExport,
-                    layer.omit_from_export,
-                    Icon::Omit,
-                    Text::MapLayerOmit,
-                ),
-            ];
-            for (option, set, icon, text) in settings {
-                let state = if set { Toggled::On } else { Toggled::Off };
-                let name = format!("{}: {}", layer.name, text.get());
-                if icon
-                    .toggle_named(ui, state, &name, Text::MapLayerSettingHelp.get())
-                    .clicked()
-                {
-                    let switch = if set { Switch::Off } else { Switch::On };
-                    actions.push(GroupAction::SetLayer(layer.entity, option, switch));
+        // TrenchBroom's current layer: what new brushes and entities go into (P7-08).
+        if !layers.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(Text::MapCurrentLayer.get());
+                ui.radio_value(current, None, Text::MapDefaultLayer.get());
+                for layer in layers {
+                    ui.radio_value(current, Some(layer.entity), &layer.name);
                 }
-            }
-        });
+            });
+        }
+        if current.is_some_and(|entity| layers.iter().all(|l| l.entity != entity)) {
+            *current = None;
+        }
+        for layer in layers {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(Icon::Layers.before(&layer.name));
+                ui.label(
+                    RichText::new(layer_count(layer.entities)).color(self.color(Token::TextMuted)),
+                );
+                // Each setting an icon, framed while it is on, as Zed's panel toggles.
+                let settings = [
+                    (
+                        LayerOption::Hidden,
+                        layer.hidden,
+                        Icon::Hide,
+                        Text::MapLayerHidden,
+                    ),
+                    (
+                        LayerOption::Locked,
+                        layer.locked,
+                        Icon::Lock,
+                        Text::MapLayerLocked,
+                    ),
+                    (
+                        LayerOption::OmitFromExport,
+                        layer.omit_from_export,
+                        Icon::Omit,
+                        Text::MapLayerOmit,
+                    ),
+                ];
+                for (option, set, icon, text) in settings {
+                    let state = if set { Toggled::On } else { Toggled::Off };
+                    let name = format!("{}: {}", layer.name, text.get());
+                    if icon
+                        .toggle_named(ui, state, &name, Text::MapLayerSettingHelp.get())
+                        .clicked()
+                    {
+                        let switch = if set { Switch::Off } else { Switch::On };
+                        actions.push(GroupAction::SetLayer(layer.entity, option, switch));
+                    }
+                }
+            });
+        }
+        actions
     }
-    actions
 }
 
 /// The selection's buttons: hide, isolate and lock it, and show and unlock everything; group

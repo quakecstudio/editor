@@ -28,8 +28,7 @@ use crate::gpu::{
 };
 use crate::look::Look;
 use crate::md5::Md5Model;
-use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement, fullbright_split};
-use crate::particles::particle_triangles;
+use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
 use crate::sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, angle_vectors};
 use crate::styles::{LightStyles, StyleLerp};
@@ -134,10 +133,10 @@ impl Pics {
             };
             if name == CONCHARS {
                 if let Ok(chars) = Conchars::parse(data) {
-                    self.add(&name, conchars_image(&chars, palette));
+                    self.add(&name, palette.conchars_image(&chars));
                 }
             } else if let Ok(pic) = QPic::parse(data) {
-                self.add(&name, pic_image(&pic, palette));
+                self.add(&name, palette.pic_image(&pic));
             }
         }
         Ok(())
@@ -155,7 +154,7 @@ impl Pics {
         palette: &Palette,
     ) -> Result<(), PlayError> {
         let pic = QPic::parse(bytes).map_err(|e| PlayError::Wad(format!("{path}: {e:?}")))?;
-        self.add(path, pic_image(&pic, palette));
+        self.add(path, palette.pic_image(&pic));
         Ok(())
     }
 
@@ -188,50 +187,53 @@ impl Pics {
     }
 }
 
-/// A picture's pixels through `palette`, index 255 transparent.
-pub(crate) fn pic_image(pic: &QPic<'_>, palette: &Palette) -> Image {
-    Image {
-        width: u32::try_from(pic.width).unwrap_or(0).max(1),
-        height: u32::try_from(pic.height).unwrap_or(0).max(1),
-        rgba: pic
-            .pixels
-            .iter()
-            .flat_map(|&p| {
-                if p == PIC_TRANSPARENT {
-                    [0, 0, 0, 0]
-                } else {
-                    palette.rgba(p)
-                }
-            })
-            .collect(),
-    }
-}
-
-/// `conchars` through `palette`, index 0 transparent: `Draw_Init` sets every 0 to 255,
-/// "proper transparent color" (WAD-4.2).
-fn conchars_image(chars: &Conchars<'_>, palette: &Palette) -> Image {
-    let mut rgba = Vec::new();
-    // The glyphs row by row of the 16 by 16 grid, each 8 rows of 8 pixels.
-    let glyphs: Vec<[u8; 64]> = (0..=u8::MAX).map(|n| chars.glyph(n)).collect();
-    for row in 0..GLYPHS_ACROSS {
-        for line in 0..GLYPH_SIDE {
-            for column in 0..GLYPHS_ACROSS {
-                let glyph = glyphs.get(row.saturating_mul(GLYPHS_ACROSS).saturating_add(column));
-                for x in 0..GLYPH_SIDE {
-                    let p = glyph
-                        .and_then(|g| g.get(line.saturating_mul(GLYPH_SIDE).saturating_add(x)))
-                        .copied()
-                        .unwrap_or(WAD_CONCHARS_TRANSPARENT);
-                    if p == WAD_CONCHARS_TRANSPARENT {
-                        rgba.extend([0, 0, 0, 0]);
+impl Palette {
+    /// A picture's pixels through this palette, index 255 transparent.
+    pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
+        Image {
+            width: u32::try_from(pic.width).unwrap_or(0).max(1),
+            height: u32::try_from(pic.height).unwrap_or(0).max(1),
+            rgba: pic
+                .pixels
+                .iter()
+                .flat_map(|&p| {
+                    if p == PIC_TRANSPARENT {
+                        [0, 0, 0, 0]
                     } else {
-                        rgba.extend(palette.rgba(p));
+                        self.rgba(p)
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// `conchars` through this palette, index 0 transparent: `Draw_Init` sets every 0 to 255,
+    /// "proper transparent color" (WAD-4.2).
+    fn conchars_image(&self, chars: &Conchars<'_>) -> Image {
+        let mut rgba = Vec::new();
+        // The glyphs row by row of the 16 by 16 grid, each 8 rows of 8 pixels.
+        let glyphs: Vec<[u8; 64]> = (0..=u8::MAX).map(|n| chars.glyph(n)).collect();
+        for row in 0..GLYPHS_ACROSS {
+            for line in 0..GLYPH_SIDE {
+                for column in 0..GLYPHS_ACROSS {
+                    let glyph =
+                        glyphs.get(row.saturating_mul(GLYPHS_ACROSS).saturating_add(column));
+                    for x in 0..GLYPH_SIDE {
+                        let p = glyph
+                            .and_then(|g| g.get(line.saturating_mul(GLYPH_SIDE).saturating_add(x)))
+                            .copied()
+                            .unwrap_or(WAD_CONCHARS_TRANSPARENT);
+                        if p == WAD_CONCHARS_TRANSPARENT {
+                            rgba.extend([0, 0, 0, 0]);
+                        } else {
+                            rgba.extend(self.rgba(p));
+                        }
                     }
                 }
             }
         }
+        Image::square(qs_wad::WAD_CONCHARS_SIZE, rgba)
     }
-    Image::square(qs_wad::WAD_CONCHARS_SIZE, rgba)
 }
 
 /// A precached model as the renderer draws it.
@@ -402,7 +404,8 @@ impl Play {
                         .look
                         .fullbrights()
                         .then(|| {
-                            fullbright_split(texels, (image.width, image.height), &self.palette)
+                            self.palette
+                                .fullbright_split(texels, (image.width, image.height))
                         })
                         .flatten();
                     match split {
@@ -672,7 +675,7 @@ impl Play {
             models,
             weapon,
             sprites,
-            particles: particle_triangles(&scene.particles, &self.palette, &eye),
+            particles: self.palette.particle_triangles(&scene.particles, &eye),
             flat,
             placements,
             lightmap,

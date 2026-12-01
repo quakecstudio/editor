@@ -294,128 +294,7 @@ impl Scene {
             ]
         })
     }
-}
 
-/// One brush as drawn, picked and edited (P6-08).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BrushShape {
-    /// The entity holding it.
-    pub(crate) entity: EntityIndex,
-    /// Its place among the entity's brushes.
-    pub(crate) brush: BrushIndex,
-    /// Its edges.
-    pub(crate) lines: Vec<Line>,
-    /// Its corners, as exact as the commands that edit it match them.
-    pub(crate) vertices: Vec<[f64; 3]>,
-    /// Its faces' planes, each a normal pointing out and a distance: the solid behind them all.
-    pub(crate) planes: Vec<([f32; 3], f32)>,
-    /// The names of its faces' textures, each once.
-    pub(crate) textures: Vec<String>,
-    /// Its faces that have a polygon on its solid, in file order.
-    pub(crate) faces: Vec<FaceShape>,
-}
-
-/// A face of a brush, as the UV editor shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FaceShape {
-    /// Its place among the brush's faces.
-    pub(crate) index: FaceIndex,
-    /// Its plane: a normal pointing out and a distance.
-    pub(crate) plane: ([f32; 3], f32),
-    /// Its polygon's corners, going around it.
-    pub(crate) polygon: Vec<[f64; 3]>,
-    /// Its texture's name.
-    pub(crate) texture: String,
-    /// Its texture's axes and offsets; none for a Valve 220 scale of 0 (MAP-5.4).
-    pub(crate) texvecs: Option<TexVecs<f64>>,
-}
-
-impl FaceShape {
-    /// The texels of `point` on the face, by its texture's axes and offsets.
-    pub(crate) fn texels(&self, point: [f64; 3]) -> Option<[f64; 2]> {
-        let [s, t] = self.texvecs?;
-        let at = |[x, y, z, offset]: [f64; 4]| point[0] * x + point[1] * y + point[2] * z + offset;
-        Some([at(s), at(t)])
-    }
-}
-
-impl BrushShape {
-    /// How far along the ray from `start` along `direction` it enters the brush's solid, 0
-    /// when it starts inside; none when it misses.
-    pub(crate) fn entered(&self, start: [f32; 3], direction: [f32; 3]) -> Option<f32> {
-        self.entered_by(start, direction, self.planes.iter().copied())
-            .map(|(t, _)| t)
-    }
-
-    /// The face the ray from `start` along `direction` enters the brush through, and how far
-    /// along; none when it misses or starts inside.
-    fn entered_face(&self, start: [f32; 3], direction: [f32; 3]) -> Option<(f32, FaceIndex)> {
-        let (t, through) =
-            self.entered_by(start, direction, self.faces.iter().map(|face| face.plane))?;
-        let face = self.faces.get(through?)?;
-        Some((t, face.index))
-    }
-
-    /// How far along the ray it enters the solid behind `planes`, 0 when it starts inside, and
-    /// the place among `planes` of the one it enters through, if it starts outside.
-    fn entered_by(
-        &self,
-        start: [f32; 3],
-        direction: [f32; 3],
-        planes: impl Iterator<Item = ([f32; 3], f32)>,
-    ) -> Option<(f32, Option<usize>)> {
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let mut near = 0.0_f32;
-        let mut through = None;
-        let mut far = f32::INFINITY;
-        for (place, (normal, dist)) in planes.enumerate() {
-            let towards = dot(normal, direction);
-            let ahead = dist - dot(normal, start);
-            if towards.abs() < f32::EPSILON {
-                if ahead < 0.0 {
-                    return None;
-                }
-                continue;
-            }
-            let t = ahead / towards;
-            if towards < 0.0 {
-                if t > near {
-                    near = t;
-                    through = Some(place);
-                }
-            } else {
-                far = far.min(t);
-            }
-            if near > far {
-                return None;
-            }
-        }
-        Some((near, through))
-    }
-}
-
-/// The brushes an external map instance stands for, placed (MAP-14); none for another
-/// entity, or an instance whose file `load` cannot read or that cannot be expanded.
-fn instance_brushes(
-    entity: &qs_map::Entity,
-    load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
-) -> Vec<qs_map::Brush> {
-    let is_instance = entity
-        .classname()
-        .is_some_and(|c| c.eq_ignore_ascii_case(qs_map::EXTERNAL_MAP_CLASS.as_bytes()));
-    if !is_instance {
-        return Vec::new();
-    }
-    let mut alone = qs_map::MapFile::new();
-    alone.push_entity(entity.clone());
-    alone
-        .with_external_maps(load)
-        .ok()
-        .and_then(|file| file.entities.into_iter().next())
-        .map_or_default(|placed| placed.brushes().cloned().collect())
-}
-
-impl Scene {
     /// The scene of `document`, its point entities sized by `classes`, linked by the keys in
     /// `targeting`, each external map instance drawn in place with the file `load` reads by
     /// the name it gives (MAP-14).
@@ -721,9 +600,7 @@ impl Scene {
             .map(|(_, _, line)| *line)
             .collect()
     }
-}
 
-impl Scene {
     /// The lines of the links in `fired`, each from an entity to one its keys fire, in that
     /// order; a pair no key links has no line (L-76).
     #[must_use]
@@ -738,6 +615,159 @@ impl Scene {
             })
             .collect()
     }
+
+    /// Where the camera starts: behind and above the first player start, facing as it does and
+    /// looking down at it, else at the map's origin; pulled back only as far as the first brush
+    /// of this scene behind it, less [`START_CLEAR`], so it starts inside the room the player
+    /// starts in, where the textured and lit views show the room and not a wall's back (P7-13).
+    #[must_use]
+    pub(crate) fn start_camera(&self, document: &MapDocument) -> Camera {
+        let start = document
+            .file()
+            .entities
+            .iter()
+            .find(|entity| entity.classname() == Some(PLAYER_START));
+        let mut camera = Camera::new(MAP_ORIGIN, Degrees::new(NO_START_YAW));
+        if let Some(start) = start {
+            let origin = start.origin().map(single);
+            camera.yaw = Degrees::new(single(start.yaw()));
+            let (sin, cos) = camera.yaw.to_radians().sin_cos();
+            let eye = [origin[0], origin[1], origin[2] + START_UP];
+            let back = [-cos, -sin, 0.0];
+            let clear = self
+                .brushes
+                .iter()
+                .filter_map(|brush| brush.entered(eye, back))
+                .fold(START_BACK + START_CLEAR, f32::min);
+            let distance = (clear - START_CLEAR).clamp(0.0, START_BACK);
+            camera.origin = [
+                eye[0] + back[0] * distance,
+                eye[1] + back[1] * distance,
+                eye[2],
+            ];
+            camera.pitch = Degrees::new(START_PITCH);
+        }
+        camera
+    }
+}
+
+/// One brush as drawn, picked and edited (P6-08).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BrushShape {
+    /// The entity holding it.
+    pub(crate) entity: EntityIndex,
+    /// Its place among the entity's brushes.
+    pub(crate) brush: BrushIndex,
+    /// Its edges.
+    pub(crate) lines: Vec<Line>,
+    /// Its corners, as exact as the commands that edit it match them.
+    pub(crate) vertices: Vec<[f64; 3]>,
+    /// Its faces' planes, each a normal pointing out and a distance: the solid behind them all.
+    pub(crate) planes: Vec<([f32; 3], f32)>,
+    /// The names of its faces' textures, each once.
+    pub(crate) textures: Vec<String>,
+    /// Its faces that have a polygon on its solid, in file order.
+    pub(crate) faces: Vec<FaceShape>,
+}
+
+/// A face of a brush, as the UV editor shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FaceShape {
+    /// Its place among the brush's faces.
+    pub(crate) index: FaceIndex,
+    /// Its plane: a normal pointing out and a distance.
+    pub(crate) plane: ([f32; 3], f32),
+    /// Its polygon's corners, going around it.
+    pub(crate) polygon: Vec<[f64; 3]>,
+    /// Its texture's name.
+    pub(crate) texture: String,
+    /// Its texture's axes and offsets; none for a Valve 220 scale of 0 (MAP-5.4).
+    pub(crate) texvecs: Option<TexVecs<f64>>,
+}
+
+impl FaceShape {
+    /// The texels of `point` on the face, by its texture's axes and offsets.
+    pub(crate) fn texels(&self, point: [f64; 3]) -> Option<[f64; 2]> {
+        let [s, t] = self.texvecs?;
+        let at = |[x, y, z, offset]: [f64; 4]| point[0] * x + point[1] * y + point[2] * z + offset;
+        Some([at(s), at(t)])
+    }
+}
+
+impl BrushShape {
+    /// How far along the ray from `start` along `direction` it enters the brush's solid, 0
+    /// when it starts inside; none when it misses.
+    pub(crate) fn entered(&self, start: [f32; 3], direction: [f32; 3]) -> Option<f32> {
+        self.entered_by(start, direction, self.planes.iter().copied())
+            .map(|(t, _)| t)
+    }
+
+    /// The face the ray from `start` along `direction` enters the brush through, and how far
+    /// along; none when it misses or starts inside.
+    fn entered_face(&self, start: [f32; 3], direction: [f32; 3]) -> Option<(f32, FaceIndex)> {
+        let (t, through) =
+            self.entered_by(start, direction, self.faces.iter().map(|face| face.plane))?;
+        let face = self.faces.get(through?)?;
+        Some((t, face.index))
+    }
+
+    /// How far along the ray it enters the solid behind `planes`, 0 when it starts inside, and
+    /// the place among `planes` of the one it enters through, if it starts outside.
+    fn entered_by(
+        &self,
+        start: [f32; 3],
+        direction: [f32; 3],
+        planes: impl Iterator<Item = ([f32; 3], f32)>,
+    ) -> Option<(f32, Option<usize>)> {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut near = 0.0_f32;
+        let mut through = None;
+        let mut far = f32::INFINITY;
+        for (place, (normal, dist)) in planes.enumerate() {
+            let towards = dot(normal, direction);
+            let ahead = dist - dot(normal, start);
+            if towards.abs() < f32::EPSILON {
+                if ahead < 0.0 {
+                    return None;
+                }
+                continue;
+            }
+            let t = ahead / towards;
+            if towards < 0.0 {
+                if t > near {
+                    near = t;
+                    through = Some(place);
+                }
+            } else {
+                far = far.min(t);
+            }
+            if near > far {
+                return None;
+            }
+        }
+        Some((near, through))
+    }
+}
+
+/// The brushes an external map instance stands for, placed (MAP-14); none for another
+/// entity, or an instance whose file `load` cannot read or that cannot be expanded.
+fn instance_brushes(
+    entity: &qs_map::Entity,
+    load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Vec<qs_map::Brush> {
+    let is_instance = entity
+        .classname()
+        .is_some_and(|c| c.eq_ignore_ascii_case(qs_map::EXTERNAL_MAP_CLASS.as_bytes()));
+    if !is_instance {
+        return Vec::new();
+    }
+    let mut alone = qs_map::MapFile::new();
+    alone.push_entity(entity.clone());
+    alone
+        .with_external_maps(load)
+        .ok()
+        .and_then(|file| file.entities.into_iter().next())
+        .map_or_default(|placed| placed.brushes().cloned().collect())
 }
 
 /// Which links between entities the map view draws.
@@ -754,40 +784,6 @@ pub(crate) enum LinkView {
 const MAP_ORIGIN: [f32; 3] = [0.0; 3];
 /// The yaw the camera starts at in a map with no player start, in degrees: along +y.
 const NO_START_YAW: f32 = 90.0;
-
-/// Where the camera starts: behind and above the first player start, facing as it does and
-/// looking down at it, else at the map's origin; pulled back only as far as the first brush
-/// of `scene` behind it, less [`START_CLEAR`], so it starts inside the room the player starts
-/// in, where the textured and lit views show the room and not a wall's back (P7-13).
-#[must_use]
-pub(crate) fn start_camera(document: &MapDocument, scene: &Scene) -> Camera {
-    let start = document
-        .file()
-        .entities
-        .iter()
-        .find(|entity| entity.classname() == Some(PLAYER_START));
-    let mut camera = Camera::new(MAP_ORIGIN, Degrees::new(NO_START_YAW));
-    if let Some(start) = start {
-        let origin = start.origin().map(single);
-        camera.yaw = Degrees::new(single(start.yaw()));
-        let (sin, cos) = camera.yaw.to_radians().sin_cos();
-        let eye = [origin[0], origin[1], origin[2] + START_UP];
-        let back = [-cos, -sin, 0.0];
-        let clear = scene
-            .brushes
-            .iter()
-            .filter_map(|brush| brush.entered(eye, back))
-            .fold(START_BACK + START_CLEAR, f32::min);
-        let distance = (clear - START_CLEAR).clamp(0.0, START_BACK);
-        camera.origin = [
-            eye[0] + back[0] * distance,
-            eye[1] + back[1] * distance,
-            eye[2],
-        ];
-        camera.pitch = Degrees::new(START_PITCH);
-    }
-    camera
-}
 
 /// The class models the project's folder or the game holds, by name.
 #[derive(Clone, Debug, Default)]

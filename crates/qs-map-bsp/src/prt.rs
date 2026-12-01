@@ -55,9 +55,7 @@ impl Tree {
         }
         order
     }
-}
 
-impl Tree {
     /// `WritePortalfile`: the leaves numbered, solid ones skipped, and each portal between two
     /// leaves of the same contents written once from its front leaf (QBSP-12).
     pub(crate) fn portal_file(&self, portals: &Portals, planes: &Planes) -> Vec<u8> {

@@ -24,7 +24,7 @@ use qc_types::Etype;
 use super::{Abort, At, CScalar, Compiler, Lowered, Value, ValueKind, operand_index};
 use crate::Internal;
 use crate::ops::{self, Operator};
-use crate::program::{Literal, OFS_PARM0, OFS_RETURN, ValueType, operand, type_words};
+use crate::program::{Literal, OFS_PARM0, OFS_RETURN, ValueType, operand};
 
 /// The words of a parameter's slot.
 const PARM_WORDS: u32 = 3;
@@ -97,7 +97,7 @@ impl Compiler<'_> {
             ofs: def.ofs,
             elem: def.ty.clone(),
             count: def.count.at(span)?,
-            words: type_words(self.index, &def.ty),
+            words: def.ty.type_words(self.index),
             location: self.index.def(id).at(span)?.location,
         };
         self.array_function(&array, access, span)
@@ -256,7 +256,7 @@ impl Compiler<'_> {
         } else {
             (array.count.checked_mul(array.words).at(span)?, 1)
         };
-        let value_words = type_words(self.index, &array.elem);
+        let value_words = array.elem.type_words(self.index);
         let parm_start = self.program.next_global().at(span)?;
         let index_place = self
             .program
@@ -516,7 +516,10 @@ impl Compiler<'_> {
         }
         // A definition's word, an immediate's among them, is never a temporary.
         let a_definitions = self.program.defs.iter().any(|def| {
-            let words = type_words(self.index, &def.ty).saturating_mul(def.count.unwrap_or(1));
+            let words = def
+                .ty
+                .type_words(self.index)
+                .saturating_mul(def.count.unwrap_or(1));
             from >= def.ofs && from < def.ofs.saturating_add(words)
         });
         if a_definitions {
@@ -539,7 +542,7 @@ impl Compiler<'_> {
         aggregate: &ast::AggregateInit,
     ) -> Lowered<Vec<u32>> {
         let span = aggregate.syntax().span();
-        let size = type_words(self.index, ty);
+        let size = ty.type_words(self.index);
         let total = size.checked_mul(count.unwrap_or(1)).at(span)?;
         let mut words =
             vec![0; usize::try_from(total).map_err(|_| Abort::Internal(Internal::TooLarge, span))?];
@@ -580,7 +583,7 @@ impl Compiler<'_> {
             let aggregate = ast::AggregateInit::cast(item.clone()).at(span)?;
             let count = member.count();
             let element = ValueType::Of(member.ty);
-            let size = type_words(self.index, &element);
+            let size = element.type_words(self.index);
             let items: Vec<_> = aggregate.syntax().children().collect();
             if u32::try_from(items.len()).ok().is_none_or(|n| n > count) {
                 return Err(Abort::Internal(Internal::Unsupported, span));
@@ -658,7 +661,7 @@ impl Compiler<'_> {
             Some(Literal::Float(zero)) if zero.to_bits() == 0 => {
                 vec![
                     0;
-                    usize::try_from(type_words(self.index, ty))
+                    usize::try_from(ty.type_words(self.index))
                         .map_err(|_| Abort::Internal(Internal::TooLarge, span))?
                 ]
             }
@@ -687,7 +690,7 @@ impl Compiler<'_> {
             return Err(Abort::Internal(Internal::Unsupported, span));
         }
         let ofs = self.program.def(place).at(span)?.ofs;
-        Ok((0..type_words(self.index, ty))
+        Ok((0..ty.type_words(self.index))
             .map(|i| self.program.word(ofs.saturating_add(i)))
             .collect())
     }

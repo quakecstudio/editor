@@ -401,6 +401,21 @@ impl Measured {
             }
         }
     }
+
+    /// The budget of `engine` for what this measure holds.
+    fn engine_budget(&self, engine: Engine) -> EngineBudget {
+        let mut lines: Vec<BudgetLine> = MapLimit::ALL
+            .into_iter()
+            .map(|limit| line(engine, limit, self.used(limit, engine), self.format))
+            .collect();
+        worst_first(&mut lines);
+        EngineBudget {
+            engine,
+            name: engine.name().to_owned(),
+            bsp2: engine.bsp2(),
+            lines,
+        }
+    }
 }
 
 /// The count of a compile-measured `limit` in `lumps`; the FitzQuake lineage's face extent.
@@ -477,21 +492,6 @@ fn worst_first(lines: &mut [BudgetLine]) {
             })
             .then_with(|| a.limit.cmp(&b.limit))
     });
-}
-
-/// The budget of `engine` for what `measured` holds.
-fn engine_budget(engine: Engine, measured: &Measured) -> EngineBudget {
-    let mut lines: Vec<BudgetLine> = MapLimit::ALL
-        .into_iter()
-        .map(|limit| line(engine, limit, measured.used(limit, engine), measured.format))
-        .collect();
-    worst_first(&mut lines);
-    EngineBudget {
-        engine,
-        name: engine.name().to_owned(),
-        bsp2: engine.bsp2(),
-        lines,
-    }
 }
 
 /// What a past line says the engine does (BUDGET-3.1).
@@ -710,7 +710,7 @@ impl BudgetJob {
             engines: self
                 .engines
                 .iter()
-                .map(|&engine| engine_budget(engine, &measured))
+                .map(|&engine| measured.engine_budget(engine))
                 .collect(),
             format: self.format,
         }

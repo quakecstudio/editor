@@ -47,9 +47,7 @@ impl Tree {
         }
         node
     }
-}
 
-impl Tree {
     /// The leaves the outside reaches through portals, not passing solid or sky, or the
     /// occupied leaf it reaches (QBSP-9.3).
     fn reached(&self, portals: &Portals) -> Reach {
@@ -175,9 +173,7 @@ impl Tree {
         }
         Vec::new()
     }
-}
 
-impl Tree {
     /// `FillOutside` with the entities' origins after the world's: the occupants placed, the
     /// outside filled and the faces of solid leaves dropped (QBSP-9.1 to QBSP-9.4).
     pub(crate) fn fill_outside(
@@ -232,9 +228,7 @@ impl Tree {
         }
         Fill::Filled
     }
-}
 
-impl Tree {
     /// `GatherNodeFaces`: the faces left on the nodes, each plane's into a surface, as
     /// `BuildSurfaces` lists them (QBSP-9.6).
     pub(crate) fn gather(&self) -> Vec<Surface> {

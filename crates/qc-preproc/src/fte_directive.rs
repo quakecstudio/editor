@@ -612,6 +612,44 @@ impl Pragma {
     pub(crate) fn named(&self, known: PragmaName) -> bool {
         PragmaName::from_word(&self.name) == Some(known)
     }
+
+    /// The include directory `#pragma includedir` adds, in a file being compiled as `compiling`
+    /// (FTEF-14.70): the text's first token read with `QCC_COM_Parse`, with a `/` after it unless
+    /// it ends in `/` or `\`, joined to `compiling`.
+    pub(crate) fn include_dir(&self, compiling: &[u8]) -> Vec<u8> {
+        let token = com_parse(&self.message, 0).map_or_default(|(token, _)| token);
+        pragma_include_dir(&token, compiling)
+    }
+
+    /// The name `#pragma file` gives (FTEF-14.74): the text, or within the `(` it starts with and
+    /// the first `)` after it.
+    pub(crate) fn file_name(&self) -> Vec<u8> {
+        match self.message.strip_prefix(b"(") {
+            Some(inside) => inside
+                .iter()
+                .position(|&b| b == b')')
+                .and_then(|close| inside.get(..close))
+                .unwrap_or(inside)
+                .to_vec(),
+            None => self.message.clone(),
+        }
+    }
+
+    /// The line `#pragma line` gives the line after it (FTEF-14.43): `pr_source_line =
+    /// strtoul(m, &m, 0)-1;`, `m` the text after a `(` it starts with, and the line break after
+    /// the pragma counting one, the number `strtoul` reads kept to the 32 bits of FTEQCC's `int`.
+    pub(crate) fn line(&self) -> i32 {
+        let text = self.message.strip_prefix(b"(").unwrap_or(&self.message);
+        let value = strtoul(text);
+        // `(int)(value - 1) + 1`: the low 32 bits of `value`, as two's complement.
+        i32::from_le_bytes(
+            value
+                .to_le_bytes()
+                .first_chunk::<4>()
+                .copied()
+                .unwrap_or_default(),
+        )
+    }
 }
 
 /// Which of `#define` and `#append` defines a macro (FTEF-14.39).
@@ -1291,45 +1329,12 @@ impl FteState {
         dirs.push(dir);
         None
     }
-}
 
-impl Pragma {
-    /// The include directory `#pragma includedir` adds, in a file being compiled as `compiling`
-    /// (FTEF-14.70): the text's first token read with `QCC_COM_Parse`, with a `/` after it unless
-    /// it ends in `/` or `\`, joined to `compiling`.
-    pub(crate) fn include_dir(&self, compiling: &[u8]) -> Vec<u8> {
-        let token = com_parse(&self.message, 0).map_or_default(|(token, _)| token);
-        pragma_include_dir(&token, compiling)
-    }
-
-    /// The name `#pragma file` gives (FTEF-14.74): the text, or within the `(` it starts with and
-    /// the first `)` after it.
-    pub(crate) fn file_name(&self) -> Vec<u8> {
-        match self.message.strip_prefix(b"(") {
-            Some(inside) => inside
-                .iter()
-                .position(|&b| b == b')')
-                .and_then(|close| inside.get(..close))
-                .unwrap_or(inside)
-                .to_vec(),
-            None => self.message.clone(),
-        }
-    }
-
-    /// The line `#pragma line` gives the line after it (FTEF-14.43): `pr_source_line =
-    /// strtoul(m, &m, 0)-1;`, `m` the text after a `(` it starts with, and the line break after
-    /// the pragma counting one, the number `strtoul` reads kept to the 32 bits of FTEQCC's `int`.
-    pub(crate) fn line(&self) -> i32 {
-        let text = self.message.strip_prefix(b"(").unwrap_or(&self.message);
-        let value = strtoul(text);
-        // `(int)(value - 1) + 1`: the low 32 bits of `value`, as two's complement.
-        i32::from_le_bytes(
-            value
-                .to_le_bytes()
-                .first_chunk::<4>()
-                .copied()
-                .unwrap_or_default(),
-        )
+    /// The keywords the parser reads from here (FTEF-20.1): the flags', under the target.
+    pub(crate) fn keywords(&self) -> Keywords {
+        self.flags
+            .keywords()
+            .with_hexen2_target(self.target.keeps_float())
     }
 }
 
@@ -1448,15 +1453,6 @@ pub(crate) struct FteState {
     /// The target and the opcodes it has (`OPF_VALID`), as the command line, `#pragma TARGET`
     /// and `#pragma opcode` set them (FTEF-25).
     pub(crate) opcodes: OpcodeTarget,
-}
-
-impl FteState {
-    /// The keywords the parser reads from here (FTEF-20.1): the flags', under the target.
-    pub(crate) fn keywords(&self) -> Keywords {
-        self.flags
-            .keywords()
-            .with_hexen2_target(self.target.keeps_float())
-    }
 }
 
 /// The most directives one inside another's reading this profile runs: a deliberate divergence,
@@ -2186,9 +2182,7 @@ impl<L: Loader> Preprocessor<L> {
             cursor.warnings.push((from, settings));
         }
     }
-}
 
-impl<L: Loader> Preprocessor<L> {
     /// The name `#pragma once` marks and `#pragma includedir` joins its directory to: the file
     /// being compiled (FTEF-14.70), or under GMQCC the file holding the pragma (PRJ-5.12).
     /// The name a `#pragma once` mark is kept and looked up by: as written (PRJ-5.9), and under

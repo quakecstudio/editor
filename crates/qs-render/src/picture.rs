@@ -12,48 +12,49 @@
 use qs_wad::QPic;
 
 use crate::mesh::{Image, Palette};
-use crate::play::pic_image;
 use crate::{CHANNEL_MAX, RGB};
 
 /// A picture file's decoder.
 type Decoder = fn(&[u8]) -> Option<Image>;
 
-/// QuakeSpasm-Spiked's `Image_LoadImage`, as the MD5 skins are found (REND-12.4): `name`
-/// with each extension in turn, `.tga`, `.png`, `.jpeg`, `.jpg` and `.pcx`, as it is, then
-/// under `textures/`, then its last path part under `textures/`; at last `name.lmp` through
-/// `palette`. The first file found decides: one that does not read gives no image, as
-/// QuakeSpasm-Spiked returns its loader's result.
-pub(crate) fn load_image(
-    name: &str,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    palette: &Palette,
-) -> Option<Image> {
-    let base = name.rsplit('/').next().unwrap_or(name);
-    let mut places = vec![name.to_owned(), format!("textures/{name}")];
-    if base != name {
-        places.push(format!("textures/{base}"));
+impl Palette {
+    /// QuakeSpasm-Spiked's `Image_LoadImage`, as the MD5 skins are found (REND-12.4): `name`
+    /// with each extension in turn, `.tga`, `.png`, `.jpeg`, `.jpg` and `.pcx`, as it is, then
+    /// under `textures/`, then its last path part under `textures/`; at last `name.lmp` through
+    /// `palette`. The first file found decides: one that does not read gives no image, as
+    /// QuakeSpasm-Spiked returns its loader's result.
+    pub(crate) fn load_image(
+        &self,
+        name: &str,
+        read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Option<Image> {
+        let base = name.rsplit('/').next().unwrap_or(name);
+        let mut places = vec![name.to_owned(), format!("textures/{name}")];
+        if base != name {
+            places.push(format!("textures/{base}"));
+        }
+        let formats: [(&str, Decoder); 5] = [
+            ("tga", read_tga),
+            ("png", |bytes| decode(bytes, image::ImageFormat::Png)),
+            ("jpeg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
+            ("jpg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
+            ("pcx", read_pcx),
+        ];
+        places
+            .iter()
+            .flat_map(|place| {
+                formats
+                    .iter()
+                    .map(move |(ext, decoder)| (place, ext, decoder))
+            })
+            .find_map(|(place, ext, decoder)| {
+                read(&format!("{place}.{ext}")).map(|bytes| decoder(&bytes))
+            })
+            .unwrap_or_else(|| {
+                let bytes = read(&format!("{name}.lmp"))?;
+                QPic::parse(&bytes).ok().map(|pic| self.pic_image(&pic))
+            })
     }
-    let formats: [(&str, Decoder); 5] = [
-        ("tga", read_tga),
-        ("png", |bytes| decode(bytes, image::ImageFormat::Png)),
-        ("jpeg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
-        ("jpg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
-        ("pcx", read_pcx),
-    ];
-    places
-        .iter()
-        .flat_map(|place| {
-            formats
-                .iter()
-                .map(move |(ext, decoder)| (place, ext, decoder))
-        })
-        .find_map(|(place, ext, decoder)| {
-            read(&format!("{place}.{ext}")).map(|bytes| decoder(&bytes))
-        })
-        .unwrap_or_else(|| {
-            let bytes = read(&format!("{name}.lmp"))?;
-            QPic::parse(&bytes).ok().map(|pic| pic_image(&pic, palette))
-        })
 }
 
 /// A picture `image` decodes from `bytes` as `format`, rows from the top.

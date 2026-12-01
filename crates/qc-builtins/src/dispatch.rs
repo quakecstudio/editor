@@ -71,31 +71,7 @@ impl MockBuiltins {
     pub const fn engine_mut(&mut self) -> &mut MockEngine {
         &mut self.engine
     }
-}
 
-impl Builtins for MockBuiltins {
-    fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
-        match self.dispatch(number, context) {
-            Ok(()) => Ok(()),
-            Err(error) => Err(to_run_error(context, error)),
-        }
-    }
-
-    /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
-    fn limit(&self) -> Option<u32> {
-        self.engine.profile.builtin_limit()
-    }
-
-    /// The text of the engine-allocated string `value` the mock holds, or `None` (EDICT-13.1,
-    /// EDICT-13.3). The mock keeps engine strings by their negative value (`mapname`,
-    /// `netname`, the world's `model`, the `ftos`/`vtos` buffer); the VM's string opcodes
-    /// resolve a value outside the string table through this (VM-7.3, PROGS-11.6).
-    fn engine_string(&self, value: i32) -> Option<&[u8]> {
-        self.engine.strings.text(value)
-    }
-}
-
-impl MockBuiltins {
     /// Dispatches one builtin, returning a [`BuiltinError`] the caller maps to a [`RunError`].
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         if self.engine.profile == EngineProfile::VkQuake
@@ -194,11 +170,7 @@ impl MockBuiltins {
             },
         }
     }
-}
 
-// ===== class pure: math and strings (BUILTIN-6, BUILTIN-7) =====
-
-impl MockBuiltins {
     fn b_makevectors(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let ang = read_parm_vector(context, PARM0)?;
         let (forward, right, up) = math::makevectors(ang);
@@ -279,7 +251,1681 @@ impl MockBuiltins {
         context.machine().set_tracing(false);
         Ok(())
     }
+
+    /// `spawn()` (BUILTIN-8.1): id's `ED_Alloc`, failing fatally when none is left (EDICT-6.2).
+    fn b_spawn(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let now = self.engine.clock;
+        let number = context
+            .machine()
+            .edicts_mut()
+            .alloc(now)
+            .map_err(|_| BuiltinError::from(FatalError::NoFreeEdicts))?;
+        let value = number.to_i32().ok_or_else(invalid_entity)?;
+        write_return_edict(context, value)
+    }
+
+    /// `remove(e)` (BUILTIN-8.2): id's `ED_Free`; it refuses nothing (EDICT-7.4). `e` is read
+    /// with `G_EDICT` (BUILTIN-2.7), not `G_EDICTNUM`, so a free edict passes.
+    fn b_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let now = self.engine.clock;
+        context.machine().edicts_mut().free(number, now);
+        Ok(())
+    }
+
+    /// `find(start, fld, match)` (BUILTIN-8.3, BUILTIN-8.8): the first edict after `start`
+    /// whose string field `fld` equals `match`, or the world.
+    fn b_find(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // BUILTIN-8.8: read start (G_EDICTNUM), then match, then, per examined edict, the field
+        // (checking fld and the value). An examined-nothing find checks neither.
+        let start = read_parm_edictnum(context, PARM0)?;
+        let wanted = self.engine.read_parm_string(context, PARM2)?;
+        // The raw field value is read now, but checked only when an edict is examined.
+        let field_value = read_parm_raw(context, PARM1)?;
+        let num_edicts = context.machine().edicts().num_edicts();
+        for number in (start.index().saturating_add(1)..num_edicts).map(EdictNumber::new) {
+            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
+            if !is_free {
+                // BUILTIN-8.8: fld is checked (invalid field) at the first examined edict.
+                let field = checked_field(context, field_value)?;
+                // E_STRING: the field's value is read and checked (BUILTIN-8.8, BUILTIN-2.8).
+                let value = context
+                    .machine()
+                    .edicts()
+                    .field(number, field)
+                    .map(Slot::as_i32)
+                    .ok_or_else(invalid_field)?;
+                let text = self.engine.resolve_string(context, value)?;
+                if text == wanted {
+                    let found = number.to_i32().ok_or_else(invalid_entity)?;
+                    return write_return_edict(context, found);
+                }
+            }
+        }
+        write_return_edict(context, 0)
+    }
+
+    /// `nextent(e)` (BUILTIN-8.4): the first non-free edict after `e`, or the world. `e` is
+    /// read with `G_EDICTNUM` (BUILTIN-2.4).
+    fn b_nextent(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let e = read_parm_edictnum(context, PARM0)?;
+        let num_edicts = context.machine().edicts().num_edicts();
+        for number in (e.index().saturating_add(1)..num_edicts).map(EdictNumber::new) {
+            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
+            if !is_free {
+                let next = number.to_i32().ok_or_else(invalid_entity)?;
+                return write_return_edict(context, next);
+            }
+        }
+        write_return_edict(context, 0)
+    }
+
+    /// `findradius(org, rad)` (BUILTIN-8.5, BUILTIN-8.6): links the solid edicts within `rad`
+    /// through their `chain` field, newest first, and returns the head.
+    fn b_findradius(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let org = read_parm_vector(context, PARM0)?;
+        let rad = read_parm_float(context, PARM1)?;
+        let num_edicts = context.machine().edicts().num_edicts();
+        let mut chain = 0_i32; // the world
+        for number in (1..num_edicts).map(EdictNumber::new) {
+            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
+            let solid = read_field_float(context, number, SysField::Solid).unwrap_or(0.0);
+            // BUILTIN-8.5: skip free edicts and those whose solid is SOLID_NOT (0).
+            if !is_free && solid != 0.0 {
+                let origin = read_field_vector(context, number, SysField::Origin)?;
+                let mins = read_field_vector(context, number, SysField::Mins)?;
+                let maxs = read_field_vector(context, number, SysField::Maxs)?;
+                let d = radius_delta(org, origin, mins, maxs);
+                // BUILTIN-8.5: included unless the length is greater than rad (NaN excludes).
+                if math::vlen(d) <= rad {
+                    let this = number.to_i32().ok_or_else(invalid_entity)?;
+                    let value = context
+                        .machine()
+                        .edicts()
+                        .edict_num(this)
+                        .map_err(|_| invalid_entity())?;
+                    write_field_int(context, number, SysField::Chain, chain)?;
+                    chain = value.bits();
+                }
+            }
+        }
+        write_return_int(context, chain)
+    }
+
+    /// `setspawnparms(e)` (BUILTIN-8.7): copies the client slot's 16 saved spawn parms to the
+    /// globals `parm1` to `parm16`. In the mock the slots hold no saved parms, so it copies the
+    /// globals to themselves: the check is what QuakeC observes, and that is the client-slot
+    /// range error.
+    fn b_setspawnparms(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        if !context.machine().edicts().is_client(number) {
+            return Err(BuiltinError::from(RuntimeError::EntityNotClient));
+        }
+        // The mock keeps no per-slot spawn parms, so parm1..parm16 are left unchanged
+        // (EDICT-11.9): nothing QuakeC can observe differs from id with empty slots.
+        Ok(())
+    }
+
+    /// Links `number` into the area tree without touching triggers, writing `absmin`/`absmax`
+    /// (EDICT-12.2, DIFF-5.7). Not for the world (0) or a free edict.
+    fn link_edict(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        number: EdictNumber,
+    ) -> Result<(), BuiltinError> {
+        if number == EdictNumber::WORLD {
+            return Ok(());
+        }
+        if context.machine().edicts().is_free(number).unwrap_or(true) {
+            return Ok(());
+        }
+        let origin = read_field_vector(context, number, SysField::Origin)?;
+        let mins = read_field_vector(context, number, SysField::Mins)?;
+        let maxs = read_field_vector(context, number, SysField::Maxs)?;
+        let flags = float_to_int(read_field_float(context, number, SysField::Flags).unwrap_or(0.0));
+        let (wx, wz) = if flags & BUILTIN_FL_ITEM != 0 {
+            (15.0_f32, 0.0_f32)
+        } else {
+            (1.0, 1.0)
+        };
+        let widen = [wx, wx, wz];
+        let absmin = [
+            origin[0] + mins[0] - widen[0],
+            origin[1] + mins[1] - widen[1],
+            origin[2] + mins[2] - widen[2],
+        ];
+        let absmax = [
+            origin[0] + maxs[0] + widen[0],
+            origin[1] + maxs[1] + widen[1],
+            origin[2] + maxs[2] + widen[2],
+        ];
+        write_field_vector(context, number, SysField::Absmin, absmin)?;
+        write_field_vector(context, number, SysField::Absmax, absmax)
+    }
+
+    /// `setorigin(e, o)` (BUILTIN-9.1): set `e`'s `origin` to `o` and link it.
+    fn b_setorigin(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let origin = read_parm_vector(context, PARM1)?;
+        write_field_vector(context, number, SysField::Origin, origin)?;
+        self.link_edict(context, number)
+    }
+
+    /// `setsize(e, min, max)` (BUILTIN-9.2): checks `min <= max` per axis, then sets `mins`,
+    /// `maxs`, `size` and links.
+    fn b_setsize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let min = read_parm_vector(context, PARM1)?;
+        let max = read_parm_vector(context, PARM2)?;
+        // BUILTIN-9.2: fail before writing anything when min > max on any axis; NaN passes.
+        if min.iter().zip(&max).any(|(a, b)| a > b) {
+            return Err(BuiltinError::from(RuntimeError::BackwardsBounds));
+        }
+        set_size(context, number, min, max)?;
+        self.link_edict(context, number)
+    }
+
+    /// `setmodel(e, m)` (BUILTIN-9.3, BUILTIN-9.4): fail when `m` is not precached; else set
+    /// `model`, `modelindex` and the size from the model's bounds.
+    fn b_setmodel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // BUILTIN-2.9: e is read before m.
+        let number = read_parm_edict(context, PARM0)?;
+        let model_value = read_parm_raw(context, PARM1)?;
+        let model_text = self.engine.resolve_string(context, model_value)?;
+        let name = String::from_utf8_lossy(&model_text).into_owned();
+        let Some(index) = self.engine.precache_index(Precache::Model, &name) else {
+            return Err(BuiltinError::from(RuntimeError::NoPrecache { name }));
+        };
+        // BUILTIN-9.4: model is the string value itself (BUILTIN-2.6), not the list's copy.
+        write_field_int(context, number, SysField::Model, model_value)?;
+        let index_f = int_to_float(i32::try_from(index).unwrap_or(0));
+        write_field_float(context, number, SysField::Modelindex, index_f)?;
+        let bounds = self.engine.model_bounds_for(&name);
+        // Set the size as setsize does, from the model's bounds (these never go backwards).
+        set_size(context, number, bounds.mins, bounds.maxs)?;
+        self.link_edict(context, number)
+    }
+
+    /// Whether the first byte of `text`, read as a signed char, is a space or below (BUILTIN-10.2).
+    fn bad_precache_string(text: &[u8]) -> bool {
+        match text.first() {
+            None => true,
+            Some(&byte) => byte >= 0x80 || byte <= b' ',
+        }
+    }
+
+    /// `precache_sound(s)` and `precache_model(s)` (BUILTIN-10.1 to BUILTIN-10.4):
+    /// loading-only, returns `s`, adds it to the list; the mock never fails to load a model
+    /// (DIFF-6.3).
+    fn b_precache(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        kind: Precache,
+    ) -> Result<(), BuiltinError> {
+        if !matches!(context.server(), qc_vm::ServerState::Loading) {
+            return Err(BuiltinError::from(RuntimeError::PrecacheOutsideSpawn));
+        }
+        let value = read_parm_raw(context, PARM0)?;
+        let text = self.engine.resolve_string(context, value)?;
+        write_return_string(context, value)?;
+        if Self::bad_precache_string(&text) {
+            return Err(BuiltinError::from(RuntimeError::BadString));
+        }
+        let name = String::from_utf8_lossy(&text).into_owned();
+        self.engine.precache(kind, &name).map_err(|Overflow| {
+            BuiltinError::from(match kind {
+                Precache::Sound => RuntimeError::SoundPrecacheOverflow,
+                Precache::Model => RuntimeError::ModelPrecacheOverflow,
+            })
+        })
+    }
+
+    /// `precache_file(s)` (BUILTIN-10.5): returns `s` and does nothing else, at any time.
+    fn b_precache_file(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // BUILTIN-2.9: precache_file reads no string, so a bad value returns without an error.
+        let value = read_parm_raw(context, PARM0)?;
+        write_return_string(context, value)
+    }
+
+    /// `bprint(s)` (BUILTIN-11.1): `svc_print` and the joined text with its NUL to every active
+    /// spawned client's reliable message, which the mock does not keep (DIFF-6.5).
+    fn b_bprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // The joined text is read (and checked) even though the reliable message is not kept.
+        let _text = self.engine.var_string(context, 0)?;
+        Ok(())
+    }
+
+    /// `sprint(client, s)` (BUILTIN-11.2): to one client's reliable message, not kept; a
+    /// non-client prints a console message and returns.
+    fn b_sprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        self.print_to_client(context)
+    }
+
+    /// `centerprint(client, s)` (BUILTIN-11.2): as `sprint` with `svc_centerprint`.
+    fn b_centerprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        self.print_to_client(context)
+    }
+
+    /// The shared body of `sprint` and `centerprint` (BUILTIN-11.2).
+    fn print_to_client(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let client = read_parm_edictnum(context, PARM0)?;
+        if !context.machine().edicts().is_client(client) {
+            // BUILTIN-11.2: a console message, then return; not an error.
+            return Ok(());
+        }
+        // The joined text from PARM1 is read and checked; the reliable message is not kept.
+        let _text = self.engine.var_string(context, 1)?;
+        Ok(())
+    }
+
+    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set; the mock has no
+    /// `developer` setting, so it only reads and checks the text.
+    fn b_dprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _text = self.engine.var_string(context, 0)?;
+        Ok(())
+    }
+
+    /// `stuffcmd(client, s)` (BUILTIN-11.4): a non-client is the runtime error `Parm 0 not a
+    /// client`; otherwise the reliable message gets `svc_stufftext` and `s`, not kept.
+    fn b_stuffcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let client = read_parm_edictnum(context, PARM0)?;
+        if !context.machine().edicts().is_client(client) {
+            return Err(BuiltinError::from(RuntimeError::ParmNotClient));
+        }
+        let _text = self.engine.read_parm_string(context, PARM1)?;
+        Ok(())
+    }
+
+    /// `localcmd(s)` (BUILTIN-11.5): append `s` (no NUL) to the command buffer; an overflow is
+    /// a console message and `s` is dropped, no error.
+    fn b_localcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        // The overflow is silent (BUILTIN-11.5): the text is dropped and the call succeeds.
+        self.engine.append_command(&text).or(Ok(()))
+    }
+
+    /// `changelevel(s)` (BUILTIN-11.6): once per map; records it and appends `changelevel <s>`
+    /// and a newline to the command buffer.
+    fn b_changelevel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // BUILTIN-2.9: once a changelevel was issued it reads no string, so no string check.
+        if self.engine.changelevel_issued {
+            return Ok(());
+        }
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        self.engine.changelevel_issued = true;
+        let mut command = b"changelevel ".to_vec();
+        command.extend_from_slice(&text);
+        command.push(b'\n');
+        // As localcmd, an overflow drops the command silently (BUILTIN-11.5).
+        self.engine.append_command(&command).or(Ok(()))
+    }
+
+    /// `cvar(s)` (BUILTIN-11.7): the value of setting `s`, or 0 when there is none.
+    fn b_cvar(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name_bytes = self.engine.read_parm_string(context, PARM0)?;
+        let name = String::from_utf8_lossy(&name_bytes).into_owned();
+        let value = self.engine.cvars.text(&name).map_or(0.0, math::q_atof);
+        write_return_float(context, value)
+    }
+
+    /// `cvar_set(var, val)` (BUILTIN-11.8): set the setting; an unknown name is a console
+    /// message and changes nothing.
+    fn b_cvar_set(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let var_bytes = self.engine.read_parm_string(context, PARM0)?;
+        let val_bytes = self.engine.read_parm_string(context, PARM1)?;
+        let var = String::from_utf8_lossy(&var_bytes).into_owned();
+        let val = String::from_utf8_lossy(&val_bytes).into_owned();
+        // An unknown name is a console message, not an error (BUILTIN-11.8).
+        let _existed = self.engine.cvars.set(&var, &val);
+        Ok(())
+    }
+
+    /// The extension builtin `number` under vkQuake's profile, when the mock ports it
+    /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
+    /// `globalstat` (233) only choose what a client's stats send, so they read their last
+    /// parameter, `globalstat`'s a string, and keep nothing (BUILTIN-18.5). `print` (339) only
+    /// writes to the console, so it reads its strings (BUILTIN-18.13).
+    fn vkquake_extension(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), BuiltinError>> {
+        match number {
+            8 => Some(self.b_vk_sound(context)),
+            48 => Some(self.b_vk_particle(context)),
+            60 => Some(Self::b_unary(context, vkstrings::sin)),
+            69 => Some(self.b_vk_makestatic(context)),
+            74 => Some(self.b_vk_ambientsound(context)),
+            82 => Some(self.b_multicast(context)),
+            90 => Some(self.b_tracebox(context)),
+            80 => Some(self.b_infokey(context)),
+            81 => Some(self.b_stof(context)),
+            93 => Some(self.b_registercvar(context)),
+            94 => Some(Self::b_extreme(context, Extreme::Min)),
+            95 => Some(Self::b_extreme(context, Extreme::Max)),
+            96 => Some(Self::b_bound(context)),
+            97 => Some(Self::b_binary(context, vkstrings::pow)),
+            99 => Some(self.b_checkextension(context)),
+            110 => Some(self.b_fopen(context)),
+            111 => Some(self.b_fclose(context)),
+            112 => Some(self.b_fgets(context)),
+            113 => Some(self.b_fputs(context)),
+            114 => Some(self.b_strlen(context)),
+            115 => Some(self.b_strcat(context)),
+            116 => Some(self.b_substring(context)),
+            118 => Some(self.b_strzone(context)),
+            119 => Some(self.b_strunzone(context)),
+            213 => Some(self.b_forceinfokey(context)),
+            440 => Some(self.b_clientcommand(context)),
+            453 => Some(self.b_dropclient(context)),
+            513 => Some(write_return_vector(
+                context,
+                [0.0; qc_types::PROGS_VECTOR_SLOTS],
+            )),
+            221 => Some(self.b_strstrofs(context)),
+            222 => Some(self.b_str2chr(context)),
+            223 => Some(self.b_chr2str(context)),
+            225 => Some(self.b_strpad(context)),
+            224 => Some(self.b_strconv(context)),
+            228 => Some(self.b_strncmp(context, Case::Upper)),
+            229 | 230 => Some(self.b_strncmp(context, Case::Lower)),
+            339 => Some(self.engine.joined_string(context, PARM0).map(|_| ())),
+            441 | 514 => Some(self.b_tokenize(context)),
+            442 => Some(self.b_argv(context)),
+            448 => Some(self.b_cvar_string(context)),
+            479 => Some(self.b_tokenizebyseparator(context)),
+            515 => Some(self.b_argv_index(context, Edge::Start)),
+            516 => Some(self.b_argv_index(context, Edge::End)),
+            455 => Some(self.b_clienttype(context)),
+            460 => Some(self.b_buf_create(context)),
+            461 => Some(self.b_buf_del(context)),
+            462 => Some(self.b_buf_getsize(context)),
+            466 => Some(self.b_bufstr_get(context)),
+            468 => Some(self.b_bufstr_add(context)),
+            478 => Some(self.b_strftime(context)),
+            480 => Some(self.b_strcase(context, Case::Lower)),
+            481 => Some(self.b_strcase(context, Case::Upper)),
+            512 => Some(Self::b_num_for_edict(context)),
+            627 => Some(self.b_sprintf(context)),
+            232 => Some(read_parm(context, 2).map(|_| ())),
+            245 => Some(Self::b_binary(context, vkstrings::modulo)),
+            353 => Some(Self::b_wasfreed(context)),
+            484 => Some(self.b_strreplace(context)),
+            503 => Some(self.b_whichpack(context)),
+            510 => Some(self.b_string_map(context, vkstrings::uri_escape)),
+            511 => Some(self.b_string_map(context, vkstrings::uri_unescape)),
+            233 => Some(self.engine.read_parm_string(context, PARM2).map(|_| ())),
+            _ => None,
+        }
+    }
+
+    /// `registercvar(name, value)`, vkQuake's `PF_registercvar` (BUILTIN-18.6): the value it
+    /// gives a new setting is `name` again when the call has a second argument, as its
+    /// `G_STRING (OFS_PARM0)` reads it, and empty when it has none.
+    fn b_registercvar(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM0)?;
+        let value = if context.machine().argc() > 1 {
+            self.engine.read_parm_string(context, PARM0)?
+        } else {
+            Vec::new()
+        };
+        self.engine.cvars.create(
+            &String::from_utf8_lossy(&name),
+            &String::from_utf8_lossy(&value),
+        );
+        Ok(())
+    }
+
+    /// `strftime(uselocaltime, format, ...)`, vkQuake's `PF_strftime` at the mock's instant
+    /// (BUILTIN-18.7): a new engine string holding `format` written out.
+    fn b_strftime(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let format = self.engine.read_parm_string(context, PARM1)?;
+        let value = self.engine.strings.make(strftime::strftime(&format));
+        write_return_string(context, value)
+    }
+
+    /// `sprintf(format, ...)`, vkQuake's `PF_sprintf` (BUILTIN-18.8): a new engine string
+    /// holding `format` written out with the arguments after it.
+    fn b_sprintf(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let format = self.engine.read_parm_string(context, PARM0)?;
+        let text = {
+            let mut args = ParmArgs {
+                context: &mut *context,
+                engine: &self.engine,
+            };
+            printf::sprintf(&format, 1, &mut args)?
+        };
+        let value = self.engine.strings.make(text);
+        write_return_string(context, value)
+    }
+
+    /// `infokey(e, key)`, vkQuake's `PF_infokey_s` (BUILTIN-18.30): the world's `*version`, an
+    /// active client's fixed keys, and 0 for any other.
+    fn b_infokey(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let ent = read_parm_edictnum(context, PARM0)?.index();
+        let key = self.engine.read_parm_string(context, PARM1)?;
+        let active = ent
+            .checked_sub(1)
+            .is_some_and(|slot| self.engine.clients_active.get(slot) == Some(&true));
+        let client = self
+            .engine
+            .clients
+            .get(ClientSlot::new(ent.saturating_sub(1)));
+        let colors = client.colors();
+        let text: Option<Vec<u8>> = if ent == 0 {
+            (cstr(&key) == b"*version").then(|| b"vkQuake 1.37.1".to_vec())
+        } else if active {
+            match cstr(&key) {
+                b"ip" => Some(b"LOCAL".to_vec()),
+                b"ping" => Some(b"0.000000".to_vec()),
+                b"protocol" => Some(b"rmq999".to_vec()),
+                b"name" => Some(client.name().to_vec()),
+                b"topcolor" => Some(format!("{}", colors >> 4).into_bytes()),
+                b"bottomcolor" => Some(format!("{}", colors & 15).into_bytes()),
+                b"team" => Some(format!("t{}", (colors & 15).saturating_add(1)).into_bytes()),
+                b"*VIP" | b"*spectator" => Some(Vec::new()),
+                b"csqcactive" => Some(b"0".to_vec()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let value = match text {
+            Some(text) => self.engine.strings.make(text),
+            None => 0,
+        };
+        write_return_string(context, value)
+    }
+
+    /// `cvar_string(name)`, vkQuake's `PF_cvar_string` (BUILTIN-18.11): a new string holding
+    /// the setting's text, the game's directory for `game`, and 0 for any other name.
+    fn b_cvar_string(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM0)?;
+        let name = String::from_utf8_lossy(&name);
+        let text = match self.engine.cvars.text(&name) {
+            Some(text) => Some(text.as_bytes().to_vec()),
+            None if name == "game" => Some(b"id1".to_vec()),
+            None => None,
+        };
+        let value = match text {
+            Some(mut text) => {
+                text.truncate(STRINGTEMP_TEXT);
+                self.engine.strings.make(text)
+            }
+            None => 0,
+        };
+        write_return_string(context, value)
+    }
+
+    /// `min(a, b, ...)` and `max(a, b, ...)`, vkQuake's `PF_min` and `PF_max` (BUILTIN-18.15):
+    /// the first argument, replaced by each later one the call passed that is below it (above
+    /// it), so a NaN is replaced only when it comes first.
+    fn b_extreme(context: &mut Context<'_, '_>, extreme: Extreme) -> Result<(), BuiltinError> {
+        let mut r = read_parm_float(context, PARM0)?;
+        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
+        for n in 1..argc {
+            let v = read_parm_float(context, n)?;
+            let replace = match extreme {
+                Extreme::Min => r > v,
+                Extreme::Max => r < v,
+            };
+            if replace {
+                r = v;
+            }
+        }
+        write_return_float(context, r)
+    }
+
+    /// `bound(min, value, max)`, vkQuake's `PF_bound` (BUILTIN-18.15): `value` lowered to
+    /// `max`, then raised to `min`.
+    fn b_bound(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let low = read_parm_float(context, PARM0)?;
+        let mut value = read_parm_float(context, PARM1)?;
+        let high = read_parm_float(context, PARM2)?;
+        if value > high {
+            value = high;
+        }
+        if value < low {
+            value = low;
+        }
+        write_return_float(context, value)
+    }
+
+    /// `strtolower(s)` and `strtoupper(s)`, vkQuake's `PF_strtolower` and `PF_strtoupper`
+    /// (BUILTIN-18.16): a new string of `s` with its ASCII letters in that case, cut to 1023
+    /// bytes.
+    fn b_strcase(&mut self, context: &mut Context<'_, '_>, case: Case) -> Result<(), BuiltinError> {
+        let mut text = self.engine.read_parm_string(context, PARM0)?;
+        text.truncate(STRINGTEMP_TEXT);
+        match case {
+            Case::Lower => text.make_ascii_lowercase(),
+            Case::Upper => text.make_ascii_uppercase(),
+        }
+        let value = self.engine.strings.make(text);
+        write_return_string(context, value)
+    }
+
+    /// `strconv(ccase, redalpha, rednum, s, ...)`, vkQuake's `PF_strconv` (BUILTIN-18.17): a new
+    /// string of the strings from the fourth argument on, joined, converted byte by byte.
+    fn b_strconv(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let ccase = read_parm_int(context, PARM0)?;
+        let redalpha = read_parm_int(context, PARM1)?;
+        let rednum = read_parm_int(context, PARM2)?;
+        let text = self.engine.joined_string(context, PARM3)?;
+        let value = self
+            .engine
+            .strings
+            .make(strconv::strconv(ccase, redalpha, rednum, &text));
+        write_return_string(context, value)
+    }
+
+    /// `clienttype(e)`, vkQuake's `PF_clienttype` (BUILTIN-18.20): 3 for no client slot, 1 for
+    /// an active client, every one of the mock's being a real one, 0 for an empty slot.
+    fn b_clienttype(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?.index();
+        let value = match number.checked_sub(1) {
+            Some(slot) if slot < self.engine.clients_active.len() => {
+                if self.engine.clients_active.get(slot) == Some(&true) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Some(_) | None => CLIENTTYPE_NONE,
+        };
+        write_return_float(context, value)
+    }
+
+    /// `strlen(s)`, vkQuake's `PF_strlen` (BUILTIN-18.21): `s`'s length in bytes.
+    fn b_strlen(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "BUILTIN-18.21: C's (float) of a size_t rounds to nearest, as this does"
+        )]
+        let value = len as f32;
+        write_return_float(context, value)
+    }
+
+    /// `strcat(s, ...)`, vkQuake's `PF_strcat` (BUILTIN-18.21): the strings joined with
+    /// `q_strlcat` into 1024 bytes, stopping at the first that does not fit.
+    fn b_strcat(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let mut out = Vec::new();
+        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
+        for n in 0..argc {
+            let part = self.engine.read_parm_string(context, n)?;
+            let part = part.split(|&b| b == 0).next().unwrap_or_default();
+            out.extend_from_slice(part);
+            if out.len() >= STRINGTEMP_LENGTH {
+                out.truncate(STRINGTEMP_TEXT);
+                break;
+            }
+        }
+        let value = self.engine.strings.make(out);
+        write_return_string(context, value)
+    }
+
+    /// `substring(s, start, length)`, vkQuake's `PF_substring` (BUILTIN-18.21).
+    fn b_substring(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let text = text.split(|&b| b == 0).next().unwrap_or_default().to_vec();
+        let mut start = read_parm_int(context, PARM1)?;
+        let mut length = read_parm_int(context, PARM2)?;
+        let slen = i32::try_from(text.len()).unwrap_or(i32::MAX);
+        if start < 0 {
+            start = slen.wrapping_add(start);
+        }
+        if length < 0 {
+            length = slen
+                .wrapping_sub(start)
+                .wrapping_add(length.wrapping_add(1));
+        }
+        start = start.max(0);
+        let piece = if start >= slen || length <= 0 {
+            Vec::new()
+        } else {
+            let rest = slen.wrapping_sub(start);
+            let take = length.min(rest).min(STRINGTEMP_TEXT_I32);
+            let from = usize::try_from(start).unwrap_or(0);
+            let to = from.saturating_add(usize::try_from(take).unwrap_or(0));
+            text.get(from..to).unwrap_or_default().to_vec()
+        };
+        let value = self.engine.strings.make(piece);
+        write_return_string(context, value)
+    }
+
+    /// `strncmp(a, b, len, aofs, bofs)`, vkQuake's `PF_strncmp`, and with `Case::Lower`
+    /// `strcasecmp` and `strncasecmp`, its `PF_strncasecmp` (BUILTIN-18.22).
+    fn b_strncmp(&mut self, context: &mut Context<'_, '_>, case: Case) -> Result<(), BuiltinError> {
+        let a = self.engine.read_parm_string(context, PARM0)?;
+        let b = self.engine.read_parm_string(context, PARM1)?;
+        let a = c_str(&a);
+        let b = c_str(&b);
+        let argc = context.machine().argc();
+        let (a, n) = if argc > 2 {
+            let len = read_parm_int(context, PARM2)?;
+            let aofs = if argc > usize::from(PARM3) {
+                read_parm_int(context, PARM3)?
+            } else {
+                0
+            };
+            let alen = i32::try_from(a.len()).unwrap_or(i32::MAX);
+            let aofs = if aofs < 0 || (aofs != 0 && aofs > alen) {
+                alen
+            } else {
+                aofs
+            };
+            let from = usize::try_from(aofs).unwrap_or(0);
+            // `(size_t) len`: a negative length is past any string.
+            (a.get(from..).unwrap_or_default(), usize::try_from(len).ok())
+        } else {
+            (a, None)
+        };
+        let result = match case {
+            Case::Upper => cstring::strncmp(a, b, n),
+            Case::Lower => cstring::strncasecmp(a, b, n),
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "BUILTIN-18.22: a byte difference is small enough for a float"
+        )]
+        let value = result as f32;
+        write_return_float(context, value)
+    }
+
+    /// `strstrofs(s, sub, firstofs)`, vkQuake's `PF_strstrofs` (BUILTIN-18.22).
+    fn b_strstrofs(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let needle = self.engine.read_parm_string(context, PARM1)?;
+        let (text, needle) = (c_str(&text), c_str(&needle));
+        let first = if context.machine().argc() > 2 {
+            read_parm_int(context, PARM2)?
+        } else {
+            0
+        };
+        let len = i32::try_from(text.len()).unwrap_or(i32::MAX);
+        let found = if first != 0 && (first < 0 || first > len) {
+            None
+        } else {
+            let from = usize::try_from(first).unwrap_or(0);
+            cstring::strstr(text.get(from..).unwrap_or_default(), needle)
+                .map(|at| at.saturating_add(from))
+        };
+        let value = found
+            .and_then(|at| u16::try_from(at).ok())
+            .map_or(-1.0, f32::from);
+        write_return_float(context, value)
+    }
+
+    /// `num_for_edict(e)`, vkQuake's `PF_num_for_edict` (BUILTIN-18.18): `e`'s number.
+    fn b_num_for_edict(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        let value = u16::try_from(number.index()).map_or(f32::MAX, f32::from);
+        write_return_float(context, value)
+    }
+
+    /// `stof(s)`, vkQuake's `PF_stof` (BUILTIN-18.25): C's `atof` of `s`, as a float.
+    fn b_stof(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "BUILTIN-18.25: G_FLOAT of a double rounds it to the nearest float, as here"
+        )]
+        let value = atof::atof(&text) as f32;
+        write_return_float(context, value)
+    }
+
+    /// `checkextension(name)`, vkQuake's `PF_checkextension` (BUILTIN-18.14): 1 for a name of
+    /// [`VKQUAKE_EXTENSIONS`] whose `pr_ext_NAME` setting, made with 1 if missing, is not 0.
+    fn b_checkextension(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM0)?;
+        let name = String::from_utf8_lossy(&name);
+        let found = if VKQUAKE_EXTENSIONS.contains(&name.as_ref()) {
+            let setting = format!("pr_ext_{}", name.to_ascii_lowercase());
+            self.engine.cvars.create(&setting, "1");
+            self.engine.cvars.text(&setting).map_or(0.0, math::q_atof) != 0.0
+        } else {
+            false
+        };
+        write_return_float(context, if found { 1.0 } else { 0.0 })
+    }
+
+    /// `tokenize(s)` (#441) and `tokenize_console(s)` (#514), vkQuake's `PF_Tokenize` and
+    /// `PF_tokenize_console`, both `tokenizeqc` (BUILTIN-18.23): the word count.
+    fn b_tokenize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let count = self.engine.tokens.tokenize(&text);
+        write_return_float(context, f32_of_count(count))
+    }
+
+    /// `tokenizebyseparator(s, separator, ...)` (#479), vkQuake's `PF_tokenizebyseparator`
+    /// (BUILTIN-18.24): the separators are the arguments after `s`, at most seven.
+    fn b_tokenizebyseparator(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let given = context.machine().argc().saturating_sub(1);
+        let mut separators = Vec::new();
+        for n in 1..=given.min(MAX_SEPARATORS) {
+            let n = u16::try_from(n).unwrap_or(u16::MAX);
+            let sep = self.engine.read_parm_string(context, n)?;
+            separators.push(c_str(&sep).to_vec());
+        }
+        let count = self.engine.tokens.split(c_str(&text), &separators);
+        write_return_float(context, f32_of_count(count))
+    }
+
+    /// `argv(n)` (#442), vkQuake's `PF_ArgV` (BUILTIN-18.23): a temporary string of token
+    /// `n`, or the null string 0.
+    fn b_argv(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let index = TokenIndex::new(read_parm_int(context, PARM0)?);
+        match self.engine.tokens.argv(index) {
+            Some(text) => {
+                let value = self.engine.strings.make(text);
+                write_return_string(context, value)
+            }
+            None => write_return_string(context, 0),
+        }
+    }
+
+    /// `argv_start_index(n)` (#515) and `argv_end_index(n)` (#516), vkQuake's
+    /// `PF_argv_start_index` and `PF_argv_end_index` (BUILTIN-18.23): the byte, or -1.
+    fn b_argv_index(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        edge: Edge,
+    ) -> Result<(), BuiltinError> {
+        let index = TokenIndex::new(read_parm_int(context, PARM0)?);
+        let at = match edge {
+            Edge::Start => self.engine.tokens.start(index),
+            Edge::End => self.engine.tokens.end(index),
+        };
+        let at = i32::try_from(at).unwrap_or(i32::MAX);
+        write_return_float(context, int_to_float(at))
+    }
+
+    /// `fopen(name, mode)`, vkQuake's `PF_fopen` (BUILTIN-18.36): `name` through `G_STRING`
+    /// and the mode through `(int)`, then the handle, or -1.
+    fn b_fopen(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM0)?;
+        let mode = read_parm_int(context, PARM1)?;
+        let handle = self.engine.files.open(cstr(&name), mode);
+        write_return_float(context, handle)
+    }
+
+    /// `fgets(handle)`, vkQuake's `PF_fgets` (BUILTIN-18.37): the next line as a new string, or
+    /// 0.
+    fn b_fgets(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let handle = read_parm_float(context, PARM0)?;
+        let value = match self.engine.files.gets(handle) {
+            Some(line) => self.engine.strings.make(line),
+            None => 0,
+        };
+        write_return_string(context, value)
+    }
+
+    /// `fputs(handle, s, ...)`, vkQuake's `PF_fputs` (BUILTIN-18.37): the strings from the
+    /// second joined (`PF_VarString (1)`), each checked, then written.
+    fn b_fputs(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let handle = read_parm_float(context, PARM0)?;
+        let text = self.engine.joined_string(context, PARM1)?;
+        self.engine.files.puts(handle, cstr(&text));
+        Ok(())
+    }
+
+    /// `fclose(handle)`, vkQuake's `PF_fclose` (BUILTIN-18.37).
+    fn b_fclose(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let handle = read_parm_float(context, PARM0)?;
+        self.engine.files.close(handle);
+        Ok(())
+    }
+
+    /// `whichpack(name)`, vkQuake's `PF_whichpack` (BUILTIN-18.38): the game directory of a
+    /// file that exists, as a new string, or 0.
+    fn b_whichpack(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let name = self.engine.read_parm_string(context, PARM0)?;
+        let value = match self.engine.files.which_pack(cstr(&name)) {
+            Some(dir) => self.engine.strings.make(dir.to_vec()),
+            None => 0,
+        };
+        write_return_string(context, value)
+    }
+
+    /// `strzone(s, ...)`, vkQuake's `PF_strzone` (BUILTIN-18.9): every argument's text joined,
+    /// in a new string `strunzone` may free.
+    fn b_strzone(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let mut text = Vec::new();
+        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
+        for n in 0..argc {
+            text.extend(self.engine.read_parm_string(context, n)?);
+        }
+        let value = self.engine.strings.zone(text);
+        write_return_string(context, value)
+    }
+
+    /// `strunzone(s)`, vkQuake's `PF_strunzone` (BUILTIN-18.9): `s` is read as a string, then
+    /// freed when `strzone` made it; 0 and any other string change nothing.
+    fn b_strunzone(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _text = self.engine.read_parm_string(context, PARM0)?;
+        let value = read_parm_raw(context, PARM0)?;
+        if value != 0 {
+            let _freed = self.engine.strings.unzone(value);
+        }
+        Ok(())
+    }
+
+    /// `forceinfokey(player, key, value)`, vkQuake's `PF_sv_forceinfokey` and `SV_UpdateInfo`
+    /// (BUILTIN-18.29): the player through `G_EDICTNUM`, then the two strings; on the world a
+    /// serverinfo cvar is set as `cvar_set` sets it.
+    fn b_forceinfokey(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let edict = read_parm_edictnum(context, PARM0)?;
+        let key = self.engine.read_parm_string(context, PARM1)?;
+        let value = self.engine.read_parm_string(context, PARM2)?;
+        let key = cstr(&key);
+        let value = cstr(&value);
+        let maxclients = self.engine.clients_active.len();
+        match edict.index() {
+            0 => {
+                let name = String::from_utf8_lossy(key);
+                if VKQUAKE_SERVERINFO_CVARS.contains(&name.as_ref()) {
+                    let _existed = self
+                        .engine
+                        .cvars
+                        .set(&name, &String::from_utf8_lossy(value));
+                }
+                Ok(())
+            }
+            number if number <= maxclients => self.update_info(context, edict, key, value),
+            _ => Ok(()),
+        }
+    }
+
+    /// A float builtin of one argument: `sin` (BUILTIN-18.31).
+    fn b_unary(context: &mut Context<'_, '_>, f: impl Fn(f32) -> f32) -> Result<(), BuiltinError> {
+        let value = read_parm_float(context, PARM0)?;
+        write_return_float(context, f(value))
+    }
+
+    /// A float builtin of two arguments: `pow` and `mod` (BUILTIN-18.31).
+    fn b_binary(
+        context: &mut Context<'_, '_>,
+        f: impl Fn(f32, f32) -> f32,
+    ) -> Result<(), BuiltinError> {
+        let a = read_parm_float(context, PARM0)?;
+        let b = read_parm_float(context, PARM1)?;
+        write_return_float(context, f(a, b))
+    }
+
+    /// `str2chr(s, ofs)`, vkQuake's `PF_str2chr` (BUILTIN-18.32): `ofs` is read only when the
+    /// call passed it, else 0.
+    fn b_str2chr(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let ofs = if context.machine().argc() > 1 {
+            read_parm_int(context, PARM1)?
+        } else {
+            0
+        };
+        write_return_float(context, vkstrings::str2chr(cstr(&text), ofs))
+    }
+
+    /// `chr2str(c, ...)`, vkQuake's `PF_chr2str` (BUILTIN-18.32): each argument the call
+    /// passed, read as C's `(unsigned int)` of its float.
+    fn b_chr2str(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
+        let mut codes = Vec::new();
+        for n in 0..argc {
+            codes.push(vkstrings::float_to_unsigned(read_parm_float(context, n)?));
+        }
+        let value = self.engine.strings.make(vkstrings::chr2str(&codes));
+        write_return_string(context, value)
+    }
+
+    /// `strpad(pad, s, ...)`, vkQuake's `PF_strpad` (BUILTIN-18.33): the strings from the
+    /// second joined, as `PF_VarString (1)` joins them.
+    fn b_strpad(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let pad = read_parm_int(context, PARM0)?;
+        let text = self.engine.joined_string(context, PARM1)?;
+        let value = self
+            .engine
+            .strings
+            .make(vkstrings::strpad(pad, cstr(&text)));
+        write_return_string(context, value)
+    }
+
+    /// `strreplace(search, replace, subject)`, vkQuake's `PF_strreplace` (BUILTIN-18.33).
+    fn b_strreplace(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let search = self.engine.read_parm_string(context, PARM0)?;
+        let replace = self.engine.read_parm_string(context, PARM1)?;
+        let subject = self.engine.read_parm_string(context, PARM2)?;
+        let text = vkstrings::strreplace(cstr(&search), cstr(&replace), cstr(&subject));
+        let value = self.engine.strings.make(text);
+        write_return_string(context, value)
+    }
+
+    /// A builtin making a new string of its one string argument: `uri_escape` and
+    /// `uri_unescape` (BUILTIN-18.34).
+    fn b_string_map(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        f: impl Fn(&[u8]) -> Vec<u8>,
+    ) -> Result<(), BuiltinError> {
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let value = self.engine.strings.make(f(cstr(&text)));
+        write_return_string(context, value)
+    }
+
+    /// `buf_create(type)`, vkQuake's `PF_buf_create` (BUILTIN-18.39): the type `string` when
+    /// the call passed none.
+    fn b_buf_create(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let string_type = if context.machine().argc() > 0 {
+            self.engine.read_parm_string(context, PARM0)?
+        } else {
+            b"string".to_vec()
+        };
+        let handle = self.engine.string_buffers.create(cstr(&string_type));
+        write_return_float(context, handle)
+    }
+
+    /// `buf_del(handle)`, vkQuake's `PF_buf_del` (BUILTIN-18.39).
+    fn b_buf_del(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
+            read_parm_float(context, PARM0)? - 1.0,
+        ));
+        self.engine.string_buffers.delete(slot);
+        Ok(())
+    }
+
+    /// `buf_getsize(handle)`, vkQuake's `PF_buf_getsize` (BUILTIN-18.39): the slot through
+    /// `(int)`; a buffer not in use leaves the return value as it was.
+    fn b_buf_getsize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let slot = float_to_int(read_parm_float(context, PARM0)? - 1.0);
+        let slot = BufferSlot::new(u32::from_ne_bytes(slot.to_ne_bytes()));
+        match self.engine.string_buffers.size(slot) {
+            Some(size) => write_return_float(
+                context,
+                int_to_float(i32::try_from(size).unwrap_or(i32::MAX)),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// `bufstr_get(handle, index)`, vkQuake's `PF_bufstr_get` (BUILTIN-18.39): the string as a
+    /// new temporary string, or 0.
+    fn b_bufstr_get(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
+            read_parm_float(context, PARM0)? - 1.0,
+        ));
+        let index = StringIndex::new(vkstrings::float_to_unsigned(read_parm_float(
+            context, PARM1,
+        )?));
+        let value = match self.engine.string_buffers.get(slot, index) {
+            Some(text) => self.engine.strings.make(text),
+            None => 0,
+        };
+        write_return_string(context, value)
+    }
+
+    /// `bufstr_add(handle, s, order)`, vkQuake's `PF_bufstr_add` (BUILTIN-18.39): `s` read
+    /// first, `order` through `(int)`, true when not 0; a buffer not in use leaves the return
+    /// value as it was.
+    fn b_bufstr_add(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
+            read_parm_float(context, PARM0)? - 1.0,
+        ));
+        let text = self.engine.read_parm_string(context, PARM1)?;
+        let placement = if float_to_int(read_parm_float(context, PARM2)?) == 0 {
+            Placement::FirstHole
+        } else {
+            Placement::End
+        };
+        match self.engine.string_buffers.add(slot, cstr(&text), placement) {
+            Some(index) => write_return_float(
+                context,
+                int_to_float(i32::try_from(index).unwrap_or(i32::MAX)),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// `sound(e, chan, samp, vol, atten)`, vkQuake's `PF_sound` and `SV_StartSound`
+    /// (BUILTIN-18.41): `e` through `G_EDICT` and the sample read first; an empty sample does
+    /// nothing; a volume below 0, an attenuation outside 0 to 4 or a channel outside 0 to 255
+    /// is the host error; a sample not precached does nothing, then `e` through
+    /// `NUM_FOR_EDICT`. The message goes to each client's datagram, which the mock does not
+    /// keep.
+    fn b_vk_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let entity = read_parm_edict(context, PARM0)?;
+        let channel = read_parm_int(context, PARM1)?;
+        let sample = self.engine.read_parm_string(context, PARM2)?;
+        let volume = float_to_int(read_parm_float(context, PARM3)? * VOLUME_SCALE);
+        let atten = read_parm_float(context, PARM4)?;
+        let sample = cstr(&sample);
+        if sample.is_empty() {
+            return Ok(());
+        }
+        if volume < 0 {
+            return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
+        }
+        if atten < 0.0 || atten > MAX_ATTENUATION {
+            return Err(BuiltinError::from(FatalError::SoundAttenuation { atten }));
+        }
+        if !(0..=MAX_CHANNEL).contains(&channel) {
+            return Err(BuiltinError::from(FatalError::SoundChannel { channel }));
+        }
+        let name = String::from_utf8_lossy(sample).into_owned();
+        if self
+            .engine
+            .precache_index(Precache::Sound, &name)
+            .filter(|&i| i >= 1)
+            .is_none()
+        {
+            return Ok(());
+        }
+        if entity.index() >= context.machine().edicts().num_edicts() {
+            return Err(num_for_edict_bad());
+        }
+        Ok(())
+    }
+
+    /// `particle(o, d, color, count)`, vkQuake's `PF_particle` and `SV_StartParticle`
+    /// (BUILTIN-18.41): dropped when the datagram holds more than its size less 18, else 18
+    /// bytes, its coordinates four each.
+    fn b_vk_particle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _o = read_parm_vector(context, PARM0)?;
+        let _d = read_parm_vector(context, PARM1)?;
+        let _color = read_parm_float(context, PARM2)?;
+        let _count = read_parm_float(context, PARM3)?;
+        if self.engine.buffers.unreliable
+            > VKQUAKE_MAX_DATAGRAM.saturating_sub(VKQUAKE_PARTICLE_BYTES)
+        {
+            return Ok(());
+        }
+        self.write_bytes(MessageDest::Broadcast, VKQUAKE_PARTICLE_BYTES)
+    }
+
+    /// `ambientsound(pos, samp, vol, atten)`, vkQuake's `PF_sv_ambientsound` (BUILTIN-18.41):
+    /// a sample not precached, from entry 0, is a console message; any other is kept for the
+    /// clients that connect, not written to a signon buffer.
+    fn b_vk_ambientsound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _pos = read_parm_vector(context, PARM0)?;
+        let _samp = self.engine.read_parm_string(context, PARM1)?;
+        let _vol = read_parm_float(context, PARM2)?;
+        let _atten = read_parm_float(context, PARM3)?;
+        Ok(())
+    }
+
+    /// `makestatic(e)`, vkQuake's `PF_sv_makestatic` (BUILTIN-18.41): `e` through `G_EDICT`,
+    /// its state kept from its fields, then freed; no signon buffer is written.
+    fn b_vk_makestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let now = self.engine.clock;
+        context.machine().edicts_mut().free(number, now);
+        Ok(())
+    }
+
+    /// `multicast(org, to)`, vkQuake's `PF_multicast` and `SV_Multicast` (BUILTIN-18.40):
+    /// `msg_entity` through `NUM_FOR_EDICT`; `MULTICAST_INIT` (8) puts the multicast buffer in
+    /// the signon buffers, a new one when it does not fit; every kind then empties the
+    /// multicast buffer.
+    fn b_multicast(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _org = read_parm_vector(context, PARM0)?;
+        let to = read_parm_int(context, PARM1)?;
+        let value = read_system_global_entity(context, SysGlobal::MsgEntity)?;
+        let _number = entity_num_for(context, value)?;
+        if to == MULTICAST_INIT {
+            let bytes = self.engine.buffers.multicast;
+            self.engine
+                .reserve_signon(bytes)
+                .map_err(|Overflow| BuiltinError::from(FatalError::SignonBuffers))?;
+            self.write_bytes(MessageDest::Init, bytes)?;
+        }
+        self.engine.buffers.multicast = 0;
+        Ok(())
+    }
+
+    /// `tracebox(v1, mins, maxs, v2, nomonsters, ent)`, vkQuake's `PF_tracebox`
+    /// (BUILTIN-18.42): a start or end holding a NaN is set to 0 0 0 in its parameter, then the
+    /// mock's trace, which hits nothing (DIFF-7.1).
+    fn b_tracebox(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let mut ends = [
+            read_parm_vector(context, PARM0)?,
+            read_parm_vector(context, PARM3)?,
+        ];
+        let _mins = read_parm_vector(context, PARM1)?;
+        let _maxs = read_parm_vector(context, PARM2)?;
+        let _nomonsters = read_parm_float(context, PARM4)?;
+        let _ent = read_parm_edict(context, PARM5)?;
+        for (end, parm) in ends.iter_mut().zip([PARM0, PARM3]) {
+            if end.iter().any(|c| c.is_nan()) {
+                *end = [0.0; qc_types::PROGS_VECTOR_SLOTS];
+                write_parm_vector(context, parm, *end)?;
+            }
+        }
+        let [_v1, v2] = ends;
+        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
+        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
+        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
+        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)?;
+        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
+        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
+        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
+        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
+        let world = context
+            .machine()
+            .edicts()
+            .edict_num(0)
+            .map_err(|_| invalid_entity())?;
+        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))
+    }
+
+    /// `dropclient(e)`, vkQuake's `PF_dropclient` and `SV_DropClient (false)` (BUILTIN-18.43):
+    /// for an active client, `ClientDisconnect` runs with `self` the client, `self` is put back,
+    /// and the slot is no longer active, its name emptied.
+    fn b_dropclient(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let edict = read_parm_edictnum(context, PARM0)?;
+        if !self.engine.client_active(edict.index()) {
+            return Ok(());
+        }
+        let saved = read_system_global_entity(context, SysGlobal::SelfEntity)?;
+        let client = context
+            .machine()
+            .edicts()
+            .edict_num(i32::try_from(edict.index()).unwrap_or(0))
+            .map_err(|_| invalid_entity())?;
+        write_system_global(context, SysGlobal::SelfEntity, Slot::from(client))?;
+        let disconnect = read_system_global(context, SysGlobal::Clientdisconnect)?.as_i32();
+        context
+            .execute_program(self, disconnect)
+            .map_err(BuiltinError::Nested)?;
+        write_system_global(context, SysGlobal::SelfEntity, Slot::from_i32(saved))?;
+        let slot = edict.index().saturating_sub(1);
+        if let Some(active) = self.engine.clients_active.get_mut(slot) {
+            *active = false;
+        }
+        self.engine
+            .clients
+            .get_mut(ClientSlot::new(slot))
+            .clear_name();
+        Ok(())
+    }
+
+    /// `wasfreed(e)`, vkQuake's `PF_WasFreed` (BUILTIN-18.35): `e` through `G_EDICT`, then 1
+    /// when it is free and 0 when not.
+    fn b_wasfreed(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let edict = read_parm_edict(context, PARM0)?;
+        let free = context.machine().edicts().is_free(edict) == Some(true);
+        write_return_float(context, if free { 1.0 } else { 0.0 })
+    }
+
+    /// `SV_UpdateInfo` of player `edict`'s userinfo (BUILTIN-18.27): a changed value is set and
+    /// decoded, its `team` and, for a new name, its `netname` written to the edict.
+    fn update_info(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        edict: EdictNumber,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), BuiltinError> {
+        let slot = edict.index().saturating_sub(1);
+        let Some(decoded) = self
+            .engine
+            .clients
+            .get_mut(ClientSlot::new(slot))
+            .update(key, value)
+        else {
+            return Ok(());
+        };
+        write_field_float(context, edict, SysField::Team, decoded.team)?;
+        if let Some(name) = decoded.netname {
+            let netname = self.engine.strings.make(name);
+            write_field_int(context, edict, SysField::Netname, netname)?;
+        }
+        Ok(())
+    }
+
+    /// `clientcommand(e, s)`, vkQuake's `PF_clientcommand` (BUILTIN-18.28): `e` through
+    /// `G_EDICT` and `NUM_FOR_EDICT`, then `s` run as an active client's command by
+    /// `Cmd_ExecuteString (s, src_client)`; nothing for an edict that is no active client.
+    fn b_clientcommand(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let edict = read_parm_edictnum(context, PARM0)?;
+        let text = self.engine.read_parm_string(context, PARM1)?;
+        if !self.engine.client_active(edict.index()) {
+            return Ok(());
+        }
+        match ClientCommand::parse(cstr(&text)) {
+            ClientCommand::Setinfo { key, value } => self.update_info(context, edict, &key, &value),
+            ClientCommand::Nothing => Ok(()),
+        }
+    }
+
+    /// `sound(e, chan, samp, vol, atten)` (BUILTIN-12.1 to BUILTIN-12.3).
+    fn b_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let chan = read_parm_int(context, PARM1)?;
+        let vol_f = read_parm_float(context, PARM3)?;
+        let atten = read_parm_float(context, PARM4)?;
+        let volume = float_to_int(vol_f * VOLUME_SCALE);
+        // BUILTIN-12.1: volume, attenuation, channel checked in that order; NaN atten passes.
+        if !(0..=255).contains(&volume) {
+            return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
+        }
+        if atten < 0.0 || atten > MAX_ATTENUATION {
+            return Err(BuiltinError::from(FatalError::SoundAttenuation { atten }));
+        }
+        if !(0..=7).contains(&chan) {
+            return Err(BuiltinError::from(FatalError::SoundChannel {
+                channel: chan,
+            }));
+        }
+        // BUILTIN-12.2: drop silently when the datagram is nearly full.
+        if self.engine.buffers.unreliable
+            > LIMIT_MAX_DATAGRAM.saturating_sub(BUILTIN_DATAGRAM_SLACK)
+        {
+            return Ok(());
+        }
+        let samp = self.engine.read_parm_string(context, PARM2)?;
+        let name = String::from_utf8_lossy(&samp).into_owned();
+        // BUILTIN-12.2: not precached (from entry 1) is a console message, then return.
+        if self
+            .engine
+            .precache_index(Precache::Sound, &name)
+            .filter(|&i| i >= 1)
+            .is_none()
+        {
+            return Ok(());
+        }
+        // BUILTIN-12.2: e goes through NUM_FOR_EDICT after these checks.
+        let _e = read_parm_edictnum(context, PARM0)?;
+        // BUILTIN-12.3: the message size varies with the flags; use the maximum, since a flag
+        // is set only when the value differs from the default, which does not change the
+        // overflow behaviour QuakeC observes for a buffer this far from full.
+        let bytes = BUILTIN_SOUND_MAX_BYTES.saturating_sub(sound_flag_savings(volume, atten));
+        self.write_bytes(MessageDest::Broadcast, bytes)
+    }
+
+    /// `ambientsound(pos, samp, vol, atten)` (BUILTIN-12.4): to the signon buffer; a name not
+    /// precached is a console message.
+    fn b_ambientsound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _pos = read_parm_vector(context, PARM0)?;
+        let samp = self.engine.read_parm_string(context, PARM1)?;
+        let _vol = read_parm_float(context, PARM2)?;
+        let _atten = read_parm_float(context, PARM3)?;
+        let name = String::from_utf8_lossy(&samp).into_owned();
+        if self.engine.precache_index(Precache::Sound, &name).is_none() {
+            return Ok(());
+        }
+        self.write_bytes(MessageDest::Init, BUILTIN_AMBIENTSOUND_BYTES)
+    }
+
+    /// `particle(o, d, color, count)` (BUILTIN-12.5): to the unreliable datagram; dropped when
+    /// nearly full.
+    fn b_particle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _o = read_parm_vector(context, PARM0)?;
+        let _d = read_parm_vector(context, PARM1)?;
+        let _color = read_parm_int(context, PARM2)?;
+        let _count = read_parm_int(context, PARM3)?;
+        if self.engine.buffers.unreliable
+            > LIMIT_MAX_DATAGRAM.saturating_sub(BUILTIN_DATAGRAM_SLACK)
+        {
+            return Ok(());
+        }
+        self.write_bytes(MessageDest::Broadcast, BUILTIN_PARTICLE_BYTES)
+    }
+
+    /// `lightstyle(style, value)` (BUILTIN-12.6, BUILTIN-12.7): store the style; a number
+    /// outside 0 to 63, or outside the room the mock was given (LIMIT-6.4), is `invalid
+    /// lightstyle`.
+    fn b_lightstyle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let style = read_parm_int(context, PARM0)?;
+        let value = self.engine.read_parm_string(context, PARM1)?;
+        // BUILTIN-12.6: fail before storing anything for a style outside the array.
+        let index = usize::try_from(style)
+            .ok()
+            .filter(|&n| n < self.engine.lightstyles.len())
+            .ok_or_else(|| BuiltinError::from(RuntimeError::InvalidLightstyle))?;
+        // BUILTIN-12.7: when active, also send svc_lightstyle to clients, not kept (DIFF-6.5).
+        self.engine.set_lightstyle(index, &value);
+        Ok(())
+    }
+
+    /// `makestatic(e)` (BUILTIN-12.8): append to the signon buffer, then free `e`.
+    fn b_makestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edictnum(context, PARM0)?;
+        // BUILTIN-12.8, BUILTIN-2.9: the model text is read here (invalid string if bad);
+        // 0 for an empty model, the fatal error when not precached.
+        let model_value = read_field(context, number, SysField::Model)?.as_i32();
+        let model_text = self.engine.resolve_string(context, model_value)?;
+        let name = String::from_utf8_lossy(&model_text).into_owned();
+        let _index = if name.is_empty() {
+            0
+        } else {
+            self.engine
+                .precache_index(Precache::Model, &name)
+                .ok_or_else(|| BuiltinError::from(FatalError::ModelNotPrecached { name }))?
+        };
+        self.write_bytes(MessageDest::Init, BUILTIN_MAKESTATIC_BYTES)?;
+        // BUILTIN-12.8: then frees e (EDICT-7.5).
+        let now = self.engine.clock;
+        context.machine().edicts_mut().free(number, now);
+        Ok(())
+    }
+
+    /// Resolves the `Write*` destination `to` (BUILTIN-13.1): a bad destination or a non-client
+    /// `MSG_ONE` is a runtime error.
+    fn write_dest(&mut self, context: &mut Context<'_, '_>) -> Result<MessageDest, BuiltinError> {
+        let to = read_parm_int(context, PARM0)?;
+        match to {
+            0 => Ok(MessageDest::Broadcast),
+            1 => {
+                let value = read_system_global_entity(context, SysGlobal::MsgEntity)?;
+                let number = entity_num_for(context, value)?;
+                if !context.machine().edicts().is_client(number) {
+                    return Err(BuiltinError::from(RuntimeError::WriteDestNotClient));
+                }
+                Ok(MessageDest::One)
+            }
+            2 => Ok(MessageDest::All),
+            3 => Ok(MessageDest::Init),
+            4 | 5 if self.engine.profile == EngineProfile::VkQuake => Ok(MessageDest::Multicast),
+            _ => Err(BuiltinError::from(RuntimeError::WriteDestBad)),
+        }
+    }
+
+    /// Appends `len` bytes of a `Write*` message to the destination, failing on overflow.
+    fn write_bytes(&mut self, dest: MessageDest, len: usize) -> Result<(), BuiltinError> {
+        self.engine
+            .append_message(dest, len)
+            .map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
+    }
+
+    /// `WriteByte`, `WriteChar`, `WriteShort`, `WriteLong`, `WriteCoord` and `WriteAngle`
+    /// (BUILTIN-13.1, BUILTIN-13.2): the destination, then the value, then `len` bytes.
+    fn b_write(&mut self, context: &mut Context<'_, '_>, len: usize) -> Result<(), BuiltinError> {
+        let dest = self.write_dest(context)?;
+        let _value = read_parm(context, 1)?;
+        self.write_bytes(dest, len)
+    }
+
+    /// `WriteString(to, s)` (BUILTIN-13.2, BUILTIN-2.10): the destination is read before the
+    /// string, so a bad destination and a bad string give the destination's error.
+    fn b_write_string(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let dest = self.write_dest(context)?;
+        let text = self.engine.read_parm_string(context, PARM1)?;
+        // RRE-1.9: `MSG_WriteString (WriteDest(), LOC_GetString (G_STRING (OFS_PARM1)))`.
+        let text = if self.engine.localization.is_empty() {
+            text
+        } else {
+            self.engine.localization.loc_get_string(&text).to_vec()
+        };
+        self.write_bytes(dest, text.len().saturating_add(1))
+    }
+
+    /// `WriteEntity(to, e)` (BUILTIN-13.2, BUILTIN-2.10): the destination first, then `e`
+    /// through `NUM_FOR_EDICT`.
+    fn b_write_entity(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let dest = self.write_dest(context)?;
+        let value = read_parm_raw(context, PARM1)?;
+        let _number = entity_num_for(context, value)?;
+        self.write_bytes(dest, 2)
+    }
+
+    /// `traceline(v1, v2, nomonsters, forent)` (DIFF-7.1): hits nothing; writes the nine trace
+    /// globals with `trace_endpos` a copy of PARM1.
+    fn b_traceline(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _v1 = read_parm_vector(context, PARM0)?;
+        let v2 = read_parm_vector(context, PARM1)?;
+        let _nomonsters = read_parm_float(context, PARM2)?;
+        // forent is read with the G_EDICT check (BUILTIN-2.9), though the mock ignores it.
+        let _forent = read_parm_edict(context, PARM3)?;
+        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
+        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
+        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
+        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
+        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
+        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
+        let world = context
+            .machine()
+            .edicts()
+            .edict_num(0)
+            .map_err(|_| invalid_entity())?;
+        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
+        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
+        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
+    }
+
+    /// `pointcontents(v)` (DIFF-7.2): returns -1 (`CONTENTS_EMPTY`).
+    fn b_pointcontents(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _v = read_parm_vector(context, PARM0)?;
+        write_return_float(context, -1.0)
+    }
+
+    /// `checkbottom(e)` (DIFF-7.4): returns 1.
+    fn b_checkbottom(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _e = read_parm_edictnum(context, PARM0)?;
+        write_return_float(context, 1.0)
+    }
+
+    /// `aim(e, speed)` (DIFF-7.4): returns a copy of `v_forward`.
+    fn b_aim(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _e = read_parm_edictnum(context, PARM0)?;
+        let _speed = read_parm_float(context, PARM1)?;
+        let v_forward = read_system_vector(context, SysGlobal::VForward)?;
+        write_return_vector(context, v_forward)
+    }
+
+    /// `checkclient()` (DIFF-7.3): chooses the next qualifying client, with no PVS; does not
+    /// read `self`.
+    fn b_checkclient(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let maxclients = context.machine().edicts().maxclients();
+        let clock = self.engine.clock;
+        // DIFF-7.3: reconsider when at least 0.1 seconds have passed since the last choice.
+        if clock - self.engine.checkclient.last_check_time >= BUILTIN_CHECKCLIENT_INTERVAL {
+            let chosen = self.pick_client(context, maxclients)?;
+            self.engine.checkclient.last_check = chosen;
+            self.engine.checkclient.last_check_time = clock;
+        }
+        let chosen = self.engine.checkclient.last_check;
+        // DIFF-7.3: the world when the chosen edict is free or its health is 0 or less.
+        let chosen_number = EdictNumber::from_i32(chosen).unwrap_or(EdictNumber::WORLD);
+        let free = context
+            .machine()
+            .edicts()
+            .is_free(chosen_number)
+            .unwrap_or(true);
+        let health = read_field_float(context, chosen_number, SysField::Health).unwrap_or(0.0);
+        if free || health <= 0.0 {
+            return write_return_edict(context, 0);
+        }
+        write_return_edict(context, chosen)
+    }
+
+    /// DIFF-7.3's choice: from `check + 1` (clamped), wrapping, the first client that is not
+    /// free, has health above 0 and no `FL_NOTARGET`; `check` when none qualifies.
+    fn pick_client(
+        &self,
+        context: &mut Context<'_, '_>,
+        maxclients: usize,
+    ) -> Result<i32, BuiltinError> {
+        if maxclients == 0 {
+            return Ok(0);
+        }
+        let max_i32 = i32::try_from(maxclients).unwrap_or(1);
+        // check: the last choice clamped to 1 to maxclients.
+        let check = self.engine.checkclient.last_check.clamp(1, max_i32);
+        let mut n = check;
+        for _ in 0..maxclients {
+            n = if n == max_i32 { 1 } else { n.saturating_add(1) };
+            let number = EdictNumber::from_i32(n).unwrap_or(EdictNumber::WORLD);
+            let free = context.machine().edicts().is_free(number).unwrap_or(true);
+            if free {
+                continue;
+            }
+            let health = read_field_float(context, number, SysField::Health).unwrap_or(0.0);
+            let flags =
+                float_to_int(read_field_float(context, number, SysField::Flags).unwrap_or(0.0));
+            if health > 0.0 && flags & BUILTIN_FL_NOTARGET == 0 {
+                return Ok(n);
+            }
+        }
+        Ok(check)
+    }
+
+    /// `droptofloor()` (DIFF-7.5): leaves origin, links `self`, sets `FL_ONGROUND`, sets
+    /// `groundentity` to the world, returns 1.
+    fn b_droptofloor(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let self_num = checked_self(context)?;
+        self.link_edict(context, self_num)?;
+        let flags = float_to_int(read_field_float(context, self_num, SysField::Flags)?);
+        let new_flags = int_to_float(flags | BUILTIN_FL_ONGROUND);
+        write_field_float(context, self_num, SysField::Flags, new_flags)?;
+        write_field_int(context, self_num, SysField::Groundentity, 0)?;
+        write_return_float(context, 1.0)
+    }
+
+    /// `walkmove(yaw, dist)` (DIFF-7.6, DIFF-7.7).
+    fn b_walkmove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let yaw = read_parm_float(context, PARM0)?;
+        let dist = read_parm_float(context, PARM1)?;
+        let self_num = checked_self(context)?;
+        if !can_move(context, self_num)? {
+            return write_return_float(context, 0.0);
+        }
+        self.step_self(context, self_num, yaw, dist)?;
+        self.link_edict(context, self_num)?;
+        write_return_float(context, 1.0)
+    }
+
+    /// `ChangeYaw()` (BUILTIN-15.4): turns `self`'s yaw toward `ideal_yaw` by at most
+    /// `yaw_speed`.
+    fn b_changeyaw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let self_num = checked_self(context)?;
+        self.change_yaw(context, self_num)
+    }
+
+    /// `movetogoal(step)` (DIFF-7.8): turns `self` as `ChangeYaw`, steps when within 45 degrees
+    /// of `ideal_yaw`, links; writes 0 to RETURN only when `self` cannot move.
+    fn b_movetogoal(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let step = read_parm_float(context, PARM0)?;
+        let self_num = checked_self(context)?;
+        if !can_move(context, self_num)? {
+            return write_return_float(context, 0.0);
+        }
+        self.change_yaw(context, self_num)?;
+        let yaw = read_field_float(context, self_num, SysField::IdealYaw)?;
+        let angles_y = read_field_vector(context, self_num, SysField::Angles)?[1];
+        // DIFF-7.8: step only when angles_y - ideal_yaw is not strictly between 45 and 315.
+        let delta = angles_y - yaw;
+        if !(delta > 45.0 && delta < 315.0) {
+            self.step_self(context, self_num, yaw, step)?;
+        }
+        self.link_edict(context, self_num)
+        // DIFF-7.8: writes nothing to RETURN.
+    }
+
+    /// The step of DIFF-7.6 along yaw `a` by distance `d`, writing `origin_x` and `origin_y`.
+    ///
+    /// id's `PF_walkmove`/`movetogoal` keeps the yaw in a `float` (`yaw = yaw*M_PI*2 / 360`),
+    /// so the double product is rounded to f32 before `cos`/`sin` (DIFF-7.6). `double_to_float`
+    /// does that `(f32)(...)` round; the promotion back to double for the library call is exact.
+    fn step_self(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        number: EdictNumber,
+        a: f32,
+        d: f32,
+    ) -> Result<(), BuiltinError> {
+        let y = f64::from(double_to_float(
+            f64::from(a) * core::f64::consts::PI * 2.0 / 360.0,
+        ));
+        let move_x = double_to_float(y.cos() * f64::from(d));
+        let move_y = double_to_float(y.sin() * f64::from(d));
+        let origin = read_field_vector(context, number, SysField::Origin)?;
+        let new = [origin[0] + move_x, origin[1] + move_y, origin[2]];
+        write_field_vector(context, number, SysField::Origin, new)
+    }
+
+    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`.
+    fn change_yaw(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        number: EdictNumber,
+    ) -> Result<(), BuiltinError> {
+        let angles_y = read_field_vector(context, number, SysField::Angles)?[1];
+        let ideal = read_field_float(context, number, SysField::IdealYaw)?;
+        let yaw_speed = read_field_float(context, number, SysField::YawSpeed)?;
+        let current = math::anglemod(angles_y);
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec BUILTIN-15.4: exact IEEE comparison of current and ideal_yaw"
+        )]
+        if current == ideal {
+            return Ok(());
+        }
+        let mut mv = ideal - current;
+        // id tests `ideal_yaw > current` before each wrap; with the two unequal, that is
+        // `mv > 0`, so only `mv >= 180` can take 360 off and only `mv <= -180` can add it.
+        if mv >= 180.0 {
+            mv -= 360.0;
+        } else if mv <= -180.0 {
+            mv += 360.0;
+        }
+        // id's `if (move > speed) move = speed` and `if (move < -speed) move = -speed`. A NaN
+        // move fails both of id's tests and is left as it is.
+        if mv > 0.0 {
+            mv = mv.min(yaw_speed);
+        } else if !mv.is_nan() {
+            mv = mv.max(-yaw_speed);
+        }
+        let new_y = math::anglemod(current + mv);
+        let mut angles = read_field_vector(context, number, SysField::Angles)?;
+        if let Some(cell) = angles.get_mut(1) {
+            *cell = new_y;
+        }
+        write_field_vector(context, number, SysField::Angles, angles)
+    }
+
+    /// `error(s)` (BUILTIN-16.1): a host error carrying the joined text (DIFF-8.2).
+    fn b_error(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.var_string(context, 0)?;
+        Err(BuiltinError::Host(
+            String::from_utf8_lossy(&text).into_owned(),
+        ))
+    }
+
+    /// `objerror(s)` (BUILTIN-16.2): frees `self`, then a host error with the joined text.
+    fn b_objerror(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let text = self.engine.var_string(context, 0)?;
+        if let Ok(self_num) = checked_self(context) {
+            let now = self.engine.clock;
+            context.machine().edicts_mut().free(self_num, now);
+        }
+        Err(BuiltinError::Host(
+            String::from_utf8_lossy(&text).into_owned(),
+        ))
+    }
 }
+
+impl Builtins for MockBuiltins {
+    fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
+        match self.dispatch(number, context) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(to_run_error(context, error)),
+        }
+    }
+
+    /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
+    fn limit(&self) -> Option<u32> {
+        self.engine.profile.builtin_limit()
+    }
+
+    /// The text of the engine-allocated string `value` the mock holds, or `None` (EDICT-13.1,
+    /// EDICT-13.3). The mock keeps engine strings by their negative value (`mapname`,
+    /// `netname`, the world's `model`, the `ftos`/`vtos` buffer); the VM's string opcodes
+    /// resolve a value outside the string table through this (VM-7.3, PROGS-11.6).
+    fn engine_string(&self, value: i32) -> Option<&[u8]> {
+        self.engine.strings.text(value)
+    }
+}
+
+// ===== class pure: math and strings (BUILTIN-6, BUILTIN-7) =====
 
 // ===== argument reading, checks and result writing (BUILTIN-2, PROGS-18) =====
 
@@ -380,78 +2026,79 @@ fn read_parm_edictnum(context: &mut Context<'_, '_>, n: u16) -> Result<EdictNumb
     entity_num_for(context, value)
 }
 
-/// Resolves a string value to its text bytes, with the string check (BUILTIN-2.5, BUILTIN-2.8).
-///
-/// Valid when it is 0 to `numstrings - 1` (a string-table offset, PROGS-11.3) or exactly an
-/// engine-made string's value (EDICT-13.1); every other value is `invalid string`.
-fn resolve_string(
-    context: &Context<'_, '_>,
-    engine: &MockEngine,
-    value: i32,
-) -> Result<Vec<u8>, BuiltinError> {
-    if value >= 0 {
-        // A string-table offset (BUILTIN-2.8): read up to its NUL (PROGS-11.1).
-        return context
-            .progs()
-            .string(value)
+impl MockEngine {
+    /// Resolves a string value to its text bytes, with the string check (BUILTIN-2.5, BUILTIN-2.8).
+    ///
+    /// Valid when it is 0 to `numstrings - 1` (a string-table offset, PROGS-11.3) or exactly an
+    /// engine-made string's value (EDICT-13.1); every other value is `invalid string`.
+    fn resolve_string(
+        &self,
+        context: &Context<'_, '_>,
+        value: i32,
+    ) -> Result<Vec<u8>, BuiltinError> {
+        if value >= 0 {
+            // A string-table offset (BUILTIN-2.8): read up to its NUL (PROGS-11.1).
+            return context
+                .progs()
+                .string(value)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(invalid_string);
+        }
+        // A negative value is an engine-made string in the mock (EDICT-13.3).
+        self.strings
+            .text(value)
             .map(<[u8]>::to_vec)
-            .ok_or_else(invalid_string);
+            .ok_or_else(invalid_string)
     }
-    // A negative value is an engine-made string in the mock (EDICT-13.3).
-    engine
-        .strings
-        .text(value)
-        .map(<[u8]>::to_vec)
-        .ok_or_else(invalid_string)
-}
 
-/// Reads string parameter `n` as its text, with the string check (BUILTIN-2.5, BUILTIN-2.8).
-fn read_parm_string(
-    context: &mut Context<'_, '_>,
-    engine: &MockEngine,
-    n: u16,
-) -> Result<Vec<u8>, BuiltinError> {
-    let value = read_parm_raw(context, n)?;
-    resolve_string(context, engine, value)
-}
-
-/// The joined text of every string parameter from `first` to the last the call supplied
-/// (BUILTIN-7.3); each is checked (BUILTIN-2.5). Argument count decides how many (VM-14.1).
-fn joined_string(
-    context: &mut Context<'_, '_>,
-    engine: &MockEngine,
-    first: u16,
-) -> Result<Vec<u8>, BuiltinError> {
-    let argc = context.machine().argc();
-    let mut text = Vec::new();
-    let last = u16::try_from(argc).unwrap_or(u16::MAX);
-    for n in first..last {
+    /// Reads string parameter `n` as its text, with the string check (BUILTIN-2.5, BUILTIN-2.8).
+    fn read_parm_string(
+        &self,
+        context: &mut Context<'_, '_>,
+        n: u16,
+    ) -> Result<Vec<u8>, BuiltinError> {
         let value = read_parm_raw(context, n)?;
-        let part = resolve_string(context, engine, value)?;
-        text.extend_from_slice(&part);
+        self.resolve_string(context, value)
     }
-    Ok(text)
-}
 
-/// [`joined_string`] as `PF_VarString` makes it for the six builtins that read their text
-/// with it, `bprint`, `sprint`, `centerprint`, `dprint`, `error` and `objerror`: with a
-/// localization loaded, localized and formatted (RRE-1.9); with none, as it is (RRE-1.6).
-fn var_string(
-    context: &mut Context<'_, '_>,
-    engine: &MockEngine,
-    first: u16,
-) -> Result<Vec<u8>, BuiltinError> {
-    if engine.localization.is_empty() {
-        return joined_string(context, engine, first);
+    /// The joined text of every string parameter from `first` to the last the call supplied
+    /// (BUILTIN-7.3); each is checked (BUILTIN-2.5). Argument count decides how many (VM-14.1).
+    fn joined_string(
+        &self,
+        context: &mut Context<'_, '_>,
+        first: u16,
+    ) -> Result<Vec<u8>, BuiltinError> {
+        let argc = context.machine().argc();
+        let mut text = Vec::new();
+        let last = u16::try_from(argc).unwrap_or(u16::MAX);
+        for n in first..last {
+            let value = read_parm_raw(context, n)?;
+            let part = self.resolve_string(context, value)?;
+            text.extend_from_slice(&part);
+        }
+        Ok(text)
     }
-    let argc = context.machine().argc();
-    let last = u16::try_from(argc).unwrap_or(u16::MAX);
-    let mut parms = Vec::new();
-    for n in first..last {
-        let value = read_parm_raw(context, n)?;
-        parms.push(resolve_string(context, engine, value)?);
+
+    /// [`joined_string`] as `PF_VarString` makes it for the six builtins that read their text
+    /// with it, `bprint`, `sprint`, `centerprint`, `dprint`, `error` and `objerror`: with a
+    /// localization loaded, localized and formatted (RRE-1.9); with none, as it is (RRE-1.6).
+    fn var_string(
+        &self,
+        context: &mut Context<'_, '_>,
+        first: u16,
+    ) -> Result<Vec<u8>, BuiltinError> {
+        if self.localization.is_empty() {
+            return self.joined_string(context, first);
+        }
+        let argc = context.machine().argc();
+        let last = u16::try_from(argc).unwrap_or(u16::MAX);
+        let mut parms = Vec::new();
+        for n in first..last {
+            let value = read_parm_raw(context, n)?;
+            parms.push(self.resolve_string(context, value)?);
+        }
+        Ok(self.localization.pf_var_string(&parms))
     }
-    Ok(engine.localization.pf_var_string(&parms))
 }
 
 /// A field value's slot, checked to be a field slot of the progs (BUILTIN-8.3): `invalid
@@ -728,122 +2375,6 @@ fn to_run_error(context: &Context<'_, '_>, error: BuiltinError) -> RunError {
 
 // ===== class pure: entities (BUILTIN-8) =====
 
-impl MockBuiltins {
-    /// `spawn()` (BUILTIN-8.1): id's `ED_Alloc`, failing fatally when none is left (EDICT-6.2).
-    fn b_spawn(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let now = self.engine.clock;
-        let number = context
-            .machine()
-            .edicts_mut()
-            .alloc(now)
-            .map_err(|_| BuiltinError::from(FatalError::NoFreeEdicts))?;
-        let value = number.to_i32().ok_or_else(invalid_entity)?;
-        write_return_edict(context, value)
-    }
-
-    /// `remove(e)` (BUILTIN-8.2): id's `ED_Free`; it refuses nothing (EDICT-7.4). `e` is read
-    /// with `G_EDICT` (BUILTIN-2.7), not `G_EDICTNUM`, so a free edict passes.
-    fn b_remove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edict(context, PARM0)?;
-        let now = self.engine.clock;
-        context.machine().edicts_mut().free(number, now);
-        Ok(())
-    }
-
-    /// `find(start, fld, match)` (BUILTIN-8.3, BUILTIN-8.8): the first edict after `start`
-    /// whose string field `fld` equals `match`, or the world.
-    fn b_find(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // BUILTIN-8.8: read start (G_EDICTNUM), then match, then, per examined edict, the field
-        // (checking fld and the value). An examined-nothing find checks neither.
-        let start = read_parm_edictnum(context, PARM0)?;
-        let wanted = read_parm_string(context, &self.engine, PARM2)?;
-        // The raw field value is read now, but checked only when an edict is examined.
-        let field_value = read_parm_raw(context, PARM1)?;
-        let num_edicts = context.machine().edicts().num_edicts();
-        for number in (start.index().saturating_add(1)..num_edicts).map(EdictNumber::new) {
-            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
-            if !is_free {
-                // BUILTIN-8.8: fld is checked (invalid field) at the first examined edict.
-                let field = checked_field(context, field_value)?;
-                // E_STRING: the field's value is read and checked (BUILTIN-8.8, BUILTIN-2.8).
-                let value = context
-                    .machine()
-                    .edicts()
-                    .field(number, field)
-                    .map(Slot::as_i32)
-                    .ok_or_else(invalid_field)?;
-                let text = resolve_string(context, &self.engine, value)?;
-                if text == wanted {
-                    let found = number.to_i32().ok_or_else(invalid_entity)?;
-                    return write_return_edict(context, found);
-                }
-            }
-        }
-        write_return_edict(context, 0)
-    }
-
-    /// `nextent(e)` (BUILTIN-8.4): the first non-free edict after `e`, or the world. `e` is
-    /// read with `G_EDICTNUM` (BUILTIN-2.4).
-    fn b_nextent(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let e = read_parm_edictnum(context, PARM0)?;
-        let num_edicts = context.machine().edicts().num_edicts();
-        for number in (e.index().saturating_add(1)..num_edicts).map(EdictNumber::new) {
-            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
-            if !is_free {
-                let next = number.to_i32().ok_or_else(invalid_entity)?;
-                return write_return_edict(context, next);
-            }
-        }
-        write_return_edict(context, 0)
-    }
-
-    /// `findradius(org, rad)` (BUILTIN-8.5, BUILTIN-8.6): links the solid edicts within `rad`
-    /// through their `chain` field, newest first, and returns the head.
-    fn b_findradius(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let org = read_parm_vector(context, PARM0)?;
-        let rad = read_parm_float(context, PARM1)?;
-        let num_edicts = context.machine().edicts().num_edicts();
-        let mut chain = 0_i32; // the world
-        for number in (1..num_edicts).map(EdictNumber::new) {
-            let is_free = context.machine().edicts().is_free(number).unwrap_or(true);
-            let solid = read_field_float(context, number, SysField::Solid).unwrap_or(0.0);
-            // BUILTIN-8.5: skip free edicts and those whose solid is SOLID_NOT (0).
-            if !is_free && solid != 0.0 {
-                let origin = read_field_vector(context, number, SysField::Origin)?;
-                let mins = read_field_vector(context, number, SysField::Mins)?;
-                let maxs = read_field_vector(context, number, SysField::Maxs)?;
-                let d = radius_delta(org, origin, mins, maxs);
-                // BUILTIN-8.5: included unless the length is greater than rad (NaN excludes).
-                if math::vlen(d) <= rad {
-                    let this = number.to_i32().ok_or_else(invalid_entity)?;
-                    let value = context
-                        .machine()
-                        .edicts()
-                        .edict_num(this)
-                        .map_err(|_| invalid_entity())?;
-                    write_field_int(context, number, SysField::Chain, chain)?;
-                    chain = value.bits();
-                }
-            }
-        }
-        write_return_int(context, chain)
-    }
-
-    /// `setspawnparms(e)` (BUILTIN-8.7): copies the client slot's 16 saved spawn parms to the
-    /// globals `parm1` to `parm16`. In the mock the slots hold no saved parms, so it copies the
-    /// globals to themselves: the check is what QuakeC observes, and that is the client-slot
-    /// range error.
-    fn b_setspawnparms(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edictnum(context, PARM0)?;
-        if !context.machine().edicts().is_client(number) {
-            return Err(BuiltinError::from(RuntimeError::EntityNotClient));
-        }
-        // The mock keeps no per-slot spawn parms, so parm1..parm16 are left unchanged
-        // (EDICT-11.9): nothing QuakeC can observe differs from id with empty slots.
-        Ok(())
-    }
-}
-
 /// The per-axis delta `findradius` measures (BUILTIN-8.5): `org - (origin + (mins+maxs)*0.5)`,
 /// with `mins + maxs` in f32 and the rest in double, rounded to f32.
 fn radius_delta(org: [f32; 3], origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3]) -> [f32; 3] {
@@ -863,229 +2394,9 @@ fn radius_delta(org: [f32; 3], origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3])
 /// `FL_ITEM`, which widens the link box by 15 on x and y (EDICT-12.2).
 const BUILTIN_FL_ITEM: i32 = 256;
 
-impl MockBuiltins {
-    /// Links `number` into the area tree without touching triggers, writing `absmin`/`absmax`
-    /// (EDICT-12.2, DIFF-5.7). Not for the world (0) or a free edict.
-    fn link_edict(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        number: EdictNumber,
-    ) -> Result<(), BuiltinError> {
-        if number == EdictNumber::WORLD {
-            return Ok(());
-        }
-        if context.machine().edicts().is_free(number).unwrap_or(true) {
-            return Ok(());
-        }
-        let origin = read_field_vector(context, number, SysField::Origin)?;
-        let mins = read_field_vector(context, number, SysField::Mins)?;
-        let maxs = read_field_vector(context, number, SysField::Maxs)?;
-        let flags = float_to_int(read_field_float(context, number, SysField::Flags).unwrap_or(0.0));
-        let (wx, wz) = if flags & BUILTIN_FL_ITEM != 0 {
-            (15.0_f32, 0.0_f32)
-        } else {
-            (1.0, 1.0)
-        };
-        let widen = [wx, wx, wz];
-        let absmin = [
-            origin[0] + mins[0] - widen[0],
-            origin[1] + mins[1] - widen[1],
-            origin[2] + mins[2] - widen[2],
-        ];
-        let absmax = [
-            origin[0] + maxs[0] + widen[0],
-            origin[1] + maxs[1] + widen[1],
-            origin[2] + maxs[2] + widen[2],
-        ];
-        write_field_vector(context, number, SysField::Absmin, absmin)?;
-        write_field_vector(context, number, SysField::Absmax, absmax)
-    }
-
-    /// `setorigin(e, o)` (BUILTIN-9.1): set `e`'s `origin` to `o` and link it.
-    fn b_setorigin(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edict(context, PARM0)?;
-        let origin = read_parm_vector(context, PARM1)?;
-        write_field_vector(context, number, SysField::Origin, origin)?;
-        self.link_edict(context, number)
-    }
-
-    /// `setsize(e, min, max)` (BUILTIN-9.2): checks `min <= max` per axis, then sets `mins`,
-    /// `maxs`, `size` and links.
-    fn b_setsize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edict(context, PARM0)?;
-        let min = read_parm_vector(context, PARM1)?;
-        let max = read_parm_vector(context, PARM2)?;
-        // BUILTIN-9.2: fail before writing anything when min > max on any axis; NaN passes.
-        if min.iter().zip(&max).any(|(a, b)| a > b) {
-            return Err(BuiltinError::from(RuntimeError::BackwardsBounds));
-        }
-        set_size(context, number, min, max)?;
-        self.link_edict(context, number)
-    }
-
-    /// `setmodel(e, m)` (BUILTIN-9.3, BUILTIN-9.4): fail when `m` is not precached; else set
-    /// `model`, `modelindex` and the size from the model's bounds.
-    fn b_setmodel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // BUILTIN-2.9: e is read before m.
-        let number = read_parm_edict(context, PARM0)?;
-        let model_value = read_parm_raw(context, PARM1)?;
-        let model_text = resolve_string(context, &self.engine, model_value)?;
-        let name = String::from_utf8_lossy(&model_text).into_owned();
-        let Some(index) = self.engine.precache_index(Precache::Model, &name) else {
-            return Err(BuiltinError::from(RuntimeError::NoPrecache { name }));
-        };
-        // BUILTIN-9.4: model is the string value itself (BUILTIN-2.6), not the list's copy.
-        write_field_int(context, number, SysField::Model, model_value)?;
-        let index_f = int_to_float(i32::try_from(index).unwrap_or(0));
-        write_field_float(context, number, SysField::Modelindex, index_f)?;
-        let bounds = self.engine.model_bounds_for(&name);
-        // Set the size as setsize does, from the model's bounds (these never go backwards).
-        set_size(context, number, bounds.mins, bounds.maxs)?;
-        self.link_edict(context, number)
-    }
-}
-
 // ===== class state: precaching (BUILTIN-10) =====
 
-impl MockBuiltins {
-    /// Whether the first byte of `text`, read as a signed char, is a space or below (BUILTIN-10.2).
-    fn bad_precache_string(text: &[u8]) -> bool {
-        match text.first() {
-            None => true,
-            Some(&byte) => byte >= 0x80 || byte <= b' ',
-        }
-    }
-
-    /// `precache_sound(s)` and `precache_model(s)` (BUILTIN-10.1 to BUILTIN-10.4):
-    /// loading-only, returns `s`, adds it to the list; the mock never fails to load a model
-    /// (DIFF-6.3).
-    fn b_precache(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        kind: Precache,
-    ) -> Result<(), BuiltinError> {
-        if !matches!(context.server(), qc_vm::ServerState::Loading) {
-            return Err(BuiltinError::from(RuntimeError::PrecacheOutsideSpawn));
-        }
-        let value = read_parm_raw(context, PARM0)?;
-        let text = resolve_string(context, &self.engine, value)?;
-        write_return_string(context, value)?;
-        if Self::bad_precache_string(&text) {
-            return Err(BuiltinError::from(RuntimeError::BadString));
-        }
-        let name = String::from_utf8_lossy(&text).into_owned();
-        self.engine.precache(kind, &name).map_err(|Overflow| {
-            BuiltinError::from(match kind {
-                Precache::Sound => RuntimeError::SoundPrecacheOverflow,
-                Precache::Model => RuntimeError::ModelPrecacheOverflow,
-            })
-        })
-    }
-
-    /// `precache_file(s)` (BUILTIN-10.5): returns `s` and does nothing else, at any time.
-    fn b_precache_file(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // BUILTIN-2.9: precache_file reads no string, so a bad value returns without an error.
-        let value = read_parm_raw(context, PARM0)?;
-        write_return_string(context, value)
-    }
-}
-
 // ===== class output: printing, commands and settings (BUILTIN-11) =====
-
-impl MockBuiltins {
-    /// `bprint(s)` (BUILTIN-11.1): `svc_print` and the joined text with its NUL to every active
-    /// spawned client's reliable message, which the mock does not keep (DIFF-6.5).
-    fn b_bprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // The joined text is read (and checked) even though the reliable message is not kept.
-        let _text = var_string(context, &self.engine, 0)?;
-        Ok(())
-    }
-
-    /// `sprint(client, s)` (BUILTIN-11.2): to one client's reliable message, not kept; a
-    /// non-client prints a console message and returns.
-    fn b_sprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        self.print_to_client(context)
-    }
-
-    /// `centerprint(client, s)` (BUILTIN-11.2): as `sprint` with `svc_centerprint`.
-    fn b_centerprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        self.print_to_client(context)
-    }
-
-    /// The shared body of `sprint` and `centerprint` (BUILTIN-11.2).
-    fn print_to_client(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let client = read_parm_edictnum(context, PARM0)?;
-        if !context.machine().edicts().is_client(client) {
-            // BUILTIN-11.2: a console message, then return; not an error.
-            return Ok(());
-        }
-        // The joined text from PARM1 is read and checked; the reliable message is not kept.
-        let _text = var_string(context, &self.engine, 1)?;
-        Ok(())
-    }
-
-    /// `dprint(s)` (BUILTIN-11.3): console only when `developer` is set; the mock has no
-    /// `developer` setting, so it only reads and checks the text.
-    fn b_dprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _text = var_string(context, &self.engine, 0)?;
-        Ok(())
-    }
-
-    /// `stuffcmd(client, s)` (BUILTIN-11.4): a non-client is the runtime error `Parm 0 not a
-    /// client`; otherwise the reliable message gets `svc_stufftext` and `s`, not kept.
-    fn b_stuffcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let client = read_parm_edictnum(context, PARM0)?;
-        if !context.machine().edicts().is_client(client) {
-            return Err(BuiltinError::from(RuntimeError::ParmNotClient));
-        }
-        let _text = read_parm_string(context, &self.engine, PARM1)?;
-        Ok(())
-    }
-
-    /// `localcmd(s)` (BUILTIN-11.5): append `s` (no NUL) to the command buffer; an overflow is
-    /// a console message and `s` is dropped, no error.
-    fn b_localcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        // The overflow is silent (BUILTIN-11.5): the text is dropped and the call succeeds.
-        self.engine.append_command(&text).or(Ok(()))
-    }
-
-    /// `changelevel(s)` (BUILTIN-11.6): once per map; records it and appends `changelevel <s>`
-    /// and a newline to the command buffer.
-    fn b_changelevel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        // BUILTIN-2.9: once a changelevel was issued it reads no string, so no string check.
-        if self.engine.changelevel_issued {
-            return Ok(());
-        }
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        self.engine.changelevel_issued = true;
-        let mut command = b"changelevel ".to_vec();
-        command.extend_from_slice(&text);
-        command.push(b'\n');
-        // As localcmd, an overflow drops the command silently (BUILTIN-11.5).
-        self.engine.append_command(&command).or(Ok(()))
-    }
-
-    /// `cvar(s)` (BUILTIN-11.7): the value of setting `s`, or 0 when there is none.
-    fn b_cvar(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name_bytes = read_parm_string(context, &self.engine, PARM0)?;
-        let name = String::from_utf8_lossy(&name_bytes).into_owned();
-        let value = self.engine.cvars.text(&name).map_or(0.0, math::q_atof);
-        write_return_float(context, value)
-    }
-
-    /// `cvar_set(var, val)` (BUILTIN-11.8): set the setting; an unknown name is a console
-    /// message and changes nothing.
-    fn b_cvar_set(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let var_bytes = read_parm_string(context, &self.engine, PARM0)?;
-        let val_bytes = read_parm_string(context, &self.engine, PARM1)?;
-        let var = String::from_utf8_lossy(&var_bytes).into_owned();
-        let val = String::from_utf8_lossy(&val_bytes).into_owned();
-        // An unknown name is a console message, not an error (BUILTIN-11.8).
-        let _existed = self.engine.cvars.set(&var, &val);
-        Ok(())
-    }
-}
 
 // ===== vkQuake's extension builtins (BUILTIN-18) =====
 
@@ -1149,7 +2460,7 @@ impl printf::Args for ParmArgs<'_, '_, '_, '_> {
     fn string(&mut self, arg: usize) -> Result<Vec<u8>, BuiltinError> {
         let n = u16::try_from(arg)
             .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))?;
-        read_parm_string(self.context, self.engine, n)
+        self.engine.read_parm_string(self.context, n)
     }
 }
 
@@ -1249,925 +2560,6 @@ const VKQUAKE_EXTENSIONS: [&str; 71] = [
 /// on the world sets (BUILTIN-18.29).
 const VKQUAKE_SERVERINFO_CVARS: [&str; 4] = ["fraglimit", "timelimit", "teamplay", "noexit"];
 
-impl MockBuiltins {
-    /// The extension builtin `number` under vkQuake's profile, when the mock ports it
-    /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
-    /// `globalstat` (233) only choose what a client's stats send, so they read their last
-    /// parameter, `globalstat`'s a string, and keep nothing (BUILTIN-18.5). `print` (339) only
-    /// writes to the console, so it reads its strings (BUILTIN-18.13).
-    fn vkquake_extension(
-        &mut self,
-        number: u32,
-        context: &mut Context<'_, '_>,
-    ) -> Option<Result<(), BuiltinError>> {
-        match number {
-            8 => Some(self.b_vk_sound(context)),
-            48 => Some(self.b_vk_particle(context)),
-            60 => Some(Self::b_unary(context, vkstrings::sin)),
-            69 => Some(self.b_vk_makestatic(context)),
-            74 => Some(self.b_vk_ambientsound(context)),
-            82 => Some(self.b_multicast(context)),
-            90 => Some(self.b_tracebox(context)),
-            80 => Some(self.b_infokey(context)),
-            81 => Some(self.b_stof(context)),
-            93 => Some(self.b_registercvar(context)),
-            94 => Some(Self::b_extreme(context, Extreme::Min)),
-            95 => Some(Self::b_extreme(context, Extreme::Max)),
-            96 => Some(Self::b_bound(context)),
-            97 => Some(Self::b_binary(context, vkstrings::pow)),
-            99 => Some(self.b_checkextension(context)),
-            110 => Some(self.b_fopen(context)),
-            111 => Some(self.b_fclose(context)),
-            112 => Some(self.b_fgets(context)),
-            113 => Some(self.b_fputs(context)),
-            114 => Some(self.b_strlen(context)),
-            115 => Some(self.b_strcat(context)),
-            116 => Some(self.b_substring(context)),
-            118 => Some(self.b_strzone(context)),
-            119 => Some(self.b_strunzone(context)),
-            213 => Some(self.b_forceinfokey(context)),
-            440 => Some(self.b_clientcommand(context)),
-            453 => Some(self.b_dropclient(context)),
-            513 => Some(write_return_vector(
-                context,
-                [0.0; qc_types::PROGS_VECTOR_SLOTS],
-            )),
-            221 => Some(self.b_strstrofs(context)),
-            222 => Some(self.b_str2chr(context)),
-            223 => Some(self.b_chr2str(context)),
-            225 => Some(self.b_strpad(context)),
-            224 => Some(self.b_strconv(context)),
-            228 => Some(self.b_strncmp(context, Case::Upper)),
-            229 | 230 => Some(self.b_strncmp(context, Case::Lower)),
-            339 => Some(joined_string(context, &self.engine, PARM0).map(|_| ())),
-            441 | 514 => Some(self.b_tokenize(context)),
-            442 => Some(self.b_argv(context)),
-            448 => Some(self.b_cvar_string(context)),
-            479 => Some(self.b_tokenizebyseparator(context)),
-            515 => Some(self.b_argv_index(context, Edge::Start)),
-            516 => Some(self.b_argv_index(context, Edge::End)),
-            455 => Some(self.b_clienttype(context)),
-            460 => Some(self.b_buf_create(context)),
-            461 => Some(self.b_buf_del(context)),
-            462 => Some(self.b_buf_getsize(context)),
-            466 => Some(self.b_bufstr_get(context)),
-            468 => Some(self.b_bufstr_add(context)),
-            478 => Some(self.b_strftime(context)),
-            480 => Some(self.b_strcase(context, Case::Lower)),
-            481 => Some(self.b_strcase(context, Case::Upper)),
-            512 => Some(Self::b_num_for_edict(context)),
-            627 => Some(self.b_sprintf(context)),
-            232 => Some(read_parm(context, 2).map(|_| ())),
-            245 => Some(Self::b_binary(context, vkstrings::modulo)),
-            353 => Some(Self::b_wasfreed(context)),
-            484 => Some(self.b_strreplace(context)),
-            503 => Some(self.b_whichpack(context)),
-            510 => Some(self.b_string_map(context, vkstrings::uri_escape)),
-            511 => Some(self.b_string_map(context, vkstrings::uri_unescape)),
-            233 => Some(read_parm_string(context, &self.engine, PARM2).map(|_| ())),
-            _ => None,
-        }
-    }
-
-    /// `registercvar(name, value)`, vkQuake's `PF_registercvar` (BUILTIN-18.6): the value it
-    /// gives a new setting is `name` again when the call has a second argument, as its
-    /// `G_STRING (OFS_PARM0)` reads it, and empty when it has none.
-    fn b_registercvar(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name = read_parm_string(context, &self.engine, PARM0)?;
-        let value = if context.machine().argc() > 1 {
-            read_parm_string(context, &self.engine, PARM0)?
-        } else {
-            Vec::new()
-        };
-        self.engine.cvars.create(
-            &String::from_utf8_lossy(&name),
-            &String::from_utf8_lossy(&value),
-        );
-        Ok(())
-    }
-
-    /// `strftime(uselocaltime, format, ...)`, vkQuake's `PF_strftime` at the mock's instant
-    /// (BUILTIN-18.7): a new engine string holding `format` written out.
-    fn b_strftime(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let format = read_parm_string(context, &self.engine, PARM1)?;
-        let value = self.engine.strings.make(strftime::strftime(&format));
-        write_return_string(context, value)
-    }
-
-    /// `sprintf(format, ...)`, vkQuake's `PF_sprintf` (BUILTIN-18.8): a new engine string
-    /// holding `format` written out with the arguments after it.
-    fn b_sprintf(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let format = read_parm_string(context, &self.engine, PARM0)?;
-        let text = {
-            let mut args = ParmArgs {
-                context: &mut *context,
-                engine: &self.engine,
-            };
-            printf::sprintf(&format, 1, &mut args)?
-        };
-        let value = self.engine.strings.make(text);
-        write_return_string(context, value)
-    }
-
-    /// `infokey(e, key)`, vkQuake's `PF_infokey_s` (BUILTIN-18.30): the world's `*version`, an
-    /// active client's fixed keys, and 0 for any other.
-    fn b_infokey(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let ent = read_parm_edictnum(context, PARM0)?.index();
-        let key = read_parm_string(context, &self.engine, PARM1)?;
-        let active = ent
-            .checked_sub(1)
-            .is_some_and(|slot| self.engine.clients_active.get(slot) == Some(&true));
-        let client = self
-            .engine
-            .clients
-            .get(ClientSlot::new(ent.saturating_sub(1)));
-        let colors = client.colors();
-        let text: Option<Vec<u8>> = if ent == 0 {
-            (cstr(&key) == b"*version").then(|| b"vkQuake 1.37.1".to_vec())
-        } else if active {
-            match cstr(&key) {
-                b"ip" => Some(b"LOCAL".to_vec()),
-                b"ping" => Some(b"0.000000".to_vec()),
-                b"protocol" => Some(b"rmq999".to_vec()),
-                b"name" => Some(client.name().to_vec()),
-                b"topcolor" => Some(format!("{}", colors >> 4).into_bytes()),
-                b"bottomcolor" => Some(format!("{}", colors & 15).into_bytes()),
-                b"team" => Some(format!("t{}", (colors & 15).saturating_add(1)).into_bytes()),
-                b"*VIP" | b"*spectator" => Some(Vec::new()),
-                b"csqcactive" => Some(b"0".to_vec()),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let value = match text {
-            Some(text) => self.engine.strings.make(text),
-            None => 0,
-        };
-        write_return_string(context, value)
-    }
-
-    /// `cvar_string(name)`, vkQuake's `PF_cvar_string` (BUILTIN-18.11): a new string holding
-    /// the setting's text, the game's directory for `game`, and 0 for any other name.
-    fn b_cvar_string(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name = read_parm_string(context, &self.engine, PARM0)?;
-        let name = String::from_utf8_lossy(&name);
-        let text = match self.engine.cvars.text(&name) {
-            Some(text) => Some(text.as_bytes().to_vec()),
-            None if name == "game" => Some(b"id1".to_vec()),
-            None => None,
-        };
-        let value = match text {
-            Some(mut text) => {
-                text.truncate(STRINGTEMP_TEXT);
-                self.engine.strings.make(text)
-            }
-            None => 0,
-        };
-        write_return_string(context, value)
-    }
-
-    /// `min(a, b, ...)` and `max(a, b, ...)`, vkQuake's `PF_min` and `PF_max` (BUILTIN-18.15):
-    /// the first argument, replaced by each later one the call passed that is below it (above
-    /// it), so a NaN is replaced only when it comes first.
-    fn b_extreme(context: &mut Context<'_, '_>, extreme: Extreme) -> Result<(), BuiltinError> {
-        let mut r = read_parm_float(context, PARM0)?;
-        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
-        for n in 1..argc {
-            let v = read_parm_float(context, n)?;
-            let replace = match extreme {
-                Extreme::Min => r > v,
-                Extreme::Max => r < v,
-            };
-            if replace {
-                r = v;
-            }
-        }
-        write_return_float(context, r)
-    }
-
-    /// `bound(min, value, max)`, vkQuake's `PF_bound` (BUILTIN-18.15): `value` lowered to
-    /// `max`, then raised to `min`.
-    fn b_bound(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let low = read_parm_float(context, PARM0)?;
-        let mut value = read_parm_float(context, PARM1)?;
-        let high = read_parm_float(context, PARM2)?;
-        if value > high {
-            value = high;
-        }
-        if value < low {
-            value = low;
-        }
-        write_return_float(context, value)
-    }
-
-    /// `strtolower(s)` and `strtoupper(s)`, vkQuake's `PF_strtolower` and `PF_strtoupper`
-    /// (BUILTIN-18.16): a new string of `s` with its ASCII letters in that case, cut to 1023
-    /// bytes.
-    fn b_strcase(&mut self, context: &mut Context<'_, '_>, case: Case) -> Result<(), BuiltinError> {
-        let mut text = read_parm_string(context, &self.engine, PARM0)?;
-        text.truncate(STRINGTEMP_TEXT);
-        match case {
-            Case::Lower => text.make_ascii_lowercase(),
-            Case::Upper => text.make_ascii_uppercase(),
-        }
-        let value = self.engine.strings.make(text);
-        write_return_string(context, value)
-    }
-
-    /// `strconv(ccase, redalpha, rednum, s, ...)`, vkQuake's `PF_strconv` (BUILTIN-18.17): a new
-    /// string of the strings from the fourth argument on, joined, converted byte by byte.
-    fn b_strconv(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let ccase = read_parm_int(context, PARM0)?;
-        let redalpha = read_parm_int(context, PARM1)?;
-        let rednum = read_parm_int(context, PARM2)?;
-        let text = joined_string(context, &self.engine, PARM3)?;
-        let value = self
-            .engine
-            .strings
-            .make(strconv::strconv(ccase, redalpha, rednum, &text));
-        write_return_string(context, value)
-    }
-
-    /// `clienttype(e)`, vkQuake's `PF_clienttype` (BUILTIN-18.20): 3 for no client slot, 1 for
-    /// an active client, every one of the mock's being a real one, 0 for an empty slot.
-    fn b_clienttype(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edictnum(context, PARM0)?.index();
-        let value = match number.checked_sub(1) {
-            Some(slot) if slot < self.engine.clients_active.len() => {
-                if self.engine.clients_active.get(slot) == Some(&true) {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            Some(_) | None => CLIENTTYPE_NONE,
-        };
-        write_return_float(context, value)
-    }
-
-    /// `strlen(s)`, vkQuake's `PF_strlen` (BUILTIN-18.21): `s`'s length in bytes.
-    fn b_strlen(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "BUILTIN-18.21: C's (float) of a size_t rounds to nearest, as this does"
-        )]
-        let value = len as f32;
-        write_return_float(context, value)
-    }
-
-    /// `strcat(s, ...)`, vkQuake's `PF_strcat` (BUILTIN-18.21): the strings joined with
-    /// `q_strlcat` into 1024 bytes, stopping at the first that does not fit.
-    fn b_strcat(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let mut out = Vec::new();
-        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
-        for n in 0..argc {
-            let part = read_parm_string(context, &self.engine, n)?;
-            let part = part.split(|&b| b == 0).next().unwrap_or_default();
-            out.extend_from_slice(part);
-            if out.len() >= STRINGTEMP_LENGTH {
-                out.truncate(STRINGTEMP_TEXT);
-                break;
-            }
-        }
-        let value = self.engine.strings.make(out);
-        write_return_string(context, value)
-    }
-
-    /// `substring(s, start, length)`, vkQuake's `PF_substring` (BUILTIN-18.21).
-    fn b_substring(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let text = text.split(|&b| b == 0).next().unwrap_or_default().to_vec();
-        let mut start = read_parm_int(context, PARM1)?;
-        let mut length = read_parm_int(context, PARM2)?;
-        let slen = i32::try_from(text.len()).unwrap_or(i32::MAX);
-        if start < 0 {
-            start = slen.wrapping_add(start);
-        }
-        if length < 0 {
-            length = slen
-                .wrapping_sub(start)
-                .wrapping_add(length.wrapping_add(1));
-        }
-        start = start.max(0);
-        let piece = if start >= slen || length <= 0 {
-            Vec::new()
-        } else {
-            let rest = slen.wrapping_sub(start);
-            let take = length.min(rest).min(STRINGTEMP_TEXT_I32);
-            let from = usize::try_from(start).unwrap_or(0);
-            let to = from.saturating_add(usize::try_from(take).unwrap_or(0));
-            text.get(from..to).unwrap_or_default().to_vec()
-        };
-        let value = self.engine.strings.make(piece);
-        write_return_string(context, value)
-    }
-
-    /// `strncmp(a, b, len, aofs, bofs)`, vkQuake's `PF_strncmp`, and with `Case::Lower`
-    /// `strcasecmp` and `strncasecmp`, its `PF_strncasecmp` (BUILTIN-18.22).
-    fn b_strncmp(&mut self, context: &mut Context<'_, '_>, case: Case) -> Result<(), BuiltinError> {
-        let a = read_parm_string(context, &self.engine, PARM0)?;
-        let b = read_parm_string(context, &self.engine, PARM1)?;
-        let a = c_str(&a);
-        let b = c_str(&b);
-        let argc = context.machine().argc();
-        let (a, n) = if argc > 2 {
-            let len = read_parm_int(context, PARM2)?;
-            let aofs = if argc > usize::from(PARM3) {
-                read_parm_int(context, PARM3)?
-            } else {
-                0
-            };
-            let alen = i32::try_from(a.len()).unwrap_or(i32::MAX);
-            let aofs = if aofs < 0 || (aofs != 0 && aofs > alen) {
-                alen
-            } else {
-                aofs
-            };
-            let from = usize::try_from(aofs).unwrap_or(0);
-            // `(size_t) len`: a negative length is past any string.
-            (a.get(from..).unwrap_or_default(), usize::try_from(len).ok())
-        } else {
-            (a, None)
-        };
-        let result = match case {
-            Case::Upper => cstring::strncmp(a, b, n),
-            Case::Lower => cstring::strncasecmp(a, b, n),
-        };
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "BUILTIN-18.22: a byte difference is small enough for a float"
-        )]
-        let value = result as f32;
-        write_return_float(context, value)
-    }
-
-    /// `strstrofs(s, sub, firstofs)`, vkQuake's `PF_strstrofs` (BUILTIN-18.22).
-    fn b_strstrofs(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let needle = read_parm_string(context, &self.engine, PARM1)?;
-        let (text, needle) = (c_str(&text), c_str(&needle));
-        let first = if context.machine().argc() > 2 {
-            read_parm_int(context, PARM2)?
-        } else {
-            0
-        };
-        let len = i32::try_from(text.len()).unwrap_or(i32::MAX);
-        let found = if first != 0 && (first < 0 || first > len) {
-            None
-        } else {
-            let from = usize::try_from(first).unwrap_or(0);
-            cstring::strstr(text.get(from..).unwrap_or_default(), needle)
-                .map(|at| at.saturating_add(from))
-        };
-        let value = found
-            .and_then(|at| u16::try_from(at).ok())
-            .map_or(-1.0, f32::from);
-        write_return_float(context, value)
-    }
-
-    /// `num_for_edict(e)`, vkQuake's `PF_num_for_edict` (BUILTIN-18.18): `e`'s number.
-    fn b_num_for_edict(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edictnum(context, PARM0)?;
-        let value = u16::try_from(number.index()).map_or(f32::MAX, f32::from);
-        write_return_float(context, value)
-    }
-
-    /// `stof(s)`, vkQuake's `PF_stof` (BUILTIN-18.25): C's `atof` of `s`, as a float.
-    fn b_stof(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "BUILTIN-18.25: G_FLOAT of a double rounds it to the nearest float, as this does"
-        )]
-        let value = atof::atof(&text) as f32;
-        write_return_float(context, value)
-    }
-
-    /// `checkextension(name)`, vkQuake's `PF_checkextension` (BUILTIN-18.14): 1 for a name of
-    /// [`VKQUAKE_EXTENSIONS`] whose `pr_ext_NAME` setting, made with 1 if missing, is not 0.
-    fn b_checkextension(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name = read_parm_string(context, &self.engine, PARM0)?;
-        let name = String::from_utf8_lossy(&name);
-        let found = if VKQUAKE_EXTENSIONS.contains(&name.as_ref()) {
-            let setting = format!("pr_ext_{}", name.to_ascii_lowercase());
-            self.engine.cvars.create(&setting, "1");
-            self.engine.cvars.text(&setting).map_or(0.0, math::q_atof) != 0.0
-        } else {
-            false
-        };
-        write_return_float(context, if found { 1.0 } else { 0.0 })
-    }
-
-    /// `tokenize(s)` (#441) and `tokenize_console(s)` (#514), vkQuake's `PF_Tokenize` and
-    /// `PF_tokenize_console`, both `tokenizeqc` (BUILTIN-18.23): the word count.
-    fn b_tokenize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let count = self.engine.tokens.tokenize(&text);
-        write_return_float(context, f32_of_count(count))
-    }
-
-    /// `tokenizebyseparator(s, separator, ...)` (#479), vkQuake's `PF_tokenizebyseparator`
-    /// (BUILTIN-18.24): the separators are the arguments after `s`, at most seven.
-    fn b_tokenizebyseparator(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let given = context.machine().argc().saturating_sub(1);
-        let mut separators = Vec::new();
-        for n in 1..=given.min(MAX_SEPARATORS) {
-            let n = u16::try_from(n).unwrap_or(u16::MAX);
-            let sep = read_parm_string(context, &self.engine, n)?;
-            separators.push(c_str(&sep).to_vec());
-        }
-        let count = self.engine.tokens.split(c_str(&text), &separators);
-        write_return_float(context, f32_of_count(count))
-    }
-
-    /// `argv(n)` (#442), vkQuake's `PF_ArgV` (BUILTIN-18.23): a temporary string of token
-    /// `n`, or the null string 0.
-    fn b_argv(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let index = TokenIndex::new(read_parm_int(context, PARM0)?);
-        match self.engine.tokens.argv(index) {
-            Some(text) => {
-                let value = self.engine.strings.make(text);
-                write_return_string(context, value)
-            }
-            None => write_return_string(context, 0),
-        }
-    }
-
-    /// `argv_start_index(n)` (#515) and `argv_end_index(n)` (#516), vkQuake's
-    /// `PF_argv_start_index` and `PF_argv_end_index` (BUILTIN-18.23): the byte, or -1.
-    fn b_argv_index(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        edge: Edge,
-    ) -> Result<(), BuiltinError> {
-        let index = TokenIndex::new(read_parm_int(context, PARM0)?);
-        let at = match edge {
-            Edge::Start => self.engine.tokens.start(index),
-            Edge::End => self.engine.tokens.end(index),
-        };
-        let at = i32::try_from(at).unwrap_or(i32::MAX);
-        write_return_float(context, int_to_float(at))
-    }
-
-    /// `fopen(name, mode)`, vkQuake's `PF_fopen` (BUILTIN-18.36): `name` through `G_STRING`
-    /// and the mode through `(int)`, then the handle, or -1.
-    fn b_fopen(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name = read_parm_string(context, &self.engine, PARM0)?;
-        let mode = read_parm_int(context, PARM1)?;
-        let handle = self.engine.files.open(cstr(&name), mode);
-        write_return_float(context, handle)
-    }
-
-    /// `fgets(handle)`, vkQuake's `PF_fgets` (BUILTIN-18.37): the next line as a new string, or
-    /// 0.
-    fn b_fgets(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let handle = read_parm_float(context, PARM0)?;
-        let value = match self.engine.files.gets(handle) {
-            Some(line) => self.engine.strings.make(line),
-            None => 0,
-        };
-        write_return_string(context, value)
-    }
-
-    /// `fputs(handle, s, ...)`, vkQuake's `PF_fputs` (BUILTIN-18.37): the strings from the
-    /// second joined (`PF_VarString (1)`), each checked, then written.
-    fn b_fputs(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let handle = read_parm_float(context, PARM0)?;
-        let text = joined_string(context, &self.engine, PARM1)?;
-        self.engine.files.puts(handle, cstr(&text));
-        Ok(())
-    }
-
-    /// `fclose(handle)`, vkQuake's `PF_fclose` (BUILTIN-18.37).
-    fn b_fclose(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let handle = read_parm_float(context, PARM0)?;
-        self.engine.files.close(handle);
-        Ok(())
-    }
-
-    /// `whichpack(name)`, vkQuake's `PF_whichpack` (BUILTIN-18.38): the game directory of a
-    /// file that exists, as a new string, or 0.
-    fn b_whichpack(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let name = read_parm_string(context, &self.engine, PARM0)?;
-        let value = match self.engine.files.which_pack(cstr(&name)) {
-            Some(dir) => self.engine.strings.make(dir.to_vec()),
-            None => 0,
-        };
-        write_return_string(context, value)
-    }
-
-    /// `strzone(s, ...)`, vkQuake's `PF_strzone` (BUILTIN-18.9): every argument's text joined,
-    /// in a new string `strunzone` may free.
-    fn b_strzone(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let mut text = Vec::new();
-        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
-        for n in 0..argc {
-            text.extend(read_parm_string(context, &self.engine, n)?);
-        }
-        let value = self.engine.strings.zone(text);
-        write_return_string(context, value)
-    }
-
-    /// `strunzone(s)`, vkQuake's `PF_strunzone` (BUILTIN-18.9): `s` is read as a string, then
-    /// freed when `strzone` made it; 0 and any other string change nothing.
-    fn b_strunzone(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _text = read_parm_string(context, &self.engine, PARM0)?;
-        let value = read_parm_raw(context, PARM0)?;
-        if value != 0 {
-            let _freed = self.engine.strings.unzone(value);
-        }
-        Ok(())
-    }
-
-    /// `forceinfokey(player, key, value)`, vkQuake's `PF_sv_forceinfokey` and `SV_UpdateInfo`
-    /// (BUILTIN-18.29): the player through `G_EDICTNUM`, then the two strings; on the world a
-    /// serverinfo cvar is set as `cvar_set` sets it.
-    fn b_forceinfokey(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let edict = read_parm_edictnum(context, PARM0)?;
-        let key = read_parm_string(context, &self.engine, PARM1)?;
-        let value = read_parm_string(context, &self.engine, PARM2)?;
-        let key = cstr(&key);
-        let value = cstr(&value);
-        let maxclients = self.engine.clients_active.len();
-        match edict.index() {
-            0 => {
-                let name = String::from_utf8_lossy(key);
-                if VKQUAKE_SERVERINFO_CVARS.contains(&name.as_ref()) {
-                    let _existed = self
-                        .engine
-                        .cvars
-                        .set(&name, &String::from_utf8_lossy(value));
-                }
-                Ok(())
-            }
-            number if number <= maxclients => self.update_info(context, edict, key, value),
-            _ => Ok(()),
-        }
-    }
-
-    /// A float builtin of one argument: `sin` (BUILTIN-18.31).
-    fn b_unary(context: &mut Context<'_, '_>, f: impl Fn(f32) -> f32) -> Result<(), BuiltinError> {
-        let value = read_parm_float(context, PARM0)?;
-        write_return_float(context, f(value))
-    }
-
-    /// A float builtin of two arguments: `pow` and `mod` (BUILTIN-18.31).
-    fn b_binary(
-        context: &mut Context<'_, '_>,
-        f: impl Fn(f32, f32) -> f32,
-    ) -> Result<(), BuiltinError> {
-        let a = read_parm_float(context, PARM0)?;
-        let b = read_parm_float(context, PARM1)?;
-        write_return_float(context, f(a, b))
-    }
-
-    /// `str2chr(s, ofs)`, vkQuake's `PF_str2chr` (BUILTIN-18.32): `ofs` is read only when the
-    /// call passed it, else 0.
-    fn b_str2chr(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let ofs = if context.machine().argc() > 1 {
-            read_parm_int(context, PARM1)?
-        } else {
-            0
-        };
-        write_return_float(context, vkstrings::str2chr(cstr(&text), ofs))
-    }
-
-    /// `chr2str(c, ...)`, vkQuake's `PF_chr2str` (BUILTIN-18.32): each argument the call
-    /// passed, read as C's `(unsigned int)` of its float.
-    fn b_chr2str(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let argc = u16::try_from(context.machine().argc()).unwrap_or(u16::MAX);
-        let mut codes = Vec::new();
-        for n in 0..argc {
-            codes.push(vkstrings::float_to_unsigned(read_parm_float(context, n)?));
-        }
-        let value = self.engine.strings.make(vkstrings::chr2str(&codes));
-        write_return_string(context, value)
-    }
-
-    /// `strpad(pad, s, ...)`, vkQuake's `PF_strpad` (BUILTIN-18.33): the strings from the
-    /// second joined, as `PF_VarString (1)` joins them.
-    fn b_strpad(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let pad = read_parm_int(context, PARM0)?;
-        let text = joined_string(context, &self.engine, PARM1)?;
-        let value = self
-            .engine
-            .strings
-            .make(vkstrings::strpad(pad, cstr(&text)));
-        write_return_string(context, value)
-    }
-
-    /// `strreplace(search, replace, subject)`, vkQuake's `PF_strreplace` (BUILTIN-18.33).
-    fn b_strreplace(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let search = read_parm_string(context, &self.engine, PARM0)?;
-        let replace = read_parm_string(context, &self.engine, PARM1)?;
-        let subject = read_parm_string(context, &self.engine, PARM2)?;
-        let text = vkstrings::strreplace(cstr(&search), cstr(&replace), cstr(&subject));
-        let value = self.engine.strings.make(text);
-        write_return_string(context, value)
-    }
-
-    /// A builtin making a new string of its one string argument: `uri_escape` and
-    /// `uri_unescape` (BUILTIN-18.34).
-    fn b_string_map(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        f: impl Fn(&[u8]) -> Vec<u8>,
-    ) -> Result<(), BuiltinError> {
-        let text = read_parm_string(context, &self.engine, PARM0)?;
-        let value = self.engine.strings.make(f(cstr(&text)));
-        write_return_string(context, value)
-    }
-
-    /// `buf_create(type)`, vkQuake's `PF_buf_create` (BUILTIN-18.39): the type `string` when
-    /// the call passed none.
-    fn b_buf_create(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let string_type = if context.machine().argc() > 0 {
-            read_parm_string(context, &self.engine, PARM0)?
-        } else {
-            b"string".to_vec()
-        };
-        let handle = self.engine.string_buffers.create(cstr(&string_type));
-        write_return_float(context, handle)
-    }
-
-    /// `buf_del(handle)`, vkQuake's `PF_buf_del` (BUILTIN-18.39).
-    fn b_buf_del(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
-            read_parm_float(context, PARM0)? - 1.0,
-        ));
-        self.engine.string_buffers.delete(slot);
-        Ok(())
-    }
-
-    /// `buf_getsize(handle)`, vkQuake's `PF_buf_getsize` (BUILTIN-18.39): the slot through
-    /// `(int)`; a buffer not in use leaves the return value as it was.
-    fn b_buf_getsize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let slot = float_to_int(read_parm_float(context, PARM0)? - 1.0);
-        let slot = BufferSlot::new(u32::from_ne_bytes(slot.to_ne_bytes()));
-        match self.engine.string_buffers.size(slot) {
-            Some(size) => write_return_float(
-                context,
-                int_to_float(i32::try_from(size).unwrap_or(i32::MAX)),
-            ),
-            None => Ok(()),
-        }
-    }
-
-    /// `bufstr_get(handle, index)`, vkQuake's `PF_bufstr_get` (BUILTIN-18.39): the string as a
-    /// new temporary string, or 0.
-    fn b_bufstr_get(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
-            read_parm_float(context, PARM0)? - 1.0,
-        ));
-        let index = StringIndex::new(vkstrings::float_to_unsigned(read_parm_float(
-            context, PARM1,
-        )?));
-        let value = match self.engine.string_buffers.get(slot, index) {
-            Some(text) => self.engine.strings.make(text),
-            None => 0,
-        };
-        write_return_string(context, value)
-    }
-
-    /// `bufstr_add(handle, s, order)`, vkQuake's `PF_bufstr_add` (BUILTIN-18.39): `s` read
-    /// first, `order` through `(int)`, true when not 0; a buffer not in use leaves the return
-    /// value as it was.
-    fn b_bufstr_add(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let slot = BufferSlot::new(vkstrings::float_to_unsigned(
-            read_parm_float(context, PARM0)? - 1.0,
-        ));
-        let text = read_parm_string(context, &self.engine, PARM1)?;
-        let placement = if float_to_int(read_parm_float(context, PARM2)?) == 0 {
-            Placement::FirstHole
-        } else {
-            Placement::End
-        };
-        match self.engine.string_buffers.add(slot, cstr(&text), placement) {
-            Some(index) => write_return_float(
-                context,
-                int_to_float(i32::try_from(index).unwrap_or(i32::MAX)),
-            ),
-            None => Ok(()),
-        }
-    }
-
-    /// `sound(e, chan, samp, vol, atten)`, vkQuake's `PF_sound` and `SV_StartSound`
-    /// (BUILTIN-18.41): `e` through `G_EDICT` and the sample read first; an empty sample does
-    /// nothing; a volume below 0, an attenuation outside 0 to 4 or a channel outside 0 to 255
-    /// is the host error; a sample not precached does nothing, then `e` through
-    /// `NUM_FOR_EDICT`. The message goes to each client's datagram, which the mock does not
-    /// keep.
-    fn b_vk_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let entity = read_parm_edict(context, PARM0)?;
-        let channel = read_parm_int(context, PARM1)?;
-        let sample = read_parm_string(context, &self.engine, PARM2)?;
-        let volume = float_to_int(read_parm_float(context, PARM3)? * VOLUME_SCALE);
-        let atten = read_parm_float(context, PARM4)?;
-        let sample = cstr(&sample);
-        if sample.is_empty() {
-            return Ok(());
-        }
-        if volume < 0 {
-            return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
-        }
-        if atten < 0.0 || atten > MAX_ATTENUATION {
-            return Err(BuiltinError::from(FatalError::SoundAttenuation { atten }));
-        }
-        if !(0..=MAX_CHANNEL).contains(&channel) {
-            return Err(BuiltinError::from(FatalError::SoundChannel { channel }));
-        }
-        let name = String::from_utf8_lossy(sample).into_owned();
-        if self
-            .engine
-            .precache_index(Precache::Sound, &name)
-            .filter(|&i| i >= 1)
-            .is_none()
-        {
-            return Ok(());
-        }
-        if entity.index() >= context.machine().edicts().num_edicts() {
-            return Err(num_for_edict_bad());
-        }
-        Ok(())
-    }
-
-    /// `particle(o, d, color, count)`, vkQuake's `PF_particle` and `SV_StartParticle`
-    /// (BUILTIN-18.41): dropped when the datagram holds more than its size less 18, else 18
-    /// bytes, its coordinates four each.
-    fn b_vk_particle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _o = read_parm_vector(context, PARM0)?;
-        let _d = read_parm_vector(context, PARM1)?;
-        let _color = read_parm_float(context, PARM2)?;
-        let _count = read_parm_float(context, PARM3)?;
-        if self.engine.buffers.unreliable
-            > VKQUAKE_MAX_DATAGRAM.saturating_sub(VKQUAKE_PARTICLE_BYTES)
-        {
-            return Ok(());
-        }
-        self.write_bytes(MessageDest::Broadcast, VKQUAKE_PARTICLE_BYTES)
-    }
-
-    /// `ambientsound(pos, samp, vol, atten)`, vkQuake's `PF_sv_ambientsound` (BUILTIN-18.41):
-    /// a sample not precached, from entry 0, is a console message; any other is kept for the
-    /// clients that connect, not written to a signon buffer.
-    fn b_vk_ambientsound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _pos = read_parm_vector(context, PARM0)?;
-        let _samp = read_parm_string(context, &self.engine, PARM1)?;
-        let _vol = read_parm_float(context, PARM2)?;
-        let _atten = read_parm_float(context, PARM3)?;
-        Ok(())
-    }
-
-    /// `makestatic(e)`, vkQuake's `PF_sv_makestatic` (BUILTIN-18.41): `e` through `G_EDICT`,
-    /// its state kept from its fields, then freed; no signon buffer is written.
-    fn b_vk_makestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edict(context, PARM0)?;
-        let now = self.engine.clock;
-        context.machine().edicts_mut().free(number, now);
-        Ok(())
-    }
-
-    /// `multicast(org, to)`, vkQuake's `PF_multicast` and `SV_Multicast` (BUILTIN-18.40):
-    /// `msg_entity` through `NUM_FOR_EDICT`; `MULTICAST_INIT` (8) puts the multicast buffer in
-    /// the signon buffers, a new one when it does not fit; every kind then empties the
-    /// multicast buffer.
-    fn b_multicast(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _org = read_parm_vector(context, PARM0)?;
-        let to = read_parm_int(context, PARM1)?;
-        let value = read_system_global_entity(context, SysGlobal::MsgEntity)?;
-        let _number = entity_num_for(context, value)?;
-        if to == MULTICAST_INIT {
-            let bytes = self.engine.buffers.multicast;
-            self.engine
-                .reserve_signon(bytes)
-                .map_err(|Overflow| BuiltinError::from(FatalError::SignonBuffers))?;
-            self.write_bytes(MessageDest::Init, bytes)?;
-        }
-        self.engine.buffers.multicast = 0;
-        Ok(())
-    }
-
-    /// `tracebox(v1, mins, maxs, v2, nomonsters, ent)`, vkQuake's `PF_tracebox`
-    /// (BUILTIN-18.42): a start or end holding a NaN is set to 0 0 0 in its parameter, then the
-    /// mock's trace, which hits nothing (DIFF-7.1).
-    fn b_tracebox(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let mut ends = [
-            read_parm_vector(context, PARM0)?,
-            read_parm_vector(context, PARM3)?,
-        ];
-        let _mins = read_parm_vector(context, PARM1)?;
-        let _maxs = read_parm_vector(context, PARM2)?;
-        let _nomonsters = read_parm_float(context, PARM4)?;
-        let _ent = read_parm_edict(context, PARM5)?;
-        for (end, parm) in ends.iter_mut().zip([PARM0, PARM3]) {
-            if end.iter().any(|c| c.is_nan()) {
-                *end = [0.0; qc_types::PROGS_VECTOR_SLOTS];
-                write_parm_vector(context, parm, *end)?;
-            }
-        }
-        let [_v1, v2] = ends;
-        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
-        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-        let world = context
-            .machine()
-            .edicts()
-            .edict_num(0)
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))
-    }
-
-    /// `dropclient(e)`, vkQuake's `PF_dropclient` and `SV_DropClient (false)` (BUILTIN-18.43):
-    /// for an active client, `ClientDisconnect` runs with `self` the client, `self` is put back,
-    /// and the slot is no longer active, its name emptied.
-    fn b_dropclient(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let edict = read_parm_edictnum(context, PARM0)?;
-        if !self.engine.client_active(edict.index()) {
-            return Ok(());
-        }
-        let saved = read_system_global_entity(context, SysGlobal::SelfEntity)?;
-        let client = context
-            .machine()
-            .edicts()
-            .edict_num(i32::try_from(edict.index()).unwrap_or(0))
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::SelfEntity, Slot::from(client))?;
-        let disconnect = read_system_global(context, SysGlobal::Clientdisconnect)?.as_i32();
-        context
-            .execute_program(self, disconnect)
-            .map_err(BuiltinError::Nested)?;
-        write_system_global(context, SysGlobal::SelfEntity, Slot::from_i32(saved))?;
-        let slot = edict.index().saturating_sub(1);
-        if let Some(active) = self.engine.clients_active.get_mut(slot) {
-            *active = false;
-        }
-        self.engine
-            .clients
-            .get_mut(ClientSlot::new(slot))
-            .clear_name();
-        Ok(())
-    }
-
-    /// `wasfreed(e)`, vkQuake's `PF_WasFreed` (BUILTIN-18.35): `e` through `G_EDICT`, then 1
-    /// when it is free and 0 when not.
-    fn b_wasfreed(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let edict = read_parm_edict(context, PARM0)?;
-        let free = context.machine().edicts().is_free(edict) == Some(true);
-        write_return_float(context, if free { 1.0 } else { 0.0 })
-    }
-
-    /// `SV_UpdateInfo` of player `edict`'s userinfo (BUILTIN-18.27): a changed value is set and
-    /// decoded, its `team` and, for a new name, its `netname` written to the edict.
-    fn update_info(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        edict: EdictNumber,
-        key: &[u8],
-        value: &[u8],
-    ) -> Result<(), BuiltinError> {
-        let slot = edict.index().saturating_sub(1);
-        let Some(decoded) = self
-            .engine
-            .clients
-            .get_mut(ClientSlot::new(slot))
-            .update(key, value)
-        else {
-            return Ok(());
-        };
-        write_field_float(context, edict, SysField::Team, decoded.team)?;
-        if let Some(name) = decoded.netname {
-            let netname = self.engine.strings.make(name);
-            write_field_int(context, edict, SysField::Netname, netname)?;
-        }
-        Ok(())
-    }
-
-    /// `clientcommand(e, s)`, vkQuake's `PF_clientcommand` (BUILTIN-18.28): `e` through
-    /// `G_EDICT` and `NUM_FOR_EDICT`, then `s` run as an active client's command by
-    /// `Cmd_ExecuteString (s, src_client)`; nothing for an edict that is no active client.
-    fn b_clientcommand(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let edict = read_parm_edictnum(context, PARM0)?;
-        let text = read_parm_string(context, &self.engine, PARM1)?;
-        if !self.engine.client_active(edict.index()) {
-            return Ok(());
-        }
-        match ClientCommand::parse(cstr(&text)) {
-            ClientCommand::Setinfo { key, value } => self.update_info(context, edict, &key, &value),
-            ClientCommand::Nothing => Ok(()),
-        }
-    }
-}
-
 // ===== class output: sounds, particles, lightstyles, statics (BUILTIN-12) =====
 
 /// `MAX_DATAGRAM - 16`, the slack a sound or particle needs free (BUILTIN-12.2, BUILTIN-12.5).
@@ -2193,119 +2585,6 @@ const MULTICAST_INIT: i32 = 8;
 /// `DEFAULT_SOUND_PACKET_VOLUME` (BUILTIN-12.3).
 const BUILTIN_DEFAULT_SOUND_VOLUME: i32 = 255;
 
-impl MockBuiltins {
-    /// `sound(e, chan, samp, vol, atten)` (BUILTIN-12.1 to BUILTIN-12.3).
-    fn b_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let chan = read_parm_int(context, PARM1)?;
-        let vol_f = read_parm_float(context, PARM3)?;
-        let atten = read_parm_float(context, PARM4)?;
-        let volume = float_to_int(vol_f * VOLUME_SCALE);
-        // BUILTIN-12.1: volume, attenuation, channel checked in that order; NaN atten passes.
-        if !(0..=255).contains(&volume) {
-            return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
-        }
-        if atten < 0.0 || atten > MAX_ATTENUATION {
-            return Err(BuiltinError::from(FatalError::SoundAttenuation { atten }));
-        }
-        if !(0..=7).contains(&chan) {
-            return Err(BuiltinError::from(FatalError::SoundChannel {
-                channel: chan,
-            }));
-        }
-        // BUILTIN-12.2: drop silently when the datagram is nearly full.
-        if self.engine.buffers.unreliable
-            > LIMIT_MAX_DATAGRAM.saturating_sub(BUILTIN_DATAGRAM_SLACK)
-        {
-            return Ok(());
-        }
-        let samp = read_parm_string(context, &self.engine, PARM2)?;
-        let name = String::from_utf8_lossy(&samp).into_owned();
-        // BUILTIN-12.2: not precached (from entry 1) is a console message, then return.
-        if self
-            .engine
-            .precache_index(Precache::Sound, &name)
-            .filter(|&i| i >= 1)
-            .is_none()
-        {
-            return Ok(());
-        }
-        // BUILTIN-12.2: e goes through NUM_FOR_EDICT after these checks.
-        let _e = read_parm_edictnum(context, PARM0)?;
-        // BUILTIN-12.3: the message size varies with the flags; use the maximum, since a flag
-        // is set only when the value differs from the default, which does not change the
-        // overflow behaviour QuakeC observes for a buffer this far from full.
-        let bytes = BUILTIN_SOUND_MAX_BYTES.saturating_sub(sound_flag_savings(volume, atten));
-        self.write_bytes(MessageDest::Broadcast, bytes)
-    }
-
-    /// `ambientsound(pos, samp, vol, atten)` (BUILTIN-12.4): to the signon buffer; a name not
-    /// precached is a console message.
-    fn b_ambientsound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _pos = read_parm_vector(context, PARM0)?;
-        let samp = read_parm_string(context, &self.engine, PARM1)?;
-        let _vol = read_parm_float(context, PARM2)?;
-        let _atten = read_parm_float(context, PARM3)?;
-        let name = String::from_utf8_lossy(&samp).into_owned();
-        if self.engine.precache_index(Precache::Sound, &name).is_none() {
-            return Ok(());
-        }
-        self.write_bytes(MessageDest::Init, BUILTIN_AMBIENTSOUND_BYTES)
-    }
-
-    /// `particle(o, d, color, count)` (BUILTIN-12.5): to the unreliable datagram; dropped when
-    /// nearly full.
-    fn b_particle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _o = read_parm_vector(context, PARM0)?;
-        let _d = read_parm_vector(context, PARM1)?;
-        let _color = read_parm_int(context, PARM2)?;
-        let _count = read_parm_int(context, PARM3)?;
-        if self.engine.buffers.unreliable
-            > LIMIT_MAX_DATAGRAM.saturating_sub(BUILTIN_DATAGRAM_SLACK)
-        {
-            return Ok(());
-        }
-        self.write_bytes(MessageDest::Broadcast, BUILTIN_PARTICLE_BYTES)
-    }
-
-    /// `lightstyle(style, value)` (BUILTIN-12.6, BUILTIN-12.7): store the style; a number
-    /// outside 0 to 63, or outside the room the mock was given (LIMIT-6.4), is `invalid
-    /// lightstyle`.
-    fn b_lightstyle(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let style = read_parm_int(context, PARM0)?;
-        let value = read_parm_string(context, &self.engine, PARM1)?;
-        // BUILTIN-12.6: fail before storing anything for a style outside the array.
-        let index = usize::try_from(style)
-            .ok()
-            .filter(|&n| n < self.engine.lightstyles.len())
-            .ok_or_else(|| BuiltinError::from(RuntimeError::InvalidLightstyle))?;
-        // BUILTIN-12.7: when active, also send svc_lightstyle to clients, not kept (DIFF-6.5).
-        self.engine.set_lightstyle(index, &value);
-        Ok(())
-    }
-
-    /// `makestatic(e)` (BUILTIN-12.8): append to the signon buffer, then free `e`.
-    fn b_makestatic(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let number = read_parm_edictnum(context, PARM0)?;
-        // BUILTIN-12.8, BUILTIN-2.9: the model text is read here (invalid string if bad);
-        // 0 for an empty model, the fatal error when not precached.
-        let model_value = read_field(context, number, SysField::Model)?.as_i32();
-        let model_text = resolve_string(context, &self.engine, model_value)?;
-        let name = String::from_utf8_lossy(&model_text).into_owned();
-        let _index = if name.is_empty() {
-            0
-        } else {
-            self.engine
-                .precache_index(Precache::Model, &name)
-                .ok_or_else(|| BuiltinError::from(FatalError::ModelNotPrecached { name }))?
-        };
-        self.write_bytes(MessageDest::Init, BUILTIN_MAKESTATIC_BYTES)?;
-        // BUILTIN-12.8: then frees e (EDICT-7.5).
-        let now = self.engine.clock;
-        context.machine().edicts_mut().free(number, now);
-        Ok(())
-    }
-}
-
 /// Bytes saved from a `sound` message by the flags id omits (BUILTIN-12.3): the volume byte
 /// when the volume is the default, and the attenuation byte when `atten` is 1.0.
 fn sound_flag_savings(volume: i32, atten: f32) -> usize {
@@ -2325,285 +2604,7 @@ fn sound_flag_savings(volume: i32, atten: f32) -> usize {
 
 // ===== class output: network messages (BUILTIN-13) =====
 
-impl MockBuiltins {
-    /// Resolves the `Write*` destination `to` (BUILTIN-13.1): a bad destination or a non-client
-    /// `MSG_ONE` is a runtime error.
-    fn write_dest(&mut self, context: &mut Context<'_, '_>) -> Result<MessageDest, BuiltinError> {
-        let to = read_parm_int(context, PARM0)?;
-        match to {
-            0 => Ok(MessageDest::Broadcast),
-            1 => {
-                let value = read_system_global_entity(context, SysGlobal::MsgEntity)?;
-                let number = entity_num_for(context, value)?;
-                if !context.machine().edicts().is_client(number) {
-                    return Err(BuiltinError::from(RuntimeError::WriteDestNotClient));
-                }
-                Ok(MessageDest::One)
-            }
-            2 => Ok(MessageDest::All),
-            3 => Ok(MessageDest::Init),
-            4 | 5 if self.engine.profile == EngineProfile::VkQuake => Ok(MessageDest::Multicast),
-            _ => Err(BuiltinError::from(RuntimeError::WriteDestBad)),
-        }
-    }
-
-    /// Appends `len` bytes of a `Write*` message to the destination, failing on overflow.
-    fn write_bytes(&mut self, dest: MessageDest, len: usize) -> Result<(), BuiltinError> {
-        self.engine
-            .append_message(dest, len)
-            .map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
-    }
-
-    /// `WriteByte`, `WriteChar`, `WriteShort`, `WriteLong`, `WriteCoord` and `WriteAngle`
-    /// (BUILTIN-13.1, BUILTIN-13.2): the destination, then the value, then `len` bytes.
-    fn b_write(&mut self, context: &mut Context<'_, '_>, len: usize) -> Result<(), BuiltinError> {
-        let dest = self.write_dest(context)?;
-        let _value = read_parm(context, 1)?;
-        self.write_bytes(dest, len)
-    }
-
-    /// `WriteString(to, s)` (BUILTIN-13.2, BUILTIN-2.10): the destination is read before the
-    /// string, so a bad destination and a bad string give the destination's error.
-    fn b_write_string(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let dest = self.write_dest(context)?;
-        let text = read_parm_string(context, &self.engine, PARM1)?;
-        // RRE-1.9: `MSG_WriteString (WriteDest(), LOC_GetString (G_STRING (OFS_PARM1)))`.
-        let text = if self.engine.localization.is_empty() {
-            text
-        } else {
-            self.engine.localization.loc_get_string(&text).to_vec()
-        };
-        self.write_bytes(dest, text.len().saturating_add(1))
-    }
-
-    /// `WriteEntity(to, e)` (BUILTIN-13.2, BUILTIN-2.10): the destination first, then `e`
-    /// through `NUM_FOR_EDICT`.
-    fn b_write_entity(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let dest = self.write_dest(context)?;
-        let value = read_parm_raw(context, PARM1)?;
-        let _number = entity_num_for(context, value)?;
-        self.write_bytes(dest, 2)
-    }
-}
-
 // ===== class world: answered by the deterministic rules of DIFF-7 =====
-
-impl MockBuiltins {
-    /// `traceline(v1, v2, nomonsters, forent)` (DIFF-7.1): hits nothing; writes the nine trace
-    /// globals with `trace_endpos` a copy of PARM1.
-    fn b_traceline(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _v1 = read_parm_vector(context, PARM0)?;
-        let v2 = read_parm_vector(context, PARM1)?;
-        let _nomonsters = read_parm_float(context, PARM2)?;
-        // forent is read with the G_EDICT check (BUILTIN-2.9), though the mock ignores it.
-        let _forent = read_parm_edict(context, PARM3)?;
-        write_system_global_float(context, SysGlobal::TraceAllsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceStartsolid, 0.0)?;
-        write_system_global_float(context, SysGlobal::TraceFraction, 1.0)?;
-        write_system_vector(context, SysGlobal::TraceEndpos, v2)?;
-        write_system_vector(context, SysGlobal::TracePlaneNormal, [0.0, 0.0, 0.0])?;
-        write_system_global_float(context, SysGlobal::TracePlaneDist, 0.0)?;
-        let world = context
-            .machine()
-            .edicts()
-            .edict_num(0)
-            .map_err(|_| invalid_entity())?;
-        write_system_global(context, SysGlobal::TraceEnt, Slot::from(world))?;
-        write_system_global_float(context, SysGlobal::TraceInopen, 1.0)?;
-        write_system_global_float(context, SysGlobal::TraceInwater, 0.0)
-    }
-
-    /// `pointcontents(v)` (DIFF-7.2): returns -1 (`CONTENTS_EMPTY`).
-    fn b_pointcontents(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _v = read_parm_vector(context, PARM0)?;
-        write_return_float(context, -1.0)
-    }
-
-    /// `checkbottom(e)` (DIFF-7.4): returns 1.
-    fn b_checkbottom(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _e = read_parm_edictnum(context, PARM0)?;
-        write_return_float(context, 1.0)
-    }
-
-    /// `aim(e, speed)` (DIFF-7.4): returns a copy of `v_forward`.
-    fn b_aim(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let _e = read_parm_edictnum(context, PARM0)?;
-        let _speed = read_parm_float(context, PARM1)?;
-        let v_forward = read_system_vector(context, SysGlobal::VForward)?;
-        write_return_vector(context, v_forward)
-    }
-
-    /// `checkclient()` (DIFF-7.3): chooses the next qualifying client, with no PVS; does not
-    /// read `self`.
-    fn b_checkclient(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let maxclients = context.machine().edicts().maxclients();
-        let clock = self.engine.clock;
-        // DIFF-7.3: reconsider when at least 0.1 seconds have passed since the last choice.
-        if clock - self.engine.checkclient.last_check_time >= BUILTIN_CHECKCLIENT_INTERVAL {
-            let chosen = self.pick_client(context, maxclients)?;
-            self.engine.checkclient.last_check = chosen;
-            self.engine.checkclient.last_check_time = clock;
-        }
-        let chosen = self.engine.checkclient.last_check;
-        // DIFF-7.3: the world when the chosen edict is free or its health is 0 or less.
-        let chosen_number = EdictNumber::from_i32(chosen).unwrap_or(EdictNumber::WORLD);
-        let free = context
-            .machine()
-            .edicts()
-            .is_free(chosen_number)
-            .unwrap_or(true);
-        let health = read_field_float(context, chosen_number, SysField::Health).unwrap_or(0.0);
-        if free || health <= 0.0 {
-            return write_return_edict(context, 0);
-        }
-        write_return_edict(context, chosen)
-    }
-
-    /// DIFF-7.3's choice: from `check + 1` (clamped), wrapping, the first client that is not
-    /// free, has health above 0 and no `FL_NOTARGET`; `check` when none qualifies.
-    fn pick_client(
-        &self,
-        context: &mut Context<'_, '_>,
-        maxclients: usize,
-    ) -> Result<i32, BuiltinError> {
-        if maxclients == 0 {
-            return Ok(0);
-        }
-        let max_i32 = i32::try_from(maxclients).unwrap_or(1);
-        // check: the last choice clamped to 1 to maxclients.
-        let check = self.engine.checkclient.last_check.clamp(1, max_i32);
-        let mut n = check;
-        for _ in 0..maxclients {
-            n = if n == max_i32 { 1 } else { n.saturating_add(1) };
-            let number = EdictNumber::from_i32(n).unwrap_or(EdictNumber::WORLD);
-            let free = context.machine().edicts().is_free(number).unwrap_or(true);
-            if free {
-                continue;
-            }
-            let health = read_field_float(context, number, SysField::Health).unwrap_or(0.0);
-            let flags =
-                float_to_int(read_field_float(context, number, SysField::Flags).unwrap_or(0.0));
-            if health > 0.0 && flags & BUILTIN_FL_NOTARGET == 0 {
-                return Ok(n);
-            }
-        }
-        Ok(check)
-    }
-
-    /// `droptofloor()` (DIFF-7.5): leaves origin, links `self`, sets `FL_ONGROUND`, sets
-    /// `groundentity` to the world, returns 1.
-    fn b_droptofloor(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let self_num = checked_self(context)?;
-        self.link_edict(context, self_num)?;
-        let flags = float_to_int(read_field_float(context, self_num, SysField::Flags)?);
-        let new_flags = int_to_float(flags | BUILTIN_FL_ONGROUND);
-        write_field_float(context, self_num, SysField::Flags, new_flags)?;
-        write_field_int(context, self_num, SysField::Groundentity, 0)?;
-        write_return_float(context, 1.0)
-    }
-
-    /// `walkmove(yaw, dist)` (DIFF-7.6, DIFF-7.7).
-    fn b_walkmove(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let yaw = read_parm_float(context, PARM0)?;
-        let dist = read_parm_float(context, PARM1)?;
-        let self_num = checked_self(context)?;
-        if !can_move(context, self_num)? {
-            return write_return_float(context, 0.0);
-        }
-        self.step_self(context, self_num, yaw, dist)?;
-        self.link_edict(context, self_num)?;
-        write_return_float(context, 1.0)
-    }
-
-    /// `ChangeYaw()` (BUILTIN-15.4): turns `self`'s yaw toward `ideal_yaw` by at most
-    /// `yaw_speed`.
-    fn b_changeyaw(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let self_num = checked_self(context)?;
-        self.change_yaw(context, self_num)
-    }
-
-    /// `movetogoal(step)` (DIFF-7.8): turns `self` as `ChangeYaw`, steps when within 45 degrees
-    /// of `ideal_yaw`, links; writes 0 to RETURN only when `self` cannot move.
-    fn b_movetogoal(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let step = read_parm_float(context, PARM0)?;
-        let self_num = checked_self(context)?;
-        if !can_move(context, self_num)? {
-            return write_return_float(context, 0.0);
-        }
-        self.change_yaw(context, self_num)?;
-        let yaw = read_field_float(context, self_num, SysField::IdealYaw)?;
-        let angles_y = read_field_vector(context, self_num, SysField::Angles)?[1];
-        // DIFF-7.8: step only when angles_y - ideal_yaw is not strictly between 45 and 315.
-        let delta = angles_y - yaw;
-        if !(delta > 45.0 && delta < 315.0) {
-            self.step_self(context, self_num, yaw, step)?;
-        }
-        self.link_edict(context, self_num)
-        // DIFF-7.8: writes nothing to RETURN.
-    }
-
-    /// The step of DIFF-7.6 along yaw `a` by distance `d`, writing `origin_x` and `origin_y`.
-    ///
-    /// id's `PF_walkmove`/`movetogoal` keeps the yaw in a `float` (`yaw = yaw*M_PI*2 / 360`),
-    /// so the double product is rounded to f32 before `cos`/`sin` (DIFF-7.6). `double_to_float`
-    /// does that `(f32)(...)` round; the promotion back to double for the library call is exact.
-    fn step_self(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        number: EdictNumber,
-        a: f32,
-        d: f32,
-    ) -> Result<(), BuiltinError> {
-        let y = f64::from(double_to_float(
-            f64::from(a) * core::f64::consts::PI * 2.0 / 360.0,
-        ));
-        let move_x = double_to_float(y.cos() * f64::from(d));
-        let move_y = double_to_float(y.sin() * f64::from(d));
-        let origin = read_field_vector(context, number, SysField::Origin)?;
-        let new = [origin[0] + move_x, origin[1] + move_y, origin[2]];
-        write_field_vector(context, number, SysField::Origin, new)
-    }
-
-    /// The `ChangeYaw` turn of BUILTIN-15.4 on edict `number`.
-    fn change_yaw(
-        &mut self,
-        context: &mut Context<'_, '_>,
-        number: EdictNumber,
-    ) -> Result<(), BuiltinError> {
-        let angles_y = read_field_vector(context, number, SysField::Angles)?[1];
-        let ideal = read_field_float(context, number, SysField::IdealYaw)?;
-        let yaw_speed = read_field_float(context, number, SysField::YawSpeed)?;
-        let current = math::anglemod(angles_y);
-        #[expect(
-            clippy::float_cmp,
-            reason = "spec BUILTIN-15.4: nothing changes if current == ideal_yaw, an exact IEEE comparison"
-        )]
-        if current == ideal {
-            return Ok(());
-        }
-        let mut mv = ideal - current;
-        // id tests `ideal_yaw > current` before each wrap; with the two unequal, that is
-        // `mv > 0`, so only `mv >= 180` can take 360 off and only `mv <= -180` can add it.
-        if mv >= 180.0 {
-            mv -= 360.0;
-        } else if mv <= -180.0 {
-            mv += 360.0;
-        }
-        // id's `if (move > speed) move = speed` and `if (move < -speed) move = -speed`. A NaN
-        // move fails both of id's tests and is left as it is.
-        if mv > 0.0 {
-            mv = mv.min(yaw_speed);
-        } else if !mv.is_nan() {
-            mv = mv.max(-yaw_speed);
-        }
-        let new_y = math::anglemod(current + mv);
-        let mut angles = read_field_vector(context, number, SysField::Angles)?;
-        if let Some(cell) = angles.get_mut(1) {
-            *cell = new_y;
-        }
-        write_field_vector(context, number, SysField::Angles, angles)
-    }
-}
 
 /// Writes `mins`, `maxs` and `size` of edict `number`, the writes `setsize` and `setmodel`
 /// share (BUILTIN-9.2, BUILTIN-9.4).
@@ -2636,25 +2637,3 @@ fn checked_self(context: &mut Context<'_, '_>) -> Result<EdictNumber, BuiltinErr
 }
 
 // ===== class pure: errors and debugging (BUILTIN-16) =====
-
-impl MockBuiltins {
-    /// `error(s)` (BUILTIN-16.1): a host error carrying the joined text (DIFF-8.2).
-    fn b_error(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = var_string(context, &self.engine, 0)?;
-        Err(BuiltinError::Host(
-            String::from_utf8_lossy(&text).into_owned(),
-        ))
-    }
-
-    /// `objerror(s)` (BUILTIN-16.2): frees `self`, then a host error with the joined text.
-    fn b_objerror(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
-        let text = var_string(context, &self.engine, 0)?;
-        if let Ok(self_num) = checked_self(context) {
-            let now = self.engine.clock;
-            context.machine().edicts_mut().free(self_num, now);
-        }
-        Err(BuiltinError::Host(
-            String::from_utf8_lossy(&text).into_owned(),
-        ))
-    }
-}

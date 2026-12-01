@@ -277,25 +277,7 @@ impl<T: Transport> ProviderModel<T> {
     pub const fn usage(&self) -> Usage {
         self.usage
     }
-}
 
-impl ProviderModel<Http> {
-    /// The model `config` names over HTTPS, its key read from `keys`.
-    ///
-    /// # Errors
-    ///
-    /// [`ProviderError`] when the key is needed and missing, or the keychain fails.
-    pub fn connect(config: ProviderConfig, keys: &dyn KeyStore) -> Result<Self, ProviderError> {
-        let key = if config.kind.needs_key() {
-            keys.get(&config.key_name()).map_err(ProviderError::Keys)?
-        } else {
-            None
-        };
-        Self::new(config, key, Http::new())
-    }
-}
-
-impl<T: Transport> ProviderModel<T> {
     /// The request for the next reply: its URL, headers and body.
     fn request(
         &self,
@@ -329,6 +311,22 @@ impl<T: Transport> ProviderModel<T> {
         };
         self.sent.push(raw);
         Ok(reply)
+    }
+}
+
+impl ProviderModel<Http> {
+    /// The model `config` names over HTTPS, its key read from `keys`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError`] when the key is needed and missing, or the keychain fails.
+    pub fn connect(config: ProviderConfig, keys: &dyn KeyStore) -> Result<Self, ProviderError> {
+        let key = if config.kind.needs_key() {
+            keys.get(&config.key_name()).map_err(ProviderError::Keys)?
+        } else {
+            None
+        };
+        Self::new(config, key, Http::new())
     }
 }
 

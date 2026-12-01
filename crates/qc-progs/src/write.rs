@@ -200,8 +200,8 @@ pub fn write(file: &ProgsFile) -> Result<Vec<u8>, WriteError> {
     let mut encoded = encode_tables(file)?;
     let mut out = vec![0_u8; file.format.header_size()];
     match &file.layout {
-        Some(layout) => place_in_layout(&mut out, &mut encoded, layout),
-        None => place_in_qcc_order(&mut out, &mut encoded, file)?,
+        Some(layout) => layout.place_in_layout(&mut out, &mut encoded),
+        None => file.place_in_qcc_order(&mut out, &mut encoded)?,
     }
     let raw_offset = |table: TableId| {
         encoded
@@ -265,57 +265,63 @@ pub fn write(file: &ProgsFile) -> Result<Vec<u8>, WriteError> {
     Ok(out)
 }
 
-/// PROGS-22.1: the tables in the source file's order with its bytes between them; an empty
-/// table keeps its stored offset, and a table the source did not have goes at the end.
-fn place_in_layout(out: &mut Vec<u8>, encoded: &mut [Encoded], layout: &Layout) {
-    out.extend_from_slice(&layout.lead);
-    for placed in &layout.tables {
-        if let Some(entry) = encoded.iter_mut().find(|entry| entry.table == placed.table) {
-            place(out, entry);
+impl Layout {
+    /// PROGS-22.1: the tables in the source file's order with its bytes between them; an empty
+    /// table keeps its stored offset, and a table the source did not have goes at the end.
+    fn place_in_layout(&self, out: &mut Vec<u8>, encoded: &mut [Encoded]) {
+        out.extend_from_slice(&self.lead);
+        for placed in &self.tables {
+            if let Some(entry) = encoded.iter_mut().find(|entry| entry.table == placed.table) {
+                entry.place(out);
+            }
+            out.extend_from_slice(&placed.gap_after);
         }
-        out.extend_from_slice(&placed.gap_after);
-    }
-    for (table, stored) in &layout.empty {
-        if let Some(entry) = encoded
-            .iter_mut()
-            .find(|entry| entry.table == *table && entry.offset.is_none())
-            .filter(|entry| entry.bytes.is_empty())
-        {
-            entry.offset = Some(*stored);
-        }
-    }
-    for entry in encoded.iter_mut().filter(|entry| entry.offset.is_none()) {
-        place(out, entry);
-    }
-}
-
-/// PROGS-22.2: qcc's order, the string table padded to [`PROGS_STRING_ALIGN`].
-fn place_in_qcc_order(
-    out: &mut Vec<u8>,
-    encoded: &mut [Encoded],
-    file: &ProgsFile,
-) -> Result<(), WriteError> {
-    if file.fte.ofsfiles != 0 || file.fte.ofs_types != 0 {
-        return Err(WriteError::OpaqueTableWithoutLayout);
-    }
-    for entry in encoded.iter_mut() {
-        if entry.table == TableId::Strings {
-            while !entry.bytes.len().is_multiple_of(PROGS_STRING_ALIGN) {
-                entry.bytes.push(0);
+        for (table, stored) in &self.empty {
+            if let Some(entry) = encoded
+                .iter_mut()
+                .find(|entry| entry.table == *table && entry.offset.is_none())
+                .filter(|entry| entry.bytes.is_empty())
+            {
+                entry.offset = Some(*stored);
             }
         }
-        if entry.table == TableId::BodylessFunctions && entry.bytes.is_empty() {
-            entry.offset = Some(0);
-            continue;
+        for entry in encoded.iter_mut().filter(|entry| entry.offset.is_none()) {
+            entry.place(out);
         }
-        place(out, entry);
     }
-    Ok(())
 }
 
-fn place(out: &mut Vec<u8>, entry: &mut Encoded) {
-    entry.offset = Some(u32::try_from(out.len()).unwrap_or(u32::MAX));
-    out.extend_from_slice(&entry.bytes);
+impl ProgsFile {
+    /// PROGS-22.2: qcc's order, the string table padded to [`PROGS_STRING_ALIGN`].
+    fn place_in_qcc_order(
+        &self,
+        out: &mut Vec<u8>,
+        encoded: &mut [Encoded],
+    ) -> Result<(), WriteError> {
+        if self.fte.ofsfiles != 0 || self.fte.ofs_types != 0 {
+            return Err(WriteError::OpaqueTableWithoutLayout);
+        }
+        for entry in encoded.iter_mut() {
+            if entry.table == TableId::Strings {
+                while !entry.bytes.len().is_multiple_of(PROGS_STRING_ALIGN) {
+                    entry.bytes.push(0);
+                }
+            }
+            if entry.table == TableId::BodylessFunctions && entry.bytes.is_empty() {
+                entry.offset = Some(0);
+                continue;
+            }
+            entry.place(out);
+        }
+        Ok(())
+    }
+}
+
+impl Encoded {
+    fn place(&mut self, out: &mut Vec<u8>) {
+        self.offset = Some(u32::try_from(out.len()).unwrap_or(u32::MAX));
+        out.extend_from_slice(&self.bytes);
+    }
 }
 
 /// Every table's bytes, in qcc's order (PROGS-1.3), with the checks of PROGS-22.4.

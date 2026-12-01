@@ -211,26 +211,28 @@ pub struct ConsoleOutput {
     pub events: Vec<BridgeEvent>,
 }
 
-/// Reads what `params` asks of the game behind `client` (BRIDGE-4.9), answered as the host
-/// answers it.
-///
-/// # Errors
-///
-/// [`PreviewError::BadValue`] for `edict` with no edict, or the bridge's error.
-pub fn inspect(client: &mut Client, params: &EngineInspectParams) -> Result<Value, PreviewError> {
-    let what = match (params.what, params.edict) {
-        (Inspected::Entities, _) => InspectWhat::Entities,
-        (Inspected::Globals, _) => InspectWhat::Globals,
-        (Inspected::Stack, _) => InspectWhat::Stack,
-        (Inspected::Edict, Some(edict)) => InspectWhat::Edict(edict.into()),
-        (Inspected::Edict, None) => {
-            return Err(PreviewError::BadValue {
-                field: "edict".to_owned(),
-                kind: "edict number".to_owned(),
-            });
-        }
-    };
-    Ok(client.inspect(what)?)
+impl EngineInspectParams {
+    /// Reads what these parameters ask of the game behind `client` (BRIDGE-4.9), answered as the
+    /// host answers it.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError::BadValue`] for `edict` with no edict, or the bridge's error.
+    pub fn inspect(&self, client: &mut Client) -> Result<Value, PreviewError> {
+        let what = match (self.what, self.edict) {
+            (Inspected::Entities, _) => InspectWhat::Entities,
+            (Inspected::Globals, _) => InspectWhat::Globals,
+            (Inspected::Stack, _) => InspectWhat::Stack,
+            (Inspected::Edict, Some(edict)) => InspectWhat::Edict(edict.into()),
+            (Inspected::Edict, None) => {
+                return Err(PreviewError::BadValue {
+                    field: "edict".to_owned(),
+                    kind: "edict number".to_owned(),
+                });
+            }
+        };
+        Ok(client.inspect(what)?)
+    }
 }
 
 /// Runs `command` in the console of the game behind `client` and gathers the lines it printed:
@@ -361,7 +363,7 @@ impl<C: HasPreview + 'static> Command<C> for EngineInspect {
         params: EngineInspectParams,
     ) -> Result<Outcome<Value, C>, PreviewError> {
         let (_, preview) = context.workbench_and_preview();
-        let answer = inspect(preview.live_client()?, &params)?;
+        let answer = params.inspect(preview.live_client()?)?;
         Ok(Outcome::outside_history(answer))
     }
 }

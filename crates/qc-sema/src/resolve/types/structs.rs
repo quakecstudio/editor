@@ -537,9 +537,7 @@ impl<'a> Resolver<'a> {
         };
         StructMatch::None(owner.to_owned())
     }
-}
 
-impl Resolver<'_> {
     /// Whether `ty` is a struct or union of size 0 (`!t->size`, FTEF-6.28): one named with no
     /// body yet, or one whose body lays out to no word.
     pub(in crate::resolve) fn struct_of_no_size(&self, ty: &Type) -> bool {

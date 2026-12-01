@@ -58,7 +58,8 @@ pub(crate) const FTEQCC_MAX_NAME: usize = 256;
 struct Precedence(Priorities);
 
 impl Precedence {
-    /// `TOP_PRIORITY`: the loosest binary operator priority, `priority_class[MAX_PRIORITY_CLASSES]`.
+    /// `TOP_PRIORITY`: the loosest binary operator priority,
+    /// `priority_class[MAX_PRIORITY_CLASSES]`.
     const fn top(self) -> u8 {
         match self.0 {
             Priorities::Qc => 6,
@@ -438,8 +439,8 @@ pub(crate) struct Parser<'a> {
     /// The `extern` blocks read, in the order they ended (FTEF-21.17).
     blocks: Vec<Block>,
     /// The bytes, in increasing order, strings start at that FTEQCC's lexer did not read into
-    /// the string before them: it joins only the parts written in one text, not a macro's string and the one
-    /// beside it (FTEF-21.17).
+    /// the string before them: it joins only the parts written in one text, not a macro's string
+    /// and the one beside it (FTEF-21.17).
     seams: Vec<usize>,
     /// How many `extern` blocks with a `{` the current token is in, whose `}` recovery stops at.
     open_blocks: usize,
@@ -3534,9 +3535,7 @@ impl<'a> Parser<'a> {
             tail,
         })
     }
-}
 
-impl Parser<'_> {
     /// The parse of a text's last pass, this parser's, which read it with the `extern` blocks
     /// `blocks`.
     pub(crate) fn into_parse(

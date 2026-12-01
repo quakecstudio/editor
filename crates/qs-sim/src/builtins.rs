@@ -228,6 +228,24 @@ impl SimBuiltins {
                 .push((name.to_owned(), ModelBounds { mins, maxs }));
         }
     }
+
+    /// QuakeSpasm's builtins 79 to 92 (RRE-4.2): `finaleFinished`, `CheckPlayerEXFlags` and
+    /// `walkpathtogoal` return 0, `localsound` sends its sound (RRE-2.1), and the rest are
+    /// `PF_Fixme`'s "unimplemented builtin".
+    fn rerelease_call(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), RunError> {
+        let mut call = SimCall::new(context, self);
+        match number {
+            FINALE_FINISHED | CHECK_PLAYER_EX_FLAGS | WALK_PATH_TO_GOAL => call.set_return(0.0),
+            LOCALSOUND => call.local_sound(),
+            _ => Err(call.context.run_error(ErrorKind::Builtin {
+                message: "unimplemented builtin".to_owned(),
+            })),
+        }
+    }
 }
 
 /// The bounds `setmodel` reads for the map `name`'s models in `bsp` (WORLD-8.2): the world as
@@ -268,26 +286,6 @@ const LOCALSOUND: u32 = 80;
 const CHECK_PLAYER_EX_FLAGS: u32 = 90;
 /// `walkpathtogoal` (RRE-4.2).
 const WALK_PATH_TO_GOAL: u32 = 91;
-
-impl SimBuiltins {
-    /// QuakeSpasm's builtins 79 to 92 (RRE-4.2): `finaleFinished`, `CheckPlayerEXFlags` and
-    /// `walkpathtogoal` return 0, `localsound` sends its sound (RRE-2.1), and the rest are
-    /// `PF_Fixme`'s "unimplemented builtin".
-    fn rerelease_call(
-        &mut self,
-        number: u32,
-        context: &mut Context<'_, '_>,
-    ) -> Result<(), RunError> {
-        let mut call = SimCall::new(context, self);
-        match number {
-            FINALE_FINISHED | CHECK_PLAYER_EX_FLAGS | WALK_PATH_TO_GOAL => call.set_return(0.0),
-            LOCALSOUND => call.local_sound(),
-            _ => Err(call.context.run_error(ErrorKind::Builtin {
-                message: "unimplemented builtin".to_owned(),
-            })),
-        }
-    }
-}
 
 impl Builtins for SimBuiltins {
     fn limit(&self) -> Option<u32> {
@@ -532,6 +530,47 @@ impl Vm<'_, '_, '_> {
                 trace: Vec::new(),
             },
         }
+    }
+
+    /// Parameter `n`, `G_INT (OFS_PARMn)`'s slot.
+    fn parm(&self, n: u16) -> Slot {
+        ofs_parm(n)
+            .and_then(|slot| self.machine_view().global(i32::from(slot)).ok())
+            .unwrap_or(Slot::from_i32(0))
+    }
+
+    /// Parameter `n`'s raw bits.
+    pub(crate) fn parm_raw(&self, n: u16) -> i32 {
+        self.parm(n).as_i32()
+    }
+
+    /// Parameter `n` as a float, `G_FLOAT`.
+    pub(crate) fn parm_float(&self, n: u16) -> f32 {
+        self.parm(n).as_f32()
+    }
+
+    /// Parameter `n` as a vector, `G_VECTOR`.
+    pub(crate) fn parm_vector(&self, n: u16) -> [f32; 3] {
+        let first = ofs_parm(n).map_or(0, i32::from);
+        [0, 1, 2].map(|i| {
+            self.machine_view()
+                .global(first.saturating_add(i))
+                .map_or(0.0, Slot::as_f32)
+        })
+    }
+
+    /// Parameter `n` as an edict, `G_EDICT`: an error for a value that is not one.
+    fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
+        let value = self.parm(n).as_i32();
+        self.machine_view()
+            .edicts()
+            .edict_number(EntityRef::from_bits(value))
+            .map(EdictNumber::index)
+            .ok_or_else(|| {
+                self.run_error(ErrorKind::Builtin {
+                    message: "invalid entity".to_owned(),
+                })
+            })
     }
 }
 
@@ -1077,47 +1116,4 @@ fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {
     vm.machine_view()
         .edicts()
         .field(EdictNumber::new(n), field_slot(name))
-}
-
-impl Vm<'_, '_, '_> {
-    /// Parameter `n`, `G_INT (OFS_PARMn)`'s slot.
-    fn parm(&self, n: u16) -> Slot {
-        ofs_parm(n)
-            .and_then(|slot| self.machine_view().global(i32::from(slot)).ok())
-            .unwrap_or(Slot::from_i32(0))
-    }
-
-    /// Parameter `n`'s raw bits.
-    pub(crate) fn parm_raw(&self, n: u16) -> i32 {
-        self.parm(n).as_i32()
-    }
-
-    /// Parameter `n` as a float, `G_FLOAT`.
-    pub(crate) fn parm_float(&self, n: u16) -> f32 {
-        self.parm(n).as_f32()
-    }
-
-    /// Parameter `n` as a vector, `G_VECTOR`.
-    pub(crate) fn parm_vector(&self, n: u16) -> [f32; 3] {
-        let first = ofs_parm(n).map_or(0, i32::from);
-        [0, 1, 2].map(|i| {
-            self.machine_view()
-                .global(first.saturating_add(i))
-                .map_or(0.0, Slot::as_f32)
-        })
-    }
-
-    /// Parameter `n` as an edict, `G_EDICT`: an error for a value that is not one.
-    fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
-        let value = self.parm(n).as_i32();
-        self.machine_view()
-            .edicts()
-            .edict_number(EntityRef::from_bits(value))
-            .map(EdictNumber::index)
-            .ok_or_else(|| {
-                self.run_error(ErrorKind::Builtin {
-                    message: "invalid entity".to_owned(),
-                })
-            })
-    }
 }

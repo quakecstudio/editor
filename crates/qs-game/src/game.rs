@@ -1140,73 +1140,7 @@ impl Game {
             .complete(&String::from_utf8_lossy(partial))
             .map(String::into_bytes)
     }
-}
 
-/// The frame a `step` of kind `frame` runs: `Host_FilterTime`'s shortest, 1/72 of a second.
-const STEP_FRAME: f64 = 1.0 / 72.0;
-
-impl Host for Game {
-    fn info(&self) -> HostInfo {
-        HostInfo {
-            name: "quakec-engine".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            engine: "id".to_owned(),
-        }
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::of(
-            COMMANDS
-                .into_iter()
-                .filter(|command| self.screen.offers(command)),
-        )
-    }
-
-    fn call(&mut self, id: &Id, method: &str, params: &Value) -> Answer {
-        // A reload replaces the progs every other command reads through.
-        if method == "reload" {
-            return Answer::Now(self.reload(params));
-        }
-        if method == "window/place" {
-            return Answer::Now(match Placement::of(params) {
-                Some(placement) => {
-                    self.placement = Some(placement);
-                    Ok(Value::Null)
-                }
-                None => Err(RpcError::new(
-                    ErrorCode::InvalidParams,
-                    "window/place takes x, y, width, height and above".to_owned(),
-                )),
-            });
-        }
-        if method == "map/swap" && self.screen.draws() {
-            return self.ask_swap(id, params);
-        }
-        if method == "screenshot" && self.screen.draws() {
-            let size = |name: &str| {
-                params
-                    .get(name)
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-            };
-            self.shots.push(Shot {
-                id: id.clone(),
-                size: size("width").zip(size("height")),
-            });
-            return Answer::Later;
-        }
-        Answer::Now(
-            self.with_progs(|game, progs| game.dispatch(progs, method, params))
-                .and_then(|outcome| outcome),
-        )
-    }
-
-    fn shutdown(&mut self) {
-        self.stopped = true;
-    }
-}
-
-impl Game {
     fn dispatch(
         &mut self,
         progs: &Progs<'_>,
@@ -1269,9 +1203,7 @@ impl Game {
             )),
         }
     }
-}
 
-impl Game {
     /// Whether the game is paused, when a click in its window picks rather than captures
     /// the mouse (BRIDGE-3.5).
     pub(crate) fn paused(&self) -> bool {
@@ -1335,6 +1267,70 @@ impl Game {
             result.insert("point".to_owned(), json!(point));
         }
         Ok(Value::Object(result))
+    }
+}
+
+/// The frame a `step` of kind `frame` runs: `Host_FilterTime`'s shortest, 1/72 of a second.
+const STEP_FRAME: f64 = 1.0 / 72.0;
+
+impl Host for Game {
+    fn info(&self) -> HostInfo {
+        HostInfo {
+            name: "quakec-engine".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            engine: "id".to_owned(),
+        }
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::of(
+            COMMANDS
+                .into_iter()
+                .filter(|command| self.screen.offers(command)),
+        )
+    }
+
+    fn call(&mut self, id: &Id, method: &str, params: &Value) -> Answer {
+        // A reload replaces the progs every other command reads through.
+        if method == "reload" {
+            return Answer::Now(self.reload(params));
+        }
+        if method == "window/place" {
+            return Answer::Now(match Placement::of(params) {
+                Some(placement) => {
+                    self.placement = Some(placement);
+                    Ok(Value::Null)
+                }
+                None => Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "window/place takes x, y, width, height and above".to_owned(),
+                )),
+            });
+        }
+        if method == "map/swap" && self.screen.draws() {
+            return self.ask_swap(id, params);
+        }
+        if method == "screenshot" && self.screen.draws() {
+            let size = |name: &str| {
+                params
+                    .get(name)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+            };
+            self.shots.push(Shot {
+                id: id.clone(),
+                size: size("width").zip(size("height")),
+            });
+            return Answer::Later;
+        }
+        Answer::Now(
+            self.with_progs(|game, progs| game.dispatch(progs, method, params))
+                .and_then(|outcome| outcome),
+        )
+    }
+
+    fn shutdown(&mut self) {
+        self.stopped = true;
     }
 }
 

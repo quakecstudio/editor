@@ -62,155 +62,160 @@ fn heading(ui: &mut Ui, text: Text, rich: RichText) {
     });
 }
 
-/// A step's number and title.
-fn step(ui: &mut Ui, theme: &Theme, number: Text, title: Text) {
-    ui.add_space(theme.space(GAP));
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(number.get())
-                .strong()
-                .color(theme.color(Token::Accent)),
-        );
-        heading(ui, title, RichText::new(title.get()).strong());
-    });
-}
+impl Theme {
+    /// A step's number and title.
+    fn step(&self, ui: &mut Ui, number: Text, title: Text) {
+        ui.add_space(self.space(GAP));
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(number.get())
+                    .strong()
+                    .color(self.color(Token::Accent)),
+            );
+            heading(ui, title, RichText::new(title.get()).strong());
+        });
+    }
 
-/// The first step: what was found of the game, and the way to its guide.
-fn game_step(ui: &mut Ui, theme: &Theme, files: Option<&GameFiles>) -> Option<WelcomeAction> {
-    step(ui, theme, Text::WelcomeFirst, Text::WelcomeGame);
-    let muted = theme.color(Token::TextMuted);
-    if let Some(files) = files {
-        let colour = if files.state.plays() {
-            theme.color(Token::StatusOk)
+    /// The first step: what was found of the game, and the way to its guide.
+    fn game_step(&self, ui: &mut Ui, files: Option<&GameFiles>) -> Option<WelcomeAction> {
+        self.step(ui, Text::WelcomeFirst, Text::WelcomeGame);
+        let muted = self.color(Token::TextMuted);
+        if let Some(files) = files {
+            let colour = if files.state.plays() {
+                self.color(Token::StatusOk)
+            } else {
+                self.color(Token::StatusWarn)
+            };
+            ui.label(RichText::new(game_guide::summary(files.state).get()).color(colour));
+            if let Some(folder) = &files.folder {
+                ui.label(
+                    RichText::new(folder.display().to_string())
+                        .small()
+                        .color(muted),
+                );
+            }
+            ui.label(RichText::new(Text::GameInPlace.get()).small().color(muted));
         } else {
-            theme.color(Token::StatusWarn)
-        };
-        ui.label(RichText::new(game_guide::summary(files.state).get()).color(colour));
-        if let Some(folder) = &files.folder {
-            ui.label(
-                RichText::new(folder.display().to_string())
-                    .small()
-                    .color(muted),
-            );
+            ui.label(RichText::new(Text::WelcomeGameWhy.get()).color(muted));
         }
-        ui.label(RichText::new(Text::GameInPlace.get()).small().color(muted));
-    } else {
-        ui.label(RichText::new(Text::WelcomeGameWhy.get()).color(muted));
+        ui.button(Text::WelcomeGameButton.get())
+            .clicked()
+            .then_some(WelcomeAction::GameFiles)
     }
-    ui.button(Text::WelcomeGameButton.get())
-        .clicked()
-        .then_some(WelcomeAction::GameFiles)
 }
 
-/// The second step: a new project, a folder to open, why the last one asked
-/// for did not open, and the recent projects.
-fn project_step(ui: &mut Ui, theme: &Theme, page: &Page<'_>) -> Option<WelcomeAction> {
-    let recent = page.recent;
-    step(ui, theme, Text::WelcomeSecond, Text::WelcomeProject);
-    let muted = theme.color(Token::TextMuted);
-    ui.label(RichText::new(Text::WelcomeProjectHow.get()).color(muted));
-    let mut action = None;
-    ui.horizontal_wrapped(|ui| {
-        if ui.button(Text::NewProjectMenu.get()).clicked() {
-            action = Some(LeftAction::New);
-        }
-        if ui.button(Text::OpenFolderButton.get()).clicked() {
-            action = Some(LeftAction::OpenFolder);
-        }
-    });
-    if let Some(error) = page.error {
-        ui.add(
-            egui::Label::new(RichText::new(error).color(theme.color(Token::StatusError))).wrap(),
-        );
-    }
-    if !recent.is_empty() {
+impl Page<'_> {
+    /// The second step: a new project, a folder to open, why the last one asked
+    /// for did not open, and the recent projects.
+    fn project_step(&self, ui: &mut Ui, theme: &Theme) -> Option<WelcomeAction> {
+        let recent = self.recent;
+        theme.step(ui, Text::WelcomeSecond, Text::WelcomeProject);
+        let muted = theme.color(Token::TextMuted);
+        ui.label(RichText::new(Text::WelcomeProjectHow.get()).color(muted));
+        let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(Text::RecentProjects.get())
-                    .small()
-                    .color(muted),
-            );
-            for folder in recent {
-                let row = ui
-                    .add(Button::new(project::root_name(folder)).frame_when_inactive(false))
-                    .on_hover_text(folder.to_string_lossy());
-                if row.clicked() {
-                    action = Some(LeftAction::Open(folder.clone()));
-                }
+            if ui.button(Text::NewProjectMenu.get()).clicked() {
+                action = Some(LeftAction::New);
+            }
+            if ui.button(Text::OpenFolderButton.get()).clicked() {
+                action = Some(LeftAction::OpenFolder);
             }
         });
-    }
-    action.map(WelcomeAction::Project)
-}
-
-/// The page's column; a click returns what it asks for.
-fn column(ui: &mut Ui, theme: &Theme, page: &Page<'_>) -> Option<WelcomeAction> {
-    let muted = theme.color(Token::TextMuted);
-    ui.horizontal(|ui| {
-        if let Some(icon) = page.icon {
-            let side = egui::Vec2::splat(ICON_SIDE);
-            ui.add(egui::Image::new((icon, side)).alt_text(Text::AboutIcon.get()));
-        }
-        ui.vertical(|ui| {
-            heading(
-                ui,
-                Text::WelcomeTitle,
-                RichText::new(Text::WelcomeTitle.get()).heading(),
+        if let Some(error) = self.error {
+            ui.add(
+                egui::Label::new(RichText::new(error).color(theme.color(Token::StatusError)))
+                    .wrap(),
             );
-            ui.label(RichText::new(Text::WelcomeTagline.get()).color(muted));
-        });
-    });
-    let mut action = game_step(ui, theme, page.files);
-    action = project_step(ui, theme, page).or(action);
-    step(ui, theme, Text::WelcomeThird, Text::WelcomePlay);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(Text::WelcomePlayHow.get()).color(muted));
-        if let Some(key) = &page.play_key {
-            ui.label(RichText::new(key).monospace());
         }
-    });
-    ui.add_space(theme.space(GAP));
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        if ui.link(Text::WelcomePalette.get()).clicked() {
-            action = Some(WelcomeAction::Palette);
+        if !recent.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(Text::RecentProjects.get())
+                        .small()
+                        .color(muted),
+                );
+                for folder in recent {
+                    let row = ui
+                        .add(Button::new(project::root_name(folder)).frame_when_inactive(false))
+                        .on_hover_text(folder.to_string_lossy());
+                    if row.clicked() {
+                        action = Some(LeftAction::Open(folder.clone()));
+                    }
+                }
+            });
         }
-        ui.label(RichText::new(&page.palette_key).monospace().color(muted));
-        ui.add_space(theme.space(GAP));
-        if ui.link(Text::WelcomeGuide.get()).clicked() {
-            action = Some(WelcomeAction::UserGuide);
-        }
-    });
-    action
-}
+        action.map(WelcomeAction::Project)
+    }
 
-/// The page, its column centred in the room it is given and scrolled when that is too short;
-/// a click returns what it asks for.
-pub(crate) fn page(ui: &mut Ui, theme: &Theme, page: &Page<'_>) -> Option<WelcomeAction> {
-    let mut action = None;
-    egui::Frame::NONE
-        .fill(theme.color(Token::SurfaceEditor))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let room = ui.available_rect_before_wrap();
-                    let width = PAGE_WIDTH.min(room.width());
-                    let corner = egui::pos2(
-                        room.left() + (room.width() - width) * HALF,
-                        room.top() + theme.space(GAP),
-                    );
-                    let size = egui::vec2(width, room.height());
-                    let mut inside = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(egui::Rect::from_min_size(corner, size))
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    action = column(&mut inside, theme, page);
-                    ui.advance_cursor_after_rect(inside.min_rect());
-                });
+    /// The page's column; a click returns what it asks for.
+    fn column(&self, ui: &mut Ui, theme: &Theme) -> Option<WelcomeAction> {
+        let muted = theme.color(Token::TextMuted);
+        ui.horizontal(|ui| {
+            if let Some(icon) = self.icon {
+                let side = egui::Vec2::splat(ICON_SIDE);
+                ui.add(egui::Image::new((icon, side)).alt_text(Text::AboutIcon.get()));
+            }
+            ui.vertical(|ui| {
+                heading(
+                    ui,
+                    Text::WelcomeTitle,
+                    RichText::new(Text::WelcomeTitle.get()).heading(),
+                );
+                ui.label(RichText::new(Text::WelcomeTagline.get()).color(muted));
+            });
         });
-    action
+        let mut action = theme.game_step(ui, self.files);
+        action = self.project_step(ui, theme).or(action);
+        theme.step(ui, Text::WelcomeThird, Text::WelcomePlay);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(Text::WelcomePlayHow.get()).color(muted));
+            if let Some(key) = &self.play_key {
+                ui.label(RichText::new(key).monospace());
+            }
+        });
+        ui.add_space(theme.space(GAP));
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui.link(Text::WelcomePalette.get()).clicked() {
+                action = Some(WelcomeAction::Palette);
+            }
+            ui.label(RichText::new(&self.palette_key).monospace().color(muted));
+            ui.add_space(theme.space(GAP));
+            if ui.link(Text::WelcomeGuide.get()).clicked() {
+                action = Some(WelcomeAction::UserGuide);
+            }
+        });
+        action
+    }
+
+    /// The page, its column centred in the room it is given and scrolled when that is too short;
+    /// a click returns what it asks for.
+    pub(crate) fn page(&self, ui: &mut Ui, theme: &Theme) -> Option<WelcomeAction> {
+        let mut action = None;
+        egui::Frame::NONE
+            .fill(theme.color(Token::SurfaceEditor))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let room = ui.available_rect_before_wrap();
+                        let width = PAGE_WIDTH.min(room.width());
+                        let corner = egui::pos2(
+                            room.left() + (room.width() - width) * HALF,
+                            room.top() + theme.space(GAP),
+                        );
+                        let size = egui::vec2(width, room.height());
+                        let mut inside = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(egui::Rect::from_min_size(corner, size))
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                        );
+                        action = self.column(&mut inside, theme);
+                        ui.advance_cursor_after_rect(inside.min_rect());
+                    });
+            });
+        action
+    }
 }
 
 #[cfg(test)]

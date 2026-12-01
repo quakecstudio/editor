@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     AgentError, AgentProfile, Decision, Message, Model, ModelError, Outcome, Permissions, Permit,
-    READ_TOOLS, Reply, RunConfig, ToolCall, ToolRule, ToolSpec, run, system_prompt, tools,
+    READ_TOOLS, Reply, RunConfig, ToolCall, ToolRule, ToolSpec, system_prompt, tools,
 };
 
 /// A model that answers with its script, in order, and then fails.
@@ -142,13 +142,9 @@ fn a_failing_scenario_cannot_be_marked_done() {
         ..RunConfig::new(&root)
     };
     let mut model = Scripted::new(vec![finish(), finish(), finish()]);
-    let report = run(
-        &mut session,
-        &mut model,
-        "make the start scenario pass",
-        &limits,
-    )
-    .unwrap();
+    let report = limits
+        .run(&mut session, &mut model, "make the start scenario pass")
+        .unwrap();
     let Outcome::NotDone { reasons } = &report.outcome else {
         panic!("{:?}", report.outcome);
     };
@@ -184,13 +180,9 @@ fn a_run_fixes_its_work_until_it_passes() {
         )]),
         finish(),
     ]);
-    let report = run(
-        &mut session,
-        &mut model,
-        "make test_damage pass",
-        &RunConfig::new(&root),
-    )
-    .unwrap();
+    let report = (RunConfig::new(&root))
+        .run(&mut session, &mut model, "make test_damage pass")
+        .unwrap();
     assert_eq!(
         report.outcome,
         Outcome::Done {
@@ -234,13 +226,9 @@ fn calls_outside_the_tools_are_refused() {
         ]),
         finish(),
     ]);
-    let report = run(
-        &mut session,
-        &mut model,
-        "look around",
-        &RunConfig::new(&root),
-    )
-    .unwrap();
+    let report = (RunConfig::new(&root))
+        .run(&mut session, &mut model, "look around")
+        .unwrap();
     let results: Vec<(&Value, bool)> = report
         .transcript
         .iter()
@@ -296,7 +284,7 @@ fn turns_run_out_and_models_fail() {
     };
     let looking = || calls(vec![("edit.staged", json!({}))]);
     let mut model = Scripted::new(vec![looking(), looking()]);
-    let report = run(&mut session, &mut model, "wander", &limits).unwrap();
+    let report = limits.run(&mut session, &mut model, "wander").unwrap();
     assert_eq!(
         report.outcome,
         Outcome::NotDone {
@@ -306,7 +294,7 @@ fn turns_run_out_and_models_fail() {
     assert_eq!(report.verification, None);
     let mut silent = Scripted::new(Vec::new());
     assert!(matches!(
-        run(&mut session, &mut silent, "anything", &limits),
+        limits.run(&mut session, &mut silent, "anything"),
         Err(AgentError::Model(ModelError::Stopped(why))) if why == "out of script"
     ));
 }
@@ -338,7 +326,7 @@ fn the_guardrails_hold() {
         output_limit: 60,
         ..RunConfig::new(&root)
     };
-    let report = run(&mut session, &mut model, "break it", &config).unwrap();
+    let report = config.run(&mut session, &mut model, "break it").unwrap();
     let results: Vec<(&Value, bool)> = report
         .transcript
         .iter()
@@ -428,7 +416,9 @@ fn the_context_holds_the_engine_the_dialect_and_agents_md() {
         map: Some(root.join("maps/start.map")),
         ..RunConfig::new(&root)
     };
-    run(&mut session, &mut model, "Make the axe stronger.", &config).unwrap();
+    config
+        .run(&mut session, &mut model, "Make the axe stronger.")
+        .unwrap();
     assert!(model.system.contains("# QuakeC for the agent"));
     assert!(model.system.contains("# Working in QuakeC Studio"));
     assert!(model.system.contains("# Maps for the agent"));
@@ -649,7 +639,7 @@ fn profiles_switch_the_tools_offered() {
             ..ToolRule::default()
         },
     );
-    let report = run(&mut session, &mut model, "x", &asks).unwrap();
+    let report = asks.run(&mut session, &mut model, "x").unwrap();
     let (refused, _) = result_of(&report.transcript, "c0").unwrap();
     assert_eq!(
         refused,
@@ -698,7 +688,7 @@ fn mentions_attach_what_they_name() {
     };
     let task =
         "Fix @error in @file:weapons.qc using @symbol:damage and @builtin:error, see @entity.";
-    let expanded = super::expand_mentions(&mut session, &root, task, &live);
+    let expanded = live.expand_mentions(&mut session, &root, task);
     assert!(expanded.starts_with(task));
     assert!(
         expanded.contains("float() damage = { return 5; };"),
@@ -711,17 +701,10 @@ fn mentions_attach_what_they_name() {
     );
     assert!(expanded.contains("classname player"));
     assert!(expanded.contains("NULL function in W_FireAxe"));
-    let missing = super::expand_mentions(
-        &mut session,
-        &root,
-        "@file:nowhere.qc @entity",
-        &super::Live::default(),
-    );
+    let missing =
+        super::Live::default().expand_mentions(&mut session, &root, "@file:nowhere.qc @entity");
     assert!(missing.contains("No file nowhere.qc") && missing.contains("No entity is selected"));
-    assert_eq!(
-        super::expand_mentions(&mut session, &root, "plain", &live),
-        "plain"
-    );
+    assert_eq!(live.expand_mentions(&mut session, &root, "plain"), "plain");
 }
 
 // No spec statement: P4-10, an inline edit's prompt holds the file, the selection and the
@@ -918,7 +901,9 @@ fn the_agents_map_edits_wait_for_review() {
         },
         ..RunConfig::new(&root)
     };
-    run(&mut session, &mut model, "Light the room.", &config).unwrap();
+    config
+        .run(&mut session, &mut model, "Light the room.")
+        .unwrap();
     let hunks = session.execute("map.staged_hunks", json!({})).unwrap();
     assert_eq!(hunks.as_array().map(Vec::len), Some(1), "{hunks}");
     assert_eq!(hunks[0]["entities"][0]["classname"], json!("light"));
@@ -944,7 +929,9 @@ fn other_tools_begin_no_map_review() {
         },
         ..RunConfig::new(&root)
     };
-    run(&mut session, &mut model, "Look around.", &config).unwrap();
+    config
+        .run(&mut session, &mut model, "Look around.")
+        .unwrap();
     session
         .execute(
             "map.place_entity",
@@ -992,7 +979,9 @@ fn the_agent_cannot_decide_its_map_review() {
         },
         ..RunConfig::new(&root)
     };
-    run(&mut session, &mut model, "Look at the map.", &config).unwrap();
+    config
+        .run(&mut session, &mut model, "Look at the map.")
+        .unwrap();
     session
         .execute(
             "map.place_entity",

@@ -873,6 +873,12 @@ impl Param {
     pub fn name(&self) -> Option<SyntaxToken> {
         self.0.token_of(K::Name)
     }
+
+    /// The parameter's default value (FTE-18.2), if it has one.
+    #[must_use]
+    pub fn default_value(&self) -> Option<Expr> {
+        child::<DefaultValue>(&self.0).and_then(|d| child(&d.0))
+    }
 }
 
 impl FunctionBody {
@@ -1910,14 +1916,6 @@ impl CastExpr {
     #[must_use]
     pub fn operand(&self) -> Option<Expr> {
         child(&self.0)
-    }
-}
-
-impl Param {
-    /// The parameter's default value (FTE-18.2), if it has one.
-    #[must_use]
-    pub fn default_value(&self) -> Option<Expr> {
-        child::<DefaultValue>(&self.0).and_then(|d| child(&d.0))
     }
 }
 

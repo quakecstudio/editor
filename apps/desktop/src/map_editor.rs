@@ -35,7 +35,7 @@ use qs_workbench::map_filter::{GameMode, Skill};
 use qs_workbench::map_logic::{LogicIssues, MapFired};
 use qs_workbench::map_playable::Playability;
 
-use crate::help::{self, Topic};
+use crate::help::Topic;
 use crate::icons::{self, Icon, Toggled};
 use crate::keymap;
 use crate::map_balance::BalancePane;
@@ -43,7 +43,7 @@ use crate::map_browser::{ClassDrag, EntityBrowser};
 use crate::map_budget::BudgetView;
 use crate::map_fields::Searched;
 use crate::map_fields::{Field, Typed, spawnflags};
-use crate::map_groups::{GroupAction, Grouping, layers_ui, overview_keys, selection_ui};
+use crate::map_groups::{GroupAction, Grouping, overview_keys, selection_ui};
 use crate::map_issues::IssueBrowser;
 use crate::map_leaks::LeakView;
 use crate::map_logic::LogicPane;
@@ -53,9 +53,7 @@ use crate::map_playable::PlayView;
 use crate::map_prefabs::{PrefabBrowser, PrefabDrag};
 use crate::map_profiles::{ProfileAction, ProfileView};
 use crate::map_review::{ReviewAction, ReviewView};
-use crate::map_scene::{
-    CLASSNAME, ClassLook, Line, LinkView, SPAWNFLAGS, Scene, load_models, start_camera,
-};
+use crate::map_scene::{CLASSNAME, ClassLook, Line, LinkView, SPAWNFLAGS, Scene, load_models};
 use crate::map_select::{Picked, Region};
 use crate::map_shading::{ShadedView, TRIGGER, TexturedFrom};
 use crate::map_tools::{BrushAction, BrushTools, MapTool, PickMode};
@@ -490,9 +488,7 @@ impl MapEditor {
             qs_render::Look::QuakeSpasm,
         )
     }
-}
 
-impl MapEditor {
     /// Takes the project's entity classes, and the wireframes of their models from the
     /// project's folder or the game at `game`.
     pub fn set_classes<'a>(
@@ -928,7 +924,7 @@ impl MapEditor {
                 BottomTab::Logic => Topic::MapLogic,
                 BottomTab::Balance => Topic::MapBalance,
             };
-            help::button(ui, theme, topic);
+            topic.button(ui, theme);
             ui.separator();
             match self.bottom {
                 BottomTab::Textures => self.textures.header(ui, theme, document),
@@ -1181,7 +1177,7 @@ impl MapEditor {
         self.keyboard = Keyboard::Elsewhere;
         let camera = self
             .camera
-            .get_or_insert_with(|| start_camera(document, &self.scene));
+            .get_or_insert_with(|| self.scene.start_camera(document));
         if self
             .leaks
             .fly(camera, ui.input(|i| i.stable_dt), document.report())
@@ -1885,7 +1881,8 @@ impl MapEditor {
                 .map(MapAction::Group),
         );
         actions.extend(
-            layers_ui(ui, theme, &self.layers, &mut self.current_layer)
+            theme
+                .layers_ui(ui, &self.layers, &mut self.current_layer)
                 .into_iter()
                 .map(MapAction::Group),
         );
@@ -2053,64 +2050,7 @@ impl MapEditor {
         });
         actions
     }
-}
 
-/// `value` as it is typed on the command line: its JSON.
-fn typed<T: serde::Serialize>(value: &T) -> Option<String> {
-    serde_json::to_string(value).ok()
-}
-
-/// Moves the camera while a fly key is held (TrenchBroom's `CameraFly*`).
-fn fly(ui: &Ui, camera: &mut Camera, speed: f32) {
-    let (dt, keys) = ui.input(|i| {
-        let held = |key| if keymap::down(i, key) { 1.0 } else { 0.0 };
-        let forward = held(ViewKey::FlyForward) - held(ViewKey::FlyBackward);
-        let right = held(ViewKey::FlyRight) - held(ViewKey::FlyLeft);
-        let up = held(ViewKey::FlyUp) - held(ViewKey::FlyDown);
-        (i.stable_dt, [forward, right, up])
-    });
-    if keys.iter().any(|k: &f32| *k != 0.0) {
-        let step = FLY_SPEED * speed * dt;
-        camera.travel(keys[0] * step, keys[1] * step, keys[2] * step);
-        ui.ctx().request_repaint();
-    }
-}
-
-/// The soft map bounds drawn as a guide in the 2D views (P7-08): TrenchBroom's for Quake, its
-/// `games/Quake/GameConfig.cfg`'s `"softMapBounds":"-4096 -4096 -4096 4096 4096 4096"`, where
-/// players, items and other entities can be.
-const SOFT_BOUNDS: [[f32; 3]; 2] = [[-4096.0; 3], [4096.0; 3]];
-
-/// The width of the outline around the pane with the keyboard, in points.
-const FOCUS_WIDTH: f32 = 2.0;
-
-/// How far ahead an orbit's centre is when nothing is under the pointer: TrenchBroom's
-/// `Camera::DefaultPointDistance`, 256 units.
-const ORBIT_DISTANCE: f32 = 256.0;
-
-/// The compass's axes: the map's x, y and z, in red, green and blue as TrenchBroom draws them,
-/// from the theme's error, ok and focus colours, each with its letter.
-const COMPASS: [([f32; 3], Token, Text); 3] = [
-    ([1.0, 0.0, 0.0], Token::StatusError, Text::CompassX),
-    ([0.0, 1.0, 0.0], Token::StatusOk, Text::CompassY),
-    ([0.0, 0.0, 1.0], Token::Focus, Text::CompassZ),
-];
-/// How far the compass's centre is from the pane's lower left corner, in points.
-const COMPASS_INSET: f32 = 36.0;
-/// How long an axis lying across the pane is drawn, in points.
-const COMPASS_LENGTH: f32 = 22.0;
-/// How far past an axis's end its letter is, as a share of its length.
-const COMPASS_LABEL_OUT: f32 = 1.35;
-/// The shortest an axis is drawn, in points, and still has its letter: one pointing at the
-/// viewer has none, so its letter does not cover the others.
-const COMPASS_LABEL_LEAST: f32 = 4.0;
-
-/// The camera position fields' names, x, y and z.
-const CAMERA_AXES: [Text; 3] = [Text::MapCameraX, Text::MapCameraY, Text::MapCameraZ];
-/// The letters shown in the camera position fields, so each says which axis it is.
-const AXIS_LETTERS: [Text; 3] = [Text::CompassX, Text::CompassY, Text::CompassZ];
-
-impl MapEditor {
     /// The camera settings under the camera's place, folded at first: the field of view, the
     /// speeds and the directions, each change a `view.map_camera` (P7-08).
     fn camera_settings_ui(&self, ui: &mut Ui) -> Option<MapAction> {
@@ -2180,130 +2120,7 @@ impl MapEditor {
         );
         asked.map(|params| MapAction::View(ViewSetting::Camera(params)))
     }
-}
 
-/// What the view's context menu asks that no other action does (P7-08).
-#[derive(Clone, Debug, PartialEq)]
-pub enum MenuAction {
-    /// Make the world's brushes a brush entity of the class.
-    MakeBrushEntity(String, Vec<BrushIndex>),
-    /// Give a brush entity's brushes back to the world.
-    MakeStructural(EntityIndex),
-    /// Select these entities.
-    SelectAll(Vec<EntityIndex>),
-    /// Extract these entities of a linked group into new linked groups.
-    ExtractLinked(Vec<EntityIndex>),
-}
-
-/// A copy of the selection to the clipboard, or a paste of map text (P7-08).
-#[derive(Clone, Debug, PartialEq)]
-pub enum ClipboardAction {
-    /// Copy these brushes and entities as map text.
-    Copy(Vec<(EntityIndex, BrushIndex)>, Vec<EntityIndex>),
-    /// Paste the text with the middle of its floor at the point, or where it was.
-    Paste(String, Option<[f64; 3]>),
-}
-
-/// A change of how the map view looks, a `view.*` command of the layout.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ViewSetting {
-    /// Split the map view into other panes (P6-09).
-    Panes(MapPanes),
-    /// Draw the 3D pane as lines, textured or lit (P7-13).
-    Shading(MapShading),
-    /// Snap to this grid (P7-08).
-    Grid(MapGrid),
-    /// Change the camera settings (P7-08).
-    Camera(MapCameraParams),
-    /// Keep the 3D view's camera as a saved view (UI-23).
-    KeepView(KeepViewParams),
-}
-
-/// Which of the camera's speeds a slider sets.
-#[derive(Clone, Copy, Debug)]
-enum SpeedOf {
-    /// A right-drag's turn.
-    Look,
-    /// A middle-drag's pan.
-    Pan,
-    /// The keys' flight.
-    Fly,
-}
-
-impl SpeedOf {
-    /// `view.map_camera`'s parameters setting this speed to `speed`.
-    fn params(self, speed: CameraSpeed) -> MapCameraParams {
-        let mut params = MapCameraParams::default();
-        match self {
-            Self::Look => params.look_speed = Some(speed),
-            Self::Pan => params.pan_speed = Some(speed),
-            Self::Fly => params.fly_speed = Some(speed),
-        }
-        params
-    }
-}
-
-/// How far Shift and the wheel have zoomed the 3D view in: a factor its field of view is
-/// divided by, 1 at first and again after Reset zoom (P7-08).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ViewZoom(f32);
-
-impl ViewZoom {
-    /// The farthest in, eight times.
-    const MOST: f32 = 8.0;
-    /// The farthest out, the field of view as set.
-    const LEAST: f32 = 1.0;
-    /// How much a point of scroll zooms, as a power of e per point.
-    const RATE: f32 = 0.005;
-
-    /// Zoomed by `scroll` points: in for a positive one, held within 1 to 8 times.
-    fn scrolled(self, scroll: f32) -> Self {
-        Self((self.0 * (scroll * Self::RATE).exp()).clamp(Self::LEAST, Self::MOST))
-    }
-
-    /// The field of view across, `fov` narrowed by the zoom.
-    fn fov(self, fov: MapFov) -> Degrees {
-        Degrees::new(fov.degrees() / self.0)
-    }
-}
-
-impl Default for ViewZoom {
-    fn default() -> Self {
-        Self(Self::LEAST)
-    }
-}
-
-/// Whether a pane of the map view has the keyboard.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Keyboard {
-    /// A pane has it.
-    Here,
-    /// Another part of the window has it, or none.
-    #[default]
-    Elsewhere,
-}
-
-/// A position of the map, as the view's single precision holds it.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the view draws in single precision"
-)]
-const fn single(value: f64) -> f32 {
-    value as f32
-}
-
-/// What the view frames on its next frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Framing {
-    /// An entity chosen in the outline.
-    Entity(EntityIndex),
-    /// Every selected entity and brush (P7-08).
-    Selection,
-    /// A place an issue is about, as a player's box there (L-77).
-    Place([f64; 3]),
-}
-
-impl MapEditor {
     /// Tells the view what the command line asks for that a click in it can give (UI-23).
     pub(crate) const fn ask(&mut self, asked: Option<Pick>) {
         self.asked = asked;
@@ -2661,6 +2478,182 @@ impl MapEditor {
         self.tools.choose(picked.brushes, &self.scene);
         actions
     }
+}
+
+/// `value` as it is typed on the command line: its JSON.
+fn typed<T: serde::Serialize>(value: &T) -> Option<String> {
+    serde_json::to_string(value).ok()
+}
+
+/// Moves the camera while a fly key is held (TrenchBroom's `CameraFly*`).
+fn fly(ui: &Ui, camera: &mut Camera, speed: f32) {
+    let (dt, keys) = ui.input(|i| {
+        let held = |key| if keymap::down(i, key) { 1.0 } else { 0.0 };
+        let forward = held(ViewKey::FlyForward) - held(ViewKey::FlyBackward);
+        let right = held(ViewKey::FlyRight) - held(ViewKey::FlyLeft);
+        let up = held(ViewKey::FlyUp) - held(ViewKey::FlyDown);
+        (i.stable_dt, [forward, right, up])
+    });
+    if keys.iter().any(|k: &f32| *k != 0.0) {
+        let step = FLY_SPEED * speed * dt;
+        camera.travel(keys[0] * step, keys[1] * step, keys[2] * step);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The soft map bounds drawn as a guide in the 2D views (P7-08): TrenchBroom's for Quake, its
+/// `games/Quake/GameConfig.cfg`'s `"softMapBounds":"-4096 -4096 -4096 4096 4096 4096"`, where
+/// players, items and other entities can be.
+const SOFT_BOUNDS: [[f32; 3]; 2] = [[-4096.0; 3], [4096.0; 3]];
+
+/// The width of the outline around the pane with the keyboard, in points.
+const FOCUS_WIDTH: f32 = 2.0;
+
+/// How far ahead an orbit's centre is when nothing is under the pointer: TrenchBroom's
+/// `Camera::DefaultPointDistance`, 256 units.
+const ORBIT_DISTANCE: f32 = 256.0;
+
+/// The compass's axes: the map's x, y and z, in red, green and blue as TrenchBroom draws them,
+/// from the theme's error, ok and focus colours, each with its letter.
+const COMPASS: [([f32; 3], Token, Text); 3] = [
+    ([1.0, 0.0, 0.0], Token::StatusError, Text::CompassX),
+    ([0.0, 1.0, 0.0], Token::StatusOk, Text::CompassY),
+    ([0.0, 0.0, 1.0], Token::Focus, Text::CompassZ),
+];
+/// How far the compass's centre is from the pane's lower left corner, in points.
+const COMPASS_INSET: f32 = 36.0;
+/// How long an axis lying across the pane is drawn, in points.
+const COMPASS_LENGTH: f32 = 22.0;
+/// How far past an axis's end its letter is, as a share of its length.
+const COMPASS_LABEL_OUT: f32 = 1.35;
+/// The shortest an axis is drawn, in points, and still has its letter: one pointing at the
+/// viewer has none, so its letter does not cover the others.
+const COMPASS_LABEL_LEAST: f32 = 4.0;
+
+/// The camera position fields' names, x, y and z.
+const CAMERA_AXES: [Text; 3] = [Text::MapCameraX, Text::MapCameraY, Text::MapCameraZ];
+/// The letters shown in the camera position fields, so each says which axis it is.
+const AXIS_LETTERS: [Text; 3] = [Text::CompassX, Text::CompassY, Text::CompassZ];
+
+/// What the view's context menu asks that no other action does (P7-08).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    /// Make the world's brushes a brush entity of the class.
+    MakeBrushEntity(String, Vec<BrushIndex>),
+    /// Give a brush entity's brushes back to the world.
+    MakeStructural(EntityIndex),
+    /// Select these entities.
+    SelectAll(Vec<EntityIndex>),
+    /// Extract these entities of a linked group into new linked groups.
+    ExtractLinked(Vec<EntityIndex>),
+}
+
+/// A copy of the selection to the clipboard, or a paste of map text (P7-08).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipboardAction {
+    /// Copy these brushes and entities as map text.
+    Copy(Vec<(EntityIndex, BrushIndex)>, Vec<EntityIndex>),
+    /// Paste the text with the middle of its floor at the point, or where it was.
+    Paste(String, Option<[f64; 3]>),
+}
+
+/// A change of how the map view looks, a `view.*` command of the layout.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewSetting {
+    /// Split the map view into other panes (P6-09).
+    Panes(MapPanes),
+    /// Draw the 3D pane as lines, textured or lit (P7-13).
+    Shading(MapShading),
+    /// Snap to this grid (P7-08).
+    Grid(MapGrid),
+    /// Change the camera settings (P7-08).
+    Camera(MapCameraParams),
+    /// Keep the 3D view's camera as a saved view (UI-23).
+    KeepView(KeepViewParams),
+}
+
+/// Which of the camera's speeds a slider sets.
+#[derive(Clone, Copy, Debug)]
+enum SpeedOf {
+    /// A right-drag's turn.
+    Look,
+    /// A middle-drag's pan.
+    Pan,
+    /// The keys' flight.
+    Fly,
+}
+
+impl SpeedOf {
+    /// `view.map_camera`'s parameters setting this speed to `speed`.
+    fn params(self, speed: CameraSpeed) -> MapCameraParams {
+        let mut params = MapCameraParams::default();
+        match self {
+            Self::Look => params.look_speed = Some(speed),
+            Self::Pan => params.pan_speed = Some(speed),
+            Self::Fly => params.fly_speed = Some(speed),
+        }
+        params
+    }
+}
+
+/// How far Shift and the wheel have zoomed the 3D view in: a factor its field of view is
+/// divided by, 1 at first and again after Reset zoom (P7-08).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ViewZoom(f32);
+
+impl ViewZoom {
+    /// The farthest in, eight times.
+    const MOST: f32 = 8.0;
+    /// The farthest out, the field of view as set.
+    const LEAST: f32 = 1.0;
+    /// How much a point of scroll zooms, as a power of e per point.
+    const RATE: f32 = 0.005;
+
+    /// Zoomed by `scroll` points: in for a positive one, held within 1 to 8 times.
+    fn scrolled(self, scroll: f32) -> Self {
+        Self((self.0 * (scroll * Self::RATE).exp()).clamp(Self::LEAST, Self::MOST))
+    }
+
+    /// The field of view across, `fov` narrowed by the zoom.
+    fn fov(self, fov: MapFov) -> Degrees {
+        Degrees::new(fov.degrees() / self.0)
+    }
+}
+
+impl Default for ViewZoom {
+    fn default() -> Self {
+        Self(Self::LEAST)
+    }
+}
+
+/// Whether a pane of the map view has the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Keyboard {
+    /// A pane has it.
+    Here,
+    /// Another part of the window has it, or none.
+    #[default]
+    Elsewhere,
+}
+
+/// A position of the map, as the view's single precision holds it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the view draws in single precision"
+)]
+const fn single(value: f64) -> f32 {
+    value as f32
+}
+
+/// What the view frames on its next frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Framing {
+    /// An entity chosen in the outline.
+    Entity(EntityIndex),
+    /// Every selected entity and brush (P7-08).
+    Selection,
+    /// A place an issue is about, as a player's box there (L-77).
+    Place([f64; 3]),
 }
 
 /// A selection key's command.

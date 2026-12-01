@@ -209,6 +209,27 @@ impl Running {
         }
         Ok(())
     }
+
+    /// The player enters the game.
+    /// Sets system global `name` to `value`'s bits, whatever its type.
+    pub(crate) fn set_raw_global(&mut self, name: &str, value: i32) {
+        self.world.set_global(name, Slot::from_i32(value));
+    }
+
+    /// The size of an edict in bytes, the step between entity values (EDICT-1.5).
+    pub(crate) fn edict_size(&self) -> i32 {
+        self.world.machine.edicts().layout().edict_size()
+    }
+
+    /// The edicts in use.
+    pub(crate) fn num_edicts(&self) -> i32 {
+        i32::try_from(self.world.machine.edicts().num_edicts()).unwrap()
+    }
+
+    pub(crate) fn connect(&mut self) {
+        let progs = Progs::read(&self.progs).unwrap();
+        self.world.connect(&progs).unwrap();
+    }
 }
 
 pub(crate) fn running(
@@ -1505,29 +1526,6 @@ fn client_slots_and_none() {
     let w = &run.world;
     assert_eq!(w.vector(2, "origin"), [0.0, 0.0, 50.0]);
     assert!(w.float(2, "frags") >= 3.0);
-}
-
-impl Running {
-    /// The player enters the game.
-    /// Sets system global `name` to `value`'s bits, whatever its type.
-    pub(crate) fn set_raw_global(&mut self, name: &str, value: i32) {
-        self.world.set_global(name, Slot::from_i32(value));
-    }
-
-    /// The size of an edict in bytes, the step between entity values (EDICT-1.5).
-    pub(crate) fn edict_size(&self) -> i32 {
-        self.world.machine.edicts().layout().edict_size()
-    }
-
-    /// The edicts in use.
-    pub(crate) fn num_edicts(&self) -> i32 {
-        i32::try_from(self.world.machine.edicts().num_edicts()).unwrap()
-    }
-
-    pub(crate) fn connect(&mut self) {
-        let progs = Progs::read(&self.progs).unwrap();
-        self.world.connect(&progs).unwrap();
-    }
 }
 
 /// A connected player on `spec`: `PutClientInServer` makes a walking, living player of the

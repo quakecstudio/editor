@@ -113,22 +113,7 @@ impl Sidecars {
             palette: None,
         }
     }
-}
 
-/// `LoadExtendedTexinfoFlags`: an object of texinfo numbers, each with its flags.
-fn surfaces(text: &[u8]) -> Result<Vec<SurfaceFlags>, SidecarFile> {
-    let json: serde_json::Map<String, Value> =
-        serde_json::from_slice(text).map_err(|_| SidecarFile::Texinfo)?;
-    // qbsp writes every texinfo, so a number past how many there are is not its file.
-    let mut out = vec![SurfaceFlags::default(); json.len()];
-    for (key, value) in &json {
-        let index: usize = key.parse().map_err(|_| SidecarFile::Texinfo)?;
-        *out.get_mut(index).ok_or(SidecarFile::Texinfo)? = Sidecars::surface(value);
-    }
-    Ok(out)
-}
-
-impl Sidecars {
     /// `surfflags_t::from_json`: the lighting flags of one texinfo.
     fn surface(value: &Value) -> SurfaceFlags {
         let number = |name: &str| value.get(name).and_then(Value::as_f64).map(to_f32);
@@ -187,6 +172,19 @@ impl Sidecars {
             world_units_per_luxel: number("world_units_per_luxel"),
         }
     }
+}
+
+/// `LoadExtendedTexinfoFlags`: an object of texinfo numbers, each with its flags.
+fn surfaces(text: &[u8]) -> Result<Vec<SurfaceFlags>, SidecarFile> {
+    let json: serde_json::Map<String, Value> =
+        serde_json::from_slice(text).map_err(|_| SidecarFile::Texinfo)?;
+    // qbsp writes every texinfo, so a number past how many there are is not its file.
+    let mut out = vec![SurfaceFlags::default(); json.len()];
+    for (key, value) in &json {
+        let index: usize = key.parse().map_err(|_| SidecarFile::Texinfo)?;
+        *out.get_mut(index).ok_or(SidecarFile::Texinfo)? = Sidecars::surface(value);
+    }
+    Ok(out)
 }
 
 /// `surfflags_t::to_json`: the lighting flags of one texinfo that are not the default.

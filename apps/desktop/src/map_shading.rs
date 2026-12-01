@@ -27,7 +27,6 @@ use qs_wad::texture::Palette;
 
 use crate::icons::{Icon, Toggled};
 use crate::map_scene::{FaceShape, Line, Scene};
-use crate::map_view;
 use crate::strings::Text;
 
 /// The toolbar's label of `shading`.
@@ -179,7 +178,7 @@ impl ShadedView {
                     let mesh = scene.textured_mesh(&mut image, hidden, Look::QuakeSpasm);
                     let palette = sources.and_then(TextureSources::palette);
                     let posed = scene.posed_models(models, palette, hidden);
-                    map_view::install_editor(state, &mesh, &posed);
+                    posed.install_editor(state, &mesh);
                     self.made = Some(Made::Textured(from));
                 }
             }
@@ -220,7 +219,7 @@ impl ShadedView {
                 .and_then(|palette| lit(&bsp, palette))
             {
                 Ok(mesh) => {
-                    map_view::install_editor(state, &mesh, &pose());
+                    pose().install_editor(state, &mesh);
                     Loaded::Drawn
                 }
                 Err(error) => {
@@ -287,6 +286,16 @@ impl FaceShape {
             shade: shade_of(self.plane.0),
         })
     }
+
+    /// Whether the game never draws this face, so the textured view leaves it out as the lit
+    /// one does: its texture, the name after its last `/`, is a nodraw or hint one
+    /// (QBSP-15.16), `clip` (QBSP-4.1) or `origin` (QBSP-15.13), in any case.
+    pub(crate) fn unseen(&self) -> bool {
+        let name = self.texture.rsplit('/').next().unwrap_or_default();
+        UNSEEN
+            .iter()
+            .any(|unseen| name.eq_ignore_ascii_case(unseen))
+    }
 }
 
 impl Scene {
@@ -349,6 +358,59 @@ impl Scene {
             }
         }
         MapMesh::flat(&faces, images, look)
+    }
+
+    /// The class models of the point entities not `hidden`, read from `files` through
+    /// `palette`, posed at their first frame and first skin, as TrenchBroom shows an entity's
+    /// model; none without a palette.
+    pub(crate) fn posed_models(
+        &self,
+        files: &HashMap<String, Arc<[u8]>>,
+        palette: Option<&Palette>,
+        hidden: &BTreeSet<EntityIndex>,
+    ) -> PosedModels {
+        let mut posed = PosedModels::default();
+        let Some(palette) = palette.map(qs_render::Palette::from) else {
+            return posed;
+        };
+        let mut read: HashMap<&str, Option<(AliasModel, usize)>> = HashMap::new();
+        for shape in &self.entities {
+            if shape.brush || hidden.contains(&shape.index) {
+                continue;
+            }
+            let Some(name) = shape.model.as_deref() else {
+                continue;
+            };
+            let model = read.entry(name).or_insert_with(|| {
+                let model = AliasModel::read(name, files.get(name)?, &palette).ok()?;
+                let first = posed.skins.len();
+                posed.skins.extend(model.images().iter().cloned());
+                Some((model, first))
+            });
+            let Some((model, first)) = model else {
+                continue;
+            };
+            let start = posed.frame.vertices.len();
+            let entity =
+                AliasEntity::new(shape.origin, [0.0, shape.yaw.get(), 0.0], 0, 0, MODEL_LIGHT);
+            let image = model.draw(&entity, 0.0, &mut posed.frame.vertices);
+            for vertex in posed.frame.vertices.iter_mut().skip(start) {
+                vertex.shade = (vertex.shade * MODEL_SHADE_GAIN).min(1.0);
+            }
+            let (Ok(first_vertex), Ok(count)) = (
+                u32::try_from(start),
+                u32::try_from(posed.frame.vertices.len().saturating_sub(start)),
+            ) else {
+                continue;
+            };
+            posed.frame.draws.push(AliasDraw {
+                skin: first.saturating_add(image),
+                first: first_vertex,
+                count,
+                pass: EntityPass::Opaque,
+            });
+        }
+        posed
     }
 }
 
@@ -454,61 +516,6 @@ pub(crate) struct PosedModels {
     pub(crate) frame: ModelFrame,
 }
 
-impl Scene {
-    /// The class models of the point entities not `hidden`, read from `files` through
-    /// `palette`, posed at their first frame and first skin, as TrenchBroom shows an entity's
-    /// model; none without a palette.
-    pub(crate) fn posed_models(
-        &self,
-        files: &HashMap<String, Arc<[u8]>>,
-        palette: Option<&Palette>,
-        hidden: &BTreeSet<EntityIndex>,
-    ) -> PosedModels {
-        let mut posed = PosedModels::default();
-        let Some(palette) = palette.map(qs_render::Palette::from) else {
-            return posed;
-        };
-        let mut read: HashMap<&str, Option<(AliasModel, usize)>> = HashMap::new();
-        for shape in &self.entities {
-            if shape.brush || hidden.contains(&shape.index) {
-                continue;
-            }
-            let Some(name) = shape.model.as_deref() else {
-                continue;
-            };
-            let model = read.entry(name).or_insert_with(|| {
-                let model = AliasModel::read(name, files.get(name)?, &palette).ok()?;
-                let first = posed.skins.len();
-                posed.skins.extend(model.images().iter().cloned());
-                Some((model, first))
-            });
-            let Some((model, first)) = model else {
-                continue;
-            };
-            let start = posed.frame.vertices.len();
-            let entity =
-                AliasEntity::new(shape.origin, [0.0, shape.yaw.get(), 0.0], 0, 0, MODEL_LIGHT);
-            let image = model.draw(&entity, 0.0, &mut posed.frame.vertices);
-            for vertex in posed.frame.vertices.iter_mut().skip(start) {
-                vertex.shade = (vertex.shade * MODEL_SHADE_GAIN).min(1.0);
-            }
-            let (Ok(first_vertex), Ok(count)) = (
-                u32::try_from(start),
-                u32::try_from(posed.frame.vertices.len().saturating_sub(start)),
-            ) else {
-                continue;
-            };
-            posed.frame.draws.push(AliasDraw {
-                skin: first.saturating_add(image),
-                first: first_vertex,
-                count,
-                pass: EntityPass::Opaque,
-            });
-        }
-        posed
-    }
-}
-
 /// The mesh of the BSP at `path`, every model at its compiled place, lit by its lightmaps and
 /// the `.lit` beside it, through `palette`.
 fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
@@ -529,18 +536,6 @@ fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
         .add_with(&bsp, &extras, &placements)
         .map_err(|e| e.to_string())?;
     Ok(builder.finish())
-}
-
-impl FaceShape {
-    /// Whether the game never draws this face, so the textured view leaves it out as the lit
-    /// one does: its texture, the name after its last `/`, is a nodraw or hint one
-    /// (QBSP-15.16), `clip` (QBSP-4.1) or `origin` (QBSP-15.13), in any case.
-    pub(crate) fn unseen(&self) -> bool {
-        let name = self.texture.rsplit('/').next().unwrap_or_default();
-        UNSEEN
-            .iter()
-            .any(|unseen| name.eq_ignore_ascii_case(unseen))
-    }
 }
 
 /// The textures of [`FaceShape::unseen`].

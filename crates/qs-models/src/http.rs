@@ -117,15 +117,7 @@ impl Http {
             agent: ureq::Agent::new_with_config(config),
         }
     }
-}
 
-impl Default for Http {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Http {
     /// Sends `body` to `url` with `headers`: the response, or the error status with its body.
     fn send(
         &self,
@@ -152,6 +144,12 @@ impl Http {
             .read_to_string()
             .map_err(|error| TransportError::Connect(error.to_string()))?;
         Err(TransportError::Status { code, body: text })
+    }
+}
+
+impl Default for Http {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

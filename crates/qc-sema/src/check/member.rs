@@ -1091,6 +1091,37 @@ impl Checker<'_> {
         self.env.report(code, span, message);
         Err(Fatal)
     }
+
+    /// The element of an array of fields `selector`, the parenthesised selector of `e.( )`,
+    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.1).
+    fn picked_field(&self, selector: &ast::Expr) -> Option<PickedField> {
+        let ast::Expr::Paren(paren) = selector else {
+            return None;
+        };
+        if !self.env.field_array_accessors() {
+            return None;
+        }
+        let Some(ast::Expr::Index(index)) = paren.expr() else {
+            return None;
+        };
+        let Some(ast::Expr::Name(array)) = index.base() else {
+            return None;
+        };
+        let token = array.name()?;
+        let def = self.env.reference(token.span().start)?;
+        if !self.env.is_array(def) {
+            return None;
+        }
+        let Some(Type::Field(held)) = self.env.definition(def).map(|d| d.ty.clone()) else {
+            return None;
+        };
+        Some(PickedField {
+            index,
+            name: token.text_lossless(),
+            def,
+            held: held.as_ref().clone(),
+        })
+    }
 }
 
 /// The name a member access selects, and its span.
@@ -1158,37 +1189,4 @@ struct PickedField {
     def: DefId,
     /// The type each field holds.
     held: Type,
-}
-
-impl Checker<'_> {
-    /// The element of an array of fields `selector`, the parenthesised selector of `e.( )`,
-    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.1).
-    fn picked_field(&self, selector: &ast::Expr) -> Option<PickedField> {
-        let ast::Expr::Paren(paren) = selector else {
-            return None;
-        };
-        if !self.env.field_array_accessors() {
-            return None;
-        }
-        let Some(ast::Expr::Index(index)) = paren.expr() else {
-            return None;
-        };
-        let Some(ast::Expr::Name(array)) = index.base() else {
-            return None;
-        };
-        let token = array.name()?;
-        let def = self.env.reference(token.span().start)?;
-        if !self.env.is_array(def) {
-            return None;
-        }
-        let Some(Type::Field(held)) = self.env.definition(def).map(|d| d.ty.clone()) else {
-            return None;
-        };
-        Some(PickedField {
-            index,
-            name: token.text_lossless(),
-            def,
-            held: held.as_ref().clone(),
-        })
-    }
 }

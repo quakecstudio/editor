@@ -121,9 +121,7 @@ impl Tree {
         self.faces.push(face);
         FaceId(self.faces.len().saturating_sub(1))
     }
-}
 
-impl Tree {
     /// Whether a leaf below `id` has a detail fence's window as its strongest visible contents,
     /// `FixupMarkFaces_ProcessCluster_HasDetailFence`.
     fn has_detail_fence(&self, id: NodeId) -> bool {

@@ -225,6 +225,160 @@ impl DebugInput {
         }
         None
     }
+
+    /// The step buttons, then the call stack, the watches and the breakpoints side by side.
+    pub(crate) fn debugger_ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        preview: &Preview,
+    ) -> Option<DebugAction> {
+        let debugger = preview.debugger();
+        let stopped = debugger.stopped().is_some();
+        let mut action = None;
+        ui.horizontal(|ui| {
+            for (text, kind) in [
+                (Text::StepOver, StepBy::Over),
+                (Text::StepIn, StepBy::In),
+                (Text::StepOut, StepBy::Out),
+            ] {
+                if ui
+                    .add_enabled(stopped, egui::Button::new(text.get()))
+                    .clicked()
+                {
+                    action = Some(DebugAction::Step(kind));
+                }
+            }
+            if let Some(error) = debugger.error() {
+                ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
+            }
+        });
+        let muted = theme.color(Token::TextMuted);
+        ui.columns(PANEL_COLUMNS, |columns| {
+            let [stack, watches, breakpoints] = columns else {
+                return;
+            };
+            stack.label(RichText::new(Text::CallStack.get()).strong());
+            if !stopped {
+                stack.add(
+                    egui::Label::new(RichText::new(Text::NotStopped.get()).color(muted)).wrap(),
+                );
+            }
+            for (depth, frame) in debugger.stack().iter().enumerate() {
+                let text = format!("{}  {}", frame.function, place(frame));
+                let row = stack.selectable_label(depth == 0, RichText::new(text).monospace());
+                if row.clicked()
+                    && let (Some(file), Some(line)) = (frame.file.clone(), frame.line)
+                {
+                    action = Some(DebugAction::Show { file, line });
+                }
+            }
+
+            watches.label(RichText::new(Text::Watches.get()).strong());
+            egui::Grid::new(Text::Watches.get())
+                .num_columns(WATCH_COLUMNS)
+                .show(watches, |ui| {
+                    for (index, watch) in debugger.watches().iter().enumerate() {
+                        ui.label(RichText::new(&watch.expression).monospace());
+                        let value = watch.value.as_deref().unwrap_or(Text::NotRead.get());
+                        ui.label(
+                            RichText::new(value)
+                                .monospace()
+                                .color(theme.color(Token::CodeConstant)),
+                        );
+                        if ui.small_button(Text::Remove.get()).clicked() {
+                            action = Some(DebugAction::Unwatch(index));
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(watch) = self.watch_box(watches, theme) {
+                action = Some(watch);
+            }
+
+            breakpoints.label(RichText::new(Text::Breakpoints.get()).strong());
+            if debugger.breakpoints().is_empty() {
+                breakpoints.add(
+                    egui::Label::new(RichText::new(Text::NoBreakpoints.get()).color(muted)).wrap(),
+                );
+            }
+            for breakpoint in debugger.breakpoints() {
+                breakpoints.horizontal(|ui| {
+                    let mut name =
+                        format!("{}:{}", breakpoint.file.to_string_lossy(), breakpoint.line);
+                    if let Some(function) = &breakpoint.function {
+                        name.push(' ');
+                        name.push_str(function);
+                    }
+                    let mut set = true;
+                    let check = ui.checkbox(&mut set, "");
+                    let check =
+                        check.accessible_name(format!("{} {name}", Text::BreakpointAt.get()));
+                    if check.changed() {
+                        action = Some(DebugAction::Breakpoint {
+                            file: breakpoint.file.clone(),
+                            line: breakpoint.line,
+                        });
+                    }
+                    if ui.link(RichText::new(name).monospace()).clicked() {
+                        action = Some(DebugAction::Show {
+                            file: breakpoint.file.clone(),
+                            line: breakpoint.line,
+                        });
+                    }
+                });
+            }
+        });
+        action
+    }
+
+    /// The console while a game runs, as mockup 01 draws it: the lines the filter shows, newest at
+    /// the bottom, an error's in the error colour; under them a `]` prompt whose line Enter runs in
+    /// the game, and the filter.
+    pub(crate) fn console(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        preview: &Preview,
+    ) -> Option<DebugAction> {
+        let mut action = None;
+        egui::Panel::bottom(egui::Id::unique(Text::ConsoleCommand.get()))
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.columns(2, |columns| {
+                    let [command, filter] = columns else {
+                        return;
+                    };
+                    if let Some(line) = command.horizontal(|ui| self.command_box(ui, theme)).inner {
+                        action = Some(line);
+                    }
+                    let field = filter.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .hint_text(Text::FilterConsole.get())
+                            .desired_width(f32::INFINITY),
+                    );
+                    field.accessible_name(Text::FilterConsole.get());
+                });
+            });
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                for line in preview.console().filter(|line| line.matches(&self.filter)) {
+                    let colour = if line.is_error() {
+                        theme.color(Token::StatusError)
+                    } else {
+                        theme.color(Token::TextCode)
+                    };
+                    ui.label(
+                        RichText::new(line.text.trim_end())
+                            .monospace()
+                            .color(colour),
+                    );
+                }
+            });
+        action
+    }
 }
 
 /// A frame's place, written as the call stack shows it: `weapons.qc:33`, or `engine`.
@@ -238,156 +392,6 @@ pub(crate) fn place(location: &Location) -> String {
         (Some(file), None) => file.to_string_lossy().into_owned(),
         (None, _) => String::new(),
     }
-}
-
-/// The step buttons, then the call stack, the watches and the breakpoints side by side.
-pub(crate) fn debugger_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    preview: &Preview,
-    input: &mut DebugInput,
-) -> Option<DebugAction> {
-    let debugger = preview.debugger();
-    let stopped = debugger.stopped().is_some();
-    let mut action = None;
-    ui.horizontal(|ui| {
-        for (text, kind) in [
-            (Text::StepOver, StepBy::Over),
-            (Text::StepIn, StepBy::In),
-            (Text::StepOut, StepBy::Out),
-        ] {
-            if ui
-                .add_enabled(stopped, egui::Button::new(text.get()))
-                .clicked()
-            {
-                action = Some(DebugAction::Step(kind));
-            }
-        }
-        if let Some(error) = debugger.error() {
-            ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
-        }
-    });
-    let muted = theme.color(Token::TextMuted);
-    ui.columns(PANEL_COLUMNS, |columns| {
-        let [stack, watches, breakpoints] = columns else {
-            return;
-        };
-        stack.label(RichText::new(Text::CallStack.get()).strong());
-        if !stopped {
-            stack.add(egui::Label::new(RichText::new(Text::NotStopped.get()).color(muted)).wrap());
-        }
-        for (depth, frame) in debugger.stack().iter().enumerate() {
-            let text = format!("{}  {}", frame.function, place(frame));
-            let row = stack.selectable_label(depth == 0, RichText::new(text).monospace());
-            if row.clicked()
-                && let (Some(file), Some(line)) = (frame.file.clone(), frame.line)
-            {
-                action = Some(DebugAction::Show { file, line });
-            }
-        }
-
-        watches.label(RichText::new(Text::Watches.get()).strong());
-        egui::Grid::new(Text::Watches.get())
-            .num_columns(WATCH_COLUMNS)
-            .show(watches, |ui| {
-                for (index, watch) in debugger.watches().iter().enumerate() {
-                    ui.label(RichText::new(&watch.expression).monospace());
-                    let value = watch.value.as_deref().unwrap_or(Text::NotRead.get());
-                    ui.label(
-                        RichText::new(value)
-                            .monospace()
-                            .color(theme.color(Token::CodeConstant)),
-                    );
-                    if ui.small_button(Text::Remove.get()).clicked() {
-                        action = Some(DebugAction::Unwatch(index));
-                    }
-                    ui.end_row();
-                }
-            });
-        if let Some(watch) = input.watch_box(watches, theme) {
-            action = Some(watch);
-        }
-
-        breakpoints.label(RichText::new(Text::Breakpoints.get()).strong());
-        if debugger.breakpoints().is_empty() {
-            breakpoints.add(
-                egui::Label::new(RichText::new(Text::NoBreakpoints.get()).color(muted)).wrap(),
-            );
-        }
-        for breakpoint in debugger.breakpoints() {
-            breakpoints.horizontal(|ui| {
-                let mut name = format!("{}:{}", breakpoint.file.to_string_lossy(), breakpoint.line);
-                if let Some(function) = &breakpoint.function {
-                    name.push(' ');
-                    name.push_str(function);
-                }
-                let mut set = true;
-                let check = ui.checkbox(&mut set, "");
-                let check = check.accessible_name(format!("{} {name}", Text::BreakpointAt.get()));
-                if check.changed() {
-                    action = Some(DebugAction::Breakpoint {
-                        file: breakpoint.file.clone(),
-                        line: breakpoint.line,
-                    });
-                }
-                if ui.link(RichText::new(name).monospace()).clicked() {
-                    action = Some(DebugAction::Show {
-                        file: breakpoint.file.clone(),
-                        line: breakpoint.line,
-                    });
-                }
-            });
-        }
-    });
-    action
-}
-
-/// The console while a game runs, as mockup 01 draws it: the lines the filter shows, newest at
-/// the bottom, an error's in the error colour; under them a `]` prompt whose line Enter runs in
-/// the game, and the filter.
-pub(crate) fn console(
-    ui: &mut Ui,
-    theme: &Theme,
-    preview: &Preview,
-    input: &mut DebugInput,
-) -> Option<DebugAction> {
-    let mut action = None;
-    egui::Panel::bottom(egui::Id::unique(Text::ConsoleCommand.get()))
-        .frame(egui::Frame::NONE)
-        .show(ui, |ui| {
-            ui.columns(2, |columns| {
-                let [command, filter] = columns else {
-                    return;
-                };
-                if let Some(line) = command.horizontal(|ui| input.command_box(ui, theme)).inner {
-                    action = Some(line);
-                }
-                let field = filter.add(
-                    egui::TextEdit::singleline(&mut input.filter)
-                        .hint_text(Text::FilterConsole.get())
-                        .desired_width(f32::INFINITY),
-                );
-                field.accessible_name(Text::FilterConsole.get());
-            });
-        });
-    egui::ScrollArea::vertical()
-        .stick_to_bottom(true)
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            for line in preview.console().filter(|line| line.matches(&input.filter)) {
-                let colour = if line.is_error() {
-                    theme.color(Token::StatusError)
-                } else {
-                    theme.color(Token::TextCode)
-                };
-                ui.label(
-                    RichText::new(line.text.trim_end())
-                        .monospace()
-                        .color(colour),
-                );
-            }
-        });
-    action
 }
 
 /// The Debugger tab's feature (P3-16): what is being typed in its boxes.

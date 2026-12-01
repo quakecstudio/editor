@@ -13,10 +13,10 @@ use std::rc::Rc;
 
 use crate::ty::{FunctionType, ParamLabel, ParamLabels, SimpleType, Type};
 
-use super::body::{RawBody, RawParam, lower_body, next_think_of};
+use super::body::{RawBody, RawParam, next_think_of};
 use super::decl::{
     LiteralValue, Qualifier, RawDecl, RawInit, RawValue, decl_base, declarator_type,
-    lower_array_sizes, lower_declarators, no_function, qualifiers_of, raw_value, size_expr,
+    lower_array_sizes, no_function, qualifiers_of, raw_value, size_expr,
 };
 use super::expr::{RawUse, UseKind, lower_expr};
 use super::{Cx, FileDecls, RawAccessor, first_word, token_text};
@@ -676,111 +676,244 @@ pub(super) fn record_fields(field: &SyntaxNode, members: &mut Vec<String>) {
     );
 }
 
-/// A `typedef` declares the type name (FTE-14.1, FTEF-7.1), recorded as a global so a use of
-/// it resolves. A struct's fields are member names, not globals, and an enum's names are
-/// constants.
-pub(super) fn lower_typedef(td: &ast::TypedefDecl, cx: Cx<'_>, out: &mut FileDecls) {
-    let enum_ty = td
-        .syntax()
-        .children()
-        .find_map(ast::EnumDecl::cast)
-        .map(|en| lower_enum(&en, cx, &mut out.decls));
-    // FTEF-7.1: `typedef struct S { ... } T;` names the struct by its keyword and tag.
-    let struct_ty = td
-        .syntax()
-        .children()
-        .find(|n| n.kind() == SyntaxKind::StructType)
-        .map(|st| {
-            let keyword = if st.child_tokens().any(|t| t.kind() == SyntaxKind::UnionKw) {
-                "union"
-            } else {
-                "struct"
-            };
-            let tag = st
-                .child_tokens()
-                .find(|t| t.kind() == SyntaxKind::Name)
-                .map_or_else(|| anonymous_tag(&st), |t| t.text_lossless());
-            Type::Named(std::rc::Rc::from(format!("{keyword} {tag}").as_str()))
-        });
-    let enum_ty = enum_ty.or(struct_ty);
-    out.diagnostics
-        .extend(typedef_diagnostics(td, cx, TypedefScope::File));
-    let node = td.syntax().children().find_map(ast::Type::cast);
-    // FTEF-19.77: with its type left out, a typedef names an `int`.
-    let omitted = node.is_none()
-        && td
+impl FileDecls {
+    /// A `typedef` declares the type name (FTE-14.1, FTEF-7.1), recorded as a global so a use of
+    /// it resolves. A struct's fields are member names, not globals, and an enum's names are
+    /// constants.
+    pub(super) fn lower_typedef(&mut self, td: &ast::TypedefDecl, cx: Cx<'_>) {
+        let enum_ty = td
             .syntax()
             .children()
-            .all(|n| !matches!(n.kind(), SyntaxKind::StructType | SyntaxKind::EnumDecl));
-    // FTEF-19.35: `typedef float (t);` is `float(t)`, whose parameter `t` names no type.
-    if td.declarators().next().is_none()
-        && let Some(t) = &node
-    {
-        let mut raw = RawDecl::new(String::new(), t.syntax().span(), cx.ty(t));
-        raw.type_only = true;
-        out.decls.push(raw);
-    }
-    for declarator in td.declarators() {
-        let Some(token) = declarator.name() else {
-            continue;
-        };
-        let mut decl = RawDecl::type_name(&token, TypeKind::Typedef);
-        decl.returns_function =
-            matches!(node, Some(ast::Type::Function(_))) && declarator.params().is_some();
-        // FTEF-7.5: the parameters of a function type, from the type's list or the
-        // declarator's, for the bodies of the type's definitions.
-        let list = match &node {
-            Some(ast::Type::Function(func)) => func.params(),
-            _ => None,
+            .find_map(ast::EnumDecl::cast)
+            .map(|en| lower_enum(&en, cx, &mut self.decls));
+        // FTEF-7.1: `typedef struct S { ... } T;` names the struct by its keyword and tag.
+        let struct_ty = td
+            .syntax()
+            .children()
+            .find(|n| n.kind() == SyntaxKind::StructType)
+            .map(|st| {
+                let keyword = if st.child_tokens().any(|t| t.kind() == SyntaxKind::UnionKw) {
+                    "union"
+                } else {
+                    "struct"
+                };
+                let tag = st
+                    .child_tokens()
+                    .find(|t| t.kind() == SyntaxKind::Name)
+                    .map_or_else(|| anonymous_tag(&st), |t| t.text_lossless());
+                Type::Named(std::rc::Rc::from(format!("{keyword} {tag}").as_str()))
+            });
+        let enum_ty = enum_ty.or(struct_ty);
+        self.diagnostics
+            .extend(typedef_diagnostics(td, cx, TypedefScope::File));
+        let node = td.syntax().children().find_map(ast::Type::cast);
+        // FTEF-19.77: with its type left out, a typedef names an `int`.
+        let omitted = node.is_none()
+            && td
+                .syntax()
+                .children()
+                .all(|n| !matches!(n.kind(), SyntaxKind::StructType | SyntaxKind::EnumDecl));
+        // FTEF-19.35: `typedef float (t);` is `float(t)`, whose parameter `t` names no type.
+        if td.declarators().next().is_none()
+            && let Some(t) = &node
+        {
+            let mut raw = RawDecl::new(String::new(), t.syntax().span(), cx.ty(t));
+            raw.type_only = true;
+            self.decls.push(raw);
         }
-        .or_else(|| declarator.params())
-        .or_else(|| declarator.prefix_params().into_iter().next());
-        if let Some(list) = list {
-            for param in list.params() {
-                if let Some(name_token) = param.name() {
-                    decl.typedef_params.push(RawParam {
-                        name: name_token.text_lossless(),
-                        span: name_token.span(),
-                        ty: param.ty().map_or(Type::Unknown, |t| cx.ty(&t)),
-                    });
+        for declarator in td.declarators() {
+            let Some(token) = declarator.name() else {
+                continue;
+            };
+            let mut decl = RawDecl::type_name(&token, TypeKind::Typedef);
+            decl.returns_function =
+                matches!(node, Some(ast::Type::Function(_))) && declarator.params().is_some();
+            // FTEF-7.5: the parameters of a function type, from the type's list or the
+            // declarator's, for the bodies of the type's definitions.
+            let list = match &node {
+                Some(ast::Type::Function(func)) => func.params(),
+                _ => None,
+            }
+            .or_else(|| declarator.params())
+            .or_else(|| declarator.prefix_params().into_iter().next());
+            if let Some(list) = list {
+                for param in list.params() {
+                    if let Some(name_token) = param.name() {
+                        decl.typedef_params.push(RawParam {
+                            name: name_token.text_lossless(),
+                            span: name_token.span(),
+                            ty: param.ty().map_or(Type::Unknown, |t| cx.ty(&t)),
+                        });
+                    }
                 }
             }
-        }
-        // FTEF-19.9: the type it names, which a typedef of the same name must name again. An
-        // array typedef names a type the model does not follow.
-        let array = declarator.array_suffixes().next().is_some();
-        // FTEF-21.7: the name is a declarator's, so its parameter lists and C's `(*name)(params)`
-        // make the function type it names.
-        let pointer = declarator.pointer_depth() > 0
-            || declarator.pointer_form().is_some_and(|stars| stars > 1);
-        decl.typedef = Some(if omitted {
-            Type::Named(std::rc::Rc::from(CScalar::Integer.name()))
-        } else if let (Some(en), false, false) = (&enum_ty, array, pointer) {
-            // FTEF-8.5: `typedef enum E { A } T;` names the enum's type, an anonymous enum's
-            // base.
-            en.clone()
-        } else if pointer && !array && declarator.pointer_form().is_none() {
-            // `typedef float *u;` names a pointer to the type, which a struct's, class's or
-            // accessor's name refuses as any typedef does (FTEF-19.9).
-            node.clone().map_or(Type::Unknown, |t| {
-                (0..declarator.pointer_depth())
-                    .fold(cx.ty(&t), |inner, _| Type::Pointer(std::rc::Rc::new(inner)))
-            })
-        } else {
-            node.clone()
-                .filter(|_| !array && !pointer)
-                .map_or(Type::Unknown, |t| {
-                    let mut ty = cx.ty(&t);
-                    for list in declarator.prefix_params() {
-                        ty = cx.function(ty, &list);
-                    }
-                    if let Some(list) = declarator.params() {
-                        ty = cx.function(ty, &list);
-                    }
-                    ty
+            // FTEF-19.9: the type it names, which a typedef of the same name must name again. An
+            // array typedef names a type the model does not follow.
+            let array = declarator.array_suffixes().next().is_some();
+            // FTEF-21.7: the name is a declarator's, so its parameter lists and C's
+            // `(*name)(params)`
+            // make the function type it names.
+            let pointer = declarator.pointer_depth() > 0
+                || declarator.pointer_form().is_some_and(|stars| stars > 1);
+            decl.typedef = Some(if omitted {
+                Type::Named(std::rc::Rc::from(CScalar::Integer.name()))
+            } else if let (Some(en), false, false) = (&enum_ty, array, pointer) {
+                // FTEF-8.5: `typedef enum E { A } T;` names the enum's type, an anonymous enum's
+                // base.
+                en.clone()
+            } else if pointer && !array && declarator.pointer_form().is_none() {
+                // `typedef float *u;` names a pointer to the type, which a struct's, class's or
+                // accessor's name refuses as any typedef does (FTEF-19.9).
+                node.clone().map_or(Type::Unknown, |t| {
+                    (0..declarator.pointer_depth())
+                        .fold(cx.ty(&t), |inner, _| Type::Pointer(std::rc::Rc::new(inner)))
                 })
-        });
-        out.decls.push(decl);
+            } else {
+                node.clone()
+                    .filter(|_| !array && !pointer)
+                    .map_or(Type::Unknown, |t| {
+                        let mut ty = cx.ty(&t);
+                        for list in declarator.prefix_params() {
+                            ty = cx.function(ty, &list);
+                        }
+                        if let Some(list) = declarator.params() {
+                            ty = cx.function(ty, &list);
+                        }
+                        ty
+                    })
+            });
+            self.decls.push(decl);
+        }
+    }
+
+    /// An FTEQCC class: its name as a type, and its parent and members (FTEF-9). A member
+    /// function's body written in the class is lowered with the class as its scope.
+    pub(super) fn lower_class(&mut self, class: &ast::ClassDecl, cx: Cx<'_>) {
+        let Some(name) = class.name() else {
+            return;
+        };
+        let class_name = name.text_lossless();
+        let mut raw = RawClass {
+            parent: class.parent().map(|t| t.text_lossless()),
+            body: class
+                .syntax()
+                .child_tokens()
+                .any(|t| t.kind() == SyntaxKind::LBrace),
+            members: Vec::new(),
+            type_only: Vec::new(),
+        };
+        // FTEF-9.2: `virtual:` and `nonvirtual:` set the kind of the member functions after them.
+        let mut label = None;
+        // FTEF-10.11: the functions accessor members name, declared once the class is a type.
+        let mut functions = Vec::new();
+        for node in class.syntax().children() {
+            match node.kind() {
+                SyntaxKind::AccessLabel => match MemberWord::of(&first_word(&node)) {
+                    Some(MemberWord::Virtual) => label = Some(KindLabel::Virtual),
+                    Some(MemberWord::Nonvirtual) => label = Some(KindLabel::Nonvirtual),
+                    Some(
+                        MemberWord::Static
+                        | MemberWord::Const
+                        | MemberWord::Var
+                        | MemberWord::Ignore
+                        | MemberWord::Inline,
+                    )
+                    | None => {}
+                },
+                SyntaxKind::Declaration => {
+                    if let Some(decl) = ast::Declaration::cast(node) {
+                        raw.lower_member(&decl, &class_name, label, cx);
+                    }
+                }
+                SyntaxKind::AccessorMember => {
+                    if let Some(member) = ast::AccessorMember::cast(node) {
+                        // FTEF-10.10: `if (wasvirt) QCC_PR_ParseWarning(ERR_INTERNAL, ...)`, an
+                        // error that reads on, then `if (wasstatic) QCC_PR_ParseError(...)`.
+                        if let Some(word) = member.word("virtual") {
+                            self.diagnostics.push(Diagnostic {
+                                code: Code::E0377,
+                                message: "virtual accessors are not supported at this time"
+                                    .to_owned(),
+                                span: word.span(),
+                            });
+                        }
+                        if let Some(word) = member.word("static").or_else(|| member.word("const")) {
+                            self.diagnostics.push(Diagnostic {
+                                code: Code::E0378,
+                                message: "static accessors are not supported".to_owned(),
+                                span: word.span(),
+                            });
+                        }
+                        self.members
+                            .extend(member.name().map(|t| t.text_lossless()));
+                        self.accessors.push(raw_accessor(&member, &class_name, cx));
+                        functions.extend(lower_accessor_body(
+                            &member,
+                            &class_name,
+                            cx,
+                            &mut self.decls,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut decl = RawDecl::type_name(&name, TypeKind::Class);
+        decl.class = Some(raw);
+        self.decls.push(decl);
+        self.decls.extend(functions);
+        // FTEF-9.8: the variables declared with the class as their type.
+        let base = decl_base(
+            class.syntax(),
+            Type::Named(std::rc::Rc::from(class_name.as_str())),
+            cx,
+            &mut self.decls,
+        );
+        let first = self.decls.len();
+        base.lower_declarators(class.declarators(), None, cx, &mut self.decls);
+        let flags = cx.flags_at(class.syntax().span().start);
+        for raw in self.decls.iter_mut().skip(first) {
+            raw.flags = flags;
+        }
+    }
+
+    /// An accessor: its name as a type, its members' names, and its member bodies as functions
+    /// named `Name::get_member` and `Name::set_member` (FTEF-10.1, FTEF-10.2).
+    pub(super) fn lower_accessor(&mut self, acc: &ast::AccessorDecl, cx: Cx<'_>) {
+        let Some(name) = acc.name() else {
+            return;
+        };
+        let accessor = name.text_lossless();
+        let mut type_decl = RawDecl::type_name(&name, TypeKind::Accessor);
+        // The base is the type after `:`; a parameter list after the name is the declaration's.
+        type_decl.accessor = Some(
+            acc.syntax()
+                .child_tokens()
+                .any(|t| t.kind() == SyntaxKind::Colon)
+                .then(|| acc.syntax().children().find_map(ast::Type::cast))
+                .flatten()
+                .map(|t| cx.ty(&t)),
+        );
+        self.decls.push(type_decl);
+        for member in acc.members() {
+            self.members
+                .extend(member.name().map(|t| t.text_lossless()));
+            self.accessors.push(raw_accessor(&member, &accessor, cx));
+            let named = lower_accessor_body(&member, &accessor, cx, &mut self.decls);
+            self.decls.extend(named);
+        }
+        let base = decl_base(
+            acc.syntax(),
+            Type::Named(std::rc::Rc::from(accessor.as_str())),
+            cx,
+            &mut self.decls,
+        );
+        let first = self.decls.len();
+        base.lower_declarators(acc.declarators(), None, cx, &mut self.decls);
+        let flags = cx.flags_at(acc.syntax().span().start);
+        for raw in self.decls.iter_mut().skip(first) {
+            raw.flags = flags;
+        }
     }
 }
 
@@ -798,8 +931,8 @@ pub(super) enum TypedefScope {
 /// type, a warning; a qualifier is "bad combination of modifiers with typedef", but `auto`,
 /// `register` and `nonstatic`, and `static`, `noref` and `nosave` when a `#pragma` makes them the
 /// default (FTEF-21.14). Before it, as for any declaration at file level, `extern` on a type that
-/// is no function's is dropped, with its warning when `qcfuncs` is on (FTEF-21.10), and more than one
-/// storage class, `typedef` among them and `static` by its default, is "Conflicting storage
+/// is no function's is dropped, with its warning when `qcfuncs` is on (FTEF-21.10), and more than
+/// one storage class, `typedef` among them and `static` by its default, is "Conflicting storage
 /// classes." (FTEF-19.16).
 pub(super) fn typedef_diagnostics(
     td: &ast::TypedefDecl,
@@ -884,95 +1017,6 @@ pub(super) fn typedef_diagnostics(
     out
 }
 
-/// An FTEQCC class: its name as a type, and its parent and members (FTEF-9). A member
-/// function's body written in the class is lowered with the class as its scope.
-pub(super) fn lower_class(class: &ast::ClassDecl, cx: Cx<'_>, out: &mut FileDecls) {
-    let Some(name) = class.name() else {
-        return;
-    };
-    let class_name = name.text_lossless();
-    let mut raw = RawClass {
-        parent: class.parent().map(|t| t.text_lossless()),
-        body: class
-            .syntax()
-            .child_tokens()
-            .any(|t| t.kind() == SyntaxKind::LBrace),
-        members: Vec::new(),
-        type_only: Vec::new(),
-    };
-    // FTEF-9.2: `virtual:` and `nonvirtual:` set the kind of the member functions after them.
-    let mut label = None;
-    // FTEF-10.11: the functions accessor members name, declared once the class is a type.
-    let mut functions = Vec::new();
-    for node in class.syntax().children() {
-        match node.kind() {
-            SyntaxKind::AccessLabel => match MemberWord::of(&first_word(&node)) {
-                Some(MemberWord::Virtual) => label = Some(KindLabel::Virtual),
-                Some(MemberWord::Nonvirtual) => label = Some(KindLabel::Nonvirtual),
-                Some(
-                    MemberWord::Static
-                    | MemberWord::Const
-                    | MemberWord::Var
-                    | MemberWord::Ignore
-                    | MemberWord::Inline,
-                )
-                | None => {}
-            },
-            SyntaxKind::Declaration => {
-                if let Some(decl) = ast::Declaration::cast(node) {
-                    lower_member(&decl, &class_name, label, cx, &mut raw);
-                }
-            }
-            SyntaxKind::AccessorMember => {
-                if let Some(member) = ast::AccessorMember::cast(node) {
-                    // FTEF-10.10: `if (wasvirt) QCC_PR_ParseWarning(ERR_INTERNAL, ...)`, an
-                    // error that reads on, then `if (wasstatic) QCC_PR_ParseError(...)`.
-                    if let Some(word) = member.word("virtual") {
-                        out.diagnostics.push(Diagnostic {
-                            code: Code::E0377,
-                            message: "virtual accessors are not supported at this time".to_owned(),
-                            span: word.span(),
-                        });
-                    }
-                    if let Some(word) = member.word("static").or_else(|| member.word("const")) {
-                        out.diagnostics.push(Diagnostic {
-                            code: Code::E0378,
-                            message: "static accessors are not supported".to_owned(),
-                            span: word.span(),
-                        });
-                    }
-                    out.members.extend(member.name().map(|t| t.text_lossless()));
-                    out.accessors.push(raw_accessor(&member, &class_name, cx));
-                    functions.extend(lower_accessor_body(
-                        &member,
-                        &class_name,
-                        cx,
-                        &mut out.decls,
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut decl = RawDecl::type_name(&name, TypeKind::Class);
-    decl.class = Some(raw);
-    out.decls.push(decl);
-    out.decls.extend(functions);
-    // FTEF-9.8: the variables declared with the class as their type.
-    let base = decl_base(
-        class.syntax(),
-        Type::Named(std::rc::Rc::from(class_name.as_str())),
-        cx,
-        &mut out.decls,
-    );
-    let first = out.decls.len();
-    lower_declarators(class.declarators(), &base, None, cx, &mut out.decls);
-    let flags = cx.flags_at(class.syntax().span().start);
-    for raw in out.decls.iter_mut().skip(first) {
-        raw.flags = flags;
-    }
-}
-
 /// A word of a class's access label or of a member's qualifiers that lowering reads (FTEF-9.2,
 /// FTEF-9.9), as the parser took it: the word or `__` and the word, in any case (FTEF-20.11).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1031,193 +1075,157 @@ fn null_initialiser(init: Option<&ast::Initializer>) -> bool {
     matches!(last.as_str(), "0" | "0i")
 }
 
-/// One member declaration of a class (FTEF-9.2 to FTEF-9.4), after the kind label `label`.
-fn lower_member(
-    decl: &ast::Declaration,
-    class: &str,
-    label: Option<KindLabel>,
-    cx: Cx<'_>,
-    raw: &mut RawClass,
-) {
-    let out = &mut raw.members;
-    let words: Vec<MemberWord> = decl
-        .syntax()
-        .children()
-        .filter(|n| n.kind() == SyntaxKind::Qualifier)
-        .filter_map(|n| MemberWord::of(&first_word(&n)))
-        .collect();
-    let has = |word: MemberWord| words.contains(&word);
-    let virtual_ = has(MemberWord::Virtual)
-        || (label == Some(KindLabel::Virtual)
-            && !has(MemberWord::Nonvirtual)
-            && !has(MemberWord::Static));
-    let words_given = [
-        has(MemberWord::Virtual),
-        has(MemberWord::Nonvirtual),
-        has(MemberWord::Static) || has(MemberWord::Const),
-    ];
-    let qualification = match words_given.iter().filter(|&&given| given).count() {
-        0 if label.is_none() => Qualification::Unqualified,
-        0 | 1 => Qualification::Qualified,
-        _ => Qualification::Conflicting,
-    };
-    let base = decl.ty().map_or(Type::Unknown, |t| cx.ty(&t));
-    let mut declared = false;
-    for declarator in decl.declarators() {
-        let Some(name_token) = declarator.name() else {
-            continue;
-        };
-        declared = true;
-        let ty = declarator_type(&base, &declarator, cx);
-        let kind = if !ty.is_function() {
-            MemberKind::Field
-        } else if virtual_ {
-            MemberKind::Virtual
-        } else {
-            MemberKind::Method
-        };
-        let name_end = declarator
-            .array_suffixes()
-            .last()
-            .map_or_else(|| name_token.span().end, |n| n.span().end);
-        let scope = decl
+impl RawClass {
+    /// One member declaration of a class (FTEF-9.2 to FTEF-9.4), after the kind label `label`.
+    fn lower_member(
+        &mut self,
+        decl: &ast::Declaration,
+        class: &str,
+        label: Option<KindLabel>,
+        cx: Cx<'_>,
+    ) {
+        let out = &mut self.members;
+        let words: Vec<MemberWord> = decl
             .syntax()
-            .parent()
-            .unwrap_or_else(|| decl.syntax().clone());
-        let follow = scope
-            .tokens()
-            .find(|t| !t.kind().is_trivia() && t.span().start >= name_end)
-            .map_or_default(|t| t.text_lossless());
-        let init = declarator.initializer();
-        let body = match &init {
-            Some(ast::Initializer::Body(fn_body)) => {
-                let mut body = lower_body(fn_body, &ty, cx);
-                // FTEF-19.42: a member's state header names its next function in the class.
-                if let Some(next) = next_think_of(fn_body) {
-                    body.next_thinks.insert(0, next);
-                }
-                Some(body)
-            }
-            _ => None,
+            .children()
+            .filter(|n| n.kind() == SyntaxKind::Qualifier)
+            .filter_map(|n| MemberWord::of(&first_word(&n)))
+            .collect();
+        let has = |word: MemberWord| words.contains(&word);
+        let virtual_ = has(MemberWord::Virtual)
+            || (label == Some(KindLabel::Virtual)
+                && !has(MemberWord::Nonvirtual)
+                && !has(MemberWord::Static));
+        let words_given = [
+            has(MemberWord::Virtual),
+            has(MemberWord::Nonvirtual),
+            has(MemberWord::Static) || has(MemberWord::Const),
+        ];
+        let qualification = match words_given.iter().filter(|&&given| given).count() {
+            0 if label.is_none() => Qualification::Unqualified,
+            0 | 1 => Qualification::Qualified,
+            _ => Qualification::Conflicting,
         };
-        let null = null_initialiser(init.as_ref());
-        let bad_init = init.is_some()
-            && kind == MemberKind::Field
-            && !null
-            && !has(MemberWord::Static)
-            && !has(MemberWord::Const);
-        let (array, length) = IntConst::of_suffix(&declarator, cx);
-        let size = MemberSize::of(&declarator, cx);
-        out.push(RawMember {
-            name: name_token.text_lossless(),
-            span: name_token.span(),
-            ty,
-            kind,
-            initialized: init.is_some(),
-            body,
-            bad_init,
-            is_var: has(MemberWord::Var),
-            is_global: has(MemberWord::Static) || has(MemberWord::Ignore),
-            is_virtual: virtual_,
-            qualification,
-            storage: if has(MemberWord::Const) {
-                MemberStorage::Const
-            } else if has(MemberWord::Static) {
-                MemberStorage::Static
+        let base = decl.ty().map_or(Type::Unknown, |t| cx.ty(&t));
+        let mut declared = false;
+        for declarator in decl.declarators() {
+            let Some(name_token) = declarator.name() else {
+                continue;
+            };
+            declared = true;
+            let ty = declarator_type(&base, &declarator, cx);
+            let kind = if !ty.is_function() {
+                MemberKind::Field
+            } else if virtual_ {
+                MemberKind::Virtual
             } else {
-                MemberStorage::Instance
-            },
-            follow,
-            function_words: FunctionWords {
-                virtuality: has(MemberWord::Virtual) || has(MemberWord::Nonvirtual),
-                inline: has(MemberWord::Inline),
-            },
-            array,
-            length,
-            size,
-        });
-    }
-    // FTEF-9.4: `Name(void);`, a constructor written without a return type.
-    if !declared
-        && let Some(ast::Type::Function(func)) = decl.ty()
-        && let Some(ast::Type::Simple(ret)) = func.return_type()
-        && ret.text() == class
-        && let Some(token) = ret
-            .syntax()
-            .child_tokens()
-            .find(|t| t.kind() == SyntaxKind::Name)
-    {
-        // `QCC_PR_GenFunctionType(type_void, ...)`: the constructor returns nothing.
-        let ty = match cx.ty(&ast::Type::Function(func)) {
-            Type::Function(f) => Type::Function(Rc::new(FunctionType {
-                ret: Type::Simple(SimpleType::Void),
-                ..(*f).clone()
-            })),
-            other => other,
-        };
-        out.push(RawMember {
-            name: class.to_owned(),
-            span: token.span(),
-            ty,
-            kind: MemberKind::Method,
-            initialized: false,
-            body: None,
-            bad_init: false,
-            is_var: false,
-            is_global: false,
-            is_virtual: false,
-            array: None,
-            length: None,
-            size: None,
-            qualification: Qualification::Qualified,
-            storage: MemberStorage::Instance,
-            follow: String::new(),
-            function_words: FunctionWords::default(),
-        });
-        return;
-    }
-    // FTEF-19.20: `QCC_PR_ParseType` reads a member's type before its name, so `T;` is "not a
-    // type" when `T` names none.
-    if !declared && let Some(ty) = decl.ty() {
-        raw.type_only.push((base, ty.syntax().span()));
-    }
-}
-
-/// An accessor: its name as a type, its members' names, and its member bodies as functions
-/// named `Name::get_member` and `Name::set_member` (FTEF-10.1, FTEF-10.2).
-pub(super) fn lower_accessor(acc: &ast::AccessorDecl, cx: Cx<'_>, out: &mut FileDecls) {
-    let Some(name) = acc.name() else {
-        return;
-    };
-    let accessor = name.text_lossless();
-    let mut type_decl = RawDecl::type_name(&name, TypeKind::Accessor);
-    // The base is the type after `:`; a parameter list after the name is the declaration's.
-    type_decl.accessor = Some(
-        acc.syntax()
-            .child_tokens()
-            .any(|t| t.kind() == SyntaxKind::Colon)
-            .then(|| acc.syntax().children().find_map(ast::Type::cast))
-            .flatten()
-            .map(|t| cx.ty(&t)),
-    );
-    out.decls.push(type_decl);
-    for member in acc.members() {
-        out.members.extend(member.name().map(|t| t.text_lossless()));
-        out.accessors.push(raw_accessor(&member, &accessor, cx));
-        let named = lower_accessor_body(&member, &accessor, cx, &mut out.decls);
-        out.decls.extend(named);
-    }
-    let base = decl_base(
-        acc.syntax(),
-        Type::Named(std::rc::Rc::from(accessor.as_str())),
-        cx,
-        &mut out.decls,
-    );
-    let first = out.decls.len();
-    lower_declarators(acc.declarators(), &base, None, cx, &mut out.decls);
-    let flags = cx.flags_at(acc.syntax().span().start);
-    for raw in out.decls.iter_mut().skip(first) {
-        raw.flags = flags;
+                MemberKind::Method
+            };
+            let name_end = declarator
+                .array_suffixes()
+                .last()
+                .map_or_else(|| name_token.span().end, |n| n.span().end);
+            let scope = decl
+                .syntax()
+                .parent()
+                .unwrap_or_else(|| decl.syntax().clone());
+            let follow = scope
+                .tokens()
+                .find(|t| !t.kind().is_trivia() && t.span().start >= name_end)
+                .map_or_default(|t| t.text_lossless());
+            let init = declarator.initializer();
+            let body = match &init {
+                Some(ast::Initializer::Body(fn_body)) => {
+                    let mut body = ty.lower_body(fn_body, cx);
+                    // FTEF-19.42: a member's state header names its next function in the class.
+                    if let Some(next) = next_think_of(fn_body) {
+                        body.next_thinks.insert(0, next);
+                    }
+                    Some(body)
+                }
+                _ => None,
+            };
+            let null = null_initialiser(init.as_ref());
+            let bad_init = init.is_some()
+                && kind == MemberKind::Field
+                && !null
+                && !has(MemberWord::Static)
+                && !has(MemberWord::Const);
+            let (array, length) = IntConst::of_suffix(&declarator, cx);
+            let size = MemberSize::of(&declarator, cx);
+            out.push(RawMember {
+                name: name_token.text_lossless(),
+                span: name_token.span(),
+                ty,
+                kind,
+                initialized: init.is_some(),
+                body,
+                bad_init,
+                is_var: has(MemberWord::Var),
+                is_global: has(MemberWord::Static) || has(MemberWord::Ignore),
+                is_virtual: virtual_,
+                qualification,
+                storage: if has(MemberWord::Const) {
+                    MemberStorage::Const
+                } else if has(MemberWord::Static) {
+                    MemberStorage::Static
+                } else {
+                    MemberStorage::Instance
+                },
+                follow,
+                function_words: FunctionWords {
+                    virtuality: has(MemberWord::Virtual) || has(MemberWord::Nonvirtual),
+                    inline: has(MemberWord::Inline),
+                },
+                array,
+                length,
+                size,
+            });
+        }
+        // FTEF-9.4: `Name(void);`, a constructor written without a return type.
+        if !declared
+            && let Some(ast::Type::Function(func)) = decl.ty()
+            && let Some(ast::Type::Simple(ret)) = func.return_type()
+            && ret.text() == class
+            && let Some(token) = ret
+                .syntax()
+                .child_tokens()
+                .find(|t| t.kind() == SyntaxKind::Name)
+        {
+            // `QCC_PR_GenFunctionType(type_void, ...)`: the constructor returns nothing.
+            let ty = match cx.ty(&ast::Type::Function(func)) {
+                Type::Function(f) => Type::Function(Rc::new(FunctionType {
+                    ret: Type::Simple(SimpleType::Void),
+                    ..(*f).clone()
+                })),
+                other => other,
+            };
+            out.push(RawMember {
+                name: class.to_owned(),
+                span: token.span(),
+                ty,
+                kind: MemberKind::Method,
+                initialized: false,
+                body: None,
+                bad_init: false,
+                is_var: false,
+                is_global: false,
+                is_virtual: false,
+                array: None,
+                length: None,
+                size: None,
+                qualification: Qualification::Qualified,
+                storage: MemberStorage::Instance,
+                follow: String::new(),
+                function_words: FunctionWords::default(),
+            });
+            return;
+        }
+        // FTEF-19.20: `QCC_PR_ParseType` reads a member's type before its name, so `T;` is "not a
+        // type" when `T` names none.
+        if !declared && let Some(ty) = decl.ty() {
+            self.type_only.push((base, ty.syntax().span()));
+        }
     }
 }
 
@@ -1352,7 +1360,7 @@ fn lower_accessor_body(
             variadic: false,
             labels: ParamLabels::default(),
         }));
-        let mut body = lower_body(&fn_body, &fn_ty, cx);
+        let mut body = fn_ty.lower_body(&fn_body, cx);
         body.params.clear();
         for (param, ty) in [("this", this), ("value", member_ty)] {
             body.params.push(RawParam {

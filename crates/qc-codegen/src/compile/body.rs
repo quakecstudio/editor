@@ -10,7 +10,7 @@
 
 use qc_diag::Span;
 use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
-use qc_sema::lower::{Qualifier, declares};
+use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, FileId, TypedBody};
 use qc_syntax::ast::{self, AstNode as _};
 
@@ -190,7 +190,7 @@ impl Compiler<'_> {
         let Some(ast::Initializer::Body(nested_body)) = declarator.initializer() else {
             return Err(Internal::Unlowered).at(span);
         };
-        let nested = !declares(decl.syntax(), &Qualifier::Static);
+        let nested = !Qualifier::Static.declares(decl.syntax());
         let written = Written {
             ty: decl.ty(),
             wrap: false,

@@ -25,107 +25,109 @@ const SKILLS: [(BotSkillParam, Text); 4] = [
     (BotSkillParam::Nightmare, Text::MapSkillNightmare),
 ];
 
-/// The play options' button and, when it is open, the options; whether one was changed.
-pub(crate) fn button(ui: &mut Ui, theme: &Theme, options: &mut GameOptions) -> bool {
-    let before = *options;
-    // The options stay open while they are chosen; a click outside closes them.
-    let config = egui::containers::menu::MenuConfig::new()
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let (response, _) =
-        egui::containers::menu::MenuButton::new(RichText::new(play_summary(*options)).small())
-            .config(config)
-            .ui(ui, |ui| choices(ui, theme, options));
-    response
-        .on_hover_text(Text::PlayOptionsHint.get())
-        .accessible_name(Text::PlayOptions.get());
-    *options != before
-}
+impl Theme {
+    /// The play options' button and, when it is open, the options; whether one was changed.
+    pub(crate) fn play_options(&self, ui: &mut Ui, options: &mut GameOptions) -> bool {
+        let before = *options;
+        // The options stay open while they are chosen; a click outside closes them.
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (response, _) =
+            egui::containers::menu::MenuButton::new(RichText::new(play_summary(*options)).small())
+                .config(config)
+                .ui(ui, |ui| self.play_choices(ui, options));
+        response
+            .on_hover_text(Text::PlayOptionsHint.get())
+            .accessible_name(Text::PlayOptions.get());
+        *options != before
+    }
 
-/// The options themselves: the game, then for coop and deathmatch the players and the bots,
-/// and what Play will start.
-fn choices(ui: &mut Ui, theme: &Theme, options: &mut GameOptions) {
-    let muted = |text: &str| {
-        RichText::new(text)
-            .small()
-            .color(theme.color(Token::TextMuted))
-    };
-    ui.strong(Text::PlayOptions.get());
-    egui::Grid::new(Text::PlayOptions)
-        .num_columns(2)
-        .spacing([theme.space(COLUMN_GAP), theme.space(ROW_GAP)])
-        .show(ui, |ui| {
-            ui.label(Text::Game.get());
-            ui.horizontal(|ui| {
-                for mode in GameMode::ALL {
-                    ui.selectable_value(&mut options.mode, mode, game_mode(mode).get());
-                }
-            });
-            ui.end_row();
-            if options.mode.is_multiplayer() {
-                ui.label(Text::LocalPlayers.get());
-                let players = egui::ComboBox::from_id_salt(Text::LocalPlayers)
-                    .selected_text(options.players.to_string())
-                    .show_ui(ui, |ui| {
-                        for n in 1..=MAX_LOCAL_PLAYERS {
-                            ui.selectable_value(&mut options.players, n, n.to_string());
-                        }
-                    });
-                players.response.accessible_name(Text::LocalPlayers.get());
+    /// The options themselves: the game, then for coop and deathmatch the players and the bots,
+    /// and what Play will start.
+    fn play_choices(&self, ui: &mut Ui, options: &mut GameOptions) {
+        let muted = |text: &str| {
+            RichText::new(text)
+                .small()
+                .color(self.color(Token::TextMuted))
+        };
+        ui.strong(Text::PlayOptions.get());
+        egui::Grid::new(Text::PlayOptions)
+            .num_columns(2)
+            .spacing([self.space(COLUMN_GAP), self.space(ROW_GAP)])
+            .show(ui, |ui| {
+                ui.label(Text::Game.get());
+                ui.horizontal(|ui| {
+                    for mode in GameMode::ALL {
+                        ui.selectable_value(&mut options.mode, mode, game_mode(mode).get());
+                    }
+                });
                 ui.end_row();
-                ui.allocate_space(egui::Vec2::ZERO);
-                ui.label(muted(Text::LocalPlayersNote.get()));
-                ui.end_row();
-                ui.label(Text::Bots.get());
-                let room = u8::try_from(MAX_SCOREBOARD)
-                    .unwrap_or(u8::MAX)
-                    .saturating_sub(options.players);
-                options.bots = options.bots.min(room);
-                let bots = egui::ComboBox::from_id_salt(Text::Bots)
-                    .selected_text(bot_name(options.bots))
-                    .show_ui(ui, |ui| {
-                        for n in 0..=room {
-                            ui.selectable_value(&mut options.bots, n, bot_name(n));
-                        }
-                    });
-                bots.response.accessible_name(Text::Bots.get());
-                ui.end_row();
-                ui.allocate_space(egui::Vec2::ZERO);
-                ui.label(muted(Text::BotsNote.get()));
-                ui.end_row();
-                if options.bots > 0 {
-                    ui.label(Text::BotSkill.get());
-                    let shown = SKILLS
-                        .iter()
-                        .find(|(skill, _)| Some(*skill) == options.bot_skill)
-                        .map_or(Text::BotSkillGame, |(_, text)| *text);
-                    let skill = egui::ComboBox::from_id_salt(Text::BotSkill)
-                        .selected_text(shown.get())
+                if options.mode.is_multiplayer() {
+                    ui.label(Text::LocalPlayers.get());
+                    let players = egui::ComboBox::from_id_salt(Text::LocalPlayers)
+                        .selected_text(options.players.to_string())
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut options.bot_skill,
-                                None,
-                                Text::BotSkillGame.get(),
-                            );
-                            for (value, text) in SKILLS {
-                                ui.selectable_value(
-                                    &mut options.bot_skill,
-                                    Some(value),
-                                    text.get(),
-                                );
+                            for n in 1..=MAX_LOCAL_PLAYERS {
+                                ui.selectable_value(&mut options.players, n, n.to_string());
                             }
                         });
-                    skill.response.accessible_name(Text::BotSkill.get());
+                    players.response.accessible_name(Text::LocalPlayers.get());
                     ui.end_row();
+                    ui.allocate_space(egui::Vec2::ZERO);
+                    ui.label(muted(Text::LocalPlayersNote.get()));
+                    ui.end_row();
+                    ui.label(Text::Bots.get());
+                    let room = u8::try_from(MAX_SCOREBOARD)
+                        .unwrap_or(u8::MAX)
+                        .saturating_sub(options.players);
+                    options.bots = options.bots.min(room);
+                    let bots = egui::ComboBox::from_id_salt(Text::Bots)
+                        .selected_text(bot_name(options.bots))
+                        .show_ui(ui, |ui| {
+                            for n in 0..=room {
+                                ui.selectable_value(&mut options.bots, n, bot_name(n));
+                            }
+                        });
+                    bots.response.accessible_name(Text::Bots.get());
+                    ui.end_row();
+                    ui.allocate_space(egui::Vec2::ZERO);
+                    ui.label(muted(Text::BotsNote.get()));
+                    ui.end_row();
+                    if options.bots > 0 {
+                        ui.label(Text::BotSkill.get());
+                        let shown = SKILLS
+                            .iter()
+                            .find(|(skill, _)| Some(*skill) == options.bot_skill)
+                            .map_or(Text::BotSkillGame, |(_, text)| *text);
+                        let skill = egui::ComboBox::from_id_salt(Text::BotSkill)
+                            .selected_text(shown.get())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut options.bot_skill,
+                                    None,
+                                    Text::BotSkillGame.get(),
+                                );
+                                for (value, text) in SKILLS {
+                                    ui.selectable_value(
+                                        &mut options.bot_skill,
+                                        Some(value),
+                                        text.get(),
+                                    );
+                                }
+                            });
+                        skill.response.accessible_name(Text::BotSkill.get());
+                        ui.end_row();
+                    }
                 }
-            }
-        });
-    // Single player is one player alone: the counts go back to it.
-    if !options.mode.is_multiplayer() {
-        options.players = 1;
-        options.bots = 0;
+            });
+        // Single player is one player alone: the counts go back to it.
+        if !options.mode.is_multiplayer() {
+            options.players = 1;
+            options.bots = 0;
+        }
+        ui.separator();
+        ui.label(muted(&play_plan(*options)));
     }
-    ui.separator();
-    ui.label(muted(&play_plan(*options)));
 }
 
 /// A count of bots as the list shows it: "None", else the number.

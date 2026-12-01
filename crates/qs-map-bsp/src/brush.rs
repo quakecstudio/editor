@@ -125,12 +125,12 @@ impl Brush {
         let Some(contents) = contents_of(name, hull, model) else {
             return Ok(Loaded::LeftOut);
         };
-        let Some(mut made) = create_faces(&stored, planes)? else {
+        let Some(mut made) = planes.create_faces(&stored)? else {
             return Ok(Loaded::NoFaces);
         };
         if let Some(size) = hull.size() {
             expand(&mut stored, &made, size, limits)?;
-            match create_faces(&stored, planes)? {
+            match planes.create_faces(&stored)? {
                 Some(grown) => made = grown,
                 None => return Ok(Loaded::NoFaces),
             }
@@ -151,64 +151,66 @@ impl Brush {
     }
 }
 
-/// The faces of the solid behind every stored plane, `CreateBrushFaces`, in qbsp's list
-/// order, and their bounds; `None` when no face is left (QBSP-4.3 to QBSP-4.5).
-fn create_faces(
-    stored: &[BrushPlane],
-    planes: &mut Planes,
-) -> Result<Option<(Vec<Face>, Vec3, Vec3)>, CompileError> {
-    let mut mins = CLEAR_MINS;
-    let mut maxs = CLEAR_MAXS;
-    let mut faces = Vec::new();
-    for (i, face) in stored.iter().enumerate() {
-        let mut winding = Some(face.plane.base_winding());
-        for (j, other) in stored.iter().enumerate() {
-            let Some(points) = winding.take() else {
-                break;
-            };
-            if j == i {
-                winding = Some(points);
-                continue;
+impl Planes {
+    /// The faces of the solid behind every stored plane, `CreateBrushFaces`, in qbsp's list
+    /// order, and their bounds; `None` when no face is left (QBSP-4.3 to QBSP-4.5).
+    fn create_faces(
+        &mut self,
+        stored: &[BrushPlane],
+    ) -> Result<Option<(Vec<Face>, Vec3, Vec3)>, CompileError> {
+        let mut mins = CLEAR_MINS;
+        let mut maxs = CLEAR_MAXS;
+        let mut faces = Vec::new();
+        for (i, face) in stored.iter().enumerate() {
+            let mut winding = Some(face.plane.base_winding());
+            for (j, other) in stored.iter().enumerate() {
+                let Some(points) = winding.take() else {
+                    break;
+                };
+                if j == i {
+                    winding = Some(points);
+                    continue;
+                }
+                winding = clip(&points, other.plane.flipped(), KeepOn::Drop)?;
             }
-            winding = clip(&points, other.plane.flipped(), KeepOn::Drop)?;
-        }
-        let Some(points) = winding else {
-            continue;
-        };
-        let points: Vec<Vec3> = points
-            .into_iter()
-            .map(|point| {
-                point.map(|c| {
-                    let whole = rint(c);
-                    if within(c, whole, ZERO_EPSILON) {
-                        whole
-                    } else {
-                        c
-                    }
+            let Some(points) = winding else {
+                continue;
+            };
+            let points: Vec<Vec3> = points
+                .into_iter()
+                .map(|point| {
+                    point.map(|c| {
+                        let whole = rint(c);
+                        if within(c, whole, ZERO_EPSILON) {
+                            whole
+                        } else {
+                            c
+                        }
+                    })
                 })
-            })
-            .collect();
-        for &point in &points {
-            mins = min(mins, point);
-            maxs = max(maxs, point);
+                .collect();
+            for &point in &points {
+                mins = min(mins, point);
+                maxs = max(maxs, point);
+            }
+            let (plane, side) = self.find(face.plane)?;
+            let made = Face {
+                plane,
+                side,
+                texinfo: face.texinfo,
+                contents: [Contents::Empty, Contents::Solid],
+                points,
+                original: None,
+            };
+            made.check(self)?;
+            // qbsp adds each face to the front of the brush's list.
+            faces.insert(0, made);
         }
-        let (plane, side) = planes.find(face.plane)?;
-        let made = Face {
-            plane,
-            side,
-            texinfo: face.texinfo,
-            contents: [Contents::Empty, Contents::Solid],
-            points,
-            original: None,
-        };
-        made.check(planes)?;
-        // qbsp adds each face to the front of the brush's list.
-        faces.insert(0, made);
+        if faces.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((faces, mins, maxs)))
     }
-    if faces.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some((faces, mins, maxs)))
 }
 
 impl Face {

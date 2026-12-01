@@ -171,6 +171,60 @@ impl FindBar {
             case: self.case,
         }
     }
+
+    /// The find bar: the query and the replacement, the case switch, and the buttons that find
+    /// and replace in `state`.
+    fn find_bar(&mut self, ui: &mut Ui, theme: &Theme, state: &mut qs_editor_view::EditState) {
+        let query = self.query();
+        let count = query.matches(state.buffer()).len();
+        Frame::NONE
+            .fill(theme.color(Token::SurfaceTabs))
+            .inner_margin(theme.space(1))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        TextEdit::singleline(&mut self.query)
+                            .hint_text(Text::Find.get())
+                            .desired_width(FIND_WIDTH),
+                    );
+                    let field = field.accessible_name(Text::Find.get());
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        state.find_next(&query);
+                        field.request_focus();
+                    }
+                    let mut matching = self.case == Case::Match;
+                    if ui
+                        .toggle_value(&mut matching, Text::MatchCase.get())
+                        .changed()
+                    {
+                        self.case = if matching { Case::Match } else { Case::Ignore };
+                    }
+                    ui.label(
+                        RichText::new(match_count(count))
+                            .small()
+                            .color(theme.color(Token::TextMuted)),
+                    );
+                    if ui.button(Text::FindPrevious.get()).clicked() {
+                        state.find_previous(&query);
+                    }
+                    if ui.button(Text::FindNext.get()).clicked() {
+                        state.find_next(&query);
+                    }
+                    let with = ui.add(
+                        TextEdit::singleline(&mut self.with)
+                            .hint_text(Text::Replace.get())
+                            .desired_width(REPLACE_WIDTH),
+                    );
+                    with.accessible_name(Text::Replace.get());
+                    if ui.button(Text::Replace.get()).clicked() {
+                        state.replace_next(&query, &self.with);
+                    }
+                    if ui.button(Text::ReplaceAll.get()).clicked() {
+                        state.replace_all(&query, &self.with);
+                    }
+                });
+            });
+    }
 }
 
 /// The open file in the editor.
@@ -368,7 +422,7 @@ impl Editor {
             self.keys(ui, &mut requests);
         }
         if let Some(find) = self.find.as_mut() {
-            find_bar(ui, theme, find, self.view.state_mut());
+            find.find_bar(ui, theme, self.view.state_mut());
         }
         let view = self.view.show(ui, style, &self.styler);
         self.context_menu(&view, &mut requests);
@@ -704,60 +758,6 @@ impl Editor {
             ui.memory_mut(|m| m.request_focus(self.view.id()));
         }
     }
-}
-
-/// The find bar: the query and the replacement, the case switch, and the buttons that find
-/// and replace in `state`.
-fn find_bar(ui: &mut Ui, theme: &Theme, find: &mut FindBar, state: &mut qs_editor_view::EditState) {
-    let query = find.query();
-    let count = query.matches(state.buffer()).len();
-    Frame::NONE
-        .fill(theme.color(Token::SurfaceTabs))
-        .inner_margin(theme.space(1))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let field = ui.add(
-                    TextEdit::singleline(&mut find.query)
-                        .hint_text(Text::Find.get())
-                        .desired_width(FIND_WIDTH),
-                );
-                let field = field.accessible_name(Text::Find.get());
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    state.find_next(&query);
-                    field.request_focus();
-                }
-                let mut matching = find.case == Case::Match;
-                if ui
-                    .toggle_value(&mut matching, Text::MatchCase.get())
-                    .changed()
-                {
-                    find.case = if matching { Case::Match } else { Case::Ignore };
-                }
-                ui.label(
-                    RichText::new(match_count(count))
-                        .small()
-                        .color(theme.color(Token::TextMuted)),
-                );
-                if ui.button(Text::FindPrevious.get()).clicked() {
-                    state.find_previous(&query);
-                }
-                if ui.button(Text::FindNext.get()).clicked() {
-                    state.find_next(&query);
-                }
-                let with = ui.add(
-                    TextEdit::singleline(&mut find.with)
-                        .hint_text(Text::Replace.get())
-                        .desired_width(REPLACE_WIDTH),
-                );
-                with.accessible_name(Text::Replace.get());
-                if ui.button(Text::Replace.get()).clicked() {
-                    state.replace_next(&query, &find.with);
-                }
-                if ui.button(Text::ReplaceAll.get()).clicked() {
-                    state.replace_all(&query, &find.with);
-                }
-            });
-        });
 }
 
 #[cfg(test)]

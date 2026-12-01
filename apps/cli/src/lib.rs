@@ -408,7 +408,7 @@ fn run_on<L: Loader + Send + 'static>(
         },
         registry,
     );
-    match execute(&mut session, &request, out) {
+    match request.execute(&mut session, out) {
         Ok(exit) => exit,
         Err(error) => {
             // Nothing more can be told when the error output itself fails.
@@ -471,138 +471,141 @@ fn project_dir(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-/// Runs `request` in `session`, printing to `out`.
-fn execute<L: Loader + 'static>(
-    session: &mut Session<Cli<L>>,
-    request: &Request,
-    out: &mut impl Write,
-) -> Result<Exit, Stopped> {
-    let mut call = |id: &str, params: Value| session.execute(id, params).map_err(Stopped::Command);
-    // A directory with no project opens, as the window opens one, but there is nothing to
-    // build or check in it.
-    let mut open = |open: &Open| {
-        // A command's parameters are JSON, whose strings are Unicode: a path that is not is
-        // refused here, before the registry is asked.
-        // PRJ-1.7: a relative path, `.` above all, is the directory it names, whose name the
-        // project takes.
-        let absolute = project_dir(&open.path).map_err(Stopped::Write)?;
-        let path = absolute
-            .to_str()
-            .ok_or_else(|| Stopped::NotUnicode(open.path.clone()))?;
-        let opened = call(OPEN_PROJECT, json!({ "path": path }))?;
-        if opened.get("files").and_then(Value::as_u64) != Some(0) {
-            return Ok(());
-        }
-        // A project whose every module's source is missing reads no file, but its problems
-        // say why (PRJ-2.12); only a directory with none has no project.
-        let problems = call(CHECK_PROJECT, json!({}))?;
-        let has_error = problems
-            .as_array()
-            .is_some_and(|found| found.iter().any(|p| p["gravity"] == "error"));
-        if has_error {
-            Ok(())
-        } else {
-            Err(Stopped::NoProject(open.path.clone()))
-        }
-    };
-    match request {
-        Request::Build(project) => {
-            open(project)?;
-            let built: Vec<ModuleBuilt> = serde_json::from_value(
-                session
-                    .execute(BUILD_PROJECT, json!({}))
-                    .map_err(Stopped::Command)?,
-            )
-            .map_err(Stopped::Output)?;
-            let mut exit = Exit::Success;
-            for module in &built {
-                print_problems(out, &module.problems)?;
-                if module.built {
-                    writeln!(out, "built {} to {}", module.name, module.output.display())
-                } else {
-                    exit = Exit::Problems;
-                    writeln!(out, "{} has errors; nothing was written", module.name)
-                }
-                .map_err(Stopped::Write)?;
+impl Request {
+    /// Runs this request in `session`, printing to `out`.
+    fn execute<L: Loader + 'static>(
+        &self,
+        session: &mut Session<Cli<L>>,
+        out: &mut impl Write,
+    ) -> Result<Exit, Stopped> {
+        let mut call =
+            |id: &str, params: Value| session.execute(id, params).map_err(Stopped::Command);
+        // A directory with no project opens, as the window opens one, but there is nothing to
+        // build or check in it.
+        let mut open = |open: &Open| {
+            // A command's parameters are JSON, whose strings are Unicode: a path that is not is
+            // refused here, before the registry is asked.
+            // PRJ-1.7: a relative path, `.` above all, is the directory it names, whose name the
+            // project takes.
+            let absolute = project_dir(&open.path).map_err(Stopped::Write)?;
+            let path = absolute
+                .to_str()
+                .ok_or_else(|| Stopped::NotUnicode(open.path.clone()))?;
+            let opened = call(OPEN_PROJECT, json!({ "path": path }))?;
+            if opened.get("files").and_then(Value::as_u64) != Some(0) {
+                return Ok(());
             }
-            Ok(exit)
-        }
-        Request::Check(project) => {
-            open(project)?;
-            let problems: Vec<Reported> = serde_json::from_value(
-                session
-                    .execute(CHECK_PROJECT, json!({}))
-                    .map_err(Stopped::Command)?,
-            )
-            .map_err(Stopped::Output)?;
-            print_problems(out, &problems)?;
-            let errors = problems
-                .iter()
-                .filter(|p| p.gravity == Gravity::Error)
-                .count();
-            let warnings = problems.len().saturating_sub(errors);
-            writeln!(out, "{errors} errors, {warnings} warnings").map_err(Stopped::Write)?;
-            Ok(if errors == 0 {
-                Exit::Success
+            // A project whose every module's source is missing reads no file, but its problems
+            // say why (PRJ-2.12); only a directory with none has no project.
+            let problems = call(CHECK_PROJECT, json!({}))?;
+            let has_error = problems
+                .as_array()
+                .is_some_and(|found| found.iter().any(|p| p["gravity"] == "error"));
+            if has_error {
+                Ok(())
             } else {
-                Exit::Problems
-            })
-        }
-        Request::Test { project, params } => {
-            open(project)?;
-            let run: TestRun = serde_json::from_value(
-                session
-                    .execute(RUN_TESTS, params.clone())
-                    .map_err(Stopped::Command)?,
-            )
-            .map_err(Stopped::Output)?;
-            print_tests(out, &run)?;
-            Ok(if run.passed {
-                Exit::Success
-            } else {
-                Exit::Problems
-            })
-        }
-        Request::Run {
-            command,
-            params,
-            project,
-        } => {
-            if let Some(project) = project {
+                Err(Stopped::NoProject(open.path.clone()))
+            }
+        };
+        match self {
+            Request::Build(project) => {
                 open(project)?;
+                let built: Vec<ModuleBuilt> = serde_json::from_value(
+                    session
+                        .execute(BUILD_PROJECT, json!({}))
+                        .map_err(Stopped::Command)?,
+                )
+                .map_err(Stopped::Output)?;
+                let mut exit = Exit::Success;
+                for module in &built {
+                    print_problems(out, &module.problems)?;
+                    if module.built {
+                        writeln!(out, "built {} to {}", module.name, module.output.display())
+                    } else {
+                        exit = Exit::Problems;
+                        writeln!(out, "{} has errors; nothing was written", module.name)
+                    }
+                    .map_err(Stopped::Write)?;
+                }
+                Ok(exit)
             }
-            let output = session
-                .execute(command, params.clone())
-                .map_err(Stopped::Command)?;
-            print_json(out, &output)?;
-            Ok(Exit::Success)
-        }
-        Request::New { template, path, .. } => {
-            let path = std::path::absolute(path).map_err(Stopped::Write)?;
-            let created: Created = serde_json::from_value(
-                session
-                    .execute(NEW_PROJECT, json!({ "template": template, "path": path }))
-                    .map_err(Stopped::Command)?,
-            )
-            .map_err(Stopped::Output)?;
-            writeln!(
-                out,
-                "made {} with {} files in {}",
-                created.name,
-                created.files.len(),
-                created.path.display()
-            )
-            .map_err(Stopped::Write)?;
-            Ok(Exit::Success)
-        }
-        // `mcp` and `doctor` are served before a session of the command line's own is made.
-        Request::Mcp(_) | Request::Doctor(_) => Ok(Exit::Success),
-        Request::Commands => {
-            let output = session
-                .execute("commands.list", json!({}))
-                .map_err(Stopped::Command)?;
-            print_json(out, &output)?;
-            Ok(Exit::Success)
+            Request::Check(project) => {
+                open(project)?;
+                let problems: Vec<Reported> = serde_json::from_value(
+                    session
+                        .execute(CHECK_PROJECT, json!({}))
+                        .map_err(Stopped::Command)?,
+                )
+                .map_err(Stopped::Output)?;
+                print_problems(out, &problems)?;
+                let errors = problems
+                    .iter()
+                    .filter(|p| p.gravity == Gravity::Error)
+                    .count();
+                let warnings = problems.len().saturating_sub(errors);
+                writeln!(out, "{errors} errors, {warnings} warnings").map_err(Stopped::Write)?;
+                Ok(if errors == 0 {
+                    Exit::Success
+                } else {
+                    Exit::Problems
+                })
+            }
+            Request::Test { project, params } => {
+                open(project)?;
+                let run: TestRun = serde_json::from_value(
+                    session
+                        .execute(RUN_TESTS, params.clone())
+                        .map_err(Stopped::Command)?,
+                )
+                .map_err(Stopped::Output)?;
+                print_tests(out, &run)?;
+                Ok(if run.passed {
+                    Exit::Success
+                } else {
+                    Exit::Problems
+                })
+            }
+            Request::Run {
+                command,
+                params,
+                project,
+            } => {
+                if let Some(project) = project {
+                    open(project)?;
+                }
+                let output = session
+                    .execute(command, params.clone())
+                    .map_err(Stopped::Command)?;
+                print_json(out, &output)?;
+                Ok(Exit::Success)
+            }
+            Request::New { template, path, .. } => {
+                let path = std::path::absolute(path).map_err(Stopped::Write)?;
+                let created: Created = serde_json::from_value(
+                    session
+                        .execute(NEW_PROJECT, json!({ "template": template, "path": path }))
+                        .map_err(Stopped::Command)?,
+                )
+                .map_err(Stopped::Output)?;
+                writeln!(
+                    out,
+                    "made {} with {} files in {}",
+                    created.name,
+                    created.files.len(),
+                    created.path.display()
+                )
+                .map_err(Stopped::Write)?;
+                Ok(Exit::Success)
+            }
+            // `mcp` and `doctor` are served before a session of the command line's own is made.
+            Request::Mcp(_) | Request::Doctor(_) => Ok(Exit::Success),
+            Request::Commands => {
+                let output = session
+                    .execute("commands.list", json!({}))
+                    .map_err(Stopped::Command)?;
+                print_json(out, &output)?;
+                Ok(Exit::Success)
+            }
         }
     }
 }

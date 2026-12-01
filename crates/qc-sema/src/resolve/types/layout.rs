@@ -233,9 +233,7 @@ impl Resolver<'_> {
             align: layout.align,
         })
     }
-}
 
-impl Resolver<'_> {
     /// Records in the index each array definition's elements and the layout of each struct
     /// type a definition or a member is written with, for a compiler to allocate and address
     /// them (FTEF-19.8, FTEF-6.13).

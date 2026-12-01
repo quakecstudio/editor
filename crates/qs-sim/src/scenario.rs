@@ -313,6 +313,143 @@ impl Scenario {
         }
         Ok(scenario)
     }
+
+    /// Plays the scenario in `world`, settled on its map (SCN-2.1): the client connects in frame 1
+    /// and answers each signon stage in the next frame, `start` puts the player after frame 4, and
+    /// each step runs in order, `driver` before each frame. `visit` sees the world after the map
+    /// settled and after each frame
+    /// (with the frame's number), and at each assertion and screenshot; it stops the play by
+    /// answering `false`. Returns the frames run.
+    ///
+    /// # Errors
+    ///
+    /// [`PlayError`]: a frame's run error, a start the player could not be moved to, or the
+    /// visitor's error.
+    pub fn play<E>(
+        &self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        driver: &mut dyn Driver,
+        mut visit: impl FnMut(Moment<'_>, usize, &World) -> Result<bool, E>,
+    ) -> Result<usize, PlayError<E>> {
+        let slots = world.maxplayers().get();
+        if self.players > slots {
+            return Err(PlayError::Players {
+                players: self.players,
+                slots,
+            });
+        }
+        let mut frame = 0_usize;
+        if !visit(Moment::Frame, frame, world).map_err(PlayError::Visit)? {
+            return Ok(frame);
+        }
+        let clients: Vec<ClientId> = (0..self.players).filter_map(ClientId::new).collect();
+        let mut cmds = vec![UserCmd::default(); clients.len()];
+        for step in &self.steps {
+            match step {
+                Step::Move(client, next) => {
+                    if let Some(cmd) = cmds.get_mut(client.slot()) {
+                        *cmd = *next;
+                    }
+                }
+                Step::Command(client, text) => world.client_command(*client, text),
+                Step::Console(text) => {
+                    world.console(text);
+                    world.console("\n");
+                }
+                Step::Expect(expectation) => {
+                    if !visit(Moment::Expect(expectation), frame, world)
+                        .map_err(PlayError::Visit)?
+                    {
+                        return Ok(frame);
+                    }
+                }
+                Step::Screenshot(name) => {
+                    if !visit(Moment::Screenshot(name), frame, world).map_err(PlayError::Visit)? {
+                        return Ok(frame);
+                    }
+                }
+                Step::Frames(count) => {
+                    for _ in 0..*count {
+                        frame = frame.saturating_add(1);
+                        // DIFF-16.1, DIFF-16.7, PHYS-10.7: each client connects in frame 1 and
+                        // answers each signon stage in the next frame, as the oracle's do.
+                        for (&client, cmd) in clients.iter().zip(&cmds) {
+                            match frame {
+                                1 => world.connect_next_frame(client),
+                                2 => world.client_command(client, "prespawn"),
+                                3 => {
+                                    world.client_command(client, &client.signon_name());
+                                    world.client_command(client, "color 0 0\n");
+                                    world.client_command(client, "spawn ");
+                                }
+                                ENTERED => world.client_command(client, "begin"),
+                                _ => {}
+                            }
+                            world.set_command(client, *cmd);
+                        }
+                        driver
+                            .before_frame(world, progs, self.frametime.get())
+                            .map_err(|error| PlayError::Frame { frame, error })?;
+                        world
+                            .frame(progs, self.frametime.get())
+                            .map_err(|error| PlayError::Frame { frame, error })?;
+                        for (&client, cmd) in clients.iter().zip(&mut cmds) {
+                            drop(world.take_messages(client));
+                            // An impulse is sent once.
+                            cmd.impulse = 0;
+                        }
+                        // SCN-2.1: the start once the player is in the game.
+                        if frame == ENTERED
+                            && let Some(start) = self.start
+                        {
+                            world
+                                .move_player(progs, start.origin, [0.0, start.yaw.get(), 0.0])
+                                .map_err(PlayError::Start)?;
+                        }
+                        if !visit(Moment::Frame, frame, world).map_err(PlayError::Visit)? {
+                            return Ok(frame);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(frame)
+    }
+
+    /// Plays the scenario in `world`, `driver` before each frame, and checks its assertions
+    /// (SCN-2).
+    #[must_use]
+    pub fn run(&self, world: &mut World, progs: &Progs<'_>, driver: &mut dyn Driver) -> Report {
+        let mut checks = Vec::new();
+        let mut screenshots = Vec::new();
+        let played = self.play(world, progs, driver, |moment, frame, world| {
+            match moment {
+                Moment::Frame => {}
+                Moment::Expect(expectation) => checks.push(expectation.check(world, progs)),
+                Moment::Screenshot(name) => {
+                    screenshots.push(Shot::taken(&world.state(progs), name, frame));
+                }
+            }
+            Ok::<bool, !>(true)
+        });
+        let (frames, error) = match played {
+            Ok(frames) => (frames, None),
+            Err(PlayError::Frame { frame, error }) => {
+                (frame, Some(format!("frame {frame}: {error}")))
+            }
+            Err(PlayError::Start(error)) => (ENTERED, Some(format!("the player's start: {error}"))),
+            Err(error @ PlayError::Players { .. }) => (0, Some(error.to_string())),
+            Err(PlayError::Visit(never)) => match never {},
+        };
+        Report {
+            passed: error.is_none() && checks.iter().all(|check| check.passed),
+            frames,
+            checks,
+            screenshots,
+            error,
+        }
+    }
 }
 
 impl ClientId {
@@ -325,9 +462,7 @@ impl ClientId {
             format!("name \"player{}\"\n", self.slot().saturating_add(1))
         }
     }
-}
 
-impl ClientId {
     /// What a scenario line naming this client past its `players` is told (DIFF-16.7).
     fn past_players(self, players: usize) -> String {
         format!(
@@ -612,145 +747,6 @@ impl<E: fmt::Display> fmt::Display for PlayError<E> {
     }
 }
 
-impl Scenario {
-    /// Plays the scenario in `world`, settled on its map (SCN-2.1): the client connects in frame 1
-    /// and answers each signon stage in the next frame, `start` puts the player after frame 4, and
-    /// each step runs in order, `driver` before each frame. `visit` sees the world after the map
-    /// settled and after each frame
-    /// (with the frame's number), and at each assertion and screenshot; it stops the play by
-    /// answering `false`. Returns the frames run.
-    ///
-    /// # Errors
-    ///
-    /// [`PlayError`]: a frame's run error, a start the player could not be moved to, or the
-    /// visitor's error.
-    pub fn play<E>(
-        &self,
-        world: &mut World,
-        progs: &Progs<'_>,
-        driver: &mut dyn Driver,
-        mut visit: impl FnMut(Moment<'_>, usize, &World) -> Result<bool, E>,
-    ) -> Result<usize, PlayError<E>> {
-        let slots = world.maxplayers().get();
-        if self.players > slots {
-            return Err(PlayError::Players {
-                players: self.players,
-                slots,
-            });
-        }
-        let mut frame = 0_usize;
-        if !visit(Moment::Frame, frame, world).map_err(PlayError::Visit)? {
-            return Ok(frame);
-        }
-        let clients: Vec<ClientId> = (0..self.players).filter_map(ClientId::new).collect();
-        let mut cmds = vec![UserCmd::default(); clients.len()];
-        for step in &self.steps {
-            match step {
-                Step::Move(client, next) => {
-                    if let Some(cmd) = cmds.get_mut(client.slot()) {
-                        *cmd = *next;
-                    }
-                }
-                Step::Command(client, text) => world.client_command(*client, text),
-                Step::Console(text) => {
-                    world.console(text);
-                    world.console("\n");
-                }
-                Step::Expect(expectation) => {
-                    if !visit(Moment::Expect(expectation), frame, world)
-                        .map_err(PlayError::Visit)?
-                    {
-                        return Ok(frame);
-                    }
-                }
-                Step::Screenshot(name) => {
-                    if !visit(Moment::Screenshot(name), frame, world).map_err(PlayError::Visit)? {
-                        return Ok(frame);
-                    }
-                }
-                Step::Frames(count) => {
-                    for _ in 0..*count {
-                        frame = frame.saturating_add(1);
-                        // DIFF-16.1, DIFF-16.7, PHYS-10.7: each client connects in frame 1 and
-                        // answers each signon stage in the next frame, as the oracle's do.
-                        for (&client, cmd) in clients.iter().zip(&cmds) {
-                            match frame {
-                                1 => world.connect_next_frame(client),
-                                2 => world.client_command(client, "prespawn"),
-                                3 => {
-                                    world.client_command(client, &client.signon_name());
-                                    world.client_command(client, "color 0 0\n");
-                                    world.client_command(client, "spawn ");
-                                }
-                                ENTERED => world.client_command(client, "begin"),
-                                _ => {}
-                            }
-                            world.set_command(client, *cmd);
-                        }
-                        driver
-                            .before_frame(world, progs, self.frametime.get())
-                            .map_err(|error| PlayError::Frame { frame, error })?;
-                        world
-                            .frame(progs, self.frametime.get())
-                            .map_err(|error| PlayError::Frame { frame, error })?;
-                        for (&client, cmd) in clients.iter().zip(&mut cmds) {
-                            drop(world.take_messages(client));
-                            // An impulse is sent once.
-                            cmd.impulse = 0;
-                        }
-                        // SCN-2.1: the start once the player is in the game.
-                        if frame == ENTERED
-                            && let Some(start) = self.start
-                        {
-                            world
-                                .move_player(progs, start.origin, [0.0, start.yaw.get(), 0.0])
-                                .map_err(PlayError::Start)?;
-                        }
-                        if !visit(Moment::Frame, frame, world).map_err(PlayError::Visit)? {
-                            return Ok(frame);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(frame)
-    }
-
-    /// Plays the scenario in `world`, `driver` before each frame, and checks its assertions
-    /// (SCN-2).
-    #[must_use]
-    pub fn run(&self, world: &mut World, progs: &Progs<'_>, driver: &mut dyn Driver) -> Report {
-        let mut checks = Vec::new();
-        let mut screenshots = Vec::new();
-        let played = self.play(world, progs, driver, |moment, frame, world| {
-            match moment {
-                Moment::Frame => {}
-                Moment::Expect(expectation) => checks.push(expectation.check(world, progs)),
-                Moment::Screenshot(name) => {
-                    screenshots.push(Shot::taken(&world.state(progs), name, frame));
-                }
-            }
-            Ok::<bool, !>(true)
-        });
-        let (frames, error) = match played {
-            Ok(frames) => (frames, None),
-            Err(PlayError::Frame { frame, error }) => {
-                (frame, Some(format!("frame {frame}: {error}")))
-            }
-            Err(PlayError::Start(error)) => (ENTERED, Some(format!("the player's start: {error}"))),
-            Err(error @ PlayError::Players { .. }) => (0, Some(error.to_string())),
-            Err(PlayError::Visit(never)) => match never {},
-        };
-        Report {
-            passed: error.is_none() && checks.iter().all(|check| check.passed),
-            frames,
-            checks,
-            screenshots,
-            error,
-        }
-    }
-}
-
 /// The result of a scenario's run (SCN-2.4).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Report {
@@ -896,8 +892,8 @@ impl Target {
 }
 
 impl Expected {
-    /// How `value` compares with the expected value; `None` when they are of different types. A vector, a
-    /// string or an edict is equal or not: `Less` stands for not equal.
+    /// How `value` compares with the expected value; `None` when they are of different types. A
+    /// vector, a string or an edict is equal or not: `Less` stands for not equal.
     fn compare(&self, value: &QcValue) -> Option<Option<std::cmp::Ordering>> {
         use std::cmp::Ordering::{Equal, Less};
         let equal = |same: bool| Some(Some(if same { Equal } else { Less }));

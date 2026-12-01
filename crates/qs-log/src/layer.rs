@@ -71,7 +71,7 @@ where
                 line.push(' ');
                 line.push_str(span.name());
                 if let Some(fields) = span.extensions().get::<Fields>() {
-                    push_span_fields(&mut line, fields);
+                    fields.push_span_fields(&mut line);
                 }
                 line.push(':');
             }
@@ -92,23 +92,16 @@ where
     }
 }
 
-fn push_span_fields(line: &mut String, fields: &Fields) {
-    line.push('{');
-    if let Some(message) = &fields.message {
-        line.push_str(message);
-    }
-    line.push_str(fields.pairs.trim_start());
-    line.push('}');
-}
-
-/// The formatted, already redacted fields of one event or span.
-#[derive(Debug, Default)]
-struct Fields {
-    message: Option<String>,
-    pairs: String,
-}
-
 impl Fields {
+    fn push_span_fields(&self, line: &mut String) {
+        line.push('{');
+        if let Some(message) = &self.message {
+            line.push_str(message);
+        }
+        line.push_str(self.pairs.trim_start());
+        line.push('}');
+    }
+
     fn push(&mut self, field: &Field, value: &str) {
         let value = escape(value);
         if field.name() == "message" {
@@ -120,6 +113,13 @@ impl Fields {
             self.pairs.push_str(&value);
         }
     }
+}
+
+/// The formatted, already redacted fields of one event or span.
+#[derive(Debug, Default)]
+struct Fields {
+    message: Option<String>,
+    pairs: String,
 }
 
 impl Visit for Fields {

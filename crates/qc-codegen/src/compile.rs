@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use qc_diag::Span;
 use qc_progs::Function;
 use qc_sema::ir;
-use qc_sema::lower::{Qualifier, declares};
+use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, DefKind, FileDiagnostic, FileId, ModuleIndex, Type};
 use qc_syntax::ast::{self, AstNode};
 use qc_syntax::c_scalar::CScalar;
@@ -32,7 +32,7 @@ use crate::Internal;
 use crate::names::Names;
 use crate::precache::Precaches;
 
-use crate::program::{self, Literal, OFS_PARM0, Program, ValueType, operand, type_words};
+use crate::program::{self, Literal, OFS_PARM0, Program, ValueType, operand};
 
 mod allocate;
 mod arrays;
@@ -373,7 +373,7 @@ impl<'a> Compiler<'a> {
             if nested {
                 continue;
             }
-            let is_static = declares(local.syntax(), &Qualifier::Static);
+            let is_static = Qualifier::Static.declares(local.syntax());
             for declarator in local.declarators() {
                 let init = declarator.initializer();
                 let Some(name) = declarator.name() else {
@@ -429,7 +429,7 @@ impl<'a> Compiler<'a> {
     fn declaration(&mut self, declaration: &ast::Declaration) -> Lowered<()> {
         let written = Written {
             ty: declaration.ty(),
-            wrap: declares(declaration.syntax(), &Qualifier::Wrap),
+            wrap: Qualifier::Wrap.declares(declaration.syntax()),
             nested: false,
         };
         for declarator in declaration.declarators() {
@@ -452,7 +452,7 @@ impl<'a> Compiler<'a> {
                 .is_some_and(|def| def.initialized || self.program.word(def.ofs) != 0);
             if self.dialect.has_fteqcc_extensions()
                 && declarator.initializer().is_some()
-                && declares(declaration.syntax(), &Qualifier::Weak)
+                && Qualifier::Weak.declares(declaration.syntax())
                 && (initialised || written.wrap)
             {
                 continue;
@@ -872,7 +872,7 @@ impl<'a> Compiler<'a> {
         }
         let place = self
             .program
-            .generated(ir::Name::RET_LOCAL, ty.clone(), type_words(self.index, &ty))
+            .generated(ir::Name::RET_LOCAL, ty.clone(), ty.type_words(self.index))
             .at(span)?;
         self.ret_local = Some(place);
         self.locals_end = self.program.next_global().at(span)?;
@@ -1035,7 +1035,7 @@ impl<'a> Compiler<'a> {
         let mut slots = parm_size.iter_mut();
         let mut taken: i32 = 0;
         for param in &function_type.params {
-            let mut words = type_words(self.index, &ValueType::Of(param.clone()));
+            let mut words = (ValueType::Of(param.clone())).type_words(self.index);
             while words > VECTOR_WORDS {
                 let Some(size) = slots.next() else {
                     break;
@@ -1213,16 +1213,17 @@ impl<'a> Compiler<'a> {
         match value.kind {
             ValueKind::Def(_) => true,
             ValueKind::Temp(_) => self.program.defs.iter().any(|def| {
-                let words = type_words(self.index, &def.ty).saturating_mul(def.count.unwrap_or(1));
+                let words = def
+                    .ty
+                    .type_words(self.index)
+                    .saturating_mul(def.count.unwrap_or(1));
                 def.name != "IMMEDIATE"
                     && value.ofs >= def.ofs
                     && value.ofs < def.ofs.saturating_add(words)
             }),
         }
     }
-}
 
-impl Compiler<'_> {
     /// FTE-18.12: `opt_assignments` for a store to the global `to`: a temporary that the
     /// statement before writes is written to `to` by that statement instead; true when it was.
     fn fold_into(&mut self, value: &Value, to: u32) -> bool {

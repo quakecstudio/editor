@@ -82,7 +82,7 @@ impl EntityBrowser {
             ui.horizontal(|ui| {
                 for name in shown {
                     let look = classes.get(name).cloned().unwrap_or_default();
-                    cell(ui, theme, name, &look, models);
+                    look.cell(ui, theme, name, models);
                 }
             });
         });
@@ -104,53 +104,49 @@ impl EntityBrowser {
     }
 }
 
-/// One class: its preview and its name, dragged to place it when it is a point class.
-fn cell(
-    ui: &mut Ui,
-    theme: &Theme,
-    name: &str,
-    look: &ClassLook,
-    models: &HashMap<String, Vec<Line>>,
-) {
-    ui.vertical(|ui| {
-        ui.set_width(CELL);
-        let (rect, response) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::drag());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-        let response = if look.brush {
-            response.on_hover_text(Text::MapBrushClass.get())
-        } else {
-            response.dnd_set_drag_payload(ClassDrag(name.to_owned()));
-            response.on_hover_text(Text::MapPlaceHint.get())
-        };
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CORNER, theme.color(Token::SurfaceViewport));
-        let color = look
-            .color
-            .map_or_else(|| theme.color(Token::TextMuted), rgb);
-        let model = look.model.as_ref().and_then(|model| models.get(model));
-        let stroke = Stroke::new(1.0, color);
-        match model {
-            Some(lines) => preview(&painter, rect.shrink(MARGIN), lines, stroke),
-            None => {
-                let lines = box_lines(look.size.unwrap_or(NO_SIZE));
-                preview(&painter, rect.shrink(MARGIN), &lines, stroke);
+impl ClassLook {
+    /// One class: its preview and its name, dragged to place it when it is a point class.
+    fn cell(&self, ui: &mut Ui, theme: &Theme, name: &str, models: &HashMap<String, Vec<Line>>) {
+        ui.vertical(|ui| {
+            ui.set_width(CELL);
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::drag());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+            let response = if self.brush {
+                response.on_hover_text(Text::MapBrushClass.get())
+            } else {
+                response.dnd_set_drag_payload(ClassDrag(name.to_owned()));
+                response.on_hover_text(Text::MapPlaceHint.get())
+            };
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, CORNER, theme.color(Token::SurfaceViewport));
+            let color = self
+                .color
+                .map_or_else(|| theme.color(Token::TextMuted), rgb);
+            let model = self.model.as_ref().and_then(|model| models.get(model));
+            let stroke = Stroke::new(1.0, color);
+            match model {
+                Some(lines) => preview(&painter, rect.shrink(MARGIN), lines, stroke),
+                None => {
+                    let lines = box_lines(self.size.unwrap_or(NO_SIZE));
+                    preview(&painter, rect.shrink(MARGIN), &lines, stroke);
+                }
             }
-        }
-        if response.hovered() {
-            painter.rect_stroke(
-                rect,
-                CORNER,
-                Stroke::new(1.0, theme.color(Token::Accent)),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let text = if look.brush {
-            theme.color(Token::TextFaint)
-        } else {
-            theme.color(Token::TextMuted)
-        };
-        ui.add(egui::Label::new(RichText::new(name).monospace().color(text)).truncate());
-    });
+            if response.hovered() {
+                painter.rect_stroke(
+                    rect,
+                    CORNER,
+                    Stroke::new(1.0, theme.color(Token::Accent)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let text = if self.brush {
+                theme.color(Token::TextFaint)
+            } else {
+                theme.color(Token::TextMuted)
+            };
+            ui.add(egui::Label::new(RichText::new(name).monospace().color(text)).truncate());
+        });
+    }
 }
 
 /// Draws `lines` in `rect`, seen from above at an angle and scaled to fit.

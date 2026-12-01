@@ -69,12 +69,12 @@ impl BudgetView {
         });
         let (worst, rest) = target.lines.split_at(SHOWN.min(target.lines.len()));
         for line in worst {
-            meter(ui, theme, line, &target.name);
+            theme.meter(ui, line, &target.name);
         }
         if !rest.is_empty() {
             ui.collapsing(Text::MapBudgetRest.get(), |ui| {
                 for line in rest {
-                    meter(ui, theme, line, &target.name);
+                    theme.meter(ui, line, &target.name);
                 }
             });
         }
@@ -82,45 +82,50 @@ impl BudgetView {
     }
 }
 
-/// One limit's meter: its words and, with a bound, a bar of the share.
-fn meter(ui: &mut Ui, theme: &Theme, line: &BudgetLine, engine: &str) {
-    let token = match line.standing {
-        Standing::Past => Token::StatusError,
-        Standing::Near => Token::StatusWarn,
-        Standing::Within => Token::StatusOk,
-        Standing::Unknown => Token::TextMuted,
-    };
-    let colour = theme.color(token);
-    match (&line.used, &line.bound) {
-        (Used::Count { count, .. } | Used::AtLeast { count, .. }, LineBound::At { most, .. }) => {
-            ui.horizontal_wrapped(|ui| {
-                let share = line.share.unwrap_or(0.0).clamp(0.0, 1.0);
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "a share of 0 to 1 drawn as a bar"
-                )]
-                let bar = ProgressBar::new(share as f32)
-                    .desired_width(METER_WIDTH)
-                    .corner_radius(0.0)
-                    .fill(colour);
-                ui.add(bar);
-                let text = match line.standing {
-                    Standing::Past | Standing::Near => colour,
-                    Standing::Within | Standing::Unknown => theme.color(Token::Text),
-                };
-                ui.label(RichText::new(budget_meter(*count, *most, &line.name)).color(text));
-            });
-        }
-        (Used::Count { count, .. } | Used::AtLeast { count, .. }, LineBound::Unlimited) => {
-            ui.label(RichText::new(budget_unbounded(*count, &line.name, engine)).color(colour));
-        }
-        (Used::Count { .. } | Used::AtLeast { .. }, LineBound::Unknown) => {
-            ui.label(
-                RichText::new(budget_unknown(&line.name, &limit_unknown(engine))).color(colour),
-            );
-        }
-        (Used::NotMeasured { why }, _) => {
-            ui.label(RichText::new(budget_unknown(&line.name, why)).color(colour));
+impl Theme {
+    /// One limit's meter: its words and, with a bound, a bar of the share.
+    fn meter(&self, ui: &mut Ui, line: &BudgetLine, engine: &str) {
+        let token = match line.standing {
+            Standing::Past => Token::StatusError,
+            Standing::Near => Token::StatusWarn,
+            Standing::Within => Token::StatusOk,
+            Standing::Unknown => Token::TextMuted,
+        };
+        let colour = self.color(token);
+        match (&line.used, &line.bound) {
+            (
+                Used::Count { count, .. } | Used::AtLeast { count, .. },
+                LineBound::At { most, .. },
+            ) => {
+                ui.horizontal_wrapped(|ui| {
+                    let share = line.share.unwrap_or(0.0).clamp(0.0, 1.0);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "a share of 0 to 1 drawn as a bar"
+                    )]
+                    let bar = ProgressBar::new(share as f32)
+                        .desired_width(METER_WIDTH)
+                        .corner_radius(0.0)
+                        .fill(colour);
+                    ui.add(bar);
+                    let text = match line.standing {
+                        Standing::Past | Standing::Near => colour,
+                        Standing::Within | Standing::Unknown => self.color(Token::Text),
+                    };
+                    ui.label(RichText::new(budget_meter(*count, *most, &line.name)).color(text));
+                });
+            }
+            (Used::Count { count, .. } | Used::AtLeast { count, .. }, LineBound::Unlimited) => {
+                ui.label(RichText::new(budget_unbounded(*count, &line.name, engine)).color(colour));
+            }
+            (Used::Count { .. } | Used::AtLeast { .. }, LineBound::Unknown) => {
+                ui.label(
+                    RichText::new(budget_unknown(&line.name, &limit_unknown(engine))).color(colour),
+                );
+            }
+            (Used::NotMeasured { why }, _) => {
+                ui.label(RichText::new(budget_unknown(&line.name, why)).color(colour));
+            }
         }
     }
 }

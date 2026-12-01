@@ -124,7 +124,7 @@ impl World {
                 "{name} has a type no value has"
             )));
         };
-        if !matches_type(etype, value) {
+        if !value.matches_type(etype) {
             return Err(EditError::BadValue(format!("{name} is not of that type")));
         }
         // A string is made only when written; every other value resolves here.
@@ -356,37 +356,7 @@ impl World {
         self.move_player(progs, at, angles)?;
         Ok(at)
     }
-}
 
-impl Spawner<'_, '_> {
-    /// Applies `pairs` to edict `n` and runs the function its `classname` names (EDICT-8.6).
-    fn spawn_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
-        for (key, value) in pairs {
-            apply_key(self, n, key.as_bytes(), value.as_bytes())
-                .map_err(|e| EditError::Spawn(e.to_string()))?;
-        }
-        let classname = pairs
-            .iter()
-            .find(|(key, _)| key == "classname")
-            .map_or_default(|(_, value)| value.as_str());
-        let function = self
-            .find_function(classname.as_bytes())
-            .ok_or_else(|| EditError::Spawn(format!("no spawn function {classname:?}")))?;
-        self.spawn(n, function)
-            .map_err(|e| EditError::Spawn(e.to_string()))
-    }
-}
-
-/// What a line traced through the world hits, for the bridge's `pick` (BRIDGE-4.9).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LineHit {
-    /// The edict hit, `None` for the world or nothing.
-    pub edict: Option<EdictNumber>,
-    /// Where the line stopped, `None` when it met nothing.
-    pub point: Option<[f32; 3]>,
-}
-
-impl World {
     /// `traceline (start, end, FALSE, player)`: the line from `start` to `end` through the
     /// world and its entities, the player passed through (WORLD-8.4).
     ///
@@ -426,18 +396,48 @@ impl World {
     }
 }
 
-/// Whether `value` is of the type `etype` holds.
-pub(crate) fn matches_type(etype: Etype, value: &QcValue) -> bool {
-    matches!(
-        (etype, value),
-        (Etype::Float, QcValue::Float(_))
-            | (Etype::Vector, QcValue::Vector(_))
-            | (Etype::String, QcValue::String(_))
-            | (Etype::Entity, QcValue::Entity(_))
-            | (Etype::Field, QcValue::Field(_))
-            | (Etype::Function, QcValue::Function(_))
-            | (Etype::Void | Etype::Pointer, QcValue::Void)
-    )
+impl Spawner<'_, '_> {
+    /// Applies `pairs` to edict `n` and runs the function its `classname` names (EDICT-8.6).
+    fn spawn_pairs(&mut self, n: EdictNumber, pairs: &[(String, String)]) -> Result<(), EditError> {
+        for (key, value) in pairs {
+            apply_key(self, n, key.as_bytes(), value.as_bytes())
+                .map_err(|e| EditError::Spawn(e.to_string()))?;
+        }
+        let classname = pairs
+            .iter()
+            .find(|(key, _)| key == "classname")
+            .map_or_default(|(_, value)| value.as_str());
+        let function = self
+            .find_function(classname.as_bytes())
+            .ok_or_else(|| EditError::Spawn(format!("no spawn function {classname:?}")))?;
+        self.spawn(n, function)
+            .map_err(|e| EditError::Spawn(e.to_string()))
+    }
+}
+
+/// What a line traced through the world hits, for the bridge's `pick` (BRIDGE-4.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineHit {
+    /// The edict hit, `None` for the world or nothing.
+    pub edict: Option<EdictNumber>,
+    /// Where the line stopped, `None` when it met nothing.
+    pub point: Option<[f32; 3]>,
+}
+
+impl QcValue {
+    /// Whether this value is of the type `etype` holds.
+    pub(crate) fn matches_type(&self, etype: Etype) -> bool {
+        matches!(
+            (etype, self),
+            (Etype::Float, QcValue::Float(_))
+                | (Etype::Vector, QcValue::Vector(_))
+                | (Etype::String, QcValue::String(_))
+                | (Etype::Entity, QcValue::Entity(_))
+                | (Etype::Field, QcValue::Field(_))
+                | (Etype::Function, QcValue::Function(_))
+                | (Etype::Void | Etype::Pointer, QcValue::Void)
+        )
+    }
 }
 
 #[cfg(test)]

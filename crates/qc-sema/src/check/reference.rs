@@ -2003,9 +2003,7 @@ impl Checker<'_> {
         }
         self.small_store(op, &value, index.as_ref(), span)
     }
-}
 
-impl Checker<'_> {
     /// FTEF-18.37: where FTEQCC's expression ends at the `[` or `.` after `base`, its statement
     /// is `base` alone when `base` starts it, which "does not do anything" unless it calls or
     /// stores. The parser, which reads the whole statement, warns of it only when the whole does

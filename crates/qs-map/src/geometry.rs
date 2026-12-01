@@ -194,18 +194,20 @@ pub fn plane(points: [[f64; 3]; 3]) -> Option<Plane<f64>> {
     Some(Plane { normal, dist })
 }
 
-/// Whether every point lies within [`MAP_ON_EPSILON`] of `plane`, on either side, the
-/// distance compared as a `double`, as qbsp compares its `float` one (MAP-3.5).
-#[must_use]
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "MapFloat is sealed to f32 and f64, whose arithmetic never overflows or panics"
-)]
-pub fn on_plane<T: MapFloat>(points: &[[T; 3]; 3], plane: &Plane<T>) -> bool {
-    points.iter().all(|&point| {
-        let d = dot(point, plane.normal) - plane.dist;
-        (-MAP_ON_EPSILON..=MAP_ON_EPSILON).contains(&d.to_f64())
-    })
+impl<T: MapFloat> Plane<T> {
+    /// Whether every point lies within [`MAP_ON_EPSILON`] of the plane, on either side, the
+    /// distance compared as a `double`, as qbsp compares its `float` one (MAP-3.5).
+    #[must_use]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "MapFloat is sealed to f32 and f64, whose arithmetic never overflows or panics"
+    )]
+    pub fn holds(&self, points: &[[T; 3]; 3]) -> bool {
+        points.iter().all(|&point| {
+            let d = dot(point, self.normal) - self.dist;
+            (-MAP_ON_EPSILON..=MAP_ON_EPSILON).contains(&d.to_f64())
+        })
+    }
 }
 
 /// The sine and cosine of a rotation in degrees, exact for 0, 90, 180 and 270 (MAP-4.3).
@@ -312,6 +314,33 @@ impl Plane<f64> {
         let r = POLYGON_REACH;
         vec![at(-r, -r), at(r, -r), at(r, r), at(-r, r)]
     }
+
+    /// The part of `polygon` on the back of this plane (Sutherland and Hodgman's clip).
+    pub(crate) fn clip_behind(&self, polygon: &[[f64; 3]]) -> Vec<[f64; 3]> {
+        let side = |p: [f64; 3]| dot(p, self.normal) - self.dist;
+        let mut out = Vec::with_capacity(polygon.len().saturating_add(1));
+        let Some(&last) = polygon.last() else {
+            return out;
+        };
+        let mut previous = last;
+        for &point in polygon {
+            let (a, b) = (side(previous), side(point));
+            let (a_in, b_in) = (a <= ON_PLANE, b <= ON_PLANE);
+            if a_in != b_in {
+                let t = a / (a - b);
+                out.push([
+                    previous[0] + (point[0] - previous[0]) * t,
+                    previous[1] + (point[1] - previous[1]) * t,
+                    previous[2] + (point[2] - previous[2]) * t,
+                ]);
+            }
+            if b_in {
+                out.push(point);
+            }
+            previous = point;
+        }
+        out
+    }
 }
 
 /// The polygon of each of `planes` on the convex solid behind all of them (MAP-3.4: a brush is
@@ -337,7 +366,7 @@ pub(crate) fn polygons_on(planes: &[Plane<f64>]) -> Vec<Vec<[f64; 3]>> {
                 break;
             }
             if other != index {
-                polygon = clip_behind(&polygon, clip);
+                polygon = clip.clip_behind(&polygon);
             }
         }
         out.push(polygon);
@@ -384,33 +413,6 @@ impl Turn {
             get(v) * self.cos + get(across) * self.sin + get(k) * along
         })
     }
-}
-
-/// The part of `polygon` on the back of `plane` (Sutherland and Hodgman's clip).
-pub(crate) fn clip_behind(polygon: &[[f64; 3]], plane: &Plane<f64>) -> Vec<[f64; 3]> {
-    let side = |p: [f64; 3]| dot(p, plane.normal) - plane.dist;
-    let mut out = Vec::with_capacity(polygon.len().saturating_add(1));
-    let Some(&last) = polygon.last() else {
-        return out;
-    };
-    let mut previous = last;
-    for &point in polygon {
-        let (a, b) = (side(previous), side(point));
-        let (a_in, b_in) = (a <= ON_PLANE, b <= ON_PLANE);
-        if a_in != b_in {
-            let t = a / (a - b);
-            out.push([
-                previous[0] + (point[0] - previous[0]) * t,
-                previous[1] + (point[1] - previous[1]) * t,
-                previous[2] + (point[2] - previous[2]) * t,
-            ]);
-        }
-        if b_in {
-            out.push(point);
-        }
-        previous = point;
-    }
-    out
 }
 
 pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

@@ -190,26 +190,7 @@ impl Lamp {
             }
         }
     }
-}
 
-/// How a sample faces a light.
-#[derive(Clone, Copy)]
-struct Facing {
-    /// The sample's normal; none for a point on no face, which every light reaches whole.
-    normal: Option<Vec3>,
-    /// Whether its face is lit from both sides.
-    twosided: bool,
-}
-
-/// What a light gives a sample, before anything is in the way (`GetLightContrib`).
-struct Contribution {
-    colour: Vec3,
-    /// The unit direction from the sample to the light, and how far it is.
-    dir: Vec3,
-    dist: f32,
-}
-
-impl Lamp {
     /// `GetLightContrib` and `GetLightValueWithAngle`: what `lamp` gives a sample at `point`
     /// (LIGHT-10.3, LIGHT-10.5, LIGHT-10.9).
     fn contribution(&self, map: &Map<'_>, point: Vec3, facing: Facing) -> Contribution {
@@ -249,6 +230,23 @@ impl Lamp {
             dist,
         }
     }
+}
+
+/// How a sample faces a light.
+#[derive(Clone, Copy)]
+struct Facing {
+    /// The sample's normal; none for a point on no face, which every light reaches whole.
+    normal: Option<Vec3>,
+    /// Whether its face is lit from both sides.
+    twosided: bool,
+}
+
+/// What a light gives a sample, before anything is in the way (`GetLightContrib`).
+struct Contribution {
+    colour: Vec3,
+    /// The unit direction from the sample to the light, and how far it is.
+    dir: Vec3,
+    dist: f32,
 }
 
 /// How much of a spotlight's light a sample in the direction `dir` from it gets: none past

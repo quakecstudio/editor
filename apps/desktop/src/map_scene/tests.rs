@@ -12,7 +12,7 @@ use std::path::Path;
 use qs_map_edit::EntityIndex;
 use qs_workbench::{Config, FsLoader, Workbench};
 
-use super::{ClassLook, LinkView, Scene, start_camera};
+use super::{ClassLook, LinkView, Scene};
 
 /// The keep fixture's map, open in a workbench.
 fn keep() -> Workbench<FsLoader> {
@@ -241,10 +241,10 @@ fn the_camera_starts_behind_the_player_start() {
     let workbench = keep();
     let document = workbench.map().unwrap();
     let scene = Scene::build(document, &HashMap::new(), &[], &mut |_| None);
-    let camera = start_camera(document, &scene);
+    let camera = scene.start_camera(document);
     // The player start is at x -192 and the room's west wall's inner face at x -256.
     assert_eq!(camera.origin, [-240.0, 0.0, 88.0]);
-    let open = start_camera(document, &Scene::default());
+    let open = Scene::default().start_camera(document);
     assert_eq!(open.origin, [-320.0, 0.0, 88.0]);
     assert!(camera.yaw.get().abs() < f32::EPSILON);
     assert!(camera.pitch.get() > 0.0, "looking down at it");

@@ -8,7 +8,7 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::{Part, show};
+use super::Part;
 use crate::theme::{Mode, Theme};
 
 /// `text` drawn as Markdown in a panel's width, once the theme's fonts are the window's: the
@@ -18,7 +18,7 @@ fn drawn(text: &'static str) -> Harness<'static, bool> {
     let mut harness = theme.harness().with_size([320.0, 600.0]).build_ui_state(
         move |ui, ready: &mut bool| {
             if *ready {
-                show(ui, &theme, Part::Message(0), text);
+                theme.show(ui, Part::Message(0), text);
             }
         },
         false,
@@ -152,7 +152,7 @@ fn two_replies_keep_their_blocks_apart() {
                     .into_iter()
                     .enumerate()
                 {
-                    show(ui, &theme, Part::Message(place), text);
+                    theme.show(ui, Part::Message(place), text);
                 }
             }
         },
@@ -182,9 +182,9 @@ fn a_text_out_of_sight_keeps_its_room_and_is_not_drawn() {
             eframe::egui::ScrollArea::vertical()
                 .vertical_scroll_offset(*offset)
                 .show(ui, |ui| {
-                    show(ui, &theme, Part::Message(0), text);
+                    theme.show(ui, Part::Message(0), text);
                     for place in 1..40 {
-                        show(ui, &theme, Part::Message(place), "filler");
+                        theme.show(ui, Part::Message(place), "filler");
                     }
                 });
         },
