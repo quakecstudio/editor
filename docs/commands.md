@@ -2181,6 +2181,35 @@ Parameters:
             "origin"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set a key of an entity to a value, such as the world's `message`, the level's title\n(L-99).",
+          "properties": {
+            "entity": {
+              "$ref": "#/$defs/EntityIndex",
+              "description": "The entity."
+            },
+            "key": {
+              "description": "The key.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "set_key",
+              "type": "string"
+            },
+            "value": {
+              "description": "Its value.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entity",
+            "key",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     }
