@@ -20,7 +20,8 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 ## HUD-1 The status bar
 
 **Source:** `WinQuake/sbar.c`, `Sbar_Draw`, `Sbar_DrawInventory`, `Sbar_DrawFace`,
-`Sbar_DrawNum`, `Sbar_itoa`, `Sbar_Init`.
+`Sbar_DrawNum`, `Sbar_itoa`, `Sbar_Init`, `Sbar_DrawCharacter`; `WinQuake/gl_draw.c`,
+`Draw_Character`.
 
 ### Behaviour
 
@@ -60,6 +61,16 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 - **HUD-1.6** `Sbar_DrawNum (x, y, num, digits, color)` draws `num` as decimal digits, a
   `-` as the minus picture, keeping the last `digits` digits of a longer number and
   right-aligning a shorter one by 24 pixels per missing digit.
+- **HUD-1.7** `Draw_Character` (`WinQuake/gl_draw.c`) draws any character of the screen's
+  text, the bar's included: it skips "`if (y <= -8) return; // totally off screen`" and a
+  space (`if (num == 32) return;`), the y in the coordinates of the layer it draws on. The
+  bar's characters reach it through `Sbar_DrawCharacter`, which moves them onto that layer
+  first. id's draws on its one 2D layer, `Draw_Character ( x + ((vid.width - 320)>>1) + 4 , y
+  + vid.height-SBAR_HEIGHT, num)` (without the centring in deathmatch), so the test is the
+  screen's y. QuakeSpasm (`Quake/sbar.c` and `Quake/gl_draw.c` at
+  `sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`) tests the y of the canvas
+  `GL_SetCanvas` set (REND-13.7), and its `Sbar_DrawCharacter` draws at `y + 24` on the bar's
+  canvas, 48 high. Either way the inventory row's characters at the bar's y -24 are drawn.
 
 ### Constants
 

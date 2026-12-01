@@ -56,7 +56,7 @@ const DEFAULT_SCREEN: [i32; 2] = [640, 480];
 const CHAR_CELL: f32 = 0.0625;
 /// The character `Draw_Character` does not draw, the space.
 const SPACE: u8 = 32;
-/// `if (y <= -8) return`: a character wholly above the screen is not drawn.
+/// `if (y <= -8) return`: a character wholly above the screen is not drawn (HUD-1.7).
 const CHAR_OFF_TOP: i32 = -8;
 /// The palette index a picture does not draw, `GL_LoadPicTexture`'s alpha (HUD-1).
 const PIC_TRANSPARENT: u8 = 255;
@@ -730,7 +730,7 @@ impl Play {
         for (anchor, item) in items {
             let canvas = self.canvas(anchor, bar);
             let first = flat.vertices.len();
-            self.draw_item(item, canvas.width, flat);
+            self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
     }
@@ -739,14 +739,23 @@ impl Play {
     /// with the bar at its bottom, centred unless deathmatch (HUD-1), and the menus' 320 wide
     /// area centred across it; or QuakeSpasm's `GL_SetCanvas`, the window's own size, with the
     /// bar's canvas at its bottom centre and the menus' 320 by 200 centred both ways, each at
-    /// scale 1.
+    /// scale 1. `Draw_Character` tests its y in the coordinates of the layer it draws on
+    /// (HUD-1.7): GLQuake's one layer, where the canvas's y 0 is at its origin, or QuakeSpasm's
+    /// canvas, where it is 0, or 24 on the bar's, whose `Sbar_DrawCharacter` draws at
+    /// `y + 24` on a canvas 48 high.
     fn canvas(&self, anchor: Anchor, bar: BarWidth) -> Canvas {
         let [width, height] = self.screen;
         let centring = width.saturating_sub(BAR_WIDTH) >> 1;
+        let look = self.look;
         let at = |x: i32, y: i32, w: i32| Canvas {
             origin: [f32_of_i32(x), f32_of_i32(y)],
             scale: 1.0,
             width: w,
+            char_top: match (look, anchor) {
+                (Look::GlQuake, _) => y,
+                (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
+                (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+            },
         };
         match (anchor, self.look) {
             (Anchor::Bar, _) if bar == BarWidth::Screen => {
@@ -761,8 +770,9 @@ impl Play {
         }
     }
 
-    /// One item in its canvas's own coordinates, `width` across, before [`Canvas::place`].
-    fn draw_item(&self, item: &HudItem, width: i32, flat: &mut FlatFrame) {
+    /// One item in its canvas's own coordinates, before [`Canvas::place`].
+    fn draw_item(&self, item: &HudItem, canvas: Canvas, flat: &mut FlatFrame) {
+        let width = canvas.width;
         match item {
             HudItem::Pic { name, x, y } => {
                 if let Some((pic, image)) = self.pics.get(name) {
@@ -795,9 +805,10 @@ impl Play {
                 }
             }
             HudItem::Char { x, y, ch } => {
-                // `Draw_Character`: the space is not drawn, nor a character above the screen.
+                // `Draw_Character`: the space is not drawn, nor a character above the screen
+                // once its canvas places it (HUD-1.7).
                 let y = *y;
-                if *ch == SPACE || y <= CHAR_OFF_TOP {
+                if *ch == SPACE || canvas.above_screen(y) {
                     return;
                 }
                 let Some((pic, _)) = self.pics.get(CONCHARS) else {
@@ -928,6 +939,8 @@ struct Canvas {
     origin: [f32; 2],
     scale: f32,
     width: i32,
+    /// Where the canvas's y 0 is in the coordinates `Draw_Character` tests (HUD-1.7).
+    char_top: i32,
 }
 
 impl Canvas {
@@ -940,6 +953,12 @@ impl Canvas {
                 self.origin[1] + y * self.scale,
             ];
         }
+    }
+
+    /// Whether a character at the canvas's `y` is wholly above the screen: `Draw_Character`'s
+    /// "`if (y <= -8)`", on the y of the layer it draws on (HUD-1.7).
+    const fn above_screen(self, y: i32) -> bool {
+        self.char_top.saturating_add(y) <= CHAR_OFF_TOP
     }
 }
 

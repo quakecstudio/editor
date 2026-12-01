@@ -3996,3 +3996,27 @@ groups:
     verify:
     - cargo nextest run -p qs-game -p qs-client -p qs-render
     - cargo xtask ci
+  - key: L-104
+    title: The inventory row draws no ammo counts or frags
+    labels:
+    - L7-ui
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-12
+    - ENG-15
+    depends: []
+    summary: |
+      Seen on 2026-12-01 after L-101: a headless screenshot of id1's `start` with `impulse 9` and `viewsize 100` shows the inventory row's weapons but none of its four ammo counts, where id's engine draws `100 200 100 200`; the client's stats hold those values. HUD-1.4 places the counts at y -24 and HUD-1.5 the frags at y -24, both in the bar's coordinates. id's `Sbar_DrawCharacter` (WinQuake/sbar.c) adds `vid.height-SBAR_HEIGHT` before `Draw_Character` (WinQuake/gl_draw.c), which returns on "`if (y <= -8)`" in screen coordinates. `crates/qs-render/src/play.rs` tests the item's own y, before the bar's canvas moves it onto the screen, so every bar character above y -8 is dropped: the ammo counts, the frag list and the mission packs' counts.
+    environment: |
+      macOS, main at 9f8a9e3c, `quakec-engine --headless` on the GOG Quake's id1, bridge `screenshot` at 640 by 400
+    deliverable:
+    - 'crates/qs-render/src/play.rs: the off-screen test made on the screen position, after the canvas places the character'
+    - 'docs/spec/engine/hud.md: a statement for `Draw_Character`''s space and off-screen rules, in screen coordinates'
+    acceptance:
+    - 'A test of a bar character at y -24 fails before the fix and passes after it, citing the new statement'
+    - 'A headless screenshot of id1''s start after `impulse 9` shows the four ammo counts, recorded in the PR'
+    verify:
+    - cargo nextest run -p qs-render
+    - cargo xtask ci
