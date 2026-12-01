@@ -4019,4 +4019,25 @@ groups:
     - 'A headless screenshot of id1''s start after `impulse 9` shows the four ammo counts, recorded in the PR'
     verify:
     - cargo nextest run -p qs-render
+  - key: L-105
+    title: Make every free function that reads a crate type a method
+    labels:
+    - repo
+    - area:process
+    - type:chore
+    size: L
+    reqs:
+    - CONV-17
+    depends: []
+    summary: |
+      Justin, 2026-12-01, reviewing PRs 1187 and 1191: "i see a bunch of free standing methods that maybe could belong to a type?". `cargo xtask conventions` flagged a free function only when its first parameter was a type of its crate (`xtask/src/conv17.rs`, `free_function`), so `fn inventory(out: &mut Vec<Placed>, input: &HudInput)` passed. Checking every parameter flags 316 functions across 40 crates; about half take one of the crate's enums by value as a mode (`find_entry(entries, name, kind: EntryKind)`), which a method would not make clearer, and some take a type of another crate that shares a local type's name. Justin chose to widen the check and fix every site in one change. Then, 2026-12-01: "i see a whole bunch of "impl MockEngine" shouldn't those all be combined? do we have other examples like that?": main had 106 extra inherent `impl` blocks of a type in a file it already had one for, 11 of them `impl MockEngine` in `crates/qc-builtins/src/dispatch.rs`.
+    deliverable:
+    - 'xtask/src/conv17.rs: the free-function rule reads the first parameter by value or by reference and each later one by reference, and leaves out a name the module imports from another crate; a new rule finds a second inherent `impl` of one type in one module; each with a test'
+    - 'Every function the widened rule flags made a method of the crate type it reads, across the workspace, and every split `impl` merged into the first'
+    - 'crates/qs-client/src/hud.rs: the status bar''s drawing functions methods of `HudInput` and `Anchor`, and the weapon''s flash frame an enum'
+    - 'docs/conventions.md and CLAUDE.md: the two rules as the check applies them'
+    acceptance:
+    - 'cargo xtask conventions passes with both rules, and docs/audits/conv-17-baseline.tsv gains no line but those of listed code moved unchanged, each with its comment'
+    - 'Behaviour is unchanged: every test passes, with no test changed but where a name or signature it calls changed'
+    verify:
     - cargo xtask ci
