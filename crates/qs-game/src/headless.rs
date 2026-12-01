@@ -601,7 +601,8 @@ impl Headless {
         self.client
             .set_contents(contents_at(self.bsp.bsp(), scene.view.origin));
         self.play.screen = [CONWIDTH, screen_height(ASPECT)];
-        let hud = self.client.hud(self.play.screen);
+        // No console or menu is open over a headless frame: the keys are the game's.
+        let hud = self.client.hud(self.play.screen, KeyDest::Game);
         self.play
             .frame(&scene, &hud, self.bsp.bsp(), &mut self.mesh, ASPECT)
     }

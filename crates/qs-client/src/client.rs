@@ -9,6 +9,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_ClearState, CL_AllocDlight, CL_DecayLights, CL_LerpPoint, CL_RelinkEntities, CL_ReadFromServer
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_parse.c, CL_EntityNum, CL_ParseStartSoundPacket, CL_ParseServerInfo, CL_ParseUpdate, CL_ParseBaseline, CL_ParseClientdata, CL_NewTranslation, CL_ParseStatic, CL_ParseStaticSound, CL_ParseServerMessage
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_UpdateScreen
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
@@ -32,6 +33,7 @@ pub use demo::{
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
 };
 
+use crate::console::KeyDest;
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
     CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed,
@@ -160,6 +162,8 @@ const SOUND_CHANNEL_MASK: i32 = (1 << SOUND_CHANNEL_SHIFT) - 1;
 const PARTICLE_DIRECTION_STEP: f64 = 1.0 / 16.0;
 /// The count byte that means an explosion, `if (msgcount == 255) count = 1024;`.
 const PARTICLE_EXPLOSION_MARKER: i32 = 255;
+/// `cl.intermission` for `svc_intermission`, the level's end.
+const INTERMISSION_LEVEL_END: i32 = 1;
 /// `cl.intermission` for `svc_finale` (CLIENT-1.4).
 const INTERMISSION_FINALE: i32 = 2;
 /// `cl.intermission` for `svc_cutscene`.
@@ -577,7 +581,7 @@ pub enum Event {
     SellScreen,
 }
 
-/// What is drawn over the view this frame (HUD-1 to HUD-5).
+/// What is drawn over the view this frame (HUD-1 to HUD-6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
@@ -961,10 +965,12 @@ impl Client {
         self.teamplay = teamplay;
     }
 
-    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5),
-    /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on.
+    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-6),
+    /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on, as
+    /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
+    /// go, is the game (HUD-6.1).
     #[must_use]
-    pub fn hud(&self, screen: [i32; 2]) -> Hud {
+    pub fn hud(&self, screen: [i32; 2], dest: KeyDest) -> Hud {
         let [width, height] = screen;
         let input = HudInput {
             time: self.time,
@@ -984,17 +990,27 @@ impl Client {
             game: self.game,
             teamplay: self.teamplay,
         };
-        let (bar, overlay) = if self.intermission == 0 {
-            (input.status_bar(height), Vec::new())
-        } else {
-            (Vec::new(), input.intermission_overlay())
+        let center = || {
+            self.center
+                .draw(self.time, self.center_mode(), width, height)
+        };
+        let (bar, overlay, center) = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END) => {
+                (Vec::new(), input.intermission_overlay(), Vec::new())
+            }
+            (KeyDest::Game, INTERMISSION_FINALE) => {
+                (Vec::new(), input.intermission_overlay(), center())
+            }
+            (KeyDest::Game, INTERMISSION_CUTSCENE) => (Vec::new(), Vec::new(), center()),
+            (KeyDest::Game, _) => (input.status_bar(height), Vec::new(), center()),
+            (KeyDest::Console | KeyDest::Menu, _) => {
+                (input.status_bar(height), Vec::new(), Vec::new())
+            }
         };
         Hud {
             bar,
             overlay,
-            center: self
-                .center
-                .draw(self.time, self.center_mode(), width, height),
+            center,
             deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
             console: Vec::new(),
             menu: Vec::new(),
@@ -1560,7 +1576,7 @@ impl Client {
                     });
                 }
                 SVC_INTERMISSION => {
-                    self.intermission = 1;
+                    self.intermission = INTERMISSION_LEVEL_END;
                     self.completed_time = self.time;
                 }
                 SVC_FINALE | SVC_CUTSCENE => {

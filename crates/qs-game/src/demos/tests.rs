@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use qs_client::{Client, DemoFrameError, Event, ModelInfo, Models, Random};
+use qs_client::{Client, DemoFrameError, Event, KeyDest, ModelInfo, Models, Random};
 
 use super::{Connection, DemoHost, Demos, Level, Showing, Started, with_extension};
 use crate::args::Args;
@@ -209,7 +209,7 @@ fn a_centre_print_is_kept_as_the_font_setting_is_when_it_is_read() {
                 &mut host.game,
             )
             .unwrap();
-        host.client.hud([320, 200]).center.len()
+        host.client.hud([320, 200], KeyDest::Game).center.len()
     };
     assert_eq!(shown(&mut host), 40, "one line, cut at 40 characters");
     host.say("scr_usekfont 1");

@@ -2532,8 +2532,8 @@ fn colour_shifts_and_the_blend() {
 }
 
 use crate::{
-    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem, Placed,
-    RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
+    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem,
+    KeyDest, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
 };
 
 fn hud_input<'a>(
@@ -3214,28 +3214,95 @@ fn the_centre_print() {
 #[test]
 fn the_client_builds_its_hud() {
     let mut client = connected();
-    let hud = client.hud([640, 480]);
+    let hud = client.hud([640, 480], KeyDest::Game);
     assert!(!hud.bar.is_empty() && hud.overlay.is_empty() && hud.center.is_empty());
     let mut m = msg();
     m.write_byte(26);
     m.write_string(b"Hi");
     frame(&mut client, 0.0, &[m.take()]);
-    assert_eq!(client.hud([640, 480]).center.len(), 2);
+    assert_eq!(client.hud([640, 480], KeyDest::Game).center.len(), 2);
     client.set_bar_lines(0);
     client.set_showscores(Scores::Shown);
     assert!(
-        pics(&client.hud([640, 480]).bar)
+        pics(&client.hud([640, 480], KeyDest::Game).bar)
             .iter()
             .any(|(n, _, _)| n == "scorebar")
     );
     let mut m = msg();
     m.write_byte(30);
     frame(&mut client, 0.0, &[m.take()]);
-    let hud = client.hud([640, 480]);
+    let hud = client.hud([640, 480], KeyDest::Game);
     assert!(hud.bar.is_empty() && !hud.overlay.is_empty());
 }
 
-// spec HUD-3.2: each line is centred on the screen the frame is drawn on, whatever screen the
+/// What a client's hud draws on 640 by 480 with the keys at `dest`: whether it has a status bar,
+/// its overlay's pictures by path and how many centre print characters it has.
+fn drawn(client: &Client, dest: KeyDest) -> (bool, Vec<String>, usize) {
+    let hud = client.hud([640, 480], dest);
+    let lmps = hud
+        .overlay
+        .iter()
+        .filter_map(|p| match &p.item {
+            HudItem::Lmp { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    (!hud.bar.is_empty(), lmps, hud.center.len())
+}
+
+// spec HUD-6.1: with the game's keys, the level's end draws its overlay alone, the finale its
+// picture and the centre print, a cutscene the centre print alone, and play the bar and the
+// centre print; with the keys the console's or the menu's, the bar alone whatever the
+// intermission
+#[test]
+fn the_screen_draws_what_the_intermission_and_the_keys_pick() {
+    let play = |message: &[(i32, &[u8])]| {
+        let mut client = connected();
+        let mut m = msg();
+        for &(cmd, text) in message {
+            m.write_byte(cmd);
+            if !text.is_empty() {
+                m.write_string(text);
+            }
+        }
+        frame(&mut client, 0.0, &[m.take()]);
+        client
+    };
+    let all_keys =
+        |client: &Client| [KeyDest::Console, KeyDest::Menu].map(|dest| drawn(client, dest));
+    let bar_alone = (true, Vec::new(), 0);
+    let client = play(&[(26, b"Hi")]);
+    assert_eq!(drawn(&client, KeyDest::Game), (true, Vec::new(), 2), "play");
+    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
+    let client = play(&[(26, b"Hi"), (30, b"")]);
+    let (bar, overlay, center) = drawn(&client, KeyDest::Game);
+    assert_eq!(
+        (bar, center),
+        (false, 0),
+        "the level's end: no bar or centre print"
+    );
+    assert!(
+        overlay.iter().any(|p| p == "gfx/complete.lmp"),
+        "{overlay:?}"
+    );
+    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
+    let client = play(&[(31, b"The end")]);
+    assert_eq!(
+        drawn(&client, KeyDest::Game),
+        (false, vec!["gfx/finale.lmp".to_owned()], 1),
+        "the finale: its picture and the first character typed out"
+    );
+    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
+    let client = play(&[(34, b"Meanwhile")]);
+    assert_eq!(
+        drawn(&client, KeyDest::Game),
+        (false, Vec::new(), 1),
+        "a cutscene: the centre print alone"
+    );
+    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone]);
+}
+
+// spec HUD-6.2: each line is centred on the screen the frame is drawn on, whatever screen the
 // client had when it read the centre print, as `SCR_DrawCenterString` reads `vid.width` as it
 // draws
 #[test]
@@ -3245,7 +3312,7 @@ fn a_centre_print_is_centred_on_the_screen_it_is_drawn_on() {
     m.write_byte(26);
     m.write_string(b"Pass into the maw for EASY");
     frame(&mut client, 0.0, &[m.take()]);
-    let hud = client.hud([1280, 960]);
+    let hud = client.hud([1280, 960], KeyDest::Game);
     // (1280 - 8 * 26) / 2 across, 0.35 of 960 down.
     assert_eq!(
         hud.center[0],

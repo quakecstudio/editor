@@ -490,7 +490,7 @@ impl Viewer {
         // REND-13.7: QuakeSpasm's 2D layer is the window's own size in points; GLQuake's keeps
         // its 640 wide console, as tall as the window's shape.
         self.play.screen = layer_size(self.mesh.look, rect);
-        let mut hud = self.client.hud(self.play.screen);
+        let mut hud = self.client.hud(self.play.screen, self.dest);
         hud.console = self.console_items(seconds);
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
         let world = self.game.world();
