@@ -8,7 +8,8 @@ of [`engine-targets.md`](engine-targets.md) ENGT-5, what the map uses of it and 
 the project's target engine and for id's, and the issues it gives `map.issues`. It is this
 project's design: the limits are the engines' (ENGT-5), and what the map uses is measured in
 the BSP a compile writes and in the map spawned by the game's own code, never estimated from
-the `.map`. Implemented by `qs-workbench` (`map_budget`, the command `map.budget`).
+the `.map`. Implemented by `qs-workbench` (`map_budget`, the command `map.budget`). BUDGET-4
+does the same for an alias model's limits (L-97, `model_budget`, the command `model.budget`).
 
 Prior art: Hammer's Map, Show Information, which lists the counts of a compiled map against
 the compiler's limits; the counts qbsp, vis and light print at the end of a run; and the
@@ -101,3 +102,28 @@ compile.
   map's text, the project's target engine and its sources are those it was made of; a change
   to any of them leaves no issue and no budget kept, as a change to the map or the sources
   does to `map.logic_issues`' (FIRE-5.3).
+
+## BUDGET-4 A model's budget
+
+**Source:** this design; the model limits of ENGT-5.10 to ENGT-5.13.
+
+### Behaviour
+
+- **BUDGET-4.1** `model.budget` is a command of the registry that reads and changes nothing. It
+  takes the path of an alias model (MDL) and refuses any other parameter. It answers for the
+  engines of BUDGET-1.2, each with the release its bounds were read at (ENGT-1.6), none for
+  id's, and a line for each model limit of ENGT-5.10: the limit, what the model uses, the
+  engine's bound (ENGT-5.12) with what the engine does past it and where the bound is stated,
+  the share and the standing, as BUDGET-1.3 gives them, the lines in BUDGET-1.4's order, the
+  limits' own order among lines of one standing and share. A file that cannot be read, or is
+  no alias model (MDL), is an error.
+- **BUDGET-4.2** A model uses its header's `numverts` vertices, `numtris` triangles, `numskins`
+  skins and `skinheight` texels of skin height, and a frame for each pose: one for a single
+  frame and one for each frame of a frame group (ENGT-5.10).
+- **BUDGET-4.3** Each line past its bound is an issue saying what the model uses, the limit,
+  the engine's bound, the release it was read at (`id's source` for id's) and what the engine
+  does: the model does not load (refused), it loads with a warning (warned), or what the
+  engine does then is undefined; each near its bound an issue saying the share as a whole
+  percentage. The target engine's issues come before id's.
+- **BUDGET-4.4** `model.import` answers the budget of the model it wrote, as `model.budget`
+  answers it for the model's path.

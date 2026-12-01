@@ -488,6 +488,17 @@ impl MdlFrame<'_> {
     }
 }
 
+/// Whether a read checks id's own limits on a model, the tallest skin and the most vertices
+/// (MDL-1.4, MDL-1.10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IdLimits {
+    /// Refused past them, as id's engine refuses the model.
+    #[default]
+    Checked,
+    /// Not checked: the model is measured against other engines' limits.
+    Unchecked,
+}
+
 /// One frame entry (MDL-5.1).
 #[derive(Clone, Debug, PartialEq)]
 pub enum MdlFrameEntry<'a> {
@@ -581,6 +592,16 @@ impl<'a> Mdl<'a> {
     ///
     /// The first [`MdlError`] in id's order.
     pub fn read(bytes: &'a [u8]) -> Result<Self, MdlError> {
+        Self::read_with(bytes, IdLimits::Checked)
+    }
+
+    /// [`Mdl::read`], id's own limits on the skin's height and the vertices checked or not
+    /// (MDL-1.10): a model measured against other engines' limits may pass id's.
+    ///
+    /// # Errors
+    ///
+    /// The first [`MdlError`] in id's order, those two left out when they are not checked.
+    pub fn read_with(bytes: &'a [u8], limits: IdLimits) -> Result<Self, MdlError> {
         // One 32-bit comparison, which coverage-guided fuzzers can solve.
         if le_i32(bytes, 0) != Some(i32::from_le_bytes(MDL_MAGIC)) {
             return Err(MdlError::WrongId);
@@ -609,13 +630,14 @@ impl<'a> Mdl<'a> {
             flags: word(19),
             size: float(20),
         };
-        if header.skinheight > MDL_MAX_SKIN_HEIGHT {
+        let checked = limits == IdLimits::Checked;
+        if checked && header.skinheight > MDL_MAX_SKIN_HEIGHT {
             return Err(MdlError::SkinTooTall);
         }
         if header.numverts <= 0 {
             return Err(MdlError::NoVertices);
         }
-        if header.numverts > MDL_MAX_VERTS {
+        if checked && header.numverts > MDL_MAX_VERTS {
             return Err(MdlError::TooManyVertices);
         }
         if header.numtris <= 0 {

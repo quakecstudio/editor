@@ -33,6 +33,7 @@ pub mod map_logic;
 pub mod map_playable;
 pub mod map_profile;
 pub mod map_starts;
+pub mod model_budget;
 pub mod models;
 pub mod next_edit;
 pub mod open_paths;

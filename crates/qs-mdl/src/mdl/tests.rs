@@ -156,6 +156,38 @@ fn version() {
     );
 }
 
+// spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices
+// are read, and every other check stays
+#[test]
+fn a_read_without_ids_limits_keeps_the_others() {
+    let unchecked = |spec: &MdlSpec| {
+        let bytes: &'static [u8] = Vec::leak(spec.build());
+        Mdl::read_with(bytes, IdLimits::Unchecked)
+    };
+    let tall = MdlSpec {
+        skinheight: 481,
+        counting_skin: true,
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&tall), Err(MdlError::SkinTooTall));
+    assert_eq!(unchecked(&tall).unwrap().header.skinheight, 481);
+    assert_eq!(read(&with_verts(2001)), Err(MdlError::TooManyVertices));
+    assert_eq!(unchecked(&with_verts(2001)).unwrap().header.numverts, 2001);
+    let none = MdlSpec {
+        numverts: Some(0),
+        numtris: Some(0),
+        ..MdlSpec::default()
+    };
+    assert_eq!(unchecked(&none), Err(MdlError::NoVertices));
+    let narrow = MdlSpec {
+        skinwidth: 6,
+        numskins: Some(0),
+        ..MdlSpec::default()
+    };
+    assert_eq!(unchecked(&narrow), Err(MdlError::SkinWidth));
+    assert_eq!(IdLimits::default(), IdLimits::Checked);
+}
+
 // spec MDL-1.4: the header checks and their order.
 #[test]
 fn header_checks() {

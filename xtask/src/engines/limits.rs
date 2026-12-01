@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Reads each engine's map limits from its pinned C files (ENGT-5): the files of
+//! Reads each engine's map and model limits from its pinned C files (ENGT-5): the files of
 //! `sources.toml`'s `[[limit_file]]` entries, each of the repository and commit of a builtin
 //! source. A limit is read from a quote of the file's code, which must occur in it exactly once;
 //! only the number is kept (ENGT-5.3), never the quote's text, which stays in `sources.toml`
@@ -49,6 +49,15 @@ const LIMITS: [(&str, &str); 22] = [
     ("light_styles", "LightStyles"),
 ];
 
+/// Each model limit's id in `sources.toml` and its `ModelLimit` variant (ENGT-5.10).
+const MODEL_LIMITS: [(&str, &str); 5] = [
+    ("model_vertices", "Vertices"),
+    ("model_triangles", "Triangles"),
+    ("model_frames", "Frames"),
+    ("model_skins", "Skins"),
+    ("model_skin_height", "SkinHeight"),
+];
+
 /// What an engine does with a map past a limit, by its id and `Past` variant (ENGT-5.5).
 const PASTS: [(&str, &str); 4] = [
     ("refused", "Refused"),
@@ -94,6 +103,8 @@ pub(crate) enum Reading {
     Shift,
     /// The quote declares an index type `unsigned short`: 65536 values.
     UnsignedShort,
+    /// The number is the first value refused, as a bound tested `>=`: one fewer is the most.
+    Below,
 }
 
 impl Reading {
@@ -102,7 +113,7 @@ impl Reading {
         let first = numbers.first().copied();
         match self {
             Self::Number => first,
-            Self::Entries => first?.checked_sub(1),
+            Self::Entries | Self::Below => first?.checked_sub(1),
             Self::Luxels => first?.checked_sub(1)?.checked_mul(TEXELS_PER_LUXEL),
             Self::Shift => {
                 let shift = u32::try_from(*numbers.get(1)?).ok()?;
@@ -129,9 +140,26 @@ pub(crate) struct LimitRow {
     pub(crate) applies: Option<String>,
 }
 
+/// Whether a limit is a map's or a model's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Map,
+    Model,
+}
+
+impl Kind {
+    /// The kind of the limit `id` and its variant.
+    fn of(id: &str) -> Result<(Self, &'static str), String> {
+        variant(&LIMITS, id, "limit")
+            .map(|v| (Self::Map, v))
+            .or_else(|_| variant(&MODEL_LIMITS, id, "limit").map(|v| (Self::Model, v)))
+    }
+}
+
 /// A limit read from a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fact {
+    pub(crate) kind: Kind,
     pub(crate) limit: &'static str,
     pub(crate) most: u64,
     pub(crate) past: &'static str,
@@ -184,10 +212,16 @@ pub(crate) fn check(file: &LimitFile, pins: &[Pin]) -> Result<(), String> {
         return Err(format!("{what}: gives no limit and no bsp2 quote"));
     }
     for row in &file.limits {
-        variant(&LIMITS, &row.limit, "limit").map_err(|e| format!("{what}: {e}"))?;
+        let (kind, _) = Kind::of(&row.limit).map_err(|e| format!("{what}: {e}"))?;
         variant(&PASTS, &row.past, "past").map_err(|e| format!("{what}: {e}"))?;
-        if row.applies.as_deref().is_some_and(|a| a != "bsp29") {
-            return Err(format!("{what}: applies is bsp29 or not given"));
+        match (kind, row.applies.as_deref()) {
+            (_, None) | (Kind::Map, Some("bsp29")) => {}
+            (Kind::Map, Some(_)) => {
+                return Err(format!("{what}: applies is bsp29 or not given"));
+            }
+            (Kind::Model, Some(_)) => {
+                return Err(format!("{what}: a model limit applies to every format"));
+            }
         }
     }
     Ok(())
@@ -209,8 +243,10 @@ pub(crate) fn read(file: &LimitFile, text: &str) -> Result<FileFacts, String> {
             .reading
             .most(&numbers)
             .ok_or_else(|| format!("{what}: {at:?} gives no number to read"))?;
+        let (kind, limit) = Kind::of(&row.limit)?;
         out.facts.push(Fact {
-            limit: variant(&LIMITS, &row.limit, "limit")?,
+            kind,
+            limit,
             most,
             past: variant(&PASTS, &row.past, "past")?,
             bsp29_only: if row.applies.is_some() {
@@ -244,7 +280,9 @@ pub(crate) fn render(out: &mut String, read: &[(LimitFile, FileFacts)]) {
             "/// The map limits read from `{id}`'s limit files (ENGT-5), in file order.\n\
              pub(crate) const {name}_LIMITS: &[LimitFact] = &["
         );
-        for fact in facts {
+        let (models, maps): (Vec<&Fact>, Vec<&Fact>) =
+            facts.into_iter().partition(|fact| fact.kind == Kind::Model);
+        for fact in maps {
             let applies = match fact.bsp29_only {
                 Bsp29Only::Yes => "Applies::Bsp29",
                 Bsp29Only::No => "Applies::AllFormats",
@@ -252,6 +290,20 @@ pub(crate) fn render(out: &mut String, read: &[(LimitFile, FileFacts)]) {
             _ = writeln!(
                 out,
                 "LimitFact {{ limit: MapLimit::{}, most: {}, past: Past::{}, applies: {applies}, \
+                 source: {:?}, path: {:?} }},",
+                fact.limit, fact.most, fact.past, fact.source, fact.path
+            );
+        }
+        out.push_str("];\n\n");
+        _ = writeln!(
+            out,
+            "/// The model limits read from `{id}`'s limit files (ENGT-5.10), in file order.\n\
+             pub(crate) const {name}_MODEL_LIMITS: &[ModelLimitFact] = &["
+        );
+        for fact in models {
+            _ = writeln!(
+                out,
+                "ModelLimitFact {{ limit: ModelLimit::{}, most: {}, past: Past::{}, \
                  source: {:?}, path: {:?} }},",
                 fact.limit, fact.most, fact.past, fact.source, fact.path
             );

@@ -25,6 +25,7 @@ use qs_wad::texture::{Palette, PaletteIndex, WAD_FULLBRIGHT_FIRST};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::model_budget::{ModelBudget, ModelBudgetCommand};
 use crate::HasWorkbench;
 
 /// The id of `model.inspect`.
@@ -1344,7 +1345,7 @@ impl ImportParams {
 }
 
 /// What `model.import` answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ModelImported {
     /// The model's file.
     pub path: PathBuf,
@@ -1358,6 +1359,8 @@ pub(crate) struct ModelImported {
     pub layout: SkinLayout,
     /// The names of its frames, as QuakeC's `$frame` line lists them.
     pub frame_line: String,
+    /// How much of the target engine's model limits it uses, and of id's (BUDGET-4).
+    pub budget: ModelBudget,
 }
 
 /// `model.import`.
@@ -1447,6 +1450,8 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
             Err(error) => return Err(wrote(error)),
         };
         std::io::Write::write_all(&mut made, &bytes).map_err(wrote)?;
+        // BUDGET-4.4: the budget of the model as written.
+        let budget = context.workbench().model_budget(&params.path)?;
         Ok(Outcome::outside_history(ModelImported {
             path: params.path,
             vertices: model.stverts.len(),
@@ -1454,6 +1459,7 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
             skin_size: [model.header.skinwidth, model.header.skinheight],
             layout,
             frame_line: frames(&model).map(name_of).collect::<Vec<_>>().join(" "),
+            budget,
         }))
     }
 }
@@ -1476,6 +1482,7 @@ pub(crate) fn register_models<C: HasWorkbench + HasMap + 'static>(
     registry.register(ModelRenameFrames)?;
     registry.register(ModelRemoveFrames)?;
     registry.register(ModelAddFrames)?;
+    registry.register(ModelBudgetCommand)?;
     registry.register(ModelImport)
 }
 

@@ -6,7 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::{Bsp2Shown, LimitFile, LimitRow, Reading, check, read};
+use super::{Bsp2Shown, Kind, LimitFile, LimitRow, Reading, check, read, render};
 use crate::engines::{Pin, load};
 
 const C: &str = "\
@@ -210,6 +210,60 @@ fn bad_limit_files_are_errors() {
             .unwrap_err()
             .contains("no limit")
     );
+}
+
+// spec ENGT-5.9: a `below` reading's number is the first value refused, so one fewer is the most
+#[test]
+fn a_below_reading() {
+    assert_eq!(
+        most(RowSpec {
+            quote: "if (count > (1u<<16)) {",
+            at: Some("1u"),
+            reading: Reading::Below,
+            ..RowSpec::default()
+        }),
+        Ok(0)
+    );
+    assert_eq!(
+        most(RowSpec {
+            reading: Reading::Below,
+            ..RowSpec::default()
+        }),
+        Ok(4095)
+    );
+}
+
+// spec ENGT-5.10: a limit file gives model limits beside map limits, each a model fact; a model
+// limit applies to every format, so `applies` is an error with one
+#[test]
+fn model_limits_are_read_beside_map_limits() {
+    let pins = pins();
+    let rows = [
+        RowSpec::default(),
+        RowSpec {
+            limit: "model_vertices",
+            ..RowSpec::default()
+        },
+    ];
+    let both = file(&rows, None);
+    assert!(check(&both, &pins).is_ok());
+    let facts = read(&both, C).unwrap().facts;
+    assert_eq!(
+        facts.iter().map(|f| (f.kind, f.limit)).collect::<Vec<_>>(),
+        [(Kind::Map, "ModelPrecaches"), (Kind::Model, "Vertices")]
+    );
+    let mut applies = file(&rows[1..], None);
+    applies.limits[0].applies = Some("bsp29".to_owned());
+    assert!(
+        check(&applies, &pins)
+            .unwrap_err()
+            .contains("model limit applies to every format")
+    );
+    let mut rendered = String::new();
+    render(&mut rendered, &[(both.clone(), read(&both, C).unwrap())]);
+    assert!(rendered.contains("QUAKESPASM_MODEL_LIMITS: &[ModelLimitFact] = &["));
+    assert!(rendered.contains("ModelLimitFact { limit: ModelLimit::Vertices, most: 4096"));
+    assert!(!rendered.contains("LimitFact { limit: MapLimit::Vertices"));
 }
 
 // spec ENGT-5.1: the pinned limit files are each of a builtin source

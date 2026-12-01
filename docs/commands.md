@@ -164,6 +164,7 @@ Every command in QuakeC Studio's command registry (PRIN-3): the one list behind 
 | [`map.unlock_all`](#mapunlock_all) | Unlocks every entity of the open map locked in the editor; a locked layer stays locked. |
 | [`map.unstage`](#mapunstage) | Ends the open map's review when nothing waits in it, as after an agent's map command that changed nothing; a review with hunks is left open. |
 | [`model.add_frames`](#modeladd_frames) | Adds frames of another model of the same vertices to the end of a model's own, each by its name: QuakeC's $frame list gains the same names at its end. |
+| [`model.budget`](#modelbudget) | How much of the target engine's model limits an alias model uses, and of id's: its vertices, triangles, frames, skins and skin height, each with the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing; and an issue for each limit past or near its bound. |
 | [`model.copy_from_game`](#modelcopy_from_game) | Copies a model of the game, by its name there such as progs/soldier.mdl, into the project as a file of its own to change: a mod's file of the same name takes the game's place, and one of a new name is a new model. |
 | [`model.export_skin`](#modelexport_skin) | Writes a skin of a model as a PNG, in the game's palette, to look at or to paint on and give back with model.set_skin. |
 | [`model.import`](#modelimport) | Makes a .mdl model in the project of a mesh in an .obj file (one pose), or an .iqe, .fbx, .md5mesh or .smd file (a frame for each frame of each animation, posed by its skeleton). A mesh with texture coordinates keeps them, on a PNG given as its skin or one colour; one without is laid out front and back, to export, paint and set. |
@@ -8225,6 +8226,31 @@ Parameters:
     "frames"
   ],
   "title": "AddFramesParams",
+  "type": "object"
+}
+```
+
+## `model.budget`
+
+How much of the target engine's model limits an alias model uses, and of id's: its vertices, triangles, frames, skins and skin height, each with the engine's bound, what the engine does past it, the release the bound was read at, the share and the standing; and an issue for each limit past or near its bound.
+
+Parameters:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The parameters of `model.budget`.",
+  "properties": {
+    "path": {
+      "description": "The `.mdl` file.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "title": "ModelBudgetParams",
   "type": "object"
 }
 ```

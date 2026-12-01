@@ -451,14 +451,7 @@ fn line(engine: Engine, limit: MapLimit, used: Used, format: MapFormat) -> Budge
     let bound = engine.bound(limit, format);
     let (share, standing) = match (bound, used.count()) {
         (Bound::At(fact), Some(count)) => {
-            let share = ratio(count, fact.most);
-            let standing = if count > fact.most {
-                Standing::Past
-            } else if share >= BUDGET_NEAR_SHARE {
-                Standing::Near
-            } else {
-                Standing::Within
-            };
+            let (share, standing) = Standing::of(count, fact.most);
             (Some(share), standing)
         }
         (Bound::Unlimited, Some(_)) => (None, Standing::Within),
@@ -478,6 +471,22 @@ fn line(engine: Engine, limit: MapLimit, used: Used, format: MapFormat) -> Budge
 fn ratio(count: usize, most: usize) -> f64 {
     let as_float = |n: usize| u32::try_from(n).map_or_else(|_| f64::from(u32::MAX), f64::from);
     as_float(count) / as_float(most)
+}
+
+impl Standing {
+    /// The share and standing of a use of `count` against a bound of `most` (BUDGET-1.3):
+    /// past above it, near at `BUDGET_NEAR_SHARE` of it or more, within below that.
+    pub(crate) fn of(count: usize, most: usize) -> (f64, Self) {
+        let share = ratio(count, most);
+        let standing = if count > most {
+            Self::Past
+        } else if share >= BUDGET_NEAR_SHARE {
+            Self::Near
+        } else {
+            Self::Within
+        };
+        (share, standing)
+    }
 }
 
 /// `lines` worst first (BUDGET-1.4): by standing, then by share, largest first, then in the

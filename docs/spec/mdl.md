@@ -76,6 +76,10 @@ and a `trivertx_t` is four unsigned bytes.
 - **MDL-1.9** `flags` holds the `EF_` bits that make the client draw an effect behind the
   entity or spin it: 1 rocket trail, 2 grenade trail, 4 gib trail, 8 rotate, 16 green split
   trail, 32 small blood trail, 64 orange split trail and rotate, 128 purple trail.
+- **MDL-1.10** A reader that measures a model against engines' limits (BUDGET-4) may leave out
+  the two checks of MDL-1.4 that are id's limits rather than the file's shape: `skinheight`
+  over 480 and `numverts` over 2000. Every other check of MDL-1 to MDL-5 stays, so a model so
+  read is whole, and another engine's bounds (ENGT-5.13) decide whether it loads there.
 
 ### Constants
 
