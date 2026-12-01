@@ -321,8 +321,7 @@ impl SeatView {
         let screen = layer_size(shared.mesh.look, rect);
         // The 2D layer is this window's while it draws, and the first player's again after.
         let first_screen = core::mem::replace(&mut shared.play.screen, screen);
-        client.set_screen(screen[0], screen[1]);
-        let mut hud = client.hud();
+        let mut hud = client.hud(screen);
         self.console.resize(screen[0]);
         hud.console = self.console.notify(realtime);
         let callback = shared

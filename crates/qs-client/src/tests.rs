@@ -3069,14 +3069,14 @@ fn a_centre_print_wraps_while_the_font_setting_is_set() {
     let mut center = CenterPrint::default();
     center.set(text, 1.0);
     assert_eq!(center.lines(), 1);
-    let unwrapped = center.draw(0.1, 1.1, CenterMode::Timed, 640, 480);
+    let unwrapped = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(unwrapped.len(), HUD_CENTER_LINE_LENGTH, "one line, cut");
 
     center.set_wrap(CenterWrap::Kfont);
     assert_eq!(center.lines(), 1, "the text kept is not wrapped again");
     center.set(text, 1.0);
     assert_eq!(center.lines(), 2);
-    let items = center.draw(0.1, 1.1, CenterMode::Timed, 640, 480);
+    let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     // "The Machine stirs. Gather the four runes" is 40 columns; the space after it is used up.
     let second = b"of the old ones and bring them here.";
     assert_eq!(second.len(), 36);
@@ -3119,6 +3119,19 @@ fn any_value_but_zero_sets_the_font_setting() {
     }
 }
 
+/// A frame of the centre print: `frametime` taken off its time, then drawn at `time`.
+fn shown(
+    center: &mut CenterPrint,
+    frametime: f32,
+    time: f32,
+    mode: CenterMode,
+    width: i32,
+    height: i32,
+) -> Vec<HudItem> {
+    center.advance(frametime);
+    center.draw(time, mode, width, height)
+}
+
 // spec HUD-3.1: a centre print keeps at most 1023 bytes, resets its time and counts lines
 // spec HUD-3.2: it is drawn while its time lasts or in an intermission, each line centred
 // and cut at 40 characters, from 0.35 of the height for up to four lines and 48 for more
@@ -3127,14 +3140,12 @@ fn any_value_but_zero_sets_the_font_setting() {
 fn the_centre_print() {
     let mut center = CenterPrint::default();
     assert!(
-        center
-            .draw(0.1, 1.0, CenterMode::Timed, 640, 480)
-            .is_empty(),
+        shown(&mut center, 0.1, 1.0, CenterMode::Timed, 640, 480).is_empty(),
         "nothing set"
     );
     center.set(b"hello\nworld", 1.0);
     assert_eq!(center.lines(), 2);
-    let items = center.draw(0.1, 1.1, CenterMode::Timed, 640, 480);
+    let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(items.len(), 10);
     assert_eq!(
         items[0],
@@ -3152,16 +3163,14 @@ fn the_centre_print() {
             ch: b'w'
         }
     );
-    center.draw(1.0, 2.1, CenterMode::Timed, 640, 480);
+    shown(&mut center, 1.0, 2.1, CenterMode::Timed, 640, 480);
     assert!(
-        center
-            .draw(1.0, 3.1, CenterMode::Timed, 640, 480)
-            .is_empty(),
+        shown(&mut center, 1.0, 3.1, CenterMode::Timed, 640, 480).is_empty(),
         "two seconds are up"
     );
     center.set(b"a\nb\nc\nd\ne", 3.1);
     assert_eq!(
-        center.draw(0.0, 3.1, CenterMode::Timed, 640, 480)[0],
+        shown(&mut center, 0.0, 3.1, CenterMode::Timed, 640, 480)[0],
         HudItem::Char {
             x: 316,
             y: 48,
@@ -3172,32 +3181,29 @@ fn the_centre_print() {
     let long = [b'x'; 50];
     center.set(&long, 4.0);
     assert_eq!(
-        center.draw(0.0, 4.0, CenterMode::Timed, 640, 480).len(),
+        shown(&mut center, 0.0, 4.0, CenterMode::Timed, 640, 480).len(),
         40,
         "cut at 40"
     );
     let huge = vec![b'y'; 2000];
     center.set(&huge, 5.0);
-    assert_eq!(center.draw(0.0, 5.0, CenterMode::Timed, 640, 480).len(), 40);
+    assert_eq!(
+        shown(&mut center, 0.0, 5.0, CenterMode::Timed, 640, 480).len(),
+        40
+    );
     center.set(b"the end", 10.0);
     assert_eq!(
-        center
-            .draw(0.0, 10.0, CenterMode::Intermission, 320, 200)
-            .len(),
+        shown(&mut center, 0.0, 10.0, CenterMode::Intermission, 320, 200).len(),
         1,
         "the first character at once"
     );
     assert_eq!(
-        center
-            .draw(0.0, 10.5, CenterMode::Intermission, 320, 200)
-            .len(),
+        shown(&mut center, 0.0, 10.5, CenterMode::Intermission, 320, 200).len(),
         5,
         "8 a second: 4 more"
     );
     assert_eq!(
-        center
-            .draw(5.0, 20.0, CenterMode::Intermission, 320, 200)
-            .len(),
+        shown(&mut center, 5.0, 20.0, CenterMode::Intermission, 320, 200).len(),
         7,
         "all of it, and the time no longer matters"
     );
@@ -3208,26 +3214,47 @@ fn the_centre_print() {
 #[test]
 fn the_client_builds_its_hud() {
     let mut client = connected();
-    client.set_screen(640, 480);
-    let hud = client.hud();
+    let hud = client.hud([640, 480]);
     assert!(!hud.bar.is_empty() && hud.overlay.is_empty() && hud.center.is_empty());
     let mut m = msg();
     m.write_byte(26);
     m.write_string(b"Hi");
     frame(&mut client, 0.0, &[m.take()]);
-    assert_eq!(client.hud().center.len(), 2);
+    assert_eq!(client.hud([640, 480]).center.len(), 2);
     client.set_bar_lines(0);
     client.set_showscores(Scores::Shown);
     assert!(
-        pics(&client.hud().bar)
+        pics(&client.hud([640, 480]).bar)
             .iter()
             .any(|(n, _, _)| n == "scorebar")
     );
     let mut m = msg();
     m.write_byte(30);
     frame(&mut client, 0.0, &[m.take()]);
-    let hud = client.hud();
+    let hud = client.hud([640, 480]);
     assert!(hud.bar.is_empty() && !hud.overlay.is_empty());
+}
+
+// spec HUD-3.2: each line is centred on the screen the frame is drawn on, whatever screen the
+// client had when it read the centre print, as `SCR_DrawCenterString` reads `vid.width` as it
+// draws
+#[test]
+fn a_centre_print_is_centred_on_the_screen_it_is_drawn_on() {
+    let mut client = connected();
+    let mut m = msg();
+    m.write_byte(26);
+    m.write_string(b"Pass into the maw for EASY");
+    frame(&mut client, 0.0, &[m.take()]);
+    let hud = client.hud([1280, 960]);
+    // (1280 - 8 * 26) / 2 across, 0.35 of 960 down.
+    assert_eq!(
+        hud.center[0],
+        HudItem::Char {
+            x: 536,
+            y: 336,
+            ch: b'P'
+        }
+    );
 }
 
 /// An `.mdl` with one vertex, one triangle, a 1 by 1 skin and one frame group of

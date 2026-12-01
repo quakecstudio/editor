@@ -1250,18 +1250,18 @@ impl CenterPrint {
         self.lines
     }
 
-    /// `SCR_CheckDrawCenterString` then `SCR_DrawCenterString` (HUD-3.2, HUD-3.3): the
-    /// characters to draw this frame on a screen `width` by `height` in `mode`, none once the
-    /// time is up outside an intermission; `frametime` is taken off the time first.
-    pub fn draw(
-        &mut self,
-        frametime: f32,
-        time: f32,
-        mode: CenterMode,
-        width: i32,
-        height: i32,
-    ) -> Vec<HudItem> {
+    /// `SCR_CheckDrawCenterString`'s `scr_centertime_off -= host_frametime` (HUD-3.2): a
+    /// frame's time taken off the time the text is shown.
+    pub fn advance(&mut self, frametime: f32) {
         self.time_off -= frametime;
+    }
+
+    /// The rest of `SCR_CheckDrawCenterString`, then `SCR_DrawCenterString` (HUD-3.2,
+    /// HUD-3.3): the characters to draw at `time` on a screen `width` by `height` in `mode`,
+    /// none once the time is up outside an intermission. The screen is the one drawn on, as
+    /// id reads `vid.width` as it draws, not the one the text was printed on.
+    #[must_use]
+    pub fn draw(&self, time: f32, mode: CenterMode, width: i32, height: i32) -> Vec<HudItem> {
         if self.time_off <= 0.0 && mode == CenterMode::Timed {
             return Vec::new();
         }

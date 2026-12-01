@@ -600,10 +600,8 @@ impl Headless {
         // `V_SetContentsColor`: the leaf the eye is in tints the view (VIEW-4.3).
         self.client
             .set_contents(contents_at(self.bsp.bsp(), scene.view.origin));
-        let hud = self.client.hud();
         self.play.screen = [CONWIDTH, screen_height(ASPECT)];
-        self.client
-            .set_screen(self.play.screen[0], self.play.screen[1]);
+        let hud = self.client.hud(self.play.screen);
         self.play
             .frame(&scene, &hud, self.bsp.bsp(), &mut self.mesh, ASPECT)
     }

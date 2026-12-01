@@ -145,8 +145,6 @@ pub const CLIENT_LERP_SINGLE_POSE: f32 = 0.1;
 pub const CLIENT_LERP_MOVE_TIME: f32 = 0.1;
 /// The items whose pickup time is kept, `client.h`'s "`float item_gettime[32];`".
 const ITEM_TIMES: usize = 32;
-/// The screen's size until the window gives one: id's lowest video mode, 320 by 200.
-const DEFAULT_SCREEN: (i32, i32) = (320, 200);
 /// The bits of a palette index.
 const PALETTE_MASK: i32 = 255;
 /// `protocol.h`'s "`#define U_SIGNAL (1<<7)`": a message byte with it set is an entity update,
@@ -798,10 +796,6 @@ pub struct Client {
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
-    /// This frame's centre print characters.
-    center_items: Vec<HudItem>,
-    /// The screen's size in pixels, for the centre print and the frag list.
-    screen: (i32, i32),
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
     /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
@@ -876,8 +870,6 @@ impl Client {
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
-            center_items: Vec::new(),
-            screen: DEFAULT_SCREEN,
             showscores: Scores::Hidden,
             bar_lines: HUD_DEFAULT_LINES,
             teamplay: 0.0,
@@ -891,7 +883,6 @@ impl Client {
         let lerp = self.lerp;
         let view_settings = self.view_settings;
         let gravity = self.gravity;
-        let screen = self.screen;
         let bar_lines = self.bar_lines;
         let teamplay = self.teamplay;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
@@ -906,7 +897,6 @@ impl Client {
         self.lerp = lerp;
         self.view_settings = view_settings;
         self.gravity = gravity;
-        self.screen = screen;
         self.bar_lines = bar_lines;
         self.teamplay = teamplay;
         self.particles.clear();
@@ -955,11 +945,6 @@ impl Client {
         self.forwardmove = forwardmove;
     }
 
-    /// The screen's size in pixels, which places the centre print and the frag list.
-    pub const fn set_screen(&mut self, width: i32, height: i32) {
-        self.screen = (width, height);
-    }
-
     /// `+showscores` and `-showscores` (HUD-1.1).
     pub const fn set_showscores(&mut self, scores: Scores) {
         self.showscores = scores;
@@ -976,9 +961,11 @@ impl Client {
         self.teamplay = teamplay;
     }
 
-    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5).
+    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5),
+    /// laid out on `screen`, the 2D layer's width and height in pixels it is drawn on.
     #[must_use]
-    pub fn hud(&self) -> Hud {
+    pub fn hud(&self, screen: [i32; 2]) -> Hud {
+        let [width, height] = screen;
         let input = HudInput {
             time: self.time,
             items: self.items,
@@ -998,14 +985,16 @@ impl Client {
             teamplay: self.teamplay,
         };
         let (bar, overlay) = if self.intermission == 0 {
-            (input.status_bar(self.screen.1), Vec::new())
+            (input.status_bar(height), Vec::new())
         } else {
             (Vec::new(), input.intermission_overlay())
         };
         Hud {
             bar,
             overlay,
-            center: self.center_items.clone(),
+            center: self
+                .center
+                .draw(self.time, self.center_mode(), width, height),
             deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
             console: Vec::new(),
             menu: Vec::new(),
@@ -1244,13 +1233,17 @@ impl Client {
                 self.center.set(text, self.time);
             }
         }
-        let (width, height) = self.screen;
-        let mode = if self.intermission == 0 {
+        self.center.advance(frametime);
+    }
+
+    /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for
+    /// its time (HUD-3.2).
+    const fn center_mode(&self) -> CenterMode {
+        if self.intermission == 0 {
             CenterMode::Timed
         } else {
             CenterMode::Intermission
-        };
-        self.center_items = self.center.draw(frametime, self.time, mode, width, height);
+        }
     }
 
     /// The scene after [`Client::frame`]: what the renderer draws.
