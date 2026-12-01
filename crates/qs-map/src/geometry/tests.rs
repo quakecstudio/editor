@@ -10,7 +10,7 @@
 
 use proptest::prelude::*;
 
-use super::{MAP_BASE_AXES, MAP_ON_EPSILON, on_plane, plane, qbsp_plane, texvecs, valve_texvecs};
+use super::{MAP_BASE_AXES, MAP_ON_EPSILON, plane, qbsp_plane, texvecs, valve_texvecs};
 
 const DIAGONAL: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
@@ -88,11 +88,11 @@ fn planes() {
     assert!(qbsp_plane([[0.0; 3], [1.0; 3], [2.0; 3]]).is_none());
     assert_eq!(MAP_ON_EPSILON.to_bits(), 0.05_f64.to_bits());
     let near = [[0.05, 5.0, 5.0], [-0.05, 0.0, 0.0], [0.0, 9.0, 1.0]];
-    assert!(on_plane(&near, &wide));
+    assert!(wide.holds(&near));
     let far = [[0.06, 5.0, 5.0], [0.0, 0.0, 0.0], [0.0, 9.0, 1.0]];
-    assert!(!on_plane(&far, &wide));
-    assert!(on_plane(&[[0.0, 7.0, 7.0]; 3], &narrow));
-    assert!(!on_plane(&[[1.0, 7.0, 7.0]; 3], &narrow));
+    assert!(!wide.holds(&far));
+    assert!(narrow.holds(&[[0.0, 7.0, 7.0]; 3]));
+    assert!(!narrow.holds(&[[1.0, 7.0, 7.0]; 3]));
 }
 
 proptest! {
@@ -162,7 +162,7 @@ fn plane_divides_the_cross_by_its_length() {
     }
 }
 
-// spec MAP-3.5: on_plane multiplies each coordinate by the matching normal component; with a
+// spec MAP-3.5: Plane::holds multiplies each coordinate by the matching normal component; with a
 // normal whose components are not 0 or +-1 a division would move the point off the plane.
 #[test]
 fn on_plane_multiplies_by_the_normal() {
@@ -171,10 +171,10 @@ fn on_plane_multiplies_by_the_normal() {
     let narrow = qbsp_plane(points.map(|p| p.map(|v| v as f32))).unwrap();
     // [0,10,5] is on this plane (10 * 0.4472 + 5 * -0.8944 = 0); dividing instead gives ~16.8.
     let on = [[0.0, 10.0, 5.0]; 3];
-    assert!(on_plane(&on, &wide));
-    assert!(on_plane(&on.map(|p| p.map(|v| v as f32)), &narrow));
+    assert!(wide.holds(&on));
+    assert!(narrow.holds(&on.map(|p| p.map(|v| v as f32))));
     let off = [[0.0, 10.0, 0.0]; 3];
-    assert!(!on_plane(&off, &wide));
+    assert!(!wide.holds(&off));
 }
 
 // spec MAP-4.3, MAP-4.4: a non-right-angle rotation applies both rotation terms (cos*s - sin*t

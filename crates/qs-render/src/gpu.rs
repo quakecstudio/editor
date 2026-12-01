@@ -753,15 +753,12 @@ impl MapRenderer {
                 })
             };
         // The glow of a texture with no fullbright texels (REND-13.4).
-        let black = upload(
-            device,
-            queue,
-            &Image {
-                width: 1,
-                height: 1,
-                rgba: vec![0, 0, 0, 255],
-            },
-        );
+        let black = (Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        })
+        .upload(device, queue);
         // REND-4.3: a skin is mipmapped and filtered as a world texture is.
         let mut skins: Vec<BindGroup> = assets
             .skins
@@ -793,7 +790,7 @@ impl MapRenderer {
         // A sprite frame and a picture keep their transparent texels: no mipmaps, filtered
         // linearly as `GL_LoadTexture (..., alpha)` filters them.
         let plain = |image: &Image| {
-            let texture = upload(device, queue, image);
+            let texture = image.upload(device, queue);
             bind(&texture, &linear, &texture)
         };
         let frames = assets.frames.iter().map(plain).collect();
@@ -814,8 +811,8 @@ impl MapRenderer {
                 // filters them (`R_InitSky`); any other texture is its own second binding.
                 let (texture, second, filter) = match sky {
                     Some([solid, alpha]) => (
-                        upload(device, queue, solid),
-                        upload(device, queue, alpha),
+                        solid.upload(device, queue),
+                        alpha.upload(device, queue),
                         &linear_repeat,
                     ),
                     // REND-13.4: a texture's glow is its second binding, black when it has
@@ -1222,6 +1219,26 @@ impl MapRenderer {
             }
         }
     }
+
+    /// Draws the map in `info`'s viewport, none when it has no area, at `time`.
+    fn draw_in(
+        &self,
+        info: &epaint::PaintCallbackInfo,
+        pass: &mut wgpu::RenderPass<'static>,
+        time: f32,
+    ) {
+        let viewport = info.viewport_in_pixels();
+        let viewport = [
+            viewport.left_px,
+            viewport.top_px,
+            viewport.width_px,
+            viewport.height_px,
+        ]
+        .map(|v| f32_of_i32(v.max(0)));
+        let [_, _, width, height] = viewport;
+        let viewport = (width > 0.0 && height > 0.0).then_some(viewport);
+        self.draw(pass, time, viewport);
+    }
 }
 
 /// `Fog_SetupFrame`: `glFogf (GL_FOG_DENSITY, Fog_GetDensity () / 64.0)` (REND-10.4).
@@ -1422,9 +1439,11 @@ fn upload_skybox(device: &Device, queue: &Queue, skybox: Option<&Skybox>) -> wgp
         })
 }
 
-/// `image` as a texture's view, with no mipmaps.
-fn upload(device: &Device, queue: &Queue, image: &Image) -> wgpu::TextureView {
-    upload_levels(device, queue, core::slice::from_ref(image))
+impl Image {
+    /// `image` as a texture's view, with no mipmaps.
+    fn upload(&self, device: &Device, queue: &Queue) -> wgpu::TextureView {
+        upload_levels(device, queue, core::slice::from_ref(self))
+    }
 }
 
 /// The mip levels `levels`, largest first, as one texture's view.
@@ -1642,28 +1661,6 @@ impl CallbackTrait for GameCallback {
         if let Some(renderer) = resources.get::<GameRenderer>() {
             renderer.0.draw_in(&info, pass, self.0.view.time);
         }
-    }
-}
-
-impl MapRenderer {
-    /// Draws the map in `info`'s viewport, none when it has no area, at `time`.
-    fn draw_in(
-        &self,
-        info: &epaint::PaintCallbackInfo,
-        pass: &mut wgpu::RenderPass<'static>,
-        time: f32,
-    ) {
-        let viewport = info.viewport_in_pixels();
-        let viewport = [
-            viewport.left_px,
-            viewport.top_px,
-            viewport.width_px,
-            viewport.height_px,
-        ]
-        .map(|v| f32_of_i32(v.max(0)));
-        let [_, _, width, height] = viewport;
-        let viewport = (width > 0.0 && height > 0.0).then_some(viewport);
-        self.draw(pass, time, viewport);
     }
 }
 

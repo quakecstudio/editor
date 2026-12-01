@@ -7,52 +7,53 @@ use std::collections::BTreeMap;
 
 use crate::brush::BrushSet;
 use crate::math::all;
-use crate::merge::merge_into;
 use crate::planes::{PlaneId, Planes, Side};
 use crate::winding::split_face;
 use crate::{CompileError, Contents, Face, Surface};
 
-/// Each face of `inside` cut by the stored plane `split`: the part on the side `outside_side`
-/// faces goes to `outside`, the rest stays inside, `ClipInside` (QBSP-6.1, QBSP-6.7).
-fn clip_inside(
-    inside: Vec<Face>,
-    outside: &mut Vec<Face>,
-    split: PlaneId,
-    outside_side: Side,
-    precedence: Precedence,
-    planes: &Planes,
-    face_points: usize,
-) -> Result<Vec<Face>, CompileError> {
-    let mut kept = Vec::new();
-    let plane = planes.get(split);
-    for face in inside {
-        let (to_outside, to_inside) = if face.plane == split {
-            if face.side != outside_side || precedence == Precedence::Later {
-                // Always clip off a face facing the other way, and one a later brush covers.
-                (None, Some(face))
+impl Planes {
+    /// Each face of `inside` cut by the stored plane `split`: the part on the side `outside_side`
+    /// faces goes to `outside`, the rest stays inside, `ClipInside` (QBSP-6.1, QBSP-6.7).
+    fn clip_inside(
+        &self,
+        inside: Vec<Face>,
+        outside: &mut Vec<Face>,
+        split: PlaneId,
+        outside_side: Side,
+        precedence: Precedence,
+        face_points: usize,
+    ) -> Result<Vec<Face>, CompileError> {
+        let mut kept = Vec::new();
+        let plane = self.get(split);
+        for face in inside {
+            let (to_outside, to_inside) = if face.plane == split {
+                if face.side != outside_side || precedence == Precedence::Later {
+                    // Always clip off a face facing the other way, and one a later brush covers.
+                    (None, Some(face))
+                } else {
+                    (Some(face), None)
+                }
             } else {
-                (Some(face), None)
+                let (front, back) = split_face(&face.points, plane, face_points)?;
+                let front = front.map(|points| Face {
+                    points,
+                    ..face.clone()
+                });
+                let back = back.map(|points| Face { points, ..face });
+                match outside_side {
+                    Side::Front => (front, back),
+                    Side::Back => (back, front),
+                }
+            };
+            if let Some(face) = to_outside {
+                outside.insert(0, face);
             }
-        } else {
-            let (front, back) = split_face(&face.points, plane, face_points)?;
-            let front = front.map(|points| Face {
-                points,
-                ..face.clone()
-            });
-            let back = back.map(|points| Face { points, ..face });
-            match outside_side {
-                Side::Front => (front, back),
-                Side::Back => (back, front),
+            if let Some(face) = to_inside {
+                kept.insert(0, face);
             }
-        };
-        if let Some(face) = to_outside {
-            outside.insert(0, face);
         }
-        if let Some(face) = to_inside {
-            kept.insert(0, face);
-        }
+        Ok(kept)
     }
-    Ok(kept)
 }
 
 /// Whether the brush cutting another comes after it in CSG order (QBSP-6.7).
@@ -96,13 +97,12 @@ impl BrushSet {
                 }
                 let mut inside = core::mem::take(&mut outside);
                 for face in &b2.faces {
-                    inside = clip_inside(
+                    inside = planes.clip_inside(
                         inside,
                         &mut outside,
                         face.plane,
                         face.side,
                         precedence,
-                        planes,
                         face_points,
                     )?;
                 }
@@ -123,9 +123,9 @@ impl BrushSet {
                     points: face.points.iter().rev().copied().collect(),
                     ..face.clone()
                 });
-                merge_into(list, face, planes);
+                planes.merge_into(list, face);
                 if let Some(mirror) = mirror {
-                    merge_into(list, mirror, planes);
+                    planes.merge_into(list, mirror);
                 }
                 list.reverse();
             }

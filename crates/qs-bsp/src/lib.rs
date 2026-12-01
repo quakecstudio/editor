@@ -974,221 +974,7 @@ impl<'a> Bsp<'a> {
             }],
         }
     }
-}
 
-// These read 0 past the end of `bytes`, as the reader always has; `read_array` gives `None`
-// where a caller has to know.
-fn i32_at(bytes: &[u8], offset: usize) -> i32 {
-    read_array(bytes, offset).map_or_default(i32::from_le_bytes)
-}
-
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    read_array(bytes, offset).map_or_default(u32::from_le_bytes)
-}
-
-fn i16_at(bytes: &[u8], offset: usize) -> i16 {
-    read_array(bytes, offset).map_or_default(i16::from_le_bytes)
-}
-
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    read_array(bytes, offset).map_or_default(u16::from_le_bytes)
-}
-
-fn f32_at(bytes: &[u8], offset: usize) -> f32 {
-    read_array(bytes, offset).map_or_default(f32::from_le_bytes)
-}
-
-fn vec3_at(bytes: &[u8], offset: usize) -> [f32; 3] {
-    [0, 4, 8].map(|step| f32_at(bytes, offset.saturating_add(step)))
-}
-
-/// A 16-bit bound as a float, as id's `minmaxs` holds it.
-fn short3_at(bytes: &[u8], offset: usize) -> [f32; 3] {
-    [0, 2, 4].map(|step| f32::from(i16_at(bytes, offset.saturating_add(step))))
-}
-
-/// An index read from a file, which must be in `0..count` (BSP-1.8).
-fn index(value: i64, count: usize, lump: LumpId, element: usize) -> Result<usize, BspError> {
-    usize::try_from(value)
-        .ok()
-        .filter(|&value| value < count)
-        .ok_or(BspError::BadIndex { lump, element })
-}
-
-/// A range `first..first + count` read from a file, which must lie in `0..len` (BSP-1.8).
-fn range(
-    first: i64,
-    count: i64,
-    len: usize,
-    lump: LumpId,
-    element: usize,
-) -> Result<(usize, usize), BspError> {
-    let bad = BspError::BadIndex { lump, element };
-    let first = usize::try_from(first).map_err(|_| bad.clone())?;
-    let count = usize::try_from(count).map_err(|_| bad.clone())?;
-    if first.checked_add(count).is_none_or(|end| end > len) {
-        return Err(bad);
-    }
-    Ok((first, count))
-}
-
-/// The leaf a node's child names: a negative child `c` is leaf `-1 - c` (BSP-7.2); `None`
-/// for a child of 0 or more, which is a node.
-fn leaf_of(child: i32) -> Option<usize> {
-    usize::try_from(child.wrapping_neg().wrapping_sub(1)).ok()
-}
-
-/// A child of a node or clipnode: a node when 0 or more, else a leaf or contents
-/// (BSP-7.2, BSP-11.1).
-fn child_ok(child: i32, nodes: usize, leaves: Option<usize>) -> bool {
-    match usize::try_from(child) {
-        Ok(node) => node < nodes,
-        Err(_) => leaves.is_none_or(|leaves| leaf_of(child).is_some_and(|leaf| leaf < leaves)),
-    }
-}
-
-/// A node child as QuakeSpasm's `Mod_LoadNodes_S`, `_L1` and `_L2` read the stored `child`
-/// of a node in a lump of `nodes` nodes, given `leaves` leaves, written as BSP-7.2 writes it:
-/// node `n` as `n` and leaf `l` as `-1 - l`. A leaf that does not exist is leaf 0
-/// (BSP-20.15, BSP-20.16).
-fn fitz_node_child(child: i32, version: BspVersion, nodes: usize, leaves: usize) -> i32 {
-    let leaf = match version {
-        BspVersion::Bsp29 | BspVersion::Valve => {
-            // `p = (unsigned short)LittleShort(in->children[j])`, then `p = 65535 - p`.
-            let stored = u16::from_le_bytes(low_16(child).to_le_bytes());
-            if usize::from(stored) < nodes {
-                return i32::from(stored);
-            }
-            Some(usize::from(u16::MAX.wrapping_sub(stored)))
-        }
-        BspVersion::Bsp2Psb | BspVersion::Bsp2 => {
-            let first = if version == BspVersion::Bsp2 { 1 } else { 0 };
-            if usize::try_from(child).is_ok_and(|node| node >= first && node < nodes) {
-                return child;
-            }
-            // `p = 0xffffffff - p`, stored back in an int: -1 - p.
-            leaf_of(child)
-        }
-    };
-    leaf.filter(|&leaf| leaf < leaves)
-        .and_then(|leaf| i32::try_from(leaf).ok())
-        .map_or(-1, |leaf| leaf.wrapping_neg().wrapping_sub(1))
-}
-
-/// A BSP29 clipnode child as QuakeSpasm's `Mod_LoadClipnodes` reads the stored `child` in a
-/// lump of `clipnodes` clipnodes: unsigned, less 65536 when it is not below `clipnodes`
-/// (BSP-20.17).
-fn fitz_clipnode_child(child: i32, clipnodes: usize) -> i32 {
-    let stored = u16::from_le_bytes(low_16(child).to_le_bytes());
-    if usize::from(stored) < clipnodes {
-        i32::from(stored)
-    } else {
-        i32::from(stored).wrapping_sub(65536)
-    }
-}
-
-/// A vertex's texture coordinate on one axis as WinQuake's and GLQuake's x86 builds compute
-/// it: each product exact, added in the order `((x * s[0] + z * s[2]) + y * s[1]) + s[3]` at
-/// 53-bit precision, then rounded once to single precision (BSP-9.11).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec BSP-9.11: the sum is rounded to single precision when id's build stores it"
-)]
-fn x87_texture_coordinate(vertex: [f32; 3], vecs: [f32; 4]) -> f32 {
-    let [x, y, z] = vertex.map(f64::from);
-    let [s0, s1, s2, offset] = vecs.map(f64::from);
-    // A product of two singles has at most 48 significant bits, so a double holds it exactly.
-    let sum = x * s0 + z * s2 + y * s1 + offset;
-    sum as f32
-}
-
-/// Whether the original x86 build replaces `bound` with a coordinate when it compares `lower`
-/// with `upper`: unless `lower >= upper`, so an unordered (NaN) comparison replaces it
-/// (BSP-9.12).
-#[expect(
-    clippy::neg_cmp_op_on_partial_ord,
-    reason = "spec BSP-9.12: id's build treats an unordered comparison as less"
-)]
-fn x87_replaces(lower: f32, upper: f32) -> bool {
-    !(lower >= upper)
-}
-
-/// A vertex's texture coordinate on one axis as QuakeSpasm computes it: every product and sum
-/// in double precision, added in C's order `((x * s[0] + y * s[1]) + z * s[2]) + s[3]`, then
-/// rounded once to single precision (BSP-20.9).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec BSP-20.9: QuakeSpasm stores the double sum in a float"
-)]
-fn double_texture_coordinate(vertex: [f32; 3], vecs: [f32; 4]) -> f32 {
-    let [x, y, z] = vertex.map(f64::from);
-    let [s0, s1, s2, offset] = vecs.map(f64::from);
-    let sum = x * s0 + y * s1 + z * s2 + offset;
-    sum as f32
-}
-
-/// A `double` converted to `int` as the original x86 build does it: in range it truncates,
-/// otherwise it gives the integer indefinite value, `i32::MIN` (BSP-9.13).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "spec BSP-9.13: in range the value is already whole, so nothing is lost"
-)]
-fn x86_double_to_int(value: f64) -> i32 {
-    let value = value.trunc();
-    if value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
-        value as i32
-    } else {
-        i32::MIN
-    }
-}
-
-/// The low 16 bits of `value` as a signed value, as C's conversion to `short` keeps them on
-/// id's x86 builds (BSP-9.14).
-fn low_16(value: i32) -> i16 {
-    let [low, high, ..] = value.to_le_bytes();
-    i16::from_le_bytes([low, high])
-}
-
-/// The lumps of a header and the file they index.
-struct Reader<'a> {
-    bytes: &'a [u8],
-    lumps: [Lump; BSP_HEADER_LUMPS],
-    version: BspVersion,
-}
-
-impl<'a> Reader<'a> {
-    fn lump(&self, id: LumpId) -> &'a [u8] {
-        let lump = self.lumps.get(id.index()).copied().unwrap_or_default();
-        usize::try_from(lump.fileofs)
-            .ok()
-            .zip(usize::try_from(lump.filelen).ok())
-            .and_then(|(start, len)| self.bytes.get(start..start.checked_add(len)?))
-            .unwrap_or_default()
-    }
-
-    /// The lump's elements of `size` bytes, failing on a length that is not a multiple
-    /// (BSP-1.4).
-    fn elements(
-        &self,
-        id: LumpId,
-        size: usize,
-    ) -> Result<core::slice::ChunksExact<'a, u8>, BspError> {
-        let lump = self.lump(id);
-        if size == 0 || lump.len().checked_rem(size) != Some(0) {
-            return Err(BspError::FunnyLumpSize { lump: id });
-        }
-        Ok(lump.chunks_exact(size))
-    }
-
-    const fn bsp2(&self) -> bool {
-        match self.version {
-            BspVersion::Bsp29 | BspVersion::Valve => false,
-            BspVersion::Bsp2Psb | BspVersion::Bsp2 => true,
-        }
-    }
-}
-
-impl<'a> Bsp<'a> {
     /// Loads a BSP held in memory, id's `Mod_LoadBrushModel`.
     ///
     /// Implements BSP-1 to BSP-17 and BSP-20: checks the version, then loads the lumps in id's
@@ -2047,6 +1833,218 @@ impl<'a> Bsp<'a> {
                 }),
             })
             .collect()
+    }
+}
+
+// These read 0 past the end of `bytes`, as the reader always has; `read_array` gives `None`
+// where a caller has to know.
+fn i32_at(bytes: &[u8], offset: usize) -> i32 {
+    read_array(bytes, offset).map_or_default(i32::from_le_bytes)
+}
+
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    read_array(bytes, offset).map_or_default(u32::from_le_bytes)
+}
+
+fn i16_at(bytes: &[u8], offset: usize) -> i16 {
+    read_array(bytes, offset).map_or_default(i16::from_le_bytes)
+}
+
+fn u16_at(bytes: &[u8], offset: usize) -> u16 {
+    read_array(bytes, offset).map_or_default(u16::from_le_bytes)
+}
+
+fn f32_at(bytes: &[u8], offset: usize) -> f32 {
+    read_array(bytes, offset).map_or_default(f32::from_le_bytes)
+}
+
+fn vec3_at(bytes: &[u8], offset: usize) -> [f32; 3] {
+    [0, 4, 8].map(|step| f32_at(bytes, offset.saturating_add(step)))
+}
+
+/// A 16-bit bound as a float, as id's `minmaxs` holds it.
+fn short3_at(bytes: &[u8], offset: usize) -> [f32; 3] {
+    [0, 2, 4].map(|step| f32::from(i16_at(bytes, offset.saturating_add(step))))
+}
+
+/// An index read from a file, which must be in `0..count` (BSP-1.8).
+fn index(value: i64, count: usize, lump: LumpId, element: usize) -> Result<usize, BspError> {
+    usize::try_from(value)
+        .ok()
+        .filter(|&value| value < count)
+        .ok_or(BspError::BadIndex { lump, element })
+}
+
+/// A range `first..first + count` read from a file, which must lie in `0..len` (BSP-1.8).
+fn range(
+    first: i64,
+    count: i64,
+    len: usize,
+    lump: LumpId,
+    element: usize,
+) -> Result<(usize, usize), BspError> {
+    let bad = BspError::BadIndex { lump, element };
+    let first = usize::try_from(first).map_err(|_| bad.clone())?;
+    let count = usize::try_from(count).map_err(|_| bad.clone())?;
+    if first.checked_add(count).is_none_or(|end| end > len) {
+        return Err(bad);
+    }
+    Ok((first, count))
+}
+
+/// The leaf a node's child names: a negative child `c` is leaf `-1 - c` (BSP-7.2); `None`
+/// for a child of 0 or more, which is a node.
+fn leaf_of(child: i32) -> Option<usize> {
+    usize::try_from(child.wrapping_neg().wrapping_sub(1)).ok()
+}
+
+/// A child of a node or clipnode: a node when 0 or more, else a leaf or contents
+/// (BSP-7.2, BSP-11.1).
+fn child_ok(child: i32, nodes: usize, leaves: Option<usize>) -> bool {
+    match usize::try_from(child) {
+        Ok(node) => node < nodes,
+        Err(_) => leaves.is_none_or(|leaves| leaf_of(child).is_some_and(|leaf| leaf < leaves)),
+    }
+}
+
+/// A node child as QuakeSpasm's `Mod_LoadNodes_S`, `_L1` and `_L2` read the stored `child`
+/// of a node in a lump of `nodes` nodes, given `leaves` leaves, written as BSP-7.2 writes it:
+/// node `n` as `n` and leaf `l` as `-1 - l`. A leaf that does not exist is leaf 0
+/// (BSP-20.15, BSP-20.16).
+fn fitz_node_child(child: i32, version: BspVersion, nodes: usize, leaves: usize) -> i32 {
+    let leaf = match version {
+        BspVersion::Bsp29 | BspVersion::Valve => {
+            // `p = (unsigned short)LittleShort(in->children[j])`, then `p = 65535 - p`.
+            let stored = u16::from_le_bytes(low_16(child).to_le_bytes());
+            if usize::from(stored) < nodes {
+                return i32::from(stored);
+            }
+            Some(usize::from(u16::MAX.wrapping_sub(stored)))
+        }
+        BspVersion::Bsp2Psb | BspVersion::Bsp2 => {
+            let first = if version == BspVersion::Bsp2 { 1 } else { 0 };
+            if usize::try_from(child).is_ok_and(|node| node >= first && node < nodes) {
+                return child;
+            }
+            // `p = 0xffffffff - p`, stored back in an int: -1 - p.
+            leaf_of(child)
+        }
+    };
+    leaf.filter(|&leaf| leaf < leaves)
+        .and_then(|leaf| i32::try_from(leaf).ok())
+        .map_or(-1, |leaf| leaf.wrapping_neg().wrapping_sub(1))
+}
+
+/// A BSP29 clipnode child as QuakeSpasm's `Mod_LoadClipnodes` reads the stored `child` in a
+/// lump of `clipnodes` clipnodes: unsigned, less 65536 when it is not below `clipnodes`
+/// (BSP-20.17).
+fn fitz_clipnode_child(child: i32, clipnodes: usize) -> i32 {
+    let stored = u16::from_le_bytes(low_16(child).to_le_bytes());
+    if usize::from(stored) < clipnodes {
+        i32::from(stored)
+    } else {
+        i32::from(stored).wrapping_sub(65536)
+    }
+}
+
+/// A vertex's texture coordinate on one axis as WinQuake's and GLQuake's x86 builds compute
+/// it: each product exact, added in the order `((x * s[0] + z * s[2]) + y * s[1]) + s[3]` at
+/// 53-bit precision, then rounded once to single precision (BSP-9.11).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec BSP-9.11: the sum is rounded to single precision when id's build stores it"
+)]
+fn x87_texture_coordinate(vertex: [f32; 3], vecs: [f32; 4]) -> f32 {
+    let [x, y, z] = vertex.map(f64::from);
+    let [s0, s1, s2, offset] = vecs.map(f64::from);
+    // A product of two singles has at most 48 significant bits, so a double holds it exactly.
+    let sum = x * s0 + z * s2 + y * s1 + offset;
+    sum as f32
+}
+
+/// Whether the original x86 build replaces `bound` with a coordinate when it compares `lower`
+/// with `upper`: unless `lower >= upper`, so an unordered (NaN) comparison replaces it
+/// (BSP-9.12).
+#[expect(
+    clippy::neg_cmp_op_on_partial_ord,
+    reason = "spec BSP-9.12: id's build treats an unordered comparison as less"
+)]
+fn x87_replaces(lower: f32, upper: f32) -> bool {
+    !(lower >= upper)
+}
+
+/// A vertex's texture coordinate on one axis as QuakeSpasm computes it: every product and sum
+/// in double precision, added in C's order `((x * s[0] + y * s[1]) + z * s[2]) + s[3]`, then
+/// rounded once to single precision (BSP-20.9).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec BSP-20.9: QuakeSpasm stores the double sum in a float"
+)]
+fn double_texture_coordinate(vertex: [f32; 3], vecs: [f32; 4]) -> f32 {
+    let [x, y, z] = vertex.map(f64::from);
+    let [s0, s1, s2, offset] = vecs.map(f64::from);
+    let sum = x * s0 + y * s1 + z * s2 + offset;
+    sum as f32
+}
+
+/// A `double` converted to `int` as the original x86 build does it: in range it truncates,
+/// otherwise it gives the integer indefinite value, `i32::MIN` (BSP-9.13).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec BSP-9.13: in range the value is already whole, so nothing is lost"
+)]
+fn x86_double_to_int(value: f64) -> i32 {
+    let value = value.trunc();
+    if value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
+        value as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// The low 16 bits of `value` as a signed value, as C's conversion to `short` keeps them on
+/// id's x86 builds (BSP-9.14).
+fn low_16(value: i32) -> i16 {
+    let [low, high, ..] = value.to_le_bytes();
+    i16::from_le_bytes([low, high])
+}
+
+/// The lumps of a header and the file they index.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    lumps: [Lump; BSP_HEADER_LUMPS],
+    version: BspVersion,
+}
+
+impl<'a> Reader<'a> {
+    fn lump(&self, id: LumpId) -> &'a [u8] {
+        let lump = self.lumps.get(id.index()).copied().unwrap_or_default();
+        usize::try_from(lump.fileofs)
+            .ok()
+            .zip(usize::try_from(lump.filelen).ok())
+            .and_then(|(start, len)| self.bytes.get(start..start.checked_add(len)?))
+            .unwrap_or_default()
+    }
+
+    /// The lump's elements of `size` bytes, failing on a length that is not a multiple
+    /// (BSP-1.4).
+    fn elements(
+        &self,
+        id: LumpId,
+        size: usize,
+    ) -> Result<core::slice::ChunksExact<'a, u8>, BspError> {
+        let lump = self.lump(id);
+        if size == 0 || lump.len().checked_rem(size) != Some(0) {
+            return Err(BspError::FunnyLumpSize { lump: id });
+        }
+        Ok(lump.chunks_exact(size))
+    }
+
+    const fn bsp2(&self) -> bool {
+        match self.version {
+            BspVersion::Bsp29 | BspVersion::Valve => false,
+            BspVersion::Bsp2Psb | BspVersion::Bsp2 => true,
+        }
     }
 }
 

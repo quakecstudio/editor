@@ -18,14 +18,13 @@ use qc_syntax::ast::{self, AstNode as _};
 
 use crate::InitialValue;
 use crate::cast::{Kind, Source, Supply};
-use crate::check::{array_length, check_body, check_initialiser};
+use crate::check::{array_length, check_body};
 use crate::lower::{
     ArrayDim, Qualifier, RawAlias, RawBody, RawDecl, RawLocal, RawUse, RawValue, StatePart,
     UseKind, ValueKind,
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
-use crate::resolve::init::string_of_chars;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending, Redeclaration, Resolver,
     Scope, ScopedFacts,
@@ -535,7 +534,7 @@ impl<'a> Resolver<'a> {
             params: &[],
             naming: FunctionName::Named,
         };
-        check_initialiser(&mut env, expr, ty, "")
+        ty.check_initialiser(&mut env, expr, "")
     }
 
     pub(in crate::resolve) fn fold_global(
@@ -566,7 +565,7 @@ impl<'a> Resolver<'a> {
             params: &[],
             naming: FunctionName::Named,
         };
-        check_initialiser(&mut env, expr, ty, &name)
+        ty.check_initialiser(&mut env, expr, &name)
     }
 
     /// A definition the attribute `alias(TARGET)` gives (FTEF-21.9): `QCC_PR_GetDef (NULL,
@@ -1064,7 +1063,7 @@ impl<'a> Resolver<'a> {
         let value = local
             .value
             .as_ref()
-            .filter(|value| !string_of_chars(local.array, &local.ty, value));
+            .filter(|value| !local.ty.string_of_chars(local.array, value));
         let Ok(value) = self.check_value(file, &local.name, &local.ty, value, holder) else {
             return;
         };

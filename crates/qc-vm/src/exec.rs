@@ -253,9 +253,7 @@ impl Machine {
         }
         Err(error)
     }
-}
 
-impl Machine {
     /// id's `PR_ExecuteProgram` body: one run, nested or not (VM-2, VM-3, VM-18). Returns the
     /// error as a value without observing it or resetting the depth;
     /// [`Machine::execute_program`] does that once.
@@ -372,6 +370,32 @@ impl Machine {
             }
         }
     }
+
+    /// `base + offset` as an `i32`, failing with a VM-1.4 global error (overflow is out of range).
+    fn add_i32(&self, base: i32, offset: usize, progs: &Progs<'_>) -> Result<i32, RunError> {
+        i32::try_from(offset)
+            .ok()
+            .and_then(|o| base.checked_add(o))
+            .ok_or_else(|| {
+                self.divergence(progs, Divergence::GlobalOffsetOutOfRange { base, offset })
+            })
+    }
+
+    /// Builds a [`RunError`] for an error raised by the current statement (VM-19.1): the
+    /// current function and statement and the stack trace innermost first.
+    pub(crate) fn run_error(&self, progs: &Progs<'_>, kind: ErrorKind) -> RunError {
+        RunError {
+            kind,
+            function: self.xfunction,
+            statement: self.xstatement,
+            trace: stack_trace(self, progs),
+        }
+    }
+
+    /// Builds the [`RunError`] for a divergence the current statement raised (VM-19.7).
+    pub(crate) fn divergence(&self, progs: &Progs<'_>, divergence: Divergence) -> RunError {
+        self.run_error(progs, ErrorKind::Divergence(divergence))
+    }
 }
 
 /// id's `PR_EnterFunction` (VM-15).
@@ -413,7 +437,7 @@ pub(crate) fn enter_function(
 
     // VM-15.2: save the callee's locals slots, from parm_start up, onto the local stack.
     for offset in 0..locals {
-        let slot = add_i32(callee.parm_start, offset, progs, machine)?;
+        let slot = machine.add_i32(callee.parm_start, offset, progs)?;
         let value = ops::read_slot(machine, progs, slot)?;
         if let Some(cell) = machine
             .localstack
@@ -521,21 +545,6 @@ fn statement_at(statements: &qc_progs::Table<'_, Statement>, index: i32) -> Opti
     statements.get(i)
 }
 
-/// `base + offset` as an `i32`, failing with a VM-1.4 global error (overflow is out of range).
-fn add_i32(
-    base: i32,
-    offset: usize,
-    progs: &Progs<'_>,
-    machine: &Machine,
-) -> Result<i32, RunError> {
-    i32::try_from(offset)
-        .ok()
-        .and_then(|o| base.checked_add(o))
-        .ok_or_else(|| {
-            machine.divergence(progs, Divergence::GlobalOffsetOutOfRange { base, offset })
-        })
-}
-
 /// Turns a [`GlobalAccessError`](crate::GlobalAccessError) into a VM-1.4 runtime error.
 pub(crate) fn global_error(
     machine: &Machine,
@@ -543,24 +552,6 @@ pub(crate) fn global_error(
     error: crate::GlobalAccessError,
 ) -> RunError {
     machine.divergence(progs, Divergence::GlobalOutOfRange { slot: error.slot })
-}
-
-impl Machine {
-    /// Builds a [`RunError`] for an error raised by the current statement (VM-19.1): the
-    /// current function and statement and the stack trace innermost first.
-    pub(crate) fn run_error(&self, progs: &Progs<'_>, kind: ErrorKind) -> RunError {
-        RunError {
-            kind,
-            function: self.xfunction,
-            statement: self.xstatement,
-            trace: stack_trace(self, progs),
-        }
-    }
-
-    /// Builds the [`RunError`] for a divergence the current statement raised (VM-19.7).
-    pub(crate) fn divergence(&self, progs: &Progs<'_>, divergence: Divergence) -> RunError {
-        self.run_error(progs, ErrorKind::Divergence(divergence))
-    }
 }
 
 /// Builds a [`RunError`] for an error before a run's first statement (VM-2.1, VM-2.2, VM-2.4):

@@ -378,6 +378,169 @@ impl Palette {
             .entry((colour, start))
             .or_insert_with(|| self.nearest(colour, range).map_or(start, PaletteIndex::get))
     }
+
+    /// Level `level` of 1 to 3, from level 0's indices `base` (WAD-7.7).
+    #[expect(
+        clippy::arithmetic_side_effects,
+        clippy::integer_division,
+        reason = "spec WAD-7.7: block positions inside a size already checked, sums of at most 64 \
+              channels below 256, and the means' rounding down"
+    )]
+    fn mip_level(
+        &self,
+        base: &[u8],
+        width: u32,
+        height: u32,
+        level: usize,
+        top: Top,
+        matches: &mut Matches,
+    ) -> Vec<u8> {
+        let (width, height) = (
+            usize::try_from(width).unwrap_or_default(),
+            usize::try_from(height).unwrap_or_default(),
+        );
+        let step = 1_usize << level;
+        let mut out = Vec::with_capacity((width / step) * (height / step));
+        for first_row in (0..height).step_by(step) {
+            for left in (0..width).step_by(step) {
+                let mut transparent = 0_usize;
+                let mut sums = [([0_u32; RGB], 0_u32); 2];
+                for y in first_row..first_row + step {
+                    for x in left..left + step {
+                        let index = base.get(y * width + x).copied().unwrap_or_default();
+                        if top == Top::Transparent && index == WAD_TRANSPARENT {
+                            transparent += 1;
+                            continue;
+                        }
+                        let bright = usize::from(index >= WAD_FULLBRIGHT_FIRST);
+                        if let Some((sum, count)) = sums.get_mut(bright) {
+                            for (total, channel) in
+                                sum.iter_mut().zip(self.colour(PaletteIndex(index)))
+                            {
+                                *total += u32::from(channel);
+                            }
+                            *count += 1;
+                        }
+                    }
+                }
+                if transparent * 2 >= step * step {
+                    out.push(WAD_TRANSPARENT);
+                    continue;
+                }
+                let [(ordinary, ordinary_count), (bright, bright_count)] = sums;
+                let (sum, count, range) = if bright_count * 2 > bright_count + ordinary_count {
+                    (bright, bright_count, top.fullbright_range())
+                } else {
+                    (ordinary, ordinary_count, 0..=ORDINARY_LAST)
+                };
+                let mean = sum.map(|total| u8::try_from(total / count.max(1)).unwrap_or(u8::MAX));
+                out.push(self.nearest_in(mean, range, matches));
+            }
+        }
+        out
+    }
+
+    /// The first mip level of the texture lump `lump` through this palette.
+    ///
+    /// Implements WAD-8.1 and WAD-8.2.
+    ///
+    /// # Errors
+    ///
+    /// [`TextureError::Truncated`] when the lump ends before its header or its first level.
+    pub fn decode_miptex(&self, lump: &[u8]) -> Result<DecodedTexture, TextureError> {
+        let header = MipTexHeader::parse(lump).map_err(|_| TextureError::Truncated {
+            needed: WAD_MIPTEX_HEADER_SIZE,
+            len: lump.len(),
+        })?;
+        let area = usize::try_from(header.width)
+            .ok()
+            .zip(usize::try_from(header.height).ok())
+            .and_then(|(w, h)| w.checked_mul(h));
+        let start = usize::try_from(header.offsets[0]).ok();
+        let end = start.zip(area).and_then(|(s, a)| s.checked_add(a));
+        let (Some(start), Some(end)) = (start, end) else {
+            return Err(TextureError::Truncated {
+                needed: usize::MAX,
+                len: lump.len(),
+            });
+        };
+        let Some(pixels) = lump.get(start..end) else {
+            return Err(TextureError::Truncated {
+                needed: end,
+                len: lump.len(),
+            });
+        };
+        let name = header.name.split(|&b| b == 0).next().unwrap_or_default();
+        self.decode_pixels(name, header.width, header.height, pixels)
+    }
+
+    /// The pixels `pixels` of a texture named `name`, `width` by `height`, through this
+    /// palette: what [`Palette::decode_miptex`] does once it has the first level, for a
+    /// texture a BSP holds.
+    ///
+    /// Implements WAD-8.1 to WAD-8.3.
+    ///
+    /// # Errors
+    ///
+    /// [`TextureError::Size`] for a width or height of 0 or past [`WAD_DECODE_MAX_SIDE`], and
+    /// [`TextureError::Truncated`] for fewer than `width * height` pixels.
+    pub fn decode_pixels(
+        &self,
+        name: &[u8],
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<DecodedTexture, TextureError> {
+        if width == 0 || height == 0 || width > WAD_DECODE_MAX_SIDE || height > WAD_DECODE_MAX_SIDE
+        {
+            return Err(TextureError::Size { width, height });
+        }
+        let area = usize::try_from(width)
+            .ok()
+            .zip(usize::try_from(height).ok())
+            .and_then(|(w, h)| w.checked_mul(h))
+            .unwrap_or(usize::MAX);
+        let Some(pixels) = pixels.get(..area) else {
+            return Err(TextureError::Truncated {
+                needed: area,
+                len: pixels.len(),
+            });
+        };
+        let fence = TextureKind::of(name) == Some(TextureKind::Fence);
+        let mut rgba = Vec::with_capacity(pixels.len().saturating_mul(RGBA));
+        for &index in pixels {
+            let [r, g, b] = self.colour(PaletteIndex(index));
+            let alpha = if fence && index == WAD_TRANSPARENT {
+                0
+            } else {
+                u8::MAX
+            };
+            rgba.extend_from_slice(&[r, g, b, alpha]);
+        }
+        Ok(DecodedTexture {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// The palette a WAD3 texture carries after its mip levels: a 16-bit colour count, then
+    /// that many red, green and blue triples, the colours past the count or past the bytes
+    /// black (WAD3-3.3, WAD-8.4).
+    #[must_use]
+    pub fn from_wad3(bytes: &[u8]) -> Self {
+        let count = bytes
+            .get(..2)
+            .and_then(|b| b.try_into().ok())
+            .map_or(0, |b: [u8; 2]| usize::from(u16::from_le_bytes(b)));
+        let triples = bytes.get(2..).unwrap_or_default();
+        let (chunks, _) = triples.as_chunks::<RGB>();
+        let mut colours = [[0_u8; RGB]; COLOURS];
+        for (colour, chunk) in colours.iter_mut().zip(chunks.iter().take(count)) {
+            *colour = *chunk;
+        }
+        Self(colours)
+    }
 }
 
 /// Colours already matched, by colour and the first index of the range searched.
@@ -534,15 +697,7 @@ impl<'a> RgbaImage<'a> {
         let mut out = name.miptex_header(width, height);
         out.extend_from_slice(&base);
         for level in 1..WAD_MIPLEVELS {
-            out.extend(mip_level(
-                &base,
-                width,
-                height,
-                level,
-                palette,
-                top,
-                &mut matches,
-            ));
+            out.extend(palette.mip_level(&base, width, height, level, top, &mut matches));
         }
         Ok(out)
     }
@@ -632,67 +787,6 @@ fn pixel_count(width: u32, height: u32) -> usize {
         .saturating_mul(usize::try_from(height).unwrap_or(usize::MAX))
 }
 
-/// Level `level` of 1 to 3, from level 0's indices `base` (WAD-7.7).
-#[expect(
-    clippy::arithmetic_side_effects,
-    clippy::integer_division,
-    reason = "spec WAD-7.7: block positions inside a size already checked, sums of at most 64 \
-              channels below 256, and the means' rounding down"
-)]
-fn mip_level(
-    base: &[u8],
-    width: u32,
-    height: u32,
-    level: usize,
-    palette: &Palette,
-    top: Top,
-    matches: &mut Matches,
-) -> Vec<u8> {
-    let (width, height) = (
-        usize::try_from(width).unwrap_or_default(),
-        usize::try_from(height).unwrap_or_default(),
-    );
-    let step = 1_usize << level;
-    let mut out = Vec::with_capacity((width / step) * (height / step));
-    for first_row in (0..height).step_by(step) {
-        for left in (0..width).step_by(step) {
-            let mut transparent = 0_usize;
-            let mut sums = [([0_u32; RGB], 0_u32); 2];
-            for y in first_row..first_row + step {
-                for x in left..left + step {
-                    let index = base.get(y * width + x).copied().unwrap_or_default();
-                    if top == Top::Transparent && index == WAD_TRANSPARENT {
-                        transparent += 1;
-                        continue;
-                    }
-                    let bright = usize::from(index >= WAD_FULLBRIGHT_FIRST);
-                    if let Some((sum, count)) = sums.get_mut(bright) {
-                        for (total, channel) in
-                            sum.iter_mut().zip(palette.colour(PaletteIndex(index)))
-                        {
-                            *total += u32::from(channel);
-                        }
-                        *count += 1;
-                    }
-                }
-            }
-            if transparent * 2 >= step * step {
-                out.push(WAD_TRANSPARENT);
-                continue;
-            }
-            let [(ordinary, ordinary_count), (bright, bright_count)] = sums;
-            let (sum, count, range) = if bright_count * 2 > bright_count + ordinary_count {
-                (bright, bright_count, top.fullbright_range())
-            } else {
-                (ordinary, ordinary_count, 0..=ORDINARY_LAST)
-            };
-            let mean = sum.map(|total| u8::try_from(total / count.max(1)).unwrap_or(u8::MAX));
-            out.push(palette.nearest_in(mean, range, matches));
-        }
-    }
-    out
-}
-
 /// The longest side a texture is decoded at for display, past which a GPU may refuse it
 /// (WAD-8.3).
 pub const WAD_DECODE_MAX_SIDE: u32 = 4096;
@@ -706,110 +800,6 @@ pub struct DecodedTexture {
     pub height: u32,
     /// Four bytes, red, green, blue and alpha, per pixel, row by row from the top left.
     pub rgba: Vec<u8>,
-}
-
-impl Palette {
-    /// The first mip level of the texture lump `lump` through this palette.
-    ///
-    /// Implements WAD-8.1 and WAD-8.2.
-    ///
-    /// # Errors
-    ///
-    /// [`TextureError::Truncated`] when the lump ends before its header or its first level.
-    pub fn decode_miptex(&self, lump: &[u8]) -> Result<DecodedTexture, TextureError> {
-        let header = MipTexHeader::parse(lump).map_err(|_| TextureError::Truncated {
-            needed: WAD_MIPTEX_HEADER_SIZE,
-            len: lump.len(),
-        })?;
-        let area = usize::try_from(header.width)
-            .ok()
-            .zip(usize::try_from(header.height).ok())
-            .and_then(|(w, h)| w.checked_mul(h));
-        let start = usize::try_from(header.offsets[0]).ok();
-        let end = start.zip(area).and_then(|(s, a)| s.checked_add(a));
-        let (Some(start), Some(end)) = (start, end) else {
-            return Err(TextureError::Truncated {
-                needed: usize::MAX,
-                len: lump.len(),
-            });
-        };
-        let Some(pixels) = lump.get(start..end) else {
-            return Err(TextureError::Truncated {
-                needed: end,
-                len: lump.len(),
-            });
-        };
-        let name = header.name.split(|&b| b == 0).next().unwrap_or_default();
-        self.decode_pixels(name, header.width, header.height, pixels)
-    }
-
-    /// The pixels `pixels` of a texture named `name`, `width` by `height`, through this
-    /// palette: what [`Palette::decode_miptex`] does once it has the first level, for a
-    /// texture a BSP holds.
-    ///
-    /// Implements WAD-8.1 to WAD-8.3.
-    ///
-    /// # Errors
-    ///
-    /// [`TextureError::Size`] for a width or height of 0 or past [`WAD_DECODE_MAX_SIDE`], and
-    /// [`TextureError::Truncated`] for fewer than `width * height` pixels.
-    pub fn decode_pixels(
-        &self,
-        name: &[u8],
-        width: u32,
-        height: u32,
-        pixels: &[u8],
-    ) -> Result<DecodedTexture, TextureError> {
-        if width == 0 || height == 0 || width > WAD_DECODE_MAX_SIDE || height > WAD_DECODE_MAX_SIDE
-        {
-            return Err(TextureError::Size { width, height });
-        }
-        let area = usize::try_from(width)
-            .ok()
-            .zip(usize::try_from(height).ok())
-            .and_then(|(w, h)| w.checked_mul(h))
-            .unwrap_or(usize::MAX);
-        let Some(pixels) = pixels.get(..area) else {
-            return Err(TextureError::Truncated {
-                needed: area,
-                len: pixels.len(),
-            });
-        };
-        let fence = TextureKind::of(name) == Some(TextureKind::Fence);
-        let mut rgba = Vec::with_capacity(pixels.len().saturating_mul(RGBA));
-        for &index in pixels {
-            let [r, g, b] = self.colour(PaletteIndex(index));
-            let alpha = if fence && index == WAD_TRANSPARENT {
-                0
-            } else {
-                u8::MAX
-            };
-            rgba.extend_from_slice(&[r, g, b, alpha]);
-        }
-        Ok(DecodedTexture {
-            width,
-            height,
-            rgba,
-        })
-    }
-
-    /// The palette a WAD3 texture carries after its mip levels: a 16-bit colour count, then
-    /// that many red, green and blue triples, the colours past the count or past the bytes
-    /// black (WAD3-3.3, WAD-8.4).
-    #[must_use]
-    pub fn from_wad3(bytes: &[u8]) -> Self {
-        let count = bytes
-            .get(..2)
-            .and_then(|b| b.try_into().ok())
-            .map_or(0, |b: [u8; 2]| usize::from(u16::from_le_bytes(b)));
-        let triples = bytes.get(2..).unwrap_or_default();
-        let (chunks, _) = triples.as_chunks::<RGB>();
-        let mut colours = [[0_u8; RGB]; COLOURS];
-        for (colour, chunk) in colours.iter_mut().zip(chunks.iter().take(count)) {
-            *colour = *chunk;
-        }
-        Self(colours)
-    }
 }
 
 #[cfg(test)]

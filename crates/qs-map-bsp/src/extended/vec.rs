@@ -96,6 +96,23 @@ impl Plane {
             dist: -self.dist,
         }
     }
+
+    /// The point where it meets `p2` and `p3`, `GetIntersection` (QBSP-15.19); `None` when the
+    /// three normals' triple product is exactly 0.
+    pub(crate) fn intersection(self, p2: Self, p3: Self) -> Option<Vec3> {
+        let denom = dot(self.normal, cross(p2.normal, p3.normal));
+        if denom == 0.0 {
+            return None;
+        }
+        let sum = sub(
+            sub(
+                scale(cross(p2.normal, p3.normal), self.dist),
+                scale(cross(p3.normal, self.normal), -p2.dist),
+            ),
+            scale(cross(self.normal, p2.normal), -p3.dist),
+        );
+        Some(sum.map(|c| c / denom))
+    }
 }
 
 /// A plane's type, `plane_type_t`: axial along x, y or z, or nearest to one of them
@@ -133,25 +150,6 @@ pub(crate) enum Facing {
     AsGiven,
     /// Turned to face its axis's positive side.
     Positive,
-}
-
-impl Plane {
-    /// The point where it meets `p2` and `p3`, `GetIntersection` (QBSP-15.19); `None` when the
-    /// three normals' triple product is exactly 0.
-    pub(crate) fn intersection(self, p2: Self, p3: Self) -> Option<Vec3> {
-        let denom = dot(self.normal, cross(p2.normal, p3.normal));
-        if denom == 0.0 {
-            return None;
-        }
-        let sum = sub(
-            sub(
-                scale(cross(p2.normal, p3.normal), self.dist),
-                scale(cross(p3.normal, self.normal), -p2.dist),
-            ),
-            scale(cross(self.normal, p2.normal), -p3.dist),
-        );
-        Some(sum.map(|c| c / denom))
-    }
 }
 
 /// The axial types, each with its unit normal.

@@ -188,6 +188,12 @@ impl Trace {
         // error here is unreachable. Fall back to an empty change set rather than panic.
         Changes::new(globals, fields).unwrap_or_default()
     }
+
+    /// The field slots each edict has (for callers inspecting the trace shape).
+    #[must_use]
+    pub const fn entityfields(&self) -> usize {
+        self.entityfields
+    }
 }
 
 /// A snapshot of the fields of every edict in use (TRACE-3.4): edicts 0 to num_edicts - 1.
@@ -244,13 +250,5 @@ impl Observer for Trace {
             error.statement,
             error.message().into_bytes(),
         );
-    }
-}
-
-impl Trace {
-    /// The field slots each edict has (for callers inspecting the trace shape).
-    #[must_use]
-    pub const fn entityfields(&self) -> usize {
-        self.entityfields
     }
 }

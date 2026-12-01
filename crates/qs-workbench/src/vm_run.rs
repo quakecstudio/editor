@@ -100,78 +100,81 @@ const SEED: u32 = 1;
 /// The components of a vector: its slots (`ev_vector` takes three).
 const VECTOR_SLOTS: usize = 3;
 
-/// Runs `params.function` in the program `bytes`, read from `progs`.
-///
-/// # Errors
-///
-/// [`VmRunError`] when the program does not read, the function or a global or field is not
-/// there, or a value is not of its type. A run error in the call is not an error: it is
-/// answered in [`VmRun::error`] with what changed before it.
-pub fn run(progs: PathBuf, bytes: &[u8], params: &VmRunParams) -> Result<VmRun, VmRunError> {
-    let program = Progs::read(bytes).map_err(|e| VmRunError::Progs(e.to_string()))?;
-    let function = (0..program.functions().len())
-        .find(|&n| {
-            program
-                .functions()
-                .get(n)
-                .and_then(|f| program.string(f.s_name))
-                == Some(params.function.as_bytes())
-        })
-        .and_then(|n| i32::try_from(n).ok())
-        .ok_or_else(|| VmRunError::NoFunction(params.function.clone()))?;
-    let mut machine = Machine::new(&program, 1).map_err(|e| VmRunError::Machine(e.to_string()))?;
-    let mut builtins = MockBuiltins::with_engine(MockEngine::new("vm_run", 0, SEED));
-    for (name, value) in &params.globals {
-        let (slot, etype) = named_def(&program, program.global_defs().iter(), name)
-            .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;
-        for (i, part) in slots(etype, value, name)?.into_iter().enumerate() {
-            let at = i32::try_from(slot.saturating_add(i)).map_err(|_| bad_slot(name))?;
-            machine.set_global(at, part).map_err(|_| bad_slot(name))?;
-        }
-    }
-    if !params.self_fields.is_empty() {
-        let edict = machine
-            .edicts_mut()
-            .alloc(0.0)
-            .map_err(|e| VmRunError::Machine(e.to_string()))?;
-        for (name, value) in &params.self_fields {
-            let (slot, etype) = named_def(&program, program.field_defs().iter(), name)
-                .ok_or_else(|| VmRunError::Bad(format!("no field is named {name}")))?;
+impl VmRunParams {
+    /// Runs `params.function` in the program `bytes`, read from `progs`.
+    ///
+    /// # Errors
+    ///
+    /// [`VmRunError`] when the program does not read, the function or a global or field is not
+    /// there, or a value is not of its type. A run error in the call is not an error: it is
+    /// answered in [`VmRun::error`] with what changed before it.
+    pub fn run(&self, progs: PathBuf, bytes: &[u8]) -> Result<VmRun, VmRunError> {
+        let program = Progs::read(bytes).map_err(|e| VmRunError::Progs(e.to_string()))?;
+        let function = (0..program.functions().len())
+            .find(|&n| {
+                program
+                    .functions()
+                    .get(n)
+                    .and_then(|f| program.string(f.s_name))
+                    == Some(self.function.as_bytes())
+            })
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| VmRunError::NoFunction(self.function.clone()))?;
+        let mut machine =
+            Machine::new(&program, 1).map_err(|e| VmRunError::Machine(e.to_string()))?;
+        let mut builtins = MockBuiltins::with_engine(MockEngine::new("vm_run", 0, SEED));
+        for (name, value) in &self.globals {
+            let (slot, etype) = named_def(&program, program.global_defs().iter(), name)
+                .ok_or_else(|| VmRunError::Bad(format!("no global is named {name}")))?;
             for (i, part) in slots(etype, value, name)?.into_iter().enumerate() {
-                machine
-                    .edicts_mut()
-                    .set_field(edict, slot.saturating_add(i), part)
-                    .map_err(|_| bad_slot(name))?;
+                let at = i32::try_from(slot.saturating_add(i)).map_err(|_| bad_slot(name))?;
+                machine.set_global(at, part).map_err(|_| bad_slot(name))?;
             }
         }
-        let entity = machine
-            .edicts()
-            .edict_num(i32::try_from(edict.index()).unwrap_or(0))
-            .map_err(|e| VmRunError::Machine(e.to_string()))?;
-        let (self_slot, _) = named_def(&program, program.global_defs().iter(), "self")
-            .ok_or_else(|| VmRunError::Bad("the program has no self".to_owned()))?;
-        let at = i32::try_from(self_slot).map_err(|_| bad_slot("self"))?;
-        machine
-            .set_global(at, Slot::from(entity))
-            .map_err(|_| bad_slot("self"))?;
+        if !self.self_fields.is_empty() {
+            let edict = machine
+                .edicts_mut()
+                .alloc(0.0)
+                .map_err(|e| VmRunError::Machine(e.to_string()))?;
+            for (name, value) in &self.self_fields {
+                let (slot, etype) = named_def(&program, program.field_defs().iter(), name)
+                    .ok_or_else(|| VmRunError::Bad(format!("no field is named {name}")))?;
+                for (i, part) in slots(etype, value, name)?.into_iter().enumerate() {
+                    machine
+                        .edicts_mut()
+                        .set_field(edict, slot.saturating_add(i), part)
+                        .map_err(|_| bad_slot(name))?;
+                }
+            }
+            let entity = machine
+                .edicts()
+                .edict_num(i32::try_from(edict.index()).unwrap_or(0))
+                .map_err(|e| VmRunError::Machine(e.to_string()))?;
+            let (self_slot, _) = named_def(&program, program.global_defs().iter(), "self")
+                .ok_or_else(|| VmRunError::Bad("the program has no self".to_owned()))?;
+            let at = i32::try_from(self_slot).map_err(|_| bad_slot("self"))?;
+            machine
+                .set_global(at, Slot::from(entity))
+                .map_err(|_| bad_slot("self"))?;
+        }
+        let before = read_state(&program, &Raw::new(&machine, &builtins));
+        let error = machine
+            .execute_program(
+                &program,
+                ServerState::Active,
+                &mut builtins,
+                &mut NoObserver,
+                function,
+            )
+            .err()
+            .map(|e| e.to_string());
+        let after = read_state(&program, &Raw::new(&machine, &builtins));
+        Ok(VmRun {
+            progs,
+            error,
+            changes: VmChange::between(&before, &after),
+        })
     }
-    let before = read_state(&program, &Raw::new(&machine, &builtins));
-    let error = machine
-        .execute_program(
-            &program,
-            ServerState::Active,
-            &mut builtins,
-            &mut NoObserver,
-            function,
-        )
-        .err()
-        .map(|e| e.to_string());
-    let after = read_state(&program, &Raw::new(&machine, &builtins));
-    Ok(VmRun {
-        progs,
-        error,
-        changes: VmChange::between(&before, &after),
-    })
 }
 
 /// `vm.run`: builds the open project and calls one function of its first program.
@@ -194,11 +197,7 @@ impl<C: HasWorkbench + 'static> Command<C> for VmRunCommand {
             .ok_or(VmRunError::NothingBuilt)?;
         let bytes = std::fs::read(&built.output)
             .map_err(|e| VmRunError::Progs(format!("{}: {e}", built.output.display())))?;
-        Ok(Outcome::outside_history(run(
-            built.output,
-            &bytes,
-            &params,
-        )?))
+        Ok(Outcome::outside_history(params.run(built.output, &bytes)?))
     }
 }
 

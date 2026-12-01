@@ -343,7 +343,7 @@ pub(crate) fn preprocess(
         .with_include_dirs(&input.include_dirs)
         .with_defines(&input.defines)
         .with_working_dir(&input.dir);
-    let (mut pass, prelude) = run(&mut pp, files, input);
+    let (mut pass, prelude) = files.run(&mut pp, input);
     // FTEF-14.72: the command line's `-Fautoproto` sets `autoprototype` before the first pass.
     let flagged = dialect.has_fteqcc_extensions()
         && input
@@ -359,7 +359,7 @@ pub(crate) fn preprocess(
         return pass;
     }
     pp.restart();
-    let (mut again, _) = run(&mut pp, files, input);
+    let (mut again, _) = files.run(&mut pp, input);
     again.autoproto = true;
     again.first = pass.files;
     again.first_diagnostics = pass.diagnostics;
@@ -367,195 +367,193 @@ pub(crate) fn preprocess(
     again
 }
 
-/// One pass over the prelude and the compiled files, and the setting of the last `#pragma
-/// autoproto` of the prelude, which holds before the first compiled file (FTEF-12.18).
-fn run<L: Loader>(
-    pp: &mut Preprocessor<L>,
-    files: &Files<'_>,
-    input: &ModuleInput,
-) -> (Preprocessed, Option<bool>) {
-    let mut out = Preprocessed::default();
-    let mut pragma = None;
-    let listed = input
-        .prelude
-        .iter()
-        .map(|id| (id, false))
-        .chain(input.compiled.iter().map(|id| (id, true)));
-    for (id, compiled) in listed {
-        let read = match files.paths.get(id) {
-            Some(path) => {
-                // FTEF-14.75: the preprocessor is given the file's name where the input has one.
-                // PRJ-4.10: the prelude is the module's source, read as `QCC_main` reads it.
-                let output = match (input.names.get(id), compiled) {
-                    (Some(name), true) => pp.preprocess_file_named(path, name.as_bytes()),
-                    (Some(name), false) => pp.preprocess_source_named(path, name.as_bytes()),
-                    (None, true) => pp.preprocess_file(path),
-                    (None, false) => pp.preprocess_source(path),
-                };
-                output.map_err(|err| format!("{}: {err}", path.display()))
-            }
-            None => Err(format!("file {} has no path", id.index())),
-        };
-        let output = match read {
-            Ok(output) => output,
-            Err(err) => {
-                // QCD-5.2: a listed file that cannot be read (QC-23.5).
-                let location = Location {
-                    file: *id,
-                    span: Span::new(0, 0),
-                };
-                out.diagnostics.push(FileDiagnostic::new(
-                    Code::E0402,
-                    location,
-                    format!("Error opening {err}"),
-                ));
-                if compiled {
-                    out.files.push(Rendered::default());
+impl Files<'_> {
+    /// One pass over the prelude and the compiled files, and the setting of the last `#pragma
+    /// autoproto` of the prelude, which holds before the first compiled file (FTEF-12.18).
+    fn run<L: Loader>(
+        &self,
+        pp: &mut Preprocessor<L>,
+        input: &ModuleInput,
+    ) -> (Preprocessed, Option<bool>) {
+        let mut out = Preprocessed::default();
+        let mut pragma = None;
+        let listed = input
+            .prelude
+            .iter()
+            .map(|id| (id, false))
+            .chain(input.compiled.iter().map(|id| (id, true)));
+        for (id, compiled) in listed {
+            let read = match self.paths.get(id) {
+                Some(path) => {
+                    // FTEF-14.75: the preprocessor is given the file's name where the input has one.
+                    // PRJ-4.10: the prelude is the module's source, read as `QCC_main` reads it.
+                    let output = match (input.names.get(id), compiled) {
+                        (Some(name), true) => pp.preprocess_file_named(path, name.as_bytes()),
+                        (Some(name), false) => pp.preprocess_source_named(path, name.as_bytes()),
+                        (None, true) => pp.preprocess_file(path),
+                        (None, false) => pp.preprocess_source(path),
+                    };
+                    output.map_err(|err| format!("{}: {err}", path.display()))
+                }
+                None => Err(format!("file {} has no path", id.index())),
+            };
+            let output = match read {
+                Ok(output) => output,
+                Err(err) => {
+                    // QCD-5.2: a listed file that cannot be read (QC-23.5).
+                    let location = Location {
+                        file: *id,
+                        span: Span::new(0, 0),
+                    };
+                    out.diagnostics.push(FileDiagnostic::new(
+                        Code::E0402,
+                        location,
+                        format!("Error opening {err}"),
+                    ));
+                    if compiled {
+                        out.files.push(Rendered::default());
+                    }
+                    continue;
+                }
+            };
+            if !compiled {
+                if let Some(&(_, on, _)) = output.autoproto.last() {
+                    pragma = Some(on);
                 }
                 continue;
             }
-        };
-        if !compiled {
-            if let Some(&(_, on, _)) = output.autoproto.last() {
-                pragma = Some(on);
+            for d in output.diagnostics {
+                let Some(location) = self.source_location(pp, d.span) else {
+                    continue;
+                };
+                out.diagnostics
+                    .push(FileDiagnostic::new(d.code, location, d.message));
             }
-            continue;
-        }
-        for d in output.diagnostics {
-            let Some(location) = source_location(pp, files, d.span) else {
-                continue;
+            let mut rendered = self.render(pp, &output.tokens);
+            let offset_of = |rendered: &Rendered, token: usize| {
+                rendered
+                    .starts
+                    .get(token)
+                    .copied()
+                    .unwrap_or(rendered.text.len())
             };
-            out.diagnostics
-                .push(FileDiagnostic::new(d.code, location, d.message));
+            rendered.flags = output
+                .flags
+                .iter()
+                .map(|&(token, flags)| (offset_of(&rendered, token), flags))
+                .collect();
+            rendered.warnings = output
+                .warnings
+                .iter()
+                .map(|&(token, settings)| (offset_of(&rendered, token), settings))
+                .collect();
+            rendered.targets = output
+                .targets
+                .iter()
+                .map(|&(token, target)| (offset_of(&rendered, token), target))
+                .collect();
+            rendered.keywords = output
+                .keywords
+                .iter()
+                .map(|&(token, edit)| (offset_of(&rendered, token), edit))
+                .collect();
+            rendered.pragmas = output
+                .autoproto
+                .iter()
+                .map(|&(token, on, _)| (offset_of(&rendered, token), on))
+                .collect();
+            rendered.places = output
+                .places
+                .iter()
+                .map(|(token, name, delta)| {
+                    let name = String::from_utf8_lossy(name).into_owned();
+                    (offset_of(&rendered, *token), name, *delta)
+                })
+                .collect();
+            out.files.push(rendered);
         }
-        let mut rendered = render(pp, files, &output.tokens);
-        let offset_of = |rendered: &Rendered, token: usize| {
-            rendered
-                .starts
-                .get(token)
-                .copied()
-                .unwrap_or(rendered.text.len())
-        };
-        rendered.flags = output
-            .flags
-            .iter()
-            .map(|&(token, flags)| (offset_of(&rendered, token), flags))
-            .collect();
-        rendered.warnings = output
-            .warnings
-            .iter()
-            .map(|&(token, settings)| (offset_of(&rendered, token), settings))
-            .collect();
-        rendered.targets = output
-            .targets
-            .iter()
-            .map(|&(token, target)| (offset_of(&rendered, token), target))
-            .collect();
-        rendered.keywords = output
-            .keywords
-            .iter()
-            .map(|&(token, edit)| (offset_of(&rendered, token), edit))
-            .collect();
-        rendered.pragmas = output
-            .autoproto
-            .iter()
-            .map(|&(token, on, _)| (offset_of(&rendered, token), on))
-            .collect();
-        rendered.places = output
-            .places
-            .iter()
-            .map(|(token, name, delta)| {
-                let name = String::from_utf8_lossy(name).into_owned();
-                (offset_of(&rendered, *token), name, *delta)
-            })
-            .collect();
-        out.files.push(rendered);
+        out.target = pp.target();
+        (out, pragma)
     }
-    out.target = pp.target();
-    (out, pragma)
-}
 
-/// The database location of a preprocessor span: the database file with the same path, and the
-/// bytes of it the span's text came from (FTEF-14.64).
-fn source_location<L: Loader>(
-    pp: &Preprocessor<L>,
-    files: &Files<'_>,
-    span: FileSpan,
-) -> Option<Location> {
-    let source = pp.sources().file(span.file)?;
-    let file = *files.ids.get(&source.path)?;
-    Some(Location {
-        file,
-        span: source.file_span(span.span),
-    })
-}
+    /// The database location of a preprocessor span: the database file with the same path, and the
+    /// bytes of it the span's text came from (FTEF-14.64).
+    fn source_location<L: Loader>(&self, pp: &Preprocessor<L>, span: FileSpan) -> Option<Location> {
+        let source = pp.sources().file(span.file)?;
+        let file = *self.ids.get(&source.path)?;
+        Some(Location {
+            file,
+            span: source.file_span(span.span),
+        })
+    }
 
-/// Renders a preprocessed file as text: each token's own bytes (a resolved frame reference
-/// as its number), a line break wherever the token's origin moves to another line, and a
-/// space otherwise. A token that starts its line indented stays indented, since the parser's
-/// recovery treats a token in column 0 as the start of a top-level declaration (QCD-1.4).
-fn render<L: Loader>(pp: &Preprocessor<L>, files: &Files<'_>, tokens: &[PpToken]) -> Rendered {
-    let mut out = Rendered::default();
-    let mut last_line = None;
-    let mut last: Option<&PpToken> = None;
-    // The database file of the last token's source, which the next token nearly always shares:
-    // looking each token's file up by its whole path was a fifth of a recompile (#966).
-    let mut known: Option<(qc_preproc::FileId, Option<FileId>)> = None;
-    for token in tokens {
-        let origin = pp.origin(token);
-        let line = pp.sources().line(origin);
-        if line != last_line {
-            if !out.text.is_empty() {
-                out.text.push(b'\n');
-            }
-            let file = pp.sources().file(origin.file);
-            let indented = file
-                .and_then(|f| origin.span.start.checked_sub(1).and_then(|i| f.text.get(i)))
-                .is_some_and(|b| *b != b'\n');
-            if indented {
+    /// Renders a preprocessed file as text: each token's own bytes (a resolved frame reference
+    /// as its number), a line break wherever the token's origin moves to another line, and a
+    /// space otherwise. A token that starts its line indented stays indented, since the parser's
+    /// recovery treats a token in column 0 as the start of a top-level declaration (QCD-1.4).
+    fn render<L: Loader>(&self, pp: &Preprocessor<L>, tokens: &[PpToken]) -> Rendered {
+        let mut out = Rendered::default();
+        let mut last_line = None;
+        let mut last: Option<&PpToken> = None;
+        // The database file of the last token's source, which the next token nearly always shares:
+        // looking each token's file up by its whole path was a fifth of a recompile (#966).
+        let mut known: Option<(qc_preproc::FileId, Option<FileId>)> = None;
+        for token in tokens {
+            let origin = pp.origin(token);
+            let line = pp.sources().line(origin);
+            if line != last_line {
+                if !out.text.is_empty() {
+                    out.text.push(b'\n');
+                }
+                let file = pp.sources().file(origin.file);
+                let indented = file
+                    .and_then(|f| origin.span.start.checked_sub(1).and_then(|i| f.text.get(i)))
+                    .is_some_and(|b| *b != b'\n');
+                if indented {
+                    out.text.push(b' ');
+                }
+            } else if !last.is_some_and(|last| adjacent(pp, last, token)) {
                 out.text.push(b' ');
             }
-        } else if !last.is_some_and(|last| adjacent(pp, last, token)) {
-            out.text.push(b' ');
-        }
-        last_line = line;
-        if last.is_some_and(|last| unjoined_strings(last, token)) {
-            out.seams.push(out.text.len());
-        }
-        last = Some(token);
-        out.starts.push(out.text.len());
-        let file = match known {
-            Some((id, file)) if id == origin.file => file,
-            _ => {
-                let file = pp
-                    .sources()
-                    .file(origin.file)
-                    .and_then(|source| files.ids.get(&source.path).copied());
-                known = Some((origin.file, file));
-                file
+            last_line = line;
+            if last.is_some_and(|last| unjoined_strings(last, token)) {
+                out.seams.push(out.text.len());
             }
-        };
-        if let (Some(file), Some(source)) = (file, pp.sources().file(origin.file)) {
-            let location = Location {
-                file,
-                span: source.file_span(origin.span),
+            last = Some(token);
+            out.starts.push(out.text.len());
+            let file = match known {
+                Some((id, file)) if id == origin.file => file,
+                _ => {
+                    let file = pp
+                        .sources()
+                        .file(origin.file)
+                        .and_then(|source| self.ids.get(&source.path).copied());
+                    known = Some((origin.file, file));
+                    file
+                }
             };
-            out.origins.origins.push((out.text.len(), location));
-        }
-        let own = token
-            .spelling
-            .as_deref()
-            .map(str::as_bytes)
-            .or_else(|| pp.sources().text(token.span))
-            .unwrap_or_default();
-        match token.kind {
-            TokenKind::Float(value) if own.first() == Some(&b'$') => {
-                out.text.extend_from_slice(value.to_string().as_bytes());
+            if let (Some(file), Some(source)) = (file, pp.sources().file(origin.file)) {
+                let location = Location {
+                    file,
+                    span: source.file_span(origin.span),
+                };
+                out.origins.origins.push((out.text.len(), location));
             }
-            _ => out.text.extend_from_slice(own),
+            let own = token
+                .spelling
+                .as_deref()
+                .map(str::as_bytes)
+                .or_else(|| pp.sources().text(token.span))
+                .unwrap_or_default();
+            match token.kind {
+                TokenKind::Float(value) if own.first() == Some(&b'$') => {
+                    out.text.extend_from_slice(value.to_string().as_bytes());
+                }
+                _ => out.text.extend_from_slice(own),
+            }
         }
+        out
     }
-    out
 }
 
 /// Whether `last` and `next` are strings that `QCC_PR_LexString` does not read into one: it

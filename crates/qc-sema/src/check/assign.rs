@@ -29,7 +29,7 @@ use crate::check::truth::{Test, is_truth};
 use crate::check::{Constness, Fold, Reference, Sym, Value, ValueUse};
 use crate::ir;
 
-use crate::lower::{Qualifier, declares};
+use crate::lower::Qualifier;
 use crate::ty::{SimpleType, Type};
 use crate::{VECTOR_WORDS, VECTOR_WORDS_FLOAT};
 
@@ -1110,7 +1110,7 @@ impl Checker<'_> {
             if declarator
                 .syntax()
                 .parent()
-                .is_some_and(|decl| declares(&decl, &Qualifier::Const))
+                .is_some_and(|decl| Qualifier::Const.declares(&decl))
             {
                 self.constant_local(local);
                 return Ok(());
@@ -1730,7 +1730,7 @@ impl Checker<'_> {
         let constant = declarator
             .syntax()
             .parent()
-            .is_some_and(|decl| declares(&decl, &Qualifier::Const));
+            .is_some_and(|decl| Qualifier::Const.declares(&decl));
         // Its words are its value at compile time, which the code generator writes.
         if constant {
             self.constant_local(local);
@@ -2263,9 +2263,7 @@ impl Checker<'_> {
         let by_size = self.copied_by_size(ty);
         self.store_or_refuse(by_size, ty, span)
     }
-}
 
-impl Checker<'_> {
     /// FTEF-32.4: a local's initialiser, `QCC_PR_ParseDefs`'s store to the new local: the value
     /// read and converted to the local's type, its cast reported here for an expression the
     /// resolver's initialiser check does not read (a literal, `_()`, a name, a cast of a
@@ -2297,7 +2295,7 @@ impl Checker<'_> {
         let is_static = declarator
             .syntax()
             .parent()
-            .is_some_and(|decl| declares(&decl, &Qualifier::Static));
+            .is_some_and(|decl| Qualifier::Static.declares(&decl));
         match local {
             Some(local) if is_static => {
                 let at = self.next_made();

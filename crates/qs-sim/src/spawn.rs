@@ -238,6 +238,77 @@ impl<'a> Parser<'a> {
         }
         Token::Word(token)
     }
+
+    /// Reads one entity's `{ ... }` block, applies its keys and decides whether to spawn it, id's
+    /// `ED_ParseEdict` (EDICT-8.2, EDICT-8.5).
+    ///
+    /// The opening `{` has been read by [`load_from_file`]. `classname` is read from the pairs and
+    /// its function looked up after the keys are applied, as id does.
+    fn parse_edict<H: SpawnHost>(
+        &mut self,
+        host: &mut H,
+        edict: EdictNumber,
+    ) -> Result<(Parsed, Vec<u8>), SpawnError> {
+        let (classname, _init) = self.parse_pairs(host, edict)?;
+        // EDICT-8.5: no classname, or a classname that names no function, frees the entity.
+        let Some(classname) = classname else {
+            return Ok((Parsed::NoSpawn, Vec::new()));
+        };
+        let parsed = match host.find_function(&classname) {
+            Some(function) => Parsed::Spawn(function),
+            None => Parsed::NoSpawn,
+        };
+        Ok((parsed, classname))
+    }
+
+    /// `ED_ParseEdict` for a saved game's edict (PHYS-10.5): its keys applied to `edict`, after
+    /// the opening `{`; whether any pair was read, id's `init`, without which the edict is free.
+    ///
+    /// # Errors
+    ///
+    /// As [`load_from_file`]'s parse errors.
+    pub(crate) fn parse_saved_edict<H: SpawnHost>(
+        &mut self,
+        host: &mut H,
+        edict: EdictNumber,
+    ) -> Result<bool, SpawnError> {
+        self.parse_pairs(host, edict).map(|(_, init)| init)
+    }
+
+    /// Every `"key" "value"` pair up to the closing `}`, applied to `edict`: the `classname`
+    /// read, and whether any pair was, id's `init`, set once a value is read (EDICT-8.2).
+    fn parse_pairs<H: SpawnHost>(
+        &mut self,
+        host: &mut H,
+        edict: EdictNumber,
+    ) -> Result<(Option<Vec<u8>>, bool), SpawnError> {
+        let mut classname: Option<Vec<u8>> = None;
+        let mut init = false;
+        loop {
+            // parse the key
+            let keyname = match self.next_token() {
+                Token::Word(word) if word == b"}" => break,
+                Token::Word(word) => word,
+                Token::End => return Err(SpawnError::EofInEntity),
+            };
+
+            // parse the value
+            let value = match self.next_token() {
+                Token::Word(word) if word == b"}" => return Err(SpawnError::BraceWithoutData),
+                Token::Word(word) => word,
+                Token::End => return Err(SpawnError::EofInEntity),
+            };
+            init = true;
+
+            // Remember the classname (after the trailing-space trim) for the spawn-function lookup.
+            if trim_trailing_spaces(&keyname) == b"classname" {
+                classname = Some(qc_edict::ed_new_string(&value));
+            }
+
+            apply_key(host, edict, &keyname, &value)?;
+        }
+        Ok((classname, init))
+    }
 }
 
 /// The engine operations `ED_LoadFromFile`, `ED_ParseEdict` and `ED_ParseEpair` need
@@ -442,28 +513,6 @@ enum Parsed {
     NoSpawn,
 }
 
-/// Reads one entity's `{ ... }` block, applies its keys and decides whether to spawn it, id's
-/// `ED_ParseEdict` (EDICT-8.2, EDICT-8.5).
-///
-/// The opening `{` has been read by [`load_from_file`]. `classname` is read from the pairs and
-/// its function looked up after the keys are applied, as id does.
-fn parse_edict<H: SpawnHost>(
-    host: &mut H,
-    parser: &mut Parser<'_>,
-    edict: EdictNumber,
-) -> Result<(Parsed, Vec<u8>), SpawnError> {
-    let (classname, _init) = parse_pairs(host, parser, edict)?;
-    // EDICT-8.5: no classname, or a classname that names no function, frees the entity.
-    let Some(classname) = classname else {
-        return Ok((Parsed::NoSpawn, Vec::new()));
-    };
-    let parsed = match host.find_function(&classname) {
-        Some(function) => Parsed::Spawn(function),
-        None => Parsed::NoSpawn,
-    };
-    Ok((parsed, classname))
-}
-
 /// One entity of the lump as [`load_from_file`] left it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedEntity {
@@ -507,55 +556,6 @@ impl SpawnCounts {
             secrets: self.secrets - before.secrets,
         }
     }
-}
-
-/// `ED_ParseEdict` for a saved game's edict (PHYS-10.5): its keys applied to `edict`, after
-/// the opening `{`; whether any pair was read, id's `init`, without which the edict is free.
-///
-/// # Errors
-///
-/// As [`load_from_file`]'s parse errors.
-pub(crate) fn parse_saved_edict<H: SpawnHost>(
-    host: &mut H,
-    parser: &mut Parser<'_>,
-    edict: EdictNumber,
-) -> Result<bool, SpawnError> {
-    parse_pairs(host, parser, edict).map(|(_, init)| init)
-}
-
-/// Every `"key" "value"` pair up to the closing `}`, applied to `edict`: the `classname`
-/// read, and whether any pair was, id's `init`, set once a value is read (EDICT-8.2).
-fn parse_pairs<H: SpawnHost>(
-    host: &mut H,
-    parser: &mut Parser<'_>,
-    edict: EdictNumber,
-) -> Result<(Option<Vec<u8>>, bool), SpawnError> {
-    let mut classname: Option<Vec<u8>> = None;
-    let mut init = false;
-    loop {
-        // parse the key
-        let keyname = match parser.next_token() {
-            Token::Word(word) if word == b"}" => break,
-            Token::Word(word) => word,
-            Token::End => return Err(SpawnError::EofInEntity),
-        };
-
-        // parse the value
-        let value = match parser.next_token() {
-            Token::Word(word) if word == b"}" => return Err(SpawnError::BraceWithoutData),
-            Token::Word(word) => word,
-            Token::End => return Err(SpawnError::EofInEntity),
-        };
-        init = true;
-
-        // Remember the classname (after the trailing-space trim) for the spawn-function lookup.
-        if trim_trailing_spaces(&keyname) == b"classname" {
-            classname = Some(qc_edict::ed_new_string(&value));
-        }
-
-        apply_key(host, edict, &keyname, &value)?;
-    }
-    Ok((classname, init))
 }
 
 /// `key` with its trailing spaces removed (EDICT-8.2).
@@ -654,8 +654,7 @@ pub fn load_from_file<H: SpawnHost>(
         let edict = host.allocate(place).map_err(LoadError::Spawn)?;
         place = EdictPlace::Allocated;
 
-        let (parsed, classname) =
-            parse_edict(host, &mut parser, edict).map_err(LoadError::Spawn)?;
+        let (parsed, classname) = parser.parse_edict(host, edict).map_err(LoadError::Spawn)?;
 
         // EDICT-8.4: remove the things a setting excludes, after the keys are applied.
         match parsed {

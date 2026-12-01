@@ -183,7 +183,7 @@ impl AliasModel {
         let header = &mdl.header;
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
         let height = usize::try_from(header.skinheight).unwrap_or(0);
-        let (images, texels, skins) = skin_images(bytes, &mdl, palette, (width, height));
+        let (images, texels, skins) = palette.skin_images(bytes, &mdl, (width, height));
         let mut poses = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
@@ -496,68 +496,70 @@ fn translation(colors: i32) -> [u8; PALETTE_SIZE] {
     table
 }
 
-/// Each skin image, its 8-bit texels and each skin's four slots (REND-4.1, REND-4.2).
-fn skin_images(
-    bytes: &[u8],
-    mdl: &Mdl<'_>,
-    palette: &Palette,
-    (width, height): (usize, usize),
-) -> (Vec<Image>, Vec<Vec<u8>>, Vec<[usize; SKIN_SLOTS]>) {
-    let size = width.saturating_mul(height);
-    let filled = palette.filled_colour();
-    // A copy of the file from the first skin's type on: `Mod_FloodFillSkin` fills the
-    // pixels after it, `skin`, before every skin it uploads.
-    let mut data = bytes.get(MDL_HEADER_SIZE..).unwrap_or_default().to_vec();
-    let first = 4..4_usize.saturating_add(size);
-    let mut images = Vec::new();
-    let mut texels = Vec::new();
-    let mut skins = Vec::new();
-    let mut at = 0_usize;
-    let mut upload = |data: &mut Vec<u8>, from: usize| -> Option<usize> {
-        if let Some(skin) = data.get_mut(first.clone()) {
-            flood_fill_skin(skin, (width, height), filled);
-        }
-        let pixels = data.get(from..from.checked_add(size)?)?;
-        texels.push(pixels.to_vec());
-        images.push(Image {
-            width: u32::try_from(width).ok()?,
-            height: u32::try_from(height).ok()?,
-            rgba: pixels.iter().flat_map(|&p| palette.rgba(p)).collect(),
-        });
-        Some(images.len().saturating_sub(1))
-    };
-    for _ in &mdl.skins {
-        let Some(kind) = word(&data, at) else { break };
-        let pixels = at.saturating_add(4);
-        if kind == 0 {
-            let image = upload(&mut data, pixels).unwrap_or(0);
-            skins.push([image; SKIN_SLOTS]);
-            at = pixels.saturating_add(size);
-        } else {
-            let count = word(&data, pixels).and_then(|n| usize::try_from(n).ok());
-            let count = count.unwrap_or(0);
-            let mut from = pixels
-                .saturating_add(4)
-                .saturating_add(count.saturating_mul(4));
-            let mut slots = [None; SKIN_SLOTS];
-            for j in 0..count {
-                if let Some(slot) = slots.get_mut(j & (SKIN_SLOTS - 1)) {
-                    *slot = upload(&mut data, from);
-                }
-                from = from.saturating_add(size);
+impl Palette {
+    /// Each skin image, its 8-bit texels and each skin's four slots (REND-4.1, REND-4.2).
+    fn skin_images(
+        &self,
+        bytes: &[u8],
+        mdl: &Mdl<'_>,
+        (width, height): (usize, usize),
+    ) -> (Vec<Image>, Vec<Vec<u8>>, Vec<[usize; SKIN_SLOTS]>) {
+        let size = width.saturating_mul(height);
+        let filled = self.filled_colour();
+        // A copy of the file from the first skin's type on: `Mod_FloodFillSkin` fills the
+        // pixels after it, `skin`, before every skin it uploads.
+        let mut data = bytes.get(MDL_HEADER_SIZE..).unwrap_or_default().to_vec();
+        let first = 4..4_usize.saturating_add(size);
+        let mut images = Vec::new();
+        let mut texels = Vec::new();
+        let mut skins = Vec::new();
+        let mut at = 0_usize;
+        let mut upload = |data: &mut Vec<u8>, from: usize| -> Option<usize> {
+            if let Some(skin) = data.get_mut(first.clone()) {
+                flood_fill_skin(skin, (width, height), filled);
             }
-            // "for (; j < 4; j++) gl_texturenum[i][j&3] = gl_texturenum[i][j - k]"
-            for j in count..SKIN_SLOTS {
-                let earlier = j.checked_sub(count).and_then(|k| slots.get(k)).copied();
-                if let (Some(slot), Some(value)) = (slots.get_mut(j), earlier) {
-                    *slot = value;
+            let pixels = data.get(from..from.checked_add(size)?)?;
+            texels.push(pixels.to_vec());
+            images.push(Image {
+                width: u32::try_from(width).ok()?,
+                height: u32::try_from(height).ok()?,
+                rgba: pixels.iter().flat_map(|&p| self.rgba(p)).collect(),
+            });
+            Some(images.len().saturating_sub(1))
+        };
+        for _ in &mdl.skins {
+            let Some(kind) = word(&data, at) else { break };
+            let pixels = at.saturating_add(4);
+            if kind == 0 {
+                let image = upload(&mut data, pixels).unwrap_or(0);
+                skins.push([image; SKIN_SLOTS]);
+                at = pixels.saturating_add(size);
+            } else {
+                let count = word(&data, pixels).and_then(|n| usize::try_from(n).ok());
+                let count = count.unwrap_or(0);
+                let mut from = pixels
+                    .saturating_add(4)
+                    .saturating_add(count.saturating_mul(4));
+                let mut slots = [None; SKIN_SLOTS];
+                for j in 0..count {
+                    if let Some(slot) = slots.get_mut(j & (SKIN_SLOTS - 1)) {
+                        *slot = upload(&mut data, from);
+                    }
+                    from = from.saturating_add(size);
                 }
+                // "for (; j < 4; j++) gl_texturenum[i][j&3] = gl_texturenum[i][j - k]"
+                for j in count..SKIN_SLOTS {
+                    let earlier = j.checked_sub(count).and_then(|k| slots.get(k)).copied();
+                    if let (Some(slot), Some(value)) = (slots.get_mut(j), earlier) {
+                        *slot = value;
+                    }
+                }
+                skins.push(slots.map(|s| s.unwrap_or(0)));
+                at = from;
             }
-            skins.push(slots.map(|s| s.unwrap_or(0)));
-            at = from;
         }
+        (images, texels, skins)
     }
-    (images, texels, skins)
 }
 
 /// `Mod_FloodFillSkin`: the background, the region of `skin`'s first pixel's colour joined to

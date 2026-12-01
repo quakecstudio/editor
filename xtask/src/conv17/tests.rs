@@ -128,9 +128,10 @@ fn the_baseline_only_shrinks() {
     };
 }
 
-// CONV-17: a free function whose first parameter is a type its crate defines is found, by value
-// or by reference; one on a foreign or primitive type or an alias, a method and an associated
-// function are not
+// CONV-17: a free function whose first parameter is a type its crate defines, by value or by
+// reference, or whose later parameter is a reference to one, is found; a later one by value (a
+// mode), one on a foreign or primitive type, an alias, a name the file imports from another
+// crate or a path from one, a method and an associated function are not
 #[test]
 fn free_functions_on_a_crate_type_are_found() {
     let lib = "pub struct Map; pub enum Kind { A } pub type Alias = Map;\n\
@@ -140,7 +141,10 @@ fn free_functions_on_a_crate_type_are_found() {
         fn grow(map: &mut Map) {}\n\
         fn aliased(map: &Alias) {}\n\
         fn deep(d: &inner::Deep) {}\n\
-        fn foreign(text: &str, map: &Map) {}\n\
+        fn later(text: &str, map: &Map) {}\n\
+        fn mode(text: &str, kind: Kind) {}\n\
+        fn pathed(text: &str, map: &other::Map) {}\n\
+        mod imported { use other::Map; fn shadowed(text: &str, map: &Map) {} }\n\
         fn none() {}\n\
         impl Map { fn method(&self) {} fn new(other: &Map) -> Self { Map } }\n";
     let root = workspace("free", lib, "pub fn fine() {}\n");
@@ -150,7 +154,31 @@ fn free_functions_on_a_crate_type_are_found() {
         .map(|(_, _, item)| item)
         .collect();
     // `aliased` takes an alias, which may name a foreign type that takes no method.
-    assert_eq!(found, ["deep", "grow", "kind_name", "size"]);
+    assert_eq!(found, ["deep", "grow", "kind_name", "later", "size"]);
+}
+
+// CONV-17: a second inherent impl of one type in one module is found, by the type and its
+// generic arguments with each lifetime as one; a block under an attribute, a trait impl, an impl
+// of the same type with other arguments and one in another module are not
+#[test]
+fn split_impls_are_found() {
+    let lib = "pub struct Map; pub struct Wrap<T>(T); pub struct View<'a>(&'a u8);\n\
+        impl Map { fn a(&self) {} }\n\
+        impl Map { fn b(&self) {} }\n\
+        #[cfg(unix)] impl Map { fn c(&self) {} }\n\
+        impl Clone for Map { fn clone(&self) -> Self { Map } }\n\
+        impl<T> Wrap<T> { fn d(&self) {} }\n\
+        impl Wrap<u8> { fn e(&self) {} }\n\
+        impl<'a> View<'a> { fn f(&self) {} }\n\
+        impl View<'_> { fn g(&self) {} }\n\
+        mod inner { impl super::Map { fn h(&self) {} } }\n";
+    let root = workspace("split", lib, "pub fn fine() {}\n");
+    let found: Vec<String> = items(&root)
+        .into_iter()
+        .filter(|(rule, _, _)| *rule == Rule::SplitImpl)
+        .map(|(_, _, item)| item)
+        .collect();
+    assert_eq!(found, ["Map", "View"]);
 }
 
 // CONV-17: a visible field or a visible function's parameter named as an ID and typed as a raw

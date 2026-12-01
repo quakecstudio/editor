@@ -22,7 +22,6 @@ use crate::lower::{
     ArrayDim, ExternBase, LiteralValue, Qualifier, RawAggregate, RawDecl, RawParamInfo,
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
-use crate::resolve::init::string_of_chars;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Facts, Fatal, FileDiagnostic, Holder, Init, MAX_TYPEDEF_DEPTH,
     MISDECLARED_BUILTINS, Origin, Pending, Redeclaration, Resolver, Special, TypeCheck,
@@ -844,7 +843,7 @@ impl<'a> Resolver<'a> {
             let value = decl
                 .value
                 .as_ref()
-                .filter(|value| !string_of_chars(self.array_of(decl), &decl.ty, value));
+                .filter(|value| !decl.ty.string_of_chars(self.array_of(decl), value));
             self.check_value(file, &decl.name, &decl.ty, value, Holder::Global)
         };
         // FTE-22.6: a value FTEQCC found no constant is not compared with the first.

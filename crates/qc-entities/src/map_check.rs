@@ -201,9 +201,7 @@ impl EntitySchema {
         }
         schema
     }
-}
 
-impl EntitySchema {
     /// Adds another module's fields, functions and classes, the first module's kept on a clash.
     pub fn extend(&mut self, other: Self) {
         for (name, value) in other.fields {

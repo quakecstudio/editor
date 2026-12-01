@@ -147,6 +147,104 @@ impl Palette {
             0
         }
     }
+
+    /// The texture `texture`'s first mip level through `palette` (REND-1.8).
+    fn image(&self, texture: &qs_bsp::Texture<'_>) -> Image {
+        let pixels = texture.mip(0).unwrap_or_default();
+        Image {
+            width: texture.width.max(1),
+            height: texture.height.max(1),
+            rgba: if pixels.is_empty() {
+                vec![0, 0, 0, 255]
+            } else {
+                pixels.iter().flat_map(|&p| self.rgba(p)).collect()
+            },
+        }
+    }
+
+    /// REND-13.4: `texture`'s first mip level split by [`fullbright_split`].
+    fn texture_split(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
+        self.fullbright_split(texture.mip(0)?, (texture.width, texture.height))
+    }
+
+    /// REND-13.4: the 8-bit `pixels` of a `width` by `height` image split as QuakeSpasm loads a
+    /// texture or skin with fullbrights, through `TexMgr_LoadPalette`'s two palettes: its own
+    /// texels with "224-255 ... black" (`d_8to24table_nobright`), and its glow with "0-223 ...
+    /// black" (`d_8to24table_fbright`); `None` when no texel is 224 or above
+    /// (`Mod_CheckFullbrights`).
+    pub(crate) fn fullbright_split(
+        &self,
+        pixels: &[u8],
+        (width, height): (u32, u32),
+    ) -> Option<[Image; 2]> {
+        if !pixels.iter().any(|&p| p >= FULLBRIGHT_FIRST) {
+            return None;
+        }
+        let black = [0, 0, 0, CHANNEL_MAX];
+        let mut lit = Vec::with_capacity(pixels.len().saturating_mul(RGBA_BYTES));
+        let mut glow = Vec::with_capacity(pixels.len().saturating_mul(RGBA_BYTES));
+        for &p in pixels {
+            if p >= FULLBRIGHT_FIRST {
+                lit.extend(black);
+                glow.extend(self.rgba(p));
+            } else {
+                lit.extend(self.rgba(p));
+                glow.extend(black);
+            }
+        }
+        let layer = |rgba| Image {
+            width: width.max(1),
+            height: height.max(1),
+            rgba,
+        };
+        Some([layer(lit), layer(glow)])
+    }
+
+    /// REND-2.3: the sky's solid layer, its texture's right half, and its alpha layer, the left
+    /// half with colour 0 transparent and coloured as the solid layer's average, so filtering
+    /// draws no dark fringe at a cloud's edge (`R_InitSky`); `None` when it is not 256 by 128.
+    fn sky_layers(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
+        let pixels = texture.mip(0)?;
+        if (texture.width, texture.height) != (256, 128) {
+            return None;
+        }
+        let row = |i: usize| {
+            pixels
+                .get(i.checked_mul(2 * SKY_LAYER)?..)
+                .map(|r| r.iter().take(2 * SKY_LAYER))
+        };
+        let mut solid = Vec::with_capacity(SKY_LAYER * SKY_LAYER * 4);
+        let mut sums = [0_u32; 3];
+        for i in 0..SKY_LAYER {
+            for &p in row(i)?.skip(SKY_LAYER) {
+                let rgba = self.rgba(p);
+                for (sum, &c) in sums.iter_mut().zip(&rgba) {
+                    *sum = sum.saturating_add(u32::from(c));
+                }
+                solid.extend(rgba);
+            }
+        }
+        let count = u32::try_from(SKY_LAYER * SKY_LAYER).ok()?;
+        let [r, g, b] =
+            sums.map(|s| u8::try_from(s.checked_div(count).unwrap_or(0)).unwrap_or(u8::MAX));
+        let mut alpha = Vec::with_capacity(SKY_LAYER * SKY_LAYER * 4);
+        for i in 0..SKY_LAYER {
+            for &p in row(i)?.take(SKY_LAYER) {
+                if p == 0 {
+                    alpha.extend([r, g, b, 0]);
+                } else {
+                    alpha.extend(self.rgba(p));
+                }
+            }
+        }
+        let side = u32::try_from(SKY_LAYER).ok()?;
+        let layer = |rgba| Image {
+            width: side,
+            height: side,
+            rgba,
+        };
+        Some([layer(solid), layer(alpha)])
+    }
 }
 
 /// An RGBA image, rows top to bottom.
@@ -624,7 +722,7 @@ impl<'p> MeshBuilder<'p> {
             let regular =
                 surfaces.get(slot) == Some(&Surface::Lit) && extras.palette(slot).is_none();
             let split = (self.look.fullbrights() && regular)
-                .then(|| texture_split(texture, self.palette))
+                .then(|| self.palette.texture_split(texture))
                 .flatten();
             match split {
                 Some([lit, glow]) => {
@@ -632,7 +730,7 @@ impl<'p> MeshBuilder<'p> {
                     self.glows.push(Some(glow));
                 }
                 None => {
-                    self.textures.push(image(texture, palette_of(slot)));
+                    self.textures.push((palette_of(slot)).image(texture));
                     self.glows.push(None);
                 }
             }
@@ -643,7 +741,7 @@ impl<'p> MeshBuilder<'p> {
             .extend(bsp.textures.iter().zip(&surfaces).enumerate().map(
                 |(slot, (texture, &surface))| {
                     (surface == Surface::Sky)
-                        .then(|| sky_layers(texture.as_ref()?, palette_of(slot)))
+                        .then(|| (palette_of(slot)).sky_layers(texture.as_ref()?))
                         .flatten()
                 },
             ));
@@ -1394,109 +1492,11 @@ fn face_light(face: &Face, bsp: &Bsp<'_>, lit: Option<&Lit<'_>>) -> FaceLight {
     }
 }
 
-/// The texture `texture`'s first mip level through `palette` (REND-1.8).
-fn image(texture: &qs_bsp::Texture<'_>, palette: &Palette) -> Image {
-    let pixels = texture.mip(0).unwrap_or_default();
-    Image {
-        width: texture.width.max(1),
-        height: texture.height.max(1),
-        rgba: if pixels.is_empty() {
-            vec![0, 0, 0, 255]
-        } else {
-            pixels.iter().flat_map(|&p| palette.rgba(p)).collect()
-        },
-    }
-}
-
 /// The first fullbright index: "`if (*pixels++ > 223)`" (`Mod_CheckFullbrights`, REND-13.4).
 const FULLBRIGHT_FIRST: u8 = 224;
 
-/// REND-13.4: `texture`'s first mip level split by [`fullbright_split`].
-fn texture_split(texture: &qs_bsp::Texture<'_>, palette: &Palette) -> Option<[Image; 2]> {
-    fullbright_split(texture.mip(0)?, (texture.width, texture.height), palette)
-}
-
-/// REND-13.4: the 8-bit `pixels` of a `width` by `height` image split as QuakeSpasm loads a
-/// texture or skin with fullbrights, through `TexMgr_LoadPalette`'s two palettes: its own
-/// texels with "224-255 ... black" (`d_8to24table_nobright`), and its glow with "0-223 ...
-/// black" (`d_8to24table_fbright`); `None` when no texel is 224 or above
-/// (`Mod_CheckFullbrights`).
-pub(crate) fn fullbright_split(
-    pixels: &[u8],
-    (width, height): (u32, u32),
-    palette: &Palette,
-) -> Option<[Image; 2]> {
-    if !pixels.iter().any(|&p| p >= FULLBRIGHT_FIRST) {
-        return None;
-    }
-    let black = [0, 0, 0, CHANNEL_MAX];
-    let mut lit = Vec::with_capacity(pixels.len().saturating_mul(RGBA_BYTES));
-    let mut glow = Vec::with_capacity(pixels.len().saturating_mul(RGBA_BYTES));
-    for &p in pixels {
-        if p >= FULLBRIGHT_FIRST {
-            lit.extend(black);
-            glow.extend(palette.rgba(p));
-        } else {
-            lit.extend(palette.rgba(p));
-            glow.extend(black);
-        }
-    }
-    let layer = |rgba| Image {
-        width: width.max(1),
-        height: height.max(1),
-        rgba,
-    };
-    Some([layer(lit), layer(glow)])
-}
-
 /// The side of a sky layer, `R_InitSky`'s 128 by 128.
 const SKY_LAYER: usize = 128;
-
-/// REND-2.3: the sky's solid layer, its texture's right half, and its alpha layer, the left
-/// half with colour 0 transparent and coloured as the solid layer's average, so filtering
-/// draws no dark fringe at a cloud's edge (`R_InitSky`); `None` when it is not 256 by 128.
-fn sky_layers(texture: &qs_bsp::Texture<'_>, palette: &Palette) -> Option<[Image; 2]> {
-    let pixels = texture.mip(0)?;
-    if (texture.width, texture.height) != (256, 128) {
-        return None;
-    }
-    let row = |i: usize| {
-        pixels
-            .get(i.checked_mul(2 * SKY_LAYER)?..)
-            .map(|r| r.iter().take(2 * SKY_LAYER))
-    };
-    let mut solid = Vec::with_capacity(SKY_LAYER * SKY_LAYER * 4);
-    let mut sums = [0_u32; 3];
-    for i in 0..SKY_LAYER {
-        for &p in row(i)?.skip(SKY_LAYER) {
-            let rgba = palette.rgba(p);
-            for (sum, &c) in sums.iter_mut().zip(&rgba) {
-                *sum = sum.saturating_add(u32::from(c));
-            }
-            solid.extend(rgba);
-        }
-    }
-    let count = u32::try_from(SKY_LAYER * SKY_LAYER).ok()?;
-    let [r, g, b] =
-        sums.map(|s| u8::try_from(s.checked_div(count).unwrap_or(0)).unwrap_or(u8::MAX));
-    let mut alpha = Vec::with_capacity(SKY_LAYER * SKY_LAYER * 4);
-    for i in 0..SKY_LAYER {
-        for &p in row(i)?.take(SKY_LAYER) {
-            if p == 0 {
-                alpha.extend([r, g, b, 0]);
-            } else {
-                alpha.extend(palette.rgba(p));
-            }
-        }
-    }
-    let side = u32::try_from(SKY_LAYER).ok()?;
-    let layer = |rgba| Image {
-        width: side,
-        height: side,
-        rgba,
-    };
-    Some([layer(solid), layer(alpha)])
-}
 
 /// The texture `base` is drawn as at `time` seconds (REND-2.1): its frame for
 /// `(int)(time*10) % anim_total`, following `next` from the base through `animations`.

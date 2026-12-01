@@ -170,6 +170,36 @@ impl Triangle {
         }
         Some(t / size)
     }
+
+    /// For each axis `dir` does not move along, the side of the plane through `origin`
+    /// across that axis the triangle lies wholly on; none where it spans it.
+    fn sides_of(&self, origin: Vec3, dir: Vec3) -> [Option<Side>; AXES] {
+        let (v1, v2) = (sub(self.v0, self.e1), add(self.v0, self.e2));
+        let mut out = [None; AXES];
+        for (axis, slot) in out.iter_mut().enumerate() {
+            let (Some(&d), Some(&o), Some(&a), Some(&b), Some(&c)) = (
+                dir.get(axis),
+                origin.get(axis),
+                self.v0.get(axis),
+                v1.get(axis),
+                v2.get(axis),
+            ) else {
+                continue;
+            };
+            if d.abs() >= NEARLY_IN_PLANE {
+                continue;
+            }
+            let (above, below) = (o <= a.min(b).min(c), o >= a.max(b).max(c));
+            *slot = match (above, below) {
+                (true, _) if d == 0.0 => Some(Side::High),
+                (_, true) if d == 0.0 => Some(Side::Low),
+                (true, _) => Some(if d > 0.0 { Side::Ahead } else { Side::Behind }),
+                (_, true) => Some(if d < 0.0 { Side::Ahead } else { Side::Behind }),
+                _ => None,
+            };
+        }
+        out
+    }
 }
 
 /// The even cuts of an axis a node's split is chosen from.
@@ -228,38 +258,6 @@ const NEARLY_IN_PLANE: f32 = 1e-6;
 
 /// How near two hits are for them to be of one surface.
 const SAME_DISTANCE: f32 = 0.01;
-
-impl Triangle {
-    /// For each axis `dir` does not move along, the side of the plane through `origin`
-    /// across that axis the triangle lies wholly on; none where it spans it.
-    fn sides_of(&self, origin: Vec3, dir: Vec3) -> [Option<Side>; AXES] {
-        let (v1, v2) = (sub(self.v0, self.e1), add(self.v0, self.e2));
-        let mut out = [None; AXES];
-        for (axis, slot) in out.iter_mut().enumerate() {
-            let (Some(&d), Some(&o), Some(&a), Some(&b), Some(&c)) = (
-                dir.get(axis),
-                origin.get(axis),
-                self.v0.get(axis),
-                v1.get(axis),
-                v2.get(axis),
-            ) else {
-                continue;
-            };
-            if d.abs() >= NEARLY_IN_PLANE {
-                continue;
-            }
-            let (above, below) = (o <= a.min(b).min(c), o >= a.max(b).max(c));
-            *slot = match (above, below) {
-                (true, _) if d == 0.0 => Some(Side::High),
-                (_, true) if d == 0.0 => Some(Side::Low),
-                (true, _) => Some(if d > 0.0 { Side::Ahead } else { Side::Behind }),
-                (_, true) => Some(if d < 0.0 { Side::Ahead } else { Side::Behind }),
-                _ => None,
-            };
-        }
-        out
-    }
-}
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -570,179 +568,13 @@ impl Rays {
         }
         rays
     }
-}
 
-impl Tree {
-    /// The node over `pending`, and those under it, after the nodes there are; its triangles
-    /// go after those there are, in the order of the leaves. The triangles are parted, the
-    /// part with the largest box first, until the node has its [`WIDTH`] boxes or no part can
-    /// be parted further; a part larger than a leaf then gets a node of its own.
-    fn build(&mut self, pending: Vec<(Vec3, Triangle)>) {
-        let at = self.nodes.len();
-        self.nodes.push(Node::EMPTY);
-        let mut open = vec![Group::of(pending)];
-        let mut leaves: Vec<Group> = Vec::new();
-        while open.len().saturating_add(leaves.len()) < WIDTH {
-            let largest = open
-                .iter()
-                .enumerate()
-                .max_by(|a, b| {
-                    let (a, b) = (a.1.bounds.half_surface(), b.1.bounds.half_surface());
-                    a.total_cmp(&b)
-                })
-                .map(|(index, _)| index);
-            let Some(largest) = largest else {
-                break;
-            };
-            match open.swap_remove(largest).parted() {
-                Ok(halves) => open.extend(halves),
-                Err(whole) => leaves.push(whole),
-            }
-        }
-        let mut node = Node::EMPTY;
-        for (slot, group) in leaves
-            .into_iter()
-            .map(Err)
-            .chain(open.into_iter().map(Ok))
-            .enumerate()
-        {
-            let (bounds, child) = match group {
-                Ok(group) if group.pending.len() > LEAF_TRIANGLES => {
-                    let under = self.nodes.len();
-                    self.build(group.pending);
-                    (group.bounds, Child::Node(under))
-                }
-                Ok(group) | Err(group) => {
-                    let first = self.triangles.len();
-                    let count = group.pending.len();
-                    self.triangles
-                        .extend(group.pending.into_iter().map(|(_, triangle)| triangle));
-                    (group.bounds, Child::Leaf { first, count })
-                }
-            };
-            node.put(slot, bounds, child);
-        }
-        if let Some(slot) = self.nodes.get_mut(at) {
-            *slot = node;
-        }
-    }
-
-    /// The triangles the ray from `origin` along `dir` hits before `far`, nearest box first
-    /// where it can tell, each given to `visit` with how far along; `visit` gives the new
-    /// `far`, and stops the walk with none.
-    fn walk(
-        &self,
-        (origin, dir): (Vec3, Vec3),
-        mut far: f32,
-        stack: &mut Stack,
-        mut visit: impl FnMut(&Triangle, f32) -> Option<f32>,
-    ) {
-        let inverse = dir.map(|c| 1.0 / c);
-        stack.clear();
-        if !self.nodes.is_empty() {
-            stack.push((Child::Node(0), 0.0));
-        }
-        while let Some((child, entry)) = stack.pop() {
-            // A hit since the box was put by may be nearer than the box.
-            if entry > far {
-                continue;
-            }
-            match child {
-                Child::Empty => {}
-                Child::Node(at) => {
-                    let Some(node) = self.nodes.get(at) else {
-                        continue;
-                    };
-                    // The nearest of the boxes first: what stops the ray is likelier there,
-                    // and a nearer hit lets the farther boxes be passed over.
-                    let mut nearest = (f32::INFINITY, stack.len());
-                    for (under, entry) in
-                        node.children.iter().zip(node.entered(origin, inverse, far))
-                    {
-                        if entry.is_finite() {
-                            if entry < nearest.0 {
-                                nearest = (entry, stack.len());
-                            }
-                            stack.push((*under, entry));
-                        }
-                    }
-                    if let Some(top) = stack.len().checked_sub(1)
-                        && nearest.1 < top
-                    {
-                        stack.swap(nearest.1, top);
-                    }
-                }
-                Child::Leaf { first, count } => {
-                    let triangles = self
-                        .triangles
-                        .get(first..first.saturating_add(count))
-                        .unwrap_or_default();
-                    for triangle in triangles {
-                        if let Some(t) = triangle.hit(origin, dir, far) {
-                            match visit(triangle, t) {
-                                Some(nearer) => far = nearer,
-                                None => return,
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// How much wider than a face's samples the space swept toward a sun is taken, so that sky a
-/// ray only touches is within it.
-const SWEPT_MARGIN: f32 = 0.05;
-
-impl Tree {
-    /// Whether a leaf's box is met by the box `bounds` moved along `dir` as far as `far`:
-    /// when none is, no ray along `dir` from a point of `bounds` meets a triangle of the
-    /// tree. The box of the samples is taken as a point at its middle, and each of the
-    /// tree's boxes as wider by half of it.
-    fn is_swept_into(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
-        let middle = scale(add(bounds.mins, bounds.maxs), HALF);
-        let half = sub(bounds.maxs, middle).map(|c| c + SWEPT_MARGIN);
-        let inverse = dir.map(|c| 1.0 / c);
-        stack.clear();
-        if !self.nodes.is_empty() {
-            stack.push((Child::Node(0), 0.0));
-        }
-        while let Some((child, _)) = stack.pop() {
-            let Child::Node(at) = child else {
-                continue;
-            };
-            let Some(node) = self.nodes.get(at) else {
-                continue;
-            };
-            for (under, entry) in node
-                .children
-                .iter()
-                .zip(node.widened(half).entered(middle, inverse, far))
-            {
-                if !entry.is_finite() {
-                    continue;
-                }
-                match under {
-                    Child::Leaf { .. } => return true,
-                    Child::Node(_) => stack.push((*under, entry)),
-                    Child::Empty => {}
-                }
-            }
-        }
-        false
-    }
-}
-
-impl Rays {
     /// Whether a ray along the unit `dir` from some point of `bounds` may reach sky within
     /// `far`; when not, [`Rays::sees_sky`] finds none for any of them.
     pub(crate) fn may_see_sky(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
         self.sky.is_swept_into(bounds, dir, far, stack)
     }
-}
 
-impl Rays {
     /// Whether `caster` stops the ray `asker` sent, hit at `point`; what the ray passes
     /// through instead is added to `passed` (`Embree_FilterFuncN`, LIGHT-11.4 to LIGHT-11.7).
     fn stops(
@@ -1040,6 +872,166 @@ impl Rays {
         }
     }
 }
+
+impl Tree {
+    /// The node over `pending`, and those under it, after the nodes there are; its triangles
+    /// go after those there are, in the order of the leaves. The triangles are parted, the
+    /// part with the largest box first, until the node has its [`WIDTH`] boxes or no part can
+    /// be parted further; a part larger than a leaf then gets a node of its own.
+    fn build(&mut self, pending: Vec<(Vec3, Triangle)>) {
+        let at = self.nodes.len();
+        self.nodes.push(Node::EMPTY);
+        let mut open = vec![Group::of(pending)];
+        let mut leaves: Vec<Group> = Vec::new();
+        while open.len().saturating_add(leaves.len()) < WIDTH {
+            let largest = open
+                .iter()
+                .enumerate()
+                .max_by(|a, b| {
+                    let (a, b) = (a.1.bounds.half_surface(), b.1.bounds.half_surface());
+                    a.total_cmp(&b)
+                })
+                .map(|(index, _)| index);
+            let Some(largest) = largest else {
+                break;
+            };
+            match open.swap_remove(largest).parted() {
+                Ok(halves) => open.extend(halves),
+                Err(whole) => leaves.push(whole),
+            }
+        }
+        let mut node = Node::EMPTY;
+        for (slot, group) in leaves
+            .into_iter()
+            .map(Err)
+            .chain(open.into_iter().map(Ok))
+            .enumerate()
+        {
+            let (bounds, child) = match group {
+                Ok(group) if group.pending.len() > LEAF_TRIANGLES => {
+                    let under = self.nodes.len();
+                    self.build(group.pending);
+                    (group.bounds, Child::Node(under))
+                }
+                Ok(group) | Err(group) => {
+                    let first = self.triangles.len();
+                    let count = group.pending.len();
+                    self.triangles
+                        .extend(group.pending.into_iter().map(|(_, triangle)| triangle));
+                    (group.bounds, Child::Leaf { first, count })
+                }
+            };
+            node.put(slot, bounds, child);
+        }
+        if let Some(slot) = self.nodes.get_mut(at) {
+            *slot = node;
+        }
+    }
+
+    /// The triangles the ray from `origin` along `dir` hits before `far`, nearest box first
+    /// where it can tell, each given to `visit` with how far along; `visit` gives the new
+    /// `far`, and stops the walk with none.
+    fn walk(
+        &self,
+        (origin, dir): (Vec3, Vec3),
+        mut far: f32,
+        stack: &mut Stack,
+        mut visit: impl FnMut(&Triangle, f32) -> Option<f32>,
+    ) {
+        let inverse = dir.map(|c| 1.0 / c);
+        stack.clear();
+        if !self.nodes.is_empty() {
+            stack.push((Child::Node(0), 0.0));
+        }
+        while let Some((child, entry)) = stack.pop() {
+            // A hit since the box was put by may be nearer than the box.
+            if entry > far {
+                continue;
+            }
+            match child {
+                Child::Empty => {}
+                Child::Node(at) => {
+                    let Some(node) = self.nodes.get(at) else {
+                        continue;
+                    };
+                    // The nearest of the boxes first: what stops the ray is likelier there,
+                    // and a nearer hit lets the farther boxes be passed over.
+                    let mut nearest = (f32::INFINITY, stack.len());
+                    for (under, entry) in
+                        node.children.iter().zip(node.entered(origin, inverse, far))
+                    {
+                        if entry.is_finite() {
+                            if entry < nearest.0 {
+                                nearest = (entry, stack.len());
+                            }
+                            stack.push((*under, entry));
+                        }
+                    }
+                    if let Some(top) = stack.len().checked_sub(1)
+                        && nearest.1 < top
+                    {
+                        stack.swap(nearest.1, top);
+                    }
+                }
+                Child::Leaf { first, count } => {
+                    let triangles = self
+                        .triangles
+                        .get(first..first.saturating_add(count))
+                        .unwrap_or_default();
+                    for triangle in triangles {
+                        if let Some(t) = triangle.hit(origin, dir, far) {
+                            match visit(triangle, t) {
+                                Some(nearer) => far = nearer,
+                                None => return,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a leaf's box is met by the box `bounds` moved along `dir` as far as `far`:
+    /// when none is, no ray along `dir` from a point of `bounds` meets a triangle of the
+    /// tree. The box of the samples is taken as a point at its middle, and each of the
+    /// tree's boxes as wider by half of it.
+    fn is_swept_into(&self, bounds: Aabb, dir: Vec3, far: f32, stack: &mut Stack) -> bool {
+        let middle = scale(add(bounds.mins, bounds.maxs), HALF);
+        let half = sub(bounds.maxs, middle).map(|c| c + SWEPT_MARGIN);
+        let inverse = dir.map(|c| 1.0 / c);
+        stack.clear();
+        if !self.nodes.is_empty() {
+            stack.push((Child::Node(0), 0.0));
+        }
+        while let Some((child, _)) = stack.pop() {
+            let Child::Node(at) = child else {
+                continue;
+            };
+            let Some(node) = self.nodes.get(at) else {
+                continue;
+            };
+            for (under, entry) in node
+                .children
+                .iter()
+                .zip(node.widened(half).entered(middle, inverse, far))
+            {
+                if !entry.is_finite() {
+                    continue;
+                }
+                match under {
+                    Child::Leaf { .. } => return true,
+                    Child::Node(_) => stack.push((*under, entry)),
+                    Child::Empty => {}
+                }
+            }
+        }
+        false
+    }
+}
+
+/// How much wider than a face's samples the space swept toward a sun is taken, so that sky a
+/// ray only touches is within it.
+const SWEPT_MARGIN: f32 = 0.05;
 
 /// What the triangles that did not stop a ray add to it, of those no farther than `nearest`,
 /// the farther over the nearer.

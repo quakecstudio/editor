@@ -412,6 +412,24 @@ impl MapDocument {
             }
         }
     }
+
+    /// The issues of textures the map's faces use that no WAD of `sources` holds.
+    fn texture_issues(&self, sources: &TextureSources) -> Vec<MapIssue> {
+        sources
+            .listing(self)
+            .textures
+            .into_iter()
+            .filter(|texture| texture.origin == TextureOrigin::Missing)
+            .map(|texture| MapIssue {
+                line: 0,
+                message: format!("no WAD of the map holds the texture {}", texture.name),
+                entity: None,
+                brush: None,
+                fix: None,
+                point: None,
+            })
+            .collect()
+    }
 }
 
 /// The message of a brush with no volume.
@@ -461,26 +479,6 @@ fn entity_issues(places: &[LinePlace], problems: Vec<EntityProblem>) -> Vec<MapI
             }
         })
         .collect()
-}
-
-impl MapDocument {
-    /// The issues of textures the map's faces use that no WAD of `sources` holds.
-    fn texture_issues(&self, sources: &TextureSources) -> Vec<MapIssue> {
-        sources
-            .listing(self)
-            .textures
-            .into_iter()
-            .filter(|texture| texture.origin == TextureOrigin::Missing)
-            .map(|texture| MapIssue {
-                line: 0,
-                message: format!("no WAD of the map holds the texture {}", texture.name),
-                entity: None,
-                brush: None,
-                fix: None,
-                point: None,
-            })
-            .collect()
-    }
 }
 
 /// `map.issues`.

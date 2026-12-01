@@ -269,9 +269,7 @@ impl EdictStore {
         self.maxclients = snapshot.maxclients;
         self.events.clone_from(&snapshot.events);
     }
-}
 
-impl EdictStore {
     /// A fresh store for a map, id's `SV_SpawnServer` after `PR_LoadProgs` (EDICT-1.8).
     ///
     /// Allocates all [`LIMIT_MAX_EDICTS`] edicts zero-filled and in use, and sets `num_edicts`

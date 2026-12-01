@@ -326,6 +326,99 @@ impl MenuSettings {
             lookstrafe: setting("lookstrafe"),
         }
     }
+
+    /// `M_AdjustSliders (dir)` at the options' item `cursor` (MENU-7.4): `misc/menu3.wav`, then
+    /// the item's setting moved or turned over.
+    fn adjust(&self, cursor: usize, dir: i32, events: &mut Vec<MenuEvent>) {
+        events.push(MenuEvent::Sound("misc/menu3.wav"));
+        let mut set = |name: &'static str, value: f32| events.push(MenuEvent::Set { name, value });
+        match cursor {
+            ROW_SCREEN_SIZE => set(
+                "viewsize",
+                step(
+                    self.viewsize,
+                    dir,
+                    VIEWSIZE_STEP,
+                    VIEWSIZE_MIN,
+                    VIEWSIZE_MAX,
+                ),
+            ),
+            ROW_BRIGHTNESS => set(
+                "gamma",
+                step(self.gamma, dir.saturating_neg(), GAMMA_STEP, GAMMA_MIN, 1.0),
+            ),
+            ROW_MOUSE_SPEED => set(
+                "sensitivity",
+                step(
+                    self.sensitivity,
+                    dir,
+                    SENSITIVITY_STEP,
+                    SENSITIVITY_MIN,
+                    SENSITIVITY_MAX,
+                ),
+            ),
+            ROW_MUSIC_VOLUME => set(
+                "bgmvolume",
+                step(self.bgmvolume, dir, VOLUME_STEP, 0.0, 1.0),
+            ),
+            ROW_SOUND_VOLUME => set("volume", step(self.volume, dir, VOLUME_STEP, 0.0, 1.0)),
+            ROW_ALWAYS_RUN => {
+                let speed = if self.forwardspeed > WALK_SPEED {
+                    WALK_SPEED
+                } else {
+                    RUN_SPEED
+                };
+                set("cl_forwardspeed", speed);
+                set("cl_backspeed", speed);
+            }
+            ROW_INVERT_MOUSE => set("m_pitch", -self.m_pitch),
+            ROW_LOOKSPRING => set("lookspring", not(self.lookspring)),
+            ROW_LOOKSTRAFE => set("lookstrafe", not(self.lookstrafe)),
+            _ => {}
+        }
+    }
+
+    /// `M_Options_Draw` (MENU-7.3): the plaque and title, the labels, the five sliders and the
+    /// four checkboxes at x 220, and the blinking cursor at x 200.
+    fn draw_options(&self, out: &mut Vec<Placed>, at: usize, frame: &MenuFrame) {
+        pic(out, "gfx/qplaque.lmp", Some(PLAQUE_X), TITLE_Y);
+        pic(out, "gfx/p_option.lmp", None, TITLE_Y);
+        let mut y = MENU_TOP;
+        for label in OPTIONS_LABELS {
+            Ink::Red.print(out, OPTIONS_LABEL_X, y, label.as_bytes());
+            y = y.saturating_add(CHAR_SIZE);
+        }
+        let v = |value: f32| f64::from(value);
+        let span = |low: f32, high: f32| v(high) - v(low);
+        let sliders = [
+            (
+                ROW_SCREEN_SIZE,
+                (v(self.viewsize) - v(VIEWSIZE_MIN)) / span(VIEWSIZE_MIN, VIEWSIZE_MAX),
+            ),
+            (ROW_BRIGHTNESS, (1.0 - v(self.gamma)) / span(GAMMA_MIN, 1.0)),
+            (
+                ROW_MOUSE_SPEED,
+                (v(self.sensitivity) - v(SENSITIVITY_MIN)) / span(SENSITIVITY_MIN, SENSITIVITY_MAX),
+            ),
+            (ROW_MUSIC_VOLUME, v(self.bgmvolume)),
+            (ROW_SOUND_VOLUME, v(self.volume)),
+        ];
+        for (row, range) in sliders {
+            slider(out, row_y(row), range);
+        }
+        // `M_DrawCheckbox (220, y, on)`: `on` or `off` in red.
+        let checkboxes = [
+            (ROW_ALWAYS_RUN, self.forwardspeed > WALK_SPEED),
+            (ROW_INVERT_MOUSE, self.m_pitch < 0.0),
+            (ROW_LOOKSPRING, self.lookspring != 0.0),
+            (ROW_LOOKSTRAFE, self.lookstrafe != 0.0),
+        ];
+        for (row, on) in checkboxes {
+            let text: &[u8] = if on { b"on" } else { b"off" };
+            Ink::Red.print(out, OPTIONS_VALUE_X, row_y(row), text);
+        }
+        line_cursor(out, OPTIONS_CURSOR_X, at, frame.realtime);
+    }
 }
 
 /// The key the keys menu waits for, as `M_Keys_Key` takes it with `bind_grab` set (MENU-8.3).
@@ -677,7 +770,7 @@ impl Menu {
                         KeyDest::Menu
                     }
                     _ => {
-                        adjust(self.options_cursor, 1, settings, events);
+                        settings.adjust(self.options_cursor, 1, events);
                         KeyDest::Menu
                     }
                 };
@@ -693,11 +786,11 @@ impl Menu {
                 KeyDest::Menu
             }
             MenuKey::Left => {
-                adjust(self.options_cursor, -1, settings, events);
+                settings.adjust(self.options_cursor, -1, events);
                 KeyDest::Menu
             }
             MenuKey::Right => {
-                adjust(self.options_cursor, 1, settings, events);
+                settings.adjust(self.options_cursor, 1, events);
                 KeyDest::Menu
             }
             MenuKey::Delete | MenuKey::Char(_) => KeyDest::Menu,
@@ -777,29 +870,29 @@ impl Menu {
         pic(out, "gfx/ttl_cstm.lmp", None, TITLE_Y);
         if self.grab {
             let prompt = b"Press a key or button for this action";
-            print(out, KEYS_GRAB_X, MENU_TOP, prompt, Ink::Red);
+            Ink::Red.print(out, KEYS_GRAB_X, MENU_TOP, prompt);
         } else {
             let hint = b"Enter to change, backspace to clear";
-            print(out, KEYS_HINT_X, MENU_TOP, hint, Ink::Red);
+            Ink::Red.print(out, KEYS_HINT_X, MENU_TOP, hint);
         }
         let mut y = KEYS_TOP;
         for (i, (_, label)) in MENU_BINDINGS.iter().enumerate() {
-            print(out, KEYS_LABEL_X, y, label.as_bytes(), Ink::Red);
+            Ink::Red.print(out, KEYS_LABEL_X, y, label.as_bytes());
             match frame.bound.get(i) {
                 Some([Some(first), second]) => {
-                    print(out, KEYS_BOUND_X, y, first.as_bytes(), Ink::Red);
+                    Ink::Red.print(out, KEYS_BOUND_X, y, first.as_bytes());
                     if let Some(second) = second {
                         let x = KEYS_BOUND_X.saturating_add(
                             i32::try_from(first.len())
                                 .unwrap_or(0)
                                 .saturating_mul(CHAR_SIZE),
                         );
-                        print(out, x.saturating_add(CHAR_SIZE), y, b"or", Ink::Red);
+                        Ink::Red.print(out, x.saturating_add(CHAR_SIZE), y, b"or");
                         let x = x.saturating_add(KEYS_OR_COLUMNS.saturating_mul(CHAR_SIZE));
-                        print(out, x, y, second.as_bytes(), Ink::Red);
+                        Ink::Red.print(out, x, y, second.as_bytes());
                     }
                 }
-                _ => print(out, KEYS_BOUND_X, y, b"???", Ink::Red),
+                _ => Ink::Red.print(out, KEYS_BOUND_X, y, b"???"),
             }
             y = y.saturating_add(CHAR_SIZE);
         }
@@ -912,12 +1005,12 @@ impl Menu {
                         Some(Some(name)) => name.as_slice(),
                         _ => b"--- UNUSED SLOT ---",
                     };
-                    print(out, SLOTS_X, y, name, Ink::Red);
+                    Ink::Red.print(out, SLOTS_X, y, name);
                     y = y.saturating_add(CHAR_SIZE);
                 }
                 line_cursor(out, SLOTS_CURSOR_X, self.load_cursor, frame.realtime);
             }
-            MenuState::Options => draw_options(out, &frame.settings, self.options_cursor, frame),
+            MenuState::Options => frame.settings.draw_options(out, self.options_cursor, frame),
             MenuState::Keys => self.draw_keys(out, frame),
             MenuState::Help => {
                 if let Some(page) = HELP.get(self.help_page) {
@@ -934,7 +1027,7 @@ impl Menu {
                 let mut y = QUIT_BOX_Y;
                 for line in lines.into_iter().flatten() {
                     y = y.saturating_add(CHAR_SIZE);
-                    print(out, QUIT_TEXT_X, y, line.as_bytes(), Ink::Red);
+                    Ink::Red.print(out, QUIT_TEXT_X, y, line.as_bytes());
                 }
             }
         }
@@ -966,63 +1059,6 @@ fn not(value: f32) -> f32 {
     if value == 0.0 { 1.0 } else { 0.0 }
 }
 
-/// `M_AdjustSliders (dir)` at the options' item `cursor` (MENU-7.4): `misc/menu3.wav`, then
-/// the item's setting moved or turned over.
-fn adjust(cursor: usize, dir: i32, settings: &MenuSettings, events: &mut Vec<MenuEvent>) {
-    events.push(MenuEvent::Sound("misc/menu3.wav"));
-    let mut set = |name: &'static str, value: f32| events.push(MenuEvent::Set { name, value });
-    match cursor {
-        ROW_SCREEN_SIZE => set(
-            "viewsize",
-            step(
-                settings.viewsize,
-                dir,
-                VIEWSIZE_STEP,
-                VIEWSIZE_MIN,
-                VIEWSIZE_MAX,
-            ),
-        ),
-        ROW_BRIGHTNESS => set(
-            "gamma",
-            step(
-                settings.gamma,
-                dir.saturating_neg(),
-                GAMMA_STEP,
-                GAMMA_MIN,
-                1.0,
-            ),
-        ),
-        ROW_MOUSE_SPEED => set(
-            "sensitivity",
-            step(
-                settings.sensitivity,
-                dir,
-                SENSITIVITY_STEP,
-                SENSITIVITY_MIN,
-                SENSITIVITY_MAX,
-            ),
-        ),
-        ROW_MUSIC_VOLUME => set(
-            "bgmvolume",
-            step(settings.bgmvolume, dir, VOLUME_STEP, 0.0, 1.0),
-        ),
-        ROW_SOUND_VOLUME => set("volume", step(settings.volume, dir, VOLUME_STEP, 0.0, 1.0)),
-        ROW_ALWAYS_RUN => {
-            let speed = if settings.forwardspeed > WALK_SPEED {
-                WALK_SPEED
-            } else {
-                RUN_SPEED
-            };
-            set("cl_forwardspeed", speed);
-            set("cl_backspeed", speed);
-        }
-        ROW_INVERT_MOUSE => set("m_pitch", -settings.m_pitch),
-        ROW_LOOKSPRING => set("lookspring", not(settings.lookspring)),
-        ROW_LOOKSTRAFE => set("lookstrafe", not(settings.lookstrafe)),
-        _ => {}
-    }
-}
-
 /// The question `SCR_ModalMessage` asks before a new game while one runs (MENU-3.2).
 const NEW_GAME_QUESTION: &[u8] = b"Are you sure you want to\nstart a new game?\n";
 
@@ -1041,51 +1077,6 @@ const OPTIONS_LABELS: [&str; 12] = [
     "            Lookspring",
     "            Lookstrafe",
 ];
-
-/// `M_Options_Draw` (MENU-7.3): the plaque and title, the labels, the five sliders and the
-/// four checkboxes at x 220, and the blinking cursor at x 200.
-fn draw_options(out: &mut Vec<Placed>, settings: &MenuSettings, at: usize, frame: &MenuFrame) {
-    pic(out, "gfx/qplaque.lmp", Some(PLAQUE_X), TITLE_Y);
-    pic(out, "gfx/p_option.lmp", None, TITLE_Y);
-    let mut y = MENU_TOP;
-    for label in OPTIONS_LABELS {
-        print(out, OPTIONS_LABEL_X, y, label.as_bytes(), Ink::Red);
-        y = y.saturating_add(CHAR_SIZE);
-    }
-    let v = |value: f32| f64::from(value);
-    let span = |low: f32, high: f32| v(high) - v(low);
-    let sliders = [
-        (
-            ROW_SCREEN_SIZE,
-            (v(settings.viewsize) - v(VIEWSIZE_MIN)) / span(VIEWSIZE_MIN, VIEWSIZE_MAX),
-        ),
-        (
-            ROW_BRIGHTNESS,
-            (1.0 - v(settings.gamma)) / span(GAMMA_MIN, 1.0),
-        ),
-        (
-            ROW_MOUSE_SPEED,
-            (v(settings.sensitivity) - v(SENSITIVITY_MIN)) / span(SENSITIVITY_MIN, SENSITIVITY_MAX),
-        ),
-        (ROW_MUSIC_VOLUME, v(settings.bgmvolume)),
-        (ROW_SOUND_VOLUME, v(settings.volume)),
-    ];
-    for (row, range) in sliders {
-        slider(out, row_y(row), range);
-    }
-    // `M_DrawCheckbox (220, y, on)`: `on` or `off` in red.
-    let checkboxes = [
-        (ROW_ALWAYS_RUN, settings.forwardspeed > WALK_SPEED),
-        (ROW_INVERT_MOUSE, settings.m_pitch < 0.0),
-        (ROW_LOOKSPRING, settings.lookspring != 0.0),
-        (ROW_LOOKSTRAFE, settings.lookstrafe != 0.0),
-    ];
-    for (row, on) in checkboxes {
-        let text: &[u8] = if on { b"on" } else { b"off" };
-        print(out, OPTIONS_VALUE_X, row_y(row), text, Ink::Red);
-    }
-    line_cursor(out, OPTIONS_CURSOR_X, at, frame.realtime);
-}
 
 /// `M_DrawSlider (220, y, range)`: the range kept within 0 and 1, the ends 128 and 130 around
 /// ten 129s, and 131 at `x + (SLIDER_RANGE-1)*8 * range` (MENU-7.3).
@@ -1154,13 +1145,7 @@ fn notify_string(out: &mut Vec<Placed>, text: &[u8]) {
             .unwrap_or(0)
             .saturating_mul(CHAR_SIZE);
         // `(320 - l*8)/2` of a line of at most 40 characters, never below 0.
-        print(
-            out,
-            MENU_WIDTH.saturating_sub(width) >> 1,
-            y,
-            line,
-            Ink::White,
-        );
+        Ink::White.print(out, MENU_WIDTH.saturating_sub(width) >> 1, y, line);
         y = y.saturating_add(CHAR_SIZE);
     }
 }
@@ -1219,22 +1204,24 @@ fn cursor(out: &mut Vec<Placed>, cursor: usize, host_time: f64) {
     }
 }
 
-/// `M_Print` ([`Ink::Red`], each character `+128`) or `M_PrintWhite` of `text` at `x`, `y`.
-fn print(out: &mut Vec<Placed>, x: i32, y: i32, text: &[u8], ink: Ink) {
-    let mut x = x;
-    for &c in text {
-        out.push(Placed {
-            anchor: Anchor::Centered,
-            item: HudItem::Char {
-                x,
-                y,
-                ch: match ink {
-                    Ink::Red => c.wrapping_add(RED),
-                    Ink::White => c,
+impl Ink {
+    /// `M_Print` ([`Ink::Red`], each character `+128`) or `M_PrintWhite` of `text` at `x`, `y`.
+    fn print(self, out: &mut Vec<Placed>, x: i32, y: i32, text: &[u8]) {
+        let mut x = x;
+        for &c in text {
+            out.push(Placed {
+                anchor: Anchor::Centered,
+                item: HudItem::Char {
+                    x,
+                    y,
+                    ch: match self {
+                        Ink::Red => c.wrapping_add(RED),
+                        Ink::White => c,
+                    },
                 },
-            },
-        });
-        x = x.saturating_add(CHAR_SIZE);
+            });
+            x = x.saturating_add(CHAR_SIZE);
+        }
     }
 }
 

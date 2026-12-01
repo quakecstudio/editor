@@ -5,13 +5,11 @@
 //! FTEQW takes the rerelease for a folder holding `QuakeEX.kpf` and standard Quake otherwise
 //! (`engine/common/fs.c`, `gamemode_info`).
 
+use crate::strings::Text;
+use crate::theme::{Theme, Token};
 use eframe::egui::{self, RichText, Ui};
 use qs_templates::Template;
 use qs_workbench::game_files::Games;
-
-use crate::shell::heading;
-use crate::strings::Text;
-use crate::theme::{Theme, Token};
 
 /// What a click in the dialog asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,9 +53,9 @@ impl NewProject {
             return None;
         };
         let modal = egui::Modal::new(egui::Id::unique(Text::NewProjectHeading)).show(ctx, |ui| {
-            heading(ui, theme, Text::NewProjectHeading);
+            theme.heading(ui, Text::NewProjectHeading);
             ui.add_space(theme.space(1));
-            body(ui, theme, chosen)
+            theme.body(ui, chosen)
         });
         let action = if modal.should_close() {
             Some(NewProjectAction::Close)
@@ -77,36 +75,38 @@ impl NewProject {
     }
 }
 
-/// The dialog's body: the two games, `chosen` the one marked, and its buttons; a click on a
-/// button returns what it asks for.
-pub(crate) fn body(ui: &mut Ui, theme: &Theme, chosen: &mut Template) -> Option<NewProjectAction> {
-    let muted = theme.color(Token::TextMuted);
-    ui.label(Text::NewProjectWhich.get());
-    ui.add_space(theme.space(1));
-    for (template, name, from) in [
-        (Template::Id1, Text::GameOriginal, Text::GameOriginalFrom),
-        (
-            Template::Rerelease,
-            Text::GameRerelease,
-            Text::GameRereleaseFrom,
-        ),
-    ] {
-        ui.radio_value(chosen, template, name.get());
-        ui.indent(name.get(), |ui| {
-            ui.label(RichText::new(from.get()).small().color(muted));
+impl Theme {
+    /// The dialog's body: the two games, `chosen` the one marked, and its buttons; a click on a
+    /// button returns what it asks for.
+    pub(crate) fn body(&self, ui: &mut Ui, chosen: &mut Template) -> Option<NewProjectAction> {
+        let muted = self.color(Token::TextMuted);
+        ui.label(Text::NewProjectWhich.get());
+        ui.add_space(self.space(1));
+        for (template, name, from) in [
+            (Template::Id1, Text::GameOriginal, Text::GameOriginalFrom),
+            (
+                Template::Rerelease,
+                Text::GameRerelease,
+                Text::GameRereleaseFrom,
+            ),
+        ] {
+            ui.radio_value(chosen, template, name.get());
+            ui.indent(name.get(), |ui| {
+                ui.label(RichText::new(from.get()).small().color(muted));
+            });
+        }
+        ui.add_space(self.space(2));
+        let mut action = None;
+        ui.horizontal(|ui| {
+            if ui.button(Text::PaletteCancel.get()).clicked() {
+                action = Some(NewProjectAction::Close);
+            }
+            if ui.button(Text::NewProjectChoose.get()).clicked() {
+                action = Some(NewProjectAction::Make(*chosen));
+            }
         });
+        action
     }
-    ui.add_space(theme.space(2));
-    let mut action = None;
-    ui.horizontal(|ui| {
-        if ui.button(Text::PaletteCancel.get()).clicked() {
-            action = Some(NewProjectAction::Close);
-        }
-        if ui.button(Text::NewProjectChoose.get()).clicked() {
-            action = Some(NewProjectAction::Make(*chosen));
-        }
-    });
-    action
 }
 
 #[cfg(test)]

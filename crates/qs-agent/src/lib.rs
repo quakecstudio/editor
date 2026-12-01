@@ -136,9 +136,7 @@ impl EntityState {
         }
         text
     }
-}
 
-impl EntityState {
     /// The task of "Ask about this" on the entity (P4-12, UI-9): what it is doing and why, with
     /// its state attached.
     #[must_use]
@@ -161,47 +159,49 @@ pub struct Live {
     pub error: Option<String>,
 }
 
-/// `task` with what its `@` mentions name attached after it (P4-12, UI-8): `@file:<path>` a
-/// file's text (relative to `project`), `@symbol:<name>` where a name is defined,
-/// `@builtin:<name>` an engine builtin's declaration, `@entity` the selected entity and
-/// `@error` the console's last error. A mention that names nothing says so.
-#[must_use]
-pub fn expand_mentions<C: 'static>(
-    session: &mut Session<C>,
-    project: &Path,
-    task: &str,
-    live: &Live,
-) -> String {
-    let mut attached = Vec::new();
-    for word in task.split_whitespace() {
-        let word = word.trim_end_matches([',', '.', ';', ':', ')']);
-        let Some(mention) = word.strip_prefix('@') else {
-            continue;
-        };
-        let (kind, name) = mention.split_once(':').unwrap_or((mention, ""));
-        let text = match kind {
-            "file" => mention_file(session, project, name),
-            "symbol" => mention_symbol(session, name),
-            "builtin" => mention_builtin(session, name),
-            "entity" => live.entity.as_ref().map_or_else(
-                || "No entity is selected in the running game.".to_owned(),
-                EntityState::brief,
-            ),
-            "error" => live.error.clone().map_or_else(
-                || "The console has printed no error.".to_owned(),
-                |error| format!("The console's last error:\n{error}"),
-            ),
-            _ => continue,
-        };
-        attached.push(format!("{word}:\n{text}"));
+impl Live {
+    /// `task` with what its `@` mentions name attached after it (P4-12, UI-8): `@file:<path>` a
+    /// file's text (relative to `project`), `@symbol:<name>` where a name is defined,
+    /// `@builtin:<name>` an engine builtin's declaration, `@entity` the selected entity and
+    /// `@error` the console's last error. A mention that names nothing says so.
+    #[must_use]
+    pub fn expand_mentions<C: 'static>(
+        &self,
+        session: &mut Session<C>,
+        project: &Path,
+        task: &str,
+    ) -> String {
+        let mut attached = Vec::new();
+        for word in task.split_whitespace() {
+            let word = word.trim_end_matches([',', '.', ';', ':', ')']);
+            let Some(mention) = word.strip_prefix('@') else {
+                continue;
+            };
+            let (kind, name) = mention.split_once(':').unwrap_or((mention, ""));
+            let text = match kind {
+                "file" => mention_file(session, project, name),
+                "symbol" => mention_symbol(session, name),
+                "builtin" => mention_builtin(session, name),
+                "entity" => self.entity.as_ref().map_or_else(
+                    || "No entity is selected in the running game.".to_owned(),
+                    EntityState::brief,
+                ),
+                "error" => self.error.clone().map_or_else(
+                    || "The console has printed no error.".to_owned(),
+                    |error| format!("The console's last error:\n{error}"),
+                ),
+                _ => continue,
+            };
+            attached.push(format!("{word}:\n{text}"));
+        }
+        if attached.is_empty() {
+            return task.to_owned();
+        }
+        format!(
+            "{task}\n\nAttached by the person's mentions:\n\n{}",
+            attached.join("\n\n")
+        )
     }
-    if attached.is_empty() {
-        return task.to_owned();
-    }
-    format!(
-        "{task}\n\nAttached by the person's mentions:\n\n{}",
-        attached.join("\n\n")
-    )
 }
 
 /// The text of the file `name` names, from `project` when relative.
@@ -566,6 +566,99 @@ impl RunConfig {
             map: None,
         }
     }
+
+    /// Runs `task` with `model` over `session`, whose project is open, as the module says: a
+    /// [`Run`] driven to its end.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentError::Checkpoint`] when the checkpoint cannot be recorded, and
+    /// [`AgentError::Model`] when the model fails. A run whose work does not pass is not an error:
+    /// it ends [`Outcome::NotDone`].
+    pub fn run<C: 'static>(
+        &self,
+        session: &mut Session<C>,
+        model: &mut dyn Model,
+        task: &str,
+    ) -> Result<RunReport, AgentError> {
+        let mut run = Run::start(session, task, self.clone())?;
+        // No one is there to answer a call that asks, so it is not run.
+        while run.asking().is_some() || run.request().is_some() {
+            if run.asking().is_some() {
+                run.permit(session, Permit::Deny);
+                continue;
+            }
+            let Some(request) = run.request() else {
+                break;
+            };
+            let reply = model.reply(&request.system, &request.tools, &request.transcript);
+            run.answer(session, reply)?;
+        }
+        Ok(run.finish(session))
+    }
+
+    /// The first message: the task, then the project as it is: its files, the compile's problems
+    /// and the tests' verdicts.
+    fn brief<C: 'static>(&self, session: &mut Session<C>, task: &str) -> String {
+        let mut text = format!(
+            "Task: {task}\n\nThe project is at {}.\n",
+            self.project.display()
+        );
+        if let Ok(read) = session.execute(
+            "file.read",
+            json!({ "path": self.project.join("AGENTS.md") }),
+        ) && let Some(guide) = read.get("text").and_then(Value::as_str)
+        {
+            _ = writeln!(
+                text,
+                "\nThe project's AGENTS.md, its author's notes for you:\n\n{}",
+                guide.trim_end()
+            );
+        }
+        if let Ok(info) = session.execute("project.info", json!({})) {
+            for module in info
+                .get("modules")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                text.push_str(&module_brief(session, module));
+            }
+        }
+        if let Ok(files) = session.execute("project.files", json!({}))
+            && let Some(files) = files.as_array()
+        {
+            _ = writeln!(text, "\nIts {} source files:", files.len());
+            for file in files.iter().filter_map(Value::as_str) {
+                let shown = Path::new(file)
+                    .strip_prefix(&self.project)
+                    .map_or_else(|_| file.to_owned(), |p| p.display().to_string());
+                _ = writeln!(text, "- {shown}");
+            }
+        }
+        if let Some(map) = &self.map {
+            text.push_str(&map_brief(session, map, &self.project));
+        }
+        let checked = verify(session, &self.test_params);
+        _ = writeln!(
+            text,
+            "\nAs it is now, the compile is {} and the tests {}.",
+            if checked.compile_clean {
+                "clean"
+            } else {
+                "not clean"
+            },
+            if checked.tests_passed {
+                "pass"
+            } else {
+                "do not pass"
+            }
+        );
+        for reason in &checked.reasons {
+            _ = writeln!(text, "- {reason}");
+        }
+        text
+    }
 }
 
 /// What the runtime found when it checked the work (AGT-5).
@@ -744,7 +837,7 @@ impl Run {
             .filter(|spec| config.permissions.offers(&spec.name))
             .collect();
         let transcript = vec![Message::User {
-            text: brief(session, task, &config),
+            text: config.brief(session, task),
         }];
         Ok(Self {
             turns_left: config.turns,
@@ -941,7 +1034,7 @@ impl Run {
                         .push(call.refusal(&format!("it is not allowed: {}", verdict.why)));
                 }
                 _ => {
-                    let result = call_tool(session, &self.specs, &call, &self.config);
+                    let result = call.call_tool(session, &self.specs, &self.config);
                     self.transcript.push(result);
                 }
             }
@@ -974,7 +1067,7 @@ impl Run {
                             .allow_always(&asking.call.name, subject);
                     }
                 }
-                let result = call_tool(session, &self.specs, &asking.call, &self.config);
+                let result = asking.call.call_tool(session, &self.specs, &self.config);
                 self.transcript.push(result);
             }
         }
@@ -1023,99 +1116,6 @@ impl Run {
             transcript: self.transcript,
         }
     }
-}
-
-/// Runs `task` with `model` over `session`, whose project is open, as the module says: a
-/// [`Run`] driven to its end.
-///
-/// # Errors
-///
-/// [`AgentError::Checkpoint`] when the checkpoint cannot be recorded, and
-/// [`AgentError::Model`] when the model fails. A run whose work does not pass is not an error:
-/// it ends [`Outcome::NotDone`].
-pub fn run<C: 'static>(
-    session: &mut Session<C>,
-    model: &mut dyn Model,
-    task: &str,
-    config: &RunConfig,
-) -> Result<RunReport, AgentError> {
-    let mut run = Run::start(session, task, config.clone())?;
-    // No one is there to answer a call that asks, so it is not run.
-    while run.asking().is_some() || run.request().is_some() {
-        if run.asking().is_some() {
-            run.permit(session, Permit::Deny);
-            continue;
-        }
-        let Some(request) = run.request() else {
-            break;
-        };
-        let reply = model.reply(&request.system, &request.tools, &request.transcript);
-        run.answer(session, reply)?;
-    }
-    Ok(run.finish(session))
-}
-
-/// The first message: the task, then the project as it is: its files, the compile's problems
-/// and the tests' verdicts.
-fn brief<C: 'static>(session: &mut Session<C>, task: &str, config: &RunConfig) -> String {
-    let mut text = format!(
-        "Task: {task}\n\nThe project is at {}.\n",
-        config.project.display()
-    );
-    if let Ok(read) = session.execute(
-        "file.read",
-        json!({ "path": config.project.join("AGENTS.md") }),
-    ) && let Some(guide) = read.get("text").and_then(Value::as_str)
-    {
-        _ = writeln!(
-            text,
-            "\nThe project's AGENTS.md, its author's notes for you:\n\n{}",
-            guide.trim_end()
-        );
-    }
-    if let Ok(info) = session.execute("project.info", json!({})) {
-        for module in info
-            .get("modules")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            text.push_str(&module_brief(session, module));
-        }
-    }
-    if let Ok(files) = session.execute("project.files", json!({}))
-        && let Some(files) = files.as_array()
-    {
-        _ = writeln!(text, "\nIts {} source files:", files.len());
-        for file in files.iter().filter_map(Value::as_str) {
-            let shown = Path::new(file)
-                .strip_prefix(&config.project)
-                .map_or_else(|_| file.to_owned(), |p| p.display().to_string());
-            _ = writeln!(text, "- {shown}");
-        }
-    }
-    if let Some(map) = &config.map {
-        text.push_str(&map_brief(session, map, &config.project));
-    }
-    let checked = verify(session, &config.test_params);
-    _ = writeln!(
-        text,
-        "\nAs it is now, the compile is {} and the tests {}.",
-        if checked.compile_clean {
-            "clean"
-        } else {
-            "not clean"
-        },
-        if checked.tests_passed {
-            "pass"
-        } else {
-            "do not pass"
-        }
-    );
-    for reason in &checked.reasons {
-        _ = writeln!(text, "- {reason}");
-    }
-    text
 }
 
 /// What the brief says of the open map: its path, the WADs its world names (MAP-6.3) and each
@@ -1219,6 +1219,60 @@ impl ToolCall {
             is_error: true,
         }
     }
+
+    /// The result of `call`: the command's output, or why it did not run; a map command begins
+    /// the map's review first, so its edits wait as hunks.
+    fn call_tool<C: 'static>(
+        &self,
+        session: &mut Session<C>,
+        specs: &[ToolSpec],
+        config: &RunConfig,
+    ) -> Message {
+        let refused = |why: String| Message::Tool {
+            call_id: self.id.clone(),
+            content: json!(why),
+            is_error: true,
+        };
+        if !specs.iter().any(|spec| spec.name == self.name) {
+            return refused(format!("{} is not one of your tools", self.name));
+        }
+        let mut arguments = self.arguments.clone();
+        absolute_paths(&mut arguments, &config.project);
+        if self.name == "edit.stage_change" {
+            let mut paths = Vec::new();
+            collect_paths(&arguments, &mut paths);
+            let project = lexical(&config.project);
+            if let Some(outside) = paths
+                .iter()
+                .find(|p| !lies_under(Path::new(p), &config.project))
+            {
+                return refused(format!(
+                    "{outside} is outside the project at {}; edits stay in the project",
+                    project.display()
+                ));
+            }
+        }
+        let map_command = self.name.starts_with(MAP_COMMANDS);
+        if map_command {
+            // The agent's map edits wait as hunks for review (P6-21). With no map open, or no
+            // review commands in the registry, there is nothing to begin; the map command itself
+            // says why it cannot run.
+            session.execute(STAGE_MAP, json!({})).ok();
+        }
+        let (content, is_error) = match session.execute(&self.name, arguments) {
+            Ok(output) => (cut(output, config.output_limit), false),
+            Err(error) => (json!(error.to_string()), true),
+        };
+        if map_command {
+            // A map command that read the map, failed or changed nothing leaves no review open.
+            session.execute(UNSTAGE_MAP, json!({})).ok();
+        }
+        Message::Tool {
+            call_id: self.id.clone(),
+            content,
+            is_error,
+        }
+    }
 }
 
 /// The prefix of the map's commands, whose edits the agent makes for review (P6-21).
@@ -1227,60 +1281,6 @@ const MAP_COMMANDS: &str = "map.";
 const STAGE_MAP: &str = "map.stage";
 /// The command that ends the open map's review when nothing waits in it (P6-21).
 const UNSTAGE_MAP: &str = "map.unstage";
-
-/// The result of `call`: the command's output, or why it did not run; a map command begins
-/// the map's review first, so its edits wait as hunks.
-fn call_tool<C: 'static>(
-    session: &mut Session<C>,
-    specs: &[ToolSpec],
-    call: &ToolCall,
-    config: &RunConfig,
-) -> Message {
-    let refused = |why: String| Message::Tool {
-        call_id: call.id.clone(),
-        content: json!(why),
-        is_error: true,
-    };
-    if !specs.iter().any(|spec| spec.name == call.name) {
-        return refused(format!("{} is not one of your tools", call.name));
-    }
-    let mut arguments = call.arguments.clone();
-    absolute_paths(&mut arguments, &config.project);
-    if call.name == "edit.stage_change" {
-        let mut paths = Vec::new();
-        collect_paths(&arguments, &mut paths);
-        let project = lexical(&config.project);
-        if let Some(outside) = paths
-            .iter()
-            .find(|p| !lies_under(Path::new(p), &config.project))
-        {
-            return refused(format!(
-                "{outside} is outside the project at {}; edits stay in the project",
-                project.display()
-            ));
-        }
-    }
-    let map_command = call.name.starts_with(MAP_COMMANDS);
-    if map_command {
-        // The agent's map edits wait as hunks for review (P6-21). With no map open, or no
-        // review commands in the registry, there is nothing to begin; the map command itself
-        // says why it cannot run.
-        session.execute(STAGE_MAP, json!({})).ok();
-    }
-    let (content, is_error) = match session.execute(&call.name, arguments) {
-        Ok(output) => (cut(output, config.output_limit), false),
-        Err(error) => (json!(error.to_string()), true),
-    };
-    if map_command {
-        // A map command that read the map, failed or changed nothing leaves no review open.
-        session.execute(UNSTAGE_MAP, json!({})).ok();
-    }
-    Message::Tool {
-        call_id: call.id.clone(),
-        content,
-        is_error,
-    }
-}
 
 /// `output`, or, when its JSON is longer than `limit` characters, its first `limit`
 /// characters as text, saying it was cut.

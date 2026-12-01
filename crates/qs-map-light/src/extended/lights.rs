@@ -180,11 +180,11 @@ impl Lights {
             }
             let targetname = dict.get(b"targetname").to_vec();
             if dict.get(b"classname").starts_with(LIGHT_PREFIX) && !targetname.is_empty() {
-                let style = style_for(&mut styles, &world, &targetname)?;
+                let style = world.style_for(&mut styles, &targetname)?;
                 dict.set(b"style", style.to_string().into_bytes());
             }
             if dict.int(b"_switchableshadow") == 1 {
-                let style = style_for(&mut styles, &world, &targetname)?;
+                let style = world.style_for(&mut styles, &targetname)?;
                 dict.set(b"switchshadstyle", style.to_string().into_bytes());
             }
             let pairs: Vec<(Vec<u8>, Vec<u8>)> = dict.pairs().to_vec();
@@ -676,26 +676,28 @@ fn dirt_of_int(value: f32) -> Dirt {
     }
 }
 
-/// `LightStyleForTargetname`: the style of `name`, the next from the world's first for a new
-/// one or for no name; past the world's last the run stops (LIGHT-10.2).
-pub(crate) fn style_for(
-    styles: &mut Vec<(Vec<u8>, i32)>,
-    world: &World,
-    name: &[u8],
-) -> Result<i32, LightError> {
-    if !name.is_empty()
-        && let Some((_, style)) = styles.iter().find(|(known, _)| known == name)
-    {
-        return Ok(*style);
+impl World {
+    /// `LightStyleForTargetname`: the style of `name`, the next from the world's first for a new
+    /// one or for no name; past the world's last the run stops (LIGHT-10.2).
+    pub(crate) fn style_for(
+        &self,
+        styles: &mut Vec<(Vec<u8>, i32)>,
+        name: &[u8],
+    ) -> Result<i32, LightError> {
+        if !name.is_empty()
+            && let Some((_, style)) = styles.iter().find(|(known, _)| known == name)
+        {
+            return Ok(*style);
+        }
+        let max = self.style_max.get();
+        let style = i32::try_from(styles.len())
+            .ok()
+            .and_then(|count| self.style_start.get().checked_add(count))
+            .filter(|style| *style < max)
+            .ok_or(LightError::TooManyStyles { max })?;
+        styles.push((name.to_vec(), style));
+        Ok(style)
     }
-    let max = world.style_max.get();
-    let style = i32::try_from(styles.len())
-        .ok()
-        .and_then(|count| world.style_start.get().checked_add(count))
-        .filter(|style| *style < max)
-        .ok_or(LightError::TooManyStyles { max })?;
-    styles.push((name.to_vec(), style));
-    Ok(style)
 }
 
 impl LightKeys {

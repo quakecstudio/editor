@@ -11,7 +11,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use qs_workbench::game_files::{GameFiles, GameState};
 
-use super::{Guide, GuideAction, guide, how_to_get};
+use super::{Guide, GuideAction, how_to_get};
 use crate::strings::{Text, help_for};
 use crate::theme::{Mode, Theme};
 
@@ -29,7 +29,7 @@ fn drawn(files: GameFiles) -> Harness<'static, (GameFiles, Option<GuideAction>)>
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, (files, action): &mut (GameFiles, Option<GuideAction>)| {
-            if let Some(clicked) = guide(ui, &theme, files) {
+            if let Some(clicked) = theme.guide(ui, files) {
                 *action = Some(clicked);
             }
         },
@@ -126,7 +126,7 @@ fn the_window_has_its_help() {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, files: &mut GameFiles| {
-            let _action = super::window(ui.ctx(), &theme, Guide::Shown, files);
+            let _action = theme.window(ui.ctx(), Guide::Shown, files);
         },
         files(GameState::Missing, &["id1/pak0.pak"]),
     );

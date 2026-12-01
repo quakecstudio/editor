@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::cnum::c_atof;
 use crate::document::{Entity, MapFile};
-use crate::geometry::on_plane;
+use crate::geometry::Plane;
 use crate::lexer::MAP_MAX_TOKEN;
 use crate::qbsp::{
     MAP_MAX_ENTITIES, MAP_MAX_TEXINFO, QbspError, key_too_long, load_map_file, pair_too_long,
@@ -125,7 +125,7 @@ impl MapFile {
             }
             entity.check_pairs(&mut out);
             for brush in entity.brushes() {
-                let mut kept = Vec::new();
+                let mut kept: Vec<Plane<f64>> = Vec::new();
                 for face in &brush.faces {
                     let mut push = |kind| {
                         out.push(Diagnostic {
@@ -146,7 +146,7 @@ impl MapFile {
                     } else if face.qbsp_differs() {
                         push(DiagnosticKind::QbspNumber);
                     }
-                    if kept.iter().any(|plane| on_plane(face.points(), plane)) {
+                    if kept.iter().any(|plane| plane.holds(face.points())) {
                         push(DiagnosticKind::DuplicatePlane);
                         continue;
                     }

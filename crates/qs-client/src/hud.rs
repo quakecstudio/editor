@@ -391,54 +391,56 @@ fn itoa(num: i32) -> Vec<u8> {
     num.to_string().into_bytes()
 }
 
-/// `Sbar_DrawNum`'s pictures (HUD-1.6): the last `digits` digits of `num`, right-aligned,
-/// red when `color` is [`NumberColor::Red`].
-fn number(
-    out: &mut Vec<Placed>,
-    anchor: Anchor,
-    x: i32,
-    y: i32,
-    num: i32,
-    digits: usize,
-    color: NumberColor,
-) {
-    let text = itoa(num);
-    let shown = if text.len() > digits {
-        text.get(text.len().saturating_sub(digits)..)
-            .unwrap_or_default()
-    } else {
-        &text
-    };
-    let missing = i32::try_from(digits.saturating_sub(shown.len())).unwrap_or(0);
-    let mut x = x.saturating_add(missing.saturating_mul(HUD_NUM_WIDTH));
-    let prefix = match color {
-        NumberColor::Red => "anum_",
-        NumberColor::Normal => "num_",
-    };
-    for &c in shown {
-        let name = if c == b'-' {
-            format!("{prefix}minus")
+impl Anchor {
+    /// `Sbar_DrawNum`'s pictures (HUD-1.6): the last `digits` digits of `num`, right-aligned,
+    /// red when `color` is [`NumberColor::Red`].
+    fn number(
+        self,
+        out: &mut Vec<Placed>,
+        x: i32,
+        y: i32,
+        num: i32,
+        digits: usize,
+        color: NumberColor,
+    ) {
+        let text = itoa(num);
+        let shown = if text.len() > digits {
+            text.get(text.len().saturating_sub(digits)..)
+                .unwrap_or_default()
         } else {
-            format!("{prefix}{}", char::from(c))
+            &text
         };
-        out.push(Placed {
-            anchor,
-            item: HudItem::Pic { name, x, y },
-        });
-        x = x.saturating_add(HUD_NUM_WIDTH);
+        let missing = i32::try_from(digits.saturating_sub(shown.len())).unwrap_or(0);
+        let mut x = x.saturating_add(missing.saturating_mul(HUD_NUM_WIDTH));
+        let prefix = match color {
+            NumberColor::Red => "anum_",
+            NumberColor::Normal => "num_",
+        };
+        for &c in shown {
+            let name = if c == b'-' {
+                format!("{prefix}minus")
+            } else {
+                format!("{prefix}{}", char::from(c))
+            };
+            out.push(Placed {
+                anchor: self,
+                item: HudItem::Pic { name, x, y },
+            });
+            x = x.saturating_add(HUD_NUM_WIDTH);
+        }
     }
-}
 
-/// A picture by name at a position.
-fn pic(out: &mut Vec<Placed>, anchor: Anchor, name: &str, x: i32, y: i32) {
-    out.push(Placed {
-        anchor,
-        item: HudItem::Pic {
-            name: name.to_owned(),
-            x,
-            y,
-        },
-    });
+    /// A picture by name at a position.
+    fn pic(self, out: &mut Vec<Placed>, name: &str, x: i32, y: i32) {
+        out.push(Placed {
+            anchor: self,
+            item: HudItem::Pic {
+                name: name.to_owned(),
+                x,
+                y,
+            },
+        });
+    }
 }
 
 /// `Sbar_DrawCharacter`: a character of the bar, 4 to the right as id draws it (HUD-1.5).
@@ -525,54 +527,40 @@ impl HudInput<'_> {
         let mut out = Vec::new();
         let stats = self.stats;
         if self.lines > HUD_SBAR_HEIGHT {
-            inventory(&mut out, self);
+            self.inventory(&mut out);
             if self.maxclients != 1 {
-                frags(&mut out, self, screen_height);
+                self.frags(&mut out, screen_height);
             }
         }
         if self.showscores == Scores::Shown || stats[stat::HEALTH] <= 0 {
-            pic(&mut out, Anchor::Bar, "scorebar", 0, 0);
-            scoreboard(&mut out, self);
+            Anchor::Bar.pic(&mut out, "scorebar", 0, 0);
+            self.scoreboard(&mut out);
         } else if self.lines != 0 {
-            pic(&mut out, Anchor::Bar, "sbar", 0, 0);
+            Anchor::Bar.pic(&mut out, "sbar", 0, 0);
             // HUD-4.1: Hipnotic's keys, on the bar.
             if self.game.has(MissionPack::Hipnotic) {
                 if self.items & IT_KEY1 != 0 {
-                    pic(
-                        &mut out,
-                        Anchor::Bar,
-                        "sb_key1",
-                        HIPNOTIC_KEYS_X,
-                        HIPNOTIC_KEY1_Y,
-                    );
+                    Anchor::Bar.pic(&mut out, "sb_key1", HIPNOTIC_KEYS_X, HIPNOTIC_KEY1_Y);
                 }
                 if self.items & IT_KEY2 != 0 {
-                    pic(
-                        &mut out,
-                        Anchor::Bar,
-                        "sb_key2",
-                        HIPNOTIC_KEYS_X,
-                        HIPNOTIC_KEY2_Y,
-                    );
+                    Anchor::Bar.pic(&mut out, "sb_key2", HIPNOTIC_KEYS_X, HIPNOTIC_KEY2_Y);
                 }
             }
             // HUD-1.2: armour.
             if self.items & IT_INVULNERABILITY != 0 {
-                number(
+                Anchor::Bar.number(
                     &mut out,
-                    Anchor::Bar,
                     ARMOR_X,
                     0,
                     INVULNERABLE_ARMOR,
                     NUMBER_DIGITS,
                     NumberColor::Red,
                 );
-                pic(&mut out, Anchor::Bar, "disc", 0, 0);
+                Anchor::Bar.pic(&mut out, "disc", 0, 0);
             } else {
                 let armor = stats[stat::ARMOR];
-                number(
+                Anchor::Bar.number(
                     &mut out,
-                    Anchor::Bar,
                     ARMOR_X,
                     0,
                     armor,
@@ -590,14 +578,13 @@ impl HudInput<'_> {
                     .zip(["sb_armor3", "sb_armor2", "sb_armor1"])
                     .find(|(bit, _)| self.items & bit != 0);
                 if let Some((_, name)) = armor_pic {
-                    pic(&mut out, Anchor::Bar, name, 0, 0);
+                    Anchor::Bar.pic(&mut out, name, 0, 0);
                 }
             }
-            face(&mut out, self);
+            self.face(&mut out);
             let health = stats[stat::HEALTH];
-            number(
+            Anchor::Bar.number(
                 &mut out,
-                Anchor::Bar,
                 HEALTH_X,
                 0,
                 health,
@@ -626,12 +613,11 @@ impl HudInput<'_> {
             };
             let ammo_pic = ammo_pics.iter().find(|(bit, _)| self.items & bit != 0);
             if let Some((_, name)) = ammo_pic {
-                pic(&mut out, Anchor::Bar, name, AMMO_PIC_X, 0);
+                Anchor::Bar.pic(&mut out, name, AMMO_PIC_X, 0);
             }
             let ammo = stats[stat::AMMO];
-            number(
+            Anchor::Bar.number(
                 &mut out,
-                Anchor::Bar,
                 AMMO_X,
                 0,
                 ammo,
@@ -659,7 +645,7 @@ impl HudInput<'_> {
             return out;
         }
         if self.gametype == HUD_GAME_DEATHMATCH {
-            deathmatch_overlay(&mut out, self);
+            self.deathmatch_overlay(&mut out);
             return out;
         }
         out.push(Placed {
@@ -680,36 +666,20 @@ impl HudInput<'_> {
         });
         let dig = float_to_int(self.completed_time / MINUTE);
         let screen_number = |out: &mut Vec<Placed>, x: i32, y: i32, num: i32| {
-            number(
-                out,
-                Anchor::Screen,
-                x,
-                y,
-                num,
-                NUMBER_DIGITS,
-                NumberColor::Normal,
-            );
+            Anchor::Screen.number(out, x, y, num, NUMBER_DIGITS, NumberColor::Normal);
         };
         screen_number(&mut out, INTER_NUMBER_X, INTER_TIME_Y, dig);
         let minute = float_to_int(MINUTE);
         let num = float_to_int(self.completed_time - int_to_float(dig.saturating_mul(minute)));
-        pic(
+        Anchor::Screen.pic(&mut out, "num_colon", INTER_COLON_X, INTER_TIME_Y);
+        Anchor::Screen.pic(
             &mut out,
-            Anchor::Screen,
-            "num_colon",
-            INTER_COLON_X,
-            INTER_TIME_Y,
-        );
-        pic(
-            &mut out,
-            Anchor::Screen,
             &format!("num_{}", num.checked_div(DECIMAL).unwrap_or(0)),
             INTER_TENS_X,
             INTER_TIME_Y,
         );
-        pic(
+        Anchor::Screen.pic(
             &mut out,
-            Anchor::Screen,
             &format!("num_{}", num.checked_rem(DECIMAL).unwrap_or(0)),
             INTER_UNITS_X,
             INTER_TIME_Y,
@@ -725,7 +695,7 @@ impl HudInput<'_> {
                 y,
                 stats.get(done).copied().unwrap_or(0),
             );
-            pic(&mut out, Anchor::Screen, "num_slash", INTER_SLASH_X, y);
+            Anchor::Screen.pic(&mut out, "num_slash", INTER_SLASH_X, y);
             screen_number(
                 &mut out,
                 INTER_TOTAL_X,
@@ -735,12 +705,9 @@ impl HudInput<'_> {
         }
         out
     }
-}
 
-impl HudInput<'_> {
-    /// `Sbar_DrawInventory`'s flash of the weapon at item bit `bit` (HUD-1.4): 0 for its
-    /// picture, 1 for the active weapon's, 2 to 6 for the frames after it was picked up.
-    fn flashon(&self, bit: u32) -> i32 {
+    /// `Sbar_DrawInventory`'s flash of the weapon at item bit `bit` (HUD-1.4).
+    fn flashon(&self, bit: u32) -> Flash {
         let gettime = self
             .item_gettime
             .get(usize::try_from(bit).unwrap_or(usize::MAX))
@@ -748,23 +715,426 @@ impl HudInput<'_> {
             .unwrap_or(0.0);
         let flashon = float_to_int((self.time - gettime) * FLASH_RATE);
         if flashon >= HUD_FLASH_FRAMES {
-            i32::from(self.stats[stat::ACTIVEWEAPON] == 1_i32.wrapping_shl(bit))
+            if self.stats[stat::ACTIVEWEAPON] == 1_i32.wrapping_shl(bit) {
+                Flash::Active
+            } else {
+                Flash::Owned
+            }
         } else {
-            flashon
-                .checked_rem(FLASH_CYCLE)
-                .unwrap_or(0)
-                .saturating_add(2)
+            Flash::Picked(
+                flashon
+                    .checked_rem(FLASH_CYCLE)
+                    .unwrap_or(0)
+                    .saturating_add(1),
+            )
+        }
+    }
+
+    /// `Sbar_DrawInventory` (HUD-1.4, HUD-4.2 to HUD-4.4, HUD-5.1, HUD-5.2).
+    fn inventory(&self, out: &mut Vec<Placed>) {
+        let rogue = self.game.has(MissionPack::Rogue);
+        let hipnotic = self.game.has(MissionPack::Hipnotic);
+        let active = self.stats[stat::ACTIVEWEAPON];
+        // HUD-5.1: Rogue's bar, by whether a powered-up weapon is active.
+        let bar = match (rogue, active >= RIT_LAVA_NAILGUN) {
+            (false, _) => "ibar",
+            (true, true) => "r_invbar1",
+            (true, false) => "r_invbar2",
+        };
+        Anchor::Bar.pic(out, bar, 0, INVENTORY_Y);
+        for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
+            let bit = u32::try_from(i).unwrap_or(u32::MAX);
+            if self.items & IT_SHOTGUN.wrapping_shl(bit) == 0 {
+                continue;
+            }
+            row_pic(
+                out,
+                &self.flashon(bit).picture(weapon),
+                0,
+                i,
+                WEAPON_SPACING,
+            );
+        }
+        if hipnotic {
+            self.hipnotic_weapons(out);
+        }
+        // HUD-5.1: Rogue's powered-up weapon over its plain one.
+        if rogue && active >= RIT_LAVA_NAILGUN {
+            for (i, weapon) in ROGUE_WEAPONS.iter().enumerate() {
+                let bit = u32::try_from(i).unwrap_or(u32::MAX);
+                if active == RIT_LAVA_NAILGUN.wrapping_shl(bit) {
+                    let x = ROGUE_WEAPON_FIRST_SLOT.saturating_mul(WEAPON_SPACING);
+                    row_pic(out, weapon, x, i, WEAPON_SPACING);
+                }
+            }
+        }
+        for i in 0..AMMO_KINDS {
+            let value = self
+                .stats
+                .get(stat::SHELLS.saturating_add(usize::try_from(i).unwrap_or(0)))
+                .copied()
+                .unwrap_or(0);
+            for (d, c) in three(value).into_iter().enumerate() {
+                let Some(c) = c else { continue };
+                let x = (AMMO_COLUMNS
+                    .saturating_mul(i)
+                    .saturating_add(i32::try_from(d).unwrap_or(0))
+                    .saturating_add(1))
+                .saturating_mul(CHAR_SIZE)
+                .saturating_sub(2);
+                bar_char(out, x, INVENTORY_Y, small_digit(c));
+            }
+        }
+        for (i, item) in HUD_ITEMS.iter().enumerate() {
+            let bit =
+                1_i32.wrapping_shl(ITEM_FIRST_BIT.saturating_add(u32::try_from(i).unwrap_or(0)));
+            // HUD-4.1: Hipnotic draws its keys on the bar instead.
+            if self.items & bit != 0 && (!hipnotic || i >= 2) {
+                row_pic(out, item, ITEMS_X, i, ITEM_SPACING);
+            }
+        }
+        // HUD-4.4, HUD-5.2: the packs' own items, Rogue's in place of the sigils.
+        if hipnotic {
+            self.pack_items(out, HIPNOTIC_ITEM_FIRST_BIT, &HIPNOTIC_ITEMS);
+        }
+        if rogue {
+            self.pack_items(out, ROGUE_ITEM_FIRST_BIT, &ROGUE_ITEMS);
+        } else {
+            for i in 0..SIGILS {
+                let bit = 1_i32.wrapping_shl(SIGIL_FIRST_BIT.saturating_add(i));
+                if self.items & bit != 0 {
+                    let name = format!("sb_sigil{}", i.saturating_add(1));
+                    row_pic(
+                        out,
+                        &name,
+                        SIGILS_X,
+                        usize::try_from(i).unwrap_or(0),
+                        CHAR_SIZE,
+                    );
+                }
+            }
+        }
+    }
+
+    /// A mission pack's two items from item bit `first`, each drawn while it is held (HUD-4.4,
+    /// HUD-5.2).
+    fn pack_items(&self, out: &mut Vec<Placed>, first: u32, names: &[&str; 2]) {
+        for (i, name) in names.iter().enumerate() {
+            let bit = 1_i32.wrapping_shl(first.saturating_add(u32::try_from(i).unwrap_or(0)));
+            if self.items & bit != 0 {
+                row_pic(out, name, PACK_ITEMS_X, i, ITEM_SPACING);
+            }
+        }
+    }
+
+    /// `Sbar_DrawInventory`'s Hipnotic weapons (HUD-4.2, HUD-4.3): the laser cannon and Mjolnir
+    /// after the seven, and the proximity gun sharing the grenade launcher's slot.
+    fn hipnotic_weapons(&self, out: &mut Vec<Placed>) {
+        let column = |flash: Flash, j: usize| {
+            flash.picture(HIPNOTIC_WEAPONS.get(j).copied().unwrap_or_default())
+        };
+        // `grenadeflashing`: the grenade launcher drawn flashing with the proximity gun's picture.
+        let mut grenade_flashing = false;
+        for (i, &bit) in HIPNOTIC_WEAPON_BITS.iter().enumerate() {
+            if self.items & 1_i32.wrapping_shl(bit) == 0 {
+                continue;
+            }
+            let flash = self.flashon(bit);
+            match i {
+                HIPNOTIC_GRENADE => {
+                    if self.items & HIT_PROXIMITY_GUN != 0 && flash != Flash::Owned {
+                        grenade_flashing = true;
+                        let name = column(flash, HIPNOTIC_GRENADE);
+                        Anchor::Bar.pic(out, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
+                    }
+                }
+                HIPNOTIC_PROXIMITY => {
+                    let name = if self.items & IT_GRENADE_LAUNCHER == 0 {
+                        Some(column(flash, HIPNOTIC_PROXIMITY_ALONE))
+                    } else if grenade_flashing {
+                        None
+                    } else if flash != Flash::Owned {
+                        Some(column(flash, HIPNOTIC_PROXIMITY))
+                    } else {
+                        Some(column(Flash::Owned, HIPNOTIC_PROXIMITY))
+                    };
+                    if let Some(name) = name {
+                        Anchor::Bar.pic(out, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
+                    }
+                }
+                _ => row_pic(
+                    out,
+                    &column(flash, i),
+                    HIPNOTIC_WEAPONS_X,
+                    i,
+                    WEAPON_SPACING,
+                ),
+            }
+        }
+    }
+
+    /// `Sbar_DrawFrags` (HUD-1.5).
+    fn frags(&self, out: &mut Vec<Placed>, screen_height: i32) {
+        let order = sort_frags(self.scores);
+        let mut x = FRAGS_COLUMN;
+        let y = screen_height
+            .saturating_sub(HUD_SBAR_HEIGHT)
+            .saturating_sub(FRAGS_ABOVE);
+        for &k in order.iter().take(FRAG_BLOCKS) {
+            let Some(s) = self.scores.get(k) else {
+                continue;
+            };
+            let (top, bottom) = s.map_colors();
+            let block_x = x.saturating_mul(CHAR_SIZE).saturating_add(FRAG_BLOCK_X);
+            out.push(Placed {
+                anchor: Anchor::Bar,
+                item: HudItem::Fill {
+                    x: block_x,
+                    y: y.saturating_sub(screen_height.saturating_sub(HUD_SBAR_HEIGHT)),
+                    w: FRAG_BLOCK_WIDTH,
+                    h: FRAG_TOP_HEIGHT,
+                    color: top,
+                },
+            });
+            out.push(Placed {
+                anchor: Anchor::Bar,
+                item: HudItem::Fill {
+                    x: block_x,
+                    y: y.saturating_add(FRAG_TOP_HEIGHT)
+                        .saturating_sub(screen_height.saturating_sub(HUD_SBAR_HEIGHT)),
+                    w: FRAG_BLOCK_WIDTH,
+                    h: FRAG_BOTTOM_HEIGHT,
+                    color: bottom,
+                },
+            });
+            let text = format!("{:3}", s.frags);
+            for (j, ch) in text.bytes().enumerate() {
+                let column = x
+                    .saturating_add(1)
+                    .saturating_add(i32::try_from(j).unwrap_or(0));
+                bar_char(out, column.saturating_mul(CHAR_SIZE), INVENTORY_Y, ch);
+            }
+            if k == self.viewentity.wrapping_sub(1) {
+                let left = x.saturating_mul(CHAR_SIZE).saturating_add(2);
+                bar_char(out, left, INVENTORY_Y, FRAG_MARK_LEFT);
+                let right = x
+                    .saturating_add(FRAG_BLOCK_COLUMNS)
+                    .saturating_mul(CHAR_SIZE)
+                    .saturating_sub(FRAG_MARK_INSET);
+                bar_char(out, right, INVENTORY_Y, FRAG_MARK_RIGHT);
+            }
+            x = x.saturating_add(FRAG_BLOCK_COLUMNS);
+        }
+    }
+
+    /// Rogue's team colours in the face's place (HUD-5.4): the border, the viewer's shirt and
+    /// trousers and their frags, or nothing when the game is not in one of Rogue's team modes.
+    fn rogue_team_face(&self, out: &mut Vec<Placed>) -> TeamFace {
+        if !self.game.has(MissionPack::Rogue)
+            || self.maxclients == 1
+            || self.teamplay <= ROGUE_TEAMS_ABOVE
+            || self.teamplay >= ROGUE_TEAMS_BELOW
+        {
+            return TeamFace::Face;
+        }
+        let score = self
+            .scores
+            .get(self.viewentity.wrapping_sub(1))
+            .cloned()
+            .unwrap_or_default();
+        let (top, bottom) = score.map_colors();
+        Anchor::Bar.pic(out, "r_teambord", FACE_X, 0);
+        for (y, color) in [(TEAM_TOP_Y, top), (TEAM_BOTTOM_Y, bottom)] {
+            out.push(Placed {
+                anchor: Anchor::Bar,
+                item: HudItem::Fill {
+                    x: TEAM_FILL_X,
+                    y,
+                    w: TEAM_FILL_WIDTH,
+                    h: TEAM_FILL_HEIGHT,
+                    color,
+                },
+            });
+        }
+        let text = format!("{:3}", score.frags);
+        for (&x, c) in TEAM_FRAGS_X.iter().zip(text.bytes()) {
+            if top != TEAM_PLAIN_TOP {
+                bar_char(out, x, TEAM_TOP_Y, c);
+            } else if c != b' ' {
+                bar_char(out, x, TEAM_TOP_Y, small_digit(c));
+            }
+        }
+        TeamFace::Team
+    }
+
+    /// `Sbar_DrawFace` (HUD-1.3, HUD-5.4).
+    fn face(&self, out: &mut Vec<Placed>) {
+        if self.rogue_team_face(out) == TeamFace::Team {
+            return;
+        }
+        let both = IT_INVISIBILITY | IT_INVULNERABILITY;
+        let name = if self.items & both == both {
+            "face_inv2".to_owned()
+        } else if self.items & IT_QUAD != 0 {
+            "face_quad".to_owned()
+        } else if self.items & IT_INVISIBILITY != 0 {
+            "face_invis".to_owned()
+        } else if self.items & IT_INVULNERABILITY != 0 {
+            "face_invul2".to_owned()
+        } else {
+            let health = self.stats[stat::HEALTH];
+            let most = FACES.saturating_sub(1);
+            let f = if health >= FULL_HEALTH {
+                most
+            } else {
+                health
+                    .checked_div(HEALTH_PER_FACE)
+                    .unwrap_or(0)
+                    .clamp(0, most)
+            };
+            let n = FACES.saturating_sub(f);
+            if self.time <= self.faceanimtime {
+                format!("face_p{n}")
+            } else {
+                format!("face{n}")
+            }
+        };
+        Anchor::Bar.pic(out, &name, FACE_X, 0);
+    }
+
+    /// `Sbar_DrawScoreboard` (HUD-2.1): the solo scoreboard, then the deathmatch overlay in
+    /// deathmatch.
+    fn scoreboard(&self, out: &mut Vec<Placed>) {
+        let stats = self.stats;
+        let text = format!(
+            "Monsters:{:3} /{:3}",
+            stats[stat::MONSTERS],
+            stats[stat::TOTALMONSTERS]
+        );
+        bar_string(out, SCORE_X, SCORE_ROW1_Y, text.as_bytes());
+        let text = format!(
+            "Secrets :{:3} /{:3}",
+            stats[stat::SECRETS],
+            stats[stat::TOTALSECRETS]
+        );
+        bar_string(out, SCORE_X, SCORE_ROW2_Y, text.as_bytes());
+        let minutes = float_to_int(self.time / MINUTE);
+        let seconds = float_to_int(self.time - MINUTE * int_to_float(minutes));
+        let tens = seconds.checked_div(DECIMAL).unwrap_or(0);
+        let units = seconds.saturating_sub(DECIMAL.saturating_mul(tens));
+        let text = format!("Time :{minutes:3}:{tens}{units}");
+        bar_string(out, SCORE_TIME_X, SCORE_ROW1_Y, text.as_bytes());
+        let l = i32::try_from(self.levelname.len()).unwrap_or(0);
+        let half = CHAR_SIZE >> 1;
+        bar_string(
+            out,
+            SCORE_LEVEL_CENTRE.saturating_sub(l.saturating_mul(half)),
+            SCORE_ROW2_Y,
+            self.levelname,
+        );
+        if self.gametype == HUD_GAME_DEATHMATCH {
+            self.deathmatch_overlay(out);
+        }
+    }
+
+    /// `Sbar_DeathmatchOverlay` (HUD-2.2).
+    fn deathmatch_overlay(&self, out: &mut Vec<Placed>) {
+        out.push(Placed {
+            anchor: Anchor::Screen,
+            item: HudItem::Lmp {
+                path: "gfx/ranking.lmp".to_owned(),
+                x: None,
+                y: RANKING_Y,
+            },
+        });
+        let order = sort_frags(self.scores);
+        let x = RANKING_X;
+        let mut y = RANKING_TOP;
+        for &k in &order {
+            let Some(s) = self.scores.get(k) else {
+                continue;
+            };
+            let (top, bottom) = s.map_colors();
+            out.push(Placed {
+                anchor: Anchor::Centered,
+                item: HudItem::Fill {
+                    x,
+                    y,
+                    w: RANKING_BLOCK_WIDTH,
+                    h: RANKING_BLOCK_HEIGHT,
+                    color: top,
+                },
+            });
+            out.push(Placed {
+                anchor: Anchor::Centered,
+                item: HudItem::Fill {
+                    x,
+                    y: y.saturating_add(RANKING_BLOCK_HEIGHT),
+                    w: RANKING_BLOCK_WIDTH,
+                    h: RANKING_BLOCK_HEIGHT,
+                    color: bottom,
+                },
+            });
+            let text = format!("{:3}", s.frags);
+            for (j, ch) in text.bytes().enumerate() {
+                out.push(Placed {
+                    anchor: Anchor::Centered,
+                    item: HudItem::Char {
+                        x: (x.saturating_add(CHAR_SIZE)).saturating_add(
+                            i32::try_from(j).unwrap_or(0).saturating_mul(CHAR_SIZE),
+                        ),
+                        y,
+                        ch,
+                    },
+                });
+            }
+            if k == self.viewentity.wrapping_sub(1) {
+                out.push(Placed {
+                    anchor: Anchor::Centered,
+                    item: HudItem::Char {
+                        x: x.saturating_sub(CHAR_SIZE),
+                        y,
+                        ch: RANKING_MARK,
+                    },
+                });
+            }
+            for (j, &ch) in s.name.iter().enumerate() {
+                out.push(Placed {
+                    anchor: Anchor::Centered,
+                    item: HudItem::Char {
+                        x: (x.saturating_add(RANKING_NAME_X)).saturating_add(
+                            i32::try_from(j).unwrap_or(0).saturating_mul(CHAR_SIZE),
+                        ),
+                        y,
+                        ch,
+                    },
+                });
+            }
+            y = y.saturating_add(RANKING_ROW);
         }
     }
 }
 
-/// A weapon's picture in flash frame `flashon`, `sb_weapons[flashon]` and `hsb_weapons[flashon]`
-/// (HUD-1.4): `inv_`, `inv2_` or `inva1_` to `inva5_`.
-fn weapon_pic(flashon: i32, weapon: &str) -> String {
-    match flashon {
-        0 => format!("inv_{weapon}"),
-        1 => format!("inv2_{weapon}"),
-        k => format!("inva{}_{weapon}", k.saturating_sub(1)),
+/// `flashon` of `Sbar_DrawInventory` (HUD-1.4): which of a weapon's pictures is drawn,
+/// `sb_weapons[flashon]` and `hsb_weapons[flashon]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flash {
+    /// 0: `inv_`, owned.
+    Owned,
+    /// 1: `inv2_`, the active weapon.
+    Active,
+    /// 2 to 6: `inva1_` to `inva5_`, the frame `k` of 1 to 5 after it was picked up.
+    Picked(i32),
+}
+
+impl Flash {
+    /// The weapon's picture in this frame.
+    fn picture(self, weapon: &str) -> String {
+        match self {
+            Self::Owned => format!("inv_{weapon}"),
+            Self::Active => format!("inv2_{weapon}"),
+            Self::Picked(k) => format!("inva{k}_{weapon}"),
+        }
     }
 }
 
@@ -777,246 +1147,7 @@ const fn small_digit(c: u8) -> u8 {
 /// A picture of the inventory row at slot `i` of `spacing` pixels from `x`.
 fn row_pic(out: &mut Vec<Placed>, name: &str, x: i32, i: usize, spacing: i32) {
     let x = x.saturating_add(i32::try_from(i).unwrap_or(0).saturating_mul(spacing));
-    pic(out, Anchor::Bar, name, x, INVENTORY_ICONS_Y);
-}
-
-/// `Sbar_DrawInventory` (HUD-1.4, HUD-4.2 to HUD-4.4, HUD-5.1, HUD-5.2).
-fn inventory(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    let rogue = input.game.has(MissionPack::Rogue);
-    let hipnotic = input.game.has(MissionPack::Hipnotic);
-    let active = input.stats[stat::ACTIVEWEAPON];
-    // HUD-5.1: Rogue's bar, by whether a powered-up weapon is active.
-    let bar = match (rogue, active >= RIT_LAVA_NAILGUN) {
-        (false, _) => "ibar",
-        (true, true) => "r_invbar1",
-        (true, false) => "r_invbar2",
-    };
-    pic(out, Anchor::Bar, bar, 0, INVENTORY_Y);
-    for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
-        let bit = u32::try_from(i).unwrap_or(u32::MAX);
-        if input.items & IT_SHOTGUN.wrapping_shl(bit) == 0 {
-            continue;
-        }
-        row_pic(
-            out,
-            &weapon_pic(input.flashon(bit), weapon),
-            0,
-            i,
-            WEAPON_SPACING,
-        );
-    }
-    if hipnotic {
-        hipnotic_weapons(out, input);
-    }
-    // HUD-5.1: Rogue's powered-up weapon over its plain one.
-    if rogue && active >= RIT_LAVA_NAILGUN {
-        for (i, weapon) in ROGUE_WEAPONS.iter().enumerate() {
-            let bit = u32::try_from(i).unwrap_or(u32::MAX);
-            if active == RIT_LAVA_NAILGUN.wrapping_shl(bit) {
-                let x = ROGUE_WEAPON_FIRST_SLOT.saturating_mul(WEAPON_SPACING);
-                row_pic(out, weapon, x, i, WEAPON_SPACING);
-            }
-        }
-    }
-    for i in 0..AMMO_KINDS {
-        let value = input
-            .stats
-            .get(stat::SHELLS.saturating_add(usize::try_from(i).unwrap_or(0)))
-            .copied()
-            .unwrap_or(0);
-        for (d, c) in three(value).into_iter().enumerate() {
-            let Some(c) = c else { continue };
-            let x = (AMMO_COLUMNS
-                .saturating_mul(i)
-                .saturating_add(i32::try_from(d).unwrap_or(0))
-                .saturating_add(1))
-            .saturating_mul(CHAR_SIZE)
-            .saturating_sub(2);
-            bar_char(out, x, INVENTORY_Y, small_digit(c));
-        }
-    }
-    for (i, item) in HUD_ITEMS.iter().enumerate() {
-        let bit = 1_i32.wrapping_shl(ITEM_FIRST_BIT.saturating_add(u32::try_from(i).unwrap_or(0)));
-        // HUD-4.1: Hipnotic draws its keys on the bar instead.
-        if input.items & bit != 0 && (!hipnotic || i >= 2) {
-            row_pic(out, item, ITEMS_X, i, ITEM_SPACING);
-        }
-    }
-    // HUD-4.4, HUD-5.2: the packs' own items, Rogue's in place of the sigils.
-    if hipnotic {
-        pack_items(out, input, HIPNOTIC_ITEM_FIRST_BIT, &HIPNOTIC_ITEMS);
-    }
-    if rogue {
-        pack_items(out, input, ROGUE_ITEM_FIRST_BIT, &ROGUE_ITEMS);
-    } else {
-        for i in 0..SIGILS {
-            let bit = 1_i32.wrapping_shl(SIGIL_FIRST_BIT.saturating_add(i));
-            if input.items & bit != 0 {
-                let name = format!("sb_sigil{}", i.saturating_add(1));
-                row_pic(
-                    out,
-                    &name,
-                    SIGILS_X,
-                    usize::try_from(i).unwrap_or(0),
-                    CHAR_SIZE,
-                );
-            }
-        }
-    }
-}
-
-/// A mission pack's two items from item bit `first`, each drawn while it is held (HUD-4.4,
-/// HUD-5.2).
-fn pack_items(out: &mut Vec<Placed>, input: &HudInput<'_>, first: u32, names: &[&str; 2]) {
-    for (i, name) in names.iter().enumerate() {
-        let bit = 1_i32.wrapping_shl(first.saturating_add(u32::try_from(i).unwrap_or(0)));
-        if input.items & bit != 0 {
-            row_pic(out, name, PACK_ITEMS_X, i, ITEM_SPACING);
-        }
-    }
-}
-
-/// `Sbar_DrawInventory`'s Hipnotic weapons (HUD-4.2, HUD-4.3): the laser cannon and Mjolnir
-/// after the seven, and the proximity gun sharing the grenade launcher's slot.
-fn hipnotic_weapons(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    let column = |flashon: i32, j: usize| {
-        weapon_pic(
-            flashon,
-            HIPNOTIC_WEAPONS.get(j).copied().unwrap_or_default(),
-        )
-    };
-    // `grenadeflashing`: the grenade launcher drawn flashing with the proximity gun's picture.
-    let mut grenade_flashing = false;
-    for (i, &bit) in HIPNOTIC_WEAPON_BITS.iter().enumerate() {
-        if input.items & 1_i32.wrapping_shl(bit) == 0 {
-            continue;
-        }
-        let flashon = input.flashon(bit);
-        match i {
-            HIPNOTIC_GRENADE => {
-                if input.items & HIT_PROXIMITY_GUN != 0 && flashon != 0 {
-                    grenade_flashing = true;
-                    let name = column(flashon, HIPNOTIC_GRENADE);
-                    pic(out, Anchor::Bar, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
-                }
-            }
-            HIPNOTIC_PROXIMITY => {
-                let name = if input.items & IT_GRENADE_LAUNCHER == 0 {
-                    Some(column(flashon, HIPNOTIC_PROXIMITY_ALONE))
-                } else if grenade_flashing {
-                    None
-                } else if flashon != 0 {
-                    Some(column(flashon, HIPNOTIC_PROXIMITY))
-                } else {
-                    Some(column(0, HIPNOTIC_PROXIMITY))
-                };
-                if let Some(name) = name {
-                    pic(out, Anchor::Bar, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
-                }
-            }
-            _ => row_pic(
-                out,
-                &column(flashon, i),
-                HIPNOTIC_WEAPONS_X,
-                i,
-                WEAPON_SPACING,
-            ),
-        }
-    }
-}
-
-/// `Sbar_DrawFrags` (HUD-1.5).
-fn frags(out: &mut Vec<Placed>, input: &HudInput<'_>, screen_height: i32) {
-    let order = sort_frags(input.scores);
-    let mut x = FRAGS_COLUMN;
-    let y = screen_height
-        .saturating_sub(HUD_SBAR_HEIGHT)
-        .saturating_sub(FRAGS_ABOVE);
-    for &k in order.iter().take(FRAG_BLOCKS) {
-        let Some(s) = input.scores.get(k) else {
-            continue;
-        };
-        let (top, bottom) = s.map_colors();
-        let block_x = x.saturating_mul(CHAR_SIZE).saturating_add(FRAG_BLOCK_X);
-        out.push(Placed {
-            anchor: Anchor::Bar,
-            item: HudItem::Fill {
-                x: block_x,
-                y: y.saturating_sub(screen_height.saturating_sub(HUD_SBAR_HEIGHT)),
-                w: FRAG_BLOCK_WIDTH,
-                h: FRAG_TOP_HEIGHT,
-                color: top,
-            },
-        });
-        out.push(Placed {
-            anchor: Anchor::Bar,
-            item: HudItem::Fill {
-                x: block_x,
-                y: y.saturating_add(FRAG_TOP_HEIGHT)
-                    .saturating_sub(screen_height.saturating_sub(HUD_SBAR_HEIGHT)),
-                w: FRAG_BLOCK_WIDTH,
-                h: FRAG_BOTTOM_HEIGHT,
-                color: bottom,
-            },
-        });
-        let text = format!("{:3}", s.frags);
-        for (j, ch) in text.bytes().enumerate() {
-            let column = x
-                .saturating_add(1)
-                .saturating_add(i32::try_from(j).unwrap_or(0));
-            bar_char(out, column.saturating_mul(CHAR_SIZE), INVENTORY_Y, ch);
-        }
-        if k == input.viewentity.wrapping_sub(1) {
-            let left = x.saturating_mul(CHAR_SIZE).saturating_add(2);
-            bar_char(out, left, INVENTORY_Y, FRAG_MARK_LEFT);
-            let right = x
-                .saturating_add(FRAG_BLOCK_COLUMNS)
-                .saturating_mul(CHAR_SIZE)
-                .saturating_sub(FRAG_MARK_INSET);
-            bar_char(out, right, INVENTORY_Y, FRAG_MARK_RIGHT);
-        }
-        x = x.saturating_add(FRAG_BLOCK_COLUMNS);
-    }
-}
-
-/// Rogue's team colours in the face's place (HUD-5.4): the border, the viewer's shirt and
-/// trousers and their frags, or nothing when the game is not in one of Rogue's team modes.
-fn rogue_team_face(out: &mut Vec<Placed>, input: &HudInput<'_>) -> TeamFace {
-    if !input.game.has(MissionPack::Rogue)
-        || input.maxclients == 1
-        || input.teamplay <= ROGUE_TEAMS_ABOVE
-        || input.teamplay >= ROGUE_TEAMS_BELOW
-    {
-        return TeamFace::Face;
-    }
-    let score = input
-        .scores
-        .get(input.viewentity.wrapping_sub(1))
-        .cloned()
-        .unwrap_or_default();
-    let (top, bottom) = score.map_colors();
-    pic(out, Anchor::Bar, "r_teambord", FACE_X, 0);
-    for (y, color) in [(TEAM_TOP_Y, top), (TEAM_BOTTOM_Y, bottom)] {
-        out.push(Placed {
-            anchor: Anchor::Bar,
-            item: HudItem::Fill {
-                x: TEAM_FILL_X,
-                y,
-                w: TEAM_FILL_WIDTH,
-                h: TEAM_FILL_HEIGHT,
-                color,
-            },
-        });
-    }
-    let text = format!("{:3}", score.frags);
-    for (&x, c) in TEAM_FRAGS_X.iter().zip(text.bytes()) {
-        if top != TEAM_PLAIN_TOP {
-            bar_char(out, x, TEAM_TOP_Y, c);
-        } else if c != b' ' {
-            bar_char(out, x, TEAM_TOP_Y, small_digit(c));
-        }
-    }
-    TeamFace::Team
+    Anchor::Bar.pic(out, name, x, INVENTORY_ICONS_Y);
 }
 
 /// What `Sbar_DrawFace` drew in the face's place (HUD-5.4).
@@ -1026,151 +1157,6 @@ enum TeamFace {
     Team,
     /// Nothing yet: the face follows.
     Face,
-}
-
-/// `Sbar_DrawFace` (HUD-1.3, HUD-5.4).
-fn face(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    if rogue_team_face(out, input) == TeamFace::Team {
-        return;
-    }
-    let both = IT_INVISIBILITY | IT_INVULNERABILITY;
-    let name = if input.items & both == both {
-        "face_inv2".to_owned()
-    } else if input.items & IT_QUAD != 0 {
-        "face_quad".to_owned()
-    } else if input.items & IT_INVISIBILITY != 0 {
-        "face_invis".to_owned()
-    } else if input.items & IT_INVULNERABILITY != 0 {
-        "face_invul2".to_owned()
-    } else {
-        let health = input.stats[stat::HEALTH];
-        let most = FACES.saturating_sub(1);
-        let f = if health >= FULL_HEALTH {
-            most
-        } else {
-            health
-                .checked_div(HEALTH_PER_FACE)
-                .unwrap_or(0)
-                .clamp(0, most)
-        };
-        let n = FACES.saturating_sub(f);
-        if input.time <= input.faceanimtime {
-            format!("face_p{n}")
-        } else {
-            format!("face{n}")
-        }
-    };
-    pic(out, Anchor::Bar, &name, FACE_X, 0);
-}
-
-/// `Sbar_DrawScoreboard` (HUD-2.1): the solo scoreboard, then the deathmatch overlay in
-/// deathmatch.
-fn scoreboard(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    let stats = input.stats;
-    let text = format!(
-        "Monsters:{:3} /{:3}",
-        stats[stat::MONSTERS],
-        stats[stat::TOTALMONSTERS]
-    );
-    bar_string(out, SCORE_X, SCORE_ROW1_Y, text.as_bytes());
-    let text = format!(
-        "Secrets :{:3} /{:3}",
-        stats[stat::SECRETS],
-        stats[stat::TOTALSECRETS]
-    );
-    bar_string(out, SCORE_X, SCORE_ROW2_Y, text.as_bytes());
-    let minutes = float_to_int(input.time / MINUTE);
-    let seconds = float_to_int(input.time - MINUTE * int_to_float(minutes));
-    let tens = seconds.checked_div(DECIMAL).unwrap_or(0);
-    let units = seconds.saturating_sub(DECIMAL.saturating_mul(tens));
-    let text = format!("Time :{minutes:3}:{tens}{units}");
-    bar_string(out, SCORE_TIME_X, SCORE_ROW1_Y, text.as_bytes());
-    let l = i32::try_from(input.levelname.len()).unwrap_or(0);
-    let half = CHAR_SIZE >> 1;
-    bar_string(
-        out,
-        SCORE_LEVEL_CENTRE.saturating_sub(l.saturating_mul(half)),
-        SCORE_ROW2_Y,
-        input.levelname,
-    );
-    if input.gametype == HUD_GAME_DEATHMATCH {
-        deathmatch_overlay(out, input);
-    }
-}
-
-/// `Sbar_DeathmatchOverlay` (HUD-2.2).
-fn deathmatch_overlay(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    out.push(Placed {
-        anchor: Anchor::Screen,
-        item: HudItem::Lmp {
-            path: "gfx/ranking.lmp".to_owned(),
-            x: None,
-            y: RANKING_Y,
-        },
-    });
-    let order = sort_frags(input.scores);
-    let x = RANKING_X;
-    let mut y = RANKING_TOP;
-    for &k in &order {
-        let Some(s) = input.scores.get(k) else {
-            continue;
-        };
-        let (top, bottom) = s.map_colors();
-        out.push(Placed {
-            anchor: Anchor::Centered,
-            item: HudItem::Fill {
-                x,
-                y,
-                w: RANKING_BLOCK_WIDTH,
-                h: RANKING_BLOCK_HEIGHT,
-                color: top,
-            },
-        });
-        out.push(Placed {
-            anchor: Anchor::Centered,
-            item: HudItem::Fill {
-                x,
-                y: y.saturating_add(RANKING_BLOCK_HEIGHT),
-                w: RANKING_BLOCK_WIDTH,
-                h: RANKING_BLOCK_HEIGHT,
-                color: bottom,
-            },
-        });
-        let text = format!("{:3}", s.frags);
-        for (j, ch) in text.bytes().enumerate() {
-            out.push(Placed {
-                anchor: Anchor::Centered,
-                item: HudItem::Char {
-                    x: (x.saturating_add(CHAR_SIZE))
-                        .saturating_add(i32::try_from(j).unwrap_or(0).saturating_mul(CHAR_SIZE)),
-                    y,
-                    ch,
-                },
-            });
-        }
-        if k == input.viewentity.wrapping_sub(1) {
-            out.push(Placed {
-                anchor: Anchor::Centered,
-                item: HudItem::Char {
-                    x: x.saturating_sub(CHAR_SIZE),
-                    y,
-                    ch: RANKING_MARK,
-                },
-            });
-        }
-        for (j, &ch) in s.name.iter().enumerate() {
-            out.push(Placed {
-                anchor: Anchor::Centered,
-                item: HudItem::Char {
-                    x: (x.saturating_add(RANKING_NAME_X))
-                        .saturating_add(i32::try_from(j).unwrap_or(0).saturating_mul(CHAR_SIZE)),
-                    y,
-                    ch,
-                },
-            });
-        }
-        y = y.saturating_add(RANKING_ROW);
-    }
 }
 
 impl Score {

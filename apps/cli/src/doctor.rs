@@ -35,6 +35,15 @@ pub(crate) enum Check {
 impl Check {
     /// Every check, in the order they run.
     pub(crate) const ALL: [Self; 3] = [Self::Games, Self::Host, Self::Keychain];
+
+    /// The word a check's line starts with.
+    const fn name(self) -> &'static str {
+        match self {
+            Check::Games => "games",
+            Check::Host => "preview host",
+            Check::Keychain => "keychain",
+        }
+    }
 }
 
 /// What `doctor` was asked.
@@ -81,17 +90,6 @@ impl Doctor {
             }
         }
         Ok(passed)
-    }
-}
-
-impl Check {
-    /// The word a check's line starts with.
-    const fn name(self) -> &'static str {
-        match self {
-            Check::Games => "games",
-            Check::Host => "preview host",
-            Check::Keychain => "keychain",
-        }
     }
 }
 

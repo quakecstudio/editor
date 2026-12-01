@@ -42,7 +42,7 @@ use crate::expand::{
 use crate::lower::{FileDecls, lower_file};
 use crate::resolve::{
     FileDiagnostic, FilePlace, FileSource, FirstPass, ModuleIndex, ResolveOptions, Sources,
-    resolve_mapped, resolve_module,
+    resolve_module,
 };
 use crate::symbol::{FileId, Location};
 
@@ -468,10 +468,10 @@ impl Db {
             // FTEF-12.19: a single pass that prototypes part of the module skips those
             // initialisers as the first of two does.
             let skipped = match (&preprocessed.plan, preprocessed.autoproto) {
-                (Some(plan), false) => prototyped_initialisers(&file.parse, plan, decls.len()),
+                (Some(plan), false) => plan.prototyped_initialisers(&file.parse, decls.len()),
                 (Some(_) | None, _) => Vec::new(),
             };
-            syntax.extend(parse_diagnostics(&file.parse, rendered, id, &skipped));
+            syntax.extend(rendered.parse_diagnostics(&file.parse, id, &skipped));
             decls.push(file.decls);
         }
         let FirstRead {
@@ -546,7 +546,7 @@ impl Db {
             target: Some(preprocessed.target),
         };
         let analysis = Rc::new(ModuleAnalysis {
-            index: resolve_mapped(&decls, &sources, options),
+            index: sources.resolve_mapped(&decls, options),
             syntax,
             options,
         });
@@ -597,11 +597,12 @@ impl Db {
                     .filter_map(|&span| rendered.origins.locate(span)),
             );
             // FTEF-12.19: what the first pass skips over, FTEQCC's parser does not read.
-            let skipped = preprocessed.plan.as_ref().map_or_default(|plan| {
-                prototyped_initialisers(&file.parse, plan, read.decls.len())
-            });
+            let skipped = preprocessed
+                .plan
+                .as_ref()
+                .map_or_default(|plan| plan.prototyped_initialisers(&file.parse, read.decls.len()));
             read.syntax
-                .extend(parse_diagnostics(&file.parse, rendered, id, &skipped));
+                .extend(rendered.parse_diagnostics(&file.parse, id, &skipped));
             read.decls.push(file.decls);
         }
         read
@@ -737,47 +738,51 @@ struct FirstRead {
     syntax: Vec<FileDiagnostic>,
 }
 
-/// The diagnostics of the parse of compiled file `id`, whose expansion is `rendered`, at their
-/// source spans (QC-9.7), each warning as the settings where it stands report it (FTEF-19.22).
-fn parse_diagnostics<'a>(
-    parse: &'a Parse,
-    rendered: &'a Rendered,
-    id: FileId,
-    skipped: &'a [qc_diag::Span],
-) -> impl Iterator<Item = FileDiagnostic> + 'a {
-    parse.diagnostics().iter().filter_map(move |d| {
-        if skipped.iter().any(|s| s.contains(d.span)) {
-            return None;
-        }
-        let settings = settings_at(&rendered.warnings, d.span.start);
-        let code = settings.map_or(Some(d.code), |s| s.reported_code(d.code))?;
-        let d = Diagnostic {
-            code,
-            message: d.message.clone(),
-            span: d.span,
-        };
-        Some(locate_diagnostic(&rendered.origins, id, &d))
-    })
+impl Rendered {
+    /// The diagnostics of the parse of compiled file `id`, whose expansion is `rendered`, at their
+    /// source spans (QC-9.7), each warning as the settings where it stands report it (FTEF-19.22).
+    fn parse_diagnostics<'a>(
+        &'a self,
+        parse: &'a Parse,
+        id: FileId,
+        skipped: &'a [qc_diag::Span],
+    ) -> impl Iterator<Item = FileDiagnostic> + 'a {
+        parse.diagnostics().iter().filter_map(move |d| {
+            if skipped.iter().any(|s| s.contains(d.span)) {
+                return None;
+            }
+            let settings = settings_at(&self.warnings, d.span.start);
+            let code = settings.map_or(Some(d.code), |s| s.reported_code(d.code))?;
+            let d = Diagnostic {
+                code,
+                message: d.message.clone(),
+                span: d.span,
+            };
+            Some(locate_diagnostic(&self.origins, id, &d))
+        })
+    }
 }
 
-/// The spans of the initialisers, function bodies among them, of the declarations that FTEQCC's
-/// first pass reads with `autoprototype` on, in compiled file number `file` (FTEF-12.19): it
-/// skips over them.
-fn prototyped_initialisers(parse: &Parse, plan: &ProtoPlan, file: usize) -> Vec<qc_diag::Span> {
-    use qc_syntax::ast::AstNode;
+impl ProtoPlan {
+    /// The spans of the initialisers, function bodies among them, of the declarations that FTEQCC's
+    /// first pass reads with `autoprototype` on, in compiled file number `file` (FTEF-12.19): it
+    /// skips over them.
+    fn prototyped_initialisers(&self, parse: &Parse, file: usize) -> Vec<qc_diag::Span> {
+        use qc_syntax::ast::AstNode;
 
-    let Some(tree) = parse.tree() else {
-        return Vec::new();
-    };
-    tree.declarations()
-        .flat_map(|declaration| declaration.declarators().collect::<Vec<_>>())
-        .filter_map(|declarator| {
-            let start = declarator.name()?.span().start;
-            let initialiser = declarator.initializer()?;
-            plan.proto_at(file, start)
-                .then(|| initialiser.syntax().span())
-        })
-        .collect()
+        let Some(tree) = parse.tree() else {
+            return Vec::new();
+        };
+        tree.declarations()
+            .flat_map(|declaration| declaration.declarators().collect::<Vec<_>>())
+            .filter_map(|declarator| {
+                let start = declarator.name()?.span().start;
+                let initialiser = declarator.initializer()?;
+                self.proto_at(file, start)
+                    .then(|| initialiser.syntax().span())
+            })
+            .collect()
+    }
 }
 
 /// A parser diagnostic of a file's expansion, at the source span it came from (QC-9.7).

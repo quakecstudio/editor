@@ -16,7 +16,7 @@ use qs_bytes::crc::crc_block;
 use std::fmt::Write as _;
 
 use crate::Internal;
-use crate::program::{Def, Program, RESERVED_OFS, ValueType, type_number, type_words};
+use crate::program::{Def, Program, RESERVED_OFS, ValueType};
 use qc_lexer::latin1_encode;
 
 /// `PR_WriteProgdefs` (QC-25.5, QC-25.6): the text of `progdefs.h` and the CRC of it up to the
@@ -107,73 +107,126 @@ pub(crate) fn needs_fte32(progs: &ProgsFile) -> bool {
             .any(|statement| statement.op == goto && !(-BIG_JUMP..=BIG_JUMP).contains(&statement.a))
 }
 
-/// FTE-13.19: the records of the array element `name` of type `ty` at `ofs`: its own, a struct
-/// element's typed `ev_struct`, then each member's that starts at a word, `name.member`
-/// ([`member_records`]); an array type's element as FTEF-5.8 says.
-fn element_records(
-    out: &mut Vec<DefRecord>,
-    program: &mut Program,
-    index: &ModuleIndex,
-    (name, ty, ofs): (&str, &ValueType, u32),
-    saving: Saving,
-) -> Result<(), Internal> {
-    let shape = match ty {
-        ValueType::Of(t) => index.struct_shape(t),
-        ValueType::FloatField => None,
-    };
-    // FTEF-5.2: an element of an array type, a union, is a header of its own, never saved,
-    // then its member's elements.
-    if let Some(member) = shape.and_then(StructShape::array_member) {
+impl Program {
+    /// FTE-13.19: the records of the array element `name` of type `ty` at `ofs`: its own, a struct
+    /// element's typed `ev_struct`, then each member's that starts at a word, `name.member`
+    /// ([`member_records`]); an array type's element as FTEF-5.8 says.
+    fn element_records(
+        &mut self,
+        out: &mut Vec<DefRecord>,
+        index: &ModuleIndex,
+        (name, ty, ofs): (&str, &ValueType, u32),
+        saving: Saving,
+    ) -> Result<(), Internal> {
+        let shape = match ty {
+            ValueType::Of(t) => index.struct_shape(t),
+            ValueType::FloatField => None,
+        };
+        // FTEF-5.2: an element of an array type, a union, is a header of its own, never saved,
+        // then its member's elements.
+        if let Some(member) = shape.and_then(StructShape::array_member) {
+            out.push(DefRecord {
+                type_bits: EV_UNION,
+                ofs,
+                s_name: self.copy_string(&latin1_encode(name))?,
+            });
+            return self.array_member_records(out, name, (index, member), (ofs, saving));
+        }
+        // `def->saved = false; //struct headers don't get saved.`
+        let type_bits = if shape.is_some() {
+            EV_STRUCT
+        } else {
+            saving.bits(ty.type_number(index))
+        };
         out.push(DefRecord {
-            type_bits: EV_UNION,
+            type_bits,
             ofs,
-            s_name: program.copy_string(&latin1_encode(name))?,
+            s_name: self.copy_string(&latin1_encode(name))?,
         });
-        return array_member_records(out, program, name, (index, member), (ofs, saving));
+        if let Some(shape) = shape {
+            self.member_records(out, name, (index, shape), (ofs, saving))?;
+        }
+        Ok(())
     }
-    // `def->saved = false; //struct headers don't get saved.`
-    let type_bits = if shape.is_some() {
-        EV_STRUCT
-    } else {
-        saving.bits(type_number(index, ty))
-    };
-    out.push(DefRecord {
-        type_bits,
-        ofs,
-        s_name: program.copy_string(&latin1_encode(name))?,
-    });
-    if let Some(shape) = shape {
-        member_records(out, program, name, (index, shape), (ofs, saving))?;
-    }
-    Ok(())
-}
 
-/// FTEF-5.2: the records of the elements of the unnamed member `member` of an array type, the
-/// value `name` at `ofs`, as `QCC_PR_DummyDef` names them: `NAME[N]`, or `NAME.(null)[N]` for a
-/// vector's, whose part name is null (`"%s.%s"` of no name), each with its own records.
-fn array_member_records(
-    out: &mut Vec<DefRecord>,
-    program: &mut Program,
-    name: &str,
-    (index, member): (&ModuleIndex, &MemberShape),
-    (ofs, saving): (u32, Saving),
-) -> Result<(), Internal> {
-    let element = ValueType::Of(member.ty.clone());
-    let words = type_words(index, &element);
-    let prefix = if element.etype() == Etype::Vector {
-        format!("{name}.(null)")
-    } else {
-        name.to_owned()
-    };
-    for i in 0..member.count() {
-        let at = i
-            .checked_mul(words)
-            .and_then(|w| w.checked_add(ofs))
-            .ok_or(Internal::TooLarge)?;
-        let element_name = format!("{prefix}[{i}]");
-        element_records(out, program, index, (&element_name, &element, at), saving)?;
+    /// FTEF-5.2: the records of the elements of the unnamed member `member` of an array type, the
+    /// value `name` at `ofs`, as `QCC_PR_DummyDef` names them: `NAME[N]`, or `NAME.(null)[N]` for a
+    /// vector's, whose part name is null (`"%s.%s"` of no name), each with its own records.
+    fn array_member_records(
+        &mut self,
+        out: &mut Vec<DefRecord>,
+        name: &str,
+        (index, member): (&ModuleIndex, &MemberShape),
+        (ofs, saving): (u32, Saving),
+    ) -> Result<(), Internal> {
+        let element = ValueType::Of(member.ty.clone());
+        let words = element.type_words(index);
+        let prefix = if element.etype() == Etype::Vector {
+            format!("{name}.(null)")
+        } else {
+            name.to_owned()
+        };
+        for i in 0..member.count() {
+            let at = i
+                .checked_mul(words)
+                .and_then(|w| w.checked_add(ofs))
+                .ok_or(Internal::TooLarge)?;
+            let element_name = format!("{prefix}[{i}]");
+            self.element_records(out, index, (&element_name, &element, at), saving)?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// FTE-13.19: the records of the members of the struct value `name` at `ofs`, `name.member`,
+    /// each member that starts at a word: a struct member's own members, an array member's elements.
+    fn member_records(
+        &mut self,
+        out: &mut Vec<DefRecord>,
+        name: &str,
+        (index, shape): (&ModuleIndex, &StructShape),
+        (ofs, saving): (u32, Saving),
+    ) -> Result<(), Internal> {
+        for member in &shape.members {
+            let at = ofs.checked_add(member.word).ok_or(Internal::TooLarge)?;
+            // FTEF-6.33: a member that is a function is named after its type, `__function`, not
+            // itself (`case ev_function: QC_snprintfz(newname, sizeof(newname), "%s.%s", def->name,
+            // parttype->name);`).
+            let ty = index.alias(&member.ty).unwrap_or(&member.ty);
+            let number = (ValueType::Of(ty.clone())).type_number(index);
+            let member_name = if number == Etype::Function.number() {
+                FUNCTION_TYPE_NAME
+            } else {
+                member.name.as_str()
+            };
+            let member_name = format!("{name}.{member_name}");
+            let element = ValueType::Of(member.ty.clone());
+            // FTE-13.19: a member that is an array writes each element, `NAME.member[i]`, with its
+            // own records, and none for itself.
+            if let Some(count) = member.elements {
+                let words = element.type_words(index);
+                for i in 0..count {
+                    let at = i
+                        .checked_mul(words)
+                        .and_then(|w| w.checked_add(at))
+                        .ok_or(Internal::TooLarge)?;
+                    let element_name = format!("{member_name}[{i}]");
+                    self.element_records(out, index, (&element_name, &element, at), saving)?;
+                }
+                continue;
+            }
+            // A member that is itself a struct is written as its own members, as a struct value is.
+            if let Some(inner) = index.struct_shape(&member.ty) {
+                self.member_records(out, &member_name, (index, inner), (at, saving))?;
+                continue;
+            }
+            out.push(DefRecord {
+                type_bits: saving.bits(number),
+                ofs: at,
+                s_name: self.copy_string(&latin1_encode(&member_name))?,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Whether a global's records are written saved, `DEF_SAVEGLOBAL` (QC-25.3, FTEF-19.82).
@@ -201,57 +254,6 @@ impl Saving {
 /// The name of FTEQCC's function type, `type_function = QCC_PR_NewType("__function",
 /// ev_function, false);`, which a struct's function member's record is named after.
 const FUNCTION_TYPE_NAME: &str = "__function";
-
-/// FTE-13.19: the records of the members of the struct value `name` at `ofs`, `name.member`,
-/// each member that starts at a word: a struct member's own members, an array member's elements.
-fn member_records(
-    out: &mut Vec<DefRecord>,
-    program: &mut Program,
-    name: &str,
-    (index, shape): (&ModuleIndex, &StructShape),
-    (ofs, saving): (u32, Saving),
-) -> Result<(), Internal> {
-    for member in &shape.members {
-        let at = ofs.checked_add(member.word).ok_or(Internal::TooLarge)?;
-        // FTEF-6.33: a member that is a function is named after its type, `__function`, not
-        // itself (`case ev_function: QC_snprintfz(newname, sizeof(newname), "%s.%s", def->name,
-        // parttype->name);`).
-        let ty = index.alias(&member.ty).unwrap_or(&member.ty);
-        let number = type_number(index, &ValueType::Of(ty.clone()));
-        let member_name = if number == Etype::Function.number() {
-            FUNCTION_TYPE_NAME
-        } else {
-            member.name.as_str()
-        };
-        let member_name = format!("{name}.{member_name}");
-        let element = ValueType::Of(member.ty.clone());
-        // FTE-13.19: a member that is an array writes each element, `NAME.member[i]`, with its
-        // own records, and none for itself.
-        if let Some(count) = member.elements {
-            let words = type_words(index, &element);
-            for i in 0..count {
-                let at = i
-                    .checked_mul(words)
-                    .and_then(|w| w.checked_add(at))
-                    .ok_or(Internal::TooLarge)?;
-                let element_name = format!("{member_name}[{i}]");
-                element_records(out, program, index, (&element_name, &element, at), saving)?;
-            }
-            continue;
-        }
-        // A member that is itself a struct is written as its own members, as a struct value is.
-        if let Some(inner) = index.struct_shape(&member.ty) {
-            member_records(out, program, &member_name, (index, inner), (at, saving))?;
-            continue;
-        }
-        out.push(DefRecord {
-            type_bits: saving.bits(number),
-            ofs: at,
-            s_name: program.copy_string(&latin1_encode(&member_name))?,
-        });
-    }
-    Ok(())
-}
 
 /// FTE-24.4: `QCC_WriteData` for `QCF_HEXEN2`, `QCF_UHEXEN2` and `QCF_FTEH2`: each
 /// `OP_CALL1H` to `OP_CALL8H` written as `OP_CALL1` to `OP_CALL8`, which in Hexen II take their
@@ -358,7 +360,7 @@ pub(crate) fn progs(
                     .and_then(|w| w.checked_add(def.ofs))
                     .ok_or(Internal::TooLarge)?;
                 field_defs.push(DefRecord {
-                    type_bits: u32::from(type_number(index, &inner)),
+                    type_bits: u32::from(inner.type_number(index)),
                     ofs: program.word(ofs),
                     s_name: program.copy_string(&latin1_encode(&name))?,
                 });
@@ -387,7 +389,7 @@ pub(crate) fn progs(
                     .ok_or(Internal::TooLarge)?;
                 let name = format!("{}[{i}]", def.name);
                 let element = (name.as_str(), &def.ty, ofs);
-                element_records(&mut global_defs, &mut program, index, element, saving)?;
+                program.element_records(&mut global_defs, index, element, saving)?;
             }
             continue;
         }
@@ -395,9 +397,8 @@ pub(crate) fn progs(
             && let ValueType::Of(t) = &def.ty
             && let Some(shape) = index.struct_shape(t)
         {
-            member_records(
+            program.member_records(
                 &mut global_defs,
-                &mut program,
                 &def.name,
                 (index, shape),
                 (def.ofs, saving),
@@ -405,7 +406,7 @@ pub(crate) fn progs(
             continue;
         }
         global_defs.push(DefRecord {
-            type_bits: saving.bits(type_number(index, &def.ty)),
+            type_bits: saving.bits(def.ty.type_number(index)),
             ofs: def.ofs,
             s_name: program.copy_string(&latin1_encode(&def.name))?,
         });

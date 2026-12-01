@@ -9,7 +9,7 @@ use qs_map_gen::playable::{Graph, Place};
 use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 
 use crate::aim::{Aim, FIRE_CONE, angle_between, angles_to, turned};
-use crate::goals::{choose, follow_need, item_need};
+use crate::goals::{choose, follow_need};
 use crate::rng::BotRng;
 use crate::weapons::Weapons;
 
@@ -370,7 +370,7 @@ impl Mind {
             if self.visited.iter().any(|&(n, _)| n == body.number) {
                 continue;
             }
-            let need = item_need(me, body, weapons);
+            let need = weapons.item_need(me, body);
             if need <= 0.0 {
                 continue;
             }

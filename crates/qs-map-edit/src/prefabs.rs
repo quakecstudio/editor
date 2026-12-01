@@ -278,9 +278,7 @@ impl MapDocument {
     fn is_world_part(&mut self, entity: EntityIndex) -> Result<bool, MapEditError> {
         Ok(entity.get() == 0 || self.entity_mut(entity)?.value(CONTAINER_TYPE).is_some())
     }
-}
 
-impl MapDocument {
     /// The folders an external map instance's file is looked for in, in order: beside the map,
     /// as qbsp's working folder holds it, then the project's `root` (MAP-14).
     #[must_use]

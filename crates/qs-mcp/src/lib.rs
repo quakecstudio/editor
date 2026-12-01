@@ -89,44 +89,44 @@ impl Tool {
     fn walks_history(&self) -> bool {
         HISTORY.contains(&&*self.id)
     }
-}
 
-/// Runs `tool` on `session` with `arguments`. A map tool that writes runs only when the open
-/// map's file lies under a write root, since it may write beside it; `map.open`, `map.new` and
-/// `map.generate` replace the open map, and their path is checked as an argument; `edit.undo` and
-/// `edit.redo`, which may take back or make again an edit of the open map, are held to the
-/// same root while a map is open. Its edit is made at once,
-/// as an outside agent's edit of a file is (L-43): no review is begun for it, and undo, or a
-/// checkpoint restored, which reads the open map again from its file, takes it back. An edit made while a person has the map's
-/// review open in the app joins that review, as any edit there does.
-fn run_tool<K: Commands>(
-    session: &mut K,
-    tool: &Tool,
-    arguments: Value,
-    settings: &ServerSettings,
-) -> Result<Value, ToolError> {
-    let history = tool.walks_history();
-    if !(tool.edits_map() || history) || OPENERS.contains(&&*tool.id) {
-        return session.run(&tool.id, arguments);
+    /// Runs `tool` on `session` with `arguments`. A map tool that writes runs only when the open
+    /// map's file lies under a write root, since it may write beside it; `map.open`, `map.new` and
+    /// `map.generate` replace the open map, and their path is checked as an argument; `edit.undo` and
+    /// `edit.redo`, which may take back or make again an edit of the open map, are held to the
+    /// same root while a map is open. Its edit is made at once,
+    /// as an outside agent's edit of a file is (L-43): no review is begun for it, and undo, or a
+    /// checkpoint restored, which reads the open map again from its file, takes it back. An edit made while a person has the map's
+    /// review open in the app joins that review, as any edit there does.
+    fn run_tool<K: Commands>(
+        &self,
+        session: &mut K,
+        arguments: Value,
+        settings: &ServerSettings,
+    ) -> Result<Value, ToolError> {
+        let history = self.walks_history();
+        if !(self.edits_map() || history) || OPENERS.contains(&&*self.id) {
+            return session.run(&self.id, arguments);
+        }
+        let open = match session.run(INSPECT_MAP, Value::Object(serde_json::Map::new())) {
+            Ok(open) => open,
+            // With no map open, undo and redo have no map edit to reach.
+            Err(_) if history => return session.run(&self.id, arguments),
+            Err(error) => return Err(error),
+        };
+        if settings.write.is_empty() {
+            return Err(ToolError::ReadOnly { tool: self.clone() });
+        }
+        let path = open.get("path").and_then(Value::as_str).unwrap_or_default();
+        let full = lexical(Path::new(path));
+        if !settings.write.iter().any(|root| lies_under(&full, root)) {
+            return Err(ToolError::OutsideRoots {
+                path: full,
+                tool: self.clone(),
+            });
+        }
+        session.run(&self.id, arguments)
     }
-    let open = match session.run(INSPECT_MAP, Value::Object(serde_json::Map::new())) {
-        Ok(open) => open,
-        // With no map open, undo and redo have no map edit to reach.
-        Err(_) if history => return session.run(&tool.id, arguments),
-        Err(error) => return Err(error),
-    };
-    if settings.write.is_empty() {
-        return Err(ToolError::ReadOnly { tool: tool.clone() });
-    }
-    let path = open.get("path").and_then(Value::as_str).unwrap_or_default();
-    let full = lexical(Path::new(path));
-    if !settings.write.iter().any(|root| lies_under(&full, root)) {
-        return Err(ToolError::OutsideRoots {
-            path: full,
-            tool: tool.clone(),
-        });
-    }
-    session.run(&tool.id, arguments)
 }
 
 /// What the server serves: its project, its roots and the name it gives.
@@ -340,7 +340,7 @@ impl Server {
                 return;
             }
             while let Ok(job) = inbox.recv() {
-                let result = match run_tool(&mut session, &job.tool, job.arguments, &shared) {
+                let result = match job.tool.run_tool(&mut session, job.arguments, &shared) {
                     Ok(output) => tool_result(output),
                     Err(why) => tool_error(&why.to_string()),
                 };

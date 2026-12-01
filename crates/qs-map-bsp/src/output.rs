@@ -385,6 +385,80 @@ impl Output {
         });
         Ok(())
     }
+
+    /// `ReadClipHull`: the hull's clip nodes appended, their planes found among the output
+    /// planes exactly after the text round trip, each model's head set (QBSP-13.8).
+    pub(crate) fn read_clip_hull(
+        &mut self,
+        hull: Hull,
+        clip: &ClipHull,
+    ) -> Result<(), CompileError> {
+        if clip.heads.len() != self.file.models.len() {
+            return Err(CompileError::Limit(
+                "ReadClipHull: hull had a different model count",
+            ));
+        }
+        let first = index::<i32>(self.file.clipnodes.len(), "MAX_MAP_CLIPNODES")?;
+        for (model, &head) in self.file.models.iter_mut().zip(&clip.heads) {
+            if let Some(slot) = model.headnode.get_mut(hull.number()) {
+                *slot = if head < 0 {
+                    head
+                } else {
+                    first.saturating_add(head)
+                };
+            }
+        }
+        for &(normal, dist, children) in &clip.nodes {
+            if self.file.clipnodes.len() >= MAX_MAP_CLIPNODES {
+                return Err(CompileError::Limit("ReadClipHull: MAX_MAP_CLIPNODES"));
+            }
+            let normal = normal.map(through_text);
+            let dist = through_text(dist);
+            let plane_type = PlaneType::of(normal).number();
+            let planenum = self.final_plane(normal, dist, plane_type)?;
+            // A node child moves past the clip nodes already written; a contents value stays.
+            let child = |c: i32| {
+                let moved = if c >= 0 { c.saturating_add(first) } else { c };
+                Ok::<i32, CompileError>(moved)
+            };
+            self.file.clipnodes.push(DiskClipNode {
+                planenum: index(planenum, "MAX_MAP_PLANES")?,
+                children: [child(children[0])?, child(children[1])?],
+            });
+        }
+        Ok(())
+    }
+
+    /// `FindFinalPlane`: the first output plane equal in type, distance and normal, or a new
+    /// one (QBSP-13.8).
+    #[expect(
+        clippy::float_cmp,
+        reason = "spec QBSP-13.8: qbsp compares the planes exactly"
+    )]
+    fn final_plane(
+        &mut self,
+        normal: Vec3,
+        dist: f32,
+        plane_type: i32,
+    ) -> Result<usize, CompileError> {
+        if let Some(found) = self
+            .file
+            .planes
+            .iter()
+            .position(|p| p.plane_type == plane_type && p.dist == dist && p.normal == normal)
+        {
+            return Ok(found);
+        }
+        if self.file.planes.len() >= self.plane_limit {
+            return Err(CompileError::Limit("numplanes == MAX_MAP_PLANES"));
+        }
+        self.file.planes.push(DiskPlane {
+            normal,
+            dist,
+            plane_type,
+        });
+        Ok(self.file.planes.len().saturating_sub(1))
+    }
 }
 
 /// `GetVertex`'s hash of one model's vertexes (QBSP-13.3).
@@ -505,80 +579,4 @@ fn through_text(value: f32) -> f32 {
     format!("{:.6}", f64::from(value))
         .parse::<f32>()
         .unwrap_or(value)
-}
-
-impl Output {
-    /// `ReadClipHull`: the hull's clip nodes appended, their planes found among the output
-    /// planes exactly after the text round trip, each model's head set (QBSP-13.8).
-    pub(crate) fn read_clip_hull(
-        &mut self,
-        hull: Hull,
-        clip: &ClipHull,
-    ) -> Result<(), CompileError> {
-        if clip.heads.len() != self.file.models.len() {
-            return Err(CompileError::Limit(
-                "ReadClipHull: hull had a different model count",
-            ));
-        }
-        let first = index::<i32>(self.file.clipnodes.len(), "MAX_MAP_CLIPNODES")?;
-        for (model, &head) in self.file.models.iter_mut().zip(&clip.heads) {
-            if let Some(slot) = model.headnode.get_mut(hull.number()) {
-                *slot = if head < 0 {
-                    head
-                } else {
-                    first.saturating_add(head)
-                };
-            }
-        }
-        for &(normal, dist, children) in &clip.nodes {
-            if self.file.clipnodes.len() >= MAX_MAP_CLIPNODES {
-                return Err(CompileError::Limit("ReadClipHull: MAX_MAP_CLIPNODES"));
-            }
-            let normal = normal.map(through_text);
-            let dist = through_text(dist);
-            let plane_type = PlaneType::of(normal).number();
-            let planenum = self.final_plane(normal, dist, plane_type)?;
-            // A node child moves past the clip nodes already written; a contents value stays.
-            let child = |c: i32| {
-                let moved = if c >= 0 { c.saturating_add(first) } else { c };
-                Ok::<i32, CompileError>(moved)
-            };
-            self.file.clipnodes.push(DiskClipNode {
-                planenum: index(planenum, "MAX_MAP_PLANES")?,
-                children: [child(children[0])?, child(children[1])?],
-            });
-        }
-        Ok(())
-    }
-
-    /// `FindFinalPlane`: the first output plane equal in type, distance and normal, or a new
-    /// one (QBSP-13.8).
-    #[expect(
-        clippy::float_cmp,
-        reason = "spec QBSP-13.8: qbsp compares the planes exactly"
-    )]
-    fn final_plane(
-        &mut self,
-        normal: Vec3,
-        dist: f32,
-        plane_type: i32,
-    ) -> Result<usize, CompileError> {
-        if let Some(found) = self
-            .file
-            .planes
-            .iter()
-            .position(|p| p.plane_type == plane_type && p.dist == dist && p.normal == normal)
-        {
-            return Ok(found);
-        }
-        if self.file.planes.len() >= self.plane_limit {
-            return Err(CompileError::Limit("numplanes == MAX_MAP_PLANES"));
-        }
-        self.file.planes.push(DiskPlane {
-            normal,
-            dist,
-            plane_type,
-        });
-        Ok(self.file.planes.len().saturating_sub(1))
-    }
 }

@@ -12,7 +12,7 @@
 //! as a face gives back the light it took (LIGHT-20), and not as lights put over it.
 
 use super::bounce::{Emission, Emitter, Stage, without_colinear};
-use super::lights::{Lamp, Lights, style_for};
+use super::lights::{Lamp, Lights};
 use super::math::{add, cross, length, scale, sub};
 use super::rays::Rays;
 use super::scene::Map;
@@ -205,7 +205,7 @@ impl Lights {
                     });
                 }
                 let style = match (&flags.surflight_targetname, flags.surflight_style) {
-                    (Some(name), _) => style_for(&mut self.styles, &self.world, name)?,
+                    (Some(name), _) => self.world.style_for(&mut self.styles, name)?,
                     (None, Some(style)) => style,
                     (None, None) => own_style,
                 };

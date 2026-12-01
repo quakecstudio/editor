@@ -133,6 +133,157 @@ impl Task {
             Self::Delete { .. } => "delete",
         }
     }
+
+    /// Runs `task` for the map `expansions` describes; what compiling found, for a `bsp` task.
+    fn run_task<C: HasPreview>(
+        &self,
+        context: &mut C,
+        expansions: &Expansions,
+    ) -> Result<Option<MapReport>, TaskError> {
+        let bsp = expansions.bsp();
+        let read = |path: &Path| qs_paths::read_regular_file(path).map_err(io(path));
+        let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(io(path));
+        let expand = |text: &str| expansions.expand(text).map_err(TaskError::Expand);
+        match self {
+            Task::Bsp => {
+                let (workbench, preview) = context.workbench_and_preview();
+                let game = preview.game_base_path();
+                let (compiled, report, _) = workbench
+                    .compile_map(game.as_deref(), None)
+                    .map_err(TaskError::Workbench)?;
+                write(&bsp, &compiled.bsp)?;
+                for (extension, bytes) in [
+                    ("prt", compiled.portal_file.as_ref()),
+                    ("pts", compiled.leak_file.as_ref()),
+                ] {
+                    let file = bsp.with_extension(extension);
+                    match bytes {
+                        Some(bytes) => write(&file, bytes)?,
+                        // A file of an earlier compile would be read as this one's.
+                        None => remove_stale(&file)?,
+                    }
+                }
+                // What light reads beside the BSP (QBSP-15.54, QBSP-15.55), as ericw-tools' qbsp
+                // writes it; the id dialect has none, and an earlier compile's would be read as
+                // this one's.
+                for (extension, bytes) in Sidecars::new(compiled.surfaces, compiled.leaves).files()
+                {
+                    let file = bsp.with_extension(extension);
+                    match bytes {
+                        Some(bytes) => write(&file, &bytes)?,
+                        None => remove_stale(&file)?,
+                    }
+                }
+                Ok(Some(report))
+            }
+            Task::Vis { speed } => {
+                let portals = bsp.with_extension("prt");
+                let prt = std::fs::read_to_string(&portals).map_err(io(&portals))?;
+                let mode = match speed {
+                    VisSpeed::Full => Mode::default(),
+                    VisSpeed::Fast => Mode::Fast,
+                };
+                let seen = Vis::new(mode)
+                    .flowing_as(Tool::EricwTools)
+                    .run(&read(&bsp)?, &prt)
+                    .map_err(TaskError::Vis)?;
+                write(&bsp, &seen)?;
+                Ok(None)
+            }
+            Task::Light { speed } => light(context, &bsp, *speed).map(|()| None),
+            Task::Tool { program, args } => {
+                let program = expand(program)?;
+                let args = args
+                    .iter()
+                    .map(|arg| expand(arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let output = std::process::Command::new(&program)
+                    .args(&args)
+                    .current_dir(expansions.map_dir())
+                    .output()
+                    .map_err(io(Path::new(&program)))?;
+                if output.status.success() {
+                    Ok(None)
+                } else {
+                    Err(TaskError::Tool {
+                        status: output.status,
+                        said: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                        program,
+                    })
+                }
+            }
+            Task::Copy { from, to } => {
+                let (from, to) = (PathBuf::from(expand(from)?), PathBuf::from(expand(to)?));
+                if let Some(folder) = to.parent() {
+                    std::fs::create_dir_all(folder).map_err(io(folder))?;
+                }
+                std::fs::copy(&from, &to).map_err(|error| TaskError::Copy {
+                    from: from.clone(),
+                    to: to.clone(),
+                    error,
+                })?;
+                Ok(None)
+            }
+            Task::Rename { from, to } => {
+                let in_map_dir = |path: String| expansions.map_dir().join(path);
+                let (from, to) = (in_map_dir(expand(from)?), in_map_dir(expand(to)?));
+                if let Some(folder) = to.parent() {
+                    std::fs::create_dir_all(folder).map_err(io(folder))?;
+                }
+                std::fs::rename(&from, &to).map_err(|error| TaskError::Rename {
+                    from: from.clone(),
+                    to: to.clone(),
+                    error,
+                })?;
+                Ok(None)
+            }
+            Task::Delete { target } => {
+                let target = expansions.map_dir().join(expand(target)?);
+                let (Some(folder), Some(pattern)) = (target.parent(), target.file_name()) else {
+                    return Ok(None);
+                };
+                let pattern = NamePattern(pattern.to_string_lossy().into_owned());
+                let Ok(entries) = std::fs::read_dir(folder) else {
+                    return Ok(None);
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && pattern.matches(&entry.file_name().to_string_lossy()) {
+                        std::fs::remove_file(&path).map_err(io(&path))?;
+                    }
+                }
+                Ok(None)
+            }
+            Task::Launch => {
+                let name = expansions.value(Variable::MapName).unwrap_or_default();
+                let (workbench, preview) = context.workbench_and_preview();
+                let built = workbench.built_program().map_err(TaskError::Preview)?;
+                let (project, mod_name) = (&built.project, &built.mod_name);
+                let maps = project.join("build").join(mod_name).join("maps");
+                std::fs::create_dir_all(&maps).map_err(io(&maps))?;
+                // A name with a dot of its own keeps it: `e1m1.v2` is `e1m1.v2.bsp`.
+                write(&maps.join(format!("{name}.bsp")), &read(&bsp)?)?;
+                let colour = bsp.with_extension("lit");
+                let target = maps.join(format!("{name}.lit"));
+                if colour.exists() {
+                    write(&target, &read(&colour)?)?;
+                } else {
+                    remove_stale(&target)?;
+                }
+                // An `.ent` of an earlier compile would people this one with its entities.
+                remove_stale(&maps.join(format!("{name}.ent")))?;
+                preview
+                    .play_built(
+                        built,
+                        Some(name),
+                        GameStart::Running,
+                        GameOptions::default(),
+                    )
+                    .map_err(TaskError::Preview)?;
+                Ok(None)
+            }
+        }
+    }
 }
 
 /// A file name with `*` for any run of characters and `?` for any one, as TrenchBroom's Delete
@@ -630,156 +781,6 @@ fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Resul
     Ok(())
 }
 
-/// Runs `task` for the map `expansions` describes; what compiling found, for a `bsp` task.
-fn run_task<C: HasPreview>(
-    context: &mut C,
-    task: &Task,
-    expansions: &Expansions,
-) -> Result<Option<MapReport>, TaskError> {
-    let bsp = expansions.bsp();
-    let read = |path: &Path| qs_paths::read_regular_file(path).map_err(io(path));
-    let write = |path: &Path, bytes: &[u8]| std::fs::write(path, bytes).map_err(io(path));
-    let expand = |text: &str| expansions.expand(text).map_err(TaskError::Expand);
-    match task {
-        Task::Bsp => {
-            let (workbench, preview) = context.workbench_and_preview();
-            let game = preview.game_base_path();
-            let (compiled, report, _) = workbench
-                .compile_map(game.as_deref(), None)
-                .map_err(TaskError::Workbench)?;
-            write(&bsp, &compiled.bsp)?;
-            for (extension, bytes) in [
-                ("prt", compiled.portal_file.as_ref()),
-                ("pts", compiled.leak_file.as_ref()),
-            ] {
-                let file = bsp.with_extension(extension);
-                match bytes {
-                    Some(bytes) => write(&file, bytes)?,
-                    // A file of an earlier compile would be read as this one's.
-                    None => remove_stale(&file)?,
-                }
-            }
-            // What light reads beside the BSP (QBSP-15.54, QBSP-15.55), as ericw-tools' qbsp
-            // writes it; the id dialect has none, and an earlier compile's would be read as
-            // this one's.
-            for (extension, bytes) in Sidecars::new(compiled.surfaces, compiled.leaves).files() {
-                let file = bsp.with_extension(extension);
-                match bytes {
-                    Some(bytes) => write(&file, &bytes)?,
-                    None => remove_stale(&file)?,
-                }
-            }
-            Ok(Some(report))
-        }
-        Task::Vis { speed } => {
-            let portals = bsp.with_extension("prt");
-            let prt = std::fs::read_to_string(&portals).map_err(io(&portals))?;
-            let mode = match speed {
-                VisSpeed::Full => Mode::default(),
-                VisSpeed::Fast => Mode::Fast,
-            };
-            let seen = Vis::new(mode)
-                .flowing_as(Tool::EricwTools)
-                .run(&read(&bsp)?, &prt)
-                .map_err(TaskError::Vis)?;
-            write(&bsp, &seen)?;
-            Ok(None)
-        }
-        Task::Light { speed } => light(context, &bsp, *speed).map(|()| None),
-        Task::Tool { program, args } => {
-            let program = expand(program)?;
-            let args = args
-                .iter()
-                .map(|arg| expand(arg))
-                .collect::<Result<Vec<_>, _>>()?;
-            let output = std::process::Command::new(&program)
-                .args(&args)
-                .current_dir(expansions.map_dir())
-                .output()
-                .map_err(io(Path::new(&program)))?;
-            if output.status.success() {
-                Ok(None)
-            } else {
-                Err(TaskError::Tool {
-                    status: output.status,
-                    said: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-                    program,
-                })
-            }
-        }
-        Task::Copy { from, to } => {
-            let (from, to) = (PathBuf::from(expand(from)?), PathBuf::from(expand(to)?));
-            if let Some(folder) = to.parent() {
-                std::fs::create_dir_all(folder).map_err(io(folder))?;
-            }
-            std::fs::copy(&from, &to).map_err(|error| TaskError::Copy {
-                from: from.clone(),
-                to: to.clone(),
-                error,
-            })?;
-            Ok(None)
-        }
-        Task::Rename { from, to } => {
-            let in_map_dir = |path: String| expansions.map_dir().join(path);
-            let (from, to) = (in_map_dir(expand(from)?), in_map_dir(expand(to)?));
-            if let Some(folder) = to.parent() {
-                std::fs::create_dir_all(folder).map_err(io(folder))?;
-            }
-            std::fs::rename(&from, &to).map_err(|error| TaskError::Rename {
-                from: from.clone(),
-                to: to.clone(),
-                error,
-            })?;
-            Ok(None)
-        }
-        Task::Delete { target } => {
-            let target = expansions.map_dir().join(expand(target)?);
-            let (Some(folder), Some(pattern)) = (target.parent(), target.file_name()) else {
-                return Ok(None);
-            };
-            let pattern = NamePattern(pattern.to_string_lossy().into_owned());
-            let Ok(entries) = std::fs::read_dir(folder) else {
-                return Ok(None);
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() && pattern.matches(&entry.file_name().to_string_lossy()) {
-                    std::fs::remove_file(&path).map_err(io(&path))?;
-                }
-            }
-            Ok(None)
-        }
-        Task::Launch => {
-            let name = expansions.value(Variable::MapName).unwrap_or_default();
-            let (workbench, preview) = context.workbench_and_preview();
-            let built = workbench.built_program().map_err(TaskError::Preview)?;
-            let (project, mod_name) = (&built.project, &built.mod_name);
-            let maps = project.join("build").join(mod_name).join("maps");
-            std::fs::create_dir_all(&maps).map_err(io(&maps))?;
-            // A name with a dot of its own keeps it: `e1m1.v2` is `e1m1.v2.bsp`.
-            write(&maps.join(format!("{name}.bsp")), &read(&bsp)?)?;
-            let colour = bsp.with_extension("lit");
-            let target = maps.join(format!("{name}.lit"));
-            if colour.exists() {
-                write(&target, &read(&colour)?)?;
-            } else {
-                remove_stale(&target)?;
-            }
-            // An `.ent` of an earlier compile would people this one with its entities.
-            remove_stale(&maps.join(format!("{name}.ent")))?;
-            preview
-                .play_built(
-                    built,
-                    Some(name),
-                    GameStart::Running,
-                    GameOptions::default(),
-                )
-                .map_err(TaskError::Preview)?;
-            Ok(None)
-        }
-    }
-}
-
 /// Removes `file` when it is there.
 fn remove_stale(file: &Path) -> Result<(), TaskError> {
     match std::fs::remove_file(file) {
@@ -896,7 +897,7 @@ impl<C: HasPreview + 'static> Command<C> for MapRunProfile {
         };
         for task in profile.tasks {
             let began = Instant::now();
-            let result = match run_task(context, &task, &expansions) {
+            let result = match task.run_task(context, &expansions) {
                 Ok(report) => {
                     if report.is_some() {
                         run.report = report;

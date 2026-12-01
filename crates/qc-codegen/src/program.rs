@@ -109,6 +109,29 @@ impl ValueType {
             Self::Of(_) | Self::FloatField => None,
         }
     }
+
+    /// The words a value of `ty` takes: a struct's layout's (FTE-14.5), a named type's record's,
+    /// else `type_size`.
+    pub(crate) fn type_words(&self, index: &ModuleIndex) -> u32 {
+        match self {
+            ValueType::Of(t) => index
+                .struct_shape(t)
+                .map(|shape| shape.words)
+                .or_else(|| index.record(t).map(|record| record.words))
+                .unwrap_or_else(|| self.words()),
+            ValueType::FloatField => self.words(),
+        }
+    }
+
+    /// The type number of a definition's record of type `ty`: a named type's own, which the model
+    /// gives (`ModuleIndex::record`), else its basic type's.
+    pub(crate) fn type_number(&self, index: &ModuleIndex) -> u16 {
+        let record = match self {
+            ValueType::Of(t) => index.record(t),
+            ValueType::FloatField => None,
+        };
+        record.map_or_else(|| self.etype().number(), |record| record.number)
+    }
 }
 
 /// One entry of `qcc`'s definition list, `def_t` (QC-12.2, QC-25.3).
@@ -139,10 +162,9 @@ impl Def {
     /// The words of one element of the array it is: a field array's are what its fields
     /// hold, a global for each (FTEF-31.33), any other's its type's.
     pub(crate) fn element_words(&self, index: &ModuleIndex) -> u32 {
-        self.ty.field_inner().map_or_else(
-            || type_words(index, &self.ty),
-            |held| type_words(index, &held),
-        )
+        self.ty
+            .field_inner()
+            .map_or_else(|| self.ty.type_words(index), |held| held.type_words(index))
     }
 }
 
@@ -709,7 +731,8 @@ impl Program {
             // FTEF-31.33: an array of fields has a global for each word of each element, each
             // the offset of that word's field, the fields taken in turn.
             if let Some(inner) = ty.field_inner() {
-                let words = type_words(index, &inner)
+                let words = inner
+                    .type_words(index)
                     .checked_mul(count)
                     .ok_or(Internal::TooLarge)?;
                 let ofs = self.allocate_global(words)?;
@@ -723,7 +746,8 @@ impl Program {
                     .ok_or(Internal::TooLarge)?;
                 return Ok(place);
             }
-            let words = type_words(index, &ty)
+            let words = ty
+                .type_words(index)
                 .checked_mul(count)
                 .ok_or(Internal::TooLarge)?;
             if in_block {
@@ -744,8 +768,8 @@ impl Program {
             let held = ty
                 .field_inner()
                 .filter(|inner| inner.etype() != Etype::Vector)
-                .map(|inner| type_words(index, &inner));
-            let words = held.unwrap_or_else(|| type_words(index, &ty));
+                .map(|inner| inner.type_words(index));
+            let words = held.unwrap_or_else(|| ty.type_words(index));
             if in_block {
                 self.allocate(words)?;
             } else {
@@ -757,7 +781,7 @@ impl Program {
             let held = if inner.etype() == Etype::Vector {
                 1
             } else {
-                type_words(index, &inner)
+                inner.type_words(index)
             };
             let offsets: Vec<u32> = (0..held)
                 .map(|word| self.size_fields.saturating_add(word))
@@ -771,7 +795,7 @@ impl Program {
             } else {
                 self.size_fields = self
                     .size_fields
-                    .checked_add(type_words(index, &inner))
+                    .checked_add(inner.type_words(index))
                     .ok_or(Internal::TooLarge)?;
             }
         }
@@ -1032,7 +1056,7 @@ impl Program {
                 self.initialise_words(mine, &[word])?;
             }
         }
-        if own.checked_add(type_words(index, &inner)) == Some(self.size_fields) {
+        if own.checked_add(inner.type_words(index)) == Some(self.size_fields) {
             self.size_fields = own;
         }
         self.initialise_words(place, &[target])
@@ -1438,29 +1462,6 @@ impl Program {
         });
         Ok(())
     }
-}
-
-/// The words a value of `ty` takes: a struct's layout's (FTE-14.5), a named type's record's,
-/// else `type_size`.
-pub(crate) fn type_words(index: &ModuleIndex, ty: &ValueType) -> u32 {
-    match ty {
-        ValueType::Of(t) => index
-            .struct_shape(t)
-            .map(|shape| shape.words)
-            .or_else(|| index.record(t).map(|record| record.words))
-            .unwrap_or_else(|| ty.words()),
-        ValueType::FloatField => ty.words(),
-    }
-}
-
-/// The type number of a definition's record of type `ty`: a named type's own, which the model
-/// gives (`ModuleIndex::record`), else its basic type's.
-pub(crate) fn type_number(index: &ModuleIndex, ty: &ValueType) -> u16 {
-    let record = match ty {
-        ValueType::Of(t) => index.record(t),
-        ValueType::FloatField => None,
-    };
-    record.map_or_else(|| ty.etype().number(), |record| record.number)
 }
 
 /// A global offset as a statement operand.

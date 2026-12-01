@@ -181,6 +181,41 @@ impl Excerpt {
     pub(crate) fn open_at(&self) -> usize {
         self.start.saturating_add(self.caret.unwrap_or(self.place))
     }
+
+    /// One excerpt: its first line's number and Open, then its text, editable.
+    fn excerpt_ui(&mut self, ui: &mut Ui, theme: &Theme, index: usize) -> Option<MultiAction> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(self.line.to_string())
+                    .monospace()
+                    .color(theme.color(Token::TextFaint)),
+            );
+            if ui.small_button(Text::OpenExcerpt.get()).clicked() {
+                action = Some(MultiAction::Open(self.path.clone(), self.open_at()));
+            }
+        });
+        let mut text = self.text.clone();
+        let output = egui::TextEdit::multiline(&mut text)
+            .interactive(self.editable == Editable::Yes)
+            .id_salt((Text::ProjectSearch.get(), index))
+            .code_editor()
+            .desired_rows(1)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        if let Some(range) = output.cursor_range {
+            self.caret = Some(byte_of(&text, range.primary.index.into()));
+        }
+        let changed = output.response.changed();
+        output
+            .response
+            .response
+            .accessible_name(format!("{}:{}", self.path.display(), self.line));
+        if changed && text != self.text {
+            action = Some(MultiAction::Edit(ExcerptIndex::new(index), text));
+        }
+        action
+    }
 }
 
 /// The byte the line holding byte `at` starts at.
@@ -282,52 +317,52 @@ impl Multibuffer {
         }
         files
     }
-}
 
-/// The multibuffer: the search form when it shows search results, then each file's excerpts;
-/// what was asked for. `root` is the project directory, which paths are shown under.
-pub(crate) fn multibuffer_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    buffer: &mut Multibuffer,
-    root: Option<&Path>,
-) -> Option<MultiAction> {
-    let mut action = None;
-    match buffer.source {
-        Source::Search => action = form_ui(ui, &mut buffer.form),
-        Source::References => heading(ui, Text::References),
-        Source::Problems => heading(ui, Text::Problems),
-    }
-    if let Some(error) = &buffer.error {
-        ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
-    }
-    let (count, truncation) = buffer.found;
-    ui.label(
-        RichText::new(search_count(count, buffer.files().len(), truncation))
-            .color(theme.color(Token::TextMuted)),
-    );
-    ui.separator();
-    if buffer.excerpts.is_empty() {
-        ui.label(RichText::new(Text::NoSearchMatch.get()).color(theme.color(Token::TextMuted)));
-        return action;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt(Text::ProjectSearch.get())
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            let mut previous: Option<PathBuf> = None;
-            for (index, excerpt) in buffer.excerpts.iter_mut().enumerate() {
-                if previous.as_ref() != Some(&excerpt.path) {
-                    ui.add_space(theme.space(1));
-                    ui.label(RichText::new(shown(&excerpt.path, root)).strong());
-                    previous = Some(excerpt.path.clone());
+    /// The multibuffer: the search form when it shows search results, then each file's excerpts;
+    /// what was asked for. `root` is the project directory, which paths are shown under.
+    pub(crate) fn multibuffer_ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        root: Option<&Path>,
+    ) -> Option<MultiAction> {
+        let mut action = None;
+        match self.source {
+            Source::Search => action = self.form.form_ui(ui),
+            Source::References => heading(ui, Text::References),
+            Source::Problems => heading(ui, Text::Problems),
+        }
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(error).color(theme.color(Token::StatusError)));
+        }
+        let (count, truncation) = self.found;
+        ui.label(
+            RichText::new(search_count(count, self.files().len(), truncation))
+                .color(theme.color(Token::TextMuted)),
+        );
+        ui.separator();
+        if self.excerpts.is_empty() {
+            ui.label(RichText::new(Text::NoSearchMatch.get()).color(theme.color(Token::TextMuted)));
+            return action;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt(Text::ProjectSearch.get())
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                let mut previous: Option<PathBuf> = None;
+                for (index, excerpt) in self.excerpts.iter_mut().enumerate() {
+                    if previous.as_ref() != Some(&excerpt.path) {
+                        ui.add_space(theme.space(1));
+                        ui.label(RichText::new(shown(&excerpt.path, root)).strong());
+                        previous = Some(excerpt.path.clone());
+                    }
+                    if let Some(asked) = excerpt.excerpt_ui(ui, theme, index) {
+                        action = Some(asked);
+                    }
                 }
-                if let Some(asked) = excerpt_ui(ui, theme, index, excerpt) {
-                    action = Some(asked);
-                }
-            }
-        });
-    action
+            });
+        action
+    }
 }
 
 /// A heading above the excerpts.
@@ -350,89 +385,50 @@ fn shown(path: &Path, root: Option<&Path>) -> String {
         )
 }
 
-/// The search form: the text and its options, Search, the replacement and Replace all.
-fn form_ui(ui: &mut Ui, form: &mut SearchForm) -> Option<MultiAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        let typed = ui.add(
-            egui::TextEdit::singleline(&mut form.text)
-                .hint_text(Text::SearchProject.get())
-                .desired_width(FIELD_WIDTH),
-        );
-        let typed = typed.accessible_name(Text::SearchProject.get());
-        if form.focus {
-            typed.request_focus();
-            form.focus = false;
-        }
-        if typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            action = Some(MultiAction::Search);
-        }
-        ui.checkbox(&mut form.case_sensitive, Text::MatchCase.get());
-        ui.checkbox(&mut form.whole_word, Text::WholeWord.get());
-        ui.checkbox(&mut form.regex, Text::UseRegex.get());
-        if ui.button(Text::Find.get()).clicked() {
-            action = Some(MultiAction::Search);
-        }
-    });
-    ui.horizontal(|ui| {
-        let typed = ui.add(
-            egui::TextEdit::singleline(&mut form.replacement)
-                .hint_text(Text::Replace.get())
-                .desired_width(FIELD_WIDTH),
-        );
-        typed.accessible_name(Text::Replace.get());
-        if ui
-            .add_enabled(
-                !form.text.is_empty(),
-                egui::Button::new(Text::ReplaceAll.get()),
-            )
-            .clicked()
-        {
-            action = Some(MultiAction::ReplaceAll);
-        }
-    });
-    action
-}
-
-/// One excerpt: its first line's number and Open, then its text, editable.
-fn excerpt_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    index: usize,
-    excerpt: &mut Excerpt,
-) -> Option<MultiAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(excerpt.line.to_string())
-                .monospace()
-                .color(theme.color(Token::TextFaint)),
-        );
-        if ui.small_button(Text::OpenExcerpt.get()).clicked() {
-            action = Some(MultiAction::Open(excerpt.path.clone(), excerpt.open_at()));
-        }
-    });
-    let mut text = excerpt.text.clone();
-    let output = egui::TextEdit::multiline(&mut text)
-        .interactive(excerpt.editable == Editable::Yes)
-        .id_salt((Text::ProjectSearch.get(), index))
-        .code_editor()
-        .desired_rows(1)
-        .desired_width(f32::INFINITY)
-        .show(ui);
-    if let Some(range) = output.cursor_range {
-        excerpt.caret = Some(byte_of(&text, range.primary.index.into()));
+impl SearchForm {
+    /// The search form: the text and its options, Search, the replacement and Replace all.
+    fn form_ui(&mut self, ui: &mut Ui) -> Option<MultiAction> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            let typed = ui.add(
+                egui::TextEdit::singleline(&mut self.text)
+                    .hint_text(Text::SearchProject.get())
+                    .desired_width(FIELD_WIDTH),
+            );
+            let typed = typed.accessible_name(Text::SearchProject.get());
+            if self.focus {
+                typed.request_focus();
+                self.focus = false;
+            }
+            if typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                action = Some(MultiAction::Search);
+            }
+            ui.checkbox(&mut self.case_sensitive, Text::MatchCase.get());
+            ui.checkbox(&mut self.whole_word, Text::WholeWord.get());
+            ui.checkbox(&mut self.regex, Text::UseRegex.get());
+            if ui.button(Text::Find.get()).clicked() {
+                action = Some(MultiAction::Search);
+            }
+        });
+        ui.horizontal(|ui| {
+            let typed = ui.add(
+                egui::TextEdit::singleline(&mut self.replacement)
+                    .hint_text(Text::Replace.get())
+                    .desired_width(FIELD_WIDTH),
+            );
+            typed.accessible_name(Text::Replace.get());
+            if ui
+                .add_enabled(
+                    !self.text.is_empty(),
+                    egui::Button::new(Text::ReplaceAll.get()),
+                )
+                .clicked()
+            {
+                action = Some(MultiAction::ReplaceAll);
+            }
+        });
+        action
     }
-    let changed = output.response.changed();
-    output.response.response.accessible_name(format!(
-        "{}:{}",
-        excerpt.path.display(),
-        excerpt.line
-    ));
-    if changed && text != excerpt.text {
-        action = Some(MultiAction::Edit(ExcerptIndex::new(index), text));
-    }
-    action
 }
 
 /// The byte the `chars`-th character of `text` starts at.

@@ -404,12 +404,7 @@ impl<'a> Map<'a> {
                 && self.in_solid(index, sub(point, caster.offset))
         })
     }
-}
 
-/// The face of a shadow triangle that is of no face (LIGHT-11.10).
-const NO_FACE: usize = usize::MAX;
-
-impl Map<'_> {
     /// `Embree_TraceInit`: the triangles of every face that casts shadow, each with what it
     /// is to light (LIGHT-11.1, LIGHT-11.2).
     pub(crate) fn casters(&self) -> Vec<Corners> {
@@ -527,16 +522,7 @@ impl Map<'_> {
         }
         out
     }
-}
 
-/// Grey, the colour a face with no texture name bounces, and the middle a texture's colour
-/// is mixed from (`CacheTextures`).
-const GREY: f32 = 127.0;
-const HALF_GREY: f32 = 0.5;
-/// The least alpha of a texel that counts toward a texture's colour.
-const SEEN_ALPHA: u8 = 127;
-
-impl Map<'_> {
     /// `Face_ShouldBounce`: whether each face may bounce light: it always casts shadow, has
     /// a lightmap and has not `_bounce -1` (LIGHT-20.1).
     pub(crate) fn bouncing_faces(&self) -> Vec<bool> {
@@ -642,29 +628,7 @@ impl Map<'_> {
         }
         sum.map(|channel| crate::to_f32((channel / f64::from(count)).floor()))
     }
-}
 
-/// `clamp_texcoord`: the texel a texture coordinate falls on, the texture repeating.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "spec LIGHT-11.7: ericw-tools casts the coordinate to an unsigned index"
-)]
-fn texel(coordinate: f32, size: u32) -> u32 {
-    if size == 0 {
-        return 0;
-    }
-    if coordinate >= 0.0 {
-        (coordinate as u32).checked_rem(size).unwrap_or(0)
-    } else {
-        let back = (coordinate.abs().ceil() as u32)
-            .checked_rem(size)
-            .unwrap_or(0);
-        size.saturating_sub(back).checked_rem(size).unwrap_or(0)
-    }
-}
-
-impl Map<'_> {
     /// `img::find`: the number of the texture named `name`, in any case; none for no name
     /// and for a name no texture has.
     pub(crate) fn texture_named(&self, name: &[u8]) -> Option<usize> {
@@ -706,6 +670,36 @@ impl Map<'_> {
         let face = self.face(FaceId::new(face))?;
         let texinfo = self.bsp.texinfo.get(face.texinfo)?;
         usize::try_from(texinfo.miptex).ok()
+    }
+}
+
+/// The face of a shadow triangle that is of no face (LIGHT-11.10).
+const NO_FACE: usize = usize::MAX;
+
+/// Grey, the colour a face with no texture name bounces, and the middle a texture's colour
+/// is mixed from (`CacheTextures`).
+const GREY: f32 = 127.0;
+const HALF_GREY: f32 = 0.5;
+/// The least alpha of a texel that counts toward a texture's colour.
+const SEEN_ALPHA: u8 = 127;
+
+/// `clamp_texcoord`: the texel a texture coordinate falls on, the texture repeating.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "spec LIGHT-11.7: ericw-tools casts the coordinate to an unsigned index"
+)]
+fn texel(coordinate: f32, size: u32) -> u32 {
+    if size == 0 {
+        return 0;
+    }
+    if coordinate >= 0.0 {
+        (coordinate as u32).checked_rem(size).unwrap_or(0)
+    } else {
+        let back = (coordinate.abs().ceil() as u32)
+            .checked_rem(size)
+            .unwrap_or(0);
+        size.saturating_sub(back).checked_rem(size).unwrap_or(0)
     }
 }
 

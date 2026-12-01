@@ -76,39 +76,40 @@ impl Face {
     }
 }
 
-/// Adds `face` to the faces on its plane, merging it with the first it joins and adding the
-/// merged face again, until none joins, `MergeFaceToList` and `FreeMergeListScraps`
-/// (QBSP-10.2).
-pub(crate) fn merge_into(list: &mut Vec<Face>, face: Face, planes: &Planes) {
-    let mut face = face;
-    loop {
-        let found = list
-            .iter()
-            .enumerate()
-            .find_map(|(index, other)| face.try_merge(other, planes).map(|merged| (index, merged)));
-        match found {
-            Some((index, merged)) => {
-                list.remove(index);
-                face = merged;
-            }
-            None => {
-                // qbsp puts the face at the head of the list.
-                list.insert(0, face);
-                return;
+impl Planes {
+    /// Adds `face` to the faces on its plane, merging it with the first it joins and adding the
+    /// merged face again, until none joins, `MergeFaceToList` and `FreeMergeListScraps`
+    /// (QBSP-10.2).
+    pub(crate) fn merge_into(&self, list: &mut Vec<Face>, face: Face) {
+        let mut face = face;
+        loop {
+            let found = list.iter().enumerate().find_map(|(index, other)| {
+                face.try_merge(other, self).map(|merged| (index, merged))
+            });
+            match found {
+                Some((index, merged)) => {
+                    list.remove(index);
+                    face = merged;
+                }
+                None => {
+                    // qbsp puts the face at the head of the list.
+                    list.insert(0, face);
+                    return;
+                }
             }
         }
     }
-}
 
-/// Merges the faces of a plane again, `MergePlaneFaces`: each merged into the list, which is
-/// then reversed once (QBSP-10.3).
-pub(crate) fn merge_all(faces: Vec<Face>, planes: &Planes) -> Vec<Face> {
-    let mut merged = Vec::new();
-    for face in faces {
-        merge_into(&mut merged, face, planes);
+    /// Merges the faces of a plane again, `MergePlaneFaces`: each merged into the list, which is
+    /// then reversed once (QBSP-10.3).
+    pub(crate) fn merge_all(&self, faces: Vec<Face>) -> Vec<Face> {
+        let mut merged = Vec::new();
+        for face in faces {
+            self.merge_into(&mut merged, face);
+        }
+        merged.reverse();
+        merged
     }
-    merged.reverse();
-    merged
 }
 
 #[cfg(test)]

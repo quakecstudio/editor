@@ -16,22 +16,22 @@ use qs_workbench::{FsLoader, OpenFile, PlayState, Preview, Workbench};
 use crate::agent::AgentFeature;
 use crate::agent::{AgentAction, AgentPanel};
 use crate::debugger::DebuggerFeature;
-use crate::debugger::{self, DebugAction, DebugInput};
+use crate::debugger::{DebugAction, DebugInput};
 use crate::editors::EditorsFeature;
 use crate::entities::{self, EntityAction, Properties};
 use crate::git_panel::GitFeature;
-use crate::git_panel::{GitAction, GitView, git_ui};
+use crate::git_panel::{GitAction, GitView};
 use crate::help::Topic;
 use crate::icons::Icon;
 use crate::map_editor::{MapAction, MapEditor};
 use crate::map_feature::MapFeature;
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
-use crate::shell::{Area, FocusNow, heading_with_help, note, section};
+use crate::shell::{Area, FocusNow};
 use crate::shell::{CentreTab, ShellError, Workspace};
 use crate::strings::Text;
 use crate::terminal::TerminalFeature;
-use crate::terminal::{TerminalAction, TerminalView, terminal_ui};
+use crate::terminal::{TerminalAction, TerminalView};
 use crate::theme::{Theme, Token};
 use qs_layout::{DockPanel, Panel};
 
@@ -66,46 +66,7 @@ impl Features {
             debugger: DebuggerFeature::default(),
         }
     }
-}
 
-/// Whether the map tab is shown in the centre, which puts the map's outline and keys in the
-/// dock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MapShown {
-    /// The centre shows the map.
-    Shown,
-    /// The centre shows another tab.
-    Hidden,
-}
-
-/// What a dock region is drawn from: the workspace as the frame began, and the window's
-/// choices its panels may change.
-pub(crate) struct Dock<'a> {
-    /// The workspace, read as the frame began.
-    pub(crate) workspace: &'a Workspace,
-    /// Which symbols the Symbols section lists.
-    pub(crate) scope: &'a mut SymbolScope,
-    /// Whether the centre shows the map.
-    pub(crate) map_shown: MapShown,
-}
-
-/// What a dock region's panel asked for, carried out by the shell after the frame drew it.
-pub(crate) enum FeatureAction {
-    /// Open a file at a place.
-    Jump(Jump),
-    /// Edits of the open map.
-    Map(Vec<MapAction>),
-    /// What the Entities outliner or the Properties panel asked for.
-    Entity(EntityAction),
-    /// What a bottom tab asked for.
-    Bottom(BottomAction),
-    /// What the agent panel asked for.
-    Agent(AgentAction),
-    /// What the Project panel asked for.
-    Left(LeftAction),
-}
-
-impl Features {
     /// Draws the panel the dock `panel` shows (P7-15), from the workspace as the frame began,
     /// and returns what it asked for, in the order the shell carries it out.
     pub(crate) fn region_ui(
@@ -151,36 +112,36 @@ impl Features {
                     self.project.recent_projects(),
                     self.project.error.as_deref(),
                 );
-                project_panel(ui, theme, (workbench, recent), focus)
+                theme
+                    .project_panel(ui, (workbench, recent), focus)
                     .map(left)
                     .into_iter()
                     .collect()
             }
             DockPanel::Symbols => {
-                let heading = heading_with_help(ui, theme, Text::Symbols, Topic::Symbols);
+                let heading = Topic::Symbols.heading_with_help(ui, theme, Text::Symbols);
                 if take {
                     heading.request_focus();
                 }
                 let height = ui.available_height();
-                project::symbols_ui(
-                    ui,
-                    theme,
-                    scope,
-                    workbench.open(),
-                    workbench.project_symbols(),
-                    height,
-                )
-                .map(FeatureAction::Jump)
-                .into_iter()
-                .collect()
+                scope
+                    .symbols_ui(
+                        ui,
+                        theme,
+                        workbench.open(),
+                        workbench.project_symbols(),
+                        height,
+                    )
+                    .map(FeatureAction::Jump)
+                    .into_iter()
+                    .collect()
             }
             DockPanel::Entities => {
                 let heading = if preview.state() == PlayState::Stopped {
-                    section(ui, theme, Topic::Entities, Text::NotPlaying)
+                    Topic::Entities.section(ui, theme, Text::NotPlaying)
                 } else {
-                    let heading = heading_with_help(ui, theme, Text::Entities, Topic::Entities);
-                    let asked =
-                        entities::outliner(ui, theme, preview.entities(), &mut self.map.outliner);
+                    let heading = Topic::Entities.heading_with_help(ui, theme, Text::Entities);
+                    let asked = self.map.outliner.outliner(ui, theme, preview.entities());
                     if take {
                         heading.request_focus();
                     }
@@ -193,7 +154,7 @@ impl Features {
             }
             DockPanel::Map => match map_editor {
                 Some(editor) => {
-                    let heading = heading_with_help(ui, theme, Text::Map, Topic::MapOutline);
+                    let heading = Topic::MapOutline.heading_with_help(ui, theme, Text::Map);
                     if take {
                         heading.request_focus();
                     }
@@ -201,7 +162,7 @@ impl Features {
                     vec![FeatureAction::Map(editor.outline_ui(ui, theme, selected))]
                 }
                 None => {
-                    let heading = section(ui, theme, Topic::MapOutline, Text::MapOutlineIdle);
+                    let heading = Topic::MapOutline.section(ui, theme, Text::MapOutlineIdle);
                     if take {
                         heading.request_focus();
                     }
@@ -209,9 +170,8 @@ impl Features {
                 }
             },
             DockPanel::Properties => {
-                let (entity, map) = properties_panel(
+                let (entity, map) = theme.properties_panel(
                     ui,
-                    theme,
                     (workbench, preview),
                     (&mut self.map.properties, map_editor),
                     focus,
@@ -221,7 +181,7 @@ impl Features {
                 actions
             }
             DockPanel::Agent => {
-                let heading = heading_with_help(ui, theme, Text::Agent, Topic::Agent);
+                let heading = Topic::Agent.heading_with_help(ui, theme, Text::Agent);
                 if take {
                     heading.request_focus();
                 }
@@ -237,9 +197,8 @@ impl Features {
             | DockPanel::Debugger
             | DockPanel::Terminal
             | DockPanel::Git => {
-                let asked = bottom_panel(
+                let asked = theme.bottom_panel(
                     ui,
-                    theme,
                     shown,
                     (workbench, preview, &mut self.debugger.input),
                     (&mut self.terminal.view, &mut self.git.view),
@@ -253,6 +212,43 @@ impl Features {
             }
         }
     }
+}
+
+/// Whether the map tab is shown in the centre, which puts the map's outline and keys in the
+/// dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapShown {
+    /// The centre shows the map.
+    Shown,
+    /// The centre shows another tab.
+    Hidden,
+}
+
+/// What a dock region is drawn from: the workspace as the frame began, and the window's
+/// choices its panels may change.
+pub(crate) struct Dock<'a> {
+    /// The workspace, read as the frame began.
+    pub(crate) workspace: &'a Workspace,
+    /// Which symbols the Symbols section lists.
+    pub(crate) scope: &'a mut SymbolScope,
+    /// Whether the centre shows the map.
+    pub(crate) map_shown: MapShown,
+}
+
+/// What a dock region's panel asked for, carried out by the shell after the frame drew it.
+pub(crate) enum FeatureAction {
+    /// Open a file at a place.
+    Jump(Jump),
+    /// Edits of the open map.
+    Map(Vec<MapAction>),
+    /// What the Entities outliner or the Properties panel asked for.
+    Entity(EntityAction),
+    /// What a bottom tab asked for.
+    Bottom(BottomAction),
+    /// What the agent panel asked for.
+    Agent(AgentAction),
+    /// What the Project panel asked for.
+    Left(LeftAction),
 }
 
 /// What a feature asks of the window or of another feature.
@@ -392,163 +388,169 @@ pub(crate) const fn panel_topic(panel: DockPanel) -> (Text, Topic) {
     }
 }
 
-/// The Project panel: the open project's files, or how to open one; the row chosen, if any.
-/// Its heading takes the keyboard when `focus` says so.
-pub(crate) fn project_panel(
-    ui: &mut Ui,
-    theme: &Theme,
-    (workbench, (recent, error)): (&Workbench<FsLoader>, (&[PathBuf], Option<&str>)),
-    focus: FocusNow,
-) -> Option<LeftAction> {
-    let project = heading_with_help(ui, theme, Text::Project, Topic::Project);
-    if focus == FocusNow::Take {
-        project.request_focus();
+impl Theme {
+    /// The Project panel: the open project's files, or how to open one; the row chosen, if any.
+    /// Its heading takes the keyboard when `focus` says so.
+    pub(crate) fn project_panel(
+        &self,
+        ui: &mut Ui,
+        (workbench, (recent, error)): (&Workbench<FsLoader>, (&[PathBuf], Option<&str>)),
+        focus: FocusNow,
+    ) -> Option<LeftAction> {
+        let project = Topic::Project.heading_with_help(ui, self, Text::Project);
+        if focus == FocusNow::Take {
+            project.request_focus();
+        }
+        let Some(root) = workbench.root() else {
+            return self.no_project(ui, recent, error);
+        };
+        ui.label(RichText::new(project::root_name(root)).strong());
+        let open = workbench.open().map(OpenFile::path);
+        egui::ScrollArea::vertical()
+            .id_salt(Area::Section(Text::Project))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let rows = project::Rows {
+                    open,
+                    unsaved: &|path| workbench.is_unsaved(path),
+                    mark: self.color(Token::StatusWarn),
+                    review: &|path| workbench.awaits_review(path),
+                    review_mark: self.color(Token::Accent),
+                };
+                rows.tree_ui(ui, workbench.tree())
+            })
+            .inner
+            .map(LeftAction::Jump)
     }
-    let Some(root) = workbench.root() else {
-        return no_project(ui, theme, recent, error);
-    };
-    ui.label(RichText::new(project::root_name(root)).strong());
-    let open = workbench.open().map(OpenFile::path);
-    egui::ScrollArea::vertical()
-        .id_salt(Area::Section(Text::Project))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let rows = project::Rows {
-                open,
-                unsaved: &|path| workbench.is_unsaved(path),
-                mark: theme.color(Token::StatusWarn),
-                review: &|path| workbench.awaits_review(path),
-                review_mark: theme.color(Token::Accent),
-            };
-            project::tree_ui(ui, workbench.tree(), &rows)
-        })
-        .inner
-        .map(LeftAction::Jump)
-}
 
-/// The Properties panel: the selected entity's while the game runs, or the key editor of the
-/// open map's while the Map tab shows it (P5-06); what it asked for. Its heading takes the
-/// keyboard when `take`.
-pub(crate) fn properties_panel(
-    ui: &mut Ui,
-    theme: &Theme,
-    (workbench, preview): (&Workbench<FsLoader>, &Preview),
-    (properties, map_editor): (&mut Properties, Option<&mut MapEditor>),
-    focus: FocusNow,
-) -> (Option<EntityAction>, Vec<MapAction>) {
-    let mut entity_action = None;
-    let mut map_actions = Vec::new();
-    let first = if let Some(map_editor) = map_editor {
-        let first = heading_with_help(ui, theme, Text::Properties, Topic::MapProperties);
-        let report = workbench.map().and_then(MapDocument::report);
-        map_actions = map_editor.properties(ui, theme, report);
-        first
-    } else if preview.state() == PlayState::Stopped {
-        section(ui, theme, Topic::Properties, Text::NotPlaying)
-    } else {
-        let first = heading_with_help(ui, theme, Text::Properties, Topic::Properties);
-        let pending = |edict, field: &str| preview.pending(edict, field).map(str::to_owned);
-        let shown = entities::Shown::of(preview, &pending);
-        entity_action = entities::properties(ui, theme, &shown, properties);
-        first
-    };
-    if focus == FocusNow::Take {
-        first.request_focus();
+    /// The Properties panel: the selected entity's while the game runs, or the key editor of the
+    /// open map's while the Map tab shows it (P5-06); what it asked for. Its heading takes the
+    /// keyboard when `take`.
+    pub(crate) fn properties_panel(
+        &self,
+        ui: &mut Ui,
+        (workbench, preview): (&Workbench<FsLoader>, &Preview),
+        (properties, map_editor): (&mut Properties, Option<&mut MapEditor>),
+        focus: FocusNow,
+    ) -> (Option<EntityAction>, Vec<MapAction>) {
+        let mut entity_action = None;
+        let mut map_actions = Vec::new();
+        let first = if let Some(map_editor) = map_editor {
+            let first = Topic::MapProperties.heading_with_help(ui, self, Text::Properties);
+            let report = workbench.map().and_then(MapDocument::report);
+            map_actions = map_editor.properties(ui, self, report);
+            first
+        } else if preview.state() == PlayState::Stopped {
+            Topic::Properties.section(ui, self, Text::NotPlaying)
+        } else {
+            let first = Topic::Properties.heading_with_help(ui, self, Text::Properties);
+            let pending = |edict, field: &str| preview.pending(edict, field).map(str::to_owned);
+            let shown = entities::Shown::of(preview, &pending);
+            entity_action = properties.properties(ui, self, &shown);
+            first
+        };
+        if focus == FocusNow::Take {
+            first.request_focus();
+        }
+        (entity_action, map_actions)
     }
-    (entity_action, map_actions)
-}
 
-/// A bottom panel, `shown`: the Problems list, the console, the Debugger, the terminals or Git,
-/// under its heading and help; what a click in it asked for, if anything.
-pub(crate) fn bottom_panel(
-    ui: &mut Ui,
-    theme: &Theme,
-    shown: DockPanel,
-    (workbench, preview, input): (&Workbench<FsLoader>, &Preview, &mut DebugInput),
-    (terminal_view, git_view): (&mut TerminalView, &mut GitView),
-    focus: FocusNow,
-) -> Option<BottomAction> {
-    let problems = workbench.problems();
-    let (title, topic) = panel_topic(shown);
-    let heading = heading_with_help(ui, theme, title, topic);
-    if focus == FocusNow::Take {
-        heading.request_focus();
-    }
-    match shown {
-        DockPanel::Problems => {
-            if !problems.is_empty() && ui.small_button(Text::OpenAsMultibuffer.get()).clicked() {
-                return Some(BottomAction::ProblemsAsExcerpts);
+    /// The Project section with no project open: an Open Folder button, why the last one did not
+    /// open, and the recent projects, each a row that opens it, as Zed's welcome page offers them.
+    pub(crate) fn no_project(
+        &self,
+        ui: &mut Ui,
+        recent: &[PathBuf],
+        error: Option<&str>,
+    ) -> Option<LeftAction> {
+        let mut action = None;
+        self.note(ui, Text::NoProject);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(Text::OpenFolderButton.get()).clicked() {
+                action = Some(LeftAction::OpenFolder);
             }
-            project::problems_ui(ui, theme, problems, workbench.root()).map(BottomAction::Jump)
+            if ui.button(Text::NewProjectMenu.get()).clicked() {
+                action = Some(LeftAction::New);
+            }
+        });
+        if let Some(error) = error {
+            ui.add(
+                egui::Label::new(RichText::new(error).color(self.color(Token::StatusError))).wrap(),
+            );
         }
-        DockPanel::Console if preview.state() != PlayState::Stopped => {
-            debugger::console(ui, theme, preview, input).map(BottomAction::Debug)
+        if recent.is_empty() {
+            return action;
         }
-        DockPanel::Console => {
-            note(ui, theme, Text::ConsoleIdle);
-            None
-        }
-        DockPanel::Debugger => {
-            debugger::debugger_ui(ui, theme, preview, input).map(BottomAction::Debug)
-        }
-        DockPanel::Terminal => {
-            terminal_ui(ui, theme, workbench.terminals(), terminal_view).map(BottomAction::Terminal)
-        }
-        DockPanel::Git => {
-            let open = workbench.open().map(|open| open.path().to_path_buf());
-            git_ui(ui, theme, git_view, open.as_ref()).map(BottomAction::Git)
-        }
-        DockPanel::Project
-        | DockPanel::Symbols
-        | DockPanel::Entities
-        | DockPanel::Map
-        | DockPanel::Properties
-        | DockPanel::Agent => None,
-    }
-}
-
-/// The Project section with no project open: an Open Folder button, why the last one did not
-/// open, and the recent projects, each a row that opens it, as Zed's welcome page offers them.
-pub(crate) fn no_project(
-    ui: &mut Ui,
-    theme: &Theme,
-    recent: &[PathBuf],
-    error: Option<&str>,
-) -> Option<LeftAction> {
-    let mut action = None;
-    note(ui, theme, Text::NoProject);
-    ui.horizontal_wrapped(|ui| {
-        if ui.button(Text::OpenFolderButton.get()).clicked() {
-            action = Some(LeftAction::OpenFolder);
-        }
-        if ui.button(Text::NewProjectMenu.get()).clicked() {
-            action = Some(LeftAction::New);
-        }
-    });
-    if let Some(error) = error {
-        ui.add(
-            egui::Label::new(RichText::new(error).color(theme.color(Token::StatusError))).wrap(),
+        ui.add_space(self.space(2));
+        ui.label(
+            RichText::new(Text::RecentProjects.get())
+                .small()
+                .color(self.color(Token::TextMuted)),
         );
+        for folder in recent {
+            let name = project::root_name(folder);
+            let row = ui
+                .add(Button::new(name).frame_when_inactive(false))
+                .on_hover_text(folder.to_string_lossy());
+            if row.clicked() {
+                action = Some(LeftAction::Open(folder.clone()));
+            }
+        }
+        action
     }
-    if recent.is_empty() {
-        return action;
-    }
-    ui.add_space(theme.space(2));
-    ui.label(
-        RichText::new(Text::RecentProjects.get())
-            .small()
-            .color(theme.color(Token::TextMuted)),
-    );
-    for folder in recent {
-        let name = project::root_name(folder);
-        let row = ui
-            .add(Button::new(name).frame_when_inactive(false))
-            .on_hover_text(folder.to_string_lossy());
-        if row.clicked() {
-            action = Some(LeftAction::Open(folder.clone()));
+
+    /// A bottom panel, `shown`: the Problems list, the console, the Debugger, the terminals or Git,
+    /// under its heading and help; what a click in it asked for, if anything.
+    pub(crate) fn bottom_panel(
+        &self,
+        ui: &mut Ui,
+        shown: DockPanel,
+        (workbench, preview, input): (&Workbench<FsLoader>, &Preview, &mut DebugInput),
+        (terminal_view, git_view): (&mut TerminalView, &mut GitView),
+        focus: FocusNow,
+    ) -> Option<BottomAction> {
+        let problems = workbench.problems();
+        let (title, topic) = panel_topic(shown);
+        let heading = topic.heading_with_help(ui, self, title);
+        if focus == FocusNow::Take {
+            heading.request_focus();
+        }
+        match shown {
+            DockPanel::Problems => {
+                if !problems.is_empty() && ui.small_button(Text::OpenAsMultibuffer.get()).clicked()
+                {
+                    return Some(BottomAction::ProblemsAsExcerpts);
+                }
+                self.problems_ui(ui, problems, workbench.root())
+                    .map(BottomAction::Jump)
+            }
+            DockPanel::Console if preview.state() != PlayState::Stopped => {
+                input.console(ui, self, preview).map(BottomAction::Debug)
+            }
+            DockPanel::Console => {
+                self.note(ui, Text::ConsoleIdle);
+                None
+            }
+            DockPanel::Debugger => input
+                .debugger_ui(ui, self, preview)
+                .map(BottomAction::Debug),
+            DockPanel::Terminal => terminal_view
+                .terminal_ui(ui, self, workbench.terminals())
+                .map(BottomAction::Terminal),
+            DockPanel::Git => {
+                let open = workbench.open().map(|open| open.path().to_path_buf());
+                git_view
+                    .git_ui(ui, self, open.as_ref())
+                    .map(BottomAction::Git)
+            }
+            DockPanel::Project
+            | DockPanel::Symbols
+            | DockPanel::Entities
+            | DockPanel::Map
+            | DockPanel::Properties
+            | DockPanel::Agent => None,
         }
     }
-    action
 }
 
 /// What a click in the left panel asks for.

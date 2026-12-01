@@ -7,7 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the pictures are small"
 )]
 
-use super::{load_image, read_pcx, read_tga};
+use super::{read_pcx, read_tga};
 use crate::mesh::Image;
 use crate::mesh::tests::palette;
 
@@ -238,7 +238,9 @@ fn images_are_found_in_quakespasm_spikeds_order() {
     let red = |shade: u8| solid([1, 1], [shade, 0, 0, 255]);
     let first = |paths: Vec<(&str, Vec<u8>)>| {
         let read = files(paths.into_iter().map(|(p, b)| (p.to_owned(), b)).collect());
-        load_image("progs/ogre_00_00", &read, &palette()).map(|image| image.rgba)
+        palette()
+            .load_image("progs/ogre_00_00", &read)
+            .map(|image| image.rgba)
     };
     assert_eq!(first(vec![]), None);
     assert_eq!(

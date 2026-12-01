@@ -355,7 +355,7 @@ impl Reload<'_, '_> {
         let (old, new) = (keep(&self.old_defs.globals), keep(&self.new_defs.globals));
         let reported = |etype: Etype| !matches!(etype, Etype::Function | Etype::Field);
         let mut carried = 0_usize;
-        for pair in pairs(&old, &new, ChangeKind::Global, &reported, migration) {
+        for pair in migration.pairs(&old, &new, ChangeKind::Global, &reported) {
             let (etype, from) = pair.old;
             let to = pair.new.1;
             let running: Vec<Slot> = (0..etype.slot_count())
@@ -378,12 +378,11 @@ impl Reload<'_, '_> {
     /// WORLD-10.3: each field both progs name with one type is carried for every edict below
     /// `num_edicts`, its values translated; returns how many values were carried.
     fn fields(&mut self, migration: &mut Migration) -> usize {
-        let pairs = pairs(
+        let pairs = migration.pairs(
             &self.old_defs.fields,
             &self.new_defs.fields,
             ChangeKind::Field,
             &|_| true,
-            migration,
         );
         let mut carried = 0_usize;
         for n in 0..self.from.edicts().num_edicts() {
@@ -500,47 +499,47 @@ impl Change {
     }
 }
 
-/// The definitions both lists name, paired by name; each only one names, and each of two
-/// types, reported as `kind` when `reported` says its type is.
-fn pairs(
-    old: &[(String, Etype, usize)],
-    new: &[(String, Etype, usize)],
-    kind: ChangeKind,
-    reported: &dyn Fn(Etype) -> bool,
-    migration: &mut Migration,
-) -> Vec<Pair> {
-    let by_name: HashMap<&str, (Etype, usize)> = new
-        .iter()
-        .map(|(name, etype, first)| (name.as_str(), (*etype, *first)))
-        .collect();
-    let old_names: HashSet<&str> = old.iter().map(|(name, _, _)| name.as_str()).collect();
-    let mut pairs = Vec::new();
-    for (name, etype, first) in old {
-        match by_name.get(name.as_str()) {
-            None if reported(*etype) => {
-                migration
-                    .lost
-                    .push(Change::new(kind, name, Reason::Removed))
+impl Migration {
+    /// The definitions both lists name, paired by name; each only one names, and each of two
+    /// types, reported as `kind` when `reported` says its type is.
+    fn pairs(
+        &mut self,
+        old: &[(String, Etype, usize)],
+        new: &[(String, Etype, usize)],
+        kind: ChangeKind,
+        reported: &dyn Fn(Etype) -> bool,
+    ) -> Vec<Pair> {
+        let by_name: HashMap<&str, (Etype, usize)> = new
+            .iter()
+            .map(|(name, etype, first)| (name.as_str(), (*etype, *first)))
+            .collect();
+        let old_names: HashSet<&str> = old.iter().map(|(name, _, _)| name.as_str()).collect();
+        let mut pairs = Vec::new();
+        for (name, etype, first) in old {
+            match by_name.get(name.as_str()) {
+                None if reported(*etype) => {
+                    self.lost.push(Change::new(kind, name, Reason::Removed))
+                }
+                None => {}
+                Some(&(to, _)) if to != *etype => self.lost.push(Change::new(
+                    kind,
+                    name,
+                    Reason::TypeChanged { from: *etype, to },
+                )),
+                Some(&(to, at)) => pairs.push(Pair {
+                    name: name.clone(),
+                    old: (*etype, *first),
+                    new: (to, at),
+                }),
             }
-            None => {}
-            Some(&(to, _)) if to != *etype => migration.lost.push(Change::new(
-                kind,
-                name,
-                Reason::TypeChanged { from: *etype, to },
-            )),
-            Some(&(to, at)) => pairs.push(Pair {
-                name: name.clone(),
-                old: (*etype, *first),
-                new: (to, at),
-            }),
         }
-    }
-    for (name, etype, _) in new {
-        if !old_names.contains(name.as_str()) && reported(*etype) {
-            migration.added.push(Change::new(kind, name, Reason::Added));
+        for (name, etype, _) in new {
+            if !old_names.contains(name.as_str()) && reported(*etype) {
+                self.added.push(Change::new(kind, name, Reason::Added));
+            }
         }
+        pairs
     }
-    pairs
 }
 
 fn global(machine: &Machine, slot: usize) -> Slot {

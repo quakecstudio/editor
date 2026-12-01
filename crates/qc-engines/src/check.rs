@@ -39,6 +39,31 @@ impl BuiltinRef {
             Self::Name(name) => engine.builtin_named(kind, name),
         }
     }
+
+    /// `NAME is builtin #N, which ENGINE does not have` (ENGT-4.1), or `#0:ENGINE_NAME` for a
+    /// builtin looked up by name (ENGT-4.17), with the extensions of the first engine whose table
+    /// for `kind` lists the key with some (ENGT-4.8).
+    fn message(&self, name: &str, engine: Engine, kind: ModuleKind) -> String {
+        let shown = match self {
+            BuiltinRef::Number(number) => number.to_string(),
+            BuiltinRef::Name(engine_name) => format!("0:{engine_name}"),
+        };
+        let mut message = format!(
+            "{name} is builtin #{shown}, which {} does not have",
+            engine.name()
+        );
+        let extensions = Engine::ALL.into_iter().find_map(|other| {
+            self.lookup(other, kind)
+                .map(|b| b.extensions)
+                .filter(|e| !e.is_empty())
+        });
+        if let Some(extensions) = extensions {
+            message.push_str(" (");
+            message.push_str(&extensions.join(", "));
+            message.push(')');
+        }
+        message
+    }
 }
 
 impl Engine {
@@ -94,37 +119,12 @@ impl Engine {
             out.push(FileDiagnostic::new(
                 Code::W0311,
                 location,
-                message(&def.name, key, self, kind),
+                key.message(&def.name, self, kind),
             ));
         }
         out.sort_by_key(|d| (d.file, d.diagnostic.span));
         out
     }
-}
-
-/// `NAME is builtin #N, which ENGINE does not have` (ENGT-4.1), or `#0:ENGINE_NAME` for a
-/// builtin looked up by name (ENGT-4.17), with the extensions of the first engine whose table
-/// for `kind` lists the key with some (ENGT-4.8).
-fn message(name: &str, key: &BuiltinRef, engine: Engine, kind: ModuleKind) -> String {
-    let shown = match key {
-        BuiltinRef::Number(number) => number.to_string(),
-        BuiltinRef::Name(engine_name) => format!("0:{engine_name}"),
-    };
-    let mut message = format!(
-        "{name} is builtin #{shown}, which {} does not have",
-        engine.name()
-    );
-    let extensions = Engine::ALL.into_iter().find_map(|other| {
-        key.lookup(other, kind)
-            .map(|b| b.extensions)
-            .filter(|e| !e.is_empty())
-    });
-    if let Some(extensions) = extensions {
-        message.push_str(" (");
-        message.push_str(&extensions.join(", "));
-        message.push(')');
-    }
-    message
 }
 
 /// Each global name's builtin, from a module's files in compilation order parsed in

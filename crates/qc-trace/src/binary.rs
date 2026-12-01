@@ -48,7 +48,7 @@ impl Record {
             Record::Run { function, changes } => {
                 out.push(TRACE_TAG_RUN);
                 put_svar(out, *function);
-                put_changes(out, changes);
+                changes.put_changes(out);
             }
             Record::Step(Step {
                 function,
@@ -68,11 +68,11 @@ impl Record {
                         put_uvar(out, *number);
                     }
                 }
-                put_changes(out, changes);
+                changes.put_changes(out);
             }
             Record::Exit { changes } => {
                 out.push(TRACE_TAG_EXIT);
-                put_changes(out, changes);
+                changes.put_changes(out);
             }
             Record::Error {
                 function,
@@ -83,18 +83,18 @@ impl Record {
                 out.push(TRACE_TAG_ERROR);
                 put_svar(out, *function);
                 put_svar(out, *statement);
-                put_text(out, message);
-                put_changes(out, changes);
+                message.put_text(out);
+                changes.put_changes(out);
             }
             Record::Frame { frame, changes } => {
                 out.push(TRACE_TAG_FRAME);
                 put_uvar(out, *frame);
-                put_changes(out, changes);
+                changes.put_changes(out);
             }
             Record::String { value, text } => {
                 out.push(TRACE_TAG_STRING);
                 put_word(out, *value);
-                put_text(out, text);
+                text.put_text(out);
             }
         }
     }
@@ -152,9 +152,11 @@ fn put_svar(out: &mut Vec<u8>, n: i32) {
     put_uvar(out, zigzag(n));
 }
 
-fn put_text(out: &mut Vec<u8>, text: &Text) {
-    put_length(out, text.as_bytes().len());
-    out.extend_from_slice(text.as_bytes());
+impl Text {
+    fn put_text(&self, out: &mut Vec<u8>) {
+        put_length(out, self.as_bytes().len());
+        out.extend_from_slice(self.as_bytes());
+    }
 }
 
 /// A count or length as a uvar. [`Text::new`] and [`Changes::new`] reject anything longer
@@ -163,17 +165,19 @@ fn put_length(out: &mut Vec<u8>, len: usize) {
     put_uvar(out, u32::try_from(len).unwrap_or(u32::MAX));
 }
 
-fn put_changes(out: &mut Vec<u8>, changes: &Changes) {
-    put_length(out, changes.globals.len());
-    for change in &changes.globals {
-        put_uvar(out, change.slot);
-        put_word(out, change.bits);
-    }
-    put_length(out, changes.fields.len());
-    for change in &changes.fields {
-        put_uvar(out, change.edict);
-        put_uvar(out, change.field);
-        put_word(out, change.bits);
+impl Changes {
+    fn put_changes(&self, out: &mut Vec<u8>) {
+        put_length(out, self.globals.len());
+        for change in &self.globals {
+            put_uvar(out, change.slot);
+            put_word(out, change.bits);
+        }
+        put_length(out, self.fields.len());
+        for change in &self.fields {
+            put_uvar(out, change.edict);
+            put_uvar(out, change.field);
+            put_word(out, change.bits);
+        }
     }
 }
 

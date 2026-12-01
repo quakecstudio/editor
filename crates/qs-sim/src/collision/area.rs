@@ -507,83 +507,86 @@ pub fn sv_move<H: Host + ?Sized>(
         kind,
         pass,
     };
-    clip_to_links(host, 0, &mut clip)?;
+    clip.clip_to_links(host, 0)?;
     Ok(clip.trace)
 }
 
-/// `SV_ClipToLinks`: clips the move to every solid in `node` and the nodes below it that its
-/// bounds reach (WORLD-7.2 to WORLD-7.5).
-fn clip_to_links<H: Host + ?Sized>(
-    host: &H,
-    node: usize,
-    clip: &mut MoveClip,
-) -> Result<(), CollisionError> {
-    let collision = host.collision();
-    let pass = clip.pass.and_then(|p| host.body(p).map(|b| (p, b)));
-    for &number in collision.area.listed(node, false) {
-        let Some(touch) = host.body(number) else {
-            continue;
-        };
-        if touch.solid == Solid::Not || Some(number) == clip.pass {
-            continue;
-        }
-        if touch.solid == Solid::Trigger {
-            return Err(CollisionError::TriggerInClipList);
-        }
-        if clip.kind == MoveKind::NoMonsters && touch.solid != Solid::Bsp {
-            continue;
-        }
-        if !overlaps((clip.boxmins, clip.boxmaxs), (touch.absmin, touch.absmax)) {
-            continue;
-        }
-        if let Some((_, p)) = &pass
-            && p.size[0] != 0.0
-            && touch.size[0] == 0.0
-        {
-            continue;
-        }
-        // WORLD-7.3
-        if clip.trace.allsolid {
-            return Ok(());
-        }
-        if let Some((p, body)) = &pass
-            && (touch.owner == Some(*p) || body.owner == Some(number))
-        {
-            continue;
-        }
-        let (mins, maxs) = if touch.flags & FL_MONSTER != 0 {
-            (clip.mins2, clip.maxs2)
-        } else {
-            (clip.mins, clip.maxs)
-        };
-        let trace = clip_move_to_entity(
-            (number, &touch),
-            collision.model(touch.modelindex),
-            &collision.sets,
-            (clip.start, mins, maxs, clip.end),
-        )?;
-        // WORLD-7.4
-        if trace.allsolid || trace.startsolid || trace.fraction < clip.trace.fraction {
-            // The clip names the entity already: its trace was clipped or started in solid
-            // (WORLD-4.1), since all solid starts in solid (WORLD-3.1).
-            let startsolid = clip.trace.startsolid;
-            clip.trace = trace;
-            if startsolid {
-                clip.trace.startsolid = true;
+impl MoveClip {
+    /// `SV_ClipToLinks`: clips the move to every solid in `node` and the nodes below it that its
+    /// bounds reach (WORLD-7.2 to WORLD-7.5).
+    fn clip_to_links<H: Host + ?Sized>(
+        &mut self,
+        host: &H,
+        node: usize,
+    ) -> Result<(), CollisionError> {
+        let collision = host.collision();
+        let pass = self.pass.and_then(|p| host.body(p).map(|b| (p, b)));
+        for &number in collision.area.listed(node, false) {
+            let Some(touch) = host.body(number) else {
+                continue;
+            };
+            if touch.solid == Solid::Not || Some(number) == self.pass {
+                continue;
+            }
+            if touch.solid == Solid::Trigger {
+                return Err(CollisionError::TriggerInClipList);
+            }
+            if self.kind == MoveKind::NoMonsters && touch.solid != Solid::Bsp {
+                continue;
+            }
+            if !overlaps((self.boxmins, self.boxmaxs), (touch.absmin, touch.absmax)) {
+                continue;
+            }
+            if let Some((_, p)) = &pass
+                && p.size[0] != 0.0
+                && touch.size[0] == 0.0
+            {
+                continue;
+            }
+            // WORLD-7.3
+            if self.trace.allsolid {
+                return Ok(());
+            }
+            if let Some((p, body)) = &pass
+                && (touch.owner == Some(*p) || body.owner == Some(number))
+            {
+                continue;
+            }
+            let (mins, maxs) = if touch.flags & FL_MONSTER != 0 {
+                (self.mins2, self.maxs2)
+            } else {
+                (self.mins, self.maxs)
+            };
+            let trace = clip_move_to_entity(
+                (number, &touch),
+                collision.model(touch.modelindex),
+                &collision.sets,
+                (self.start, mins, maxs, self.end),
+            )?;
+            // WORLD-7.4
+            if trace.allsolid || trace.startsolid || trace.fraction < self.trace.fraction {
+                // The clip names the entity already: its trace was clipped or started in solid
+                // (WORLD-4.1), since all solid starts in solid (WORLD-3.1).
+                let startsolid = self.trace.startsolid;
+                self.trace = trace;
+                if startsolid {
+                    self.trace.startsolid = true;
+                }
             }
         }
+        let Some((axis, dist, [front, back])) =
+            collision.area.nodes.get(node).and_then(|n| n.split)
+        else {
+            return Ok(());
+        };
+        if axis.of(self.boxmaxs) > dist {
+            self.clip_to_links(host, front)?;
+        }
+        if axis.of(self.boxmins) < dist {
+            self.clip_to_links(host, back)?;
+        }
+        Ok(())
     }
-    let Some((axis, dist, [front, back])) = collision.area.nodes.get(node).and_then(|n| n.split)
-    else {
-        return Ok(());
-    };
-    if axis.of(clip.boxmaxs) > dist {
-        clip_to_links(host, front, clip)?;
-    }
-    if axis.of(clip.boxmins) < dist {
-        clip_to_links(host, back, clip)?;
-    }
-    Ok(())
 }
 
 /// `SV_TestEntityPosition`: whether `ent` starts in solid where it is (WORLD-7.6).

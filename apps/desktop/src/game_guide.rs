@@ -7,7 +7,7 @@
 use eframe::egui::{self, RichText, Ui};
 use qs_workbench::game_files::{GameFiles, GameState};
 
-use crate::help::{self, Topic};
+use crate::help::Topic;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
 
@@ -62,67 +62,69 @@ const fn how_to_get() -> Text {
     Text::GameHowDesktop
 }
 
-/// The guide's body for `files`; a click returns what it asks for.
-pub(crate) fn guide(ui: &mut Ui, theme: &Theme, files: &GameFiles) -> Option<GuideAction> {
-    let muted = theme.color(Token::TextMuted);
-    let colour = if files.state.plays() {
-        theme.color(Token::StatusOk)
-    } else {
-        theme.color(Token::StatusWarn)
-    };
-    ui.label(RichText::new(summary(files.state).get()).color(colour));
-    if let Some(folder) = &files.folder {
-        ui.label(
-            RichText::new(folder.display().to_string())
-                .small()
-                .color(muted),
-        );
-    }
-    if !files.missing.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(Text::GameLacks.get());
-            ui.label(RichText::new(files.missing.join(", ")).monospace());
+impl Theme {
+    /// The guide's body for `files`; a click returns what it asks for.
+    pub(crate) fn guide(&self, ui: &mut Ui, files: &GameFiles) -> Option<GuideAction> {
+        let muted = self.color(Token::TextMuted);
+        let colour = if files.state.plays() {
+            self.color(Token::StatusOk)
+        } else {
+            self.color(Token::StatusWarn)
+        };
+        ui.label(RichText::new(summary(files.state).get()).color(colour));
+        if let Some(folder) = &files.folder {
+            ui.label(
+                RichText::new(folder.display().to_string())
+                    .small()
+                    .color(muted),
+            );
+        }
+        if !files.missing.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(Text::GameLacks.get());
+                ui.label(RichText::new(files.missing.join(", ")).monospace());
+            });
+        }
+        if files.state != GameState::Found {
+            ui.add_space(self.space(2));
+            ui.label(how_to_get().get());
+            ui.label(RichText::new(Text::GameStores.get()).color(muted));
+        }
+        ui.label(RichText::new(Text::GameInPlace.get()).small().color(muted));
+        ui.add_space(self.space(2));
+        let mut action = None;
+        ui.horizontal(|ui| {
+            if ui.button(Text::ChooseGameFolder.get()).clicked() {
+                action = Some(GuideAction::ChooseFolder);
+            }
+            if ui.button(Text::NotNow.get()).clicked() {
+                action = Some(GuideAction::Close);
+            }
         });
+        action
     }
-    if files.state != GameState::Found {
-        ui.add_space(theme.space(2));
-        ui.label(how_to_get().get());
-        ui.label(RichText::new(Text::GameStores.get()).color(muted));
-    }
-    ui.label(RichText::new(Text::GameInPlace.get()).small().color(muted));
-    ui.add_space(theme.space(2));
-    let mut action = None;
-    ui.horizontal(|ui| {
-        if ui.button(Text::ChooseGameFolder.get()).clicked() {
-            action = Some(GuideAction::ChooseFolder);
-        }
-        if ui.button(Text::NotNow.get()).clicked() {
-            action = Some(GuideAction::Close);
-        }
-    });
-    action
-}
 
-/// The guide as a window over the app while `shown` is [`Guide::Shown`].
-pub(crate) fn window(
-    ctx: &egui::Context,
-    theme: &Theme,
-    shown: Guide,
-    files: &GameFiles,
-) -> Option<GuideAction> {
-    if shown == Guide::Hidden {
-        return None;
+    /// The guide as a window over the app while `shown` is [`Guide::Shown`].
+    pub(crate) fn window(
+        &self,
+        ctx: &egui::Context,
+        shown: Guide,
+        files: &GameFiles,
+    ) -> Option<GuideAction> {
+        if shown == Guide::Hidden {
+            return None;
+        }
+        let mut action = None;
+        egui::Window::new(Text::GameGuide.get())
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                Topic::GameGuide.button(ui, self);
+                action = self.guide(ui, files);
+            });
+        action
     }
-    let mut action = None;
-    egui::Window::new(Text::GameGuide.get())
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            help::button(ui, theme, Topic::GameGuide);
-            action = guide(ui, theme, files);
-        });
-    action
 }
 
 #[cfg(test)]

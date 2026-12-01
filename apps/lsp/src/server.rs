@@ -412,9 +412,7 @@ impl<L: Loader, W: Write> Server<L, W> {
             "serverInfo": { "name": "quakec-lsp", "version": env!("CARGO_PKG_VERSION") },
         }))
     }
-}
 
-impl<L: Loader, W: Write> Server<L, W> {
     /// `textDocument/didOpen`: the client now owns the document's text. Returns whether the
     /// document is the server's, a `file` URI.
     fn did_open(&mut self, params: proto::DidOpenParams) -> std::io::Result<bool> {

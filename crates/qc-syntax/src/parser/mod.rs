@@ -3534,9 +3534,7 @@ impl<'a> Parser<'a> {
             tail,
         })
     }
-}
 
-impl Parser<'_> {
     /// The parse of a text's last pass, this parser's, which read it with the `extern` blocks
     /// `blocks`.
     pub(crate) fn into_parse(

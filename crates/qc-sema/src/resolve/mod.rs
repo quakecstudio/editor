@@ -456,7 +456,7 @@ pub struct ResolveOptions {
 /// diagnostics.
 #[must_use]
 pub fn resolve_module(files: &[FileDecls], options: ResolveOptions) -> ModuleIndex {
-    resolve_mapped(files, &Sources::default(), options)
+    Sources::default().resolve_mapped(files, options)
 }
 
 /// [`resolve_module`] of files each read at the output targets `targets` gives it, by its
@@ -478,7 +478,7 @@ pub fn resolve_module_at_targets(
         files: &sources,
         ..Sources::default()
     };
-    resolve_mapped(files, &sources, options)
+    sources.resolve_mapped(files, options)
 }
 
 /// What [`resolve_mapped`] knows of where the files' declarations came from.
@@ -594,105 +594,107 @@ impl Prototyping<'_> {
     }
 }
 
-/// [`resolve_module`] for files the parser read after preprocessing, located through
-/// `sources`, so every location in the index is a span of a source file.
-///
-/// With autoprototyping FTEQCC reads the module twice (FTE-22.3, FTEF-12.18): the first pass,
-/// where `autoprototype` is on, only declares what it reads, and the second compiles it all
-/// with every name declared. A `#pragma autoproto` turns the flag on part way through the first
-/// pass, so what it reads before is compiled in full, and again in the second pass.
-pub(crate) fn resolve_mapped(
-    files: &[FileDecls],
-    sources: &Sources<'_>,
-    options: ResolveOptions,
-) -> ModuleIndex {
-    let profile = Profile::new(options);
-    let two = profile.two_passes();
-    let plan = match sources.plan {
-        Some(plan) if profile.reads_autoproto_pragmas() => Prototyping::Plan(plan),
-        Some(_) | None => Prototyping::Off,
-    };
-    // The first pass of two is the files themselves, all prototyped, unless the preprocessor
-    // kept it.
-    let first_files = sources.first.as_ref().map_or(files, |first| first.files);
-    let first_plan = if two && sources.first.is_none() {
-        Prototyping::On
-    } else {
-        plan
-    };
-    let prototyped = if two || matches!(plan, Prototyping::Plan(_)) {
-        prototyped(first_files, first_plan)
-    } else {
-        Vec::new()
-    };
-    let mut r = Resolver {
-        index: ModuleIndex::default(),
-        temps: Temps::default(),
-        sources: sources.files,
-        places: &sources.places,
-        settings: None,
-        keywords: Keywords::default(),
-        extensions: &sources.extensions,
-        profile,
-        use_defs: HashMap::new(),
-        autoproto: false,
-        externs: HashSet::new(),
-        enclosing: HashMap::new(),
-        unit: FileId::new(0),
-        facts: Vec::new(),
-        globals: HashMap::new(),
-        literals: HashMap::new(),
-        integer_items: HashMap::new(),
-        builtin_functions: HashMap::new(),
-        members: files
-            .iter()
-            .flat_map(|f| f.members.iter().cloned())
-            .collect(),
-        classes: HashMap::new(),
-        class_names: HashMap::new(),
-        any_member: HashMap::new(),
-        typedefs: HashMap::new(),
-        structs: HashSet::new(),
-        strict_enums: HashMap::new(),
-        folded_sizes: HashMap::new(),
-        aggregate_items: Vec::new(),
-        paths: HashSet::new(),
-        enum_types: HashMap::new(),
-        enum_values: HashMap::new(),
-        enum_redeclared: false,
-        struct_defs: HashMap::new(),
-        type_defs: HashSet::new(),
-        body_typedefs: Vec::new(),
-        var_members: HashSet::new(),
-        spawnfuncs: Vec::new(),
-        accessor_bases: HashMap::new(),
-        accessors: HashMap::new(),
-        typedef_params: HashMap::new(),
-        redefinable: HashSet::new(),
-        unused: HashSet::new(),
-        bodies: HashSet::new(),
-        enum_next: EnumCursor::Start,
-        type_names: HashSet::new(),
-    };
-    if two {
-        // FTE-22.3: the first pass reads only the definitions, so the second, which compiles
-        // the bodies, finds every top-level name already declared.
-        match &sources.first {
-            Some(first) => {
-                r.sources = first.sources;
-                r.pass(first.files, &prototyped, false);
-                r.sources = sources.files;
+impl Sources<'_> {
+    /// [`resolve_module`] for files the parser read after preprocessing, located through
+    /// `sources`, so every location in the index is a span of a source file.
+    ///
+    /// With autoprototyping FTEQCC reads the module twice (FTE-22.3, FTEF-12.18): the first pass,
+    /// where `autoprototype` is on, only declares what it reads, and the second compiles it all
+    /// with every name declared. A `#pragma autoproto` turns the flag on part way through the first
+    /// pass, so what it reads before is compiled in full, and again in the second pass.
+    pub(crate) fn resolve_mapped(
+        &self,
+        files: &[FileDecls],
+        options: ResolveOptions,
+    ) -> ModuleIndex {
+        let profile = Profile::new(options);
+        let two = profile.two_passes();
+        let plan = match self.plan {
+            Some(plan) if profile.reads_autoproto_pragmas() => Prototyping::Plan(plan),
+            Some(_) | None => Prototyping::Off,
+        };
+        // The first pass of two is the files themselves, all prototyped, unless the preprocessor
+        // kept it.
+        let first_files = self.first.as_ref().map_or(files, |first| first.files);
+        let first_plan = if two && self.first.is_none() {
+            Prototyping::On
+        } else {
+            plan
+        };
+        let prototyped = if two || matches!(plan, Prototyping::Plan(_)) {
+            prototyped(first_files, first_plan)
+        } else {
+            Vec::new()
+        };
+        let mut r = Resolver {
+            index: ModuleIndex::default(),
+            temps: Temps::default(),
+            sources: self.files,
+            places: &self.places,
+            settings: None,
+            keywords: Keywords::default(),
+            extensions: &self.extensions,
+            profile,
+            use_defs: HashMap::new(),
+            autoproto: false,
+            externs: HashSet::new(),
+            enclosing: HashMap::new(),
+            unit: FileId::new(0),
+            facts: Vec::new(),
+            globals: HashMap::new(),
+            literals: HashMap::new(),
+            integer_items: HashMap::new(),
+            builtin_functions: HashMap::new(),
+            members: files
+                .iter()
+                .flat_map(|f| f.members.iter().cloned())
+                .collect(),
+            classes: HashMap::new(),
+            class_names: HashMap::new(),
+            any_member: HashMap::new(),
+            typedefs: HashMap::new(),
+            structs: HashSet::new(),
+            strict_enums: HashMap::new(),
+            folded_sizes: HashMap::new(),
+            aggregate_items: Vec::new(),
+            paths: HashSet::new(),
+            enum_types: HashMap::new(),
+            enum_values: HashMap::new(),
+            enum_redeclared: false,
+            struct_defs: HashMap::new(),
+            type_defs: HashSet::new(),
+            body_typedefs: Vec::new(),
+            var_members: HashSet::new(),
+            spawnfuncs: Vec::new(),
+            accessor_bases: HashMap::new(),
+            accessors: HashMap::new(),
+            typedef_params: HashMap::new(),
+            redefinable: HashSet::new(),
+            unused: HashSet::new(),
+            bodies: HashSet::new(),
+            enum_next: EnumCursor::Start,
+            type_names: HashSet::new(),
+        };
+        if two {
+            // FTE-22.3: the first pass reads only the definitions, so the second, which compiles
+            // the bodies, finds every top-level name already declared.
+            match &self.first {
+                Some(first) => {
+                    r.sources = first.sources;
+                    r.pass(first.files, &prototyped, false);
+                    r.sources = self.files;
+                }
+                None => r.pass(files, &prototyped, false),
             }
-            None => r.pass(files, &prototyped, false),
+            let first_pass = (r.index.diagnostics.len(), r.index.refs.len());
+            r.pass(files, &[], true);
+            r.drop_repeats(first_pass.0);
+            r.drop_repeated_refs(first_pass.1);
+        } else {
+            r.pass(files, &prototyped, true);
         }
-        let first_pass = (r.index.diagnostics.len(), r.index.refs.len());
-        r.pass(files, &[], true);
-        r.drop_repeats(first_pass.0);
-        r.drop_repeated_refs(first_pass.1);
-    } else {
-        r.pass(files, &prototyped, true);
+        r.finish()
     }
-    r.finish()
 }
 
 /// Each declaration of `files` as FTEQCC reads it with `autoprototype` as `proto` says: only the

@@ -618,7 +618,7 @@ fn run(
             test_params: json!({ "game": inputs.game }),
             ..RunConfig::new(&dir)
         };
-        let report = qs_agent::run(&mut session, &mut model, &task.prompt, &run_config);
+        let report = run_config.run(&mut session, &mut model, &task.prompt);
         let passed = succeeds(&mut session, &dir, success, &inputs.game)?;
         let usage = model.model.usage();
         let cost = model.cost();

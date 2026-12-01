@@ -118,6 +118,58 @@ impl<'a> Typed<'a> {
             Some(_) | None => Self::Text,
         }
     }
+
+    /// A field typed as text, with the angle's, the colour's or the choice's controls beside
+    /// it; the value to set once an edit is done.
+    fn ui(self, ui: &mut Ui, key: &str, typed: &mut String, value: &str) -> Option<String> {
+        let mut set = None;
+        let width = match self {
+            Self::Text => VALUE_WIDTH,
+            Self::Angle | Self::Color | Self::Choice(_) => SHORT_WIDTH,
+        };
+        let edit = ui.add_sized(
+            [width, ui.spacing().interact_size.y],
+            egui::TextEdit::singleline(typed),
+        );
+        let edit = edit.accessible_name(key);
+        if edit.lost_focus() && typed != value {
+            set = Some(typed.clone());
+        }
+        match self {
+            Self::Text => {}
+            Self::Angle => {
+                if Icon::Up.tool(ui, Text::MapAngleUp).clicked() {
+                    set = Some(UP.to_owned());
+                }
+                if Icon::Down.tool(ui, Text::MapAngleDown).clicked() {
+                    set = Some(DOWN.to_owned());
+                }
+            }
+            Self::Color => {
+                let (mut rgb, scale) = color(typed);
+                if ui.color_edit_button_rgb(&mut rgb).changed() {
+                    *typed = color_text(rgb, scale);
+                }
+                let done = ui.input(|i| i.pointer.any_released());
+                if done && typed != value && !edit.has_focus() {
+                    set = Some(typed.clone());
+                }
+            }
+            Self::Choice(values) => {
+                let picker = egui::ComboBox::from_id_salt(ui.scope_id().with(value))
+                    .selected_text(Text::MapChoices.get())
+                    .show_ui(ui, |ui| {
+                        for choice in values {
+                            if ui.selectable_label(choice == value, choice).clicked() {
+                                set = Some(choice.clone());
+                            }
+                        }
+                    });
+                picker.response.accessible_name(Text::MapChoices.get());
+            }
+        }
+        set
+    }
 }
 
 impl Field<'_> {
@@ -190,60 +242,6 @@ impl Field<'_> {
             Self::Typed(field) => field.ui(ui, key, typed, value),
         })
         .inner
-    }
-}
-
-impl Typed<'_> {
-    /// A field typed as text, with the angle's, the colour's or the choice's controls beside
-    /// it; the value to set once an edit is done.
-    fn ui(self, ui: &mut Ui, key: &str, typed: &mut String, value: &str) -> Option<String> {
-        let mut set = None;
-        let width = match self {
-            Self::Text => VALUE_WIDTH,
-            Self::Angle | Self::Color | Self::Choice(_) => SHORT_WIDTH,
-        };
-        let edit = ui.add_sized(
-            [width, ui.spacing().interact_size.y],
-            egui::TextEdit::singleline(typed),
-        );
-        let edit = edit.accessible_name(key);
-        if edit.lost_focus() && typed != value {
-            set = Some(typed.clone());
-        }
-        match self {
-            Self::Text => {}
-            Self::Angle => {
-                if Icon::Up.tool(ui, Text::MapAngleUp).clicked() {
-                    set = Some(UP.to_owned());
-                }
-                if Icon::Down.tool(ui, Text::MapAngleDown).clicked() {
-                    set = Some(DOWN.to_owned());
-                }
-            }
-            Self::Color => {
-                let (mut rgb, scale) = color(typed);
-                if ui.color_edit_button_rgb(&mut rgb).changed() {
-                    *typed = color_text(rgb, scale);
-                }
-                let done = ui.input(|i| i.pointer.any_released());
-                if done && typed != value && !edit.has_focus() {
-                    set = Some(typed.clone());
-                }
-            }
-            Self::Choice(values) => {
-                let picker = egui::ComboBox::from_id_salt(ui.scope_id().with(value))
-                    .selected_text(Text::MapChoices.get())
-                    .show_ui(ui, |ui| {
-                        for choice in values {
-                            if ui.selectable_label(choice == value, choice).clicked() {
-                                set = Some(choice.clone());
-                            }
-                        }
-                    });
-                picker.response.accessible_name(Text::MapChoices.get());
-            }
-        }
-        set
     }
 }
 

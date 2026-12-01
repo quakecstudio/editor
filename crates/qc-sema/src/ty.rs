@@ -411,10 +411,10 @@ impl Type {
                     name: param.name().map(|t| t.text_lossless()),
                     optional: words.iter().any(|w| w == "optional"),
                     passing: Passing::of(&words, &param),
-                    default: param.default_value().map(|value| default_text(&value, ty)),
+                    default: param.default_value().map(|value| ty.default_text(&value)),
                     default_value: param
                         .default_value()
-                        .and_then(|value| default_immediate(&value, ty)),
+                        .and_then(|value| ty.default_immediate(&value)),
                 }
             })
             .collect();
@@ -442,9 +442,7 @@ impl Type {
         }
         types
     }
-}
 
-impl Type {
     /// A parameter's type, read with `context` (FTEF-15.3, FTEF-21.8): its type, or with
     /// `qcfuncs` off, for one that has none, `__int32` (`if (!flag_qcfuncs) t = type_integer;
     /// //c89 assumes int.`); a pointer for an unsized array (`//length omitted. just treat it as
@@ -461,6 +459,112 @@ impl Type {
         match param.array_suffixes().first() {
             Some(suffix) if suffix.is_empty() || !qcfuncs => Self::Pointer(Rc::new(ty)),
             Some(_) | None => ty,
+        }
+    }
+
+    /// The constant a parameter of type `ty` is given by the default `value`: a float's or an
+    /// integer's number, and a null for any type (`__NULL__`, `0`); `None` for any other value.
+    fn default_immediate(&self, value: &ast::Expr) -> Option<Immediate> {
+        let written = String::from_utf8_lossy(&value.syntax().text())
+            .trim()
+            .to_owned();
+        let integer = |word: u32| Immediate {
+            kind: ImmediateKind::Integer,
+            words: [word, 0, 0],
+        };
+        if written == "__NULL__" {
+            return Some(integer(0));
+        }
+        let digits = written.trim_end_matches(['f', 'i']);
+        match self {
+            Type::Simple(SimpleType::Float) => {
+                let number: f32 = digits.parse().ok()?;
+                Some(Immediate {
+                    kind: ImmediateKind::Float,
+                    words: [number.to_bits(), 0, 0],
+                })
+            }
+            Type::Named(name) if matches!(&**name, "__int32" | "__int" | "int" | "integer") => {
+                let number: i32 = digits.parse().ok()?;
+                Some(integer(u32::from_ne_bytes(number.to_ne_bytes())))
+            }
+            _ => (digits.parse::<f32>().ok()? == 0.0).then(|| integer(0)),
+        }
+    }
+
+    /// A default value as `QCC_VarAtOffset` prints the constant it is once cast to the parameter's
+    /// type `ty` (FTEF-24.7): a float `%gf`, a double `%gd`, an `int` `%#xi`, a `uint` `%#xu`, a
+    /// 64-bit integer `%#xill` or `%#xull` (`0` for zero), a vector `'%g %g %g'`, a string quoted;
+    /// any other expression as written.
+    fn default_text(&self, value: &ast::Expr) -> String {
+        let written = String::from_utf8_lossy(&value.syntax().text())
+            .trim()
+            .to_owned();
+        let number = |text: &str| -> Option<f64> {
+            let text = text.trim();
+            let (negative, digits) = match text.strip_prefix('-') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, text),
+            };
+            let parsed: f64 = digits
+                .trim_end_matches(['f', 'i', 'd', 'u', 'l'])
+                .parse()
+                .ok()?;
+            Some(if negative { -parsed } else { parsed })
+        };
+        // The integer the constant is, its bits as C's `%#x` prints them in `bits` bits.
+        let hex = |bits: u32, suffix: &str| {
+            let negative = written.trim_start().starts_with('-');
+            let digits = written
+                .trim()
+                .trim_start_matches('-')
+                .trim()
+                .trim_end_matches(['i', 'u', 'l']);
+            let parsed = match digits
+                .strip_prefix("0x")
+                .or_else(|| digits.strip_prefix("0X"))
+            {
+                Some(hex) => i128::from_str_radix(hex, 16).ok(),
+                None => digits.parse::<i128>().ok(),
+            };
+            parsed
+                .map(|v| if negative { v.wrapping_neg() } else { v })
+                .and_then(|v| u64::try_from(v.rem_euclid(1_i128 << bits)).ok())
+                .map_or_else(
+                    || written.clone(),
+                    |v| match v {
+                        0 => format!("0{suffix}"),
+                        v => format!("{v:#x}{suffix}"),
+                    },
+                )
+        };
+        match self {
+            Type::Simple(SimpleType::Float) => {
+                number(&written).map_or_else(|| written.clone(), |v| format!("{}f", c_g(v)))
+            }
+            Type::Simple(SimpleType::Vector) => {
+                let inner = written.trim_matches(['\'', '[', ']']);
+                let parts: Option<Vec<f64>> = inner
+                    .split(|c: char| c.is_whitespace() || c == ',')
+                    .filter(|part| !part.is_empty())
+                    .map(number)
+                    .collect();
+                match parts.as_deref() {
+                    Some([x, y, z]) => format!("'{} {} {}'", c_g(*x), c_g(*y), c_g(*z)),
+                    _ => written,
+                }
+            }
+            Type::Named(_) => match self.fteqcc_scalar() {
+                Some(CScalar::Integer) => hex(32, "i"),
+                Some(CScalar::Uint) => hex(32, "u"),
+                Some(CScalar::Int64) => hex(64, "ill"),
+                Some(CScalar::Uint64) => hex(64, "ull"),
+                Some(CScalar::Double) => {
+                    number(&written).map_or_else(|| written.clone(), |v| format!("{}d", c_g(v)))
+                }
+                _ => written,
+            },
+            _ => written,
         }
     }
 }
@@ -488,111 +592,5 @@ impl SimpleType {
             Self::String => "string",
             Self::Entity => "entity",
         }
-    }
-}
-
-/// The constant a parameter of type `ty` is given by the default `value`: a float's or an
-/// integer's number, and a null for any type (`__NULL__`, `0`); `None` for any other value.
-fn default_immediate(value: &ast::Expr, ty: &Type) -> Option<Immediate> {
-    let written = String::from_utf8_lossy(&value.syntax().text())
-        .trim()
-        .to_owned();
-    let integer = |word: u32| Immediate {
-        kind: ImmediateKind::Integer,
-        words: [word, 0, 0],
-    };
-    if written == "__NULL__" {
-        return Some(integer(0));
-    }
-    let digits = written.trim_end_matches(['f', 'i']);
-    match ty {
-        Type::Simple(SimpleType::Float) => {
-            let number: f32 = digits.parse().ok()?;
-            Some(Immediate {
-                kind: ImmediateKind::Float,
-                words: [number.to_bits(), 0, 0],
-            })
-        }
-        Type::Named(name) if matches!(&**name, "__int32" | "__int" | "int" | "integer") => {
-            let number: i32 = digits.parse().ok()?;
-            Some(integer(u32::from_ne_bytes(number.to_ne_bytes())))
-        }
-        _ => (digits.parse::<f32>().ok()? == 0.0).then(|| integer(0)),
-    }
-}
-
-/// A default value as `QCC_VarAtOffset` prints the constant it is once cast to the parameter's
-/// type `ty` (FTEF-24.7): a float `%gf`, a double `%gd`, an `int` `%#xi`, a `uint` `%#xu`, a
-/// 64-bit integer `%#xill` or `%#xull` (`0` for zero), a vector `'%g %g %g'`, a string quoted;
-/// any other expression as written.
-fn default_text(value: &ast::Expr, ty: &Type) -> String {
-    let written = String::from_utf8_lossy(&value.syntax().text())
-        .trim()
-        .to_owned();
-    let number = |text: &str| -> Option<f64> {
-        let text = text.trim();
-        let (negative, digits) = match text.strip_prefix('-') {
-            Some(rest) => (true, rest.trim()),
-            None => (false, text),
-        };
-        let parsed: f64 = digits
-            .trim_end_matches(['f', 'i', 'd', 'u', 'l'])
-            .parse()
-            .ok()?;
-        Some(if negative { -parsed } else { parsed })
-    };
-    // The integer the constant is, its bits as C's `%#x` prints them in `bits` bits.
-    let hex = |bits: u32, suffix: &str| {
-        let negative = written.trim_start().starts_with('-');
-        let digits = written
-            .trim()
-            .trim_start_matches('-')
-            .trim()
-            .trim_end_matches(['i', 'u', 'l']);
-        let parsed = match digits
-            .strip_prefix("0x")
-            .or_else(|| digits.strip_prefix("0X"))
-        {
-            Some(hex) => i128::from_str_radix(hex, 16).ok(),
-            None => digits.parse::<i128>().ok(),
-        };
-        parsed
-            .map(|v| if negative { v.wrapping_neg() } else { v })
-            .and_then(|v| u64::try_from(v.rem_euclid(1_i128 << bits)).ok())
-            .map_or_else(
-                || written.clone(),
-                |v| match v {
-                    0 => format!("0{suffix}"),
-                    v => format!("{v:#x}{suffix}"),
-                },
-            )
-    };
-    match ty {
-        Type::Simple(SimpleType::Float) => {
-            number(&written).map_or_else(|| written.clone(), |v| format!("{}f", c_g(v)))
-        }
-        Type::Simple(SimpleType::Vector) => {
-            let inner = written.trim_matches(['\'', '[', ']']);
-            let parts: Option<Vec<f64>> = inner
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|part| !part.is_empty())
-                .map(number)
-                .collect();
-            match parts.as_deref() {
-                Some([x, y, z]) => format!("'{} {} {}'", c_g(*x), c_g(*y), c_g(*z)),
-                _ => written,
-            }
-        }
-        Type::Named(_) => match ty.fteqcc_scalar() {
-            Some(CScalar::Integer) => hex(32, "i"),
-            Some(CScalar::Uint) => hex(32, "u"),
-            Some(CScalar::Int64) => hex(64, "ill"),
-            Some(CScalar::Uint64) => hex(64, "ull"),
-            Some(CScalar::Double) => {
-                number(&written).map_or_else(|| written.clone(), |v| format!("{}d", c_g(v)))
-            }
-            _ => written,
-        },
-        _ => written,
     }
 }

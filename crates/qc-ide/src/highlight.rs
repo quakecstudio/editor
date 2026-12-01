@@ -127,7 +127,7 @@ impl<L: Loader> AnalysisHost<L> {
         );
         for (location, def) in declarations {
             if location.file == file && name_at(text, location.span, &def.name) {
-                let modifiers = modifiers(def, data, vanilla).with(Modifier::Declaration);
+                let modifiers = data.modifiers(def, vanilla).with(Modifier::Declaration);
                 out.push(highlight(location.span, def, modifiers));
             }
         }
@@ -137,7 +137,7 @@ impl<L: Loader> AnalysisHost<L> {
             };
             let location = reference.location;
             if location.file == file && name_at(text, location.span, &def.name) {
-                out.push(highlight(location.span, def, modifiers(def, data, vanilla)));
+                out.push(highlight(location.span, def, data.modifiers(def, vanilla)));
             }
         }
         // A declaration and a use at one span (a local that reuses a global, QC-12.3) is
@@ -146,67 +146,7 @@ impl<L: Loader> AnalysisHost<L> {
         out.dedup_by_key(|h| h.span);
         out
     }
-}
 
-/// The highlight of `def`'s name at `span`.
-const fn highlight(span: Span, def: &Definition, modifiers: Modifiers) -> Highlight {
-    Highlight {
-        span,
-        kind: HighlightKind::of(def.kind),
-        modifiers,
-    }
-}
-
-/// The modifiers every name of `def` has.
-fn modifiers(def: &Definition, data: &ModuleData, vanilla: bool) -> Modifiers {
-    let mut out = Modifiers::default();
-    // QC-11.6: under the vanilla profile an initialised global is a constant. FTEQCC's `var`
-    // (FTE-11.1) makes one variable, which the definition does not record, so no FTEQCC global
-    // is marked.
-    if vanilla && def.kind == DefKind::Global && def.initialized {
-        out = out.with(Modifier::Readonly);
-    }
-    if def.kind == DefKind::Function && data.builtins.contains_key(&def.name) {
-        out = out.with(Modifier::DefaultLibrary);
-    }
-    out
-}
-
-/// What a token of the file as written is, for colouring what [`Highlight`] does not cover.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SyntaxClass {
-    /// A keyword: `if`, `local`, `return` and the rest the parser reads as keywords.
-    Keyword,
-    /// A type keyword: `float`, `vector`, `string`, `entity`, `void`.
-    Type,
-    /// A float or vector literal.
-    Number,
-    /// A string literal.
-    String,
-    /// A line or block comment.
-    Comment,
-}
-
-impl SyntaxClass {
-    /// The class of a token of kind `kind`, `None` for names, punctuation and whitespace.
-    #[must_use]
-    pub fn of(kind: SyntaxKind) -> Option<Self> {
-        Some(match kind {
-            SyntaxKind::LineComment | SyntaxKind::BlockComment => Self::Comment,
-            SyntaxKind::FloatLit | SyntaxKind::VectorLit => Self::Number,
-            SyntaxKind::StringLit => Self::String,
-            SyntaxKind::FloatKw
-            | SyntaxKind::VectorKw
-            | SyntaxKind::StringKw
-            | SyntaxKind::EntityKw
-            | SyntaxKind::VoidKw => Self::Type,
-            kind if kind.is_keyword() => Self::Keyword,
-            _ => return None,
-        })
-    }
-}
-
-impl<L: Loader> AnalysisHost<L> {
     /// The keywords, literals and comments of `path` as written, in source order: what an
     /// editor colours before and beside the names [`AnalysisHost::highlights`] gives.
     pub fn syntax_classes(&mut self, path: &Path) -> Vec<(Span, SyntaxClass)> {
@@ -253,5 +193,65 @@ impl<L: Loader> AnalysisHost<L> {
             .collect();
         out.sort_by_key(|span| (span.start, std::cmp::Reverse(span.end)));
         out
+    }
+}
+
+/// The highlight of `def`'s name at `span`.
+const fn highlight(span: Span, def: &Definition, modifiers: Modifiers) -> Highlight {
+    Highlight {
+        span,
+        kind: HighlightKind::of(def.kind),
+        modifiers,
+    }
+}
+
+impl ModuleData {
+    /// The modifiers every name of `def` has.
+    fn modifiers(&self, def: &Definition, vanilla: bool) -> Modifiers {
+        let mut out = Modifiers::default();
+        // QC-11.6: under the vanilla profile an initialised global is a constant. FTEQCC's `var`
+        // (FTE-11.1) makes one variable, which the definition does not record, so no FTEQCC global
+        // is marked.
+        if vanilla && def.kind == DefKind::Global && def.initialized {
+            out = out.with(Modifier::Readonly);
+        }
+        if def.kind == DefKind::Function && self.builtins.contains_key(&def.name) {
+            out = out.with(Modifier::DefaultLibrary);
+        }
+        out
+    }
+}
+
+/// What a token of the file as written is, for colouring what [`Highlight`] does not cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SyntaxClass {
+    /// A keyword: `if`, `local`, `return` and the rest the parser reads as keywords.
+    Keyword,
+    /// A type keyword: `float`, `vector`, `string`, `entity`, `void`.
+    Type,
+    /// A float or vector literal.
+    Number,
+    /// A string literal.
+    String,
+    /// A line or block comment.
+    Comment,
+}
+
+impl SyntaxClass {
+    /// The class of a token of kind `kind`, `None` for names, punctuation and whitespace.
+    #[must_use]
+    pub fn of(kind: SyntaxKind) -> Option<Self> {
+        Some(match kind {
+            SyntaxKind::LineComment | SyntaxKind::BlockComment => Self::Comment,
+            SyntaxKind::FloatLit | SyntaxKind::VectorLit => Self::Number,
+            SyntaxKind::StringLit => Self::String,
+            SyntaxKind::FloatKw
+            | SyntaxKind::VectorKw
+            | SyntaxKind::StringKw
+            | SyntaxKind::EntityKw
+            | SyntaxKind::VoidKw => Self::Type,
+            kind if kind.is_keyword() => Self::Keyword,
+            _ => return None,
+        })
     }
 }

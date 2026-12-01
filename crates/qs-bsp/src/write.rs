@@ -332,6 +332,70 @@ impl BspFile {
         }
         largest
     }
+
+    /// The file's bytes in `format`.
+    ///
+    /// Implements BSP-23: the version, then planes, leafs, vertexes, nodes, texinfo, faces,
+    /// clipnodes, marksurfaces, surfedges, edges, models, lighting, visibility, entities and
+    /// textures, each lump's bytes followed by NUL bytes to a multiple of four.
+    ///
+    /// # Errors
+    ///
+    /// [`BspWriteError::TooLarge`] when an offset or length would not fit 32 signed bits, and
+    /// [`BspWriteError::TooWide`] when a BSP29 field cannot hold its value.
+    pub fn to_bytes(&self, format: BspFormat) -> Result<Vec<u8>, BspWriteError> {
+        let marksurfaces: Vec<Marksurface> =
+            self.marksurfaces.iter().map(|&m| Marksurface(m)).collect();
+        let lumps: [(usize, Vec<u8>); BSP_HEADER_LUMPS] = [
+            (LUMP_PLANES, records(&self.planes, format)?),
+            (LUMP_LEAFS, records(&self.leafs, format)?),
+            (LUMP_VERTEXES, records(&self.vertexes, format)?),
+            (LUMP_NODES, records(&self.nodes, format)?),
+            (LUMP_TEXINFO, records(&self.texinfo, format)?),
+            (LUMP_FACES, records(&self.faces, format)?),
+            (LUMP_CLIPNODES, records(&self.clipnodes, format)?),
+            (LUMP_MARKSURFACES, records(&marksurfaces, format)?),
+            (LUMP_SURFEDGES, records(&self.surfedges, format)?),
+            (LUMP_EDGES, records(&self.edges, format)?),
+            (LUMP_MODELS, records(&self.models, format)?),
+            (LUMP_LIGHTING, self.lighting.clone()),
+            (LUMP_VISIBILITY, self.visibility.clone()),
+            (LUMP_ENTITIES, self.entities.clone()),
+            (LUMP_TEXTURES, self.textures.clone()),
+        ];
+        let mut out = vec![0_u8; BSP_HEADER_SIZE];
+        if let Some(version) = out.get_mut(..LUMP_ALIGN) {
+            let number = match format {
+                BspFormat::Bsp29 => BSP_VERSION,
+                BspFormat::Bsp2 => BSP_BSP2_VERSION,
+            };
+            version.copy_from_slice(&number.to_le_bytes());
+        }
+        for (number, data) in lumps {
+            let offset = offset_field(out.len())?;
+            let length = offset_field(data.len())?;
+            out.extend_from_slice(&data);
+            while !out.len().is_multiple_of(LUMP_ALIGN) {
+                out.push(0);
+            }
+            let entry = number
+                .checked_mul(LUMP_ENTRY)
+                .and_then(|at| at.checked_add(LUMP_ALIGN))
+                .ok_or(BspWriteError::TooLarge)?;
+            if let Some(slot) = out.get_mut(entry..entry.saturating_add(LUMP_ENTRY)) {
+                let mut both = [0_u8; LUMP_ENTRY];
+                for (to, from) in both
+                    .iter_mut()
+                    .zip(offset.to_le_bytes().into_iter().chain(length.to_le_bytes()))
+                {
+                    *to = from;
+                }
+                slot.copy_from_slice(&both);
+            }
+        }
+        offset_field(out.len())?;
+        Ok(out)
+    }
 }
 
 impl crate::Bsp<'_> {
@@ -637,72 +701,6 @@ fn records<T: Record>(items: &[T], format: BspFormat) -> Result<Vec<u8>, BspWrit
         item.put(format, &mut out)?;
     }
     Ok(out)
-}
-
-impl BspFile {
-    /// The file's bytes in `format`.
-    ///
-    /// Implements BSP-23: the version, then planes, leafs, vertexes, nodes, texinfo, faces,
-    /// clipnodes, marksurfaces, surfedges, edges, models, lighting, visibility, entities and
-    /// textures, each lump's bytes followed by NUL bytes to a multiple of four.
-    ///
-    /// # Errors
-    ///
-    /// [`BspWriteError::TooLarge`] when an offset or length would not fit 32 signed bits, and
-    /// [`BspWriteError::TooWide`] when a BSP29 field cannot hold its value.
-    pub fn to_bytes(&self, format: BspFormat) -> Result<Vec<u8>, BspWriteError> {
-        let marksurfaces: Vec<Marksurface> =
-            self.marksurfaces.iter().map(|&m| Marksurface(m)).collect();
-        let lumps: [(usize, Vec<u8>); BSP_HEADER_LUMPS] = [
-            (LUMP_PLANES, records(&self.planes, format)?),
-            (LUMP_LEAFS, records(&self.leafs, format)?),
-            (LUMP_VERTEXES, records(&self.vertexes, format)?),
-            (LUMP_NODES, records(&self.nodes, format)?),
-            (LUMP_TEXINFO, records(&self.texinfo, format)?),
-            (LUMP_FACES, records(&self.faces, format)?),
-            (LUMP_CLIPNODES, records(&self.clipnodes, format)?),
-            (LUMP_MARKSURFACES, records(&marksurfaces, format)?),
-            (LUMP_SURFEDGES, records(&self.surfedges, format)?),
-            (LUMP_EDGES, records(&self.edges, format)?),
-            (LUMP_MODELS, records(&self.models, format)?),
-            (LUMP_LIGHTING, self.lighting.clone()),
-            (LUMP_VISIBILITY, self.visibility.clone()),
-            (LUMP_ENTITIES, self.entities.clone()),
-            (LUMP_TEXTURES, self.textures.clone()),
-        ];
-        let mut out = vec![0_u8; BSP_HEADER_SIZE];
-        if let Some(version) = out.get_mut(..LUMP_ALIGN) {
-            let number = match format {
-                BspFormat::Bsp29 => BSP_VERSION,
-                BspFormat::Bsp2 => BSP_BSP2_VERSION,
-            };
-            version.copy_from_slice(&number.to_le_bytes());
-        }
-        for (number, data) in lumps {
-            let offset = offset_field(out.len())?;
-            let length = offset_field(data.len())?;
-            out.extend_from_slice(&data);
-            while !out.len().is_multiple_of(LUMP_ALIGN) {
-                out.push(0);
-            }
-            let entry = number
-                .checked_mul(LUMP_ENTRY)
-                .and_then(|at| at.checked_add(LUMP_ALIGN))
-                .ok_or(BspWriteError::TooLarge)?;
-            if let Some(slot) = out.get_mut(entry..entry.saturating_add(LUMP_ENTRY)) {
-                let mut both = [0_u8; LUMP_ENTRY];
-                for (to, from) in both
-                    .iter_mut()
-                    .zip(offset.to_le_bytes().into_iter().chain(length.to_le_bytes()))
-                {
-                    *to = from;
-                }
-                slot.copy_from_slice(&both);
-            }
-        }
-        offset_field(out.len())?;
-        Ok(out)
-    }
 }
 
 /// A size or offset as the file's signed 32-bit field (BSP-23.3).

@@ -12,7 +12,7 @@ use qs_sim::localization::RRE_LOC_FILE;
 use qs_vfs::zip::crc32;
 use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
 
-use super::{is_external_brush_model, localization};
+use super::is_external_brush_model;
 use crate::args::{Args, engine_style};
 
 /// A game root removed when the test ends.
@@ -129,17 +129,17 @@ fn the_mod_and_the_kpf_come_from_the_command_line() {
     let files = vfs(&with_kpf);
     assert_eq!(read(&files, "progs.dat").as_deref(), Some(&b"mymod"[..]));
     assert_eq!(read(&files, "gfx.wad").as_deref(), Some(&b"id1 wad"[..]));
-    let strings = localization(&files, &with_kpf).unwrap().unwrap();
+    let strings = with_kpf.localization(&files).unwrap().unwrap();
     assert_eq!(strings, b"$qc_test = \"from the kpf\"\n");
 
     // Without -kpf the root has no QuakeEX.kpf: no strings.
     let without = args(&["-basedir", &text(&basedir), "-game", "mymod"]);
-    assert_eq!(localization(&vfs(&without), &without).unwrap(), None);
+    assert_eq!(without.localization(&vfs(&without)).unwrap(), None);
 
     // A -kpf file that does not exist is an error, not silence.
     let missing = root.0.join("nowhere.kpf");
     let bad = args(&["-basedir", &text(&basedir), "-kpf", &text(&missing)]);
-    assert!(localization(&vfs(&bad), &bad).is_err());
+    assert!(bad.localization(&vfs(&bad)).is_err());
 
     // The search path's own copy comes first, as LOC_LoadFile reads it (RRE-1.10).
     root.write(
@@ -148,7 +148,7 @@ fn the_mod_and_the_kpf_come_from_the_command_line() {
     );
     let files = vfs(&with_kpf);
     assert_eq!(
-        localization(&files, &with_kpf).unwrap().unwrap(),
+        with_kpf.localization(&files).unwrap().unwrap(),
         b"$qc_test = \"loose\"\n"
     );
 }

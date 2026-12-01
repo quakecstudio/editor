@@ -403,6 +403,86 @@ impl MapDocument {
         let made = tool(&self.brush(entity, brush)?)?;
         self.replace_brush(entity, brush, made)
     }
+
+    /// The middle of the box around `selection`: its brushes' corners, every brush of its
+    /// brush entities and its point entities' origins.
+    fn selection_middle(&mut self, selection: &Selection) -> Result<[f64; 3], MapEditError> {
+        let mut points = Vec::new();
+        for &(entity, brush) in &selection.brushes {
+            points.extend(self.brush(entity, brush)?.vertices());
+        }
+        for &entity in &selection.entities {
+            let found = self.entity_mut(entity)?;
+            if found.has_brushes() {
+                points.extend(found.brushes().flat_map(Brush::vertices));
+            } else {
+                points.push(found.origin());
+            }
+        }
+        let mut low = [f64::INFINITY, f64::INFINITY, f64::INFINITY];
+        let mut high = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for point in points {
+            for ((lo, hi), c) in low.iter_mut().zip(&mut high).zip(point) {
+                *lo = lo.min(c);
+                *hi = hi.max(c);
+            }
+        }
+        if low.iter().any(|c| !c.is_finite()) {
+            return Err(MapEditError::NoSelection);
+        }
+        let [lx, ly, lz] = low;
+        let [hx, hy, hz] = high;
+        Ok([(lx + hx) / 2.0, (ly + hy) / 2.0, (lz + hz) / 2.0])
+    }
+
+    /// `selection` mapped by `map`: its brushes, every brush of its brush entities, and its
+    /// point entities' origins, their facing changed as `facing` says. The world is not a
+    /// whole entity to move.
+    fn arrange(
+        &mut self,
+        selection: &Selection,
+        map: &Affine,
+        facing: Facing,
+        lock: Lock,
+    ) -> Result<(), MapEditError> {
+        let mut by_entity: std::collections::BTreeMap<EntityIndex, Vec<BrushIndex>> =
+            std::collections::BTreeMap::new();
+        for &(entity, brush) in &selection.brushes {
+            by_entity.entry(entity).or_default().push(brush);
+        }
+        for &entity in &selection.entities {
+            if entity.is_world() {
+                return Err(MapEditError::NotPointEntity { entity });
+            }
+            let found = self.entity_mut(entity)?;
+            if found.has_brushes() {
+                let count = found.brushes().count();
+                by_entity
+                    .entry(entity)
+                    .or_default()
+                    .extend((0..count).map(BrushIndex::new));
+                continue;
+            }
+            let origin = super::origin_text(map.apply(found.origin()));
+            let angles = found.angles().map(|angles| facing.of(angles));
+            let mut result = found.set(b"origin", origin.as_bytes());
+            if let Some([pitch, yaw, roll]) = angles {
+                result = result.and_then(|()| {
+                    if found.value(b"angles").is_some() {
+                        let text = [pitch, yaw, roll].map(super::number).join(" ");
+                        found.set(b"angles", text.as_bytes())
+                    } else {
+                        found.set(b"angle", super::number(yaw).as_bytes())
+                    }
+                });
+            }
+            result.map_err(|error| self.map_error(error))?;
+        }
+        for (entity, brushes) in by_entity {
+            self.transform(entity, &brushes, map, lock)?;
+        }
+        Ok(())
+    }
 }
 
 impl MapEdited {
@@ -758,88 +838,6 @@ impl Facing {
             Self::Flipped(Axis::Z) => [-pitch, yaw, roll],
             Self::Turned(degrees) => [pitch, wrap(yaw + degrees), roll],
         }
-    }
-}
-
-impl MapDocument {
-    /// The middle of the box around `selection`: its brushes' corners, every brush of its
-    /// brush entities and its point entities' origins.
-    fn selection_middle(&mut self, selection: &Selection) -> Result<[f64; 3], MapEditError> {
-        let mut points = Vec::new();
-        for &(entity, brush) in &selection.brushes {
-            points.extend(self.brush(entity, brush)?.vertices());
-        }
-        for &entity in &selection.entities {
-            let found = self.entity_mut(entity)?;
-            if found.has_brushes() {
-                points.extend(found.brushes().flat_map(Brush::vertices));
-            } else {
-                points.push(found.origin());
-            }
-        }
-        let mut low = [f64::INFINITY, f64::INFINITY, f64::INFINITY];
-        let mut high = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        for point in points {
-            for ((lo, hi), c) in low.iter_mut().zip(&mut high).zip(point) {
-                *lo = lo.min(c);
-                *hi = hi.max(c);
-            }
-        }
-        if low.iter().any(|c| !c.is_finite()) {
-            return Err(MapEditError::NoSelection);
-        }
-        let [lx, ly, lz] = low;
-        let [hx, hy, hz] = high;
-        Ok([(lx + hx) / 2.0, (ly + hy) / 2.0, (lz + hz) / 2.0])
-    }
-
-    /// `selection` mapped by `map`: its brushes, every brush of its brush entities, and its
-    /// point entities' origins, their facing changed as `facing` says. The world is not a
-    /// whole entity to move.
-    fn arrange(
-        &mut self,
-        selection: &Selection,
-        map: &Affine,
-        facing: Facing,
-        lock: Lock,
-    ) -> Result<(), MapEditError> {
-        let mut by_entity: std::collections::BTreeMap<EntityIndex, Vec<BrushIndex>> =
-            std::collections::BTreeMap::new();
-        for &(entity, brush) in &selection.brushes {
-            by_entity.entry(entity).or_default().push(brush);
-        }
-        for &entity in &selection.entities {
-            if entity.is_world() {
-                return Err(MapEditError::NotPointEntity { entity });
-            }
-            let found = self.entity_mut(entity)?;
-            if found.has_brushes() {
-                let count = found.brushes().count();
-                by_entity
-                    .entry(entity)
-                    .or_default()
-                    .extend((0..count).map(BrushIndex::new));
-                continue;
-            }
-            let origin = super::origin_text(map.apply(found.origin()));
-            let angles = found.angles().map(|angles| facing.of(angles));
-            let mut result = found.set(b"origin", origin.as_bytes());
-            if let Some([pitch, yaw, roll]) = angles {
-                result = result.and_then(|()| {
-                    if found.value(b"angles").is_some() {
-                        let text = [pitch, yaw, roll].map(super::number).join(" ");
-                        found.set(b"angles", text.as_bytes())
-                    } else {
-                        found.set(b"angle", super::number(yaw).as_bytes())
-                    }
-                });
-            }
-            result.map_err(|error| self.map_error(error))?;
-        }
-        for (entity, brushes) in by_entity {
-            self.transform(entity, &brushes, map, lock)?;
-        }
-        Ok(())
     }
 }
 

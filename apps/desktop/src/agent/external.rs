@@ -22,8 +22,8 @@ use qs_settings::ExternalAgent;
 use qs_workbench::{APPLY_EDIT, READ_FILE};
 use serde_json::json;
 
-use super::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT, muted};
-use crate::markdown::{self, Part};
+use super::{CALL, FAILED, RAN, THREAD_MAX_HEIGHT};
+use crate::markdown::Part;
 use crate::strings::Text;
 use crate::theme::{Theme, Token};
 
@@ -478,19 +478,19 @@ impl ExternalThread {
     /// turn ended; Stop while it runs, and once it is over Restore checkpoint, whose
     /// checkpoint is returned when it is clicked.
     pub(crate) fn ui(&mut self, ui: &mut Ui, theme: &Theme) -> Option<CheckpointNumber> {
-        muted(ui, theme, &self.name);
+        theme.muted_wrapped(ui, &self.name);
         egui::ScrollArea::vertical()
             .max_height(THREAD_MAX_HEIGHT)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                muted(ui, theme, &self.task);
+                theme.muted_wrapped(ui, &self.task);
                 for (place, item) in self.items.iter().enumerate() {
-                    item_view(ui, theme, place, item);
+                    item.item_view(ui, theme, place);
                 }
             });
         let mut chosen = None;
         if let Some(asked) = self.asked.front() {
-            chosen = permission_view(ui, theme, asked);
+            chosen = asked.permission_view(ui, theme);
         }
         if let Some(chosen) = chosen {
             self.permit(chosen);
@@ -525,75 +525,80 @@ impl ExternalThread {
     }
 }
 
-/// One item of a thread.
-fn item_view(ui: &mut Ui, theme: &Theme, place: usize, item: &Item) {
-    match item {
-        Item::Said(text) => markdown::show(ui, theme, Part::Message(place), text),
-        Item::Thought(text) => {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(text)
-                        .italics()
-                        .color(theme.color(Token::TextMuted)),
-                )
-                .wrap(),
-            );
-        }
-        Item::Tool(call) => {
-            let (mark, token) = match call.status {
-                Some(ToolStatus::Completed) => (RAN, Token::TextMuted),
-                Some(ToolStatus::Failed) => (FAILED, Token::StatusError),
-                Some(ToolStatus::Pending | ToolStatus::InProgress) | None => {
-                    (CALL, Token::TextMuted)
-                }
-            };
-            let title = call.title.as_deref().unwrap_or_default();
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!("{mark} {title}"))
-                        .monospace()
-                        .color(theme.color(token)),
-                )
-                .wrap(),
-            );
+impl Item {
+    /// One item of a thread.
+    fn item_view(&self, ui: &mut Ui, theme: &Theme, place: usize) {
+        match self {
+            Item::Said(text) => theme.show(ui, Part::Message(place), text),
+            Item::Thought(text) => {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .italics()
+                            .color(theme.color(Token::TextMuted)),
+                    )
+                    .wrap(),
+                );
+            }
+            Item::Tool(call) => {
+                let (mark, token) = match call.status {
+                    Some(ToolStatus::Completed) => (RAN, Token::TextMuted),
+                    Some(ToolStatus::Failed) => (FAILED, Token::StatusError),
+                    Some(ToolStatus::Pending | ToolStatus::InProgress) | None => {
+                        (CALL, Token::TextMuted)
+                    }
+                };
+                let title = call.title.as_deref().unwrap_or_default();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{mark} {title}"))
+                            .monospace()
+                            .color(theme.color(token)),
+                    )
+                    .wrap(),
+                );
+            }
         }
     }
 }
 
-/// The permission the agent asks for, with its own options as buttons; the index of the one
-/// clicked.
-fn permission_view(ui: &mut Ui, theme: &Theme, asked: &Asked) -> Option<usize> {
-    let mut chosen = None;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        let title = asked.tool.title.as_deref().unwrap_or_default();
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!("{} {title}", Text::AgentAsks.get()))
-                    .strong()
-                    .color(theme.color(Token::StatusWarn)),
-            )
-            .wrap(),
-        );
-        for path in &asked.tool.paths {
-            ui.label(RichText::new(path.to_string_lossy()).monospace());
-        }
-        ui.horizontal_wrapped(|ui| {
-            for (index, option) in asked.options.iter().enumerate() {
-                let button = match option.kind {
-                    OptionKind::AllowOnce | OptionKind::AllowAlways => {
-                        egui::Button::new(option.name.as_str())
-                    }
-                    OptionKind::RejectOnce | OptionKind::RejectAlways => egui::Button::new(
-                        RichText::new(option.name.as_str()).color(theme.color(Token::TextMuted)),
-                    ),
-                };
-                if ui.add(button).clicked() {
-                    chosen = Some(index);
-                }
+impl Asked {
+    /// The permission the agent asks for, with its own options as buttons; the index of the one
+    /// clicked.
+    fn permission_view(&self, ui: &mut Ui, theme: &Theme) -> Option<usize> {
+        let mut chosen = None;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            let title = self.tool.title.as_deref().unwrap_or_default();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{} {title}", Text::AgentAsks.get()))
+                        .strong()
+                        .color(theme.color(Token::StatusWarn)),
+                )
+                .wrap(),
+            );
+            for path in &self.tool.paths {
+                ui.label(RichText::new(path.to_string_lossy()).monospace());
             }
+            ui.horizontal_wrapped(|ui| {
+                for (index, option) in self.options.iter().enumerate() {
+                    let button = match option.kind {
+                        OptionKind::AllowOnce | OptionKind::AllowAlways => {
+                            egui::Button::new(option.name.as_str())
+                        }
+                        OptionKind::RejectOnce | OptionKind::RejectAlways => egui::Button::new(
+                            RichText::new(option.name.as_str())
+                                .color(theme.color(Token::TextMuted)),
+                        ),
+                    };
+                    if ui.add(button).clicked() {
+                        chosen = Some(index);
+                    }
+                }
+            });
         });
-    });
-    chosen
+        chosen
+    }
 }
 
 #[cfg(test)]

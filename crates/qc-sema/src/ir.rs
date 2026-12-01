@@ -158,40 +158,7 @@ impl Name {
     /// The name FTEQCC gives the `ret*` local (`QCC_PR_GetSRef (pr_scope->type->aux_type,
     /// "ret*", ...)`), which its warnings name.
     pub const RET_LOCAL: &str = "ret*";
-}
 
-/// What a body makes without a statement of its own that reads it (`TypedBody::effects`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Effect {
-    /// What the name names, made the first time it is named: a local declared, a fold's
-    /// immediate, or what a dropped statement named.
-    Make(Name),
-    /// A temporary of this many words a dropped statement took (QC-21.5).
-    Temp(u32),
-    /// A temporary of this many words taken before its words are written (QC-21.5), a vector's
-    /// or a struct's, the value of the statement it is made at: the words the statements after
-    /// it write, `MadeWord` of that statement.
-    Block(u32),
-    /// The constant local the name names is given its aggregate initialiser's words at compile
-    /// time, as a global is (FTEF-32.13).
-    Constant(Name),
-    /// The constant local the name names is given the words of the value its initialiser
-    /// folded to, at compile time (FTEF-34.20).
-    Value(Name, Immediate),
-    /// The `static` local the name names is given the number of the nested function its
-    /// declaration defines (FTEF-18.2).
-    Nested(Name),
-    /// The `autocvar_NAME` global the name names, which `autocvar(NAME, default)` reads, given
-    /// the default as its value when nothing initialised it before (FTEF-32.12).
-    Autocvar(Name),
-    /// A `for` loop begins, whose end forgets the local arrays' functions made in it.
-    ForBegin,
-    /// The `for` loop begun last ends: the getters and setters of local arrays made since it
-    /// began are forgotten, and a later use makes new ones (FTEF-19.78).
-    ForEnd,
-}
-
-impl Name {
     /// Word `word` of what it names, if it names something by words: a definition's, a
     /// value's, an immediate's or the return global's.
     #[must_use]
@@ -253,6 +220,37 @@ impl Name {
             | Self::Prior => false,
         }
     }
+}
+
+/// What a body makes without a statement of its own that reads it (`TypedBody::effects`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// What the name names, made the first time it is named: a local declared, a fold's
+    /// immediate, or what a dropped statement named.
+    Make(Name),
+    /// A temporary of this many words a dropped statement took (QC-21.5).
+    Temp(u32),
+    /// A temporary of this many words taken before its words are written (QC-21.5), a vector's
+    /// or a struct's, the value of the statement it is made at: the words the statements after
+    /// it write, `MadeWord` of that statement.
+    Block(u32),
+    /// The constant local the name names is given its aggregate initialiser's words at compile
+    /// time, as a global is (FTEF-32.13).
+    Constant(Name),
+    /// The constant local the name names is given the words of the value its initialiser
+    /// folded to, at compile time (FTEF-34.20).
+    Value(Name, Immediate),
+    /// The `static` local the name names is given the number of the nested function its
+    /// declaration defines (FTEF-18.2).
+    Nested(Name),
+    /// The `autocvar_NAME` global the name names, which `autocvar(NAME, default)` reads, given
+    /// the default as its value when nothing initialised it before (FTEF-32.12).
+    Autocvar(Name),
+    /// A `for` loop begins, whose end forgets the local arrays' functions made in it.
+    ForBegin,
+    /// The `for` loop begun last ends: the getters and setters of local arrays made since it
+    /// began are forgotten, and a later use makes new ones (FTEF-19.78).
+    ForEnd,
 }
 
 /// One statement of a whole body as the semantic model generated it: its opcode and what each

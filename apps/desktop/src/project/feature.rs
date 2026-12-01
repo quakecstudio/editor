@@ -16,7 +16,7 @@ use qs_workbench::{
 };
 
 use crate::features::Commands;
-use crate::game_guide::{self, Guide, GuideAction};
+use crate::game_guide::{Guide, GuideAction};
 use crate::new_project::NewProject;
 use crate::shell::{ShellError, Workspace};
 use crate::strings::Text;
@@ -268,7 +268,7 @@ impl ProjectFeature {
         let Some(files) = &self.guide_files else {
             return;
         };
-        match game_guide::window(ctx, theme, self.guide, files) {
+        match theme.window(ctx, self.guide, files) {
             Some(GuideAction::Close) => self.guide = Guide::Hidden,
             Some(GuideAction::ChooseFolder) => {
                 let picked = rfd::FileDialog::new()

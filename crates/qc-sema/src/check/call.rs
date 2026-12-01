@@ -1755,6 +1755,35 @@ impl Checker<'_> {
             ..converted
         })
     }
+
+    /// FTEF-26.3: the held field load `field` into the first slot, then `CALL1` of `ftoi`, whose
+    /// value, an `int` of type `param`, is the argument.
+    fn ftoi_field(&mut self, field: Option<FieldLoad>, ftoi: crate::DefId, param: &Type) -> Value {
+        if let Some(field) = field {
+            for statement in field.load {
+                self.generated.push(ir::BodyStatement {
+                    op: Op::LoadF,
+                    a: self.copied(statement.a, field.entity_call),
+                    c: Some(ir::Name::Parameter(0)),
+                    ..statement
+                });
+            }
+        }
+        self.clobber_return();
+        self.generated.push(ir::BodyStatement {
+            a: Some(ir::Name::Def(ftoi, 0)),
+            ..ir::BodyStatement::bare(Op::Call1)
+        });
+        let call = self.last_made();
+        self.last_temp = None;
+        self.live_return = Some(1);
+        self.live_call = call;
+        Value {
+            returned: true,
+            call,
+            ..Value::of(param.clone())
+        }
+    }
 }
 
 /// Whether `expr` is a string literal.
@@ -1805,37 +1834,6 @@ pub(super) const SETTER_VALUE_SLOT: usize = 1;
 /// `CALL0` to `CALL8`, the call of `passed` arguments, the opcode of the count (QC-18.3).
 pub(super) fn call_opcode(passed: usize) -> Option<Op> {
     Op::CALLS.get(passed).copied()
-}
-
-impl Checker<'_> {
-    /// FTEF-26.3: the held field load `field` into the first slot, then `CALL1` of `ftoi`, whose
-    /// value, an `int` of type `param`, is the argument.
-    fn ftoi_field(&mut self, field: Option<FieldLoad>, ftoi: crate::DefId, param: &Type) -> Value {
-        if let Some(field) = field {
-            for statement in field.load {
-                self.generated.push(ir::BodyStatement {
-                    op: Op::LoadF,
-                    a: self.copied(statement.a, field.entity_call),
-                    c: Some(ir::Name::Parameter(0)),
-                    ..statement
-                });
-            }
-        }
-        self.clobber_return();
-        self.generated.push(ir::BodyStatement {
-            a: Some(ir::Name::Def(ftoi, 0)),
-            ..ir::BodyStatement::bare(Op::Call1)
-        });
-        let call = self.last_made();
-        self.last_temp = None;
-        self.live_return = Some(1);
-        self.live_call = call;
-        Value {
-            returned: true,
-            call,
-            ..Value::of(param.clone())
-        }
-    }
 }
 
 /// A load through an index, of an array's element or of what a pointer points at, by the

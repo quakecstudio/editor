@@ -156,6 +156,23 @@ impl Bridge {
             self.open = false;
         }
     }
+
+    /// One round of the bridge between two server frames (BRIDGE-4.3): answers the messages that
+    /// came, sends the responses the game made later and, once the client has initialized, the
+    /// game's events (BRIDGE-2.2). Returns whether the host keeps running: not once the client
+    /// went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
+    pub(crate) fn serve(&mut self, game: &mut Game) -> bool {
+        let open = self.poll(game);
+        for (id, outcome) in game.take_responses() {
+            self.respond(id, outcome);
+        }
+        if self.is_initialized() {
+            for (method, params) in game.take_events() {
+                self.event(method, params);
+            }
+        }
+        open && !game.stopped()
+    }
 }
 
 /// One connection for the reader thread and the writer both: `&Stream` reads and writes.
@@ -202,22 +219,3 @@ fn read_messages(read: impl Read, sender: &Sender<Incoming>) {
 
 #[cfg(test)]
 mod tests;
-
-impl Bridge {
-    /// One round of the bridge between two server frames (BRIDGE-4.3): answers the messages that
-    /// came, sends the responses the game made later and, once the client has initialized, the
-    /// game's events (BRIDGE-2.2). Returns whether the host keeps running: not once the client
-    /// went away or asked it to stop (BRIDGE-1.1, BRIDGE-2.5).
-    pub(crate) fn serve(&mut self, game: &mut Game) -> bool {
-        let open = self.poll(game);
-        for (id, outcome) in game.take_responses() {
-            self.respond(id, outcome);
-        }
-        if self.is_initialized() {
-            for (method, params) in game.take_events() {
-                self.event(method, params);
-            }
-        }
-        open && !game.stopped()
-    }
-}

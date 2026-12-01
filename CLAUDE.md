@@ -211,8 +211,8 @@ checklist.
   type is a method on it; no single-use one-line helper unless its name adds meaning;
   generics and traits over duplicated code; error enums, not strings, in library crates;
   named constants, not magic numbers. `cargo xtask conventions` fails on a new `bool`
-  argument, library `String` error, free function on a crate type, raw-integer ID or magic
-  number; the rest is the pre-land code review's, which `land.sh` requires in the PR body.
+  argument, library `String` error, free function on a crate type, type split over several
+  `impl` blocks in one module, raw-integer ID or magic number; the rest is the pre-land code review's, which `land.sh` requires in the PR body.
 - **Diagnostics:** `tracing`, never `println!`. Paths come only from `qs-paths`.
 - **Docs:** public items have rustdoc; every crate README states its purpose, layer and the
   spec sections it implements.

@@ -289,95 +289,7 @@ impl Viewer {
         viewer.seat_players();
         viewer
     }
-}
 
-struct Viewer {
-    /// The device the game is drawn on, for the next level's renderer.
-    state: egui_wgpu::RenderState,
-    /// Where the game is drawn.
-    shell: Shell,
-    /// The panel the game is drawn in, once a frame has drawn it there: the widget whose
-    /// keyboard focus gives the game the keys.
-    panel: Option<egui::Id>,
-    /// Whether the game stopped: it quit, or the bridge's client stopped it or went away.
-    closed: bool,
-    /// In a panel, the frame drawn last and its size in pixels, which a `screenshot` asked for
-    /// between two frames is drawn from (BRIDGE-4.9).
-    shown: Option<(MapCallback, [u32; 2])>,
-    /// The command line, for the next level's load.
-    args: Args,
-    map: String,
-    mesh: MapMesh,
-    camera: Camera,
-    triangles: usize,
-    play: Play,
-    game: Game,
-    audio: Audio,
-    /// The IDE's connection, when the host was started with `-bridge`.
-    bridge: Option<Bridge>,
-    client: Client,
-    /// The demo being recorded and the one being played (CLIENT-10).
-    demos: Demos,
-    bsp: MapBsp,
-    describer: Describer,
-    rand: Rand,
-    fly: bool,
-    /// Draws `screenshot`'s frames on the window's device.
-    drawer: Option<Drawer>,
-    /// Whether the window holds the mouse.
-    pointer: Pointer,
-    /// The placement applied last frame, whose result is logged this one.
-    placed: Option<Placement>,
-    /// Where the eye was last frame, for the contents shift.
-    eye: [f32; 3],
-    /// The view angles last given to the client, to tell a `svc_setangle` from them.
-    last_set: [f32; 2],
-    behind: f64,
-    started: Instant,
-    last: Instant,
-    /// The seconds a benchmark runs, when it is one.
-    benchmark: Option<f32>,
-    /// The frames drawn so far.
-    frames: u32,
-    /// The longest frame so far, in seconds.
-    slowest: f32,
-    /// The seconds the frames' work on the CPU took so far: the simulation, the relighting
-    /// and the paint callback's recording, without the wait for the display.
-    worked: f32,
-    /// The longest such work, in seconds.
-    longest_work: f32,
-    /// The console on the screen and where keys go (CON).
-    console: Console,
-    dest: KeyDest,
-    /// The menu (MENU).
-    menu: Menu,
-    /// The keys' bindings and the buttons they hold, kept from level to level (INPUT).
-    bindings: Bindings,
-    input: Input,
-    /// The mouse's motion since the last move, for `IN_MouseMove` (INPUT-2.4).
-    motion: [f32; 2],
-    /// The modifier keys as the last frame saw them, for their key events (INPUT-3.1).
-    modifiers: egui::Modifiers,
-    /// The host's own configuration, run after `quake.rc` and written on exit (INPUT-4).
-    config_file: Option<std::path::PathBuf>,
-    /// The local players after the first, each in a window of its own (L-86).
-    seats: Vec<SeatView>,
-}
-
-impl eframe::App for Viewer {
-    fn on_exit(&mut self) {
-        self.write_configuration();
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _window: &mut eframe::Frame) {
-        self.frame(ui);
-        if self.closed {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-}
-
-impl Viewer {
     /// `Host_WriteConfiguration` at `Host_Shutdown` (INPUT-4.1): the configuration written to
     /// the host's own file, never to the game's directory.
     fn write_configuration(&self) {
@@ -692,9 +604,7 @@ impl Viewer {
             }
         }
     }
-}
 
-impl Viewer {
     /// Loads `map` in place of this one, the player carrying `carried`, and gives the
     /// renderer its world (PHYS-10.4); a map that does not load leaves this one running.
     fn change_level(&mut self, loaded: Loaded) {
@@ -1304,9 +1214,7 @@ impl Viewer {
             );
         });
     }
-}
 
-impl Viewer {
     /// Each other local player's window for a frame of `seconds` (L-86); a player whose
     /// window closed leaves the game (NET-7.9), and is not brought into the next level.
     fn show_seats(&mut self, ctx: &egui::Context, seconds: f32) {
@@ -1360,6 +1268,122 @@ impl Viewer {
             seated.extend(views);
         }
         self.seats = seated;
+    }
+
+    /// [`GameView::serve`].
+    fn serve_between_frames(&mut self) {
+        let Some(bridge) = &mut self.bridge else {
+            return;
+        };
+        if !bridge.serve(&mut self.game) {
+            self.closed = true;
+        }
+        if let Some(swap) = self.game.take_swap() {
+            self.draw_swap(swap);
+        }
+        if self.game.wants_screenshot() {
+            let drawn = self
+                .shown
+                .clone()
+                .zip(self.drawer.as_mut())
+                .map(|((callback, size), drawer)| drawer.draw(GameCallback(callback), size));
+            match drawn {
+                Some(Ok(frame)) => self.game.screenshot_taken(&frame),
+                Some(Err(why)) => self.game.screenshot_failed(&why.to_string()),
+                None => self.game.screenshot_failed("no frame drawn yet"),
+            }
+        }
+        if let Some(bridge) = &mut self.bridge
+            && !bridge.serve(&mut self.game)
+        {
+            self.closed = true;
+        }
+    }
+}
+
+struct Viewer {
+    /// The device the game is drawn on, for the next level's renderer.
+    state: egui_wgpu::RenderState,
+    /// Where the game is drawn.
+    shell: Shell,
+    /// The panel the game is drawn in, once a frame has drawn it there: the widget whose
+    /// keyboard focus gives the game the keys.
+    panel: Option<egui::Id>,
+    /// Whether the game stopped: it quit, or the bridge's client stopped it or went away.
+    closed: bool,
+    /// In a panel, the frame drawn last and its size in pixels, which a `screenshot` asked for
+    /// between two frames is drawn from (BRIDGE-4.9).
+    shown: Option<(MapCallback, [u32; 2])>,
+    /// The command line, for the next level's load.
+    args: Args,
+    map: String,
+    mesh: MapMesh,
+    camera: Camera,
+    triangles: usize,
+    play: Play,
+    game: Game,
+    audio: Audio,
+    /// The IDE's connection, when the host was started with `-bridge`.
+    bridge: Option<Bridge>,
+    client: Client,
+    /// The demo being recorded and the one being played (CLIENT-10).
+    demos: Demos,
+    bsp: MapBsp,
+    describer: Describer,
+    rand: Rand,
+    fly: bool,
+    /// Draws `screenshot`'s frames on the window's device.
+    drawer: Option<Drawer>,
+    /// Whether the window holds the mouse.
+    pointer: Pointer,
+    /// The placement applied last frame, whose result is logged this one.
+    placed: Option<Placement>,
+    /// Where the eye was last frame, for the contents shift.
+    eye: [f32; 3],
+    /// The view angles last given to the client, to tell a `svc_setangle` from them.
+    last_set: [f32; 2],
+    behind: f64,
+    started: Instant,
+    last: Instant,
+    /// The seconds a benchmark runs, when it is one.
+    benchmark: Option<f32>,
+    /// The frames drawn so far.
+    frames: u32,
+    /// The longest frame so far, in seconds.
+    slowest: f32,
+    /// The seconds the frames' work on the CPU took so far: the simulation, the relighting
+    /// and the paint callback's recording, without the wait for the display.
+    worked: f32,
+    /// The longest such work, in seconds.
+    longest_work: f32,
+    /// The console on the screen and where keys go (CON).
+    console: Console,
+    dest: KeyDest,
+    /// The menu (MENU).
+    menu: Menu,
+    /// The keys' bindings and the buttons they hold, kept from level to level (INPUT).
+    bindings: Bindings,
+    input: Input,
+    /// The mouse's motion since the last move, for `IN_MouseMove` (INPUT-2.4).
+    motion: [f32; 2],
+    /// The modifier keys as the last frame saw them, for their key events (INPUT-3.1).
+    modifiers: egui::Modifiers,
+    /// The host's own configuration, run after `quake.rc` and written on exit (INPUT-4).
+    config_file: Option<std::path::PathBuf>,
+    /// The local players after the first, each in a window of its own (L-86).
+    seats: Vec<SeatView>,
+}
+
+impl eframe::App for Viewer {
+    fn on_exit(&mut self) {
+        self.write_configuration();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _window: &mut eframe::Frame) {
+        self.frame(ui);
+        if self.closed {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 }
 
@@ -1586,38 +1610,6 @@ impl GameView {
             Running::Stopped
         } else {
             Running::Yes
-        }
-    }
-}
-
-impl Viewer {
-    /// [`GameView::serve`].
-    fn serve_between_frames(&mut self) {
-        let Some(bridge) = &mut self.bridge else {
-            return;
-        };
-        if !bridge.serve(&mut self.game) {
-            self.closed = true;
-        }
-        if let Some(swap) = self.game.take_swap() {
-            self.draw_swap(swap);
-        }
-        if self.game.wants_screenshot() {
-            let drawn = self
-                .shown
-                .clone()
-                .zip(self.drawer.as_mut())
-                .map(|((callback, size), drawer)| drawer.draw(GameCallback(callback), size));
-            match drawn {
-                Some(Ok(frame)) => self.game.screenshot_taken(&frame),
-                Some(Err(why)) => self.game.screenshot_failed(&why.to_string()),
-                None => self.game.screenshot_failed("no frame drawn yet"),
-            }
-        }
-        if let Some(bridge) = &mut self.bridge
-            && !bridge.serve(&mut self.game)
-        {
-            self.closed = true;
         }
     }
 }

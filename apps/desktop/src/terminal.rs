@@ -43,6 +43,97 @@ impl TerminalView {
         self.selected = self.selected.min(count.saturating_sub(1));
         opened
     }
+
+    /// The Terminal tab: what a click or a typed line asked for, if anything.
+    pub(crate) fn terminal_ui(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        terminals: &Terminals,
+    ) -> Option<TerminalAction> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            for (index, tab) in terminals.tabs().iter().enumerate() {
+                let label = match tab.exit() {
+                    None => format!("{} {}", Icon::Play.char(), tab.title()),
+                    Some(exit) if exit.succeeded() => tab.title(),
+                    Some(_) => format!("{} {}", Icon::Error.char(), tab.title()),
+                };
+                let response = ui
+                    .selectable_label(self.selected == index, label)
+                    .on_hover_text(status(tab));
+                if response.clicked() {
+                    self.selected = index;
+                }
+            }
+            if ui.button(Text::NewTerminal.get()).clicked() {
+                action = Some(TerminalAction::New);
+            }
+            if !terminals.tabs().is_empty() && ui.button(Text::CloseTerminal.get()).clicked() {
+                action = Some(TerminalAction::Close(self.selected));
+            }
+        });
+        let Some(tab) = terminals.tabs().get(self.selected) else {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(Text::NoTerminals.get()).color(theme.color(Token::TextMuted)),
+                )
+                .wrap(),
+            );
+            return action;
+        };
+        let colour = match tab.exit() {
+            None => theme.color(Token::TextMuted),
+            Some(exit) if exit.succeeded() => theme.color(Token::StatusOk),
+            Some(_) => theme.color(Token::StatusError),
+        };
+        ui.label(RichText::new(status(tab)).color(colour));
+        let shell = matches!(tab.running(), Running::Shell) && tab.exit().is_none();
+        if shell {
+            egui::Panel::bottom(egui::Id::unique(Text::TerminalCommand.get()))
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let typed = ui.add(
+                        egui::TextEdit::singleline(&mut self.line)
+                            .hint_text(Text::TerminalCommand.get())
+                            .code_editor()
+                            .desired_width(f32::INFINITY),
+                    );
+                    let typed = typed.accessible_name(Text::TerminalCommand.get());
+                    if typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        typed.request_focus();
+                        let line = std::mem::take(&mut self.line);
+                        action = Some(TerminalAction::Send(self.selected, line));
+                    }
+                });
+        }
+        let text = tab.text();
+        let breaks: Vec<usize> = text
+            .char_indices()
+            .filter_map(|(at, c)| (c == '\n').then_some(at))
+            .collect();
+        // The last SHOWN_LINES lines: from after the line break that many before the end.
+        let start = breaks
+            .len()
+            .checked_sub(SHOWN_LINES.saturating_add(1))
+            .and_then(|cut| breaks.get(cut))
+            .map_or(0, |at| at.saturating_add(1));
+        let shown = text.get(start..).unwrap_or_default().trim_end();
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(shown)
+                            .monospace()
+                            .color(theme.color(Token::TextCode)),
+                    )
+                    .wrap(),
+                );
+            });
+        action
+    }
 }
 
 /// What a click or a typed line in the Terminal tab asks for.
@@ -62,97 +153,6 @@ pub(crate) fn status(tab: &Terminal) -> String {
         Some(Exit::Code(code)) => exit_status(code),
         Some(Exit::Killed) => Text::TerminalKilled.get().to_owned(),
     }
-}
-
-/// The Terminal tab: what a click or a typed line asked for, if anything.
-pub(crate) fn terminal_ui(
-    ui: &mut Ui,
-    theme: &Theme,
-    terminals: &Terminals,
-    view: &mut TerminalView,
-) -> Option<TerminalAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        for (index, tab) in terminals.tabs().iter().enumerate() {
-            let label = match tab.exit() {
-                None => format!("{} {}", Icon::Play.char(), tab.title()),
-                Some(exit) if exit.succeeded() => tab.title(),
-                Some(_) => format!("{} {}", Icon::Error.char(), tab.title()),
-            };
-            let response = ui
-                .selectable_label(view.selected == index, label)
-                .on_hover_text(status(tab));
-            if response.clicked() {
-                view.selected = index;
-            }
-        }
-        if ui.button(Text::NewTerminal.get()).clicked() {
-            action = Some(TerminalAction::New);
-        }
-        if !terminals.tabs().is_empty() && ui.button(Text::CloseTerminal.get()).clicked() {
-            action = Some(TerminalAction::Close(view.selected));
-        }
-    });
-    let Some(tab) = terminals.tabs().get(view.selected) else {
-        ui.add(
-            egui::Label::new(
-                RichText::new(Text::NoTerminals.get()).color(theme.color(Token::TextMuted)),
-            )
-            .wrap(),
-        );
-        return action;
-    };
-    let colour = match tab.exit() {
-        None => theme.color(Token::TextMuted),
-        Some(exit) if exit.succeeded() => theme.color(Token::StatusOk),
-        Some(_) => theme.color(Token::StatusError),
-    };
-    ui.label(RichText::new(status(tab)).color(colour));
-    let shell = matches!(tab.running(), Running::Shell) && tab.exit().is_none();
-    if shell {
-        egui::Panel::bottom(egui::Id::unique(Text::TerminalCommand.get()))
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                let typed = ui.add(
-                    egui::TextEdit::singleline(&mut view.line)
-                        .hint_text(Text::TerminalCommand.get())
-                        .code_editor()
-                        .desired_width(f32::INFINITY),
-                );
-                let typed = typed.accessible_name(Text::TerminalCommand.get());
-                if typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    typed.request_focus();
-                    let line = std::mem::take(&mut view.line);
-                    action = Some(TerminalAction::Send(view.selected, line));
-                }
-            });
-    }
-    let text = tab.text();
-    let breaks: Vec<usize> = text
-        .char_indices()
-        .filter_map(|(at, c)| (c == '\n').then_some(at))
-        .collect();
-    // The last SHOWN_LINES lines: from after the line break that many before the end.
-    let start = breaks
-        .len()
-        .checked_sub(SHOWN_LINES.saturating_add(1))
-        .and_then(|cut| breaks.get(cut))
-        .map_or(0, |at| at.saturating_add(1));
-    let shown = text.get(start..).unwrap_or_default().trim_end();
-    egui::ScrollArea::vertical()
-        .stick_to_bottom(true)
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(shown)
-                        .monospace()
-                        .color(theme.color(Token::TextCode)),
-                )
-                .wrap(),
-            );
-        });
-    action
 }
 
 /// The Terminal tab's feature (P4-36): what the tab shows.

@@ -75,7 +75,7 @@ use crate::features::{panel_icon, panel_topic};
 use crate::finder::FileFinder;
 use crate::game_view::GameSlot;
 use crate::git_panel::TabShown;
-use crate::help::{self, GUIDE, Topic};
+use crate::help::{GUIDE, Topic};
 use crate::icons::Icon;
 use crate::icons::Toggled;
 use crate::keymap::{self, Platform, Scope};
@@ -87,11 +87,10 @@ use crate::map_profiles::ProfileAction;
 use crate::map_view::{self, MapView};
 #[cfg(test)]
 use crate::multibuffer::Multibuffer;
-use crate::multibuffer::{MultiAction, Source as MultiSource, multibuffer_ui};
+use crate::multibuffer::{MultiAction, Source as MultiSource};
 use crate::palette::Palette;
 use crate::pick::Answer;
 use crate::picker::{PickerKind, PickerRow};
-use crate::play_options;
 use crate::project::ProjectFeature;
 use crate::project::{self, Jump, SymbolScope};
 use crate::strings::{Text, Truncation, explain_task, panel_button, review_waiting};
@@ -1335,9 +1334,9 @@ impl Shell {
             )
             .show(ui, |ui| {
                 name_area(ui, accesskit::Role::Pane, Text::Outline);
-                heading_with_help(ui, theme, Text::Outline, Topic::Outline);
+                Topic::Outline.heading_with_help(ui, theme, Text::Outline);
                 if open.outline().is_empty() {
-                    note(ui, theme, Text::NoOutline);
+                    theme.note(ui, Text::NoOutline);
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (index, symbol) in open.outline().iter().enumerate() {
@@ -1746,9 +1745,9 @@ impl Shell {
             .show(ui, |ui| {
                 name_area(ui, accesskit::Role::Toolbar, Text::Toolbar);
                 ui.horizontal_centered(|ui| {
-                    control = play_controls(ui, theme, state);
-                    play_changed = play_options::button(ui, theme, &mut play);
-                    help::button(ui, theme, Topic::Toolbar);
+                    control = theme.play_controls(ui, state);
+                    play_changed = theme.play_options(ui, &mut play);
+                    Topic::Toolbar.button(ui, theme);
                     ui.separator();
                     ui.label(Text::PreviewHost.get());
                     ui.label(
@@ -3008,12 +3007,10 @@ impl Shell {
             .fill(theme.color(Token::SurfaceEditor))
             .inner_margin(theme.space(2))
             .show(ui, |ui| {
-                multibuffer_ui(
-                    ui,
-                    theme,
-                    &mut self.features.editors.multibuffer,
-                    root.as_deref(),
-                )
+                self.features
+                    .editors
+                    .multibuffer
+                    .multibuffer_ui(ui, theme, root.as_deref())
             })
             .inner;
         if let Some(action) = asked {
@@ -3074,7 +3071,7 @@ impl Shell {
                         } else {
                             Review::None
                         };
-                        if let Some(action) = file_tab(ui, theme, path, (saved, review), shown) {
+                        if let Some(action) = theme.file_tab(ui, path, (saved, review), shown) {
                             chosen = Some(action);
                         }
                     }
@@ -3096,7 +3093,7 @@ impl Shell {
                         CentreTab::Game => Topic::Game,
                         CentreTab::Map => Topic::MapView,
                     };
-                    help::button(ui, theme, topic);
+                    topic.button(ui, theme);
                 });
             });
         let switched = chosen.is_some();
@@ -3153,21 +3150,18 @@ impl Shell {
                     .and_then(|(_, at)| (at.file.as_deref() == Some(file)).then_some(at.line?));
                 editor.view.set_paused(paused.map(line_index));
             }
-            breadcrumb(
+            editor.breadcrumb(
                 ui,
                 theme,
                 context.workbench.root(),
-                editor,
                 context.workbench.open(),
             );
             editor.view.set_key_mode(self.key_mode);
-            editor
-                .view
-                .set_notes(line_notes(&context.workbench, editor));
+            editor.view.set_notes(editor.line_notes(&context.workbench));
             let suggestion = context
                 .workbench
                 .next_edit()
-                .map(|next| next_edit_line(&next, editor));
+                .map(|next| editor.next_edit_line(&next));
             editor.view.set_suggestion(suggestion);
             let requests = editor.show(ui, theme, &theme.view_style());
             let mut requests = requests;
@@ -3264,9 +3258,7 @@ impl Shell {
             self.new_random_map();
         }
     }
-}
 
-impl Shell {
     /// The Welcome page, which the editor's tab shows while no project is open, and what a
     /// click on it asks for.
     fn welcome(&mut self, ui: &mut Ui) {
@@ -3287,7 +3279,7 @@ impl Shell {
             play_key,
             palette_key: ctx.format_shortcut(&keymap::OPEN_PALETTE),
         };
-        match welcome::page(ui, &self.theme, &page) {
+        match page.page(ui, &self.theme) {
             Some(WelcomeAction::GameFiles) => self.show_game_guide(),
             Some(WelcomeAction::Project(asked)) => self.apply(FeatureAction::Left(asked), &ctx),
             Some(WelcomeAction::Palette) => self.open_palette(),
@@ -3326,51 +3318,108 @@ impl OpenFiles {
     }
 }
 
-/// The open file's path under the project, each folder a step, and the definition the caret
-/// is in, as mockup 01 draws it above the code: `src / weapons.qc / W_FireEmber`.
-fn breadcrumb(
-    ui: &mut Ui,
-    theme: &Theme,
-    root: Option<&Path>,
-    editor: &Editor,
-    open: Option<&OpenFile>,
-) {
-    let path = root
-        .and_then(|root| editor.path.strip_prefix(root).ok())
-        .unwrap_or(&editor.path);
-    let muted = theme.color(Token::TextMuted);
-    let separator = Text::PathSeparator.get();
-    let frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
-        BREADCRUMB_INDENT,
-        BREADCRUMB_MARGIN,
-    ));
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (n, step) in path.components().enumerate() {
-                if n > 0 {
-                    ui.label(RichText::new(separator).small().color(muted));
+impl Editor {
+    /// The open file's path under the project, each folder a step, and the definition the caret
+    /// is in, as mockup 01 draws it above the code: `src / weapons.qc / W_FireEmber`.
+    fn breadcrumb(&self, ui: &mut Ui, theme: &Theme, root: Option<&Path>, open: Option<&OpenFile>) {
+        let path = root
+            .and_then(|root| self.path.strip_prefix(root).ok())
+            .unwrap_or(&self.path);
+        let muted = theme.color(Token::TextMuted);
+        let separator = Text::PathSeparator.get();
+        let frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
+            BREADCRUMB_INDENT,
+            BREADCRUMB_MARGIN,
+        ));
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (n, step) in path.components().enumerate() {
+                    if n > 0 {
+                        ui.label(RichText::new(separator).small().color(muted));
+                    }
+                    ui.label(
+                        RichText::new(step.as_os_str().to_string_lossy())
+                            .small()
+                            .color(muted),
+                    );
                 }
-                ui.label(
-                    RichText::new(step.as_os_str().to_string_lossy())
-                        .small()
-                        .color(muted),
-                );
-            }
-            let symbol = open
-                .filter(|open| open.path() == editor.path)
-                .and_then(|open| open.symbol_at(editor.caret_offset()));
-            if let Some(symbol) = symbol {
-                ui.label(RichText::new(separator).small().color(muted));
-                ui.label(
-                    RichText::new(&symbol.name)
-                        .small()
-                        .monospace()
-                        .color(theme.color(Token::CodeFunction)),
-                );
-            }
-        })
-    });
+                let symbol = open
+                    .filter(|open| open.path() == self.path)
+                    .and_then(|open| open.symbol_at(self.caret_offset()));
+                if let Some(symbol) = symbol {
+                    ui.label(RichText::new(separator).small().color(muted));
+                    ui.label(
+                        RichText::new(&symbol.name)
+                            .small()
+                            .monospace()
+                            .color(theme.color(Token::CodeFunction)),
+                    );
+                }
+            })
+        });
+    }
+
+    /// The diagnostics' notes at the ends of `editor`'s lines (P4-34): each problem of its file at
+    /// the line its span starts on, a lightbulb on one of a code a quick fix may fix.
+    fn line_notes(&self, workbench: &Workbench<FsLoader>) -> Vec<LineNote> {
+        let buffer = self.view.state().buffer();
+        workbench
+            .problems()
+            .iter()
+            .filter(|problem| problem.path == self.path)
+            .map(|problem| {
+                let code = problem.diagnostic.code;
+                LineNote {
+                    line: buffer.position(problem.diagnostic.span.start).line,
+                    text: problem.diagnostic.message.clone(),
+                    severity: if code.is_error() {
+                        NoteSeverity::Error
+                    } else {
+                        NoteSeverity::Warning
+                    },
+                    fixable: if FIXABLE.contains(&code) {
+                        Fixable::Yes
+                    } else {
+                        Fixable::No
+                    },
+                }
+            })
+            .collect()
+    }
+
+    /// The suggested edit `next` as `editor` shows it (P4-11): at the end of the line of the
+    /// next place when that is in the editor's file and in sight, else of the name typed over,
+    /// else of the caret; the old name and the new, the file of a place in another one or the
+    /// line of one out of sight, and how many are left when more than this one.
+    fn next_edit_line(&mut self, next: &NextEdit) -> LineSuggestion {
+        let buffer = self.view.state().buffer();
+        let here = next.path == self.path;
+        let place = buffer.position(next.start).line;
+        let elsewhere = if next.typed_path == self.path {
+            buffer.position(next.typed_end).line
+        } else {
+            self.view.state().primary().head.line
+        };
+        let in_sight = here && self.view.shows_line(place);
+        let line = if in_sight { place } else { elsewhere };
+        let mut text = format!("{} {BECOMES} {}", next.old, next.new);
+        let file = next.path.file_name().map(|name| name.to_string_lossy());
+        if let Some(file) = file.filter(|_| !here) {
+            text = format!("{text} {AND} {file}");
+        } else if !in_sight {
+            let number = place.saturating_add(1);
+            text = format!("{text} {AND} {} {number}", Text::NextEditLine.get());
+        }
+        if next.left > 1 {
+            text = format!("{text} {AND} {} {}", next.left, Text::NextEditLeft.get());
+        }
+        LineSuggestion {
+            line,
+            text,
+            accept: Text::NextEditAccept.get().to_owned(),
+        }
+    }
 }
 
 /// The breadcrumb's indent, in points: the gutter's padding, so it lines up with the line
@@ -3414,111 +3463,77 @@ enum Review {
     None,
 }
 
-/// A file's tab: its name, a dot when it is unsaved, a mark when edits of it wait for review,
-/// and a button that closes it.
-fn file_tab(
-    ui: &mut Ui,
-    theme: &Theme,
-    path: &Path,
-    (saved, review): (Saved, Review),
-    shown: Shown,
-) -> Option<TabAction> {
-    let name = path
-        .file_name()
-        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
-    let mut label = name.into_owned();
-    if saved == Saved::Unsaved {
-        label = format!("{label} {}", Text::UnsavedMark.get());
-    }
-    if review == Review::Waiting {
-        label = format!("{label} {}", Text::ReviewMark.get());
-    }
-    let mut action = None;
-    let tab = ui
-        .selectable_label(shown == Shown::Shown, label)
-        .on_hover_text(path.to_string_lossy());
-    // A screen reader says it is a tab, not one more button; the tree's row is the button.
-    ui.ctx().accesskit_node_builder(tab.id, |node| {
-        node.set_role(accesskit::Role::Tab);
-    });
-    if tab.clicked() {
-        action = Some(TabAction::Show(path.to_path_buf()));
-    }
-    // The close button keeps its place and shows on hover, as Zed's default
-    // `show_close_button: "hover"` does, so the tabs do not move under the pointer.
-    let close = Button::new(RichText::new(Text::Remove.get()).color(egui::Color32::TRANSPARENT))
-        .frame(false);
-    let close = ui.add(close).on_hover_text(Text::CloseTabHint.get());
-    if tab.hovered() || close.hovered() {
-        ui.painter().text(
-            close.rect.center(),
-            egui::Align2::CENTER_CENTER,
-            Text::Remove.get(),
-            egui::FontId::default(),
-            theme.color(Token::TextMuted),
-        );
-    }
-    if close.clicked() {
-        action = Some(TabAction::Close(path.to_path_buf()));
-    }
-    action
-}
-
-/// The size a drag of a panel's edge gave it: its size this frame, when the pointer is held
-/// and the size has moved half a point or more since the last frame. A size that changes
-/// without a drag, or the first frame's, is not one.
-pub(crate) fn dragged_size(previous: Option<f32>, now: Option<f32>, dragging: bool) -> Option<f32> {
-    let (previous, now) = (previous?, now?);
-    (dragging && (now - previous).abs() >= 0.5).then_some(now)
-}
-
-/// Names the area `ui` draws for a screen reader (QA-9): its node, egui's generic container,
-/// gets `role` and `name`.
-pub(crate) fn name_area(ui: &Ui, role: accesskit::Role, name: Text) {
-    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-        node.set_role(role);
-        node.set_label(name.get());
-    });
-}
-
-/// A panel section: its heading, named for `topic`, with its help and, until it has content,
-/// one line of explanation; the heading's response.
-pub(crate) fn section(ui: &mut Ui, theme: &Theme, topic: Topic, empty: Text) -> Response {
-    let heading = heading_with_help(ui, theme, topic.title(), topic);
-    note(ui, theme, empty);
-    heading
-}
-
-/// A panel's heading with its help button beside it (P7-11): the heading's response.
-pub(crate) fn heading_with_help(ui: &mut Ui, theme: &Theme, text: Text, topic: Topic) -> Response {
-    ui.horizontal(|ui| {
-        let response = heading(ui, theme, text);
-        help::button(ui, theme, topic);
-        response
-    })
-    .inner
-}
-
-/// A panel section's heading: a heading to a screen reader, and where the keyboard lands when
-/// a focus command names the panel, so Tab moves on into the section.
-pub(crate) fn heading(ui: &mut Ui, theme: &Theme, text: Text) -> Response {
-    let response = ui.add(
-        egui::Label::new(
-            RichText::new(text.get())
-                .family(semibold())
-                .size(theme.type_scale.panel_heading.size),
-        )
-        .sense(Sense::focusable_noninteractive()),
-    );
-    // egui gives a label its text as a value; a heading is read by its label.
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_role(accesskit::Role::Heading);
-        node.set_label(text.get());
-    });
-    response
-}
-
 impl Theme {
+    /// A file's tab: its name, a dot when it is unsaved, a mark when edits of it wait for review,
+    /// and a button that closes it.
+    fn file_tab(
+        &self,
+        ui: &mut Ui,
+        path: &Path,
+        (saved, review): (Saved, Review),
+        shown: Shown,
+    ) -> Option<TabAction> {
+        let name = path
+            .file_name()
+            .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
+        let mut label = name.into_owned();
+        if saved == Saved::Unsaved {
+            label = format!("{label} {}", Text::UnsavedMark.get());
+        }
+        if review == Review::Waiting {
+            label = format!("{label} {}", Text::ReviewMark.get());
+        }
+        let mut action = None;
+        let tab = ui
+            .selectable_label(shown == Shown::Shown, label)
+            .on_hover_text(path.to_string_lossy());
+        // A screen reader says it is a tab, not one more button; the tree's row is the button.
+        ui.ctx().accesskit_node_builder(tab.id, |node| {
+            node.set_role(accesskit::Role::Tab);
+        });
+        if tab.clicked() {
+            action = Some(TabAction::Show(path.to_path_buf()));
+        }
+        // The close button keeps its place and shows on hover, as Zed's default
+        // `show_close_button: "hover"` does, so the tabs do not move under the pointer.
+        let close =
+            Button::new(RichText::new(Text::Remove.get()).color(egui::Color32::TRANSPARENT))
+                .frame(false);
+        let close = ui.add(close).on_hover_text(Text::CloseTabHint.get());
+        if tab.hovered() || close.hovered() {
+            ui.painter().text(
+                close.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                Text::Remove.get(),
+                egui::FontId::default(),
+                self.color(Token::TextMuted),
+            );
+        }
+        if close.clicked() {
+            action = Some(TabAction::Close(path.to_path_buf()));
+        }
+        action
+    }
+
+    /// A panel section's heading: a heading to a screen reader, and where the keyboard lands when
+    /// a focus command names the panel, so Tab moves on into the section.
+    pub(crate) fn heading(&self, ui: &mut Ui, text: Text) -> Response {
+        let response = ui.add(
+            egui::Label::new(
+                RichText::new(text.get())
+                    .family(semibold())
+                    .size(self.type_scale.panel_heading.size),
+            )
+            .sense(Sense::focusable_noninteractive()),
+        );
+        // egui gives a label its text as a value; a heading is read by its label.
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(accesskit::Role::Heading);
+            node.set_label(text.get());
+        });
+        response
+    }
+
     /// The editor's colours and font, from the theme's tokens.
     pub(crate) fn view_style(&self) -> ViewStyle {
         ViewStyle {
@@ -3547,78 +3562,113 @@ impl Theme {
             scroll_thumb_active: self.color(Token::TextFaint),
         }
     }
-}
 
-/// A line of muted text, wrapped to the panel's width.
-pub(crate) fn note(ui: &mut Ui, theme: &Theme, text: Text) {
-    ui.add(egui::Label::new(RichText::new(text.get()).color(theme.color(Token::TextMuted))).wrap());
-}
+    /// A line of muted text, wrapped to the panel's width.
+    pub(crate) fn note(&self, ui: &mut Ui, text: Text) {
+        ui.add(
+            egui::Label::new(RichText::new(text.get()).color(self.color(Token::TextMuted))).wrap(),
+        );
+    }
 
-/// The diagnostics' notes at the ends of `editor`'s lines (P4-34): each problem of its file at
-/// the line its span starts on, a lightbulb on one of a code a quick fix may fix.
-fn line_notes(workbench: &Workbench<FsLoader>, editor: &Editor) -> Vec<LineNote> {
-    let buffer = editor.view.state().buffer();
-    workbench
-        .problems()
-        .iter()
-        .filter(|problem| problem.path == editor.path)
-        .map(|problem| {
-            let code = problem.diagnostic.code;
-            LineNote {
-                line: buffer.position(problem.diagnostic.span.start).line,
-                text: problem.diagnostic.message.clone(),
-                severity: if code.is_error() {
-                    NoteSeverity::Error
-                } else {
-                    NoteSeverity::Warning
-                },
-                fixable: if FIXABLE.contains(&code) {
-                    Fixable::Yes
-                } else {
-                    Fixable::No
-                },
+    /// The toolbar's play controls for the game's `state`: the command a click chose, if any.
+    /// Play starts a stopped game and stops a running one; Pause pauses it and shows it paused;
+    /// Resume takes Play's place while paused; Step and Restart map need a running game.
+    fn play_controls(&self, ui: &mut Ui, state: PlayState) -> Option<&'static str> {
+        let mut chosen = None;
+        let (icon, text, id) = match state {
+            PlayState::Stopped => (Icon::Play, Text::Play, PLAY),
+            PlayState::Playing => (Icon::Play, Text::Playing, STOP),
+            PlayState::Paused => (Icon::Play, Text::Resume, RESUME),
+            // A host that does not answer can only be stopped.
+            PlayState::NotAnswering => (Icon::Play, Text::Playing, STOP),
+        };
+        let primary =
+            Button::new(RichText::new(labelled(icon, text)).color(self.color(Token::TextOnAccent)))
+                .fill(self.color(Token::Accent));
+        let hover = if matches!(state, PlayState::Playing | PlayState::NotAnswering) {
+            Text::StopHint
+        } else {
+            text
+        };
+        if ui.add(primary).on_hover_text(hover.get()).clicked() {
+            chosen = Some(id);
+        }
+        // Step and Restart map need a host that answers.
+        let running = matches!(state, PlayState::Playing | PlayState::Paused);
+        let pause_text = if state == PlayState::Paused {
+            Text::Paused
+        } else {
+            Text::Pause
+        };
+        let pause = Button::new(labelled(Icon::Pause, pause_text))
+            .frame(state == PlayState::Paused)
+            .selected(state == PlayState::Paused);
+        if ui
+            .add_enabled(state == PlayState::Playing, pause)
+            .on_hover_text(Text::PauseHint.get())
+            .on_disabled_hover_text(Text::PauseHint.get())
+            .clicked()
+        {
+            chosen = Some(PAUSE);
+        }
+        for (icon, text, hint, id) in [
+            (Icon::Step, Text::Step, Text::StepHint, STEP),
+            (Icon::Restart, Text::RestartMap, Text::RestartHint, RESTART),
+        ] {
+            let button = Button::new(labelled(icon, text)).frame(false);
+            let response = ui
+                .add_enabled(running, button)
+                .on_hover_text(hint.get())
+                .on_disabled_hover_text(hint.get());
+            if response.clicked() {
+                chosen = Some(id);
             }
+        }
+        chosen
+    }
+}
+
+/// The size a drag of a panel's edge gave it: its size this frame, when the pointer is held
+/// and the size has moved half a point or more since the last frame. A size that changes
+/// without a drag, or the first frame's, is not one.
+pub(crate) fn dragged_size(previous: Option<f32>, now: Option<f32>, dragging: bool) -> Option<f32> {
+    let (previous, now) = (previous?, now?);
+    (dragging && (now - previous).abs() >= 0.5).then_some(now)
+}
+
+/// Names the area `ui` draws for a screen reader (QA-9): its node, egui's generic container,
+/// gets `role` and `name`.
+pub(crate) fn name_area(ui: &Ui, role: accesskit::Role, name: Text) {
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(role);
+        node.set_label(name.get());
+    });
+}
+
+impl Topic {
+    /// A panel section: its heading, named for `topic`, with its help and, until it has content,
+    /// one line of explanation; the heading's response.
+    pub(crate) fn section(self, ui: &mut Ui, theme: &Theme, empty: Text) -> Response {
+        let heading = self.heading_with_help(ui, theme, self.title());
+        theme.note(ui, empty);
+        heading
+    }
+
+    /// A panel's heading with its help button beside it (P7-11): the heading's response.
+    pub(crate) fn heading_with_help(self, ui: &mut Ui, theme: &Theme, text: Text) -> Response {
+        ui.horizontal(|ui| {
+            let response = theme.heading(ui, text);
+            self.button(ui, theme);
+            response
         })
-        .collect()
+        .inner
+    }
 }
 
 /// The arrow between a suggested edit's old name and its new one, and the dot between its
 /// parts.
 const BECOMES: char = '\u{2192}';
 const AND: char = '\u{b7}';
-
-/// The suggested edit `next` as `editor` shows it (P4-11): at the end of the line of the
-/// next place when that is in the editor's file and in sight, else of the name typed over,
-/// else of the caret; the old name and the new, the file of a place in another one or the
-/// line of one out of sight, and how many are left when more than this one.
-fn next_edit_line(next: &NextEdit, editor: &mut Editor) -> LineSuggestion {
-    let buffer = editor.view.state().buffer();
-    let here = next.path == editor.path;
-    let place = buffer.position(next.start).line;
-    let elsewhere = if next.typed_path == editor.path {
-        buffer.position(next.typed_end).line
-    } else {
-        editor.view.state().primary().head.line
-    };
-    let in_sight = here && editor.view.shows_line(place);
-    let line = if in_sight { place } else { elsewhere };
-    let mut text = format!("{} {BECOMES} {}", next.old, next.new);
-    let file = next.path.file_name().map(|name| name.to_string_lossy());
-    if let Some(file) = file.filter(|_| !here) {
-        text = format!("{text} {AND} {file}");
-    } else if !in_sight {
-        let number = place.saturating_add(1);
-        text = format!("{text} {AND} {} {number}", Text::NextEditLine.get());
-    }
-    if next.left > 1 {
-        text = format!("{text} {AND} {} {}", next.left, Text::NextEditLeft.get());
-    }
-    LineSuggestion {
-        line,
-        text,
-        accept: Text::NextEditAccept.get().to_owned(),
-    }
-}
 
 /// An inlay hint's text: the parameter's name and a colon, as rust-analyzer shows them.
 pub(crate) fn inlay_text(name: &str) -> String {
@@ -3666,63 +3716,6 @@ impl ToolbarStatus {
                 .or_else(|| status.map(|status| Self::Ok(status.to_owned()))),
         }
     }
-}
-
-/// The toolbar's play controls for the game's `state`: the command a click chose, if any.
-/// Play starts a stopped game and stops a running one; Pause pauses it and shows it paused;
-/// Resume takes Play's place while paused; Step and Restart map need a running game.
-fn play_controls(ui: &mut Ui, theme: &Theme, state: PlayState) -> Option<&'static str> {
-    let mut chosen = None;
-    let (icon, text, id) = match state {
-        PlayState::Stopped => (Icon::Play, Text::Play, PLAY),
-        PlayState::Playing => (Icon::Play, Text::Playing, STOP),
-        PlayState::Paused => (Icon::Play, Text::Resume, RESUME),
-        // A host that does not answer can only be stopped.
-        PlayState::NotAnswering => (Icon::Play, Text::Playing, STOP),
-    };
-    let primary =
-        Button::new(RichText::new(labelled(icon, text)).color(theme.color(Token::TextOnAccent)))
-            .fill(theme.color(Token::Accent));
-    let hover = if matches!(state, PlayState::Playing | PlayState::NotAnswering) {
-        Text::StopHint
-    } else {
-        text
-    };
-    if ui.add(primary).on_hover_text(hover.get()).clicked() {
-        chosen = Some(id);
-    }
-    // Step and Restart map need a host that answers.
-    let running = matches!(state, PlayState::Playing | PlayState::Paused);
-    let pause_text = if state == PlayState::Paused {
-        Text::Paused
-    } else {
-        Text::Pause
-    };
-    let pause = Button::new(labelled(Icon::Pause, pause_text))
-        .frame(state == PlayState::Paused)
-        .selected(state == PlayState::Paused);
-    if ui
-        .add_enabled(state == PlayState::Playing, pause)
-        .on_hover_text(Text::PauseHint.get())
-        .on_disabled_hover_text(Text::PauseHint.get())
-        .clicked()
-    {
-        chosen = Some(PAUSE);
-    }
-    for (icon, text, hint, id) in [
-        (Icon::Step, Text::Step, Text::StepHint, STEP),
-        (Icon::Restart, Text::RestartMap, Text::RestartHint, RESTART),
-    ] {
-        let button = Button::new(labelled(icon, text)).frame(false);
-        let response = ui
-            .add_enabled(running, button)
-            .on_hover_text(hint.get())
-            .on_disabled_hover_text(hint.get());
-        if response.clicked() {
-            chosen = Some(id);
-        }
-    }
-    chosen
 }
 
 /// Where the play loop finds the host and the game, for this app's executable.

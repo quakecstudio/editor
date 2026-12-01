@@ -166,6 +166,26 @@ impl Host {
         }
         self.say("stop");
     }
+
+    /// Loads the map a demo command asked for and lets the demo play over it.
+    fn starts_playing(&mut self) {
+        assert_eq!(self.asked(), Some(("test".to_owned(), Connection::New)));
+        self.demos
+            .before_level(Connection::New, &mut self.game, &self.client);
+        self.demos
+            .after_level(Level::Loaded(&mut self.client), &mut self.game);
+        assert!(self.demos.playing());
+    }
+
+    /// Plays the demo to its end.
+    fn plays_out(&mut self) {
+        let mut frames = 0_u32;
+        while self.demos.playing() {
+            self.frame(0.0).unwrap();
+            frames = frames.saturating_add(1);
+            assert!(frames < 100, "the demo does not end");
+        }
+    }
 }
 
 // spec RRE-5.2: a centre print is kept as scr_usekfont is when the client reads it: set at
@@ -713,28 +733,6 @@ fn a_demo_that_does_not_start_goes_back_to_the_map_before() {
     match host.game.host_action() {
         Some(HostAction::Level(level)) => assert_eq!(level.map, "elsewhere"),
         other => panic!("{:?}", other.is_some()),
-    }
-}
-
-impl Host {
-    /// Loads the map a demo command asked for and lets the demo play over it.
-    fn starts_playing(&mut self) {
-        assert_eq!(self.asked(), Some(("test".to_owned(), Connection::New)));
-        self.demos
-            .before_level(Connection::New, &mut self.game, &self.client);
-        self.demos
-            .after_level(Level::Loaded(&mut self.client), &mut self.game);
-        assert!(self.demos.playing());
-    }
-
-    /// Plays the demo to its end.
-    fn plays_out(&mut self) {
-        let mut frames = 0_u32;
-        while self.demos.playing() {
-            self.frame(0.0).unwrap();
-            frames = frames.saturating_add(1);
-            assert!(frames < 100, "the demo does not end");
-        }
     }
 }
 

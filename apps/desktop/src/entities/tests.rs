@@ -13,7 +13,7 @@ use qs_workbench::entities::Entities;
 use qs_workbench::tools::FunctionFound;
 use serde_json::json;
 
-use super::{Edict, EntityAction, PlayState, Properties, Shown, properties};
+use super::{Edict, EntityAction, PlayState, Properties, Shown};
 use crate::strings::Text;
 use crate::theme::{Mode, Theme};
 
@@ -89,7 +89,7 @@ fn drawn() -> Harness<'static, Drawn> {
                     game: drawn.game,
                     pending: &|_, _| None,
                 };
-                if let Some(asked) = properties(ui, &theme, &shown, &mut drawn.panel) {
+                if let Some(asked) = drawn.panel.properties(ui, &theme, &shown) {
                     drawn.asked = Some(asked);
                 }
             },

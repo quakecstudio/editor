@@ -267,167 +267,28 @@ fn start(entities: &[u8]) -> Option<Camera> {
     None
 }
 
-/// The rerelease's strings (RRE-1.6): with `-kpf`, from the search path, else that archive
-/// (ADR-0008); without it, wherever QuakeSpasm's `LOC_LoadFile` finds them (RRE-1.10).
-fn localization(vfs: &Vfs<StdFs>, args: &Args) -> Result<Option<Vec<u8>>, Error> {
-    let Some(kpf) = &args.kpf else {
-        return vfs
-            .load_rerelease(RRE_LOC_FILE)
-            .map_err(|e| Error::Load(format!("{RRE_LOC_FILE}: {e}")));
-    };
-    if let Some(file) = vfs
-        .load(RRE_LOC_FILE.as_bytes())
-        .map_err(|e| Error::Load(format!("{RRE_LOC_FILE}: {e}")))?
-    {
-        return Ok(Some(file.into_bytes()));
-    }
-    let file =
-        std::fs::File::open(kpf).map_err(|e| Error::Load(format!("{}: {e}", kpf.display())))?;
-    Zip::open(file)
-        .and_then(|mut archive| archive.read(RRE_LOC_FILE))
-        .map_err(|e| Error::Load(format!("{}: {e}", kpf.display())))
-}
-
-/// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
-/// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
-/// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
-/// its mesh model, for [`Play::set_instances`]. A
-/// `.lit` beside the map lights it in colour (REND-6, BSP-18); one that is not usable is
-/// reported and left out, as QuakeSpasm does. BSP-18.4's game-directory priority is not
-/// checked here. A swap draws its new BSP with it too (BRIDGE-4.17).
-pub(crate) fn map_mesh(
-    (map, bsp): (&str, &Bsp<'_>),
-    world: &World,
-    read: &dyn Fn(&str) -> Result<Vec<u8>, Error>,
-    (palette, look): (&Palette, Look),
-) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
-    let name = format!("maps/{map}.bsp");
-    let placements: Vec<Placement> = (0..bsp.models.len())
-        .map(|model| Placement {
-            model,
-            ..Placement::WORLD
-        })
-        .collect();
-    let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
-    for entity in world.entities().into_iter().skip(1) {
-        if is_external_brush_model(&entity.model, &name) {
-            let placement = Placement {
-                model: 0,
-                origin: entity.origin,
-                angles: entity.angles,
-            };
-            let placed = (placement, entity.number.index());
-            match others.iter_mut().find(|(name, _)| *name == entity.model) {
-                Some((_, list)) => list.push(placed),
-                None => others.push((entity.model, vec![placed])),
-            }
-        }
-    }
-    let lit_bytes = read(&format!("maps/{map}.lit")).ok();
-    let lit = lit_bytes.as_deref().and_then(|bytes| {
-        Lit::read(bytes, bsp.lighting.len())
-            .map_err(|error| tracing::warn!(%error, "maps/{map}.lit"))
-            .ok()
-    });
-    let mut builder = MeshBuilder::new(palette, look);
-    let extras = Extras {
-        lit: lit.as_ref(),
-        ..Extras::default()
-    };
-    builder
-        .add_with(bsp, &extras, &placements)
-        .map_err(|e| Error::Load(e.to_string()))?;
-    let mut next = placements.len();
-    for (name, list) in &others {
-        let bytes = read(name)?;
-        let other =
-            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(name)))?;
-        let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
-        builder
-            .add(&other, &list)
-            .map_err(|e| Error::Load(e.to_string()))?;
-    }
-    let mut instances = Vec::new();
-    for (_, list) in &others {
-        for (_, entity) in list {
-            instances.push((qs_client::EntitySlot::new(*entity), next));
-            next = next.saturating_add(1);
-        }
-    }
-    Ok((builder.finish(), instances))
-}
-
-/// The mission packs' CDs in GOG's release, by the game directory that plays each (SND-6.5),
-/// Scourge of Armagon's first.
-const CD_SHEETS: [(&str, &str); 2] = [("hipnotic", "gamea.cue"), ("rogue", "gamed.cue")];
-
-/// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
-/// GOG's `gamea.cue` for Scourge of Armagon when a game directory (FS-1.13) is `hipnotic`,
-/// `gamed.cue` for Dissolution of Eternity when one is `rogue`, without case, else
-/// `game.cue`, Quake's own.
-fn cd_sheet<S: AsRef<str>>(game_names: &[S]) -> &'static str {
-    CD_SHEETS
-        .iter()
-        .find(|(dir, _)| {
-            game_names
-                .iter()
-                .any(|name| name.as_ref().eq_ignore_ascii_case(dir))
-        })
-        .map_or("game.cue", |&(_, sheet)| sheet)
-}
-
-#[cfg(test)]
-mod tests;
-
-/// The breakpoints a level loads with, and the level, which a stop in a spawn function holds
-/// to load again once its spawning ends (WORLD-9.7).
-pub(crate) struct Watched {
-    /// The last level's debugger, from the start of the spawning.
-    pub(crate) debugger: Debugger,
-    /// The level.
-    pub(crate) level: NextLevel,
-}
-
-/// What the host does after a host command (PHYS-13.6).
-pub(crate) enum Acted {
-    /// Plays this level now.
-    Load(Box<Loaded>),
-    /// Stops.
-    Quit,
-    /// Goes on as it was.
-    Stay,
-}
-
-/// What a map load's host starts from.
-pub(crate) enum Start {
-    /// A new host, with or without its startup configuration (INPUT-3.7).
-    New(Startup),
-    /// The last level's host, kept (MOVE-6.3, PHYS-12.3).
-    Kept(HostState),
-}
-
-impl Start {
-    /// The kept host state for [`LoadOptions::host`] and the console text for
-    /// [`LoadOptions::startup`]: `exec quake.rc` only for a new host that runs it (INPUT-3.7).
-    pub(crate) fn host_and_startup(self) -> (Option<HostState>, Vec<u8>) {
-        match self {
-            Self::New(Startup::QuakeRc) => (None, STARTUP.to_vec()),
-            Self::New(Startup::Bare) => (None, Vec::new()),
-            Self::Kept(host) => (Some(host), Vec::new()),
-        }
-    }
-}
-
-/// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Startup {
-    /// `exec quake.rc`, as QuakeSpasm's `Host_Init` runs it: the windowed host's.
-    QuakeRc,
-    /// Nothing: a headless run starts from the defaults, as a scenario needs.
-    Bare,
-}
-
 impl Args {
+    /// The rerelease's strings (RRE-1.6): with `-kpf`, from the search path, else that archive
+    /// (ADR-0008); without it, wherever QuakeSpasm's `LOC_LoadFile` finds them (RRE-1.10).
+    fn localization(&self, vfs: &Vfs<StdFs>) -> Result<Option<Vec<u8>>, Error> {
+        let Some(kpf) = &self.kpf else {
+            return vfs
+                .load_rerelease(RRE_LOC_FILE)
+                .map_err(|e| Error::Load(format!("{RRE_LOC_FILE}: {e}")));
+        };
+        if let Some(file) = vfs
+            .load(RRE_LOC_FILE.as_bytes())
+            .map_err(|e| Error::Load(format!("{RRE_LOC_FILE}: {e}")))?
+        {
+            return Ok(Some(file.into_bytes()));
+        }
+        let file =
+            std::fs::File::open(kpf).map_err(|e| Error::Load(format!("{}: {e}", kpf.display())))?;
+        Zip::open(file)
+            .and_then(|mut archive| archive.read(RRE_LOC_FILE))
+            .map_err(|e| Error::Load(format!("{}: {e}", kpf.display())))
+    }
+
     /// Tells the demos how a level asked for came out (CLIENT-10.8), and gives it back.
     fn loaded_or_stayed(
         mut acted: Acted,
@@ -663,7 +524,7 @@ impl Args {
         };
         // RRE-1.6, RRE-1.10: the rerelease's strings, read before the map as QuakeSpasm's
         // `LOC_Init` reads them, from the search path, the base directory or `QuakeEX.kpf`.
-        let text = localization(&vfs, self)?;
+        let text = self.localization(&vfs)?;
         let (host, startup) = host.host_and_startup();
         // NET-7.1: `-listen`'s slots; a new game of several sets `deathmatch` 1, and coop
         // `coop` 1, which a later level keeps in its host.
@@ -887,6 +748,145 @@ impl Args {
         let dir = self.game_dir();
         core::array::from_fn(|n| std::fs::read(dir.join(format!("s{n}.sav"))).ok())
     }
+}
+
+/// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
+/// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
+/// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
+/// its mesh model, for [`Play::set_instances`]. A
+/// `.lit` beside the map lights it in colour (REND-6, BSP-18); one that is not usable is
+/// reported and left out, as QuakeSpasm does. BSP-18.4's game-directory priority is not
+/// checked here. A swap draws its new BSP with it too (BRIDGE-4.17).
+pub(crate) fn map_mesh(
+    (map, bsp): (&str, &Bsp<'_>),
+    world: &World,
+    read: &dyn Fn(&str) -> Result<Vec<u8>, Error>,
+    (palette, look): (&Palette, Look),
+) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
+    let name = format!("maps/{map}.bsp");
+    let placements: Vec<Placement> = (0..bsp.models.len())
+        .map(|model| Placement {
+            model,
+            ..Placement::WORLD
+        })
+        .collect();
+    let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
+    for entity in world.entities().into_iter().skip(1) {
+        if is_external_brush_model(&entity.model, &name) {
+            let placement = Placement {
+                model: 0,
+                origin: entity.origin,
+                angles: entity.angles,
+            };
+            let placed = (placement, entity.number.index());
+            match others.iter_mut().find(|(name, _)| *name == entity.model) {
+                Some((_, list)) => list.push(placed),
+                None => others.push((entity.model, vec![placed])),
+            }
+        }
+    }
+    let lit_bytes = read(&format!("maps/{map}.lit")).ok();
+    let lit = lit_bytes.as_deref().and_then(|bytes| {
+        Lit::read(bytes, bsp.lighting.len())
+            .map_err(|error| tracing::warn!(%error, "maps/{map}.lit"))
+            .ok()
+    });
+    let mut builder = MeshBuilder::new(palette, look);
+    let extras = Extras {
+        lit: lit.as_ref(),
+        ..Extras::default()
+    };
+    builder
+        .add_with(bsp, &extras, &placements)
+        .map_err(|e| Error::Load(e.to_string()))?;
+    let mut next = placements.len();
+    for (name, list) in &others {
+        let bytes = read(name)?;
+        let other =
+            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(name)))?;
+        let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
+        builder
+            .add(&other, &list)
+            .map_err(|e| Error::Load(e.to_string()))?;
+    }
+    let mut instances = Vec::new();
+    for (_, list) in &others {
+        for (_, entity) in list {
+            instances.push((qs_client::EntitySlot::new(*entity), next));
+            next = next.saturating_add(1);
+        }
+    }
+    Ok((builder.finish(), instances))
+}
+
+/// The mission packs' CDs in GOG's release, by the game directory that plays each (SND-6.5),
+/// Scourge of Armagon's first.
+const CD_SHEETS: [(&str, &str); 2] = [("hipnotic", "gamea.cue"), ("rogue", "gamed.cue")];
+
+/// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
+/// GOG's `gamea.cue` for Scourge of Armagon when a game directory (FS-1.13) is `hipnotic`,
+/// `gamed.cue` for Dissolution of Eternity when one is `rogue`, without case, else
+/// `game.cue`, Quake's own.
+fn cd_sheet<S: AsRef<str>>(game_names: &[S]) -> &'static str {
+    CD_SHEETS
+        .iter()
+        .find(|(dir, _)| {
+            game_names
+                .iter()
+                .any(|name| name.as_ref().eq_ignore_ascii_case(dir))
+        })
+        .map_or("game.cue", |&(_, sheet)| sheet)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// The breakpoints a level loads with, and the level, which a stop in a spawn function holds
+/// to load again once its spawning ends (WORLD-9.7).
+pub(crate) struct Watched {
+    /// The last level's debugger, from the start of the spawning.
+    pub(crate) debugger: Debugger,
+    /// The level.
+    pub(crate) level: NextLevel,
+}
+
+/// What the host does after a host command (PHYS-13.6).
+pub(crate) enum Acted {
+    /// Plays this level now.
+    Load(Box<Loaded>),
+    /// Stops.
+    Quit,
+    /// Goes on as it was.
+    Stay,
+}
+
+/// What a map load's host starts from.
+pub(crate) enum Start {
+    /// A new host, with or without its startup configuration (INPUT-3.7).
+    New(Startup),
+    /// The last level's host, kept (MOVE-6.3, PHYS-12.3).
+    Kept(HostState),
+}
+
+impl Start {
+    /// The kept host state for [`LoadOptions::host`] and the console text for
+    /// [`LoadOptions::startup`]: `exec quake.rc` only for a new host that runs it (INPUT-3.7).
+    pub(crate) fn host_and_startup(self) -> (Option<HostState>, Vec<u8>) {
+        match self {
+            Self::New(Startup::QuakeRc) => (None, STARTUP.to_vec()),
+            Self::New(Startup::Bare) => (None, Vec::new()),
+            Self::Kept(host) => (Some(host), Vec::new()),
+        }
+    }
+}
+
+/// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Startup {
+    /// `exec quake.rc`, as QuakeSpasm's `Host_Init` runs it: the windowed host's.
+    QuakeRc,
+    /// Nothing: a headless run starts from the defaults, as a scenario needs.
+    Bare,
 }
 
 /// What a load `error` stopped by the QuakeC says: its message, then the function it stopped in

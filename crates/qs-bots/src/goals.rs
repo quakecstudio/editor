@@ -36,44 +36,46 @@ const POWERUP: f32 = 60.0;
 pub(crate) const FOLLOW_DISTANCE: f32 = 256.0;
 const FOLLOW: f32 = 100.0;
 
-/// How much a bot of `me` needs the item `item` (BOT-4.2): 0 for one it does not need or that
-/// cannot be picked up.
-#[must_use]
-pub(crate) fn item_need(me: &Body, item: &Body, weapons: &Weapons) -> f32 {
-    #[expect(
-        clippy::float_cmp_const,
-        reason = "spec BOT-4.2: solid holds a whole number"
-    )]
-    let lies = item.solid == SOLID_TRIGGER;
-    if !lies || item.modelindex == 0.0 {
-        return 0.0;
+impl Weapons {
+    /// How much a bot of `me` needs the item `item` (BOT-4.2): 0 for one it does not need or that
+    /// cannot be picked up.
+    #[must_use]
+    pub(crate) fn item_need(&self, me: &Body, item: &Body) -> f32 {
+        #[expect(
+            clippy::float_cmp_const,
+            reason = "spec BOT-4.2: solid holds a whole number"
+        )]
+        let lies = item.solid == SOLID_TRIGGER;
+        if !lies || item.modelindex == 0.0 {
+            return 0.0;
+        }
+        let class = item.classname.as_slice();
+        if let Some(weapon) = self.by_pickup(class) {
+            return if weapon.held(me) {
+                HELD_WEAPON
+            } else {
+                weapon.value
+            };
+        }
+        if class == b"item_health" {
+            return (FULL_HEALTH - me.health).max(0.0);
+        }
+        if let Some(&(_, below, need)) = ARMOURS.iter().find(|(name, _, _)| *name == class) {
+            return if me.armorvalue < below { need } else { 0.0 };
+        }
+        if let Some(ammo) = Ammo::of_box(class) {
+            let low = ammo.of(me) < ammo.most() / 2.0;
+            return if low && self.uses(me, ammo) {
+                LOW_AMMO
+            } else {
+                SPARE_AMMO
+            };
+        }
+        if POWERUPS.contains(&class) {
+            return POWERUP;
+        }
+        0.0
     }
-    let class = item.classname.as_slice();
-    if let Some(weapon) = weapons.by_pickup(class) {
-        return if weapon.held(me) {
-            HELD_WEAPON
-        } else {
-            weapon.value
-        };
-    }
-    if class == b"item_health" {
-        return (FULL_HEALTH - me.health).max(0.0);
-    }
-    if let Some(&(_, below, need)) = ARMOURS.iter().find(|(name, _, _)| *name == class) {
-        return if me.armorvalue < below { need } else { 0.0 };
-    }
-    if let Some(ammo) = Ammo::of_box(class) {
-        let low = ammo.of(me) < ammo.most() / 2.0;
-        return if low && weapons.uses(me, ammo) {
-            LOW_AMMO
-        } else {
-            SPARE_AMMO
-        };
-    }
-    if POWERUPS.contains(&class) {
-        return POWERUP;
-    }
-    0.0
 }
 
 /// How much a bot `distance` from its nearest friend needs to go to it (BOT-4.3): nothing

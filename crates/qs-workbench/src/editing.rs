@@ -286,9 +286,7 @@ impl<L: Loader> Workbench<L> {
             caution: rename.caution,
         })
     }
-}
 
-impl<L: Loader> Workbench<L> {
     /// The quick fixes for the diagnostics of `path` between bytes `start` and `end` (P4-34).
     pub fn code_actions(&mut self, path: &Path, start: usize, end: usize) -> Vec<CodeAction> {
         self.host

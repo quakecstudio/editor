@@ -18,7 +18,6 @@ use crate::alias::{
 };
 use crate::anorm_dots::SHADEDOT_QUANT;
 use crate::mesh::{Image, Palette};
-use crate::picture::load_image;
 use crate::vector::{add, cross, sub};
 use crate::{AXES, CHANNEL_MAX, FULL_TURN, RGBA_BYTES};
 
@@ -135,7 +134,7 @@ impl Md5Model {
         let mut images = Vec::new();
         let mut parts = Vec::new();
         for surface in &mesh.meshes {
-            let skins = surface_skins(&surface.shader, read, palette, &mut images);
+            let skins = palette.surface_skins(&surface.shader, read, &mut images);
             let corners = (0..surface.num_tris)
                 .filter_map(|t| surface.tri(t))
                 .flatten()
@@ -314,57 +313,60 @@ fn surface_vertices(surface: &Md5Surface, joints: &[Joint]) -> Vec<Vertex> {
         .collect()
 }
 
-/// The skins of a part whose shader is `shader`: skin `n` frame `f` the image
-/// `progs/<shader>_<nn>_<ff>`, frames from 0 to 3 and skins from 0 until one has no frame
-/// 0, the four slots filled as QuakeSpasm-Spiked fills them; a part with none is white
-/// (REND-12.4).
-fn surface_skins(
-    shader: &[u8],
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-    palette: &Palette,
-    images: &mut Vec<Image>,
-) -> Vec<[usize; SKIN_SLOTS]> {
-    let mut skins = Vec::new();
-    for skin in 0..MAX_SKINS {
-        let mut found = Vec::new();
-        for frame in 0..u32::try_from(SKIN_SLOTS).unwrap_or(0) {
-            let path = String::from_utf8_lossy(&md5_skin_path(shader, skin, frame)).into_owned();
-            let Some(image) = load_image(&path, read, palette) else {
+impl Palette {
+    /// The skins of a part whose shader is `shader`: skin `n` frame `f` the image
+    /// `progs/<shader>_<nn>_<ff>`, frames from 0 to 3 and skins from 0 until one has no frame
+    /// 0, the four slots filled as QuakeSpasm-Spiked fills them; a part with none is white
+    /// (REND-12.4).
+    fn surface_skins(
+        &self,
+        shader: &[u8],
+        read: &dyn Fn(&str) -> Option<Vec<u8>>,
+        images: &mut Vec<Image>,
+    ) -> Vec<[usize; SKIN_SLOTS]> {
+        let mut skins = Vec::new();
+        for skin in 0..MAX_SKINS {
+            let mut found = Vec::new();
+            for frame in 0..u32::try_from(SKIN_SLOTS).unwrap_or(0) {
+                let path =
+                    String::from_utf8_lossy(&md5_skin_path(shader, skin, frame)).into_owned();
+                let Some(image) = self.load_image(&path, read) else {
+                    break;
+                };
+                found.push(images.len());
+                images.push(image);
+            }
+            let slot = |i: usize| found.get(i).copied();
+            let Some(first) = slot(0) else {
                 break;
             };
-            found.push(images.len());
-            images.push(image);
+            // "this stuff is hideous": fewer than four frames repeat the first two.
+            let second = if found.len() < 2 {
+                first
+            } else {
+                slot(1).unwrap_or(first)
+            };
+            skins.push(if found.len() < SKIN_SLOTS {
+                [first, second, first, second]
+            } else {
+                [
+                    first,
+                    second,
+                    slot(2).unwrap_or(first),
+                    slot(SKIN_SLOTS - 1).unwrap_or(second),
+                ]
+            });
         }
-        let slot = |i: usize| found.get(i).copied();
-        let Some(first) = slot(0) else {
-            break;
-        };
-        // "this stuff is hideous": fewer than four frames repeat the first two.
-        let second = if found.len() < 2 {
-            first
-        } else {
-            slot(1).unwrap_or(first)
-        };
-        skins.push(if found.len() < SKIN_SLOTS {
-            [first, second, first, second]
-        } else {
-            [
-                first,
-                second,
-                slot(2).unwrap_or(first),
-                slot(SKIN_SLOTS - 1).unwrap_or(second),
-            ]
-        });
+        if skins.is_empty() {
+            skins.push([images.len(); SKIN_SLOTS]);
+            images.push(Image {
+                width: 1,
+                height: 1,
+                rgba: vec![CHANNEL_MAX; RGBA_BYTES],
+            });
+        }
+        skins
     }
-    if skins.is_empty() {
-        skins.push([images.len(); SKIN_SLOTS]);
-        images.push(Image {
-            width: 1,
-            height: 1,
-            rgba: vec![CHANNEL_MAX; RGBA_BYTES],
-        });
-    }
-    skins
 }
 
 /// QuakeSpasm's `shadevector`: the yaw quantised to 16 steps as `shadedots` are, then

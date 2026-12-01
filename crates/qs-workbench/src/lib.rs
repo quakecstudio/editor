@@ -694,6 +694,17 @@ impl<L: Loader> Workbench<L> {
             .first()
             .map(|module| module.engine)
     }
+
+    /// The map open in the map view.
+    #[must_use]
+    pub const fn map(&self) -> Option<&qs_map_edit::MapDocument> {
+        self.maps.map()
+    }
+
+    /// The store of the map open in the map view, to open, change or save it.
+    pub const fn maps_mut(&mut self) -> &mut MapStore {
+        &mut self.maps
+    }
 }
 
 /// `files` as a tree under `root`, as [`Workbench::tree`] lists it.
@@ -726,19 +737,6 @@ pub(crate) fn problems<L: Loader>(host: &mut AnalysisHost<L>) -> Vec<Problem> {
         }
     }
     out
-}
-
-impl<L: Loader> Workbench<L> {
-    /// The map open in the map view.
-    #[must_use]
-    pub const fn map(&self) -> Option<&qs_map_edit::MapDocument> {
-        self.maps.map()
-    }
-
-    /// The store of the map open in the map view, to open, change or save it.
-    pub const fn maps_mut(&mut self) -> &mut MapStore {
-        &mut self.maps
-    }
 }
 
 /// Why the workbench could not open, change or save a project or a file.

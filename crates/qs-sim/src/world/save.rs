@@ -21,7 +21,7 @@ use super::{SpawnWatch, Spawner, World, field_slot};
 use crate::builtins::SimCall;
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
 use crate::protocol::EntAlpha;
-use crate::spawn::{FieldDef, Parser, SpawnError, Token, c_atof, parse_saved_edict, parse_value};
+use crate::spawn::{FieldDef, Parser, SpawnError, Token, c_atof, parse_value};
 
 /// `SAVEGAME_VERSION` (`host_cmd.c`).
 pub const SAVEGAME_VERSION: i32 = 5;
@@ -254,7 +254,8 @@ impl World {
                 state: ServerState::Loading,
                 watch: SpawnWatch::Unwatched,
             };
-            let init = parse_saved_edict(&mut spawner, &mut parser, EdictNumber::new(n))
+            let init = parser
+                .parse_saved_edict(&mut spawner, EdictNumber::new(n))
                 .map_err(SaveError::Parse)?;
             if init {
                 linked.push(n);
@@ -411,9 +412,7 @@ impl World {
         out.extend_from_slice(b"}\n");
         Ok(())
     }
-}
 
-impl World {
     /// Field slot `slot` of edict `n`, 0 past the fields.
     pub(crate) fn slot_of(&self, n: usize, slot: FieldOffset) -> Slot {
         self.machine

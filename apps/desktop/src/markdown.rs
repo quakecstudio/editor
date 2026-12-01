@@ -456,64 +456,66 @@ struct Drawn {
     size: [u32; 2],
 }
 
-/// Draws `text` as Markdown down `ui`, wrapped to its width. `part` tells this text from the
-/// others drawn in the same place, a thread's other replies: each one's code blocks and tables
-/// keep their own scroll and their own columns. A text scrolled out of sight is not read or
-/// laid out again: the room it took when it was last drawn is left for it, so a long thread
-/// costs a frame only what shows of it.
-pub(crate) fn show(ui: &mut Ui, theme: &Theme, part: Part, text: &str) {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let id = ui.scope_id().with(part);
-    let width = ui.available_width();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    core::hash::Hash::hash(text, &mut hasher);
-    let same = (text.len(), core::hash::Hasher::finish(&hasher));
-    let known: Option<Drawn> = ui.data(|data| data.get_temp(id));
-    if let Some(known) = known.filter(|known| known.text == same)
-        && known.size[0] == width.to_bits()
-    {
-        let size = egui::vec2(width, f32::from_bits(known.size[1]));
-        if !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size)) {
-            ui.allocate_space(size);
-            return;
+impl Theme {
+    /// Draws `text` as Markdown down `ui`, wrapped to its width. `part` tells this text from the
+    /// others drawn in the same place, a thread's other replies: each one's code blocks and tables
+    /// keep their own scroll and their own columns. A text scrolled out of sight is not read or
+    /// laid out again: the room it took when it was last drawn is left for it, so a long thread
+    /// costs a frame only what shows of it.
+    pub(crate) fn show(&self, ui: &mut Ui, part: Part, text: &str) {
+        let options =
+            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+        let id = ui.scope_id().with(part);
+        let width = ui.available_width();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        core::hash::Hash::hash(text, &mut hasher);
+        let same = (text.len(), core::hash::Hasher::finish(&hasher));
+        let known: Option<Drawn> = ui.data(|data| data.get_temp(id));
+        if let Some(known) = known.filter(|known| known.text == same)
+            && known.size[0] == width.to_bits()
+        {
+            let size = egui::vec2(width, f32::from_bits(known.size[1]));
+            if !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size)) {
+                ui.allocate_space(size);
+                return;
+            }
         }
-    }
-    let drawn = ui.push_id(part, |ui| {
-        ui.vertical(|ui| draw(ui, theme, text, options));
-    });
-    let took = Drawn {
-        text: same,
-        size: [width.to_bits(), drawn.response.rect.height().to_bits()],
-    };
-    ui.data_mut(|data| data.insert_temp(id, took));
-}
-
-/// Reads `text` and draws each block of it.
-fn draw(ui: &mut Ui, theme: &Theme, text: &str, options: Options) {
-    {
-        let mut draw = Draw {
-            ui,
-            theme,
-            job: LayoutJob::default(),
-            marks: Marks::default(),
-            heading: None,
-            lists: Vec::new(),
-            marker: None,
-            quotes: 0,
-            code: None,
-            table: None,
-            links: Vec::new(),
-            drawn: 0,
+        let drawn = ui.push_id(part, |ui| {
+            ui.vertical(|ui| self.draw(ui, text, options));
+        });
+        let took = Drawn {
+            text: same,
+            size: [width.to_bits(), drawn.response.rect.height().to_bits()],
         };
-        for event in Parser::new_ext(text, options) {
-            draw.event(event);
+        ui.data_mut(|data| data.insert_temp(id, took));
+    }
+
+    /// Reads `text` and draws each block of it.
+    fn draw(&self, ui: &mut Ui, text: &str, options: Options) {
+        {
+            let mut draw = Draw {
+                ui,
+                theme: self,
+                job: LayoutJob::default(),
+                marks: Marks::default(),
+                heading: None,
+                lists: Vec::new(),
+                marker: None,
+                quotes: 0,
+                code: None,
+                table: None,
+                links: Vec::new(),
+                drawn: 0,
+            };
+            for event in Parser::new_ext(text, options) {
+                draw.event(event);
+            }
+            // A reply still arriving may end inside a block.
+            if let Some(code) = draw.code.take() {
+                draw.code_block(&code);
+            }
+            draw.flush();
         }
-        // A reply still arriving may end inside a block.
-        if let Some(code) = draw.code.take() {
-            draw.code_block(&code);
-        }
-        draw.flush();
     }
 }
 

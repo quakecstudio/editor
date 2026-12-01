@@ -460,63 +460,65 @@ fn outward(points: [[f64; 3]; 3], inside: [f64; 3]) -> Option<Plane<f64>> {
     })
 }
 
-/// The brush of the prism of the convex `profile` pushed along `along` from `low` to `high`.
-fn prism(
-    profile: &[[f64; 2]],
-    along: Along,
-    [low, high]: [f64; 2],
-    surface: &Surface,
-) -> Result<Brush, ShapeError> {
-    let corners: Vec<[f64; 3]> = profile
-        .iter()
-        .flat_map(|&p| [along.point(p, low), along.point(p, high)])
-        .collect();
-    let inside = centroid(&corners);
-    let axis = along.axis();
-    let mut planes = vec![
-        Plane {
-            normal: axis.map(|c| -c),
-            dist: -low,
-        },
-        Plane {
-            normal: axis,
-            dist: high,
-        },
-    ];
-    for (i, &a) in profile.iter().enumerate() {
-        let b = profile
-            .get(i.saturating_add(1))
-            .or_else(|| profile.first())
-            .copied()
-            .unwrap_or(a);
-        let plane = outward(
-            [
-                along.point(a, low),
-                along.point(b, low),
-                along.point(a, high),
-            ],
-            inside,
-        )
-        .ok_or(BrushError::Degenerate)?;
-        planes.push(plane);
-    }
-    Ok(Brush::from_planes(&planes, surface)?)
-}
-
-/// The brush behind every face of the closed surface `triangles`, each a plane facing away
-/// from `inside`.
-fn polyhedron(
-    triangles: &[[[f64; 3]; 3]],
-    inside: [f64; 3],
-    surface: &Surface,
-) -> Result<Brush, ShapeError> {
-    let mut planes = Vec::new();
-    for &triangle in triangles {
-        if let Some(plane) = outward(triangle, inside) {
+impl Surface {
+    /// The brush of the prism of the convex `profile` pushed along `along` from `low` to `high`.
+    fn prism(
+        &self,
+        profile: &[[f64; 2]],
+        along: Along,
+        [low, high]: [f64; 2],
+    ) -> Result<Brush, ShapeError> {
+        let corners: Vec<[f64; 3]> = profile
+            .iter()
+            .flat_map(|&p| [along.point(p, low), along.point(p, high)])
+            .collect();
+        let inside = centroid(&corners);
+        let axis = along.axis();
+        let mut planes = vec![
+            Plane {
+                normal: axis.map(|c| -c),
+                dist: -low,
+            },
+            Plane {
+                normal: axis,
+                dist: high,
+            },
+        ];
+        for (i, &a) in profile.iter().enumerate() {
+            let b = profile
+                .get(i.saturating_add(1))
+                .or_else(|| profile.first())
+                .copied()
+                .unwrap_or(a);
+            let plane = outward(
+                [
+                    along.point(a, low),
+                    along.point(b, low),
+                    along.point(a, high),
+                ],
+                inside,
+            )
+            .ok_or(BrushError::Degenerate)?;
             planes.push(plane);
         }
+        Ok(Brush::from_planes(&planes, self)?)
     }
-    Ok(Brush::from_planes(&planes, surface)?)
+
+    /// The brush behind every face of the closed surface `triangles`, each a plane facing away
+    /// from `inside`.
+    fn polyhedron(
+        &self,
+        triangles: &[[[f64; 3]; 3]],
+        inside: [f64; 3],
+    ) -> Result<Brush, ShapeError> {
+        let mut planes = Vec::new();
+        for &triangle in triangles {
+            if let Some(plane) = outward(triangle, inside) {
+                planes.push(plane);
+            }
+        }
+        Ok(Brush::from_planes(&planes, self)?)
+    }
 }
 
 /// Whether a ring goes all the way round, its last corner joined to its first.
@@ -635,13 +637,13 @@ impl Shape {
             Self::Cylinder { sides, mode, wall } => {
                 let outer = ring(checked_sides(sides)?, mode, centre, radii);
                 match wall {
-                    Wall::Solid => Ok(vec![prism(&outer, Along::Z, [z0, z1], surface)?]),
+                    Wall::Solid => Ok(vec![surface.prism(&outer, Along::Z, [z0, z1])?]),
                     Wall::Hollow { thickness } => {
                         let t = checked_thickness(thickness, radii)?;
                         let inner = ring(sides, mode, centre, radii.map(|r| r - t));
                         segments(&outer, &inner, Ends::Closed)
                             .iter()
-                            .map(|quad| prism(quad, Along::Z, [z0, z1], surface))
+                            .map(|quad| surface.prism(quad, Along::Z, [z0, z1]))
                             .collect()
                     }
                 }
@@ -664,7 +666,7 @@ impl Shape {
                 if let [first, second, third, ..] = corners.as_slice() {
                     triangles.push([*first, *second, *third]);
                 }
-                Ok(vec![polyhedron(&triangles, inside, surface)?])
+                Ok(vec![surface.polyhedron(&triangles, inside)?])
             }
             Self::Arch {
                 sides,
@@ -696,7 +698,7 @@ impl Shape {
                 let inner = curve(radii.map(|r| r - t));
                 let mut brushes = Vec::new();
                 for quad in segments(&outer, &inner, Ends::Open) {
-                    brushes.push(prism(&quad, Along::Y, [y0, y1], surface)?);
+                    brushes.push(surface.prism(&quad, Along::Y, [y0, y1])?);
                 }
                 if spandrels == Spandrels::Filled {
                     for pair in outer.windows(2) {
@@ -712,7 +714,7 @@ impl Shape {
                             profile.push([px, z1]);
                         }
                         if profile.len() >= MIN_CORNERS {
-                            brushes.push(prism(&profile, Along::Y, [y0, y1], surface)?);
+                            brushes.push(surface.prism(&profile, Along::Y, [y0, y1])?);
                         }
                     }
                 }
@@ -759,7 +761,7 @@ impl Shape {
                         }
                     }
                 }
-                Ok(vec![polyhedron(&triangles, middle, surface)?])
+                Ok(vec![surface.polyhedron(&triangles, middle)?])
             }
             Self::Icospheroid { subdivisions } => {
                 if subdivisions > SHAPE_MAX_SUBDIVISIONS {
@@ -783,7 +785,7 @@ impl Shape {
                         })
                     })
                     .collect();
-                Ok(vec![polyhedron(&placed, middle, surface)?])
+                Ok(vec![surface.polyhedron(&placed, middle)?])
             }
             Self::Rock { points, seed } => {
                 if !(SHAPE_MIN_ROCK_POINTS..=SHAPE_MAX_ROCK_POINTS).contains(&points) {
@@ -829,7 +831,7 @@ impl Shape {
                 let outer = on_grid(radii);
                 let heights = [snap(z0), snap(z1).max(snap(z0) + grid)];
                 match wall {
-                    Wall::Solid => Ok(vec![prism(&hull_2d(&outer), Along::Z, heights, surface)?]),
+                    Wall::Solid => Ok(vec![surface.prism(&hull_2d(&outer), Along::Z, heights)?]),
                     Wall::Hollow { thickness } => {
                         let t = checked_thickness(thickness, radii)?;
                         let inner = on_grid(radii.map(|r| r - t));
@@ -837,7 +839,7 @@ impl Shape {
                         for quad in segments(&outer, &inner, Ends::Closed) {
                             let hull = hull_2d(&quad);
                             if hull.len() >= MIN_CORNERS {
-                                brushes.push(prism(&hull, Along::Z, heights, surface)?);
+                                brushes.push(surface.prism(&hull, Along::Z, heights)?);
                             }
                         }
                         Ok(brushes)
@@ -923,7 +925,7 @@ impl Shape {
                         vec![centre, o0, o1]
                     };
                     let low = z0 + f64::from(i) * height;
-                    brushes.push(prism(&profile, Along::Z, [low, low + height], surface)?);
+                    brushes.push(surface.prism(&profile, Along::Z, [low, low + height])?);
                 }
                 Ok(brushes)
             }

@@ -16,7 +16,7 @@ use qs_sim::spawn::Deathmatch;
 use qs_sim::{Body, BotSkill, ClientId, UserCmd};
 
 use crate::aim::{FIRE_CONE, angle_between};
-use crate::{Aim, Ammo, BotRng, Bots, Mind, Mode, View, Weapons, choose, follow_need, item_need};
+use crate::{Aim, Ammo, BotRng, Bots, Mind, Mode, View, Weapons, choose, follow_need};
 
 /// A frame of 1/72 of a second.
 const FRAME: f64 = 1.0 / 72.0;
@@ -248,7 +248,7 @@ fn view<'a>(me: &'a Body, bodies: &'a [Body], seen: &'a [usize], time: f64) -> V
 fn each_kind_of_need_is_weighed() {
     let weapons = Weapons::id();
     let me = body(2, [0.0; 3]);
-    let need = |classname: &str, me: &Body| item_need(me, &item(9, classname), &weapons);
+    let need = |classname: &str, me: &Body| weapons.item_need(me, &item(9, classname));
     assert_eq!(need("weapon_rocketlauncher", &me), 100.0);
     assert_eq!(need("weapon_supershotgun", &me), 50.0);
     let armed = Body {
@@ -283,7 +283,7 @@ fn each_kind_of_need_is_weighed() {
         solid: 0.0,
         ..item(9, "weapon_rocketlauncher")
     };
-    assert_eq!(item_need(&me, &taken, &weapons), 0.0, "picked up");
+    assert_eq!(weapons.item_need(&me, &taken), 0.0, "picked up");
     assert_eq!(Ammo::of_box(b"item_spikes"), Some(Ammo::Nails));
     assert_eq!(Ammo::Nails.most(), 200.0);
 }
@@ -845,7 +845,7 @@ fn the_need_bounds_are_exact() {
         ammo: [50.0, 0.0, 0.0, 0.0],
         ..body(2, [0.0; 3])
     };
-    assert_eq!(item_need(&half, &item(9, "item_shells"), &weapons), 2.0);
+    assert_eq!(weapons.item_need(&half, &item(9, "item_shells")), 2.0);
     assert_eq!(Ammo::of_box(b"item_cells"), Some(Ammo::Cells));
     assert_eq!(Ammo::Cells.most(), 100.0);
     assert_eq!(choose(&[(10.0, Some(0.0)), (10.0, Some(0.0))]), Some(0));

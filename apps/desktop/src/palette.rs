@@ -214,7 +214,7 @@ impl Palette {
                     } else {
                         Selection::Unselected
                     };
-                    let response = task_row(ui, theme, task, selected);
+                    let response = theme.task_row(ui, task, selected);
                     if selected == Selection::Selected && (up || down) {
                         response.scroll_to_me(None);
                     }
@@ -235,7 +235,7 @@ impl Palette {
                     } else {
                         Selection::Unselected
                     };
-                    let response = row(ui, theme, item, selected, keymap);
+                    let response = theme.row(ui, item, selected, keymap);
                     if selected == Selection::Selected && (up || down) {
                         response.scroll_to_me(None);
                     }
@@ -245,7 +245,7 @@ impl Palette {
                 }
             });
         ui.separator();
-        hints(ui, theme);
+        theme.hints(ui);
         let pick = clicked.or_else(|| enter.then_some(self.selected))?;
         if let Some(task) = tasks.get(pick) {
             let params = RunTaskParams {
@@ -301,7 +301,7 @@ impl Palette {
             .position(|input| matches!(input, Input::Text(_)));
         let focus = std::mem::take(&mut self.focus);
         for (index, (field, input)) in prompt.fields.iter().zip(&mut prompt.inputs).enumerate() {
-            field_ui(ui, theme, focus && first_text == Some(index), field, input);
+            theme.field_ui(ui, focus && first_text == Some(index), field, input);
         }
         ui.separator();
         let mut run = enter;
@@ -330,70 +330,178 @@ impl Palette {
     }
 }
 
-/// One command's row: its summary with the matched characters in the accent, then its id and
-/// its shortcut on the right.
-fn row(
-    ui: &mut Ui,
-    theme: &Theme,
-    item: &PaletteMatch<'_>,
-    selection: Selection,
-    keymap: &keymap::Keymap,
-) -> egui::Response {
-    let selected = selection == Selection::Selected;
-    let height = theme.size.row;
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
-    // The row's name says the id, which tells commands with alike summaries apart.
-    response.widget_info(|| {
-        let name = format!("{}: {}", item.info.id().as_str(), item.info.summary());
-        WidgetInfo::selected(Role::Button, true, selected, name)
-    });
-    if selected || response.hovered() {
-        let fill = if selected {
-            theme.color(Token::SelectFocus)
-        } else {
-            theme.color(Token::SurfacePanel)
-        };
-        ui.painter().rect_filled(rect, theme.radius.control, fill);
-    }
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(theme.space(1), 0.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    let text = theme.color(Token::Text);
-    let accent = theme.color(Token::Accent);
-    // The id and the shortcut take their room on the right first; the summary is cut short
-    // in what is left, so a long one never runs under them.
-    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let shortcut = keymap
-            .shortcut(item.info.id().as_str())
-            .map(|s| ui.ctx().format_shortcut(&s));
-        ui.add_sized(
-            Vec2::new(48.0, height),
-            egui::Label::new(
-                RichText::new(shortcut.unwrap_or_default()).color(theme.color(Token::TextMuted)),
-            ),
-        );
-        ui.label(highlighted(
-            item.info.id().as_str(),
-            &item.id_hits,
-            theme.color(Token::TextMuted),
-            accent,
-            &FontId::monospace(theme.type_scale.body.size),
-        ));
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let summary = highlighted(
-                item.info.summary(),
-                &item.summary_hits,
-                text,
-                accent,
-                &FontId::proportional(theme.type_scale.body.size),
-            );
-            ui.add(egui::Label::new(summary).truncate());
+impl Theme {
+    /// One command's row: its summary with the matched characters in the accent, then its id and
+    /// its shortcut on the right.
+    fn row(
+        &self,
+        ui: &mut Ui,
+        item: &PaletteMatch<'_>,
+        selection: Selection,
+        keymap: &keymap::Keymap,
+    ) -> egui::Response {
+        let selected = selection == Selection::Selected;
+        let height = self.size.row;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        // The row's name says the id, which tells commands with alike summaries apart.
+        response.widget_info(|| {
+            let name = format!("{}: {}", item.info.id().as_str(), item.info.summary());
+            WidgetInfo::selected(Role::Button, true, selected, name)
         });
-    });
-    response
+        if selected || response.hovered() {
+            let fill = if selected {
+                self.color(Token::SelectFocus)
+            } else {
+                self.color(Token::SurfacePanel)
+            };
+            ui.painter().rect_filled(rect, self.radius.control, fill);
+        }
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(Vec2::new(self.space(1), 0.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let text = self.color(Token::Text);
+        let accent = self.color(Token::Accent);
+        // The id and the shortcut take their room on the right first; the summary is cut short
+        // in what is left, so a long one never runs under them.
+        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let shortcut = keymap
+                .shortcut(item.info.id().as_str())
+                .map(|s| ui.ctx().format_shortcut(&s));
+            ui.add_sized(
+                Vec2::new(48.0, height),
+                egui::Label::new(
+                    RichText::new(shortcut.unwrap_or_default()).color(self.color(Token::TextMuted)),
+                ),
+            );
+            ui.label(highlighted(
+                item.info.id().as_str(),
+                &item.id_hits,
+                self.color(Token::TextMuted),
+                accent,
+                &FontId::monospace(self.type_scale.body.size),
+            ));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let summary = highlighted(
+                    item.info.summary(),
+                    &item.summary_hits,
+                    text,
+                    accent,
+                    &FontId::proportional(self.type_scale.body.size),
+                );
+                ui.add(egui::Label::new(summary).truncate());
+            });
+        });
+        response
+    }
+
+    /// One task's row: Run task and its name, then its command line on the right.
+    fn task_row(&self, ui: &mut Ui, task: &TaskInfo, selection: Selection) -> egui::Response {
+        let selected = selection == Selection::Selected;
+        let height = self.size.row;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let label = format!("{} {}", Text::RunTask.get(), task.name);
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
+        if selected || response.hovered() {
+            let fill = if selected {
+                self.color(Token::SelectFocus)
+            } else {
+                self.color(Token::SurfacePanel)
+            };
+            ui.painter().rect_filled(rect, self.radius.control, fill);
+        }
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(Vec2::new(self.space(1), 0.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(mono(&task.command, self.color(Token::TextMuted)));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(&label).color(self.color(Token::Text)))
+                        .truncate(),
+                );
+            });
+        });
+        response
+    }
+
+    /// The keys the palette takes, as in the mockup's footer.
+    fn hints(&self, ui: &mut Ui) {
+        let muted = self.color(Token::TextMuted);
+        ui.horizontal(|ui| {
+            for (keys, text) in [
+                (Text::KeyArrows, Text::PaletteMove),
+                (Text::KeyEnter, Text::PaletteRun),
+                (Text::KeyEscape, Text::PaletteClose),
+            ] {
+                ui.label(RichText::new(keys.get()).color(self.color(Token::Text)));
+                ui.label(RichText::new(text.get()).color(muted));
+            }
+        });
+    }
+
+    /// One parameter's label and input; with `focus` it takes the focus, as the first text field
+    /// does when the form opens, so the parameter can be typed at once.
+    fn field_ui(&self, ui: &mut Ui, focus: bool, field: &Field, input: &mut Input) {
+        ui.horizontal(|ui| {
+            ui.label(mono(&field.name, self.color(Token::Text)));
+            if field.required {
+                ui.label(
+                    RichText::new(Text::PaletteRequired.get()).color(self.color(Token::TextMuted)),
+                );
+            }
+        });
+        if let Some(description) = &field.description {
+            ui.label(
+                RichText::new(description)
+                    .small()
+                    .color(self.color(Token::TextMuted)),
+            );
+        }
+        match (&field.kind, input) {
+            (FieldKind::Choice(choices), Input::Choice(picked)) => {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, choice) in choices.iter().enumerate() {
+                        let label = match &choice.value {
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        let response = ui.selectable_label(*picked == Some(i), label);
+                        let response = match &choice.description {
+                            Some(description) => response.on_hover_text(description),
+                            None => response,
+                        };
+                        if response.clicked() {
+                            *picked = Some(i);
+                        }
+                    }
+                    if picked.is_none() {
+                        ui.label(
+                            RichText::new(Text::PaletteChoose.get())
+                                .color(self.color(Token::TextMuted)),
+                        );
+                    }
+                });
+            }
+            (FieldKind::Boolean, Input::Bool(value)) => {
+                let response = ui.checkbox(value, "");
+                response.accessible_name(&field.name);
+            }
+            (_, Input::Text(text)) => {
+                let response = ui.add(TextEdit::singleline(text).desired_width(WIDTH - 32.0));
+                let response = response.accessible_name(&field.name);
+                if focus {
+                    response.request_focus();
+                }
+            }
+            (_, Input::Choice(_) | Input::Bool(_)) => {}
+        }
+    }
 }
 
 /// Whether every word of `query` is in the task's Run task row, ignoring case; an empty query
@@ -413,38 +521,6 @@ enum Selection {
     Selected,
     /// Another is.
     Unselected,
-}
-
-/// One task's row: Run task and its name, then its command line on the right.
-fn task_row(ui: &mut Ui, theme: &Theme, task: &TaskInfo, selection: Selection) -> egui::Response {
-    let selected = selection == Selection::Selected;
-    let height = theme.size.row;
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
-    let label = format!("{} {}", Text::RunTask.get(), task.name);
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
-    if selected || response.hovered() {
-        let fill = if selected {
-            theme.color(Token::SelectFocus)
-        } else {
-            theme.color(Token::SurfacePanel)
-        };
-        ui.painter().rect_filled(rect, theme.radius.control, fill);
-    }
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(theme.space(1), 0.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.label(mono(&task.command, theme.color(Token::TextMuted)));
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(&label).color(theme.color(Token::Text))).truncate(),
-            );
-        });
-    });
-    response
 }
 
 /// `text` with the bytes of `hits` in `accent` and the rest in `color`.
@@ -481,77 +557,4 @@ fn mono(text: &str, color: Color32) -> RichText {
     RichText::new(text)
         .family(FontFamily::Monospace)
         .color(color)
-}
-
-/// The keys the palette takes, as in the mockup's footer.
-fn hints(ui: &mut Ui, theme: &Theme) {
-    let muted = theme.color(Token::TextMuted);
-    ui.horizontal(|ui| {
-        for (keys, text) in [
-            (Text::KeyArrows, Text::PaletteMove),
-            (Text::KeyEnter, Text::PaletteRun),
-            (Text::KeyEscape, Text::PaletteClose),
-        ] {
-            ui.label(RichText::new(keys.get()).color(theme.color(Token::Text)));
-            ui.label(RichText::new(text.get()).color(muted));
-        }
-    });
-}
-
-/// One parameter's label and input; with `focus` it takes the focus, as the first text field
-/// does when the form opens, so the parameter can be typed at once.
-fn field_ui(ui: &mut Ui, theme: &Theme, focus: bool, field: &Field, input: &mut Input) {
-    ui.horizontal(|ui| {
-        ui.label(mono(&field.name, theme.color(Token::Text)));
-        if field.required {
-            ui.label(
-                RichText::new(Text::PaletteRequired.get()).color(theme.color(Token::TextMuted)),
-            );
-        }
-    });
-    if let Some(description) = &field.description {
-        ui.label(
-            RichText::new(description)
-                .small()
-                .color(theme.color(Token::TextMuted)),
-        );
-    }
-    match (&field.kind, input) {
-        (FieldKind::Choice(choices), Input::Choice(picked)) => {
-            ui.horizontal_wrapped(|ui| {
-                for (i, choice) in choices.iter().enumerate() {
-                    let label = match &choice.value {
-                        Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    };
-                    let response = ui.selectable_label(*picked == Some(i), label);
-                    let response = match &choice.description {
-                        Some(description) => response.on_hover_text(description),
-                        None => response,
-                    };
-                    if response.clicked() {
-                        *picked = Some(i);
-                    }
-                }
-                if picked.is_none() {
-                    ui.label(
-                        RichText::new(Text::PaletteChoose.get())
-                            .color(theme.color(Token::TextMuted)),
-                    );
-                }
-            });
-        }
-        (FieldKind::Boolean, Input::Bool(value)) => {
-            let response = ui.checkbox(value, "");
-            response.accessible_name(&field.name);
-        }
-        (_, Input::Text(text)) => {
-            let response = ui.add(TextEdit::singleline(text).desired_width(WIDTH - 32.0));
-            let response = response.accessible_name(&field.name);
-            if focus {
-                response.request_focus();
-            }
-        }
-        (_, Input::Choice(_) | Input::Bool(_)) => {}
-    }
 }

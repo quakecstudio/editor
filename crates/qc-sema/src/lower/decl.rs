@@ -17,7 +17,7 @@ use crate::cast::{ConstType, Literal};
 use crate::check::constant::unquoted;
 use crate::ty::{Passing, SimpleType, Type};
 
-use super::body::{RawBody, RawParam, lower_body, next_think_of, omitted_type};
+use super::body::{RawBody, RawParam, next_think_of, omitted_type};
 use super::expr::{RawUse, lower_expr};
 use super::types::{EnumItem, IntConst, RawClass, TypeKind, lower_enum};
 use super::{Cx, first_word, token_text};
@@ -189,6 +189,14 @@ impl Qualifier {
             ),
             _ => return None,
         })
+    }
+
+    /// Whether the declaration or local declaration `node` is written with `qualifier`
+    /// (FTEF-15.1): `wrap` for a definition that replaces the one before it and may call it as
+    /// `prior` (FTEF-15.5), `static` for a nested function that keeps its name (FTEF-18.2).
+    #[must_use]
+    pub fn declares(&self, node: &SyntaxNode) -> bool {
+        qualifiers_of(node).contains(self)
     }
 }
 
@@ -766,14 +774,6 @@ pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<u32> {
     sizes.unwrap_or_default()
 }
 
-/// Whether the declaration or local declaration `node` is written with `qualifier`
-/// (FTEF-15.1): `wrap` for a definition that replaces the one before it and may call it as
-/// `prior` (FTEF-15.5), `static` for a nested function that keeps its name (FTEF-18.2).
-#[must_use]
-pub fn declares(node: &SyntaxNode, qualifier: &Qualifier) -> bool {
-    qualifiers_of(node).contains(qualifier)
-}
-
 /// The qualifiers of the `Qualifier` children of `node` (FTEF-15.1), and of its attribute lists
 /// (FTEF-21.9), in order.
 pub(super) fn qualifiers_of(node: &SyntaxNode) -> Vec<Qualifier> {
@@ -1121,7 +1121,7 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
         None => omitted_type(),
     };
     let first = out.len();
-    lower_declarators(decl.declarators(), &base, decl.ty().as_ref(), cx, out);
+    base.lower_declarators(decl.declarators(), decl.ty().as_ref(), cx, out);
     let inline_function = matches!(decl.ty(), Some(ast::Type::Function(_)));
     let named = decl.declarators().filter(|d| d.name().is_some());
     for (raw, declarator) in out.iter_mut().skip(first).zip(named) {
@@ -1198,97 +1198,100 @@ pub(super) fn declarator_type(base: &Type, declarator: &ast::Declarator, cx: Cx<
     ty
 }
 
-/// The names `declarators` declare with the type `base`, whose syntax is `ty` when it has
-/// default values to read.
-pub(super) fn lower_declarators(
-    declarators: impl Iterator<Item = ast::Declarator>,
-    base: &Type,
-    ty_node: Option<&ast::Type>,
-    cx: Cx<'_>,
-    out: &mut Vec<RawDecl>,
-) {
-    let fte = cx.dialect.has_fteqcc_extensions();
-    let mut pointer_var = false;
-    for declarator in declarators {
-        let Some(name_token) = declarator.name() else {
-            continue;
-        };
-        let name = name_token.text_lossless();
-        let span = name_token.span();
-        // FTEF-4.1, FTE-17.1, FTEF-21.7: the declarator's `*`s and parameter lists.
-        let ty = declarator_type(base, &declarator, cx);
-        let init = declarator.initializer();
-        // `isvar |= isptr>0`: a parenthesised name with no `*` is no pointer (FTEF-15.9).
-        pointer_var |= declarator.pointer_form().is_some_and(|stars| stars > 0);
-        let mut raw = RawDecl::new(name, span, ty.clone());
-        raw.pointer_var = pointer_var;
-        // FTEF-21.11: `flag_assumevar` as `QCC_PR_ParseDefs` reads it, after the `=`.
-        let after_eq = init.as_ref().map_or_else(
-            || declarator.syntax().span().end,
-            |i| i.syntax().span().start,
-        );
-        raw.assumevar = cx.flags_at(after_eq).has(FteFlag::Assumevar);
-        // QCD-3.6: the vanilla profile compares no two values, so it keeps none.
-        let literal = if fte {
-            LiteralValue::of_fteqcc(init.as_ref(), cx)
-        } else {
-            None
-        };
-        raw.init = init.as_ref().map(|init| match init {
-            ast::Initializer::Builtin(_) => RawInit::Builtin(literal),
-            ast::Initializer::Body(_)
-            | ast::Initializer::Value(_)
-            | ast::Initializer::Aggregate(_) => RawInit::Value(literal),
-        });
-        raw.scope = declarator.scope().map(|t| t.text_lossless());
-        raw.array = array_dim(&declarator, init.as_ref());
-        raw.array_dims = declarator.array_suffixes().count();
-        raw.inner_dims = inner_dims(&declarator, cx);
-        raw.size_expr = size_expr(&declarator);
-        raw.aggregate = raw_aggregate(&declarator, init.as_ref(), cx);
-        if let Some(ast::Initializer::Aggregate(agg)) = &init {
-            raw.aggregate_first = agg
-                .syntax()
-                .descendants_with_tokens()
-                .filter_map(|e| match e {
-                    qc_syntax::SyntaxElement::Token(t) if !t.kind().is_trivia() => Some(t),
-                    qc_syntax::SyntaxElement::Token(_) | qc_syntax::SyntaxElement::Node(_) => None,
-                })
-                .nth(1)
-                .map(|t| (t.text_lossless(), t.span()));
-        }
-        if let Some(ast::Initializer::Value(expr)) = &init {
-            raw.value = Some(raw_value(expr, cx));
-        }
-        // FTEF-19.6, FTEF-19.7: the parameters of the function type, from the declarator's
-        // own list or the type's.
-        if let Some(list) = declarator
-            .params()
-            .or_else(|| ty_node.and_then(ast::Type::params))
-        {
-            raw.params = param_infos(&list, cx);
-        }
-        if let Some(ast::Initializer::Body(fn_body)) = &init {
-            raw.next_think = next_think_of(fn_body);
-            raw.init = Some(RawInit::Body(Box::new(lower_body(fn_body, &ty, cx))));
-        } else {
-            // FTE-10.2: a value initialiser may name other definitions, `const float B = A;`.
-            lower_initializer_uses(init.as_ref(), cx, &mut raw.uses);
-        }
-        // FTE-18.2: a parameter's default value may name definitions too.
-        for list in ty_node
-            .and_then(ast::Type::params)
-            .into_iter()
-            .chain(declarator.params())
-        {
-            for param in list.params() {
-                if let Some(value) = param.default_value() {
-                    lower_expr(&value, cx, &mut raw.uses);
+impl Type {
+    /// The names `declarators` declare with the type `base`, whose syntax is `ty` when it has
+    /// default values to read.
+    pub(super) fn lower_declarators(
+        &self,
+        declarators: impl Iterator<Item = ast::Declarator>,
+        ty_node: Option<&ast::Type>,
+        cx: Cx<'_>,
+        out: &mut Vec<RawDecl>,
+    ) {
+        let fte = cx.dialect.has_fteqcc_extensions();
+        let mut pointer_var = false;
+        for declarator in declarators {
+            let Some(name_token) = declarator.name() else {
+                continue;
+            };
+            let name = name_token.text_lossless();
+            let span = name_token.span();
+            // FTEF-4.1, FTE-17.1, FTEF-21.7: the declarator's `*`s and parameter lists.
+            let ty = declarator_type(self, &declarator, cx);
+            let init = declarator.initializer();
+            // `isvar |= isptr>0`: a parenthesised name with no `*` is no pointer (FTEF-15.9).
+            pointer_var |= declarator.pointer_form().is_some_and(|stars| stars > 0);
+            let mut raw = RawDecl::new(name, span, ty.clone());
+            raw.pointer_var = pointer_var;
+            // FTEF-21.11: `flag_assumevar` as `QCC_PR_ParseDefs` reads it, after the `=`.
+            let after_eq = init.as_ref().map_or_else(
+                || declarator.syntax().span().end,
+                |i| i.syntax().span().start,
+            );
+            raw.assumevar = cx.flags_at(after_eq).has(FteFlag::Assumevar);
+            // QCD-3.6: the vanilla profile compares no two values, so it keeps none.
+            let literal = if fte {
+                LiteralValue::of_fteqcc(init.as_ref(), cx)
+            } else {
+                None
+            };
+            raw.init = init.as_ref().map(|init| match init {
+                ast::Initializer::Builtin(_) => RawInit::Builtin(literal),
+                ast::Initializer::Body(_)
+                | ast::Initializer::Value(_)
+                | ast::Initializer::Aggregate(_) => RawInit::Value(literal),
+            });
+            raw.scope = declarator.scope().map(|t| t.text_lossless());
+            raw.array = array_dim(&declarator, init.as_ref());
+            raw.array_dims = declarator.array_suffixes().count();
+            raw.inner_dims = inner_dims(&declarator, cx);
+            raw.size_expr = size_expr(&declarator);
+            raw.aggregate = raw_aggregate(&declarator, init.as_ref(), cx);
+            if let Some(ast::Initializer::Aggregate(agg)) = &init {
+                raw.aggregate_first =
+                    agg.syntax()
+                        .descendants_with_tokens()
+                        .filter_map(|e| match e {
+                            qc_syntax::SyntaxElement::Token(t) if !t.kind().is_trivia() => Some(t),
+                            qc_syntax::SyntaxElement::Token(_)
+                            | qc_syntax::SyntaxElement::Node(_) => None,
+                        })
+                        .nth(1)
+                        .map(|t| (t.text_lossless(), t.span()));
+            }
+            if let Some(ast::Initializer::Value(expr)) = &init {
+                raw.value = Some(raw_value(expr, cx));
+            }
+            // FTEF-19.6, FTEF-19.7: the parameters of the function type, from the declarator's
+            // own list or the type's.
+            if let Some(list) = declarator
+                .params()
+                .or_else(|| ty_node.and_then(ast::Type::params))
+            {
+                raw.params = param_infos(&list, cx);
+            }
+            if let Some(ast::Initializer::Body(fn_body)) = &init {
+                raw.next_think = next_think_of(fn_body);
+                raw.init = Some(RawInit::Body(Box::new(ty.lower_body(fn_body, cx))));
+            } else {
+                // FTE-10.2: a value initialiser may name other definitions, `const float B = A;`.
+                lower_initializer_uses(init.as_ref(), cx, &mut raw.uses);
+            }
+            // FTE-18.2: a parameter's default value may name definitions too.
+            for list in ty_node
+                .and_then(ast::Type::params)
+                .into_iter()
+                .chain(declarator.params())
+            {
+                for param in list.params() {
+                    if let Some(value) = param.default_value() {
+                        lower_expr(&value, cx, &mut raw.uses);
+                    }
                 }
             }
+            lower_array_sizes(&declarator, cx, &mut raw.uses);
+            out.push(raw);
         }
-        lower_array_sizes(&declarator, cx, &mut raw.uses);
-        out.push(raw);
     }
 }
 

@@ -152,6 +152,39 @@ impl Lines {
         line.points.insert(at, t);
         Ok(())
     }
+
+    /// `FixFaceEdges`'s first part: the face's points with every point of its edges' lines added
+    /// between each edge's ends.
+    fn fix_points(&mut self, points: &[Vec3]) -> Result<Vec<Vec3>, CompileError> {
+        let mut points = points.to_vec();
+        'restart: loop {
+            let count = points.len();
+            for i in 0..count {
+                let j = cyclic(i, 1, count);
+                let (Some(&a), Some(&b)) = (points.get(i), points.get(j)) else {
+                    continue;
+                };
+                let (id, t1, t2) = self.find(a, b)?;
+                let Some(line) = self.lines.get(id) else {
+                    continue;
+                };
+                let next = line
+                    .points
+                    .iter()
+                    .find(|&&t| f64::from(t) >= f64::from(t1) + T_EPSILON)
+                    .copied();
+                if let Some(t) = next
+                    && f64::from(t) < f64::from(t2) - T_EPSILON
+                {
+                    let point = ma(line.origin, f64::from(t), line.dir);
+                    // qbsp inserts at `j`: the start of the list for the closing edge.
+                    points.insert(j, point);
+                    continue 'restart;
+                }
+            }
+            return Ok(points);
+        }
+    }
 }
 
 impl Tree {
@@ -170,38 +203,86 @@ impl Tree {
         }
         order
     }
-}
 
-/// `FixFaceEdges`'s first part: the face's points with every point of its edges' lines added
-/// between each edge's ends.
-fn fix_points(points: &[Vec3], lines: &mut Lines) -> Result<Vec<Vec3>, CompileError> {
-    let mut points = points.to_vec();
-    'restart: loop {
-        let count = points.len();
-        for i in 0..count {
-            let j = cyclic(i, 1, count);
-            let (Some(&a), Some(&b)) = (points.get(i), points.get(j)) else {
-                continue;
-            };
-            let (id, t1, t2) = lines.find(a, b)?;
-            let Some(line) = lines.lines.get(id) else {
-                continue;
-            };
-            let next = line
-                .points
-                .iter()
-                .find(|&&t| f64::from(t) >= f64::from(t1) + T_EPSILON)
-                .copied();
-            if let Some(t) = next
-                && f64::from(t) < f64::from(t2) - T_EPSILON
-            {
-                let point = ma(line.origin, f64::from(t), line.dir);
-                // qbsp inserts at `j`: the start of the list for the closing edge.
-                points.insert(j, point);
-                continue 'restart;
+    /// `tjunc` over the world's final tree, whose brushes reach `maxs` from the origin
+    /// (QBSP-11).
+    pub(crate) fn fix_tjunctions(&mut self, maxs: Vec3) -> Result<(), CompileError> {
+        let mut lines = Lines::new(maxs);
+        let order = self.node_order();
+        for &node in &order {
+            if let Some(NodeKind::Decision { faces, .. }) = self.nodes.get(node).map(|n| &n.kind) {
+                for &id in faces {
+                    let Some(face) = self.faces.get(id) else {
+                        continue;
+                    };
+                    let count = face.face.points.len();
+                    for i in 0..count {
+                        let (Some(&a), Some(&b)) = (
+                            face.face.points.get(i),
+                            face.face.points.get(cyclic(i, 1, count)),
+                        ) else {
+                            continue;
+                        };
+                        let (line, t1, t2) = lines.find(a, b)?;
+                        lines.add(line, t1)?;
+                        lines.add(line, t2)?;
+                    }
+                }
             }
         }
-        return Ok(points);
+        for node in order {
+            let Some(NodeKind::Decision { faces, .. }) =
+                self.nodes.get(node).map(|n| n.kind.clone())
+            else {
+                continue;
+            };
+            let mut newlist = Vec::new();
+            for id in faces {
+                let Some(points) = self.faces.get(id).map(|f| f.face.points.clone()) else {
+                    continue;
+                };
+                let fixed = lines.fix_points(&points)?;
+                if fixed.len() <= MAXPOINTS {
+                    if let Some(face) = self.faces.get_mut(id) {
+                        face.face.points = fixed;
+                    }
+                    newlist.insert(0, id);
+                    continue;
+                }
+                let (pieces, rest) = split_for_tjunc(fixed)?;
+                let template = self.faces.get(id).map(|f| f.face.clone());
+                let Some(template) = template else {
+                    continue;
+                };
+                let mut chain = Vec::new();
+                for piece in pieces {
+                    let piece_id = self.faces.len();
+                    self.faces.push(NodeFace {
+                        face: Face {
+                            points: piece,
+                            ..template.clone()
+                        },
+                        removed: false,
+                        pieces: Vec::new(),
+                        output: None,
+                        edges: Vec::new(),
+                    });
+                    chain.insert(0, piece_id);
+                    newlist.insert(0, piece_id);
+                }
+                if let Some(face) = self.faces.get_mut(id) {
+                    face.face.points = rest;
+                    face.pieces = chain;
+                }
+                newlist.insert(0, id);
+            }
+            if let Some(NodeKind::Decision { faces, .. }) =
+                self.nodes.get_mut(node).map(|n| &mut n.kind)
+            {
+                *faces = newlist;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -272,88 +353,5 @@ fn split_for_tjunc(points: Vec<Vec3>) -> Result<(Vec<Vec<Vec3>>, Vec<Vec3>), Com
             f = rest;
             break;
         }
-    }
-}
-
-impl Tree {
-    /// `tjunc` over the world's final tree, whose brushes reach `maxs` from the origin
-    /// (QBSP-11).
-    pub(crate) fn fix_tjunctions(&mut self, maxs: Vec3) -> Result<(), CompileError> {
-        let mut lines = Lines::new(maxs);
-        let order = self.node_order();
-        for &node in &order {
-            if let Some(NodeKind::Decision { faces, .. }) = self.nodes.get(node).map(|n| &n.kind) {
-                for &id in faces {
-                    let Some(face) = self.faces.get(id) else {
-                        continue;
-                    };
-                    let count = face.face.points.len();
-                    for i in 0..count {
-                        let (Some(&a), Some(&b)) = (
-                            face.face.points.get(i),
-                            face.face.points.get(cyclic(i, 1, count)),
-                        ) else {
-                            continue;
-                        };
-                        let (line, t1, t2) = lines.find(a, b)?;
-                        lines.add(line, t1)?;
-                        lines.add(line, t2)?;
-                    }
-                }
-            }
-        }
-        for node in order {
-            let Some(NodeKind::Decision { faces, .. }) =
-                self.nodes.get(node).map(|n| n.kind.clone())
-            else {
-                continue;
-            };
-            let mut newlist = Vec::new();
-            for id in faces {
-                let Some(points) = self.faces.get(id).map(|f| f.face.points.clone()) else {
-                    continue;
-                };
-                let fixed = fix_points(&points, &mut lines)?;
-                if fixed.len() <= MAXPOINTS {
-                    if let Some(face) = self.faces.get_mut(id) {
-                        face.face.points = fixed;
-                    }
-                    newlist.insert(0, id);
-                    continue;
-                }
-                let (pieces, rest) = split_for_tjunc(fixed)?;
-                let template = self.faces.get(id).map(|f| f.face.clone());
-                let Some(template) = template else {
-                    continue;
-                };
-                let mut chain = Vec::new();
-                for piece in pieces {
-                    let piece_id = self.faces.len();
-                    self.faces.push(NodeFace {
-                        face: Face {
-                            points: piece,
-                            ..template.clone()
-                        },
-                        removed: false,
-                        pieces: Vec::new(),
-                        output: None,
-                        edges: Vec::new(),
-                    });
-                    chain.insert(0, piece_id);
-                    newlist.insert(0, piece_id);
-                }
-                if let Some(face) = self.faces.get_mut(id) {
-                    face.face.points = rest;
-                    face.pieces = chain;
-                }
-                newlist.insert(0, id);
-            }
-            if let Some(NodeKind::Decision { faces, .. }) =
-                self.nodes.get_mut(node).map(|n| &mut n.kind)
-            {
-                *faces = newlist;
-            }
-        }
-        Ok(())
     }
 }

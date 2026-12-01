@@ -47,7 +47,7 @@ impl Record {
         match self {
             Record::Run { function, changes } => {
                 _ = write!(out, "{{\"t\":\"run\",\"function\":{function}");
-                push_changes(&mut out, changes);
+                changes.push_changes(&mut out);
             }
             Record::Step(Step {
                 function,
@@ -64,11 +64,11 @@ impl Record {
                 if let Some(number) = builtin {
                     _ = write!(out, ",\"builtin\":{number}");
                 }
-                push_changes(&mut out, changes);
+                changes.push_changes(&mut out);
             }
             Record::Exit { changes } => {
                 out.push_str("{\"t\":\"exit\"");
-                push_changes(&mut out, changes);
+                changes.push_changes(&mut out);
             }
             Record::Error {
                 function,
@@ -82,11 +82,11 @@ impl Record {
                      \"message\":{}",
                     json_text(message)
                 );
-                push_changes(&mut out, changes);
+                changes.push_changes(&mut out);
             }
             Record::Frame { frame, changes } => {
                 _ = write!(out, "{{\"t\":\"frame\",\"frame\":{frame}");
-                push_changes(&mut out, changes);
+                changes.push_changes(&mut out);
             }
             Record::String { value, text } => {
                 _ = write!(
@@ -101,26 +101,28 @@ impl Record {
     }
 }
 
-fn push_changes(out: &mut String, changes: &Changes) {
-    out.push_str(",\"globals\":[");
-    for (i, change) in changes.globals.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+impl Changes {
+    fn push_changes(&self, out: &mut String) {
+        out.push_str(",\"globals\":[");
+        for (i, change) in self.globals.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            _ = write!(out, "[{},\"{:08x}\"]", change.slot, change.bits);
         }
-        _ = write!(out, "[{},\"{:08x}\"]", change.slot, change.bits);
-    }
-    out.push_str("],\"fields\":[");
-    for (i, change) in changes.fields.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+        out.push_str("],\"fields\":[");
+        for (i, change) in self.fields.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            _ = write!(
+                out,
+                "[{},{},\"{:08x}\"]",
+                change.edict, change.field, change.bits
+            );
         }
-        _ = write!(
-            out,
-            "[{},{},\"{:08x}\"]",
-            change.edict, change.field, change.bits
-        );
+        out.push(']');
     }
-    out.push(']');
 }
 
 /// TRACE-6.5: printable ASCII but the backslash as itself, every other byte as `\xNN`, then

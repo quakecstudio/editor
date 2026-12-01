@@ -312,6 +312,23 @@ impl Tree {
             }
         }
     }
+
+    /// The leak file's points, `WriteLeakLine` with `-leakdist 0` (QBSP-15.36): from the
+    /// occupant's origin to each portal's centre in turn, each segment's two ends.
+    pub(crate) fn leak_points(&self, origin: Vec3, line: &[PortalId]) -> Vec<Vec3> {
+        let mut out = Vec::with_capacity(line.len().saturating_mul(2));
+        let mut previous = origin;
+        for &id in line {
+            let Some(p) = self.portal(id) else {
+                continue;
+            };
+            let current = p.winding.center();
+            out.push(previous);
+            out.push(current);
+            previous = current;
+        }
+        out
+    }
 }
 
 /// What a fill needs at hand.
@@ -468,25 +485,6 @@ impl Filler<'_> {
         tree.flood_from_occupied(&occupied, Passage::Detail);
         tree.fill_detail_enclosed();
         self.mark_seen_sides(tree, brushes, visible);
-    }
-}
-
-impl Tree {
-    /// The leak file's points, `WriteLeakLine` with `-leakdist 0` (QBSP-15.36): from the
-    /// occupant's origin to each portal's centre in turn, each segment's two ends.
-    pub(crate) fn leak_points(&self, origin: Vec3, line: &[PortalId]) -> Vec<Vec3> {
-        let mut out = Vec::with_capacity(line.len().saturating_mul(2));
-        let mut previous = origin;
-        for &id in line {
-            let Some(p) = self.portal(id) else {
-                continue;
-            };
-            let current = p.winding.center();
-            out.push(previous);
-            out.push(current);
-            previous = current;
-        }
-        out
     }
 }
 

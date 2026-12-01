@@ -322,9 +322,7 @@ impl Key {
         }
         keys.into_iter().collect()
     }
-}
 
-impl Key {
     /// The keys whose value names a file, read from the code of the module `input` names in
     /// `db` (MAP-8.11): a field passed to `changelevel`, `precache_model` or `precache_sound`
     /// (or their `2` forms), as `precache_sound (self.noise1)` is, or stored in a global that

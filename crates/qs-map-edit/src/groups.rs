@@ -382,6 +382,15 @@ impl MapDocument {
             })
             .collect()
     }
+
+    /// Clears the editor's hidden or locked entities.
+    fn reset_view(&mut self, reset: ViewReset) {
+        match reset {
+            ViewReset::ShowAll => self.view.hidden.clear(),
+            ViewReset::UnlockAll => self.view.locked.clear(),
+        }
+        self.touch();
+    }
 }
 
 /// The view change a command makes to the open map's hidden and locked entities.
@@ -535,17 +544,6 @@ impl<C: HasMap + 'static> Command<C> for UnlockAll {
             .map_mut()?
             .reset_view(ViewReset::UnlockAll);
         Ok(Outcome::outside_history(()))
-    }
-}
-
-impl MapDocument {
-    /// Clears the editor's hidden or locked entities.
-    fn reset_view(&mut self, reset: ViewReset) {
-        match reset {
-            ViewReset::ShowAll => self.view.hidden.clear(),
-            ViewReset::UnlockAll => self.view.locked.clear(),
-        }
-        self.touch();
     }
 }
 
