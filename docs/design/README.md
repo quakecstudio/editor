@@ -4,6 +4,7 @@
 | --- | --- |
 | [`design-doc.md`](design-doc.md) | The design document (revision 38, 2026-10-15): goals, licensing, architecture, foundations, compiler, engine bridge, agent, UI, map editor, quality, MVP scope, risks |
 | [`mockups/`](mockups/) | The approved mockups of the main screens (approved on [#199](https://github.com/quakecstudio/editor/issues/199#issuecomment-6202660819)) |
+| [`new-project.md`](new-project.md) | The New Project dialog with the rerelease's add-ons offered under it (L-102): the screen, its exact text and its rules; the app's `new-project-add-ons` snapshot is it as drawn |
 | [`usability.md`](usability.md) | The rules every panel follows so no control makes the modder think (UI-24): pick from a known set, show a name with what it names, say what an action will do; checked panel by panel in [`../audits/usability.md`](../audits/usability.md) |
 | [`visual.md`](visual.md) | The visual design: colour, type, spacing, icons, motion and window chrome ([ADR-0010](../adr/0010-visual-design.md)) |
 | [`semantic-model.md`](semantic-model.md) | How `qc-sema` turns source into definitions, types and diagnostics: the stages, the dialect rules and the module map |

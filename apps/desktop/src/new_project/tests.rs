@@ -8,7 +8,7 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use qs_templates::Template;
-use qs_workbench::game_files::Games;
+use qs_workbench::game_files::{Games, Starters};
 
 use super::{NewProject, NewProjectAction};
 use crate::strings::Text;
@@ -17,12 +17,22 @@ use crate::theme::{Mode, Theme};
 /// The room the window is drawn in, in points.
 const ROOM: eframe::egui::Vec2 = eframe::egui::Vec2::new(800.0, 600.0);
 
-/// The dialog's body drawn with `chosen` marked, with the last click's action kept.
+/// The dialog's body drawn with `chosen` marked and no add-on offered, with the last click's
+/// action kept.
 fn drawn(chosen: Template) -> Harness<'static, (Template, Option<NewProjectAction>)> {
+    drawn_with(chosen, Vec::new())
+}
+
+/// The dialog's body drawn with `chosen` marked and `add_ons` offered, with the last click's
+/// action kept.
+fn drawn_with(
+    chosen: Template,
+    add_ons: Vec<Template>,
+) -> Harness<'static, (Template, Option<NewProjectAction>)> {
     let theme = Theme::load(Mode::Dark).unwrap();
     let mut harness = theme.harness().build_ui_state(
         move |ui, (chosen, action): &mut (Template, Option<NewProjectAction>)| {
-            if let Some(clicked) = theme.body(ui, chosen) {
+            if let Some(clicked) = theme.body(ui, chosen, &add_ons) {
                 *action = Some(clicked);
             }
         },
@@ -30,6 +40,14 @@ fn drawn(chosen: Template) -> Harness<'static, (Template, Option<NewProjectActio
     );
     harness.run();
     harness
+}
+
+/// Every add-on starter, in `Template::ALL`'s order.
+fn add_ons() -> Vec<Template> {
+    Template::ALL
+        .into_iter()
+        .filter(|template| template.base().is_some())
+        .collect()
 }
 
 /// Clicks the node labelled by each of `labels` in turn.
@@ -109,8 +127,17 @@ fn the_games_found_decide_the_one_marked() {
     ] {
         assert_eq!(NewProject::preselected(games), template, "{games:?}");
         let mut dialog = NewProject::default();
-        dialog.open(games);
-        assert_eq!(dialog, NewProject::Shown(template));
+        dialog.open(Starters {
+            games,
+            add_ons: Vec::new(),
+        });
+        assert_eq!(
+            dialog,
+            NewProject::Shown {
+                chosen: template,
+                add_ons: Vec::new()
+            }
+        );
     }
 }
 
@@ -130,7 +157,10 @@ fn the_window_hides_when_answered() {
         (NewProject::Hidden, None),
     );
     harness.run();
-    harness.state_mut().0.open(Games::Rerelease);
+    harness.state_mut().0.open(Starters {
+        games: Games::Rerelease,
+        add_ons: Vec::new(),
+    });
     // Twice: the dialog takes its place a frame after it is first drawn.
     harness.run();
     harness.run();
@@ -145,10 +175,124 @@ fn the_window_hides_when_answered() {
             .is_none()
     );
 
-    harness.state_mut().0.open(Games::None);
+    harness.state_mut().0.open(Starters {
+        games: Games::None,
+        add_ons: Vec::new(),
+    });
     harness.state_mut().1 = None;
     harness.run();
     harness.key_press(eframe::egui::Key::Escape);
     harness.run();
     assert_eq!(*harness.state(), (NewProject::Hidden, None));
+}
+
+// No spec statement: L-102, each add-on's starter can be chosen under the rerelease, from
+// either game marked first, and Choose Folder makes that one; the game alone makes the
+// rerelease's own
+#[test]
+fn each_add_ons_starter_is_the_one_made() {
+    let all = add_ons();
+    assert_eq!(all.len(), 5);
+    for template in all {
+        let name = Text::built_on(template);
+        for first in [Template::Id1, Template::Rerelease] {
+            let mut harness = drawn_with(first, add_ons());
+            click(
+                &mut harness,
+                &[Text::GameRerelease, name, Text::NewProjectChoose],
+            );
+            assert_eq!(
+                harness.state().1,
+                Some(NewProjectAction::Make(template)),
+                "{}",
+                name.get()
+            );
+        }
+    }
+    let mut harness = drawn_with(Template::Mg1, add_ons());
+    click(&mut harness, &[Text::AddOnNone, Text::NewProjectChoose]);
+    assert_eq!(
+        harness.state().1,
+        Some(NewProjectAction::Make(Template::Rerelease))
+    );
+}
+
+// No spec statement: L-102, the rerelease clicked again keeps the add-on chosen, and the
+// original clicked makes id's starter and hides the add-ons
+#[test]
+fn the_original_hides_the_add_ons() {
+    let mut harness = drawn_with(Template::Mg3, add_ons());
+    click(&mut harness, &[Text::GameRerelease]);
+    assert_eq!(harness.state().0, Template::Mg3);
+    click(&mut harness, &[Text::GameOriginal]);
+    assert_eq!(harness.state().0, Template::Id1);
+    for text in [Text::NewProjectBuiltOn, Text::AddOnNone, Text::AddOnMg3] {
+        assert!(
+            harness.query_by_label(text.get()).is_none(),
+            "{}",
+            text.get()
+        );
+    }
+    click(&mut harness, &[Text::NewProjectChoose]);
+    assert_eq!(
+        harness.state().1,
+        Some(NewProjectAction::Make(Template::Id1))
+    );
+}
+
+// No spec statement: L-102, the dialog offers the add-on starters the game data has and no
+// other, each under its own name; with none, it asks no second question
+#[test]
+fn an_add_on_the_install_lacks_is_not_offered() {
+    let mut dialog = NewProject::default();
+    dialog.open(Starters {
+        games: Games::Rerelease,
+        add_ons: vec![Template::Hipnotic],
+    });
+    assert_eq!(
+        dialog,
+        NewProject::Shown {
+            chosen: Template::Rerelease,
+            add_ons: vec![Template::Hipnotic]
+        }
+    );
+    let harness = drawn_with(Template::Rerelease, vec![Template::Hipnotic]);
+    assert!(harness.query_by_label(Text::AddOnHipnotic.get()).is_some());
+    for name in [
+        Text::AddOnRogue,
+        Text::AddOnMg1,
+        Text::AddOnMg3,
+        Text::AddOnCtf,
+    ] {
+        assert!(
+            harness.query_by_label(name.get()).is_none(),
+            "{}",
+            name.get()
+        );
+    }
+    let harness = drawn(Template::Rerelease);
+    for text in [Text::NewProjectBuiltOn, Text::AddOnNone, Text::AddOnFrom] {
+        assert!(
+            harness.query_by_label(text.get()).is_none(),
+            "{}",
+            text.get()
+        );
+    }
+}
+
+// No spec statement: L-102, each starter has a name of its own under "Built on", the game's
+// two the game alone
+#[test]
+fn each_starter_is_named_once() {
+    let mut names: Vec<&str> = add_ons()
+        .into_iter()
+        .map(|template| Text::built_on(template).get())
+        .collect();
+    names.push(Text::AddOnNone.get());
+    let count = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), count, "{names:?}");
+    assert_eq!(Text::built_on(Template::Rerelease), Text::AddOnNone);
+    assert_eq!(Text::built_on(Template::Id1), Text::AddOnNone);
 }

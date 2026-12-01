@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use qs_engine::Flavour;
 use qs_install::{Install, MissingReason};
+use qs_templates::Template;
 use qs_vfs::StdFs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -61,14 +62,54 @@ impl Games {
     /// What `folder` holds, or with `None` the first install found on this machine.
     #[must_use]
     pub fn check(folder: Option<&Path>) -> Self {
-        let Some(install) = install_at(folder) else {
-            return Self::None;
-        };
+        install_at(folder).map_or(Self::None, |install| Self::of(&install))
+    }
+
+    /// What `install` holds.
+    fn of(install: &Install) -> Self {
         match (&install.original, &install.rerelease) {
             (Some(_), Some(_)) => Self::Both,
             (Some(_), None) => Self::Original,
             (None, Some(_)) => Self::Rerelease,
             (None, None) => Self::None,
+        }
+    }
+}
+
+/// What the game data offers a new project (L-28, L-102): the games it holds, and the
+/// add-ons of its rerelease a starter can be built on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Starters {
+    /// The games of the game folder, or of the first install found ([`Games::check`]).
+    pub games: Games,
+    /// The add-on starters whose add-on the rerelease holds, in [`Template::ALL`]'s order.
+    pub add_ons: Vec<Template>,
+}
+
+impl Starters {
+    /// What `folder` offers, or with `None` the installs found on this machine, each looked
+    /// for once. An add-on is offered when a rerelease holds its game directory with a
+    /// `pak0.pak`, whatever its case on disk (FS-3.7): with no folder any install's, as a
+    /// project built on one is played over the first install that has it (PRJ-2.14).
+    #[must_use]
+    pub fn check(folder: Option<&Path>) -> Self {
+        let installs: Vec<Install> = match folder {
+            Some(folder) => qs_install::examine_folder(folder).into_iter().collect(),
+            None => qs_install::find_installs(),
+        };
+        let holds = |base: &str| {
+            installs
+                .iter()
+                .filter_map(|install| install.rerelease.as_ref())
+                .flat_map(|rerelease| &rerelease.game_dirs)
+                .any(|dir| dir.name.eq_ignore_ascii_case(base))
+        };
+        Self {
+            games: installs.first().map_or(Games::None, Games::of),
+            add_ons: Template::ALL
+                .into_iter()
+                .filter(|template| template.base().is_some_and(holds))
+                .collect(),
         }
     }
 }

@@ -99,6 +99,17 @@ fn scripts() -> Vec<Script> {
             name: "new-project",
             steps: vec![toggle("left"), Step::Click("New Project\u{2026}")],
         },
+        // L-102: the New Project dialog over game data whose rerelease has every add-on, the
+        // rerelease marked, as `docs/design/new-project.md` draws it.
+        Script {
+            name: "new-project-add-ons",
+            steps: vec![
+                Step::Run("preview.choose_game", json!({ "path": add_ons_game() })),
+                toggle("left"),
+                Step::Click("New Project\u{2026}"),
+                Step::Click("Quake rerelease (2021)"),
+            ],
+        },
         // L-44: the command line lists the commands that match what is typed after a `/`.
         Script {
             name: "command-line",
@@ -509,6 +520,32 @@ fn logic_fixture() -> PathBuf {
 /// The project whose map holds monsters and pickups that differ by skill (L-78).
 fn balance_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/balance")
+}
+
+/// A game folder made afresh in the temporary directory, in the one place every run reuses:
+/// the rerelease with each of its five add-ons, and the original game's shareware episode in
+/// its `dos` folder, which the preview keeps as a game folder with no project open. Each pak is
+/// four bytes, none of the game's data, which is never bundled.
+fn add_ons_game() -> PathBuf {
+    let dir = std::env::temp_dir().join("qs-snapshot-add-ons");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    for file in [
+        "QuakeEX.kpf",
+        "id1/pak0.pak",
+        "dos/id1/pak0.pak",
+        "hipnotic/pak0.pak",
+        "rogue/pak0.pak",
+        "mg1/pak0.pak",
+        "mg3/pak0.pak",
+        "ctf/pak0.pak",
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"PACK").unwrap();
+    }
+    dir
 }
 
 /// The project with two tasks, one that succeeds and one that fails (P4-36).

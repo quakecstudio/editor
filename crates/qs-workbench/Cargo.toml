@@ -27,6 +27,9 @@ qs-git = { workspace = true }
 qs-diff = { workspace = true }
 qs-engine = { workspace = true }
 qs-install = { workspace = true }
+# The add-on starters a new project can be built on, those the game data's rerelease holds
+# (L-102).
+qs-templates = { workspace = true }
 qs-map = { workspace = true }
 # Map editing, the commands that need no QuakeC (P6-40); the workbench gives it the project
 # and the game through its seam.

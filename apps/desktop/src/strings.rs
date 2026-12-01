@@ -8,6 +8,7 @@ use qs_map_edit::textures::{WadFound, WadState};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
+use qs_templates::Template;
 use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions};
 
@@ -534,6 +535,23 @@ pub enum Text {
     GameRerelease,
     /// What a project for the rerelease starts from.
     GameRereleaseFrom,
+    /// The New Project dialog's second question, under the rerelease, when the game data has
+    /// add-ons: which the mod is built on.
+    NewProjectBuiltOn,
+    /// A rerelease mod built on the game alone, in the New Project dialog.
+    AddOnNone,
+    /// Scourge of Armagon, the rerelease's `hipnotic`, in the New Project dialog.
+    AddOnHipnotic,
+    /// Dissolution of Eternity, the rerelease's `rogue`.
+    AddOnRogue,
+    /// Dimension of the Machine, the rerelease's `mg1`.
+    AddOnMg1,
+    /// Dawn of the Machine, the rerelease's `mg3`.
+    AddOnMg3,
+    /// Capture the Flag, the rerelease's `ctf`.
+    AddOnCtf,
+    /// What a project built on an add-on starts from and plays over.
+    AddOnFrom,
     /// The New Project dialog's button that asks for the folder.
     NewProjectChoose,
     /// The system dialog's title when naming a new project's folder.
@@ -1290,8 +1308,21 @@ pub enum Text {
 }
 
 impl Text {
+    /// The New Project dialog's name for `starter` under its "Built on" question (L-102): the
+    /// add-on it is built on, or for the game's own starters the game alone.
+    pub(crate) const fn built_on(starter: Template) -> Self {
+        match starter {
+            Template::Id1 | Template::Rerelease => Self::AddOnNone,
+            Template::Hipnotic => Self::AddOnHipnotic,
+            Template::Rogue => Self::AddOnRogue,
+            Template::Mg1 => Self::AddOnMg1,
+            Template::Mg3 => Self::AddOnMg3,
+            Template::Ctf => Self::AddOnCtf,
+        }
+    }
+
     /// Every string, in the order above.
-    pub const ALL: [Self; 635] = [
+    pub const ALL: [Self; 643] = [
         Self::AppName,
         Self::Play,
         Self::Pause,
@@ -1486,6 +1517,14 @@ impl Text {
         Self::GameOriginalFrom,
         Self::GameRerelease,
         Self::GameRereleaseFrom,
+        Self::NewProjectBuiltOn,
+        Self::AddOnNone,
+        Self::AddOnHipnotic,
+        Self::AddOnRogue,
+        Self::AddOnMg1,
+        Self::AddOnMg3,
+        Self::AddOnCtf,
+        Self::AddOnFrom,
         Self::NewProjectChoose,
         Self::NewProjectTitle,
         Self::RecentProjects,
@@ -2162,6 +2201,14 @@ impl Text {
             Self::GameOriginalFrom => "Starts from id's QuakeC 1.01.",
             Self::GameRerelease => "Quake rerelease (2021)",
             Self::GameRereleaseFrom => "Starts from the rerelease's QuakeC.",
+            Self::NewProjectBuiltOn => "Built on",
+            Self::AddOnNone => "The game alone",
+            Self::AddOnHipnotic => "Scourge of Armagon",
+            Self::AddOnRogue => "Dissolution of Eternity",
+            Self::AddOnMg1 => "Dimension of the Machine",
+            Self::AddOnMg3 => "Dawn of the Machine",
+            Self::AddOnCtf => "Capture the Flag",
+            Self::AddOnFrom => "An add-on's mod starts from its QuakeC and plays over it.",
             Self::NewProjectChoose => "Choose Folder\u{2026}",
             Self::NewProjectTitle => "Name the new project's folder",
             Self::RecentProjects => "Recent projects",

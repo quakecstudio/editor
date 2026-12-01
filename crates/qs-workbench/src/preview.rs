@@ -596,6 +596,13 @@ impl Preview {
         game_files::Games::check(self.config.game.as_deref())
     }
 
+    /// What the game folder, or the installs found, offer a new project: the games and the
+    /// rerelease's add-ons ([`game_files::Starters::check`]).
+    #[must_use]
+    pub fn starters(&self) -> game_files::Starters {
+        game_files::Starters::check(self.config.game.as_deref())
+    }
+
     /// The base directory the game's files are read from: the game's the project last played
     /// is for, else the other game's where the install has only that one; `None` when no
     /// install is found.

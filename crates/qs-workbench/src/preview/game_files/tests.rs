@@ -114,3 +114,47 @@ fn the_games_a_folder_holds() {
         assert_eq!(Games::check(Some(&folder(name, files))), games, "{name}");
     }
 }
+
+// No spec statement: L-102, the add-on starters offered are those whose add-on the rerelease
+// holds as a game directory with a pak0.pak, whatever its case, in Template::ALL's order; a
+// mod of the modder's own is none; none with no rerelease, and none from an original game's
+// mission pack folders; the games are those of the same folder
+#[test]
+fn the_rereleases_add_ons_are_offered() {
+    use super::{Games, Starters};
+    use qs_templates::Template;
+    let rerelease = folder(
+        "add-ons-rerelease",
+        &[
+            "QuakeEX.kpf",
+            "id1/pak0.pak",
+            "MG3/pak0.pak",
+            "hipnotic/pak0.pak",
+            "mymod/pak0.pak",
+            "ctf/readme.txt",
+        ],
+    );
+    assert_eq!(
+        Starters::check(Some(&rerelease)),
+        Starters {
+            games: Games::Rerelease,
+            add_ons: vec![Template::Hipnotic, Template::Mg3],
+        }
+    );
+    let original = folder("add-ons-original", &["id1/pak0.pak", "hipnotic/pak0.pak"]);
+    assert_eq!(
+        Starters::check(Some(&original)),
+        Starters {
+            games: Games::Original,
+            add_ons: Vec::new(),
+        }
+    );
+    let none = folder("add-ons-none", &["readme.txt"]);
+    assert_eq!(
+        Starters::check(Some(&none)),
+        Starters {
+            games: Games::None,
+            add_ons: Vec::new(),
+        }
+    );
+}
