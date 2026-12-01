@@ -56,7 +56,7 @@ const DEFAULT_SCREEN: [i32; 2] = [640, 480];
 const CHAR_CELL: f32 = 0.0625;
 /// The character `Draw_Character` does not draw, the space.
 const SPACE: u8 = 32;
-/// `if (y <= -8) return`: a character wholly above the screen is not drawn.
+/// `if (y <= -8) return`: a character wholly above the screen is not drawn (HUD-1.7).
 const CHAR_OFF_TOP: i32 = -8;
 /// The palette index a picture does not draw, `GL_LoadPicTexture`'s alpha (HUD-1).
 const PIC_TRANSPARENT: u8 = 255;
@@ -730,7 +730,7 @@ impl Play {
         for (anchor, item) in items {
             let canvas = self.canvas(anchor, bar);
             let first = flat.vertices.len();
-            self.draw_item(item, canvas.width, flat);
+            self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
     }
@@ -761,8 +761,9 @@ impl Play {
         }
     }
 
-    /// One item in its canvas's own coordinates, `width` across, before [`Canvas::place`].
-    fn draw_item(&self, item: &HudItem, width: i32, flat: &mut FlatFrame) {
+    /// One item in its canvas's own coordinates, before [`Canvas::place`].
+    fn draw_item(&self, item: &HudItem, canvas: Canvas, flat: &mut FlatFrame) {
+        let width = canvas.width;
         match item {
             HudItem::Pic { name, x, y } => {
                 if let Some((pic, image)) = self.pics.get(name) {
@@ -795,9 +796,10 @@ impl Play {
                 }
             }
             HudItem::Char { x, y, ch } => {
-                // `Draw_Character`: the space is not drawn, nor a character above the screen.
+                // `Draw_Character`: the space is not drawn, nor a character above the screen
+                // once its canvas places it (HUD-1.7).
                 let y = *y;
-                if *ch == SPACE || y <= CHAR_OFF_TOP {
+                if *ch == SPACE || canvas.above_screen(y) {
                     return;
                 }
                 let Some((pic, _)) = self.pics.get(CONCHARS) else {
@@ -940,6 +942,12 @@ impl Canvas {
                 self.origin[1] + y * self.scale,
             ];
         }
+    }
+
+    /// Whether a character at the canvas's `y` is wholly above the screen: `Draw_Character`'s
+    /// "`if (y <= -8)`", a test of the screen's y once the canvas places it (HUD-1.7).
+    fn above_screen(self, y: i32) -> bool {
+        self.origin[1] + f32_of_i32(y) * self.scale <= f32_of_i32(CHAR_OFF_TOP) * self.scale
     }
 }
 

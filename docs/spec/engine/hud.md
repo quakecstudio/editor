@@ -20,7 +20,8 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 ## HUD-1 The status bar
 
 **Source:** `WinQuake/sbar.c`, `Sbar_Draw`, `Sbar_DrawInventory`, `Sbar_DrawFace`,
-`Sbar_DrawNum`, `Sbar_itoa`, `Sbar_Init`.
+`Sbar_DrawNum`, `Sbar_itoa`, `Sbar_Init`, `Sbar_DrawCharacter`; `WinQuake/gl_draw.c`,
+`Draw_Character`.
 
 ### Behaviour
 
@@ -60,6 +61,12 @@ view size leaves: 24 shows the bar alone and more shows the inventory too.
 - **HUD-1.6** `Sbar_DrawNum (x, y, num, digits, color)` draws `num` as decimal digits, a
   `-` as the minus picture, keeping the last `digits` digits of a longer number and
   right-aligning a shorter one by 24 pixels per missing digit.
+- **HUD-1.7** A character of the bar is drawn by `Sbar_DrawCharacter`, which moves it onto
+  the screen first: `Draw_Character ( x + ((vid.width - 320)>>1) + 4 , y +
+  vid.height-SBAR_HEIGHT, num)`, without the centring in deathmatch. `Draw_Character`
+  (`WinQuake/gl_draw.c`) then skips a space (`if (num == 32) return;`) and a character "`if (y
+  <= -8) return; // totally off screen`", a test of the screen's y, so the inventory row's
+  characters at the bar's y -24 are drawn.
 
 ### Constants
 
