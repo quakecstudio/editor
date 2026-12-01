@@ -156,6 +156,16 @@ fn version() {
     );
 }
 
+// spec MDL-1.1: each of the header's three scales is read from its own word
+#[test]
+fn each_scale_is_its_own() {
+    let spec = MdlSpec {
+        scale: Some([1.0, 2.0, 3.0]),
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&spec).unwrap().header.scale, [1.0, 2.0, 3.0]);
+}
+
 // spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices
 // are read, and every other check stays
 #[test]
