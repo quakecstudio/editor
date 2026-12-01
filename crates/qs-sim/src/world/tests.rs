@@ -1458,26 +1458,46 @@ fn a_touch_that_removes_its_entity_leaves_the_others_touch() {
     assert_eq!(run.world.float(3, "solid"), 0.0, "the rock was removed");
 }
 
-// spec PHYS-6.4: a falling entity's touch sees its velocity with the frame's gravity already in
-// it, as id's SV_Physics_Toss adds gravity before it moves the entity and runs the touch
+// spec PHYS-4.2: a tossed entity's gravity is added before it is pushed, so the touch of what it
+// hits in its first frame sees the frame's gravity in its velocity
+// spec PHYS-6.4: each frame of 0.1 takes 80 off, at 800 a second
 #[test]
-fn a_touch_sees_the_velocity_after_gravity() {
+fn a_tossed_entitys_touch_sees_the_velocity_after_gravity() {
     let source = format!(
         "void() mark_touch = {{ if (!self.health) self.health = self.velocity_z; }};\n\
          void() rock = {{ self.movetype = 6; self.solid = 2; {PLAYER_SIZE} self.touch = mark_touch; \
          setorigin(self, self.origin); }};\n\
          void() crate = {{ self.solid = 2; {PLAYER_SIZE} setorigin(self, self.origin); }};\n"
     );
+    // The rock's underside is 5 above the crate's top, inside the first frame's 8.
     let entities = [
         entity("crate", "50 0 24", ""),
         entity("rock", "50 0 85", ""),
     ]
     .concat();
     let mut run = run_on(&ledge(), &source, &entities);
-    run.frames(5, 0.1).unwrap();
-    let seen = run.world.float(3, "health");
-    // Each frame of 0.1 takes 80 off; the touch's frame's included.
-    assert!(seen < 0.0 && (seen / -80.0).fract() == 0.0, "{seen}");
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.float(3, "health"), -80.0);
+}
+
+// spec PHYS-5.1: a falling step entity's gravity is added before it slides, so the touch of what
+// it hits in its first frame sees the frame's gravity in its velocity
+#[test]
+fn a_falling_step_entitys_touch_sees_the_velocity_after_gravity() {
+    let source = format!(
+        "void() mark_touch = {{ if (!self.health) self.health = self.velocity_z; }};\n\
+         void() walker = {{ self.movetype = 4; self.solid = 3; self.flags = 0; {PLAYER_SIZE} \
+         self.touch = mark_touch; setorigin(self, self.origin); }};\n\
+         void() crate = {{ self.solid = 2; {PLAYER_SIZE} setorigin(self, self.origin); }};\n"
+    );
+    let entities = [
+        entity("crate", "50 0 24", ""),
+        entity("walker", "50 0 85", ""),
+    ]
+    .concat();
+    let mut run = run_on(&ledge(), &source, &entities);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.float(3, "health"), -80.0);
 }
 
 /// A pusher: the box BSP moving up at 100, thinking at `stop`, with a rider on it.
@@ -1552,8 +1572,10 @@ fn a_lift_carries_its_rider() {
 }
 
 // spec PHYS-3.4: a pusher of another solid that tries to move something is SOLID_BSP after
-// the push, as id's SV_PushMove sets it (`pusher->v.solid = SOLID_BSP;`) whatever it was before,
-// even when the push is then blocked; the entity it tried to move lost FL_ONGROUND
+// the push, as id's SV_PushMove sets it (`pusher->v.solid = SOLID_BSP;`) whatever it was before;
+// the entity it tried to move lost FL_ONGROUND
+// spec PHYS-3.5: here the push is then blocked, the rider being in the pusher's brush once it is
+// SOLID_BSP: the pusher goes back and runs blocked, and stays SOLID_BSP
 #[test]
 fn a_pusher_is_solid_bsp_after_it_pushes() {
     let mut run = lift_of(&ledge(), "0 0 100", "0.3", "200", "", "2");
@@ -1562,6 +1584,8 @@ fn a_pusher_is_solid_bsp_after_it_pushes() {
     run.frames(1, 0.1).unwrap();
     assert_eq!(run.world.float(2, "solid"), 4.0);
     assert_eq!(run.world.float(3, "flags"), 0.0);
+    assert_eq!(run.world.vector(2, "origin")[2], 50.0, "it went back");
+    assert_eq!(run.world.float(2, "health"), 1.0, "blocked ran");
 }
 
 // spec PHYS-3.5: a pusher that would crush something goes back, runs blocked, and puts back

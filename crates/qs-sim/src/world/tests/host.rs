@@ -138,7 +138,7 @@ fn deathmatch_and_unknown_commands_change_nothing() {
 }
 
 // spec PHYS-11.6: give is read by its first character, and `give all` gives nothing, id's
-// Host_Give_f having no case for `a`
+// Host_Give_f having no case for `a`: nor does it send an impulse, as vkQuake's does
 #[test]
 fn give_all_gives_nothing() {
     let mut run = player(
@@ -153,6 +153,7 @@ fn give_all_gives_nothing() {
     assert_eq!(w.float(P, "items"), 0.0);
     assert_eq!(w.float(P, "health"), 100.0);
     assert_eq!(w.float(P, "ammo_shells"), 0.0);
+    assert_eq!(w.float(P, "impulse"), 0.0);
 }
 
 // spec PHYS-8.2: a client in noclip moves by frametime * velocity and writes nothing else of its

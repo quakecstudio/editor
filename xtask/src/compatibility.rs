@@ -62,7 +62,7 @@ struct EngineNote {
     behaviour: String,
     /// What id's engine does, with the statement qs-sim follows.
     id: String,
-    /// The document that found it.
+    /// The document that found it, a file under `docs/`, where the list is written.
     source: String,
 }
 
@@ -131,6 +131,15 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
         &fs::read_to_string(&gaps_path).map_err(|e| format!("{}: {e}", gaps_path.display()))?,
     )
     .map_err(|e| format!("{}: {e}", gaps_path.display()))?;
+    // The notes' links are relative to `docs/`, where the list is written.
+    for note in &gaps.engine {
+        if !note.source.starts_with("docs/") || !root.join(&note.source).is_file() {
+            return Err(format!(
+                "corpus/compatibility.toml: {} is not a file under docs/",
+                note.source
+            ));
+        }
+    }
     let cache = asset_root()?;
     let codebases = cache.join("codebase");
     let compared = compiler_diff::nightly_codebases();
@@ -348,7 +357,8 @@ mod tests {
     }
 
     // No spec statement: P4-21: every codebase corpus/compatibility.toml names is one of the
-    // manifest's, so a gap is never recorded against a codebase the list does not show
+    // manifest's, so a gap is never recorded against a codebase the list does not show; and every
+    // engine note's source is a file under docs/, which its link is relative to
     #[test]
     fn every_gap_names_a_codebase_of_the_manifest() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -357,6 +367,13 @@ mod tests {
             toml::from_str(&fs::read_to_string(root.join("corpus/compatibility.toml")).unwrap())
                 .unwrap();
         assert!(!gaps.gap.is_empty());
+        for note in &gaps.engine {
+            assert!(
+                note.source.starts_with("docs/") && root.join(&note.source).is_file(),
+                "{}",
+                note.source
+            );
+        }
         for gap in &gaps.gap {
             assert!(
                 manifest
