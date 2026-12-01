@@ -8,6 +8,7 @@ use qs_map_edit::textures::{WadFound, WadState};
 use qs_map_edit::uv::FaceRef;
 use qs_map_edit::{BrushIndex, EntityIndex, QuickFix};
 use qs_map_edit::{HunkSide, MapHunk};
+use qs_templates::Template;
 use qs_workbench::map_logic::{CallbackKind, FireEnd, Fired, FiredEvent, MapFired};
 use qs_workbench::{GameMode, GameOptions};
 
@@ -1307,6 +1308,19 @@ pub enum Text {
 }
 
 impl Text {
+    /// The New Project dialog's name for `starter` under its "Built on" question (L-102): the
+    /// add-on it is built on, or for the game's own starters the game alone.
+    pub(crate) const fn built_on(starter: Template) -> Self {
+        match starter {
+            Template::Id1 | Template::Rerelease => Self::AddOnNone,
+            Template::Hipnotic => Self::AddOnHipnotic,
+            Template::Rogue => Self::AddOnRogue,
+            Template::Mg1 => Self::AddOnMg1,
+            Template::Mg3 => Self::AddOnMg3,
+            Template::Ctf => Self::AddOnCtf,
+        }
+    }
+
     /// Every string, in the order above.
     pub const ALL: [Self; 643] = [
         Self::AppName,

@@ -4186,6 +4186,7 @@ dependencies = [
  "qs-pak",
  "qs-paths",
  "qs-sim",
+ "qs-templates",
  "qs-units",
  "qs-vfs",
  "qs-wad",

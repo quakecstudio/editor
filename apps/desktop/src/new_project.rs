@@ -10,7 +10,7 @@ use crate::strings::Text;
 use crate::theme::{Theme, Token};
 use eframe::egui::{self, RichText, Ui};
 use qs_templates::Template;
-use qs_workbench::game_files::Games;
+use qs_workbench::game_files::{Games, Starters};
 
 /// What a click in the dialog asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,16 +20,6 @@ pub(crate) enum NewProjectAction {
     /// Close the dialog and make nothing.
     Close,
 }
-
-/// The rerelease's add-ons a starter can be built on, by their names in the dialog, in the
-/// order the dialog lists them.
-const ADD_ONS: [(Template, Text); 5] = [
-    (Template::Hipnotic, Text::AddOnHipnotic),
-    (Template::Rogue, Text::AddOnRogue),
-    (Template::Mg1, Text::AddOnMg1),
-    (Template::Mg3, Text::AddOnMg3),
-    (Template::Ctf, Text::AddOnCtf),
-];
 
 /// The dialog: hidden, or shown with the game chosen so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,8 +31,8 @@ pub(crate) enum NewProject {
     Shown {
         /// The template chosen.
         chosen: Template,
-        /// The add-ons offered: those the game data's rerelease holds.
-        add_ons: Vec<(Template, Text)>,
+        /// The add-on starters offered: those whose add-on the game data's rerelease holds.
+        add_ons: Vec<Template>,
     },
 }
 
@@ -56,20 +46,12 @@ impl NewProject {
         }
     }
 
-    /// Shows the dialog, with the template for the `games` found chosen, offering the add-ons
-    /// of the rerelease's game directories `dirs`, matched whatever their case (FS-3.7).
-    pub(crate) fn open(&mut self, games: Games, dirs: &[String]) {
-        let add_ons = ADD_ONS
-            .into_iter()
-            .filter(|(template, _)| {
-                template
-                    .base()
-                    .is_some_and(|base| dirs.iter().any(|dir| dir.eq_ignore_ascii_case(base)))
-            })
-            .collect();
+    /// Shows the dialog for what the game data offers, `starters`: the template for its games
+    /// chosen, and its add-on starters offered.
+    pub(crate) fn open(&mut self, starters: Starters) {
         *self = Self::Shown {
-            chosen: Self::preselected(games),
-            add_ons,
+            chosen: Self::preselected(starters.games),
+            add_ons: starters.add_ons,
         };
     }
 
@@ -112,7 +94,7 @@ impl Theme {
         &self,
         ui: &mut Ui,
         chosen: &mut Template,
-        add_ons: &[(Template, Text)],
+        add_ons: &[Template],
     ) -> Option<NewProjectAction> {
         let muted = self.color(Token::TextMuted);
         ui.label(Text::NewProjectWhich.get());
@@ -142,9 +124,13 @@ impl Theme {
             }
             ui.add_space(self.space(1));
             ui.label(Text::NewProjectBuiltOn.get());
-            ui.radio_value(chosen, Template::Rerelease, Text::AddOnNone.get());
-            for (template, name) in add_ons {
-                ui.radio_value(chosen, *template, name.get());
+            ui.radio_value(
+                chosen,
+                Template::Rerelease,
+                Text::built_on(Template::Rerelease).get(),
+            );
+            for &template in add_ons {
+                ui.radio_value(chosen, template, Text::built_on(template).get());
             }
             ui.label(RichText::new(Text::AddOnFrom.get()).small().color(muted));
         });

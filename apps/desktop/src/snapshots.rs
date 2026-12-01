@@ -522,12 +522,15 @@ fn balance_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/balance")
 }
 
-/// A game folder made afresh in the temporary directory: the rerelease with each of its five
-/// add-ons, and the original game's shareware episode in its `dos` folder, which the preview
-/// keeps as a game folder with no project open. Each pak is four bytes, none of the game's
-/// data, which is never bundled.
+/// A game folder made afresh in the temporary directory, in the one place every run reuses:
+/// the rerelease with each of its five add-ons, and the original game's shareware episode in
+/// its `dos` folder, which the preview keeps as a game folder with no project open. Each pak is
+/// four bytes, none of the game's data, which is never bundled.
 fn add_ons_game() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("qs-snapshot-add-ons-{}", std::process::id()));
+    let dir = std::env::temp_dir().join("qs-snapshot-add-ons");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     for file in [
         "QuakeEX.kpf",
         "id1/pak0.pak",

@@ -95,8 +95,8 @@ impl ProjectFeature {
     /// Shows the New Project dialog, the games the game folder (or the first install found)
     /// holds deciding which is chosen to begin with.
     pub(crate) fn ask_new_project(&mut self, commands: &Commands<'_>) {
-        let preview = &commands.session().context().preview;
-        self.new_project.open(preview.games(), &preview.add_ons());
+        let starters = commands.session().context().preview.starters();
+        self.new_project.open(starters);
     }
 
     /// The New Project dialog while it is shown: Choose Folder makes the project.

@@ -596,11 +596,11 @@ impl Preview {
         game_files::Games::check(self.config.game.as_deref())
     }
 
-    /// The add-ons of the rerelease in the game data a starter can be built on
-    /// ([`game_files::Games::add_ons`]).
+    /// What the game folder, or the installs found, offer a new project: the games and the
+    /// rerelease's add-ons ([`game_files::Starters::check`]).
     #[must_use]
-    pub fn add_ons(&self) -> Vec<String> {
-        game_files::Games::add_ons(self.config.game.as_deref())
+    pub fn starters(&self) -> game_files::Starters {
+        game_files::Starters::check(self.config.game.as_deref())
     }
 
     /// The base directory the game's files are read from: the game's the project last played
