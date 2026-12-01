@@ -50,10 +50,11 @@ const LIMITS: [(&str, &str); 22] = [
 ];
 
 /// Each model limit's id in `sources.toml` and its `ModelLimit` variant (ENGT-5.10).
-const MODEL_LIMITS: [(&str, &str); 5] = [
+const MODEL_LIMITS: [(&str, &str); 6] = [
     ("model_vertices", "Vertices"),
     ("model_triangles", "Triangles"),
     ("model_frames", "Frames"),
+    ("model_poses", "Poses"),
     ("model_skins", "Skins"),
     ("model_skin_height", "SkinHeight"),
 ];

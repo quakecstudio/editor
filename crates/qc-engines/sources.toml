@@ -332,7 +332,8 @@ limits = [
 ]
 
 # The model limits of each engine (ENGT-5.10): its alias model loader's bounds on a model's
-# vertices, triangles, frames, skins and skin height, read as the map limits are. FTEQW's
+# vertices, triangles, frames (the header's), poses (each frame of a group too), skins and skin
+# height, read as the map limits are. FTEQW's
 # loader checks no upper bound on any of them. Pins recorded on 2026-12-01.
 
 [[limit_file]]
@@ -343,7 +344,7 @@ sha256 = "8a19c3245710eac0fd878e032dd0e59a743d529fd204995c1229878a4db9e1ac"
 limits = [
   { limit = "model_vertices", quote = "#define MAXALIASVERTS 2400", reading = "number", past = "refused" },
   { limit = "model_triangles", quote = "#define MAXALIASTRIS 4096", reading = "number", past = "refused" },
-  { limit = "model_frames", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
   { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
 ]
 
@@ -365,7 +366,7 @@ limits = [
   { limit = "model_vertices", quote = "#define MAXALIASVERTS 0x7fff", reading = "number", past = "refused" },
   { limit = "model_vertices", quote = "#define MAXALIASVERTS_QS 2000", reading = "number", past = "warned" },
   { limit = "model_triangles", quote = "#define MAXALIASTRIS_QS 4096", reading = "number", past = "warned" },
-  { limit = "model_frames", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 1024", reading = "number", past = "refused" },
   { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
 ]
 
@@ -387,7 +388,7 @@ limits = [
   { limit = "model_vertices", quote = "#define MAXALIASVERTS 0x7fff", reading = "number", past = "refused" },
   { limit = "model_vertices", quote = "#define MAXALIASVERTS_QS 2400", reading = "number", past = "warned" },
   { limit = "model_triangles", quote = "#define MAXALIASTRIS_QS 4096", reading = "number", past = "warned" },
-  { limit = "model_frames", quote = "#define MAXALIASFRAMES 2048", reading = "number", past = "refused" },
+  { limit = "model_poses", quote = "#define MAXALIASFRAMES 2048", reading = "number", past = "refused" },
   { limit = "model_skins", quote = "#define MAX_SKINS 32", reading = "number", past = "refused" },
 ]
 

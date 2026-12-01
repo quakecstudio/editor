@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `model.budget` (L-97, BUDGET-4): how much of the target engine's model limits an alias model
-//! uses, and of id's: its vertices, triangles, frames, skins and skin height against each
+//! uses, and of id's: its vertices, triangles, frames, poses, skins and skin height against each
 //! engine's bound (ENGT-5.12), with the share, the standing and the release the bound was read
 //! at; and the issue a model past or near a bound gives. `model.import` answers the same for the
 //! model it makes.
@@ -14,7 +14,7 @@ use qs_mdl::mdl::{IdLimits, Mdl, MdlFrameEntry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_budget::{LineBound, Standing};
+use crate::map_budget::{LineBound, Ranked, Standing, consequence};
 use crate::models::ModelError;
 use crate::{HasWorkbench, Loader, Workbench};
 
@@ -75,14 +75,15 @@ pub struct ModelBudget {
 struct Measured {
     vertices: usize,
     triangles: usize,
+    frames: usize,
     poses: usize,
     skins: usize,
     skin_height: usize,
 }
 
 impl Measured {
-    /// What `mdl` uses: its header's vertices, triangles, skins and skin height, and its poses,
-    /// each frame of a frame group one.
+    /// What `mdl` uses: its header's vertices, triangles, frames, skins and skin height, and its
+    /// poses, each frame of a frame group one.
     fn of(mdl: &Mdl<'_>) -> Self {
         let count = |value: i32| usize::try_from(value).unwrap_or_default();
         let poses = mdl
@@ -96,6 +97,7 @@ impl Measured {
         Self {
             vertices: count(mdl.header.numverts),
             triangles: count(mdl.header.numtris),
+            frames: count(mdl.header.numframes),
             poses,
             skins: count(mdl.header.numskins),
             skin_height: count(mdl.header.skinheight),
@@ -107,7 +109,8 @@ impl Measured {
         match limit {
             ModelLimit::Vertices => self.vertices,
             ModelLimit::Triangles => self.triangles,
-            ModelLimit::Frames => self.poses,
+            ModelLimit::Frames => self.frames,
+            ModelLimit::Poses => self.poses,
             ModelLimit::Skins => self.skins,
             ModelLimit::SkinHeight => self.skin_height,
         }
@@ -157,8 +160,8 @@ impl ModelBudgetLine {
         }
     }
 
-    /// Its issue, the engine being `engine` read at `release`, when it is past or near its
-    /// bound (BUDGET-4.3).
+    /// Its issue among `engine`'s lines, naming the release the bound was read at, when it is
+    /// past or near its bound (BUDGET-4.3).
     fn issue(&self, engine: &EngineModelBudget) -> Option<String> {
         let LineBound::At { most, past, .. } = &self.bound else {
             return None;
@@ -174,9 +177,16 @@ impl ModelBudgetLine {
                 self.name,
                 engine.name,
                 match past {
-                    Past::Refused => "the model does not load",
-                    Past::Warned => "it loads with a warning",
-                    Past::Tools | Past::Undefined => "what the engine does then is undefined",
+                    // The QuakeSpasm lineage's model warnings are `developer` ones, and
+                    // Ironwail's also `map_checks` ones: no warning shows otherwise.
+                    Past::Warned => format!(
+                        "{} loads it, with a warning only under `developer` (or Ironwail's \
+                         `map_checks`)",
+                        engine.name
+                    ),
+                    Past::Refused | Past::Tools | Past::Undefined => {
+                        consequence(engine.engine, *past)
+                    }
                 }
             )),
             Standing::Near => Some(format!(
@@ -191,6 +201,22 @@ impl ModelBudgetLine {
     }
 }
 
+impl Ranked for ModelBudgetLine {
+    type Limit = ModelLimit;
+
+    fn standing(&self) -> Standing {
+        self.standing
+    }
+
+    fn share(&self) -> Option<f64> {
+        self.share
+    }
+
+    fn limit(&self) -> ModelLimit {
+        self.limit
+    }
+}
+
 impl ModelBudget {
     /// The budget of `mdl` for `engines` (BUDGET-4.1 to BUDGET-4.3).
     fn of(mdl: &Mdl<'_>, engines: &[Engine]) -> Self {
@@ -202,13 +228,7 @@ impl ModelBudget {
                     .iter()
                     .map(|&limit| ModelBudgetLine::of(engine, limit, measured.of_limit(limit)))
                     .collect();
-                // BUDGET-1.4: worst first, then the largest share; the sort keeps the
-                // limits' order among equals.
-                lines.sort_by(|a, b| {
-                    a.standing
-                        .cmp(&b.standing)
-                        .then_with(|| b.share.unwrap_or(0.0).total_cmp(&a.share.unwrap_or(0.0)))
-                });
+                ModelBudgetLine::worst_first(&mut lines);
                 EngineModelBudget {
                     engine,
                     name: engine.name().to_owned(),
@@ -238,9 +258,23 @@ impl<L: Loader> Workbench<L> {
             path: path.to_path_buf(),
             error,
         })?;
+        self.model_budget_of(&bytes, path)
+    }
+
+    /// The budget of the alias model `bytes`, the file at `path`, as [`Workbench::model_budget`]
+    /// gives it; `model.import` gives it of the bytes it wrote (BUDGET-4.4).
+    ///
+    /// # Errors
+    ///
+    /// [`ModelError::Model`] when the bytes are no alias model.
+    pub(crate) fn model_budget_of(
+        &mut self,
+        bytes: &[u8],
+        path: &Path,
+    ) -> Result<ModelBudget, ModelError> {
         // MDL-1.10: measured whatever id's own limits, which a line of its own judges.
         let mdl =
-            Mdl::read_with(&bytes, IdLimits::Unchecked).map_err(|error| ModelError::Model {
+            Mdl::read_with(bytes, IdLimits::Unchecked).map_err(|error| ModelError::Model {
                 path: path.to_path_buf(),
                 error,
             })?;

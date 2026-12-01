@@ -408,7 +408,7 @@ impl Measured {
             .into_iter()
             .map(|limit| line(engine, limit, self.used(limit, engine), self.format))
             .collect();
-        worst_first(&mut lines);
+        BudgetLine::worst_first(&mut lines);
         EngineBudget {
             engine,
             name: engine.name().to_owned(),
@@ -489,22 +489,51 @@ impl Standing {
     }
 }
 
-/// `lines` worst first (BUDGET-1.4): by standing, then by share, largest first, then in the
-/// order of ENGT-5.4.
-fn worst_first(lines: &mut [BudgetLine]) {
-    lines.sort_by(|a, b| {
-        a.standing
-            .cmp(&b.standing)
-            .then_with(|| {
-                let share = |line: &BudgetLine| line.share.unwrap_or(f64::NEG_INFINITY);
-                share(b).total_cmp(&share(a))
-            })
-            .then_with(|| a.limit.cmp(&b.limit))
-    });
+/// A budget line, map or model, ordered as BUDGET-1.4 orders lines.
+pub(crate) trait Ranked: Sized {
+    /// The kind of limit, in its order.
+    type Limit: Ord;
+
+    /// Where it stands.
+    fn standing(&self) -> Standing;
+    /// Its share, when it has one.
+    fn share(&self) -> Option<f64>;
+    /// Its limit.
+    fn limit(&self) -> Self::Limit;
+
+    /// `lines` worst first (BUDGET-1.4): by standing, then by share, largest first, a line
+    /// with none last, then in the limits' order.
+    fn worst_first(lines: &mut [Self]) {
+        lines.sort_by(|a, b| {
+            a.standing()
+                .cmp(&b.standing())
+                .then_with(|| {
+                    let share = |line: &Self| line.share().unwrap_or(f64::NEG_INFINITY);
+                    share(b).total_cmp(&share(a))
+                })
+                .then_with(|| a.limit().cmp(&b.limit()))
+        });
+    }
+}
+
+impl Ranked for BudgetLine {
+    type Limit = MapLimit;
+
+    fn standing(&self) -> Standing {
+        self.standing
+    }
+
+    fn share(&self) -> Option<f64> {
+        self.share
+    }
+
+    fn limit(&self) -> MapLimit {
+        self.limit
+    }
 }
 
 /// What a past line says the engine does (BUDGET-3.1).
-fn consequence(engine: Engine, past: Past) -> String {
+pub(crate) fn consequence(engine: Engine, past: Past) -> String {
     let name = engine.name();
     match past {
         Past::Refused => format!("{name} refuses it"),

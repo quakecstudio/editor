@@ -186,6 +186,12 @@ fn a_read_without_ids_limits_keeps_the_others() {
     };
     assert_eq!(unchecked(&narrow), Err(MdlError::SkinWidth));
     assert_eq!(IdLimits::default(), IdLimits::Checked);
+    // A count with no file behind it fails on the bytes it lacks, never allocated first.
+    let huge = MdlSpec {
+        numverts: Some(i32::MAX),
+        ..MdlSpec::default()
+    };
+    assert!(matches!(unchecked(&huge), Err(MdlError::Truncated { .. })));
 }
 
 // spec MDL-1.4: the header checks and their order.

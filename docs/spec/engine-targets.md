@@ -517,23 +517,26 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   engine refuses, its bound tested `>=`, so one fewer is the most, as DarkPlaces' `BOUNDI`
   (`if (VALUE < MIN || VALUE >= MAX) Host_Error(...)`).
 - **ENGT-5.10** A limit file may also give an engine's model limits, which an alias model
-  (`.mdl`, MDL) reaches: its vertices, triangles, frames, skins and skin height. Frames count
-  each pose, each frame of a frame group one, as the QuakeSpasm lineage's loaders count them
-  (`if (posenum >= MAXALIASFRAMES) Sys_Error ("posenum >= MAXALIASFRAMES");`); DarkPlaces'
-  check counts the header's `numframes`, which is never more. A model limit is read as a map
+  (`.mdl`, MDL) reaches: its vertices, triangles, frames, poses, skins and skin height. Frames
+  are the header's `numframes`, a frame group counting once, as DarkPlaces' check counts them
+  (`BOUNDI(loadmodel->numframes,0,65536);`); poses count each single frame and each frame of a
+  frame group, as the QuakeSpasm lineage's loaders count them (`if (posenum >= MAXALIASFRAMES)
+  Sys_Error ("posenum >= MAXALIASFRAMES");`). An engine bounds whichever its code counts. A
+  model limit is read as a map
   limit is (ENGT-5.2, ENGT-5.3, ENGT-5.9), applies to every format, and is an error with
   `applies`. The generated `tables.rs` holds each engine's model limits beside its map limits.
 - **ENGT-5.11** id's model limits are those of its two programs, WinQuake and GLQuake, at
   id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the lower of the two, since a
   model of the game loads in both: 1024 vertices, refused (`MDL_GL_MAX_VERTS`, GLQuake's
   `if (pheader->numverts > MAXALIASVERTS) Sys_Error ("model %s has too many vertices",
-  mod->name);`; WinQuake takes 2000, `MDL_MAX_VERTS`); 2048 triangles and 256 frames,
+  mod->name);`; WinQuake takes 2000, `MDL_MAX_VERTS`); 2048 triangles and 256 poses,
   undefined past them (`MDL_GL_MAX_TRIS` and `MDL_GL_MAX_POSES`: GLQuake's `mtriangle_t
   triangles[MAXALIASTRIS];` and `trivertx_t *poseverts[MAXALIASFRAMES];` are filled unchecked,
   and WinQuake has neither array); 32 skins, refused (`MDL_GL_MAX_SKINS`, `if (numskins < 1 ||
   numskins > MAX_SKINS) Sys_Error ("Mod_LoadAliasModel: Invalid # of skins: %d\n",
   numskins);`); and 480 texels of skin height, refused by both (`MDL_MAX_SKIN_HEIGHT`, `if
   (pheader->skinheight > MAX_LBM_HEIGHT) Sys_Error ("model %s has a skin taller than %d", ...`).
+  Neither bounds the header's frames beyond there being one.
 - **ENGT-5.12** An engine's bound on a model limit is the least of its model limits of that
   limit. An engine with a source and no model limit for a limit sets none: its loader at the
   pinned commit has no check on that count. Every model limit of KEX is unknown.
@@ -543,6 +546,7 @@ taken from them, as from the builtin sources. The KEX rerelease's engine has no 
   | --- | --- | --- | --- | --- | --- |
   | vertices | 2400 refused: `gl_model.h`, `#define MAXALIASVERTS 2400`, and `Sys_Error ("model %s has too many vertices (%d; max = %d)", ...)` | 2000 warned: `#define MAXALIASVERTS_QS 2000`, `Con_Warning ("model %s vertex count of %d exceeds QS limit of %d\n", ...)` under `developer` or `map_checks`; 32767 refused, `#define MAXALIASVERTS 0x7fff` | 2400 warned: `#define MAXALIASVERTS_QS 2400` and `Con_DWarning`; 32767 refused | none: its loader checks only that there are some | 65535 refused: `model_alias.c`, `BOUNDI(numverts,0,65536);` |
   | triangles | 4096 refused: `#define MAXALIASTRIS 4096` | 4096 warned: `#define MAXALIASTRIS_QS 4096` | 4096 warned: `#define MAXALIASTRIS_QS 4096` | none | 65535 refused: `BOUNDI(loadmodel->surfmesh.num_triangles,0,65536);` |
-  | frames | 1024 refused: `#define MAXALIASFRAMES 1024` | 1024 refused | 2048 refused: `#define MAXALIASFRAMES 2048` | none | 65535 refused: `BOUNDI(loadmodel->numframes,0,65536);` |
+  | frames | none | none | none | none | 65535 refused: `BOUNDI(loadmodel->numframes,0,65536);` |
+  | poses | 1024 refused: `#define MAXALIASFRAMES 1024` | 1024 refused | 2048 refused: `#define MAXALIASFRAMES 2048` | none | none |
   | skins | 32 refused: `#define MAX_SKINS 32` | 32 refused | 32 refused | none | 65535 refused: `BOUNDI(loadmodel->numskins,0,65536);` |
   | skin height | 480 warned: `glquake.h`, `#define MAX_LBM_HEIGHT 480`, and `Con_DWarning ("model %s has a skin taller than %d", ...)` | 480 warned | 480 warned | none | 65535 refused: `BOUNDI(skinheight,0,65536);` |

@@ -13,7 +13,8 @@ fn at(engine: Engine, limit: ModelLimit) -> (usize, Past) {
     }
 }
 
-// spec ENGT-5.11: id's model limits are GLQuake's, the lower of its and WinQuake's
+// spec ENGT-5.11: id's model limits are GLQuake's, the lower of its and WinQuake's, and neither
+// bounds the header's frames
 #[test]
 fn ids_model_limits_are_glquakes() {
     assert_eq!(
@@ -25,7 +26,7 @@ fn ids_model_limits_are_glquakes() {
         (2048, Past::Undefined)
     );
     assert_eq!(
-        at(Engine::Vanilla, ModelLimit::Frames),
+        at(Engine::Vanilla, ModelLimit::Poses),
         (256, Past::Undefined)
     );
     assert_eq!(at(Engine::Vanilla, ModelLimit::Skins), (32, Past::Refused));
@@ -33,11 +34,16 @@ fn ids_model_limits_are_glquakes() {
         at(Engine::Vanilla, ModelLimit::SkinHeight),
         (480, Past::Refused)
     );
+    assert_eq!(
+        Engine::Vanilla.model_bound(ModelLimit::Frames),
+        ModelBound::Unlimited
+    );
 }
 
 // spec ENGT-5.12: an engine's bound is the least of its limits of that limit, none when its
 // source sets none, and unknown for KEX
 // spec ENGT-5.13: the model limits read from the pinned sources
+// spec ENGT-5.10: an engine bounds whichever of frames and poses its code counts
 #[test]
 fn each_engines_model_bounds() {
     assert_eq!(
@@ -45,8 +51,12 @@ fn each_engines_model_bounds() {
         (2400, Past::Refused)
     );
     assert_eq!(
-        at(Engine::QuakeSpasm, ModelLimit::Frames),
+        at(Engine::QuakeSpasm, ModelLimit::Poses),
         (1024, Past::Refused)
+    );
+    assert_eq!(
+        Engine::QuakeSpasm.model_bound(ModelLimit::Frames),
+        ModelBound::Unlimited
     );
     assert_eq!(
         at(Engine::QuakeSpasm, ModelLimit::SkinHeight),
@@ -66,15 +76,22 @@ fn each_engines_model_bounds() {
         (2400, Past::Warned)
     );
     assert_eq!(
-        at(Engine::VkQuake, ModelLimit::Frames),
+        at(Engine::VkQuake, ModelLimit::Poses),
         (2048, Past::Refused)
     );
+    // DarkPlaces bounds the header's frames, and no pose.
+    assert_eq!(
+        Engine::DarkPlaces.model_bound(ModelLimit::Poses),
+        ModelBound::Unlimited
+    );
     for limit in ModelLimit::ALL {
-        assert_eq!(
-            at(Engine::DarkPlaces, limit),
-            (65535, Past::Refused),
-            "{limit:?}"
-        );
+        if limit != ModelLimit::Poses {
+            assert_eq!(
+                at(Engine::DarkPlaces, limit),
+                (65535, Past::Refused),
+                "{limit:?}"
+            );
+        }
         assert_eq!(
             Engine::Fteqw.model_bound(limit),
             ModelBound::Unlimited,
@@ -102,4 +119,5 @@ fn each_engines_release() {
     assert_eq!(Engine::Vanilla.release(), None);
     assert_eq!(Engine::Kex.release(), None);
     assert_eq!(ModelLimit::SkinHeight.name(), "texels of skin height");
+    assert_eq!(ModelLimit::Poses.name(), "poses");
 }

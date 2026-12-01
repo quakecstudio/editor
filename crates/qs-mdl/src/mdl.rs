@@ -488,6 +488,46 @@ impl MdlFrame<'_> {
     }
 }
 
+/// Where each field of the header is, in 32-bit words from the start of the file
+/// (`mdl_t`, MDL-1.1).
+/// The bytes of one word of the header, an `int` or a `float`.
+const WORD_BYTES: usize = 4;
+/// The bits of `skinwidth` that make it not a multiple of 4 (MDL-1.4).
+const SKIN_WIDTH_UNALIGNED: i32 = 3;
+/// The corners of a triangle, each a vertex's index (MDL-4.3).
+const TRIANGLE_CORNERS: usize = 3;
+
+mod header_word {
+    /// `version`, after the 4-byte `ident`.
+    pub(super) const VERSION: usize = 1;
+    /// `scale`, three floats.
+    pub(super) const SCALE: usize = 2;
+    /// `scale_origin`, three floats.
+    pub(super) const SCALE_ORIGIN: usize = 5;
+    /// `boundingradius`.
+    pub(super) const BOUNDING_RADIUS: usize = 8;
+    /// `eyeposition`, three floats.
+    pub(super) const EYE_POSITION: usize = 9;
+    /// `numskins`.
+    pub(super) const NUMSKINS: usize = 12;
+    /// `skinwidth`.
+    pub(super) const SKINWIDTH: usize = 13;
+    /// `skinheight`.
+    pub(super) const SKINHEIGHT: usize = 14;
+    /// `numverts`.
+    pub(super) const NUMVERTS: usize = 15;
+    /// `numtris`.
+    pub(super) const NUMTRIS: usize = 16;
+    /// `numframes`.
+    pub(super) const NUMFRAMES: usize = 17;
+    /// `synctype`.
+    pub(super) const SYNCTYPE: usize = 18;
+    /// `flags`.
+    pub(super) const FLAGS: usize = 19;
+    /// `size`.
+    pub(super) const SIZE: usize = 20;
+}
+
 /// Whether a read checks id's own limits on a model, the tallest skin and the most vertices
 /// (MDL-1.4, MDL-1.10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -609,26 +649,39 @@ impl<'a> Mdl<'a> {
         let header = bytes
             .get(..MDL_HEADER_SIZE)
             .ok_or(MdlError::Truncated { offset: 0 })?;
-        let word = |index: usize| le_i32(header, index.saturating_mul(4)).unwrap_or_default();
+        let word =
+            |index: usize| le_i32(header, index.saturating_mul(WORD_BYTES)).unwrap_or_default();
         let float = |index: usize| f32::from_bits(word(index).cast_unsigned());
-        let version = word(1);
+        let version = word(header_word::VERSION);
         if version != MDL_VERSION {
             return Err(MdlError::WrongVersion { version });
         }
         let header = MdlHeader {
-            scale: [float(2), float(3), float(4)],
-            scale_origin: [float(5), float(6), float(7)],
-            bounding_radius: float(8),
-            eye_position: [float(9), float(10), float(11)],
-            numskins: word(12),
-            skinwidth: word(13),
-            skinheight: word(14),
-            numverts: word(15),
-            numtris: word(16),
-            numframes: word(17),
-            synctype: word(18),
-            flags: word(19),
-            size: float(20),
+            scale: [
+                float(header_word::SCALE),
+                float(header_word::SCALE + 1),
+                float(header_word::SCALE + 2),
+            ],
+            scale_origin: [
+                float(header_word::SCALE_ORIGIN),
+                float(header_word::SCALE_ORIGIN + 1),
+                float(header_word::SCALE_ORIGIN + 2),
+            ],
+            bounding_radius: float(header_word::BOUNDING_RADIUS),
+            eye_position: [
+                float(header_word::EYE_POSITION),
+                float(header_word::EYE_POSITION + 1),
+                float(header_word::EYE_POSITION + 2),
+            ],
+            numskins: word(header_word::NUMSKINS),
+            skinwidth: word(header_word::SKINWIDTH),
+            skinheight: word(header_word::SKINHEIGHT),
+            numverts: word(header_word::NUMVERTS),
+            numtris: word(header_word::NUMTRIS),
+            numframes: word(header_word::NUMFRAMES),
+            synctype: word(header_word::SYNCTYPE),
+            flags: word(header_word::FLAGS),
+            size: float(header_word::SIZE),
         };
         let checked = limits == IdLimits::Checked;
         if checked && header.skinheight > MDL_MAX_SKIN_HEIGHT {
@@ -643,7 +696,7 @@ impl<'a> Mdl<'a> {
         if header.numtris <= 0 {
             return Err(MdlError::NoTriangles);
         }
-        if header.skinwidth & 3 != 0 {
+        if header.skinwidth & SKIN_WIDTH_UNALIGNED != 0 {
             return Err(MdlError::SkinWidth);
         }
         let numskins = count(
@@ -677,7 +730,9 @@ impl<'a> Mdl<'a> {
             });
         }
         let numverts = usize::try_from(header.numverts).unwrap_or(0);
-        let mut stverts = Vec::with_capacity(numverts);
+        // Grown as read, never sized from the header: a count with no file behind it, which
+        // MDL-1.10 lets past 2000, fails on the bytes it lacks rather than allocating them.
+        let mut stverts = Vec::new();
         for _ in 0..numverts {
             stverts.push(StVert {
                 onseam: cursor.int()?,
@@ -689,7 +744,7 @@ impl<'a> Mdl<'a> {
         let mut triangles = Vec::new();
         for triangle in 0..numtris {
             let facesfront = cursor.int()?;
-            let mut vertindex = [0_usize; 3];
+            let mut vertindex = [0_usize; TRIANGLE_CORNERS];
             for vertex in &mut vertindex {
                 *vertex = usize::try_from(cursor.int()?)
                     .ok()

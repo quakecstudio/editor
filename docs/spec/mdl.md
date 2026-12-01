@@ -79,7 +79,9 @@ and a `trivertx_t` is four unsigned bytes.
 - **MDL-1.10** A reader that measures a model against engines' limits (BUDGET-4) may leave out
   the two checks of MDL-1.4 that are id's limits rather than the file's shape: `skinheight`
   over 480 and `numverts` over 2000. Every other check of MDL-1 to MDL-5 stays, so a model so
-  read is whole, and another engine's bounds (ENGT-5.13) decide whether it loads there.
+  read is whole, and another engine's bounds (ENGT-5.13) decide whether it loads there. A count
+  so let past id's is never allocated before the file holds it: a `numverts` the file has no
+  texture coordinates for fails on the bytes it lacks.
 
 ### Constants
 

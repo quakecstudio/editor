@@ -17694,7 +17694,7 @@ pub(crate) const QUAKESPASM_MODEL_LIMITS: &[ModelLimitFact] = &[
         path: "Quake/gl_model.h",
     },
     ModelLimitFact {
-        limit: ModelLimit::Frames,
+        limit: ModelLimit::Poses,
         most: 1024,
         past: Past::Refused,
         source: "quakespasm",
@@ -17835,7 +17835,7 @@ pub(crate) const IRONWAIL_MODEL_LIMITS: &[ModelLimitFact] = &[
         path: "Quake/gl_model.h",
     },
     ModelLimitFact {
-        limit: ModelLimit::Frames,
+        limit: ModelLimit::Poses,
         most: 1024,
         past: Past::Refused,
         source: "ironwail",
@@ -17976,7 +17976,7 @@ pub(crate) const VKQUAKE_MODEL_LIMITS: &[ModelLimitFact] = &[
         path: "Quake/gl_model.h",
     },
     ModelLimitFact {
-        limit: ModelLimit::Frames,
+        limit: ModelLimit::Poses,
         most: 2048,
         past: Past::Refused,
         source: "vkquake",

@@ -25,8 +25,8 @@ use qs_wad::texture::{Palette, PaletteIndex, WAD_FULLBRIGHT_FIRST};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model_budget::{ModelBudget, ModelBudgetCommand};
 use crate::HasWorkbench;
+use crate::model_budget::{ModelBudget, ModelBudgetCommand};
 
 /// The id of `model.inspect`.
 pub(crate) const MODEL_INSPECT: &str = "model.inspect";
@@ -1435,6 +1435,9 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
         };
         let model = mesh.model(&skin).map_err(ModelError::Mesh)?;
         let bytes = model.to_bytes().map_err(ModelError::Unwritable)?;
+        // BUDGET-4.4: the budget of the bytes to be written, made before the write so that
+        // nothing after it can fail.
+        let budget = context.workbench().model_budget_of(&bytes, &params.path)?;
         let wrote = |error| ModelError::Write {
             path: params.path.clone(),
             error,
@@ -1450,8 +1453,6 @@ impl<C: HasWorkbench + HasMap + 'static> Command<C> for ModelImport {
             Err(error) => return Err(wrote(error)),
         };
         std::io::Write::write_all(&mut made, &bytes).map_err(wrote)?;
-        // BUDGET-4.4: the budget of the model as written.
-        let budget = context.workbench().model_budget(&params.path)?;
         Ok(Outcome::outside_history(ModelImported {
             path: params.path,
             vertices: model.stverts.len(),

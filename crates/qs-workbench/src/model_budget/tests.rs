@@ -156,8 +156,8 @@ fn line_of(engine: &EngineModelBudget, limit: ModelLimit) -> ModelBudgetLine {
         .unwrap()
 }
 
-// spec BUDGET-4.2: a model uses its header's vertices, triangles, skins and skin height, and a
-// frame for each pose, each frame of a frame group one
+// spec BUDGET-4.2: a model uses its header's vertices, triangles, frames, skins and skin height,
+// and a pose for each single frame and each frame of a frame group
 #[test]
 fn a_model_uses_its_counts_and_its_poses() {
     let spec = ModelSpec {
@@ -177,7 +177,8 @@ fn a_model_uses_its_counts_and_its_poses() {
         [
             (ModelLimit::Vertices, 7),
             (ModelLimit::Triangles, 5),
-            (ModelLimit::Frames, 5),
+            (ModelLimit::Frames, 3),
+            (ModelLimit::Poses, 5),
             (ModelLimit::Skins, 2),
             (ModelLimit::SkinHeight, 6),
         ]
@@ -196,7 +197,7 @@ fn using(limit: ModelLimit, n: usize) -> ModelSpec {
             triangles: n,
             ..base
         },
-        ModelLimit::Frames => ModelSpec { frames: n, ..base },
+        ModelLimit::Frames | ModelLimit::Poses => ModelSpec { frames: n, ..base },
         ModelLimit::Skins => ModelSpec { skins: n, ..base },
         ModelLimit::SkinHeight => ModelSpec {
             skin_height: n,
@@ -207,14 +208,14 @@ fn using(limit: ModelLimit, n: usize) -> ModelSpec {
 
 // spec BUDGET-4.1: each of id's model limits, one below its bound and at it, stands near, and
 // one above it past; a small use stands within
-// spec ENGT-5.11: id's are 1024 vertices and 32 skins, refused, 2048 triangles and 256 frames,
+// spec ENGT-5.11: id's are 1024 vertices and 32 skins, refused, 2048 triangles and 256 poses,
 // undefined, and 480 texels of skin height, refused
 #[test]
 fn each_of_ids_model_limits_at_below_and_above() {
     for (limit, most, past) in [
         (ModelLimit::Vertices, 1024, Past::Refused),
         (ModelLimit::Triangles, 2048, Past::Undefined),
-        (ModelLimit::Frames, 256, Past::Undefined),
+        (ModelLimit::Poses, 256, Past::Undefined),
         (ModelLimit::Skins, 32, Past::Refused),
         (ModelLimit::SkinHeight, 480, Past::Refused),
     ] {
@@ -233,7 +234,7 @@ fn each_of_ids_model_limits_at_below_and_above() {
 }
 
 // spec BUDGET-4.1: the target engine's bound, at, below and above, as id's are
-// spec ENGT-5.13: QuakeSpasm takes 1024 frames, refusing more
+// spec ENGT-5.13: QuakeSpasm takes 1024 poses, refusing more
 #[test]
 fn the_target_engines_bound_at_below_and_above() {
     for (used, standing) in [
@@ -241,7 +242,7 @@ fn the_target_engines_bound_at_below_and_above() {
         (1024, Standing::Near),
         (1025, Standing::Past),
     ] {
-        let line = using(ModelLimit::Frames, used).line(Engine::QuakeSpasm, ModelLimit::Frames);
+        let line = using(ModelLimit::Poses, used).line(Engine::QuakeSpasm, ModelLimit::Poses);
         assert_eq!(bound(&line), (1024, Past::Refused));
         assert_eq!(line.standing, standing, "{used}");
     }
@@ -278,8 +279,8 @@ fn a_model_of_2200_vertices_is_within_quakespasm_and_past_id() {
              commits before its tag"
                 .to_owned(),
             format!(
-                "2200 vertices is past {id_name}'s limit of 1024, read at id's source: the model \
-                 does not load"
+                "2200 vertices is past {id_name}'s limit of 1024, read at id's source: {id_name} \
+                 refuses it"
             ),
         ]
     );
@@ -297,13 +298,23 @@ fn an_issue_says_what_the_engine_does_past_the_bound() {
         Engine::Ironwail,
     );
     assert_eq!(warned.len(), 1, "{warned:?}");
-    assert!(warned[0].ends_with("it loads with a warning"), "{warned:?}");
+    assert!(
+        warned[0].ends_with(
+            "Ironwail loads it, with a warning only under `developer` (or Ironwail's `map_checks`)"
+        ),
+        "{warned:?}"
+    );
     assert!(
         warned[0].contains("Ironwail v0.8.2 and six commits after it"),
         "{warned:?}"
     );
     let undefined = issues(using(ModelLimit::Triangles, 2049), Engine::Vanilla);
-    assert!(undefined[0].ends_with("is undefined"), "{undefined:?}");
+    assert!(
+        undefined[0].ends_with("which is undefined"),
+        "{undefined:?}"
+    );
+    let refused = issues(using(ModelLimit::Skins, 33), Engine::Vanilla);
+    assert!(refused[0].ends_with("refuses it"), "{refused:?}");
     assert!(issues(ModelSpec::default(), Engine::Vanilla).is_empty());
 }
 
@@ -337,7 +348,26 @@ fn the_lines_are_worst_first() {
         .iter()
         .map(|line| line.limit)
         .collect();
-    assert_eq!(order[..2], [ModelLimit::Skins, ModelLimit::Frames]);
+    assert_eq!(order[..2], [ModelLimit::Skins, ModelLimit::Poses]);
+    // id sets no bound on frames: within with no share, after every line with one.
+    assert_eq!(order.last(), Some(&ModelLimit::Frames));
+}
+
+// spec BUDGET-4.2: DarkPlaces is held to the header's frames, a group counting once, and the
+// QuakeSpasm lineage to the poses
+#[test]
+fn frames_and_poses_are_each_engines_own() {
+    let grouped = ModelSpec {
+        frames: 1,
+        group: 4,
+        ..ModelSpec::default()
+    };
+    let dp = grouped.line(Engine::DarkPlaces, ModelLimit::Frames);
+    assert_eq!((dp.used, bound(&dp)), (2, (65535, Past::Refused)));
+    let dp_poses = grouped.line(Engine::DarkPlaces, ModelLimit::Poses);
+    assert_eq!((dp_poses.used, dp_poses.bound), (5, LineBound::Unlimited));
+    let qs = grouped.line(Engine::QuakeSpasm, ModelLimit::Poses);
+    assert_eq!((qs.used, bound(&qs)), (5, (1024, Past::Refused)));
 }
 
 // spec BUDGET-4.1: through the workbench, a file that cannot be read or is no alias model is an

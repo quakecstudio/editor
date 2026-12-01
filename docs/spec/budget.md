@@ -117,13 +117,15 @@ compile.
   the share and the standing, as BUDGET-1.3 gives them, the lines in BUDGET-1.4's order, the
   limits' own order among lines of one standing and share. A file that cannot be read, or is
   no alias model (MDL), is an error.
-- **BUDGET-4.2** A model uses its header's `numverts` vertices, `numtris` triangles, `numskins`
-  skins and `skinheight` texels of skin height, and a frame for each pose: one for a single
-  frame and one for each frame of a frame group (ENGT-5.10).
+- **BUDGET-4.2** A model uses its header's `numverts` vertices, `numtris` triangles,
+  `numframes` frames, `numskins` skins and `skinheight` texels of skin height, and a pose for
+  each single frame and each frame of a frame group (ENGT-5.10).
 - **BUDGET-4.3** Each line past its bound is an issue saying what the model uses, the limit,
   the engine's bound, the release it was read at (`id's source` for id's) and what the engine
-  does: the model does not load (refused), it loads with a warning (warned), or what the
-  engine does then is undefined; each near its bound an issue saying the share as a whole
-  percentage. The target engine's issues come before id's.
+  does, as BUDGET-3.1 words it for a map, but for warned: `<Engine> loads it, with a warning
+  only under `developer` (or Ironwail's `map_checks`)`, since the engines' model warnings are
+  `Con_DWarning`, printed under `developer`, and Ironwail's under `developer` or `map_checks`
+  (ENGT-5.13). Each line near its bound is an issue saying the share as a whole percentage.
+  The target engine's issues come before id's.
 - **BUDGET-4.4** `model.import` answers the budget of the model it wrote, as `model.budget`
   answers it for the model's path.
