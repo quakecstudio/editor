@@ -12,9 +12,11 @@ use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
 
 /// The engine-style options, each written with one dash as the engines and ADR-0008 write
 /// them; clap reads them with two.
-const ENGINE_OPTIONS: [&str; 6] = [
+const ENGINE_OPTIONS: [&str; 8] = [
     "-basedir",
     "-game",
+    "-rogue",
+    "-hipnotic",
     "-kpf",
     "-bridge",
     "-protocol",
@@ -324,20 +326,6 @@ impl Args {
             .map_or_else(String::new, |skill| format!(" {}", skill.skill().level()));
         (0..self.bots).map(|_| format!("addbot{skill}\n")).collect()
     }
-
-    /// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
-    /// GOG's `gamea.cue` for Scourge of Armagon (`-hipnotic`), `gamed.cue` for Dissolution of
-    /// Eternity (`-rogue`), else `game.cue`, Quake's own.
-    pub(crate) fn cd_sheet(&self) -> &'static str {
-        let named = |pack: &str| self.game.iter().any(|game| game.eq_ignore_ascii_case(pack));
-        if self.hipnotic || named("hipnotic") {
-            "gamea.cue"
-        } else if self.rogue || named("rogue") {
-            "gamed.cue"
-        } else {
-            "game.cue"
-        }
-    }
 }
 
 /// `-game`'s value, a single directory name: "gamedir should be a single directory name, not
@@ -354,17 +342,20 @@ fn single_name(text: &str) -> Result<String, Error> {
 }
 
 /// `args` with each of [`ENGINE_OPTIONS`] given its second dash, so clap reads it; every
-/// other word is as it was.
+/// other word, and every word after `--`, is as it was.
 pub(crate) fn engine_style(args: impl IntoIterator<Item = String>) -> Vec<String> {
-    args.into_iter()
-        .map(|arg| {
-            if ENGINE_OPTIONS.contains(&arg.as_str()) {
-                format!("-{arg}")
-            } else {
-                arg
-            }
-        })
-        .collect()
+    let mut passed_on = false;
+    let mut out = Vec::new();
+    for arg in args {
+        if passed_on || !ENGINE_OPTIONS.contains(&arg.as_str()) {
+            // The words after `--` go to the game filesystem as they were written.
+            passed_on |= arg == "--";
+            out.push(arg);
+        } else {
+            out.push(format!("-{arg}"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -911,10 +911,12 @@ fn the_client_data_is_read() {
     );
     assert_eq!(client.idealpitch(), 0.0);
     assert_eq!(client.stats()[stat::ARMOR], 0);
-    let mut pack = Client::new(Game::MissionPack);
-    frame(&mut pack, 0.0, &[serverinfo(&MODELS, &[])]);
-    frame(&mut pack, 0.0, &[bytes]);
-    assert_eq!(pack.stats()[stat::ACTIVEWEAPON], 8, "1 << byte");
+    for game in [Game::Hipnotic, Game::Rogue, Game::HipnoticRogue] {
+        let mut pack = Client::new(game);
+        frame(&mut pack, 0.0, &[serverinfo(&MODELS, &[])]);
+        frame(&mut pack, 0.0, std::slice::from_ref(&bytes));
+        assert_eq!(pack.stats()[stat::ACTIVEWEAPON], 8, "1 << byte in {game:?}");
+    }
 }
 
 // spec CLIENT-4.1: a sound's flags, volume, attenuation, entity and channel, index and
@@ -2553,6 +2555,8 @@ fn hud_input<'a>(
         completed_time: 0.0,
         showscores: Scores::Hidden,
         lines: 48,
+        game: Game::Standard,
+        teamplay: 0.0,
     }
 }
 

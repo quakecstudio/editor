@@ -357,6 +357,25 @@ pub(crate) fn map_mesh(
     Ok((builder.finish(), instances))
 }
 
+/// The mission packs' CDs in GOG's release, by the game directory that plays each (SND-6.5),
+/// Scourge of Armagon's first.
+const CD_SHEETS: [(&str, &str); 2] = [("hipnotic", "gamea.cue"), ("rogue", "gamed.cue")];
+
+/// The cue sheet in the game root whose CD the game's music plays from (SND-6.4, SND-6.5):
+/// GOG's `gamea.cue` for Scourge of Armagon when a game directory (FS-1.13) is `hipnotic`,
+/// `gamed.cue` for Dissolution of Eternity when one is `rogue`, without case, else
+/// `game.cue`, Quake's own.
+fn cd_sheet<S: AsRef<str>>(game_names: &[S]) -> &'static str {
+    CD_SHEETS
+        .iter()
+        .find(|(dir, _)| {
+            game_names
+                .iter()
+                .any(|name| name.as_ref().eq_ignore_ascii_case(dir))
+        })
+        .map_or("game.cue", |&(_, sheet)| sheet)
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -693,6 +712,9 @@ impl Args {
         let failed = |error: WorldError| Error::Load(load_failure(&progs, &lines, &error));
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
+        // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
+        let played = qs_client::Game::for_game_dirs(vfs.game_names());
+        world.set_game(played.server());
         // WORLD-9.6, WORLD-9.7: a level started from a debugged one spawns watched by its
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.
         let held = match watched {
@@ -733,7 +755,7 @@ impl Args {
             None => game.announce("progs.dat", &map),
         }
         // The client reads the serverinfo and the spawn messages the connection wrote.
-        let mut client = Client::new(qs_client::Game::Standard);
+        let mut client = Client::new(played);
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut describer = Describer { read: reader()? };
@@ -773,7 +795,7 @@ impl Args {
                 .clone()
                 .or_else(|| {
                     let base = self.basedir.clone().unwrap_or_else(|| PathBuf::from("."));
-                    Some(base.join(self.cd_sheet())).filter(|cue| cue.is_file())
+                    Some(base.join(cd_sheet(vfs.game_names()))).filter(|cue| cue.is_file())
                 })
                 .and_then(|cue| CdImage::open(&cue)),
         };

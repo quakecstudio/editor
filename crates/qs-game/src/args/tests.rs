@@ -64,6 +64,16 @@ fn the_game_filesystem_gets_the_engine_options() {
     );
     assert!(parse(&[]).unwrap().engine().is_empty());
     assert_eq!(parse(&["--hipnotic"]).unwrap().engine(), ["-hipnotic"]);
+    // The mission packs' options take one dash too, as the engines write them.
+    assert_eq!(parse(&["-hipnotic"]).unwrap().engine(), ["-hipnotic"]);
+    assert_eq!(parse(&["-rogue", "e1m1"]).unwrap().engine(), ["-rogue"]);
+    // The words after `--` reach the filesystem as written, an engine option's one dash kept.
+    let passed = parse(&["--", "-game", "rogue", "-hipnotic", "--", "-basedir"]).unwrap();
+    assert_eq!(
+        passed.engine(),
+        ["-game", "rogue", "-hipnotic", "--", "-basedir"]
+    );
+    assert!(passed.game.is_empty() && !passed.hipnotic);
 }
 
 // spec FS-1.11: -game given more than once reaches the game filesystem each time, in order
@@ -76,28 +86,6 @@ fn every_game_option_reaches_the_game_filesystem() {
         ["-basedir", "/g", "-game", "mg3", "-game", "mymod"]
     );
     assert!(parse(&["-game", "mg3", "-game", "a/b"]).is_err());
-}
-
-// spec SND-6.5: GOG's gamea.cue is Scourge of Armagon's CD and gamed.cue Dissolution of
-// Eternity's, by the engine's switch or the game's directory; any other game plays game.cue
-#[test]
-fn each_mission_pack_plays_its_own_cd() {
-    assert_eq!(parse(&["--hipnotic"]).unwrap().cd_sheet(), "gamea.cue");
-    assert_eq!(
-        parse(&["-game", "hipnotic"]).unwrap().cd_sheet(),
-        "gamea.cue"
-    );
-    assert_eq!(parse(&["--rogue"]).unwrap().cd_sheet(), "gamed.cue");
-    assert_eq!(parse(&["-game", "Rogue"]).unwrap().cd_sheet(), "gamed.cue");
-    assert_eq!(parse(&[]).unwrap().cd_sheet(), "game.cue");
-    assert_eq!(parse(&["-game", "mymod"]).unwrap().cd_sheet(), "game.cue");
-    // A mod over a mission pack plays the pack's CD.
-    assert_eq!(
-        parse(&["-game", "hipnotic", "-game", "mymod"])
-            .unwrap()
-            .cd_sheet(),
-        "gamea.cue"
-    );
 }
 
 // spec NET-6.11: --protocol, or -protocol, is the host's first sv_protocol, 666 when not given

@@ -6,7 +6,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_CheckParm, COM_FileExtension, COM_InitFilesystem, COM_AddGameDirectory, COM_FindFile, COM_LoadFile, COM_CheckRegistered
-// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_InitFilesystem
+// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_InitFilesystem, COM_AddGameDirectory
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/wad.c, W_LoadWadFile
 
 //! The game filesystem: the search path of game directories and PAK archives id's engine
@@ -297,6 +297,8 @@ pub struct Vfs<H> {
     basedir: PathBuf,
     elements: Vec<Element>,
     game_dir: String,
+    /// The name of every game directory added, the base's `id1` first (FS-1.13).
+    game_names: Vec<String>,
     modified: bool,
     proghack: bool,
     registered: bool,
@@ -347,6 +349,7 @@ impl<H: HostFs> Vfs<H> {
             host,
             elements: Vec::new(),
             game_dir: String::new(),
+            game_names: Vec::new(),
             basedir: PathBuf::new(),
             modified: false,
             proghack: false,
@@ -432,6 +435,7 @@ impl<H: HostFs> Vfs<H> {
         };
         let resolved = directory.host_path(&self.host);
         self.game_dir.clone_from(&name);
+        self.game_names.push(game.to_owned());
         self.elements.insert(0, Element::Directory(directory));
         let Some(resolved) = resolved else {
             return Ok(());
@@ -519,6 +523,14 @@ impl<H: HostFs> Vfs<H> {
     #[must_use]
     pub fn game_dir(&self) -> &str {
         &self.game_dir
+    }
+
+    /// The game directories added after the base's `id1`, by name as the command line gave
+    /// them, in the order they were added: Ironwail's `com_gamenames` (FS-1.13), whose
+    /// `COM_AddGameDirectory` reads each to turn the mission packs' flags on (CLIENT-3.4).
+    #[must_use]
+    pub fn game_names(&self) -> &[String] {
+        self.game_names.get(1..).unwrap_or_default()
     }
 
     /// Whether the game is marked as modified, id's `com_modified` (FS-1.8, FS-2.6, PAK-4.2).

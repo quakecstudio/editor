@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
@@ -10,6 +11,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_tent.c, CL_InitTEnts, CL_ParseBeam, CL_ParseTEnt, CL_NewTempEntity, CL_UpdateTEnts
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
+// Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
 
 //! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
 //! server's messages read into the entity slots, the client data and the sounds; the
@@ -41,6 +43,7 @@ use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, Scen
 use crate::view::{
     AXES, Contents, FULL_TURN, Footing, HALF_TURN, Refdef, ViewInput, ViewSettings, ViewState,
 };
+use qs_sim::GameKind;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -576,7 +579,7 @@ pub enum Event {
     SellScreen,
 }
 
-/// What is drawn over the view this frame (HUD-1 to HUD-3).
+/// What is drawn over the view this frame (HUD-1 to HUD-5).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
@@ -627,15 +630,91 @@ struct Beam {
     end: [f32; 3],
 }
 
-/// The game type (CLIENT-3.2): standard Quake, or Rogue and Hipnotic, which send the
-/// active weapon as a bit index.
+/// The game the client plays (CLIENT-3.2, CLIENT-3.4): standard Quake, or either mission pack
+/// or both, id's `standard_quake`, `hipnotic` and `rogue`. A mission pack's server sends the
+/// active weapon as a bit number, and its status bar has its own branches (HUD-4, HUD-5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Game {
-    /// `standard_quake`.
+    /// `standard_quake`: neither mission pack.
     #[default]
     Standard,
-    /// `-rogue` or `-hipnotic`.
-    MissionPack,
+    /// `hipnotic` alone.
+    Hipnotic,
+    /// `rogue` alone.
+    Rogue,
+    /// `hipnotic` and `rogue` both, as `-hipnotic -rogue` sets them: each pack's branches run.
+    HipnoticRogue,
+}
+
+/// One of the two mission packs, which id's engine turns on with a flag of its own
+/// (CLIENT-3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionPack {
+    /// Hipnotic's *Scourge of Armagon*, `-hipnotic`.
+    Hipnotic,
+    /// Rogue's *Dissolution of Eternity*, `-rogue`.
+    Rogue,
+}
+
+/// The game directories that turn a mission pack's flag on, Ironwail's `COM_AddGameDirectory`
+/// (CLIENT-3.4): "quakespasm enables mission pack flags automatically, so e.g. -game rogue
+/// works without breaking the hud".
+const MISSION_PACK_DIRS: [(&str, MissionPack); 3] = [
+    ("rogue", MissionPack::Rogue),
+    ("hipnotic", MissionPack::Hipnotic),
+    ("quoth", MissionPack::Hipnotic),
+];
+
+impl Game {
+    /// The game of a filesystem whose game directories after `id1` are `names` (FS-1.13): each
+    /// named `hipnotic` or `quoth` turns Hipnotic's flag on and each named `rogue` Rogue's, in
+    /// any letter case; any other name neither. `-hipnotic` and `-rogue` add their directories,
+    /// so their flags come with them. Ironwail's `COM_AddGameDirectory`; implements CLIENT-3.4.
+    #[must_use]
+    pub fn for_game_dirs<S: AsRef<str>>(names: &[S]) -> Self {
+        let mut game = Self::Standard;
+        for name in names {
+            let pack = MISSION_PACK_DIRS
+                .iter()
+                .find(|(dir, _)| name.as_ref().eq_ignore_ascii_case(dir));
+            if let Some(&(_, pack)) = pack {
+                game = game.with(pack);
+            }
+        }
+        game
+    }
+
+    /// This game with `pack` turned on as well, as setting its flag does (CLIENT-3.4).
+    #[must_use]
+    pub const fn with(self, pack: MissionPack) -> Self {
+        match (self, pack) {
+            (Self::Standard | Self::Hipnotic, MissionPack::Hipnotic) => Self::Hipnotic,
+            (Self::Standard | Self::Rogue, MissionPack::Rogue) => Self::Rogue,
+            (Self::Rogue | Self::HipnoticRogue, MissionPack::Hipnotic)
+            | (Self::Hipnotic | Self::HipnoticRogue, MissionPack::Rogue) => Self::HipnoticRogue,
+        }
+    }
+
+    /// Whether `pack`'s flag is set (HUD-4, HUD-5).
+    #[must_use]
+    pub const fn has(self, pack: MissionPack) -> bool {
+        match (self, pack) {
+            (Self::Hipnotic | Self::HipnoticRogue, MissionPack::Hipnotic)
+            | (Self::Rogue | Self::HipnoticRogue, MissionPack::Rogue) => true,
+            (Self::Standard | Self::Rogue, MissionPack::Hipnotic)
+            | (Self::Standard | Self::Hipnotic, MissionPack::Rogue) => false,
+        }
+    }
+
+    /// How the server of this game sends the weapon (NET-4.4): as item bits in standard Quake,
+    /// as a bit number with either pack, since both clear `standard_quake`.
+    #[must_use]
+    pub const fn server(self) -> GameKind {
+        match self {
+            Self::Standard => GameKind::Standard,
+            Self::Hipnotic | Self::Rogue | Self::HipnoticRogue => GameKind::MissionPack,
+        }
+    }
 }
 
 /// Whether the client interpolates animation and stepping moves (CLIENT-7): the FitzQuake
@@ -727,6 +806,8 @@ pub struct Client {
     showscores: Scores,
     /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
     bar_lines: i32,
+    /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
+    teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
     protocol: Protocol,
 }
@@ -799,6 +880,7 @@ impl Client {
             screen: DEFAULT_SCREEN,
             showscores: Scores::Hidden,
             bar_lines: HUD_DEFAULT_LINES,
+            teamplay: 0.0,
         }
     }
 
@@ -811,6 +893,7 @@ impl Client {
         let gravity = self.gravity;
         let screen = self.screen;
         let bar_lines = self.bar_lines;
+        let teamplay = self.teamplay;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -825,7 +908,14 @@ impl Client {
         self.gravity = gravity;
         self.screen = screen;
         self.bar_lines = bar_lines;
+        self.teamplay = teamplay;
         self.particles.clear();
+    }
+
+    /// The game it plays (CLIENT-3.4), which a client made for the same server takes.
+    #[must_use]
+    pub const fn game(&self) -> Game {
+        self.game
     }
 
     /// Changes the interpolation settings.
@@ -880,7 +970,13 @@ impl Client {
         self.bar_lines = lines;
     }
 
-    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-3).
+    /// The server's `teamplay` setting, which id's status bar reads from the server's
+    /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
+    pub const fn set_teamplay(&mut self, teamplay: f32) {
+        self.teamplay = teamplay;
+    }
+
+    /// The status bar, the overlays and the centre print for this frame (HUD-1 to HUD-5).
     #[must_use]
     pub fn hud(&self) -> Hud {
         let input = HudInput {
@@ -898,6 +994,8 @@ impl Client {
             completed_time: self.completed_time,
             showscores: self.showscores,
             lines: self.bar_lines,
+            game: self.game,
+            teamplay: self.teamplay,
         };
         let (bar, overlay) = if self.intermission == 0 {
             (input.status_bar(self.screen.1), Vec::new())
@@ -1832,9 +1930,9 @@ impl Client {
             }
         }
         let weapon = r.byte();
-        self.stats[stat::ACTIVEWEAPON] = match self.game {
-            Game::Standard => weapon,
-            Game::MissionPack => 1_i32.wrapping_shl(u32::try_from(weapon).unwrap_or(0)),
+        self.stats[stat::ACTIVEWEAPON] = match self.game.server() {
+            GameKind::Standard => weapon,
+            GameKind::MissionPack => 1_i32.wrapping_shl(u32::try_from(weapon).unwrap_or(0)),
         };
         // CLIENT-9.6: FitzQuake's high bytes, then the weapon's alpha.
         for (bit, slot) in [

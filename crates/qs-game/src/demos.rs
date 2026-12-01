@@ -503,7 +503,7 @@ impl Demos {
         let stage = self.playing.as_ref().map(|playing| playing.stage);
         match (stage, level) {
             (Some(Stage::Loading), Level::Loaded(client)) => {
-                *client = Client::new(qs_client::Game::Standard);
+                *client = Client::new(client.game());
                 if let Some(playing) = self.playing.as_mut() {
                     playing.stage = Stage::Playing;
                 }

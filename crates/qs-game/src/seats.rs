@@ -113,11 +113,11 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// A client for `player`, which has read nothing yet.
-    pub(crate) fn new(player: LocalPlayer) -> Self {
+    /// A client of `game` for `player`, which has read nothing yet.
+    pub(crate) fn new(player: LocalPlayer, game: qs_client::Game) -> Self {
         Self {
             player,
-            client: Client::new(qs_client::Game::Standard),
+            client: Client::new(game),
         }
     }
 

@@ -13,13 +13,14 @@ them (NET), so the client knows exactly what id's client knows.
   (`docs/audits/boundaries-and-conv-17.md`): the host does not call every part of the port yet.
 - **Spec sections:** CLIENT-1 to CLIENT-10 of [`client.md`](../../docs/spec/engine/client.md),
   PART-1 to PART-3 of [`particles.md`](../../docs/spec/engine/particles.md) and VIEW-1 to
-  VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), and the rerelease's
+  VIEW-4 of [`view.md`](../../docs/spec/engine/view.md), HUD-1 to HUD-5 of
+  [`hud.md`](../../docs/spec/engine/hud.md) (the status bar, Hipnotic's and Rogue's among it), and the rerelease's
   `svc_localsound` and `svc_achievement` (RRE-2.2, RRE-2.3, RRE-2.5) and its wrapped centre
   prints (RRE-5.2 to RRE-5.4, `word_wrap`); CON-1 to CON-5 of
   [`console.md`](../../docs/spec/engine/console.md) and MENU-1 to MENU-5 of
   [`menu.md`](../../docs/spec/engine/menu.md).
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
-  `WinQuake/cl_main.c`, `cl_parse.c`, `cl_tent.c`, `r_part.c`, `view.c` and `common.c`
+  `WinQuake/cl_main.c`, `cl_parse.c`, `cl_tent.c`, `r_part.c`, `view.c`, `sbar.c`, `screen.c` and `common.c`
   (the readers), `console.c`, `keys.c` and `menu.c`, and `gl_rlight.c` (`R_LightPoint`,
   REND-4.10: the light at a point of a lit map, here so the layers below the renderer can
   say how dark a place is); and sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`:
@@ -29,8 +30,10 @@ them (NET), so the client knows exactly what id's client knows.
 
 ## Public shape
 
-- `Client::new(game)`: a client with nothing connected; `Game::MissionPack` for `-rogue` and
-  `-hipnotic` (CLIENT-3.2).
+- `Client::new(game)`: a client with nothing connected; `Game::Hipnotic`, `Game::Rogue` or
+  `Game::HipnoticRogue` for the mission packs' flags (CLIENT-3.2, CLIENT-3.4), built with
+  `Game::for_game_dirs` from the filesystem's game directories or `Game::with(MissionPack)`. `Client::set_teamplay` gives it the server's `teamplay` for
+  Rogue's team colours (HUD-5.4).
 - `Client::frame(frametime, packets, models, rand)`: `CL_ReadFromServer` and what follows it
   in a frame: the clock advances, each packet is read (CLIENT-1.4), the entities are relinked
   (CLIENT-5, CLIENT-7), the temporary entities built (CLIENT-6.4), the lights decayed, the
@@ -59,5 +62,5 @@ them (NET), so the client knows exactly what id's client knows.
 
 ## What it is not, yet
 
-The status bar, the scoreboards and the centre print (HUD) and the colormap translations
-(CLIENT-1.6) are the next steps of #240; the renderer draws the scene.
+The colormap translations (CLIENT-1.6) are the next step of #240; the renderer draws the
+scene.

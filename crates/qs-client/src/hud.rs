@@ -6,14 +6,14 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/screen.c, SCR_CenterPrint, SCR_DrawCenterString, SCR_CheckDrawCenterString
 
 //! The status bar, the scoreboards and the overlays, and the centre print
-//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-3), as a list of pictures, characters and fills
+//! (`docs/spec/engine/hud.md`, HUD-1 to HUD-5), as a list of pictures, characters and fills
 //! at the positions id draws them, for the renderer to put on the screen.
 //!
-//! Implements HUD-1 to HUD-3.
+//! Implements HUD-1 to HUD-5.
 
 use qc_vm::convert::{float_to_int, int_to_float};
 
-use crate::client::{Score, Scores, stat};
+use crate::client::{Game, MissionPack, Score, Scores, stat};
 use crate::console::ConsoleHold;
 use crate::word_wrap::com_word_wrap;
 
@@ -44,6 +44,7 @@ pub const RRE_CENTER_WRAP_COLUMNS: usize = 40;
 pub const HUD_GAME_DEATHMATCH: i32 = 1;
 
 const IT_SHOTGUN: i32 = 1;
+const IT_GRENADE_LAUNCHER: i32 = 16;
 const IT_SHELLS: i32 = 256;
 const IT_NAILS: i32 = 512;
 const IT_ROCKETS: i32 = 1024;
@@ -51,9 +52,72 @@ const IT_CELLS: i32 = 2048;
 const IT_ARMOR1: i32 = 8192;
 const IT_ARMOR2: i32 = 16384;
 const IT_ARMOR3: i32 = 32768;
+const IT_KEY1: i32 = 131_072;
+const IT_KEY2: i32 = 262_144;
 const IT_INVISIBILITY: i32 = 524_288;
 const IT_INVULNERABILITY: i32 = 1_048_576;
 const IT_QUAD: i32 = 4_194_304;
+
+/// Rogue's item bits, `quakedef.h`'s `RIT_` (HUD-5).
+const RIT_SHELLS: i32 = 128;
+const RIT_NAILS: i32 = 256;
+const RIT_ROCKETS: i32 = 512;
+const RIT_CELLS: i32 = 1024;
+const RIT_LAVA_NAILGUN: i32 = 4096;
+const RIT_ARMOR1: i32 = 8_388_608;
+const RIT_ARMOR2: i32 = 16_777_216;
+const RIT_ARMOR3: i32 = 33_554_432;
+const RIT_LAVA_NAILS: i32 = 67_108_864;
+const RIT_PLASMA_AMMO: i32 = 134_217_728;
+const RIT_MULTI_ROCKETS: i32 = 268_435_456;
+/// Rogue's powered-up weapons, `RIT_LAVA_NAILGUN << i`, and their pictures (HUD-5.1).
+const ROGUE_WEAPONS: [&str; 5] = ["r_lava", "r_superlava", "r_gren", "r_multirock", "r_plasma"];
+/// The slot of Rogue's first powered-up weapon in the inventory (HUD-5.1).
+const ROGUE_WEAPON_FIRST_SLOT: i32 = 2;
+/// Rogue's items, bits 29 and 30, in place of the sigils (HUD-5.2).
+const ROGUE_ITEM_FIRST_BIT: u32 = 29;
+const ROGUE_ITEMS: [&str; 2] = ["r_shield1", "r_agrav1"];
+/// Rogue's team modes, `teamplay` above 3 and below 7 (HUD-5.4).
+const ROGUE_TEAMS_ABOVE: f32 = 3.0;
+const ROGUE_TEAMS_BELOW: f32 = 7.0;
+/// Rogue's team colours over the face: their left edge, rows, size and the frags' columns
+/// (HUD-5.4).
+const TEAM_FILL_X: i32 = 113;
+const TEAM_TOP_Y: i32 = 3;
+const TEAM_BOTTOM_Y: i32 = 12;
+const TEAM_FILL_WIDTH: i32 = 22;
+const TEAM_FILL_HEIGHT: i32 = 9;
+const TEAM_FRAGS_X: [i32; THREE_COLUMNS] = [109, 116, 123];
+/// The colour row `Sbar_ColorForMap` gives a shirt of row 0, whose frags are drawn in the
+/// small yellow digits (HUD-5.4).
+const TEAM_PLAIN_TOP: i32 = color_for_map(0);
+
+/// Hipnotic's weapons, `hipweapons`: the laser cannon, Mjolnir, the grenade launcher and the
+/// proximity gun's bits (HUD-4.2).
+const HIPNOTIC_WEAPON_BITS: [u32; 4] = [23, 7, 4, 16];
+/// `hipweapons`' grenade launcher and proximity gun, which share the grenade launcher's slot
+/// (HUD-4.3).
+const HIPNOTIC_GRENADE: usize = 2;
+const HIPNOTIC_PROXIMITY: usize = 3;
+/// `HIT_PROXIMITY_GUN` (HUD-4.3).
+const HIT_PROXIMITY_GUN: i32 = 65_536;
+/// Hipnotic's weapon pictures, `hsb_weapons`' columns (HUD-4.2, HUD-4.3).
+const HIPNOTIC_WEAPONS: [&str; 5] = ["laser", "mjolnir", "gren_prox", "prox_gren", "prox"];
+/// The column of `hsb_weapons` drawn for the proximity gun with no grenade launcher (HUD-4.3).
+const HIPNOTIC_PROXIMITY_ALONE: usize = 4;
+/// Where the laser cannon and Mjolnir are drawn from, and the grenade launcher's slot
+/// (HUD-4.2, HUD-4.3).
+const HIPNOTIC_WEAPONS_X: i32 = 176;
+const GRENADE_SLOT_X: i32 = 96;
+/// Hipnotic's items, bits 24 and 25 (HUD-4.4).
+const HIPNOTIC_ITEM_FIRST_BIT: u32 = 24;
+const HIPNOTIC_ITEMS: [&str; 2] = ["sb_wsuit", "sb_eshld"];
+/// Hipnotic's keys on the bar (HUD-4.1).
+const HIPNOTIC_KEYS_X: i32 = 209;
+const HIPNOTIC_KEY1_Y: i32 = 3;
+const HIPNOTIC_KEY2_Y: i32 = 12;
+/// Where both packs draw their two items (HUD-4.4, HUD-5.2).
+const PACK_ITEMS_X: i32 = 288;
 
 /// A console character's width and height in pixels.
 pub(crate) const CHAR_SIZE: i32 = 8;
@@ -316,6 +380,10 @@ pub struct HudInput<'a> {
     pub showscores: Scores,
     /// `sb_lines`: how many rows of the bar the view size leaves, 0, 24 or more.
     pub lines: i32,
+    /// The game, whose mission packs draw their own items (HUD-4, HUD-5).
+    pub game: Game,
+    /// The server's `teamplay`, for Rogue's team colours (HUD-5.4).
+    pub teamplay: f32,
 }
 
 /// `Sbar_itoa`: a number's decimal text, `-` first when negative.
@@ -467,6 +535,27 @@ impl HudInput<'_> {
             scoreboard(&mut out, self);
         } else if self.lines != 0 {
             pic(&mut out, Anchor::Bar, "sbar", 0, 0);
+            // HUD-4.1: Hipnotic's keys, on the bar.
+            if self.game.has(MissionPack::Hipnotic) {
+                if self.items & IT_KEY1 != 0 {
+                    pic(
+                        &mut out,
+                        Anchor::Bar,
+                        "sb_key1",
+                        HIPNOTIC_KEYS_X,
+                        HIPNOTIC_KEY1_Y,
+                    );
+                }
+                if self.items & IT_KEY2 != 0 {
+                    pic(
+                        &mut out,
+                        Anchor::Bar,
+                        "sb_key2",
+                        HIPNOTIC_KEYS_X,
+                        HIPNOTIC_KEY2_Y,
+                    );
+                }
+            }
             // HUD-1.2: armour.
             if self.items & IT_INVULNERABILITY != 0 {
                 number(
@@ -490,12 +579,18 @@ impl HudInput<'_> {
                     NUMBER_DIGITS,
                     NumberColor::warning(armor, HUD_LOW_ARMOR),
                 );
-                if self.items & IT_ARMOR3 != 0 {
-                    pic(&mut out, Anchor::Bar, "sb_armor3", 0, 0);
-                } else if self.items & IT_ARMOR2 != 0 {
-                    pic(&mut out, Anchor::Bar, "sb_armor2", 0, 0);
-                } else if self.items & IT_ARMOR1 != 0 {
-                    pic(&mut out, Anchor::Bar, "sb_armor1", 0, 0);
+                // HUD-5.3: Rogue's armour bits.
+                let armors = if self.game.has(MissionPack::Rogue) {
+                    [RIT_ARMOR3, RIT_ARMOR2, RIT_ARMOR1]
+                } else {
+                    [IT_ARMOR3, IT_ARMOR2, IT_ARMOR1]
+                };
+                let armor_pic = armors
+                    .into_iter()
+                    .zip(["sb_armor3", "sb_armor2", "sb_armor1"])
+                    .find(|(bit, _)| self.items & bit != 0);
+                if let Some((_, name)) = armor_pic {
+                    pic(&mut out, Anchor::Bar, name, 0, 0);
                 }
             }
             face(&mut out, self);
@@ -509,14 +604,27 @@ impl HudInput<'_> {
                 NUMBER_DIGITS,
                 NumberColor::warning(health, HUD_LOW_HEALTH),
             );
-            let ammo_pic = [
-                (IT_SHELLS, "sb_shells"),
-                (IT_NAILS, "sb_nails"),
-                (IT_ROCKETS, "sb_rocket"),
-                (IT_CELLS, "sb_cells"),
-            ]
-            .into_iter()
-            .find(|(bit, _)| self.items & bit != 0);
+            // HUD-5.3: Rogue's ammo bits and its three ammo pictures, the plasma's and the
+            // multi-rockets' as id pairs them.
+            let ammo_pics: &[(i32, &str)] = if self.game.has(MissionPack::Rogue) {
+                &[
+                    (RIT_SHELLS, "sb_shells"),
+                    (RIT_NAILS, "sb_nails"),
+                    (RIT_ROCKETS, "sb_rocket"),
+                    (RIT_CELLS, "sb_cells"),
+                    (RIT_LAVA_NAILS, "r_ammolava"),
+                    (RIT_PLASMA_AMMO, "r_ammomulti"),
+                    (RIT_MULTI_ROCKETS, "r_ammoplasma"),
+                ]
+            } else {
+                &[
+                    (IT_SHELLS, "sb_shells"),
+                    (IT_NAILS, "sb_nails"),
+                    (IT_ROCKETS, "sb_rocket"),
+                    (IT_CELLS, "sb_cells"),
+                ]
+            };
+            let ammo_pic = ammo_pics.iter().find(|(bit, _)| self.items & bit != 0);
             if let Some((_, name)) = ammo_pic {
                 pic(&mut out, Anchor::Bar, name, AMMO_PIC_X, 0);
             }
@@ -629,31 +737,86 @@ impl HudInput<'_> {
     }
 }
 
-/// `Sbar_DrawInventory` (HUD-1.4).
-fn inventory(out: &mut Vec<Placed>, input: &HudInput<'_>) {
-    pic(out, Anchor::Bar, "ibar", 0, INVENTORY_Y);
-    for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
-        let bit = IT_SHOTGUN << i;
-        if input.items & bit == 0 {
-            continue;
-        }
-        let gettime = input.item_gettime.get(i).copied().unwrap_or(0.0);
-        let mut flashon = float_to_int((input.time - gettime) * FLASH_RATE);
+impl HudInput<'_> {
+    /// `Sbar_DrawInventory`'s flash of the weapon at item bit `bit` (HUD-1.4): 0 for its
+    /// picture, 1 for the active weapon's, 2 to 6 for the frames after it was picked up.
+    fn flashon(&self, bit: u32) -> i32 {
+        let gettime = self
+            .item_gettime
+            .get(usize::try_from(bit).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(0.0);
+        let flashon = float_to_int((self.time - gettime) * FLASH_RATE);
         if flashon >= HUD_FLASH_FRAMES {
-            flashon = i32::from(input.stats[stat::ACTIVEWEAPON] == bit);
+            i32::from(self.stats[stat::ACTIVEWEAPON] == 1_i32.wrapping_shl(bit))
         } else {
-            flashon = flashon
+            flashon
                 .checked_rem(FLASH_CYCLE)
                 .unwrap_or(0)
-                .saturating_add(2);
+                .saturating_add(2)
         }
-        let name = match flashon {
-            0 => format!("inv_{weapon}"),
-            1 => format!("inv2_{weapon}"),
-            k => format!("inva{}_{weapon}", k.saturating_sub(1)),
-        };
-        let x = i32::try_from(i).unwrap_or(0).saturating_mul(WEAPON_SPACING);
-        pic(out, Anchor::Bar, &name, x, INVENTORY_ICONS_Y);
+    }
+}
+
+/// A weapon's picture in flash frame `flashon`, `sb_weapons[flashon]` and `hsb_weapons[flashon]`
+/// (HUD-1.4): `inv_`, `inv2_` or `inva1_` to `inva5_`.
+fn weapon_pic(flashon: i32, weapon: &str) -> String {
+    match flashon {
+        0 => format!("inv_{weapon}"),
+        1 => format!("inv2_{weapon}"),
+        k => format!("inva{}_{weapon}", k.saturating_sub(1)),
+    }
+}
+
+/// `18 + num[d] - '0'`: a character of `%3i` in the small yellow digits (HUD-1.4), C's int
+/// sum, so a `-` is character 15.
+const fn small_digit(c: u8) -> u8 {
+    SMALL_DIGITS.wrapping_add(c).wrapping_sub(b'0')
+}
+
+/// A picture of the inventory row at slot `i` of `spacing` pixels from `x`.
+fn row_pic(out: &mut Vec<Placed>, name: &str, x: i32, i: usize, spacing: i32) {
+    let x = x.saturating_add(i32::try_from(i).unwrap_or(0).saturating_mul(spacing));
+    pic(out, Anchor::Bar, name, x, INVENTORY_ICONS_Y);
+}
+
+/// `Sbar_DrawInventory` (HUD-1.4, HUD-4.2 to HUD-4.4, HUD-5.1, HUD-5.2).
+fn inventory(out: &mut Vec<Placed>, input: &HudInput<'_>) {
+    let rogue = input.game.has(MissionPack::Rogue);
+    let hipnotic = input.game.has(MissionPack::Hipnotic);
+    let active = input.stats[stat::ACTIVEWEAPON];
+    // HUD-5.1: Rogue's bar, by whether a powered-up weapon is active.
+    let bar = match (rogue, active >= RIT_LAVA_NAILGUN) {
+        (false, _) => "ibar",
+        (true, true) => "r_invbar1",
+        (true, false) => "r_invbar2",
+    };
+    pic(out, Anchor::Bar, bar, 0, INVENTORY_Y);
+    for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
+        let bit = u32::try_from(i).unwrap_or(u32::MAX);
+        if input.items & IT_SHOTGUN.wrapping_shl(bit) == 0 {
+            continue;
+        }
+        row_pic(
+            out,
+            &weapon_pic(input.flashon(bit), weapon),
+            0,
+            i,
+            WEAPON_SPACING,
+        );
+    }
+    if hipnotic {
+        hipnotic_weapons(out, input);
+    }
+    // HUD-5.1: Rogue's powered-up weapon over its plain one.
+    if rogue && active >= RIT_LAVA_NAILGUN {
+        for (i, weapon) in ROGUE_WEAPONS.iter().enumerate() {
+            let bit = u32::try_from(i).unwrap_or(u32::MAX);
+            if active == RIT_LAVA_NAILGUN.wrapping_shl(bit) {
+                let x = ROGUE_WEAPON_FIRST_SLOT.saturating_mul(WEAPON_SPACING);
+                row_pic(out, weapon, x, i, WEAPON_SPACING);
+            }
+        }
     }
     for i in 0..AMMO_KINDS {
         let value = input
@@ -669,30 +832,95 @@ fn inventory(out: &mut Vec<Placed>, input: &HudInput<'_>) {
                 .saturating_add(1))
             .saturating_mul(CHAR_SIZE)
             .saturating_sub(2);
-            let digit = SMALL_DIGITS.saturating_add(c.saturating_sub(b'0'));
-            bar_char(out, x, INVENTORY_Y, digit);
+            bar_char(out, x, INVENTORY_Y, small_digit(c));
         }
     }
     for (i, item) in HUD_ITEMS.iter().enumerate() {
         let bit = 1_i32.wrapping_shl(ITEM_FIRST_BIT.saturating_add(u32::try_from(i).unwrap_or(0)));
-        if input.items & bit != 0 {
-            let x =
-                ITEMS_X.saturating_add(i32::try_from(i).unwrap_or(0).saturating_mul(ITEM_SPACING));
-            pic(out, Anchor::Bar, item, x, INVENTORY_ICONS_Y);
+        // HUD-4.1: Hipnotic draws its keys on the bar instead.
+        if input.items & bit != 0 && (!hipnotic || i >= 2) {
+            row_pic(out, item, ITEMS_X, i, ITEM_SPACING);
         }
     }
-    for i in 0..SIGILS {
-        let bit = 1_i32.wrapping_shl(SIGIL_FIRST_BIT.saturating_add(i));
+    // HUD-4.4, HUD-5.2: the packs' own items, Rogue's in place of the sigils.
+    if hipnotic {
+        pack_items(out, input, HIPNOTIC_ITEM_FIRST_BIT, &HIPNOTIC_ITEMS);
+    }
+    if rogue {
+        pack_items(out, input, ROGUE_ITEM_FIRST_BIT, &ROGUE_ITEMS);
+    } else {
+        for i in 0..SIGILS {
+            let bit = 1_i32.wrapping_shl(SIGIL_FIRST_BIT.saturating_add(i));
+            if input.items & bit != 0 {
+                let name = format!("sb_sigil{}", i.saturating_add(1));
+                row_pic(
+                    out,
+                    &name,
+                    SIGILS_X,
+                    usize::try_from(i).unwrap_or(0),
+                    CHAR_SIZE,
+                );
+            }
+        }
+    }
+}
+
+/// A mission pack's two items from item bit `first`, each drawn while it is held (HUD-4.4,
+/// HUD-5.2).
+fn pack_items(out: &mut Vec<Placed>, input: &HudInput<'_>, first: u32, names: &[&str; 2]) {
+    for (i, name) in names.iter().enumerate() {
+        let bit = 1_i32.wrapping_shl(first.saturating_add(u32::try_from(i).unwrap_or(0)));
         if input.items & bit != 0 {
-            let x =
-                SIGILS_X.saturating_add(i32::try_from(i).unwrap_or(0).saturating_mul(CHAR_SIZE));
-            pic(
+            row_pic(out, name, PACK_ITEMS_X, i, ITEM_SPACING);
+        }
+    }
+}
+
+/// `Sbar_DrawInventory`'s Hipnotic weapons (HUD-4.2, HUD-4.3): the laser cannon and Mjolnir
+/// after the seven, and the proximity gun sharing the grenade launcher's slot.
+fn hipnotic_weapons(out: &mut Vec<Placed>, input: &HudInput<'_>) {
+    let column = |flashon: i32, j: usize| {
+        weapon_pic(
+            flashon,
+            HIPNOTIC_WEAPONS.get(j).copied().unwrap_or_default(),
+        )
+    };
+    // `grenadeflashing`: the grenade launcher drawn flashing with the proximity gun's picture.
+    let mut grenade_flashing = false;
+    for (i, &bit) in HIPNOTIC_WEAPON_BITS.iter().enumerate() {
+        if input.items & 1_i32.wrapping_shl(bit) == 0 {
+            continue;
+        }
+        let flashon = input.flashon(bit);
+        match i {
+            HIPNOTIC_GRENADE => {
+                if input.items & HIT_PROXIMITY_GUN != 0 && flashon != 0 {
+                    grenade_flashing = true;
+                    let name = column(flashon, HIPNOTIC_GRENADE);
+                    pic(out, Anchor::Bar, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
+                }
+            }
+            HIPNOTIC_PROXIMITY => {
+                let name = if input.items & IT_GRENADE_LAUNCHER == 0 {
+                    Some(column(flashon, HIPNOTIC_PROXIMITY_ALONE))
+                } else if grenade_flashing {
+                    None
+                } else if flashon != 0 {
+                    Some(column(flashon, HIPNOTIC_PROXIMITY))
+                } else {
+                    Some(column(0, HIPNOTIC_PROXIMITY))
+                };
+                if let Some(name) = name {
+                    pic(out, Anchor::Bar, &name, GRENADE_SLOT_X, INVENTORY_ICONS_Y);
+                }
+            }
+            _ => row_pic(
                 out,
-                Anchor::Bar,
-                &format!("sb_sigil{}", i.saturating_add(1)),
-                x,
-                INVENTORY_ICONS_Y,
-            );
+                &column(flashon, i),
+                HIPNOTIC_WEAPONS_X,
+                i,
+                WEAPON_SPACING,
+            ),
         }
     }
 }
@@ -751,8 +979,60 @@ fn frags(out: &mut Vec<Placed>, input: &HudInput<'_>, screen_height: i32) {
     }
 }
 
-/// `Sbar_DrawFace` (HUD-1.3).
+/// Rogue's team colours in the face's place (HUD-5.4): the border, the viewer's shirt and
+/// trousers and their frags, or nothing when the game is not in one of Rogue's team modes.
+fn rogue_team_face(out: &mut Vec<Placed>, input: &HudInput<'_>) -> TeamFace {
+    if !input.game.has(MissionPack::Rogue)
+        || input.maxclients == 1
+        || input.teamplay <= ROGUE_TEAMS_ABOVE
+        || input.teamplay >= ROGUE_TEAMS_BELOW
+    {
+        return TeamFace::Face;
+    }
+    let score = input
+        .scores
+        .get(input.viewentity.wrapping_sub(1))
+        .cloned()
+        .unwrap_or_default();
+    let (top, bottom) = score.map_colors();
+    pic(out, Anchor::Bar, "r_teambord", FACE_X, 0);
+    for (y, color) in [(TEAM_TOP_Y, top), (TEAM_BOTTOM_Y, bottom)] {
+        out.push(Placed {
+            anchor: Anchor::Bar,
+            item: HudItem::Fill {
+                x: TEAM_FILL_X,
+                y,
+                w: TEAM_FILL_WIDTH,
+                h: TEAM_FILL_HEIGHT,
+                color,
+            },
+        });
+    }
+    let text = format!("{:3}", score.frags);
+    for (&x, c) in TEAM_FRAGS_X.iter().zip(text.bytes()) {
+        if top != TEAM_PLAIN_TOP {
+            bar_char(out, x, TEAM_TOP_Y, c);
+        } else if c != b' ' {
+            bar_char(out, x, TEAM_TOP_Y, small_digit(c));
+        }
+    }
+    TeamFace::Team
+}
+
+/// What `Sbar_DrawFace` drew in the face's place (HUD-5.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TeamFace {
+    /// Rogue's team colours, and no face.
+    Team,
+    /// Nothing yet: the face follows.
+    Face,
+}
+
+/// `Sbar_DrawFace` (HUD-1.3, HUD-5.4).
 fn face(out: &mut Vec<Placed>, input: &HudInput<'_>) {
+    if rogue_team_face(out, input) == TeamFace::Team {
+        return;
+    }
     let both = IT_INVISIBILITY | IT_INVULNERABILITY;
     let name = if input.items & both == both {
         "face_inv2".to_owned()
@@ -1021,3 +1301,6 @@ impl CenterPrint {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;
