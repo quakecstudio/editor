@@ -5,14 +5,15 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, pr_builtin, PF_Fixme, PF_makevectors, PF_random, PF_normalize, PF_vlen, PF_vectoyaw, PF_vectoangles, PF_ftos, PF_vtos, PF_rint, PF_floor, PF_ceil, PF_fabs, PF_traceon, PF_traceoff, PF_break
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_Spawn, PF_Remove, PF_Find, PF_nextent, PF_findradius, PF_setspawnparms, PF_setorigin, PF_setsize, PF_setmodel, PF_precache_sound, PF_precache_model, PF_precache_file, PF_bprint, PF_sprint, PF_centerprint, PF_dprint, PF_stuffcmd, PF_localcmd, PF_changelevel, PF_cvar, PF_cvar_set, PF_sound, PF_ambientsound, PF_particle, PF_lightstyle, PF_makestatic, PF_WriteByte, PF_WriteChar, PF_WriteShort, PF_WriteLong, PF_WriteCoord, PF_WriteAngle, PF_WriteString, PF_WriteEntity, PF_error, PF_objerror, PF_coredump, PF_eprint
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_StartSound, SV_StartParticle
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, pr_builtin, PF_logfrag, PF_stof
 
 //! [`MockBuiltins`]: the builtin dispatch that runs a progs over a [`qc_vm::Machine`].
 //!
-//! Implements the dispatch of BUILTIN-1: the VM has checked the number is 1 to
-//! [`qc_vm::LIMIT_NUM_BUILTINS`] - 1 and set the argument count (VM-14.1, VM-14.7); this reads
-//! each builtin's arguments from the parameter slots and writes its result to `OFS_RETURN` or
-//! the system globals (BUILTIN-1.3, BUILTIN-1.4, PROGS-18). A number with no builtin fails with
-//! the `PF_Fixme` error (BUILTIN-1.2).
+//! Implements the dispatch of BUILTIN-1: the VM has checked the number is at least 1 and below
+//! [`qc_vm::Builtins::limit`] when there is one (VM-14.7, QW-3.1) and set the argument count
+//! (VM-14.1); this reads each builtin's arguments from the parameter slots and writes its
+//! result to `OFS_RETURN` or the system globals (BUILTIN-1.3, BUILTIN-1.4, PROGS-18). A number
+//! with no builtin fails with the `PF_Fixme` error (BUILTIN-1.2).
 //!
 //! The class pure builtins (BUILTIN-4.1) need no engine; the class state, output and world
 //! builtins (BUILTIN-4.2 to BUILTIN-4.4) read and write the [`MockEngine`] fixture by the
@@ -20,6 +21,7 @@
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_progs::Game;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
@@ -74,11 +76,28 @@ impl MockBuiltins {
 
     /// Dispatches one builtin, returning a [`BuiltinError`] the caller maps to a [`RunError`].
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        // QW-3.2: the game decides the table; a profile only extends Quake's.
+        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
+            return match self.quake_world_builtin(number, context) {
+                Some(result) => result,
+                None => self.shared_builtin(number, context),
+            };
+        }
         if self.engine.profile == EngineProfile::VkQuake
             && let Some(result) = self.vkquake_extension(number, context)
         {
             return result;
         }
+        self.shared_builtin(number, context)
+    }
+
+    /// The builtin `number` of the table Quake and QuakeWorld share, id's `pr_builtin`, with a
+    /// gap or an unported number as `PF_Fixme` (BUILTIN-1.2).
+    fn shared_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Result<(), BuiltinError> {
         match number {
             // --- class pure: math and strings (BUILTIN-6, BUILTIN-7) ---
             1 => self.b_makevectors(context),
@@ -130,7 +149,7 @@ impl MockBuiltins {
             57 => self.b_write(context, self.engine.profile.angle_bytes()),
             56 => self.b_write(context, self.engine.profile.coord_bytes()),
             54 => self.b_write(context, 2),
-            55 => self.b_write(context, 4),
+            55 => self.b_write(context, LONG_BYTES),
             58 => self.b_write_string(context),
             59 => self.b_write_entity(context),
             // --- class world: answered by DIFF-7 ---
@@ -156,18 +175,27 @@ impl MockBuiltins {
             // A number with no builtin is a PF_Fixme gap (BUILTIN-1.2); vkQuake's names the
             // number and the function (BUILTIN-18.2). The compiler differential has it do
             // nothing and return 0 (DIFF-12.26).
-            _ => match (self.engine.unimplemented, self.engine.profile) {
-                (Unimplemented::ReturnsZero, _) => write_return_vector(context, [0.0; 3]),
-                (Unimplemented::Error, EngineProfile::Id) => {
-                    Err(BuiltinError::from(RuntimeError::Unimplemented))
-                }
-                (Unimplemented::Error, EngineProfile::VkQuake) => {
-                    Err(BuiltinError::from(RuntimeError::UnimplementedBuiltin {
-                        number,
-                        name: called_name(context),
-                    }))
-                }
-            },
+            _ => self.fixme(number, context),
+        }
+    }
+
+    /// `PF_Fixme`, a table entry with no builtin (BUILTIN-1.2); vkQuake's names the number and
+    /// the function (BUILTIN-18.2). The compiler differential has it do nothing and return 0
+    /// (DIFF-12.26).
+    fn fixme(&self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        match (self.engine.unimplemented, self.engine.profile) {
+            (Unimplemented::ReturnsZero, _) => {
+                write_return_vector(context, [0.0; qc_types::PROGS_VECTOR_SLOTS])
+            }
+            (Unimplemented::Error, EngineProfile::Id) => {
+                Err(BuiltinError::from(RuntimeError::Unimplemented))
+            }
+            (Unimplemented::Error, EngineProfile::VkQuake) => {
+                Err(BuiltinError::from(RuntimeError::UnimplementedBuiltin {
+                    number,
+                    name: called_name(context),
+                }))
+            }
         }
     }
 
@@ -581,6 +609,32 @@ impl MockBuiltins {
         Ok(())
     }
 
+    /// The builtin `number` of QuakeWorld's table where it is not Quake's (QW-3.2), under any
+    /// profile; `None` sends the number on to the table both games share. #48 is `PF_Fixme` in
+    /// QuakeWorld's table, so `particle` is not there; `logfrag` (79) and `stof` (81) are
+    /// QuakeWorld's own, and `infokey` (80) and `multicast` (82) the server's (QW-3.3).
+    fn quake_world_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), BuiltinError>> {
+        match number {
+            48 => Some(self.fixme(number, context)),
+            79 => Some(Self::b_logfrag(context)),
+            81 => Some(self.b_stof(context)),
+            _ => None,
+        }
+    }
+
+    /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through
+    /// `NUM_FOR_EDICT`, then, for two clients, a line in the frag log, which the mock does not
+    /// keep.
+    fn b_logfrag(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        read_parm_edictnum(context, PARM0)?;
+        read_parm_edictnum(context, PARM1)?;
+        Ok(())
+    }
+
     /// The extension builtin `number` under vkQuake's profile, when the mock ports it
     /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
     /// `globalstat` (233) only choose what a client's stats send, so they read their last
@@ -966,7 +1020,8 @@ impl MockBuiltins {
         write_return_float(context, value)
     }
 
-    /// `stof(s)`, vkQuake's `PF_stof` (BUILTIN-18.25): C's `atof` of `s`, as a float.
+    /// `stof(s)`, vkQuake's and QuakeWorld's `PF_stof` (BUILTIN-18.25, QW-3.3): C's `atof` of
+    /// `s`, as a float.
     fn b_stof(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let text = self.engine.read_parm_string(context, PARM0)?;
         #[expect(
@@ -1913,8 +1968,8 @@ impl Builtins for MockBuiltins {
     }
 
     /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
-    fn limit(&self) -> Option<u32> {
-        self.engine.profile.builtin_limit()
+    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
+        self.engine.profile.builtin_limit(game)
     }
 
     /// The text of the engine-allocated string `value` the mock holds, or `None` (EDICT-13.1,
@@ -2502,6 +2557,8 @@ const CLIENTTYPE_NONE: f32 = 3.0;
 const VOLUME_SCALE: f32 = 255.0;
 const MAX_ATTENUATION: f32 = 4.0;
 const MAX_CHANNEL: i32 = 255;
+/// The bytes `WriteLong` puts in a message, `MSG_WriteLong`'s 32 bits (BUILTIN-13.2).
+const LONG_BYTES: usize = 4;
 /// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number (PROGS-18.1).
 const PARM0: u16 = 0;
 const PARM1: u16 = 1;

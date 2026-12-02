@@ -113,3 +113,51 @@ slot the tables above give.
 | `QW_LIMIT_MAX_EDICTS` | 768 | `QW/client/bothdefs.h`, `MAX_EDICTS` |
 | `QW_LIMIT_MAX_CLIENTS` | 32 | `QW/client/protocol.h`, `MAX_CLIENTS` |
 | `QW_EDICT_MAX_FIELDS` | 699026 | QW-2.3 |
+
+## QW-3 The builtin table
+
+**Source:** `QW/server/pr_cmds.c`, `pr_builtin`, `pr_numbuiltins`, `PF_Fixme`, `PF_logfrag`,
+`PF_stof` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-3.1** The table has 83 entries, Quake's 79 (LIMIT-5.1) and four more, `int
+  pr_numbuiltins = sizeof(pr_builtin)/sizeof(pr_builtin[0]);`, so a builtin number must be below
+  83 (VM-14.7).
+- **QW-3.2** Entries 0 to 78 are Quake's but for #48, `particle` in Quake's and `PF_Fixme` in
+  QuakeWorld's, so calling it fails with `PR_RunError ("unimplemented bulitin");` (BUILTIN-1.2).
+  #79 is `PF_logfrag`, #80 `PF_infokey`, #81 `PF_stof` and #82 `PF_multicast`.
+- **QW-3.3** `stof(s)` is `G_FLOAT(OFS_RETURN) = atof(s);`, as vkQuake's (BUILTIN-18.25).
+  `logfrag(killer, killed)` reads both with `NUM_FOR_EDICT`, returns when either is not a client,
+  `if (e1 < 1 || e1 > MAX_CLIENTS || e2 < 1 || e2 > MAX_CLIENTS) return;`, and otherwise writes
+  the two clients' names to the frag log, `s = va("\\%s\\%s\\\n",svs.clients[e1-1].name,
+  svs.clients[e2-1].name);`, which the simulation does not keep. `infokey` and `multicast` read
+  and write the server's info strings and network buffers, and are specified with the server.
+- **QW-3.4** Not id's: the mock engine's profiles (BUILTIN-18) extend Quake's table only. A
+  QuakeWorld progs runs QuakeWorld's table, its 83 entries and its `PF_Fixme` at #48, under any
+  profile, and its gaps fail as the profile's `PF_Fixme` does (BUILTIN-1.2, BUILTIN-18.2), or
+  return 0 in the compiler differential (DIFF-12.26).
+- **QW-3.5** Not id's: the simulation's server is WinQuake's, which reads Quake's system
+  globals and has no `infokey` or `multicast`, so it refuses to make a world from a QuakeWorld
+  progs, with an error naming the game, until QuakeWorld's server is ported.
+
+## QW-4 Strings
+
+**Source:** `QW/server/pr_exec.c`, `PR_GetString`, `PR_SetString`; `QW/server/progs.h`,
+`MAX_PRSTR`; `QW/server/pr_edict.c`, `PR_LoadProgs`, `ED_ParseEpair`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-4.1** A string value is an offset into the progs' strings or, negated, an index into a
+  table of engine strings: `if (num < 0) return pr_strtbl[-num]; return pr_strings + num;`.
+  `PR_SetString` gives a string the engine made below the progs in memory the next index, and
+  any other its offset. Only the text is observable to QuakeC, through the string opcodes and
+  builtins, so the engine strings are compared by text, as Quake's are (EDICT-13.3).
+- **QW-4.2** The table holds `#define MAX_PRSTR 1024` entries and is emptied when a progs loads,
+  `num_prstr = 0;`. Its search, `for (i = 0; i <= num_prstr; i++) if (pr_strtbl[i] == s)
+  break; if (i < num_prstr) return -i;`, misses the newest entry, which is added a second time,
+  so a pointer takes at most two entries. id's code sets only fixed buffers this way: `ftos` and
+  `vtos`'s `pr_string_temp`, `mapname`'s `sv.name`, the world's model name, each client's
+  `netname`, and `infokey`'s results. That is at most 41 pointers and 82 entries, so the table's
+  `Sys_Error("MAX_PRSTR")` is never reached, and no limit is modelled.

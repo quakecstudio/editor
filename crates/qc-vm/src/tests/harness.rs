@@ -27,7 +27,7 @@ use crate::exec::{Builtins, Context};
 pub(crate) struct StubBuiltins;
 
 impl Builtins for StubBuiltins {
-    fn limit(&self) -> Option<u32> {
+    fn limit(&self, _game: qc_progs::Game) -> Option<u32> {
         Some(crate::LIMIT_NUM_BUILTINS)
     }
 

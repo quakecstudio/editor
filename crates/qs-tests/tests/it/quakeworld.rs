@@ -11,14 +11,20 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use qc_builtins::MockBuiltins;
+use qc_builtins::{EngineProfile, MockBuiltins, Unimplemented};
 use qc_codegen::compile_module;
+use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Def, Game, Progs, ReadError, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
-use qc_vm::{Machine, NoObserver, ServerState};
+use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
+use qs_bsp::{Bsp, BspLoader};
+use qs_sim::{LoadOptions, World, WorldError};
+
+use crate::play_from_here::map;
 
 /// The progs our compiler writes for `game`'s system definitions, each entry point an empty
 /// function.
@@ -99,22 +105,32 @@ fn quake_world_definitions_compile_to_their_slots() {
     assert_eq!(progs.header().entityfields, 102);
 }
 
-// spec QW-1.5: STATE and a builtin write each system field at the slot QuakeWorld's
-// definitions give it: frame, think and nextthink from STATE, mins, maxs and size from setsize
-#[test]
-fn state_and_builtins_write_quake_world_slots() {
-    let source = "void(entity e, vector min, vector max) setsize = #4;\n\
-                  void() run = [7, run] { setsize(self, '1 2 3', '4 6 8'); };\n";
-    let bytes = progs_with(Game::QuakeWorld, source);
-    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+/// A machine that has run `run` from `source`, compiled against `game`'s definitions, on a
+/// fresh edict as `self` at time 2: the machine, the edict, `run`'s function number and what the
+/// run returned.
+struct Ran {
+    machine: Machine,
+    edict: EdictNumber,
+    run: i32,
+    result: Result<(), RunError>,
+}
+
+fn run_in(game: Game, source: &str) -> Ran {
+    run_with(game, source, MockBuiltins::default())
+}
+
+/// `run` of `source` compiled for `game`, called through `builtins`.
+fn run_with(game: Game, source: &str, mut builtins: MockBuiltins) -> Ran {
+    let bytes = progs_with(game, source);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     let edict = machine.edicts_mut().alloc(1.0).unwrap().number();
     let value = machine
         .edicts()
         .edict_num(i32::try_from(edict.index()).unwrap())
         .unwrap();
-    let qw = SystemDefs::QUAKE_WORLD;
-    let global = |name| i32::try_from(qw.global_by_name(name).unwrap().slot).unwrap();
+    let defs = SystemDefs::of(game);
+    let global = |name| i32::try_from(defs.global_by_name(name).unwrap().slot).unwrap();
     machine
         .set_global(global("self"), Slot::from_i32(value.bits()))
         .unwrap();
@@ -126,25 +142,187 @@ fn state_and_builtins_write_quake_world_slots() {
         .iter()
         .position(|f| progs.string(f.s_name).unwrap() == b"run")
         .unwrap();
-    let mut builtins = MockBuiltins::default();
-    machine
-        .execute_program(
-            &progs,
-            ServerState::Active,
-            &mut builtins,
-            &mut NoObserver,
-            i32::try_from(run).unwrap(),
-        )
-        .unwrap();
-    let field = |name: &str, offset: usize| {
-        let slot = qw.field_by_name(name).unwrap().slot + offset;
-        machine.edicts().field(edict, slot).unwrap()
+    let run = i32::try_from(run).unwrap();
+    let result = machine.execute_program(
+        &progs,
+        ServerState::Active,
+        &mut builtins,
+        &mut NoObserver,
+        run,
+    );
+    Ran {
+        machine,
+        edict,
+        run,
+        result,
+    }
+}
+
+impl Ran {
+    /// Slot `offset` of QuakeWorld's field `name` on the edict.
+    fn field(&self, name: &str, offset: usize) -> Slot {
+        let start = SystemDefs::QUAKE_WORLD.field_by_name(name).unwrap().slot;
+        let slot = start.checked_add(offset).unwrap();
+        self.machine.edicts().field(self.edict, slot).unwrap()
+    }
+
+    fn vector(&self, name: &str) -> [f32; 3] {
+        [0, 1, 2].map(|i| self.field(name, i).as_f32())
+    }
+}
+
+// spec QW-1.5: STATE and a builtin write each system field at the slot QuakeWorld's
+// definitions give it: frame, think and nextthink from STATE, mins, maxs and size from setsize
+#[test]
+fn state_and_builtins_write_quake_world_slots() {
+    let ran = run_in(
+        Game::QuakeWorld,
+        "void(entity e, vector min, vector max) setsize = #4;\n\
+         void() run = [7, run] { setsize(self, '1 2 3', '4 6 8'); };\n",
+    );
+    ran.result.as_ref().unwrap();
+    assert_eq!(ran.field("frame", 0).as_f32(), 7.0);
+    assert_eq!(ran.field("think", 0).as_i32(), ran.run);
+    assert_eq!(ran.field("nextthink", 0).as_f32(), 2.1);
+    assert_eq!(ran.vector("mins"), [1.0, 2.0, 3.0]);
+    assert_eq!(ran.vector("maxs"), [4.0, 6.0, 8.0]);
+    assert_eq!(ran.vector("size"), [3.0, 4.0, 5.0]);
+}
+
+/// The source of `run` calling builtin `number` declared as `void() b`.
+fn calling(number: u32) -> String {
+    format!("void() b = #{number};\nvoid() run = {{ b(); }};\n")
+}
+
+// spec QW-3.1: QuakeWorld's table has 83 builtins, so #82 is there and #83 is past it; Quake's
+// ends at 79
+#[test]
+fn quake_worlds_table_has_83_builtins() {
+    let past = |game, number| {
+        let ran = run_in(game, &calling(number));
+        ran.result.map_err(|e| e.kind)
     };
-    assert_eq!(field("frame", 0).as_f32(), 7.0);
-    assert_eq!(field("think", 0).as_i32(), i32::try_from(run).unwrap());
-    assert_eq!(field("nextthink", 0).as_f32(), 2.1);
-    let vector = |name: &str| [0, 1, 2].map(|i| field(name, i).as_f32());
-    assert_eq!(vector("mins"), [1.0, 2.0, 3.0]);
-    assert_eq!(vector("maxs"), [4.0, 6.0, 8.0]);
-    assert_eq!(vector("size"), [3.0, 4.0, 5.0]);
+    assert_eq!(past(Game::QuakeWorld, 83), Err(ErrorKind::BadBuiltin));
+    assert_ne!(past(Game::QuakeWorld, 82), Err(ErrorKind::BadBuiltin));
+    assert_eq!(past(Game::Quake, 79), Err(ErrorKind::BadBuiltin));
+}
+
+// spec QW-3.2: #48 is PF_Fixme in QuakeWorld's table, "unimplemented bulitin", where Quake's is
+// particle
+#[test]
+fn quake_worlds_48_is_unimplemented() {
+    let source = "void(vector o, vector d, float c, float n) b = #48;\n\
+                  void() run = { b('0 0 0', '0 0 0', 0, 0); };\n";
+    let qw = run_in(Game::QuakeWorld, source).result.unwrap_err();
+    assert_eq!(qw.message(), "unimplemented bulitin");
+    run_in(Game::Quake, source).result.unwrap();
+}
+
+// spec QW-3.4: under vkQuake's profile QuakeWorld's #48 is still PF_Fixme, failing as that
+// profile's does, and #83 is still past the table; the compiler differential's mode returns 0
+#[test]
+fn quake_worlds_table_holds_under_every_profile() {
+    let source = "void(vector o, vector d, float c, float n) b = #48;\n\
+                  void() run = { b('0 0 0', '0 0 0', 0, 0); };\n";
+    let vkquake = || {
+        let mut builtins = MockBuiltins::default();
+        builtins.engine_mut().profile = EngineProfile::VkQuake;
+        builtins
+    };
+    let failed = run_with(Game::QuakeWorld, source, vkquake())
+        .result
+        .unwrap_err();
+    assert_eq!(failed.message(), "unimplemented builtin #48 - b");
+    let past = run_with(Game::QuakeWorld, &calling(83), vkquake()).result;
+    assert_eq!(past.map_err(|e| e.kind), Err(ErrorKind::BadBuiltin));
+    let mut zero = MockBuiltins::default();
+    zero.engine_mut().unimplemented = Unimplemented::ReturnsZero;
+    run_with(Game::QuakeWorld, source, zero).result.unwrap();
+}
+
+// spec QW-3.5: the simulation refuses to make a world from a QuakeWorld progs, naming the game
+#[test]
+fn the_simulation_refuses_a_quake_world_progs() {
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&map(), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let bytes = defs_progs(Game::QuakeWorld);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let refused = World::load(
+        &progs,
+        "room",
+        &bsp,
+        Rc::new(|_: &str| None),
+        LoadOptions::default(),
+    )
+    .map(drop)
+    .unwrap_err();
+    assert!(
+        matches!(refused, WorldError::Game(Game::QuakeWorld)),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("QuakeWorld"), "{refused}");
+}
+
+// spec QW-3.3: stof is atof of its string, and logfrag of two non-clients returns having
+// logged nothing
+#[test]
+fn stof_and_logfrag_in_quake_world() {
+    let ran = run_in(
+        Game::QuakeWorld,
+        "float(string s) stof = #81;\n\
+         void(entity a, entity b) logfrag = #79;\n\
+         void() run = { self.frags = stof(\"2.5e1x\"); logfrag(world, self); };\n",
+    );
+    ran.result.as_ref().unwrap();
+    assert_eq!(ran.field("frags", 0).as_f32(), 25.0);
+}
+
+// spec QW-4.1: an engine string is compared by its text: ftos's result equals the literal of
+// the same text
+#[test]
+fn quake_world_engine_strings_compare_by_text() {
+    let ran = run_in(
+        Game::QuakeWorld,
+        "string(float f) ftos = #26;\n\
+         void() run = { if (ftos(3) == \"3\") self.frags = 1; };\n",
+    );
+    ran.result.as_ref().unwrap();
+    assert_eq!(ran.field("frags", 0).as_f32(), 1.0);
+}
+
+// spec QW-4.2: id's code cannot fill the 1024-entry string table, so none is modelled: 2000
+// ftos results in one run are each a string
+#[test]
+fn quake_world_has_no_string_table_limit() {
+    let ran = run_in(
+        Game::QuakeWorld,
+        "string(float f) ftos = #26;\n\
+         void() run = { local float i; while (i < 2000) { if (ftos(i) != \"\") i = i + 1; } \
+         self.frags = i; };\n",
+    );
+    ran.result.as_ref().unwrap();
+    assert_eq!(ran.field("frags", 0).as_f32(), 2000.0);
+}
+
+// spec QW-3.3: logfrag reads both parameters with NUM_FOR_EDICT, so a value that names no edict,
+// the float 1 here, fails as invalid entity (BUILTIN-2.9) in either place
+#[test]
+fn logfrag_checks_its_edicts() {
+    let source = |first: &str| {
+        format!(
+            "void(float a, float b) logfrag = #79;\n\
+             void() run = {{ logfrag({first}); }};\n"
+        )
+    };
+    let killer = run_in(Game::QuakeWorld, &source("1, 0"))
+        .result
+        .unwrap_err();
+    assert_eq!(killer.message(), "invalid entity");
+    let killed = run_in(Game::QuakeWorld, &source("0, 1"))
+        .result
+        .unwrap_err();
+    assert_eq!(killed.message(), "invalid entity");
+    run_in(Game::QuakeWorld, &source("0, 0")).result.unwrap();
 }

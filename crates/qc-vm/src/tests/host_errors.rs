@@ -44,7 +44,7 @@ enum Raise {
 }
 
 impl Builtins for Raise {
-    fn limit(&self) -> Option<u32> {
+    fn limit(&self, _game: qc_progs::Game) -> Option<u32> {
         Some(crate::LIMIT_NUM_BUILTINS)
     }
 

@@ -867,7 +867,7 @@ impl Machine {
         match function.builtin_number() {
             Some(number) => {
                 // VM-14.7: a builtin; its number is -first_statement, below the table's limit.
-                let limit = builtins.limit();
+                let limit = builtins.limit(self.edicts.layout().game());
                 let number = u32::try_from(number)
                     .ok()
                     .filter(|n| limit.is_none_or(|limit| *n < limit));
