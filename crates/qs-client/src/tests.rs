@@ -18,7 +18,7 @@ use qs_sim::Message;
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
     CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Contents, Event, Footing,
-    FrameInfo, Game, LerpSettings, ModelIndex, ModelInfo, ModelKind, Models,
+    FrameInfo, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
     Random, Reader, Scores, SoundEntity, SoundRef, Trail, TrailSpacing, ViewInput, ViewSettings,
     ViewState, angledelta, calc_bob, calc_roll, flags, gamma_table, stat,
@@ -254,7 +254,7 @@ fn connected() -> Client {
 
 /// A client connected to a map, keeping to `limits`.
 fn connected_with(limits: ClientLimits) -> Client {
-    let mut client = Client::with_limits(Game::Standard, limits);
+    let mut client = Client::with_limits(MissionPacks::Standard, limits);
     let mut packets = vec![serverinfo(&MODELS, &["a.wav", "b.wav"])];
     packets.push(baseline(0, WORLD as i32, [0.0; 3], [0.0; 3]));
     packets.push(baseline(1, PLAYER as i32, [0.0; 3], [0.0; 3]));
@@ -317,7 +317,7 @@ fn the_reader_decodes_the_wire() {
 // world model 1
 #[test]
 fn the_serverinfo_starts_a_map() {
-    let mut client = Client::new(Game::Standard);
+    let mut client = Client::new(MissionPacks::Standard);
     let events = frame(&mut client, 0.0, &[serverinfo(&MODELS, &["a.wav"])]);
     assert_eq!(client.maxclients(), 1);
     assert_eq!(client.levelname(), b"The Test");
@@ -344,17 +344,17 @@ fn the_serverinfo_starts_a_map() {
     let mut bad = serverinfo(&MODELS, &[]);
     bad[1] = 14;
     assert_eq!(
-        Client::new(Game::Standard).frame(0.0, &[bad], &mut TestModels, &mut Fixed(vec![])),
+        Client::new(MissionPacks::Standard).frame(0.0, &[bad], &mut TestModels, &mut Fixed(vec![])),
         Err(ParseError::Version(14))
     );
     let mut bad = serverinfo(&MODELS, &[]);
     bad[5] = 17;
     assert_eq!(
-        Client::new(Game::Standard).frame(0.0, &[bad], &mut TestModels, &mut Fixed(vec![])),
+        Client::new(MissionPacks::Standard).frame(0.0, &[bad], &mut TestModels, &mut Fixed(vec![])),
         Err(ParseError::MaxClients(17))
     );
     assert_eq!(
-        Client::new(Game::Standard).frame(
+        Client::new(MissionPacks::Standard).frame(
             0.0,
             &[serverinfo(&["maps/test.bsp", "progs/nope.mdl"], &[])],
             &mut TestModels,
@@ -365,7 +365,7 @@ fn the_serverinfo_starts_a_map() {
     let many: Vec<String> = (0..256).map(|i| format!("maps/test.bsp{i}")).collect();
     let names: Vec<&str> = many.iter().map(String::as_str).collect();
     assert_eq!(
-        Client::new(Game::Standard).frame(
+        Client::new(MissionPacks::Standard).frame(
             0.0,
             &[serverinfo(&names, &[])],
             &mut TestModels,
@@ -657,7 +657,7 @@ fn the_rereleases_local_sound_and_achievement() {
 // spec CLIENT-1.5: the signon stages climb and the first update after 3 completes them
 #[test]
 fn the_signon_completes_on_the_first_update() {
-    let mut client = Client::new(Game::Standard);
+    let mut client = Client::new(MissionPacks::Standard);
     frame(&mut client, 0.0, &[serverinfo(&MODELS, &[])]);
     let mut s = msg();
     s.write_byte(25);
@@ -911,7 +911,11 @@ fn the_client_data_is_read() {
     );
     assert_eq!(client.idealpitch(), 0.0);
     assert_eq!(client.stats()[stat::ARMOR], 0);
-    for game in [Game::Hipnotic, Game::Rogue, Game::HipnoticRogue] {
+    for game in [
+        MissionPacks::Hipnotic,
+        MissionPacks::Rogue,
+        MissionPacks::HipnoticRogue,
+    ] {
         let mut pack = Client::new(game);
         frame(&mut pack, 0.0, &[serverinfo(&MODELS, &[])]);
         frame(&mut pack, 0.0, std::slice::from_ref(&bytes));
@@ -2441,7 +2445,7 @@ fn the_eye_and_the_weapon() {
     assert_eq!(r.origin, still.origin);
     assert_eq!(r.weapon.model.get(), 0);
     assert!((r.angles[1] - (2.0 + (1.0_f32).sin() * 0.3)).abs() < 1e-3);
-    let mut client = Client::new(Game::Standard);
+    let mut client = Client::new(MissionPacks::Standard);
     assert_eq!(client.scene().view.origin, [0.0; 3], "no map yet");
 }
 
@@ -2556,7 +2560,7 @@ fn hud_input<'a>(
         completed_time: 0.0,
         showscores: Scores::Hidden,
         lines: 48,
-        game: Game::Standard,
+        game: MissionPacks::Standard,
         teamplay: 0.0,
     }
 }
@@ -3443,7 +3447,7 @@ fn the_drift_waits_for_a_frame_after_a_stop() {
 // spec CLIENT-1.7: a new server prints the divider, then the level's name in the other colour
 #[test]
 fn a_new_server_prints_its_level_name() {
-    let mut client = Client::with_limits(Game::Standard, ClientLimits::WINQUAKE);
+    let mut client = Client::with_limits(MissionPacks::Standard, ClientLimits::WINQUAKE);
     let packets = vec![serverinfo(&MODELS, &["a.wav", "b.wav"])];
     let events = client
         .frame(0.0, &packets, &mut TestModels, &mut Fixed(vec![]))

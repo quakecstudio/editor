@@ -20,7 +20,7 @@ use super::{
 use crate::fitz_tests::{
     NoRandom, THING, TestModels, datagram, msg, serverinfo, thing_baseline, thing_update,
 };
-use crate::{CLIENT_SIGNONS, Client, ClientLimits, Event, Game};
+use crate::{CLIENT_SIGNONS, Client, ClientLimits, Event, MissionPacks};
 
 /// The three protocols a demo is recorded and played in (ADR-0026).
 const PROTOCOLS: [Protocol; 3] = [Protocol::NETQUAKE, Protocol::FITZQUAKE, Protocol::RMQ];
@@ -58,7 +58,7 @@ impl Write for Full {
 }
 
 fn client() -> Client {
-    Client::with_limits(Game::Standard, ClientLimits::default())
+    Client::with_limits(MissionPacks::Standard, ClientLimits::default())
 }
 
 /// A message of one command byte `command` and the bytes `rest` after it.

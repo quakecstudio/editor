@@ -13,7 +13,7 @@
 
 use qc_vm::convert::{float_to_int, int_to_float};
 
-use crate::client::{Game, MissionPack, Score, Scores, stat};
+use crate::client::{MissionPack, MissionPacks, Score, Scores, stat};
 use crate::console::ConsoleHold;
 use crate::word_wrap::com_word_wrap;
 
@@ -381,7 +381,7 @@ pub struct HudInput<'a> {
     /// `sb_lines`: how many rows of the bar the view size leaves, 0, 24 or more.
     pub lines: i32,
     /// The game, whose mission packs draw their own items (HUD-4, HUD-5).
-    pub game: Game,
+    pub game: MissionPacks,
     /// The server's `teamplay`, for Rogue's team colours (HUD-5.4).
     pub teamplay: f32,
 }

@@ -114,7 +114,7 @@ pub(crate) struct Seat {
 
 impl Seat {
     /// A client of `game` for `player`, which has read nothing yet.
-    pub(crate) fn new(player: LocalPlayer, game: qs_client::Game) -> Self {
+    pub(crate) fn new(player: LocalPlayer, game: qs_client::MissionPacks) -> Self {
         Self {
             player,
             client: Client::new(game),

@@ -12,8 +12,8 @@ use qs_sim::{Message, Overflow};
 
 use crate::client::finished_blend;
 use crate::{
-    Client, ClientLimits, Event, FrameInfo, Game, ModelInfo, ModelKind, Models, ParseError, Random,
-    Reader, SoundEntity, SoundRef, stat,
+    Client, ClientLimits, Event, FrameInfo, MissionPacks, ModelInfo, ModelKind, Models, ParseError,
+    Random, Reader, SoundEntity, SoundRef, stat,
 };
 
 pub(crate) struct NoRandom;
@@ -82,7 +82,7 @@ pub(crate) fn serverinfo(protocol: Protocol) -> Vec<u8> {
 
 /// A client connected in `protocol`, with `packets` after the serverinfo.
 fn connected(protocol: Protocol, packets: &[Vec<u8>]) -> Result<Client, ParseError> {
-    let mut client = Client::with_limits(Game::Standard, ClientLimits::default());
+    let mut client = Client::with_limits(MissionPacks::Standard, ClientLimits::default());
     let mut all = vec![serverinfo(protocol)];
     all.extend_from_slice(packets);
     client.frame(0.0, &all, &mut TestModels, &mut NoRandom)?;
@@ -188,7 +188,7 @@ fn the_serverinfo_sets_the_protocol() {
         let mut baseline = thing_baseline(protocol);
         let mut packet = serverinfo(protocol);
         packet.append(&mut baseline);
-        let mut client = Client::with_limits(Game::Standard, ClientLimits::default());
+        let mut client = Client::with_limits(MissionPacks::Standard, ClientLimits::default());
         client
             .frame(0.0, &[packet], &mut TestModels, &mut NoRandom)
             .unwrap();

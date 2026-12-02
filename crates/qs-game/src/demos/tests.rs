@@ -95,7 +95,7 @@ impl Host {
             root,
             args,
             game,
-            client: Client::new(qs_client::Game::Standard),
+            client: Client::new(qs_client::MissionPacks::Standard),
             demos: Demos::new(),
             started: Vec::new(),
         }

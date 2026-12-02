@@ -30,9 +30,10 @@ them (NET), so the client knows exactly what id's client knows.
 
 ## Public shape
 
-- `Client::new(game)`: a client with nothing connected; `Game::Hipnotic`, `Game::Rogue` or
-  `Game::HipnoticRogue` for the mission packs' flags (CLIENT-3.2, CLIENT-3.4), built with
-  `Game::for_game_dirs` from the filesystem's game directories or `Game::with(MissionPack)`. `Client::set_teamplay` gives it the server's `teamplay` for
+- `Client::new(game)`: a client with nothing connected; `MissionPacks::Hipnotic`,
+  `MissionPacks::Rogue` or `MissionPacks::HipnoticRogue` for the mission packs' flags (CLIENT-3.2,
+  CLIENT-3.4), built with `MissionPacks::for_game_dirs` from the filesystem's game directories or
+  `MissionPacks::with(MissionPack)`. `Client::set_teamplay` gives it the server's `teamplay` for
   Rogue's team colours (HUD-5.4).
 - `Client::frame(frametime, packets, models, rand)`: `CL_ReadFromServer` and what follows it
   in a frame: the clock advances, each packet is read (CLIENT-1.4), the entities are relinked

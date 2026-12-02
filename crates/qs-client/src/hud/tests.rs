@@ -6,12 +6,12 @@
 )]
 
 use super::{Anchor, HudInput, HudItem, Placed};
-use crate::client::{Game, MissionPack, Score, Scores, stat};
+use crate::client::{MissionPack, MissionPacks, Score, Scores, stat};
 
 /// What a status bar is drawn from: the ordinary case is a player at full health on a
 /// single-player standard game, holding nothing.
 struct Bar {
-    game: Game,
+    game: MissionPacks,
     items: i32,
     stats: [i32; 32],
     gettime: [f32; 32],
@@ -25,7 +25,7 @@ impl Default for Bar {
         let mut stats = [0; 32];
         stats[stat::HEALTH] = 100;
         Self {
-            game: Game::Standard,
+            game: MissionPacks::Standard,
             items: 0,
             stats,
             gettime: [0.0; 32],
@@ -130,7 +130,7 @@ const MJOLNIR: i32 = 1 << 7;
 #[test]
 fn hipnotic_draws_its_keys_on_the_bar() {
     let bar = Bar {
-        game: Game::Hipnotic,
+        game: MissionPacks::Hipnotic,
         items: KEY1 | KEY2 | INVISIBILITY,
         ..Bar::default()
     };
@@ -147,7 +147,7 @@ fn hipnotic_draws_its_keys_on_the_bar() {
     assert!(has(&p, "sb_key1", 192, -16) && has(&p, "sb_key2", 208, -16));
     assert!(!has(&p, "sb_key1", 209, 3) && !has(&p, "sb_key2", 209, 12));
     let one = Bar {
-        game: Game::HipnoticRogue,
+        game: MissionPacks::HipnoticRogue,
         items: KEY2,
         ..Bar::default()
     };
@@ -163,7 +163,7 @@ fn hipnotic_draws_its_keys_on_the_bar() {
 #[test]
 fn hipnotic_draws_the_laser_cannon_and_mjolnir() {
     let mut bar = Bar {
-        game: Game::Hipnotic,
+        game: MissionPacks::Hipnotic,
         items: LASER_CANNON | MJOLNIR,
         ..Bar::default()
     };
@@ -184,7 +184,7 @@ fn hipnotic_draws_the_laser_cannon_and_mjolnir() {
 fn hipnotic_proximity_gun_shares_the_grenade_slot() {
     let held = |items: i32, active: i32, gettime: &[(usize, f32)]| {
         let mut bar = Bar {
-            game: Game::Hipnotic,
+            game: MissionPacks::Hipnotic,
             items,
             ..Bar::default()
         };
@@ -240,7 +240,7 @@ fn hipnotic_proximity_gun_shares_the_grenade_slot() {
 #[test]
 fn hipnotic_draws_its_items_and_the_sigils() {
     let bar = Bar {
-        game: Game::Hipnotic,
+        game: MissionPacks::Hipnotic,
         items: (1 << 24) | (1 << 25) | (1 << 28),
         ..Bar::default()
     };
@@ -249,7 +249,7 @@ fn hipnotic_draws_its_items_and_the_sigils() {
     assert!(has(&p, "sb_eshld", 304, -16));
     assert!(has(&p, "sb_sigil1", 288, -16));
     let one = Bar {
-        game: Game::Hipnotic,
+        game: MissionPacks::Hipnotic,
         items: 1 << 25,
         ..Bar::default()
     };
@@ -268,7 +268,7 @@ fn hipnotic_draws_its_items_and_the_sigils() {
 fn rogue_draws_its_powered_up_weapons() {
     let lava = 4096;
     let mut bar = Bar {
-        game: Game::Rogue,
+        game: MissionPacks::Rogue,
         items: 4 | 8,
         ..Bar::default()
     };
@@ -316,7 +316,7 @@ fn rogue_draws_its_powered_up_weapons() {
 #[test]
 fn rogue_draws_its_items_in_place_of_the_sigils() {
     let bar = Bar {
-        game: Game::Rogue,
+        game: MissionPacks::Rogue,
         items: (1 << 28) | (1 << 29) | (1 << 30) | (1 << 31),
         ..Bar::default()
     };
@@ -325,14 +325,14 @@ fn rogue_draws_its_items_in_place_of_the_sigils() {
     assert!(has(&p, "r_agrav1", 304, -16));
     assert!(!p.iter().any(|(n, _, _)| n.starts_with("sb_sigil")));
     let one = Bar {
-        game: Game::Rogue,
+        game: MissionPacks::Rogue,
         items: 1 << 30,
         ..Bar::default()
     };
     let p = one.pics();
     assert!(has(&p, "r_agrav1", 304, -16) && !named(&p, "r_shield1"));
     let both = Bar {
-        game: Game::HipnoticRogue,
+        game: MissionPacks::HipnoticRogue,
         items: (1 << 24) | (1 << 28) | (1 << 29),
         ..Bar::default()
     };
@@ -345,7 +345,7 @@ fn rogue_draws_its_items_in_place_of_the_sigils() {
 // as r_ammomulti and the multi-rockets as r_ammoplasma
 #[test]
 fn rogue_reads_its_armour_and_ammo_bits() {
-    let at = |game: Game, items: i32, x: i32| {
+    let at = |game: MissionPacks, items: i32, x: i32| {
         let bar = Bar {
             game,
             items,
@@ -359,29 +359,42 @@ fn rogue_reads_its_armour_and_ammo_bits() {
     };
     let armor = |game, items| at(game, items, 0);
     let ammo = |game, items| at(game, items, 224);
-    assert_eq!(armor(Game::Rogue, 1 << 23), ["sb_armor1"]);
-    assert_eq!(armor(Game::Rogue, (1 << 23) | (1 << 24)), ["sb_armor2"]);
-    assert_eq!(armor(Game::Rogue, (1 << 24) | (1 << 25)), ["sb_armor3"]);
+    assert_eq!(armor(MissionPacks::Rogue, 1 << 23), ["sb_armor1"]);
+    assert_eq!(
+        armor(MissionPacks::Rogue, (1 << 23) | (1 << 24)),
+        ["sb_armor2"]
+    );
+    assert_eq!(
+        armor(MissionPacks::Rogue, (1 << 24) | (1 << 25)),
+        ["sb_armor3"]
+    );
     assert!(
-        armor(Game::Rogue, 8192 | 16384 | 32768).is_empty(),
+        armor(MissionPacks::Rogue, 8192 | 16384 | 32768).is_empty(),
         "id's armour bits are Rogue's weapons"
     );
-    assert_eq!(armor(Game::Standard, 1 << 24), Vec::<String>::new());
-    assert_eq!(ammo(Game::Rogue, 128), ["sb_shells"]);
-    assert_eq!(ammo(Game::Rogue, 256), ["sb_nails"], "id's IT_SHELLS");
-    assert_eq!(ammo(Game::Rogue, 512), ["sb_rocket"]);
-    assert_eq!(ammo(Game::Rogue, 1024), ["sb_cells"]);
-    assert_eq!(ammo(Game::Rogue, 1 << 26), ["r_ammolava"]);
-    assert_eq!(ammo(Game::Rogue, 1 << 27), ["r_ammomulti"]);
-    assert_eq!(ammo(Game::Rogue, 1 << 28), ["r_ammoplasma"]);
+    assert_eq!(armor(MissionPacks::Standard, 1 << 24), Vec::<String>::new());
+    assert_eq!(ammo(MissionPacks::Rogue, 128), ["sb_shells"]);
     assert_eq!(
-        ammo(Game::Rogue, (1 << 26) | 1024),
+        ammo(MissionPacks::Rogue, 256),
+        ["sb_nails"],
+        "id's IT_SHELLS"
+    );
+    assert_eq!(ammo(MissionPacks::Rogue, 512), ["sb_rocket"]);
+    assert_eq!(ammo(MissionPacks::Rogue, 1024), ["sb_cells"]);
+    assert_eq!(ammo(MissionPacks::Rogue, 1 << 26), ["r_ammolava"]);
+    assert_eq!(ammo(MissionPacks::Rogue, 1 << 27), ["r_ammomulti"]);
+    assert_eq!(ammo(MissionPacks::Rogue, 1 << 28), ["r_ammoplasma"]);
+    assert_eq!(
+        ammo(MissionPacks::Rogue, (1 << 26) | 1024),
         ["sb_cells"],
         "the first in id's order"
     );
-    assert_eq!(ammo(Game::Rogue, (1 << 27) | (1 << 28)), ["r_ammomulti"]);
-    assert!(ammo(Game::Standard, 1 << 26).is_empty());
-    assert_eq!(ammo(Game::Hipnotic, 256), ["sb_shells"]);
+    assert_eq!(
+        ammo(MissionPacks::Rogue, (1 << 27) | (1 << 28)),
+        ["r_ammomulti"]
+    );
+    assert!(ammo(MissionPacks::Standard, 1 << 26).is_empty());
+    assert_eq!(ammo(MissionPacks::Hipnotic, 256), ["sb_shells"]);
 }
 
 // spec HUD-5.4: in Rogue's team modes the face is the team border, the viewer's colours and
@@ -389,7 +402,7 @@ fn rogue_reads_its_armour_and_ammo_bits() {
 #[test]
 fn rogue_team_modes_draw_the_team_colours() {
     let team = |teamplay: f32, colors: i32, frags: i32| Bar {
-        game: Game::Rogue,
+        game: MissionPacks::Rogue,
         maxclients: 4,
         teamplay,
         scores: vec![Score {
@@ -429,12 +442,12 @@ fn rogue_team_modes_draw_the_team_colours() {
     };
     assert!(named(&single.pics(), "face1"));
     let hipnotic = Bar {
-        game: Game::Hipnotic,
+        game: MissionPacks::Hipnotic,
         ..team(4.0, 0, 0)
     };
     assert!(named(&hipnotic.pics(), "face1"));
     let both = Bar {
-        game: Game::HipnoticRogue,
+        game: MissionPacks::HipnoticRogue,
         ..team(4.0, 0, 0)
     };
     assert!(named(&both.pics(), "r_teambord"));
@@ -445,27 +458,57 @@ fn rogue_team_modes_draw_the_team_colours() {
 #[test]
 fn the_game_holds_each_pack_flag() {
     use MissionPack::{Hipnotic, Rogue};
-    assert_eq!(Game::Standard.with(Hipnotic), Game::Hipnotic);
-    assert_eq!(Game::Standard.with(Rogue), Game::Rogue);
-    assert_eq!(Game::Hipnotic.with(Hipnotic), Game::Hipnotic);
-    assert_eq!(Game::Rogue.with(Rogue), Game::Rogue);
-    assert_eq!(Game::Hipnotic.with(Rogue), Game::HipnoticRogue);
-    assert_eq!(Game::Rogue.with(Hipnotic), Game::HipnoticRogue);
-    assert_eq!(Game::HipnoticRogue.with(Hipnotic), Game::HipnoticRogue);
-    assert_eq!(Game::HipnoticRogue.with(Rogue), Game::HipnoticRogue);
-    assert_eq!(Game::for_game_dirs::<&str>(&[]), Game::Standard);
-    assert_eq!(Game::for_game_dirs(&["Quoth"]), Game::Hipnotic);
-    assert_eq!(Game::for_game_dirs(&["mymod", "ROGUE"]), Game::Rogue);
     assert_eq!(
-        Game::for_game_dirs(&["rogue", "hipnotic"]),
-        Game::HipnoticRogue
+        MissionPacks::Standard.with(Hipnotic),
+        MissionPacks::Hipnotic
     );
-    assert_eq!(Game::for_game_dirs(&["id1", "rogue2"]), Game::Standard);
+    assert_eq!(MissionPacks::Standard.with(Rogue), MissionPacks::Rogue);
+    assert_eq!(
+        MissionPacks::Hipnotic.with(Hipnotic),
+        MissionPacks::Hipnotic
+    );
+    assert_eq!(MissionPacks::Rogue.with(Rogue), MissionPacks::Rogue);
+    assert_eq!(
+        MissionPacks::Hipnotic.with(Rogue),
+        MissionPacks::HipnoticRogue
+    );
+    assert_eq!(
+        MissionPacks::Rogue.with(Hipnotic),
+        MissionPacks::HipnoticRogue
+    );
+    assert_eq!(
+        MissionPacks::HipnoticRogue.with(Hipnotic),
+        MissionPacks::HipnoticRogue
+    );
+    assert_eq!(
+        MissionPacks::HipnoticRogue.with(Rogue),
+        MissionPacks::HipnoticRogue
+    );
+    assert_eq!(
+        MissionPacks::for_game_dirs::<&str>(&[]),
+        MissionPacks::Standard
+    );
+    assert_eq!(
+        MissionPacks::for_game_dirs(&["Quoth"]),
+        MissionPacks::Hipnotic
+    );
+    assert_eq!(
+        MissionPacks::for_game_dirs(&["mymod", "ROGUE"]),
+        MissionPacks::Rogue
+    );
+    assert_eq!(
+        MissionPacks::for_game_dirs(&["rogue", "hipnotic"]),
+        MissionPacks::HipnoticRogue
+    );
+    assert_eq!(
+        MissionPacks::for_game_dirs(&["id1", "rogue2"]),
+        MissionPacks::Standard
+    );
     for (game, hipnotic, rogue) in [
-        (Game::Standard, false, false),
-        (Game::Hipnotic, true, false),
-        (Game::Rogue, false, true),
-        (Game::HipnoticRogue, true, true),
+        (MissionPacks::Standard, false, false),
+        (MissionPacks::Hipnotic, true, false),
+        (MissionPacks::Rogue, false, true),
+        (MissionPacks::HipnoticRogue, true, true),
     ] {
         assert_eq!(game.has(Hipnotic), hipnotic, "{game:?}");
         assert_eq!(game.has(Rogue), rogue, "{game:?}");

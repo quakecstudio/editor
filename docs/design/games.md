@@ -21,11 +21,11 @@ that tells the games apart, and carries what the program file itself shows: the 
 loads (QW-1.1) and the header CRC of its system definitions (PROGS-3.2, QW-1.2). A read requires
 one game's CRC (`ReadOptions::of(game)`) or none (`ReadOptions::UNCHECKED`).
 
-Two other types share the name and are not this one. `qs_map_bsp`'s private `Game` is
-ericw-tools' `gamedef_t` for the map compiler; it gains QuakeWorld's or Hexen II's BSP rules, if
-they differ, in its own crate. `qs_client::Game` chooses Quake's mission packs (CLIENT-3.2), an
-axis within Quake; when the client plays QuakeWorld (step 4 below) it takes `qc_progs::Game`
-beside it, and the mission-pack type is renamed then, in the change that first needs both.
+`qs_map_bsp`'s private `Game` is a different type of the same name: ericw-tools' `gamedef_t` for
+the map compiler, which gains another game's BSP rules, if they differ, in its own crate. The
+client's choice of Quake's mission packs (CLIENT-3.2) is an axis within Quake, so it is named
+`qs_client::MissionPacks`, and the client takes `qc_progs::Game` beside it when it plays
+QuakeWorld.
 
 Each layer above answers for the game in its own crate, as a value chosen by `Game`, never a
 branch through Quake's code:
