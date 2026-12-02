@@ -62,6 +62,10 @@ pub(crate) fn check(m: &Manifest) -> Vec<String> {
             if e.usable() {
                 check_asset(e, &at, &sources, &mut errs);
             }
+        } else if table == "pack" {
+            if e.usable() {
+                check_pack(m, e, &at, &mut errs);
+            }
         } else if e.use_ == "vendor" || e.use_ == "fetch-at-test" {
             check_pins(table, e, &at, &sources, &mut errs);
         }
@@ -179,9 +183,9 @@ fn check_entry(table: &str, e: &Entry, at: &str, errs: &mut Vec<String>) {
             e.license
         ));
     }
-    if table == "asset" && e.use_ == "vendor" {
+    if (table == "asset" || table == "pack") && e.use_ == "vendor" {
         errs.push(format!(
-            "{at}: assets are binary game data, so use must be fetch-at-test or never"
+            "{at}: {table}s are binary game data, so use must be fetch-at-test or never"
         ));
     }
 }
@@ -289,6 +293,44 @@ fn check_asset(e: &Entry, at: &str, sources: &BTreeMap<&str, &Source>, errs: &mu
             errs.push(format!(
                 "{at}: stand-in {name:?} = {stand_in:?} must be relative paths"
             ));
+        }
+    }
+}
+
+/// A map pack is a release archive at an `https` URL, pinned by SHA-256, read from the pack's
+/// own files: each `evidence` file is an archive member pinned in `members`, which ties the
+/// archive to the license read in it. A pack has no source repository.
+fn check_pack(m: &Manifest, e: &Entry, at: &str, errs: &mut Vec<String>) {
+    if e.source.is_some() || e.path.is_some() {
+        errs.push(format!("{at}: a pack names no source or path"));
+    }
+    let url = e.url.to_lowercase();
+    if !url.starts_with("https://") {
+        errs.push(format!("{at}: url must be an https download"));
+    }
+    if m.blocked_urls
+        .iter()
+        .any(|b| url.starts_with(&b.trim_end_matches('/').to_lowercase()))
+    {
+        errs.push(format!("{at}: {} is blocked", e.url));
+    }
+    if !is_hex(&e.sha256, 64) {
+        errs.push(format!("{at}: bad sha256"));
+    }
+    for (p, h) in &e.members {
+        if !safe_member(p) {
+            errs.push(format!("{at}: member {p:?} must be a safe path"));
+        }
+        if !is_hex(h, 64) {
+            errs.push(format!("{at}: member {p}: bad sha256"));
+        }
+    }
+    if e.evidence.is_empty() {
+        errs.push(format!("{at}: no license evidence"));
+    }
+    for ev in &e.evidence {
+        if !e.members.contains_key(ev) {
+            errs.push(format!("{at}: evidence {ev} is not a pinned member"));
         }
     }
 }

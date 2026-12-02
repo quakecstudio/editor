@@ -6416,6 +6416,7 @@ dependencies = [
  "qs-mdl",
  "qs-models",
  "qs-pak",
+ "qs-render",
  "qs-settings",
  "qs-sim",
  "qs-templates",

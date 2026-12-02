@@ -6,6 +6,9 @@
 //! checksum of downloaded files, not a security boundary of the shipped app.
 
 use std::fmt::Write as _;
+use std::fs::File;
+use std::io;
+use std::path::Path;
 
 const K: [u32; 64] = [
     0x428a_2f98,
@@ -85,25 +88,88 @@ const H0: [u32; 8] = [
     0x5be0_cd19,
 ];
 
+/// SHA-256 fed in pieces, so a file of any size is hashed without holding it whole.
+pub(crate) struct Sha256 {
+    h: [u32; 8],
+    /// Bytes of a block not yet compressed, fewer than 64.
+    pending: Vec<u8>,
+    /// Bytes fed so far.
+    len: u64,
+}
+
+/// Bytes in a block.
+const BLOCK: usize = 64;
+/// Where the length goes in the last block.
+const LENGTH_AT: usize = 56;
+/// Bits in a byte.
+const BYTE_BITS: u64 = 8;
+
+impl Sha256 {
+    pub(crate) const fn new() -> Self {
+        Self {
+            h: H0,
+            pending: Vec::new(),
+            len: 0,
+        }
+    }
+
+    /// Feeds `data`.
+    pub(crate) fn update(&mut self, data: &[u8]) {
+        self.len = self
+            .len
+            .wrapping_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
+        self.pending.extend_from_slice(data);
+        let (blocks, _) = self.pending.as_chunks::<BLOCK>();
+        let whole = blocks.len().saturating_mul(BLOCK);
+        for block in blocks {
+            compress(&mut self.h, block);
+        }
+        self.pending.drain(..whole);
+    }
+
+    /// The digest of everything fed, as 64 lowercase hex digits.
+    pub(crate) fn hex(mut self) -> String {
+        let bit_length = self.len.wrapping_mul(BYTE_BITS);
+        let mut tail = core::mem::take(&mut self.pending);
+        tail.push(0x80);
+        while tail.len() % BLOCK != LENGTH_AT {
+            tail.push(0);
+        }
+        tail.extend_from_slice(&bit_length.to_be_bytes());
+        for block in tail.as_chunks::<BLOCK>().0 {
+            compress(&mut self.h, block);
+        }
+        self.h.iter().fold(String::new(), |mut joined, word| {
+            _ = write!(joined, "{word:08x}");
+            joined
+        })
+    }
+
+    /// The digest of the file at `path`, read a piece at a time; `io::copy` retries a read
+    /// a signal interrupts.
+    pub(crate) fn of_file(path: &Path) -> io::Result<String> {
+        let mut hasher = Self::new();
+        io::copy(&mut File::open(path)?, &mut hasher)?;
+        Ok(hasher.hex())
+    }
+}
+
+impl io::Write for Sha256 {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.update(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The SHA-256 of `data`, as 64 lowercase hex digits.
 pub(crate) fn hex_digest(data: &[u8]) -> String {
-    let mut h = H0;
-    let bit_length = u64::try_from(data.len())
-        .unwrap_or(u64::MAX)
-        .wrapping_mul(8);
-    let mut message = data.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_be_bytes());
-    for block in message.as_chunks::<64>().0 {
-        compress(&mut h, block);
-    }
-    h.iter().fold(String::new(), |mut joined, word| {
-        _ = write!(joined, "{word:08x}");
-        joined
-    })
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.hex()
 }
 
 fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
@@ -149,7 +215,13 @@ fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
 
 #[cfg(test)]
 mod tests {
-    use super::hex_digest;
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use super::{Sha256, hex_digest};
+    use crate::test_dirs::fresh;
 
     // FIPS 180-4 examples (NIST CSRC "SHA256.pdf" and "SHA2_Additional.pdf").
     #[test]
@@ -185,5 +257,32 @@ mod tests {
             assert_ne!(hex_digest(&a), hex_digest(&b), "length {len}");
             assert_eq!(hex_digest(&a).len(), 64);
         }
+    }
+
+    // Fed in pieces that split blocks anywhere, the digest is the one of the whole.
+    #[test]
+    fn pieces_hash_as_the_whole() {
+        let data: Vec<u8> = (0..300_u32)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        for split in [0_usize, 1, 55, 63, 64, 65, 128, 299, 300] {
+            let (a, b) = data.split_at(split);
+            let mut hasher = Sha256::new();
+            hasher.update(a);
+            hasher.update(&[]);
+            hasher.update(b);
+            assert_eq!(hasher.hex(), hex_digest(&data), "split at {split}");
+        }
+    }
+
+    // A file hashes as its bytes; a missing one is an error.
+    #[test]
+    fn a_file_hashes_as_its_bytes() {
+        let dir = fresh("sha256-file");
+        let path = dir.join("data");
+        let data = vec![7_u8; (1 << 20) + 3];
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(Sha256::of_file(&path).unwrap(), hex_digest(&data));
+        assert!(Sha256::of_file(&dir.join("missing")).is_err());
     }
 }

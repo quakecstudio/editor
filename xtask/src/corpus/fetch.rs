@@ -26,8 +26,8 @@ use super::verify::{archive_scope, archive_url, raw_url};
 use crate::download::Net;
 use crate::oracles::sha256::hex_digest;
 
-/// Fetches the codebases, maps and trees named in `ids`, or every usable one when `ids` is
-/// empty.
+/// Fetches the codebases, maps, trees and packs named in `ids`, or every usable codebase, map
+/// and tree when `ids` is empty: a pack only by name.
 pub(crate) fn cmd_fetch(m: &Manifest, dest: &Path, ids: &[String], net: &dyn Net) -> Vec<String> {
     let ids: Vec<String> = if ids.is_empty() {
         let entries = m.codebase.iter().chain(&m.map).filter(|e| e.usable());
@@ -42,6 +42,9 @@ pub(crate) fn cmd_fetch(m: &Manifest, dest: &Path, ids: &[String], net: &dyn Net
         let fetched = match table {
             Some("map") => fetch_map(m, id, dest, net).map(|path| {
                 println!("map {id}: {}", path.display());
+            }),
+            Some("pack") => m.fetch_pack(id, dest, net).map(|path| {
+                println!("pack {id}: {}", path.display());
             }),
             None if m.tree(id).is_some() => write_tree(m, id, dest, net).map(|(dir, count)| {
                 println!("tree {id}: {count} files in {}", dir.display());

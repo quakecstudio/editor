@@ -47,6 +47,8 @@ qs-wad = { workspace = true }
 qs-pak = { workspace = true }
 qs-vfs = { workspace = true }
 qs-bsp = { workspace = true }
+# pack-corpus: the picture decoders the preview host reads skins and skyboxes with (L-96).
+qs-render = { workspace = true }
 qs-sim = { workspace = true }
 quakec-lsp = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }

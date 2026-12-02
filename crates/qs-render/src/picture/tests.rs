@@ -7,7 +7,7 @@
     reason = "test code: a failed unwrap or index is a failed test; the pictures are small"
 )]
 
-use super::{read_pcx, read_tga};
+use super::{PictureFormat, read_pcx, read_tga};
 use crate::mesh::Image;
 use crate::mesh::tests::palette;
 
@@ -284,4 +284,55 @@ fn images_are_found_in_quakespasm_spikeds_order() {
         Some(palette().rgba(5).to_vec()),
         "the LMP when no other file is found"
     );
+}
+
+// No spec statement: L-96: QuakeSpasm 0.97.0 reads "type 3 (uncompressed grayscale) TGA
+// files (needed by qbj3_rabbit from Quake Brutalist Jam 3)", and so does the preview host:
+// each byte a grey pixel, rows from the top whichever way the file stores them.
+#[test]
+fn grayscale_tgas_read() {
+    for top_down in [false, true] {
+        let mut file = vec![0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 8];
+        file.push(if top_down { 0x20 } else { 0 });
+        let rows: [[u8; 2]; 2] = [[10, 20], [30, 40]];
+        if top_down {
+            file.extend(rows.concat());
+        } else {
+            file.extend([rows[1], rows[0]].concat());
+        }
+        let image = read_tga(&file).unwrap();
+        assert_eq!((image.width, image.height), (2, 2));
+        let grey = |v: u8| [v, v, v, 255];
+        assert_eq!(
+            image.rgba,
+            [grey(10), grey(20), grey(30), grey(40)].concat(),
+            "top_down {top_down}"
+        );
+    }
+}
+
+// No spec statement: L-96: a picture's format is found from its extension in any case, as
+// `Image_LoadImage` names them, and decodes with that format's reader.
+#[test]
+fn formats_come_from_extensions() {
+    for (ext, format) in [
+        ("tga", PictureFormat::Tga),
+        ("TGA", PictureFormat::Tga),
+        ("png", PictureFormat::Png),
+        ("jpeg", PictureFormat::Jpeg),
+        ("Jpg", PictureFormat::Jpeg),
+        ("pcx", PictureFormat::Pcx),
+    ] {
+        assert_eq!(PictureFormat::of_extension(ext), Some(format), "{ext}");
+    }
+    for ext in ["", "lmp", "bmp", "tga2"] {
+        assert_eq!(PictureFormat::of_extension(ext), None, "{ext}");
+    }
+    let file = tga(&TgaSpec::default());
+    assert_eq!(PictureFormat::Tga.decode(&file), read_tga(&file));
+    assert!(PictureFormat::Png.decode(&file).is_none());
+    assert!(PictureFormat::Jpeg.decode(&file).is_none());
+    assert!(PictureFormat::Pcx.decode(&file).is_none());
+    let file = pcx(&PcxSpec::default());
+    assert_eq!(PictureFormat::Pcx.decode(&file), read_pcx(&file));
 }

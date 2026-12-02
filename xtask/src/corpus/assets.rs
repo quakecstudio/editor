@@ -24,7 +24,7 @@ use super::fetch::{base_dir, codebase_files, remove_partial, write_file};
 use super::manifest::{Entry, Manifest};
 use super::safe_member;
 use crate::download::Net;
-use crate::oracles::sha256::hex_digest;
+use crate::oracles::sha256::{Sha256, hex_digest};
 
 /// Files an engine needs to start a map with no id data: the palette and colormap, the HUD
 /// wad, and the map a scenario loads first.
@@ -82,10 +82,11 @@ pub(crate) fn cmd_fetch(m: &Manifest, dest: &Path, net: &dyn Net) -> Vec<String>
     errs
 }
 
-/// The asset's archive in the download cache, downloaded only if missing or wrong.
-fn fetch_archive(e: &Entry, dest: &Path, net: &dyn Net) -> Result<PathBuf, String> {
+/// The archive of `e` (an asset or a pack) in the download cache, downloaded only if missing
+/// or wrong. It is hashed as it is read, never held whole: a pack is gigabytes.
+pub(crate) fn fetch_archive(e: &Entry, dest: &Path, net: &dyn Net) -> Result<PathBuf, String> {
     let archive = dest.join("downloads").join(format!("{}.zip", e.sha256));
-    if fs::read(&archive).is_ok_and(|bytes| hex_digest(&bytes) == e.sha256) {
+    if Sha256::of_file(&archive).is_ok_and(|got| got == e.sha256) {
         return Ok(archive);
     }
     let part = archive.with_extension("part");
@@ -94,9 +95,7 @@ fn fetch_archive(e: &Entry, dest: &Path, net: &dyn Net) -> Result<PathBuf, Strin
         remove_partial(&part);
         return Err(format!("download of {} failed: {x}", e.url));
     }
-    let got = fs::read(&part)
-        .map(|bytes| hex_digest(&bytes))
-        .map_err(|x| format!("{}: {x}", part.display()))?;
+    let got = Sha256::of_file(&part).map_err(|x| format!("{}: {x}", part.display()))?;
     if got != e.sha256 {
         remove_partial(&part);
         return Err(format!(

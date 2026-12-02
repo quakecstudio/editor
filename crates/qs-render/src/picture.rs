@@ -14,8 +14,51 @@ use qs_wad::QPic;
 use crate::mesh::{Image, Palette};
 use crate::{CHANNEL_MAX, RGB};
 
-/// A picture file's decoder.
-type Decoder = fn(&[u8]) -> Option<Image>;
+/// A picture file's format, as QuakeSpasm-Spiked's `Image_LoadImage` tries them (REND-8.2,
+/// REND-12.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureFormat {
+    /// Truevision TGA, read by `Image_LoadTGA`.
+    Tga,
+    /// PNG.
+    Png,
+    /// JPEG, as `.jpeg` or `.jpg`.
+    Jpeg,
+    /// ZSoft PCX, read by `Image_LoadPCX`.
+    Pcx,
+}
+
+impl PictureFormat {
+    /// The extensions `Image_LoadImage` tries, in its order, each with its format.
+    const BY_EXTENSION: [(&'static str, Self); 5] = [
+        ("tga", Self::Tga),
+        ("png", Self::Png),
+        ("jpeg", Self::Jpeg),
+        ("jpg", Self::Jpeg),
+        ("pcx", Self::Pcx),
+    ];
+
+    /// The format of a file whose extension is `extension`, without its dot, in any case.
+    #[must_use]
+    pub fn of_extension(extension: &str) -> Option<Self> {
+        Self::BY_EXTENSION
+            .iter()
+            .find(|(ext, _)| ext.eq_ignore_ascii_case(extension))
+            .map(|&(_, format)| format)
+    }
+
+    /// The picture `bytes` hold in this format, rows from the top; `None` for a file that is
+    /// not one, or one the decoder refuses.
+    #[must_use]
+    pub fn decode(self, bytes: &[u8]) -> Option<Image> {
+        match self {
+            Self::Tga => read_tga(bytes),
+            Self::Png => decode(bytes, image::ImageFormat::Png),
+            Self::Jpeg => decode(bytes, image::ImageFormat::Jpeg),
+            Self::Pcx => read_pcx(bytes),
+        }
+    }
+}
 
 impl Palette {
     /// QuakeSpasm-Spiked's `Image_LoadImage`, as the MD5 skins are found (REND-12.4): `name`
@@ -33,22 +76,15 @@ impl Palette {
         if base != name {
             places.push(format!("textures/{base}"));
         }
-        let formats: [(&str, Decoder); 5] = [
-            ("tga", read_tga),
-            ("png", |bytes| decode(bytes, image::ImageFormat::Png)),
-            ("jpeg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
-            ("jpg", |bytes| decode(bytes, image::ImageFormat::Jpeg)),
-            ("pcx", read_pcx),
-        ];
         places
             .iter()
             .flat_map(|place| {
-                formats
+                PictureFormat::BY_EXTENSION
                     .iter()
-                    .map(move |(ext, decoder)| (place, ext, decoder))
+                    .map(move |(ext, format)| (place, ext, format))
             })
-            .find_map(|(place, ext, decoder)| {
-                read(&format!("{place}.{ext}")).map(|bytes| decoder(&bytes))
+            .find_map(|(place, ext, format)| {
+                read(&format!("{place}.{ext}")).map(|bytes| format.decode(&bytes))
             })
             .unwrap_or_else(|| {
                 let bytes = read(&format!("{name}.lmp"))?;

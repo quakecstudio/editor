@@ -143,6 +143,7 @@ cargo xtask sema-corpus <codebase>=<progs.dat>...  # each module's index against
 cargo xtask lsp-corpus <codebase>         # the language server over a codebase, against its golden file
 cargo xtask codegen-corpus <codebase>...  # every module of each codebase compiles with our compiler
 cargo xtask map-corpus <dir>...           # every .map round-trips
+cargo xtask pack-corpus [--write] [<pack>...]  # every map, model and picture of the map packs reads; what stops each engine (L-96; network, GBs)
 cargo xtask differential [--fast|--full]  # the VM differential suite against the oracle: the CI subset, or every scenario
 cargo xtask evals --check|--run           # the agent's evals: each task's scenario checked (CI), or the tasks run on a model
 cargo xtask bench [--accept]              # the performance budgets (docs/perf-budgets.md) against their history

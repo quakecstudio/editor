@@ -99,6 +99,16 @@ fn base() -> Manifest {
                 ..Entry::default()
             },
         ],
+        pack: vec![Entry {
+            id: "jam".to_owned(),
+            url: "https://example.org/jam.zip".to_owned(),
+            sha256: H2.to_owned(),
+            license: "LicenseRef-jam-readme".to_owned(),
+            use_: "fetch-at-test".to_owned(),
+            evidence: strings(&["jam/readme.txt"]),
+            members: map(&[("jam/readme.txt", H1)]),
+            ..Entry::default()
+        }],
         ..Manifest::default()
     };
     for id in ["id-1.01", "rerelease"] {
@@ -127,6 +137,10 @@ fn cb<'m>(m: &'m mut Manifest, id: &str) -> &'m mut Entry {
 
 fn asset<'m>(m: &'m mut Manifest, id: &str) -> &'m mut Entry {
     m.asset.iter_mut().find(|e| e.id == id).unwrap()
+}
+
+fn pack(m: &mut Manifest) -> &mut Entry {
+    m.pack.iter_mut().find(|e| e.id == "jam").unwrap()
 }
 
 fn never(e: &mut Entry) {
@@ -820,4 +834,85 @@ fn an_asset_into_names_another_asset() {
             "into must name another usable asset",
         );
     }
+}
+
+// L-96: a pack is an https archive pinned by SHA-256, its license read from members it pins.
+#[test]
+fn a_pack_is_a_pinned_https_archive() {
+    assert_eq!(errs(&base()), "");
+    let mut m = base();
+    pack(&mut m).url = "http://example.org/jam.zip".to_owned();
+    pack(&mut m).sha256 = "x".to_owned();
+    let out = errs(&m);
+    assert_has(&out, "pack jam: url must be an https download");
+    assert_has(&out, "pack jam: bad sha256");
+    let mut m = base();
+    pack(&mut m).url = "https://github.com/maddes-b/QuakeC-releases/x.zip".to_owned();
+    assert_has(
+        &errs(&m),
+        "pack jam: https://github.com/maddes-b/QuakeC-releases/x.zip is blocked",
+    );
+    let mut m = base();
+    pack(&mut m).source = Some("src".to_owned());
+    assert_has(&errs(&m), "pack jam: a pack names no source or path");
+    let mut m = base();
+    pack(&mut m).path = Some("x".to_owned());
+    assert_has(&errs(&m), "pack jam: a pack names no source or path");
+}
+
+// L-96: the license evidence is a member of the archive, pinned by SHA-256.
+#[test]
+fn pack_evidence_is_a_pinned_member() {
+    let mut m = base();
+    pack(&mut m).members.clear();
+    assert_has(
+        &errs(&m),
+        "pack jam: evidence jam/readme.txt is not a pinned member",
+    );
+    let mut m = base();
+    pack(&mut m).evidence.clear();
+    assert_has(&errs(&m), "pack jam: no license evidence");
+    let mut m = base();
+    pack(&mut m)
+        .members
+        .insert("../readme.txt".to_owned(), "y".to_owned());
+    let out = errs(&m);
+    assert_has(
+        &out,
+        "pack jam: member \"../readme.txt\" must be a safe path",
+    );
+    assert_has(&out, "pack jam: member ../readme.txt: bad sha256");
+}
+
+// L-96: a pack is never vendor; one never fetched needs a reason and its never-list line, and
+// no URL check applies to it.
+#[test]
+fn a_pack_is_fetch_at_test_or_never() {
+    let mut m = base();
+    pack(&mut m).use_ = "vendor".to_owned();
+    assert_has(
+        &errs(&m),
+        "pack jam: packs are binary game data, so use must be",
+    );
+    let mut m = base();
+    let e = pack(&mut m);
+    e.use_ = "never".to_owned();
+    e.url = String::new();
+    e.sha256 = String::new();
+    assert_has(&errs(&m), "pack jam: a never entry needs a reason");
+    assert_has(
+        &errs(&m),
+        "jam: use = never but missing from the never list",
+    );
+    pack(&mut m).reason = "terms".to_owned();
+    m.never.push("jam".to_owned());
+    assert_eq!(errs(&m), "");
+}
+
+// L-96: a pack's id is unique among every entry.
+#[test]
+fn a_pack_id_is_unique() {
+    let mut m = base();
+    pack(&mut m).id = "map0".to_owned();
+    assert_has(&errs(&m), "pack map0: duplicate id");
 }
