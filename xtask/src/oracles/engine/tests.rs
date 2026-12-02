@@ -10,7 +10,17 @@
 
 use qc_trace::{Changes, GlobalChange, Record, Text};
 
-use super::{describe, summary};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use super::{
+    Game, Launch, QUAKE_WORLD_PROGS, check, describe, first_line_difference, record, run_once,
+    summary,
+};
+use crate::exec::{Fake, Reply};
+use crate::oracles::Oracles;
+use crate::oracles::testing::{args, fake_oracles, fresh_dir};
 
 fn frame(frame: u32) -> Record {
     Record::Frame {
@@ -120,4 +130,276 @@ fn a_difference_names_the_slots_that_differ() {
         "global 28: 00000384 recorded 00008214, global 40: - recorded 00000002"
     );
     assert!(describe(Some(&ours), None).ends_with("recorded no record"));
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// A base folder with an `id1`, and an asset cache whose QuakeWorld QuakeC holds `qwprogs.dat`
+/// when `progs` is set, under a fresh directory named `name`.
+fn quake_world_assets(name: &str, progs: bool) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = fresh_dir(name);
+    let base = dir.join("base");
+    fs::create_dir_all(base.join("id1")).unwrap();
+    let assets = dir.join("assets");
+    let qw = assets.join("codebase").join("quakeworld");
+    fs::create_dir_all(&qw).unwrap();
+    if progs {
+        fs::write(qw.join(QUAKE_WORLD_PROGS), b"progs").unwrap();
+    }
+    (dir, base, assets)
+}
+
+// WinQuake's server runs where xtask does, with the engine words it was given, and writes no
+// signon schedule
+#[test]
+fn quake_runs_with_its_words_where_xtask_runs() {
+    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let oracles = fake_oracles(&fresh_dir("quake-launch"), &fake);
+    let engine = words(&["-basedir", "/a/long/path/to/the/game"]);
+    let launch = Game::Quake.launch(&oracles, &engine, None).unwrap();
+    assert_eq!(
+        launch,
+        Launch {
+            dir: None,
+            words: engine
+        }
+    );
+    assert_eq!(Game::Quake.signon(Path::new("t/run.trace")), None);
+    assert_eq!(
+        Game::QuakeWorld.signon(Path::new("t/run.trace")),
+        Some(PathBuf::from("t/run.signon"))
+    );
+    assert_eq!(Game::Quake.program(&oracles), Path::new("engine-oracle"));
+    assert_eq!(Game::QuakeWorld.program(&oracles), Path::new("qwsv-oracle"));
+}
+
+// QuakeWorld's server runs in a folder of the oracles' own whose id1 links to the -basedir's and
+// whose qw links to the cached QuakeWorld QuakeC, with -basedir . and the other words kept
+#[test]
+fn quake_world_runs_in_a_folder_of_links() {
+    let (dir, base, assets) = quake_world_assets("qw-launch", true);
+    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let oracles = fake_oracles(&dir.join("work"), &fake);
+    let engine = words(&[
+        "+set",
+        "deathmatch",
+        "1",
+        "-basedir",
+        base.to_str().unwrap(),
+    ]);
+    let launch = Game::QuakeWorld
+        .launch(&oracles, &engine, Some(&assets))
+        .unwrap();
+    let root = launch.dir.clone().unwrap();
+    assert_eq!(root.parent(), Some(dir.join("work").as_path()));
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("qwsv-root-")
+    );
+    assert_eq!(
+        launch.words,
+        words(&["+set", "deathmatch", "1", "-basedir", "."])
+    );
+    assert_eq!(
+        fs::canonicalize(root.join("id1")).unwrap(),
+        fs::canonicalize(base.join("id1")).unwrap()
+    );
+    assert!(root.join("qw").join(QUAKE_WORLD_PROGS).is_file());
+    // A second run finds the links in place.
+    let again = Game::QuakeWorld
+        .launch(&oracles, &engine, Some(&assets))
+        .unwrap();
+    assert_eq!(again, launch);
+    // Another base folder runs in a folder of its own.
+    let other = dir.join("other");
+    fs::create_dir_all(other.join("id1")).unwrap();
+    let elsewhere = Game::QuakeWorld
+        .launch(
+            &oracles,
+            &words(&["-basedir", other.to_str().unwrap()]),
+            Some(&assets),
+        )
+        .unwrap();
+    assert_ne!(elsewhere.dir, launch.dir);
+    assert_eq!(
+        fs::canonicalize(root.join("id1")).unwrap(),
+        fs::canonicalize(base.join("id1")).unwrap(),
+        "the first folder's id1 is left alone"
+    );
+}
+
+// QuakeWorld's server needs a -basedir with a value, an asset cache, the cached qwprogs.dat and
+// an id1 under the -basedir; each missing one is an error before the oracle runs
+#[test]
+fn quake_world_refuses_what_it_cannot_run_on() {
+    let (dir, base, assets) = quake_world_assets("qw-refuse", false);
+    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let oracles = fake_oracles(&dir.join("work"), &fake);
+    let launch = |engine: &[&str], assets: Option<&Path>| {
+        Game::QuakeWorld.launch(&oracles, &words(engine), assets)
+    };
+    let base = base.to_str().unwrap();
+    assert!(launch(&[], Some(&assets)).unwrap_err().contains("-basedir"));
+    assert!(
+        launch(&["-basedir"], Some(&assets))
+            .unwrap_err()
+            .contains("-basedir")
+    );
+    assert!(
+        launch(&["-basedir", base], None)
+            .unwrap_err()
+            .contains("QS_TEST_ASSETS")
+    );
+    let missing = launch(&["-basedir", base], Some(&assets)).unwrap_err();
+    assert!(missing.contains("corpus fetch quakeworld"), "{missing}");
+    fs::write(
+        assets.join("codebase/quakeworld").join(QUAKE_WORLD_PROGS),
+        b"progs",
+    )
+    .unwrap();
+    let no_id1 = dir.join("empty");
+    fs::create_dir_all(&no_id1).unwrap();
+    assert!(launch(&["-basedir", no_id1.to_str().unwrap()], Some(&assets)).is_err());
+    assert!(launch(&["-basedir", base], Some(&assets)).is_ok());
+}
+
+// The oracle is given absolute paths, since QuakeWorld's runs in a folder of its own, and the
+// signon schedule's path beside the trace
+#[test]
+fn a_run_names_its_files_by_absolute_paths() {
+    let given = std::sync::Mutex::new(Vec::new());
+    let fake = Fake::new(|command: &Command| {
+        given.lock().unwrap().push(args(command));
+        Reply::exit(0)
+    });
+    let oracles = fake_oracles(&fresh_dir("absolute"), &fake);
+    run_once(
+        &oracles,
+        Game::Quake,
+        Path::new("r/start.route"),
+        Path::new("t/start.trace"),
+        &words(&["-basedir", "g"]),
+        None,
+    )
+    .unwrap();
+    let here = std::env::current_dir().unwrap();
+    let given = given.lock().unwrap().clone();
+    let [args] = given.as_slice() else {
+        panic!("one run: {given:?}")
+    };
+    // Compared by components, since the separators the OS writes differ.
+    let (script, trace) = (&args[0], &args[1]);
+    assert!(script.is_absolute() && trace.is_absolute(), "{args:?}");
+    assert!(
+        script.starts_with(&here) && script.ends_with("r/start.route"),
+        "{args:?}"
+    );
+    assert!(
+        trace.starts_with(&here) && trace.ends_with("t/start.trace"),
+        "{args:?}"
+    );
+    assert_eq!(args[2..], [PathBuf::from("-basedir"), PathBuf::from("g")]);
+    let failing = Fake::new(|_: &Command| Reply {
+        stderr: "no map".to_owned(),
+        ..Reply::exit(4)
+    });
+    let oracles = fake_oracles(&fresh_dir("absolute-failing"), &failing);
+    let error = run_once(
+        &oracles,
+        Game::Quake,
+        Path::new("a"),
+        Path::new("b"),
+        &[],
+        None,
+    )
+    .unwrap_err();
+    assert!(error.contains("no map"), "{error}");
+}
+
+fn encoded(frames: u32) -> Vec<u8> {
+    qc_trace::encode(&qc_trace::Trace {
+        header: header(),
+        records: (0..=frames).map(frame).collect(),
+    })
+}
+
+// QuakeWorld's check fails when the two runs' signon schedules differ or the schedule differs
+// from the recorded one, and passes, recording the schedule beside the trace, when they agree
+#[test]
+fn quake_worlds_check_compares_signon_schedules() {
+    let (dir, base, assets) = quake_world_assets("signon-check", true);
+    let trace = dir.join("run.trace");
+    let script = dir.join("start.route");
+    let engine = words(&["-basedir", base.to_str().unwrap()]);
+    // The oracle writes a two-frame trace, and a schedule that names `new` on the second run
+    // when `differ` is set.
+    let oracle = |differ: bool| {
+        move |command: &Command| {
+            let args = args(command);
+            let (out, signon) = (args[1].clone(), args[2].clone());
+            let second = out.to_string_lossy().ends_with(".again.trace");
+            let text = if differ && second {
+                "3 1 new\n"
+            } else {
+                "2 1 connect\n"
+            };
+            Reply {
+                files: vec![(out, encoded(2)), (signon, text.as_bytes().to_vec())],
+                ..Reply::exit(0)
+            }
+        }
+    };
+    let check = |oracles: &Oracles<'_>, expect: Option<&Path>| {
+        check(
+            oracles,
+            Game::QuakeWorld,
+            &script,
+            &trace,
+            expect,
+            &engine,
+            Some(&assets),
+        )
+    };
+    let differing = Fake::new(oracle(true));
+    let oracles = fake_oracles(&dir.join("work"), &differing);
+    assert_eq!(
+        check(&oracles, None),
+        Ok(false),
+        "the runs' schedules differ"
+    );
+    let agreeing = Fake::new(oracle(false));
+    let oracles = fake_oracles(&dir.join("work"), &agreeing);
+    assert_eq!(check(&oracles, None), Ok(true));
+    let recorded = dir.join("start.expected.jsonl");
+    record(Game::QuakeWorld, &trace, &recorded).unwrap();
+    assert_eq!(
+        fs::read_to_string(recorded.with_extension("signon")).unwrap(),
+        "2 1 connect\n"
+    );
+    assert_eq!(check(&oracles, Some(&recorded)), Ok(true));
+    fs::write(recorded.with_extension("signon"), "9 1 connect\n").unwrap();
+    assert_eq!(
+        check(&oracles, Some(&recorded)),
+        Ok(false),
+        "the schedule differs from the recorded one"
+    );
+}
+
+// A signon schedule that differs names the first line where it does, and a schedule cut short
+// names its end
+#[test]
+fn a_schedule_difference_names_its_first_line() {
+    assert_eq!(
+        first_line_difference(b"2 1 connect\n3 1 new\n", b"2 1 connect\n4 1 new\n"),
+        "line 2: `3 1 new` against `4 1 new`"
+    );
+    assert_eq!(
+        first_line_difference(b"2 1 connect\n3 1 new", b"2 1 connect"),
+        "line 2: `3 1 new` against `(end)`"
+    );
+    assert_eq!(first_line_difference(b"a\n", b"a\n"), "the same lines");
 }

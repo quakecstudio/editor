@@ -563,6 +563,19 @@ jobs:
             "$RUNNER_TEMP_DIR/start.trace" \
             --expect oracles/engine/routes/start.expected.jsonl \
             -- -basedir "$QS_TEST_ASSETS/librequake-lite"
+      # L-93: id's QuakeWorld server, qwsv, signs a client on and plays the start route, with
+      # id's qwprogs.dat over LibreQuake's id1, the same as recorded on every OS.
+      - name: Play a route through id's QuakeWorld server
+        if: env.CI_PATH == 'full' && github.event_name != 'push'
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          cargo xtask corpus fetch quakeworld
+          cargo xtask oracles engine --game quakeworld oracles/qwsv/routes/start.route \
+            "$RUNNER_TEMP_DIR/qw-start.trace" \
+            --expect oracles/qwsv/routes/start.expected.jsonl \
+            -- -basedir "$QS_TEST_ASSETS/librequake-lite"
       # P3-25 (DIFF-16): the same route through qs-sim, the same state as id's server's after
       # the map loads and after every frame.
       - name: Compare qs-sim with id's server on the route

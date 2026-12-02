@@ -64,6 +64,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::corpus;
 use crate::download::{CURL, Net};
 use crate::exec::{Exec, System};
 use compile::{Code, Compiler, Instrument, Unit};
@@ -98,6 +99,48 @@ const VM_HARNESS: [&str; 5] = [
 /// it shares the trace writer.
 const ENGINE_HARNESS: [&str; 3] = [
     "oracles/engine/engine.c",
+    "oracles/engine/rand.c",
+    "oracles/trace/trace.c",
+];
+
+/// id's QuakeWorld server, qwsv, compiled whole with SERVERONLY: the files of `QW/server/qwsv.dsp`
+/// but for `sys_win.c` and the client's `net_wins.c`, which the harness stands in for, as the
+/// Unix makefile's `sys_unix.c` and `net_udp.c` (L-93, `oracles/README.md`, "The QuakeWorld
+/// server oracle").
+const QWSV_FILES: [&str; 24] = [
+    "QW/server/pr_cmds.c",
+    "QW/server/pr_edict.c",
+    "QW/server/pr_exec.c",
+    "QW/server/sv_init.c",
+    "QW/server/sv_main.c",
+    "QW/server/sv_ents.c",
+    "QW/server/sv_send.c",
+    "QW/server/sv_move.c",
+    "QW/server/sv_phys.c",
+    "QW/server/sv_user.c",
+    "QW/server/sv_ccmds.c",
+    "QW/server/sv_nchan.c",
+    "QW/server/world.c",
+    "QW/server/model.c",
+    "QW/client/cmd.c",
+    "QW/client/common.c",
+    "QW/client/crc.c",
+    "QW/client/cvar.c",
+    "QW/client/mathlib.c",
+    "QW/client/md4.c",
+    "QW/client/zone.c",
+    "QW/client/pmove.c",
+    "QW/client/pmovetst.c",
+    "QW/client/net_chan.c",
+];
+
+/// The QuakeWorld server oracle's own files, compiled with every warning an error; it shares
+/// the trace writer and the random generator.
+/// The one file of [`QWSV_FILES`] whose word size depends on the host's `long`.
+const QWSV_MD4: &str = "QW/client/md4.c";
+
+const QWSV_HARNESS: [&str; 3] = [
+    "oracles/qwsv/qwsv.c",
     "oracles/engine/rand.c",
     "oracles/trace/trace.c",
 ];
@@ -273,6 +316,8 @@ pub(crate) struct Oracles<'a> {
     pub(crate) engine: PathBuf,
     /// id's whole engine, headless, writing screenshots and its mixed sound (P3-28).
     pub(crate) view: PathBuf,
+    /// id's QuakeWorld server, headless, driven by a script (`oracles/qwsv/`, L-93).
+    pub(crate) qwsv: PathBuf,
     pub(crate) fteqcc: PathBuf,
     /// FTEQCC with the defects of [`defects::FIXES`] fixed, which proves a divergence an
     /// FTEQCC defect (DIFF-14.12).
@@ -335,6 +380,9 @@ enum OracleCommand {
     },
     /// id's server on a script, twice: the traces must agree and decode (P3-23).
     Engine {
+        /// Which of id's servers: WinQuake's, or QuakeWorld's qwsv (L-93).
+        #[arg(long, value_enum, default_value_t)]
+        game: engine::Game,
         /// The script (`oracles/README.md`, "The engine oracle").
         script: PathBuf,
         /// Where the trace goes.
@@ -440,6 +488,7 @@ fn run(
             println!("oracles: qcc at {}", oracles.qcc.display());
             println!("oracles: vm-oracle at {}", oracles.vm.display());
             println!("oracles: engine-oracle at {}", oracles.engine.display());
+            println!("oracles: qwsv-oracle at {}", oracles.qwsv.display());
             println!("oracles: fteqcc at {}", oracles.fteqcc.display());
             println!(
                 "oracles: fteqcc-fixed at {}",
@@ -456,6 +505,7 @@ fn run(
             rerelease::check(&oracles, dir)
         }
         OracleCommand::Engine {
+            game,
             script,
             trace,
             expect,
@@ -463,9 +513,18 @@ fn run(
             engine,
         } => {
             let oracles = build()?;
-            let passed = engine::check(&oracles, script, trace, expect.as_deref(), engine)?;
+            let assets = corpus::asset_cache();
+            let passed = engine::check(
+                &oracles,
+                *game,
+                script,
+                trace,
+                expect.as_deref(),
+                engine,
+                assets.as_deref(),
+            )?;
             if passed && let Some(out) = record {
-                engine::record(trace, out)?;
+                engine::record(*game, trace, out)?;
             }
             Ok(passed)
         }
@@ -651,6 +710,7 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
         vm: bin.join(Compiler::executable("vm-oracle")),
         engine: bin.join(Compiler::executable("engine-oracle")),
         view: bin.join(Compiler::executable("view-oracle")),
+        qwsv: bin.join(Compiler::executable("qwsv-oracle")),
         fteqcc: bin.join(Compiler::executable("fteqcc")),
         fteqcc_fixed: bin.join(Compiler::executable("fteqcc-fixed")),
         work: out.join("work"),
@@ -667,7 +727,7 @@ pub(crate) fn engine_trace(
     trace: &Path,
     engine: &[String],
 ) -> Result<(), String> {
-    engine::run_once(oracles, script, trace, engine)
+    engine::run_once(oracles, engine::Game::Quake, script, trace, engine, None)
 }
 
 /// Fetches, generates and compiles every oracle, unless the stamp shows they are current.
@@ -697,6 +757,7 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     if oracles.qcc.is_file()
         && oracles.vm.is_file()
         && oracles.engine.is_file()
+        && oracles.qwsv.is_file()
         && (cfg!(windows) || oracles.view.is_file())
         && oracles.fteqcc.is_file()
         && oracles.fteqcc_fixed.is_file()
@@ -755,6 +816,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     compiler.link(&vm_objects, &oracles.vm)?;
     let engine_objects = compile_engine(root, &sources, &cache, &objects, &compiler)?;
     compiler.link(&engine_objects, &oracles.engine)?;
+    let qwsv_objects = compile_qwsv(root, &cache, &objects, &compiler)?;
+    compiler.link(&qwsv_objects, &oracles.qwsv)?;
     // VIEWDIFF-2.6: id's Windows client needs its DirectX and MGL drivers.
     if !cfg!(windows) {
         let view_objects = compile_view(root, &cache, &objects, &compiler)?;
@@ -779,7 +842,8 @@ fn build_with<'a>(root: &Path, exec: &'a dyn Exec, net: &dyn Net) -> Result<Orac
     fs::write(&stamp_file, format!("{stamp_now}\n"))
         .map_err(|e| format!("{}: {e}", stamp_file.display()))?;
     println!(
-        "oracles: built qcc, vm-oracle, engine-oracle, view-oracle, fteqcc and fteqcc-fixed in {}",
+        "oracles: built qcc, vm-oracle, engine-oracle, qwsv-oracle, view-oracle, fteqcc and \
+         fteqcc-fixed in {}",
         bin.display()
     );
     Ok(oracles)
@@ -935,6 +999,62 @@ fn compile_engine(
         engine_objects.push(object);
     }
     Ok(engine_objects)
+}
+
+/// The QuakeWorld server oracle's objects: [`QWSV_FILES`] from id's tree with SERVERONLY, as
+/// id's makefile builds qwsv, and each given `oracles/qwsv/compat.h` (rand and memcpy), and
+/// [`QWSV_HARNESS`] over QuakeWorld's headers. id's files need common symbols: their headers
+/// define globals such as `scr_skipupdate` in every file that includes them.
+fn compile_qwsv(
+    root: &Path,
+    cache: &Path,
+    objects: &Path,
+    compiler: &Compiler,
+) -> Result<Vec<PathBuf>, String> {
+    let quake = cache.join(ENGINE_UPSTREAM);
+    let includes = vec![
+        root.join("oracles/qwsv"),
+        root.join("oracles/engine"),
+        quake.join("QW/server"),
+        quake.join("QW/client"),
+    ];
+    let compat = root.join("oracles/qwsv/compat.h");
+    let upstream = QWSV_FILES
+        .iter()
+        .map(|file| (quake.join(file), Code::UpstreamCommon));
+    let ours = QWSV_HARNESS
+        .iter()
+        .map(|file| (root.join(file), Code::Ours));
+    let mut qwsv_objects = Vec::new();
+    for (source, code) in upstream.chain(ours) {
+        let object = objects.join(format!("qwsv_{}.o", stem(&source)));
+        let forced_include = match code {
+            Code::Upstream | Code::UpstreamCommon => Some(compat.as_path()),
+            Code::Ours => None,
+        };
+        // md4.c's UINT4, "a four byte word", is `unsigned long int` but `#ifdef __alpha__`,
+        // id's one 64-bit platform, where it is `unsigned int`: on a host whose long has eight
+        // bytes the other branch computes another MD4, and so another map checksum2 than id's
+        // 32-bit builds and the Windows one. The branch id wrote for 64 bits gives four bytes
+        // on every host.
+        let defines: &[&str] = if source.ends_with(QWSV_MD4) {
+            &["SERVERONLY", "__alpha__"]
+        } else {
+            &["SERVERONLY"]
+        };
+        compiler.object(
+            &Unit {
+                source: &source,
+                code,
+                includes: &includes,
+                defines,
+                forced_include,
+            },
+            &object,
+        )?;
+        qwsv_objects.push(object);
+    }
+    Ok(qwsv_objects)
 }
 
 /// The view oracle's objects: [`VIEW_FILES`] from id's tree, unchanged but for `rand`
