@@ -17,6 +17,8 @@ KEX (the 2021 rerelease).
   generated from their pinned sources, KEX's unknown)
   of [`docs/spec/engine-targets.md`](../../docs/spec/engine-targets.md). Written from the spec,
   not ported.
+  BUDGET-3.1 of [`docs/spec/budget.md`](../../docs/spec/budget.md): the words for what an
+  engine does past a limit (`Past::consequence`).
 - **Not this crate's:** ENGT-2, the extraction from the fact sources, which the generator `cargo
   xtask engines` implements.
 - **Spec statements:** QCD-7.17 (`W0311`) of

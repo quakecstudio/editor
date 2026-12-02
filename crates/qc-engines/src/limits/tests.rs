@@ -254,18 +254,21 @@ fn the_least_limit_bounds() {
     assert_eq!(facts.first().unwrap().source, "quakespasm");
 }
 
-// spec BUDGET-3.1: each past says what the engine does, by its name except id's compiler's
+// spec BUDGET-3.1: each past says what the engine does, by its own name except id's compiler's
 #[test]
 fn each_past_says_what_the_engine_does() {
-    for (past, said) in [
-        (Past::Refused, "Ironwail refuses it"),
-        (Past::Warned, "Ironwail loads it with a warning"),
-        (Past::Tools, "id's compiler cannot write it"),
-        (
-            Past::Undefined,
-            "Ironwail writes past its array, which is undefined",
-        ),
-    ] {
-        assert_eq!(past.consequence(Engine::Ironwail), said);
+    for engine in [Engine::Ironwail, Engine::QuakeSpasm] {
+        let name = engine.name();
+        for (past, said) in [
+            (Past::Refused, format!("{name} refuses it")),
+            (Past::Warned, format!("{name} loads it with a warning")),
+            (Past::Tools, "id's compiler cannot write it".to_owned()),
+            (
+                Past::Undefined,
+                format!("{name} writes past its array, which is undefined"),
+            ),
+        ] {
+            assert_eq!(past.consequence(engine), said);
+        }
     }
 }
