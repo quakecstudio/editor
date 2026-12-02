@@ -745,3 +745,22 @@ fn a_bsp_counts_the_entities_held() {
     let after = count(line(&budget(&mut session).engines[0], MapLimit::Entities));
     assert_eq!(after, before + 1);
 }
+
+// spec BUDGET-2.2: a BSP measured with no program has the counts of its own lumps and its own
+// format for each engine asked, and nothing a spawn would measure
+#[test]
+fn a_bsp_is_measured_from_its_lumps() {
+    let bytes = level_bsp(&["wall"]);
+    let bsp = qs_bsp::Bsp::read(&bytes, qs_bsp::BspLoader::default()).unwrap();
+    let found = MapBudget::of_bsp(&bsp, &Engine::ALL);
+    let engines: Vec<Engine> = found.engines.iter().map(|e| e.engine).collect();
+    assert_eq!(engines, Engine::ALL);
+    assert_eq!(found.format, Some(Written::Bsp29));
+    let counts = bsp.counts();
+    for engine in &found.engines {
+        assert_eq!(count(line(engine, MapLimit::Faces)), counts.faces);
+        assert_eq!(count(line(engine, MapLimit::Entities)), counts.entities);
+        let edicts = line(engine, MapLimit::Edicts);
+        assert!(matches!(edicts.used, Used::NotMeasured { .. }));
+    }
+}

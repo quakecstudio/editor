@@ -584,6 +584,29 @@ impl EngineBudget {
 }
 
 impl MapBudget {
+    /// The budget of `bsp` for each of `engines` from its lumps alone (L-96): no program
+    /// spawns it, so its edicts, precaches and light styles are not measured.
+    #[must_use]
+    pub fn of_bsp(bsp: &Bsp<'_>, engines: &[Engine]) -> Self {
+        let (counts, format) = Self::bsp_lumps(bsp);
+        BudgetJob {
+            lumps: Ok((counts, LumpSource::Bsp)),
+            format: Some(format),
+            engines: engines.to_vec(),
+            spawn: Err("the map is measured without a program to spawn it".to_owned()),
+        }
+        .run()
+    }
+
+    /// The lump counts of `bsp` and the format it was written in (BUDGET-2.2).
+    fn bsp_lumps(bsp: &Bsp<'_>) -> (LumpCounts, Written) {
+        let format = match bsp.version {
+            BspVersion::Bsp2Psb | BspVersion::Bsp2 => Written::Bsp2 { lump: None },
+            BspVersion::Bsp29 | BspVersion::Valve => Written::Bsp29,
+        };
+        (bsp.counts().into(), format)
+    }
+
     /// Its issues, the target's (BUDGET-3.1, BUDGET-3.2), each for the whole map.
     fn problems(&self) -> Vec<EntityProblem> {
         self.engines
@@ -769,11 +792,7 @@ impl<L: crate::Loader> Workbench<L> {
         let (lumps, format) = match document.source() {
             MapSource::Bsp(bytes) => match Bsp::read(bytes, BspLoader::default()) {
                 Ok(bsp) => {
-                    let format = match bsp.version {
-                        BspVersion::Bsp2Psb | BspVersion::Bsp2 => Written::Bsp2 { lump: None },
-                        BspVersion::Bsp29 | BspVersion::Valve => Written::Bsp29,
-                    };
-                    let mut counts: LumpCounts = bsp.counts().into();
+                    let (mut counts, format) = MapBudget::bsp_lumps(&bsp);
                     // The entities as the editor holds them, which the spawn reads too.
                     counts.entities = document.file().entities.len();
                     counts.entity_text = document.file().to_bytes().len().saturating_add(1);

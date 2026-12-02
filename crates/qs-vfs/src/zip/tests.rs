@@ -18,6 +18,16 @@ fn open(bytes: &[u8]) -> Result<Zip<Cursor<Vec<u8>>>, ZipError> {
     Zip::open(Cursor::new(bytes.to_vec()))
 }
 
+// spec FS-5.5: the central directory lists every member, in its order
+#[test]
+fn names_list_every_member_in_order() {
+    let bytes = zip(&[("b/x.bsp", b"1"), ("a.txt", b""), ("C.MDL", b"2")], true);
+    let z = open(&bytes).unwrap();
+    assert_eq!(z.names().collect::<Vec<_>>(), ["b/x.bsp", "a.txt", "C.MDL"]);
+    let empty = zip(&[], false);
+    assert_eq!(open(&empty).unwrap().names().count(), 0);
+}
+
 // spec FS-5.5: a member is read by its name, stored or deflated; another name is none
 #[test]
 fn members_read_stored_and_deflated() {

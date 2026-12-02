@@ -246,6 +246,11 @@ impl<R: Read + Seek> Zip<R> {
         Ok(Self { source, members })
     }
 
+    /// Every member's name, in the central directory's order, directories included.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().map(|member| member.name.as_str())
+    }
+
     /// The bytes of the member called `name`, or `None` when the archive has no such member:
     /// one of exactly that name, else the first whose name matches it ignoring ASCII case, as
     /// miniz finds a member without `MZ_ZIP_FLAG_CASE_SENSITIVE`.

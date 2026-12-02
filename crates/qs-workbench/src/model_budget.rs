@@ -219,7 +219,8 @@ impl Ranked for ModelBudgetLine {
 
 impl ModelBudget {
     /// The budget of `mdl` for `engines` (BUDGET-4.1 to BUDGET-4.3).
-    fn of(mdl: &Mdl<'_>, engines: &[Engine]) -> Self {
+    #[must_use]
+    pub fn of(mdl: &Mdl<'_>, engines: &[Engine]) -> Self {
         let measured = Measured::of(mdl);
         let engines: Vec<EngineModelBudget> = engines
             .iter()
