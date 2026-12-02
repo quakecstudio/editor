@@ -438,6 +438,26 @@ impl SystemDefs {
         self.fields
     }
 
+    /// The first global slot after the system globals, `end_sys_globals`: 92 for Quake
+    /// (EDICT-2.4), 90 for QuakeWorld (QW-1.3).
+    #[must_use]
+    pub fn globals_end(self) -> usize {
+        Self::end_of(self.globals)
+    }
+
+    /// The first field slot after the system fields, `end_sys_fields`, where a mod's own fields
+    /// start: 105 for Quake (EDICT-3.2), 102 for QuakeWorld (QW-1.4).
+    #[must_use]
+    pub fn fields_end(self) -> usize {
+        Self::end_of(self.fields)
+    }
+
+    /// The slot after the last of `vars`, which are in slot order.
+    fn end_of(vars: &[SysVar]) -> usize {
+        vars.last()
+            .map_or(0, |var| var.slot.saturating_add(var.etype.slot_count()))
+    }
+
     /// The system global at slot `slot`, if one starts there.
     ///
     /// A slot inside a vector global (Quake's `v_forward_y`, slot 60) names none, since no

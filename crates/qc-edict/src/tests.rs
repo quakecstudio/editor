@@ -35,7 +35,8 @@ const FIELDS_105: usize = 105;
 const GLOBALS_128: usize = 128;
 
 fn layout_105() -> EdictLayout {
-    EdictLayout::new(FIELDS_105, GLOBALS_128).expect("105 fields and 128 globals are valid")
+    EdictLayout::new(FIELDS_105, GLOBALS_128, SystemDefs::QUAKE)
+        .expect("105 fields and 128 globals are valid")
 }
 
 fn store(maxclients: usize) -> EdictStore {
@@ -365,10 +366,16 @@ fn system_globals_are_fixed_by_slot() {
 // is refused with a typed error.
 #[test]
 fn too_few_globals_is_refused() {
-    let err = EdictLayout::new(FIELDS_105, 91).unwrap_err();
-    assert_eq!(err, LayoutError::GlobalsTooFew { globals: 91 });
+    let err = EdictLayout::new(FIELDS_105, 91, SystemDefs::QUAKE).unwrap_err();
+    assert_eq!(
+        err,
+        LayoutError::GlobalsTooFew {
+            globals: 91,
+            needed: EDICT_SYS_GLOBALS_END
+        }
+    );
     // 92 is enough.
-    assert!(EdictLayout::new(FIELDS_105, 92).is_ok());
+    assert!(EdictLayout::new(FIELDS_105, 92, SystemDefs::QUAKE).is_ok());
 }
 
 // ---- EDICT-3: system fields ----
@@ -438,9 +445,15 @@ fn system_fields_end_at_105() {
 // refused with a typed error.
 #[test]
 fn too_few_fields_is_refused() {
-    let err = EdictLayout::new(104, GLOBALS_128).unwrap_err();
-    assert_eq!(err, LayoutError::FieldsTooFew { fields: 104 });
-    assert!(EdictLayout::new(105, GLOBALS_128).is_ok());
+    let err = EdictLayout::new(104, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
+    assert_eq!(
+        err,
+        LayoutError::FieldsTooFew {
+            fields: 104,
+            needed: EDICT_SYS_FIELDS_END
+        }
+    );
+    assert!(EdictLayout::new(105, GLOBALS_128, SystemDefs::QUAKE).is_ok());
 }
 
 // spec EDICT-3.4: non-system fields the engine reads are found by exact name over the field
@@ -735,7 +748,10 @@ fn field_access_by_offset_rejects_out_of_range() {
 // broke, so a reader sees why the progs was refused.
 #[test]
 fn layout_error_messages() {
-    let globals = LayoutError::GlobalsTooFew { globals: 10 };
+    let globals = LayoutError::GlobalsTooFew {
+        globals: 10,
+        needed: EDICT_SYS_GLOBALS_END,
+    };
     assert_eq!(
         globals.to_string(),
         format!(
@@ -743,7 +759,10 @@ fn layout_error_messages() {
              globals need"
         )
     );
-    let fields = LayoutError::FieldsTooFew { fields: 3 };
+    let fields = LayoutError::FieldsTooFew {
+        fields: 3,
+        needed: EDICT_SYS_FIELDS_END,
+    };
     assert_eq!(
         fields.to_string(),
         format!(
@@ -787,8 +806,8 @@ fn edict_error_messages() {
 #[test]
 fn too_many_fields_at_the_limit() {
     assert_eq!(EDICT_MAX_FIELDS, 894_760);
-    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128).is_ok());
-    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128).unwrap_err();
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, SystemDefs::QUAKE).is_ok());
+    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooMany {
@@ -1042,7 +1061,11 @@ fn the_first_restore_copies_every_edict() {
 // No spec statement: `restore_from` a store of another layout copies it whole.
 #[test]
 fn restore_from_takes_another_layout() {
-    let mut wide = EdictStore::new(EdictLayout::new(200, GLOBALS_128).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1054,7 +1077,11 @@ fn restore_from_takes_another_layout() {
 // layout, its field count included.
 #[test]
 fn clone_from_takes_another_layout() {
-    let mut wide = EdictStore::new(EdictLayout::new(200, GLOBALS_128).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1114,7 +1141,7 @@ fn a_store_with_another_layout_keeps_its_edicts() {
     let b = old.alloc(5.0).unwrap();
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
-    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128).unwrap();
+    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, SystemDefs::QUAKE).unwrap();
     let new = old.with_layout(wider);
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
@@ -1178,7 +1205,11 @@ fn edited(table: &[SysVar], without: &[&str], with: (&str, SysVar)) -> Vec<SysVa
         }
         out.push(SysVar {
             slot: var.slot - shift
-                + usize::from(out.iter().any(|v: &SysVar| v.name == with.1.name)),
+                + if out.iter().any(|v: &SysVar| v.name == with.1.name) {
+                    with.1.etype.slot_count()
+                } else {
+                    0
+                },
             ..*var
         });
         if var.name == with.0 {
@@ -1258,4 +1289,42 @@ fn each_game_has_its_own_system_definitions() {
     assert!(source.contains(".float lastruntime;\n"));
     assert!(source.ends_with(".string noise3;\nvoid end_sys_fields;\n"));
     assert!(!source.contains("deathmatch"));
+}
+
+// spec QW-1.3, QW-1.4: a layout is checked against its game's system definitions: QuakeWorld's
+// end at global 90 and field 102, so a program with no fields of its own loads, and one short
+// of them is refused with QuakeWorld's bound
+#[test]
+fn a_layout_is_checked_against_its_games_definitions() {
+    let qw = SystemDefs::QUAKE_WORLD;
+    assert_eq!((qw.globals_end(), qw.fields_end()), (90, 102));
+    assert_eq!(
+        (
+            SystemDefs::QUAKE.globals_end(),
+            SystemDefs::QUAKE.fields_end()
+        ),
+        (EDICT_SYS_GLOBALS_END, EDICT_SYS_FIELDS_END)
+    );
+    assert!(EdictLayout::new(102, 90, qw).is_ok());
+    assert_eq!(
+        EdictLayout::new(101, 90, qw),
+        Err(LayoutError::FieldsTooFew {
+            fields: 101,
+            needed: 102
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(102, 89, qw),
+        Err(LayoutError::GlobalsTooFew {
+            globals: 89,
+            needed: 90
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(102, 128, SystemDefs::QUAKE),
+        Err(LayoutError::FieldsTooFew {
+            fields: 102,
+            needed: 105
+        })
+    );
 }

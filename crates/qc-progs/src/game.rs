@@ -33,13 +33,20 @@ impl Game {
         }
     }
 
-    /// The program file its server loads: `progs.dat` for Quake, `qwprogs.dat` for
-    /// QuakeWorld (QW-1.1).
+    /// The program files its server tries, in order, loading the first it finds: `progs.dat`
+    /// for Quake, `qwprogs.dat` and then `progs.dat` for QuakeWorld (QW-1.1).
     #[must_use]
-    pub const fn progs_file(self) -> &'static str {
+    pub const fn progs_files(self) -> &'static [&'static str] {
         match self {
-            Self::Quake => "progs.dat",
-            Self::QuakeWorld => "qwprogs.dat",
+            Self::Quake => &["progs.dat"],
+            Self::QuakeWorld => &["qwprogs.dat", "progs.dat"],
         }
+    }
+
+    /// The game whose system definitions header CRC `crc` stands for, if any (PROGS-3.2,
+    /// QW-1.2).
+    #[must_use]
+    pub fn of_header_crc(crc: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|game| game.header_crc() == crc)
     }
 }

@@ -23,8 +23,10 @@ compiled for one has its globals and fields at slots the other's engine does not
 
 ### Behaviour
 
-- **QW-1.1** The server loads `qwprogs.dat`, where Quake's loads `progs.dat`:
-  `progs = (dprograms_t *)COM_LoadHunkFile ("qwprogs.dat");`.
+- **QW-1.1** The server loads `qwprogs.dat`, and `progs.dat` when there is none, where Quake's
+  loads only `progs.dat`: `progs = (dprograms_t *)COM_LoadHunkFile ("qwprogs.dat"); if
+  (!progs) progs = (dprograms_t *)COM_LoadHunkFile ("progs.dat");`. Either file must pass
+  QW-1.2.
 - **QW-1.2** The header CRC must be 54730, `#define PROGHEADER_CRC 54730`; any other fails with
   `if (progs->crc != PROGHEADER_CRC) SV_Error ("You must have the progs.dat from QuakeWorld
   installed");`. So Quake's 5927 (PROGS-3.2) is refused by QuakeWorld's engine, and 54730 by

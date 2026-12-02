@@ -479,6 +479,7 @@ mod coverage {
     //! observer's reads, so the readiness mutation score reaches the ADR-0009 bar. Each cites
     //! the statement it pins.
 
+    use qc_edict::system::SystemDefs;
     use qc_edict::{EdictLayout, EdictStore};
     use qc_progs::{Progs, ReadOptions};
     use qc_types::Slot;
@@ -524,12 +525,12 @@ mod coverage {
     #[test]
     fn machine_error_display_forwards() {
         // A layout error: too few globals.
-        let layout_err = EdictLayout::new(105, 10).unwrap_err();
+        let layout_err = EdictLayout::new(105, 10, SystemDefs::QUAKE).unwrap_err();
         let machine_err = MachineError::Layout(layout_err);
         assert_eq!(format!("{machine_err}"), layout_err.to_string());
         assert!(!machine_err.to_string().is_empty());
         // An edict error: maxclients out of range.
-        let layout = EdictLayout::new(105, 128).unwrap();
+        let layout = EdictLayout::new(105, 128, SystemDefs::QUAKE).unwrap();
         let edict_err = EdictStore::new(layout, 17).unwrap_err();
         let machine_err2 = MachineError::Edict(edict_err);
         assert_eq!(format!("{machine_err2}"), edict_err.to_string());

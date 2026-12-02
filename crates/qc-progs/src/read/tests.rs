@@ -1072,13 +1072,20 @@ fn each_game_requires_its_own_header_crc() {
     assert_eq!(Game::ALL.map(Game::header_crc), [5927, 54730]);
 }
 
-// spec QW-1.1: QuakeWorld's server loads `qwprogs.dat` where Quake's loads `progs.dat`
+// spec QW-1.1: QuakeWorld's server tries `qwprogs.dat` and then `progs.dat`, Quake's only
+// `progs.dat`
 #[test]
-fn each_game_names_its_program_file() {
-    assert_eq!(
-        Game::ALL.map(Game::progs_file),
-        ["progs.dat", "qwprogs.dat"]
-    );
+fn each_game_names_its_program_files() {
+    assert_eq!(Game::Quake.progs_files(), ["progs.dat"]);
+    assert_eq!(Game::QuakeWorld.progs_files(), ["qwprogs.dat", "progs.dat"]);
+}
+
+// spec QW-1.2: a header CRC names the game whose definitions it stands for, or none
+#[test]
+fn a_header_crc_names_its_game() {
+    assert_eq!(Game::of_header_crc(5927), Some(Game::Quake));
+    assert_eq!(Game::of_header_crc(54730), Some(Game::QuakeWorld));
+    assert_eq!(Game::of_header_crc(1234), None);
 }
 
 // spec PROGS-14.1: tables give exactly what was stored; out-of-range indices give None.

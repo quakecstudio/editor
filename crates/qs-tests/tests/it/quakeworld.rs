@@ -69,15 +69,20 @@ fn quake_world_definitions_compile_to_their_slots() {
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let defs = SystemDefs::QUAKE_WORLD;
     let name = |def: Def| String::from_utf8_lossy(progs.string(def.s_name).unwrap()).into_owned();
-    for def in progs.global_defs().iter() {
-        if let Some(var) = defs.global_by_name(&name(def)) {
+    for (table, defs_of_progs) in [
+        (
+            defs.globals(),
+            progs.global_defs().iter().collect::<Vec<_>>(),
+        ),
+        (defs.fields(), progs.field_defs().iter().collect()),
+    ] {
+        for var in table {
+            let def = defs_of_progs
+                .iter()
+                .find(|def| name(**def) == var.name)
+                .unwrap();
             assert_eq!(usize::try_from(def.ofs).unwrap(), var.slot, "{}", var.name);
         }
-    }
-    let fields: Vec<_> = progs.field_defs().iter().collect();
-    for var in defs.fields() {
-        let def = fields.iter().find(|def| name(**def) == var.name).unwrap();
-        assert_eq!(usize::try_from(def.ofs).unwrap(), var.slot, "{}", var.name);
     }
     assert_eq!(progs.header().entityfields, 102);
 }
