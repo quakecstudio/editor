@@ -237,6 +237,10 @@ fn every_file_of_a_pack_is_read_or_listed() {
     );
     assert!(!of("maps/broken.bsp").is_empty());
     assert_eq!(
+        of("progs/broken.mdl"),
+        "model progs/broken.mdl: data at offset 0 runs past the end of the file"
+    );
+    assert_eq!(
         of("maps/hl.bsp"),
         "a Half-Life version 30 map, which the engine table does not record"
     );

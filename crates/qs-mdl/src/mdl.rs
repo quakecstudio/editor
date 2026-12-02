@@ -407,7 +407,8 @@ pub enum MdlSkin<'a> {
     Group {
         /// The stored type.
         skin_type: i32,
-        /// One interval per skin, each greater than 0 or NaN.
+        /// One interval per skin: each greater than 0 or NaN when read with
+        /// [`IdLimits::Checked`], any value as stored with [`IdLimits::Unchecked`].
         intervals: Vec<f32>,
         /// The skins.
         skins: Vec<&'a [u8]>,
@@ -528,15 +529,32 @@ mod header_word {
     pub(super) const SIZE: usize = 20;
 }
 
-/// Whether a read checks id's own limits on a model, the tallest skin and the most vertices
-/// (MDL-1.4, MDL-1.10).
+/// Whether a read checks what only id's WinQuake refuses: the tallest skin and the most
+/// vertices (MDL-1.4), and the group intervals (MDL-2.3, MDL-5.5); MDL-1.11 leaves them out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IdLimits {
     /// Refused past them, as id's engine refuses the model.
     #[default]
     Checked,
-    /// Not checked: the model is measured against other engines' limits.
+    /// Not checked: the model is measured against other engines' limits, and its intervals
+    /// are kept as stored, as the FitzQuake lineage reads them.
     Unchecked,
+}
+
+impl IdLimits {
+    /// A group's `count` intervals: refused with `bad` when one is 0 or less and they are
+    /// checked (MDL-2.3, MDL-5.5), kept as stored when not (MDL-1.11).
+    fn intervals(
+        self,
+        cursor: &mut Cursor<'_>,
+        count: usize,
+        bad: MdlError,
+    ) -> Result<Vec<f32>, MdlError> {
+        match self {
+            Self::Checked => cursor.intervals(count, |_| bad),
+            Self::Unchecked => cursor.floats(count),
+        }
+    }
 }
 
 /// One frame entry (MDL-5.1).
@@ -552,7 +570,8 @@ pub enum MdlFrameEntry<'a> {
         bboxmin: TriVertX,
         /// The group's bounding box's maximum.
         bboxmax: TriVertX,
-        /// One interval per frame, each greater than 0 or NaN.
+        /// One interval per frame: each greater than 0 or NaN when read with
+        /// [`IdLimits::Checked`], any value as stored with [`IdLimits::Unchecked`].
         intervals: Vec<f32>,
         /// The frames, at least one.
         frames: Vec<MdlFrame<'a>>,
@@ -635,12 +654,13 @@ impl<'a> Mdl<'a> {
         Self::read_with(bytes, IdLimits::Checked)
     }
 
-    /// [`Mdl::read`], id's own limits on the skin's height and the vertices checked or not
-    /// (MDL-1.10): a model measured against other engines' limits may pass id's.
+    /// [`Mdl::read`], id's own limits on the skin's height and the vertices, and the group
+    /// intervals, checked or not (MDL-1.11): a model measured against other
+    /// engines' limits may pass id's.
     ///
     /// # Errors
     ///
-    /// The first [`MdlError`] in id's order, those two left out when they are not checked.
+    /// The first [`MdlError`] in id's order, those left out when they are not checked.
     pub fn read_with(bytes: &'a [u8], limits: IdLimits) -> Result<Self, MdlError> {
         // One 32-bit comparison, which coverage-guided fuzzers can solve.
         if le_i32(bytes, 0) != Some(i32::from_le_bytes(MDL_MAGIC)) {
@@ -722,12 +742,12 @@ impl<'a> Mdl<'a> {
             skins.push(if skin_type == MDL_SKIN_SINGLE {
                 MdlSkin::Single(cursor.take(skinsize)?)
             } else {
-                mod_load_alias_skin_group(&mut cursor, skin_type, skinsize)?
+                mod_load_alias_skin_group(&mut cursor, skin_type, skinsize, limits)?
             });
         }
         let numverts = usize::try_from(header.numverts).unwrap_or(0);
         // Grown as read, never sized from the header: a count with no file behind it, which
-        // MDL-1.10 lets past 2000, fails on the bytes it lacks rather than allocating them.
+        // MDL-1.11 lets past 2000, fails on the bytes it lacks rather than allocating them.
         let mut stverts = Vec::new();
         for _ in 0..numverts {
             stverts.push(StVert {
@@ -764,7 +784,7 @@ impl<'a> Mdl<'a> {
             frames.push(if frame_type == MDL_FRAME_SINGLE {
                 MdlFrameEntry::Single(mod_load_alias_frame(&mut cursor, numverts)?)
             } else {
-                mod_load_alias_group(&mut cursor, frame_type, numverts)?
+                mod_load_alias_group(&mut cursor, frame_type, numverts, limits)?
             });
         }
         Ok(Self {
@@ -880,10 +900,11 @@ fn mod_load_alias_skin_group<'a>(
     cursor: &mut Cursor<'a>,
     skin_type: i32,
     skinsize: usize,
+    limits: IdLimits,
 ) -> Result<MdlSkin<'a>, MdlError> {
     let stored = cursor.int()?;
     let numskins = count(stored, MdlError::InvalidSkinGroupCount { count: stored })?;
-    let intervals = cursor.intervals(numskins, |_| MdlError::SkinInterval)?;
+    let intervals = limits.intervals(cursor, numskins, MdlError::SkinInterval)?;
     let mut skins = Vec::new();
     for _ in 0..numskins {
         skins.push(cursor.take(skinsize)?);
@@ -921,11 +942,12 @@ fn mod_load_alias_group<'a>(
     cursor: &mut Cursor<'a>,
     frame_type: i32,
     numverts: usize,
+    limits: IdLimits,
 ) -> Result<MdlFrameEntry<'a>, MdlError> {
     let header = cursor.take(MDL_GROUP_HEADER_SIZE)?;
     let stored = le_i32(header, 0).unwrap_or_default();
     let numframes = count(stored, MdlError::InvalidFrameGroupCount { count: stored })?;
-    let intervals = cursor.intervals(numframes, |_| MdlError::FrameInterval)?;
+    let intervals = limits.intervals(cursor, numframes, MdlError::FrameInterval)?;
     let mut frames = Vec::new();
     for _ in 0..numframes {
         frames.push(mod_load_alias_frame(cursor, numverts)?);

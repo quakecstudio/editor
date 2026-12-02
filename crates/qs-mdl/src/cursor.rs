@@ -57,6 +57,15 @@ impl<'a, E> Cursor<'a, E> {
         Ok(f32::from_bits(self.int()?.cast_unsigned()))
     }
 
+    /// The next `count` 32-bit floats.
+    pub(crate) fn floats(&mut self, count: usize) -> Result<Vec<f32>, E> {
+        let mut floats = Vec::new();
+        for _ in 0..count {
+            floats.push(self.float()?);
+        }
+        Ok(floats)
+    }
+
     /// The `count` intervals of a group, each refused with `bad` when it is 0 or less. id's
     /// test is `interval <= 0`, so a NaN passes (MDL-2.3, MDL-5.5, SPR-2.6).
     pub(crate) fn intervals(
@@ -64,6 +73,8 @@ impl<'a, E> Cursor<'a, E> {
         count: usize,
         bad: impl Fn(f32) -> E,
     ) -> Result<Vec<f32>, E> {
+        // Each tested as it is read, as id's loops do: a bad interval before the file ends
+        // is the error, not the end.
         let mut intervals = Vec::new();
         for _ in 0..count {
             let interval = self.float()?;

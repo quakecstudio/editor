@@ -76,12 +76,27 @@ and a `trivertx_t` is four unsigned bytes.
 - **MDL-1.9** `flags` holds the `EF_` bits that make the client draw an effect behind the
   entity or spin it: 1 rocket trail, 2 grenade trail, 4 gib trail, 8 rotate, 16 green split
   trail, 32 small blood trail, 64 orange split trail and rotate, 128 purple trail.
-- **MDL-1.10** A reader that measures a model against engines' limits (BUDGET-4) may leave out
-  the two checks of MDL-1.4 that are id's limits rather than the file's shape: `skinheight`
-  over 480 and `numverts` over 2000. Every other check of MDL-1 to MDL-5 stays, so a model so
-  read is whole, and another engine's bounds (ENGT-5.13) decide whether it loads there. A count
-  so let past id's is never allocated before the file holds it: a `numverts` the file has no
-  texture coordinates for fails on the bytes it lacks.
+- **MDL-1.10** **Withdrawn** 2026-12-02: a reader past id's limits also leaves out the group
+  interval checks, which the FitzQuake lineage does not make; replaced by MDL-1.11.
+- **MDL-1.11** A reader that measures a model against engines' limits (BUDGET-4) may leave out
+  the checks only WinQuake makes: the two of MDL-1.4 that are id's limits rather than the
+  file's shape, `skinheight` over 480 and `numverts` over 2000, and the interval checks of
+  MDL-2.3 and MDL-5.5, keeping each interval as stored. The FitzQuake lineage makes none of the
+  interval checks. QuakeSpasm's `Mod_LoadAllSkins`
+  (`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Quake/gl_model.c`) and
+  Ironwail's (`andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd`, the same
+  file) step over a skin group's intervals unread:
+  `pinskinintervals = (daliasskininterval_t *)(pinskingroup + 1);` then
+  `pskintype = (daliasskintype_t *)(pinskinintervals + groupskins);`. Their
+  `Mod_LoadAliasGroup` keeps a frame group's first interval,
+  `frame->interval = LittleFloat (pin_intervals->interval);`, and tests none. Every other check
+  of MDL-1 to MDL-5 stays, so a model so read is whole, and another engine's bounds
+  (ENGT-5.13) decide whether it loads there. A count so let past id's is never allocated before
+  the file holds it: a `numverts` the file has no texture coordinates for fails on the bytes it
+  lacks. The same skin loop takes any skin type but 0 as a group and reads its count unbounded,
+  `groupskins = LittleLong (pinskingroup->numskins);`, so a model whose skins end before
+  `numskins` has its later fields read from wherever that walk stops, past the file when the
+  count is skin pixels: such a model is refused as MDL-2.4 and MDL-2.5 say, by every reader.
 
 ### Constants
 

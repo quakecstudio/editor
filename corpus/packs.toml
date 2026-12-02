@@ -147,7 +147,7 @@ finding = "Vanilla does not load it: 1524 vertices past 1024"
 
 [[pack.finding]]
 file = "progs/qrt_vines5.mdl"
-finding = "model the model has a skin group of -1397969748 skins"
+finding = "model progs/qrt_vines5.mdl has a skin group of -1397969748 skins"
 
 [[pack.finding]]
 file = "progs/rooftops_trees10.mdl"
@@ -167,11 +167,11 @@ finding = "Vanilla does not load it: 512 texels of skin height past 480"
 
 [[pack.finding]]
 file = "progs/rooftops_trees5.mdl"
-finding = "Mod_LoadAliasSkinGroup: interval<=0"
+finding = "model progs/rooftops_trees5.mdl: data at offset 1966900 runs past the end of the file"
 
 [[pack.finding]]
 file = "progs/rooftops_trees6.mdl"
-finding = "Mod_LoadAliasSkinGroup: interval<=0"
+finding = "model progs/rooftops_trees6.mdl: data at offset 1966900 runs past the end of the file"
 
 [[pack]]
 id = "q30a1024"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Feeds arbitrary bytes to the alias model reader (MDL-1 to MDL-5, and without id's limits,
-//! MDL-1.10), the sprite reader (SPR-1,
+//! MDL-1.11), the sprite reader (SPR-1,
 //! SPR-2) and the MD5 mesh and animation readers (MD5-1 to MD5-3), each as given, after or
 //! over a valid start, and for MD5 as tokens the bytes pick from the formats' keywords, so the
 //! fuzzer reaches past the headers. Fails on a panic, on a frame whose pixels do not match its
@@ -41,7 +41,7 @@ fn mdl_base() -> Vec<u8> {
 }
 
 fn alias(data: &[u8]) {
-    // MDL-1.10: read without id's limits too, as model.budget reads a model, so a count the
+    // MDL-1.11: read without id's limits too, as model.budget reads a model, so a count the
     // file does not hold is refused, never allocated.
     if let Ok(model) = Mdl::read_with(data, IdLimits::Unchecked) {
         let numverts = usize::try_from(model.header.numverts).unwrap();

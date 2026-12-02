@@ -170,8 +170,8 @@ fn each_scale_is_its_own() {
     assert_eq!(header.eye_position, [0.0, 0.0, 22.0]);
 }
 
-// spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices
-// are read, and every other check stays
+// spec MDL-1.11: read without id's limits, a skin taller than 480 and more than 2000 vertices
+// are read, and every check but those and the intervals stays
 #[test]
 fn a_read_without_ids_limits_keeps_the_others() {
     let unchecked = |spec: &MdlSpec| {
@@ -713,4 +713,96 @@ proptest! {
             let _limits = model.gl_limits();
         }
     }
+}
+
+// spec MDL-1.11: read without id's limits, skin and frame group intervals of 0 or less are kept
+// as stored, as the FitzQuake lineage reads them; read with them, refused as before
+#[test]
+fn a_read_without_ids_limits_keeps_intervals_as_stored() {
+    let unchecked = |spec: &MdlSpec| {
+        let bytes: &'static [u8] = Vec::leak(spec.build());
+        Mdl::read_with(bytes, IdLimits::Unchecked)
+    };
+    let skins = MdlSpec {
+        skins: vec![SkinSpec::Group(1, vec![0.5, 0.0, -1.0], vec![1, 2, 3])],
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&skins), Err(MdlError::SkinInterval));
+    let mdl = unchecked(&skins).unwrap();
+    assert!(
+        matches!(&mdl.skins[0], MdlSkin::Group { intervals, .. } if intervals == &[0.5, 0.0, -1.0])
+    );
+    let frames = MdlSpec {
+        frames: vec![EntrySpec::Group(
+            1,
+            2,
+            [0; 4],
+            [0; 4],
+            vec![-0.25, 0.0],
+            vec![
+                frame(b"a", [0; 4], [0; 4], vec![[0; 4]; 3]),
+                frame(b"b", [0; 4], [0; 4], vec![[0; 4]; 3]),
+            ],
+        )],
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&frames), Err(MdlError::FrameInterval));
+    let mdl = unchecked(&frames).unwrap();
+    assert!(
+        matches!(&mdl.frames[0], MdlFrameEntry::Group { intervals, frames, .. } if intervals == &[-0.25, 0.0] && frames.len() == 2)
+    );
+}
+
+// spec MDL-1.11: a model whose skins end before its header's count, the next word skin pixels,
+// is refused read either way: the lineage walks off the file on it
+#[test]
+fn skins_short_of_the_header_are_refused_either_way() {
+    let spec = MdlSpec {
+        numskins: Some(2),
+        skins: vec![SkinSpec::Single(1)],
+        ..MdlSpec::default()
+    };
+    let mut bytes = spec.build();
+    let skinsize = usize::try_from(spec.skinwidth * spec.skinheight).unwrap();
+    let after = MDL_HEADER_SIZE + 4 + skinsize;
+    bytes.splice(after..after, [0xAC_u8; 8]);
+    let bytes: &'static [u8] = Vec::leak(bytes);
+    for limits in [IdLimits::Checked, IdLimits::Unchecked] {
+        assert_eq!(
+            Mdl::read_with(bytes, limits),
+            Err(MdlError::InvalidSkinGroupCount {
+                count: -1_397_969_748
+            }),
+            "{limits:?}"
+        );
+    }
+}
+
+// spec MDL-2.3, MDL-5.5: a bad interval is the error even when the file ends before the rest,
+// each interval being tested as it is read
+#[test]
+fn a_bad_interval_comes_before_the_end_of_the_file() {
+    let skins = MdlSpec {
+        skins: vec![SkinSpec::Group(1, vec![-1.0], vec![1])],
+        ..MdlSpec::default()
+    };
+    let mut bytes = skins.build();
+    // The group's count, then its one interval: say two, and end the file after the first.
+    let count_at = MDL_HEADER_SIZE + 4;
+    bytes[count_at..count_at + 4].copy_from_slice(&2_i32.to_le_bytes());
+    bytes.truncate(count_at + 8);
+    assert_eq!(Mdl::read(&bytes), Err(MdlError::SkinInterval));
+    let frames = MdlSpec {
+        frames: vec![EntrySpec::Group(
+            1,
+            2,
+            [0; 4],
+            [0; 4],
+            vec![0.0],
+            Vec::new(),
+        )],
+        ..MdlSpec::default()
+    };
+    let bytes = frames.build();
+    assert_eq!(Mdl::read(&bytes), Err(MdlError::FrameInterval));
 }
