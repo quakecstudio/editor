@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask oracles engine <script> <trace> [--expect <jsonl>] [-- <engine word>...]`: id's
-//! server on a script (P3-23, `oracles/README.md` "The engine oracle"). The oracle runs the
-//! script twice; the two traces must be the same bytes, and `qc-trace`'s strict decoder must
-//! read them, every record after the header a frame or a string (TRACE-4.11).
+//! `cargo xtask oracles engine [--game quake|quakeworld] <script> <trace> [--expect <jsonl>]
+//! [-- <engine word>...]`: id's server on a script (P3-23, `oracles/README.md` "The engine
+//! oracle"), or id's QuakeWorld server, qwsv (L-93, "The QuakeWorld server oracle"). The oracle
+//! runs the script twice; the two traces must be the same bytes, and `qc-trace`'s strict decoder
+//! must read them, every record after the header a frame or a string (TRACE-4.11). QuakeWorld's
+//! also writes the frame each client's signon command reached the server in, beside the trace
+//! with the extension `signon`, and the two runs' must agree too.
 //!
 //! With `--expect`, the trace's canonical form must equal the one recorded there, which proves
 //! the run the same on another system: the canonical form numbers each engine string value by
@@ -13,29 +16,143 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{self, Path, PathBuf};
 use std::process::Command;
+
+use clap::ValueEnum;
+use qs_install::link_dir;
 
 use qc_trace::{Changes, FieldChange, GlobalChange, Record, Trace};
 
 use super::Oracles;
 
-/// Runs `script` through the engine oracle twice, writing the trace to `trace`, and checks the
-/// runs agree and the trace reads; returns whether it passed.
-/// `engine` is the engine's command line, `-basedir <dir>` and the like.
+/// Which of id's servers runs the script.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Game {
+    /// WinQuake's server, `engine-oracle`.
+    #[default]
+    Quake,
+    /// QuakeWorld's server, qwsv, `qwsv-oracle`.
+    #[value(name = "quakeworld")]
+    QuakeWorld,
+}
+
+impl Game {
+    /// The oracle program that runs this game's server.
+    fn program<'p>(self, oracles: &'p Oracles<'_>) -> &'p Path {
+        match self {
+            Self::Quake => &oracles.engine,
+            Self::QuakeWorld => &oracles.qwsv,
+        }
+    }
+
+    /// Where the run whose trace is `trace` writes its signon schedule: QuakeWorld's only.
+    pub(crate) fn signon(self, trace: &Path) -> Option<PathBuf> {
+        match self {
+            Self::Quake => None,
+            Self::QuakeWorld => Some(trace.with_extension("signon")),
+        }
+    }
+
+    /// The folder this game's server starts in and the engine words it is given, from the
+    /// words the run was asked for.
+    ///
+    /// WinQuake's server runs where xtask does, with the words as they are. QuakeWorld's reads
+    /// `id1` and `qw` from one base folder (`COM_InitFilesystem`, `QW/client/common.c`), in
+    /// buffers of `MAX_OSPATH` bytes that a long path overflows, so it runs in a folder under
+    /// the oracles' work folder whose `id1` links to the one under `-basedir` and whose `qw`
+    /// links to id's QuakeWorld QuakeC, compiled `qwprogs.dat` and all, in the asset cache
+    /// `assets` (`cargo xtask corpus fetch quakeworld`), with `-basedir .`.
+    fn launch(
+        self,
+        oracles: &Oracles<'_>,
+        engine: &[String],
+        assets: Option<&Path>,
+    ) -> Result<Launch, String> {
+        match self {
+            Self::Quake => Ok(Launch {
+                dir: None,
+                words: engine.to_vec(),
+            }),
+            Self::QuakeWorld => {
+                let mut words = engine.to_vec();
+                let base = words
+                    .iter()
+                    .position(|word| word == BASEDIR)
+                    .and_then(|at| at.checked_add(1))
+                    .and_then(|at| words.get_mut(at))
+                    .ok_or("QuakeWorld's server needs -basedir <dir>, whose id1 holds the game")?;
+                let id1 = Path::new(base.as_str()).join("id1");
+                ".".clone_into(base);
+                let qw = assets
+                    .ok_or("no asset cache: set QS_TEST_ASSETS")?
+                    .join("codebase")
+                    .join("quakeworld");
+                if !qw.join(QUAKE_WORLD_PROGS).is_file() {
+                    return Err(format!(
+                        "{}: no {QUAKE_WORLD_PROGS}; run `cargo xtask corpus fetch quakeworld`",
+                        qw.display()
+                    ));
+                }
+                let dir = oracles.work.join("qwsv-root");
+                for (target, name) in [(&id1, "id1"), (&qw, "qw")] {
+                    link_dir(target, &dir.join(name))
+                        .map_err(|e| format!("{}: {e}", target.display()))?;
+                }
+                Ok(Launch {
+                    dir: Some(dir),
+                    words,
+                })
+            }
+        }
+    }
+}
+
+/// The engine word that names the base folder.
+const BASEDIR: &str = "-basedir";
+
+/// The program QuakeWorld's server loads from `qw` (`QW/server/pr_edict.c`, PR_LoadProgs:
+/// `COM_LoadHunkFile ("qwprogs.dat")`).
+const QUAKE_WORLD_PROGS: &str = "qwprogs.dat";
+
+/// Where a server oracle starts, and the engine words it is given.
+#[derive(Debug, PartialEq, Eq)]
+struct Launch {
+    /// The folder it starts in, or `None` for xtask's own.
+    dir: Option<PathBuf>,
+    /// Its engine words.
+    words: Vec<String>,
+}
+
+/// Runs `script` through `game`'s server oracle twice, writing the trace to `trace`, and checks
+/// the runs agree and the trace reads; returns whether it passed.
+/// `engine` is the engine's command line, `-basedir <dir>` and the like, and `assets` the asset
+/// cache QuakeWorld's server reads `qwprogs.dat` from.
 pub(super) fn check(
     oracles: &Oracles<'_>,
+    game: Game,
     script: &Path,
     trace: &Path,
     expect: Option<&Path>,
     engine: &[String],
+    assets: Option<&Path>,
 ) -> Result<bool, String> {
-    let again = trace.with_extension("again");
+    // The second run's trace keeps an extension, so its signon schedule has a name of its own.
+    let again = trace.with_extension("again.trace");
     for out in [trace, again.as_path()] {
-        run_once(oracles, script, out, engine)?;
+        run_once(oracles, game, script, out, engine, assets)?;
     }
-    let first = fs::read(trace).map_err(|e| format!("{}: {e}", trace.display()))?;
-    let second = fs::read(&again).map_err(|e| format!("{}: {e}", again.display()))?;
+    if let (Some(first), Some(second)) = (game.signon(trace), game.signon(&again))
+        && read(&first)? != read(&second)?
+    {
+        println!(
+            "FAIL  engine {}: two runs gave different signon schedules",
+            script.display()
+        );
+        return Ok(false);
+    }
+    let first = read(trace)?;
+    let second = read(&again)?;
     let decoded = qc_trace::decode(&first).map_err(|e| format!("{}: {e:?}", trace.display()))?;
     let frames = summary(&decoded.records)?;
     if first != second {
@@ -53,6 +170,16 @@ pub(super) fn check(
         let recorded =
             qc_trace::from_json(&text).map_err(|e| format!("{}: {e:?}", expected.display()))?;
         let ours = canonical(&decoded)?;
+        if let (Some(written), Some(kept)) = (game.signon(trace), game.signon(expected))
+            && read(&written)? != read(&kept)?
+        {
+            println!(
+                "FAIL  engine {}: the signon schedule differs from {}",
+                script.display(),
+                kept.display()
+            );
+            return Ok(false);
+        }
         if ours != recorded {
             let at = first_difference(&ours, &recorded);
             println!(
@@ -77,27 +204,43 @@ pub(super) fn check(
     Ok(true)
 }
 
-/// Runs `script` through the engine oracle once, writing the trace to `out`.
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Runs `script` through `game`'s server oracle once, writing the trace to `out`, and
+/// QuakeWorld's signon schedule beside it.
 pub(super) fn run_once(
     oracles: &Oracles<'_>,
+    game: Game,
     script: &Path,
     out: &Path,
     engine: &[String],
+    assets: Option<&Path>,
 ) -> Result<(), String> {
+    let program = game.program(oracles);
+    let launch = game.launch(oracles, engine, assets)?;
+    let absolute =
+        |path: &Path| path::absolute(path).map_err(|e| format!("{}: {e}", path.display()));
+    let out = absolute(out)?;
+    let mut command = Command::new(program);
+    command.arg(absolute(script)?).arg(&out);
+    if let Some(signon) = game.signon(&out) {
+        command.arg(signon);
+    }
+    if let Some(dir) = &launch.dir {
+        command.current_dir(dir);
+    }
     let output = oracles
         .exec
-        .output(
-            Command::new(&oracles.engine)
-                .arg(script)
-                .arg(out)
-                .args(engine),
-        )
-        .map_err(|e| format!("{}: {e}", oracles.engine.display()))?;
+        .output(command.args(&launch.words))
+        .map_err(|e| format!("{}: {e}", program.display()))?;
     if output.status.success() {
         Ok(())
     } else {
         Err(format!(
-            "engine-oracle {} stopped with {}: {}",
+            "{} {} stopped with {}: {}",
+            program.display(),
             script.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
@@ -105,8 +248,12 @@ pub(super) fn run_once(
     }
 }
 
-/// Writes the canonical JSON form of the trace at `trace` to `out`, for `--expect`.
-pub(super) fn record(trace: &Path, out: &Path) -> Result<(), String> {
+/// Writes the canonical JSON form of the trace at `trace` to `out`, for `--expect`, and
+/// QuakeWorld's signon schedule beside it.
+pub(super) fn record(game: Game, trace: &Path, out: &Path) -> Result<(), String> {
+    if let (Some(from), Some(to)) = (game.signon(trace), game.signon(out)) {
+        fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
     let bytes = fs::read(trace).map_err(|e| format!("{}: {e}", trace.display()))?;
     let decoded = qc_trace::decode(&bytes).map_err(|e| format!("{}: {e:?}", trace.display()))?;
     fs::write(out, qc_trace::to_json(&canonical(&decoded)?))

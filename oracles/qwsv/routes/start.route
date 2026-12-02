@@ -1,0 +1,20 @@
+# A route through the start map for id's QuakeWorld server, qwsv: LibreQuake's id1 with id's
+# qwprogs.dat in CI (`cargo xtask oracles engine --game quakeworld
+# oracles/qwsv/routes/start.route <trace> -- -basedir "$QS_TEST_ASSETS/librequake-lite"`). The
+# client signs on over the first frames, as id's client does, then the route plays
+# engine/routes/start.route's moves: it stands, walks, turns, jumps, fires and changes weapon.
+map start
+frames 150
+move 0 0 0 200 0 0 0 0
+frames 72
+move 0 90 0 200 0 0 0 0
+frames 72
+move 0 90 0 0 350 0 2 0
+frames 36
+move 10 180 0 200 0 0 1 2
+frames 72
+move 0 270 0 -200 0 0 0 1
+frames 72
+cmd god
+move 0 45 0 200 -350 0 0 0
+frames 144

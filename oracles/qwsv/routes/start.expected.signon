@@ -1,0 +1,13 @@
+2 1 connect
+3 1 new
+7 1 soundlist 1 0
+10 1 soundlist 1 41
+31 1 modellist 1 0
+50 1 modellist 1 66
+71 1 setinfo pmodel 46656
+71 1 setinfo emodel 32385
+71 1 prespawn 1 0 -284381519
+75 1 prespawn 1 1
+104 1 spawn 1 0
+121 1 begin 1
+475 1 god

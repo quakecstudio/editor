@@ -36,15 +36,16 @@ const SOURCE_EXTENSIONS: [&str; 8] = ["rs", "py", "sh", "c", "h", "qc", "wgsl", 
 // `postinstall` is the macOS installer package's script (packaging/macos/scripts/).
 const SOURCE_NAMES: [&str; 2] = ["Makefile", "postinstall"];
 // `src` is a QuakeC project's file list, `progs.src`, which carries no license line; `route`
-// is an engine oracle script (oracles/README.md), and `scenario` a scenario, a route with assertions
+// is an engine oracle script (oracles/README.md), `signon` the QuakeWorld server oracle's
+// recorded signon schedule beside one, and `scenario` a scenario, a route with assertions
 // (docs/spec/scenario.md).
 // `desktop`, `plist`, `spec`, `wxs`, `xml`, `vdf`, `acf` and a deb's `control` are the release
 // packages' own files and Steam's (packaging/); `fgd` is an entity definition file, the golden
 // files of `cargo xtask entity-corpus`; `map` is a map's source, the map editor's fixtures.
-const TEXT_EXTENSIONS: [&str; 24] = [
+const TEXT_EXTENSIONS: [&str; 25] = [
     "md", "toml", "yaml", "yml", "json", "jsonl", "lock", "html", "txt", "tsv", "csv", "hex",
-    "src", "route", "scenario", "desktop", "plist", "spec", "wxs", "xml", "vdf", "acf", "fgd",
-    "map",
+    "src", "route", "signon", "scenario", "desktop", "plist", "spec", "wxs", "xml", "vdf", "acf",
+    "fgd", "map",
 ];
 const TEXT_NAMES: [&str; 4] = [LICENSE_FILE, ".gitignore", ".gitattributes", "control"];
 const COMMENT_OPENERS: [&str; 6] = ["//", "#", "<!--", "/*", "*", "--"];

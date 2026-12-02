@@ -16,6 +16,9 @@
 #define QS_EXIT_REFUSED 2
 #define QS_EXIT_IO 3
 
+// The edicts the trace snapshots: the array the scenario allocated (qs_alloc_edicts).
+#define QS_MAX_EDICTS sv.max_edicts
+
 // One arena holds the progs, the edicts and every engine string, so every string value is a
 // 32-bit offset from pr_strings on a 64-bit host too (EDICT-13.1).
 void *qs_alloc(size_t size);

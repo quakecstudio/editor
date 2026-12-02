@@ -20,6 +20,9 @@
 #define QS_EXIT_IO 3
 #define QS_EXIT_ENGINE 4
 
+// The edicts the trace snapshots: the array SV_SpawnServer allocated (EDICT-1.10).
+#define QS_MAX_EDICTS sv.max_edicts
+
 // Writes a string record for every string value outside the string table whose text is new
 // or has changed since its last record (TRACE-4.10).
 void qs_emit_string_records(void);

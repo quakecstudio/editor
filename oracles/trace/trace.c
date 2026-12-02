@@ -127,13 +127,13 @@ void qs_trace_header(unsigned progs_crc, int numstrings) {
     snap_numglobals = progs->numglobals;
     snap_entityfields = progs->entityfields;
     snap_globals = calloc((size_t)snap_numglobals + 1, sizeof(int));
-    snap_fields = calloc((size_t)sv.max_edicts * (size_t)snap_entityfields + 1, sizeof(int));
+    snap_fields = calloc((size_t)QS_MAX_EDICTS * (size_t)snap_entityfields + 1, sizeof(int));
     if (!snap_globals || !snap_fields) {
         fprintf(stderr, "trace: out of memory\n");
         exit(QS_EXIT_IO);
     }
     memcpy(snap_globals, pr_globals, (size_t)snap_numglobals * sizeof(int));
-    for (int n = 0; n < sv.max_edicts; n++)
+    for (int n = 0; n < QS_MAX_EDICTS; n++)
         memcpy(snap_fields + (size_t)n * (size_t)snap_entityfields, field_row(n),
                (size_t)snap_entityfields * sizeof(int));
 }
@@ -162,7 +162,7 @@ static void put_changes(void) {
     count = 0;
     entries.used = 0;
     size_t row_bytes = (size_t)snap_entityfields * sizeof(int);
-    for (int n = 0; n < sv.num_edicts && n < sv.max_edicts; n++) {
+    for (int n = 0; n < sv.num_edicts && n < QS_MAX_EDICTS; n++) {
         const int *row = field_row(n);
         int *snap = snap_fields + (size_t)n * (size_t)snap_entityfields;
         if (memcmp(row, snap, row_bytes) == 0)
@@ -238,7 +238,7 @@ void qs_trace_frame(unsigned frame) {
 // TRACE-4.12: the whole state as a frame record, every global and field set against zero.
 void qs_trace_state(unsigned frame) {
     memset(snap_globals, 0, (size_t)snap_numglobals * sizeof(int));
-    memset(snap_fields, 0, (size_t)sv.max_edicts * (size_t)snap_entityfields * sizeof(int));
+    memset(snap_fields, 0, (size_t)QS_MAX_EDICTS * (size_t)snap_entityfields * sizeof(int));
     qs_trace_frame(frame);
 }
 
