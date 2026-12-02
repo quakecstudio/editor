@@ -1188,22 +1188,42 @@ impl SimCall<'_, '_, '_> {
     /// QuakeWorld's `SV_CreateBaseline` for one edict (QW-3.10): `SV_FlushSignon ();`, then the
     /// baseline's [`QW_BASELINE_BYTES`] in the signon buffer.
     fn quake_world_baseline_signon(&mut self) -> Result<(), RunError> {
-        let engine = self.sim.mock.engine_mut();
-        let written = match engine.flush_quake_world_signon() {
-            Ok(()) => engine
-                .append_quake_world_message(MessageDest::Init, QW_BASELINE_BYTES)
-                .map_err(|overflow| match overflow {
-                    QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
-                    QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger {
-                        length: QW_BASELINE_BYTES,
-                    },
-                }),
-            Err(_full) => Err(FatalError::QuakeWorldSignonBuffers),
-        };
-        written.map_err(|fatal| {
-            self.context.run_error(ErrorKind::Fatal {
-                message: fatal.to_string(),
+        if self
+            .sim
+            .mock
+            .engine_mut()
+            .flush_quake_world_signon()
+            .is_err()
+        {
+            return Err(self.fatal(&FatalError::QuakeWorldSignonBuffers));
+        }
+        self.append_quake_world(MessageDest::Init, QW_BASELINE_BYTES)
+    }
+
+    /// `len` bytes the server writes to QuakeWorld's buffer `dest` (QW-3.10), failing as
+    /// `SZ_GetSpace` does when they do not fit.
+    pub(crate) fn append_quake_world(
+        &mut self,
+        dest: MessageDest,
+        len: usize,
+    ) -> Result<(), RunError> {
+        let appended = self
+            .sim
+            .mock
+            .engine_mut()
+            .append_quake_world_message(dest, len);
+        appended.map_err(|overflow| {
+            self.fatal(&match overflow {
+                QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
+                QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger { length: len },
             })
+        })
+    }
+
+    /// The run error of the engine's fatal error `fatal`.
+    fn fatal(&self, fatal: &FatalError) -> RunError {
+        self.context.run_error(ErrorKind::Fatal {
+            message: fatal.to_string(),
         })
     }
 

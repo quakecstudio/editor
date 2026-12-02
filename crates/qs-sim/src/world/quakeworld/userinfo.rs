@@ -12,7 +12,7 @@
 use qc_builtins::info::{
     HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
 };
-use qc_builtins::mock::StaticBuffer;
+use qc_builtins::mock::{MessageDest, StaticBuffer};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -56,6 +56,10 @@ const MAX_RATE: i32 = 10000;
 const SPECTATOR_VIEW_HEIGHT: f32 = 22.0;
 /// `setinfo <key> <value>`'s words.
 const SETINFO_WORDS: usize = 3;
+/// `svc_setinfo`'s bytes before its strings: the command and the client's slot.
+const SETINFO_HEADER_BYTES: usize = 2;
+/// The terminating NULs of `svc_setinfo`'s two strings.
+const STRING_ENDS: usize = 2;
 /// `needpass`'s bits: a password for players, then for spectators.
 const NEEDPASS_PLAYERS: i32 = 1;
 const NEEDPASS_SPECTATORS: i32 = 2;
@@ -406,7 +410,17 @@ impl World {
         if new.text() == old.as_slice() {
             return Ok(());
         }
-        self.extract_from_userinfo(progs, id)
+        self.extract_from_userinfo(progs, id)?;
+        // `svc_setinfo`, the slot, the key and `Info_ValueForKey(host_client->userinfo,
+        // Cmd_Argv(1))` to `sv.reliable_datagram`.
+        let value = self.info_op(|info, _| info.value_for_key(table, key));
+        let len = SETINFO_HEADER_BYTES
+            .saturating_add(key.len())
+            .saturating_add(value.text().len())
+            .saturating_add(STRING_ENDS);
+        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            .append_quake_world(MessageDest::All, len)
+            .map_err(WorldError::Frame)
     }
 
     /// QuakeWorld's `SV_DropClient` (QW-9.7): a spawned player's `ClientDisconnect`, or a

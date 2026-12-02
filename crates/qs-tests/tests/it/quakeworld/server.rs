@@ -1044,6 +1044,31 @@ fn the_userinfo_names_the_client() {
     assert_eq!(text(&got(&star, "\\name\\bob", &["setinfo *x 1"])), b"");
 }
 
+// spec QW-9.5: a changed userinfo key goes to every client in the reliable datagram, which
+// fails when a frame's changes fill it
+#[test]
+fn a_changed_key_fills_the_reliable_datagram() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&mover_source("", "", ""));
+    let progs = read(&bytes);
+    let changes = |count: usize| {
+        let mut world = settled(&progs, &bsp);
+        let id = ClientId::new(0).unwrap();
+        sign_on(&mut world, &progs, id, "\\name\\bob");
+        // Each change is 65 bytes: svc_setinfo, the slot, "a" and the value, each string
+        // ended; 22 of them fit the 1450 bytes and the 23rd does not.
+        for n in 0..count {
+            let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
+            world.client_command(id, &format!("setinfo a {value}"));
+        }
+        world.frame(&progs, TIC).map(|()| ())
+    };
+    changes(22).unwrap();
+    let error = changes(23).unwrap_err();
+    assert!(error.to_string().contains("allowoverflow"), "{error}");
+}
+
 // spec QW-9.5: a second spawned client with the same name is numbered
 #[test]
 fn a_duplicate_name_is_numbered() {

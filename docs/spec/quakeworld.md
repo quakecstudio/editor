@@ -437,7 +437,10 @@ starts, and one in a solid zeroes a velocity that is already zero.
   name, `ent->v.netname = PR_SetString(host_client->name);`, so it follows every change and is
   empty once the client is dropped. Its `rate` is kept from 500 to 10000 and its `msg` print
   level read. `setinfo <key> <value>` sets a key of the userinfo but a star key, `if
-  (Cmd_Argv(1)[0] == '*') return;`, and a change runs `SV_ExtractFromUserinfo` again. `begin`
+  (Cmd_Argv(1)[0] == '*') return;`, and a change runs `SV_ExtractFromUserinfo` again, then goes
+  to every client, `MSG_WriteByte (&sv.reliable_datagram, svc_setinfo);`, with the slot, the key
+  and the key's value looked up once more, `MSG_WriteString (&sv.reliable_datagram,
+  Info_ValueForKey(host_client->userinfo, Cmd_Argv(1)));`, into the buffer of QW-3.10. `begin`
   looks up the userinfo's `pmodel` and `emodel`, `pmodel = atoi(Info_ValueForKey
   (host_client->userinfo, "pmodel"));`, after `ClientConnect` and `PutClientInServer` (QW-8.3).
   Each lookup takes one of the buffers of QW-9.2.
