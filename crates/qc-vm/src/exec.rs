@@ -11,7 +11,7 @@
 //! `PR_ExecuteProgram`, `PR_EnterFunction` and `PR_LeaveFunction`.
 
 use qc_progs::opcode::Opcode;
-use qc_progs::{Function, Progs, Statement};
+use qc_progs::{Function, Game, Progs, Statement};
 use qc_types::{PROGS_OFS_PARM0, PROGS_PARM_SLOTS};
 
 use crate::error::{Divergence, ErrorKind, RunError, StackEntry};
@@ -63,14 +63,15 @@ pub trait Builtins {
     /// cannot silently fall back to `None` and fail every comparison of one at run time.
     fn engine_string(&self, value: i32) -> Option<&[u8]>;
 
-    /// The builtin numbers the engine's table has, id's `pr_numbuiltins`: a call of a number
-    /// not below it fails with `Bad builtin call number`; `None` when every number reaches
-    /// [`Builtins::call`], as vkQuake sends a number past its table to `PF_Fixme` (VM-14.7).
-    /// id's table has [`LIMIT_NUM_BUILTINS`](crate::LIMIT_NUM_BUILTINS) (LIMIT-5.1).
+    /// The builtin numbers the engine's table has for a progs of `game`, id's
+    /// `pr_numbuiltins`: a call of a number not below it fails with `Bad builtin call number`;
+    /// `None` when every number reaches [`Builtins::call`], as vkQuake sends a number past its
+    /// table to `PF_Fixme` (VM-14.7). id's table has
+    /// [`LIMIT_NUM_BUILTINS`](crate::LIMIT_NUM_BUILTINS) (LIMIT-5.1), QuakeWorld's 83 (QW-3.1).
     ///
     /// Required, as [`Builtins::engine_string`] is, so a dispatch that wraps another passes its
     /// limit on rather than falling back to id's.
-    fn limit(&self) -> Option<u32>;
+    fn limit(&self, game: Game) -> Option<u32>;
 }
 
 /// A [`Builtins`] that has no builtins: every call fails as `Bad builtin call number` would be
@@ -95,7 +96,7 @@ impl Builtins for NoBuiltins {
     }
 
     /// id's table (VM-14.7).
-    fn limit(&self) -> Option<u32> {
+    fn limit(&self, _game: Game) -> Option<u32> {
         Some(crate::LIMIT_NUM_BUILTINS)
     }
 }

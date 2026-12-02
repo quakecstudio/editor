@@ -290,9 +290,9 @@ const CHECK_PLAYER_EX_FLAGS: u32 = 90;
 const WALK_PATH_TO_GOAL: u32 = 91;
 
 impl Builtins for SimBuiltins {
-    fn limit(&self) -> Option<u32> {
+    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
         match self.table {
-            BuiltinTable::Id => self.mock.limit(),
+            BuiltinTable::Id => self.mock.limit(game),
             BuiltinTable::Rerelease => Some(RRE_NUM_BUILTINS),
         }
     }

@@ -5,6 +5,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, pr_builtin, PF_Fixme, PF_makevectors, PF_random, PF_normalize, PF_vlen, PF_vectoyaw, PF_vectoangles, PF_ftos, PF_vtos, PF_rint, PF_floor, PF_ceil, PF_fabs, PF_traceon, PF_traceoff, PF_break
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_Spawn, PF_Remove, PF_Find, PF_nextent, PF_findradius, PF_setspawnparms, PF_setorigin, PF_setsize, PF_setmodel, PF_precache_sound, PF_precache_model, PF_precache_file, PF_bprint, PF_sprint, PF_centerprint, PF_dprint, PF_stuffcmd, PF_localcmd, PF_changelevel, PF_cvar, PF_cvar_set, PF_sound, PF_ambientsound, PF_particle, PF_lightstyle, PF_makestatic, PF_WriteByte, PF_WriteChar, PF_WriteShort, PF_WriteLong, PF_WriteCoord, PF_WriteAngle, PF_WriteString, PF_WriteEntity, PF_error, PF_objerror, PF_coredump, PF_eprint
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_StartSound, SV_StartParticle
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, pr_builtin, PF_logfrag, PF_stof
 
 //! [`MockBuiltins`]: the builtin dispatch that runs a progs over a [`qc_vm::Machine`].
 //!
@@ -20,6 +21,7 @@
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
+use qc_progs::Game;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
@@ -76,6 +78,12 @@ impl MockBuiltins {
     fn dispatch(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         if self.engine.profile == EngineProfile::VkQuake
             && let Some(result) = self.vkquake_extension(number, context)
+        {
+            return result;
+        }
+        if self.engine.profile == EngineProfile::Id
+            && context.machine_view().edicts().layout().game() == Game::QuakeWorld
+            && let Some(result) = self.quake_world_builtin(number, context)
         {
             return result;
         }
@@ -581,6 +589,31 @@ impl MockBuiltins {
         Ok(())
     }
 
+    /// The builtin `number` of QuakeWorld's table where it is not Quake's (QW-3.2); `None`
+    /// sends the number on to the table both games share. #48 is `PF_Fixme` in QuakeWorld's
+    /// table, so `particle` is not there; `logfrag` (79) and `stof` (81) are QuakeWorld's own.
+    fn quake_world_builtin(
+        &mut self,
+        number: u32,
+        context: &mut Context<'_, '_>,
+    ) -> Option<Result<(), BuiltinError>> {
+        match number {
+            48 => Some(Err(BuiltinError::from(RuntimeError::Unimplemented))),
+            79 => Some(Self::b_logfrag(context)),
+            81 => Some(self.b_stof(context)),
+            _ => None,
+        }
+    }
+
+    /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through
+    /// `NUM_FOR_EDICT`, then, for two clients, a line in the frag log, which the mock does not
+    /// keep.
+    fn b_logfrag(context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        read_parm_edictnum(context, PARM0)?;
+        read_parm_edictnum(context, PARM1)?;
+        Ok(())
+    }
+
     /// The extension builtin `number` under vkQuake's profile, when the mock ports it
     /// (BUILTIN-18.1); `None` sends the number on to id's table. `clientstat` (232) and
     /// `globalstat` (233) only choose what a client's stats send, so they read their last
@@ -966,7 +999,8 @@ impl MockBuiltins {
         write_return_float(context, value)
     }
 
-    /// `stof(s)`, vkQuake's `PF_stof` (BUILTIN-18.25): C's `atof` of `s`, as a float.
+    /// `stof(s)`, vkQuake's and QuakeWorld's `PF_stof` (BUILTIN-18.25, QW-3.3): C's `atof` of
+    /// `s`, as a float.
     fn b_stof(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
         let text = self.engine.read_parm_string(context, PARM0)?;
         #[expect(
@@ -1913,8 +1947,8 @@ impl Builtins for MockBuiltins {
     }
 
     /// The engine profile's builtin numbers (VM-14.7, BUILTIN-18.1).
-    fn limit(&self) -> Option<u32> {
-        self.engine.profile.builtin_limit()
+    fn limit(&self, game: qc_progs::Game) -> Option<u32> {
+        self.engine.profile.builtin_limit(game)
     }
 
     /// The text of the engine-allocated string `value` the mock holds, or `None` (EDICT-13.1,

@@ -4,7 +4,7 @@
 //! definitions (QW-1).
 
 use crate::PROGS_HEADER_CRC;
-use crate::limits::{LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS};
+use crate::limits::{LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS, LIMIT_NUM_BUILTINS};
 
 /// The header CRC of QuakeWorld's `QW/server/progdefs.h`, `PROGHEADER_CRC` (QW-1.2).
 pub const QW_PROGS_HEADER_CRC: i32 = 54730;
@@ -14,6 +14,10 @@ pub const QW_LIMIT_MAX_EDICTS: usize = 768;
 
 /// Client slots a QuakeWorld server has, `MAX_CLIENTS` in `QW/client/protocol.h` (QW-2.1).
 pub const QW_LIMIT_MAX_CLIENTS: usize = 32;
+
+/// Entries in QuakeWorld's builtin table, `pr_numbuiltins` over `QW/server/pr_cmds.c`'s
+/// `pr_builtin` (QW-3.1).
+pub const QW_LIMIT_NUM_BUILTINS: u32 = 83;
 
 /// A game whose engine runs QuakeC: the program file it loads and the system definitions its
 /// header CRC stands for.
@@ -78,6 +82,16 @@ impl Game {
         match self {
             Self::Quake => maxclients,
             Self::QuakeWorld => QW_LIMIT_MAX_CLIENTS,
+        }
+    }
+
+    /// The entries in its engine's builtin table, which a builtin number must be below: 79 for
+    /// Quake (LIMIT-5.1), 83 for QuakeWorld (QW-3.1).
+    #[must_use]
+    pub const fn num_builtins(self) -> u32 {
+        match self {
+            Self::Quake => LIMIT_NUM_BUILTINS,
+            Self::QuakeWorld => QW_LIMIT_NUM_BUILTINS,
         }
     }
 

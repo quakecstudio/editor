@@ -15,6 +15,8 @@
 //! `changelevel` flag, the command buffer and the sizes of the three message buffers
 //! (DIFF-6.5), and the DIFF-6.2 random source.
 
+use qc_progs::Game;
+
 use crate::files::Files;
 use crate::localization::Localization;
 use crate::math::q_atof;
@@ -191,12 +193,13 @@ pub enum EngineProfile {
 }
 
 impl EngineProfile {
-    /// The builtin numbers the engine's table has, as [`qc_vm::Builtins::limit`] gives them
-    /// (VM-14.7): id's [`qc_vm::LIMIT_NUM_BUILTINS`], or none for vkQuake (BUILTIN-18.1).
+    /// The builtin numbers the engine's table has for a progs of `game`, as
+    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): id's table for the game, 79 for Quake
+    /// (LIMIT-5.1) and 83 for QuakeWorld (QW-3.1), or none for vkQuake (BUILTIN-18.1).
     #[must_use]
-    pub const fn builtin_limit(self) -> Option<u32> {
+    pub const fn builtin_limit(self, game: Game) -> Option<u32> {
         match self {
-            Self::Id => Some(qc_vm::LIMIT_NUM_BUILTINS),
+            Self::Id => Some(game.num_builtins()),
             Self::VkQuake => None,
         }
     }

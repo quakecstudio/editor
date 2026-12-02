@@ -2324,9 +2324,12 @@ mod bodies {
     #[test]
     fn the_profile_decides_which_numbers_exist() {
         let mut id = MockBuiltins::default();
-        assert_eq!(id.limit(), Some(qc_vm::LIMIT_NUM_BUILTINS));
+        assert_eq!(
+            id.limit(qc_progs::Game::Quake),
+            Some(qc_vm::LIMIT_NUM_BUILTINS)
+        );
         id.engine_mut().profile = EngineProfile::VkQuake;
-        assert_eq!(id.limit(), None);
+        assert_eq!(id.limit(qc_progs::Game::Quake), None);
         let bad = run_profiled(500, "ext", EngineProfile::Id).unwrap_err();
         assert_eq!(bad.kind, ErrorKind::BadBuiltin);
         // An id builtin keeps id's behaviour: `random` returns a value in [0, 1).
