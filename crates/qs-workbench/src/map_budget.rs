@@ -532,17 +532,6 @@ impl Ranked for BudgetLine {
     }
 }
 
-/// What a past line says the engine does (BUDGET-3.1).
-pub(crate) fn consequence(engine: Engine, past: Past) -> String {
-    let name = engine.name();
-    match past {
-        Past::Refused => format!("{name} refuses it"),
-        Past::Warned => format!("{name} loads it with a warning"),
-        Past::Tools => "id's compiler cannot write it".to_owned(),
-        Past::Undefined => format!("{name} writes past its array, which is undefined"),
-    }
-}
-
 impl EngineBudget {
     /// Its issues, the map's format being `format` (BUDGET-3.1, BUDGET-3.2).
     fn issues(&self, format: Option<&Written>) -> Vec<String> {
@@ -562,7 +551,7 @@ impl EngineBudget {
                     "{used} {} is past {}'s limit of {most}: {}",
                     line.name,
                     engine.name(),
-                    consequence(engine, *past)
+                    past.consequence(engine)
                 )),
                 Standing::Near => {
                     let percent = (line.share.unwrap_or(0.0) * PERCENT).floor();

@@ -429,5 +429,19 @@ impl Engine {
     }
 }
 
+impl Past {
+    /// What `engine` does with a map or a model past a limit, in words (BUDGET-3.1).
+    #[must_use]
+    pub fn consequence(self, engine: Engine) -> String {
+        let name = engine.name();
+        match self {
+            Self::Refused => format!("{name} refuses it"),
+            Self::Warned => format!("{name} loads it with a warning"),
+            Self::Tools => "id's compiler cannot write it".to_owned(),
+            Self::Undefined => format!("{name} writes past its array, which is undefined"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
