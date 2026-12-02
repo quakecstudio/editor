@@ -140,9 +140,9 @@ pub(crate) struct MoveVars {
 pub(crate) struct PhysentBoxes([([f32; 3], [f32; 3]); MAX_PHYSENTS]);
 
 impl PhysentBoxes {
-    /// The box physent `index` holds: its `mins` and `maxs`.
-    pub(crate) fn shape(&self, index: usize) -> Shape {
-        let (mins, maxs) = self.0.get(index).copied().unwrap_or_default();
+    /// The box the next physent after `physents` holds: its `mins` and `maxs`.
+    pub(crate) fn next_box(&self, physents: &[PhysEnt]) -> Shape {
+        let (mins, maxs) = self.0.get(physents.len()).copied().unwrap_or_default();
         Shape::Box { mins, maxs }
     }
 

@@ -280,7 +280,7 @@ impl SimCall<'_, '_, '_> {
             let shape = if body.solid == Solid::Bsp {
                 match self.sim.collision.model(body.modelindex) {
                     Some(&model) => Shape::Brush(model),
-                    None => self.sim.quakeworld.physent_boxes.shape(physents.len()),
+                    None => self.sim.quakeworld.physent_boxes.next_box(physents),
                 }
             } else {
                 Shape::Box {

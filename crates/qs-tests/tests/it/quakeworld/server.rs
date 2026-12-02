@@ -1123,7 +1123,7 @@ fn a_changed_key_fills_the_reliable_datagram() {
             let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
             world.client_command(id, &format!("setinfo a {value}"));
         }
-        world.frame(&progs, TIC).map(|()| ())
+        world.frame(&progs, TIC)
     };
     changes(22).unwrap();
     let error = changes(23).unwrap_err();
