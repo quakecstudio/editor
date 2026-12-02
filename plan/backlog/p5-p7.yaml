@@ -4041,3 +4041,27 @@ groups:
     - 'Behaviour is unchanged: every test passes, with no test changed but where a name or signature it calls changed'
     verify:
     - cargo xtask ci
+  - key: L-106
+    title: Alias models whose skin count passes their stored skins do not read
+    labels:
+    - L0-formats
+    - area:preview
+    - type:bug
+    size: S
+    reqs:
+    - ENG-16
+    depends: []
+    summary: |
+      Found by L-96's `cargo xtask pack-corpus` on 2026-12-01: three alias models of the Quake RoofTop Jam (corpus pack `rooftop-jam`), made for Ironwail and vkQuake, do not read with `qs-mdl` even past id's own limits (MDL-1.10). Each header's `numskins` is more than the skins the file stores: `progs/qrt_vines5.mdl` says 2 and stores one 480 by 480 skin, `progs/rooftops_trees5.mdl` says 3 and stores one, so the bytes after the stored skin read as a skin group, giving "the model has a skin group of -1397969748 skins" and, for `rooftops_trees5.mdl` and `rooftops_trees6.mdl`, "Mod_LoadAliasSkinGroup: interval<=0". `qs-mdl` follows WinQuake's `Mod_LoadAliasModel` (MDL-2); MDL-1.8 already notes the GLQuake loaders read skins and intervals differently. What QuakeSpasm's and Ironwail's `Mod_LoadAllSkins` do with such a file is to be read from their source at the commits `docs/porting.md` pins, not assumed.
+    environment: |
+      macOS, branch test/1180-limit-jam-packs off main at 5b7a5983, `cargo xtask pack-corpus rooftop-jam` on quake_rooftop_jam_v2.zip (sha256 e029d8b8...)
+    deliverable:
+    - 'docs/spec/mdl.md: a statement, quoting QuakeSpasm''s and Ironwail''s `Mod_LoadAllSkins` and `Mod_LoadAliasModel`, of how the FitzQuake lineage reads a model whose skins end before `numskins` or whose group interval is 0 or less'
+    - 'crates/qs-mdl/src/mdl.rs: a reader mode, beside `IdLimits::Unchecked`, that reads such a model as that lineage does, used by `cargo xtask pack-corpus` and the preview host'
+    - 'corpus/packs.toml and docs/compatibility.md: rewritten by `cargo xtask pack-corpus --write rooftop-jam` and `cargo xtask compatibility`'
+    acceptance:
+    - 'Tests citing the new statement: a model with fewer stored skins than `numskins`, and one with a group interval of 0, each read as the statement says, and refused under id''s rules as before'
+    - 'Recorded result: `cargo xtask pack-corpus rooftop-jam` reads 528 of 528 alias models, or lists each that the lineage also refuses with its reason'
+    verify:
+    - cargo nextest run -p qs-mdl
+    - cargo xtask pack-corpus rooftop-jam
