@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{HighChars, InfoRefusal, InfoString, MAX_INFO_STRING};
+#![expect(
+    clippy::unreachable,
+    reason = "test code: a missing value is a failed test"
+)]
+
+use super::{
+    HighChars, InfoRefusal, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+};
 
 fn info(text: &[u8]) -> InfoString {
     InfoString::of(text, MAX_INFO_STRING)
@@ -98,6 +105,10 @@ fn bad_keys_and_values_are_refused() {
     );
     let sixty_three = [b'a'; 63];
     assert_eq!(
+        user.set_value_for_key(&sixty_three, b"1", HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(
         user.set_value_for_key(b"k", &sixty_three, HighChars::Kept),
         Ok(())
     );
@@ -133,6 +144,13 @@ fn the_text_keeps_to_its_size() {
         Err(InfoRefusal::Exceeded)
     );
     assert_eq!(emptied.as_bytes(), b"\\a\\1");
+    // A replacement that takes the text to exactly its size is kept.
+    let mut exact = InfoString::of(b"\\a\\1\\b\\12", 10);
+    assert_eq!(
+        exact.set_value_for_key(b"b", b"123", HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(exact.as_bytes(), b"\\a\\1\\b\\123");
     let mut full = InfoString::of(b"\\a\\1", 9);
     assert_eq!(full.set_value_for_key(b"b", b"12", HighChars::Kept), Ok(()));
     assert_eq!(full.as_bytes(), b"\\a\\1\\b\\12");
@@ -154,4 +172,27 @@ fn a_new_pair_drops_control_bytes() {
         Ok(())
     );
     assert_eq!(user.value_for_key(b"n"), b"aba");
+    let mut user = info(b"");
+    assert_eq!(
+        user.set_value_for_key(b"n", b"a b\x1f", HighChars::Filtered),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"n"), b"a b");
+}
+
+// spec QW-9.5: a duplicate name's cut is written into the buffer its lookup took
+#[test]
+fn a_buffer_can_be_cut() {
+    let mut info = QuakeWorldInfo::default();
+    info.replace(
+        InfoTable::Local,
+        InfoString::of(b"\\name\\player", MAX_INFO_STRING),
+    );
+    let found = info.value_for_key(InfoTable::Local, b"name");
+    let InfoValue::Found { buffer, .. } = found else {
+        unreachable!("name is set: {found:?}");
+    };
+    assert_eq!(info.buffer(buffer), b"player");
+    info.truncate_buffer(buffer, 3);
+    assert_eq!(info.buffer(buffer), b"pla");
 }

@@ -647,6 +647,47 @@ mod mock_engine {
         assert_eq!(cvars.value("nope"), None);
     }
 
+    // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
+    // empty and each serverinfo setting copies its sets into the serverinfo, another does not
+    #[test]
+    fn quake_world_settings_count_their_sets() {
+        use crate::info::InfoTable;
+        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        assert_eq!(cvars.text("skill"), None);
+        cvars.create_server_info("hostname", "a");
+        cvars.create("password", "");
+        assert_eq!(cvars.sets("hostname"), Some(1));
+        assert_eq!(cvars.sets("password"), Some(0));
+        assert!(cvars.set("password", ""));
+        assert!(cvars.set("password", ""));
+        assert_eq!(cvars.sets("password"), Some(2));
+        assert_eq!(cvars.sets("nope"), None);
+        let server = |cvars: &mut Cvars, key: &[u8]| {
+            cvars
+                .info_mut()
+                .value_for_key(InfoTable::Server, key)
+                .text()
+                .to_vec()
+        };
+        assert!(cvars.set("hostname", "b"));
+        assert_eq!(server(&mut cvars, b"hostname"), b"b");
+        assert!(cvars.set("password", "pw"));
+        assert_eq!(server(&mut cvars, b"password"), b"");
+    }
+
+    // spec QW-9.3: a new info pair keeps high characters only while sv_highchars is not 0, and
+    // is filtered before the setting exists
+    #[test]
+    fn high_characters_follow_sv_highchars() {
+        use crate::info::HighChars;
+        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        assert_eq!(cvars.high_chars(), HighChars::Filtered);
+        cvars.create("sv_highchars", "0");
+        assert_eq!(cvars.high_chars(), HighChars::Filtered);
+        assert!(cvars.set("sv_highchars", "1"));
+        assert_eq!(cvars.high_chars(), HighChars::Kept);
+    }
+
     // spec DIFF-6.2: the random source advances state = state*mult + inc, returning
     // (state >> 16) & 0x7fff; the shift and mask are pinned by a seeded draw.
     #[test]

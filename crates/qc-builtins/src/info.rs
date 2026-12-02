@@ -172,13 +172,6 @@ impl InfoString {
         Ok(())
     }
 
-    /// Whether [`InfoString::value_for_key`] finds a pair whose key is `key`, though its value
-    /// may be empty.
-    #[must_use]
-    pub fn has_key(&self, key: &[u8]) -> bool {
-        self.scan(key).found.is_some()
-    }
-
     /// `Info_RemoveKey` (QW-9.3): the first pair whose key is `key` taken out, from the
     /// separator before its key to the one after its value; nothing for a key holding a
     /// separator, which `Con_Printf ("Can't use a key with a \\\n")` refuses.

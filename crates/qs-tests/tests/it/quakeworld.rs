@@ -459,6 +459,21 @@ fn quake_worlds_prints_and_changelevel() {
     let ran = run_in(Game::QuakeWorld, source);
     ran.result.unwrap();
     assert_eq!(ran.builtins.engine().command_buffer, b"map e1m2\n");
+    // Each reads its text whatever the edict, so a bad string fails even for the world, where
+    // Quake's sprint and centerprint return first. 1000000000's bits are no string offset.
+    for call in [
+        "bprint(2, 1000000000)",
+        "sprint(world, 2, 1000000000)",
+        "centerprint(world, 1000000000)",
+    ] {
+        let source = format!(
+            "void(float l, float s) bprint = #23;\n\
+             void(entity e, float l, float s) sprint = #24;\n\
+             void(entity e, float s) centerprint = #73;\n\
+             void() run = {{ {call}; }};\n"
+        );
+        assert!(run_in(Game::QuakeWorld, &source).result.is_err(), "{call}");
+    }
 }
 
 // spec QW-3.10: a destination of exactly 1.0 is msg_entity's client, which must be one; a
@@ -500,7 +515,9 @@ fn quake_worlds_write_destinations() {
                   void(float to, float b) WriteLong = #55;\n\
                   void(float to, string s) WriteString = #58;\n\
                   void(float to, entity e) WriteEntity = #59;\n\
+                  void(float to, float f) WriteCoord = #56;\n\
                   void() run = { WriteByte(0, 1); WriteShort(2, 1); WriteLong(4, 1);\n\
+                  WriteCoord(4, 1); WriteEntity(4, self);\n\
                   WriteString(3, \"abc\"); WriteEntity(3, self); };\n";
     let ran = run_in(Game::QuakeWorld, source);
     ran.result.unwrap();
@@ -512,7 +529,7 @@ fn quake_worlds_write_destinations() {
             buffers.multicast,
             buffers.signon
         ),
-        (1, 2, 4, 6)
+        (1, 2, 8, 6)
     );
     let mut loaded = MockBuiltins::default();
     loaded.engine_mut().server_active = true;
@@ -588,4 +605,14 @@ fn quake_worlds_multicast() {
         let error = run_in(Game::QuakeWorld, &source(to)).result.unwrap_err();
         assert_eq!(error.message(), format!("SV_Multicast: bad to:{shown}"));
     }
+}
+
+// spec QW-9.6: infokey of an edict past the 32 client slots is "", not a client's address
+#[test]
+fn quake_worlds_infokey_past_the_clients_is_empty() {
+    // The test's edict, `self`, is the first after the client slots, 33.
+    let source = "string(entity e, string k) infokey = #80;\n\
+                  void(string s) error = #10;\n\
+                  void() run = { if (infokey(self, \"ip\") != \"\") error(\"an address\"); };\n";
+    run_in(Game::QuakeWorld, source).result.unwrap();
 }
