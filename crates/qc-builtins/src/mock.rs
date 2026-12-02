@@ -39,7 +39,7 @@ pub struct Cvars {
     /// `SV_CheckVars` notices a set by its new `string` pointer, whatever the text (QW-9.4).
     sets: Vec<u32>,
     /// The names of the settings QuakeWorld's server declares serverinfo, `cvar_t`'s `info`
-    /// (QW-9.4), which each set copies into [`Cvars::server_info`].
+    /// (QW-9.4), which each set copies into the serverinfo of [`Cvars::info`].
     info_names: Vec<String>,
     /// QuakeWorld's info strings (QW-9.1), which `Cvar_Set` writes the serverinfo of; empty
     /// for Quake's server, which has none.
@@ -48,14 +48,15 @@ pub struct Cvars {
 
 impl Default for Cvars {
     fn default() -> Self {
+        let entries = vec![
+            ("skill".to_string(), "1".to_string()),
+            ("deathmatch".to_string(), "0".to_string()),
+            ("coop".to_string(), "0".to_string()),
+            ("teamplay".to_string(), "0".to_string()),
+        ];
         Self {
-            entries: vec![
-                ("skill".to_string(), "1".to_string()),
-                ("deathmatch".to_string(), "0".to_string()),
-                ("coop".to_string(), "0".to_string()),
-                ("teamplay".to_string(), "0".to_string()),
-            ],
-            sets: vec![0; 4],
+            sets: vec![0; entries.len()],
+            entries,
             info_names: Vec::new(),
             info: QuakeWorldInfo::default(),
         }
