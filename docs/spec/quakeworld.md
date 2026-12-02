@@ -631,7 +631,13 @@ starts, and one in a solid zeroes a velocity that is already zero.
   MAX_PHYSENTS) return;`. A node's children are walked when the box reaches past its plane on
   each side, the front first, `if ( pmove_maxs[node->axis] > node->dist ) AddLinksToPmove (
   node->children[0] );`. A `SOLID_BSP` edict is its model, `pe->model =
-  sv.models[(int)(check->v.modelindex)];`, and any other its `mins` and `maxs`.
+  sv.models[(int)(check->v.modelindex)];`, and any other its `mins` and `maxs`. The server's
+  `sv.models` holds only the world and its brush submodels, `sv.models[i+1] = Mod_ForName
+  (localmodels[i], false);`, so for any other index the entry is `NULL` and the move clips it as
+  a box, `if (pe->model) hull = &pmove.physents[i].model->hulls[1]; else { VectorSubtract
+  (pe->mins, player_maxs, mins);`: the bounds that physent's place in the global `pmove` last
+  held from a box edict, in any earlier move or level, all zero until one has. An index past the
+  end of `sv.models`, which id reads out of bounds, is taken as `NULL` too.
 - **QW-11.4** `SV_PostRunCmd` runs a player's `PlayerPostThink`, then the missile it made,
   `SV_RunNewmis ();`, with `time` and `self` set, or a spectator's `SpectatorThink` when the
   progs has one. A client's speed limit and gravity scale start as `sv_maxspeed` and 1 when it

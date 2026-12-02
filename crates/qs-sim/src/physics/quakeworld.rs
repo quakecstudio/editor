@@ -16,7 +16,7 @@ use qc_vm::{ErrorKind, RunError};
 
 use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
-use crate::pmove::MoveVars;
+use crate::pmove::{MoveVars, PhysentBoxes};
 use crate::settings::Setting;
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
@@ -42,6 +42,8 @@ pub(crate) struct QuakeWorldServer {
     /// `SV_CheckVars`' `static char *pw, *spw`, the `password` and `spectator_password` it last
     /// saw, as how many times each had been set (QW-9.4); `None` before its first check.
     pub(crate) checked_passwords: Option<(Option<u32>, Option<u32>)>,
+    /// The bounds the player move's physents last held (QW-11.3), which no level clears.
+    pub(crate) physent_boxes: PhysentBoxes,
 }
 
 impl QuakeWorldServer {

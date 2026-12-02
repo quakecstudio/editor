@@ -132,6 +132,32 @@ pub(crate) struct MoveVars {
     pub(crate) entgravity: f32,
 }
 
+/// The `mins` and `maxs` each of the `physents` last held (QW-11.3): `pmove` is a global no
+/// level clears, so a solid BSP entity whose model index names no brush model, `pe->model =
+/// sv.models[(int)(check->v.modelindex)];` with that entry `NULL`, is clipped as the box a box
+/// entity last left in its place, all zero until one has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PhysentBoxes([([f32; 3], [f32; 3]); MAX_PHYSENTS]);
+
+impl PhysentBoxes {
+    /// The box physent `index` holds: its `mins` and `maxs`.
+    pub(crate) fn shape(&self, index: usize) -> Shape {
+        let (mins, maxs) = self.0.get(index).copied().unwrap_or_default();
+        Shape::Box { mins, maxs }
+    }
+
+    /// The bounds `physents` leave behind: each box's, the rest unchanged.
+    #[must_use]
+    pub(crate) fn after(mut self, physents: &[PhysEnt]) -> Self {
+        for (bounds, pe) in self.0.iter_mut().zip(physents) {
+            if let Shape::Box { mins, maxs } = pe.shape {
+                *bounds = (mins, maxs);
+            }
+        }
+        self
+    }
+}
+
 /// What a physent is: a brush model clipped by its hull 1, or a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Shape {

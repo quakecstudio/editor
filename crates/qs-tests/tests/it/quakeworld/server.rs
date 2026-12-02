@@ -857,6 +857,40 @@ fn the_player_touches_what_stops_it_but_not_what_it_owns() {
     assert_eq!(touches, 0.0);
 }
 
+// spec QW-11.3: a solid BSP entity whose model index names no brush model is clipped as the
+// box its physent last held, a point until a box entity has held it
+#[test]
+fn a_solid_bsp_entity_without_a_brush_is_the_last_box() {
+    let walk = |worldspawn: &str, rest: &str| {
+        let bsp_bytes = compiled(&map());
+        let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+        let bytes = quake_world(&mover_source(&format!("{BLOCKER} {worldspawn}"), "", rest));
+        let progs = read(&bytes);
+        let mut world = settled(&progs, &bsp);
+        let id = ClientId::new(0).unwrap();
+        sign_on(&mut world, &progs, id, "\\name\\player");
+        world.set_command(
+            id,
+            UserCmd {
+                forward: 400.0,
+                ..UserCmd::default()
+            },
+        );
+        frames(&mut world, &progs, 60);
+        vector(&field(&world, &progs, 1, "origin"))[0]
+    };
+    // A point at the blocker's origin stops the player's box 16 units short of it.
+    let x = walk("blocker.solid = 4;", "");
+    assert!(x > -150.0 - 16.0 - 0.1 && x < -150.0 - 16.0 + 0.1, "{x}");
+    // Once the blocker has been a box, its physent keeps the box's bounds.
+    let x = walk(
+        "",
+        "void() StartFrame = { if (post == 20) { blocker.solid = 4; \
+         setorigin(blocker, blocker.origin); } };",
+    );
+    assert!(x < -150.0 - 8.0 - 16.0 + 0.1, "{x}");
+}
+
 // spec QW-11.4: a client's speed limit and gravity scale follow its edict's maxspeed and
 // gravity from the frame after they are set
 #[test]

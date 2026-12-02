@@ -20,7 +20,7 @@ use crate::client::{UserCmd, angle_vectors};
 use crate::clients::{ClientId, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::pmove::{
-    Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, Shape,
+    Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PhysentBoxes, PlayerMove, Shape,
 };
 use crate::settings::Setting;
 
@@ -167,6 +167,7 @@ impl SimCall<'_, '_, '_> {
             self.run_think(player, frametime)?;
         }
         let result = self.player_move(id, role, cmd)?;
+        self.sim.quakeworld.physent_boxes = result.physent_boxes;
         self.apply_move(id, role, &result, touched)
     }
 
@@ -220,6 +221,7 @@ impl SimCall<'_, '_, '_> {
             .map_err(|e| self.error(e))?;
         pm.player_move().map_err(|e| self.error(e))?;
         Ok(Moved {
+            physent_boxes: self.sim.quakeworld.physent_boxes.after(&pm.physents),
             origin: pm.origin,
             velocity: pm.velocity,
             angles: pm.angles,
@@ -276,13 +278,10 @@ impl SimCall<'_, '_, '_> {
                 return Ok(());
             }
             let shape = if body.solid == Solid::Bsp {
-                let model = self
-                    .sim
-                    .collision
-                    .model(body.modelindex)
-                    .copied()
-                    .ok_or(CollisionError::PushWithoutBsp)?;
-                Shape::Brush(model)
+                match self.sim.collision.model(body.modelindex) {
+                    Some(&model) => Shape::Brush(model),
+                    None => self.sim.quakeworld.physent_boxes.shape(physents.len()),
+                }
             } else {
                 Shape::Box {
                     mins: body.mins,
@@ -430,6 +429,8 @@ struct Moved {
     ground: Option<usize>,
     /// The edicts touched, in order.
     touched: Vec<usize>,
+    /// The bounds the move's physents leave behind.
+    physent_boxes: PhysentBoxes,
 }
 
 #[cfg(test)]
