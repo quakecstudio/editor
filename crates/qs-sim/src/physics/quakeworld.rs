@@ -16,6 +16,7 @@ use qc_vm::{ErrorKind, RunError};
 
 use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
+use crate::pmove::MoveVars;
 use crate::settings::Setting;
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
@@ -38,14 +39,9 @@ pub(crate) struct QuakeWorldServer {
     /// `svs.spawncount`, which each level's spawn counts up from 0, and `spawn` and `begin`
     /// name (QW-8.2, QW-8.3).
     pub(crate) spawncount: i32,
-}
-
-/// `movevars_t`, the movement settings `SV_SetMoveVars` copies from the settings when the level
-/// spawns (QW-7.3).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MoveVars {
-    /// `movevars.gravity`, `sv_gravity` (QW-6.2).
-    pub(crate) gravity: f32,
+    /// `SV_CheckVars`' `static char *pw, *spw`, the `password` and `spectator_password` it last
+    /// saw, as how many times each had been set (QW-9.4); `None` before its first check.
+    pub(crate) checked_passwords: Option<(Option<u32>, Option<u32>)>,
 }
 
 impl QuakeWorldServer {
@@ -62,10 +58,21 @@ impl QuakeWorldServer {
 }
 
 impl SimCall<'_, '_, '_> {
-    /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns.
+    /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns,
+    /// `entgravity` 1.
     pub(crate) fn set_move_vars(&mut self) {
-        let gravity = self.setting(Setting::Gravity);
-        self.sim.quakeworld.movevars = MoveVars { gravity };
+        self.sim.quakeworld.movevars = MoveVars {
+            gravity: self.setting(Setting::Gravity),
+            stopspeed: self.setting(Setting::StopSpeed),
+            maxspeed: self.setting(Setting::MaxSpeed),
+            spectatormaxspeed: self.setting(Setting::SpectatorMaxSpeed),
+            accelerate: self.setting(Setting::Accelerate),
+            airaccelerate: self.setting(Setting::AirAccelerate),
+            wateraccelerate: self.setting(Setting::WaterAccelerate),
+            friction: self.setting(Setting::Friction),
+            waterfriction: self.setting(Setting::WaterFriction),
+            entgravity: 1.0,
+        };
     }
 
     /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
@@ -145,7 +152,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_RunNewmis` (QW-5.5): the entity `newmis` names runs at once, a twentieth of a second,
     /// which stays the frame time for the rest of the frame's entities. Returns the frame time.
-    fn run_newmis(&mut self, frametime: f64) -> Result<f64, RunError> {
+    pub(crate) fn run_newmis(&mut self, frametime: f64) -> Result<f64, RunError> {
         let newmis = self.global("newmis").as_i32();
         if newmis == 0 {
             return Ok(frametime);

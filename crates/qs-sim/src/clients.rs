@@ -11,6 +11,7 @@
 //! The server's client slots, `svs.clients` (NET-7): how many there are, which one a client
 //! is, and what the server keeps for each, `client_t`.
 
+use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
@@ -77,6 +78,12 @@ impl ClientId {
     #[must_use]
     pub const fn slot(self) -> usize {
         self.0
+    }
+
+    /// The slot as the builtins' info strings and engine strings name it.
+    #[must_use]
+    pub(crate) const fn info_slot(self) -> InfoSlot {
+        InfoSlot::new(self.0)
     }
 
     /// The slot's edict, `EDICT_NUM (clientnum + 1)`.
@@ -185,7 +192,66 @@ pub(crate) struct ClientSlot {
     /// The `svc_time` of the last datagram sent to it, which its next move carries back as
     /// `cl.mtime[0]` over the loopback connection.
     pub(crate) last_time: f32,
+    /// What QuakeWorld's `client_t` keeps beside Quake's (QW-9.5).
+    pub(crate) quakeworld: QuakeWorldClient,
 }
+
+/// Whether a QuakeWorld client plays or watches, `client_t`'s `spectator`, fixed when it
+/// connects (QW-9.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// A player.
+    #[default]
+    Player,
+    /// A spectator, who connected with a `spectator` key in its userinfo.
+    Spectator,
+}
+
+/// What QuakeWorld's `client_t` keeps beside Quake's (QW-9.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct QuakeWorldClient {
+    pub(crate) role: Role,
+    /// `connection_started`, the `realtime` a dropped client became a zombie, whose slot is
+    /// free once `zombietime` has passed; `None` for a client that is not a zombie.
+    pub(crate) zombie_since: Option<f64>,
+    /// `lastnametime` and `lastnamecount`, the name-change flood check.
+    pub(crate) last_name_time: f64,
+    pub(crate) last_name_count: i32,
+    /// `netchan.rate`, the seconds a byte takes: `1.0/2500` from `Netchan_Setup`, then the
+    /// userinfo's `rate`.
+    pub(crate) rate: f32,
+    /// `messagelevel`, the least print level sent to it, the userinfo's `msg`.
+    pub(crate) message_level: i32,
+    /// `oldbuttons`, the buttons its last move left held (QW-10.7).
+    pub(crate) oldbuttons: u8,
+    /// `entgravity` and `maxspeed`, its move's gravity scale and top speed, from its edict's
+    /// `gravity` and `maxspeed` (QW-11.4).
+    pub(crate) entgravity: f32,
+    pub(crate) maxspeed: f32,
+    /// The oracle's client's `movemessages`, the moves it sent since it was sent the server's
+    /// data, counted from its first `soundlist`; `None` before it (QW-11.1).
+    pub(crate) movemessages: Option<u32>,
+}
+
+impl Default for QuakeWorldClient {
+    fn default() -> Self {
+        Self {
+            role: Role::Player,
+            zombie_since: None,
+            last_name_time: 0.0,
+            last_name_count: 0,
+            rate: 1.0 / DEFAULT_RATE,
+            message_level: 0,
+            oldbuttons: 0,
+            entgravity: 0.0,
+            maxspeed: 0.0,
+            movemessages: None,
+        }
+    }
+}
+
+/// `Netchan_Setup`'s rate, `chan->rate = 1.0/2500;`, in bytes a second.
+const DEFAULT_RATE: f32 = 2500.0;
 
 impl Default for ClientSlot {
     fn default() -> Self {
@@ -207,6 +273,7 @@ impl Default for ClientSlot {
             ping_times: [0.0; NUM_PING_TIMES],
             num_pings: 0,
             last_time: 0.0,
+            quakeworld: QuakeWorldClient::default(),
         }
     }
 }

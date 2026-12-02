@@ -15,11 +15,13 @@ use qc_builtins::math::vector_normalize;
 use qc_builtins::mock::EngineProfile;
 use std::rc::Rc;
 
+use qc_builtins::info::InfoTable;
 use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache};
+use qc_builtins::userinfo::ClientSlot;
 use qc_builtins::{INLINE_MODEL_PREFIX, MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::{Game, Progs};
+use qc_progs::{Game, Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
@@ -31,6 +33,7 @@ use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Solid, Trace, link_edict, sv_move,
 };
 use crate::debug::{Debugger, Watch};
+use crate::host_commands::atoi;
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
@@ -301,9 +304,33 @@ impl Builtins for SimBuiltins {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the builtins the world intercepts reads best whole"
+    )]
     fn call(&mut self, number: u32, context: &mut Context<'_, '_>) -> Result<(), RunError> {
         if self.table == BuiltinTable::Rerelease && number >= FINALE_FINISHED {
             return self.rerelease_call(number, context);
+        }
+        // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
+        // Quake's message mirrors do not model; the mock's checks are the whole of them.
+        let quake_world =
+            Vm::Builtin(context).machine_view().edicts().layout().game() == Game::QuakeWorld;
+        if quake_world
+            && matches!(
+                number,
+                SOUND
+                    | AMBIENTSOUND
+                    | PARTICLE
+                    | LIGHTSTYLE
+                    | BPRINT
+                    | SPRINT
+                    | CENTERPRINT
+                    | STUFFCMD
+                    | WRITE_BYTE..=WRITE_ENTITY
+            )
+        {
+            return self.mock.call(number, context);
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
@@ -922,6 +949,22 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
         let mut start = self.vector(ent, "origin");
         start[2] += AIM_EYE;
         let forward = self.global_vector("v_forward");
+        // QW-3.9: QuakeWorld's "noaim option", a client below slot 32 whose userinfo's `noaim`
+        // is above 0, `if (i>0 && i<MAX_CLIENTS)`, aims straight ahead.
+        if self.game() == Game::QuakeWorld
+            && ent < QW_LIMIT_MAX_CLIENTS
+            && let Some(slot) = ent.checked_sub(1)
+        {
+            let engine = self.sim.mock.engine_mut();
+            let noaim = engine
+                .cvars
+                .info_mut()
+                .value_for_key(InfoTable::User(ClientSlot::new(slot)), b"noaim");
+            engine.sync_info_buffers();
+            if atoi(noaim.text()) > 0 {
+                return self.set_return_vector(forward);
+            }
+        }
         let end = [
             start[0] + AIM_RANGE * forward[0],
             start[1] + AIM_RANGE * forward[1],
@@ -1023,8 +1066,9 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// free, has health above 0 and no `FL_NOTARGET`, or `check` itself when none other does;
     /// its PVS is stored.
     fn new_check_client(&mut self, check: i32) -> i32 {
+        // QW-3.9: QuakeWorld's cycle is over all of its client slots, `MAX_CLIENTS`.
         let maxclients =
-            i32::try_from(self.context.machine_view().edicts().maxclients()).unwrap_or(1);
+            i32::try_from(self.context.machine_view().edicts().client_slots()).unwrap_or(1);
         let check = check.max(1).min(maxclients);
         let mut i = if check == maxclients {
             1

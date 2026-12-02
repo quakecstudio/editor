@@ -576,12 +576,12 @@ jobs:
             "$RUNNER_TEMP_DIR/qw-start.trace" \
             --expect oracles/qwsv/routes/start.expected.jsonl \
             -- -basedir "$QS_TEST_ASSETS/librequake-lite"
-      # L-93 (QW-5 to QW-8): the QuakeWorld route's load and signon through qs-sim, the same
-      # state as qwsv's after every frame.
-      - name: Compare qs-sim with id's QuakeWorld server on the signon
+      # L-93 (QW-5 to QW-11): the QuakeWorld route's load, signon and first moves through
+      # qs-sim, the same state as qwsv's after every frame.
+      - name: Compare qs-sim with id's QuakeWorld server on the first moves
         if: env.CI_PATH == 'full' && github.event_name != 'push'
         run: |
-          cargo xtask sim-diff --game quakeworld oracles/qwsv/routes/signon.route \
+          cargo xtask sim-diff --game quakeworld oracles/qwsv/routes/walk.route \
             -- -basedir "$QS_TEST_ASSETS/librequake-lite"
       # P3-25 (DIFF-16): the same route through qs-sim, the same state as id's server's after
       # the map loads and after every frame.

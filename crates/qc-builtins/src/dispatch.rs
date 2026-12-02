@@ -22,17 +22,18 @@
 
 use qc_edict::EdictNumber;
 use qc_edict::system::{SysField, SysGlobal, SystemDefs};
-use qc_progs::Game;
+use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
 
 use crate::error::{BuiltinError, FatalError, RuntimeError};
+use crate::info::{InfoTable, InfoValue};
 use crate::math;
 use crate::mock::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
-    Precache, Unimplemented, VKQUAKE_MAX_DATAGRAM,
+    Precache, QuakeWorldOverflow, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
 };
 use crate::strbuf::{BufferSlot, Placement, StringIndex};
 use crate::tokenize::MAX_SEPARATORS;
@@ -607,6 +608,8 @@ impl MockBuiltins {
         let val = String::from_utf8_lossy(&val_bytes).into_owned();
         // An unknown name is a console message, not an error (BUILTIN-11.8).
         let _existed = self.engine.cvars.set(&var, &val);
+        // QW-9.4: a serverinfo setting's set looks its key up in a buffer QuakeC may hold.
+        self.engine.sync_info_buffers();
         Ok(())
     }
 
@@ -623,11 +626,92 @@ impl MockBuiltins {
             3 => Some(self.b_qw_setmodel(context)),
             4 => Some(self.b_qw_setsize(context)),
             8 => Some(self.b_qw_sound(context)),
+            21 => Some(self.b_qw_stuffcmd(context)),
+            23 => Some(self.b_qw_bprint(context)),
+            24 => Some(self.b_qw_sprint(context)),
             48 => Some(self.fixme(number, context)),
+            52 | 53 | 57 => Some(self.b_qw_write(context, WriteValue::Float, 1)),
+            54 | 56 => Some(self.b_qw_write(context, WriteValue::Float, 2)),
+            55 => Some(self.b_qw_write(context, WriteValue::Float, LONG_BYTES)),
+            58 => Some(self.b_qw_write(context, WriteValue::String, 1)),
+            59 => Some(self.b_qw_write(context, WriteValue::Entity, 2)),
+            70 => Some(self.b_qw_changelevel(context)),
+            73 => Some(self.b_qw_centerprint(context)),
             79 => Some(Self::b_logfrag(context)),
+            80 => Some(self.b_qw_infokey(context)),
             81 => Some(self.b_stof(context)),
+            82 => Some(self.b_qw_multicast(context)),
             _ => None,
         }
+    }
+
+    /// QuakeWorld's `WriteByte` to `WriteEntity` (QW-3.10): a destination of exactly 1.0 is
+    /// `MSG_ONE`, `msg_entity`'s client through `Write_GetClient`, whose reliable stream is not
+    /// kept; any other is `WriteDest`'s, truncated: 0 `sv.datagram`, 1 `Shouldn't be at
+    /// MSG_ONE`, 2 `sv.reliable_datagram`, 3 `sv.signon` only while the map loads, 4
+    /// `sv.multicast`. The value is read after the destination, and `bytes` more than a
+    /// string's length are written.
+    fn b_qw_write(
+        &mut self,
+        context: &mut Context<'_, '_>,
+        value: WriteValue,
+        bytes: usize,
+    ) -> Result<(), BuiltinError> {
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec QW-3.10: `G_FLOAT(OFS_PARM0) == MSG_ONE`"
+        )]
+        let one = read_parm_float(context, PARM0)? == 1.0;
+        let dest = if one {
+            let entity = read_system_global_entity(context, SysGlobal::MsgEntity)?;
+            let number = entity_num_for(context, entity)?;
+            if !(1..=QW_LIMIT_MAX_CLIENTS).contains(&number.index()) {
+                return Err(BuiltinError::from(RuntimeError::WriteDestNotClient));
+            }
+            MessageDest::One
+        } else {
+            match read_parm_int(context, PARM0)? {
+                0 => MessageDest::Broadcast,
+                1 => return Err(BuiltinError::from(FatalError::MsgOne)),
+                2 => MessageDest::All,
+                3 if self.engine.server_active => {
+                    return Err(BuiltinError::from(RuntimeError::MsgInitAfterLoading));
+                }
+                3 => MessageDest::Init,
+                4 => MessageDest::Multicast,
+                _ => return Err(BuiltinError::from(RuntimeError::WriteDestBad)),
+            }
+        };
+        let length = match value {
+            WriteValue::Float => {
+                let _value = read_parm_float(context, PARM1)?;
+                bytes
+            }
+            WriteValue::String => self
+                .engine
+                .read_parm_string(context, PARM1)?
+                .len()
+                .saturating_add(bytes),
+            WriteValue::Entity => {
+                let _number = read_parm_edictnum(context, PARM1)?;
+                bytes
+            }
+        };
+        self.write_bytes(context, dest, length)
+    }
+
+    /// `multicast(where, set)`, QuakeWorld's `PF_multicast` and `SV_Multicast` (QW-3.10): a
+    /// kind other than `MULTICAST_ALL` to `MULTICAST_PVS_R`, 0 to 5, is `SV_Error`; the bytes go
+    /// to each client's datagram or reliable stream, which are not kept, and `sv.multicast` is
+    /// cleared.
+    fn b_qw_multicast(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _origin = read_parm_vector(context, PARM0)?;
+        let to = read_parm_int(context, PARM1)?;
+        if !(0..=QW_MULTICAST_PVS_R).contains(&to) {
+            return Err(BuiltinError::from(FatalError::MulticastTo { to }));
+        }
+        self.engine.buffers.multicast = 0;
+        Ok(())
     }
 
     /// `setmodel(e, m)`, QuakeWorld's `PF_setmodel` (QW-3.6): Quake's precache check, `model`
@@ -693,6 +777,100 @@ impl MockBuiltins {
         }
         read_parm_edictnum(context, PARM0)?;
         Ok(())
+    }
+
+    /// `infokey(e, key)`, QuakeWorld's `PF_infokey` (QW-9.6): for the world, the serverinfo's
+    /// value, or `localinfo`'s when that is empty; for a client, its address for `ip`, its
+    /// ping for `ping`, else its `userinfo`'s value; for any other edict, `""`. The string is
+    /// the buffer id's code returns it from.
+    fn b_qw_infokey(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let ent = read_parm_edictnum(context, PARM0)?.index();
+        let key = self.engine.read_parm_string(context, PARM1)?;
+        let key = cstr(&key);
+        let info = self.engine.cvars.info_mut();
+        let found = |value: InfoValue| match value {
+            InfoValue::Missing => (StaticBuffer::Empty, Vec::new()),
+            InfoValue::Found { buffer, text } => (StaticBuffer::InfoValue(buffer), text),
+        };
+        let (buffer, text) = match ent.checked_sub(1) {
+            None => {
+                let server = info.value_for_key(InfoTable::Server, key);
+                found(if server.text().is_empty() {
+                    info.value_for_key(InfoTable::Local, key)
+                } else {
+                    server
+                })
+            }
+            Some(slot) if slot < QW_LIMIT_MAX_CLIENTS => match (ClientSlot::new(slot), key) {
+                (slot, b"ip") => (StaticBuffer::InfoKeyOther, info.address(slot).to_vec()),
+                (slot, b"ping") => (
+                    StaticBuffer::InfoKeyOther,
+                    info.ping(slot).to_string().into_bytes(),
+                ),
+                (slot, _) => found(info.value_for_key(InfoTable::User(slot), key)),
+            },
+            Some(_) => (StaticBuffer::Empty, Vec::new()),
+        };
+        let value = self.engine.strings.set_static(buffer, text);
+        self.engine.sync_info_buffers();
+        write_return_string(context, value)
+    }
+
+    /// `stuffcmd(e, s)`, QuakeWorld's `PF_stuffcmd` (QW-3.9): a non-client is `Parm 0 not a
+    /// client`; the text `disconnect\n` marks the client to be dropped as the frame's messages
+    /// are sent, `cl->drop = true;`, and any other goes to its reliable message.
+    fn b_qw_stuffcmd(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let client = read_parm_edictnum(context, PARM0)?;
+        if !context.machine().edicts().is_client(client) {
+            return Err(BuiltinError::from(RuntimeError::ParmNotClient));
+        }
+        let text = self.engine.read_parm_string(context, PARM1)?;
+        if cstr(&text) == b"disconnect\n" {
+            self.engine.drops.insert(client.index().saturating_sub(1));
+        }
+        Ok(())
+    }
+
+    /// `bprint(level, s...)`, QuakeWorld's `PF_bprint` (QW-3.9): the level, then the text from
+    /// the second parameter, to every client whose `msg` level it reaches.
+    fn b_qw_bprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _level = read_parm_float(context, PARM0)?;
+        let _text = self.engine.var_string(context, 1)?;
+        Ok(())
+    }
+
+    /// `sprint(e, level, s...)`, QuakeWorld's `PF_sprint` (QW-3.9): the edict, the level and the
+    /// text from the third parameter read, then a non-client prints "tried to sprint to a
+    /// non-client" and returns.
+    fn b_qw_sprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _client = read_parm_edictnum(context, PARM0)?;
+        let _level = read_parm_float(context, PARM1)?;
+        let _text = self.engine.var_string(context, 2)?;
+        Ok(())
+    }
+
+    /// `centerprint(e, s...)`, QuakeWorld's `PF_centerprint` (QW-3.9): the text from the second
+    /// parameter is read before the edict is checked, and a non-client prints "tried to sprint
+    /// to a non-client" and returns.
+    fn b_qw_centerprint(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let _client = read_parm_edictnum(context, PARM0)?;
+        let _text = self.engine.var_string(context, 1)?;
+        Ok(())
+    }
+
+    /// `changelevel(s)`, QuakeWorld's `PF_changelevel` (QW-3.9): once a level, `if
+    /// (svs.spawncount == last_spawncount) return;`, `map <s>` and a newline appended to the
+    /// command buffer.
+    fn b_qw_changelevel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        if self.engine.changelevel_issued {
+            return Ok(());
+        }
+        self.engine.changelevel_issued = true;
+        let text = self.engine.read_parm_string(context, PARM0)?;
+        let mut command = b"map ".to_vec();
+        command.extend_from_slice(cstr(&text));
+        command.push(b'\n');
+        self.engine.append_command(&command).or(Ok(()))
     }
 
     /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through
@@ -1464,7 +1642,7 @@ impl MockBuiltins {
         {
             return Ok(());
         }
-        self.write_bytes(MessageDest::Broadcast, VKQUAKE_PARTICLE_BYTES)
+        self.write_bytes(context, MessageDest::Broadcast, VKQUAKE_PARTICLE_BYTES)
     }
 
     /// `ambientsound(pos, samp, vol, atten)`, vkQuake's `PF_sv_ambientsound` (BUILTIN-18.41):
@@ -1501,7 +1679,7 @@ impl MockBuiltins {
             self.engine
                 .reserve_signon(bytes)
                 .map_err(|Overflow| BuiltinError::from(FatalError::SignonBuffers))?;
-            self.write_bytes(MessageDest::Init, bytes)?;
+            self.write_bytes(context, MessageDest::Init, bytes)?;
         }
         self.engine.buffers.multicast = 0;
         Ok(())
@@ -1663,7 +1841,7 @@ impl MockBuiltins {
         // is set only when the value differs from the default, which does not change the
         // overflow behaviour QuakeC observes for a buffer this far from full.
         let bytes = BUILTIN_SOUND_MAX_BYTES.saturating_sub(sound_flag_savings(volume, atten));
-        self.write_bytes(MessageDest::Broadcast, bytes)
+        self.write_bytes(context, MessageDest::Broadcast, bytes)
     }
 
     /// `ambientsound(pos, samp, vol, atten)` (BUILTIN-12.4): to the signon buffer; a name not
@@ -1677,7 +1855,7 @@ impl MockBuiltins {
         if self.engine.precache_index(Precache::Sound, &name).is_none() {
             return Ok(());
         }
-        self.write_bytes(MessageDest::Init, BUILTIN_AMBIENTSOUND_BYTES)
+        self.write_bytes(context, MessageDest::Init, BUILTIN_AMBIENTSOUND_BYTES)
     }
 
     /// `particle(o, d, color, count)` (BUILTIN-12.5): to the unreliable datagram; dropped when
@@ -1692,7 +1870,7 @@ impl MockBuiltins {
         {
             return Ok(());
         }
-        self.write_bytes(MessageDest::Broadcast, BUILTIN_PARTICLE_BYTES)
+        self.write_bytes(context, MessageDest::Broadcast, BUILTIN_PARTICLE_BYTES)
     }
 
     /// `lightstyle(style, value)` (BUILTIN-12.6, BUILTIN-12.7): store the style; a number
@@ -1726,7 +1904,7 @@ impl MockBuiltins {
                 .precache_index(Precache::Model, &name)
                 .ok_or_else(|| BuiltinError::from(FatalError::ModelNotPrecached { name }))?
         };
-        self.write_bytes(MessageDest::Init, BUILTIN_MAKESTATIC_BYTES)?;
+        self.write_bytes(context, MessageDest::Init, BUILTIN_MAKESTATIC_BYTES)?;
         // BUILTIN-12.8: then frees e (EDICT-7.5).
         let now = self.engine.clock;
         context.machine().edicts_mut().free(number, now);
@@ -1754,8 +1932,25 @@ impl MockBuiltins {
         }
     }
 
-    /// Appends `len` bytes of a `Write*` message to the destination, failing on overflow.
-    fn write_bytes(&mut self, dest: MessageDest, len: usize) -> Result<(), BuiltinError> {
+    /// Appends `len` bytes of a message to the destination, failing on overflow: by
+    /// QuakeWorld's buffers under its progs (QW-3.10), else by the profile's (BUILTIN-13.3).
+    fn write_bytes(
+        &mut self,
+        context: &Context<'_, '_>,
+        dest: MessageDest,
+        len: usize,
+    ) -> Result<(), BuiltinError> {
+        if context.machine_view().edicts().layout().game() == Game::QuakeWorld {
+            return self
+                .engine
+                .append_quake_world_message(dest, len)
+                .map_err(|overflow| {
+                    BuiltinError::from(match overflow {
+                        QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
+                        QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger { length: len },
+                    })
+                });
+        }
         self.engine
             .append_message(dest, len)
             .map_err(|Overflow| BuiltinError::from(FatalError::MessageOverflow))
@@ -1766,7 +1961,7 @@ impl MockBuiltins {
     fn b_write(&mut self, context: &mut Context<'_, '_>, len: usize) -> Result<(), BuiltinError> {
         let dest = self.write_dest(context)?;
         let _value = read_parm(context, 1)?;
-        self.write_bytes(dest, len)
+        self.write_bytes(context, dest, len)
     }
 
     /// `WriteString(to, s)` (BUILTIN-13.2, BUILTIN-2.10): the destination is read before the
@@ -1780,7 +1975,7 @@ impl MockBuiltins {
         } else {
             self.engine.localization.loc_get_string(&text).to_vec()
         };
-        self.write_bytes(dest, text.len().saturating_add(1))
+        self.write_bytes(context, dest, text.len().saturating_add(1))
     }
 
     /// `WriteEntity(to, e)` (BUILTIN-13.2, BUILTIN-2.10): the destination first, then `e`
@@ -1789,7 +1984,7 @@ impl MockBuiltins {
         let dest = self.write_dest(context)?;
         let value = read_parm_raw(context, PARM1)?;
         let _number = entity_num_for(context, value)?;
-        self.write_bytes(dest, 2)
+        self.write_bytes(context, dest, 2)
     }
 
     /// `traceline(v1, v2, nomonsters, forent)` (DIFF-7.1): hits nothing; writes the nine trace
@@ -2628,6 +2823,20 @@ const MAX_ATTENUATION: f32 = 4.0;
 const MAX_CHANNEL: i32 = 255;
 /// `SV_StartSound`'s `if (volume < 0 || volume > 255)` (BUILTIN-12.1, QW-3.8).
 const SOUND_MAX_VOLUME: i32 = 255;
+/// QuakeWorld's `MULTICAST_PVS_R`, the last multicast kind (QW-3.10).
+const QW_MULTICAST_PVS_R: i32 = 5;
+
+/// What a QuakeWorld `Write*` builtin reads as its value (QW-3.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteValue {
+    /// A float: byte, char, short, long, coord or angle.
+    Float,
+    /// A string, written with its NUL.
+    String,
+    /// An edict, through `G_EDICTNUM`.
+    Entity,
+}
+
 /// QuakeWorld's `SV_StartSound`'s `if (channel < 0 || channel > 15)` (QW-3.8).
 const QW_MAX_CHANNEL: i32 = 15;
 /// QuakeWorld's `PF_setmodel`'s `if (m[0] == '*')`: an inline model's name (QW-3.6).

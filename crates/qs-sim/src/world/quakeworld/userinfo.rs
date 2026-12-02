@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_main.c, SVC_DirectConnect, SV_ExtractFromUserinfo, SV_DropClient, SV_CheckTimeouts, SV_CheckVars
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_SetInfo_f, SV_TogglePause
+
+//! QuakeWorld's clients and their info strings (QW-9.5, QW-9.7): what `SVC_DirectConnect` takes
+//! from a connecting client's userinfo, `SV_ExtractFromUserinfo`, `setinfo`, `SV_DropClient`,
+//! and the frame's `SV_CheckTimeouts` and `SV_CheckVars`.
+
+use qc_builtins::info::{
+    HighChars, InfoString, InfoTable, InfoValue, MAX_INFO_STRING, QuakeWorldInfo,
+};
+use qc_builtins::mock::StaticBuffer;
+use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
+use qc_types::Slot;
+use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+
+use crate::World;
+use crate::ZERO;
+use crate::builtins::SimCall;
+use crate::clients::{ClientId, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind};
+use crate::host_commands::atoi;
+use crate::world::WorldError;
+
+/// `SVC_DirectConnect`'s `strncpy (userinfo, Cmd_Argv(4), sizeof(userinfo)-2);`, the most of a
+/// connecting client's userinfo it reads.
+const CONNECT_USERINFO: usize = 1022;
+/// The most of a userinfo the client's slot keeps, `sizeof(newcl->userinfo)-1`.
+const SLOT_USERINFO: usize = MAX_INFO_STRING - 1;
+/// The bytes `SVC_DirectConnect` keeps with `sv_highchars` 0, `if (*q > 31 && *q <= 127)`.
+const LOW_KEPT: core::ops::RangeInclusive<u8> = 32..=127;
+/// `newname[80]`'s text, `strncpy(newname, val, sizeof(newname) - 1);`.
+const NEW_NAME: usize = 79;
+/// `client_t`'s `name[32]`'s text.
+const CLIENT_NAME: usize = 31;
+/// Where a duplicate name too long for `name` is cut, `val[sizeof(cl->name) - 4] = 0;`.
+const DUPLICATE_CUT: usize = 28;
+/// `"(%d)%-.40s"`'s most bytes of the name.
+const DUPLICATE_NAME: usize = 40;
+/// The seconds between name changes that start a new count, `realtime - cl->lastnametime >
+/// 5`, and the count past which a client is kicked, `cl->lastnamecount++ > 4`.
+const NAME_SPAM_SECONDS: f64 = 5.0;
+const NAME_SPAM_COUNT: i32 = 4;
+/// Where `)` closes a numbered name's `(n)` of one digit and of two, `if (val[2] == ')')` and
+/// `else if (val[3] == ')')`, and the bytes each skips.
+const ONE_DIGIT_CLOSE: usize = 2;
+const TWO_DIGIT_CLOSE: usize = 3;
+const ONE_DIGIT_SKIP: usize = ONE_DIGIT_CLOSE + 1;
+const TWO_DIGIT_SKIP: usize = TWO_DIGIT_CLOSE + 1;
+/// The least and most `rate` the userinfo may ask for.
+const MIN_RATE: i32 = 500;
+const MAX_RATE: i32 = 10000;
+/// `SV_SpawnSpectator`'s `sv_player->v.view_ofs[2] = 22;`.
+const SPECTATOR_VIEW_HEIGHT: f32 = 22.0;
+/// `setinfo <key> <value>`'s words.
+const SETINFO_WORDS: usize = 3;
+/// `needpass`'s bits: a password for players, then for spectators.
+const NEEDPASS_PLAYERS: i32 = 1;
+const NEEDPASS_SPECTATORS: i32 = 2;
+
+/// The bytes `SV_ExtractFromUserinfo` trims from a name's ends.
+const fn is_name_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\r' | b'\n')
+}
+
+/// Whether a password setting asks for one: `pw[0] && strcmp(pw, "none")`, or for the
+/// connect checks `stricmp`.
+fn asks(password: &str, none_case: Case) -> bool {
+    !password.is_empty()
+        && match none_case {
+            Case::Exact => password != "none",
+            Case::Ignored => !password.eq_ignore_ascii_case("none"),
+        }
+}
+
+/// How a password is compared with `none`.
+#[derive(Clone, Copy)]
+enum Case {
+    Exact,
+    Ignored,
+}
+
+impl World {
+    /// Runs `op` on the server's info strings with `sv_highchars`, then gives each string
+    /// QuakeC holds from an info buffer that buffer's text (QW-9.2).
+    fn info_op<T>(&mut self, op: impl FnOnce(&mut QuakeWorldInfo, HighChars) -> T) -> T {
+        let engine = self.builtins.mock.engine_mut();
+        let high = engine.cvars.high_chars();
+        let result = op(engine.cvars.info_mut(), high);
+        engine.sync_info_buffers();
+        result
+    }
+
+    /// Gives the string `netname` holds of client `id`'s name buffer, once its spawn has made
+    /// it, the client's name now (QW-4.2, QW-9.5).
+    fn sync_client_name(&mut self, id: ClientId) {
+        let name = self
+            .builtins
+            .messages
+            .clients
+            .get(id)
+            .map_or_default(|client| client.name.clone());
+        let strings = &mut self.builtins.mock.engine_mut().strings;
+        let buffer = StaticBuffer::ClientName(id.info_slot());
+        if strings.static_value(buffer).is_some() {
+            let _value = strings.set_static(buffer, name);
+        }
+    }
+
+    fn setting_text(&self, name: &str) -> String {
+        self.builtins
+            .mock
+            .engine()
+            .cvars
+            .text(name)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn setting_value(&self, name: &str) -> f32 {
+        self.builtins.mock.engine().cvars.value(name).unwrap_or(0.0)
+    }
+
+    /// `SVC_DirectConnect` (QW-9.5, QW-8.1): the userinfo `sent` read, a spectator's or a
+    /// player's password checked, the server's limits applied, the userinfo copied to slot
+    /// `id`, its name taken from it, and `SetNewParms` run for its parms.
+    pub(super) fn connect_quakeworld(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        sent: &[u8],
+    ) -> Result<(), WorldError> {
+        let sent = sent.get(..CONNECT_USERINFO).unwrap_or(sent);
+        self.info_op(|info, _| {
+            info.replace(InfoTable::Connecting, InfoString::of(sent, MAX_INFO_STRING));
+        });
+        let Some(role) = self.check_passwords() else {
+            return Ok(());
+        };
+        self.clamp_client_limits();
+        if self.server_full(role) {
+            // "server is full"
+            return Ok(());
+        }
+        let slot = id.slot();
+        self.info_op(|info, high| {
+            let connecting = info.table(InfoTable::Connecting).as_bytes();
+            let copied: Vec<u8> = match high {
+                HighChars::Filtered => connecting
+                    .iter()
+                    .copied()
+                    .filter(|byte| LOW_KEPT.contains(byte))
+                    .take(SLOT_USERINFO)
+                    .collect(),
+                HighChars::Kept => connecting.iter().copied().take(SLOT_USERINFO).collect(),
+            };
+            info.replace(
+                InfoTable::User(id.info_slot()),
+                InfoString::of(&copied, MAX_INFO_STRING),
+            );
+        });
+        if let Some(active) = self.builtins.mock.engine_mut().clients_active.get_mut(slot) {
+            *active = true;
+        }
+        if let Some(client) = self.builtins.messages.clients.get_mut(id) {
+            client.active = true;
+            client.spawned = false;
+            client.kind = SlotKind::Local;
+            client.name.clear();
+            client.quakeworld = QuakeWorldClient {
+                role,
+                ..QuakeWorldClient::default()
+            };
+        }
+        self.sync_client_name(id);
+        self.extract_from_userinfo(progs, id)?;
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        let new_parms = call.global("SetNewParms").as_i32();
+        call.run(new_parms).map_err(WorldError::Frame)?;
+        // `newcl->spawn_parms[i] = (&pr_global_struct->parm1)[i];`
+        let parms: [Slot; NUM_SPAWN_PARMS] =
+            core::array::from_fn(|n| call.global(&format!("parm{}", n.saturating_add(1))));
+        if let Some(client) = call.sim.messages.clients.get_mut(id) {
+            client.spawn_parms = parms;
+        }
+        Ok(())
+    }
+
+    /// `SVC_DirectConnect`'s password checks on the connecting userinfo: a `spectator` key not
+    /// `0` makes a spectator, whose key must match `spectator_password` unless it is empty or
+    /// `none`, and is replaced by `*spectator`; any other must match `password` the same way,
+    /// and its `password` key is removed. `None` when the password is wrong.
+    fn check_passwords(&mut self) -> Option<Role> {
+        let spectator = self
+            .info_op(|info, _| info.value_for_key(InfoTable::Connecting, b"spectator"))
+            .text()
+            .to_vec();
+        if !spectator.is_empty() && spectator != b"0" {
+            let password = self.setting_text("spectator_password");
+            if asks(&password, Case::Ignored) && password.as_bytes() != spectator {
+                // "requires a spectator password"
+                return None;
+            }
+            self.info_op(|info, high| {
+                info.remove_key(InfoTable::Connecting, b"spectator");
+                let _refused =
+                    info.set_value_for_star_key(InfoTable::Connecting, b"*spectator", b"1", high);
+            });
+            return Some(Role::Spectator);
+        }
+        let given = self
+            .info_op(|info, _| info.value_for_key(InfoTable::Connecting, b"password"))
+            .text()
+            .to_vec();
+        let password = self.setting_text("password");
+        if asks(&password, Case::Ignored) && password.as_bytes() != given {
+            // "server requires a password"
+            return None;
+        }
+        self.info_op(|info, _| info.remove_key(InfoTable::Connecting, b"password"));
+        Some(Role::Player)
+    }
+
+    /// `SVC_DirectConnect`'s limits: `maxclients` and `maxspectators` cut to `MAX_CLIENTS`, and
+    /// `maxspectators` set to `MAX_CLIENTS - maxspectators.value + maxclients.value` when the
+    /// two together are more, as id writes it.
+    fn clamp_client_limits(&mut self) {
+        let most = int_to_float(i32::try_from(QW_LIMIT_MAX_CLIENTS).unwrap_or(i32::MAX));
+        if self.setting_value("maxclients") > most {
+            self.set_setting("maxclients", most);
+        }
+        if self.setting_value("maxspectators") > most {
+            self.set_setting("maxspectators", most);
+        }
+        let clients = self.setting_value("maxclients");
+        let spectators = self.setting_value("maxspectators");
+        if spectators + clients > most {
+            self.set_setting("maxspectators", most - spectators + clients);
+        }
+    }
+
+    /// Whether the clients or spectators in slots that are not free, as `role` counts, are at
+    /// their limit, `(int)maxclients.value` or `(int)maxspectators.value`.
+    fn server_full(&self, role: Role) -> bool {
+        let (mut players, mut spectators) = (0_i32, 0_i32);
+        for id in self.maxplayers().ids() {
+            let Some(client) = self.builtins.messages.clients.get(id) else {
+                continue;
+            };
+            if !client.active && client.quakeworld.zombie_since.is_none() {
+                continue;
+            }
+            match client.quakeworld.role {
+                Role::Player => players = players.saturating_add(1),
+                Role::Spectator => spectators = spectators.saturating_add(1),
+            }
+        }
+        match role {
+            Role::Player => players >= float_to_int(self.setting_value("maxclients")),
+            Role::Spectator => spectators >= float_to_int(self.setting_value("maxspectators")),
+        }
+    }
+
+    /// `SV_ExtractFromUserinfo` (QW-9.5): the client's name from its userinfo, trimmed of
+    /// spaces, `unnamed` for none or `console`, and numbered while a spawned client has it; a
+    /// client changing its name more than five times in five seconds is dropped. Then its
+    /// `rate` and `msg`.
+    pub(super) fn extract_from_userinfo(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+    ) -> Result<(), WorldError> {
+        let table = InfoTable::User(id.info_slot());
+        let mut val = self.info_op(|info, _| info.value_for_key(table, b"name"));
+        let newname = trimmed_name(val.text());
+        if val.text() != newname.as_slice() {
+            val = self.set_and_look_up(table, b"name", &newname);
+        }
+        if val.text().is_empty() || val.text().eq_ignore_ascii_case(b"console") {
+            val = self.set_and_look_up(table, b"name", b"unnamed");
+        }
+        let mut dupc = 1_i32;
+        while self.name_taken(id, val.text()) {
+            let mut text = val.text().to_vec();
+            if text.len() > CLIENT_NAME {
+                text.truncate(DUPLICATE_CUT);
+                if let InfoValue::Found { buffer, .. } = val {
+                    self.info_op(|info, _| info.truncate_buffer(buffer, DUPLICATE_CUT));
+                }
+            }
+            let skip = match (
+                text.first(),
+                text.get(ONE_DIGIT_CLOSE),
+                text.get(TWO_DIGIT_CLOSE),
+            ) {
+                (Some(b'('), Some(b')'), _) => ONE_DIGIT_SKIP,
+                (Some(b'('), _, Some(b')')) => TWO_DIGIT_SKIP,
+                _ => 0,
+            };
+            let rest = text.get(skip..).unwrap_or_default();
+            let mut renamed = format!("({dupc})").into_bytes();
+            renamed.extend_from_slice(rest.get(..DUPLICATE_NAME).unwrap_or(rest));
+            dupc = dupc.wrapping_add(1);
+            val = self.set_and_look_up(table, b"name", &renamed);
+        }
+        let realtime = self.builtins.quakeworld.realtime;
+        let paused = self.builtins.paused;
+        let Some(client) = self.builtins.messages.clients.get_mut(id) else {
+            return Ok(());
+        };
+        if !val.text().starts_with(&client.name) && !paused {
+            let state = &mut client.quakeworld;
+            if state.last_name_time == 0.0 || realtime - state.last_name_time > NAME_SPAM_SECONDS {
+                state.last_name_count = 0;
+                state.last_name_time = realtime;
+            } else {
+                let count = state.last_name_count;
+                state.last_name_count = count.wrapping_add(1);
+                if count > NAME_SPAM_COUNT {
+                    // "%s was kicked for name spam"
+                    return self.drop_quakeworld(progs, id);
+                }
+            }
+        }
+        client.name = val
+            .text()
+            .get(..CLIENT_NAME)
+            .unwrap_or_else(|| val.text())
+            .to_vec();
+        self.sync_client_name(id);
+        let rate = self
+            .info_op(|info, _| info.value_for_key(table, b"rate"))
+            .text()
+            .to_vec();
+        let message_level = self
+            .info_op(|info, _| info.value_for_key(table, b"msg"))
+            .text()
+            .to_vec();
+        if let Some(client) = self.builtins.messages.clients.get_mut(id) {
+            if !rate.is_empty() {
+                let rate = atoi(&rate).clamp(MIN_RATE, MAX_RATE);
+                client.quakeworld.rate = double_to_float(1.0 / f64::from(rate));
+            }
+            if !message_level.is_empty() {
+                client.quakeworld.message_level = atoi(&message_level);
+            }
+        }
+        Ok(())
+    }
+
+    /// `SV_Begin_f`'s look-ups of the client's `pmodel` and `emodel`, which take two of the
+    /// info buffers (QW-9.5).
+    pub(super) fn look_up_model_checks(&mut self, id: ClientId) {
+        let table = InfoTable::User(id.info_slot());
+        self.info_op(|info, _| {
+            let _pmodel = info.value_for_key(table, b"pmodel");
+            let _emodel = info.value_for_key(table, b"emodel");
+        });
+    }
+
+    /// `Info_SetValueForKey (cl->userinfo, key, value, MAX_INFO_STRING); val =
+    /// Info_ValueForKey (cl->userinfo, key);`.
+    fn set_and_look_up(&mut self, table: InfoTable, key: &[u8], value: &[u8]) -> InfoValue {
+        self.info_op(|info, high| {
+            let _refused = info.set_value_for_key(table, key, value, high);
+            info.value_for_key(table, key)
+        })
+    }
+
+    /// Whether a spawned client other than `id` has the name `name`, compared with `stricmp`.
+    fn name_taken(&self, id: ClientId, name: &[u8]) -> bool {
+        self.maxplayers()
+            .ids()
+            .filter(|&other| other != id)
+            .filter_map(|other| self.builtins.messages.clients.get(other))
+            .any(|client| client.spawned && client.name.eq_ignore_ascii_case(name))
+    }
+
+    /// `SV_SetInfo_f` (QW-9.5): `setinfo <key> <value>` sets a key of the client's userinfo
+    /// that is not a star key, and a change takes the client's name, rate and print level
+    /// from it again.
+    pub(super) fn setinfo_quakeworld(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        argv: &[Vec<u8>],
+    ) -> Result<(), WorldError> {
+        // "usage: setinfo [ <key> <value> ]", or with no words the userinfo printed.
+        if argv.len() != SETINFO_WORDS {
+            return Ok(());
+        }
+        let [_, key, value] = argv else {
+            return Ok(());
+        };
+        if key.first() == Some(&b'*') {
+            return Ok(());
+        }
+        let table = InfoTable::User(id.info_slot());
+        let old = self
+            .info_op(|info, _| info.value_for_key(table, key))
+            .text()
+            .to_vec();
+        let new = self.set_and_look_up(table, key, value);
+        if new.text() == old.as_slice() {
+            return Ok(());
+        }
+        self.extract_from_userinfo(progs, id)
+    }
+
+    /// QuakeWorld's `SV_DropClient` (QW-9.7): a spawned player's `ClientDisconnect`, or a
+    /// spawned spectator's `SpectatorDisconnect` when the progs has one, each with `self` the
+    /// client's edict; then the client is a zombie, its frags, name and userinfo cleared.
+    pub(super) fn drop_quakeworld(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+    ) -> Result<(), WorldError> {
+        let Some(client) = self.builtins.messages.clients.get(id) else {
+            return Ok(());
+        };
+        let (spawned, role) = (client.spawned, client.quakeworld.role);
+        let ent = id.edict();
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        if spawned {
+            let function = match role {
+                Role::Player => call.global("ClientDisconnect").as_i32(),
+                Role::Spectator => call.function_named(b"SpectatorDisconnect"),
+            };
+            if function != 0 {
+                let value = call.value_of(ent);
+                call.set_global("self", Slot::from_i32(value));
+                call.run(function).map_err(WorldError::Frame)?;
+            }
+        }
+        call.set_float(ent, "frags", 0.0);
+        let realtime = self.builtins.quakeworld.realtime;
+        if let Some(client) = self.builtins.messages.clients.get_mut(id) {
+            client.active = false;
+            client.spawned = false;
+            client.old_frags = 0;
+            client.name.clear();
+            client.quakeworld.zombie_since = Some(realtime);
+        }
+        self.sync_client_name(id);
+        if let Some(active) = self
+            .builtins
+            .mock
+            .engine_mut()
+            .clients_active
+            .get_mut(id.slot())
+        {
+            *active = false;
+        }
+        self.info_op(|info, _| info.clear_user(id.info_slot()));
+        Ok(())
+    }
+
+    /// `SV_CheckTimeouts` (QW-9.7): a zombie's slot is free once `zombietime` has passed since
+    /// it was dropped, and a paused server with no player connected is unpaused. A local
+    /// client sends a packet every frame, so none times out.
+    pub(super) fn check_timeouts(&mut self) {
+        let realtime = self.builtins.quakeworld.realtime;
+        let zombietime = f64::from(self.setting_value("zombietime"));
+        let mut players = 0_usize;
+        for id in self.maxplayers().ids() {
+            let Some(client) = self.builtins.messages.clients.get_mut(id) else {
+                continue;
+            };
+            if client.active && client.quakeworld.role == Role::Player {
+                players = players.saturating_add(1);
+            }
+            if let Some(since) = client.quakeworld.zombie_since
+                && realtime - since > zombietime
+            {
+                client.quakeworld.zombie_since = None;
+            }
+        }
+        if self.builtins.paused && players == 0 {
+            // `SV_TogglePause ("Pause released since no players are left.\n");`
+            self.builtins.paused = false;
+        }
+    }
+
+    /// `SV_CheckVars` (QW-9.4): when `password` or `spectator_password` has been set since the
+    /// last check, the serverinfo's `needpass` is set again, 1 for a players' password and 2
+    /// for a spectators', or removed for neither.
+    pub(super) fn check_vars(&mut self) {
+        let cvars = &self.builtins.mock.engine().cvars;
+        let sets = (cvars.sets("password"), cvars.sets("spectator_password"));
+        if self.builtins.quakeworld.checked_passwords == Some(sets) {
+            return;
+        }
+        self.builtins.quakeworld.checked_passwords = Some(sets);
+        let mut needpass = 0;
+        if asks(&self.setting_text("password"), Case::Exact) {
+            needpass |= NEEDPASS_PLAYERS;
+        }
+        if asks(&self.setting_text("spectator_password"), Case::Exact) {
+            needpass |= NEEDPASS_SPECTATORS;
+        }
+        let value = if needpass == 0 {
+            Vec::new()
+        } else {
+            needpass.to_string().into_bytes()
+        };
+        self.info_op(|info, high| {
+            let _refused = info.set_value_for_key(InfoTable::Server, b"needpass", &value, high);
+        });
+    }
+}
+
+impl SimCall<'_, '_, '_> {
+    /// `SV_SpawnSpectator` (QW-9.8): the spectator's edict at the origin with a `view_ofs` of
+    /// 22 up, then at the first `info_player_start` from edict `MAX_CLIENTS - 1` on.
+    pub(super) fn spawn_spectator(&mut self, ent: usize) {
+        self.set_vector(ent, "origin", ZERO);
+        self.set_vector(ent, "view_ofs", [0.0, 0.0, SPECTATOR_VIEW_HEIGHT]);
+        let first = QW_LIMIT_MAX_CLIENTS.saturating_sub(1);
+        let num_edicts = self.context.machine_view().edicts().num_edicts();
+        for n in first..num_edicts {
+            let classname = self.entity_raw(n, "classname");
+            if self.string_text(classname) == b"info_player_start" {
+                let origin = self.vector(n, "origin");
+                self.set_vector(ent, "origin", origin);
+                return;
+            }
+        }
+    }
+
+    /// The function named `name`, `ED_FindFunction`'s index, as `PR_LoadProgs` finds
+    /// `SpectatorConnect`, `SpectatorThink` and `SpectatorDisconnect`; 0 for none.
+    pub(super) fn function_named(&self, name: &[u8]) -> i32 {
+        let progs = self.context.progs();
+        progs
+            .functions()
+            .iter()
+            .position(|function| progs.string(function.s_name) == Some(name))
+            .and_then(|index| i32::try_from(index).ok())
+            .unwrap_or(0)
+    }
+}
+
+/// `SV_ExtractFromUserinfo`'s trim of `name`: its first 79 bytes, without the spaces, carriage
+/// returns and line feeds before it, `unnamed` when it is only those, and without those after
+/// it, the first byte always kept.
+fn trimmed_name(name: &[u8]) -> Vec<u8> {
+    let mut newname = name.get(..NEW_NAME).unwrap_or(name).to_vec();
+    let leading = newname
+        .iter()
+        .take_while(|&&byte| is_name_space(byte))
+        .count();
+    if leading > 0 {
+        if leading == newname.len() {
+            newname = b"unnamed".to_vec();
+        } else {
+            newname.drain(..leading);
+        }
+    }
+    while newname.len() > 1 && newname.last().is_some_and(|&byte| is_name_space(byte)) {
+        newname.pop();
+    }
+    newname
+}
+
+#[cfg(test)]
+mod tests;

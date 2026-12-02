@@ -1,0 +1,895 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    clippy::float_cmp_const,
+    reason = "test code: a failed unwrap or index is a failed test, and the moves compared are \
+              exact"
+)]
+
+use qs_bsp::ClipNode;
+
+use super::{
+    BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, Shape, clip_velocity,
+};
+use crate::clients::Role;
+use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
+use crate::fixtures::{MapSpec, bsp, node, plane};
+
+/// QuakeWorld's default movement settings (`sv_phys.c`), with the client's gravity scale 1.
+const VARS: MoveVars = MoveVars {
+    gravity: 800.0,
+    stopspeed: 100.0,
+    maxspeed: 320.0,
+    spectatormaxspeed: 500.0,
+    accelerate: 10.0,
+    airaccelerate: 0.7,
+    wateraccelerate: 10.0,
+    friction: 4.0,
+    waterfriction: 4.0,
+    entgravity: 1.0,
+};
+
+/// Where a player stands on the default map's floor: its hull 1 floor is at z = 24.
+const STANDING: [f32; 3] = [0.0, 0.0, 24.0];
+
+const CONTENTS_LAVA: i32 = -5;
+
+/// A move through the map `spec` with QuakeWorld's settings, set up by `setup`, then `run` on
+/// it; what `run` returns.
+fn with_move<T>(
+    spec: &MapSpec,
+    setup: impl FnOnce(&mut PlayerMove<'_>),
+    run: impl FnOnce(&mut PlayerMove<'_>) -> T,
+) -> T {
+    let collision = Collision::new(&bsp(spec));
+    let world = *collision.model(1.0).unwrap();
+    let mut pm = PlayerMove::new(&collision, world);
+    pm.vars = VARS;
+    setup(&mut pm);
+    run(&mut pm)
+}
+
+/// The default map with water in hull 0 from the floor up to `top`.
+fn water_to(top: f32) -> MapSpec {
+    let mut spec = MapSpec::default();
+    spec.planes.push(plane([0.0, 0.0, 1.0], top, 2));
+    spec.nodes = vec![node(0, [1, -1]), node(2, [-2, -3])];
+    spec.leafs = vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_WATER];
+    spec
+}
+
+/// Water in hull 0 up to z = 40 for x below 20, and from x = 20 a wall up to z = 40 with
+/// air above it.
+fn ledge() -> MapSpec {
+    let mut spec = MapSpec::default();
+    spec.planes.push(plane([0.0, 0.0, 1.0], 40.0, 2));
+    spec.planes.push(plane([1.0, 0.0, 0.0], 20.0, 0));
+    spec.nodes = vec![node(0, [1, -1]), node(3, [2, -3]), node(2, [-2, -1])];
+    spec.leafs = vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_WATER];
+    spec
+}
+
+/// A floor in hull 1 only for x below 0, and a pit beyond it.
+fn drop_off() -> MapSpec {
+    let mut spec = MapSpec::default();
+    spec.planes.push(plane([1.0, 0.0, 0.0], 0.0, 0));
+    spec.clipnodes = vec![
+        ClipNode {
+            planenum: 1,
+            children: [CONTENTS_EMPTY, 1],
+        },
+        ClipNode {
+            planenum: 2,
+            children: [CONTENTS_EMPTY, CONTENTS_SOLID],
+        },
+    ];
+    spec
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+fn box_ent(origin: [f32; 3], mins: [f32; 3], maxs: [f32; 3], info: usize) -> PhysEnt {
+    PhysEnt {
+        origin,
+        shape: Shape::Box { mins, maxs },
+        info,
+    }
+}
+
+// spec QW-10.1: a player at rest on the ground takes the command's angles and stays where it
+// stands, on the ground
+#[test]
+fn a_player_takes_the_commands_angles() {
+    let pm = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = STANDING;
+            pm.angles = [1.0, 2.0, 3.0];
+            pm.cmd = MoveCmd {
+                msec: 13,
+                angles: [10.0, 20.0, 0.0],
+                ..MoveCmd::default()
+            };
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            (pm.origin, pm.velocity, pm.angles, pm.onground)
+        },
+    );
+    assert_eq!(pm, (STANDING, [0.0; 3], [10.0, 20.0, 0.0], Some(0)));
+}
+
+// spec QW-10.1: the move lasts the command's milliseconds; a player walking forward moves that
+// long, and with no milliseconds does not move
+#[test]
+fn a_move_lasts_the_commands_milliseconds() {
+    let walk = |msec| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.origin = STANDING;
+                pm.velocity = [100.0, 0.0, 0.0];
+                pm.cmd = MoveCmd {
+                    msec,
+                    moves: [100, 0, 0],
+                    ..MoveCmd::default()
+                };
+            },
+            |pm| {
+                pm.player_move().unwrap();
+                pm.origin
+            },
+        )
+    };
+    assert_eq!(walk(0), STANDING);
+    // friction takes 100 * 4 * 0.1 = 40 off and the command adds 40 back: 100 a second
+    let moved = walk(100);
+    assert!(close(moved[0], 10.0), "{moved:?}");
+    assert_eq!(moved[2], 24.0);
+}
+
+// spec QW-10.1: a spectator keeps the angles it had and moves by SpectatorMove alone, through
+// solid, never nudged
+#[test]
+fn a_spectator_keeps_its_angles() {
+    let (origin, angles) = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.role = Role::Spectator;
+            pm.origin = [0.0, 0.0, -100.0];
+            pm.cmd = MoveCmd {
+                msec: 100,
+                angles: [30.0, 40.0, 0.0],
+                moves: [100, 0, 0],
+                ..MoveCmd::default()
+            };
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            (pm.origin, pm.angles)
+        },
+    );
+    assert_eq!(angles, [0.0; 3]);
+    assert!(close(origin[0], 10.0), "{origin:?}");
+    assert_eq!(origin[2], -100.0);
+}
+
+// spec QW-10.2: a trace keeps the physent that stopped it first, a box grown by the player's
+#[test]
+fn a_trace_keeps_the_nearest_physent() {
+    let trace = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.physents
+                .push(box_ent([64.0, 0.0, 24.0], [-8.0; 3], [8.0; 3], 7));
+        },
+        |pm| pm.player_trace(STANDING, [100.0, 0.0, 24.0]).unwrap(),
+    );
+    assert_eq!(trace.ent, Some(1));
+    assert!(
+        trace.fraction < 0.4 && trace.fraction > 0.39,
+        "{}",
+        trace.fraction
+    );
+    assert!(close(trace.endpos[0], 40.0 - 0.03125), "{:?}", trace.endpos);
+    let clear = with_move(
+        &MapSpec::default(),
+        |_| {},
+        |pm| pm.player_trace(STANDING, [100.0, 0.0, 24.0]).unwrap(),
+    );
+    assert_eq!(
+        (clear.ent, clear.fraction, clear.endpos),
+        (None, 1.0, [100.0, 0.0, 24.0])
+    );
+}
+
+// spec QW-10.2: a trace starting in solid goes nowhere and is all in solid
+#[test]
+fn a_trace_from_solid_goes_nowhere() {
+    let trace = with_move(
+        &MapSpec::default(),
+        |_| {},
+        |pm| pm.player_trace([0.0, 0.0, 10.0], [0.0, 0.0, 12.0]).unwrap(),
+    );
+    assert!(trace.startsolid && trace.allsolid);
+    assert_eq!((trace.fraction, trace.ent), (0.0, Some(0)));
+}
+
+// spec QW-10.2: the player fits where no physent's hull is solid
+#[test]
+fn the_player_fits_outside_every_physent() {
+    let fits = |at| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.physents
+                    .push(box_ent([64.0, 0.0, 24.0], [-8.0; 3], [8.0; 3], 7));
+            },
+            |pm| pm.test_player_position(at).unwrap(),
+        )
+    };
+    assert!(fits(STANDING));
+    assert!(!fits([64.0, 0.0, 24.0]));
+    assert!(!fits([0.0, 0.0, 10.0]));
+}
+
+// spec QW-10.2: point contents are the world's hull 0, with a current kept as itself
+#[test]
+fn point_contents_read_hull_0_and_keep_currents() {
+    let mut spec = water_to(40.0);
+    spec.leafs[2] = -9;
+    let contents = with_move(
+        &spec,
+        |_| {},
+        |pm| {
+            (
+                pm.point_contents([0.0, 0.0, 1.0]).unwrap(),
+                pm.point_contents([0.0, 0.0, 41.0]).unwrap(),
+                pm.point_contents([0.0, 0.0, -1.0]).unwrap(),
+            )
+        },
+    );
+    assert_eq!(contents, (-9, CONTENTS_EMPTY, CONTENTS_SOLID));
+}
+
+// spec QW-10.2: a node outside its hull is an error named after the player move's own walks
+#[test]
+fn a_bad_node_names_the_player_move() {
+    let trace_spec = MapSpec {
+        clipnodes: vec![ClipNode {
+            planenum: 1,
+            children: [5, CONTENTS_SOLID],
+        }],
+        ..MapSpec::default()
+    };
+    let error = with_move(
+        &trace_spec,
+        |_| {},
+        |pm| {
+            pm.player_trace([0.0, 0.0, 30.0], [0.0, 0.0, 40.0])
+                .unwrap_err()
+        },
+    );
+    assert_eq!(error.to_string(), "PM_RecursiveHullCheck: bad node number");
+    let point_spec = MapSpec {
+        nodes: vec![node(0, [5, -1])],
+        ..MapSpec::default()
+    };
+    let error = with_move(
+        &point_spec,
+        |_| {},
+        |pm| pm.point_contents([0.0, 0.0, 1.0]).unwrap_err(),
+    );
+    assert_eq!(error.to_string(), "PM_HullPointContents: bad node number");
+}
+
+// spec QW-10.3: a player in solid is nudged to the first place it fits an eighth of a unit
+// away, z slowest; deep in solid it stays
+#[test]
+fn a_player_in_solid_is_nudged() {
+    let nudged = |from| {
+        with_move(
+            &MapSpec::default(),
+            |pm| pm.origin = from,
+            |pm| {
+                pm.nudge_position().unwrap();
+                pm.origin
+            },
+        )
+    };
+    assert_eq!(nudged([5.0, 5.0, 23.9]), [5.0, 5.0, 23.9 + 0.125]);
+    assert_eq!(nudged([5.0, 5.0, 10.0]), [5.0, 5.0, 10.0]);
+    // a player that fits keeps its origin, untruncated
+    assert_eq!(nudged([5.03, 5.0, 30.0]), [5.03, 5.0, 30.0]);
+}
+
+// spec QW-10.4: a fly move slides along the plane it hits, touching it
+#[test]
+fn a_fly_move_slides_along_the_floor() {
+    let (origin, velocity, touches) = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 40.0];
+            pm.velocity = [100.0, 0.0, -200.0];
+            pm.frametime = 0.1;
+        },
+        |pm| {
+            pm.fly_move().unwrap();
+            (pm.origin, pm.velocity, pm.touches.clone())
+        },
+    );
+    assert_eq!(velocity, [100.0, 0.0, 0.0]);
+    assert!(
+        close(origin[0], 10.0) && (origin[2] - 24.0).abs() < 0.1,
+        "{origin:?}"
+    );
+    assert_eq!(touches, [0]);
+}
+
+// spec QW-10.4: a fly move starting in solid stops the player dead where it is
+#[test]
+fn a_fly_move_from_solid_stops_dead() {
+    let moved = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 10.0];
+            pm.velocity = [100.0, 0.0, 0.0];
+            pm.frametime = 0.1;
+        },
+        |pm| {
+            pm.fly_move().unwrap();
+            (pm.origin, pm.velocity)
+        },
+    );
+    assert_eq!(moved, ([0.0, 0.0, 10.0], [0.0; 3]));
+}
+
+// spec QW-10.4: during a water jump a fly move keeps the velocity it started with
+#[test]
+fn a_water_jump_keeps_its_velocity() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 40.0];
+            pm.velocity = [100.0, 0.0, -200.0];
+            pm.waterjumptime = 1.0;
+            pm.frametime = 0.1;
+        },
+        |pm| {
+            pm.fly_move().unwrap();
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, [100.0, 0.0, -200.0]);
+}
+
+// spec QW-10.4: clipping takes the part into the plane off and zeroes what is left within 0.1
+#[test]
+fn clipping_zeroes_small_components() {
+    assert_eq!(
+        clip_velocity([1.0, 0.05, -5.0], [0.0, 0.0, 1.0]),
+        [1.0, 0.0, 0.0]
+    );
+    assert_eq!(
+        clip_velocity([1.0, -0.1, -5.0], [0.0, 0.0, 1.0]),
+        [1.0, -0.1, 0.0]
+    );
+}
+
+// spec QW-10.5: a ground move drops the vertical speed and moves straight on when clear
+#[test]
+fn a_clear_ground_move_goes_straight() {
+    let run = |velocity| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.origin = STANDING;
+                pm.velocity = velocity;
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.ground_move().unwrap();
+                (pm.origin, pm.velocity)
+            },
+        )
+    };
+    assert_eq!(
+        run([100.0, 0.0, -50.0]),
+        ([10.0, 0.0, 24.0], [100.0, 0.0, 0.0])
+    );
+    assert_eq!(run([0.0, 0.0, -50.0]), (STANDING, [0.0; 3]));
+}
+
+// spec QW-10.5: a ground move steps up a stair when that goes farther than the slide
+#[test]
+fn a_ground_move_steps_up_a_stair() {
+    let (origin, velocity) = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = STANDING;
+            pm.velocity = [320.0, 0.0, 0.0];
+            pm.frametime = 0.1;
+            pm.physents.push(box_ent(
+                [100.0, 0.0, 0.0],
+                [-60.0, -60.0, 0.0],
+                [60.0, 60.0, 10.0],
+                3,
+            ));
+        },
+        |pm| {
+            pm.ground_move().unwrap();
+            (pm.origin, pm.velocity)
+        },
+    );
+    assert!(
+        close(origin[0], 32.0) && close(origin[2], 34.0 + 0.03125),
+        "{origin:?}"
+    );
+    assert_eq!(velocity, [320.0, 0.0, 0.0]);
+}
+
+// spec QW-10.5: a step too high to climb leaves the player against it
+#[test]
+fn a_ground_move_stops_at_a_wall() {
+    let origin = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = STANDING;
+            pm.velocity = [320.0, 0.0, 0.0];
+            pm.frametime = 0.1;
+            pm.physents.push(box_ent(
+                [100.0, 0.0, 0.0],
+                [-60.0, -60.0, 0.0],
+                [60.0, 60.0, 100.0],
+                3,
+            ));
+        },
+        |pm| {
+            pm.ground_move().unwrap();
+            pm.origin
+        },
+    );
+    assert!(
+        (origin[0] - 24.0).abs() < 0.1 && origin[2] == 24.0,
+        "{origin:?}"
+    );
+}
+
+// spec QW-10.6: the ground is found a unit below, unless moving up faster than 180
+#[test]
+fn the_ground_is_a_unit_below() {
+    let ground = |velocity_z: f32| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.origin = STANDING;
+                pm.velocity = [0.0, 0.0, velocity_z];
+                pm.waterjumptime = 1.0;
+            },
+            |pm| {
+                pm.categorize_position().unwrap();
+                (pm.onground, pm.waterjumptime, pm.touches.clone())
+            },
+        )
+    };
+    assert_eq!(ground(0.0), (Some(0), 0.0, Vec::new()));
+    assert_eq!(ground(180.0), (Some(0), 0.0, Vec::new()));
+    assert_eq!(ground(181.0), (None, 1.0, Vec::new()));
+}
+
+// spec QW-10.6: ground that is not the world is touched
+#[test]
+fn ground_on_an_entity_is_touched() {
+    let ground = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 74.0];
+            pm.physents.push(box_ent(
+                [0.0; 3],
+                [-32.0, -32.0, 0.0],
+                [32.0, 32.0, 50.0],
+                9,
+            ));
+        },
+        |pm| {
+            pm.categorize_position().unwrap();
+            (pm.onground, pm.touches.clone())
+        },
+    );
+    assert_eq!(ground, (Some(1), vec![1]));
+}
+
+// spec QW-10.6: the water level is 1 at the feet, 2 at the middle and 3 at 22 above the origin
+#[test]
+fn the_water_level_is_measured_at_three_heights() {
+    let level = |top| {
+        with_move(
+            &water_to(top),
+            |pm| pm.origin = STANDING,
+            |pm| {
+                pm.categorize_position().unwrap();
+                (pm.waterlevel, pm.watertype)
+            },
+        )
+    };
+    assert_eq!(level(0.5), (0, CONTENTS_EMPTY));
+    assert_eq!(level(10.0), (1, CONTENTS_WATER));
+    assert_eq!(level(40.0), (2, CONTENTS_WATER));
+    assert_eq!(level(50.0), (3, CONTENTS_WATER));
+}
+
+// spec QW-10.7: a jump from the ground once a press; the dead and the airborne do not jump
+#[test]
+fn a_jump_is_once_a_press() {
+    let jump = |onground, oldbuttons, life| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.onground = onground;
+                pm.oldbuttons = oldbuttons;
+                pm.life = life;
+            },
+            |pm| {
+                pm.jump_button();
+                (pm.velocity[2], pm.oldbuttons, pm.onground)
+            },
+        )
+    };
+    assert_eq!(jump(Some(0), 0, Life::Alive), (270.0, BUTTON_JUMP, None));
+    assert_eq!(
+        jump(Some(0), BUTTON_JUMP, Life::Alive),
+        (0.0, BUTTON_JUMP, Some(0))
+    );
+    assert_eq!(jump(None, 0, Life::Alive), (0.0, 0, None));
+    assert_eq!(jump(Some(0), 0, Life::Dead), (0.0, BUTTON_JUMP, Some(0)));
+}
+
+// spec QW-10.7: in deep liquid the button swims up, by the liquid
+#[test]
+fn the_jump_button_swims_up() {
+    let swim = |watertype| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.onground = Some(0);
+                pm.waterlevel = 2;
+                pm.watertype = watertype;
+            },
+            |pm| {
+                pm.jump_button();
+                (pm.velocity[2], pm.onground)
+            },
+        )
+    };
+    assert_eq!(swim(CONTENTS_WATER), (100.0, None));
+    assert_eq!(swim(CONTENTS_SLIME), (80.0, None));
+    assert_eq!(swim(CONTENTS_LAVA), (50.0, None));
+}
+
+// spec QW-10.7: during a water jump the button counts its time down, to no less than 0
+#[test]
+fn the_jump_button_counts_a_water_jump_down() {
+    let count = |time| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.onground = Some(0);
+                pm.waterjumptime = time;
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.jump_button();
+                (pm.waterjumptime, pm.velocity[2])
+            },
+        )
+    };
+    assert_eq!(count(0.05), (0.0, 0.0));
+    assert!(close(count(1.0).0, 0.9));
+}
+
+// spec QW-10.7: a command without the button releases it
+#[test]
+fn no_button_releases_the_jump() {
+    let oldbuttons = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = STANDING;
+            pm.oldbuttons = BUTTON_JUMP | 1;
+            pm.cmd.msec = 10;
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            pm.oldbuttons
+        },
+    );
+    assert_eq!(oldbuttons, 1);
+}
+
+// spec QW-10.8: acceleration adds up to accel * frametime * wishspeed toward the wished speed,
+// and nothing for the dead or in a water jump
+#[test]
+fn acceleration_reaches_the_wished_speed() {
+    let accelerate = |speed, life, waterjumptime| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.velocity = [speed, 0.0, 0.0];
+                pm.life = life;
+                pm.waterjumptime = waterjumptime;
+                pm.frametime = 0.01;
+            },
+            |pm| {
+                pm.accelerate([1.0, 0.0, 0.0], 320.0, 10.0);
+                pm.velocity[0]
+            },
+        )
+    };
+    assert!(close(accelerate(0.0, Life::Alive, 0.0), 32.0));
+    assert_eq!(accelerate(300.0, Life::Alive, 0.0), 320.0);
+    assert_eq!(accelerate(400.0, Life::Alive, 0.0), 400.0);
+    assert_eq!(accelerate(0.0, Life::Dead, 0.0), 0.0);
+    assert_eq!(accelerate(0.0, Life::Alive, 1.0), 0.0);
+}
+
+// spec QW-10.8: air acceleration aims at 30 but adds by the whole wished speed
+#[test]
+fn air_acceleration_aims_at_30() {
+    let accelerate = |speed, wishspeed| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.velocity = [speed, 0.0, 0.0];
+                pm.frametime = 0.001;
+            },
+            |pm| {
+                pm.air_accelerate([1.0, 0.0, 0.0], wishspeed, 10.0);
+                pm.velocity[0]
+            },
+        )
+    };
+    assert!(close(accelerate(0.0, 320.0), 3.2));
+    assert_eq!(accelerate(29.0, 320.0), 30.0);
+    assert_eq!(accelerate(31.0, 320.0), 31.0);
+    assert!(close(accelerate(0.0, 20.0), 0.2));
+}
+
+// spec QW-10.8: off the ground the player falls by its gravity scale and fly-moves
+#[test]
+fn off_the_ground_the_player_falls() {
+    let fall = |entgravity| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.origin = [0.0, 0.0, 100.0];
+                pm.vars.entgravity = entgravity;
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.air_move().unwrap();
+                (pm.origin[2], pm.velocity[2])
+            },
+        )
+    };
+    let (z, speed) = fall(1.0);
+    assert!(close(z, 92.0) && close(speed, -80.0), "{z} {speed}");
+    let (z, speed) = fall(0.5);
+    assert!(close(z, 96.0) && close(speed, -40.0), "{z} {speed}");
+}
+
+// spec QW-10.8: a walk is level, whatever the pitch, and cut to the top speed
+#[test]
+fn a_walk_is_level_and_cut_to_the_top_speed() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = STANDING;
+            pm.onground = Some(0);
+            pm.cmd.moves = [508, 0, 0];
+            pm.vars.maxspeed = 200.0;
+            pm.frametime = 1.0;
+            pm.forward = [0.6, 0.0, -0.8];
+            pm.right = [0.0, -1.0, 0.0];
+        },
+        |pm| {
+            pm.air_move().unwrap();
+            pm.velocity
+        },
+    );
+    assert_eq!(velocity, [200.0, 0.0, 0.0]);
+}
+
+// spec QW-10.9: a swimmer with no move drifts down at seven tenths of 60
+#[test]
+fn a_still_swimmer_drifts_down() {
+    let (origin, velocity) = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 100.0];
+            pm.frametime = 0.1;
+            pm.forward = [1.0, 0.0, 0.0];
+            pm.right = [0.0, -1.0, 0.0];
+        },
+        |pm| {
+            pm.water_move().unwrap();
+            (pm.origin, pm.velocity)
+        },
+    );
+    assert!(close(velocity[2], -42.0), "{velocity:?}");
+    assert!(close(origin[2], 95.8), "{origin:?}");
+}
+
+// spec QW-10.9: a swim is cut to the top speed, then to seven tenths, and accelerates by
+// wateraccelerate
+#[test]
+fn a_swim_is_cut_to_seven_tenths() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.origin = [0.0, 0.0, 100.0];
+            pm.cmd.moves = [508, 0, 0];
+            pm.vars.wateraccelerate = 100.0;
+            pm.frametime = 1.0;
+            pm.forward = [1.0, 0.0, 0.0];
+            pm.right = [0.0, -1.0, 0.0];
+        },
+        |pm| {
+            pm.water_move().unwrap();
+            pm.velocity
+        },
+    );
+    assert!(
+        close(velocity[0], 224.0) && velocity[2] == 0.0,
+        "{velocity:?}"
+    );
+}
+
+// spec QW-10.10: below a speed of 1 the player stops level; a water jump has no friction
+#[test]
+fn slow_players_stop_level() {
+    let friction = |velocity, waterjumptime| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.velocity = velocity;
+                pm.waterjumptime = waterjumptime;
+                pm.onground = Some(0);
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.friction().unwrap();
+                pm.velocity
+            },
+        )
+    };
+    assert_eq!(friction([0.5, 0.5, 0.5], 0.0), [0.0, 0.0, 0.5]);
+    assert_eq!(friction([100.0, 0.0, 0.0], 1.0), [100.0, 0.0, 0.0]);
+}
+
+// spec QW-10.10: ground friction is doubled at a drop-off ahead, and the speed it works on is at
+// least stopspeed
+#[test]
+fn friction_doubles_at_a_drop_off() {
+    let friction = |x, speed| {
+        with_move(
+            &drop_off(),
+            |pm| {
+                pm.origin = [x, 0.0, 24.0];
+                pm.velocity = [speed, 0.0, 0.0];
+                pm.onground = Some(0);
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.friction().unwrap();
+                pm.velocity[0]
+            },
+        )
+    };
+    assert!(close(friction(-30.0, 100.0), 60.0));
+    assert!(close(friction(-1.0, 100.0), 20.0));
+    assert!(close(friction(-30.0, 200.0), 120.0));
+    assert_eq!(friction(-30.0, 30.0), 0.0);
+}
+
+// spec QW-10.10: in deep liquid friction is by the water level, on the ground or off it
+#[test]
+fn water_friction_is_by_the_level() {
+    let friction = |waterlevel| {
+        with_move(
+            &MapSpec::default(),
+            |pm| {
+                pm.origin = [0.0, 0.0, 100.0];
+                pm.velocity = [100.0, 0.0, 0.0];
+                pm.waterlevel = waterlevel;
+                pm.frametime = 0.1;
+            },
+            |pm| {
+                pm.friction().unwrap();
+                pm.velocity[0]
+            },
+        )
+    };
+    assert!(close(friction(2), 20.0));
+    assert_eq!(friction(3), 0.0);
+    assert_eq!(friction(1), 100.0);
+}
+
+// spec QW-10.11: at a wall with air above it the player jumps out of the water
+#[test]
+fn a_water_jump_climbs_a_ledge() {
+    let jump = |spec: &MapSpec, velocity_z, waterjumptime| {
+        with_move(
+            spec,
+            |pm| {
+                pm.origin = STANDING;
+                pm.velocity = [0.0, 0.0, velocity_z];
+                pm.waterjumptime = waterjumptime;
+                pm.forward = [1.0, 0.0, 0.0];
+            },
+            |pm| {
+                pm.check_water_jump().unwrap();
+                (pm.velocity, pm.waterjumptime, pm.oldbuttons)
+            },
+        )
+    };
+    assert_eq!(
+        jump(&ledge(), 0.0, 0.0),
+        ([50.0, 0.0, 310.0], 2.0, BUTTON_JUMP)
+    );
+    assert_eq!(jump(&ledge(), -181.0, 0.0), ([0.0, 0.0, -181.0], 0.0, 0));
+    assert_eq!(jump(&ledge(), 0.0, 0.5), ([0.0; 3], 0.5, 0));
+    assert_eq!(jump(&water_to(40.0), 0.0, 0.0), ([0.0; 3], 0.0, 0));
+    // a wall with no air above it
+    assert_eq!(jump(&water_to(100.0), 0.0, 0.0), ([0.0; 3], 0.0, 0));
+}
+
+// spec QW-10.12: a spectator's friction is half again the ground's, and with nothing to add it
+// does not move
+#[test]
+fn a_spectator_coasts_to_a_stop_in_place() {
+    let (origin, velocity) = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.role = Role::Spectator;
+            pm.velocity = [1000.0, 0.0, 0.0];
+            pm.cmd.msec = 100;
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            (pm.origin, pm.velocity)
+        },
+    );
+    assert_eq!(origin, [0.0; 3]);
+    assert!(close(velocity[0], 400.0), "{velocity:?}");
+}
+
+// spec QW-10.12: a spectator flies along its view and the up move, cut to
+// spectatormaxspeed
+#[test]
+fn a_spectator_flies_up_to_its_top_speed() {
+    let velocity = with_move(
+        &MapSpec::default(),
+        |pm| {
+            pm.role = Role::Spectator;
+            pm.cmd = MoveCmd {
+                msec: 100,
+                moves: [508, 0, 508],
+                ..MoveCmd::default()
+            };
+            pm.vars.accelerate = 100.0;
+        },
+        |pm| {
+            pm.player_move().unwrap();
+            pm.velocity
+        },
+    );
+    let speed = velocity.iter().map(|c| c * c).sum::<f32>().sqrt();
+    assert!(
+        close(speed, 500.0) && close(velocity[0], velocity[2]),
+        "{velocity:?}"
+    );
+}

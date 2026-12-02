@@ -21,6 +21,7 @@
 //! frames that drop monsters to the floor and run their thinks are the rest of P3-24.
 
 use qc_builtins::MockEngine;
+use qc_builtins::info::InfoTable;
 use qc_builtins::mock::{Cvars, EngineProfile, Rng};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
@@ -48,8 +49,12 @@ use crate::physics::Sound;
 use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
-use crate::settings::{ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
+use crate::settings::{
+    ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, QUAKEWORLD_SERVERINFO,
+    QUAKEWORLD_VERSION, SERVER_SETTINGS,
+};
 use qc_builtins::localization::Localization;
+use qs_bytes::crc::crc_block;
 
 use crate::spawn::{
     self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError, SpawnHost,
@@ -416,6 +421,25 @@ impl SpawnParms {
     }
 }
 
+/// QW-9.4: the serverinfo settings of `server`, QuakeWorld's, created first, in
+/// `SV_InitLocal`'s order, each into `svs.info`; then the version, `*version`.
+fn register_serverinfo(cvars: &mut Cvars, server: &[(&str, &str)]) {
+    for name in QUAKEWORLD_SERVERINFO {
+        let value = server
+            .iter()
+            .find(|(setting, _)| *setting == name)
+            .map_or("", |&(_, value)| value);
+        cvars.create_server_info(name, value);
+    }
+    let high = cvars.high_chars();
+    let _refused = cvars.info_mut().set_value_for_star_key(
+        InfoTable::Server,
+        b"*version",
+        QUAKEWORLD_VERSION.as_bytes(),
+        high,
+    );
+}
+
 impl World {
     /// The world of the map `map`, read from `bsp`, with the entities of its entity lump
     /// spawned through `progs`, as `SV_SpawnServer` makes it for single player: the world's
@@ -484,6 +508,9 @@ impl World {
                     Game::Quake => &SERVER_SETTINGS,
                     Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
                 };
+                if game == Game::QuakeWorld {
+                    register_serverinfo(&mut engine.cvars, server);
+                }
                 for (name, value) in server.iter().chain(&CLIENT_SETTINGS) {
                     engine.cvars.create(name, value);
                 }
@@ -602,6 +629,17 @@ impl World {
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
             world.builtins.quakeworld = quakeworld.next_level();
+            // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
+            // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
+            let crc = crc_block(progs.bytes()).to_string();
+            let cvars = &mut world.builtins.mock.engine_mut().cvars;
+            let high = cvars.high_chars();
+            let _refused = cvars.info_mut().set_value_for_star_key(
+                InfoTable::Server,
+                b"*progs",
+                crc.as_bytes(),
+                high,
+            );
         }
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
@@ -668,7 +706,20 @@ impl World {
         if game == Game::QuakeWorld {
             call.set_move_vars();
         }
-        call.create_baselines().map_err(WorldError::Frame)
+        call.create_baselines().map_err(WorldError::Frame)?;
+        // QW-9.4: the level's name in the serverinfo once it has spawned, `Info_SetValueForKey
+        // (svs.info, "map", sv.name, MAX_SERVERINFO_STRING);`.
+        if game == Game::QuakeWorld {
+            let cvars = &mut self.builtins.mock.engine_mut().cvars;
+            let high = cvars.high_chars();
+            let _refused = cvars.info_mut().set_value_for_key(
+                InfoTable::Server,
+                b"map",
+                self.map.as_bytes(),
+                high,
+            );
+        }
+        Ok(())
     }
 
     /// The view angles the server told client `id` to take since the last call,
@@ -1168,7 +1219,11 @@ impl World {
     /// for a name no one registered.
     pub fn set_setting(&mut self, name: &str, value: f32) -> bool {
         let text = format!("{value:.6}");
-        self.builtins.mock.engine_mut().cvars.set(name, &text)
+        let engine = self.builtins.mock.engine_mut();
+        let existed = engine.cvars.set(name, &text);
+        // QW-9.4: a serverinfo setting's set takes one of the info buffers.
+        engine.sync_info_buffers();
+        existed
     }
 
     /// The map's name, `sv.name`, which `restart` spawns again (PHYS-10.6).
@@ -1577,6 +1632,19 @@ impl SpawnHost for Spawner<'_, '_> {
             self.world.builtins.debugger = debugger;
         }
         outcome
+    }
+
+    fn flush_signon(&mut self) -> Result<(), SpawnError> {
+        match self.world.game() {
+            Game::Quake => Ok(()),
+            Game::QuakeWorld => self
+                .world
+                .builtins
+                .mock
+                .engine_mut()
+                .flush_quake_world_signon()
+                .map_err(|_full| SpawnError::SignonBuffers),
+        }
     }
 
     fn free(&mut self, edict: EdictNumber) {

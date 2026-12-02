@@ -629,6 +629,8 @@ impl World {
             Some(value) => {
                 let value = String::from_utf8_lossy(value).into_owned();
                 cvars.set(&name, &value);
+                // QW-9.4: a serverinfo setting's set takes one of the info buffers.
+                self.builtins.mock.engine_mut().sync_info_buffers();
             }
         }
     }

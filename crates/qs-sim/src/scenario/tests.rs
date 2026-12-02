@@ -505,8 +505,8 @@ fn every_local_client_enters_with_its_own_name_and_move() {
 }
 
 // spec QW-8.5: a QuakeWorld route's clients send the commands the oracle's schedule gives for
-// each frame, in order, named player and player2 on connect; a line that is not a frame from 1,
-// a client from 1 and a command is refused
+// each frame, in order, connecting with the oracle's userinfo under the names player and
+// player2; a line that is not a frame from 1, a client from 1 and a command is refused
 #[test]
 fn the_signon_schedule_gives_each_frames_commands() {
     let schedule =
@@ -514,8 +514,13 @@ fn the_signon_schedule_gives_each_frames_commands() {
     let first = ClientId::new(0).unwrap();
     let second = ClientId::new(1).unwrap();
     let at = |frame, client| schedule.at(frame, client).collect::<Vec<_>>();
-    assert_eq!(at(1, first), ["connect \"player\""]);
-    assert_eq!(at(1, second), ["connect \"player2\""]);
+    let userinfo = |name: &str| {
+        format!(
+            "connect \"\\name\\{name}\\topcolor\\0\\bottomcolor\\0\\rate\\2500\\msg\\1\\noaim\\0\""
+        )
+    };
+    assert_eq!(at(1, first), [userinfo("player")]);
+    assert_eq!(at(1, second), [userinfo("player2")]);
     assert_eq!(at(3, first), ["spawn 1 0", "begin 1"]);
     assert!(at(2, first).is_empty());
     for bad in ["0 1 connect", "1 0 connect", "1 1", "x 1 connect"] {

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::{HighChars, InfoRefusal, InfoString, MAX_INFO_STRING};
+
+fn info(text: &[u8]) -> InfoString {
+    InfoString::of(text, MAX_INFO_STRING)
+}
+
+// spec QW-9.2: a key's value is the first pair's whose key matches exactly, read with or
+// without the leading separator
+#[test]
+fn a_value_is_the_first_matching_pairs() {
+    let user = info(b"\\name\\player\\topcolor\\4\\name\\other");
+    assert_eq!(user.value_for_key(b"name"), b"player");
+    assert_eq!(user.value_for_key(b"topcolor"), b"4");
+    assert_eq!(user.value_for_key(b"Name"), b"");
+    assert_eq!(user.value_for_key(b"top"), b"");
+    assert_eq!(info(b"name\\player").value_for_key(b"name"), b"player");
+}
+
+// spec QW-9.2: the search ends with nothing when the text ends inside a key, so a last key
+// with no value is never found, and an empty text holds nothing
+#[test]
+fn a_key_cut_short_has_no_value() {
+    assert_eq!(info(b"\\name\\player\\msg").value_for_key(b"msg"), b"");
+    assert_eq!(info(b"\\name\\").value_for_key(b"name"), b"");
+    assert_eq!(info(b"\\name").value_for_key(b"name"), b"");
+    assert_eq!(info(b"").value_for_key(b""), b"");
+    assert_eq!(info(b"\\\\x").value_for_key(b""), b"x");
+}
+
+// spec QW-9.1: a client's info string ends at its first NUL
+#[test]
+fn the_text_ends_at_its_nul() {
+    let user = info(b"\\name\\player\0\\msg\\1");
+    assert_eq!(user.as_bytes(), b"\\name\\player");
+}
+
+// spec QW-9.3: removing a key takes out its first pair, separator and all, and nothing for a
+// missing key or one holding a separator
+#[test]
+fn removing_a_key_takes_out_its_pair() {
+    let mut user = info(b"\\name\\player\\msg\\1\\rate\\2500");
+    user.remove_key(b"msg");
+    assert_eq!(user.as_bytes(), b"\\name\\player\\rate\\2500");
+    user.remove_key(b"name");
+    assert_eq!(user.as_bytes(), b"\\rate\\2500");
+    user.remove_key(b"rate");
+    assert_eq!(user.as_bytes(), b"");
+    let mut user = info(b"\\a\\1\\b\\2");
+    user.remove_key(b"c");
+    user.remove_key(b"a\\1");
+    user.remove_key(b"");
+    assert_eq!(user.as_bytes(), b"\\a\\1\\b\\2");
+}
+
+// spec QW-9.3: a set key is removed and added again at the end, and an empty value only
+// removes it
+#[test]
+fn setting_a_key_moves_it_to_the_end() {
+    let mut user = info(b"\\name\\player\\msg\\1");
+    assert_eq!(
+        user.set_value_for_key(b"name", b"other", HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(user.as_bytes(), b"\\msg\\1\\name\\other");
+    assert_eq!(user.set_value_for_key(b"msg", b"", HighChars::Kept), Ok(()));
+    assert_eq!(user.as_bytes(), b"\\name\\other");
+}
+
+// spec QW-9.3: separators, quotes and keys or values past 63 bytes are refused, and only the
+// star setter sets a star key
+#[test]
+fn bad_keys_and_values_are_refused() {
+    let mut user = info(b"\\name\\player");
+    let long = [b'a'; 64];
+    let cases: [(&[u8], &[u8], InfoRefusal); 6] = [
+        (b"a\\b", b"1", InfoRefusal::Backslash),
+        (b"a", b"1\\2", InfoRefusal::Backslash),
+        (b"a\"", b"1", InfoRefusal::Quote),
+        (b"a", b"\"", InfoRefusal::Quote),
+        (&long, b"1", InfoRefusal::TooLong),
+        (b"a", &long, InfoRefusal::TooLong),
+    ];
+    for (key, value, refusal) in cases {
+        assert_eq!(
+            user.set_value_for_key(key, value, HighChars::Kept),
+            Err(refusal)
+        );
+    }
+    assert_eq!(
+        user.set_value_for_key(b"*spectator", b"1", HighChars::Kept),
+        Err(InfoRefusal::StarKey)
+    );
+    assert_eq!(
+        user.set_value_for_star_key(b"*spectator", b"1", HighChars::Kept),
+        Ok(())
+    );
+    let sixty_three = [b'a'; 63];
+    assert_eq!(
+        user.set_value_for_key(b"k", &sixty_three, HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"k"), sixty_three);
+    assert_eq!(InfoRefusal::StarKey.message(), "Can't set * keys\n");
+}
+
+// spec QW-9.3: a new pair that would take the text past its size is refused, and so is a new
+// value for a key whose replacement would; a text of exactly its size is kept
+#[test]
+fn the_text_keeps_to_its_size() {
+    let mut small = InfoString::of(b"\\a\\1", 10);
+    assert_eq!(
+        small.set_value_for_key(b"b", b"12", HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(small.as_bytes(), b"\\a\\1\\b\\12");
+    assert_eq!(
+        small.set_value_for_key(b"c", b"1", HighChars::Kept),
+        Err(InfoRefusal::Exceeded)
+    );
+    assert_eq!(
+        small.set_value_for_key(b"b", b"1234", HighChars::Kept),
+        Err(InfoRefusal::Exceeded)
+    );
+    assert_eq!(small.as_bytes(), b"\\a\\1\\b\\12");
+    let mut full = InfoString::of(b"\\a\\1", 9);
+    assert_eq!(full.set_value_for_key(b"b", b"12", HighChars::Kept), Ok(()));
+    assert_eq!(full.as_bytes(), b"\\a\\1\\b\\12");
+}
+
+// spec QW-9.3: a new pair keeps no byte up to 13, and with high characters filtered each byte
+// is masked to seven bits and kept only from 32
+#[test]
+fn a_new_pair_drops_control_bytes() {
+    let mut user = info(b"");
+    assert_eq!(
+        user.set_value_for_key(b"n", b"a\x0db\x0ec\xe1\x81", HighChars::Kept),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"n"), b"ab\x0ec\xe1\x81");
+    let mut user = info(b"");
+    assert_eq!(
+        user.set_value_for_key(b"n", b"a\x0eb\xe1\x81", HighChars::Filtered),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"n"), b"aba");
+}

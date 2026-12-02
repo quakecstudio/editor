@@ -20,6 +20,7 @@ mod messages;
 mod movement;
 mod offsets;
 mod physics;
+mod pmove;
 pub mod protocol;
 pub mod rerelease;
 pub mod scenario;

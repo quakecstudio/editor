@@ -117,8 +117,11 @@ slot the tables above give.
 ## QW-3 The builtin table
 
 **Source:** `QW/server/pr_cmds.c`, `pr_builtin`, `pr_numbuiltins`, `PF_Fixme`, `PF_logfrag`,
-`PF_stof`, `PF_setmodel`, `PF_setsize`, `PF_sound`; `QW/server/sv_send.c`, `SV_StartSound`
-(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+`PF_stof`, `PF_setmodel`, `PF_setsize`, `PF_sound`, `PF_bprint`, `PF_sprint`, `PF_centerprint`,
+`PF_stuffcmd`, `PF_changelevel`, `PF_aim`, `PF_newcheckclient`, `WriteDest`, `Write_GetClient`,
+`PF_WriteByte` to `PF_WriteEntity`, `PF_multicast`; `QW/server/sv_send.c`, `SV_StartSound`,
+`SV_Multicast`; `QW/server/sv_init.c`, `SV_FlushSignon`, `SV_SpawnServer`; `QW/client/common.c`,
+`SZ_GetSpace` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
 ### Behaviour
 
@@ -157,6 +160,41 @@ slot the tables above give.
   sample); return;`, before `e` is read through `NUM_FOR_EDICT`. The message goes to the
   multicast buffer, emptied by every multicast, so it is never dropped for a full datagram as
   Quake's is (BUILTIN-12.2).
+- **QW-3.9** The print builtins read their parameters and send to clients' reliable messages,
+  which the simulation does not keep. `bprint(level, s...)` reads the level, `level =
+  G_FLOAT(OFS_PARM0);`, and the text from the second parameter, `s = PF_VarString(1);`.
+  `sprint(e, level, s...)` reads the edict, the level and the text from the third, then for an
+  edict outside the clients prints and returns, `if (entnum < 1 || entnum > MAX_CLIENTS) {
+  Con_Printf ("tried to sprint to a non-client\n"); return; }`; `centerprint(e, s...)` reads the
+  edict and the text from the second and does the same. `stuffcmd(e, s)` fails for an edict
+  outside the clients, `PR_RunError ("Parm 0 not a client");`, and the text `disconnect` with its
+  newline drops the client as the frame's messages are sent, `if (strcmp(str, "disconnect\n") ==
+  0) { cl->drop = true; return; }`, running `ClientDisconnect` (QW-9.7). `changelevel(s)` runs
+  once a level, `if (svs.spawncount == last_spawncount) return;`, and adds `map <s>` to the
+  command buffer, `Cbuf_AddText (va("map %s\n",s));`. `aim(e, speed)` returns `v_forward` for a
+  client whose userinfo asks for no aim, `if (i>0 && i<MAX_CLIENTS) { noaim = Info_ValueForKey
+  (svs.clients[i-1].userinfo, "noaim"); if (atoi(noaim) > 0)`, which leaves out slot 32, and
+  `checkclient`'s cycle runs over all `MAX_CLIENTS` slots, `if (check > MAX_CLIENTS) check =
+  MAX_CLIENTS;`, whatever `maxclients` is.
+- **QW-3.10** QuakeWorld's message buffers are its own. `WriteByte` to `WriteEntity` test the
+  destination as a float first, `if (G_FLOAT(OFS_PARM0) == MSG_ONE)`, and send exactly 1.0 to
+  `msg_entity`'s client, which must be one, `if (entnum < 1 || entnum > MAX_CLIENTS) PR_RunError
+  ("WriteDest: not a client");`; its reliable message is not kept. Any other destination is
+  truncated by `WriteDest`, `dest = G_FLOAT(OFS_PARM0);`: 0 is `sv.datagram`, a value that
+  truncates to 1 is `SV_Error("Shouldn't be at MSG_ONE");`, 2 `sv.reliable_datagram`, 3
+  `sv.signon`, only while the map loads, `if (sv.state != ss_loading) PR_RunError ("PF_Write_*:
+  MSG_INIT can only be written in spawn functions");`, 4 `sv.multicast`, and any other
+  `PR_RunError ("WriteDest: bad destination");`. Each buffer holds 1450 bytes, `MAX_DATAGRAM` and
+  `MAX_MSGLEN`; a write past the end fails, `Sys_Error ("SZ_GetSpace: overflow without
+  allowoverflow set (%d)", buf->maxsize);`, but for `sv.datagram`, `sv.datagram.allowoverflow =
+  true;`, which empties instead, and fails only for a write longer than the whole buffer,
+  `Sys_Error ("SZ_GetSpace: %i is > full buffer size", length);`. After each spawn function of
+  the map, `SV_FlushSignon` moves to the next signon buffer once 512 bytes or fewer are left, `if
+  (sv.signon.cursize < sv.signon.maxsize - 512) return;`, and fails on the eighth, `SV_Error
+  ("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1");`. `multicast(org, to)` truncates `to`, fails
+  for a kind outside `MULTICAST_ALL` to `MULTICAST_PVS_R`, 0 to 5, `SV_Error ("SV_Multicast: bad
+  to:%i", to);`, and otherwise empties the multicast buffer, `SZ_Clear (&sv.multicast);`; what it
+  sends to each client is not kept.
 
 ## QW-4 Strings
 
@@ -303,7 +341,7 @@ starts, and one in a solid zeroes a velocity that is already zero.
 
 ## QW-8 Clients signing on
 
-**Source:** `QW/server/sv_main.c`, `SV_DirectConnect`; `QW/server/sv_user.c`, `SV_Spawn_f`,
+**Source:** `QW/server/sv_main.c`, `SVC_DirectConnect`; `QW/server/sv_user.c`, `SV_Spawn_f`,
 `SV_Begin_f`, `ucmds`, `SV_ExecuteUserCommand`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
@@ -332,3 +370,265 @@ starts, and one in a solid zeroes a velocity that is already zero.
   qwsv read them, from the oracle's schedule of `<frame> <client> <command>` lines, so qs-sim's
   frames meet the same commands. Its clients are named `player`, `player2` and so on, as the
   oracle's.
+
+## QW-9 Info strings and clients
+
+**Source:** `QW/client/common.c`, `Info_ValueForKey`, `Info_RemoveKey`,
+`Info_SetValueForStarKey`, `Info_SetValueForKey`; `QW/client/common.h`, `MAX_INFO_STRING`,
+`MAX_SERVERINFO_STRING`, `MAX_LOCALINFO_STRING`; `QW/client/cvar.c`, `Cvar_Set`,
+`Cvar_RegisterVariable`; `QW/server/sv_main.c`, `SVC_DirectConnect`, `SV_ExtractFromUserinfo`,
+`SV_DropClient`, `SV_CheckTimeouts`, `SV_CheckVars`, `SV_CalcPing`, `SV_InitLocal`;
+`QW/server/sv_user.c`, `SV_SetInfo_f`, `SV_Begin_f`, `SV_SpawnSpectator`; `QW/server/sv_init.c`,
+`SV_SpawnServer`; `QW/server/pr_edict.c`, `PR_LoadProgs`; `QW/server/pr_cmds.c`, `PF_infokey`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-9.1** The server keeps three kinds of info string, text of `\key\value` pairs: the
+  serverinfo, `char info[MAX_SERVERINFO_STRING];` with `#define MAX_SERVERINFO_STRING 512`, the
+  `localinfo`, `#define MAX_LOCALINFO_STRING 32768`, and each client slot's userinfo, `char
+  userinfo[MAX_INFO_STRING];` with `#define MAX_INFO_STRING 196`. Each is C text, ending at its
+  first NUL.
+- **QW-9.2** `Info_ValueForKey (s, key)` skips one leading separator and walks the pairs,
+  returning the value of the first whose key is `key` exactly, `if (!strcmp (key, pkey) ) return
+  value[valueindex];`, and `""` when the text ends inside a key or after the last pair. The value
+  is copied into the next of four static buffers, `static char value[4][512];` and `valueindex =
+  (valueindex + 1) % 4;`, taken by every call, found or not, so a string QuakeC holds from one
+  (QW-9.6) changes when the fourth lookup after it writes the same buffer.
+- **QW-9.3** `Info_RemoveKey` takes out the first pair whose key matches, its leading separator
+  with it, `strcpy (start, s);`. `Info_SetValueForStarKey` refuses a key or value with a
+  separator or a quote, `Con_Printf ("Can't use keys or values with a \\\n");`, or longer than 63
+  bytes, `if (strlen(key) > 63 || strlen(value) > 63)`, and a new value that would not fit in
+  place of the old, `if (strlen(value) - strlen(v) + strlen(s) > maxsize)`; otherwise it removes
+  the key, stops for an empty value, `if (!value || !strlen(value)) return;`, and appends
+  `\key\value` unless that passes the size, `if ((int)(strlen(new) + strlen(s)) > maxsize)`. The
+  appended bytes keep only those above 13, `if (c > 13) *s++ = c;`, and, unless the server's
+  `sv_highchars` is set, each is cut to 7 bits and kept only from 32 to 127, `c &= 127; if (c <
+  32 || c > 127) continue;`. `Info_SetValueForKey` refuses a key starting `*`, `Con_Printf
+  ("Can't set * keys\n");`, and is otherwise the same.
+- **QW-9.4** The serverinfo holds the server's settings flagged as such, `fraglimit`,
+  `timelimit`, `teamplay`, `samelevel`, `maxclients`, `maxspectators`, `hostname`, `deathmatch`,
+  `spawn` and `watervis`, each written as it is registered, `Cvar_Set (variable->name, value);`,
+  and set, `if (var->info) { Info_SetValueForKey (svs.info, var_name, value,
+  MAX_SERVERINFO_STRING);`, then the version, `Info_SetValueForStarKey (svs.info, "*version",
+  va("%4.2f", VERSION), MAX_SERVERINFO_STRING);` with `#define VERSION 2.40`. Loading the progs
+  adds its checksum, `sprintf (num, "%i", CRC_Block ((byte *)progs, com_filesize));
+  Info_SetValueForStarKey (svs.info, "*progs", num, MAX_SERVERINFO_STRING);`, and a level that
+  has spawned its name, `Info_SetValueForKey (svs.info, "map", sv.name,
+  MAX_SERVERINFO_STRING);`. Each frame, `SV_CheckVars` does nothing unless `password` or
+  `spectator_password` was set since it last looked, `if (password.string == pw &&
+  spectator_password.string == spw) return;`, and otherwise sets `needpass` to 1 for a players'
+  password, 2 for a spectators', 3 for both, or removes it for neither, a password counting
+  unless empty or `none`, `if (pw && pw[0] && strcmp(pw, "none")) v |= 1;`.
+- **QW-9.5** `SVC_DirectConnect` reads the connecting userinfo, `strncpy (userinfo,
+  Cmd_Argv(4), sizeof(userinfo)-2);`. A `spectator` key other than `0` makes a spectator, refused
+  unless it matches `spectator_password` when that is set and not `none`, and the key becomes
+  `*spectator` 1; otherwise the `password` key is checked the same way against `password` and
+  removed. With `sv_highchars` 0 the slot keeps only the bytes from 32 to 127, `if (*q > 31 &&
+  *q <= 127) *p++ = *q;`, up to `sizeof(newcl->userinfo)-1`. `maxclients` and `maxspectators`
+  are cut to `MAX_CLIENTS`, and a client past its kind's limit is refused, `"server is full"`.
+  `SV_ExtractFromUserinfo` then takes the client's name from the userinfo's `name`, at most 79
+  bytes, `strncpy(newname, val, sizeof(newname) - 1);`, trimmed of spaces, carriage returns and
+  line feeds, `unnamed` when empty or `console`, `if (!val[0] || !stricmp(val, "console"))`, and
+  numbered while another spawned client has it, `sprintf(newname, "(%d)%-.40s", dupc++, p);`; a
+  client that changes its name more than five times within five seconds of the first change is
+  dropped, `else if (cl->lastnamecount++ > 4)`. The client's edict's `netname` points to its
+  name, `ent->v.netname = PR_SetString(host_client->name);`, so it follows every change and is
+  empty once the client is dropped. Its `rate` is kept from 500 to 10000 and its `msg` print
+  level read. `setinfo <key> <value>` sets a key of the userinfo but a star key, `if
+  (Cmd_Argv(1)[0] == '*') return;`, and a change runs `SV_ExtractFromUserinfo` again. `begin`
+  looks up the userinfo's `pmodel` and `emodel`, `pmodel = atoi(Info_ValueForKey
+  (host_client->userinfo, "pmodel"));`, after `ClientConnect` and `PutClientInServer` (QW-8.3).
+  Each lookup takes one of the buffers of QW-9.2.
+- **QW-9.6** `infokey(e, key)` reads, for the world, the serverinfo's value, or `localinfo`'s when
+  that is empty, `if ((value = Info_ValueForKey (svs.info, key)) == NULL || !*value) value =
+  Info_ValueForKey(localinfo, key);`; for a client slot, its address for `ip`, `NET_BaseAdrToString
+  (svs.clients[e1-1].netchan.remote_address)`, `127.0.0.1` for the simulation's local clients and
+  `0.0.0.0` for a slot never used, its ping for `ping`, `sprintf(ov, "%d", ping);`, and else its
+  userinfo's value; for any other edict `""`. The ping is `SV_CalcPing`'s mean of the client's
+  frames' round trips in milliseconds, `9999` when none has one, `if (!count) return 9999;`. Not
+  yet modelled: the simulation keeps no frame round trips, so every client's ping is 9999.
+- **QW-9.7** `SV_DropClient` runs `ClientDisconnect` for a spawned player, or `SpectatorDisconnect`
+  for a spawned spectator when the progs has one, each with `self` the client's edict, then makes
+  the client a zombie with no frags, name or userinfo, `drop->state = cs_zombie;`,
+  `drop->edict->v.frags = 0;`, `memset (drop->userinfo, 0, sizeof(drop->userinfo));`. A client
+  `stuffcmd`'s `disconnect` marked (QW-3.9) is dropped as the frame's messages are sent, `if
+  (c->drop) { SV_DropClient(c); c->drop = false; continue; }`. Each frame `SV_CheckTimeouts`
+  frees a zombie's slot once `zombietime` has passed since it was dropped, `realtime -
+  cl->connection_started > zombietime.value`, and unpauses a paused server with no player
+  connected. A local client sends a packet every frame, so none times out.
+- **QW-9.8** A spectator's `begin` runs `SV_SpawnSpectator`, which puts its edict at the origin
+  with `view_ofs` 22 up, `sv_player->v.view_ofs[2] = 22;`, then at the first `info_player_start`
+  from edict `MAX_CLIENTS - 1` on, `for (i=MAX_CLIENTS-1 ; i<sv.num_edicts ; i++)`, and then
+  `SpectatorConnect` when the progs has one, with its parms, `time` and `self` set as a
+  player's are.
+
+## QW-10 The player move
+
+**Source:** `QW/client/pmove.c`, `PM_ClipVelocity`, `PM_FlyMove`, `PM_GroundMove`,
+`PM_Friction`, `PM_Accelerate`, `PM_AirAccelerate`, `PM_WaterMove`, `PM_AirMove`,
+`PM_CatagorizePosition`, `JumpButton`, `CheckWaterJump`, `NudgePosition`, `SpectatorMove`,
+`PlayerMove`; `QW/client/pmovetst.c`, `PM_HullForBox`, `PM_PointContents`,
+`PM_TestPlayerPosition`, `PM_PlayerMove`; `QW/client/pmove.h`, `physent_t`, `playermove_t`,
+`movevars_t` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-10.1** A client's player is moved by its command alone, with no QuakeC and no
+  `SV_Physics`, in seconds of its milliseconds, `frametime = pmove.cmd.msec * 0.001;`. The
+  player's box is `vec3_t player_mins = {-16, -16, -24};` and `vec3_t player_maxs = {16, 16,
+  32};`, and the move reads the level's `movevars`: `gravity`, `stopspeed`, `maxspeed`,
+  `spectatormaxspeed`, `accelerate`, `airaccelerate` (which no move reads), `wateraccelerate`,
+  `friction`, `waterfriction` and the client's `entgravity`. `PlayerMove` takes the view's
+  vectors from the angles the player had, `AngleVectors (pmove.angles, forward, right, up);`; a
+  spectator then makes `SpectatorMove` (QW-10.12) and nothing more. A player is nudged out of
+  solid (QW-10.3), takes the command's angles, `VectorCopy (pmove.cmd.angles, pmove.angles);`,
+  finds its ground and water (QW-10.6), checks for a water jump at a waist in water, `if
+  (waterlevel == 2) CheckWaterJump ();`, ends a water jump once falling, `if (pmove.velocity[2]
+  < 0) pmove.waterjumptime = 0;`, jumps or releases the button (QW-10.7), has friction
+  (QW-10.10), swims at a waist or deeper, `if (waterlevel >= 2) PM_WaterMove ();`, else walks or
+  flies (QW-10.8), and finds its ground and water again where it ends.
+- **QW-10.2** The move clips against at most `#define MAX_PHYSENTS 32` physents, the world
+  first, `physent_t physents[MAX_PHYSENTS]; // 0 should be the world`: a brush model through its
+  hull 1, `hull = &pmove.physents[i].model->hulls[1];`, and any other as a box grown by the
+  player's, `VectorSubtract (pe->mins, player_maxs, mins); VectorSubtract (pe->maxs, player_mins,
+  maxs);`, each moved by the physent's origin. `PM_PlayerMove (start, end)` traces through every
+  physent in order and keeps the trace that went least far, `if (trace.fraction <
+  total.fraction)`, its `ent` the physent's index, `total.ent = i;`; a trace all in solid starts
+  in solid, `if (trace.allsolid) trace.startsolid = true;`, and one starting in solid goes
+  nowhere, `if (trace.startsolid) trace.fraction = 0;`; with no hit the answer has fraction 1,
+  `ent` -1 and the end. `PM_TestPlayerPosition (pos)` is true when `pos` is solid in no
+  physent's hull, `if (PM_HullPointContents (hull, hull->firstclipnode, test) == CONTENTS_SOLID)
+  return false;`. `PM_PointContents (p)` is the world's hull 0 at `p`, with a current kept as
+  itself. A node number outside its hull fails, `Sys_Error ("PM_HullPointContents: bad node
+  number");`, and in a trace `Sys_Error ("PM_RecursiveHullCheck: bad node number");`.
+- **QW-10.3** `NudgePosition` keeps the origin it started with as the base and tries the base
+  and its 26 neighbours an eighth of a unit away, `static int sign[3] = {0, -1, 1};`, with z
+  slowest, then x, then y, `pmove.origin[0] = base[0] + (sign[x] * 1.0/8);`, taking the first
+  where the player fits; when none does the base stays, `VectorCopy (base, pmove.origin);`. Its
+  truncation of the origin to eighths, `pmove.origin[i] = ((int)(pmove.origin[i]*8)) * 0.125;`,
+  is overwritten before it is read, and is not modelled.
+- **QW-10.4** `PM_FlyMove` makes up to four traces, `numbumps = 4;`, each along the time left.
+  A trace starting in solid stops the player dead, `VectorCopy (vec3_origin, pmove.velocity);
+  return 3;`; one that moved takes the player to its end and forgets the planes; one that went
+  the whole way ends the move. A hit is touched, `pmove.touchindex[pmove.numtouch] = trace.ent;`,
+  the time left shrinks, `time_left -= time_left * trace.fraction;`, and its plane is added,
+  past `#define MAX_CLIP_PLANES 5` stopping the player dead. The velocity is the first velocity
+  clipped to a plane, `PM_ClipVelocity (original_velocity, planes[i], pmove.velocity, 1);`, that
+  heads into none of the others; with none, two planes slide along their crease,
+  `CrossProduct (planes[0], planes[1], dir);`, and more stop the player. A velocity turned
+  against the first one stops the player, `if (DotProduct (pmove.velocity, primal_velocity) <=
+  0)`, and during a water jump the move ends with the first velocity, `if (pmove.waterjumptime)
+  VectorCopy (primal_velocity, pmove.velocity);`. `PM_ClipVelocity` takes the part into the
+  plane out of each component and zeroes one within `#define STOP_EPSILON 0.1` of 0, `if (out[i]
+  > -STOP_EPSILON && out[i] < STOP_EPSILON) out[i] = 0;`.
+- **QW-10.5** `PM_GroundMove` drops the vertical speed, `pmove.velocity[2] = 0;`, does nothing
+  for no speed, and moves level to the next spot when the way is clear, `if (trace.fraction ==
+  1)`. Otherwise it fly-moves from where it was (the down move), then again from that spot
+  raised `#define STEPSIZE 18`, `dest[2] += STEPSIZE;`, and lowered back the same; a landing on
+  a slope steeper than 0.7, `if ( trace.plane.normal[2] < 0.7) goto usedown;`, takes the down
+  move, and otherwise the move that went farther level, `if (downdist > updist)`, wins, the up
+  move keeping the down move's vertical speed, `pmove.velocity[2] = downvel[2];`.
+- **QW-10.6** `PM_CatagorizePosition` puts the player off the ground when moving up faster than
+  180, `if (pmove.velocity[2] > 180) { onground = -1; }`, and otherwise traces a unit down: a
+  plane steeper than 0.7 is no ground, any other the physent it hit. On ground, a water jump
+  ends and the player moves to the trace's end unless it started in solid; a hit physent other
+  than the world is touched, `if (tr.ent > 0)`. The water level is 1 when the feet, `point[2] =
+  pmove.origin[2] + player_mins[2] + 1;`, are in liquid, `if (cont <= CONTENTS_WATER)`, 2 at the
+  box's middle and 3 at 22 above the origin, `point[2] = pmove.origin[2] + 22;`, the water type
+  the feet's.
+- **QW-10.7** `JumpButton` does nothing for the dead but hold the button, `if (pmove.dead) {
+  pmove.oldbuttons |= BUTTON_JUMP; return; }` with `#define BUTTON_JUMP 2`; counts a water
+  jump's time down, `pmove.waterjumptime -= frametime;`, to no less than 0; at a waist in liquid
+  swims up instead, off the ground, at 100 in water, 80 in slime and 50 in lava; and on the
+  ground with the button released since the last jump jumps, `pmove.velocity[2] += 270;`, and
+  holds it. A command without the button releases it, `pmove.oldbuttons &= ~BUTTON_JUMP;`.
+- **QW-10.8** `PM_AirMove` wishes along the view's forward and right made level, `forward[2] =
+  0; right[2] = 0;`, cut to `movevars.maxspeed`. On ground it drops the vertical speed,
+  accelerates, falls, `pmove.velocity[2] -= movevars.entgravity * movevars.gravity *
+  frametime;`, and ground-moves; off it, it air-accelerates, falls the same and fly-moves.
+  `PM_Accelerate` does nothing for the dead or in a water jump, and adds up to `accel *
+  frametime * wishspeed` along the wish toward the wished speed, `addspeed = wishspeed -
+  currentspeed;`. `PM_AirAccelerate` is the same toward at most 30, `if (wishspd > 30) wishspd =
+  30;`, still adding by the whole wished speed, `accelspeed = accel * wishspeed * frametime;`.
+- **QW-10.9** `PM_WaterMove` wishes along the view's forward and right and the command's up
+  move, or with no move drifts down, `wishvel[2] -= 60;`, cut to `movevars.maxspeed` and then to
+  seven tenths, `wishspeed *= 0.7;`, and accelerates by `movevars.wateraccelerate`. It then
+  traces from the next spot raised `STEPSIZE + 1` down to it, `start[2] += STEPSIZE + 1;`, and
+  moves there unless the trace started in solid; otherwise it fly-moves.
+- **QW-10.10** `PM_Friction` does nothing in a water jump and, for a speed below 1, stops the player level,
+  `if (speed < 1) { vel[0] = 0; vel[1] = 0; return; }`. On ground it doubles friction at a
+  drop-off, a trace 34 down from the feet 16 ahead that hits nothing, `if (trace.fraction == 1)
+  { friction *= 2; }`. At a waist or deeper in liquid it slows by `speed *
+  movevars.waterfriction * waterlevel * frametime`, and else on ground by `control * friction *
+  frametime` with the speed no less than `movevars.stopspeed`, to no less than 0.
+- **QW-10.11** `CheckWaterJump` does nothing during one or falling faster than 180, `if
+  (pmove.velocity[2] < -180) return;`. With a wall 24 ahead level at 8 above the origin, `if
+  (cont != CONTENTS_SOLID) return;`, and nothing 24 above that, `if (cont != CONTENTS_EMPTY)
+  return;`, the player jumps out, `VectorScale (flatforward, 50, pmove.velocity);
+  pmove.velocity[2] = 310; pmove.waterjumptime = 2;`, holding the button.
+- **QW-10.12** `SpectatorMove` stops a speed below 1 and otherwise slows it with half again the
+  ground's friction, `friction = movevars.friction*1.5;`, wishes along the view's forward and
+  right and the command's up move, cut to `movevars.spectatormaxspeed`, accelerates by
+  `movevars.accelerate` as `PM_Accelerate` does, and moves through everything,
+  `VectorMA (pmove.origin, frametime, pmove.velocity, pmove.origin);`, unless it has nothing to
+  add, `if (addspeed <= 0) return;`, when it does not move at all.
+
+## QW-11 Running a client's command
+
+**Source:** `QW/server/sv_user.c`, `SV_ExecuteClientMessage`, `SV_PreRunCmd`, `SV_RunCmd`,
+`AddLinksToPmove`, `SV_PostRunCmd`, `V_CalcRoll`; `QW/server/sv_send.c`,
+`SV_UpdateToReliableMessages`; `QW/client/cl_input.c`, `CL_FinishMove`, `MakeChar`,
+`CL_SendCmd` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-11.1** A spawned client's packet carries its string commands, run in the order sent
+  (QW-8), and then its move, `case clc_move:`, which for a client not yet spawned does nothing,
+  `if ( cl->state != cs_spawned ) break;`, and while the server is paused runs nothing. Else
+  `SV_PreRunCmd` forgets the entities touched, `memset(playertouch, 0, sizeof(playertouch));`,
+  the command runs (QW-11.2), and `SV_PostRunCmd` follows (QW-11.4). A local client loses no
+  packet, so `net_drop` is 0 and only the newest command runs, `SV_RunCmd (&newcmd);`. Not id's:
+  the command is the one the oracle's client sends (`oracles/qwsv/qwsv.c`, `send_cmd`, after
+  `CL_FinishMove`): from its first `soundlist` of a level, empty for its first two moves, `if
+  (++cl->movemessages > 2)`, then its frame in whole milliseconds with the frame cut to 0.2
+  seconds, `int ms = (int)(host_frametime * 1000);`, its angles kept to 16 bits, `((int)(a *
+  65536.0 / 360) & 65535) * (360.0 / 65536.0)`, and sent so, `MSG_WriteAngle16`, and its moves
+  to `MakeChar`'s steps, `i &= ~3;` within 127 times 4 either way.
+- **QW-11.2** `SV_RunCmd` runs a command of more than 50 milliseconds as two halves, `if
+  (cmd.msec > 50) { oldmsec = ucmd->msec; cmd.msec = oldmsec/2;`, the second with no impulse,
+  `cmd.impulse = 0;`. Otherwise the player takes the command's view unless `fixangle` is set, its
+  buttons, `sv_player->v.button0 = ucmd->buttons & 1; sv_player->v.button2 = (ucmd->buttons &
+  2)>>1;`, and an impulse that is not 0. A living player's body follows the view,
+  `sv_player->v.angles[PITCH] = -sv_player->v.v_angle[PITCH]/3;`, unless `fixangle` is set, and
+  leans, `V_CalcRoll (sv_player->v.angles, sv_player->v.velocity)*4`, by the side speed against
+  `cl_rollspeed` up to `cl_rollangle`. The frame is the command's, `host_frametime = ucmd->msec *
+  0.001;`, at most 0.1, and a player, not a spectator, runs `PlayerPreThink` and its think with
+  `frametime`, `time` and `self` set, `PR_ExecuteProgram (pr_global_struct->PlayerPreThink);
+  SV_RunThink (sv_player);`. Then the player moves (QW-10) from its box's place, `pmove.origin[i]
+  = sv_player->v.origin[i] + (sv_player->v.mins[i] - player_mins[i]);`, its velocity, its view,
+  its `teleport_time` as the water jump's time, dead when its health is not above 0, and its
+  client's buttons held, gravity and speed limit (QW-11.4). After it the client keeps the
+  buttons, the player its `teleport_time`, `waterlevel` and `watertype`, `FL_ONGROUND` and its
+  `groundentity` the ground physent's edict, its origin, velocity and view, `VectorCopy
+  (pmove.angles, sv_player->v.v_angle);`, the command's whatever `fixangle`, so `fixangle` keeps
+  only the body's angles. A player, not a
+  spectator, is linked with its triggers touched, `SV_LinkEdict (sv_player, true);`, and each
+  physent it touched with a `touch` runs it once a command, `if (!ent->v.touch ||
+  (playertouch[n/8]&(1<<(n%8)))) continue;`, with `self` the physent's edict and `other` the
+  player.
+- **QW-11.3** The physents are the world, `pmove.physents[0].model = sv.worldmodel;`, and then,
+  as `AddLinksToPmove` walks the area nodes from the top, each solid edict linked in a node,
+  `SOLID_BSP`, `SOLID_BBOX` or `SOLID_SLIDEBOX`, but the player and what it owns, `if
+  (check->v.owner == pl) continue;`, whose bounds reach within 256 of the player's origin,
+  `pmove_mins[i] = pmove.origin[i] - 256;`, up to `MAX_PHYSENTS`, `if (pmove.numphysent ==
+  MAX_PHYSENTS) return;`. A node's children are walked when the box reaches past its plane on
+  each side, the front first, `if ( pmove_maxs[node->axis] > node->dist ) AddLinksToPmove (
+  node->children[0] );`. A `SOLID_BSP` edict is its model, `pe->model =
+  sv.models[(int)(check->v.modelindex)];`, and any other its `mins` and `maxs`.
+- **QW-11.4** `SV_PostRunCmd` runs a player's `PlayerPostThink`, then the missile it made,
+  `SV_RunNewmis ();`, with `time` and `self` set, or a spectator's `SpectatorThink` when the
+  progs has one. A client's speed limit and gravity scale start as `sv_maxspeed` and 1 when it
+  spawns, and as the frame's messages are sent each spawned client takes them from its edict's
+  `gravity` and `maxspeed` when the progs has those fields, `val = GetEdictFieldValue(ent,
+  "gravity"); if (val && host_client->entgravity != val->_float)`, for its next command.

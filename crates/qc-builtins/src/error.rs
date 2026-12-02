@@ -7,6 +7,7 @@ use core::fmt;
 
 use qc_edict::system::{SysField, SysGlobal};
 
+use crate::mock::QW_MAX_MSGLEN;
 use crate::table::BUILTIN_FIXME_MESSAGE;
 
 /// How a builtin fails, before it is turned into a VM [`RunError`](qc_vm::RunError).
@@ -106,6 +107,8 @@ pub enum RuntimeError {
     WriteDestNotClient,
     /// A message destination other than 0 to 3 (BUILTIN-13.1).
     WriteDestBad,
+    /// QuakeWorld's `MSG_INIT` once the map has loaded (QW-3.10).
+    MsgInitAfterLoading,
     /// Parameter `number` has no slot, past `OFS_PARM7` (PROGS-18.1).
     NoParameter {
         /// The parameter number.
@@ -146,6 +149,9 @@ impl fmt::Display for RuntimeError {
             Self::ParmNotClient => f.write_str("Parm 0 not a client"),
             Self::WriteDestNotClient => f.write_str("WriteDest: not a client"),
             Self::WriteDestBad => f.write_str("WriteDest: bad destination"),
+            Self::MsgInitAfterLoading => {
+                f.write_str("PF_Write_*: MSG_INIT can only be written in spawn functions")
+            }
             Self::NoParameter { number } => write!(f, "no parameter {number}"),
             Self::ParameterOutOfRange => f.write_str("builtin parameter out of range"),
             Self::ReturnOutOfRange => f.write_str("return slot out of range"),
@@ -191,6 +197,23 @@ pub enum FatalError {
     MessageOverflow,
     /// vkQuake's `SV_AddSignonBuffer overflow`: a 257th signon buffer (BUILTIN-18.40).
     SignonBuffers,
+    /// A QuakeWorld message write past a buffer without `allowoverflow` (QW-3.10).
+    QuakeWorldOverflow,
+    /// A QuakeWorld message write longer than a whole buffer (QW-3.10).
+    QuakeWorldLarger {
+        /// The bytes written.
+        length: usize,
+    },
+    /// QuakeWorld's `SV_FlushSignon` with seven signon buffers in use (QW-3.10).
+    QuakeWorldSignonBuffers,
+    /// QuakeWorld's `WriteDest` of `MSG_ONE`, reached when the destination is not exactly 1
+    /// but truncates to it (QW-3.10).
+    MsgOne,
+    /// QuakeWorld's `multicast` with a kind other than 0 to 5 (QW-3.10).
+    MulticastTo {
+        /// The kind.
+        to: i32,
+    },
 }
 
 impl fmt::Display for FatalError {
@@ -211,6 +234,18 @@ impl fmt::Display for FatalError {
             Self::SoundChannel { channel } => write!(f, "SV_StartSound: channel = {channel}"),
             Self::MessageOverflow => f.write_str("SZ_GetSpace: overflow without allowoverflow set"),
             Self::SignonBuffers => f.write_str("SV_AddSignonBuffer overflow"),
+            Self::QuakeWorldOverflow => write!(
+                f,
+                "SZ_GetSpace: overflow without allowoverflow set ({QW_MAX_MSGLEN})"
+            ),
+            Self::QuakeWorldLarger { length } => {
+                write!(f, "SZ_GetSpace: {length} is > full buffer size")
+            }
+            Self::QuakeWorldSignonBuffers => {
+                f.write_str("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1")
+            }
+            Self::MsgOne => f.write_str("Shouldn't be at MSG_ONE"),
+            Self::MulticastTo { to } => write!(f, "SV_Multicast: bad to:{to}"),
         }
     }
 }

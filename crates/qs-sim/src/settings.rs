@@ -86,6 +86,26 @@ pub(crate) const QUAKEWORLD_SERVER_SETTINGS: [(&str, &str); 44] = [
     ("zombietime", "2"),
 ];
 
+/// The settings of [`QUAKEWORLD_SERVER_SETTINGS`] QuakeWorld's server declares serverinfo,
+/// `cvar_t`'s fourth field `true`, in the order `SV_InitLocal` registers them, each copied into
+/// `svs.info` as it is set (QW-9.4).
+pub(crate) const QUAKEWORLD_SERVERINFO: [&str; 10] = [
+    "fraglimit",
+    "timelimit",
+    "teamplay",
+    "samelevel",
+    "maxclients",
+    "maxspectators",
+    "hostname",
+    "deathmatch",
+    "spawn",
+    "watervis",
+];
+
+/// QuakeWorld's `VERSION`, 2.40 (`QW/client/bothdefs.h`), as `SV_InitLocal` writes it to the
+/// serverinfo's `*version`, `va("%4.2f", VERSION)` (QW-9.4).
+pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
+
 /// The client's settings the preview host reads, with id's defaults (CON-7.1):
 /// `WinQuake/cl_input.c` (the speeds), `cl_main.c` (the mouse and look settings),
 /// `gl_screen.c` (`viewsize`), `view.c` (`gamma`) and `snd_dma.c` (the volumes). One
@@ -175,6 +195,18 @@ pub(crate) enum Setting {
     MinTic,
     /// QuakeWorld's `sv_maxtic`, the most time one physics run moves (QW-5.2).
     MaxTic,
+    /// QuakeWorld's `sv_spectatormaxspeed` (QW-10.12).
+    SpectatorMaxSpeed,
+    /// QuakeWorld's `sv_airaccelerate`, which `movevars` holds and no move reads (QW-10.1).
+    AirAccelerate,
+    /// QuakeWorld's `sv_wateraccelerate` (QW-10.9).
+    WaterAccelerate,
+    /// QuakeWorld's `sv_waterfriction` (QW-10.10).
+    WaterFriction,
+    /// QuakeWorld's server's `cl_rollangle`, the most a move leans the player (QW-11.2).
+    RollAngle,
+    /// QuakeWorld's server's `cl_rollspeed`, the side speed of the most lean (QW-11.2).
+    RollSpeed,
 }
 
 impl Setting {
@@ -195,6 +227,12 @@ impl Setting {
             Self::Pausable => "pausable",
             Self::MinTic => "sv_mintic",
             Self::MaxTic => "sv_maxtic",
+            Self::SpectatorMaxSpeed => "sv_spectatormaxspeed",
+            Self::AirAccelerate => "sv_airaccelerate",
+            Self::WaterAccelerate => "sv_wateraccelerate",
+            Self::WaterFriction => "sv_waterfriction",
+            Self::RollAngle => "cl_rollangle",
+            Self::RollSpeed => "cl_rollspeed",
         }
     }
 }

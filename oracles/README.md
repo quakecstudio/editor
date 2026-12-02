@@ -344,10 +344,10 @@ write the schedule beside the canonical trace, with the extension `signon`.
 [`qwsv/routes/start.route`](qwsv/routes/start.route) signs on and then plays the engine oracle's
 start route through LibreQuake's start map; `start.expected.jsonl` and `start.expected.signon`
 beside it are its recording, and CI's Test Assets jobs play it on Linux, macOS and Windows
-against them (`docs/ci.md`). [`qwsv/routes/signon.route`](qwsv/routes/signon.route) is its
-first 120 frames, the map's load and a client's connect and spawn, which `cargo xtask sim-diff
---game quakeworld` plays through qwsv and `qs-sim`, their clients sending each command in the
-frame qwsv read it (QW-8.5).
+against them (`docs/ci.md`). [`qwsv/routes/walk.route`](qwsv/routes/walk.route) is its
+first 159 frames, the map's load, a client's connect and spawn and its first steps forward,
+which `cargo xtask sim-diff --game quakeworld` plays through qwsv and `qs-sim`, their clients
+sending each command in the frame qwsv read it (QW-8.5) and each move with it (QW-11).
 
 ## FTEQCC and the rerelease
 
