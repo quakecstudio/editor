@@ -297,7 +297,10 @@ defined, as id's makefile builds it: `QW/server`'s `pr_cmds.c`, `pr_edict.c`, `p
 `sv_ccmds.c`, `sv_nchan.c`, `world.c` and `model.c`, and the `QW/client` files it shares:
 `cmd.c`, `common.c`, `crc.c`, `cvar.c`, `mathlib.c`, `md4.c`, `zone.c`, `pmove.c`, `pmovetst.c`
 and `net_chan.c` (L-93). id's files need `-fcommon`, since their headers define globals in every
-file that includes them. [`qwsv/qwsv.c`](qwsv/qwsv.c) is the host, ours, in place of
+file that includes them, and `md4.c` is compiled with `__alpha__` defined: its `UINT4`, "a four
+byte word", is `unsigned long int` except on the Alpha, id's one 64-bit platform, so on a host
+whose `long` has eight bytes the other branch computes a different MD4 and with it a different
+map checksum, which the client sends with `prespawn`. [`qwsv/qwsv.c`](qwsv/qwsv.c) is the host, ours, in place of
 `sys_unix.c` and `net_udp.c`: `SV_Init` with `+map <map>` after the command line, `SV_Frame`
 each frame with a clock that only the frames move, the console, and the network as the script's
 local clients, whose packets go to inboxes in memory rather than a socket.
@@ -309,7 +312,10 @@ Each local client is the client's side of id's protocol, as `QW/client`'s `cl_ma
 of the server's player and eyes models, `prespawn` with the map's checksum, `spawn`, and
 `begin` once the server's `skins` command comes. From then on it sends a `clc_move` each frame as
 `CL_SendCmd` writes it: the last three moves, each a delta from the one before, and the
-sequence's CRC. Client 1 is named `player` and client k after it `player<k>`. The trace is the
+sequence's CRC. Each client runs a frame with each server frame, as one whose `cl_maxfps` is the
+server's frame rate, so a `frametime` outside 1/72 to 1/30 is a cadence id's client, which keeps
+to 30 to 72 frames a second, does not run at. A reliable message without the reply a client
+waits for, what the server sends every client or the answer to a `cmd`, is passed over. Client 1 is named `player` and client k after it `player<k>`. The trace is the
 server's state, as the engine oracle's is, and `<signon>` gets one line for each command a
 client's packet carried to the server, `<frame> <client> <command>` (`connect` for the
 connection), so that a simulation that has no network can be given the same commands in the
@@ -321,20 +327,24 @@ overlapping ranges with it, and `strcmp` to the byte difference VM-7.2 fixes for
 `QW/server/pr_exec.c` stores and C leaves to the library (glibc on arm64 and macOS return
 different numbers for the same strings).
 
-The script is the engine oracle's, with up to 32 players: `engine`, `map`, `frametime` and
-`players` before the frames, then `move`, `cmd`, `console` and `frames`, `#<k>` naming a client.
-A `cmd` before the client has connected is refused. Exit statuses are the engine oracle's.
+The script is the engine oracle's, with up to the server's `maxclients` players (8 unless an
+`engine` line sets it, at most 32): `engine`, `map`, `frametime` and `players` before the frames,
+then `move`, `cmd`, `console` and `frames`, `#<k>` naming a client. A map the server cannot load,
+which id's `SV_Init` would replace with `start`, a `cmd` before the client has connected, and more
+`cmd` text before a frame than the reliable message holds are refused. Exit statuses are the
+engine oracle's.
 
 id's server reads `id1` and then `qw` from its base folder, in buffers of `MAX_OSPATH` bytes, so
 a long `-basedir` is refused, and `cargo xtask oracles engine --game quakeworld` runs it in a
-folder under `target/oracles/work` whose `id1` links to the one under the `-basedir` it is given
-and whose `qw` links to id's QuakeWorld QuakeC in the asset cache, which holds id's compiled
-`qwprogs.dat` (`cargo xtask corpus fetch quakeworld`), with `-basedir .`. It checks the two runs'
-signon schedules agree too, and `--expect` and `--record` read and write the schedule beside the
-canonical trace, with the extension `signon`. [`qwsv/routes/start.route`](qwsv/routes/start.route)
-signs on and then plays the engine oracle's start route through LibreQuake's start map;
-`start.expected.jsonl` and `start.expected.signon` beside it are its recording, and CI's Test
-Assets jobs play it on Linux, macOS and Windows against them (`docs/ci.md`).
+folder under `target/oracles/work`, one for each base folder, whose `id1` links to the one under
+the `-basedir` it is given and whose `qw` links to id's QuakeWorld QuakeC in the asset cache,
+which holds id's compiled `qwprogs.dat` (`cargo xtask corpus fetch quakeworld`), with `-basedir
+.`. It checks the two runs' signon schedules agree too, and `--expect` and `--record` read and
+write the schedule beside the canonical trace, with the extension `signon`.
+[`qwsv/routes/start.route`](qwsv/routes/start.route) signs on and then plays the engine oracle's
+start route through LibreQuake's start map; `start.expected.jsonl` and `start.expected.signon`
+beside it are its recording, and CI's Test Assets jobs play it on Linux, macOS and Windows
+against them (`docs/ci.md`).
 
 ## FTEQCC and the rerelease
 

@@ -54,6 +54,7 @@ void Sys_Printf(char *fmt, ...) {
 // PR_RunError's "Program error". Any other Sys_Error, or one before the trace opens, stops the
 // engine (exit 4).
 #define QS_SV_ERROR "SV_Error: "
+#define QS_SV_RECURSIVE "SV_Error: recursively entered"
 void Sys_Error(char *error, ...) {
     char text[1024];
     va_list args;
@@ -65,7 +66,10 @@ void Sys_Error(char *error, ...) {
         text[--length] = 0;
     fprintf(stderr, "qwsv-oracle: Sys_Error: %s\n", text);
     size_t prefix = strlen(QS_SV_ERROR);
-    if (trace_open && strncmp(text, QS_SV_ERROR, prefix) == 0) {
+    // SV_Error's own `Sys_Error ("SV_Error: recursively entered (%s)", string)` is the engine
+    // failing while it handles an error, not a traced one.
+    if (trace_open && strncmp(text, QS_SV_ERROR, prefix) == 0 &&
+        strncmp(text, QS_SV_RECURSIVE, strlen(QS_SV_RECURSIVE)) != 0) {
         const char *message = text + prefix;
         qboolean in_qc = strcmp(message, "Program error") == 0 && pr_xfunction;
         int function = in_qc ? (int)(pr_xfunction - pr_functions) : -1;
@@ -316,12 +320,17 @@ typedef struct {
     netchan_t netchan;
     usercmd_t cmds[UPDATE_BACKUP];
     int movemessages;
+    // The index of the sound or model list page the client last asked for.
+    int list_index;
     move_t move;
     // The reliable commands written since the netchan last took the message.
     char pending[1024];
 } local_client_t;
 
 static local_client_t clients[QS_MAX_CLIENTS];
+
+// sv_main.c's, which no header declares.
+extern cvar_t maxclients;
 static int players = 1;
 static double frametime = 1.0 / 72.0;
 
@@ -333,13 +342,21 @@ static void client_name(int client, char *name, size_t size) {
 }
 
 // A clc_stringcmd on the reliable message, as `MSG_WriteByte (&cls.netchan.message,
-// clc_stringcmd); MSG_WriteString (&cls.netchan.message, ...)`.
-static void send_command(int client, const char *text) {
+// clc_stringcmd); MSG_WriteString (&cls.netchan.message, ...)`; false, writing nothing, when the
+// message or the signon schedule's record of it has no room for it, since the netchan would
+// drop an overflowed message (Netchan_Transmit's fatal_error) and the schedule would lose it.
+static qboolean send_command(int client, const char *text) {
     local_client_t *cl = &clients[client];
+    size_t length = strlen(text);
+    size_t used = strlen(cl->pending);
+    // The clc_stringcmd byte and the NUL; a newline before each command after the first.
+    if (cl->netchan.message.cursize + (int)length + 2 > cl->netchan.message.maxsize ||
+        used + length + 2 > sizeof(cl->pending))
+        return false;
     MSG_WriteByte(&cl->netchan.message, clc_stringcmd);
     MSG_WriteString(&cl->netchan.message, (char *)text);
-    size_t used = strlen(cl->pending);
     snprintf(cl->pending + used, sizeof(cl->pending) - used, "%s%s", used ? "\n" : "", text);
+    return true;
 }
 
 static void out_of_band(int client, const char *text) {
@@ -390,7 +407,10 @@ static void send_cmd(int client) {
     // CL_FinishMove: the first two moves of a level are dropped.
     if (cl->step >= QS_SOUNDLIST) {
         if (++cl->movemessages > 2) {
-            int ms = (int)(frametime * 1000);
+            // Host_Frame keeps host_frametime to 0.2 before CL_FinishMove's
+            // `ms = host_frametime * 1000;` and `if (ms > 250) ms = 100;`.
+            double host_frametime = frametime > 0.2 ? 0.2 : frametime;
+            int ms = (int)(host_frametime * 1000);
             if (ms > 250)
                 ms = 100;
             cmd->msec = (byte)ms;
@@ -429,67 +449,99 @@ static void send_cmd(int client) {
     }
 }
 
-static const byte *find(const byte *data, int length, const char *text) {
-    int n = (int)strlen(text);
-    const byte *last = NULL;
+// The first place `data` holds the `n` bytes of `pattern`, or NULL.
+static const byte *find_bytes(const byte *data, int length, const byte *pattern, int n) {
     for (int i = 0; i + n <= length; i++)
-        if (memcmp(data + i, text, (size_t)n) == 0)
-            last = data + i;
-    return last;
+        if (memcmp(data + i, pattern, (size_t)n) == 0)
+            return data + i;
+    return NULL;
+}
+
+static const byte *find(const byte *data, int length, const char *text) {
+    return find_bytes(data, length, (const byte *)text, (int)strlen(text));
 }
 
 static void refuse_reply(int client, const char *what) {
-    fprintf(stderr, "qwsv-oracle: client %d: the server's reply is not %s\n", client + 1, what);
+    fprintf(stderr, "qwsv-oracle: client %d: %s\n", client + 1, what);
     if (trace_open)
         qs_trace_close();
     exit(QS_EXIT_ENGINE);
 }
 
-// CL_ParseSoundlist and CL_ParseModellist: the index of the first name, the names, an empty
-// one, then the next index, 0 when the list is done (SV_Soundlist_f, SV_Modellist_f).
+// A command the client sends in reply to the server; its few bytes always fit.
+static void reply_command(int client, const char *text) {
+    if (!send_command(client, text))
+        refuse_reply(client, "no room on the reliable message for the reply");
+}
+
+// CL_ParseSoundlist and CL_ParseModellist, on the list the server sent from the index the
+// client asked for: `svc`, that index, the names, an empty one, then the next index, 0 when the
+// list is done (SV_Soundlist_f, SV_Modellist_f). -1 when the message holds no such list.
 static int list_next(int client, const byte *data, int length, int svc) {
-    if (length < 2 || data[0] != svc)
-        refuse_reply(client, svc == svc_soundlist ? "a sound list" : "a model list");
+    local_client_t *cl = &clients[client];
+    const byte head[2] = {(byte)svc, (byte)cl->list_index};
+    const byte *list = find_bytes(data, length, head, 2);
+    if (!list)
+        return -1;
+    length -= (int)(list - data);
     int i = 2;
-    while (i < length && data[i]) {
-        while (i < length && data[i])
+    while (i < length && list[i]) {
+        while (i < length && list[i])
             i++;
         i++;
     }
     if (i + 1 >= length)
-        refuse_reply(client, "a whole list");
-    return data[i + 1];
+        refuse_reply(client, "the server's list is cut short");
+    return list[i + 1];
 }
 
-// The reliable message the server sent a client before it is in the game: the reply to its
-// last command, which says what the client sends next.
+// A reliable message the server sent a client before it is in the game. id's client parses
+// each message by its svc types (CL_ParseServerMessage); this one looks only for the reply to
+// the client's last command, which says what it sends next, and passes over a message without
+// it: what the server sends every connected client (SV_UpdateToReliableMessages copies
+// sv.reliable_datagram's prints, setinfos and client updates to each), or the reply to a
+// script's `cmd`.
 static void read_reply(int client, const byte *data, int length) {
     local_client_t *cl = &clients[client];
     char text[128];
     switch (cl->step) {
-    case QS_SERVERDATA:
+    case QS_SERVERDATA: {
         // CL_ParseServerData: `svc_serverdata`, the protocol, then the server count.
-        if (length < 9 || data[0] != svc_serverdata)
-            refuse_reply(client, "the server data");
+        const byte head[5] = {svc_serverdata, PROTOCOL_VERSION & 0xff,
+                              (PROTOCOL_VERSION >> 8) & 0xff, (PROTOCOL_VERSION >> 16) & 0xff,
+                              (PROTOCOL_VERSION >> 24) & 0xff};
+        const byte *serverdata = find_bytes(data, length, head, 5);
+        if (!serverdata)
+            return;
+        if (serverdata + 9 > data + length)
+            refuse_reply(client, "the server data is cut short");
         int servercount;
-        memcpy(&servercount, data + 5, sizeof(servercount));
+        memcpy(&servercount, serverdata + 5, sizeof(servercount));
         cl->servercount = LittleLong(servercount);
         cl->movemessages = 0;
+        cl->list_index = 0;
         snprintf(text, sizeof(text), "soundlist %i %i", cl->servercount, 0);
-        send_command(client, text);
+        reply_command(client, text);
         cl->step = QS_SOUNDLIST;
         break;
+    }
     case QS_SOUNDLIST: {
         int next = list_next(client, data, length, svc_soundlist);
+        if (next < 0)
+            return;
         snprintf(text, sizeof(text), next ? "soundlist %i %i" : "modellist %i %i",
                  cl->servercount, next);
-        send_command(client, text);
+        reply_command(client, text);
+        cl->list_index = next;
         if (!next)
             cl->step = QS_MODELLIST;
         break;
     }
     case QS_MODELLIST: {
         int next = list_next(client, data, length, svc_modellist);
+        if (next < 0)
+            return;
+        cl->list_index = next;
         if (next) {
             snprintf(text, sizeof(text), "modellist %i %i", cl->servercount, next);
         } else {
@@ -506,7 +558,7 @@ static void read_reply(int client, const byte *data, int length) {
                              (int)sv.eyes_player_checksum);
                 else
                     continue;
-                send_command(client, info);
+                reply_command(client, info);
             }
             // Model_NextDownload: the map's checksum2, which the client computes from its own
             // copy of the map, the same file the server loaded.
@@ -514,23 +566,25 @@ static void read_reply(int client, const byte *data, int length) {
                      sv.worldmodel->checksum2);
             cl->step = QS_PRESPAWN;
         }
-        send_command(client, text);
+        reply_command(client, text);
         break;
     }
     case QS_PRESPAWN: {
         // The server's `cmd prespawn <count> <n>` or `cmd spawn <count> 0` stufftext, which the
-        // client's `cmd` forwards.
-        const byte *cmd = find(data, length, "cmd ");
+        // client's `cmd` forwards (SV_PreSpawn_f).
+        const byte *cmd = find(data, length, "cmd prespawn ");
         if (!cmd)
-            refuse_reply(client, "a cmd stufftext");
+            cmd = find(data, length, "cmd spawn ");
+        if (!cmd)
+            return;
         int start = (int)(cmd - data) + 4, end = start;
         while (end < length && data[end] && data[end] != '\n')
             end++;
         if (end - start >= (int)sizeof(text))
-            refuse_reply(client, "a short cmd stufftext");
+            refuse_reply(client, "the server's cmd stufftext is too long");
         memcpy(text, data + start, (size_t)(end - start));
         text[end - start] = 0;
-        send_command(client, text);
+        reply_command(client, text);
         if (strncmp(text, "spawn ", 6) == 0)
             cl->step = QS_SPAWN;
         break;
@@ -538,9 +592,9 @@ static void read_reply(int client, const byte *data, int length) {
     case QS_SPAWN:
         // Skin_NextDownload: once the skins are loaded, `begin <servercount>`.
         if (!find(data, length, "skins\n"))
-            refuse_reply(client, "the skins stufftext");
+            return;
         snprintf(text, sizeof(text), "begin %i", cl->servercount);
-        send_command(client, text);
+        reply_command(client, text);
         cl->step = QS_ACTIVE;
         break;
     default:
@@ -566,7 +620,7 @@ static void receive(int client) {
             } else if (kind == S2C_CONNECTION && cl->step == QS_WAIT_CONNECTION) {
                 // CL_ConnectionlessPacket: the netchan, then `new`.
                 Netchan_Setup(&cl->netchan, server_address(), client_qport(client));
-                send_command(client, "new");
+                reply_command(client, "new");
                 cl->step = QS_SERVERDATA;
             } else if (kind == A2C_PRINT) {
                 fprintf(stderr, "qwsv-oracle: client %d: the server says: %.*s\n", client + 1,
@@ -591,7 +645,10 @@ static void receive(int client) {
 }
 
 // Each client's packets before the server frame: the connection's out-of-band steps, then, once
-// connected, CL_SendCmd every frame.
+// connected, CL_SendCmd every frame. Each client runs a frame with each server frame, as a client
+// whose cl_maxfps is the server's frame rate does; id's client keeps its rate to
+// `fps = max(30.0, min(cl_maxfps.value, 72.0));` (cl_main.c, Host_Frame), so a script's
+// frametime outside 1/72 to 1/30 is a cadence id's client does not run at.
 static void send_all(void) {
     for (int client = 0; client < players; client++) {
         local_client_t *cl = &clients[client];
@@ -729,8 +786,12 @@ static void start(int argc, char **argv, const char *map, const char *trace_path
     parms.membase = qs_memory;
     parms.basedir = ".";
     SV_Init(&parms);
-    if (sv.state != ss_active)
+    // SV_Map_f only prints "Can't find" for a missing map, and SV_Init then loads `start`.
+    if (sv.state != ss_active || strcmp(sv.name, map) != 0)
         refuse(line, "the map did not load");
+    // SVC_DirectConnect answers a client past maxclients "server is full".
+    if (players > (int)maxclients.value)
+        refuse(line, "more players than the server's maxclients");
     if (!qs_trace_open(trace_path)) {
         fprintf(stderr, "qwsv-oracle: %s: cannot write\n", trace_path);
         exit(QS_EXIT_IO);
@@ -853,7 +914,8 @@ int main(int argc, char **argv) {
             int client = read_client(&rest, number);
             if (clients[client].step < QS_SERVERDATA)
                 refuse(number, "cmd before the client is connected");
-            send_command(client, rest);
+            if (!send_command(client, rest))
+                refuse(number, "more cmd text before a frame than the reliable message holds");
         } else if (strncmp(line, "console ", 8) == 0) {
             if (console_count >= QS_MAX_CONSOLE)
                 refuse(number, "too many console lines before a frame");

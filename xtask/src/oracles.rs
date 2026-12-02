@@ -136,6 +136,9 @@ const QWSV_FILES: [&str; 24] = [
 
 /// The QuakeWorld server oracle's own files, compiled with every warning an error; it shares
 /// the trace writer and the random generator.
+/// The one file of [`QWSV_FILES`] whose word size depends on the host's `long`.
+const QWSV_MD4: &str = "QW/client/md4.c";
+
 const QWSV_HARNESS: [&str; 3] = [
     "oracles/qwsv/qwsv.c",
     "oracles/engine/rand.c",
@@ -1029,12 +1032,22 @@ fn compile_qwsv(
             Code::Upstream | Code::UpstreamCommon => Some(compat.as_path()),
             Code::Ours => None,
         };
+        // md4.c's UINT4, "a four byte word", is `unsigned long int` but `#ifdef __alpha__`,
+        // id's one 64-bit platform, where it is `unsigned int`: on a host whose long has eight
+        // bytes the other branch computes another MD4, and so another map checksum2 than id's
+        // 32-bit builds and the Windows one. The branch id wrote for 64 bits gives four bytes
+        // on every host.
+        let defines: &[&str] = if source.ends_with(QWSV_MD4) {
+            &["SERVERONLY", "__alpha__"]
+        } else {
+            &["SERVERONLY"]
+        };
         compiler.object(
             &Unit {
                 source: &source,
                 code,
                 includes: &includes,
-                defines: &["SERVERONLY"],
+                defines,
                 forced_include,
             },
             &object,

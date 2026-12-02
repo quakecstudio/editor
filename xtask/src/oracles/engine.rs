@@ -24,7 +24,7 @@ use qs_install::link_dir;
 
 use qc_trace::{Changes, FieldChange, GlobalChange, Record, Trace};
 
-use super::Oracles;
+use super::{Oracles, sha256};
 
 /// Which of id's servers runs the script.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -60,7 +60,7 @@ impl Game {
     /// WinQuake's server runs where xtask does, with the words as they are. QuakeWorld's reads
     /// `id1` and `qw` from one base folder (`COM_InitFilesystem`, `QW/client/common.c`), in
     /// buffers of `MAX_OSPATH` bytes that a long path overflows, so it runs in a folder under
-    /// the oracles' work folder whose `id1` links to the one under `-basedir` and whose `qw`
+    /// the oracles' work folder, one for each base folder, whose `id1` links to the one under `-basedir` and whose `qw`
     /// links to id's QuakeWorld QuakeC, compiled `qwprogs.dat` and all, in the asset cache
     /// `assets` (`cargo xtask corpus fetch quakeworld`), with `-basedir .`.
     fn launch(
@@ -94,7 +94,12 @@ impl Game {
                         qw.display()
                     ));
                 }
-                let dir = oracles.work.join("qwsv-root");
+                // A folder of its own for each base folder, so runs on different games at
+                // once never repoint each other's `id1`.
+                let dir = oracles.work.join(format!(
+                    "qwsv-root-{}",
+                    sha256::hex_digest(id1.as_os_str().as_encoded_bytes())
+                ));
                 for (target, name) in [(&id1, "id1"), (&qw, "qw")] {
                     link_dir(target, &dir.join(name))
                         .map_err(|e| format!("{}: {e}", target.display()))?;

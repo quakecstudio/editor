@@ -79,7 +79,8 @@ pub(crate) enum Code {
     Upstream,
     /// Upstream code whose headers define variables without `extern` (d_local.h's `sadjust`),
     /// which C compilers merged as common symbols until GCC 10 and clang 11 stopped:
-    /// `-fcommon` merges them. Only the view oracle's files need it, and only they get it: it
+    /// `-fcommon` merges them. Only the view oracle's files and the QuakeWorld server oracle's
+    /// (`scr_skipupdate`) need it, and only they get it: it
     /// moves globals, and qcc's overflow on more than eight parameters then crashes instead of
     /// reporting its error.
     UpstreamCommon,

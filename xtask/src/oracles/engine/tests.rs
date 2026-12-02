@@ -192,8 +192,14 @@ fn quake_world_runs_in_a_folder_of_links() {
     let launch = Game::QuakeWorld
         .launch(&oracles, &engine, Some(&assets))
         .unwrap();
-    let root = dir.join("work").join("qwsv-root");
-    assert_eq!(launch.dir.as_deref(), Some(root.as_path()));
+    let root = launch.dir.clone().unwrap();
+    assert_eq!(root.parent(), Some(dir.join("work").as_path()));
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("qwsv-root-")
+    );
     assert_eq!(
         launch.words,
         words(&["+set", "deathmatch", "1", "-basedir", "."])
@@ -208,6 +214,22 @@ fn quake_world_runs_in_a_folder_of_links() {
         .launch(&oracles, &engine, Some(&assets))
         .unwrap();
     assert_eq!(again, launch);
+    // Another base folder runs in a folder of its own.
+    let other = dir.join("other");
+    fs::create_dir_all(other.join("id1")).unwrap();
+    let elsewhere = Game::QuakeWorld
+        .launch(
+            &oracles,
+            &words(&["-basedir", other.to_str().unwrap()]),
+            Some(&assets),
+        )
+        .unwrap();
+    assert_ne!(elsewhere.dir, launch.dir);
+    assert_eq!(
+        fs::canonicalize(root.join("id1")).unwrap(),
+        fs::canonicalize(base.join("id1")).unwrap(),
+        "the first folder's id1 is left alone"
+    );
 }
 
 // QuakeWorld's server needs a -basedir with a value, an asset cache, the cached qwprogs.dat and
