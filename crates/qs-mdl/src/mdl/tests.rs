@@ -714,3 +714,66 @@ proptest! {
         }
     }
 }
+
+// spec MDL-1.11: read without id's limits, skin and frame group intervals of 0 or less are kept
+// as stored, as the FitzQuake lineage reads them; read with them, refused as before
+#[test]
+fn a_read_without_ids_limits_keeps_intervals_as_stored() {
+    let unchecked = |spec: &MdlSpec| {
+        let bytes: &'static [u8] = Vec::leak(spec.build());
+        Mdl::read_with(bytes, IdLimits::Unchecked)
+    };
+    let skins = MdlSpec {
+        skins: vec![SkinSpec::Group(1, vec![0.5, 0.0, -1.0], vec![1, 2, 3])],
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&skins), Err(MdlError::SkinInterval));
+    let mdl = unchecked(&skins).unwrap();
+    assert!(
+        matches!(&mdl.skins[0], MdlSkin::Group { intervals, .. } if intervals == &[0.5, 0.0, -1.0])
+    );
+    let frames = MdlSpec {
+        frames: vec![EntrySpec::Group(
+            1,
+            2,
+            [0; 4],
+            [0; 4],
+            vec![-0.25, 0.0],
+            vec![
+                frame(b"a", [0; 4], [0; 4], vec![[0; 4]; 3]),
+                frame(b"b", [0; 4], [0; 4], vec![[0; 4]; 3]),
+            ],
+        )],
+        ..MdlSpec::default()
+    };
+    assert_eq!(read(&frames), Err(MdlError::FrameInterval));
+    let mdl = unchecked(&frames).unwrap();
+    assert!(
+        matches!(&mdl.frames[0], MdlFrameEntry::Group { intervals, frames, .. } if intervals == &[-0.25, 0.0] && frames.len() == 2)
+    );
+}
+
+// spec MDL-1.11: a model whose skins end before its header's count, the next word skin pixels,
+// is refused read either way: the lineage walks off the file on it
+#[test]
+fn skins_short_of_the_header_are_refused_either_way() {
+    let spec = MdlSpec {
+        numskins: Some(2),
+        skins: vec![SkinSpec::Single(1)],
+        ..MdlSpec::default()
+    };
+    let mut bytes = spec.build();
+    let skinsize = usize::try_from(spec.skinwidth * spec.skinheight).unwrap();
+    let after = MDL_HEADER_SIZE + 4 + skinsize;
+    bytes.splice(after..after, [0xAC_u8; 8]);
+    let bytes: &'static [u8] = Vec::leak(bytes);
+    for limits in [IdLimits::Checked, IdLimits::Unchecked] {
+        assert_eq!(
+            Mdl::read_with(bytes, limits),
+            Err(MdlError::InvalidSkinGroupCount {
+                count: -1_397_969_748
+            }),
+            "{limits:?}"
+        );
+    }
+}
