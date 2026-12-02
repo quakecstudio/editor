@@ -1157,6 +1157,28 @@ fn a_dropped_client_disconnects() {
     assert!(!world.is_spawned(id));
 }
 
+// spec QW-3.9: a slot marked to drop while no client uses it loses the mark when a client
+// connects to it
+#[test]
+fn a_new_client_does_not_keep_an_old_drop() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let rest = "void(entity e, string s) stuffcmd = #21;\n\
+                entity(entity e) nextent = #47;";
+    let bytes = quake_world(&mover_source(
+        "stuffcmd(nextent(world), \"disconnect\\n\");",
+        "",
+        rest,
+    ));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    frames(&mut world, &progs, 2);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    frames(&mut world, &progs, 2);
+    assert!(world.is_spawned(id));
+}
+
 // spec QW-3.9: aim returns v_forward for a client whose userinfo asks for no aim, and else
 // turns toward a target in reach
 #[test]

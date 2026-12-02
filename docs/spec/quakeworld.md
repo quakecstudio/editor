@@ -169,7 +169,9 @@ slot the tables above give.
   edict and the text from the second and does the same. `stuffcmd(e, s)` fails for an edict
   outside the clients, `PR_RunError ("Parm 0 not a client");`, and the text `disconnect` with its
   newline drops the client as the frame's messages are sent, `if (strcmp(str, "disconnect\n") ==
-  0) { cl->drop = true; return; }`, running `ClientDisconnect` (QW-9.7). `changelevel(s)` runs
+  0) { cl->drop = true; return; }`, running `ClientDisconnect` (QW-9.7). A slot not in use keeps
+  the mark until a client connects to it, which clears it, `memset (newcl, 0,
+  sizeof(client_t));`. `changelevel(s)` runs
   once a level, `if (svs.spawncount == last_spawncount) return;`, and adds `map <s>` to the
   command buffer, `Cbuf_AddText (va("map %s\n",s));`. `aim(e, speed)` returns `v_forward` for a
   client whose userinfo asks for no aim, `if (i>0 && i<MAX_CLIENTS) { noaim = Info_ValueForKey

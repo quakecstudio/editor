@@ -165,9 +165,12 @@ impl World {
                 InfoString::of(&copied, MAX_INFO_STRING),
             );
         });
-        if let Some(active) = self.builtins.mock.engine_mut().clients_active.get_mut(slot) {
+        let engine = self.builtins.mock.engine_mut();
+        if let Some(active) = engine.clients_active.get_mut(slot) {
             *active = true;
         }
+        // `memset (newcl, 0, sizeof(client_t));`: a mark left on the slot is gone (QW-3.9).
+        engine.drops.remove(&slot);
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
             client.active = true;
             client.spawned = false;
