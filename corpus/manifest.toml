@@ -217,9 +217,25 @@ commit = "36eec1da2a194467e6baac2f444c2dd04b57d266"
 "testmaps/q1_bmodel_liquid.map" = "2eb4ef8a5b19f1ddfbee5b7b2f8ba501dccd1c917d885d77b52ba48eb618d100"
 "testmaps/q1_clip_func_wall.map" = "57920e84f2ce1dfe920ab2fb0734f983b37f009a0d4abbcfd6e6ca6b8619572b"
 
+[[source]]
+id = "quake"
+url = "https://github.com/id-Software/Quake"
+commit = "bf4ac424ce754894ac8f1dae6a3981954bc9852d"
+[source.checksums]
+"gnu.txt" = "70402dc11b4b91b2e2b4821592ff9cb31ff2f4c6f3dedae15efde5395c7ee170"
+"qw-qc/defs.qc" = "277ca00a0ad25cd161cc8850d50c0c5f27b40c129c33325f486f4fa4e2c67d01"
+
+[[source]]
+id = "uhexen2"
+url = "https://github.com/sezero/uhexen2"
+commit = "cdf6788628638b30fc5be9f739df5e547b381a03"
+[source.checksums]
+"docs/ABOUT" = "76617255730c4a5d9e41e7d5bc2490d5a759e900ff57356cf87061087d5122e5"
+"docs/COPYING" = "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+
 # ---------------------------------------------------------------------------
-# QuakeC codebases. `kind` is "id" for id Software's code and "mod" for a
-# community mod. `path` is the codebase's directory inside the source.
+# QuakeC codebases. `kind` is "id" for id Software's code, "game" for another
+# studio's game on Quake's engine and "mod" for a community mod. `path` is the codebase's directory inside the source.
 # Evidence is "path" in the entry's source, or "source-id:path" in another.
 # ---------------------------------------------------------------------------
 
@@ -294,6 +310,39 @@ path = "quakec_mg3"
 license = "GPL-2.0-or-later"
 use = "vendor"
 evidence = ["COPYING.txt", "README.md", "quakec_mg3/defs.qc"]
+
+[[codebase]]
+id = "quakeworld"
+name = "id Software QuakeWorld QuakeC"
+kind = "id"
+source = "quake"
+path = "qw-qc"
+license = "GPL-2.0-or-later"
+use = "vendor"
+evidence = ["gnu.txt", "qw-qc/defs.qc"]
+notes = "GPL v2 text in gnu.txt; each .qc carries id's header granting version 2 or any later version. The server game QuakeWorld's qwsv runs (L-93); the directory also holds id's compiled qwprogs.dat."
+
+[[codebase]]
+id = "hexen2"
+name = "Hexen II HexenC (uHexen2)"
+kind = "game"
+source = "uhexen2"
+path = "gamecode/hc/h2"
+license = "GPL-2.0-only"
+use = "fetch-at-test"
+evidence = ["docs/ABOUT", "docs/COPYING"]
+notes = "Raven's Hexen II 1.11 game code as Hammer of Thyrion maintains it (L-91). docs/ABOUT: \"This code is copyright the repective authors and it is released under the GNU Public License v2\", with the v2 text in docs/COPYING and no version clause or file headers, so recorded as -only."
+
+[[codebase]]
+id = "hexen2-portals"
+name = "Hexen II HexenC: Portal of Praevus (uHexen2)"
+kind = "game"
+source = "uhexen2"
+path = "gamecode/hc/portals"
+license = "GPL-2.0-only"
+use = "fetch-at-test"
+evidence = ["docs/ABOUT", "docs/COPYING"]
+notes = "Raven's mission pack game code, as hexen2 above."
 
 [[codebase]]
 id = "copper"

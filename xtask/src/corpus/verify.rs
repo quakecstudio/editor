@@ -19,7 +19,7 @@ use crate::download::Net;
 use crate::oracles::sha256::hex_digest;
 
 const USES: [&str; 3] = ["vendor", "fetch-at-test", "never"];
-const KINDS: [&str; 2] = ["id", "mod"];
+const KINDS: [&str; 3] = ["id", "game", "mod"];
 /// Licenses whose code may be combined with GPL-3.0-or-later code, and so may be copied into
 /// this repository as test fixtures.
 const GPL3_COMPATIBLE: [&str; 10] = [
