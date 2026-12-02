@@ -342,8 +342,42 @@ fn quake_worlds_setsize_takes_backwards_bounds() {
     assert_eq!(quake.message(), "backwards mins/maxs");
 }
 
+// spec QW-3.8: sound takes a volume of 0 to 255 and an attenuation of 0 to 4, failing outside
+// them in that order
+#[test]
+fn quake_worlds_sound_checks_volume_then_attenuation() {
+    let source = |volume: &str, atten: &str| {
+        format!(
+            "void(entity e, float c, string s, float v, float a) sound = #8;\n\
+             void() run = {{ sound(self, 0, \"misc/x.wav\", {volume}, {atten}); }};\n"
+        )
+    };
+    let qw = |volume: &str, atten: &str| {
+        run_with(Game::QuakeWorld, &source(volume, atten), precached()).result
+    };
+    qw("0", "0").unwrap();
+    qw("1", "4").unwrap();
+    assert_eq!(
+        qw("2", "5").unwrap_err().message(),
+        "SV_StartSound: volume = 510"
+    );
+    assert_eq!(
+        qw("-0.01", "1").unwrap_err().message(),
+        "SV_StartSound: volume = -2"
+    );
+    assert_eq!(
+        qw("1", "4.5").unwrap_err().message(),
+        "SV_StartSound: attenuation = 4.500000"
+    );
+    assert_eq!(
+        qw("1", "-1").unwrap_err().message(),
+        "SV_StartSound: attenuation = -1.000000"
+    );
+}
+
 // spec QW-3.8: sound takes channels to 15 and fails at 16, where Quake's fails at 8; a sample not
-// precached does nothing before the edict is read; a full datagram does not drop the sound
+// precached, the empty one among them, does nothing before the edict is read; a full datagram
+// does not drop the sound
 #[test]
 fn quake_worlds_sound() {
     let source = |entity: &str, channel: u32, sample: &str| {
@@ -365,6 +399,7 @@ fn quake_worlds_sound() {
     let bad = "void(float e, float c, string s, float v, float a) sound = #8;\n\
                void() run = { sound(1, 0, \"misc/y.wav\", 1, 1); };\n";
     qw(bad).unwrap();
+    qw(&bad.replace("misc/y.wav", "")).unwrap();
     let mut full = precached();
     full.engine_mut().buffers.unreliable = usize::MAX;
     let read = run_with(
