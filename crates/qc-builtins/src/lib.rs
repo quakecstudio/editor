@@ -56,7 +56,7 @@ mod properties;
 #[cfg(test)]
 mod tests;
 
-pub use dispatch::MockBuiltins;
+pub use dispatch::{INLINE_MODEL_PREFIX, MockBuiltins};
 pub use error::{BuiltinError, FatalError, RuntimeError};
 pub use mock::{EngineProfile, MockEngine, Precache, PrecacheRoom, Unimplemented};
 pub use table::{BUILTIN_MAX_NUMBER, Builtin, BuiltinNumber, Class};

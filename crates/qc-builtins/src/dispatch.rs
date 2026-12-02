@@ -2631,7 +2631,7 @@ const SOUND_MAX_VOLUME: i32 = 255;
 /// QuakeWorld's `SV_StartSound`'s `if (channel < 0 || channel > 15)` (QW-3.8).
 const QW_MAX_CHANNEL: i32 = 15;
 /// QuakeWorld's `PF_setmodel`'s `if (m[0] == '*')`: an inline model's name (QW-3.6).
-const INLINE_MODEL_PREFIX: u8 = b'*';
+pub const INLINE_MODEL_PREFIX: u8 = b'*';
 /// The bytes `WriteLong` puts in a message, `MSG_WriteLong`'s 32 bits (BUILTIN-13.2).
 const LONG_BYTES: usize = 4;
 /// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number (PROGS-18.1).

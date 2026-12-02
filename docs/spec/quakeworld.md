@@ -188,10 +188,13 @@ slot the tables above give.
 ### Behaviour
 
 - **QW-5.1** A server frame draws one random number, `rand ();`, then unless the server is
-  paused moves both clocks on by the frame's time, `realtime += time; sv.time += time;`, and runs
-  the physics (QW-5.2). Then it reads each client's packet, `SV_ReadPackets ();`, in slot order,
-  and runs the console's buffer. The clients are not moved by the physics: their string commands
-  run as their packets are read (QW-8).
+  paused moves both clocks on by the frame's time as a float, `void SV_Frame (float time)` and
+  `realtime += time; sv.time += time;`, and runs the physics (QW-5.2). Then it reads each
+  client's packet, `SV_ReadPackets ();`, in slot order, and runs the console's buffer. The
+  clients are not moved by the physics: their string commands run as their packets are read
+  (QW-8). Last, `SV_SendClientMessages ();` empties the datagrams, `SZ_Clear
+  (&sv.reliable_datagram); SZ_Clear (&sv.datagram);`, so what a frame writes to them never
+  counts against the next.
 - **QW-5.2** The physics wait on the server's own clock: `host_frametime = realtime - old_time;
   if (host_frametime < sv_mintic.value) return;`, with `static double old_time` starting at 0.
   A longer wait is cut to `sv_maxtic`, `if (host_frametime > sv_maxtic.value) host_frametime =
@@ -261,7 +264,11 @@ starts, and one in a solid zeroes a velocity that is already zero.
 - **QW-6.7** A point's contents are the world hull's, `return SV_HullPointContents
   (&sv.worldmodel->hulls[0], 0, p);`, the current contents kept, where Quake's
   `SV_PointContents` makes each current water (WORLD-2.2). `pointcontents` and the movers read it.
-
+- **QW-6.8** Not id's: a move whose thinks run 100000 times, `LIMIT_RUNAWAY` (LIMIT-4.1), with the
+  next still due in the frame fails with the fatal error `SV_RunThink: more than 100000 thinks in
+  one move`. id's loop (QW-6.1) has no bound, so a think that sets `nextthink` to `time` hangs
+  qwsv; a run of qwsv that ends never reaches the bound, so the bound changes no result the
+  oracle can give.
 ## QW-7 The level
 
 **Source:** `QW/server/sv_init.c`, `SV_SpawnServer`, `SV_CreateBaseline`, `SV_ModelIndex`;
@@ -271,7 +278,8 @@ starts, and one in a solid zeroes a velocity that is already zero.
 ### Behaviour
 
 - **QW-7.1** A QuakeWorld progs makes a world: the map spawns as `SV_SpawnServer` does it.
-  `svs.spawncount++;`, so the first level's is 1, and `sv.time = 1.0;`. The world's edict gets
+  `svs.spawncount++;`, so the first level's is 1 and each later level's one more, and `sv.time =
+  1.0;`, while `realtime` and `SV_Physics`'s `old_time` go on from the last level. The world's edict gets
   the map's model, `ent->v.modelindex = 1;`, `SOLID_BSP` and `MOVETYPE_PUSH`; then `mapname`
   and `serverflags` are set, and `SV_ProgStartFrame ();` runs `StartFrame` before
   `ED_LoadFromFile` spawns a single entity. There are no `deathmatch`, `coop` or `skill`

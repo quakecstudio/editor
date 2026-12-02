@@ -21,8 +21,9 @@ use qs_sim::{ClientId, LoadOptions, QcValue, World, WorldError};
 use super::progs_with;
 use crate::play_from_here::map;
 
-/// One server frame at 72 frames a second, so the physics run every third (QW-5.2).
-const TIC: f64 = 1.0 / 72.0;
+/// One server frame at 72 frames a second, so the physics run every third (QW-5.2), as the
+/// float `SV_Frame` takes (QW-5.1).
+const TIC: f64 = (1.0_f32 / 72.0) as f64;
 
 /// The builtins the tests' QuakeC calls, and a `worldspawn` that precaches the player's model
 /// the baselines need (QW-7.3) before `body`.
@@ -571,8 +572,8 @@ fn the_settings_are_quake_worlds() {
 }
 
 // spec QW-8.1: connect runs SetNewParms and keeps the parms as the client's
-// spec QW-8.2: spawn for another level does nothing; for this one it clears and names the
-// client's edict, its gravity 1 and maxspeed sv_maxspeed
+// spec QW-8.2: spawn for another level, or a start past the clients, does nothing; for this one
+// it clears and names the client's edict, its gravity 1 and maxspeed sv_maxspeed
 // spec QW-8.3: begin copies the parms back and runs ClientConnect and PutClientInServer with self
 // the client's edict, once
 // spec QW-8.4: the other commands, god among them, run no QuakeC
@@ -598,10 +599,18 @@ fn a_client_signs_on() {
     };
     send(&mut world, "connect \"player\"");
     assert_eq!(float(&global(&world, &progs, "newparms")), 1.0);
-    send(&mut world, "spawn 2 0");
+    for refused in ["spawn 2 0", "spawn 1 33", "spawn 1 -1"] {
+        send(&mut world, refused);
+        assert_eq!(
+            field(&world, &progs, 1, "netname"),
+            QcValue::String(Vec::new()),
+            "{refused}"
+        );
+    }
+    send(&mut world, "spawn 1 32");
     assert_eq!(
         field(&world, &progs, 1, "netname"),
-        QcValue::String(Vec::new())
+        QcValue::String(b"player".to_vec())
     );
     send(&mut world, "spawn 1 0");
     assert_eq!(
@@ -621,4 +630,72 @@ fn a_client_signs_on() {
     assert_eq!(float(&global(&world, &progs, "seen_parm")), 7.0);
     assert_eq!(entity(&global(&world, &progs, "put")), 1);
     assert!(world.is_spawned(id));
+}
+
+// spec QW-7.1: each later level's spawncount is one more, and realtime and SV_Physics's old_time
+// go on from the level before
+#[test]
+fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source("", ""));
+    let progs = read(&bytes);
+    let mut first = settled(&progs, &bsp);
+    frames(&mut first, &progs, 3);
+    let waited = 0.02;
+    first.frame(&progs, waited).unwrap();
+    let mut world = World::load(
+        &progs,
+        "room",
+        &bsp,
+        Rc::new(|_: &str| None),
+        LoadOptions {
+            host: Some(first.host_state()),
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    world.settle(&progs).unwrap();
+    assert_eq!(float(&global(&world, &progs, "frametime")), 0.0);
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        float(&global(&world, &progs, "frametime")),
+        (f64::from(waited as f32) + TIC) as f32
+    );
+    let id = ClientId::new(0).unwrap();
+    for text in ["connect \"player\"", "spawn 1 0"] {
+        world.client_command(id, text);
+        world.frame(&progs, TIC).unwrap();
+    }
+    assert_eq!(
+        field(&world, &progs, 1, "netname"),
+        QcValue::String(Vec::new())
+    );
+    world.client_command(id, "spawn 2 0");
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        field(&world, &progs, 1, "netname"),
+        QcValue::String(b"player".to_vec())
+    );
+}
+
+// spec QW-6.8: a move whose thinks run LIMIT_RUNAWAY times fails with a fatal error
+#[test]
+fn a_think_that_never_ends_fails_the_frame() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "local entity d; d = spawn(); d.think = d_think; d.nextthink = 1;",
+        "void() d_think = { self.nextthink = time; };",
+    ));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    frames(&mut world, &progs, 2);
+    let Err(WorldError::Frame(error)) = world.frame(&progs, TIC) else {
+        panic!("the third frame runs the physics");
+    };
+    assert_eq!(
+        error.message(),
+        "SV_RunThink: more than 100000 thinks in one move"
+    );
 }

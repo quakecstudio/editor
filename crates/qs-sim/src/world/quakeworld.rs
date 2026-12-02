@@ -9,8 +9,9 @@
 //! QW-8): the server runs its physics on its own clock, then reads each client's packet, its
 //! string commands first.
 
-use qc_progs::Progs;
+use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
+use qc_vm::convert::double_to_float;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
@@ -18,13 +19,10 @@ use crate::clients::{ClientId, NUM_SPAWN_PARMS, SlotKind};
 use crate::host_commands::{atoi, tokenize};
 use crate::settings::Setting;
 
-/// `SV_Spawn_f`'s `n`, the first client whose details it sends, past which it starts over:
-/// `if ( n < 0 || n > MAX_CLIENTS )` (QW-8.2).
-const LAST_CLIENT_START: i32 = 32;
-
 impl World {
-    /// QuakeWorld's `SV_Frame` (QW-5.1): `rand ()`, the clocks moved on and the physics run
-    /// unless paused, then each client's packet in slot order and the console's buffer.
+    /// QuakeWorld's `SV_Frame` (QW-5.1): `rand ()`, the clocks moved on by the frame's time as a
+    /// float and the physics run unless paused, then each client's packet in slot order, the
+    /// console's buffer, and the datagrams emptied as `SV_SendClientMessages` sends them.
     pub(super) fn frame_quakeworld(
         &mut self,
         progs: &Progs<'_>,
@@ -36,8 +34,10 @@ impl World {
             debugger.begin_frame();
         }
         if !self.builtins.paused {
-            self.builtins.quakeworld.realtime += frametime;
-            self.builtins.mock.engine_mut().clock += frametime;
+            // `void SV_Frame (float time)`: `realtime += time; sv.time += time;`.
+            let time = f64::from(double_to_float(frametime));
+            self.builtins.quakeworld.realtime += time;
+            self.builtins.mock.engine_mut().clock += time;
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .physics_quakeworld()
                 .map_err(WorldError::Frame)?;
@@ -48,6 +48,14 @@ impl World {
         }
         // SV_GetConsoleCommands and Cbuf_Execute.
         self.execute_console(progs);
+        // SV_SendClientMessages: `SZ_Clear (&sv.reliable_datagram); SZ_Clear (&sv.datagram);`,
+        // the mock's counts of them with them (NET-5.1).
+        let messages = &mut self.builtins.messages;
+        messages.datagram.clear();
+        messages.reliable_datagram.clear();
+        let buffers = &mut self.builtins.mock.engine_mut().buffers;
+        buffers.unreliable = 0;
+        buffers.reliable = 0;
         Ok(())
     }
 
@@ -132,10 +140,11 @@ impl World {
         // A spawn for another level starts the client over, `SV_New_f`, and so does a client
         // start past the last.
         let arg = |n: usize| argv.get(n).map_or(0, |word| atoi(word));
-        let start = arg(2);
-        if arg(1) != self.builtins.quakeworld.spawncount
-            || !(0..=LAST_CLIENT_START).contains(&start)
-        {
+        // `n`, the first client whose details it sends: `if ( n < 0 || n > MAX_CLIENTS )`.
+        let start = usize::try_from(arg(2))
+            .ok()
+            .filter(|&n| n <= QW_LIMIT_MAX_CLIENTS);
+        if arg(1) != self.builtins.quakeworld.spawncount || start.is_none() {
             return Ok(());
         }
         let Some(name) = self

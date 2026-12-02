@@ -11,7 +11,7 @@ use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{ErrorKind, RunError};
+use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{
@@ -234,9 +234,10 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1). QuakeWorld's thinks again
-    /// while its next think still falls in the frame (QW-6.1).
+    /// while its next think still falls in the frame (QW-6.1), up to [`LIMIT_RUNAWAY`] thinks,
+    /// past which the move fails where id's server would loop forever (QW-6.8).
     pub(crate) fn run_think(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
-        loop {
+        for _ in 0..LIMIT_RUNAWAY {
             if !self.think_once(ent, frametime)? {
                 return Ok(true);
             }
@@ -247,6 +248,9 @@ impl SimCall<'_, '_, '_> {
                 return Ok(true);
             }
         }
+        Err(self.context.run_error(ErrorKind::Fatal {
+            message: format!("SV_RunThink: more than {LIMIT_RUNAWAY} thinks in one move"),
+        }))
     }
 
     /// One think of `SV_RunThink`, when one is due this frame: whether it ran (PHYS-2.1).

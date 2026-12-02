@@ -48,6 +48,19 @@ pub(crate) struct MoveVars {
     pub(crate) gravity: f32,
 }
 
+impl QuakeWorldServer {
+    /// The server as `SV_SpawnServer` starts a level on it (QW-7.1): `svs.spawncount++`, with
+    /// `realtime` and `SV_Physics`'s `old_time` going on, and `movevars` set again once the
+    /// entities spawn (QW-7.3).
+    pub(crate) fn next_level(self) -> Self {
+        Self {
+            spawncount: self.spawncount.wrapping_add(1),
+            movevars: MoveVars::default(),
+            ..self
+        }
+    }
+}
+
 impl SimCall<'_, '_, '_> {
     /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns.
     pub(crate) fn set_move_vars(&mut self) {

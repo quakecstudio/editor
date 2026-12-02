@@ -16,7 +16,7 @@ use qc_builtins::mock::EngineProfile;
 use std::rc::Rc;
 
 use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache};
-use qc_builtins::{MockBuiltins, MockEngine};
+use qc_builtins::{INLINE_MODEL_PREFIX, MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs};
@@ -683,7 +683,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// `setmodel`'s link (WORLD-8.1): Quake's links the edict, QuakeWorld's only when the model
     /// is inline, `*n` (QW-3.6).
     fn link_set_model(&mut self, ent: usize) -> Result<(), RunError> {
-        let inline = self.string_text(self.entity_raw(ent, "model")).first() == Some(&b'*');
+        let inline =
+            self.string_text(self.entity_raw(ent, "model")).first() == Some(&INLINE_MODEL_PREFIX);
         match self.game() {
             Game::QuakeWorld if !inline => Ok(()),
             Game::Quake | Game::QuakeWorld => self.link(ent, false),

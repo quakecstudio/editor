@@ -2130,7 +2130,7 @@ Items that left the root (5): `const qs_settings::DEFAULT_LOG_FILTER`, `fn qs_se
 | `const qs_sim::spawn::EDICT_SPAWNFLAG_NOT_EASY` | none | kept public: the engine model the preview host runs (SIM-* |
 | `const qs_sim::spawn::EDICT_SPAWNFLAG_NOT_HARD` | none | kept public: the engine model the preview host runs (SIM-* |
 | `const qs_sim::spawn::EDICT_SPAWNFLAG_NOT_MEDIUM` | none | kept public: the engine model the preview host runs (SIM-* |
-| `const qs_sim::spawn::SPAWNFLAGS_SLOT` | `qs-differential` | kept public: used by `qs-differential` |
+| `enum qs_sim::spawn::Inhibit` | `qs-differential`, `qs-map-gen` | kept public: used by `qs-differential`, `qs-map-gen` |
 | `enum qs_sim::collision::CollisionError` | none | kept public: the engine model the preview host runs (SIM-* |
 | `enum qs_sim::collision::Solid` | `qc-edict`, `qs-differential`, `qc-builtins` | kept public: used by `qc-edict`, `qs-differential`, `qc-builtins` |
 | `enum qs_sim::collision::area::MoveKind` | none | kept public: the engine model the preview host runs (SIM-* |
@@ -2195,7 +2195,6 @@ Items that left the root (5): `const qs_settings::DEFAULT_LOG_FILTER`, `fn qs_se
 | `fn qs_sim::spawn::SpawnHost::spawnflags` | none | kept public: the engine model the preview host runs (SIM-* |
 | `fn qs_sim::spawn::c_atof` | `qs-differential`, `qs-map` | kept public: used by `qs-differential`, `qs-map` |
 | `fn qs_sim::spawn::c_atoi` | `qc-lexer`, `qs-map` | kept public: used by `qc-lexer`, `qs-map` |
-| `fn qs_sim::spawn::inhibited` | `qs-differential`, `xtask` | kept public: used by `qs-differential`, `xtask` |
 | `fn qs_sim::spawn::load_from_file` | `qs-differential` | kept public: used by `qs-differential` |
 | `fn qs_sim::world::World::connect` | `qs-render` | kept public: used by `qs-render` |
 | `fn qs_sim::world::World::entities` | `qs-vfs`, `qs-bsp`, `qs-render`, `qs-tests`, `fuzz` | kept public: used by `qs-vfs`, `qs-bsp`, `qs-render`, `qs-tests`, `fuzz` |

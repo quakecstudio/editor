@@ -17,7 +17,6 @@ use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Game, Progs};
 use qc_types::{DefType, Slot};
 
-use qc_edict::system::SystemDefs;
 use qs_sim::spawn::{EdictPlace, FieldDef, SpawnError, SpawnHost};
 use qs_sim::{FieldOffset, GlobalOffset};
 
@@ -100,7 +99,7 @@ impl SpawnHost for Spawner<'_, '_, '_> {
     }
 
     fn spawnflags(&self, edict: EdictNumber) -> f32 {
-        SystemDefs::QUAKE
+        self.defs()
             .field_by_name("spawnflags")
             .map_or(0.0, |var| self.host.field(edict.index(), var.slot).as_f32())
     }

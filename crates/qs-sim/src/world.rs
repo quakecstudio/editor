@@ -45,6 +45,7 @@ use crate::messages::{ClientMessages, GameKind};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
+use crate::physics::quakeworld::QuakeWorldServer;
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
@@ -259,6 +260,8 @@ pub struct HostState {
     aliases: Vec<(String, String)>,
     /// `sv_protocol` (NET-6.11).
     protocol: ProtocolVersion,
+    /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
+    quakeworld: QuakeWorldServer,
 }
 
 /// The stages of a client's entry, `CL_SignonReply`'s answers and the server's commands for
@@ -460,6 +463,7 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
+        let quakeworld = options.host.as_ref().map_or_default(|h| h.quakeworld);
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
             .host
@@ -595,9 +599,9 @@ impl World {
         // EDICT-11.4: `deathmatch` and `coop` from the settings (DIFF-3.4).
         world.set_global("deathmatch", Slot::from_f32(deathmatch));
         world.set_global("coop", Slot::from_f32(coop));
-        // QW-7.1: `svs.spawncount++`, from 0 on a new server.
+        // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
-            world.builtins.quakeworld.spawncount = 1;
+            world.builtins.quakeworld = quakeworld.next_level();
         }
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
@@ -888,6 +892,7 @@ impl World {
             buffer: engine.command_buffer.clone(),
             aliases: self.aliases.clone(),
             protocol: self.protocol,
+            quakeworld: self.builtins.quakeworld,
         }
     }
 
