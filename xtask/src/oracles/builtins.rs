@@ -1831,9 +1831,7 @@ fn oracle(oracles: &Oracles, dir: &Path, case: &Case) -> Result<Outcome, String>
         return Ok(Outcome::Accepted);
     }
     // PROGS-15.8: these programs have none of id's system definitions.
-    let options = ReadOptions {
-        check_header_crc: false,
-    };
+    let options = ReadOptions::UNCHECKED;
     match Progs::read_with(&bytes, options) {
         Ok(read) => bound(&read, case)
             .ok_or_else(|| format!("{}: no function f in {}", show(case), progs.display())),

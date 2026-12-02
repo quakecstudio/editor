@@ -3,6 +3,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/progdefs.q1, globalvars_t, entvars_t
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/progdefs.h, globalvars_t, entvars_t
 
 //! The system globals and fields the engine and QuakeC share at fixed slots.
 //!
@@ -12,6 +13,7 @@
 //! by slot and by name over the fixed tables, for tools and the simulation; the engine's own
 //! access is by slot (EDICT-2.3, EDICT-3.2).
 
+use qc_progs::Game;
 use qc_types::Etype;
 use std::fmt::Write as _;
 
@@ -247,68 +249,254 @@ system_vars! {
     Noise3 = ("noise3", 104, String),
 }
 
-/// The system global at slot `slot`, if one starts there.
-///
-/// Implements EDICT-2.1: lookup over [`SYSTEM_GLOBALS`] by the slot a value starts at. A slot
-/// inside a vector global (`v_forward_y`, slot 60) names none, since no system global starts
-/// there.
-#[must_use]
-#[cfg(test)]
-pub(crate) fn global_at_slot(slot: usize) -> Option<&'static SysVar> {
-    SYSTEM_GLOBALS.iter().find(|var| var.slot == slot)
+system_vars! {
+    /// QuakeWorld's 62 system globals, slots 28 to 89, in slot order.
+    ///
+    /// Implements QW-1.3, from `globalvars_t` in `QW/server/progdefs.h`: Quake's less
+    /// `deathmatch`, `coop` and `teamplay`, with `newmis` after `frametime`.
+    QW_SYSTEM_GLOBALS;
+    /// One QuakeWorld system global; its row of [`QW_SYSTEM_GLOBALS`] is [`QwSysGlobal::var`].
+    QwSysGlobal;
+    SelfEntity = ("self", 28, Entity),
+    Other = ("other", 29, Entity),
+    World = ("world", 30, Entity),
+    Time = ("time", 31, Float),
+    Frametime = ("frametime", 32, Float),
+    Newmis = ("newmis", 33, Entity),
+    ForceRetouch = ("force_retouch", 34, Float),
+    Mapname = ("mapname", 35, String),
+    Serverflags = ("serverflags", 36, Float),
+    TotalSecrets = ("total_secrets", 37, Float),
+    TotalMonsters = ("total_monsters", 38, Float),
+    FoundSecrets = ("found_secrets", 39, Float),
+    KilledMonsters = ("killed_monsters", 40, Float),
+    Parm1 = ("parm1", 41, Float),
+    Parm2 = ("parm2", 42, Float),
+    Parm3 = ("parm3", 43, Float),
+    Parm4 = ("parm4", 44, Float),
+    Parm5 = ("parm5", 45, Float),
+    Parm6 = ("parm6", 46, Float),
+    Parm7 = ("parm7", 47, Float),
+    Parm8 = ("parm8", 48, Float),
+    Parm9 = ("parm9", 49, Float),
+    Parm10 = ("parm10", 50, Float),
+    Parm11 = ("parm11", 51, Float),
+    Parm12 = ("parm12", 52, Float),
+    Parm13 = ("parm13", 53, Float),
+    Parm14 = ("parm14", 54, Float),
+    Parm15 = ("parm15", 55, Float),
+    Parm16 = ("parm16", 56, Float),
+    VForward = ("v_forward", 57, Vector),
+    VUp = ("v_up", 60, Vector),
+    VRight = ("v_right", 63, Vector),
+    TraceAllsolid = ("trace_allsolid", 66, Float),
+    TraceStartsolid = ("trace_startsolid", 67, Float),
+    TraceFraction = ("trace_fraction", 68, Float),
+    TraceEndpos = ("trace_endpos", 69, Vector),
+    TracePlaneNormal = ("trace_plane_normal", 72, Vector),
+    TracePlaneDist = ("trace_plane_dist", 75, Float),
+    TraceEnt = ("trace_ent", 76, Entity),
+    TraceInopen = ("trace_inopen", 77, Float),
+    TraceInwater = ("trace_inwater", 78, Float),
+    MsgEntity = ("msg_entity", 79, Entity),
+    Main = ("main", 80, Function),
+    Startframe = ("StartFrame", 81, Function),
+    Playerprethink = ("PlayerPreThink", 82, Function),
+    Playerpostthink = ("PlayerPostThink", 83, Function),
+    Clientkill = ("ClientKill", 84, Function),
+    Clientconnect = ("ClientConnect", 85, Function),
+    Putclientinserver = ("PutClientInServer", 86, Function),
+    Clientdisconnect = ("ClientDisconnect", 87, Function),
+    Setnewparms = ("SetNewParms", 88, Function),
+    Setchangeparms = ("SetChangeParms", 89, Function),
 }
 
-/// The system field at slot `slot`, if one starts there.
-///
-/// Implements EDICT-3.1: lookup over [`SYSTEM_FIELDS`] by the slot a value starts at. A slot
-/// inside a vector field (`origin_y`, slot 11) names none.
-#[must_use]
-#[cfg(test)]
-pub(crate) fn field_at_slot(slot: usize) -> Option<&'static SysVar> {
-    SYSTEM_FIELDS.iter().find(|var| var.slot == slot)
+system_vars! {
+    /// QuakeWorld's 102 system fields, slots 0 to 101, in slot order.
+    ///
+    /// Implements QW-1.4, from `entvars_t` in `QW/server/progdefs.h`: Quake's less
+    /// `punchangle` and `idealpitch`, with `lastruntime` after `ltime`.
+    QW_SYSTEM_FIELDS;
+    /// One QuakeWorld system field; its row of [`QW_SYSTEM_FIELDS`] is [`QwSysField::var`].
+    QwSysField;
+    Modelindex = ("modelindex", 0, Float),
+    Absmin = ("absmin", 1, Vector),
+    Absmax = ("absmax", 4, Vector),
+    Ltime = ("ltime", 7, Float),
+    Lastruntime = ("lastruntime", 8, Float),
+    Movetype = ("movetype", 9, Float),
+    Solid = ("solid", 10, Float),
+    Origin = ("origin", 11, Vector),
+    Oldorigin = ("oldorigin", 14, Vector),
+    Velocity = ("velocity", 17, Vector),
+    Angles = ("angles", 20, Vector),
+    Avelocity = ("avelocity", 23, Vector),
+    Classname = ("classname", 26, String),
+    Model = ("model", 27, String),
+    Frame = ("frame", 28, Float),
+    Skin = ("skin", 29, Float),
+    Effects = ("effects", 30, Float),
+    Mins = ("mins", 31, Vector),
+    Maxs = ("maxs", 34, Vector),
+    Size = ("size", 37, Vector),
+    Touch = ("touch", 40, Function),
+    Use = ("use", 41, Function),
+    Think = ("think", 42, Function),
+    Blocked = ("blocked", 43, Function),
+    Nextthink = ("nextthink", 44, Float),
+    Groundentity = ("groundentity", 45, Entity),
+    Health = ("health", 46, Float),
+    Frags = ("frags", 47, Float),
+    Weapon = ("weapon", 48, Float),
+    Weaponmodel = ("weaponmodel", 49, String),
+    Weaponframe = ("weaponframe", 50, Float),
+    Currentammo = ("currentammo", 51, Float),
+    AmmoShells = ("ammo_shells", 52, Float),
+    AmmoNails = ("ammo_nails", 53, Float),
+    AmmoRockets = ("ammo_rockets", 54, Float),
+    AmmoCells = ("ammo_cells", 55, Float),
+    Items = ("items", 56, Float),
+    Takedamage = ("takedamage", 57, Float),
+    Chain = ("chain", 58, Entity),
+    Deadflag = ("deadflag", 59, Float),
+    ViewOfs = ("view_ofs", 60, Vector),
+    Button0 = ("button0", 63, Float),
+    Button1 = ("button1", 64, Float),
+    Button2 = ("button2", 65, Float),
+    Impulse = ("impulse", 66, Float),
+    Fixangle = ("fixangle", 67, Float),
+    VAngle = ("v_angle", 68, Vector),
+    Netname = ("netname", 71, String),
+    Enemy = ("enemy", 72, Entity),
+    Flags = ("flags", 73, Float),
+    Colormap = ("colormap", 74, Float),
+    Team = ("team", 75, Float),
+    MaxHealth = ("max_health", 76, Float),
+    TeleportTime = ("teleport_time", 77, Float),
+    Armortype = ("armortype", 78, Float),
+    Armorvalue = ("armorvalue", 79, Float),
+    Waterlevel = ("waterlevel", 80, Float),
+    Watertype = ("watertype", 81, Float),
+    IdealYaw = ("ideal_yaw", 82, Float),
+    YawSpeed = ("yaw_speed", 83, Float),
+    Aiment = ("aiment", 84, Entity),
+    Goalentity = ("goalentity", 85, Entity),
+    Spawnflags = ("spawnflags", 86, Float),
+    Target = ("target", 87, String),
+    Targetname = ("targetname", 88, String),
+    DmgTake = ("dmg_take", 89, Float),
+    DmgSave = ("dmg_save", 90, Float),
+    DmgInflictor = ("dmg_inflictor", 91, Entity),
+    Owner = ("owner", 92, Entity),
+    Movedir = ("movedir", 93, Vector),
+    Message = ("message", 96, String),
+    Sounds = ("sounds", 97, Float),
+    Noise = ("noise", 98, String),
+    Noise1 = ("noise1", 99, String),
+    Noise2 = ("noise2", 100, String),
+    Noise3 = ("noise3", 101, String),
 }
 
-/// The system global named `name`, if one is.
-///
-/// Implements EDICT-2.1. The engine never does this (EDICT-2.3); it is for tools over the
-/// fixed table.
-#[must_use]
-pub fn global_by_name(name: &str) -> Option<&'static SysVar> {
-    SYSTEM_GLOBALS.iter().find(|var| var.name == name)
+/// A game's system globals and fields, the slots its engine and QuakeC share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemDefs {
+    globals: &'static [SysVar],
+    fields: &'static [SysVar],
 }
 
-/// The system field named `name`, if one is.
-///
-/// Implements EDICT-3.1. The engine never does this (EDICT-3.2); it is for tools over the
-/// fixed table.
-#[must_use]
-pub fn field_by_name(name: &str) -> Option<&'static SysVar> {
-    SYSTEM_FIELDS.iter().find(|var| var.name == name)
-}
-
-/// The QuakeC that declares the system globals and fields as id's `defs.qc` does: each global
-/// of [`SYSTEM_GLOBALS`], then `void end_sys_globals;`, then each field of [`SYSTEM_FIELDS`],
-/// then `void end_sys_fields;`, in slot order, so a program that starts with it lays them out
-/// at their slots (EDICT-2.1, EDICT-3.1). For tools and tests that build a program the engine
-/// accepts; it declares no function bodies.
-#[must_use]
-pub fn defs_source() -> String {
-    let type_name = |etype: Etype| match etype {
-        Etype::Float => "float",
-        Etype::Vector => "vector",
-        Etype::String => "string",
-        Etype::Entity => "entity",
-        Etype::Function => "void()",
-        Etype::Void | Etype::Field | Etype::Pointer => "void",
+impl SystemDefs {
+    /// Quake's, from `WinQuake/progdefs.q1` (EDICT-2.1, EDICT-3.1).
+    pub const QUAKE: Self = Self {
+        globals: SYSTEM_GLOBALS,
+        fields: SYSTEM_FIELDS,
     };
-    let mut text = String::new();
-    for var in SYSTEM_GLOBALS {
-        _ = writeln!(text, "{} {};", type_name(var.etype), var.name);
+
+    /// QuakeWorld's, from `QW/server/progdefs.h` (QW-1.3, QW-1.4).
+    pub const QUAKE_WORLD: Self = Self {
+        globals: QW_SYSTEM_GLOBALS,
+        fields: QW_SYSTEM_FIELDS,
+    };
+
+    /// The system definitions `game`'s header CRC stands for.
+    #[must_use]
+    pub const fn of(game: Game) -> Self {
+        match game {
+            Game::Quake => Self::QUAKE,
+            Game::QuakeWorld => Self::QUAKE_WORLD,
+        }
     }
-    text.push_str("void end_sys_globals;\n");
-    for var in SYSTEM_FIELDS {
-        _ = writeln!(text, ".{} {};", type_name(var.etype), var.name);
+
+    /// The system globals in slot order.
+    #[must_use]
+    pub const fn globals(self) -> &'static [SysVar] {
+        self.globals
     }
-    text.push_str("void end_sys_fields;\n");
-    text
+
+    /// The system fields in slot order.
+    #[must_use]
+    pub const fn fields(self) -> &'static [SysVar] {
+        self.fields
+    }
+
+    /// The system global at slot `slot`, if one starts there.
+    ///
+    /// A slot inside a vector global (Quake's `v_forward_y`, slot 60) names none, since no
+    /// system global starts there (EDICT-2.1).
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn global_at_slot(self, slot: usize) -> Option<&'static SysVar> {
+        self.globals.iter().find(|var| var.slot == slot)
+    }
+
+    /// The system field at slot `slot`, if one starts there.
+    ///
+    /// A slot inside a vector field (`origin_y`) names none (EDICT-3.1).
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn field_at_slot(self, slot: usize) -> Option<&'static SysVar> {
+        self.fields.iter().find(|var| var.slot == slot)
+    }
+
+    /// The system global named `name`, if one is.
+    ///
+    /// The engine never does this (EDICT-2.3); it is for tools over the fixed table.
+    #[must_use]
+    pub fn global_by_name(self, name: &str) -> Option<&'static SysVar> {
+        self.globals.iter().find(|var| var.name == name)
+    }
+
+    /// The system field named `name`, if one is.
+    ///
+    /// The engine never does this (EDICT-3.2); it is for tools over the fixed table.
+    #[must_use]
+    pub fn field_by_name(self, name: &str) -> Option<&'static SysVar> {
+        self.fields.iter().find(|var| var.name == name)
+    }
+
+    /// The QuakeC that declares the system globals and fields as id's `defs.qc` does: each
+    /// system global, then `void end_sys_globals;`, then each system field, then
+    /// `void end_sys_fields;`, in slot order, so a program that starts with it lays them out at
+    /// their slots (EDICT-2.1, EDICT-3.1, QW-1.3, QW-1.4). For tools and tests that build a
+    /// program the engine accepts; it declares no function bodies.
+    #[must_use]
+    pub fn defs_source(self) -> String {
+        let type_name = |etype: Etype| match etype {
+            Etype::Float => "float",
+            Etype::Vector => "vector",
+            Etype::String => "string",
+            Etype::Entity => "entity",
+            Etype::Function => "void()",
+            Etype::Void | Etype::Field | Etype::Pointer => "void",
+        };
+        let mut text = String::new();
+        for var in self.globals {
+            _ = writeln!(text, "{} {};", type_name(var.etype), var.name);
+        }
+        text.push_str("void end_sys_globals;\n");
+        for var in self.fields {
+            _ = writeln!(text, ".{} {};", type_name(var.etype), var.name);
+        }
+        text.push_str("void end_sys_fields;\n");
+        text
+    }
 }

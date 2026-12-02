@@ -162,9 +162,7 @@ fn header_follows_the_tables() {
     );
     assert_eq!(written[..3 + 60][60..], [9, 9, 9]);
     assert_eq!(written[written.len() - 5..], [1, 2, 3, 4, 5]);
-    let options = crate::ReadOptions {
-        check_header_crc: false,
-    };
+    let options = crate::ReadOptions::UNCHECKED;
     let reread = Progs::read_with(&written, options).unwrap();
     assert_eq!(reread.globals().get(44), Some(Slot::from_bits(0xDEAD_BEEF)));
     assert_eq!(reread.layout(), file.layout);
@@ -401,7 +399,7 @@ proptest! {
     #[test]
     fn records_read_back_as_written(file in valid_records()) {
         let bytes = write(&file).unwrap();
-        let options = crate::ReadOptions { check_header_crc: false };
+        let options = crate::ReadOptions::UNCHECKED;
         let progs = Progs::read_with(&bytes, options).unwrap();
         let mut reread = progs.to_file();
         prop_assert!(reread.layout.is_some());
@@ -444,7 +442,7 @@ proptest! {
         for (at, value) in flips {
             bytes[at] = value;
         }
-        let options = crate::ReadOptions { check_header_crc: false };
+        let options = crate::ReadOptions::UNCHECKED;
         if let Ok(progs) = Progs::read_with(&bytes, options) {
             let file = progs.to_file();
             let written = write(&file).unwrap();

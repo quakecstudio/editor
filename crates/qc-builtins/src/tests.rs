@@ -1066,7 +1066,7 @@ mod bodies {
     use crate::tokenize::TokenIndex;
     use crate::userinfo::ClientSlot;
     use crate::{MockBuiltins, math};
-    use qc_edict::system::{SYSTEM_GLOBALS, field_by_name, global_by_name};
+    use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
     use qc_edict::{EDICT_SYS_GLOBALS_END, EdictNumber};
     use qc_progs::opcode::Opcode;
     use qc_progs::{Function, Progs, ProgsFile, Statement, write};
@@ -1210,13 +1210,13 @@ mod bodies {
         /// Sets an entity-value system global (`self`, `msg_entity`) to edict `number`.
         fn set_global_entity(&mut self, name: &str, number: i32) {
             let value = self.machine.edicts().edict_num(number).unwrap();
-            let slot = i32::try_from(global_by_name(name).unwrap().slot).unwrap();
+            let slot = i32::try_from(SystemDefs::QUAKE.global_by_name(name).unwrap().slot).unwrap();
             self.machine.set_global(slot, Slot::from(value)).unwrap();
         }
 
         /// Sets a scalar field of edict `number` to a float.
         fn set_field_f(&mut self, number: usize, name: &str, value: f32) {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             self.machine
                 .edicts_mut()
                 .set_field(EdictNumber::new(number), slot, Slot::from_f32(value))
@@ -1225,7 +1225,7 @@ mod bodies {
 
         /// Sets a vector field of edict `number`.
         fn set_field_v(&mut self, number: usize, name: &str, value: [f32; 3]) {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             for (i, c) in value.into_iter().enumerate() {
                 self.machine
                     .edicts_mut()
@@ -1236,7 +1236,7 @@ mod bodies {
 
         /// Reads a scalar field of edict `number` as a float.
         fn field_f(&self, number: usize, name: &str) -> f32 {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             self.machine
                 .edicts()
                 .field(EdictNumber::new(number), slot)
@@ -1246,7 +1246,7 @@ mod bodies {
 
         /// Reads a scalar field of edict `number` as an i32.
         fn field_i(&self, number: usize, name: &str) -> i32 {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             self.machine
                 .edicts()
                 .field(EdictNumber::new(number), slot)
@@ -1256,7 +1256,7 @@ mod bodies {
 
         /// Reads a vector field of edict `number`.
         fn field_v(&self, number: usize, name: &str) -> [f32; 3] {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             [
                 self.machine
                     .edicts()
@@ -1327,13 +1327,13 @@ mod bodies {
 
         /// A scalar system global by name, as a float.
         fn global_f(&self, name: &str) -> f32 {
-            let slot = i32::try_from(global_by_name(name).unwrap().slot).unwrap();
+            let slot = i32::try_from(SystemDefs::QUAKE.global_by_name(name).unwrap().slot).unwrap();
             self.machine.global(slot).unwrap().as_f32()
         }
 
         /// Sets an entity-value system global to raw bits.
         fn set_global_entity_raw(&mut self, name: &str, value: i32) {
-            let slot = i32::try_from(global_by_name(name).unwrap().slot).unwrap();
+            let slot = i32::try_from(SystemDefs::QUAKE.global_by_name(name).unwrap().slot).unwrap();
             self.machine
                 .set_global(slot, Slot::from_i32(value))
                 .unwrap();
@@ -1347,7 +1347,7 @@ mod bodies {
 
         /// A vector system global by name.
         fn sysglobal_v(&self, name: &str) -> [f32; 3] {
-            let slot = i32::try_from(global_by_name(name).unwrap().slot).unwrap();
+            let slot = i32::try_from(SystemDefs::QUAKE.global_by_name(name).unwrap().slot).unwrap();
             [
                 self.machine.global(slot).unwrap().as_f32(),
                 self.machine.global(slot + 1).unwrap().as_f32(),
@@ -1357,7 +1357,7 @@ mod bodies {
 
         /// Sets an integer field of edict `number`.
         fn set_field_i(&mut self, number: usize, name: &str, value: i32) {
-            let slot = field_by_name(name).unwrap().slot;
+            let slot = SystemDefs::QUAKE.field_by_name(name).unwrap().slot;
             self.machine
                 .edicts_mut()
                 .set_field(EdictNumber::new(number), slot, Slot::from_i32(value))
@@ -1430,7 +1430,7 @@ mod bodies {
         f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
         // classname (field slot 28) of edict 2 is "ab".
-        let classname = field_by_name("classname").unwrap().slot;
+        let classname = SystemDefs::QUAKE.field_by_name("classname").unwrap().slot;
         f.machine
             .edicts_mut()
             .set_field(EdictNumber::new(2), classname, Slot::from_i32(offsets[0]))
@@ -1461,7 +1461,7 @@ mod bodies {
         let e2 = f.machine.edicts().edict_num(2).unwrap();
         assert_eq!(f.return_i(), e2.bits());
         let e1 = f.machine.edicts().edict_num(1).unwrap();
-        let chain = field_by_name("chain").unwrap().slot;
+        let chain = SystemDefs::QUAKE.field_by_name("chain").unwrap().slot;
         assert_eq!(
             f.machine
                 .edicts()
@@ -1965,11 +1965,17 @@ mod bodies {
         f.set_parm_f(2, 0.0);
         f.set_parm_i(3, 0); // forent: the world
         f.run_ok(ServerState::Active);
-        let endpos = global_by_name("trace_endpos").unwrap().slot;
+        let endpos = SystemDefs::QUAKE
+            .global_by_name("trace_endpos")
+            .unwrap()
+            .slot;
         let slot = i32::try_from(endpos).unwrap();
         assert_eq!(f.machine.global(slot).unwrap().as_f32(), 4.0);
         assert_eq!(f.machine.global(slot + 1).unwrap().as_f32(), 5.0);
-        let frac = global_by_name("trace_fraction").unwrap().slot;
+        let frac = SystemDefs::QUAKE
+            .global_by_name("trace_fraction")
+            .unwrap()
+            .slot;
         assert_eq!(
             f.machine
                 .global(i32::try_from(frac).unwrap())
@@ -3654,7 +3660,7 @@ mod bodies {
         // Only edict 1 is within 100 units; it is the chain head, its chain is the world.
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         assert_eq!(f.return_i(), e1.bits());
-        let chain = field_by_name("chain").unwrap().slot;
+        let chain = SystemDefs::QUAKE.field_by_name("chain").unwrap().slot;
         assert_eq!(
             f.machine
                 .edicts()
@@ -3869,7 +3875,7 @@ mod bodies {
         f.machine
             .set_global3(i32::from(PROGS_OFS_RETURN), [Slot::from_f32(-9.0); 3])
             .unwrap();
-        let v_forward = global_by_name("v_forward").unwrap().slot;
+        let v_forward = SystemDefs::QUAKE.global_by_name("v_forward").unwrap().slot;
         f.machine
             .set_global3(
                 i32::try_from(v_forward).unwrap(),
@@ -4182,7 +4188,7 @@ mod bodies {
         let (strings, offsets) = string_table(&["zzz", "classname_value"]);
         let mut f = Fixture::new(18, 3, strings, 0);
         f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
-        let classname = field_by_name("classname").unwrap().slot;
+        let classname = SystemDefs::QUAKE.field_by_name("classname").unwrap().slot;
         f.machine
             .edicts_mut()
             .set_field(EdictNumber::new(1), classname, Slot::from_i32(offsets[1]))
@@ -4994,7 +5000,7 @@ mod bodies {
     #[test]
     fn find_does_not_examine_edict_at_num_edicts() {
         let mut f = Fixture::new(18, 3, vec![0], 0); // num_edicts starts at 1 (maxclients 0)
-        let classname = field_by_name("classname").unwrap().slot;
+        let classname = SystemDefs::QUAKE.field_by_name("classname").unwrap().slot;
         let world = f.machine.edicts().edict_num(0).unwrap();
         f.set_parm_i(0, world.bits()); // start at the world; loop begins at edict 1
         f.set_parm_i(1, i32::try_from(classname).unwrap());

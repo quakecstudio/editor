@@ -898,9 +898,7 @@ fn progs_with(functions: &[(i32, &str)]) -> Vec<u8> {
 }
 
 fn read(bytes: &[u8]) -> qc_progs::Progs<'_> {
-    let options = qc_progs::ReadOptions {
-        check_header_crc: false,
-    };
+    let options = qc_progs::ReadOptions::UNCHECKED;
     qc_progs::Progs::read_with(bytes, options).unwrap()
 }
 

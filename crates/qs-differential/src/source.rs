@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use qc_edict::system::defs_source;
+use qc_edict::system::SystemDefs;
 
 use crate::calls::Rng;
 
@@ -170,7 +170,7 @@ struct Gen {
 /// The system part of a `defs.qc`: the globals of EDICT-2.1 and the fields of EDICT-3.1, in
 /// slot order, each section closed as id's `defs.qc` closes it, then the builtins.
 fn system_defs() -> String {
-    format!("{}{}", defs_source(), BUILTINS)
+    format!("{}{}", SystemDefs::QUAKE.defs_source(), BUILTINS)
 }
 
 /// The program number `n` of the seed `seed` (DIFF-14.1): the same text for the same pair.

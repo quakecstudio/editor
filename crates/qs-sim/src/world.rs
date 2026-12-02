@@ -23,7 +23,7 @@
 use qc_builtins::MockEngine;
 use qc_builtins::mock::{Cvars, EngineProfile, Rng};
 use qc_edict::EdictNumber;
-use qc_edict::system::{field_by_name, global_by_name};
+use qc_edict::system::SystemDefs;
 use qc_progs::Progs;
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
@@ -1367,7 +1367,9 @@ impl World {
     }
 
     fn set_global(&mut self, name: &str, value: Slot) {
-        if let Some(slot) = global_by_name(name).and_then(|v| i32::try_from(v.slot).ok())
+        if let Some(slot) = SystemDefs::QUAKE
+            .global_by_name(name)
+            .and_then(|v| i32::try_from(v.slot).ok())
             && self.machine.set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.
@@ -1386,7 +1388,9 @@ impl World {
 
 /// The slot of the system field named `name` (EDICT-3.1); 0 for an unknown name.
 fn field_slot(name: &str) -> usize {
-    field_by_name(name).map_or(0, |var| var.slot)
+    SystemDefs::QUAKE
+        .field_by_name(name)
+        .map_or(0, |var| var.slot)
 }
 
 /// `value` as an index when it is a whole number at least 0.

@@ -16,7 +16,9 @@ of `pr_opcodes[]`) and the opcodes each output target has (`fte_target`: `Target
 - **Spec sections:** PROGS-1 to PROGS-15 and PROGS-22 in [`progs.md`](../../docs/spec/progs.md),
   PROGS-19 to PROGS-21 (FTEQCC's version 7), LIMIT-1 in
   [`limits.md`](../../docs/spec/limits.md), and FTEF-23.1 and FTEF-25.1 to FTEF-25.2 (FTEQCC's
-  opcodes and which a target has) in [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md).
+  opcodes and which a target has) in [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md), and QW-1.1 and QW-1.2
+  (QuakeWorld's program file and header CRC, `Game`) in
+  [`quakeworld.md`](../../docs/spec/quakeworld.md).
 - **Not this crate's:** PROGS-4, which is in `qs-bytes`, PROGS-16 to PROGS-18, which are in
   `qc-types`, and PROGS-5 (generating
   the `progdefs.h` CRC), PROGS-6.2 and PROGS-10.3, which belong to the compiler, the server and

@@ -91,9 +91,7 @@ fn a_module_is_written_to_its_output_with_its_line_map() {
     assert!(built[0].problems.is_empty(), "{:?}", built[0].problems);
     let progs = std::fs::read(&output).unwrap();
     // The test project declares no system globals, so its header's CRC is not id's (PROGS-15.8).
-    let options = ReadOptions {
-        check_header_crc: false,
-    };
+    let options = ReadOptions::UNCHECKED;
     let read = Progs::read_with(&progs, options).unwrap();
     assert!(
         read.functions()
@@ -215,13 +213,7 @@ fn a_kex_program_keeps_its_localized_keys() {
     let built = workbench.build().unwrap();
     assert!(built[0].built, "{:?}", built[0].problems);
     let progs = std::fs::read(&built[0].output).unwrap();
-    let read = Progs::read_with(
-        &progs,
-        ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let read = Progs::read_with(&progs, ReadOptions::UNCHECKED).unwrap();
     assert_eq!(read.header().version, 6);
     assert!(
         progs
@@ -325,9 +317,7 @@ fn a_file_a_list_includes_is_compiled() {
         let built = fine.build().unwrap();
         assert!(built[0].built, "{dialect:?}: {:?}", built[0].problems);
         let progs = std::fs::read(&built[0].output).unwrap();
-        let options = ReadOptions {
-            check_header_crc: false,
-        };
+        let options = ReadOptions::UNCHECKED;
         let read = Progs::read_with(&progs, options).unwrap();
         assert!(
             read.functions()

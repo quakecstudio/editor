@@ -132,9 +132,7 @@ pub(crate) fn bytes(compiled: &Compiled) -> Result<Vec<u8>, String> {
 /// length and first differing entry. Empty when the two read the same.
 pub(crate) fn differences(ours: &[u8], theirs: &[u8]) -> Result<Vec<String>, String> {
     // PROGS-15.8: the two are compared whatever their system definitions.
-    let options = ReadOptions {
-        check_header_crc: false,
-    };
+    let options = ReadOptions::UNCHECKED;
     let ours = Progs::read_with(ours, options)
         .map_err(|e| format!("our progs does not load: {e:?}"))?
         .to_file();

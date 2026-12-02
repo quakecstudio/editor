@@ -11,7 +11,7 @@
 )]
 
 use qc_builtins::MockBuiltins;
-use qc_edict::system::global_by_name;
+use qc_edict::system::SystemDefs;
 use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Progs, ProgsFile, Statement, write};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, Slot};
@@ -101,7 +101,7 @@ fn makevectors_writes_system_globals() {
         .execute_program(&progs, ServerState::Active, &mut builtins, &mut observer, 1)
         .unwrap();
 
-    let v_forward = global_by_name("v_forward").unwrap();
+    let v_forward = SystemDefs::QUAKE.global_by_name("v_forward").unwrap();
     let slot = i32::try_from(v_forward.slot).unwrap();
     assert_eq!(
         machine.global(slot).unwrap().as_f32().to_bits(),

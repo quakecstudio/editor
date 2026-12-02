@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use qc_edict::system::global_by_name;
+use qc_edict::system::SystemDefs;
 use qc_trace::{Record, StringValue, Text};
 use qc_types::Etype;
 use qc_vm::trace::Detail;
@@ -93,8 +93,13 @@ fn progs_with_spawns(classname: &'static str, other: &'static str) -> Vec<u8> {
 
 /// The value `self` is set to in each run record whose change set sets it, in order.
 fn self_values(records: &[Record]) -> Vec<u32> {
-    let slot =
-        u32::try_from(global_by_name("self").expect("a system global").slot).expect("a small slot");
+    let slot = u32::try_from(
+        SystemDefs::QUAKE
+            .global_by_name("self")
+            .expect("a system global")
+            .slot,
+    )
+    .expect("a small slot");
     records
         .iter()
         .filter_map(|r| match r {
@@ -355,7 +360,13 @@ fn a_command_runs_the_progs_parser() {
     assert_eq!(output.ended, Ended::Normally);
     let records = &output.trace.records;
     let slot = |name: &str| {
-        u32::try_from(global_by_name(name).expect("a system global").slot).expect("small")
+        u32::try_from(
+            SystemDefs::QUAKE
+                .global_by_name(name)
+                .expect("a system global")
+                .slot,
+        )
+        .expect("small")
     };
     let runs: Vec<_> = records
         .iter()
@@ -595,7 +606,8 @@ fn an_unknown_key_is_ignored() {
 /// builder fills with its index and which a scenario that ends normally never runs (DIFF-3.7).
 fn progs_calling_ftos() -> Vec<u8> {
     let ftos_slot = i16::try_from(
-        global_by_name("SetChangeParms")
+        SystemDefs::QUAKE
+            .global_by_name("SetChangeParms")
             .expect("a system global")
             .slot,
     )

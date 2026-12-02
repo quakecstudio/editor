@@ -113,9 +113,7 @@ fn the_progs_keeps_the_header_crc_the_program_gives() {
     let mut p = Program::new();
     p.crc = 1234;
     let bytes = p.bytes().unwrap();
-    let options = ReadOptions {
-        check_header_crc: false,
-    };
+    let options = ReadOptions::UNCHECKED;
     assert_eq!(
         Progs::read_with(&bytes, options).unwrap().header().crc,
         1234
@@ -180,13 +178,7 @@ fn every_case_builds_a_progs_qc_progs_reads_and_has_a_unique_name() {
             case.name
         );
         let bytes = case.program.bytes().unwrap();
-        Progs::read_with(
-            &bytes,
-            ReadOptions {
-                check_header_crc: false,
-            },
-        )
-        .unwrap();
+        Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
         assert!(!case.checks.is_empty(), "{} checks nothing", case.name);
     }
 }

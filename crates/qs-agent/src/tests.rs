@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_edict::system::{SYSTEM_GLOBALS, defs_source};
+use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
 use qc_project::FsLoader;
 use qc_types::Etype;
 use qs_commands::{Registry, Session};
@@ -78,7 +78,7 @@ fn calls(calls: Vec<(&str, Value)>) -> Reply {
 
 /// The defs a program the VM takes needs, and a body for each function the engine calls.
 fn defs() -> String {
-    let mut text = defs_source();
+    let mut text = SystemDefs::QUAKE.defs_source();
     for var in SYSTEM_GLOBALS
         .iter()
         .filter(|var| var.etype == Etype::Function)

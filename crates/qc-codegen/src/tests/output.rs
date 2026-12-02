@@ -342,9 +342,7 @@ fn every_statement_maps_to_its_source_line() {
         "an empty body's DONE is on the name's line"
     );
     let bytes = qc_progs::write(p).unwrap();
-    let unchecked = qc_progs::ReadOptions {
-        check_header_crc: false,
-    };
+    let unchecked = qc_progs::ReadOptions::UNCHECKED;
     let header = *qc_progs::Progs::read_with(&bytes, unchecked)
         .unwrap()
         .header();

@@ -122,9 +122,7 @@ impl ModFileTexts<'_> {
     /// (MODF-3.3); none when the program does not read.
     pub(crate) fn untested(self, progs: &[u8], path: &Path, manifest: &[u8]) -> Vec<Reported> {
         // Whatever its header CRC: a mod's own system definitions change it (PROGS-15.8).
-        let options = ReadOptions {
-            check_header_crc: false,
-        };
+        let options = ReadOptions::UNCHECKED;
         let Ok(progs) = Progs::read_with(progs, options) else {
             return Vec::new();
         };

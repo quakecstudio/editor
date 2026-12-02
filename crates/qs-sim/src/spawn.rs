@@ -28,7 +28,7 @@ use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::protocol::EntAlpha;
 use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
-use qc_edict::system::global_by_name;
+use qc_edict::system::SystemDefs;
 use qc_types::{Etype, Slot};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
@@ -539,7 +539,8 @@ impl SpawnCounts {
     /// The counters as `host` holds them now, 0 for one it cannot read.
     fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
-            global_by_name(name)
+            SystemDefs::QUAKE
+                .global_by_name(name)
                 .and_then(|var| host.global(GlobalOffset::new(var.slot)))
                 .map_or(0.0, Slot::as_f32)
         };
