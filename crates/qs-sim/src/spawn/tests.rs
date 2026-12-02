@@ -14,14 +14,18 @@
 )]
 
 use qc_edict::EdictNumber;
+use qc_edict::system::SystemDefs;
 
 use crate::offsets::{FieldOffset, GlobalOffset};
 use qc_types::{Etype, Slot};
 
+/// Quake's `spawnflags` field slot (EDICT-3.1), where the recording host keeps the field.
+const SPAWNFLAGS_SLOT: usize = 89;
+
 use super::{
     Deathmatch, EDICT_SPAWNFLAG_NOT_DEATHMATCH, EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD,
-    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, LoadError, Parser, SPAWNFLAGS_SLOT,
-    SpawnError, SpawnHost, Token, c_atof, c_atoi, inhibited, load_from_file,
+    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, LoadError, Parser, SpawnError, SpawnHost,
+    Token, c_atof, c_atoi, inhibited, load_from_file,
 };
 
 /// Collects every token id's `COM_Parse` yields from `data`, up to `End`.
@@ -178,6 +182,10 @@ impl SpawnHost for RecordingHost {
             .find(|(n, _)| *n == name)
             .map(|&(_, index)| index)
     }
+    fn defs(&self) -> SystemDefs {
+        SystemDefs::QUAKE
+    }
+
     fn global(&self, _slot: GlobalOffset) -> Option<Slot> {
         Some(Slot::ZERO)
     }
@@ -189,7 +197,7 @@ impl SpawnHost for RecordingHost {
         self.next_string + 1
     }
     fn spawnflags(&self, _edict: EdictNumber) -> f32 {
-        // Read the spawnflags from the recorded writes (slot SPAWNFLAGS_SLOT).
+        // Read the spawnflags from the recorded writes (Quake's spawnflags slot).
         self.writes
             .iter()
             .rev()

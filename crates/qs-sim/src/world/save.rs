@@ -11,13 +11,12 @@
 
 use crate::offsets::FieldOffset;
 use qc_edict::EdictNumber;
-use qc_edict::system::SystemDefs;
 use qc_progs::{PROGS_DEF_SAVEGLOBAL, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 
 use qc_vm::ServerState;
 
-use super::{SpawnWatch, Spawner, World, field_slot};
+use super::{SpawnWatch, Spawner, World};
 use crate::builtins::SimCall;
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
 use crate::protocol::EntAlpha;
@@ -423,12 +422,13 @@ impl World {
 
     /// The system field `name` of edict `n`.
     pub(crate) fn field(&self, n: usize, name: &str) -> Slot {
-        self.slot_of(n, FieldOffset::new(field_slot(name)))
+        self.field_slot(name)
+            .map_or(Slot::ZERO, |slot| self.slot_of(n, FieldOffset::new(slot)))
     }
 
     /// The system global `name` as a float, 0 for one the progs does not have.
     fn global_f32(&self, name: &str) -> f32 {
-        SystemDefs::QUAKE
+        self.defs()
             .global_by_name(name)
             .and_then(|var| i32::try_from(var.slot).ok())
             .and_then(|slot| self.machine.global(slot).ok())

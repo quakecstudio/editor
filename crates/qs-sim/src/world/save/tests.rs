@@ -15,7 +15,7 @@ use qc_types::Slot;
 use super::{SaveError, SaveGame, next_block};
 use crate::LoadOptions;
 use crate::protocol::EntAlpha;
-use crate::world::field_slot;
+use crate::world::tests::field_slot;
 use crate::world::tests::{Running, ledge, player_from, player_progs, running_from};
 
 /// A progs whose player keeps a counter across saves, with a saved global and a thing spawned.

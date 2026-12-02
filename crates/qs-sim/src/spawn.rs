@@ -40,9 +40,6 @@ pub const EDICT_SPAWNFLAG_NOT_HARD: i32 = 1024;
 /// `SPAWNFLAG_NOT_DEATHMATCH` (EDICT-8.4), id's `WinQuake/server.h`.
 pub const EDICT_SPAWNFLAG_NOT_DEATHMATCH: i32 = 2048;
 
-/// The `spawnflags` field slot (EDICT-3.1), read by the inhibition test (EDICT-8.4).
-pub const SPAWNFLAGS_SLOT: usize = 89;
-
 /// One token id's `COM_Parse` yields (EDICT-8.8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
@@ -352,6 +349,9 @@ pub trait SpawnHost {
     /// The global at slot `slot`, for the `field` key type (EDICT-8.2). `None` out of range.
     fn global(&self, slot: GlobalOffset) -> Option<Slot>;
 
+    /// The system definitions of the progs' game, where its system globals are (QW-1.5).
+    fn defs(&self) -> SystemDefs;
+
     /// Writes field slot `field` of edict `edict` (EDICT-8.2).
     fn set_field(&mut self, edict: EdictNumber, field: FieldOffset, value: Slot);
 
@@ -539,7 +539,7 @@ impl SpawnCounts {
     /// The counters as `host` holds them now, 0 for one it cannot read.
     fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
-            SystemDefs::QUAKE
+            host.defs()
                 .global_by_name(name)
                 .and_then(|var| host.global(GlobalOffset::new(var.slot)))
                 .map_or(0.0, Slot::as_f32)

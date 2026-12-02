@@ -32,7 +32,8 @@ use qs_bsp::Bsp;
 use qs_vfs::Registration;
 use std::collections::BTreeMap;
 
-use crate::builtins::{ModelFiles, SimBuiltins, SimCall};
+use crate::ZERO;
+use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
 use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
 use crate::debug::Debugger;
@@ -50,8 +51,7 @@ use crate::settings::{ARCHIVED, CLIENT_SETTINGS, SERVER_SETTINGS};
 use qc_builtins::localization::Localization;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, LoadError, Parser, SPAWNFLAGS_SLOT, SpawnError,
-    SpawnHost, Token,
+    self, Deathmatch, EdictPlace, FieldDef, LoadError, Parser, SpawnError, SpawnHost, Token,
 };
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
@@ -572,14 +572,10 @@ impl World {
         let entities = bsp.entities();
         // EDICT-4.1: the world's fields.
         let model = world.make_string(format!("maps/{map}.bsp").into_bytes());
-        world.set_field(0, field_slot("model"), Slot::from_i32(model));
-        world.set_field(0, field_slot("modelindex"), Slot::from_f32(1.0));
-        world.set_field(0, field_slot("solid"), Slot::from_f32(SOLID_BSP));
-        world.set_field(
-            0,
-            field_slot("movetype"),
-            Slot::from_f32(MoveType::Push.to_float()),
-        );
+        world.set_system_field(0, "model", Slot::from_i32(model));
+        world.set_system_field(0, "modelindex", Slot::from_f32(1.0));
+        world.set_system_field(0, "solid", Slot::from_f32(SOLID_BSP));
+        world.set_system_field(0, "movetype", Slot::from_f32(MoveType::Push.to_float()));
         // EDICT-11.4: the globals.
         let mapname = world.make_string(map.as_bytes().to_vec());
         world.set_global("mapname", Slot::from_i32(mapname));
@@ -1242,7 +1238,9 @@ impl World {
         }
         let edicts = self.machine.edicts();
         let vector = |name: &str| {
-            let first = field_slot(name);
+            let Some(first) = self.field_slot(name) else {
+                return ZERO;
+            };
             [0, 1, 2].map(|i| {
                 edicts
                     .field(EdictNumber::new(id.edict()), first.saturating_add(i))
@@ -1326,12 +1324,14 @@ impl World {
     pub fn entities(&self) -> Vec<Entity> {
         let edicts = self.machine.edicts();
         let float = |n: usize, field: &str| {
-            edicts
-                .field(EdictNumber::new(n), field_slot(field))
+            self.field_slot(field)
+                .and_then(|slot| edicts.field(EdictNumber::new(n), slot))
                 .map_or(0.0, Slot::as_f32)
         };
         let vector = |n: usize, field: &str| {
-            let first = field_slot(field);
+            let Some(first) = self.field_slot(field) else {
+                return ZERO;
+            };
             [0, 1, 2].map(|i| {
                 edicts
                     .field(EdictNumber::new(n), first.saturating_add(i))
@@ -1378,8 +1378,33 @@ impl World {
             .set_field(EdictNumber::new(edict), field, value);
     }
 
+    /// Sets system field `name` of edict `edict`; a field the progs' game has not is not
+    /// written (QW-1.5).
+    fn set_system_field(&mut self, edict: usize, name: &str, value: Slot) {
+        if let Some(slot) = self.field_slot(name) {
+            self.set_field(edict, slot, value);
+        }
+    }
+
+    /// The system definitions of the progs' game (QW-1.5).
+    pub(crate) fn defs(&self) -> SystemDefs {
+        SystemDefs::of(self.game())
+    }
+
+    /// The game whose progs the world runs (QW-1).
+    #[must_use]
+    pub fn game(&self) -> Game {
+        self.machine.edicts().layout().game()
+    }
+
+    /// The slot of system field `name`, `None` when the progs' game has no such field (QW-1.5).
+    pub(crate) fn field_slot(&self, name: &str) -> Option<usize> {
+        builtins::field_slot(self.defs(), name)
+    }
+
     fn set_global(&mut self, name: &str, value: Slot) {
-        if let Some(slot) = SystemDefs::QUAKE
+        if let Some(slot) = self
+            .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
             && self.machine.set_global(slot, value).is_err()
@@ -1396,13 +1421,6 @@ impl World {
             .and_then(|n| n.checked_mul(size))
             .unwrap_or(0)
     }
-}
-
-/// The slot of the system field named `name` (EDICT-3.1); 0 for an unknown name.
-fn field_slot(name: &str) -> usize {
-    SystemDefs::QUAKE
-        .field_by_name(name)
-        .map_or(0, |var| var.slot)
 }
 
 /// `value` as an index when it is a whole number at least 0.
@@ -1498,10 +1516,13 @@ impl SpawnHost for Spawner<'_, '_> {
 
     fn spawnflags(&self, edict: EdictNumber) -> f32 {
         self.world
-            .machine
-            .edicts()
-            .field(edict, SPAWNFLAGS_SLOT)
+            .field_slot("spawnflags")
+            .and_then(|slot| self.world.machine.edicts().field(edict, slot))
             .map_or(0.0, Slot::as_f32)
+    }
+
+    fn defs(&self) -> SystemDefs {
+        self.world.defs()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), RunError> {
