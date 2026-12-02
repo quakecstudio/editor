@@ -896,7 +896,7 @@ pub(crate) enum Startup {
 pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError) -> String {
     let run = match error {
         WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
-        WorldError::Spawn(LoadError::Spawn(_)) | WorldError::Progs(_) | WorldError::Game(_) => {
+        WorldError::Spawn(LoadError::Spawn(_)) | WorldError::Progs(_) => {
             return error.to_string();
         }
     };

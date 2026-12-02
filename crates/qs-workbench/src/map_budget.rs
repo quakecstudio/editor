@@ -664,7 +664,7 @@ impl WorkbenchError {
                 return Some(MapLimit::Edicts);
             }
             WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
-            WorldError::Spawn(LoadError::Spawn(_)) | WorldError::Progs(_) | WorldError::Game(_) => {
+            WorldError::Spawn(LoadError::Spawn(_)) | WorldError::Progs(_) => {
                 return None;
             }
         };

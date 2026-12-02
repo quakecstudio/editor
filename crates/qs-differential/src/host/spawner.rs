@@ -14,7 +14,7 @@
 //! freed entity is reused at once (EDICT-8.7).
 
 use qc_edict::{Allocation, EdictNumber};
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{DefType, Slot};
 
 use qc_edict::system::SystemDefs;
@@ -105,9 +105,9 @@ impl SpawnHost for Spawner<'_, '_, '_> {
             .map_or(0.0, |var| self.host.field(edict.index(), var.slot).as_f32())
     }
 
-    /// The differential's host is WinQuake's (QW-3.4): Quake's system definitions.
-    fn defs(&self) -> SystemDefs {
-        SystemDefs::QUAKE
+    /// The differential's host is WinQuake's (QW-3.4).
+    fn game(&self) -> Game {
+        Game::Quake
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), qc_vm::RunError> {

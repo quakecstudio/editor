@@ -55,11 +55,7 @@ impl SimCall<'_, '_, '_> {
         // MOVE-1.1
         let mut all_solid = true;
         for (x, y) in corners {
-            let contents = self
-                .sim
-                .collision
-                .point_contents([x, y, mins[2] - 1.0])
-                .map_err(|e| self.error(e))?;
+            let contents = self.point_contents([x, y, mins[2] - 1.0])?;
             if contents != CONTENTS_SOLID {
                 all_solid = false;
                 break;
@@ -113,11 +109,7 @@ impl SimCall<'_, '_, '_> {
                 }
                 let trace = self.trace((origin, mins, maxs, neworg), MoveKind::Normal, ent)?;
                 if is_whole(trace.fraction) {
-                    let contents = self
-                        .sim
-                        .collision
-                        .point_contents(trace.endpos)
-                        .map_err(|e| self.error(e))?;
+                    let contents = self.point_contents(trace.endpos)?;
                     if flags & FL_SWIM != 0 && contents == CONTENTS_EMPTY {
                         // "swim monster left water"
                         return Ok(false);

@@ -43,6 +43,67 @@ pub struct Scenario {
     pub start: Option<Start>,
     /// The steps, in order.
     pub steps: Vec<Step>,
+    /// When each client sends each string command, in place of DIFF-16.7's signon stages and
+    /// the `cmd` lines; `None` for those (QW-8.5).
+    pub schedule: Option<SignonSchedule>,
+}
+
+/// A schedule line's fields: the frame, the client and the command (QW-8.5).
+const SCHEDULE_FIELDS: usize = 3;
+
+/// The string commands QuakeWorld's clients send, each with the server frame that reads it
+/// (QW-8.5): what the QuakeWorld server oracle writes, `<frame> <client> <command>` a line,
+/// the client counted from 1.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignonSchedule {
+    commands: Vec<(usize, ClientId, String)>,
+}
+
+impl SignonSchedule {
+    /// Reads the oracle's schedule `text`.
+    ///
+    /// # Errors
+    ///
+    /// [`ScenarioError`] for a line that is not a frame from 1, a client from 1 to 16 and a
+    /// command.
+    pub fn parse(text: &str) -> Result<Self, ScenarioError> {
+        let mut commands = Vec::new();
+        for (number, line) in text.lines().enumerate() {
+            let error = || ScenarioError {
+                line: number.saturating_add(1),
+                message: "a schedule line is <frame> <client> <command>".to_owned(),
+            };
+            let mut parts = line.splitn(SCHEDULE_FIELDS, ' ');
+            let frame = parts
+                .next()
+                .and_then(|word| word.parse::<usize>().ok())
+                .filter(|&frame| frame >= 1)
+                .ok_or_else(error)?;
+            let client = parts
+                .next()
+                .and_then(|word| word.parse::<usize>().ok())
+                .and_then(|n| ClientId::new(n.checked_sub(1)?))
+                .ok_or_else(error)?;
+            let command = parts.next().filter(|c| !c.is_empty()).ok_or_else(error)?;
+            commands.push((frame, client, command.to_owned()));
+        }
+        Ok(Self { commands })
+    }
+
+    /// The commands `client` sends for server frame `frame`, in order; `connect` names the
+    /// client as the oracle's userinfo does (QW-8.1).
+    fn at(&self, frame: usize, client: ClientId) -> impl Iterator<Item = String> + '_ {
+        self.commands
+            .iter()
+            .filter(move |(at, who, _)| *at == frame && *who == client)
+            .map(move |(_, _, command)| {
+                if command == "connect" {
+                    format!("connect \"{}\"", client.player_name())
+                } else {
+                    command.clone()
+                }
+            })
+    }
 }
 
 /// A player start: an origin and a yaw (SCN-1.4).
@@ -210,6 +271,7 @@ impl Scenario {
             players: 1,
             start: None,
             steps: Vec::new(),
+            schedule: None,
         };
         for (number, line) in text.lines().enumerate() {
             let line = line.trim_end_matches('\r');
@@ -352,7 +414,12 @@ impl Scenario {
                         *cmd = *next;
                     }
                 }
-                Step::Command(client, text) => world.client_command(*client, text),
+                // QW-8.5: a schedule holds the `cmd` lines too, each at the frame it is read.
+                Step::Command(client, text) => {
+                    if self.schedule.is_none() {
+                        world.client_command(*client, text);
+                    }
+                }
                 Step::Console(text) => {
                     world.console(text);
                     world.console("\n");
@@ -375,16 +442,23 @@ impl Scenario {
                         // DIFF-16.1, DIFF-16.7, PHYS-10.7: each client connects in frame 1 and
                         // answers each signon stage in the next frame, as the oracle's do.
                         for (&client, cmd) in clients.iter().zip(&cmds) {
-                            match frame {
-                                1 => world.connect_next_frame(client),
-                                2 => world.client_command(client, "prespawn"),
-                                3 => {
-                                    world.client_command(client, &client.signon_name());
-                                    world.client_command(client, "color 0 0\n");
-                                    world.client_command(client, "spawn ");
+                            match &self.schedule {
+                                Some(schedule) => {
+                                    for text in schedule.at(frame, client) {
+                                        world.client_command(client, &text);
+                                    }
                                 }
-                                ENTERED => world.client_command(client, "begin"),
-                                _ => {}
+                                None => match frame {
+                                    1 => world.connect_next_frame(client),
+                                    2 => world.client_command(client, "prespawn"),
+                                    3 => {
+                                        world.client_command(client, &client.signon_name());
+                                        world.client_command(client, "color 0 0\n");
+                                        world.client_command(client, "spawn ");
+                                    }
+                                    ENTERED => world.client_command(client, "begin"),
+                                    _ => {}
+                                },
                             }
                             world.set_command(client, *cmd);
                         }
@@ -401,6 +475,7 @@ impl Scenario {
                         }
                         // SCN-2.1: the start once the player is in the game.
                         if frame == ENTERED
+                            && self.schedule.is_none()
                             && let Some(start) = self.start
                         {
                             world
@@ -456,10 +531,16 @@ impl ClientId {
     /// The `name` command a local client of a route sends as it enters the game (DIFF-16.7,
     /// NET-7.13): `player` for the first, `player<n>` for client n after it.
     fn signon_name(self) -> String {
+        format!("name \"{}\"\n", self.player_name())
+    }
+
+    /// A route's local client's name: `player` for the first, `player<n>` for client n after
+    /// it (DIFF-16.7, NET-7.13), as the QuakeWorld oracle's clients name themselves too.
+    fn player_name(self) -> String {
         if self == Self::FIRST {
-            "name \"player\"\n".to_owned()
+            "player".to_owned()
         } else {
-            format!("name \"player{}\"\n", self.slot().saturating_add(1))
+            format!("player{}", self.slot().saturating_add(1))
         }
     }
 

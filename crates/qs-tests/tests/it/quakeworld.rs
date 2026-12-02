@@ -11,9 +11,8 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::rc::Rc;
 
-use qc_builtins::{EngineProfile, MockBuiltins, Unimplemented};
+use qc_builtins::{EngineProfile, MockBuiltins, Precache, Unimplemented};
 use qc_codegen::compile_module;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
@@ -21,10 +20,8 @@ use qc_progs::{Def, Game, Progs, ReadError, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
-use qs_bsp::{Bsp, BspLoader};
-use qs_sim::{LoadOptions, World, WorldError};
 
-use crate::play_from_here::map;
+mod server;
 
 /// The progs our compiler writes for `game`'s system definitions, each entry point an empty
 /// function.
@@ -33,12 +30,13 @@ fn defs_progs(game: Game) -> Vec<u8> {
 }
 
 /// The progs our compiler writes for `game`'s system definitions and `source`, each entry point
-/// an empty function.
+/// `source` does not define an empty function.
 fn progs_with(game: Game, source: &str) -> Vec<u8> {
     let defs = SystemDefs::of(game);
     let mut bodies = String::new();
     for var in defs.globals() {
-        if var.etype == Etype::Function {
+        // An entry point the source defines is its own.
+        if var.etype == Etype::Function && !source.contains(&format!("void() {} =", var.name)) {
             _ = writeln!(bodies, "void() {} = {{}};", var.name);
         }
     }
@@ -240,31 +238,6 @@ fn quake_worlds_table_holds_under_every_profile() {
     run_with(Game::QuakeWorld, source, zero).result.unwrap();
 }
 
-// spec QW-3.5: the simulation refuses to make a world from a QuakeWorld progs, naming the game
-#[test]
-fn the_simulation_refuses_a_quake_world_progs() {
-    let compiled = qs_map_bsp::Compiler::default()
-        .compile(&map(), None)
-        .unwrap();
-    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
-    let bytes = defs_progs(Game::QuakeWorld);
-    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let refused = World::load(
-        &progs,
-        "room",
-        &bsp,
-        Rc::new(|_: &str| None),
-        LoadOptions::default(),
-    )
-    .map(drop)
-    .unwrap_err();
-    assert!(
-        matches!(refused, WorldError::Game(Game::QuakeWorld)),
-        "{refused}"
-    );
-    assert!(refused.to_string().contains("QuakeWorld"), "{refused}");
-}
-
 // spec QW-3.3: stof is atof of its string, and logfrag of two non-clients returns having
 // logged nothing
 #[test]
@@ -325,4 +298,79 @@ fn logfrag_checks_its_edicts() {
         .unwrap_err();
     assert_eq!(killed.message(), "invalid entity");
     run_in(Game::QuakeWorld, &source("0, 0")).result.unwrap();
+}
+
+/// Builtins with `progs/x.mdl` and `misc/x.wav` precached.
+fn precached() -> MockBuiltins {
+    let mut builtins = MockBuiltins::default();
+    let engine = builtins.engine_mut();
+    engine.precache(Precache::Model, "progs/x.mdl").unwrap();
+    engine.precache(Precache::Sound, "misc/x.wav").unwrap();
+    builtins
+}
+
+// spec QW-3.6: setmodel of a model that is not inline sets model and modelindex but neither sizes
+// nor links the edict, where Quake's sizes it from the model
+#[test]
+fn quake_worlds_setmodel_sizes_only_inline_models() {
+    let source = "void(entity e, string m) setmodel = #3;\n\
+                  void(entity e, vector min, vector max) setsize = #4;\n\
+                  void() run = { setsize(self, '1 1 1', '2 2 2'); self.origin = '100 0 0';\n\
+                  setmodel(self, \"progs/x.mdl\"); };\n";
+    let qw = run_with(Game::QuakeWorld, source, precached());
+    qw.result.as_ref().unwrap();
+    assert_eq!(qw.field("modelindex", 0).as_f32(), 2.0);
+    assert_eq!(qw.vector("mins"), [1.0; 3]);
+    assert_eq!(qw.vector("size"), [1.0; 3]);
+    assert_eq!(qw.vector("absmin"), [0.0; 3], "not linked again");
+    let quake = run_with(Game::Quake, source, precached());
+    quake.result.as_ref().unwrap();
+    let mins = SystemDefs::QUAKE.field_by_name("mins").unwrap().slot;
+    let quake_mins = quake.machine.edicts().field(quake.edict, mins).unwrap();
+    assert_eq!(quake_mins.as_f32(), -16.0);
+}
+
+// spec QW-3.7: setsize takes backwards bounds, keeping a negative size, where Quake's fails
+#[test]
+fn quake_worlds_setsize_takes_backwards_bounds() {
+    let source = "void(entity e, vector min, vector max) setsize = #4;\n\
+                  void() run = { setsize(self, '4 0 0', '1 0 0'); };\n";
+    let qw = run_in(Game::QuakeWorld, source);
+    qw.result.as_ref().unwrap();
+    assert_eq!(qw.vector("size"), [-3.0, 0.0, 0.0]);
+    let quake = run_in(Game::Quake, source).result.unwrap_err();
+    assert_eq!(quake.message(), "backwards mins/maxs");
+}
+
+// spec QW-3.8: sound takes channels to 15 and fails at 16, where Quake's fails at 8; a sample not
+// precached does nothing before the edict is read; a full datagram does not drop the sound
+#[test]
+fn quake_worlds_sound() {
+    let source = |entity: &str, channel: u32, sample: &str| {
+        format!(
+            "void(entity e, float c, string s, float v, float a) sound = #8;\n\
+             void() run = {{ sound({entity}, {channel}, \"{sample}\", 1, 1); }};\n"
+        )
+    };
+    let qw = |text: &str| run_with(Game::QuakeWorld, text, precached()).result;
+    qw(&source("self", 15, "misc/x.wav")).unwrap();
+    let past = qw(&source("self", 16, "misc/x.wav")).unwrap_err();
+    assert_eq!(past.message(), "SV_StartSound: channel = 16");
+    let quake = run_with(Game::Quake, &source("self", 8, "misc/x.wav"), precached());
+    assert_eq!(
+        quake.result.unwrap_err().message(),
+        "SV_StartSound: channel = 8"
+    );
+    // A float of 1 names no edict.
+    let bad = "void(float e, float c, string s, float v, float a) sound = #8;\n\
+               void() run = { sound(1, 0, \"misc/y.wav\", 1, 1); };\n";
+    qw(bad).unwrap();
+    let mut full = precached();
+    full.engine_mut().buffers.unreliable = usize::MAX;
+    let read = run_with(
+        Game::QuakeWorld,
+        &bad.replace("misc/y.wav", "misc/x.wav"),
+        full,
+    );
+    assert_eq!(read.result.unwrap_err().message(), "invalid entity");
 }

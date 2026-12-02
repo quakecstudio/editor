@@ -19,7 +19,7 @@ use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, Model
 use qc_builtins::{MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
@@ -34,6 +34,7 @@ use crate::debug::{Debugger, Watch};
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
+use crate::physics::quakeworld::QuakeWorldServer;
 use crate::physics::{Sound, dot};
 use crate::protocol::EntAlpha;
 use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
@@ -148,6 +149,8 @@ pub struct SimBuiltins {
     pub(crate) console_out: Vec<u8>,
     /// Whether a saved game was read into the world, `sv.loadgame` (PHYS-10.5).
     pub(crate) loaded: bool,
+    /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
+    pub(crate) quakeworld: QuakeWorldServer,
 }
 
 impl SimBuiltins {
@@ -181,6 +184,7 @@ impl SimBuiltins {
             files,
             console_out: Vec::new(),
             loaded: false,
+            quakeworld: QuakeWorldServer::default(),
         }
     }
 
@@ -303,10 +307,15 @@ impl Builtins for SimBuiltins {
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
-            SETORIGIN | SETMODEL | SETSIZE => {
+            SETORIGIN | SETSIZE => {
                 self.mock.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 SimCall::new(context, self).link(ent, false)
+            }
+            SETMODEL => {
+                self.mock.call(number, context)?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                SimCall::new(context, self).link_set_model(ent)
             }
             // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
             // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
@@ -450,11 +459,7 @@ impl Builtins for SimBuiltins {
             POINTCONTENTS => {
                 let p = Vm::Builtin(context).parm_vector(PARM0);
                 let mut call = SimCall::new(context, self);
-                let contents = call
-                    .sim
-                    .collision
-                    .point_contents(p)
-                    .map_err(|e| call.error(e))?;
+                let contents = call.point_contents(p)?;
                 call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
             }
             _ => self.mock.call(number, context),
@@ -667,7 +672,32 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     /// The system definitions of the progs' game, where its system globals and fields are
     /// (QW-1.5).
     pub(crate) fn defs(&self) -> SystemDefs {
-        SystemDefs::of(self.context.machine_view().edicts().layout().game())
+        SystemDefs::of(self.game())
+    }
+
+    /// The game whose progs runs (QW-1).
+    pub(crate) fn game(&self) -> Game {
+        self.context.machine_view().edicts().layout().game()
+    }
+
+    /// `setmodel`'s link (WORLD-8.1): Quake's links the edict, QuakeWorld's only when the model
+    /// is inline, `*n` (QW-3.6).
+    fn link_set_model(&mut self, ent: usize) -> Result<(), RunError> {
+        let inline = self.string_text(self.entity_raw(ent, "model")).first() == Some(&b'*');
+        match self.game() {
+            Game::QuakeWorld if !inline => Ok(()),
+            Game::Quake | Game::QuakeWorld => self.link(ent, false),
+        }
+    }
+
+    /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
+    /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
+    pub(crate) fn point_contents(&self, p: [f32; 3]) -> Result<i32, RunError> {
+        let contents = match self.game() {
+            Game::Quake => self.sim.collision.point_contents(p),
+            Game::QuakeWorld => self.sim.collision.true_point_contents(p),
+        };
+        contents.map_err(|e| self.error(e))
     }
 
     /// A field's value as an int: a function, a string or an entity value.

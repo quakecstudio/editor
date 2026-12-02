@@ -47,11 +47,12 @@ use crate::physics::MoveType;
 use crate::physics::Sound;
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
-use crate::settings::{ARCHIVED, CLIENT_SETTINGS, SERVER_SETTINGS};
+use crate::settings::{ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
 use qc_builtins::localization::Localization;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, LoadError, Parser, SpawnError, SpawnHost, Token,
+    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError, SpawnHost,
+    Token,
 };
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
@@ -72,8 +73,6 @@ const SETTLE_FRAMETIME: f64 = 0.1;
 pub enum WorldError {
     /// The progs cannot back an edict store.
     Progs(String),
-    /// The progs is for a game whose server the simulation does not run (QW-3.5).
-    Game(Game),
     /// Spawning the map's entities failed (EDICT-8).
     Spawn(LoadError),
     /// A server frame failed (PHYS-1).
@@ -84,10 +83,6 @@ impl core::fmt::Display for WorldError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Progs(message) => write!(f, "the progs cannot run: {message}"),
-            Self::Game(game) => write!(
-                f,
-                "the progs is {game:?}'s, and the simulation runs Quake's server only"
-            ),
             Self::Spawn(LoadError::Spawn(error)) => write!(f, "spawning failed: {error}"),
             Self::Spawn(LoadError::Run(error)) => {
                 write!(f, "a spawn function failed: {}", error.message())
@@ -143,10 +138,8 @@ enum ConsoleHold {
 struct PendingSpawn {
     /// The entity lump's text.
     entities: Vec<u8>,
-    /// The `deathmatch` setting.
-    deathmatch: f32,
-    /// The clamped skill.
-    skill: i32,
+    /// What the spawn frees by the settings (EDICT-8.4, QW-7.2).
+    inhibit: Inhibit,
 }
 
 /// A map's world: the VM with its entities spawned, linked in the world's collision. A clone
@@ -430,9 +423,8 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the progs cannot back an edict store,
-    /// [`WorldError::Game`] when it is not Quake's (QW-3.5), and [`WorldError::Spawn`] when
-    /// spawning fails.
+    /// [`WorldError::Progs`] when the progs cannot back an edict store, and
+    /// [`WorldError::Spawn`] when spawning fails.
     pub fn load(
         progs: &Progs<'_>,
         map: &str,
@@ -451,8 +443,7 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the progs cannot back an edict store, and
-    /// [`WorldError::Game`] when it is not Quake's (QW-3.5).
+    /// [`WorldError::Progs`] when the progs cannot back an edict store.
     pub fn prepare(
         progs: &Progs<'_>,
         map: &str,
@@ -464,9 +455,6 @@ impl World {
         let machine = Machine::with_capacity(progs, maxplayers.get(), options.room.edicts)
             .map_err(|e| WorldError::Progs(e.to_string()))?;
         let game = machine.edicts().layout().game();
-        if game != Game::Quake {
-            return Err(WorldError::Game(game));
-        }
         let submodels = bsp.models.len().saturating_sub(1);
         // MOVE-6.1: the random source starts at state 1, or at a scenario's seed (SCN-1.3).
         let seed = options.seed.unwrap_or(RANDOM_SEED);
@@ -484,9 +472,15 @@ impl World {
                 engine.cvars = host.cvars;
                 engine.command_buffer = host.buffer;
             }
-            // PHYS-12.1: the server's and the host's settings, with id's defaults.
+            // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.4:
+            // QuakeWorld's server's instead of Quake's.
             None => {
-                for (name, value) in SERVER_SETTINGS.iter().chain(&CLIENT_SETTINGS) {
+                engine.cvars = Cvars::of(game);
+                let server: &[(&str, &str)] = match game {
+                    Game::Quake => &SERVER_SETTINGS,
+                    Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
+                };
+                for (name, value) in server.iter().chain(&CLIENT_SETTINGS) {
                     engine.cvars.create(name, value);
                 }
             }
@@ -553,19 +547,31 @@ impl World {
             engine.cvars.create(name, value);
             engine.cvars.set(name, value);
         }
-        // DIFF-3.2: deathmatch is 0 under coop; the skill is `(int)(skill + 0.5)` clamped.
         let setting = |name: &str| engine.cvars.value(name).unwrap_or(0.0);
-        let coop = setting("coop");
-        let deathmatch = if coop == 0.0 {
-            setting("deathmatch")
-        } else {
-            0.0
+        let (inhibit, deathmatch, coop) = match game {
+            // DIFF-3.2: deathmatch is 0 under coop; the skill is `(int)(skill + 0.5)` clamped.
+            Game::Quake => {
+                let coop = setting("coop");
+                let deathmatch = if coop == 0.0 {
+                    setting("deathmatch")
+                } else {
+                    0.0
+                };
+                let skill = spawn::clamp_skill(setting("skill"));
+                engine.cvars.set("skill", &skill.to_string());
+                if coop != 0.0 {
+                    engine.cvars.set("deathmatch", "0");
+                }
+                let deathmatch_on = Deathmatch::from_setting(deathmatch);
+                let inhibit = Inhibit::Quake {
+                    deathmatch: deathmatch_on,
+                    skill,
+                };
+                (inhibit, deathmatch, coop)
+            }
+            // QW-7.1: QuakeWorld's server has no skill or coop and sets no such globals.
+            Game::QuakeWorld => (Inhibit::QuakeWorld, 0.0, 0.0),
         };
-        let skill = spawn::clamp_skill(setting("skill"));
-        engine.cvars.set("skill", &skill.to_string());
-        if coop != 0.0 {
-            engine.cvars.set("deathmatch", "0");
-        }
         // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`.
         let protocol = Protocol::new(world.protocol, Protocol::RMQ.flags());
         world.builtins.messages.set_protocol(protocol);
@@ -589,10 +595,13 @@ impl World {
         // EDICT-11.4: `deathmatch` and `coop` from the settings (DIFF-3.4).
         world.set_global("deathmatch", Slot::from_f32(deathmatch));
         world.set_global("coop", Slot::from_f32(coop));
+        // QW-7.1: `svs.spawncount++`, from 0 on a new server.
+        if game == Game::QuakeWorld {
+            world.builtins.quakeworld.spawncount = 1;
+        }
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
-            deathmatch,
-            skill,
+            inhibit,
         });
         Ok(world)
     }
@@ -612,19 +621,20 @@ impl World {
         if let Some(debugger) = &mut self.builtins.debugger {
             debugger.begin_frame();
         }
+        // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
+        if self.game() == Game::QuakeWorld {
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .prog_start_frame()
+                .map_err(|error| WorldError::Spawn(LoadError::Run(error)))?;
+        }
         let mut spawner = Spawner {
             world: self,
             progs,
             state: ServerState::Loading,
             watch: SpawnWatch::Debugger,
         };
-        let spawned = spawn::load_from_file(
-            &mut spawner,
-            &pending.entities,
-            Deathmatch::from_setting(pending.deathmatch),
-            pending.skill,
-        )
-        .map_err(WorldError::Spawn)?;
+        let spawned = spawn::load_from_file(&mut spawner, &pending.entities, pending.inhibit)
+            .map_err(WorldError::Spawn)?;
         self.map_entities = map_entities::MapEntities::loaded(self, &spawned);
         self.builtins.mock.engine_mut().server_active = true;
         Ok(())
@@ -640,10 +650,19 @@ impl World {
     /// [`WorldError::Frame`] when a settle frame fails, or a model is not precached.
     pub fn settle(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
         let clients = self.builtins.messages.clients.active();
+        let game = self.game();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         for _ in 0..2 {
-            call.physics(SETTLE_FRAMETIME, &clients)
-                .map_err(WorldError::Frame)?;
+            match game {
+                Game::Quake => call.physics(SETTLE_FRAMETIME, &clients),
+                // QW-7.3: QuakeWorld's physics take their time from its clock.
+                Game::QuakeWorld => call.physics_quakeworld(),
+            }
+            .map_err(WorldError::Frame)?;
+        }
+        // QW-7.3: then the level's movement settings.
+        if game == Game::QuakeWorld {
+            call.set_move_vars();
         }
         call.create_baselines().map_err(WorldError::Frame)
     }
@@ -707,6 +726,9 @@ impl World {
     ///
     /// [`WorldError::Frame`] when a function the frame runs fails, or the engine stops.
     pub fn frame(&mut self, progs: &Progs<'_>, frametime: f64) -> Result<(), WorldError> {
+        if self.game() == Game::QuakeWorld {
+            return self.frame_quakeworld(progs, frametime);
+        }
         // MOVE-6.2: `_Host_Frame`'s `rand ();`, "keep the random time dependent".
         let before = self.builtins.mock.engine().rng;
         let _discarded = self.builtins.mock.engine_mut().rng.next_rand();
@@ -1521,8 +1543,8 @@ impl SpawnHost for Spawner<'_, '_> {
             .map_or(0.0, Slot::as_f32)
     }
 
-    fn defs(&self) -> SystemDefs {
-        self.world.defs()
+    fn game(&self) -> Game {
+        self.world.game()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), RunError> {
@@ -1616,6 +1638,7 @@ mod evaluate;
 mod fire;
 mod inspect;
 mod map_entities;
+mod quakeworld;
 mod reload;
 mod save;
 mod state;
