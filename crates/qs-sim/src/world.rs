@@ -24,7 +24,7 @@ use qc_builtins::MockEngine;
 use qc_builtins::mock::{Cvars, EngineProfile, Rng};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
@@ -72,6 +72,8 @@ const SETTLE_FRAMETIME: f64 = 0.1;
 pub enum WorldError {
     /// The progs cannot back an edict store.
     Progs(String),
+    /// The progs is for a game whose server the simulation does not run (QW-3.5).
+    Game(Game),
     /// Spawning the map's entities failed (EDICT-8).
     Spawn(LoadError),
     /// A server frame failed (PHYS-1).
@@ -82,6 +84,10 @@ impl core::fmt::Display for WorldError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Progs(message) => write!(f, "the progs cannot run: {message}"),
+            Self::Game(game) => write!(
+                f,
+                "the progs is {game:?}'s, and the simulation runs Quake's server only"
+            ),
             Self::Spawn(LoadError::Spawn(error)) => write!(f, "spawning failed: {error}"),
             Self::Spawn(LoadError::Run(error)) => {
                 write!(f, "a spawn function failed: {}", error.message())
@@ -424,8 +430,9 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the progs cannot back an edict store, and
-    /// [`WorldError::Spawn`] when spawning fails.
+    /// [`WorldError::Progs`] when the progs cannot back an edict store,
+    /// [`WorldError::Game`] when it is not Quake's (QW-3.5), and [`WorldError::Spawn`] when
+    /// spawning fails.
     pub fn load(
         progs: &Progs<'_>,
         map: &str,
@@ -444,7 +451,8 @@ impl World {
     ///
     /// # Errors
     ///
-    /// [`WorldError::Progs`] when the progs cannot back an edict store.
+    /// [`WorldError::Progs`] when the progs cannot back an edict store, and
+    /// [`WorldError::Game`] when it is not Quake's (QW-3.5).
     pub fn prepare(
         progs: &Progs<'_>,
         map: &str,
@@ -455,6 +463,10 @@ impl World {
         let maxplayers = options.maxplayers;
         let machine = Machine::with_capacity(progs, maxplayers.get(), options.room.edicts)
             .map_err(|e| WorldError::Progs(e.to_string()))?;
+        let game = machine.edicts().layout().game();
+        if game != Game::Quake {
+            return Err(WorldError::Game(game));
+        }
         let submodels = bsp.models.len().saturating_sub(1);
         // MOVE-6.1: the random source starts at state 1, or at a scenario's seed (SCN-1.3).
         let seed = options.seed.unwrap_or(RANDOM_SEED);

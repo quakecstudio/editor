@@ -194,13 +194,13 @@ pub enum EngineProfile {
 
 impl EngineProfile {
     /// The builtin numbers the engine's table has for a progs of `game`, as
-    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): id's table for the game, 79 for Quake
-    /// (LIMIT-5.1) and 83 for QuakeWorld (QW-3.1), or none for vkQuake (BUILTIN-18.1).
+    /// [`qc_vm::Builtins::limit`] gives them (VM-14.7): QuakeWorld's 83 under any profile
+    /// (QW-3.1), and for Quake id's 79 (LIMIT-5.1) or none for vkQuake (BUILTIN-18.1).
     #[must_use]
     pub const fn builtin_limit(self, game: Game) -> Option<u32> {
-        match self {
-            Self::Id => Some(game.num_builtins()),
-            Self::VkQuake => None,
+        match (game, self) {
+            (Game::Quake, Self::Id) | (Game::QuakeWorld, _) => Some(game.num_builtins()),
+            (Game::Quake, Self::VkQuake) => None,
         }
     }
 

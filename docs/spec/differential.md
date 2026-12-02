@@ -884,10 +884,10 @@ up. Implemented by `qs-differential` (`calls` module, `compiler-diff` binary) an
   Dimensions' spawn functions among them, unexecuted.
 - **DIFF-12.26** In the compiler differential the mock engine runs a builtin number its
   profile's dispatch does not implement, within the profile's table (every number under
-  vkQuake's profile, which has no limit; a number below `LIMIT_NUM_BUILTINS` under id's,
-  past which the VM's `BadBuiltin` stands, VM-13.4, BUILTIN-18.1), as a call that does nothing
-  and returns 0, counted
-  among the builtins called (DIFF-12.3), instead of the engine's `PF_Fixme` error
+  vkQuake's profile for Quake, which has no limit; otherwise a number below the game's table,
+  79 for Quake, LIMIT-5.1, and 83 for QuakeWorld, QW-3.1, past which the VM's `BadBuiltin`
+  stands, VM-13.4, BUILTIN-18.1), as a call that does nothing and returns 0, counted among the
+  builtins called (DIFF-12.3), instead of the engine's `PF_Fixme` error
   (BUILTIN-1.2, BUILTIN-18.2): the differential compares two compilers, and a mod's function
   written for another engine's builtins, such as the CSQC drawing of Arcane Dimensions'
   `Hud_Draw*` compiled into its server module, then runs to its end in both progs. The VM

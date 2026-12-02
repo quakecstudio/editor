@@ -31,10 +31,10 @@ pub enum ServerState {
 /// The builtin dispatch id's `pr_builtins` table provides (VM-14.7).
 ///
 /// A `CALL` to a function whose `first_statement` is negative calls builtin `-first_statement`
-/// (PROGS-10.2). The VM has already checked the number is 1 to
-/// [`LIMIT_NUM_BUILTINS`](crate::LIMIT_NUM_BUILTINS) - 1 (VM-14.7) and set `pr_argc`
-/// (VM-14.1); the implementation reads the parameter slots and `OFS_RETURN` through the
-/// [`Machine`] and may start nested runs through [`Context`].
+/// (PROGS-10.2). The VM has already checked the number is at least 1 and below
+/// [`Builtins::limit`] when there is one (VM-14.7) and set `pr_argc` (VM-14.1); the
+/// implementation reads the parameter slots and `OFS_RETURN` through the [`Machine`] and may
+/// start nested runs through [`Context`].
 pub trait Builtins {
     /// Calls builtin `number` with argument count `argc` (already in [`Machine::argc`]).
     ///

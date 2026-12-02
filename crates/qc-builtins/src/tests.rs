@@ -2319,8 +2319,8 @@ mod bodies {
         )
     }
 
-    // spec BUILTIN-18.1: under vkQuake's profile every number reaches the dispatch; under
-    // id's the table ends at LIMIT_NUM_BUILTINS
+    // spec BUILTIN-18.1: under vkQuake's profile every number of a Quake progs reaches the
+    // dispatch; under id's Quake's table ends at LIMIT_NUM_BUILTINS
     #[test]
     fn the_profile_decides_which_numbers_exist() {
         let mut id = MockBuiltins::default();
@@ -2334,6 +2334,20 @@ mod bodies {
         assert_eq!(bad.kind, ErrorKind::BadBuiltin);
         // An id builtin keeps id's behaviour: `random` returns a value in [0, 1).
         assert!(run_profiled(7, "random", EngineProfile::VkQuake).is_ok());
+    }
+
+    // spec QW-3.4: QuakeWorld's table of 83 holds under every profile
+    #[test]
+    fn quake_worlds_table_holds_under_every_profile() {
+        let mut builtins = MockBuiltins::default();
+        for profile in [EngineProfile::Id, EngineProfile::VkQuake] {
+            builtins.engine_mut().profile = profile;
+            assert_eq!(
+                builtins.limit(qc_progs::Game::QuakeWorld),
+                Some(qc_progs::QW_LIMIT_NUM_BUILTINS),
+                "{profile:?}"
+            );
+        }
     }
 
     // spec DIFF-12.26: with `Unimplemented::ReturnsZero` a number past id's table stays the

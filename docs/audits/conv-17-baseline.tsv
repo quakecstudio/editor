@@ -278,8 +278,6 @@ magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::b_sound:7
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::bad_precache_string:128
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::change_yaw:180.0
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::change_yaw:360.0
-magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::dispatch:3
-magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::dispatch:4
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::link_edict:15.0
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::step_self:360.0
 magic-number	crates/qc-builtins/src/dispatch.rs	radius_delta:0.5

@@ -131,8 +131,15 @@ slot the tables above give.
   `logfrag(killer, killed)` reads both with `NUM_FOR_EDICT`, returns when either is not a client,
   `if (e1 < 1 || e1 > MAX_CLIENTS || e2 < 1 || e2 > MAX_CLIENTS) return;`, and otherwise writes
   the two clients' names to the frag log, `s = va("\\%s\\%s\\\n",svs.clients[e1-1].name,
-  svs.clients[e2-1].name);`, which the simulation does not keep. `infokey` and `multicast` read and write the server's info strings and network buffers,
-  and are specified with the server.
+  svs.clients[e2-1].name);`, which the simulation does not keep. `infokey` and `multicast` read
+  and write the server's info strings and network buffers, and are specified with the server.
+- **QW-3.4** Not id's: the mock engine's profiles (BUILTIN-18) extend Quake's table only. A
+  QuakeWorld progs runs QuakeWorld's table, its 83 entries and its `PF_Fixme` at #48, under any
+  profile, and its gaps fail as the profile's `PF_Fixme` does (BUILTIN-1.2, BUILTIN-18.2), or
+  return 0 in the compiler differential (DIFF-12.26).
+- **QW-3.5** Not id's: the simulation's server is WinQuake's, which reads Quake's system
+  globals and has no `infokey` or `multicast`, so it refuses to make a world from a QuakeWorld
+  progs, with an error naming the game, until QuakeWorld's server is ported.
 
 ## QW-4 Strings
 

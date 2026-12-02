@@ -11,8 +11,9 @@
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use qc_builtins::MockBuiltins;
+use qc_builtins::{EngineProfile, MockBuiltins, Unimplemented};
 use qc_codegen::compile_module;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
@@ -20,6 +21,10 @@ use qc_progs::{Def, Game, Progs, ReadError, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
+use qs_bsp::{Bsp, BspLoader};
+use qs_sim::{LoadOptions, World, WorldError};
+
+use crate::play_from_here::map;
 
 /// The progs our compiler writes for `game`'s system definitions, each entry point an empty
 /// function.
@@ -111,6 +116,11 @@ struct Ran {
 }
 
 fn run_in(game: Game, source: &str) -> Ran {
+    run_with(game, source, MockBuiltins::default())
+}
+
+/// `run` of `source` compiled for `game`, called through `builtins`.
+fn run_with(game: Game, source: &str, mut builtins: MockBuiltins) -> Ran {
     let bytes = progs_with(game, source);
     let progs = Progs::read_with(&bytes, ReadOptions::of(game)).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
@@ -133,7 +143,6 @@ fn run_in(game: Game, source: &str) -> Ran {
         .position(|f| progs.string(f.s_name).unwrap() == b"run")
         .unwrap();
     let run = i32::try_from(run).unwrap();
-    let mut builtins = MockBuiltins::default();
     let result = machine.execute_program(
         &progs,
         ServerState::Active,
@@ -207,6 +216,53 @@ fn quake_worlds_48_is_unimplemented() {
     let qw = run_in(Game::QuakeWorld, source).result.unwrap_err();
     assert_eq!(qw.message(), "unimplemented bulitin");
     run_in(Game::Quake, source).result.unwrap();
+}
+
+// spec QW-3.4: under vkQuake's profile QuakeWorld's #48 is still PF_Fixme, failing as that
+// profile's does, and #83 is still past the table; the compiler differential's mode returns 0
+#[test]
+fn quake_worlds_table_holds_under_every_profile() {
+    let source = "void(vector o, vector d, float c, float n) b = #48;\n\
+                  void() run = { b('0 0 0', '0 0 0', 0, 0); };\n";
+    let vkquake = || {
+        let mut builtins = MockBuiltins::default();
+        builtins.engine_mut().profile = EngineProfile::VkQuake;
+        builtins
+    };
+    let failed = run_with(Game::QuakeWorld, source, vkquake())
+        .result
+        .unwrap_err();
+    assert_eq!(failed.message(), "unimplemented builtin #48 - b");
+    let past = run_with(Game::QuakeWorld, &calling(83), vkquake()).result;
+    assert_eq!(past.map_err(|e| e.kind), Err(ErrorKind::BadBuiltin));
+    let mut zero = MockBuiltins::default();
+    zero.engine_mut().unimplemented = Unimplemented::ReturnsZero;
+    run_with(Game::QuakeWorld, source, zero).result.unwrap();
+}
+
+// spec QW-3.5: the simulation refuses to make a world from a QuakeWorld progs, naming the game
+#[test]
+fn the_simulation_refuses_a_quake_world_progs() {
+    let compiled = qs_map_bsp::Compiler::default()
+        .compile(&map(), None)
+        .unwrap();
+    let bsp = Bsp::read(&compiled.bsp, BspLoader::default()).unwrap();
+    let bytes = defs_progs(Game::QuakeWorld);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let refused = World::load(
+        &progs,
+        "room",
+        &bsp,
+        Rc::new(|_: &str| None),
+        LoadOptions::default(),
+    )
+    .map(drop)
+    .unwrap_err();
+    assert!(
+        matches!(refused, WorldError::Game(Game::QuakeWorld)),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("QuakeWorld"), "{refused}");
 }
 
 // spec QW-3.3: stof is atof of its string, and logfrag of two non-clients returns having
