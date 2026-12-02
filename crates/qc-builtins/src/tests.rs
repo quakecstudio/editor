@@ -675,6 +675,33 @@ mod mock_engine {
         assert_eq!(server(&mut cvars, b"password"), b"");
     }
 
+    // spec QW-3.10: the datagram empties for a write that does not fit, and fails only for one
+    // longer than the whole buffer; the other buffers fail when full
+    #[test]
+    fn quake_worlds_datagram_empties_when_full() {
+        use crate::mock::{QW_MAX_MSGLEN, QuakeWorldOverflow};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.buffers.unreliable = 10;
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN),
+            Ok(())
+        );
+        assert_eq!(engine.buffers.unreliable, QW_MAX_MSGLEN);
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN + 1),
+            Err(QuakeWorldOverflow::Larger)
+        );
+        engine.buffers.reliable = 10;
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::All, QW_MAX_MSGLEN - 10),
+            Ok(())
+        );
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::All, 1),
+            Err(QuakeWorldOverflow::Full)
+        );
+    }
+
     // spec QW-9.3: a new info pair keeps high characters only while sv_highchars is not 0, and
     // is filtered before the setting exists
     #[test]
