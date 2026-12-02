@@ -430,15 +430,7 @@ mod tests {
             assert!(oracles.work.join(scenarios).join("small-map.ent").is_file());
         }
         let ours = fs::read(oracles.work.join("id-1.01/ours/progs.dat")).unwrap();
-        assert!(
-            qc_progs::Progs::read_with(
-                &ours,
-                qc_progs::ReadOptions {
-                    check_header_crc: false
-                }
-            )
-            .is_ok()
-        );
+        assert!(qc_progs::Progs::read_with(&ours, qc_progs::ReadOptions::UNCHECKED).is_ok());
     }
 
     #[test]

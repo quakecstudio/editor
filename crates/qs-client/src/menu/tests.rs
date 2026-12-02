@@ -206,7 +206,7 @@ fn the_main_menu_moves_and_wraps() {
 }
 
 // spec MENU-3.1: the single player menu's title and items
-// spec MENU-3.6: New Game asks first while a game runs: y starts the start map, n and Escape go
+// spec MENU-3.6: New MissionPacks asks first while a game runs: y starts the start map, n and Escape go
 // back, any other key waits; with no game it starts at once
 #[test]
 fn single_player_asks_before_a_new_game() {

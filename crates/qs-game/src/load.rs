@@ -574,7 +574,7 @@ impl Args {
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
         // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
-        let played = qs_client::Game::for_game_dirs(vfs.game_names());
+        let played = qs_client::MissionPacks::for_game_dirs(vfs.game_names());
         world.set_game(played.server());
         // WORLD-9.6, WORLD-9.7: a level started from a debugged one spawns watched by its
         // breakpoints; a stop holds the load, and the rest of it waits for the spawning to end.

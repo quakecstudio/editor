@@ -632,11 +632,11 @@ struct Beam {
     end: [f32; 3],
 }
 
-/// The game the client plays (CLIENT-3.2, CLIENT-3.4): standard Quake, or either mission pack
+/// The mission packs the client plays Quake with (CLIENT-3.2, CLIENT-3.4): neither, or either mission pack
 /// or both, id's `standard_quake`, `hipnotic` and `rogue`. A mission pack's server sends the
 /// active weapon as a bit number, and its status bar has its own branches (HUD-4, HUD-5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Game {
+pub enum MissionPacks {
     /// `standard_quake`: neither mission pack.
     #[default]
     Standard,
@@ -667,7 +667,7 @@ const MISSION_PACK_DIRS: [(&str, MissionPack); 3] = [
     ("quoth", MissionPack::Hipnotic),
 ];
 
-impl Game {
+impl MissionPacks {
     /// The game of a filesystem whose game directories after `id1` are `names` (FS-1.13): each
     /// named `hipnotic` or `quoth` turns Hipnotic's flag on and each named `rogue` Rogue's, in
     /// any letter case; any other name neither. `-hipnotic` and `-rogue` add their directories,
@@ -741,7 +741,7 @@ impl Default for LerpSettings {
 /// The client's state, `client_state_t` and the arrays beside it (CLIENT-1 to CLIENT-7).
 #[derive(Debug)]
 pub struct Client {
-    game: Game,
+    game: MissionPacks,
     lerp: LerpSettings,
     /// `cl.time` and `cl.oldtime` (CLIENT-5.1).
     time: f32,
@@ -812,20 +812,20 @@ pub struct Client {
 
 impl Default for Client {
     fn default() -> Self {
-        Self::new(Game::Standard)
+        Self::new(MissionPacks::Standard)
     }
 }
 
 impl Client {
     /// A client with nothing connected, `CL_ClearState` (CLIENT-1.1).
     #[must_use]
-    pub fn new(game: Game) -> Self {
+    pub fn new(game: MissionPacks) -> Self {
         Self::with_limits(game, ClientLimits::default())
     }
 
     /// A client of `game` keeping to `limits` (CLIENT-8).
     #[must_use]
-    pub fn with_limits(game: Game, limits: ClientLimits) -> Self {
+    pub fn with_limits(game: MissionPacks, limits: ClientLimits) -> Self {
         Self {
             game,
             limits,
@@ -908,7 +908,7 @@ impl Client {
 
     /// The game it plays (CLIENT-3.4), which a client made for the same server takes.
     #[must_use]
-    pub const fn game(&self) -> Game {
+    pub const fn game(&self) -> MissionPacks {
         self.game
     }
 

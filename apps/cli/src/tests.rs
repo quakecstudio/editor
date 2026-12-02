@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use qc_edict::system::{SYSTEM_GLOBALS, defs_source};
+use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
 use qc_types::Etype;
 use qs_workbench::FsLoader;
 use serde_json::Value;
@@ -317,7 +317,7 @@ fn run_runs_any_command_and_prints_its_json() {
 /// Gives the project in `dir` id's system globals and fields, and a body for each function the
 /// engine calls, so the VM takes its program.
 fn engine_defs(dir: &Path) {
-    let mut defs = defs_source();
+    let mut defs = SystemDefs::QUAKE.defs_source();
     for var in SYSTEM_GLOBALS
         .iter()
         .filter(|var| var.etype == Etype::Function)

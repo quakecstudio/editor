@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use qc_edict::system::global_by_name;
+use qc_edict::system::SystemDefs;
 use qc_edict::{EdictEvent, EdictNumber, Tracking};
 use qc_progs::Progs;
 use qc_progs::opcode::Opcode;
@@ -314,7 +314,8 @@ struct Slots {
 impl Slots {
     fn new() -> Self {
         let global = |name: &str| {
-            global_by_name(name)
+            SystemDefs::QUAKE
+                .global_by_name(name)
                 .and_then(|var| i32::try_from(var.slot).ok())
                 .unwrap_or(0)
         };

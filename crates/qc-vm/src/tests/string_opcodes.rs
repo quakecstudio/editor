@@ -73,13 +73,7 @@ fn run_with_engine(
         .statements(statements)
         .globals_init(globals)
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     machine
         .execute_program(&progs, ServerState::Active, builtins, &mut NoObserver, 1)

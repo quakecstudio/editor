@@ -32,13 +32,7 @@ fn new_machine_has_empty_stacks() {
     let bytes = harness::ProgsBuilder::default()
         .statements(&[harness::Stmt::op("DONE", 0, 0, 0)])
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let machine = Machine::new(&progs, 0).unwrap();
     assert_eq!(machine.depth(), 0);
     assert_eq!(machine.localstack_used(), 0);
@@ -50,13 +44,7 @@ fn machine_with_globals(numglobals: usize) -> Machine {
         .statements(&[harness::Stmt::op("DONE", 0, 0, 0)])
         .numglobals(numglobals)
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     Machine::new(&progs, 1).unwrap()
 }
 
@@ -115,13 +103,7 @@ fn run_does_not_mutate_progs() {
         ])
         .globals_init(&[(100, 0x3F80_0000)])
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let before = progs.statements().get(1).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     machine
@@ -167,13 +149,7 @@ fn error_resets_depth_but_not_localstack() {
         ])
         .globals_init(&[(100, 2)])
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     let error = machine
         .execute_program(
@@ -242,13 +218,7 @@ fn call_builtin(number: i32, builtins: &mut impl Builtins) -> Result<Machine, Ru
         .statements(&[Stmt::op("CALL0", 100, 0, 0), Stmt::op("DONE", 0, 0, 0)])
         .globals_init(&[(100, 2)])
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     machine
         .execute_program(&progs, ServerState::Active, builtins, &mut NoObserver, 1)
@@ -308,13 +278,7 @@ fn nested_run_progs() -> Vec<u8> {
 #[test]
 fn nested_run_continues_outer_after_return() {
     let bytes = nested_run_progs();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     // globals: 100=i3 (f3 index), 101=i2 (f2 index), 102=8.
     machine.set_global_test(100, Slot::from_i32(3));
@@ -355,9 +319,7 @@ fn nested_run_continues_outer_after_return() {
 #[test]
 fn a_trace_of_steps_has_the_same_records_with_no_changes() {
     let bytes = nested_run_progs();
-    let options = qc_progs::ReadOptions {
-        check_header_crc: false,
-    };
+    let options = qc_progs::ReadOptions::UNCHECKED;
     let progs = Progs::read_with(&bytes, options).unwrap();
     let records = |detail| {
         let mut machine = Machine::new(&progs, 0).unwrap();
@@ -429,13 +391,7 @@ fn nested_run_clears_trace_flag() {
         }
     }
     let bytes = nested_run_progs();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     machine.set_global_test(100, Slot::from_i32(3));
     machine.set_global_test(101, Slot::from_i32(2));
@@ -495,13 +451,7 @@ fn nested_error_aborts_all_runs() {
             Stmt::raw(66, 0, 0, 0),           // 6: bad opcode, errors
         ])
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        qc_progs::ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, qc_progs::ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     machine.set_global_test(100, Slot::from_i32(3));
     machine.set_global_test(101, Slot::from_i32(2));
@@ -529,6 +479,7 @@ mod coverage {
     //! observer's reads, so the readiness mutation score reaches the ADR-0009 bar. Each cites
     //! the statement it pins.
 
+    use qc_edict::system::SystemDefs;
     use qc_edict::{EdictLayout, EdictStore};
     use qc_progs::{Progs, ReadOptions};
     use qc_types::Slot;
@@ -539,13 +490,7 @@ mod coverage {
     use crate::{ErrorKind, GlobalAccessError, Machine, MachineError, RunError};
 
     fn read(bytes: &[u8]) -> Progs<'_> {
-        Progs::read_with(
-            bytes,
-            ReadOptions {
-                check_header_crc: false,
-            },
-        )
-        .unwrap()
+        Progs::read_with(bytes, ReadOptions::UNCHECKED).unwrap()
     }
 
     /// Runs one program with the given builtins and observer, returning the machine and result.
@@ -580,12 +525,12 @@ mod coverage {
     #[test]
     fn machine_error_display_forwards() {
         // A layout error: too few globals.
-        let layout_err = EdictLayout::new(105, 10).unwrap_err();
+        let layout_err = EdictLayout::new(105, 10, SystemDefs::QUAKE).unwrap_err();
         let machine_err = MachineError::Layout(layout_err);
         assert_eq!(format!("{machine_err}"), layout_err.to_string());
         assert!(!machine_err.to_string().is_empty());
         // An edict error: maxclients out of range.
-        let layout = EdictLayout::new(105, 128).unwrap();
+        let layout = EdictLayout::new(105, 128, SystemDefs::QUAKE).unwrap();
         let edict_err = EdictStore::new(layout, 17).unwrap_err();
         let machine_err2 = MachineError::Edict(edict_err);
         assert_eq!(format!("{machine_err2}"), edict_err.to_string());

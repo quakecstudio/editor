@@ -2222,7 +2222,7 @@ fn two_local_players_each_read_their_own_messages() {
     let mut game = game_with_room_for_bots();
     let mut describer = AnyModel;
     let mut rand = Rand::new();
-    let mut first = qs_client::Client::new(qs_client::Game::Standard);
+    let mut first = qs_client::Client::new(qs_client::MissionPacks::Standard);
     printed_to(
         &mut game,
         Loopback::FIRST,
@@ -2233,7 +2233,7 @@ fn two_local_players_each_read_their_own_messages() {
     assert_eq!(player.number, 2);
     assert_eq!(player.loopback.id().slot(), 1, "the slot after the first");
     assert_eq!(game.local_players(), [player]);
-    let mut seat = Seat::new(player, qs_client::Game::Standard);
+    let mut seat = Seat::new(player, qs_client::MissionPacks::Standard);
     seat.read(game.world_mut(), 0.0, (&mut describer, &mut rand))
         .unwrap();
     assert_eq!(first.viewentity(), 1);

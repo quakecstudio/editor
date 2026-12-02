@@ -15,30 +15,51 @@ use qc_types::Slot;
 
 use crate::limits::LIMIT_MAX_PARMS;
 use crate::records::{
-    Def, Format, Function, Header, PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_VERSION, Record,
-    Statement,
+    Def, Format, Function, Header, PROGS_HEADER_SIZE, PROGS_VERSION, Record, Statement,
 };
 use crate::records::{FteHeader, PROGS_FTE_HEADER_SIZE, PROGS_FTE_LINE_SIZE, PROGS_VERSION_FTE};
-use crate::{Layout, LayoutTable, TableId};
+use crate::{Game, Layout, LayoutTable, TableId};
 use qs_bytes::crc::crc_block;
 
 #[cfg(test)]
 mod tests;
 
+/// Which header CRC a read requires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderCrc {
+    /// The CRC of `game`'s system definitions, refusing any other: [`crate::PROGS_HEADER_CRC`] for
+    /// Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2).
+    Of(Game),
+    /// None: opens a mod whose system definitions differ from every game's (PROGS-15.8).
+    Unchecked,
+}
+
 /// Options for [`Progs::read_with`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadOptions {
-    /// Reject a file whose header CRC is not [`PROGS_HEADER_CRC`] (PROGS-3.2). Turning it off
-    /// opens a mod whose system definitions differ from id's (PROGS-15.8).
-    pub check_header_crc: bool,
+    /// The header CRC the file must have.
+    pub header_crc: HeaderCrc,
+}
+
+impl ReadOptions {
+    /// No header CRC required (PROGS-15.8).
+    pub const UNCHECKED: Self = Self {
+        header_crc: HeaderCrc::Unchecked,
+    };
+
+    /// The header CRC of `game` required, as its engine requires it (PROGS-3.2, QW-1.2).
+    #[must_use]
+    pub const fn of(game: Game) -> Self {
+        Self {
+            header_crc: HeaderCrc::Of(game),
+        }
+    }
 }
 
 impl Default for ReadOptions {
-    /// Checks the header CRC, as id's engine does (PROGS-15.8).
+    /// Quake's header CRC required, as id's engine does (PROGS-15.8).
     fn default() -> Self {
-        Self {
-            check_header_crc: true,
-        }
+        Self::of(Game::Quake)
     }
 }
 
@@ -81,7 +102,7 @@ pub enum ReadError {
         /// The stored version.
         version: i32,
     },
-    /// `crc` is not 5927 (PROGS-3.2).
+    /// `crc` is not the game's: 5927 for Quake (PROGS-3.2), 54730 for QuakeWorld (QW-1.2).
     HeaderCrc {
         /// The stored CRC.
         crc: i32,
@@ -334,7 +355,9 @@ impl<'a> Progs<'a> {
             }
             version => return Err(ReadError::WrongVersion { version }),
         };
-        if options.check_header_crc && header.crc != PROGS_HEADER_CRC {
+        if let HeaderCrc::Of(game) = options.header_crc
+            && header.crc != game.header_crc()
+        {
             return Err(ReadError::HeaderCrc { crc: header.crc });
         }
         let (format, fte_header) = fte_layout(bytes, format)?;

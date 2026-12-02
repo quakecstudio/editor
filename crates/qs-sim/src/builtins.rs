@@ -18,7 +18,7 @@ use std::rc::Rc;
 use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache};
 use qc_builtins::{MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
-use qc_edict::system::{field_by_name, global_by_name};
+use qc_edict::system::SystemDefs;
 use qc_progs::Progs;
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -736,14 +736,17 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn global(&self, name: &str) -> Slot {
-        global_by_name(name)
+        SystemDefs::QUAKE
+            .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
             .and_then(|slot| self.context.machine_view().global(slot).ok())
             .unwrap_or(Slot::from_i32(0))
     }
 
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
-        if let Some(slot) = global_by_name(name).and_then(|v| i32::try_from(v.slot).ok())
+        if let Some(slot) = SystemDefs::QUAKE
+            .global_by_name(name)
+            .and_then(|v| i32::try_from(v.slot).ok())
             && self.context.machine().set_global(slot, value).is_err()
         {
             // A system global of a progs that loaded is always in range.
@@ -914,7 +917,10 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// The system global vector `name`.
     fn global_vector(&self, name: &str) -> [f32; 3] {
-        let Some(first) = global_by_name(name).and_then(|v| i32::try_from(v.slot).ok()) else {
+        let Some(first) = SystemDefs::QUAKE
+            .global_by_name(name)
+            .and_then(|v| i32::try_from(v.slot).ok())
+        else {
             return ZERO;
         };
         core::array::from_fn(|i| {
@@ -1010,7 +1016,10 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
-        if let Some(first) = global_by_name(name).and_then(|v| i32::try_from(v.slot).ok()) {
+        if let Some(first) = SystemDefs::QUAKE
+            .global_by_name(name)
+            .and_then(|v| i32::try_from(v.slot).ok())
+        {
             for (i, v) in (0..).zip(value) {
                 if self
                     .context
@@ -1109,7 +1118,9 @@ impl Host for SimCall<'_, '_, '_> {
 
 /// The slot of the system field `name` (EDICT-3.1).
 pub(crate) fn field_slot(name: &str) -> usize {
-    field_by_name(name).map_or(0, |var| var.slot)
+    SystemDefs::QUAKE
+        .field_by_name(name)
+        .map_or(0, |var| var.slot)
 }
 
 fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {

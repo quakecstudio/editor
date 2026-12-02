@@ -53,7 +53,7 @@ pub const EDICT_HEADER_SIZE: i32 = 96;
 ///
 /// `EDICT_SYS_FIELDS_END` in EDICT-3. A progs with fewer field slots cannot hold them
 /// (EDICT-3.3).
-pub(crate) const EDICT_SYS_FIELDS_END: usize = 105;
+pub const EDICT_SYS_FIELDS_END: usize = 105;
 
 /// Global slots id's `progdefs.q1` declares up to and including `end_sys_globals`.
 ///

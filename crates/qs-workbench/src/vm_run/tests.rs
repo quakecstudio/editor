@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use qc_edict::system::{SYSTEM_GLOBALS, defs_source};
+use qc_edict::system::{SYSTEM_GLOBALS, SystemDefs};
 use qc_project::MemoryLoader;
 use qc_types::Etype;
 use serde_json::json;
@@ -21,7 +21,7 @@ use crate::{Config, Workbench};
 /// id's system globals and fields (EDICT-2.1, EDICT-3.1), which the VM checks a program has,
 /// and an empty body for each function the engine calls.
 pub(crate) fn system_defs() -> String {
-    let mut text = defs_source();
+    let mut text = SystemDefs::QUAKE.defs_source();
     for var in SYSTEM_GLOBALS
         .iter()
         .filter(|var| var.etype == Etype::Function)

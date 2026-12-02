@@ -7,11 +7,14 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qc_progs::{Progs, ReadOptions, WriteError, write};
+use qc_progs::{Game, Progs, ReadOptions, WriteError, write};
 
 fuzz_target!(|data: &[u8]| {
-    for check_header_crc in [true, false] {
-        let options = ReadOptions { check_header_crc };
+    for options in [
+        ReadOptions::of(Game::Quake),
+        ReadOptions::of(Game::QuakeWorld),
+        ReadOptions::UNCHECKED,
+    ] {
         let Ok(progs) = Progs::read_with(data, options) else {
             continue;
         };

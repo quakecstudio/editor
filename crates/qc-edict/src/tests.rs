@@ -20,13 +20,14 @@ use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Etype, PointerRef, Slot};
 
 use crate::system::{
-    SYSTEM_FIELDS, SYSTEM_GLOBALS, SysField, SysGlobal, defs_source, field_at_slot, field_by_name,
-    global_at_slot, global_by_name,
+    QW_SYSTEM_FIELDS, QW_SYSTEM_GLOBALS, QwSysField, QwSysGlobal, SYSTEM_FIELDS, SYSTEM_GLOBALS,
+    SysField, SysGlobal, SysVar, SystemDefs,
 };
 use crate::{
     EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END, EDICT_SYS_GLOBALS_END, EdictError,
     EdictEvent, EdictLayout, EdictStore, LayoutError,
 };
+use qc_progs::Game;
 
 /// The id 1.01 field count the spec's vectors use: 105 system fields, no mod fields.
 const FIELDS_105: usize = 105;
@@ -34,7 +35,8 @@ const FIELDS_105: usize = 105;
 const GLOBALS_128: usize = 128;
 
 fn layout_105() -> EdictLayout {
-    EdictLayout::new(FIELDS_105, GLOBALS_128).expect("105 fields and 128 globals are valid")
+    EdictLayout::new(FIELDS_105, GLOBALS_128, SystemDefs::QUAKE)
+        .expect("105 fields and 128 globals are valid")
 }
 
 fn store(maxclients: usize) -> EdictStore {
@@ -241,7 +243,7 @@ fn entity_value_names_an_edict_only_on_a_whole_multiple() {
 // slot order, each run closed by its end marker
 #[test]
 fn the_defs_source_declares_the_tables_in_order() {
-    let text = defs_source();
+    let text = SystemDefs::QUAKE.defs_source();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), SYSTEM_GLOBALS.len() + SYSTEM_FIELDS.len() + 2);
     let names: Vec<String> = SYSTEM_GLOBALS
@@ -295,37 +297,57 @@ fn system_globals_are_the_slots_of_edict_2_1() {
     let slots: usize = SYSTEM_GLOBALS.iter().map(|v| v.etype.slot_count()).sum();
     assert_eq!(slots, 64);
     assert_eq!(
-        global_by_name("self").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .global_by_name("self")
+            .map(|v| (v.slot, v.etype)),
         Some((28, Etype::Entity))
     );
     assert_eq!(
-        global_by_name("time").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .global_by_name("time")
+            .map(|v| (v.slot, v.etype)),
         Some((31, Etype::Float))
     );
     assert_eq!(
-        global_by_name("parm1").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .global_by_name("parm1")
+            .map(|v| (v.slot, v.etype)),
         Some((43, Etype::Float))
     );
     assert_eq!(
-        global_by_name("trace_ent").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .global_by_name("trace_ent")
+            .map(|v| (v.slot, v.etype)),
         Some((78, Etype::Entity))
     );
     assert_eq!(
-        global_by_name("SetChangeParms").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .global_by_name("SetChangeParms")
+            .map(|v| (v.slot, v.etype)),
         Some((91, Etype::Function))
     );
     // The last system global is at slot 91; none is below 28 or above 91.
     assert!(SYSTEM_GLOBALS.iter().all(|v| v.slot >= 28 && v.slot <= 91));
-    assert_eq!(global_at_slot(28).map(|v| v.name), Some("self"));
-    assert_eq!(global_at_slot(91).map(|v| v.name), Some("SetChangeParms"));
+    assert_eq!(
+        SystemDefs::QUAKE.global_at_slot(28).map(|v| v.name),
+        Some("self")
+    );
+    assert_eq!(
+        SystemDefs::QUAKE.global_at_slot(91).map(|v| v.name),
+        Some("SetChangeParms")
+    );
 }
 
 // spec EDICT-2.2: end_sys_globals (slot 92) is not a system global; the engine does not use it.
 #[test]
 fn end_sys_globals_is_not_a_system_global() {
     assert_eq!(EDICT_SYS_GLOBALS_END, 92);
-    assert!(global_at_slot(92).is_none());
-    assert!(global_by_name("end_sys_globals").is_none());
+    assert!(SystemDefs::QUAKE.global_at_slot(92).is_none());
+    assert!(
+        SystemDefs::QUAKE
+            .global_by_name("end_sys_globals")
+            .is_none()
+    );
 }
 
 // spec EDICT-2.3: the system globals are these slots whatever the progs' names say; they are
@@ -334,20 +356,26 @@ fn end_sys_globals_is_not_a_system_global() {
 fn system_globals_are_fixed_by_slot() {
     // global_at_slot does not consult a progs; it is the fixed table of EDICT-2.1.
     for var in SYSTEM_GLOBALS {
-        assert_eq!(global_at_slot(var.slot), Some(var));
+        assert_eq!(SystemDefs::QUAKE.global_at_slot(var.slot), Some(var));
     }
     // A slot inside a vector global names none (v_forward is 59; 60 is its y component).
-    assert!(global_at_slot(60).is_none());
+    assert!(SystemDefs::QUAKE.global_at_slot(60).is_none());
 }
 
 // spec EDICT-2.4: a progs with fewer than 92 global slots cannot hold the system globals and
 // is refused with a typed error.
 #[test]
 fn too_few_globals_is_refused() {
-    let err = EdictLayout::new(FIELDS_105, 91).unwrap_err();
-    assert_eq!(err, LayoutError::GlobalsTooFew { globals: 91 });
+    let err = EdictLayout::new(FIELDS_105, 91, SystemDefs::QUAKE).unwrap_err();
+    assert_eq!(
+        err,
+        LayoutError::GlobalsTooFew {
+            globals: 91,
+            needed: EDICT_SYS_GLOBALS_END
+        }
+    );
     // 92 is enough.
-    assert!(EdictLayout::new(FIELDS_105, 92).is_ok());
+    assert!(EdictLayout::new(FIELDS_105, 92, SystemDefs::QUAKE).is_ok());
 }
 
 // ---- EDICT-3: system fields ----
@@ -360,32 +388,47 @@ fn system_fields_are_the_slots_of_edict_3_1() {
     let slots: usize = SYSTEM_FIELDS.iter().map(|v| v.etype.slot_count()).sum();
     assert_eq!(slots, 105);
     assert_eq!(
-        field_by_name("modelindex").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("modelindex")
+            .map(|v| (v.slot, v.etype)),
         Some((0, Etype::Float))
     );
     assert_eq!(
-        field_by_name("origin").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("origin")
+            .map(|v| (v.slot, v.etype)),
         Some((10, Etype::Vector))
     );
     assert_eq!(
-        field_by_name("think").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("think")
+            .map(|v| (v.slot, v.etype)),
         Some((44, Etype::Function))
     );
     assert_eq!(
-        field_by_name("nextthink").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("nextthink")
+            .map(|v| (v.slot, v.etype)),
         Some((46, Etype::Float))
     );
     assert_eq!(
-        field_by_name("flags").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("flags")
+            .map(|v| (v.slot, v.etype)),
         Some((76, Etype::Float))
     );
     assert_eq!(
-        field_by_name("noise3").map(|v| (v.slot, v.etype)),
+        SystemDefs::QUAKE
+            .field_by_name("noise3")
+            .map(|v| (v.slot, v.etype)),
         Some((104, Etype::String))
     );
-    assert_eq!(field_at_slot(10).map(|v| v.name), Some("origin"));
+    assert_eq!(
+        SystemDefs::QUAKE.field_at_slot(10).map(|v| v.name),
+        Some("origin")
+    );
     // A slot inside a vector field names none (origin is 10; 11 is its y component).
-    assert!(field_at_slot(11).is_none());
+    assert!(SystemDefs::QUAKE.field_at_slot(11).is_none());
 }
 
 // spec EDICT-3.2: end_sys_fields (slot 105) is the engine's boundary; a mod's fields follow
@@ -393,7 +436,7 @@ fn system_fields_are_the_slots_of_edict_3_1() {
 #[test]
 fn system_fields_end_at_105() {
     assert_eq!(EDICT_SYS_FIELDS_END, 105);
-    assert!(field_at_slot(105).is_none());
+    assert!(SystemDefs::QUAKE.field_at_slot(105).is_none());
     // The system fields never pass slot 104.
     assert!(SYSTEM_FIELDS.iter().all(|v| v.slot <= 104));
 }
@@ -402,17 +445,23 @@ fn system_fields_end_at_105() {
 // refused with a typed error.
 #[test]
 fn too_few_fields_is_refused() {
-    let err = EdictLayout::new(104, GLOBALS_128).unwrap_err();
-    assert_eq!(err, LayoutError::FieldsTooFew { fields: 104 });
-    assert!(EdictLayout::new(105, GLOBALS_128).is_ok());
+    let err = EdictLayout::new(104, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
+    assert_eq!(
+        err,
+        LayoutError::FieldsTooFew {
+            fields: 104,
+            needed: EDICT_SYS_FIELDS_END
+        }
+    );
+    assert!(EdictLayout::new(105, GLOBALS_128, SystemDefs::QUAKE).is_ok());
 }
 
 // spec EDICT-3.4: non-system fields the engine reads are found by exact name over the field
 // definitions; the fixed table has no gravity or items2.
 #[test]
 fn non_system_fields_are_not_in_the_fixed_table() {
-    assert!(field_by_name("gravity").is_none());
-    assert!(field_by_name("items2").is_none());
+    assert!(SystemDefs::QUAKE.field_by_name("gravity").is_none());
+    assert!(SystemDefs::QUAKE.field_by_name("items2").is_none());
 }
 
 // ---- EDICT-6: allocation (spawn) ----
@@ -699,7 +748,10 @@ fn field_access_by_offset_rejects_out_of_range() {
 // broke, so a reader sees why the progs was refused.
 #[test]
 fn layout_error_messages() {
-    let globals = LayoutError::GlobalsTooFew { globals: 10 };
+    let globals = LayoutError::GlobalsTooFew {
+        globals: 10,
+        needed: EDICT_SYS_GLOBALS_END,
+    };
     assert_eq!(
         globals.to_string(),
         format!(
@@ -707,7 +759,10 @@ fn layout_error_messages() {
              globals need"
         )
     );
-    let fields = LayoutError::FieldsTooFew { fields: 3 };
+    let fields = LayoutError::FieldsTooFew {
+        fields: 3,
+        needed: EDICT_SYS_FIELDS_END,
+    };
     assert_eq!(
         fields.to_string(),
         format!(
@@ -751,8 +806,8 @@ fn edict_error_messages() {
 #[test]
 fn too_many_fields_at_the_limit() {
     assert_eq!(EDICT_MAX_FIELDS, 894_760);
-    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128).is_ok());
-    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128).unwrap_err();
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, SystemDefs::QUAKE).is_ok());
+    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooMany {
@@ -1006,7 +1061,11 @@ fn the_first_restore_copies_every_edict() {
 // No spec statement: `restore_from` a store of another layout copies it whole.
 #[test]
 fn restore_from_takes_another_layout() {
-    let mut wide = EdictStore::new(EdictLayout::new(200, GLOBALS_128).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1018,7 +1077,11 @@ fn restore_from_takes_another_layout() {
 // layout, its field count included.
 #[test]
 fn clone_from_takes_another_layout() {
-    let mut wide = EdictStore::new(EdictLayout::new(200, GLOBALS_128).unwrap(), 4).unwrap();
+    let mut wide = EdictStore::new(
+        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
+        4,
+    )
+    .unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1078,7 +1141,7 @@ fn a_store_with_another_layout_keeps_its_edicts() {
     let b = old.alloc(5.0).unwrap();
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
-    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128).unwrap();
+    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, SystemDefs::QUAKE).unwrap();
     let new = old.with_layout(wider);
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
@@ -1123,4 +1186,145 @@ fn a_store_with_more_edicts() {
     let ids = EdictStore::new(layout_105(), 1).unwrap();
     assert_eq!(ids.capacity(), crate::EdictCapacity::ID);
     assert!(ids.edict_num(600).is_err());
+}
+
+/// The rows of `table` but those named in `without`, each later row moved down by the slots the
+/// removed rows took, with `with` put in after the row named in its first item: the table a
+/// game's `progdefs.h` gives when it removes and adds names to another's.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: the slots are below 200, so the sums cannot wrap"
+)]
+fn edited(table: &[SysVar], without: &[&str], with: (&str, SysVar)) -> Vec<SysVar> {
+    let mut out = Vec::new();
+    let mut shift = 0_usize;
+    for var in table {
+        if without.contains(&var.name) {
+            shift += var.etype.slot_count();
+            continue;
+        }
+        out.push(SysVar {
+            slot: var.slot - shift
+                + if out.iter().any(|v: &SysVar| v.name == with.1.name) {
+                    with.1.etype.slot_count()
+                } else {
+                    0
+                },
+            ..*var
+        });
+        if var.name == with.0 {
+            out.push(with.1);
+        }
+    }
+    out
+}
+
+// spec QW-1.3: QuakeWorld's system globals are Quake's less deathmatch, coop and teamplay, with
+// the entity newmis after frametime, slots 28 to 89
+#[test]
+fn quake_world_globals_edit_quakes() {
+    let newmis = SysVar {
+        name: "newmis",
+        slot: 33,
+        etype: Etype::Entity,
+    };
+    assert_eq!(
+        QW_SYSTEM_GLOBALS,
+        edited(
+            SYSTEM_GLOBALS,
+            &["deathmatch", "coop", "teamplay"],
+            ("frametime", newmis)
+        )
+    );
+    let last = QW_SYSTEM_GLOBALS.last().unwrap();
+    assert_eq!((last.name, last.slot), ("SetChangeParms", 89));
+    assert_eq!(QW_SYSTEM_GLOBALS.len(), QwSysGlobal::ALL.len());
+    assert_eq!(QwSysGlobal::Newmis.slot(), 33);
+    assert_eq!(QwSysGlobal::SelfEntity.ofs(), SysGlobal::SelfEntity.ofs());
+}
+
+// spec QW-1.4: QuakeWorld's system fields are Quake's less punchangle and idealpitch, with the
+// float lastruntime after ltime, slots 0 to 101
+#[test]
+fn quake_world_fields_edit_quakes() {
+    let lastruntime = SysVar {
+        name: "lastruntime",
+        slot: 8,
+        etype: Etype::Float,
+    };
+    assert_eq!(
+        QW_SYSTEM_FIELDS,
+        edited(
+            SYSTEM_FIELDS,
+            &["punchangle", "idealpitch"],
+            ("ltime", lastruntime)
+        )
+    );
+    let last = QW_SYSTEM_FIELDS.last().unwrap();
+    assert_eq!((last.name, last.slot + 1), ("noise3", 102));
+    assert_eq!(QwSysField::Lastruntime.slot(), 8);
+    assert_eq!(QwSysField::Noise3.name(), SysField::Noise3.name());
+}
+
+// spec QW-1.3, QW-1.4: each game's definitions are found by its header CRC's game, and look up
+// by name and slot in that game's tables only
+#[test]
+fn each_game_has_its_own_system_definitions() {
+    let quake = SystemDefs::of(Game::Quake);
+    let qw = SystemDefs::of(Game::QuakeWorld);
+    assert_eq!((quake, qw), (SystemDefs::QUAKE, SystemDefs::QUAKE_WORLD));
+    assert_eq!(qw.globals(), QW_SYSTEM_GLOBALS);
+    assert_eq!(qw.fields(), QW_SYSTEM_FIELDS);
+    assert!(quake.global_by_name("newmis").is_none());
+    assert_eq!(qw.global_by_name("newmis").unwrap().slot, 33);
+    assert!(qw.global_by_name("deathmatch").is_none());
+    assert_eq!(qw.field_by_name("lastruntime").unwrap().slot, 8);
+    assert!(qw.field_by_name("punchangle").is_none());
+    assert_eq!(qw.global_at_slot(35).unwrap().name, "mapname");
+    assert_eq!(quake.global_at_slot(35).unwrap().name, "deathmatch");
+    assert_eq!(qw.field_at_slot(9).unwrap().name, "movetype");
+    let source = qw.defs_source();
+    assert!(source.starts_with("entity self;\nentity other;\n"));
+    assert!(source.contains("entity newmis;\n"));
+    assert!(source.contains(".float lastruntime;\n"));
+    assert!(source.ends_with(".string noise3;\nvoid end_sys_fields;\n"));
+    assert!(!source.contains("deathmatch"));
+}
+
+// spec QW-1.3, QW-1.4: a layout is checked against its game's system definitions: QuakeWorld's
+// end at global 90 and field 102, so a program with no fields of its own loads, and one short
+// of them is refused with QuakeWorld's bound
+#[test]
+fn a_layout_is_checked_against_its_games_definitions() {
+    let qw = SystemDefs::QUAKE_WORLD;
+    assert_eq!((qw.globals_end(), qw.fields_end()), (90, 102));
+    assert_eq!(
+        (
+            SystemDefs::QUAKE.globals_end(),
+            SystemDefs::QUAKE.fields_end()
+        ),
+        (EDICT_SYS_GLOBALS_END, EDICT_SYS_FIELDS_END)
+    );
+    assert!(EdictLayout::new(102, 90, qw).is_ok());
+    assert_eq!(
+        EdictLayout::new(101, 90, qw),
+        Err(LayoutError::FieldsTooFew {
+            fields: 101,
+            needed: 102
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(102, 89, qw),
+        Err(LayoutError::GlobalsTooFew {
+            globals: 89,
+            needed: 90
+        })
+    );
+    assert_eq!(
+        EdictLayout::new(102, 128, SystemDefs::QUAKE),
+        Err(LayoutError::FieldsTooFew {
+            fields: 102,
+            needed: 105
+        })
+    );
 }

@@ -1446,13 +1446,8 @@ impl<L: Loader> Workbench<L> {
             break;
         }
         let program = cached?;
-        let progs = qc_progs::Progs::read_with(
-            &program.progs,
-            qc_progs::ReadOptions {
-                check_header_crc: false,
-            },
-        )
-        .ok()?;
+        let progs =
+            qc_progs::Progs::read_with(&program.progs, qc_progs::ReadOptions::UNCHECKED).ok()?;
         let found = resolve(&progs, &program.lines, &name, line).is_some();
         self.line_program = Some(program);
         Some(found)

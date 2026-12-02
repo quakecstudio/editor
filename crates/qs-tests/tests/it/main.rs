@@ -18,6 +18,7 @@ mod no_trap;
 mod pak_written;
 mod paths;
 mod play_from_here;
+mod quakeworld;
 mod random_levels;
 mod room_kit;
 mod scenario_numbers;

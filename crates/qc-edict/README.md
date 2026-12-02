@@ -14,8 +14,9 @@ and names the system globals and fields the engine reads and writes at fixed slo
   with `num_edicts` (EDICT-1.4, EDICT-1.8), field access by offset, the number an entity value
   names (EDICT-1.9), `EDICT_NUM` and `NUM_FOR_EDICT` (EDICT-1.7), allocation (`spawn`, EDICT-6)
   and freeing (`remove`, EDICT-7) with id's spec-exact reuse rules.
-- `system`: the fixed tables of the 64 system globals (EDICT-2.1) and 105 system fields
-  (EDICT-3.1), with lookup by slot and by name.
+- `system`: each game's fixed tables of system globals and fields, `SystemDefs`: Quake's 64
+  globals (EDICT-2.1) and 105 fields (EDICT-3.1), QuakeWorld's 62 and 102 (QW-1.3, QW-1.4),
+  with lookup by name.
 - `ed_new_string`: the escapes of an entity string value (EXAMPLE-1), id's `ED_NewString`;
   `docs/porting.md` walks through it as the worked example of a port.
 
@@ -29,9 +30,10 @@ the memory and the allocation rules.
   `WinQuake/pr_edict.c` (`ED_Alloc`, `ED_Free`, `ED_ClearEdict`, `ED_NewString`, `EDICT_NUM`, `NUM_FOR_EDICT`,
   `PR_LoadProgs`), `WinQuake/progs.h` (`EDICT_TO_PROG`, `PROG_TO_EDICT`, `NEXT_EDICT`),
   `WinQuake/progdefs.q1` (`globalvars_t`, `entvars_t`), `WinQuake/sv_main.c`
-  (`SV_SpawnServer`).
+  (`SV_SpawnServer`), `QW/server/progdefs.h` (`globalvars_t`, `entvars_t`).
 - **Spec sections:** [EDICT-1 to EDICT-3, EDICT-6, EDICT-7](../../docs/spec/edicts.md) (entity
-  memory and numbering, system globals, system fields, allocation and freeing).
+  memory and numbering, system globals, system fields, allocation and freeing), and
+  [QW-1.3 and QW-1.4](../../docs/spec/quakeworld.md) (QuakeWorld's system globals and fields).
 - **Not this crate's:** the statements about the running server, EDICT-4, EDICT-5 and EDICT-8 to
   EDICT-13, which the preview host implements; they stay in the coverage baseline until it cites
   them.

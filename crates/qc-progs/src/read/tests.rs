@@ -18,9 +18,9 @@ use crate::fixtures::{
 };
 use crate::limits::{LIMIT_MAX_DEF_SLOT, LIMIT_MAX_DEF_TYPE, LIMIT_MAX_OPERAND_SLOT};
 use crate::{
-    Def, Format, Function, Header, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE, PROGS_GLOBAL_SIZE,
+    Def, Format, Function, Game, Header, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE, PROGS_GLOBAL_SIZE,
     PROGS_HEADER_CRC, PROGS_HEADER_SIZE, PROGS_STATEMENT_SIZE, PROGS_STRING_ALIGN, PROGS_VERSION,
-    Progs, ReadError, ReadOptions, Statement, StringSite, TableId,
+    Progs, QW_PROGS_HEADER_CRC, ReadError, ReadOptions, Statement, StringSite, TableId,
 };
 
 fn read(bytes: &[u8]) -> Result<Progs<'_>, ReadError> {
@@ -1038,11 +1038,9 @@ fn order_within_a_step() {
 fn skip_header_crc() {
     let mut bytes = minimal();
     patch(&mut bytes, field::CRC, 1234);
-    assert!(ReadOptions::default().check_header_crc);
+    assert_eq!(ReadOptions::default(), ReadOptions::of(Game::Quake));
     assert!(read(&bytes).is_err());
-    let options = ReadOptions {
-        check_header_crc: false,
-    };
+    let options = ReadOptions::UNCHECKED;
     let progs = Progs::read_with(&bytes, options).unwrap();
     assert_eq!(progs.header().crc, 1234);
     patch(&mut bytes, field::VERSION, 5);
@@ -1050,6 +1048,44 @@ fn skip_header_crc() {
         Progs::read_with(&bytes, options).unwrap_err(),
         ReadError::WrongVersion { version: 5 }
     );
+}
+
+// spec QW-1.2: QuakeWorld's engine requires header CRC 54730 and refuses Quake's 5927, and
+// Quake's refuses 54730
+#[test]
+fn each_game_requires_its_own_header_crc() {
+    let quake = minimal();
+    let mut quake_world = minimal();
+    patch(&mut quake_world, field::CRC, 54730);
+    let read_as = |bytes: &[u8], game| Progs::read_with(bytes, ReadOptions::of(game)).map(drop);
+    assert!(read_as(&quake, Game::Quake).is_ok());
+    assert!(read_as(&quake_world, Game::QuakeWorld).is_ok());
+    assert_eq!(
+        read_as(&quake_world, Game::Quake).unwrap_err(),
+        ReadError::HeaderCrc { crc: 54730 }
+    );
+    assert_eq!(
+        read_as(&quake, Game::QuakeWorld).unwrap_err(),
+        ReadError::HeaderCrc { crc: 5927 }
+    );
+    assert_eq!(QW_PROGS_HEADER_CRC, 54730);
+    assert_eq!(Game::ALL.map(Game::header_crc), [5927, 54730]);
+}
+
+// spec QW-1.1: QuakeWorld's server tries `qwprogs.dat` and then `progs.dat`, Quake's only
+// `progs.dat`
+#[test]
+fn each_game_names_its_program_files() {
+    assert_eq!(Game::Quake.progs_files(), ["progs.dat"]);
+    assert_eq!(Game::QuakeWorld.progs_files(), ["qwprogs.dat", "progs.dat"]);
+}
+
+// spec QW-1.2: a header CRC names the game whose definitions it stands for, or none
+#[test]
+fn a_header_crc_names_its_game() {
+    assert_eq!(Game::of_header_crc(5927), Some(Game::Quake));
+    assert_eq!(Game::of_header_crc(54730), Some(Game::QuakeWorld));
+    assert_eq!(Game::of_header_crc(1234), None);
 }
 
 // spec PROGS-14.1: tables give exactly what was stored; out-of-range indices give None.
@@ -1154,7 +1190,7 @@ proptest! {
     // error, and every accepted file's tables lie inside it.
     #[test]
     fn arbitrary_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..400)) {
-        let options = ReadOptions { check_header_crc: false };
+        let options = ReadOptions::UNCHECKED;
         if let Ok(progs) = Progs::read_with(&bytes, options) {
             prop_assert!(progs.statements().len() * 8 <= bytes.len());
             prop_assert_eq!(progs.to_file().layout, progs.layout());

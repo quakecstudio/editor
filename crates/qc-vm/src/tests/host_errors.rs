@@ -118,13 +118,7 @@ fn chain_progs() -> Vec<u8> {
 /// machine, the depth the error left and the result of the second run, of [`SHUTDOWN`].
 fn error_then_run(raise: Raise, kind: &ErrorKind) -> (Machine, usize, Result<(), RunError>) {
     let bytes = chain_progs();
-    let progs = Progs::read_with(
-        &bytes,
-        ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap();
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED).unwrap();
     let mut machine = Machine::new(&progs, 0).unwrap();
     let mut builtins = raise;
     let error = machine

@@ -24,13 +24,7 @@ use qc_edict::EdictNumber;
 
 /// Reads a harness-built progs with the header CRC check off, as the other test modules do.
 fn read(bytes: &[u8]) -> Progs<'_> {
-    Progs::read_with(
-        bytes,
-        ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap()
+    Progs::read_with(bytes, ReadOptions::UNCHECKED).unwrap()
 }
 
 /// The stub builtin the vectors use: builtin 2 runs the function whose index is in `OFS_PARM0`

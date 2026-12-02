@@ -211,45 +211,51 @@ fn registered(name: &str) -> Root {
 // other name is id's
 #[test]
 fn a_mission_pack_directory_chooses_the_game() {
-    use qs_client::Game;
+    use qs_client::MissionPacks;
     use qs_sim::GameKind;
     let root = registered("mission-pack");
-    let game = |words: &[&str]| Game::for_game_dirs(&game_names(&root, words));
+    let game = |words: &[&str]| MissionPacks::for_game_dirs(&game_names(&root, words));
     for name in [
         "hipnotic", "HIPNOTIC", "Hipnotic", "hIpNoTiC", "quoth", "Quoth",
     ] {
         let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Hipnotic, "{name}");
+        assert_eq!(chosen, MissionPacks::Hipnotic, "{name}");
         assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
     }
     for name in ["rogue", "ROGUE", "Rogue"] {
         let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Rogue, "{name}");
+        assert_eq!(chosen, MissionPacks::Rogue, "{name}");
         assert_eq!(chosen.server(), GameKind::MissionPack, "{name}");
     }
     for name in ["id1", "mymod", "hipnotic2", "hip", "rogues", "ad"] {
         let chosen = game(&["-game", name]);
-        assert_eq!(chosen, Game::Standard, "{name}");
+        assert_eq!(chosen, MissionPacks::Standard, "{name}");
         assert_eq!(chosen.server(), GameKind::Standard, "{name}");
     }
-    assert_eq!(game(&[]), Game::Standard);
-    assert_eq!(game(&["-hipnotic"]), Game::Hipnotic);
-    assert_eq!(game(&["--rogue"]), Game::Rogue);
-    assert_eq!(game(&["-rogue", "-hipnotic"]), Game::HipnoticRogue);
+    assert_eq!(game(&[]), MissionPacks::Standard);
+    assert_eq!(game(&["-hipnotic"]), MissionPacks::Hipnotic);
+    assert_eq!(game(&["--rogue"]), MissionPacks::Rogue);
+    assert_eq!(game(&["-rogue", "-hipnotic"]), MissionPacks::HipnoticRogue);
     assert_eq!(
         game(&["-game", "rogue", "-game", "hipnotic"]),
-        Game::HipnoticRogue
+        MissionPacks::HipnoticRogue
     );
-    assert_eq!(game(&["-hipnotic", "-game", "hipnotic"]), Game::Hipnotic);
+    assert_eq!(
+        game(&["-hipnotic", "-game", "hipnotic"]),
+        MissionPacks::Hipnotic
+    );
     // A mod over a mission pack keeps the pack's game, as each -game adds its directory.
-    assert_eq!(game(&["-game", "rogue", "-game", "mymod"]), Game::Rogue);
+    assert_eq!(
+        game(&["-game", "rogue", "-game", "mymod"]),
+        MissionPacks::Rogue
+    );
     assert_eq!(
         game(&["-game", "mymod", "-game", "Hipnotic"]),
-        Game::Hipnotic
+        MissionPacks::Hipnotic
     );
     // The words after `--` mount what they name, so they choose the game too.
-    assert_eq!(game(&["--", "-rogue"]), Game::Rogue);
-    assert_eq!(game(&["--", "-game", "hipnotic"]), Game::Hipnotic);
+    assert_eq!(game(&["--", "-rogue"]), MissionPacks::Rogue);
+    assert_eq!(game(&["--", "-game", "hipnotic"]), MissionPacks::Hipnotic);
 }
 
 // spec SND-6.5: GOG's gamea.cue is Scourge of Armagon's CD and gamed.cue Dissolution of

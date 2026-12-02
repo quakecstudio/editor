@@ -416,13 +416,8 @@ fn run_vector(v: &Vector) -> (qc_trace::Trace, Option<crate::RunError>, Machine)
         .functions(functions)
         .strings(strings)
         .build();
-    let progs = Progs::read_with(
-        &bytes,
-        ReadOptions {
-            check_header_crc: false,
-        },
-    )
-    .unwrap_or_else(|e| panic!("vector {} failed to load: {e}", v.name));
+    let progs = Progs::read_with(&bytes, ReadOptions::UNCHECKED)
+        .unwrap_or_else(|e| panic!("vector {} failed to load: {e}", v.name));
     let mut machine = Machine::new(&progs, v.maxclients).unwrap();
     // The vector env has `edicts` edicts in use (default 3); grow num_edicts to match by
     // allocating the ones past maxclients + 1. Each starts zeroed and in use (EDICT-1.8).

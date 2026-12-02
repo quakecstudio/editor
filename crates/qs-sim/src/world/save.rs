@@ -11,7 +11,7 @@
 
 use crate::offsets::FieldOffset;
 use qc_edict::EdictNumber;
-use qc_edict::system::global_by_name;
+use qc_edict::system::SystemDefs;
 use qc_progs::{PROGS_DEF_SAVEGLOBAL, Progs};
 use qc_types::{DefType, EntityRef, Etype, Slot};
 
@@ -428,7 +428,8 @@ impl World {
 
     /// The system global `name` as a float, 0 for one the progs does not have.
     fn global_f32(&self, name: &str) -> f32 {
-        global_by_name(name)
+        SystemDefs::QUAKE
+            .global_by_name(name)
             .and_then(|var| i32::try_from(var.slot).ok())
             .and_then(|slot| self.machine.global(slot).ok())
             .map_or(0.0, Slot::as_f32)
