@@ -1078,6 +1078,33 @@ fn the_userinfo_names_the_client() {
     assert_eq!(text(&got(&star, "\\name\\bob", &["setinfo *x 1"])), b"");
 }
 
+// spec QW-9.4: setting the level's name in the serverinfo looks the key up first, in the next
+// of the info buffers, which a string QuakeC holds from it then reads
+#[test]
+fn the_map_set_takes_an_info_buffer() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let look = |extra: usize| {
+        let rest = "string(entity e, string k) infokey = #80;\nstring got;";
+        let worldspawn = format!(
+            "got = infokey(world, \"hostname\"); {}",
+            "infokey(world, \"hostname\"); ".repeat(extra)
+        );
+        let bytes = quake_world(&mover_source(&worldspawn, "", rest));
+        let progs = read(&bytes);
+        let world = settled(&progs, &bsp);
+        text(&global(&world, &progs, "got")).to_vec()
+    };
+    // Three more lookups leave `got`'s buffer the next. The set's lookup of `map`, which the
+    // serverinfo does not have yet, copies each value it passes there, the last `*progs`.
+    let progs = look(3);
+    assert!(
+        !progs.is_empty() && progs.iter().all(u8::is_ascii_digit),
+        "{progs:?}"
+    );
+    assert_eq!(look(2), b"unnamed");
+}
+
 // spec QW-9.5: a changed userinfo key goes to every client in the reliable datagram, which
 // fails when a frame's changes fill it
 #[test]

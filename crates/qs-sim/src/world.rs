@@ -510,6 +510,8 @@ impl World {
                 };
                 if game == Game::QuakeWorld {
                     register_serverinfo(&mut engine.cvars, server);
+                    // QW-9.4: each set looks the key up in one of the info buffers.
+                    engine.sync_info_buffers();
                 }
                 for (name, value) in server.iter().chain(&CLIENT_SETTINGS) {
                     engine.cvars.create(name, value);
@@ -640,6 +642,7 @@ impl World {
                 crc.as_bytes(),
                 high,
             );
+            world.builtins.mock.engine_mut().sync_info_buffers();
         }
         world.pending_spawn = Some(PendingSpawn {
             entities: entities.to_vec(),
@@ -718,6 +721,7 @@ impl World {
                 self.map.as_bytes(),
                 high,
             );
+            self.builtins.mock.engine_mut().sync_info_buffers();
         }
         Ok(())
     }

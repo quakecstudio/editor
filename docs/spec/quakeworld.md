@@ -418,7 +418,9 @@ starts, and one in a solid zeroes a velocity that is already zero.
   adds its checksum, `sprintf (num, "%i", CRC_Block ((byte *)progs, com_filesize));
   Info_SetValueForStarKey (svs.info, "*progs", num, MAX_SERVERINFO_STRING);`, and a level that
   has spawned its name, `Info_SetValueForKey (svs.info, "map", sv.name,
-  MAX_SERVERINFO_STRING);`. Each frame, `SV_CheckVars` does nothing unless `password` or
+  MAX_SERVERINFO_STRING);`. Each of these sets looks its key up first, `if (*(v =
+  Info_ValueForKey(s, key)))`, in the next buffer of QW-9.2. Each frame, `SV_CheckVars` does
+  nothing unless `password` or
   `spectator_password` was set since it last looked, `if (password.string == pw &&
   spectator_password.string == spw) return;`, and otherwise sets `needpass` to 1 for a players'
   password, 2 for a spectators', 3 for both, or removes it for neither, a password counting
