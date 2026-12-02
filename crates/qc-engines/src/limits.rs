@@ -184,6 +184,22 @@ pub enum Past {
     Undefined,
 }
 
+impl Past {
+    /// What `engine` does with a map past a limit, in words (BUDGET-3.1). A model
+    /// says the same but for [`Past::Warned`], which BUDGET-4.3 words for the engines' model
+    /// warnings.
+    #[must_use]
+    pub fn consequence(self, engine: Engine) -> String {
+        let name = engine.name();
+        match self {
+            Self::Refused => format!("{name} refuses it"),
+            Self::Warned => format!("{name} loads it with a warning"),
+            Self::Tools => "id's compiler cannot write it".to_owned(),
+            Self::Undefined => format!("{name} writes past its array, which is undefined"),
+        }
+    }
+}
+
 /// The formats a limit's check reads (ENGT-5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

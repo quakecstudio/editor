@@ -14,7 +14,7 @@ use qs_mdl::mdl::{IdLimits, Mdl, MdlFrameEntry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::map_budget::{LineBound, Ranked, Standing, consequence};
+use crate::map_budget::{LineBound, Ranked, Standing};
 use crate::models::ModelError;
 use crate::{HasWorkbench, Loader, Workbench};
 
@@ -185,7 +185,7 @@ impl ModelBudgetLine {
                         engine.name
                     ),
                     Past::Refused | Past::Tools | Past::Undefined => {
-                        consequence(engine.engine, *past)
+                        past.consequence(engine.engine)
                     }
                 }
             )),
