@@ -125,7 +125,8 @@ impl World {
         let store = self
             .machine
             .edicts()
-            .with_layout(*machine.edicts().layout());
+            .with_layout(*machine.edicts().layout())
+            .map_err(|e| WorldError::Progs(e.to_string()))?;
         *machine.edicts_mut() = store;
         let mut migration = Migration::default();
         let mut reload = Reload {

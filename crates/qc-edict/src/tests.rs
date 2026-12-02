@@ -1163,7 +1163,7 @@ fn a_store_with_another_layout_keeps_its_edicts() {
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
     let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Game::Quake).unwrap();
-    let new = old.with_layout(wider);
+    let new = old.with_layout(wider).unwrap();
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
     assert_eq!(new.is_free(a), Some(false));
@@ -1468,4 +1468,58 @@ fn quake_world_field_bound_is_over_768_edicts() {
             most: QW_EDICT_MAX_FIELDS
         })
     );
+}
+
+// spec QW-2.1: QuakeWorld keeps the requested maxclients as svs.maxclients while its client
+// edicts are 1 to 32, and a store made with fewer than 768 edicts takes 768
+#[test]
+fn quake_world_keeps_maxclients_beside_its_32_client_slots() {
+    let store = EdictStore::with_capacity(qw_layout(), 8, crate::EdictCapacity::ID).unwrap();
+    assert_eq!(store.maxclients(), 8);
+    assert_eq!(store.client_slots(), 32);
+    assert_eq!(store.capacity().get(), 768);
+    assert!(store.is_client(EdictNumber::new(32)));
+    assert!(!store.is_client(EdictNumber::new(33)));
+    let quake = EdictStore::new(layout_105(), 8).unwrap();
+    assert_eq!(quake.client_slots(), 8);
+    assert!(!quake.is_client(EdictNumber::new(9)));
+}
+
+// spec QW-2.2, EDICT-1.10: the edict stepped on is the last of the array, whose size a larger
+// capacity names
+#[test]
+fn the_edict_stepped_on_is_the_arrays_last() {
+    let capacity = crate::EdictCapacity::at_least_ids(800);
+    let mut store = EdictStore::with_capacity(qw_layout(), 0, capacity).unwrap();
+    while store.num_edicts() < 800 {
+        _ = store.alloc(1.0).unwrap();
+    }
+    assert_eq!(
+        store.alloc(1.0),
+        Ok(Allocation::SteppedOn(EdictNumber::new(799)))
+    );
+}
+
+// spec QW-2.4: a store is carried to a new layout of its own game only; another game's is
+// refused
+#[test]
+fn a_store_keeps_its_game_across_a_reload() {
+    let quake = EdictStore::new(layout_105(), 1).unwrap();
+    assert_eq!(
+        quake.with_layout(qw_layout()).map(drop),
+        Err(EdictError::GameChanged {
+            from: Game::Quake,
+            to: Game::QuakeWorld
+        })
+    );
+    assert_eq!(
+        EdictError::GameChanged {
+            from: Game::Quake,
+            to: Game::QuakeWorld
+        }
+        .to_string(),
+        "the progs is for QuakeWorld, not Quake: load the map again"
+    );
+    let qw = EdictStore::new(qw_layout(), 1).unwrap();
+    assert!(qw.with_layout(qw_layout()).is_ok());
 }

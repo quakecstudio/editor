@@ -135,20 +135,16 @@ impl Machine {
     /// A fresh machine for a loaded progs, id's `SV_SpawnServer` after `PR_LoadProgs`.
     ///
     /// The globals start with the progs' values (PROGS-12), the edict store is set up from
-    /// the progs' field and global counts (EDICT-1.8), and the stacks are empty. `maxclients`
-    /// is the client slot count (EDICT-5.1); the VM test environment uses 0.
+    /// the progs' field and global counts and its game's array (EDICT-1.8, QW-2.1), and the
+    /// stacks are empty. `maxclients` is the client slot count (EDICT-5.1); the VM test
+    /// environment uses 0.
     ///
     /// # Errors
     ///
     /// [`LayoutError`] when the progs cannot back an edict store (too few globals or fields,
     /// or too many fields; EDICT-2.4, EDICT-3.3, EDICT-3.5).
     pub fn new(progs: &Progs<'_>, maxclients: usize) -> Result<Self, MachineError> {
-        let layout = qc_edict::EdictLayout::for_progs(progs)?;
-        Self::with_capacity(
-            progs,
-            maxclients,
-            qc_edict::EdictCapacity::of(layout.game()),
-        )
+        Self::with_capacity(progs, maxclients, qc_edict::EdictCapacity::ID)
     }
 
     /// [`Machine::new`] with an edict array of `capacity` edicts (EDICT-1.10).

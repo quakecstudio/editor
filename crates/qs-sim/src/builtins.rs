@@ -47,6 +47,8 @@ const SETORIGIN: u32 = 2;
 const SETMODEL: u32 = 3;
 /// `setsize`.
 const SETSIZE: u32 = 4;
+/// `spawn`.
+const SPAWN: u32 = 14;
 /// `remove`.
 const REMOVE: u32 = 15;
 /// `traceline`.
@@ -305,6 +307,24 @@ impl Builtins for SimBuiltins {
                 self.mock.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 SimCall::new(context, self).link(ent, false)
+            }
+            // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
+            // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
+            SPAWN => {
+                self.mock.call(number, context)?;
+                let view = Vm::Builtin(context);
+                let value = view
+                    .machine_view()
+                    .global(i32::from(PROGS_OFS_RETURN))
+                    .map_or(0, Slot::as_i32);
+                if let Some(ent) = view
+                    .machine_view()
+                    .edicts()
+                    .edict_number(EntityRef::from_bits(value))
+                {
+                    self.collision.unlink(ent.index());
+                }
+                Ok(())
             }
             // WORLD-8.3: ED_Free unlinks.
             REMOVE => {

@@ -88,15 +88,23 @@ slot the tables above give.
   there, `for ( i=MAX_CLIENTS+1 ; i<sv.num_edicts ; i++)`, with Quake's test of a free edict
   (EDICT-6.1, EDICT-6.3). `maxclients` above 32 is clamped by the server, `if (
   maxclients.value > MAX_CLIENTS ) Cvar_SetValue ("maxclients", MAX_CLIENTS);`; the edict store
-  refuses it.
+  refuses it. A client's edict is 1 to 32 whatever `maxclients` is, as the builtins test it, `if
+  (entnum < 1 || entnum > MAX_CLIENTS)`, where Quake's test `svs.maxclients`. A store made with a
+  smaller array takes 768, as EDICT-1.10 takes 600 for Quake.
 - **QW-2.2** With every edict in use and none free, `ED_Alloc` takes the last one instead of
   failing (EDICT-6.2): `Con_Printf ("WARNING: ED_Alloc: no free edicts\n"); i--; // step on
   whatever is the last edict`, then `SV_UnlinkEdict(e);` and `ED_ClearEdict (e);`, without
   `sv.num_edicts++`. The edict's fields are zeroed and its free flag cleared, as for any edict it
-  takes (EDICT-6.5).
+  takes (EDICT-6.5). The last edict is the array's, whose size EDICT-1.10 names. Every edict
+  `ED_Alloc` takes is unlinked afterwards, since a free one was unlinked by `ED_Free`. The
+  warning is console output, which the simulation does not model (EDICT-8.2's messages likewise,
+  DIFF-3.5).
 - **QW-2.3** EDICT-3.5's bound, the most field slots before 768 edicts of EDICT-1.1's size pass
   2147483647 bytes, is 699026, `(2147483647 / 768 - 96) / 4` with each division rounded down. A
   QuakeWorld progs with more is refused when the edict store is set up.
+- **QW-2.4** Not id's: a progs loaded again over the running map (WORLD-10.1) must be for the same
+  game as the one it replaces, since the two games keep different client slots and arrays; one
+  for the other game is refused, and the map is loaded again instead.
 
 ### Constants
 

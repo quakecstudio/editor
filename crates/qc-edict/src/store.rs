@@ -132,6 +132,14 @@ pub enum EdictError {
         /// The game's most.
         most: usize,
     },
+    /// A store is carried to a layout of another game, whose client slots and array differ
+    /// (QW-2.1): the map is loaded again instead.
+    GameChanged {
+        /// The store's game.
+        from: Game,
+        /// The new layout's game.
+        to: Game,
+    },
     /// A field write names an edict the array does not hold, or a slot past its fields.
     NoField {
         /// The edict.
@@ -150,6 +158,12 @@ impl fmt::Display for EdictError {
             Self::BadMaxclients { maxclients, most } => {
                 write!(f, "maxclients {maxclients} is not 0 to {most}")
             }
+            Self::GameChanged { from, to } => {
+                write!(
+                    f,
+                    "the progs is for {to:?}, not {from:?}: load the map again"
+                )
+            }
             Self::NoField { number, field } => {
                 write!(f, "edict {number} has no field slot {field}")
             }
@@ -165,8 +179,8 @@ impl core::error::Error for EdictError {}
 pub enum Allocation {
     /// A free edict, or a new one past `num_edicts`.
     Free(EdictNumber),
-    /// QuakeWorld's last edict, taken in use with the array full (QW-2.2): id's `ED_Alloc`
-    /// prints `WARNING: ED_Alloc: no free edicts` and unlinks it from the world first.
+    /// QuakeWorld's last edict, taken in use with the array full (QW-2.2): the caller unlinks
+    /// it from the world, as id's `ED_Alloc` does.
     SteppedOn(EdictNumber),
 }
 
@@ -305,9 +319,10 @@ impl EdictStore {
 
     /// A fresh store for a map, id's `SV_SpawnServer` after `PR_LoadProgs` (EDICT-1.8).
     ///
-    /// Allocates all [`LIMIT_MAX_EDICTS`] edicts zero-filled and in use, and sets `num_edicts`
-    /// to `maxclients + 1` (EDICT-1.8). Edict 0 is the world and edicts 1 to `maxclients` are
-    /// the client slots (EDICT-5.1).
+    /// Allocates the game's array, [`LIMIT_MAX_EDICTS`] edicts for Quake and 768 for
+    /// QuakeWorld (QW-2.1), zero-filled and in use, and sets `num_edicts` to the client slots
+    /// plus one (EDICT-1.8). Edict 0 is the world and edicts 1 to `maxclients` are the client
+    /// slots (EDICT-5.1), 1 to 32 for QuakeWorld whatever `maxclients` is (QW-2.1).
     ///
     /// A real server has 1 to 16 clients (EDICT-5.1); 0 is allowed for the VM test
     /// environment, which has no client slots.
@@ -317,12 +332,11 @@ impl EdictStore {
     /// [`EdictError::BadMaxclients`] when `maxclients` is more than
     /// the progs' game has client slots (EDICT-5.1, QW-2.1).
     pub fn new(layout: EdictLayout, maxclients: usize) -> Result<Self, EdictError> {
-        Self::with_capacity(layout, maxclients, EdictCapacity::ID)
+        Self::with_capacity(layout, maxclients, EdictCapacity::of(layout.game()))
     }
 
-    /// [`EdictStore::new`] with an array of `capacity` edicts in place of id's
-    /// [`LIMIT_MAX_EDICTS`] (EDICT-1.10): every rule that names the array's size names
-    /// `capacity`.
+    /// [`EdictStore::new`] with an array of `capacity` edicts in place of the game's, and
+    /// never fewer (EDICT-1.10, QW-2.1): every rule that names the array's size names it.
     ///
     /// # Errors
     ///
@@ -336,11 +350,12 @@ impl EdictStore {
         if maxclients > most {
             return Err(EdictError::BadMaxclients { maxclients, most });
         }
+        // EDICT-1.10, QW-2.1: never fewer edicts than the game's own array.
+        let capacity = capacity.max(EdictCapacity::of(layout.game()));
         let entityfields = layout.entityfields();
         let edicts = vec![Edict::zeroed(entityfields); capacity.get()];
         // EDICT-1.8, QW-2.1: the world and the client slots.
-        let maxclients = layout.game().client_slots(maxclients);
-        let num_edicts = maxclients.saturating_add(1);
+        let num_edicts = layout.game().client_slots(maxclients).saturating_add(1);
         Ok(Self {
             layout,
             edicts,
@@ -353,8 +368,18 @@ impl EdictStore {
     /// This store's edicts with the field slots of `layout`, all zero, for a progs loaded
     /// again over the running map (WORLD-10.1): `num_edicts`, the client slots, each edict's
     /// free flag and `freetime`, and whether events are recorded, are this store's.
-    #[must_use]
-    pub fn with_layout(&self, layout: EdictLayout) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`EdictError::GameChanged`] when `layout` is another game's, whose client slots and
+    /// array are not this store's (QW-2.1).
+    pub fn with_layout(&self, layout: EdictLayout) -> Result<Self, EdictError> {
+        if layout.game() != self.layout.game() {
+            return Err(EdictError::GameChanged {
+                from: self.layout.game(),
+                to: layout.game(),
+            });
+        }
         let entityfields = layout.entityfields();
         let edicts = self
             .edicts
@@ -366,13 +391,13 @@ impl EdictStore {
                 changed: true,
             })
             .collect();
-        Self {
+        Ok(Self {
             layout,
             edicts,
             num_edicts: self.num_edicts,
             maxclients: self.maxclients,
             events: self.events.as_ref().map(|_| Vec::new()),
-        }
+        })
     }
 
     /// Starts or stops recording what happens to the edicts (BRIDGE-3.1); stopping drops
@@ -422,11 +447,19 @@ impl EdictStore {
         self.maxclients
     }
 
-    /// Whether edict `number` is a client's: 1 to [`maxclients`](Self::maxclients)
-    /// (EDICT-5.1), the range id's builtins test as `entnum < 1 || entnum > svs.maxclients`.
+    /// The client slots kept after the world: [`maxclients`](Self::maxclients) for Quake
+    /// (EDICT-5.1), always 32 for QuakeWorld (QW-2.1).
+    #[must_use]
+    pub const fn client_slots(&self) -> usize {
+        self.layout.game().client_slots(self.maxclients)
+    }
+
+    /// Whether edict `number` is a client's: 1 to [`client_slots`](Self::client_slots)
+    /// (EDICT-5.1, QW-2.1), the range id's builtins test as `entnum < 1 || entnum >
+    /// svs.maxclients`, and QuakeWorld's as `entnum > MAX_CLIENTS`.
     #[must_use]
     pub const fn is_client(&self, number: EdictNumber) -> bool {
-        number.index() >= 1 && number.index() <= self.maxclients
+        number.index() >= 1 && number.index() <= self.client_slots()
     }
 
     /// Whether edict `number` is free, id's `edict_t.free`.
@@ -590,8 +623,8 @@ impl EdictStore {
     /// [`EdictError::NoFreeEdicts`] when `num_edicts` is already the array's size and no
     /// scanned edict qualifies (EDICT-6.2), in Quake.
     pub fn alloc(&mut self, now: f64) -> Result<Allocation, EdictError> {
-        // EDICT-6.1: for (i = maxclients + 1; i < num_edicts; i++).
-        let start = self.maxclients.saturating_add(1);
+        // EDICT-6.1: for (i = maxclients + 1; i < num_edicts; i++); QW-2.1: MAX_CLIENTS + 1.
+        let start = self.client_slots().saturating_add(1);
         for number in (start..self.num_edicts).map(EdictNumber::new) {
             let qualifies = self.edicts.get(number.index()).is_some_and(|edict| {
                 // EDICT-6.3: e->freetime < 2 || sv.time - e->freetime > 0.5, the delay in

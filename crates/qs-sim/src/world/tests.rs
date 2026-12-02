@@ -2877,3 +2877,28 @@ mod clients;
 mod debug;
 mod engine;
 mod host;
+
+// spec QW-2.2: spawn's edict is unlinked, as ED_Alloc unlinks the edict it steps on: here an
+// edict freed behind the world's back, still linked, is taken again by spawn and leaves the
+// world's lists
+#[test]
+fn spawn_unlinks_the_edict_it_takes() {
+    let source = format!(
+        "float spawned;\n\
+         void() StartFrame = {{ if (!spawned) {{ spawned = 1; spawn(); }} }};\n\
+         void() placed = {{ self.solid = 2; {PLAYER_SIZE} }};\n"
+    );
+    let mut run = run_on(&ledge(), &source, &entity("placed", "50 0 50", ""));
+    assert!(run.world.linked(2));
+    run.world
+        .machine
+        .edicts_mut()
+        .free(EdictNumber::new(2), 1.0);
+    assert!(run.world.linked(2));
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(
+        run.world.machine.edicts().is_free(EdictNumber::new(2)),
+        Some(false)
+    );
+    assert!(!run.world.linked(2));
+}
