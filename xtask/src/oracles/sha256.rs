@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::Path;
 
 const K: [u32; 64] = [
@@ -103,8 +103,6 @@ const BLOCK: usize = 64;
 const LENGTH_AT: usize = 56;
 /// Bits in a byte.
 const BYTE_BITS: u64 = 8;
-/// Bytes read from a file at a time.
-const READ_CHUNK: usize = 1 << 20;
 
 impl Sha256 {
     pub(crate) const fn new() -> Self {
@@ -147,18 +145,23 @@ impl Sha256 {
         })
     }
 
-    /// The digest of the file at `path`, read a piece at a time.
+    /// The digest of the file at `path`, read a piece at a time; `io::copy` retries a read
+    /// a signal interrupts.
     pub(crate) fn of_file(path: &Path) -> io::Result<String> {
-        let mut file = File::open(path)?;
         let mut hasher = Self::new();
-        let mut buf = vec![0_u8; READ_CHUNK];
-        loop {
-            let read = file.read(&mut buf)?;
-            let Some(piece) = buf.get(..read).filter(|piece| !piece.is_empty()) else {
-                return Ok(hasher.hex());
-            };
-            hasher.update(piece);
-        }
+        io::copy(&mut File::open(path)?, &mut hasher)?;
+        Ok(hasher.hex())
+    }
+}
+
+impl io::Write for Sha256 {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.update(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -277,7 +280,7 @@ mod tests {
     fn a_file_hashes_as_its_bytes() {
         let dir = fresh("sha256-file");
         let path = dir.join("data");
-        let data = vec![7_u8; super::READ_CHUNK + 3];
+        let data = vec![7_u8; (1 << 20) + 3];
         std::fs::write(&path, &data).unwrap();
         assert_eq!(Sha256::of_file(&path).unwrap(), hex_digest(&data));
         assert!(Sha256::of_file(&dir.join("missing")).is_err());

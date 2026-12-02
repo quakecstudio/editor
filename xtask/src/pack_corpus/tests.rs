@@ -11,10 +11,12 @@
 
 use std::fs;
 
+use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
+use qs_map_light::Light;
 use qs_pak::write_pak;
 
-use super::{Count, Finding, Kind, PackRecord, Record, read_pack};
+use super::{Count, Finding, Kind, PackRecord, Record, game_stem, read_pack};
 use crate::corpus::archive::tests::zip;
 use crate::corpus::fetch::tests::{FakeNet, TempDir};
 use crate::corpus::manifest::{Entry, Manifest};
@@ -52,11 +54,13 @@ fn mdl(verts: i32, skin_height: i32) -> Vec<u8> {
     out
 }
 
-/// A sealed room 256 units across with a player start, compiled with `qs-map-bsp`, unlit.
+/// A sealed room 256 units across with a player start and a light, compiled with `qs-map-bsp`,
+/// unlit.
 fn bsp() -> Vec<u8> {
     let mut file = MapFile::parse(
         b"{\n\"classname\" \"worldspawn\"\n}\n\
-          {\n\"classname\" \"info_player_start\"\n\"origin\" \"0 0 24\"\n}\n",
+          {\n\"classname\" \"info_player_start\"\n\"origin\" \"0 0 24\"\n}\n\
+          {\n\"classname\" \"light\"\n\"origin\" \"0 0 128\"\n}\n",
     )
     .unwrap();
     let rock = Surface {
@@ -92,6 +96,15 @@ fn lit() -> Vec<u8> {
     out
 }
 
+/// The `.lit` of `map`: three bytes for each byte of its light.
+fn lit_of(map: &[u8]) -> Vec<u8> {
+    let len = Bsp::read(map, BspLoader::default()).unwrap().lighting.len();
+    assert!(len > 0);
+    let mut out = lit();
+    out.extend(vec![0_u8; len * 3]);
+    out
+}
+
 /// A 2 by 1 grayscale TGA, image type 3.
 fn grey_tga() -> Vec<u8> {
     vec![
@@ -122,33 +135,49 @@ fn finding(file: &str, finding: &str) -> Finding {
 }
 
 // L-96: every map, light, model, sprite, WAD and picture of a pack is read, loose and in its
-// paks; each that does not read is listed with its error, and each that an engine refuses
-// with the limit; a `.lit` is read against its map
+// paks, each name once in any case; each that does not read is listed with its error, and each
+// that an engine refuses with the limit; a `.lit` is read against its map by game path, across
+// a pak and a game directory, and against the map beside it first, as a patch pak replaces both
 #[test]
 fn every_file_of_a_pack_is_read_or_listed() {
     let room = bsp();
+    let lighted = Light::default().run(&room).unwrap().bsp;
     let paked = write_pak(&[
         ("progs/small.mdl", mdl(3, 4)),
         ("maps/b_box.bsp", room.clone()),
         ("maps/b_box.lit", lit()),
+        ("maps/side.bsp", room.clone()),
+        ("maps/patched.bsp", lighted.clone()),
+        ("maps/patched.lit", lit_of(&lighted)),
         ("gfx/bad.pcx", b"not a pcx".to_vec()),
     ])
     .unwrap();
     let big = mdl(2104, 4);
+    let patch = write_pak(&[
+        ("maps/patched.bsp", room.clone()),
+        ("maps/patched.lit", lit()),
+    ])
+    .unwrap();
+    let mut valve = room.clone();
+    valve[..4].copy_from_slice(&30_i32.to_le_bytes());
     let body = zip(
         &[
             ("readme.txt", b"terms"),
+            ("jam/maps/side.lit", &lit()),
+            ("maps/hl.bsp", &valve),
             ("maps/start.bsp", &room),
             ("maps/START.lit", &lit()),
             ("maps/orphan.lit", &lit()),
             ("maps/broken.bsp", b"BSP2"),
             ("progs/plant1.mdl", &big),
+            ("PROGS/Plant1.MDL", b"IDPO"),
             ("progs/broken.mdl", b"IDPO"),
             ("progs/v_gun.md3", b"IDP3"),
             ("progs/s_x.spr", b"IDSP"),
             ("gfx/rabbit.tga", &grey_tga()),
             ("textures.wad", b"WAD9"),
             ("pak0.pak", &paked),
+            ("pak1.pak", &patch),
             ("music/track02.ogg", b"OggS"),
         ],
         true,
@@ -158,12 +187,12 @@ fn every_file_of_a_pack_is_read_or_listed() {
     let found = read_pack(&m, "jam", &TempDir::new().0, &net).unwrap();
     let count = |files, read| Count { files, read };
     let want: Vec<(&str, Count)> = vec![
-        ("bsp", count(3, 2)),
+        ("bsp", count(7, 6)),
         ("image", count(2, 1)),
-        ("lit", count(3, 2)),
+        ("lit", count(6, 5)),
         ("md3", count(1, 0)),
         ("mdl", count(3, 2)),
-        ("pak", count(1, 1)),
+        ("pak", count(2, 2)),
         ("spr", count(1, 0)),
         ("wad", count(1, 0)),
     ];
@@ -174,6 +203,7 @@ fn every_file_of_a_pack_is_read_or_listed() {
         files,
         [
             "maps/broken.bsp",
+            "maps/hl.bsp",
             "maps/orphan.lit",
             "pak0.pak:gfx/bad.pcx",
             "progs/broken.mdl",
@@ -206,6 +236,10 @@ fn every_file_of_a_pack_is_read_or_listed() {
         "Vanilla does not load it: 2104 vertices past 1024"
     );
     assert!(!of("maps/broken.bsp").is_empty());
+    assert_eq!(
+        of("maps/hl.bsp"),
+        "a Half-Life version 30 map, which the engine table does not record"
+    );
 }
 
 // L-96: a pack fetched once is read again from the cache with no download
@@ -295,4 +329,50 @@ fn the_record_keeps_one_entry_a_pack_in_manifest_order() {
     );
     fs::write(&path, "pack = 3").unwrap();
     assert!(Record::load(&path).is_err());
+}
+
+// L-96: a map and its light share a game path, past a pak, a game directory and the case
+#[test]
+fn maps_and_lights_share_a_game_path() {
+    for (file, stem) in [
+        ("maps/start.bsp", "maps/start"),
+        ("peril3.0/MAPS/Start.lit", "maps/start"),
+        ("pak0.pak:maps/e1m1.bsp", "maps/e1m1"),
+        ("jam/pak0.pak:maps/sub/a.bsp", "maps/sub/a"),
+        ("submaps/a.bsp", "submaps/a"),
+        ("readme", "readme"),
+    ] {
+        assert_eq!(game_stem(file), stem, "{file}");
+    }
+}
+
+// L-96: a member the archive cannot give back is listed with its error, and the rest of the
+// pack is still read
+#[test]
+fn a_member_that_does_not_read_is_listed() {
+    let mut body = zip(
+        &[
+            ("readme.txt", b"terms"),
+            ("progs/s_x.spr", b"SPRITE BYTES"),
+            ("maps/start.bsp", &bsp()),
+        ],
+        false,
+    );
+    let at = body
+        .windows(b"SPRITE BYTES".len())
+        .position(|w| w == b"SPRITE BYTES")
+        .unwrap();
+    body[at] = b'X';
+    let m = pack(&body);
+    let net = FakeNet::serving(URL, &body);
+    let found = read_pack(&m, "jam", &TempDir::new().0, &net).unwrap();
+    assert_eq!(
+        found.finding,
+        [finding(
+            "progs/s_x.spr",
+            "zip member does not match its CRC-32"
+        )]
+    );
+    assert_eq!(found.read["bsp"], Count { files: 1, read: 1 });
+    assert_eq!(found.read["spr"], Count { files: 1, read: 0 });
 }

@@ -76,7 +76,8 @@ pub(crate) struct Source {
     pub(crate) checksums: BTreeMap<String, String>,
 }
 
-/// A codebase, map, test asset or map pack. Fields that only one table uses stay empty in the others.
+/// A codebase, map, test asset or map pack. Fields that only one table uses stay empty in the
+/// others.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {

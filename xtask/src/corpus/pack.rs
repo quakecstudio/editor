@@ -32,35 +32,35 @@ impl Manifest {
         }
         Ok(e)
     }
-}
 
-/// Downloads pack `id` unless the cache has it, checks its pinned members, and returns the
-/// archive's path.
-pub(crate) fn fetch_pack(
-    m: &Manifest,
-    id: &str,
-    dest: &Path,
-    net: &dyn Net,
-) -> Result<PathBuf, String> {
-    let e = m.usable_pack(id)?;
-    let archive = fetch_archive(e, dest, net).map_err(|x| format!("pack {id}: {x}"))?;
-    let mut zip = File::open(&archive)
-        .map_err(ZipError::from)
-        .and_then(Zip::open)
-        .map_err(|x| format!("pack {id}: {}: {x}", archive.display()))?;
-    for (name, want) in &e.members {
-        let data = zip
-            .read(name)
-            .map_err(|x| format!("pack {id}: {name}: {x}"))?
-            .ok_or_else(|| format!("pack {id}: no member {name}"))?;
-        let got = hex_digest(&data);
-        if got != *want {
-            return Err(format!(
-                "pack {id}: {name}: sha256 {got}, manifest says {want}"
-            ));
+    /// Downloads pack `id` unless the cache has it, checks its pinned members, and returns the
+    /// archive's path.
+    pub(crate) fn fetch_pack(
+        &self,
+        id: &str,
+        dest: &Path,
+        net: &dyn Net,
+    ) -> Result<PathBuf, String> {
+        let e = self.usable_pack(id)?;
+        let archive = fetch_archive(e, dest, net).map_err(|x| format!("pack {id}: {x}"))?;
+        let mut zip = File::open(&archive)
+            .map_err(ZipError::from)
+            .and_then(Zip::open)
+            .map_err(|x| format!("pack {id}: {}: {x}", archive.display()))?;
+        for (name, want) in &e.members {
+            let data = zip
+                .read(name)
+                .map_err(|x| format!("pack {id}: {name}: {x}"))?
+                .ok_or_else(|| format!("pack {id}: no member {name}"))?;
+            let got = hex_digest(&data);
+            if got != *want {
+                return Err(format!(
+                    "pack {id}: {name}: sha256 {got}, manifest says {want}"
+                ));
+            }
         }
+        Ok(archive)
     }
-    Ok(archive)
 }
 
 #[cfg(test)]

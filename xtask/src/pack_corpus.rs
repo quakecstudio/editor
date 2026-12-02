@@ -13,12 +13,12 @@
 //! the packs are gigabytes, so the release regenerates the page from this record, not from
 //! the packs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use qs_bsp::lit::Lit;
-use qs_bsp::{Bsp, BspLoader};
+use qs_bsp::{Bsp, BspLoader, BspVersion};
 use qs_mdl::mdl::IdLimits;
 use qs_mdl::{Mdl, Sprite};
 use qs_pak::Pak;
@@ -29,8 +29,8 @@ use qs_workbench::map_budget::{Bsp2, Engine, LineBound, MapBudget, Past, Standin
 use qs_workbench::model_budget::ModelBudget;
 use serde::{Deserialize, Serialize};
 
+use crate::corpus::cache_dest;
 use crate::corpus::manifest::Manifest;
-use crate::corpus::{cache_dest, pack::fetch_pack};
 use crate::download::{CURL, Net};
 
 /// The record `--write` writes, relative to the repository.
@@ -118,6 +118,21 @@ pub(crate) struct PackRecord {
     pub(crate) finding: Vec<Finding>,
 }
 
+impl PackRecord {
+    /// Prints its counts and findings.
+    fn print(&self) {
+        let counts: Vec<String> = self
+            .read
+            .iter()
+            .map(|(kind, count)| format!("{}/{} {kind}", count.read, count.files))
+            .collect();
+        println!("pack {}: read {}", self.id, counts.join(", "));
+        for finding in &self.finding {
+            println!("  {}: {}", finding.file, finding.finding);
+        }
+    }
+}
+
 /// How many files of a kind there are, and how many of them read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -185,8 +200,12 @@ type LightLens = BTreeMap<String, usize>;
 #[derive(Default)]
 struct Reader {
     found: PackRecord,
-    /// The light lump's length of each map read, by path without extension, lowercase.
+    /// The light lump's length of each map read, by its whole path and by its
+    /// [`game_stem`], both without extension and lowercase.
     light: LightLens,
+    /// Each `.lit` met, read once every map of the pack is: a map and its light may lie
+    /// on either side of a pak.
+    lits: Vec<(String, Vec<u8>)>,
 }
 
 impl Reader {
@@ -214,11 +233,11 @@ impl Reader {
     }
 
     /// Reads one file that is not a pak; a `.lit` waits in `lits` for its map.
-    fn file(&mut self, kind: Kind, file: &str, bytes: &[u8], lits: &mut Vec<String>) {
+    fn file(&mut self, kind: Kind, file: &str, bytes: &[u8]) {
         let outcome = match kind {
             Kind::Bsp => self.bsp(file, bytes),
             Kind::Lit => {
-                lits.push(file.to_owned());
+                self.lits.push((file.to_owned(), bytes.to_vec()));
                 return;
             }
             Kind::Mdl => mdl(bytes),
@@ -240,16 +259,22 @@ impl Reader {
     fn bsp(&mut self, file: &str, bytes: &[u8]) -> Outcome {
         match Bsp::read(bytes, BspLoader::default()) {
             Ok(bsp) => {
-                self.light.insert(stem(file), bsp.lighting.len());
+                self.light.insert(game_stem(file), bsp.lighting.len());
+                self.light.insert(whole_stem(file), bsp.lighting.len());
+                if bsp.version == BspVersion::Valve {
+                    return Outcome::Stops(VALVE.to_owned());
+                }
                 map_stops(&MapBudget::of_bsp(&bsp, &Engine::ALL))
             }
             Err(e) => Outcome::NotRead(e.to_string()),
         }
     }
 
-    /// Reads the `.lit` called `file` against the map of the same name.
+    /// Reads the `.lit` called `file` against the map of its name beside it, or else the map
+    /// of its game path: a patch pak's map and light replace both of an earlier pak's.
     fn lit(&mut self, file: &str, bytes: &[u8]) {
-        let outcome = match self.light.get(&stem(file)) {
+        let beside = self.light.get(&whole_stem(file));
+        let outcome = match beside.or_else(|| self.light.get(&game_stem(file))) {
             Some(&len) => Lit::read(bytes, len)
                 .map_or_else(|e| Outcome::NotRead(e.to_string()), |_| Outcome::Read),
             None => Outcome::NotRead("no map of its name was read before it".to_owned()),
@@ -264,7 +289,6 @@ impl Reader {
             Err(e) => return self.count(Kind::Pak, file, Outcome::NotRead(e.to_string())),
         };
         self.count(Kind::Pak, file, Outcome::Read);
-        let mut lits = Vec::new();
         let named = |entry: &qs_pak::Entry| -> String {
             entry.name().iter().map(|&b| char::from(b)).collect()
         };
@@ -275,47 +299,35 @@ impl Reader {
             };
             let at = format!("{file}:{name}");
             match pak.entry_data(bytes, entry) {
-                Ok(data) => self.file(kind, &at, data, &mut lits),
+                Ok(data) => self.file(kind, &at, data),
                 Err(e) => self.count(kind, &at, Outcome::NotRead(e.to_string())),
-            }
-        }
-        for at in lits {
-            let name = at.rsplit_once(':').map_or(at.as_str(), |(_, name)| name);
-            let data = pak
-                .find(name.as_bytes())
-                .ok_or_else(|| "its entry is gone".to_owned())
-                .and_then(|entry| pak.entry_data(bytes, entry).map_err(|e| e.to_string()));
-            match data {
-                Ok(data) => self.lit(&at, data),
-                Err(e) => self.count(Kind::Lit, &at, Outcome::NotRead(e)),
             }
         }
     }
 
     /// Reads every file of the archive `zip`, then the `.lit` files against their maps.
-    fn archive(&mut self, zip: &mut Zip<File>) -> Result<(), ZipError> {
+    /// A name met twice, in any case, is read once: an engine finds one file by a name.
+    fn archive(&mut self, zip: &mut Zip<File>) {
         let names: Vec<String> = zip.names().map(str::to_owned).collect();
-        let mut lits = Vec::new();
+        let mut seen = BTreeSet::new();
         for name in &names {
             let Some(kind) = Kind::of(name) else {
                 continue;
             };
-            let Some(bytes) = zip.read(name)? else {
+            if !seen.insert(name.to_lowercase()) {
                 continue;
-            };
-            if kind == Kind::Pak {
-                self.pak(name, &bytes);
-            } else {
-                self.file(kind, name, &bytes, &mut lits);
+            }
+            match zip.read(name) {
+                Ok(Some(bytes)) if kind == Kind::Pak => self.pak(name, &bytes),
+                Ok(Some(bytes)) => self.file(kind, name, &bytes),
+                Ok(None) => {}
+                Err(e) => self.count(kind, name, Outcome::NotRead(e.to_string())),
             }
         }
-        for name in lits {
-            if let Some(bytes) = zip.read(&name)? {
-                self.lit(&name, &bytes);
-            }
+        for (name, bytes) in std::mem::take(&mut self.lits) {
+            self.lit(&name, &bytes);
         }
         self.found.finding.sort();
-        Ok(())
     }
 }
 
@@ -330,12 +342,35 @@ enum Outcome {
     NotRead(String),
 }
 
-/// `file` without its extension, lowercase: a map and its `.lit` share it.
-fn stem(file: &str) -> String {
-    file.rsplit_once('.')
-        .map_or(file, |(stem, _)| stem)
-        .to_lowercase()
+/// `file` as the game finds it, lowercase and without its extension: from its `maps/`
+/// directory on, past any pak or game directory, so a map and its `.lit` share it wherever
+/// each lies.
+fn game_stem(file: &str) -> String {
+    let path = file
+        .rsplit_once(':')
+        .map_or(file, |(_, name)| name)
+        .to_lowercase();
+    let path = match path.rfind("maps/") {
+        Some(at) if at == 0 || path.get(..at).is_some_and(|dir| dir.ends_with('/')) => {
+            path.get(at..).unwrap_or(&path).to_owned()
+        }
+        _ => path,
+    };
+    path.rsplit_once('.')
+        .map_or(path.as_str(), |(stem, _)| stem)
+        .to_owned()
 }
+
+/// `file` whole, lowercase and without its extension: a map and its `.lit` side by side.
+fn whole_stem(file: &str) -> String {
+    let path = file.to_lowercase();
+    path.rsplit_once('.')
+        .map_or(path.as_str(), |(stem, _)| stem)
+        .to_owned()
+}
+
+/// The finding of a Half-Life map: ENGT-5.6 records which engines read BSP2, not version 30.
+const VALVE: &str = "a Half-Life version 30 map, which the engine table does not record";
 
 /// An alias model read whole, past id's own limits (MDL-1.10), and measured.
 fn mdl(bytes: &[u8]) -> Outcome {
@@ -439,7 +474,7 @@ fn run(root: &Path, args: &Args, net: &dyn Net) -> Result<bool, String> {
     let mut record = Record::load(&record_path)?;
     for id in &ids {
         let found = read_pack(&m, id, &dest, net)?;
-        print(&found);
+        found.print();
         record.put(found, &m);
     }
     if args.write {
@@ -452,30 +487,15 @@ fn run(root: &Path, args: &Args, net: &dyn Net) -> Result<bool, String> {
 
 /// Fetches pack `id` and reads every file of it.
 fn read_pack(m: &Manifest, id: &str, dest: &Path, net: &dyn Net) -> Result<PackRecord, String> {
-    let archive = fetch_pack(m, id, dest, net)?;
+    let archive = m.fetch_pack(id, dest, net)?;
     let mut zip = File::open(&archive)
         .map_err(ZipError::from)
         .and_then(Zip::open)
         .map_err(|e| format!("pack {id}: {}: {e}", archive.display()))?;
     let mut reader = Reader::default();
     id.clone_into(&mut reader.found.id);
-    reader
-        .archive(&mut zip)
-        .map_err(|e| format!("pack {id}: {e}"))?;
+    reader.archive(&mut zip);
     Ok(reader.found)
-}
-
-/// Prints a pack's counts and findings.
-fn print(found: &PackRecord) {
-    let counts: Vec<String> = found
-        .read
-        .iter()
-        .map(|(kind, count)| format!("{}/{} {kind}", count.read, count.files))
-        .collect();
-    println!("pack {}: read {}", found.id, counts.join(", "));
-    for finding in &found.finding {
-        println!("  {}: {}", finding.file, finding.finding);
-    }
 }
 
 #[cfg(test)]

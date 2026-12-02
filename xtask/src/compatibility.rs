@@ -263,7 +263,7 @@ impl PackRead {
                 // Files with the same finding share a line, in the order first found.
                 let mut grouped: Vec<(&str, Vec<String>)> = Vec::new();
                 for f in &found.finding {
-                    let file = format!("`{}`", f.file);
+                    let file = format!("`{}`", escape(&f.file));
                     match grouped.iter_mut().find(|(why, _)| *why == f.finding) {
                         Some((_, files)) => files.push(file),
                         None => grouped.push((&f.finding, vec![file])),
@@ -492,7 +492,7 @@ mod tests {
                 finding: "Vanilla does not load it: BSP2, which it does not read".to_owned(),
             },
             Finding {
-                file: "pak0.pak:progs/b.mdl".to_owned(),
+                file: "pak|0.pak:progs/b.mdl".to_owned(),
                 finding: "x | y".to_owned(),
             },
             Finding {
@@ -538,7 +538,7 @@ mod tests {
             text.contains(
                 "| Jam (`jam`) | LicenseRef-jam | 2/2 bsp, 2/3 mdl | `maps/a.bsp`, `maps/c.bsp`: \
                  Vanilla does not load it: BSP2, which it does not read<br>\
-                 `pak0.pak:progs/b.mdl`: x \\| y |"
+                 `pak\\|0.pak:progs/b.mdl`: x \\| y |"
             ),
             "{text}"
         );

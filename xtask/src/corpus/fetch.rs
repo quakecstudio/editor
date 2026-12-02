@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 
 use super::archive::read_tar_gz;
 use super::manifest::{Entry, Manifest, Source};
-use super::pack::fetch_pack;
 use super::safe_member;
 use super::verify::{archive_scope, archive_url, raw_url};
 use crate::download::Net;
@@ -44,7 +43,7 @@ pub(crate) fn cmd_fetch(m: &Manifest, dest: &Path, ids: &[String], net: &dyn Net
             Some("map") => fetch_map(m, id, dest, net).map(|path| {
                 println!("map {id}: {}", path.display());
             }),
-            Some("pack") => fetch_pack(m, id, dest, net).map(|path| {
+            Some("pack") => m.fetch_pack(id, dest, net).map(|path| {
                 println!("pack {id}: {}", path.display());
             }),
             None if m.tree(id).is_some() => write_tree(m, id, dest, net).map(|(dir, count)| {

@@ -12,7 +12,6 @@ use super::super::archive::tests::zip;
 use super::super::fetch::cmd_fetch;
 use super::super::fetch::tests::{FakeNet, TempDir};
 use super::super::manifest::{Entry, Manifest};
-use super::fetch_pack;
 use crate::oracles::sha256::hex_digest;
 
 const URL: &str = "https://example.org/jam.zip";
@@ -55,10 +54,10 @@ fn a_pack_is_fetched_once_and_kept_whole() {
     let body = archive();
     let m = manifest(&body);
     let net = FakeNet::serving(URL, &body);
-    let path = fetch_pack(&m, "jam", &dest.0, &net).unwrap();
+    let path = m.fetch_pack("jam", &dest.0, &net).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), body);
     assert_eq!(net.calls(), 1);
-    assert_eq!(fetch_pack(&m, "jam", &dest.0, &net).unwrap(), path);
+    assert_eq!(m.fetch_pack("jam", &dest.0, &net).unwrap(), path);
     assert_eq!(net.calls(), 1);
 }
 
@@ -71,13 +70,13 @@ fn a_pack_license_member_is_checked() {
         .members
         .insert("jam/readme.txt".to_owned(), "0".repeat(64));
     let net = FakeNet::serving(URL, &body);
-    let err = fetch_pack(&m, "jam", &TempDir::new().0, &net).unwrap_err();
+    let err = m.fetch_pack("jam", &TempDir::new().0, &net).unwrap_err();
     assert!(err.contains("pack jam: jam/readme.txt: sha256"), "{err}");
     let mut m = manifest(&body);
     m.pack[0]
         .members
         .insert("jam/LICENSE".to_owned(), "0".repeat(64));
-    let err = fetch_pack(&m, "jam", &TempDir::new().0, &net).unwrap_err();
+    let err = m.fetch_pack("jam", &TempDir::new().0, &net).unwrap_err();
     assert_eq!(err, "pack jam: no member jam/LICENSE");
 }
 
@@ -86,7 +85,7 @@ fn a_pack_license_member_is_checked() {
 fn a_changed_pack_archive_fails() {
     let m = manifest(b"another release");
     let net = FakeNet::serving(URL, &archive());
-    let err = fetch_pack(&m, "jam", &TempDir::new().0, &net).unwrap_err();
+    let err = m.fetch_pack("jam", &TempDir::new().0, &net).unwrap_err();
     assert!(
         err.starts_with("pack jam: https://example.org/jam.zip: sha256"),
         "{err}"
@@ -98,12 +97,12 @@ fn a_changed_pack_archive_fails() {
 fn a_never_or_unknown_pack_is_refused() {
     let m = manifest(&archive());
     let net = FakeNet::default();
-    let err = fetch_pack(&m, "closed", &TempDir::new().0, &net).unwrap_err();
+    let err = m.fetch_pack("closed", &TempDir::new().0, &net).unwrap_err();
     assert_eq!(
         err,
         "pack closed: use = never, so it is never fetched (its readme forbids it)"
     );
-    let err = fetch_pack(&m, "nosuch", &TempDir::new().0, &net).unwrap_err();
+    let err = m.fetch_pack("nosuch", &TempDir::new().0, &net).unwrap_err();
     assert_eq!(err, "pack nosuch: no such pack in the manifest");
     assert_eq!(net.calls(), 0);
 }
