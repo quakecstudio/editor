@@ -249,3 +249,24 @@ fn quake_world_has_no_string_table_limit() {
     ran.result.as_ref().unwrap();
     assert_eq!(ran.field("frags", 0).as_f32(), 2000.0);
 }
+
+// spec QW-3.3: logfrag reads both parameters with NUM_FOR_EDICT, so a value that names no edict,
+// the float 1 here, fails as invalid entity (BUILTIN-2.9) in either place
+#[test]
+fn logfrag_checks_its_edicts() {
+    let source = |first: &str| {
+        format!(
+            "void(float a, float b) logfrag = #79;\n\
+             void() run = {{ logfrag({first}); }};\n"
+        )
+    };
+    let killer = run_in(Game::QuakeWorld, &source("1, 0"))
+        .result
+        .unwrap_err();
+    assert_eq!(killer.message(), "invalid entity");
+    let killed = run_in(Game::QuakeWorld, &source("0, 1"))
+        .result
+        .unwrap_err();
+    assert_eq!(killed.message(), "invalid entity");
+    run_in(Game::QuakeWorld, &source("0, 0")).result.unwrap();
+}
