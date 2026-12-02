@@ -240,7 +240,7 @@ impl Reader {
                 self.lits.push((file.to_owned(), bytes.to_vec()));
                 return;
             }
-            Kind::Mdl => mdl(bytes),
+            Kind::Mdl => mdl(file, bytes),
             Kind::Md3 => Outcome::NotRead("no reader of this project reads MD3 models".to_owned()),
             Kind::Spr => Sprite::read(bytes)
                 .map_or_else(|e| Outcome::NotRead(e.to_string()), |_| Outcome::Read),
@@ -372,8 +372,9 @@ fn whole_stem(file: &str) -> String {
 /// The finding of a Half-Life map: ENGT-5.6 records which engines read BSP2, not version 30.
 const VALVE: &str = "a Half-Life version 30 map, which the engine table does not record";
 
-/// An alias model read whole, past id's own limits (MDL-1.10), and measured.
-fn mdl(bytes: &[u8]) -> Outcome {
+/// The alias model `file` read whole, past id's own limits (MDL-1.10), and measured; one that
+/// does not read is refused with the engine's message, naming it.
+fn mdl(file: &str, bytes: &[u8]) -> Outcome {
     match Mdl::read_with(bytes, IdLimits::Unchecked) {
         Ok(model) => {
             let budget = ModelBudget::of(&model, &Engine::ALL);
@@ -386,7 +387,7 @@ fn mdl(bytes: &[u8]) -> Outcome {
             });
             stops_outcome(stops)
         }
-        Err(e) => Outcome::NotRead(e.to_string()),
+        Err(e) => Outcome::NotRead(e.message(file)),
     }
 }
 
