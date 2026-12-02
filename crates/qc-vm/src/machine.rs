@@ -143,7 +143,12 @@ impl Machine {
     /// [`LayoutError`] when the progs cannot back an edict store (too few globals or fields,
     /// or too many fields; EDICT-2.4, EDICT-3.3, EDICT-3.5).
     pub fn new(progs: &Progs<'_>, maxclients: usize) -> Result<Self, MachineError> {
-        Self::with_capacity(progs, maxclients, qc_edict::EdictCapacity::ID)
+        let layout = qc_edict::EdictLayout::for_progs(progs)?;
+        Self::with_capacity(
+            progs,
+            maxclients,
+            qc_edict::EdictCapacity::of(layout.game()),
+        )
     }
 
     /// [`Machine::new`] with an edict array of `capacity` edicts (EDICT-1.10).

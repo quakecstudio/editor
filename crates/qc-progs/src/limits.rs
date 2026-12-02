@@ -58,6 +58,10 @@ pub const LIMIT_NUM_BUILTINS: u32 = 79;
 /// `LIMIT_MAX_EDICTS` in LIMIT-6, from `MAX_EDICTS` in `WinQuake/quakedef.h`.
 pub const LIMIT_MAX_EDICTS: usize = 600;
 
+/// Most client slots a Quake server has, id's `Host_FindMaxClients` clamp to
+/// `MAX_SCOREBOARD` (EDICT-5.1).
+pub const LIMIT_MAX_CLIENTS: usize = 16;
+
 /// Entries in the model precache list, entry 0 included.
 ///
 /// `LIMIT_MAX_MODELS` in LIMIT-6, from `MAX_MODELS` in `WinQuake/quakedef.h`.

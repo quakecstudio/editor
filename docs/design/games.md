@@ -30,9 +30,13 @@ QuakeWorld.
 Each layer above answers for the game in its own crate, as a value chosen by `Game`, never a
 branch through Quake's code:
 
+- L0: `Game`'s limits, `max_edicts` and `max_clients` (LIMIT-6, QW-2.1).
 - L1: `qc_edict::system::SystemDefs::of(game)`, each game's system globals and fields
-  (EDICT-2, EDICT-3, QW-1.3, QW-1.4). The builtins' table and what each builtin does follow as
-  their QW sections are written.
+  (EDICT-2, EDICT-3, QW-1.3, QW-1.4). The VM and the builtins name a system variable as Quake
+  does and read it at the slot the loaded progs' game gives that name (`field_slot`,
+  `global_slot`, QW-1.5), as id's shared C compiles against each game's own struct. The edict
+  store takes its game from the layout (QW-2). The builtins' table and what each builtin does
+  follow as their QW sections are written.
 - L4: the server simulation and player movement (`qs-sim`), as the inventory reaches them.
 
 A game's differences are written in `docs/spec/` from its own source first (`quakeworld.md` for
@@ -43,7 +47,7 @@ they are.
 ## Order
 
 1. The program file and its system definitions (QW-1): `Game`, the CRC, `SystemDefs`.
-2. Strings, edicts and the builtins' table and bodies, in L1.
+2. The edict array (QW-2), then strings and the builtins' table and bodies, in L1.
 3. The server: physics, player movement, spectators, serverinfo and userinfo, in `qs-sim`, proved
    against id's `qwsv` (`oracles/`) frame by frame.
 4. What the preview host's client needs to play it, from what a mod can observe.

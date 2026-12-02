@@ -4,6 +4,8 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Alloc, ED_Free, ED_ClearEdict, EDICT_NUM, NUM_FOR_EDICT
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_SpawnServer
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_edict.c, ED_Alloc
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_init.c, SV_SpawnServer
 
 //! The edict array and the allocation, freeing and field access over it.
 //!
@@ -14,14 +16,16 @@
 
 use core::fmt;
 
+use qc_progs::Game;
 use qc_progs::limits::LIMIT_MAX_EDICTS;
 use qc_types::{EntityRef, Slot};
 
 use crate::EdictNumber;
-use crate::system::SysField;
+use crate::system::{SysField, SystemDefs};
 use crate::{EDICT_FREED_NEXTTHINK, EDICT_REUSE_DELAY, EDICT_REUSE_GRACE, EdictLayout};
 
-/// The field slots id's `ED_Free` sets to 0 (EDICT-7.1), by their slots from EDICT-3.1.
+/// The fields id's `ED_Free` sets to 0 (EDICT-7.1), at their Quake slots from EDICT-3.1 and
+/// by name in another game (QW-1.5).
 ///
 /// `model` (29), `takedamage` (59), `modelindex` (0), `colormap` (77), `skin` (31),
 /// `frame` (30) and `solid` (9) are scalars; `origin` (10, 11, 12) and `angles` (19, 20, 21)
@@ -39,9 +43,6 @@ const FREE_ZEROED: [SysField; 9] = [
     SysField::Origin,
     SysField::Angles,
 ];
-
-/// The `nextthink` field slot (EDICT-3.1), which `ED_Free` sets to -1, not 0.
-const FREE_NEXTTHINK_SLOT: usize = SysField::Nextthink.slot();
 
 /// One edict: the header fields the store models and its field slots.
 ///
@@ -120,12 +121,16 @@ pub enum EdictError {
     },
     /// id's `NUM_FOR_EDICT`: the value is negative or names an edict at or above `num_edicts`.
     BadPointer,
-    /// id's `ED_Alloc`: `num_edicts` is already [`LIMIT_MAX_EDICTS`] and nothing qualifies.
+    /// id's `ED_Alloc`: `num_edicts` is already the array's size and nothing qualifies, in
+    /// Quake; QuakeWorld's steps on the last edict instead (QW-2.2).
     NoFreeEdicts,
-    /// `maxclients` is not 1 to 16, so the client slots do not fit the array (EDICT-5.1).
+    /// `maxclients` is more than the progs' game has client slots: 16 for Quake (EDICT-5.1),
+    /// 32 for QuakeWorld (QW-2.1).
     BadMaxclients {
         /// The count asked for.
         maxclients: usize,
+        /// The game's most.
+        most: usize,
     },
     /// A field write names an edict the array does not hold, or a slot past its fields.
     NoField {
@@ -142,8 +147,8 @@ impl fmt::Display for EdictError {
             Self::BadNumber { number } => write!(f, "EDICT_NUM: bad number {number}"),
             Self::BadPointer => f.write_str("NUM_FOR_EDICT: bad pointer"),
             Self::NoFreeEdicts => f.write_str("ED_Alloc: no free edicts"),
-            Self::BadMaxclients { maxclients } => {
-                write!(f, "maxclients {maxclients} is not 0 to 16")
+            Self::BadMaxclients { maxclients, most } => {
+                write!(f, "maxclients {maxclients} is not 0 to {most}")
             }
             Self::NoField { number, field } => {
                 write!(f, "edict {number} has no field slot {field}")
@@ -153,6 +158,27 @@ impl fmt::Display for EdictError {
 }
 
 impl core::error::Error for EdictError {}
+
+/// The edict [`EdictStore::alloc`] took (EDICT-6, QW-2.2).
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Allocation {
+    /// A free edict, or a new one past `num_edicts`.
+    Free(EdictNumber),
+    /// QuakeWorld's last edict, taken in use with the array full (QW-2.2): id's `ED_Alloc`
+    /// prints `WARNING: ED_Alloc: no free edicts` and unlinks it from the world first.
+    SteppedOn(EdictNumber),
+}
+
+impl Allocation {
+    /// The edict taken.
+    #[must_use]
+    pub const fn number(self) -> EdictNumber {
+        match self {
+            Self::Free(number) | Self::SteppedOn(number) => number,
+        }
+    }
+}
 
 /// Whether [`EdictStore::track`] records what happens to the edicts (BRIDGE-3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +202,13 @@ impl Default for EdictCapacity {
 impl EdictCapacity {
     /// id's [`LIMIT_MAX_EDICTS`], 600 (EDICT-1.4).
     pub const ID: Self = Self(LIMIT_MAX_EDICTS);
+
+    /// The array `game`'s server has: id's [`LIMIT_MAX_EDICTS`] for Quake (EDICT-1.4), 768
+    /// for QuakeWorld (QW-2.1).
+    #[must_use]
+    pub const fn of(game: Game) -> Self {
+        Self(game.max_edicts())
+    }
 
     /// An array of `edicts`, at least id's [`LIMIT_MAX_EDICTS`] (EDICT-1.10).
     #[must_use]
@@ -282,7 +315,7 @@ impl EdictStore {
     /// # Errors
     ///
     /// [`EdictError::BadMaxclients`] when `maxclients` is more than
-    /// `EDICT_MAX_CLIENTS`.
+    /// the progs' game has client slots (EDICT-5.1, QW-2.1).
     pub fn new(layout: EdictLayout, maxclients: usize) -> Result<Self, EdictError> {
         Self::with_capacity(layout, maxclients, EdictCapacity::ID)
     }
@@ -299,11 +332,14 @@ impl EdictStore {
         maxclients: usize,
         capacity: EdictCapacity,
     ) -> Result<Self, EdictError> {
-        if maxclients > crate::EDICT_MAX_CLIENTS {
-            return Err(EdictError::BadMaxclients { maxclients });
+        let most = layout.game().max_clients();
+        if maxclients > most {
+            return Err(EdictError::BadMaxclients { maxclients, most });
         }
         let entityfields = layout.entityfields();
         let edicts = vec![Edict::zeroed(entityfields); capacity.get()];
+        // EDICT-1.8, QW-2.1: the world and the client slots.
+        let maxclients = layout.game().client_slots(maxclients);
         let num_edicts = maxclients.saturating_add(1);
         Ok(Self {
             layout,
@@ -543,14 +579,17 @@ impl EdictStore {
     /// order and takes the first free one whose `freetime` is below `EDICT_REUSE_GRACE` or
     /// more than `EDICT_REUSE_DELAY` seconds before `now`; otherwise takes edict
     /// `num_edicts` and grows `num_edicts` by one. The clock `now` is `sv.time`, a `double`.
-    /// Returns the new edict's number; its fields are zeroed and its free flag cleared
-    /// (EDICT-6.5).
+    /// Returns the edict taken; its fields are zeroed and its free flag cleared (EDICT-6.5).
+    ///
+    /// With the array full and nothing free, QuakeWorld's takes the last edict, in use or not,
+    /// and leaves `num_edicts` as it is (QW-2.2): [`Allocation::SteppedOn`], which the caller
+    /// unlinks from the world and warns of.
     ///
     /// # Errors
     ///
-    /// [`EdictError::NoFreeEdicts`] when `num_edicts` is already [`LIMIT_MAX_EDICTS`] and no
-    /// scanned edict qualifies (EDICT-6.2).
-    pub fn alloc(&mut self, now: f64) -> Result<EdictNumber, EdictError> {
+    /// [`EdictError::NoFreeEdicts`] when `num_edicts` is already the array's size and no
+    /// scanned edict qualifies (EDICT-6.2), in Quake.
+    pub fn alloc(&mut self, now: f64) -> Result<Allocation, EdictError> {
         // EDICT-6.1: for (i = maxclients + 1; i < num_edicts; i++).
         let start = self.maxclients.saturating_add(1);
         for number in (start..self.num_edicts).map(EdictNumber::new) {
@@ -565,18 +604,26 @@ impl EdictStore {
             if qualifies {
                 self.clear_edict(number);
                 self.record(EdictEvent::Allocated(number));
-                return Ok(number);
+                return Ok(Allocation::Free(number));
             }
         }
-        // EDICT-6.2: if (i == MAX_EDICTS) Sys_Error("ED_Alloc: no free edicts").
-        if self.num_edicts >= self.edicts.len() {
-            return Err(EdictError::NoFreeEdicts);
-        }
-        let number = EdictNumber::new(self.num_edicts);
-        self.num_edicts = self.num_edicts.saturating_add(1);
-        self.clear_edict(number);
-        self.record(EdictEvent::Allocated(number));
-        Ok(number)
+        let allocation = if self.num_edicts < self.edicts.len() {
+            let number = EdictNumber::new(self.num_edicts);
+            self.num_edicts = self.num_edicts.saturating_add(1);
+            Allocation::Free(number)
+        } else {
+            match self.layout.game() {
+                // EDICT-6.2: if (i == MAX_EDICTS) Sys_Error("ED_Alloc: no free edicts").
+                Game::Quake => return Err(EdictError::NoFreeEdicts),
+                // QW-2.2: i--; // step on whatever is the last edict
+                Game::QuakeWorld => {
+                    Allocation::SteppedOn(EdictNumber::new(self.edicts.len().saturating_sub(1)))
+                }
+            }
+        };
+        self.clear_edict(allocation.number());
+        self.record(EdictEvent::Allocated(allocation.number()));
+        Ok(allocation)
     }
 
     /// Frees edict `number`, id's `ED_Free`, for the `remove` builtin (EDICT-7).
@@ -592,6 +639,8 @@ impl EdictStore {
         if self.is_free(number) == Some(false) {
             self.record(EdictEvent::Freed(number));
         }
+        // QW-1.5: each field by name, at the slot the progs' game gives it.
+        let defs = SystemDefs::of(self.layout.game());
         let Some(edict) = self.edicts.get_mut(number.index()) else {
             return;
         };
@@ -600,15 +649,20 @@ impl EdictStore {
         // EDICT-7.1: ed->v.model = 0, takedamage = 0, modelindex = 0, colormap = 0, skin = 0,
         // frame = 0, solid = 0, origin = 0 0 0, angles = 0 0 0, nextthink = -1.
         for field in FREE_ZEROED {
-            let var = field.var();
-            for slot in var.slot..var.slot.saturating_add(var.etype.slot_count()) {
+            let Some(start) = defs.field_slot(field) else {
+                continue;
+            };
+            for slot in start..start.saturating_add(field.var().etype.slot_count()) {
                 if let Some(cell) = edict.fields.get_mut(slot) {
                     *cell = Slot::ZERO;
                 }
             }
         }
         // nextthink to -1, not 0.
-        if let Some(cell) = edict.fields.get_mut(FREE_NEXTTHINK_SLOT) {
+        if let Some(cell) = defs
+            .field_slot(SysField::Nextthink)
+            .and_then(|slot| edict.fields.get_mut(slot))
+        {
             *cell = Slot::from_f32(EDICT_FREED_NEXTTHINK);
         }
         // EDICT-7.1: ed->freetime = sv.time, rounded to f32 by the store.

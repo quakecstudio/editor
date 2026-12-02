@@ -19,7 +19,7 @@
 //! deterministic rules of `differential.md` (DIFF-6, DIFF-7).
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal};
+use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
@@ -259,7 +259,8 @@ impl MockBuiltins {
             .machine()
             .edicts_mut()
             .alloc(now)
-            .map_err(|_| BuiltinError::from(FatalError::NoFreeEdicts))?;
+            .map_err(|_| BuiltinError::from(FatalError::NoFreeEdicts))?
+            .number();
         let value = number.to_i32().ok_or_else(invalid_entity)?;
         write_return_edict(context, value)
     }
@@ -2165,14 +2166,38 @@ fn write_parm_vector(
         .map_err(|_| BuiltinError::from(RuntimeError::ParameterOutOfRange))
 }
 
+/// The slot of system global `global` in the loaded progs' game, Quake's own for Quake
+/// (QW-1.5).
+fn system_global_ofs(
+    context: &mut Context<'_, '_>,
+    global: SysGlobal,
+) -> Result<i32, BuiltinError> {
+    SystemDefs::of(context.machine().edicts().layout().game())
+        .global_slot(global)
+        .and_then(|slot| i32::try_from(slot).ok())
+        .ok_or_else(|| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
+}
+
+/// The slot of system field `field` in the loaded progs' game, Quake's own for Quake
+/// (QW-1.5).
+fn system_field_slot(
+    context: &mut Context<'_, '_>,
+    field: SysField,
+) -> Result<usize, BuiltinError> {
+    SystemDefs::of(context.machine().edicts().layout().game())
+        .field_slot(field)
+        .ok_or_else(|| BuiltinError::from(RuntimeError::NoField(field)))
+}
+
 /// Reads system global `global`.
 fn read_system_global(
     context: &mut Context<'_, '_>,
     global: SysGlobal,
 ) -> Result<Slot, BuiltinError> {
+    let ofs = system_global_ofs(context, global)?;
     context
         .machine()
-        .global(global.ofs())
+        .global(ofs)
         .map_err(|_| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
 }
 
@@ -2182,9 +2207,10 @@ fn write_system_global(
     global: SysGlobal,
     value: Slot,
 ) -> Result<(), BuiltinError> {
+    let ofs = system_global_ofs(context, global)?;
     context
         .machine()
-        .set_global(global.ofs(), value)
+        .set_global(ofs, value)
         .map_err(|_| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
 }
 
@@ -2210,9 +2236,10 @@ fn read_system_vector(
     context: &mut Context<'_, '_>,
     global: SysGlobal,
 ) -> Result<[f32; 3], BuiltinError> {
+    let ofs = system_global_ofs(context, global)?;
     let slots = context
         .machine()
-        .global3(global.ofs())
+        .global3(ofs)
         .map_err(|_| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))?;
     Ok(slots.map(Slot::as_f32))
 }
@@ -2223,9 +2250,10 @@ fn write_system_vector(
     global: SysGlobal,
     value: [f32; 3],
 ) -> Result<(), BuiltinError> {
+    let ofs = system_global_ofs(context, global)?;
     context
         .machine()
-        .set_global3(global.ofs(), value.map(Slot::from_f32))
+        .set_global3(ofs, value.map(Slot::from_f32))
         .map_err(|_| BuiltinError::from(RuntimeError::NoSystemGlobal(global)))
 }
 
@@ -2235,10 +2263,11 @@ fn read_field(
     number: EdictNumber,
     field: SysField,
 ) -> Result<Slot, BuiltinError> {
+    let slot = system_field_slot(context, field)?;
     context
         .machine()
         .edicts()
-        .field(number, field.slot())
+        .field(number, slot)
         .ok_or_else(|| BuiltinError::from(RuntimeError::NoField(field)))
 }
 
@@ -2257,8 +2286,8 @@ fn read_field_vector(
     number: EdictNumber,
     field: SysField,
 ) -> Result<[f32; 3], BuiltinError> {
+    let slot = system_field_slot(context, field)?;
     let edicts = context.machine().edicts();
-    let slot = field.slot();
     let mut value = [0.0; 3];
     for (offset, cell) in value.iter_mut().enumerate() {
         *cell = slot
@@ -2277,10 +2306,11 @@ fn write_field(
     field: SysField,
     value: Slot,
 ) -> Result<(), BuiltinError> {
+    let slot = system_field_slot(context, field)?;
     context
         .machine()
         .edicts_mut()
-        .set_field(number, field.slot(), value)
+        .set_field(number, slot, value)
         .map_err(|_| BuiltinError::from(RuntimeError::NoField(field)))
 }
 
@@ -2312,7 +2342,7 @@ fn write_field_vector(
     field: SysField,
     value: [f32; 3],
 ) -> Result<(), BuiltinError> {
-    let slot = field.slot();
+    let slot = system_field_slot(context, field)?;
     let edicts = context.machine().edicts_mut();
     let mut written = true;
     for (offset, component) in value.into_iter().enumerate() {

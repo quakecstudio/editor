@@ -422,7 +422,7 @@ fn run_vector(v: &Vector) -> (qc_trace::Trace, Option<crate::RunError>, Machine)
     // The vector env has `edicts` edicts in use (default 3); grow num_edicts to match by
     // allocating the ones past maxclients + 1. Each starts zeroed and in use (EDICT-1.8).
     while machine.edicts().num_edicts() < v.edicts {
-        machine.edicts_mut().alloc(0.0).unwrap();
+        _ = machine.edicts_mut().alloc(0.0).unwrap();
     }
     for (slot, value) in &v.globals {
         machine.set_global_test(*slot as i32, Slot::from_bits(resolve_init(value, &machine)));

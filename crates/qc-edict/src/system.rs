@@ -402,19 +402,85 @@ system_vars! {
 pub struct SystemDefs {
     globals: &'static [SysVar],
     fields: &'static [SysVar],
+    /// Each Quake system global's slot in this game, indexed by its Quake slot (QW-1.5).
+    global_slots: &'static [Option<usize>],
+    /// Each Quake system field's slot in this game, indexed by its Quake slot (QW-1.5).
+    field_slots: &'static [Option<usize>],
 }
+
+/// Global slots the Quake-named lookup covers: Quake's system globals end at slot 92 (EDICT-2).
+const QUAKE_GLOBALS_END: usize = crate::EDICT_SYS_GLOBALS_END;
+
+/// Field slots the Quake-named lookup covers: Quake's system fields end at slot 105 (EDICT-3).
+const QUAKE_FIELDS_END: usize = crate::EDICT_SYS_FIELDS_END;
+
+/// Whether two names are the same bytes, in const evaluation.
+const fn same_name(a: &str, b: &str) -> bool {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (a, b) {
+            ([], []) => return true,
+            ([x, rest_a @ ..], [y, rest_b @ ..]) if *x == *y => {
+                a = rest_a;
+                b = rest_b;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// The slot of the variable named `name` in `table`, if it has one.
+const fn slot_named(table: &[SysVar], name: &str) -> Option<usize> {
+    let mut rest = table;
+    while let [var, tail @ ..] = rest {
+        if same_name(var.name, name) {
+            return Some(var.slot);
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// For each variable of `quake`, indexed by its slot there, the slot of the same name in
+/// `game`: how id's compiler lays out each game's own `progdefs.h` struct, by member name.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "const evaluation only: a Quake slot past N fails the build, never a run"
+)]
+const fn slots_by_name<const N: usize>(quake: &[SysVar], game: &[SysVar]) -> [Option<usize>; N] {
+    let mut slots = [None; N];
+    let mut rest = quake;
+    while let [var, tail @ ..] = rest {
+        slots[var.slot] = slot_named(game, var.name);
+        rest = tail;
+    }
+    slots
+}
+
+const QUAKE_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
+    slots_by_name(SYSTEM_GLOBALS, SYSTEM_GLOBALS);
+const QUAKE_FIELD_SLOTS: [Option<usize>; QUAKE_FIELDS_END] =
+    slots_by_name(SYSTEM_FIELDS, SYSTEM_FIELDS);
+const QW_GLOBAL_SLOTS: [Option<usize>; QUAKE_GLOBALS_END] =
+    slots_by_name(SYSTEM_GLOBALS, QW_SYSTEM_GLOBALS);
+const QW_FIELD_SLOTS: [Option<usize>; QUAKE_FIELDS_END] =
+    slots_by_name(SYSTEM_FIELDS, QW_SYSTEM_FIELDS);
 
 impl SystemDefs {
     /// Quake's, from `WinQuake/progdefs.q1` (EDICT-2.1, EDICT-3.1).
     pub const QUAKE: Self = Self {
         globals: SYSTEM_GLOBALS,
         fields: SYSTEM_FIELDS,
+        global_slots: &QUAKE_GLOBAL_SLOTS,
+        field_slots: &QUAKE_FIELD_SLOTS,
     };
 
     /// QuakeWorld's, from `QW/server/progdefs.h` (QW-1.3, QW-1.4).
     pub const QUAKE_WORLD: Self = Self {
         globals: QW_SYSTEM_GLOBALS,
         fields: QW_SYSTEM_FIELDS,
+        global_slots: &QW_GLOBAL_SLOTS,
+        field_slots: &QW_FIELD_SLOTS,
     };
 
     /// The system definitions `game`'s header CRC stands for.
@@ -424,6 +490,20 @@ impl SystemDefs {
             Game::Quake => Self::QUAKE,
             Game::QuakeWorld => Self::QUAKE_WORLD,
         }
+    }
+
+    /// The slot this game's system globals give `global`, the Quake global of that name, or
+    /// `None` when this game has no such global (QW-1.5): Quake's own slot for Quake.
+    #[must_use]
+    pub fn global_slot(self, global: SysGlobal) -> Option<usize> {
+        self.global_slots.get(global.slot()).copied().flatten()
+    }
+
+    /// The slot this game's system fields give `field`, the Quake field of that name, or
+    /// `None` when this game has no such field (QW-1.5): Quake's own slot for Quake.
+    #[must_use]
+    pub fn field_slot(self, field: SysField) -> Option<usize> {
+        self.field_slots.get(field.slot()).copied().flatten()
     }
 
     /// The system globals in slot order.

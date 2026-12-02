@@ -1400,7 +1400,7 @@ mod bodies {
     fn remove_frees_the_edict() {
         let mut f = Fixture::new(15, 1, vec![0], 0);
         // num_edicts starts at 1 (world); grow it so edict 1 is in use.
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         in_use(&mut f, 1);
         let value = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, value.bits());
@@ -1412,8 +1412,8 @@ mod bodies {
     #[test]
     fn nextent_skips_free_edicts() {
         let mut f = Fixture::new(47, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, in use
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, in use
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, in use
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, in use
         f.machine.edicts_mut().free(EdictNumber::new(1), 1.0); // free edict 1
         // nextent(world) starts at edict 1, which is free, so it reaches edict 2.
         f.set_parm_i(0, 0);
@@ -1427,8 +1427,8 @@ mod bodies {
     fn find_matches_a_string_field() {
         let (strings, offsets) = string_table(&["ab"]);
         let mut f = Fixture::new(18, 3, strings, 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
         // classname (field slot 28) of edict 2 is "ab".
         let classname = SystemDefs::QUAKE.field_by_name("classname").unwrap().slot;
         f.machine
@@ -1448,8 +1448,8 @@ mod bodies {
     #[test]
     fn findradius_chains_included_edicts() {
         let mut f = Fixture::new(22, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
         for n in [1_usize, 2] {
             f.set_field_f(n, "solid", 1.0);
             f.set_field_v(n, "origin", [0.0, 0.0, 0.0]);
@@ -1484,7 +1484,7 @@ mod bodies {
     #[test]
     fn setspawnparms_non_client_errors() {
         let mut f = Fixture::new(78, 1, vec![0], 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, not a client slot
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, not a client slot
         in_use(&mut f, 2);
         let e2 = f.machine.edicts().edict_num(2).unwrap();
         f.set_parm_i(0, e2.bits());
@@ -1497,7 +1497,7 @@ mod bodies {
     #[test]
     fn setorigin_sets_and_links() {
         let mut f = Fixture::new(2, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_v(1, [1.0, 2.0, 3.0]);
@@ -1511,7 +1511,7 @@ mod bodies {
     #[test]
     fn setsize_backwards_errors() {
         let mut f = Fixture::new(4, 3, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_v(1, [1.0, 0.0, 0.0]); // min
@@ -1524,7 +1524,7 @@ mod bodies {
     #[test]
     fn setsize_sets_fields() {
         let mut f = Fixture::new(4, 3, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_v(1, [-16.0, -16.0, -24.0]);
@@ -1539,7 +1539,7 @@ mod bodies {
     fn setmodel_not_precached_errors() {
         let (strings, offsets) = string_table(&["progs/x.mdl"]);
         let mut f = Fixture::new(3, 2, strings, 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_i(1, offsets[0]);
@@ -1555,7 +1555,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Model, "progs/x.mdl")
             .unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_i(1, offsets[0]);
@@ -1655,7 +1655,7 @@ mod bodies {
     fn stuffcmd_non_client_errors() {
         let (strings, offsets) = string_table(&["cmd\n"]);
         let mut f = Fixture::new(21, 2, strings, 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, not a client
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, not a client
         in_use(&mut f, 2);
         let e2 = f.machine.edicts().edict_num(2).unwrap();
         f.set_parm_i(0, e2.bits());
@@ -1738,7 +1738,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Sound, "misc/x.wav")
             .unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_f(1, 0.0);
@@ -1774,7 +1774,7 @@ mod bodies {
     #[test]
     fn makestatic_frees_e() {
         let mut f = Fixture::new(69, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         // model field 0 means the empty model (index 0), which is allowed.
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
@@ -1808,7 +1808,7 @@ mod bodies {
     #[test]
     fn write_one_non_client() {
         let mut f = Fixture::new(52, 2, vec![0], 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
         in_use(&mut f, 2);
         f.set_global_entity("msg_entity", 2); // not a client slot
         f.set_parm_f(0, 1.0); // MSG_ONE
@@ -1866,7 +1866,7 @@ mod bodies {
     fn objerror_frees_self() {
         let (strings, offsets) = string_table(&["oops"]);
         let mut f = Fixture::new(11, 1, strings, 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         f.set_global_entity("self", 1);
         f.set_parm_i(0, offsets[0]);
         f.run_err(ServerState::Active, "oops");
@@ -1936,7 +1936,7 @@ mod bodies {
     fn invalid_field_message() {
         let (strings, offsets) = string_table(&["x"]);
         let mut f = Fixture::new(18, 3, strings, 0); // find
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, so find examines it
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, so find examines it
         let world = f.machine.edicts().edict_num(0).unwrap();
         f.set_parm_i(0, world.bits());
         f.set_parm_i(1, 500); // 500 >= entityfields (105): invalid field
@@ -1998,7 +1998,7 @@ mod bodies {
     #[test]
     fn checkbottom_returns_one() {
         let mut f = Fixture::new(40, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.run_ok(ServerState::Active);
@@ -2009,7 +2009,7 @@ mod bodies {
     #[test]
     fn droptofloor_sets_onground() {
         let mut f = Fixture::new(34, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         f.set_field_f(1, "flags", 1.0);
         f.set_field_v(1, "origin", [0.0, 0.0, 100.0]);
         f.set_global_entity("self", 1);
@@ -2027,7 +2027,7 @@ mod bodies {
     #[test]
     fn walkmove_without_flags() {
         let mut f = Fixture::new(32, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 4096.0); // no FL_ONGROUND/FL_FLY/FL_SWIM
         f.set_field_v(1, "origin", [10.0, 20.0, 30.0]);
         f.set_global_entity("self", 1);
@@ -2042,7 +2042,7 @@ mod bodies {
     #[test]
     fn walkmove_steps() {
         let mut f = Fixture::new(32, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [10.0, 20.0, 30.0]);
         f.set_global_entity("self", 1);
@@ -2063,7 +2063,7 @@ mod bodies {
     #[test]
     fn walkmove_full_yaw_rounds_to_f32() {
         let mut f = Fixture::new(32, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [10.0, 0.0, 30.0]);
         f.set_global_entity("self", 1);
@@ -2083,7 +2083,7 @@ mod bodies {
     #[test]
     fn movetogoal_without_flags() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 0.0);
         f.set_field_v(1, "origin", [10.0, 20.0, 30.0]);
         f.set_global_entity("self", 1);
@@ -2750,7 +2750,7 @@ mod bodies {
         assert_eq!(ambient.engine().buffers.signon, 0);
         let mut statics = Fixture::new(69, 1, vec![0], 0);
         statics.builtins.engine_mut().profile = EngineProfile::VkQuake;
-        statics.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = statics.machine.edicts_mut().alloc(1.0).unwrap();
         let value = statics.machine.edicts().edict_num(1).unwrap();
         statics.set_parm_i(0, value.bits());
         statics.run_ok(ServerState::Active);
@@ -2816,7 +2816,7 @@ mod bodies {
         let run = |free: bool| {
             let mut f = Fixture::new(353, 1, vec![0], 0);
             f.builtins.engine_mut().profile = EngineProfile::VkQuake;
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             if free {
                 f.machine.edicts_mut().free(EdictNumber::new(1), 1.0);
             }
@@ -3630,7 +3630,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Model, "progs/x.mdl")
             .unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_i(1, offsets[0]);
@@ -3648,8 +3648,8 @@ mod bodies {
     #[test]
     fn findradius_excludes_far_edicts() {
         let mut f = Fixture::new(22, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, near
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, far
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, near
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2, far
         f.set_field_f(1, "solid", 1.0);
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_f(2, "solid", 1.0);
@@ -3703,7 +3703,7 @@ mod bodies {
     #[test]
     fn write_entity_appends_two_bytes() {
         let mut f = Fixture::new(59, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_f(0, 2.0); // MSG_ALL, the reliable datagram
         f.set_parm_i(1, e1.bits());
@@ -3798,7 +3798,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Sound, "misc/x.wav")
             .unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_f(1, 0.0);
@@ -3814,7 +3814,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Sound, "misc/x.wav")
             .unwrap();
-        g.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = g.machine.edicts_mut().alloc(1.0).unwrap();
         let ge1 = g.machine.edicts().edict_num(1).unwrap();
         g.set_parm_i(0, ge1.bits());
         g.set_parm_f(1, 0.0);
@@ -3867,7 +3867,7 @@ mod bodies {
     #[test]
     fn aim_returns_v_forward() {
         let mut f = Fixture::new(44, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         // Poison RETURN so a no-op body (leaving RETURN unchanged) is caught.
         f.set_parm_i(0, e1.bits());
@@ -3904,7 +3904,7 @@ mod bodies {
     #[test]
     fn checkclient_chooses_a_healthy_client() {
         let mut f = Fixture::new(17, 0, vec![0], 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1 is client slot 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1 is client slot 1
         in_use(&mut f, 1);
         f.set_field_f(1, "health", 100.0);
         f.set_field_f(1, "flags", 0.0);
@@ -3918,8 +3918,8 @@ mod bodies {
     #[test]
     fn checkclient_skips_notarget() {
         let mut f = Fixture::new(17, 0, vec![0], 2);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1 is client slot 1
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2 is client slot 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1 is client slot 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2 is client slot 2
         in_use(&mut f, 1);
         in_use(&mut f, 2);
         // The search starts from check+1 = 1; slot 1 has FL_NOTARGET, slot 2 qualifies.
@@ -3937,7 +3937,7 @@ mod bodies {
     #[test]
     fn changeyaw_turns_toward_ideal() {
         let mut f = Fixture::new(49, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_v(1, "angles", [0.0, 0.0, 0.0]);
         f.set_field_f(1, "ideal_yaw", 90.0);
         f.set_field_f(1, "yaw_speed", 20.0);
@@ -3952,7 +3952,7 @@ mod bodies {
     #[test]
     fn changeyaw_at_ideal_does_not_move() {
         let mut f = Fixture::new(49, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_v(1, "angles", [0.0, 45.0, 0.0]);
         f.set_field_f(1, "ideal_yaw", 45.0);
         f.set_field_f(1, "yaw_speed", 20.0);
@@ -4011,7 +4011,7 @@ mod bodies {
         ];
         for (angles_y, ideal, speed) in cases {
             let mut f = Fixture::new(49, 0, vec![0], 0);
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             f.set_field_v(1, "angles", [0.0, angles_y, 0.0]);
             f.set_field_f(1, "ideal_yaw", ideal);
             f.set_field_f(1, "yaw_speed", speed);
@@ -4031,8 +4031,8 @@ mod bodies {
     #[test]
     fn checkclient_skips_a_client_without_health() {
         let mut f = Fixture::new(17, 0, vec![0], 2);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         in_use(&mut f, 1);
         in_use(&mut f, 2);
         f.set_field_f(1, "health", 100.0);
@@ -4050,7 +4050,7 @@ mod bodies {
     #[test]
     fn movetogoal_steps_when_aligned() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "angles", [0.0, 0.0, 0.0]);
@@ -4068,7 +4068,7 @@ mod bodies {
     #[test]
     fn droptofloor_sets_groundentity_world() {
         let mut f = Fixture::new(34, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 0.0);
         f.set_field_v(1, "origin", [0.0, 0.0, 50.0]);
         f.set_field_i(1, "groundentity", 99); // a wrong value to be overwritten
@@ -4087,7 +4087,7 @@ mod bodies {
     #[test]
     fn link_edict_absmin_absmax_non_item() {
         let mut f = Fixture::new(2, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_v(1, "mins", [-2.0, -3.0, -4.0]);
         f.set_field_v(1, "maxs", [5.0, 6.0, 7.0]);
         f.set_field_f(1, "flags", 0.0); // not an item: widen 1
@@ -4106,7 +4106,7 @@ mod bodies {
     #[test]
     fn link_edict_item_widen() {
         let mut f = Fixture::new(2, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_v(1, "mins", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "maxs", [0.0, 0.0, 0.0]);
         f.set_field_f(1, "flags", 256.0); // FL_ITEM
@@ -4129,7 +4129,7 @@ mod bodies {
         // Edict centre at origin + (mins+maxs)/2 = (10,0,0) + ((-2+4)/2, 0, 0) = (11, 0, 0).
         // Distance from org (0,0,0) is 11.
         let mut inc = Fixture::new(22, 2, vec![0], 0);
-        inc.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = inc.machine.edicts_mut().alloc(1.0).unwrap();
         inc.set_field_f(1, "solid", 1.0);
         inc.set_field_v(1, "origin", [10.0, 0.0, 0.0]);
         inc.set_field_v(1, "mins", [-2.0, 0.0, 0.0]);
@@ -4141,7 +4141,7 @@ mod bodies {
         assert_eq!(inc.return_i(), e1.bits());
 
         let mut exc = Fixture::new(22, 2, vec![0], 0);
-        exc.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = exc.machine.edicts_mut().alloc(1.0).unwrap();
         exc.set_field_f(1, "solid", 1.0);
         exc.set_field_v(1, "origin", [10.0, 0.0, 0.0]);
         exc.set_field_v(1, "mins", [-2.0, 0.0, 0.0]);
@@ -4157,7 +4157,7 @@ mod bodies {
     #[test]
     fn findradius_skips_solid_not() {
         let mut f = Fixture::new(22, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "solid", 0.0); // SOLID_NOT
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_parm_v(0, [0.0, 0.0, 0.0]);
@@ -4173,7 +4173,7 @@ mod bodies {
     #[test]
     fn nextent_past_the_last_is_world() {
         let mut f = Fixture::new(47, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, num_edicts now 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1, num_edicts now 2
         f.machine.edicts_mut().free(EdictNumber::new(1), 1.0); // free edict 1
         // nextent(world): slot 1 is free, so none qualifies below num_edicts (2) -> world.
         f.set_parm_i(0, 0);
@@ -4187,7 +4187,7 @@ mod bodies {
     fn find_no_match_returns_world() {
         let (strings, offsets) = string_table(&["zzz", "classname_value"]);
         let mut f = Fixture::new(18, 3, strings, 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
         let classname = SystemDefs::QUAKE.field_by_name("classname").unwrap().slot;
         f.machine
             .edicts_mut()
@@ -4260,7 +4260,7 @@ mod bodies {
             .engine_mut()
             .precache(Precache::Sound, "misc/x.wav")
             .unwrap();
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_f(1, 0.0);
@@ -4307,7 +4307,7 @@ mod bodies {
     #[test]
     fn makestatic_message_is_fourteen_bytes() {
         let mut f = Fixture::new(69, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.run_ok(ServerState::Active);
@@ -4352,7 +4352,7 @@ mod bodies {
     #[test]
     fn checkclient_keeps_choice_within_interval() {
         let mut f = Fixture::new(17, 0, vec![0], 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         in_use(&mut f, 1);
         f.set_field_f(1, "health", 100.0);
         // The last check was already made at the current clock, so no reconsider; last_check
@@ -4368,7 +4368,7 @@ mod bodies {
     #[test]
     fn walkmove_with_fly_flag() {
         let mut f = Fixture::new(32, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 1.0); // FL_FLY
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_global_entity("self", 1);
@@ -4383,7 +4383,7 @@ mod bodies {
     #[test]
     fn movetogoal_with_swim_flag() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 2.0); // FL_SWIM
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "angles", [0.0, 0.0, 0.0]);
@@ -4401,7 +4401,7 @@ mod bodies {
     #[test]
     fn movetogoal_holds_when_far_from_ideal() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "angles", [0.0, 100.0, 0.0]); // angles_y 100
@@ -4432,7 +4432,7 @@ mod bodies {
         ];
         for (angles_y, ideal, speed, expected) in cases {
             let mut f = Fixture::new(49, 0, vec![0], 0);
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             f.set_field_v(1, "angles", [0.0, angles_y, 0.0]);
             f.set_field_f(1, "ideal_yaw", ideal);
             f.set_field_f(1, "yaw_speed", speed);
@@ -4455,7 +4455,7 @@ mod bodies {
         // entityfields is 105 (ENTITY_FIELDS); slot 105 is invalid, 104 is valid.
         let (strings, offsets) = string_table(&["x"]);
         let mut bad = Fixture::new(18, 3, strings.clone(), 0); // find
-        bad.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = bad.machine.edicts_mut().alloc(1.0).unwrap();
         bad.set_parm_i(0, bad.machine.edicts().edict_num(0).unwrap().bits());
         bad.set_parm_i(1, 105); // == entityfields: invalid field
         bad.set_parm_i(2, offsets[0]);
@@ -4463,7 +4463,7 @@ mod bodies {
 
         // Slot 104 is a valid field; find examines edict 1 and finds no match, returns world.
         let mut ok = Fixture::new(18, 3, strings, 0);
-        ok.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = ok.machine.edicts_mut().alloc(1.0).unwrap();
         ok.set_parm_i(0, ok.machine.edicts().edict_num(0).unwrap().bits());
         ok.set_parm_i(1, 104);
         ok.set_parm_i(2, offsets[0]);
@@ -4488,7 +4488,7 @@ mod bodies {
     #[test]
     fn makestatic_unprecached_model_errors() {
         let mut f = Fixture::new(69, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         // Make an engine string "progs/none.mdl" and store its value in the model field.
         let value = f
             .builtins
@@ -4532,7 +4532,7 @@ mod bodies {
     #[test]
     fn engine_string_resolves_in_setmodel() {
         let mut f = Fixture::new(3, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         // Precache a model and make an engine string naming it.
         f.builtins
             .engine_mut()
@@ -4586,7 +4586,7 @@ mod bodies {
     #[test]
     fn setsize_equal_bounds_succeed() {
         let mut f = Fixture::new(4, 3, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = f.machine.edicts().edict_num(1).unwrap();
         f.set_parm_i(0, e1.bits());
         f.set_parm_v(1, [5.0, 0.0, -3.0]); // min
@@ -4606,7 +4606,7 @@ mod bodies {
                 .engine_mut()
                 .precache(Precache::Sound, "misc/x.wav")
                 .unwrap();
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             let e1 = f.machine.edicts().edict_num(1).unwrap();
             f.set_parm_i(0, e1.bits());
             f.set_parm_f(1, 0.0);
@@ -4644,7 +4644,7 @@ mod bodies {
             .engine_mut()
             .append_message(MessageDest::Broadcast, 1008)
             .unwrap();
-        at.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = at.machine.edicts_mut().alloc(1.0).unwrap();
         let e1 = at.machine.edicts().edict_num(1).unwrap();
         at.set_parm_i(0, e1.bits());
         at.set_parm_f(1, 0.0);
@@ -4716,8 +4716,8 @@ mod bodies {
         ok.run_ok(ServerState::Active);
         // Slot 3 with maxclients 2 is one past the bound: the non-client error.
         let mut fail = Fixture::new(21, 2, strings, 2);
-        fail.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
-        fail.machine.edicts_mut().alloc(1.0).unwrap(); // edict 3 (not a client slot)
+        _ = fail.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
+        _ = fail.machine.edicts_mut().alloc(1.0).unwrap(); // edict 3 (not a client slot)
         fail.set_parm_i(0, fail.machine.edicts().edict_num(3).unwrap().bits());
         fail.set_parm_i(1, offsets[0]);
         fail.run_err(ServerState::Active, "Parm 0 not a client");
@@ -4761,7 +4761,7 @@ mod bodies {
     #[test]
     fn movetogoal_steps_at_exactly_45() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "angles", [0.0, 45.0, 0.0]); // delta = 45 - 0 = 45, not > 45: steps
@@ -4785,7 +4785,7 @@ mod bodies {
                 .engine_mut()
                 .precache(Precache::Sound, "misc/x.wav")
                 .unwrap();
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             let e1 = f.machine.edicts().edict_num(1).unwrap();
             f.set_parm_i(0, e1.bits());
             f.set_parm_f(1, 0.0);
@@ -4821,7 +4821,7 @@ mod bodies {
                 .engine_mut()
                 .precache(Precache::Sound, "misc/x.wav")
                 .unwrap();
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             let e1 = f.machine.edicts().edict_num(1).unwrap();
             f.set_parm_i(0, e1.bits());
             f.set_parm_f(1, chan);
@@ -4847,7 +4847,7 @@ mod bodies {
     #[test]
     fn droptofloor_keeps_onground_when_set() {
         let mut f = Fixture::new(34, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND already set
         f.set_field_v(1, "origin", [0.0, 0.0, 50.0]);
         f.set_global_entity("self", 1);
@@ -4864,7 +4864,7 @@ mod bodies {
         // org_x = 5, centre_x = origin 10 + (mins+maxs)/2 = 10 + 0 = 10; delta = 5 - 10 = -5,
         // distance 5. The addition 5 + 10 = 15 would be distance 15.
         let mut f = Fixture::new(22, 2, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "solid", 1.0);
         f.set_field_v(1, "origin", [10.0, 0.0, 0.0]);
         f.set_field_v(1, "mins", [0.0, 0.0, 0.0]);
@@ -4914,7 +4914,7 @@ mod bodies {
     fn movetogoal_steps_at_delta_315_and_holds_at_314() {
         let origin_x_after = |angles_y: f32| {
             let mut f = Fixture::new(67, 1, vec![0], 0);
-            f.machine.edicts_mut().alloc(1.0).unwrap();
+            _ = f.machine.edicts_mut().alloc(1.0).unwrap();
             f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
             f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
             f.set_field_v(1, "angles", [0.0, angles_y, 0.0]); // delta = angles_y - 0
@@ -4938,7 +4938,7 @@ mod bodies {
     #[test]
     fn movetogoal_delta_is_a_difference() {
         let mut f = Fixture::new(67, 1, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         f.set_field_f(1, "flags", 512.0); // FL_ONGROUND
         f.set_field_v(1, "origin", [0.0, 0.0, 0.0]);
         f.set_field_v(1, "angles", [0.0, 10.0, 0.0]);
@@ -4963,7 +4963,7 @@ mod bodies {
     #[test]
     fn checkclient_skips_zero_health() {
         let mut f = Fixture::new(17, 0, vec![0], 1);
-        f.machine.edicts_mut().alloc(1.0).unwrap();
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap();
         in_use(&mut f, 1);
         f.set_field_f(1, "health", 0.0); // exactly 0: does not qualify
         f.set_field_f(1, "flags", 0.0);
@@ -4978,8 +4978,8 @@ mod bodies {
     #[test]
     fn changeyaw_uses_self_edict() {
         let mut f = Fixture::new(49, 0, vec![0], 0);
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
-        f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 1
+        _ = f.machine.edicts_mut().alloc(1.0).unwrap(); // edict 2
         f.set_field_v(1, "angles", [0.0, 0.0, 0.0]);
         f.set_field_f(1, "ideal_yaw", 90.0);
         f.set_field_f(1, "yaw_speed", 20.0);
