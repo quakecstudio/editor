@@ -112,6 +112,7 @@ mod next_edit_corpus;
 mod notices;
 mod offline;
 mod oracles;
+mod pack_corpus;
 mod parse_corpus;
 mod ported;
 mod project_corpus;
@@ -204,6 +205,8 @@ enum Task {
     NextEditCorpus(next_edit_corpus::Args),
     /// Every .map round-trips.
     MapCorpus(map_corpus::Args),
+    /// Every map, model and picture of the map packs reads, and what stops each engine.
+    PackCorpus(pack_corpus::Args),
     /// The map compiler differential: qs-map-bsp against id's and ericw-tools' qbsp.
     MapDiff(map_diff::Args),
     /// The light compiler differential: qs-map-light's lightmaps against id's light, and its
@@ -263,6 +266,7 @@ fn run(root: &Path, task: &Task, ci_steps: &[ci::Step]) -> bool {
         Task::LspCorpus(args) => ("lsp-corpus", lsp_corpus::main(root, args)),
         Task::NextEditCorpus(args) => ("next-edit-corpus", next_edit_corpus::main(root, args)),
         Task::MapCorpus(args) => ("map-corpus", map_corpus::main(root, args)),
+        Task::PackCorpus(args) => ("pack-corpus", pack_corpus::main(root, args)),
         Task::MapDiff(args) => (
             "map-diff",
             map_diff::main(root, &exec::System, &download::CURL, args),
