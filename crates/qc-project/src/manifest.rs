@@ -3,6 +3,7 @@
 //! `quakec.toml` (PRJ-2).
 
 use std::fmt;
+use std::num::NonZeroU8;
 use std::path::{Component, Path};
 
 use serde::Deserialize;
@@ -18,6 +19,7 @@ pub(crate) struct ProjectTable {
     pub(crate) base: Option<String>,
     pub(crate) dialect: Option<Dialect>,
     pub(crate) target: Option<Target>,
+    pub(crate) title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +46,14 @@ pub(crate) struct TaskTable {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ActionTable {
+    pub(crate) label: String,
+    pub(crate) impulse: Option<i64>,
+    pub(crate) command: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Manifest {
     #[serde(default)]
     pub(crate) project: ProjectTable,
@@ -51,6 +61,149 @@ pub(crate) struct Manifest {
     pub(crate) modules: Vec<ModuleTable>,
     #[serde(default, rename = "task")]
     pub(crate) tasks: Vec<TaskTable>,
+    #[serde(default, rename = "action")]
+    pub(crate) actions: Vec<toml::Spanned<ActionTable>>,
+}
+
+/// The bytes QSS reads a `bindlist.lst` line into, its ending NUL among them: `char
+/// line[1024]` and `fgets(line, sizeof(line), file)` in `M_Keys_Populate` (PRJ-2.16).
+const QSS_LINE_BUFFER: usize = 1024;
+/// The bytes a written `bindlist.lst` line adds to its command and label: two pairs of
+/// quotes, the space between them and the newline (PRJ-2.16).
+const LINE_FRAME: usize = 6;
+/// The command that marks a separator in a `bindlist.lst` (PRJ-2.16).
+const SEPARATOR: &str = "-";
+
+/// An impulse a key sends, 1 to 255: the client sends `in_impulse` as one byte, and 0 is none
+/// (PRJ-2.16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Impulse(NonZeroU8);
+
+impl Impulse {
+    /// The impulse `value`, when it is one a key can send.
+    #[must_use]
+    pub fn new(value: i64) -> Option<Self> {
+        u8::try_from(value).ok().and_then(NonZeroU8::new).map(Self)
+    }
+
+    /// Its number.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+/// What a key bound to one of the mod's actions does (PRJ-2.16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Binding {
+    /// Sends this impulse: the command `impulse <n>`.
+    Impulse(Impulse),
+    /// Runs this console command.
+    Command(String),
+}
+
+impl Binding {
+    /// The console command a key bound to it runs.
+    #[must_use]
+    pub fn command(&self) -> String {
+        match self {
+            Self::Impulse(impulse) => format!("impulse {}", impulse.get()),
+            Self::Command(command) => command.clone(),
+        }
+    }
+}
+
+/// One of the mod's actions a player binds a key to in the engine's key setup menu
+/// (PRJ-2.16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    /// What the menu calls it.
+    pub label: String,
+    /// What the key does.
+    pub binding: Binding,
+    /// The 1-based line of `quakec.toml` its `[[action]]` table starts on.
+    pub line: usize,
+}
+
+/// Why an `[[action]]` table is refused (PRJ-2.16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActionFault {
+    /// It has neither an `impulse` nor a `command`.
+    NoBinding,
+    /// It has both an `impulse` and a `command`.
+    TwoBindings,
+    /// Its `impulse` is not 1 to 255.
+    ImpulseRange(i64),
+    /// Its `label` or `command` is empty.
+    Empty,
+    /// Its `label` or `command` holds a `"` or a control character, a line break or a NUL
+    /// among them, which a quoted token on one line of a C string cannot.
+    Unquotable,
+    /// Its `command` is `-`, which marks a separator.
+    Separator,
+    /// Its line would not fit QSS's 1024-byte line.
+    TooLong,
+}
+
+impl fmt::Display for ActionFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoBinding => f.write_str("it has neither an impulse nor a command"),
+            Self::TwoBindings => f.write_str("it has both an impulse and a command"),
+            Self::ImpulseRange(value) => write!(f, "impulse {value} is not 1 to 255"),
+            Self::Empty => f.write_str("its label or command is empty"),
+            Self::Unquotable => {
+                f.write_str("its label or command holds a double quote or a control character")
+            }
+            Self::Separator => f.write_str("its command is \"-\", which marks a separator"),
+            Self::TooLong => write!(
+                f,
+                "its line would be longer than the {} bytes QSS reads",
+                QSS_LINE_BUFFER.saturating_sub(1)
+            ),
+        }
+    }
+}
+
+impl Action {
+    /// The action `table` declares, starting on `line`.
+    fn of(table: ActionTable, line: usize) -> Result<Self, ManifestError> {
+        let fault = |fault| ManifestError::BadAction { line, fault };
+        let binding = match (table.impulse, table.command) {
+            (None, None) => return Err(fault(ActionFault::NoBinding)),
+            (Some(_), Some(_)) => return Err(fault(ActionFault::TwoBindings)),
+            (Some(value), None) => Binding::Impulse(
+                Impulse::new(value).ok_or_else(|| fault(ActionFault::ImpulseRange(value)))?,
+            ),
+            (None, Some(command)) => Binding::Command(command),
+        };
+        let command = binding.command();
+        let label = table.label;
+        if label.is_empty() || command.is_empty() {
+            return Err(fault(ActionFault::Empty));
+        }
+        if [&label, &command]
+            .iter()
+            .any(|text| text.contains('"') || text.contains(char::is_control))
+        {
+            return Err(fault(ActionFault::Unquotable));
+        }
+        if command == SEPARATOR {
+            return Err(fault(ActionFault::Separator));
+        }
+        let length = command
+            .len()
+            .saturating_add(label.len())
+            .saturating_add(LINE_FRAME);
+        if length >= QSS_LINE_BUFFER {
+            return Err(fault(ActionFault::TooLong));
+        }
+        Ok(Self {
+            label,
+            binding,
+            line,
+        })
+    }
 }
 
 /// A named command the project runs in its directory (PRJ-2.10).
@@ -62,11 +215,12 @@ pub struct Task {
     pub command: String,
 }
 
-/// What [`parse`] reads: the `[project]` table, the modules and the tasks.
+/// What [`parse`] reads: the `[project]` table, the modules, the tasks and the actions.
 pub(crate) struct Parsed {
     pub(crate) project: ProjectTable,
     pub(crate) modules: Vec<CheckedModule>,
     pub(crate) tasks: Vec<Task>,
+    pub(crate) actions: Vec<Action>,
 }
 
 /// One module of the manifest, checked.
@@ -120,6 +274,16 @@ pub enum ManifestError {
     },
     /// Two tasks have this name, or a task's name is empty (PRJ-2.10).
     BadTaskName(String),
+    /// The title is blank or holds a control character, a line break or a NUL among them
+    /// (PRJ-2.15).
+    BadTitle(String),
+    /// The `[[action]]` table on this 1-based line is refused (PRJ-2.16).
+    BadAction {
+        /// The line its table starts on.
+        line: usize,
+        /// Why.
+        fault: ActionFault,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -149,6 +313,10 @@ impl fmt::Display for ManifestError {
             }
             Self::BadTaskName(name) if name.is_empty() => f.write_str("a task has no name"),
             Self::BadTaskName(name) => write!(f, "task name {name:?} is used twice"),
+            Self::BadTitle(title) => {
+                write!(f, "title {title:?} is blank or holds a control character")
+            }
+            Self::BadAction { line, fault } => write!(f, "line {line}: [[action]]: {fault}"),
         }
     }
 }
@@ -166,20 +334,23 @@ pub fn tasks(text: &str) -> Result<Vec<Task>, ManifestError> {
 
 /// Parses and checks `quakec.toml` (PRJ-2.1 to PRJ-2.6).
 pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
-    let manifest: Manifest = toml::from_str(text).map_err(|e| {
-        let line = e.span().map_or(1, |span| {
-            let before = text.get(..span.start).unwrap_or_default();
-            before
-                .bytes()
-                .filter(|b| *b == b'\n')
-                .count()
-                .saturating_add(1)
-        });
-        ManifestError::Toml {
-            line,
-            message: e.message().to_owned(),
-        }
+    let line_at = |start: usize| {
+        let before = text.get(..start).unwrap_or_default();
+        before
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count()
+            .saturating_add(1)
+    };
+    let manifest: Manifest = toml::from_str(text).map_err(|e| ManifestError::Toml {
+        line: e.span().map_or(1, |span| line_at(span.start)),
+        message: e.message().to_owned(),
     })?;
+    if let Some(title) = &manifest.project.title
+        && (title.trim().is_empty() || title.contains(char::is_control))
+    {
+        return Err(ManifestError::BadTitle(title.clone()));
+    }
     if manifest.modules.is_empty() {
         return Err(ManifestError::NoModule);
     }
@@ -248,10 +419,16 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
             command: task.command,
         });
     }
+    let mut actions = Vec::new();
+    for table in manifest.actions {
+        let line = line_at(table.span().start);
+        actions.push(Action::of(table.into_inner(), line)?);
+    }
     Ok(Parsed {
         project: manifest.project,
         modules,
         tasks,
+        actions,
     })
 }
 

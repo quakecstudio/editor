@@ -35,6 +35,7 @@ pub mod map_profile;
 mod map_release;
 pub use map_release::CHECKLIST as RELEASE_CHECKLIST;
 pub mod map_starts;
+mod mod_files;
 pub mod model_budget;
 pub mod models;
 pub mod next_edit;

@@ -9,11 +9,14 @@
 //!   or `menu.dat` when the project has those modules. Line maps (`.lno`) stay out;
 //! - the project's own assets: every file under its `ASSET_DIRS`, map sources (`.map`) left
 //!   out, either as they are or packed into `pak0.pak`;
+//! - the mod's `descript.ion` and `bindlist.lst` from `build/<mod>/`, when the project gives
+//!   them (MODF-3.2);
 //! - `README.txt`, written here: what the mod is, the game it needs and how to install it;
 //! - the project's license and notice files, as they are (`NOTICE_PREFIXES`).
 //!
-//! It never reads `build/` other than the programs, so it never follows the run roots' links
-//! under `build/run/` (ADR-0008), and it never follows a link anywhere else. It refuses a file
+//! It reads nothing of `build/` but the programs and those two files, so it never follows the
+//! run roots' links under `build/run/` (ADR-0008), and it never follows a link anywhere else.
+//! It refuses a file
 //! that is id's: one whose size and MD5 are a row of `FS_KNOWN_FILES` (FS-6.2), or whose bytes
 //! are a member of a PAK in the game folder's `id1` or `rerelease/id1`. Exporting the same
 //! sources twice gives the same zip.
@@ -32,6 +35,7 @@ use qs_vfs::zip::{NewMember, ZipWriteError, write_zip};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::mod_files::{BINDLIST, DESCRIPT_ION, ModFileTexts};
 use crate::{HasWorkbench, Workbench, WorkbenchError};
 
 /// The id of `project.export`.
@@ -215,6 +219,23 @@ impl<L: qc_project::Loader> Workbench<L> {
             });
         }
         let mod_name = mod_name.ok_or(ExportError::NotBuilt(Vec::new()))?;
+        // MODF-3.2: the mod's `descript.ion` and `bindlist.lst`, which the build wrote beside
+        // its programs, when the project gives them.
+        let texts = ModFileTexts(self.host.project_mod_files());
+        let folder = build.join(&mod_name);
+        for (name, given) in [
+            (DESCRIPT_ION, texts.descript().is_some()),
+            (BINDLIST, texts.bindlist().is_some()),
+        ] {
+            if given {
+                let from = folder.join(name);
+                programs.push(Piece {
+                    name: name.to_owned(),
+                    data: read(&from)?,
+                    from,
+                });
+            }
+        }
         let game = match self.flavour() {
             Flavour::Rerelease => GameNeeded::Rerelease,
             Flavour::Original => GameNeeded::Original,

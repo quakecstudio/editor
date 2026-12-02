@@ -325,3 +325,39 @@ fn the_command_exports() {
     assert_eq!(answer["game"], "original");
     assert!(root.join("build/commandmod.zip").is_file());
 }
+
+// spec MODF-3.2: the export packs the mod's descript.ion and bindlist.lst beside its programs
+// when the project gives them, and neither when it does not
+#[test]
+fn the_mods_own_files_are_packed_when_given() {
+    let manifest = "[project]\nname = \"m\"\ntitle = \"Packed\"\n\n[[module]]\nkind = \"ssqc\"\n\
+                    src = \"progs.src\"\n\n[[action]]\nlabel = \"Hook\"\nimpulse = 22\n";
+    let root = project(
+        "modfiles",
+        &ProjectSpec {
+            files: vec![("quakec.toml", manifest.as_bytes().to_vec())],
+            ..ProjectSpec::default()
+        },
+    );
+    let exported = export(&root, &ExportParams::default()).unwrap();
+    let zip = std::fs::read(&exported.path).unwrap();
+    assert_eq!(
+        member(&zip, "modfilesmod/descript.ion").unwrap(),
+        b"Packed\n"
+    );
+    let bindlist = String::from_utf8(member(&zip, "modfilesmod/bindlist.lst").unwrap()).unwrap();
+    assert!(
+        bindlist.ends_with("\"impulse 22\" \"Hook\"\n"),
+        "{bindlist}"
+    );
+    let plain = project("nomodfiles", &ProjectSpec::default());
+    let exported = export(&plain, &ExportParams::default()).unwrap();
+    assert!(
+        !exported
+            .files
+            .iter()
+            .any(|file| file.ends_with("descript.ion") || file.ends_with("bindlist.lst")),
+        "{:?}",
+        exported.files
+    );
+}

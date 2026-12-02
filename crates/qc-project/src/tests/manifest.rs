@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::loader;
 use crate::{
-    Define, Dialect, ManifestError, ModuleKind, PRJ_CSQC_OUTPUT, PRJ_MENUQC_OUTPUT,
-    PRJ_SSQC_OUTPUT, Project, ProjectError, Target, open_dir,
+    ActionFault, Binding, Define, Dialect, Impulse, ManifestError, ModuleKind, PRJ_CSQC_OUTPUT,
+    PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT, Project, ProjectError, Target, open_dir,
 };
 
 /// Opens directory `proj` holding `quakec.toml` with `manifest`, and `files` under it.
@@ -566,4 +566,162 @@ fn a_module_whose_src_is_missing_is_the_manifests_error() {
         missing.message
     );
     assert!(missing.message.contains("nope.src"), "{}", missing.message);
+}
+
+const FILES: &[(&str, &str)] = &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")];
+
+// spec PRJ-2.15: title is the mod's name, none when absent; a blank title or one with a control
+// character, a line break or a NUL among them, is an error
+#[test]
+fn the_title_is_read_and_checked() {
+    let project = open_manifest(ONE_MODULE, FILES).unwrap();
+    assert_eq!(project.title, None);
+    let project = open_manifest(
+        &format!("[project]\ntitle = \"Copper\"\n{ONE_MODULE}"),
+        FILES,
+    )
+    .unwrap();
+    assert_eq!(project.title.as_deref(), Some("Copper"));
+    for title in ["", "  ", "two\\nlines", "a\\rb"] {
+        assert_eq!(
+            manifest_error(&format!("[project]\ntitle = \"{title}\"\n{ONE_MODULE}")),
+            ManifestError::BadTitle(title.replace("\\n", "\n").replace("\\r", "\r")),
+            "{title:?}"
+        );
+    }
+    assert_eq!(
+        manifest_error(&format!(
+            "[project]\ntitle = \"\\u0000Copper\"\n{ONE_MODULE}"
+        )),
+        ManifestError::BadTitle("\u{0}Copper".to_owned())
+    );
+}
+
+// spec PRJ-2.16: [[action]] tables are the mod's actions in order, each a label and an impulse
+// or a command, with the line its table starts on; an impulse is its command `impulse N`
+#[test]
+fn actions_are_read_in_order() {
+    let manifest = format!(
+        "{ONE_MODULE}\n[[action]]\nlabel = \"Hook\"\nimpulse = 22\n\n[[action]]\nlabel = \"Dash\"\n\
+         command = \"+dash\"\n"
+    );
+    let project = open_manifest(&manifest, FILES).unwrap();
+    let [hook, dash] = project.actions.as_slice() else {
+        panic!("two actions: {:?}", project.actions);
+    };
+    assert_eq!(hook.label, "Hook");
+    assert_eq!(hook.binding, Binding::Impulse(Impulse::new(22).unwrap()));
+    assert_eq!(hook.binding.command(), "impulse 22");
+    assert_eq!(hook.line, 5);
+    assert_eq!(dash.binding, Binding::Command("+dash".to_owned()));
+    assert_eq!(dash.binding.command(), "+dash");
+    assert_eq!(dash.line, 9);
+    assert!(open_manifest(ONE_MODULE, FILES).unwrap().actions.is_empty());
+}
+
+// spec PRJ-2.16: an impulse is 1 to 255
+#[test]
+fn an_impulse_is_one_to_255() {
+    for (value, ok) in [
+        (0, false),
+        (1, true),
+        (255, true),
+        (256, false),
+        (-1, false),
+    ] {
+        assert_eq!(Impulse::new(value).is_some(), ok, "{value}");
+    }
+    assert_eq!(Impulse::new(255).unwrap().get(), 255);
+}
+
+// spec PRJ-2.16: an action with no binding or two, an impulse out of range, an empty label or
+// command, a quote or a line break, the separator `-`, or a line QSS cannot hold is an error
+// naming the table's line
+#[test]
+fn a_bad_action_is_an_error_naming_its_line() {
+    let action = |body: &str| manifest_error(&format!("{ONE_MODULE}[[action]]\n{body}"));
+    let at = |fault| ManifestError::BadAction { line: 4, fault };
+    assert_eq!(action("label = \"a\"\n"), at(ActionFault::NoBinding));
+    assert_eq!(
+        action("label = \"a\"\nimpulse = 1\ncommand = \"b\"\n"),
+        at(ActionFault::TwoBindings)
+    );
+    for value in [0, 256, -5] {
+        assert_eq!(
+            action(&format!("label = \"a\"\nimpulse = {value}\n")),
+            at(ActionFault::ImpulseRange(value))
+        );
+    }
+    assert_eq!(
+        action("label = \"\"\nimpulse = 1\n"),
+        at(ActionFault::Empty)
+    );
+    assert_eq!(
+        action("label = \"a\"\ncommand = \"\"\n"),
+        at(ActionFault::Empty)
+    );
+    for body in [
+        "label = 'a\"b'\nimpulse = 1\n",
+        "label = \"a\\nb\"\nimpulse = 1\n",
+        "label = \"a\"\ncommand = 'x\"y'\n",
+        "label = \"a\"\ncommand = \"x\\ry\"\n",
+        "label = \"a\\u0000\"\nimpulse = 1\n",
+        "label = \"a\"\ncommand = \"x\\ty\"\n",
+    ] {
+        assert_eq!(action(body), at(ActionFault::Unquotable), "{body}");
+    }
+    assert_eq!(
+        action("label = \"a\"\ncommand = \"-\"\n"),
+        at(ActionFault::Separator)
+    );
+    assert!(matches!(
+        manifest_error(&format!("{ONE_MODULE}[[action]]\nlabel = \"a\"\n")),
+        ManifestError::BadAction { line: 4, .. }
+    ));
+}
+
+// spec PRJ-2.16: the line `"command" "label"` and its newline must be under QSS's 1024 bytes
+#[test]
+fn an_action_line_fits_qss() {
+    // `"a" "<label>"\n` is the label's length and 7 bytes.
+    let longest = "l".repeat(1023 - 7);
+    let manifest =
+        |label: &str| format!("{ONE_MODULE}[[action]]\nlabel = \"{label}\"\ncommand = \"a\"\n");
+    assert!(
+        open_manifest(&manifest(&longest), FILES).is_ok(),
+        "1023 bytes"
+    );
+    assert_eq!(
+        manifest_error(&manifest(&format!("{longest}l"))),
+        ManifestError::BadAction {
+            line: 4,
+            fault: ActionFault::TooLong
+        },
+        "1024 bytes"
+    );
+}
+
+// spec PRJ-2.15, PRJ-2.16: each fault reads as a sentence naming what is wrong
+#[test]
+fn faults_say_what_is_wrong() {
+    let message = |fault| ManifestError::BadAction { line: 7, fault }.to_string();
+    assert_eq!(
+        message(ActionFault::ImpulseRange(300)),
+        "line 7: [[action]]: impulse 300 is not 1 to 255"
+    );
+    assert!(message(ActionFault::TooLong).contains("1023 bytes"));
+    assert!(message(ActionFault::Separator).contains("separator"));
+    for fault in [
+        ActionFault::NoBinding,
+        ActionFault::TwoBindings,
+        ActionFault::Empty,
+        ActionFault::Unquotable,
+    ] {
+        assert!(message(fault).starts_with("line 7: [[action]]: it"));
+    }
+    assert!(
+        ManifestError::BadTitle(" ".to_owned())
+            .to_string()
+            .contains("blank")
+    );
 }

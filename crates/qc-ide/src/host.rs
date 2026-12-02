@@ -217,6 +217,23 @@ pub struct AnalysisHost<L> {
     overlays: HashMap<PathBuf, Vec<u8>>,
     /// The add-on of the game the open project is built on (PRJ-2.13), when it names one.
     base: Option<String>,
+    /// What the open project's file gives for the mod's own files: its title (PRJ-2.15), its
+    /// actions (PRJ-2.16) and the file itself.
+    mod_files: ModFiles,
+}
+
+/// What a project's `quakec.toml` gives for the files a mod ships beside its programs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModFiles {
+    /// The project's `quakec.toml`; none for a bare project.
+    pub manifest: Option<PathBuf>,
+    /// Its text as the project was read from it, the editor's when the file is open, which
+    /// the actions' lines count in.
+    pub manifest_text: Vec<u8>,
+    /// The mod's name in the engines' Mods menu (PRJ-2.15).
+    pub title: Option<String>,
+    /// The mod's actions for the engines' key setup menu, in the order declared (PRJ-2.16).
+    pub actions: Vec<qc_project::Action>,
 }
 
 /// A loader that reads an open file's text before the disk.
@@ -248,7 +265,15 @@ impl<L: Loader> AnalysisHost<L> {
             modules: Vec::new(),
             overlays: HashMap::new(),
             base: None,
+            mod_files: ModFiles::default(),
         }
+    }
+
+    /// What the open project's file gives for the mod's own files (PRJ-2.15, PRJ-2.16); empty
+    /// for a bare project and no project.
+    #[must_use]
+    pub const fn project_mod_files(&self) -> &ModFiles {
+        &self.mod_files
     }
 
     /// The add-on of the game the open project is built on, its `base` (PRJ-2.13); `None`
@@ -300,7 +325,16 @@ impl<L: Loader> AnalysisHost<L> {
                     inner: &mut self.loader,
                 };
                 match qc_project::open_dir(&mut loader, &root) {
-                    Ok(project) => Ok(Some(project)),
+                    // The project file's text as the project was read from it, the editor's
+                    // when it is open, which its actions' lines count in.
+                    Ok(project) => {
+                        let text = project
+                            .manifest
+                            .as_ref()
+                            .and_then(|manifest| loader.load(manifest).ok())
+                            .unwrap_or_default();
+                        Ok(Some((project, text)))
+                    }
                     Err(ProjectError::NoProject { .. }) => Ok(None),
                     Err(err) => Err(err),
                 }
@@ -312,17 +346,25 @@ impl<L: Loader> AnalysisHost<L> {
         }
         let mut old = std::mem::take(&mut self.modules);
         let result = match opened {
-            Ok(Some(project)) => {
+            Ok(Some((project, manifest_text))) => {
                 self.add_project(&project, &mut old);
+                self.mod_files = ModFiles {
+                    manifest: project.manifest,
+                    manifest_text,
+                    title: project.title,
+                    actions: project.actions,
+                };
                 self.base = project.base;
                 Ok(())
             }
             Ok(None) => {
                 self.base = None;
+                self.mod_files = ModFiles::default();
                 Ok(())
             }
             Err(err) => {
                 self.base = None;
+                self.mod_files = ModFiles::default();
                 Err(err)
             }
         };
