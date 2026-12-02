@@ -1161,18 +1161,23 @@ fn noaim_keeps_the_aim_forward() {
     assert!(turned[2] > 0.0, "{turned:?}");
 }
 
-// spec QW-3.10: after each spawn function the signon moves to a new buffer once 938 bytes are in
-// it, and the eighth fails
+// spec QW-3.10: after each spawn function, and before each baseline, the signon moves to a new
+// buffer once 938 bytes are in it, and the eighth fails
 #[test]
 fn the_signon_has_eight_buffers() {
-    let load = |blobs: usize| {
-        let entities = "{\n\"classname\" \"blob\"\n}\n".repeat(blobs);
+    let load = |blobs: usize, small: bool| {
+        let mut entities = "{\n\"classname\" \"blob\"\n}\n".repeat(blobs);
+        if small {
+            entities.push_str("{\n\"classname\" \"small\"\n}\n");
+        }
         let bsp_bytes = compiled(&room_with(entities.as_bytes()));
         let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
         let rest = format!(
             "void(float to, string s) WriteString = #58;\n\
-             void() blob = {{ WriteString(3, \"{}\"); }};",
-            "x".repeat(937)
+             void() blob = {{ WriteString(3, \"{}\"); }};\n\
+             void() small = {{ WriteString(3, \"{}\"); }};",
+            "x".repeat(937),
+            "x".repeat(929)
         );
         let bytes = quake_world(&source("", &rest));
         let progs = read(&bytes);
@@ -1183,16 +1188,21 @@ fn the_signon_has_eight_buffers() {
             Rc::new(|_: &str| None),
             LoadOptions::default(),
         )
-        .map(|_| ())
+        .and_then(|mut world| world.settle(&progs))
     };
-    load(6).unwrap();
-    let Err(error) = load(7) else {
-        panic!("the seventh full buffer moves past the last");
-    };
-    assert!(
-        error
-            .to_string()
-            .contains("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1"),
-        "{error}"
-    );
+    load(6, false).unwrap();
+    // QW-3.10: 930 bytes stay after the last spawn function; the world's baseline of 16 bytes
+    // then passes 938, and the first client slot's needs the eighth buffer.
+    load(5, true).unwrap();
+    for (blobs, small) in [(7, false), (6, true)] {
+        let Err(error) = load(blobs, small) else {
+            panic!("{blobs} full buffers and {small} move past the last");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1"),
+            "{error}"
+        );
+    }
 }

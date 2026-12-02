@@ -20,10 +20,12 @@
 //!
 //! Implements NET-1 to NET-5.
 
-use qc_builtins::mock::Precache;
+use qc_builtins::FatalError;
+use qc_builtins::mock::{MessageDest, Precache, QuakeWorldOverflow};
 use qc_edict::EdictNumber;
+use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins as _, RunError};
+use qc_vm::{Builtins as _, ErrorKind, RunError};
 use qs_bsp::Bsp;
 
 use crate::builtins::{FL_ONGROUND, SimCall};
@@ -42,6 +44,10 @@ use crate::protocol::{
 use crate::settings::Setting;
 use crate::spawn::c_atof;
 use crate::{HALF, POINT};
+
+/// QuakeWorld's `svc_spawnbaseline`: its byte, the edict's short, four bytes, then three
+/// coordinates of two bytes and three angles of one (QW-3.10).
+const QW_BASELINE_BYTES: usize = 16;
 
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
 pub const NET_MAX_DATAGRAM: usize = 1024;
@@ -1080,8 +1086,13 @@ impl SimCall<'_, '_, '_> {
             {
                 continue;
             }
-            let client = self.is_client_slot(n);
-            if n > self.maxclients() && self.float(n, "modelindex") == 0.0 {
+            // NET-2.1, QW-7.3: the slots kept for clients, `svs.maxclients` or `MAX_CLIENTS`.
+            let client = self
+                .context
+                .machine_view()
+                .edicts()
+                .is_client(EdictNumber::new(n));
+            if !client && n != 0 && self.float(n, "modelindex") == 0.0 {
                 continue;
             }
             let (colormap, modelindex) = if client {
@@ -1143,6 +1154,9 @@ impl SimCall<'_, '_, '_> {
             if let Some(slot) = baselines.get_mut(n) {
                 *slot = baseline;
             }
+            if self.game() == Game::QuakeWorld {
+                self.quake_world_baseline_signon()?;
+            }
             let signon = &mut self.sim.messages.signon;
             if bits == 0 {
                 signon.write_byte(SVC_SPAWNBASELINE);
@@ -1169,6 +1183,28 @@ impl SimCall<'_, '_, '_> {
         }
         self.sim.messages.baselines = baselines;
         Ok(())
+    }
+
+    /// QuakeWorld's `SV_CreateBaseline` for one edict (QW-3.10): `SV_FlushSignon ();`, then the
+    /// baseline's [`QW_BASELINE_BYTES`] in the signon buffer.
+    fn quake_world_baseline_signon(&mut self) -> Result<(), RunError> {
+        let engine = self.sim.mock.engine_mut();
+        let written = match engine.flush_quake_world_signon() {
+            Ok(()) => engine
+                .append_quake_world_message(MessageDest::Init, QW_BASELINE_BYTES)
+                .map_err(|overflow| match overflow {
+                    QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
+                    QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger {
+                        length: QW_BASELINE_BYTES,
+                    },
+                }),
+            Err(_full) => Err(FatalError::QuakeWorldSignonBuffers),
+        };
+        written.map_err(|fatal| {
+            self.context.run_error(ErrorKind::Fatal {
+                message: fatal.to_string(),
+            })
+        })
     }
 
     /// `SV_SendServerinfo` (NET-2.2), to client `client`.

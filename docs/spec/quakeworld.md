@@ -189,9 +189,10 @@ slot the tables above give.
   allowoverflow set (%d)", buf->maxsize);`, but for `sv.datagram`, `sv.datagram.allowoverflow =
   true;`, which empties instead, and fails only for a write longer than the whole buffer,
   `Sys_Error ("SZ_GetSpace: %i is > full buffer size", length);`. After each spawn function of
-  the map, `SV_FlushSignon` moves to the next signon buffer once 512 bytes or fewer are left, `if
-  (sv.signon.cursize < sv.signon.maxsize - 512) return;`, and fails on the eighth, `SV_Error
-  ("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1");`. `multicast(org, to)` truncates `to`, fails
+  the map, and before each baseline's 16 bytes (QW-7.3), `MSG_WriteByte
+  (&sv.signon,svc_spawnbaseline);` and on, `SV_FlushSignon` moves to the next signon buffer
+  once 512 bytes or fewer are left, `if (sv.signon.cursize < sv.signon.maxsize - 512) return;`,
+  and fails on the eighth, `SV_Error ("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1");`. `multicast(org, to)` truncates `to`, fails
   for a kind outside `MULTICAST_ALL` to `MULTICAST_PVS_R`, 0 to 5, `SV_Error ("SV_Multicast: bad
   to:%i", to);`, and otherwise empties the multicast buffer, `SZ_Clear (&sv.multicast);`; what it
   sends to each client is not kept.
