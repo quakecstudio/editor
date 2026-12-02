@@ -41,16 +41,18 @@ tests; the `Ported from` header names the ericw-tools file and functions.
 | `prt` | The portal file | `qbsp/prtfile.cc`, `common/prtfile.cc` |
 | `process` | The compile: each hull for each model, the entity and texture lumps | `qbsp/qbsp.cc` `ProcessFile`, `ProcessEntity`; `qbsp/map.cc` `WriteEntitiesToString` |
 
-## A game seam for Quake II
+## A game seam
 
-Quake II support is a later goal (Justin, 2026-11-13). ericw-tools' qbsp compiles both games
-through a game definition (`target_game`, `gamedef_t`): contents (`contentflags_t`), which
-contents are solid, detail or liquid, the clipping hulls' sizes, and the BSP format. The port
-keeps that seam: a `Game` with what the pipeline asks of a game, Quake its only implementation
-for now. Quake II's own parts, areas and area portals (`EmitAreaPortals`), its brush and
-surface flags and its BSP format, are not ported yet but have their place: a second `Game`
-and the modules that only it calls. `-notriggermodels`, regions and the debug writers are not
-ported.
+ericw-tools' qbsp compiles several games through a game definition (`target_game`,
+`gamedef_t`): contents (`contentflags_t`), which contents are solid, detail or liquid, the
+clipping hulls' sizes, and the BSP format. The port keeps that seam: a `Game` with what the
+pipeline asks of a game, Quake its only implementation. The seam is for QuakeC games on Quake's
+engine: Hexen II's maps are BSP version 29 with eight hulls where Quake's have four
+(sezero/uhexen2@cdf6788628638b30fc5be9f739df5e547b381a03, `common/bspfile.h`,
+`MAX_MAP_HULLS 8`), so its definition would be a second `Game`. Games whose game code is not
+QuakeC, Quake II among them, are not planned (`docs/scope.md`), and Quake II's own parts of
+ericw-tools (areas and area portals, `EmitAreaPortals`, its brush and surface flags and its
+BSP format) are not ported. `-notriggermodels`, regions and the debug writers are not ported.
 
 ## Order and proof
 

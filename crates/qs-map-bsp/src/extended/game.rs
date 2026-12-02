@@ -9,8 +9,8 @@
 
 //! Contents and the game a map is compiled for, ericw-tools' `contentflags_t` and `gamedef_t`
 //! (QBSP-15.9 to QBSP-15.13). The contents are a superset for every game ericw-tools compiles;
-//! a [`Game`] maps them to its own. Quake is the only game here; Quake II's definition is the
-//! second [`Game`] when it comes (`docs/design/extended-qbsp.md`).
+//! a [`Game`] maps them to its own. Quake is the only game here; another QuakeC game on
+//! Quake's engine, such as Hexen II, would be a second [`Game`] (`docs/design/extended-qbsp.md`).
 
 use super::vec::{Bounds, Vec3};
 use super::winding::Side;
