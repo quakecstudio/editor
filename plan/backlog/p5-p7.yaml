@@ -3677,7 +3677,7 @@ groups:
     - 'crates/qc-progs, qc-vm, qc-edict, qc-builtins: Hexen II''s progs, system definitions and builtins behind a game definition, with the Quake path unchanged'
     - 'crates/qs-install and qs-gamefs: a Hexen II install found and opened (`data1`, and the mission pack''s directory), loose progs beside the paks read'
     - 'crates/qs-sim, qs-game and the renderer: Hexen II''s maps, models, effects, player classes and HUD in the preview host'
-    - 'crates/qc-sema and qc-codegen: a HexenC project (uHexen2''s `gamecode/`, the corpus''s `hexen2` and `hexen2-portals` codebases) compiles with our compiler and runs in the preview host'
+    - 'crates/qc-sema and qc-codegen: a HexenC project (uHexen2''s `gamecode/`, the corpus''s `hexen2`, `hexen2-portals`, `hexenworld` and `hexenworld-siege` codebases) compiles with our compiler and runs in the preview host'
     - 'docs/scope.md and docs/compatibility.md: what is supported for Hexen II as it then stands'
     acceptance:
     - 'A test: `PROGS.DAT` and `PROGS2.DAT` of Hexen II 1.11 load under the Hexen II game definition, and a progs with CRC 38488 is still refused under Quake''s'

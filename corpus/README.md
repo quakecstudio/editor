@@ -67,7 +67,7 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 
 **id Software:** QuakeC 1.01 from Quake-Tools, QuakeWorld's QuakeC (`qw-qc/` of id's Quake repository), and the six rerelease codebases (base campaign, Scourge of Armagon, Dissolution of Eternity, Dimension of the Machine, Capture the Flag, Dawn of the Machine).
 
-**Games:** Raven's Hexen II and its mission pack Portal of Praevus, the HexenC that Hammer of Thyrion (uHexen2) maintains (GPL-2.0-only, so `fetch-at-test`).
+**Games:** Raven's Hexen II, its mission pack Portal of Praevus, HexenWorld and HexenWorld's Siege, the HexenC that Hammer of Thyrion (uHexen2) maintains (GPL-2.0-only, so `fetch-at-test`).
 
 **Mods (15):** Copper, Alkaline, Arcane Dimensions, progs_dump, LibreQuake, Re:Mobilize, Conduit, Quake Reignited, Nuclide, FreeCS, Rad-Therapy (FreeHL, the Half-Life game FreeCS builds against), Nazi Zombies: Portable, CRMod 7, Starts with a Bang and Xonotic. Together they cover vanilla QuakeC, the FTEQCC dialect with CSQC (Nuclide, FreeCS, Copper, Arcane Dimensions) and GMQCC (Xonotic).
 

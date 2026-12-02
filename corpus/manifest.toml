@@ -345,6 +345,28 @@ evidence = ["docs/ABOUT", "docs/COPYING"]
 notes = "Raven's mission pack game code, as hexen2 above."
 
 [[codebase]]
+id = "hexenworld"
+name = "HexenWorld HexenC (uHexen2)"
+kind = "game"
+source = "uhexen2"
+path = "gamecode/hc/hw"
+license = "GPL-2.0-only"
+use = "fetch-at-test"
+evidence = ["docs/ABOUT", "docs/COPYING"]
+notes = "Raven's HexenWorld game code, Hexen II's internet multiplayer, as hexen2 above."
+
+[[codebase]]
+id = "hexenworld-siege"
+name = "HexenWorld Siege HexenC (uHexen2)"
+kind = "game"
+source = "uhexen2"
+path = "gamecode/hc/siege"
+license = "GPL-2.0-only"
+use = "fetch-at-test"
+evidence = ["docs/ABOUT", "docs/COPYING"]
+notes = "Raven's Siege game code for HexenWorld, as hexen2 above."
+
+[[codebase]]
 id = "copper"
 name = "Copper"
 kind = "mod"
