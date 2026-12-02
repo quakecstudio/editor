@@ -142,14 +142,16 @@ pub(super) fn check(
     for out in [trace, again.as_path()] {
         run_once(oracles, game, script, out, engine, assets)?;
     }
-    if let (Some(first), Some(second)) = (game.signon(trace), game.signon(&again))
-        && read(&first)? != read(&second)?
-    {
-        println!(
-            "FAIL  engine {}: two runs gave different signon schedules",
-            script.display()
-        );
-        return Ok(false);
+    if let (Some(first), Some(second)) = (game.signon(trace), game.signon(&again)) {
+        let (first, second) = (read(&first)?, read(&second)?);
+        if first != second {
+            println!(
+                "FAIL  engine {}: two runs gave different signon schedules, {}",
+                script.display(),
+                first_line_difference(&first, &second)
+            );
+            return Ok(false);
+        }
     }
     let first = read(trace)?;
     let second = read(&again)?;
@@ -170,15 +172,17 @@ pub(super) fn check(
         let recorded =
             qc_trace::from_json(&text).map_err(|e| format!("{}: {e:?}", expected.display()))?;
         let ours = canonical(&decoded)?;
-        if let (Some(written), Some(kept)) = (game.signon(trace), game.signon(expected))
-            && read(&written)? != read(&kept)?
-        {
-            println!(
-                "FAIL  engine {}: the signon schedule differs from {}",
-                script.display(),
-                kept.display()
-            );
-            return Ok(false);
+        if let (Some(written), Some(kept)) = (game.signon(trace), game.signon(expected)) {
+            let (written, recorded) = (read(&written)?, read(&kept)?);
+            if written != recorded {
+                println!(
+                    "FAIL  engine {}: the signon schedule differs from {}, {}",
+                    script.display(),
+                    kept.display(),
+                    first_line_difference(&written, &recorded)
+                );
+                return Ok(false);
+            }
         }
         if ours != recorded {
             let at = first_difference(&ours, &recorded);
@@ -202,6 +206,31 @@ pub(super) fn check(
         }
     );
     Ok(true)
+}
+
+/// Where two texts first differ: the line, numbered from 1, and each text's line there, or
+/// `(end)` past its last.
+fn first_line_difference(ours: &[u8], theirs: &[u8]) -> String {
+    let (ours, theirs) = (
+        String::from_utf8_lossy(ours),
+        String::from_utf8_lossy(theirs),
+    );
+    let (mut a, mut b) = (ours.split('\n'), theirs.split('\n'));
+    let mut line = 1_usize;
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x == y => line = line.saturating_add(1),
+            (None, None) => return "the same lines".to_owned(),
+            (x, y) => {
+                let end = "(end)";
+                return format!(
+                    "line {line}: `{}` against `{}`",
+                    x.unwrap_or(end),
+                    y.unwrap_or(end)
+                );
+            }
+        }
+    }
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

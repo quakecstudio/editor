@@ -14,7 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{Game, Launch, QUAKE_WORLD_PROGS, check, describe, record, run_once, summary};
+use super::{
+    Game, Launch, QUAKE_WORLD_PROGS, check, describe, first_line_difference, record, run_once,
+    summary,
+};
 use crate::exec::{Fake, Reply};
 use crate::oracles::Oracles;
 use crate::oracles::testing::{args, fake_oracles, fresh_dir};
@@ -351,4 +354,19 @@ fn quake_worlds_check_compares_signon_schedules() {
         Ok(false),
         "the schedule differs from the recorded one"
     );
+}
+
+// A signon schedule that differs names the first line where it does, and a schedule cut short
+// names its end
+#[test]
+fn a_schedule_difference_names_its_first_line() {
+    assert_eq!(
+        first_line_difference(b"2 1 connect\n3 1 new\n", b"2 1 connect\n4 1 new\n"),
+        "line 2: `3 1 new` against `4 1 new`"
+    );
+    assert_eq!(
+        first_line_difference(b"2 1 connect\n3 1 new", b"2 1 connect"),
+        "line 2: `3 1 new` against `(end)`"
+    );
+    assert_eq!(first_line_difference(b"a\n", b"a\n"), "the same lines");
 }
