@@ -106,7 +106,8 @@ fn bad_keys_and_values_are_refused() {
 }
 
 // spec QW-9.3: a new pair that would take the text past its size is refused, and so is a new
-// value for a key whose replacement would; a text of exactly its size is kept
+// value for a key whose replacement would, though only after the old pair is removed; a text
+// of exactly its size is kept
 #[test]
 fn the_text_keeps_to_its_size() {
     let mut small = InfoString::of(b"\\a\\1", 10);
@@ -124,6 +125,14 @@ fn the_text_keeps_to_its_size() {
         Err(InfoRefusal::Exceeded)
     );
     assert_eq!(small.as_bytes(), b"\\a\\1\\b\\12");
+    // The second check comes after the old pair is removed: a key whose old value is empty
+    // passes the first and loses its pair when the new one does not fit.
+    let mut emptied = InfoString::of(b"\\b\\\\a\\1", 8);
+    assert_eq!(
+        emptied.set_value_for_key(b"b", b"12", HighChars::Kept),
+        Err(InfoRefusal::Exceeded)
+    );
+    assert_eq!(emptied.as_bytes(), b"\\a\\1");
     let mut full = InfoString::of(b"\\a\\1", 9);
     assert_eq!(full.set_value_for_key(b"b", b"12", HighChars::Kept), Ok(()));
     assert_eq!(full.as_bytes(), b"\\a\\1\\b\\12");

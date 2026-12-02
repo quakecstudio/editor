@@ -225,7 +225,8 @@ impl InfoString {
     ///
     /// # Errors
     ///
-    /// The [`InfoRefusal`] id's code prints; the text is then unchanged.
+    /// The [`InfoRefusal`] id's code prints. The text is then unchanged but for a new pair
+    /// that does not fit, refused after the old pair is removed, so the key is then gone.
     pub fn set_value_for_star_key(
         &mut self,
         key: &[u8],
