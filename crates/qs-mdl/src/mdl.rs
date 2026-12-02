@@ -407,7 +407,8 @@ pub enum MdlSkin<'a> {
     Group {
         /// The stored type.
         skin_type: i32,
-        /// One interval per skin, each greater than 0 or NaN when [`IdLimits::Checked`].
+        /// One interval per skin: each greater than 0 or NaN when read with
+        /// [`IdLimits::Checked`], any value as stored with [`IdLimits::Unchecked`].
         intervals: Vec<f32>,
         /// The skins.
         skins: Vec<&'a [u8]>,
@@ -529,7 +530,7 @@ mod header_word {
 }
 
 /// Whether a read checks what only id's WinQuake refuses: the tallest skin and the most
-/// vertices (MDL-1.4, MDL-1.10), and the group intervals (MDL-2.3, MDL-5.5, MDL-1.11).
+/// vertices (MDL-1.4), and the group intervals (MDL-2.3, MDL-5.5); MDL-1.11 leaves them out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IdLimits {
     /// Refused past them, as id's engine refuses the model.
@@ -569,7 +570,8 @@ pub enum MdlFrameEntry<'a> {
         bboxmin: TriVertX,
         /// The group's bounding box's maximum.
         bboxmax: TriVertX,
-        /// One interval per frame, each greater than 0 or NaN when [`IdLimits::Checked`].
+        /// One interval per frame: each greater than 0 or NaN when read with
+        /// [`IdLimits::Checked`], any value as stored with [`IdLimits::Unchecked`].
         intervals: Vec<f32>,
         /// The frames, at least one.
         frames: Vec<MdlFrame<'a>>,
@@ -653,7 +655,7 @@ impl<'a> Mdl<'a> {
     }
 
     /// [`Mdl::read`], id's own limits on the skin's height and the vertices, and the group
-    /// intervals, checked or not (MDL-1.10, MDL-1.11): a model measured against other
+    /// intervals, checked or not (MDL-1.11): a model measured against other
     /// engines' limits may pass id's.
     ///
     /// # Errors
@@ -745,7 +747,7 @@ impl<'a> Mdl<'a> {
         }
         let numverts = usize::try_from(header.numverts).unwrap_or(0);
         // Grown as read, never sized from the header: a count with no file behind it, which
-        // MDL-1.10 lets past 2000, fails on the bytes it lacks rather than allocating them.
+        // MDL-1.11 lets past 2000, fails on the bytes it lacks rather than allocating them.
         let mut stverts = Vec::new();
         for _ in 0..numverts {
             stverts.push(StVert {

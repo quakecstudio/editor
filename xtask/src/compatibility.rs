@@ -367,7 +367,7 @@ fn render(rows: &[Row], engines: &[EngineNote], packs: &[PackRow]) -> String {
              (`corpus/manifest.toml`, L-96),\n\
              read by `cargo xtask pack-corpus` with this project's readers: `qs-bsp`, `qs-mdl` \
              (an alias model past id's\n\
-             own limits, MDL-1.10), `qs-wad` and the preview host's picture decoders, loose in \
+             own limits, MDL-1.11), `qs-wad` and the preview host's picture decoders, loose in \
              the archive and in its\n\
              pak files. **Read** counts the files of each kind that read. **Findings** lists \
              each file that does not\n\

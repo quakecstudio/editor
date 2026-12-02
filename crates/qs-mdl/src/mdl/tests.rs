@@ -170,8 +170,8 @@ fn each_scale_is_its_own() {
     assert_eq!(header.eye_position, [0.0, 0.0, 22.0]);
 }
 
-// spec MDL-1.10: read without id's limits, a skin taller than 480 and more than 2000 vertices
-// are read, and every other check stays
+// spec MDL-1.11: read without id's limits, a skin taller than 480 and more than 2000 vertices
+// are read, and every check but those and the intervals stays
 #[test]
 fn a_read_without_ids_limits_keeps_the_others() {
     let unchecked = |spec: &MdlSpec| {
@@ -776,4 +776,33 @@ fn skins_short_of_the_header_are_refused_either_way() {
             "{limits:?}"
         );
     }
+}
+
+// spec MDL-2.3, MDL-5.5: a bad interval is the error even when the file ends before the rest,
+// each interval being tested as it is read
+#[test]
+fn a_bad_interval_comes_before_the_end_of_the_file() {
+    let skins = MdlSpec {
+        skins: vec![SkinSpec::Group(1, vec![-1.0], vec![1])],
+        ..MdlSpec::default()
+    };
+    let mut bytes = skins.build();
+    // The group's count, then its one interval: say two, and end the file after the first.
+    let count_at = MDL_HEADER_SIZE + 4;
+    bytes[count_at..count_at + 4].copy_from_slice(&2_i32.to_le_bytes());
+    bytes.truncate(count_at + 8);
+    assert_eq!(Mdl::read(&bytes), Err(MdlError::SkinInterval));
+    let frames = MdlSpec {
+        frames: vec![EntrySpec::Group(
+            1,
+            2,
+            [0; 4],
+            [0; 4],
+            vec![0.0],
+            Vec::new(),
+        )],
+        ..MdlSpec::default()
+    };
+    let bytes = frames.build();
+    assert_eq!(Mdl::read(&bytes), Err(MdlError::FrameInterval));
 }

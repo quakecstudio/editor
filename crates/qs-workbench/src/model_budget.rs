@@ -273,7 +273,7 @@ impl<L: Loader> Workbench<L> {
         bytes: &[u8],
         path: &Path,
     ) -> Result<ModelBudget, ModelError> {
-        // MDL-1.10: measured whatever id's own limits, which a line of its own judges.
+        // MDL-1.11: measured whatever id's own limits, which a line of its own judges.
         let mdl =
             Mdl::read_with(bytes, IdLimits::Unchecked).map_err(|error| ModelError::Model {
                 path: path.to_path_buf(),

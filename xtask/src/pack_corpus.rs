@@ -56,7 +56,7 @@ enum Kind {
     Bsp,
     /// A map's coloured light, read against its map's light.
     Lit,
-    /// An alias model, read by `qs-mdl` without id's own limits (MDL-1.10).
+    /// An alias model, read by `qs-mdl` without id's own limits (MDL-1.11).
     Mdl,
     /// A Quake III model, which no reader of this project reads.
     Md3,
@@ -372,7 +372,7 @@ fn whole_stem(file: &str) -> String {
 /// The finding of a Half-Life map: ENGT-5.6 records which engines read BSP2, not version 30.
 const VALVE: &str = "a Half-Life version 30 map, which the engine table does not record";
 
-/// The alias model `file` read whole, past id's own limits (MDL-1.10), and measured; one that
+/// The alias model `file` read whole, past id's own limits (MDL-1.11), and measured; one that
 /// does not read is refused with the engine's message, naming it.
 fn mdl(file: &str, bytes: &[u8]) -> Outcome {
     match Mdl::read_with(bytes, IdLimits::Unchecked) {

@@ -73,10 +73,16 @@ impl<'a, E> Cursor<'a, E> {
         count: usize,
         bad: impl Fn(f32) -> E,
     ) -> Result<Vec<f32>, E> {
-        let intervals = self.floats(count)?;
-        match intervals.iter().find(|&&interval| interval <= 0.0) {
-            Some(&interval) => Err(bad(interval)),
-            None => Ok(intervals),
+        // Each tested as it is read, as id's loops do: a bad interval before the file ends
+        // is the error, not the end.
+        let mut intervals = Vec::new();
+        for _ in 0..count {
+            let interval = self.float()?;
+            if interval <= 0.0 {
+                return Err(bad(interval));
+            }
+            intervals.push(interval);
         }
+        Ok(intervals)
     }
 }
