@@ -33,7 +33,7 @@ use qc_vm::trace::Detail;
 use qc_vm::{Machine, RunError, ServerState};
 
 use crate::scenario::Scenario;
-use qs_sim::spawn::{self, LoadError, ftoi};
+use qs_sim::spawn::{self, Inhibit, LoadError, ftoi};
 
 mod frames;
 mod spawner;
@@ -274,7 +274,7 @@ impl<'s> Host<'s> {
         // for the inhibition test (EDICT-8.4).
         let deathmatch = spawn::Deathmatch::from_setting(self.setting("deathmatch"));
         let mut spawner = Spawner::new(self, progs);
-        spawn::load_from_file(&mut spawner, entities, deathmatch, skill)?;
+        spawn::load_from_file(&mut spawner, entities, Inhibit::Quake { deathmatch, skill })?;
 
         // DIFF-3.6: the server becomes active and runs the two settle frames (DIFF-5.3),
         // without setting frametime, emptying a buffer or clearing muzzle flashes.

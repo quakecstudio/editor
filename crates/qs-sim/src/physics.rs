@@ -8,9 +8,10 @@
 //! moves.
 
 use qc_edict::EdictNumber;
+use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::convert::{double_to_float, float_to_int};
-use qc_vm::{ErrorKind, RunError};
+use qc_vm::{ErrorKind, LIMIT_RUNAWAY, RunError};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::collision::{
@@ -19,6 +20,8 @@ use crate::collision::{
 use crate::messages::{LERP_FINISH_STEPS, TENTH_STEPS, ThinkInterval, ThinkMark};
 use crate::protocol::q_rint;
 use crate::settings::Setting;
+
+pub(crate) mod quakeworld;
 
 /// `STOP_EPSILON` (PHYS-6.2).
 const STOP_EPSILON: f32 = 0.1;
@@ -33,7 +36,7 @@ const BOUNCE: f32 = 1.5;
 /// A bouncer lands below this upward speed (PHYS-4.3).
 const LAND_SPEED: f32 = 60.0;
 /// `sv_gravity*-0.1`: a fall faster than this lands with a sound (PHYS-5.1).
-const HARD_LANDING: f32 = -0.1;
+const HARD_LANDING: f64 = -0.1;
 
 /// An entity's `movetype` (PHYS-1.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,12 +233,32 @@ impl SimCall<'_, '_, '_> {
         self.sim.messages.set_send_interval(ent, interval);
     }
 
-    /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1).
+    /// `SV_RunThink`: whether the entity is still in use (PHYS-2.1). QuakeWorld's thinks again
+    /// while its next think still falls in the frame (QW-6.1), up to [`LIMIT_RUNAWAY`] thinks,
+    /// past which the move fails where id's server would loop forever (QW-6.8).
     pub(crate) fn run_think(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
+        for _ in 0..LIMIT_RUNAWAY {
+            if !self.think_once(ent, frametime)? {
+                return Ok(true);
+            }
+            if self.is_free(ent) {
+                return Ok(false);
+            }
+            if self.game() == Game::Quake {
+                return Ok(true);
+            }
+        }
+        Err(self.context.run_error(ErrorKind::Fatal {
+            message: format!("SV_RunThink: more than {LIMIT_RUNAWAY} thinks in one move"),
+        }))
+    }
+
+    /// One think of `SV_RunThink`, when one is due this frame: whether it ran (PHYS-2.1).
+    fn think_once(&mut self, ent: usize, frametime: f64) -> Result<bool, RunError> {
         let nextthink = self.float(ent, "nextthink");
         let now = self.clock();
         if nextthink <= 0.0 || f64::from(nextthink) > now + frametime {
-            return Ok(true);
+            return Ok(false);
         }
         // "don't let things stay in the past"
         let time = if f64::from(nextthink) < now {
@@ -254,7 +277,7 @@ impl SimCall<'_, '_, '_> {
         self.set_global("other", Slot::from_i32(world));
         let think = self.function(ent, "think");
         self.run(think)?;
-        Ok(!self.is_free(ent))
+        Ok(true)
     }
 
     /// `SV_Physics_Noclip` (PHYS-2.3).
@@ -428,6 +451,11 @@ impl SimCall<'_, '_, '_> {
         if !self.run_think(ent, frametime)? {
             return Ok(());
         }
+        // QW-6.3: QuakeWorld's leaves the ground when it moves up.
+        if self.game() == Game::QuakeWorld && self.vector(ent, "velocity")[2] > 0.0 {
+            let flags = self.flags(ent) & !FL_ONGROUND;
+            self.set_flags(ent, flags);
+        }
         if self.flags(ent) & FL_ONGROUND != 0 {
             return Ok(());
         }
@@ -471,11 +499,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_CheckWaterTransition` (PHYS-4.4).
     pub(crate) fn check_water_transition(&mut self, ent: usize) -> Result<(), RunError> {
-        let cont = self
-            .sim
-            .collision
-            .point_contents(self.vector(ent, "origin"))
-            .map_err(|e| self.error(e))?;
+        let cont = self.point_contents(self.vector(ent, "origin"))?;
         let cont_f = f32::from(i16::try_from(cont).unwrap_or(i16::MIN));
         let watertype = self.float(ent, "watertype");
         if watertype == 0.0 {
@@ -514,8 +538,9 @@ impl SimCall<'_, '_, '_> {
     fn physics_step(&mut self, ent: usize, frametime: f64) -> Result<(), RunError> {
         const SUPPORTED: i32 = FL_ONGROUND | 1 | 2;
         if self.flags(ent) & SUPPORTED == 0 {
-            let hitsound =
-                self.vector(ent, "velocity")[2] < self.setting(Setting::Gravity) * HARD_LANDING;
+            // PHYS-5.1, QW-6.2: `sv_gravity.value*-0.1`, a float by a double, compared in double.
+            let hitsound = f64::from(self.vector(ent, "velocity")[2])
+                < f64::from(self.gravity()) * HARD_LANDING;
             self.add_gravity(ent, frametime);
             self.check_velocity(ent);
             self.fly_move(ent, double_to_float(frametime), &mut None)?;
@@ -526,6 +551,15 @@ impl SimCall<'_, '_, '_> {
         }
         self.run_think(ent, frametime)?;
         self.check_water_transition(ent)
+    }
+
+    /// The gravity: `sv_gravity` in Quake's (PHYS-6.4), the level's `movevars.gravity` in
+    /// QuakeWorld's (QW-6.2).
+    fn gravity(&self) -> f32 {
+        match self.game() {
+            Game::Quake => self.setting(Setting::Gravity),
+            Game::QuakeWorld => self.sim.quakeworld.movevars.gravity,
+        }
     }
 
     /// `SV_CheckVelocity` (PHYS-6.3).
@@ -550,17 +584,21 @@ impl SimCall<'_, '_, '_> {
         self.set_vector(ent, "origin", origin);
     }
 
-    /// `SV_AddGravity` (PHYS-6.4).
+    /// `SV_AddGravity` (PHYS-6.4): QuakeWorld's has no `gravity` field, `scale` is 1, and the
+    /// gravity is the level's (QW-6.2).
     pub(crate) fn add_gravity(&mut self, ent: usize, frametime: f64) {
-        let gravity = self
-            .progs_field(ent, "gravity")
-            .map(Slot::as_f32)
-            .filter(|g| *g != 0.0)
-            .unwrap_or(1.0);
+        let scale = match self.game() {
+            Game::Quake => self
+                .progs_field(ent, "gravity")
+                .map(Slot::as_f32)
+                .filter(|g| *g != 0.0)
+                .unwrap_or(1.0),
+            Game::QuakeWorld => 1.0,
+        };
         let [x, y, z] = self.vector(ent, "velocity");
         // PHYS-6.5: the float product `gravity * sv_gravity`, then the rest in double and one
         // rounding to float, as C evaluates `velocity[2] -= ... * host_frametime`.
-        let fall = f64::from(gravity * self.setting(Setting::Gravity)) * frametime;
+        let fall = f64::from(scale * self.gravity()) * frametime;
         self.set_vector(
             ent,
             "velocity",
@@ -582,7 +620,8 @@ impl SimCall<'_, '_, '_> {
         let mut time_left = time;
         for _ in 0..BUMPS {
             let velocity = self.vector(ent, "velocity");
-            if is_zero(velocity) {
+            // QW-6: QuakeWorld's traces on with no velocity, which no program sees.
+            if self.game() == Game::Quake && is_zero(velocity) {
                 break;
             }
             let origin = self.vector(ent, "origin");
@@ -720,6 +759,11 @@ fn cross([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
 
 fn add([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
     [a + x, b + y, c + z]
+}
+
+/// `VectorSubtract (a, b, out)`.
+fn subtract([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
+    [a - x, b - y, c - z]
 }
 
 /// `VectorMA (a, scale, b)`.

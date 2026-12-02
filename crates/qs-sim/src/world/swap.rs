@@ -10,7 +10,7 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qs_bsp::{Bsp, Submodel};
 
-use super::{World, field_slot};
+use super::World;
 use crate::builtins::SimCall;
 use crate::world::MapPlace;
 
@@ -167,11 +167,11 @@ impl World {
             .is_some_and(|name| Submodel::parse(&String::from_utf8_lossy(&name)).is_some());
         if shows || named {
             let name = self.make_string(model.name().into_bytes());
-            self.set_field(edict, field_slot("model"), Slot::from_i32(name));
+            self.set_system_field(edict, "model", Slot::from_i32(name));
         }
         if shows {
             let index = u16::try_from(index).map_or(f32::MAX, f32::from);
-            self.set_field(edict, field_slot("modelindex"), Slot::from_f32(index));
+            self.set_system_field(edict, "modelindex", Slot::from_f32(index));
         }
         let Some(bounds) = bsp.models.get(model.get()) else {
             return;
@@ -180,7 +180,9 @@ impl World {
         let [lx, ly, lz] = bounds.mins;
         let size = [x - lx, y - ly, z - lz];
         for (field, vector) in [("mins", bounds.mins), ("maxs", bounds.maxs), ("size", size)] {
-            let first = field_slot(field);
+            let Some(first) = self.field_slot(field) else {
+                continue;
+            };
             for (i, value) in vector.into_iter().enumerate() {
                 self.set_field(edict, first.saturating_add(i), Slot::from_f32(value));
             }

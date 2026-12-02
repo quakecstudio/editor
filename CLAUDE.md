@@ -130,7 +130,7 @@ cargo xtask compiler-diff --functions <codebase> --shard k/n  # every n-th group
 cargo xtask bridge-client <game root>      # qs-engine's client against the real preview host, headless (LibreQuake in CI)
 cargo xtask scenario <file> [--repeat n] [-- <engine words>]  # a scenario in qs-sim, n times, each result the same (SCN-2.5)
 cargo xtask offline <id 1.01 codebase> [--game <dir>]  # the app makes no network request with no provider (Linux: unshare, strace; P4-16)
-cargo xtask sim-diff <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, frame by frame (DIFF-16)
+cargo xtask sim-diff [--game quakeworld] <route> [--map <name>]... [-- <engine words>]  # qs-sim against id's server, or qwsv, frame by frame (DIFF-16, QW-8.5)
 cargo xtask view-diff [--map <name>]... [-- <engine words>]  # the preview host's frames and sound against id's whole engine, every id1 map's start (VIEWDIFF)
 cargo xtask commands [--check]            # regenerate (or check) docs/commands.md from the command registry
 cargo xtask keymap [--check]              # regenerate (or check) docs/keymap.md from the registry and qs-layout's default keys

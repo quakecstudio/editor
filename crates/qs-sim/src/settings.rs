@@ -35,6 +35,57 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("temp1", "0"),
 ];
 
+/// Every setting QuakeWorld's server registers (QW-7.4), with the default each is declared
+/// with (`QW/server/sv_main.c`, `sv_phys.c`, `sv_user.c`, `pr_cmds.c`; `QW/client/net_chan.c`),
+/// but `qport`, which `Netchan_Init` sets to a random number, and the system file's own; and
+/// `registered`, which the world creates for either game (FS-4.5).
+pub(crate) const QUAKEWORLD_SERVER_SETTINGS: [(&str, &str); 44] = [
+    ("allow_download", "1"),
+    ("allow_download_maps", "1"),
+    ("allow_download_models", "1"),
+    ("allow_download_skins", "1"),
+    ("allow_download_sounds", "1"),
+    ("cl_rollangle", "2.0"),
+    ("cl_rollspeed", "200"),
+    ("deathmatch", "1"),
+    ("developer", "0"),
+    ("filterban", "1"),
+    ("fraglimit", "0"),
+    ("hostname", "unnamed"),
+    ("maxclients", "8"),
+    ("maxspectators", "8"),
+    ("password", ""),
+    ("pausable", "1"),
+    ("rcon_password", ""),
+    ("samelevel", "0"),
+    ("showdrop", "0"),
+    ("showpackets", "0"),
+    ("spawn", "0"),
+    ("spectator_password", ""),
+    ("sv_accelerate", "10"),
+    ("sv_aim", "2"),
+    ("sv_airaccelerate", "0.7"),
+    ("sv_friction", "4"),
+    ("sv_gravity", "800"),
+    ("sv_highchars", "1"),
+    ("sv_mapcheck", "1"),
+    ("sv_maxspeed", "320"),
+    ("sv_maxtic", "0.1"),
+    ("sv_maxvelocity", "2000"),
+    ("sv_mintic", "0.03"),
+    ("sv_phs", "1"),
+    ("sv_spectalk", "1"),
+    ("sv_spectatormaxspeed", "500"),
+    ("sv_stopspeed", "100"),
+    ("sv_wateraccelerate", "10"),
+    ("sv_waterfriction", "4"),
+    ("teamplay", "0"),
+    ("timelimit", "0"),
+    ("timeout", "65"),
+    ("watervis", "0"),
+    ("zombietime", "2"),
+];
+
 /// The client's settings the preview host reads, with id's defaults (CON-7.1):
 /// `WinQuake/cl_input.c` (the speeds), `cl_main.c` (the mouse and look settings),
 /// `gl_screen.c` (`viewsize`), `view.c` (`gamma`) and `snd_dma.c` (the volumes). One
@@ -120,6 +171,10 @@ pub(crate) enum Setting {
     Teamplay,
     /// `pausable`, which lets a client pause (PHYS-11.8).
     Pausable,
+    /// QuakeWorld's `sv_mintic`, the least time between physics runs (QW-5.2).
+    MinTic,
+    /// QuakeWorld's `sv_maxtic`, the most time one physics run moves (QW-5.2).
+    MaxTic,
 }
 
 impl Setting {
@@ -138,6 +193,8 @@ impl Setting {
             Self::NoStep => "sv_nostep",
             Self::Teamplay => "teamplay",
             Self::Pausable => "pausable",
+            Self::MinTic => "sv_mintic",
+            Self::MaxTic => "sv_maxtic",
         }
     }
 }

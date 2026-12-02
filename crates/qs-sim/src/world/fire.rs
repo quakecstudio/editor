@@ -312,24 +312,25 @@ struct Slots {
 }
 
 impl Slots {
-    fn new() -> Self {
+    /// The slots in `defs`, the progs' game's (QW-1.5); every one is in both games.
+    fn new(defs: SystemDefs) -> Self {
         let global = |name: &str| {
-            SystemDefs::QUAKE
-                .global_by_name(name)
+            defs.global_by_name(name)
                 .and_then(|var| i32::try_from(var.slot).ok())
                 .unwrap_or(0)
         };
+        let field = |name: &str| field_slot(defs, name).unwrap_or(0);
         Self {
             self_global: global("self"),
             other_global: global("other"),
             time_global: global("time"),
             callbacks: [
-                (Callback::Use, field_slot("use")),
-                (Callback::Touch, field_slot("touch")),
-                (Callback::Think, field_slot("think")),
-                (Callback::Blocked, field_slot("blocked")),
+                (Callback::Use, field("use")),
+                (Callback::Touch, field("touch")),
+                (Callback::Think, field("think")),
+                (Callback::Blocked, field("blocked")),
             ],
-            targetname: field_slot("targetname"),
+            targetname: field("targetname"),
         }
     }
 }
@@ -376,7 +377,7 @@ pub(crate) struct Tracer {
 }
 
 impl Tracer {
-    fn new(fired: usize) -> Self {
+    fn new(fired: usize, defs: SystemDefs) -> Self {
         Self {
             affected: BTreeSet::from([fired]),
             recording: false,
@@ -388,7 +389,7 @@ impl Tracer {
             answered: BTreeSet::new(),
             placed: BTreeSet::new(),
             events: Vec::new(),
-            slots: Slots::new(),
+            slots: Slots::new(defs),
         }
     }
 
@@ -726,7 +727,7 @@ impl World {
             .collect();
         self.track_changes(Tracking::On);
         drop(self.machine.edicts_mut().take_events());
-        self.builtins.tracer = Some(Tracer::new(n));
+        self.builtins.tracer = Some(Tracer::new(n, self.defs()));
 
         // FIRE-1.4: the player when one is in the game, else the world.
         let activator = if self.in_use(CLIENT_EDICT)

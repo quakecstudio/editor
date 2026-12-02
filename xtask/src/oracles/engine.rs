@@ -46,6 +46,14 @@ impl Game {
         }
     }
 
+    /// The game whose progs this server runs.
+    pub(crate) const fn progs_game(self) -> qc_progs::Game {
+        match self {
+            Self::Quake => qc_progs::Game::Quake,
+            Self::QuakeWorld => qc_progs::Game::QuakeWorld,
+        }
+    }
+
     /// Where the run whose trace is `trace` writes its signon schedule: QuakeWorld's only.
     pub(crate) fn signon(self, trace: &Path) -> Option<PathBuf> {
         match self {

@@ -5,7 +5,8 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, pr_builtin, PF_Fixme, PF_makevectors, PF_random, PF_normalize, PF_vlen, PF_vectoyaw, PF_vectoangles, PF_ftos, PF_vtos, PF_rint, PF_floor, PF_ceil, PF_fabs, PF_traceon, PF_traceoff, PF_break
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_Spawn, PF_Remove, PF_Find, PF_nextent, PF_findradius, PF_setspawnparms, PF_setorigin, PF_setsize, PF_setmodel, PF_precache_sound, PF_precache_model, PF_precache_file, PF_bprint, PF_sprint, PF_centerprint, PF_dprint, PF_stuffcmd, PF_localcmd, PF_changelevel, PF_cvar, PF_cvar_set, PF_sound, PF_ambientsound, PF_particle, PF_lightstyle, PF_makestatic, PF_WriteByte, PF_WriteChar, PF_WriteShort, PF_WriteLong, PF_WriteCoord, PF_WriteAngle, PF_WriteString, PF_WriteEntity, PF_error, PF_objerror, PF_coredump, PF_eprint
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_main.c, SV_StartSound, SV_StartParticle
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, pr_builtin, PF_logfrag, PF_stof
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, pr_builtin, PF_logfrag, PF_stof, PF_setmodel, PF_setsize, PF_sound
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, SV_StartSound
 
 //! [`MockBuiltins`]: the builtin dispatch that runs a progs over a [`qc_vm::Machine`].
 //!
@@ -619,11 +620,79 @@ impl MockBuiltins {
         context: &mut Context<'_, '_>,
     ) -> Option<Result<(), BuiltinError>> {
         match number {
+            3 => Some(self.b_qw_setmodel(context)),
+            4 => Some(self.b_qw_setsize(context)),
+            8 => Some(self.b_qw_sound(context)),
             48 => Some(self.fixme(number, context)),
             79 => Some(Self::b_logfrag(context)),
             81 => Some(self.b_stof(context)),
             _ => None,
         }
+    }
+
+    /// `setmodel(e, m)`, QuakeWorld's `PF_setmodel` (QW-3.6): Quake's precache check, `model`
+    /// and `modelindex`; only an inline model, `*n`, sets the size from its bounds and links.
+    fn b_qw_setmodel(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let model_value = read_parm_raw(context, PARM1)?;
+        let model_text = self.engine.resolve_string(context, model_value)?;
+        let name = String::from_utf8_lossy(&model_text).into_owned();
+        let Some(index) = self.engine.precache_index(Precache::Model, &name) else {
+            return Err(BuiltinError::from(RuntimeError::NoPrecache { name }));
+        };
+        write_field_int(context, number, SysField::Model, model_value)?;
+        let index_f = int_to_float(i32::try_from(index).unwrap_or(0));
+        write_field_float(context, number, SysField::Modelindex, index_f)?;
+        if model_text.first() != Some(&INLINE_MODEL_PREFIX) {
+            return Ok(());
+        }
+        let bounds = self.engine.model_bounds_for(&name);
+        set_size(context, number, bounds.mins, bounds.maxs)?;
+        self.link_edict(context, number)
+    }
+
+    /// `setsize(e, min, max)`, QuakeWorld's `PF_setsize` (QW-3.7): `mins`, `maxs` and `size`
+    /// set and the edict linked, with no test of backwards bounds.
+    fn b_qw_setsize(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let number = read_parm_edict(context, PARM0)?;
+        let min = read_parm_vector(context, PARM1)?;
+        let max = read_parm_vector(context, PARM2)?;
+        set_size(context, number, min, max)?;
+        self.link_edict(context, number)
+    }
+
+    /// `sound(e, chan, samp, vol, atten)`, QuakeWorld's `PF_sound` and `SV_StartSound`
+    /// (QW-3.8): the sample read, then the volume, attenuation and channel, up to 15, checked in
+    /// that order; a sample
+    /// not precached does nothing; then `e` through `NUM_FOR_EDICT`. The message goes to the
+    /// multicast buffer, which the mock does not keep.
+    fn b_qw_sound(&mut self, context: &mut Context<'_, '_>) -> Result<(), BuiltinError> {
+        let chan = read_parm_int(context, PARM1)?;
+        let samp = self.engine.read_parm_string(context, PARM2)?;
+        let volume = float_to_int(read_parm_float(context, PARM3)? * VOLUME_SCALE);
+        let atten = read_parm_float(context, PARM4)?;
+        if !(0..=SOUND_MAX_VOLUME).contains(&volume) {
+            return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
+        }
+        if atten < 0.0 || atten > MAX_ATTENUATION {
+            return Err(BuiltinError::from(FatalError::SoundAttenuation { atten }));
+        }
+        if !(0..=QW_MAX_CHANNEL).contains(&chan) {
+            return Err(BuiltinError::from(FatalError::SoundChannel {
+                channel: chan,
+            }));
+        }
+        let name = String::from_utf8_lossy(&samp).into_owned();
+        if self
+            .engine
+            .precache_index(Precache::Sound, &name)
+            .filter(|&i| i >= 1)
+            .is_none()
+        {
+            return Ok(());
+        }
+        read_parm_edictnum(context, PARM0)?;
+        Ok(())
     }
 
     /// `logfrag(killer, killed)`, QuakeWorld's `PF_logfrag` (QW-3.3): both edicts through
@@ -1560,7 +1629,7 @@ impl MockBuiltins {
         let atten = read_parm_float(context, PARM4)?;
         let volume = float_to_int(vol_f * VOLUME_SCALE);
         // BUILTIN-12.1: volume, attenuation, channel checked in that order; NaN atten passes.
-        if !(0..=255).contains(&volume) {
+        if !(0..=SOUND_MAX_VOLUME).contains(&volume) {
             return Err(BuiltinError::from(FatalError::SoundVolume { volume }));
         }
         if atten < 0.0 || atten > MAX_ATTENUATION {
@@ -2557,6 +2626,12 @@ const CLIENTTYPE_NONE: f32 = 3.0;
 const VOLUME_SCALE: f32 = 255.0;
 const MAX_ATTENUATION: f32 = 4.0;
 const MAX_CHANNEL: i32 = 255;
+/// `SV_StartSound`'s `if (volume < 0 || volume > 255)` (BUILTIN-12.1, QW-3.8).
+const SOUND_MAX_VOLUME: i32 = 255;
+/// QuakeWorld's `SV_StartSound`'s `if (channel < 0 || channel > 15)` (QW-3.8).
+const QW_MAX_CHANNEL: i32 = 15;
+/// QuakeWorld's `PF_setmodel`'s `if (m[0] == '*')`: an inline model's name (QW-3.6).
+pub const INLINE_MODEL_PREFIX: u8 = b'*';
 /// The bytes `WriteLong` puts in a message, `MSG_WriteLong`'s 32 bits (BUILTIN-13.2).
 const LONG_BYTES: usize = 4;
 /// A builtin's parameters, `OFS_PARM0` to `OFS_PARM5`, by number (PROGS-18.1).

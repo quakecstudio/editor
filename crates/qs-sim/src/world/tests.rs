@@ -22,10 +22,12 @@ use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qs_bsp::{Bsp, BspLoader, ClipNode};
 
-use super::{LoadOptions, World, WorldError, field_slot};
+use super::{LoadOptions, World, WorldError};
 use crate::UserCmd;
+use crate::builtins;
 use crate::collision::CONTENTS_WATER;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID, MapSpec, bsp, node, plane};
+use qc_edict::system::SystemDefs;
 
 /// The type `defs.qc` declares a system variable with.
 fn type_name(etype: Etype) -> &'static str {
@@ -275,6 +277,11 @@ pub(crate) fn running_from(
         world,
         progs: progs_bytes,
     }
+}
+
+/// Quake's slot of system field `name`, where these tests' progs keep it.
+pub(crate) fn field_slot(name: &str) -> usize {
+    builtins::field_slot(SystemDefs::QUAKE, name).unwrap()
 }
 
 pub(crate) fn world(source: &str, entities: &str) -> World {

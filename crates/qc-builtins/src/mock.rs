@@ -48,6 +48,18 @@ impl Default for Cvars {
 }
 
 impl Cvars {
+    /// The settings a world of `game` starts from: Quake's four above, and none for
+    /// QuakeWorld's, whose server registers its own table (QW-7.4).
+    #[must_use]
+    pub fn of(game: Game) -> Self {
+        match game {
+            Game::Quake => Self::default(),
+            Game::QuakeWorld => Self {
+                entries: Vec::new(),
+            },
+        }
+    }
+
     /// The text of the setting named `name`, or `None` when there is none (BUILTIN-11.7).
     #[must_use]
     pub fn text(&self, name: &str) -> Option<&str> {

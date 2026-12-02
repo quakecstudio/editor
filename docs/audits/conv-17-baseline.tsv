@@ -273,7 +273,6 @@ magic-number	apps/lsp/src/uri.rs	percent_decode:16
 magic-number	apps/lsp/src/uri.rs	percent_decode:3
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::b_movetogoal:315.0
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::b_movetogoal:45.0
-magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::b_sound:255
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::b_sound:7
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::bad_precache_string:128
 magic-number	crates/qc-builtins/src/dispatch.rs	MockBuiltins::change_yaw:180.0

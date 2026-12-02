@@ -16,10 +16,10 @@ use qc_builtins::mock::EngineProfile;
 use std::rc::Rc;
 
 use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache};
-use qc_builtins::{MockBuiltins, MockEngine};
+use qc_builtins::{INLINE_MODEL_PREFIX, MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
@@ -34,6 +34,7 @@ use crate::debug::{Debugger, Watch};
 use crate::messages::{BIT_MASK, BYTE_SHIFT};
 use crate::messages::{SVC_CENTERPRINT, SVC_PRINT, ServerMessages, Vis, WRITE_BYTE, WRITE_ENTITY};
 use crate::physics::MoveType;
+use crate::physics::quakeworld::QuakeWorldServer;
 use crate::physics::{Sound, dot};
 use crate::protocol::EntAlpha;
 use crate::rerelease::{BuiltinTable, RRE_NUM_BUILTINS};
@@ -148,6 +149,8 @@ pub struct SimBuiltins {
     pub(crate) console_out: Vec<u8>,
     /// Whether a saved game was read into the world, `sv.loadgame` (PHYS-10.5).
     pub(crate) loaded: bool,
+    /// QuakeWorld's server clocks and movement settings (QW-5, QW-6), unread under Quake's.
+    pub(crate) quakeworld: QuakeWorldServer,
 }
 
 impl SimBuiltins {
@@ -181,6 +184,7 @@ impl SimBuiltins {
             files,
             console_out: Vec::new(),
             loaded: false,
+            quakeworld: QuakeWorldServer::default(),
         }
     }
 
@@ -303,10 +307,15 @@ impl Builtins for SimBuiltins {
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
-            SETORIGIN | SETMODEL | SETSIZE => {
+            SETORIGIN | SETSIZE => {
                 self.mock.call(number, context)?;
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 SimCall::new(context, self).link(ent, false)
+            }
+            SETMODEL => {
+                self.mock.call(number, context)?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                SimCall::new(context, self).link_set_model(ent)
             }
             // QW-2.2: ED_Alloc unlinks an edict it steps on; any other edict it takes is free,
             // which ED_Free left unlinked, so unlinking the edict spawn returns is always right.
@@ -450,11 +459,7 @@ impl Builtins for SimBuiltins {
             POINTCONTENTS => {
                 let p = Vm::Builtin(context).parm_vector(PARM0);
                 let mut call = SimCall::new(context, self);
-                let contents = call
-                    .sim
-                    .collision
-                    .point_contents(p)
-                    .map_err(|e| call.error(e))?;
+                let contents = call.point_contents(p)?;
                 call.set_return(f32::from(i16::try_from(contents).unwrap_or(i16::MIN)))
             }
             _ => self.mock.call(number, context),
@@ -653,13 +658,47 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn vector(&self, n: usize, name: &str) -> [f32; 3] {
-        let first = field_slot(name);
+        let Some(first) = field_slot(self.defs(), name) else {
+            return ZERO;
+        };
         let edicts = self.context.machine_view().edicts();
         [0, 1, 2].map(|i| {
             edicts
                 .field(EdictNumber::new(n), first.saturating_add(i))
                 .map_or(0.0, Slot::as_f32)
         })
+    }
+
+    /// The system definitions of the progs' game, where its system globals and fields are
+    /// (QW-1.5).
+    pub(crate) fn defs(&self) -> SystemDefs {
+        SystemDefs::of(self.game())
+    }
+
+    /// The game whose progs runs (QW-1).
+    pub(crate) fn game(&self) -> Game {
+        self.context.machine_view().edicts().layout().game()
+    }
+
+    /// `setmodel`'s link (WORLD-8.1): Quake's links the edict, QuakeWorld's only when the model
+    /// is inline, `*n` (QW-3.6).
+    fn link_set_model(&mut self, ent: usize) -> Result<(), RunError> {
+        let inline =
+            self.string_text(self.entity_raw(ent, "model")).first() == Some(&INLINE_MODEL_PREFIX);
+        match self.game() {
+            Game::QuakeWorld if !inline => Ok(()),
+            Game::Quake | Game::QuakeWorld => self.link(ent, false),
+        }
+    }
+
+    /// `SV_PointContents`: the contents of `p` in the world's hull 0, a current read as water
+    /// in Quake's (WORLD-2.2) and as itself in QuakeWorld's (QW-6.7).
+    pub(crate) fn point_contents(&self, p: [f32; 3]) -> Result<i32, RunError> {
+        let contents = match self.game() {
+            Game::Quake => self.sim.collision.point_contents(p),
+            Game::QuakeWorld => self.sim.collision.true_point_contents(p),
+        };
+        contents.map_err(|e| self.error(e))
     }
 
     /// A field's value as an int: a function, a string or an entity value.
@@ -702,7 +741,9 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn set_float(&mut self, n: usize, name: &str, value: f32) {
-        let slot = field_slot(name);
+        let Some(slot) = field_slot(self.defs(), name) else {
+            return;
+        };
         // A slot past the edict's fields is not written.
         let _written = self.context.machine().edicts_mut().set_field(
             EdictNumber::new(n),
@@ -712,7 +753,9 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn set_vector(&mut self, n: usize, name: &str, value: [f32; 3]) {
-        let first = field_slot(name);
+        let Some(first) = field_slot(self.defs(), name) else {
+            return;
+        };
         let edicts = self.context.machine().edicts_mut();
         for (i, v) in value.into_iter().enumerate() {
             // A slot past the edict's fields is not written.
@@ -726,7 +769,9 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// Sets a field to a raw value: a string, function or entity value.
     pub(crate) fn set_entity_raw(&mut self, n: usize, name: &str, value: i32) {
-        let slot = field_slot(name);
+        let Some(slot) = field_slot(self.defs(), name) else {
+            return;
+        };
         // A slot past the edict's fields is not written.
         let _written = self.context.machine().edicts_mut().set_field(
             EdictNumber::new(n),
@@ -737,7 +782,9 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     pub(crate) fn set_entity(&mut self, n: usize, name: &str, ent: usize) {
         let value = self.value_of(ent);
-        let slot = field_slot(name);
+        let Some(slot) = field_slot(self.defs(), name) else {
+            return;
+        };
         // A slot past the edict's fields is not written.
         let _written = self.context.machine().edicts_mut().set_field(
             EdictNumber::new(n),
@@ -756,7 +803,7 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn global(&self, name: &str) -> Slot {
-        SystemDefs::QUAKE
+        self.defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
             .and_then(|slot| self.context.machine_view().global(slot).ok())
@@ -764,7 +811,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     pub(crate) fn set_global(&mut self, name: &str, value: Slot) {
-        if let Some(slot) = SystemDefs::QUAKE
+        if let Some(slot) = self
+            .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
             && self.context.machine().set_global(slot, value).is_err()
@@ -937,7 +985,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
 
     /// The system global vector `name`.
     fn global_vector(&self, name: &str) -> [f32; 3] {
-        let Some(first) = SystemDefs::QUAKE
+        let Some(first) = self
+            .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
         else {
@@ -1036,7 +1085,8 @@ impl<'c, 'a, 'p> SimCall<'c, 'a, 'p> {
     }
 
     fn set_global_vector(&mut self, name: &str, value: [f32; 3]) {
-        if let Some(first) = SystemDefs::QUAKE
+        if let Some(first) = self
+            .defs()
             .global_by_name(name)
             .and_then(|v| i32::try_from(v.slot).ok())
         {
@@ -1136,15 +1186,14 @@ impl Host for SimCall<'_, '_, '_> {
     }
 }
 
-/// The slot of the system field `name` (EDICT-3.1).
-pub(crate) fn field_slot(name: &str) -> usize {
-    SystemDefs::QUAKE
-        .field_by_name(name)
-        .map_or(0, |var| var.slot)
+/// The slot of the system field `name` in `defs` (EDICT-3.1), `None` when the game has no such
+/// field, as QuakeWorld has no `punchangle` (QW-1.5).
+pub(crate) fn field_slot(defs: SystemDefs, name: &str) -> Option<usize> {
+    defs.field_by_name(name).map(|var| var.slot)
 }
 
 fn field(vm: &Vm<'_, '_, '_>, n: usize, name: &str) -> Option<Slot> {
-    vm.machine_view()
-        .edicts()
-        .field(EdictNumber::new(n), field_slot(name))
+    let edicts = vm.machine_view().edicts();
+    let slot = field_slot(SystemDefs::of(edicts.layout().game()), name)?;
+    edicts.field(EdictNumber::new(n), slot)
 }

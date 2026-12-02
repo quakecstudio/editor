@@ -29,6 +29,7 @@ use crate::protocol::EntAlpha;
 use qc_builtins::math::q_atof;
 use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
+use qc_progs::Game;
 use qc_types::{Etype, Slot};
 
 /// `SPAWNFLAG_NOT_EASY` (EDICT-8.4), id's `WinQuake/server.h`.
@@ -39,9 +40,6 @@ pub const EDICT_SPAWNFLAG_NOT_MEDIUM: i32 = 512;
 pub const EDICT_SPAWNFLAG_NOT_HARD: i32 = 1024;
 /// `SPAWNFLAG_NOT_DEATHMATCH` (EDICT-8.4), id's `WinQuake/server.h`.
 pub const EDICT_SPAWNFLAG_NOT_DEATHMATCH: i32 = 2048;
-
-/// The `spawnflags` field slot (EDICT-3.1), read by the inhibition test (EDICT-8.4).
-pub const SPAWNFLAGS_SLOT: usize = 89;
 
 /// One token id's `COM_Parse` yields (EDICT-8.8).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,8 +298,9 @@ impl<'a> Parser<'a> {
             };
             init = true;
 
-            // Remember the classname (after the trailing-space trim) for the spawn-function lookup.
-            if trim_trailing_spaces(&keyname) == b"classname" {
+            // Remember the classname (as the key is read, EDICT-8.2, QW-7.2) for the
+            // spawn-function lookup.
+            if key_as_read(host.game(), &keyname) == b"classname" {
                 classname = Some(qc_edict::ed_new_string(&value));
             }
 
@@ -351,6 +350,15 @@ pub trait SpawnHost {
 
     /// The global at slot `slot`, for the `field` key type (EDICT-8.2). `None` out of range.
     fn global(&self, slot: GlobalOffset) -> Option<Slot>;
+
+    /// The game whose progs spawns the entities (QW-1), which decides how keys are read
+    /// (QW-7.2).
+    fn game(&self) -> Game;
+
+    /// The system definitions of the progs' game, where its system globals are (QW-1.5).
+    fn defs(&self) -> SystemDefs {
+        SystemDefs::of(self.game())
+    }
 
     /// Writes field slot `field` of edict `edict` (EDICT-8.2).
     fn set_field(&mut self, edict: EdictNumber, field: FieldOffset, value: Slot);
@@ -465,8 +473,7 @@ pub(crate) fn apply_key<H: SpawnHost>(
     key: &[u8],
     value: &[u8],
 ) -> Result<(), SpawnError> {
-    // ED_ParseEdict: remove trailing spaces from the key.
-    let key = trim_trailing_spaces(key);
+    let key = key_as_read(host.game(), key);
 
     // "angle" -> "angles", value v -> "0 v 0"; "light" -> "light_lev".
     let rewritten: Option<Vec<u8>>;
@@ -539,7 +546,7 @@ impl SpawnCounts {
     /// The counters as `host` holds them now, 0 for one it cannot read.
     fn now<H: SpawnHost>(host: &H) -> Self {
         let read = |name: &str| {
-            SystemDefs::QUAKE
+            host.defs()
                 .global_by_name(name)
                 .and_then(|var| host.global(GlobalOffset::new(var.slot)))
                 .map_or(0.0, Slot::as_f32)
@@ -556,6 +563,15 @@ impl SpawnCounts {
             monsters: self.monsters - before.monsters,
             secrets: self.secrets - before.secrets,
         }
+    }
+}
+
+/// `key` as `ED_ParseEdict` reads it in `game`: with its trailing spaces removed in Quake's
+/// (EDICT-8.2), as it is in QuakeWorld's, which has no such trim (QW-7.2).
+fn key_as_read(game: Game, key: &[u8]) -> &[u8] {
+    match game {
+        Game::Quake => trim_trailing_spaces(key),
+        Game::QuakeWorld => key,
     }
 }
 
@@ -595,28 +611,48 @@ pub enum EdictPlace {
     Allocated,
 }
 
-/// Whether an entity is inhibited by the skill or deathmatch settings (EDICT-8.4).
-///
-/// `deathmatch` is the setting; `skill` is `(int)(skill + 0.5)` clamped to 0 to 3
-/// (DIFF-3.2). `spawnflags` is truncated to an integer for the test.
-#[must_use]
-pub fn inhibited(spawnflags: f32, deathmatch: Deathmatch, skill: i32) -> bool {
-    let flags = ftoi(spawnflags);
-    if deathmatch == Deathmatch::On {
-        return flags & EDICT_SPAWNFLAG_NOT_DEATHMATCH != 0;
-    }
-    match skill {
-        0 => flags & EDICT_SPAWNFLAG_NOT_EASY != 0,
-        1 => flags & EDICT_SPAWNFLAG_NOT_MEDIUM != 0,
-        // 2 or more: NOT_HARD. The clamp keeps skill at most 3 (DIFF-3.2).
-        _ => flags & EDICT_SPAWNFLAG_NOT_HARD != 0,
+/// Which entities `ED_LoadFromFile` frees before their spawn functions run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inhibit {
+    /// Quake's, by the deathmatch and skill settings (EDICT-8.4): `deathmatch` is the setting,
+    /// `skill` `(int)(skill + 0.5)` clamped to 0 to 3 (DIFF-3.2).
+    Quake {
+        /// The `deathmatch` setting.
+        deathmatch: Deathmatch,
+        /// The skill.
+        skill: i32,
+    },
+    /// QuakeWorld's, every entity flagged not in deathmatch whatever the settings, and none by
+    /// skill (QW-7.2).
+    QuakeWorld,
+}
+
+impl Inhibit {
+    /// Whether an entity with `spawnflags`, truncated to an integer for the test, is freed
+    /// (EDICT-8.4, QW-7.2).
+    #[must_use]
+    pub fn inhibits(self, spawnflags: f32) -> bool {
+        let flags = ftoi(spawnflags);
+        let (deathmatch, skill) = match self {
+            Self::Quake { deathmatch, skill } => (deathmatch, skill),
+            Self::QuakeWorld => return flags & EDICT_SPAWNFLAG_NOT_DEATHMATCH != 0,
+        };
+        if deathmatch == Deathmatch::On {
+            return flags & EDICT_SPAWNFLAG_NOT_DEATHMATCH != 0;
+        }
+        match skill {
+            0 => flags & EDICT_SPAWNFLAG_NOT_EASY != 0,
+            1 => flags & EDICT_SPAWNFLAG_NOT_MEDIUM != 0,
+            // 2 or more: NOT_HARD. The clamp keeps skill at most 3 (DIFF-3.2).
+            _ => flags & EDICT_SPAWNFLAG_NOT_HARD != 0,
+        }
     }
 }
 
 /// Reads the whole entity lump and spawns each entity, id's `ED_LoadFromFile` (EDICT-8.1,
 /// EDICT-8.2, EDICT-8.4 to EDICT-8.6).
 ///
-/// `deathmatch` and `skill` are the values the inhibition test uses (DIFF-3.5). The host
+/// `inhibit` is the inhibition test's rule and settings (DIFF-3.5, QW-7.2). The host
 /// allocates each edict, applies the keys, and the entity is inhibited (EDICT-8.4) or its
 /// spawn function is called (EDICT-8.6); a classless entity is freed (EDICT-8.5). The clock
 /// stays at 1 throughout (EDICT-8.1), so an inhibited or classless entity is reused by the
@@ -635,8 +671,7 @@ pub fn inhibited(spawnflags: f32, deathmatch: Deathmatch, skill: i32) -> bool {
 pub fn load_from_file<H: SpawnHost>(
     host: &mut H,
     data: &[u8],
-    deathmatch: Deathmatch,
-    skill: i32,
+    inhibit: Inhibit,
 ) -> Result<Vec<LoadedEntity>, LoadError> {
     let mut parser = Parser::new(data);
     let mut place = EdictPlace::World;
@@ -661,7 +696,7 @@ pub fn load_from_file<H: SpawnHost>(
         match parsed {
             Parsed::Spawn(function) => {
                 let flags = host.spawnflags(edict);
-                let (edict, counted) = if inhibited(flags, deathmatch, skill) {
+                let (edict, counted) = if inhibit.inhibits(flags) {
                     host.free(edict);
                     (None, SpawnCounts::default())
                 } else {

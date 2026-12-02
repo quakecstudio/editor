@@ -14,14 +14,31 @@
 )]
 
 use qc_edict::EdictNumber;
+use qc_progs::Game;
 
 use crate::offsets::{FieldOffset, GlobalOffset};
 use qc_types::{Etype, Slot};
 
+/// Quake's `spawnflags` field slot (EDICT-3.1), where the recording host keeps the field.
+const SPAWNFLAGS_SLOT: usize = 89;
+
+/// Quake's inhibition at `deathmatch` and the easy skill.
+const fn quake(deathmatch: Deathmatch) -> Inhibit {
+    Inhibit::Quake {
+        deathmatch,
+        skill: 0,
+    }
+}
+
+/// Whether Quake's inhibition at `deathmatch` and `skill` frees an entity with `spawnflags`.
+fn inhibited(spawnflags: f32, deathmatch: Deathmatch, skill: i32) -> bool {
+    Inhibit::Quake { deathmatch, skill }.inhibits(spawnflags)
+}
+
 use super::{
     Deathmatch, EDICT_SPAWNFLAG_NOT_DEATHMATCH, EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD,
-    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, LoadError, Parser, SPAWNFLAGS_SLOT,
-    SpawnError, SpawnHost, Token, c_atof, c_atoi, inhibited, load_from_file,
+    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError,
+    SpawnHost, Token, c_atof, c_atoi, load_from_file,
 };
 
 /// Collects every token id's `COM_Parse` yields from `data`, up to `End`.
@@ -178,6 +195,10 @@ impl SpawnHost for RecordingHost {
             .find(|(n, _)| *n == name)
             .map(|&(_, index)| index)
     }
+    fn game(&self) -> Game {
+        Game::Quake
+    }
+
     fn global(&self, _slot: GlobalOffset) -> Option<Slot> {
         Some(Slot::ZERO)
     }
@@ -189,7 +210,7 @@ impl SpawnHost for RecordingHost {
         self.next_string + 1
     }
     fn spawnflags(&self, _edict: EdictNumber) -> f32 {
-        // Read the spawnflags from the recorded writes (slot SPAWNFLAGS_SLOT).
+        // Read the spawnflags from the recorded writes (Quake's spawnflags slot).
         self.writes
             .iter()
             .rev()
@@ -217,7 +238,7 @@ fn angle_key_is_renamed_and_expanded() {
         ..RecordingHost::default()
     };
     let data = b"{\n\"classname\" \"worldspawn\"\n\"angle\" \"90\"\n}\n";
-    load_from_file(&mut host, data, Deathmatch::Off, 0).expect("loads");
+    load_from_file(&mut host, data, quake(Deathmatch::Off)).expect("loads");
     // angles is a vector field at slot 19; the value "0 90 0" writes 0, 90, 0.
     let angles: Vec<f32> = host
         .writes
@@ -237,7 +258,7 @@ fn classless_entity_is_freed() {
         ..RecordingHost::default()
     };
     let data = b"{\n\"targetname\" \"x\"\n}\n";
-    load_from_file(&mut host, data, Deathmatch::Off, 0).expect("loads");
+    load_from_file(&mut host, data, quake(Deathmatch::Off)).expect("loads");
     assert!(host.spawned.is_empty());
     assert_eq!(host.freed, vec![0]);
 }
@@ -246,7 +267,7 @@ fn classless_entity_is_freed() {
 #[test]
 fn non_brace_start_is_an_error() {
     let mut host = RecordingHost::default();
-    let err = load_from_file(&mut host, b"oops", Deathmatch::Off, 0).unwrap_err();
+    let err = load_from_file(&mut host, b"oops", quake(Deathmatch::Off)).unwrap_err();
     match err {
         LoadError::Spawn(SpawnError::ExpectedBrace { token }) => assert_eq!(token, b"oops"),
         other => panic!("expected ExpectedBrace, got {other:?}"),
@@ -257,7 +278,7 @@ fn non_brace_start_is_an_error() {
 #[test]
 fn eof_in_entity_is_an_error() {
     let mut host = RecordingHost::default();
-    let err = load_from_file(&mut host, b"{\n\"classname\"", Deathmatch::Off, 0).unwrap_err();
+    let err = load_from_file(&mut host, b"{\n\"classname\"", quake(Deathmatch::Off)).unwrap_err();
     assert!(matches!(err, LoadError::Spawn(SpawnError::EofInEntity)));
 }
 
@@ -268,7 +289,8 @@ fn brace_without_data_is_an_error() {
         fields: vec![(b"classname", 28, Etype::String)],
         ..RecordingHost::default()
     };
-    let err = load_from_file(&mut host, b"{\n\"classname\" }\n", Deathmatch::Off, 0).unwrap_err();
+    let err =
+        load_from_file(&mut host, b"{\n\"classname\" }\n", quake(Deathmatch::Off)).unwrap_err();
     assert!(matches!(
         err,
         LoadError::Spawn(SpawnError::BraceWithoutData)
@@ -283,8 +305,12 @@ fn unknown_function_key_is_a_parse_error() {
         fields: vec![(b"touch", 42, Etype::Function)],
         ..RecordingHost::default()
     };
-    let err =
-        load_from_file(&mut host, b"{\n\"touch\" \"nope\"\n}\n", Deathmatch::Off, 0).unwrap_err();
+    let err = load_from_file(
+        &mut host,
+        b"{\n\"touch\" \"nope\"\n}\n",
+        quake(Deathmatch::Off),
+    )
+    .unwrap_err();
     assert!(matches!(err, LoadError::Spawn(SpawnError::ParseError)));
 }
 
@@ -297,7 +323,7 @@ fn underscore_key_is_ignored() {
         ..RecordingHost::default()
     };
     let data = b"{\n\"classname\" \"worldspawn\"\n\"_comment\" \"ignored\"\n}\n";
-    load_from_file(&mut host, data, Deathmatch::Off, 0).expect("loads");
+    load_from_file(&mut host, data, quake(Deathmatch::Off)).expect("loads");
     // No field write for the `_comment` key; only the classname string was written.
     assert!(host.writes.iter().all(|(_, field, _)| *field == 28));
 }
@@ -316,7 +342,7 @@ fn an_inhibited_entity_is_freed() {
     };
     // deathmatch on; the item_key has SPAWNFLAG_NOT_DEATHMATCH, so it is freed (EDICT-8.4).
     let data = b"{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"item_key\"\n\"spawnflags\" \"2048\"\n}\n";
-    load_from_file(&mut host, data, Deathmatch::On, 0).expect("loads");
+    load_from_file(&mut host, data, quake(Deathmatch::On)).expect("loads");
     assert_eq!(host.spawned, vec![0]);
     assert_eq!(host.freed, vec![1]);
 }
@@ -328,7 +354,7 @@ fn loaded(data: &[u8], fields: Vec<(&'static [u8], usize, Etype)>) -> RecordingH
         fields,
         ..RecordingHost::default()
     };
-    load_from_file(&mut host, data, Deathmatch::Off, 0).expect("loads");
+    load_from_file(&mut host, data, quake(Deathmatch::Off)).expect("loads");
     host
 }
 

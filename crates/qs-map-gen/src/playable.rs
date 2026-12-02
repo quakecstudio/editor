@@ -55,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use qs_bsp::Bsp;
 use qs_map::{Entity, MapFile};
 use qs_sim::collision::{CONTENTS_SOLID, Hull, HullSet, Trace, recursive_hull_check};
-use qs_sim::spawn::{Deathmatch, inhibited};
+use qs_sim::spawn::{Deathmatch, Inhibit};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -915,7 +915,12 @@ impl<'a> Ground<'a> {
                     .value(b"spawnflags")
                     .and_then(|text| std::str::from_utf8(text).ok()?.trim().parse::<f32>().ok())
                     .unwrap_or(0.0);
-                place == 0 || !inhibited(flags, deathmatch, skill.level())
+                place == 0
+                    || !Inhibit::Quake {
+                        deathmatch,
+                        skill: skill.level(),
+                    }
+                    .inhibits(flags)
             })
             .map(|(place, entity)| Read {
                 place,

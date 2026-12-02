@@ -9,6 +9,7 @@
 use qc_progs::Progs;
 
 use super::{Signon, World, WorldError};
+use crate::ZERO;
 use crate::builtins::SimCall;
 use crate::clients::{ClientId, SlotKind};
 use crate::host_commands::{ClientStage, Words, atoi};
@@ -305,7 +306,9 @@ impl World {
     pub fn bodies(&self, progs: &Progs<'_>) -> Vec<Body> {
         let float = |n: usize, name: &str| self.field(n, name).as_f32();
         let vector = |n: usize, name: &str| {
-            let first = super::field_slot(name);
+            let Some(first) = self.field_slot(name) else {
+                return ZERO;
+            };
             [0, 1, 2].map(|i| {
                 self.slot_of(n, FieldOffset::new(first.saturating_add(i)))
                     .as_f32()

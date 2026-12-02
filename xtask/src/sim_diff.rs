@@ -1,31 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask sim-diff <route> [-- <engine word>...]`: the server simulation differential
-//! (P3-25, DIFF-16). The route plays through the engine oracle, id's server, and through
-//! `qs-sim`; the state after the map loads and after each server frame must be the same in both,
-//! every named global and every named field of every edict read by its type (DIFF-16.2).
+//! `cargo xtask sim-diff [--game quake|quakeworld] <route> [-- <engine word>...]`: the server
+//! simulation differential (P3-25, DIFF-16). The route plays through the engine oracle, id's
+//! server, and through `qs-sim`; the state after the map loads and after each server frame must
+//! be the same in both, every named global and every named field of every edict read by its type
+//! (DIFF-16.2). With `--game quakeworld` the oracle is id's QuakeWorld server, qwsv, on id's
+//! QuakeWorld QuakeC, and `qs-sim`'s clients send their string commands in the frames qwsv's
+//! did (QW-8.5).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use qc_progs::Progs;
+use qc_progs::{Progs, ReadOptions};
 use qc_trace::{Record, Trace};
 use qc_types::Slot;
 use qs_bsp::{Bsp, BspLoader};
-use qs_sim::scenario::{HostWords, Moment, NoDriver, Scenario};
+use qs_sim::scenario::{HostWords, Moment, NoDriver, Scenario, SignonSchedule};
 use qs_sim::{
-    EdictNumber, FieldOffset, GlobalOffset, LoadOptions, NamedValue, QcValue, RawState, State,
-    World, read_state,
+    EdictNumber, FieldOffset, GlobalOffset, LoadOptions, MaxPlayers, NamedValue, QcValue, RawState,
+    State, World, read_state,
 };
 use qs_vfs::{LoadedFile, StdFs, Vfs};
 
-use crate::oracles;
+use crate::corpus;
+use crate::oracles::{self, Game as Server};
 
 /// `cargo xtask sim-diff <route> [-- <engine word>...]`.
 #[derive(clap::Parser, Debug)]
 pub(crate) struct Args {
+    /// Which of id's servers the route plays through.
+    #[arg(long, value_enum, default_value_t)]
+    game: Server,
     /// The route, in the engine oracle's script form (`oracles/README.md`).
     route: PathBuf,
     /// Play the route on this map in place of its `map` line; repeated, on each in turn.
@@ -46,7 +53,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
     let out = root.join("target/sim-diff");
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     if args.maps.is_empty() {
-        return compare(&built, &args.route, &route, &out, &args.engine);
+        return compare(&built, args.game, &args.route, &route, &out, &args.engine);
     }
     let mut passed = true;
     for map in &args.maps {
@@ -58,7 +65,7 @@ pub(crate) fn main(root: &Path, args: &Args) -> Result<bool, String> {
             map: map.clone(),
             ..route.clone()
         };
-        passed &= compare(&built, &script, &rerouted, &out, &args.engine)?;
+        passed &= compare(&built, args.game, &script, &rerouted, &out, &args.engine)?;
     }
     Ok(passed)
 }
@@ -81,6 +88,7 @@ fn on_map(text: &str, map: &str) -> String {
 /// Plays `route`, the script at `script`, through both and compares every frame.
 fn compare(
     built: &oracles::Oracles<'_>,
+    server: Server,
     script: &Path,
     route: &Scenario,
     out: &Path,
@@ -102,11 +110,21 @@ fn compare(
         ));
     }
     let trace_path = out.join(format!("{stem}.trace"));
-    oracles::engine_trace(built, script, &trace_path, engine_words)?;
+    oracles::engine_trace(built, server, script, &trace_path, engine_words)?;
     let bytes = fs::read(&trace_path).map_err(|e| format!("{}: {e}", trace_path.display()))?;
     let trace = qc_trace::decode(&bytes).map_err(|e| format!("{}: {e:?}", trace_path.display()))?;
-    let game = Game::load(&engine, &route.map)?;
-    let progs = Progs::read(&game.progs).map_err(|e| format!("progs.dat: {e}"))?;
+    // QW-8.5: QuakeWorld's clients send their commands in the frames qwsv's did.
+    let mut route = route.clone();
+    if let Some(signon) = server.signon(&trace_path) {
+        let text = fs::read_to_string(&signon).map_err(|e| format!("{}: {e}", signon.display()))?;
+        let schedule = SignonSchedule::parse(&text)
+            .map_err(|e| format!("{}: line {}: {}", signon.display(), e.line, e.message))?;
+        route.schedule = Some(schedule);
+    }
+    let route = &route;
+    let game = Game::load(server, &engine, &route.map)?;
+    let progs = Progs::read_with(&game.progs, ReadOptions::of(server.progs_game()))
+        .map_err(|e| format!("the progs: {e}"))?;
     let mut oracle = OracleFrames::new(&progs, &trace)?;
     let mut failure = None;
     let frames = game.play(&progs, route, |frame, mine| {
@@ -140,6 +158,8 @@ fn compare(
 
 /// The game as `qs-sim` plays it: the progs and the map from the game directory.
 struct Game {
+    /// Which of id's servers the route is compared with.
+    server: Server,
     /// The engine's command line, the command line's words and the route's `engine` words.
     engine: Vec<String>,
     progs: Vec<u8>,
@@ -149,7 +169,7 @@ struct Game {
 }
 
 impl Game {
-    fn load(engine: &[String], map: &str) -> Result<Self, String> {
+    fn load(server: Server, engine: &[String], map: &str) -> Result<Self, String> {
         let vfs = Vfs::new(StdFs, engine, ".").map_err(|e| format!("{e:?}"))?;
         let read = |name: &str| -> Result<Vec<u8>, String> {
             vfs.load(name.as_bytes())
@@ -157,9 +177,20 @@ impl Game {
                 .map(LoadedFile::into_bytes)
                 .ok_or_else(|| format!("{name} is not on the search path"))
         };
-        let progs = read("progs.dat")?;
+        // QW-1.1: qwsv reads `qwprogs.dat` from `qw`, id's QuakeWorld QuakeC in the asset cache
+        // (`oracles/README.md`, "The QuakeWorld server oracle").
+        let progs = match server {
+            Server::Quake => read("progs.dat")?,
+            Server::QuakeWorld => {
+                let path = corpus::asset_cache()
+                    .ok_or("no asset cache: set QS_TEST_ASSETS")?
+                    .join("codebase/quakeworld/qwprogs.dat");
+                fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+        };
         let bsp_bytes = read(&format!("maps/{map}.bsp"))?;
         Ok(Self {
+            server,
             engine: engine.to_vec(),
             progs,
             vfs,
@@ -192,9 +223,14 @@ impl Game {
         // with the slots `-listen` gives and the settings of `+<name> <value>`, as id's
         // `Host_FindMaxClients` and `stuffcmds` read the same words.
         let host = HostWords::of(&self.engine);
+        // QW-2.1: QuakeWorld's server has its client slots whatever the command line says.
+        let maxplayers = match self.server {
+            Server::Quake => host.maxplayers,
+            Server::QuakeWorld => MaxPlayers::new(i32::try_from(route.players).unwrap_or(1)),
+        };
         let options = LoadOptions {
             registration: self.vfs.registration(),
-            maxplayers: host.maxplayers,
+            maxplayers,
             settings: host.settings,
             ..LoadOptions::default()
         };

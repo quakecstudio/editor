@@ -41,6 +41,7 @@ pub(crate) mod codegen;
 mod compile;
 mod defects;
 mod engine;
+pub(crate) use engine::Game;
 mod extract;
 mod fuzz;
 mod grammar;
@@ -723,11 +724,17 @@ fn locate<'a>(root: &Path, exec: &'a dyn Exec) -> Oracles<'a> {
 /// `engine` is the engine's command line.
 pub(crate) fn engine_trace(
     oracles: &Oracles<'_>,
+    game: Game,
     script: &Path,
     trace: &Path,
     engine: &[String],
 ) -> Result<(), String> {
-    engine::run_once(oracles, engine::Game::Quake, script, trace, engine, None)
+    // QuakeWorld's server reads id's QuakeWorld QuakeC from the asset cache.
+    let assets = match game {
+        Game::Quake => None,
+        Game::QuakeWorld => corpus::asset_cache(),
+    };
+    engine::run_once(oracles, game, script, trace, engine, assets.as_deref())
 }
 
 /// Fetches, generates and compiles every oracle, unless the stamp shows they are current.

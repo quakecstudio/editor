@@ -1,0 +1,7 @@
+# The start route's first 120 frames for id's QuakeWorld server, qwsv, and qs-sim (`cargo xtask
+# sim-diff --game quakeworld oracles/qwsv/routes/signon.route -- -basedir
+# "$QS_TEST_ASSETS/librequake-lite"`): the map loads and a client connects and spawns, its
+# string commands in the frames qwsv read them (QW-8.5). It stops before `begin`, whose packet
+# carries the client's first move, which qs-sim's QuakeWorld server does not run yet.
+map start
+frames 120

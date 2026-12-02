@@ -12,6 +12,7 @@
 //! is, and what the server keeps for each, `client_t`.
 
 use qc_edict::EdictNumber;
+use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -522,8 +523,12 @@ impl SimCall<'_, '_, '_> {
         // `ent->v.colormap = NUM_FOR_EDICT(ent);`
         let colormap = i32::try_from(ent).map_or(0.0, int_to_float);
         self.set_float(ent, "colormap", colormap);
-        // PHYS-10.1: "`ent->v.team = (host_client->colors & 15) + 1;`".
-        let team = (colors & COLOR_MASK).wrapping_add(1);
+        // PHYS-10.1: "`ent->v.team = (host_client->colors & 15) + 1;`"; QW-8.2: QuakeWorld's
+        // `ent->v.team = 0;	// FIXME`.
+        let team = match self.game() {
+            Game::Quake => (colors & COLOR_MASK).wrapping_add(1),
+            Game::QuakeWorld => 0,
+        };
         self.set_float(ent, "team", int_to_float(team));
         self.set_entity_raw(ent, "netname", name);
     }
