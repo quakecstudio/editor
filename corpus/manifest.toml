@@ -16,7 +16,7 @@ schema = 1
 
 # Never fetched by any tool and never committed (LIC-4, LIC-5). The ids here
 # must also appear as `use = "never"` entries below.
-never = ["quakec-1.06", "quoth", "id1-paks"]
+never = ["quakec-1.06", "quoth", "id1-paks", "qbj3", "qfm"]
 
 # Directories whose tracked Quake content files are this project's own test
 # fixtures, written for its tests and carrying its SPDX line, not corpus files.
@@ -847,3 +847,74 @@ name = "id Software Quake game data (pak0.pak, pak1.pak)"
 license = "LicenseRef-id-Quake-EULA"
 use = "never"
 reason = "Commercial game data (LIC-4). No tool fetches it and CI never uses it; local runs read the user's own Steam or GOG install in place. librequake-lite stands in for it in CI."
+
+# ---------------------------------------------------------------------------
+# Map packs: released community packs whose maps and models engines raised their limits for
+# (L-96, MAP-19, ENG-16). Each is the release archive at `url`, pinned by `sha256`, fetched
+# only by name (`cargo xtask corpus fetch <id>`) into <cache>/downloads/ and read in place by
+# `cargo xtask pack-corpus`; nothing of a pack is extracted, committed or redistributed. The
+# license is read from the pack's own files, the `evidence` members, each pinned in
+# `[pack.members]`. Read on 2026-12-01.
+# ---------------------------------------------------------------------------
+
+[[pack]]
+id = "rooftop-jam"
+name = "Quake RoofTop Jam v2"
+url = "https://www.slipseer.com/index.php?resources/rooftops-jam.647/version/1265/download"
+sha256 = "e029d8b849a124a99d21ca212d7bb85a72fc8193492b97c0ce32bcf72d5b6864"
+license = "LicenseRef-ArcaneDimensions-readme"
+use = "fetch-at-test"
+evidence = ["readme.txt"]
+notes = "QuakeSpasm 0.97.0: \"Bump MAXALIASVERTS from 2000 to 2400 (needed by start map of the RoofTop Jam.)\"; its start map's progs/plant1.mdl has 2104 vertices. readme.txt: no use of the assets in any commercial project, credit required, distributed only at no charge, unchanged, with the readme. Not GPL compatible, so never committed."
+[pack.members]
+"readme.txt" = "ee5c7da39ad6db73b8928aecf7a590533cfd9dbc67e2a1bb6629264a7569dbf9"
+
+[[pack]]
+id = "q30a1024"
+name = "Quake 30th Anniversary 1024 Jam 1.2"
+url = "https://www.slipseer.com/index.php?resources/quake-30th-anniversary-1024-jam.609/version/1176/download"
+sha256 = "83fed62bd8b3b532c8c421663f0c4974419d8643658ebc63449acc996252ae6e"
+license = "LicenseRef-q30a1024-readme"
+use = "fetch-at-test"
+evidence = ["q30a1024/docs/q30a1024_readme.txt"]
+notes = "QrustyQuake names its 1024_naitelveni as a map that crashed or drew wrongly. The readme: \"You MAY distribute this file, provided you include this text file, with no modifications.\" Fetched for tests, never committed."
+[pack.members]
+"q30a1024/docs/q30a1024_readme.txt" = "5d05bcdda9e37c3d4e6e14defe7c1582380ee79d0e42ec3c1b401e227efb9ea0"
+
+[[pack]]
+id = "ad-1.80"
+name = "Arcane Dimensions 1.80 Patch 1 (ad_magna)"
+url = "https://www.quaddicted.com/files/maps/singleplayer/ad_v1_80p1final.zip"
+sha256 = "7ad993da6c760c446ca31fad71e9f5b6c9eee99b6354f161aa746b572fe70a7d"
+license = "LicenseRef-ArcaneDimensions-readme"
+use = "fetch-at-test"
+evidence = ["ad_v1_80_readme.txt"]
+notes = "QrustyQuake names ad_magna as a map that crashed or drew wrongly; its maps are in the pak files. The readme: no use of the assets in any commercial project, credit required, distributed only at no charge, unchanged, with the readme; its QuakeC is the arcane-dimensions codebase. Not GPL compatible, so never committed."
+[pack.members]
+"ad_v1_80_readme.txt" = "2423913f6507c392b219d7caee2656d11f1f24744a5cc0e3e513deaec2db9f08"
+
+[[pack]]
+id = "peril-3.0c"
+name = "Peril 3.0c"
+url = "https://www.quaddicted.com/files/by-sha256/4e/4e7a4ebe590974771d066c54bc7196e4205e3a783de7254f5b165de992a402c1/peril3.0c.zip"
+sha256 = "4e7a4ebe590974771d066c54bc7196e4205e3a783de7254f5b165de992a402c1"
+license = "LicenseRef-Peril-readme"
+use = "fetch-at-test"
+evidence = ["peril3.0/Peril_README.txt"]
+notes = "QrustyQuake names its prison map as one that crashed or drew wrongly. Peril_README.txt, Legal: \"You DO NOT have permission to use any of the assets in this mod in any commercial project. You MAY however use the assets in this mod in your NON COMMERCIAL Quake project.\" Its credits name sounds from other games (RTCW, Quake 2, Half-Life, Sin), which the reader does not read. 1.8 GB; never committed."
+[pack.members]
+"peril3.0/Peril_README.txt" = "9a6f8342d2ab949f883b943f6a4c250f4974b031a7c3c53e75cbf1fbf721550e"
+
+[[pack]]
+id = "qbj3"
+name = "Quake Brutalist Jam III 1.3"
+license = "LicenseRef-QBJ3-readme"
+use = "never"
+reason = "Wanted: QuakeSpasm 0.97.0 raised MAX_MODELS for qbj3_hcm and reads grayscale TGA for qbj3_rabbit, and Ironwail 0.8.1 added MD3 for it. Not fetched: qbj3/qbj3_readme.txt in qbj3_1.3.zip (sha256 bdfd7313ea4231695c56bceac8f098f7cfe89a86f7398b7a212eb2e193006904) says \"Do not use the enemy and weapon models/sounds in this mod for your own (even non-commercial) projects without permission\" and \"You may not: Reuse, redistribute, or create derivative works using any part of QBJ3's original models, textures, sounds, or music without permission.\" Only reviewing its maps \"for learning or reference\" is granted."
+
+[[pack]]
+id = "qfm"
+name = "Quake from Memory 1.1 (e2m1)"
+license = "LicenseRef-QFM-readme"
+use = "never"
+reason = "Wanted: QrustyQuake fixed a crash in its e2m1. Not fetched: qfm-readme.txt in qfm-v1.1.zip (sha256 c684119de159042236a96f3b414b6c948de0d4055e6109ed769abb2aae7beaeb) grants a use only of its map sources and adds \"these maps are based off of id Software's original maps. Any limitations that would apply to using the original map sources apply here\"; it gives no permission for its BSPs or pak files."

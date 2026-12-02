@@ -35,6 +35,9 @@ pub(crate) struct Manifest {
     pub(crate) map: Vec<Entry>,
     #[serde(default)]
     pub(crate) asset: Vec<Entry>,
+    /// Released map packs, read whole by `cargo xtask pack-corpus` and fetched only by name.
+    #[serde(default)]
+    pub(crate) pack: Vec<Entry>,
     #[serde(default)]
     pub(crate) tree: Vec<Tree>,
     /// The directory the manifest was read from, which a codebase's `project` is relative to.
@@ -73,7 +76,7 @@ pub(crate) struct Source {
     pub(crate) checksums: BTreeMap<String, String>,
 }
 
-/// A codebase, map or test asset. Fields that only one table uses stay empty in the others.
+/// A codebase, map, test asset or map pack. Fields that only one table uses stay empty in the others.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
@@ -107,7 +110,7 @@ pub(crate) struct Entry {
     /// Another asset whose game directory this one's members are extracted into, beside its
     /// paks, such as a map the other's release leaves out; such an asset has no paks of its own.
     pub(crate) into: Option<String>,
-    /// Archive members to extract, each with its SHA-256.
+    /// Archive members to extract, each with its SHA-256; a pack's are its license evidence.
     #[serde(default)]
     pub(crate) members: BTreeMap<String, String>,
     /// Codebases whose precaches the asset must satisfy.
@@ -136,12 +139,13 @@ impl Manifest {
         Ok(m)
     }
 
-    /// Every codebase, map and asset, with the name of its table.
+    /// Every codebase, map, asset and pack, with the name of its table.
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&'static str, &Entry)> {
         let codebases = self.codebase.iter().map(|e| ("codebase", e));
         let maps = self.map.iter().map(|e| ("map", e));
         let assets = self.asset.iter().map(|e| ("asset", e));
-        codebases.chain(maps).chain(assets)
+        let packs = self.pack.iter().map(|e| ("pack", e));
+        codebases.chain(maps).chain(assets).chain(packs)
     }
 
     /// The source called `id`.
@@ -154,7 +158,7 @@ impl Manifest {
         self.tree.iter().find(|t| t.id == id)
     }
 
-    /// The codebase, map or asset called `id`, with its table.
+    /// The codebase, map, asset or pack called `id`, with its table.
     pub(crate) fn entry(&self, id: &str) -> Option<(&'static str, &Entry)> {
         self.entries().find(|(_, e)| e.id == id)
     }

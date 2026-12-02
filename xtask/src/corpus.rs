@@ -8,7 +8,8 @@
 //! - `corpus fetch [<id>...]` downloads codebases and maps by checksum into the cache and
 //!   writes each codebase to `<cache>/codebase/<id>/`, each map to `<cache>/map/<id>.map` and
 //!   each tree of codebases to `<cache>/tree/<id>/` ([`fetch`]). With no ids it fetches every
-//!   usable codebase and map, and every tree.
+//!   usable codebase and map, and every tree. A map pack is fetched only by name, its archive
+//!   kept whole in `<cache>/downloads/` for `cargo xtask pack-corpus` ([`pack`]).
 //! - `corpus build [<id>...]` fetches the codebases an oracle compiler builds, compiles them
 //!   with the oracles into `<cache>/progs/<id>/` and checks that each progs.dat round-trips
 //!   through `qc-progs` byte for byte ([`build`]).
@@ -25,6 +26,7 @@ mod assets;
 mod build;
 pub(crate) mod fetch;
 pub(crate) mod manifest;
+pub(crate) mod pack;
 pub(crate) mod verify;
 
 use std::env;
@@ -169,7 +171,8 @@ fn cmd_verify(root: &Path, m: &Manifest, online: Option<&dyn Net>) -> Vec<String
     }
     let pinned: usize = m.source.iter().map(|s| s.checksums.len()).sum();
     println!(
-        "corpus {}: {} codebases, {} maps, {} assets, {} sources, {pinned} pinned files, {} errors",
+        "corpus {}: {} codebases, {} maps, {} assets, {} packs, {} sources, {pinned} pinned files, \
+         {} errors",
         if online.is_some() {
             "online"
         } else {
@@ -178,6 +181,7 @@ fn cmd_verify(root: &Path, m: &Manifest, online: Option<&dyn Net>) -> Vec<String
         m.codebase.len(),
         m.map.len(),
         m.asset.len(),
+        m.pack.len(),
         m.source.len(),
         errs.len()
     );

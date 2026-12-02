@@ -44,6 +44,15 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 | `name`, `notes` | For people: what the tree is, and where its layout comes from |
 | `[tree.dirs]` | The usable codebase written to each directory of the tree; no directory is inside another |
 
+`[[pack]]` is a released map pack (L-96): a community release whose maps and models engines raised their limits for, read whole by `cargo xtask pack-corpus`. Ids are unique across every table, and `name`, `license`, `use`, `evidence`, `reason` and `notes` mean the same as above, except that a pack is never `vendor`. A pack has no source repository: its license is read from its own archive.
+
+| Field | Meaning |
+| --- | --- |
+| `url`, `sha256` | An `https` download of the release archive, pinned to one version, and its SHA-256 |
+| `members` | Archive paths with their SHA-256: the license files `evidence` names, each among them |
+
+A pack whose terms do not allow fetching it for tests is `use = "never"`, its `reason` quoting the terms, so it stays listed as wanted.
+
 `use` is what the license permits:
 
 | `use` | Meaning |
@@ -77,6 +86,8 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 
 **Excluded:** QuakeC 1.06 (no license) and Quoth, whose release has no QuakeC source and whose readme only permits redistributing the unmodified zip. The ericw-tools test maps derived from id's Quake and Quake II map sources (`E1M1-edited-ents.map`, `base1-test.map`, `base1leak.map`) are left out because those files state no license of their own.
 
+**Map packs (6):** the Quake RoofTop Jam, the Quake 30th Anniversary 1024 Jam, Arcane Dimensions 1.80 (for `ad_magna`) and Peril 3.0c, each `fetch-at-test` under its readme's no-commercial-use terms; Quake Brutalist Jam III and Quake from Memory are `never`, their readmes granting no such use. A pack is hundreds of megabytes to gigabytes, so it is fetched only by name, never by `corpus fetch` with no ids, and kept whole in `<cache>/downloads/`. `corpus/packs.toml` records the last `pack-corpus --write`, and `docs/compatibility.md` shows it.
+
 **Test assets:** LibreQuake's `lite` release (BSD-3-Clause, GPL-2.0-or-later progs), `fetch-at-test`. id's `pak0.pak` and `pak1.pak` are `never`.
 
 ## Checking
@@ -100,6 +111,9 @@ cargo xtask parse-corpus <cache>/codebase/<id>...  # every file round-trips thro
 cargo xtask project-corpus <cache>/codebase/<id>...  # open each as a project; check its file graphs
 cargo xtask project-corpus <cache>/tree/freecs-tree/cstrike/src  # FreeCS, with what it builds against
 cargo xtask map-corpus <cache>/map     # every map reads and writes back byte for byte (qs-map)
+cargo xtask corpus fetch <pack>        # download a map pack by SHA-256 and check its license files
+cargo xtask pack-corpus [--write] [<pack>...]  # read every BSP, .lit, model, sprite, WAD and picture
+                                       # of the packs, and what stops each engine (corpus/packs.toml)
 cargo test -p xtask corpus            # the commands' offline tests
 (cd corpus && python3.11 -m unittest test_language_coverage.py)
 ```
