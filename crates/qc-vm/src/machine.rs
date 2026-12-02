@@ -135,8 +135,9 @@ impl Machine {
     /// A fresh machine for a loaded progs, id's `SV_SpawnServer` after `PR_LoadProgs`.
     ///
     /// The globals start with the progs' values (PROGS-12), the edict store is set up from
-    /// the progs' field and global counts (EDICT-1.8), and the stacks are empty. `maxclients`
-    /// is the client slot count (EDICT-5.1); the VM test environment uses 0.
+    /// the progs' field and global counts and its game's array (EDICT-1.8, QW-2.1), and the
+    /// stacks are empty. `maxclients` is the client slot count (EDICT-5.1); the VM test
+    /// environment uses 0.
     ///
     /// # Errors
     ///

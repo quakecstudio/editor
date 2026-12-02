@@ -38,6 +38,12 @@ compiled for one has its globals and fields at slots the other's engine does not
 - **QW-1.4** The system fields are the 102 of `entvars_t`, slots 0 to 101: Quake's 105
   (EDICT-3.1) less `punchangle` and `idealpitch`, with `float lastruntime` after `ltime`. A
   mod's own fields follow from slot 102.
+- **QW-1.5** The engine reaches each system global and field as a member of the struct its own
+  `progdefs.h` declares, so the code QuakeWorld shares with WinQuake reads and writes QuakeWorld's
+  slots of the same names: `OP_STATE` is the same C, `ed->v.nextthink = pr_global_struct->time +
+  0.1;`, against QuakeWorld's `entvars_t`. A system global or field is found by name in the
+  game's own definitions, and one the game does not declare (QW-1.3, QW-1.4) is not there to read
+  or write.
 
 ### Constants
 
@@ -67,3 +73,43 @@ compiled for one has its globals and fields at slots the other's engine does not
 entity fields; its global definitions put `self` at 28, `newmis` at 33 and `SetChangeParms` at
 89, and its field definitions `lastruntime` at 8 and `noise3` at 101, every system name at the
 slot the tables above give.
+
+## QW-2 The edict array
+
+**Source:** `QW/server/pr_edict.c`, `ED_Alloc`; `QW/server/sv_init.c`, `SV_SpawnServer`;
+`QW/client/bothdefs.h`, `MAX_EDICTS`; `QW/client/protocol.h`, `MAX_CLIENTS`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-2.1** The array holds 768 edicts, `#define MAX_EDICTS 768`, and keeps all 32 client
+  slots after the world whatever `maxclients` is: `#define MAX_CLIENTS 32`, `sv.num_edicts =
+  MAX_CLIENTS+1;`, where Quake keeps `maxclients` of them (EDICT-1.8). `ED_Alloc` scans from
+  there, `for ( i=MAX_CLIENTS+1 ; i<sv.num_edicts ; i++)`, with Quake's test of a free edict
+  (EDICT-6.1, EDICT-6.3). `maxclients` above 32 is clamped by the server, `if (
+  maxclients.value > MAX_CLIENTS ) Cvar_SetValue ("maxclients", MAX_CLIENTS);`; the edict store
+  refuses it. A client's edict is 1 to 32 whatever `maxclients` is, as the builtins test it, `if
+  (entnum < 1 || entnum > MAX_CLIENTS)`, where Quake's test `svs.maxclients`. A store made with a
+  smaller array takes 768, as EDICT-1.10 takes 600 for Quake.
+- **QW-2.2** With every edict in use and none free, `ED_Alloc` takes the last one instead of
+  failing (EDICT-6.2): `Con_Printf ("WARNING: ED_Alloc: no free edicts\n"); i--; // step on
+  whatever is the last edict`, then `SV_UnlinkEdict(e);` and `ED_ClearEdict (e);`, without
+  `sv.num_edicts++`. The edict's fields are zeroed and its free flag cleared, as for any edict it
+  takes (EDICT-6.5). The last edict is the array's, whose size EDICT-1.10 names. Every edict
+  `ED_Alloc` takes is unlinked afterwards, since a free one was unlinked by `ED_Free`. The
+  warning is console output, which the simulation does not model (EDICT-8.2's messages likewise,
+  DIFF-3.5).
+- **QW-2.3** EDICT-3.5's bound, the most field slots before 768 edicts of EDICT-1.1's size pass
+  2147483647 bytes, is 699026, `(2147483647 / 768 - 96) / 4` with each division rounded down. A
+  QuakeWorld progs with more is refused when the edict store is set up.
+- **QW-2.4** Not id's: a progs loaded again over the running map (WORLD-10.1) must be for the same
+  game as the one it replaces, since the two games keep different client slots and arrays; one
+  for the other game is refused, and the map is loaded again instead.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `QW_LIMIT_MAX_EDICTS` | 768 | `QW/client/bothdefs.h`, `MAX_EDICTS` |
+| `QW_LIMIT_MAX_CLIENTS` | 32 | `QW/client/protocol.h`, `MAX_CLIENTS` |
+| `QW_EDICT_MAX_FIELDS` | 699026 | QW-2.3 |

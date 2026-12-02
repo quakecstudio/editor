@@ -22,8 +22,8 @@
 
 use qc_builtins::MockEngine;
 use qc_builtins::mock::{Cvars, EngineProfile, Rng};
-use qc_edict::EdictNumber;
 use qc_edict::system::SystemDefs;
+use qc_edict::{Allocation, EdictNumber};
 use qc_progs::Progs;
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::{double_to_float, float_to_int};
@@ -1428,11 +1428,17 @@ impl SpawnHost for Spawner<'_, '_> {
             return Ok(EdictNumber::WORLD);
         }
         let clock = self.world.builtins.mock.engine().clock;
-        self.world
+        let allocation = self
+            .world
             .machine
             .edicts_mut()
             .alloc(clock)
-            .map_err(|_| SpawnError::NoFreeEdicts)
+            .map_err(|_| SpawnError::NoFreeEdicts)?;
+        // QW-2.2: SV_UnlinkEdict(e) on the edict stepped on.
+        if let Allocation::SteppedOn(number) = allocation {
+            self.world.builtins.collision.unlink(number.index());
+        }
+        Ok(allocation.number())
     }
 
     fn edict_value(&self, number: i32) -> Result<i32, SpawnError> {

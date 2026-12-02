@@ -4,9 +4,16 @@
 //! definitions (QW-1).
 
 use crate::PROGS_HEADER_CRC;
+use crate::limits::{LIMIT_MAX_CLIENTS, LIMIT_MAX_EDICTS};
 
 /// The header CRC of QuakeWorld's `QW/server/progdefs.h`, `PROGHEADER_CRC` (QW-1.2).
 pub const QW_PROGS_HEADER_CRC: i32 = 54730;
+
+/// Edicts a QuakeWorld server has, `MAX_EDICTS` in `QW/client/bothdefs.h` (QW-2.1).
+pub const QW_LIMIT_MAX_EDICTS: usize = 768;
+
+/// Client slots a QuakeWorld server has, `MAX_CLIENTS` in `QW/client/protocol.h` (QW-2.1).
+pub const QW_LIMIT_MAX_CLIENTS: usize = 32;
 
 /// A game whose engine runs QuakeC: the program file it loads and the system definitions its
 /// header CRC stands for.
@@ -40,6 +47,37 @@ impl Game {
         match self {
             Self::Quake => &["progs.dat"],
             Self::QuakeWorld => &["qwprogs.dat", "progs.dat"],
+        }
+    }
+
+    /// The edicts its server's array holds: 600 for Quake (LIMIT-6), 768 for QuakeWorld
+    /// (QW-2.1).
+    #[must_use]
+    pub const fn max_edicts(self) -> usize {
+        match self {
+            Self::Quake => LIMIT_MAX_EDICTS,
+            Self::QuakeWorld => QW_LIMIT_MAX_EDICTS,
+        }
+    }
+
+    /// The most client slots its server has: 16 for Quake (EDICT-5.1), 32 for QuakeWorld,
+    /// whose server always has them all (QW-2.1).
+    #[must_use]
+    pub const fn max_clients(self) -> usize {
+        match self {
+            Self::Quake => LIMIT_MAX_CLIENTS,
+            Self::QuakeWorld => QW_LIMIT_MAX_CLIENTS,
+        }
+    }
+
+    /// The client slots its server's edict array keeps after the world, for a server started
+    /// with `maxclients`: those for Quake (EDICT-5.1), and always all 32 for QuakeWorld, whose
+    /// `SV_SpawnServer` sets `sv.num_edicts = MAX_CLIENTS+1` whatever `maxclients` is (QW-2.1).
+    #[must_use]
+    pub const fn client_slots(self, maxclients: usize) -> usize {
+        match self {
+            Self::Quake => maxclients,
+            Self::QuakeWorld => QW_LIMIT_MAX_CLIENTS,
         }
     }
 

@@ -24,8 +24,9 @@ use crate::system::{
     SysField, SysGlobal, SysVar, SystemDefs,
 };
 use crate::{
-    EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END, EDICT_SYS_GLOBALS_END, EdictError,
-    EdictEvent, EdictLayout, EdictStore, LayoutError,
+    Allocation, EDICT_FREED_NEXTTHINK, EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EDICT_SYS_FIELDS_END,
+    EDICT_SYS_GLOBALS_END, EdictError, EdictEvent, EdictLayout, EdictStore, LayoutError,
+    QW_EDICT_MAX_FIELDS,
 };
 use qc_progs::Game;
 
@@ -35,7 +36,7 @@ const FIELDS_105: usize = 105;
 const GLOBALS_128: usize = 128;
 
 fn layout_105() -> EdictLayout {
-    EdictLayout::new(FIELDS_105, GLOBALS_128, SystemDefs::QUAKE)
+    EdictLayout::new(FIELDS_105, GLOBALS_128, Game::Quake)
         .expect("105 fields and 128 globals are valid")
 }
 
@@ -366,7 +367,7 @@ fn system_globals_are_fixed_by_slot() {
 // is refused with a typed error.
 #[test]
 fn too_few_globals_is_refused() {
-    let err = EdictLayout::new(FIELDS_105, 91, SystemDefs::QUAKE).unwrap_err();
+    let err = EdictLayout::new(FIELDS_105, 91, Game::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::GlobalsTooFew {
@@ -375,7 +376,7 @@ fn too_few_globals_is_refused() {
         }
     );
     // 92 is enough.
-    assert!(EdictLayout::new(FIELDS_105, 92, SystemDefs::QUAKE).is_ok());
+    assert!(EdictLayout::new(FIELDS_105, 92, Game::Quake).is_ok());
 }
 
 // ---- EDICT-3: system fields ----
@@ -445,7 +446,7 @@ fn system_fields_end_at_105() {
 // refused with a typed error.
 #[test]
 fn too_few_fields_is_refused() {
-    let err = EdictLayout::new(104, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
+    let err = EdictLayout::new(104, GLOBALS_128, Game::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooFew {
@@ -453,7 +454,7 @@ fn too_few_fields_is_refused() {
             needed: EDICT_SYS_FIELDS_END
         }
     );
-    assert!(EdictLayout::new(105, GLOBALS_128, SystemDefs::QUAKE).is_ok());
+    assert!(EdictLayout::new(105, GLOBALS_128, Game::Quake).is_ok());
 }
 
 // spec EDICT-3.4: non-system fields the engine reads are found by exact name over the field
@@ -471,8 +472,8 @@ fn non_system_fields_are_not_in_the_fixed_table() {
 #[test]
 fn alloc_after_the_clients_grows_num_edicts() {
     let mut store = store(1);
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(2)));
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(3)));
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(2))));
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(3))));
     assert_eq!(store.num_edicts(), 4);
 }
 
@@ -481,10 +482,10 @@ fn alloc_after_the_clients_grows_num_edicts() {
 #[test]
 fn alloc_reuses_in_the_first_seconds() {
     let mut store = store(1);
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(2)));
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(3)));
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(2))));
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(3))));
     store.free(EdictNumber::new(2), 1.0); // freetime 1, below 2
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(2))); // reused at once
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(2)))); // reused at once
 }
 
 // spec EDICT-6.1: allocation scans from maxclients + 1 and takes the lowest qualifying edict.
@@ -492,12 +493,15 @@ fn alloc_reuses_in_the_first_seconds() {
 fn alloc_takes_the_lowest_qualifying_edict() {
     let mut store = store(4); // clients 1..4, num_edicts 5
     for expected in 5..=8 {
-        assert_eq!(store.alloc(10.0), Ok(EdictNumber::new(expected)));
+        assert_eq!(
+            store.alloc(10.0),
+            Ok(Allocation::Free(EdictNumber::new(expected)))
+        );
     }
     store.free(EdictNumber::new(8), 10.0);
     store.free(EdictNumber::new(6), 10.0);
     // At 11.0 both 6 and 8 are old enough; the lower, 6, is taken.
-    assert_eq!(store.alloc(11.0), Ok(EdictNumber::new(6)));
+    assert_eq!(store.alloc(11.0), Ok(Allocation::Free(EdictNumber::new(6))));
 }
 
 // spec EDICT-6.3: the reuse delay is strict in double precision; 0.5 later is not reused, 0.6
@@ -505,20 +509,20 @@ fn alloc_takes_the_lowest_qualifying_edict() {
 #[test]
 fn alloc_waits_more_than_half_a_second() {
     let mut store = store(1);
-    assert_eq!(store.alloc(5.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(5.0), Ok(Allocation::Free(EdictNumber::new(2))));
     store.free(EdictNumber::new(2), 5.0); // freetime 5
-    assert_eq!(store.alloc(5.0), Ok(EdictNumber::new(3))); // edict 2 freed 0 seconds ago, not reused
-    assert_eq!(store.alloc(5.5), Ok(EdictNumber::new(4))); // exactly 0.5 is not more than 0.5
-    assert_eq!(store.alloc(5.6), Ok(EdictNumber::new(2))); // 0.6 > 0.5, edict 2 reused
+    assert_eq!(store.alloc(5.0), Ok(Allocation::Free(EdictNumber::new(3)))); // edict 2 freed 0 seconds ago, not reused
+    assert_eq!(store.alloc(5.5), Ok(Allocation::Free(EdictNumber::new(4)))); // exactly 0.5 is not more than 0.5
+    assert_eq!(store.alloc(5.6), Ok(Allocation::Free(EdictNumber::new(2)))); // 0.6 > 0.5, edict 2 reused
 }
 
 // spec EDICT-6.4: freetime of exactly 2 is not below 2, so the half-second delay applies.
 #[test]
 fn alloc_waits_from_time_2() {
     let mut store = store(1);
-    assert_eq!(store.alloc(2.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(2.0), Ok(Allocation::Free(EdictNumber::new(2))));
     store.free(EdictNumber::new(2), 2.0); // freetime 2, not below 2
-    assert_eq!(store.alloc(2.0), Ok(EdictNumber::new(3))); // 0 seconds is not more than 0.5
+    assert_eq!(store.alloc(2.0), Ok(Allocation::Free(EdictNumber::new(3)))); // 0 seconds is not more than 0.5
 }
 
 // spec EDICT-6.3: freetime is an f32, so 100000.3 rounds to 100000.296875 and the measured
@@ -526,7 +530,10 @@ fn alloc_waits_from_time_2() {
 #[test]
 fn alloc_freetime_is_rounded_to_f32() {
     let mut store = store(1);
-    assert_eq!(store.alloc(100_000.3), Ok(EdictNumber::new(2)));
+    assert_eq!(
+        store.alloc(100_000.3),
+        Ok(Allocation::Free(EdictNumber::new(2)))
+    );
     store.free(EdictNumber::new(2), 100_000.3);
     // 100000.3 rounds to 100000.296875 in f32 (EDICT-6.3): compare the exact f32 of the clock.
     assert_eq!(
@@ -534,7 +541,10 @@ fn alloc_freetime_is_rounded_to_f32() {
         Some(100_000.3_f64 as f32)
     );
     // At 100000.8 the edict was freed 0.503125 seconds ago, so it is reused.
-    assert_eq!(store.alloc(100_000.8), Ok(EdictNumber::new(2)));
+    assert_eq!(
+        store.alloc(100_000.8),
+        Ok(Allocation::Free(EdictNumber::new(2)))
+    );
 }
 
 // spec EDICT-6.2: once num_edicts is 600 and nothing qualifies, spawn fails with
@@ -544,7 +554,7 @@ fn alloc_fails_at_600() {
     let mut store = store(1);
     // Spawn edicts 2..599 inclusive: 598 spawns, num_edicts becomes 600.
     for _ in 0..598 {
-        store.alloc(10.0).expect("spawn below 600");
+        _ = store.alloc(10.0).expect("spawn below 600");
     }
     assert_eq!(store.num_edicts(), 600);
     assert_eq!(store.alloc(10.0), Err(EdictError::NoFreeEdicts));
@@ -556,13 +566,16 @@ fn alloc_fails_at_600() {
 fn alloc_at_600_waits_for_the_delay() {
     let mut store = store(1);
     for _ in 0..598 {
-        store.alloc(10.0).expect("spawn below 600");
+        _ = store.alloc(10.0).expect("spawn below 600");
     }
     store.free(EdictNumber::new(300), 10.0); // freetime 10
     // At 10.2 edict 300 was freed 0.2 seconds ago: not old enough, and num_edicts is 600.
     assert_eq!(store.alloc(10.2), Err(EdictError::NoFreeEdicts));
     // At 10.6 it is 0.6 seconds, old enough: reused.
-    assert_eq!(store.alloc(10.6), Ok(EdictNumber::new(300)));
+    assert_eq!(
+        store.alloc(10.6),
+        Ok(Allocation::Free(EdictNumber::new(300)))
+    );
 }
 
 // spec EDICT-6.5: the edict handed out is zero-filled with its free flag cleared, its header
@@ -570,7 +583,7 @@ fn alloc_at_600_waits_for_the_delay() {
 #[test]
 fn alloc_clears_fields_but_keeps_freetime() {
     let mut store = store(1);
-    assert_eq!(store.alloc(3.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(3.0), Ok(Allocation::Free(EdictNumber::new(2))));
     // Dirty every field slot.
     for slot in 0..105 {
         store
@@ -579,7 +592,7 @@ fn alloc_clears_fields_but_keeps_freetime() {
     }
     store.free(EdictNumber::new(2), 3.25); // freetime 3.25
     // At 4.0 the edict is reused: fields all 0, freetime still 3.25.
-    assert_eq!(store.alloc(4.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(4.0), Ok(Allocation::Free(EdictNumber::new(2))));
     assert!(
         store
             .fields(EdictNumber::new(2))
@@ -595,7 +608,7 @@ fn alloc_clears_fields_but_keeps_freetime() {
 #[test]
 fn alloc_number_maps_to_its_entity_value() {
     let mut store = store(1);
-    let number = store.alloc(1.0).expect("spawn");
+    let number = store.alloc(1.0).expect("spawn").number();
     let value = store.edict_num(number.to_i32().unwrap()).expect("value");
     assert_eq!(value, EntityRef::from_bits(2 * 516));
 }
@@ -607,7 +620,7 @@ fn client_edicts_are_never_reused() {
     let mut store = store(8); // clients 1..8, num_edicts 9
     store.free(EdictNumber::new(3), 1.0); // free a client's edict
     // The next spawn is edict 9, not the freed client edict 3.
-    assert_eq!(store.alloc(1.0), Ok(EdictNumber::new(9)));
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(9))));
 }
 
 // ---- EDICT-7: freeing (remove) ----
@@ -618,7 +631,7 @@ fn client_edicts_are_never_reused() {
 #[test]
 fn free_clears_some_fields_and_keeps_the_rest() {
     let mut store = store(1);
-    assert_eq!(store.alloc(3.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(3.0), Ok(Allocation::Free(EdictNumber::new(2))));
     for slot in 0..105 {
         store
             .set_field(EdictNumber::new(2), slot, Slot::from_f32(7.0))
@@ -655,8 +668,8 @@ fn free_clears_some_fields_and_keeps_the_rest() {
 #[test]
 fn free_does_not_shrink_num_edicts() {
     let mut store = store(1);
-    store.alloc(1.0).expect("spawn");
-    store.alloc(1.0).expect("spawn");
+    _ = store.alloc(1.0).expect("spawn").number();
+    _ = store.alloc(1.0).expect("spawn").number();
     assert_eq!(store.num_edicts(), 4);
     store.free(EdictNumber::new(2), 1.0);
     assert_eq!(store.num_edicts(), 4);
@@ -667,16 +680,16 @@ fn free_does_not_shrink_num_edicts() {
 #[test]
 fn free_again_moves_freetime_and_restarts_the_delay() {
     let mut store = store(1);
-    store.alloc(3.0).expect("spawn edict 2");
-    store.alloc(3.0).expect("spawn edict 3");
+    _ = store.alloc(3.0).expect("spawn edict 2");
+    _ = store.alloc(3.0).expect("spawn edict 3");
     store.free(EdictNumber::new(2), 4.0); // freetime 4
     store.free(EdictNumber::new(2), 4.4); // freed again: freetime 4.4, delay restarts
     assert_eq!(store.freetime(EdictNumber::new(2)), Some(4.4));
     // At 4.6 only 0.2 seconds have passed since 4.4, so edict 2 is not reused, and edict 3 is
     // in use, so allocation takes num_edicts (4).
-    assert_eq!(store.alloc(4.6), Ok(EdictNumber::new(4)));
+    assert_eq!(store.alloc(4.6), Ok(Allocation::Free(EdictNumber::new(4))));
     // At 5.0, 0.6 seconds since 4.4: edict 2 is reused.
-    assert_eq!(store.alloc(5.0), Ok(EdictNumber::new(2)));
+    assert_eq!(store.alloc(5.0), Ok(Allocation::Free(EdictNumber::new(2))));
 }
 
 // spec EDICT-7.1: clear_edict (ED_ClearEdict) zeroes the fields and clears the free flag, the
@@ -684,7 +697,7 @@ fn free_again_moves_freetime_and_restarts_the_delay() {
 #[test]
 fn clear_edict_zeroes_fields_and_clears_free() {
     let mut store = store(1);
-    store.alloc(1.0).expect("spawn edict 2");
+    _ = store.alloc(1.0).expect("spawn edict 2");
     for slot in 0..105 {
         store
             .set_field(EdictNumber::new(2), slot, Slot::from_f32(7.0))
@@ -707,7 +720,13 @@ fn clear_edict_zeroes_fields_and_clears_free() {
 #[test]
 fn bad_maxclients_is_refused() {
     let err = EdictStore::new(layout_105(), 17).unwrap_err();
-    assert_eq!(err, EdictError::BadMaxclients { maxclients: 17 });
+    assert_eq!(
+        err,
+        EdictError::BadMaxclients {
+            maxclients: 17,
+            most: 16,
+        }
+    );
     // 0 (the VM test environment) and 16 are accepted.
     assert!(EdictStore::new(layout_105(), 0).is_ok());
     assert!(EdictStore::new(layout_105(), 16).is_ok());
@@ -770,7 +789,10 @@ fn layout_error_messages() {
              fields need"
         )
     );
-    let many = LayoutError::FieldsTooMany { fields: 9_000_000 };
+    let many = LayoutError::FieldsTooMany {
+        fields: 9_000_000,
+        most: EDICT_MAX_FIELDS,
+    };
     assert_eq!(
         many.to_string(),
         format!(
@@ -796,7 +818,11 @@ fn edict_error_messages() {
         "ED_Alloc: no free edicts"
     );
     assert_eq!(
-        EdictError::BadMaxclients { maxclients: 20 }.to_string(),
+        EdictError::BadMaxclients {
+            maxclients: 20,
+            most: 16,
+        }
+        .to_string(),
         "maxclients 20 is not 0 to 16"
     );
 }
@@ -806,12 +832,13 @@ fn edict_error_messages() {
 #[test]
 fn too_many_fields_at_the_limit() {
     assert_eq!(EDICT_MAX_FIELDS, 894_760);
-    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, SystemDefs::QUAKE).is_ok());
-    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, SystemDefs::QUAKE).unwrap_err();
+    assert!(EdictLayout::new(EDICT_MAX_FIELDS, GLOBALS_128, Game::Quake).is_ok());
+    let err = EdictLayout::new(EDICT_MAX_FIELDS + 1, GLOBALS_128, Game::Quake).unwrap_err();
     assert_eq!(
         err,
         LayoutError::FieldsTooMany {
-            fields: EDICT_MAX_FIELDS + 1
+            fields: EDICT_MAX_FIELDS + 1,
+            most: EDICT_MAX_FIELDS
         }
     );
 }
@@ -885,7 +912,7 @@ fn edict_number_rejects_out_of_range() {
 #[test]
 fn freetime_reports_the_free_clock() {
     let mut store = store(1);
-    store.alloc(1.0).unwrap(); // edict 2
+    _ = store.alloc(1.0).unwrap().number(); // edict 2
     assert_eq!(store.freetime(EdictNumber::new(2)), Some(0.0));
     store.free(EdictNumber::new(2), 3.5);
     assert_eq!(store.freetime(EdictNumber::new(2)), Some(3.5));
@@ -921,7 +948,7 @@ fn alloc_no_free_edicts_message() {
     let mut store = store(0);
     // Grow num_edicts to LIMIT_MAX_EDICTS, freeing nothing, so none can be reused.
     while store.num_edicts() < LIMIT_MAX_EDICTS {
-        store.alloc(1.0).unwrap();
+        _ = store.alloc(1.0).unwrap().number();
     }
     let err = store.alloc(1.0).unwrap_err();
     assert_eq!(err, EdictError::NoFreeEdicts);
@@ -992,12 +1019,12 @@ fn same_store(a: &EdictStore, b: &EdictStore) -> bool {
 #[test]
 fn clone_from_restores_a_changed_copy() {
     let mut snapshot = store(1);
-    let spawned = snapshot.alloc(1.0).unwrap();
+    let spawned = snapshot.alloc(1.0).unwrap().number();
     snapshot.set_field(spawned, 7, Slot::from_f32(3.5)).unwrap();
     let mut copy = snapshot.clone();
     assert!(same_store(&copy, &snapshot));
 
-    let other = copy.alloc(2.0).unwrap();
+    let other = copy.alloc(2.0).unwrap().number();
     copy.set_field(other, 9, Slot::from_i32(-4)).unwrap();
     copy.set_field(EdictNumber::new(0), 1, Slot::from_i32(11))
         .unwrap();
@@ -1014,7 +1041,7 @@ fn clone_from_restores_a_changed_copy() {
 #[test]
 fn restore_from_undoes_every_kind_of_write() {
     let mut copy = store(1);
-    let kept = copy.alloc(1.0).unwrap();
+    let kept = copy.alloc(1.0).unwrap().number();
     copy.set_field(kept, 7, Slot::from_f32(3.5)).unwrap();
     let snapshot = copy.clone();
     for round in 0..2 {
@@ -1029,7 +1056,7 @@ fn restore_from_undoes_every_kind_of_write() {
             *slot = Slot::from_i32(9);
         }
         copy.clear_edict(EdictNumber::new(300));
-        let spawned = copy.alloc(2.0).unwrap();
+        let spawned = copy.alloc(2.0).unwrap().number();
         copy.set_field(spawned, 9, Slot::from_i32(-4)).unwrap();
         copy.free(kept, 2.5);
         copy.free(EdictNumber::new(200), 3.5);
@@ -1061,11 +1088,8 @@ fn the_first_restore_copies_every_edict() {
 // No spec statement: `restore_from` a store of another layout copies it whole.
 #[test]
 fn restore_from_takes_another_layout() {
-    let mut wide = EdictStore::new(
-        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
-        4,
-    )
-    .unwrap();
+    let mut wide =
+        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1077,11 +1101,8 @@ fn restore_from_takes_another_layout() {
 // layout, its field count included.
 #[test]
 fn clone_from_takes_another_layout() {
-    let mut wide = EdictStore::new(
-        EdictLayout::new(200, GLOBALS_128, SystemDefs::QUAKE).unwrap(),
-        4,
-    )
-    .unwrap();
+    let mut wide =
+        EdictStore::new(EdictLayout::new(200, GLOBALS_128, Game::Quake).unwrap(), 4).unwrap();
     wide.set_field(EdictNumber::new(3), 150, Slot::from_i32(8))
         .unwrap();
     let mut narrow = store(1);
@@ -1099,12 +1120,12 @@ fn clone_from_takes_another_layout() {
 #[test]
 fn tracking_records_allocations_frees_and_writes() {
     let mut store = store(1);
-    let n = store.alloc(0.0).unwrap();
+    let n = store.alloc(0.0).unwrap().number();
     store.set_field(n, 3, Slot::from_f32(1.0)).unwrap();
     assert!(store.take_events().is_empty());
 
     store.track(Tracking::On);
-    let m = store.alloc(0.0).unwrap();
+    let m = store.alloc(0.0).unwrap().number();
     store.set_field(m, 3, Slot::from_f32(1.0)).unwrap();
     store.set_field(m, 3, Slot::from_f32(1.0)).unwrap();
     assert!(store.set_field(m, usize::MAX, Slot::ZERO).is_err());
@@ -1137,12 +1158,12 @@ fn tracking_records_allocations_frees_and_writes() {
 #[test]
 fn a_store_with_another_layout_keeps_its_edicts() {
     let mut old = store(1);
-    let a = old.alloc(5.0).unwrap();
-    let b = old.alloc(5.0).unwrap();
+    let a = old.alloc(5.0).unwrap().number();
+    let b = old.alloc(5.0).unwrap().number();
     old.set_field(a, 0, Slot::from_f32(1.0)).unwrap();
     old.free(b, 7.0);
-    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, SystemDefs::QUAKE).unwrap();
-    let new = old.with_layout(wider);
+    let wider = EdictLayout::new(FIELDS_105 + 3, GLOBALS_128, Game::Quake).unwrap();
+    let new = old.with_layout(wider).unwrap();
     assert_eq!(new.num_edicts(), old.num_edicts());
     assert_eq!(new.maxclients(), 1);
     assert_eq!(new.is_free(a), Some(false));
@@ -1166,7 +1187,7 @@ fn a_store_with_more_edicts() {
     let mut store = EdictStore::with_capacity(layout_105(), 1, capacity).unwrap();
     assert_eq!(store.capacity(), capacity);
     while store.num_edicts() < 700 {
-        store.alloc(1.0).unwrap();
+        _ = store.alloc(1.0).unwrap().number();
     }
     assert_eq!(store.alloc(1.0).unwrap_err(), EdictError::NoFreeEdicts);
     let size = layout_105().edict_size();
@@ -1305,26 +1326,200 @@ fn a_layout_is_checked_against_its_games_definitions() {
         ),
         (EDICT_SYS_GLOBALS_END, EDICT_SYS_FIELDS_END)
     );
-    assert!(EdictLayout::new(102, 90, qw).is_ok());
+    assert!(EdictLayout::new(102, 90, Game::QuakeWorld).is_ok());
     assert_eq!(
-        EdictLayout::new(101, 90, qw),
+        EdictLayout::new(101, 90, Game::QuakeWorld),
         Err(LayoutError::FieldsTooFew {
             fields: 101,
             needed: 102
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 89, qw),
+        EdictLayout::new(102, 89, Game::QuakeWorld),
         Err(LayoutError::GlobalsTooFew {
             globals: 89,
             needed: 90
         })
     );
     assert_eq!(
-        EdictLayout::new(102, 128, SystemDefs::QUAKE),
+        EdictLayout::new(102, 128, Game::Quake),
         Err(LayoutError::FieldsTooFew {
             fields: 102,
             needed: 105
         })
     );
+}
+
+// ---- QW-1.5, QW-2: QuakeWorld's system slots and edict array ----
+
+/// QuakeWorld's layout with no fields or globals of its own.
+fn qw_layout() -> EdictLayout {
+    let qw = SystemDefs::QUAKE_WORLD;
+    EdictLayout::new(qw.fields_end(), qw.globals_end(), Game::QuakeWorld).unwrap()
+}
+
+// spec QW-1.5: a Quake-named system variable resolves to the slot of the same name in the
+// game's own definitions; Quake's are its own, and a name the game lacks has none
+#[test]
+fn system_variables_resolve_by_name_in_each_game() {
+    for field in SysField::ALL {
+        assert_eq!(SystemDefs::QUAKE.field_slot(*field), Some(field.slot()));
+    }
+    for global in SysGlobal::ALL {
+        assert_eq!(SystemDefs::QUAKE.global_slot(*global), Some(global.slot()));
+    }
+    let qw = SystemDefs::QUAKE_WORLD;
+    for field in SysField::ALL {
+        let named = qw.field_by_name(field.name()).map(|var| var.slot);
+        assert_eq!(qw.field_slot(*field), named, "{}", field.name());
+    }
+    for global in SysGlobal::ALL {
+        let named = qw.global_by_name(global.name()).map(|var| var.slot);
+        assert_eq!(qw.global_slot(*global), named, "{}", global.name());
+    }
+    assert_eq!(qw.field_slot(SysField::Frame), Some(28));
+    assert_eq!(qw.field_slot(SysField::Nextthink), Some(44));
+    assert_eq!(qw.field_slot(SysField::Punchangle), None);
+    assert_eq!(qw.field_slot(SysField::Idealpitch), None);
+    assert_eq!(qw.global_slot(SysGlobal::SelfEntity), Some(28));
+    assert_eq!(qw.global_slot(SysGlobal::Serverflags), Some(36));
+    for gone in [SysGlobal::Deathmatch, SysGlobal::Coop, SysGlobal::Teamplay] {
+        assert_eq!(qw.global_slot(gone), None);
+    }
+}
+
+// spec QW-1.5, EDICT-7.1: ED_Free clears each field at the slot of its name in the progs' game:
+// QuakeWorld's model, frame and nextthink, not Quake's slots of those names
+#[test]
+fn free_clears_quake_world_fields_at_their_slots() {
+    let mut store = EdictStore::new(qw_layout(), 0).unwrap();
+    let number = store.alloc(5.0).unwrap().number();
+    for slot in 0..SystemDefs::QUAKE_WORLD.fields_end() {
+        store.set_field(number, slot, Slot::from_f32(7.0)).unwrap();
+    }
+    store.free(number, 6.0);
+    let at = |slot| store.field(number, slot).unwrap().as_f32();
+    // QuakeWorld's model 27, frame 28 and origin 11 to 13 are cleared; nextthink 44 is -1.
+    for slot in [27, 28, 11, 12, 13] {
+        assert_eq!(at(slot), 0.0, "slot {slot}");
+    }
+    assert_eq!(at(44).to_bits(), EDICT_FREED_NEXTTHINK.to_bits());
+    // Quake's frame 30 and nextthink 46 are other fields in QuakeWorld (effects at 30), kept.
+    assert_eq!(at(30), 7.0);
+    assert_eq!(at(46), 7.0);
+}
+
+// spec QW-2.1: QuakeWorld's array has 768 edicts and always all 32 client slots, so map edicts
+// start at 33 whatever maxclients is; more than 32 is refused
+#[test]
+fn quake_world_has_768_edicts_and_32_client_slots() {
+    let capacity = crate::EdictCapacity::of(Game::QuakeWorld);
+    assert_eq!(capacity.get(), 768);
+    assert_eq!(
+        crate::EdictCapacity::of(Game::Quake),
+        crate::EdictCapacity::ID
+    );
+    let mut store = EdictStore::with_capacity(qw_layout(), 8, capacity).unwrap();
+    assert_eq!(store.num_edicts(), 33);
+    assert_eq!(store.alloc(1.0), Ok(Allocation::Free(EdictNumber::new(33))));
+    assert_eq!(
+        EdictStore::new(qw_layout(), 33).unwrap_err(),
+        EdictError::BadMaxclients {
+            maxclients: 33,
+            most: 32
+        }
+    );
+    assert!(EdictStore::new(qw_layout(), 32).is_ok());
+}
+
+// spec QW-2.2: a full QuakeWorld array with nothing free steps on its last edict, clearing it
+// and leaving num_edicts as it is, where Quake's fails with no free edicts
+#[test]
+fn a_full_quake_world_array_steps_on_its_last_edict() {
+    let capacity = crate::EdictCapacity::of(Game::QuakeWorld);
+    let mut store = EdictStore::with_capacity(qw_layout(), 0, capacity).unwrap();
+    while store.num_edicts() < capacity.get() {
+        _ = store.alloc(1.0).unwrap();
+    }
+    let last = EdictNumber::new(767);
+    store.set_field(last, 0, Slot::from_f32(3.0)).unwrap();
+    assert_eq!(store.alloc(1.0), Ok(Allocation::SteppedOn(last)));
+    assert_eq!(store.num_edicts(), 768);
+    assert_eq!(store.field(last, 0), Some(Slot::ZERO));
+    assert_eq!(store.is_free(last), Some(false));
+
+    let mut quake = EdictStore::new(layout_105(), 0).unwrap();
+    while quake.num_edicts() < LIMIT_MAX_EDICTS {
+        _ = quake.alloc(1.0).unwrap();
+    }
+    assert_eq!(quake.alloc(1.0), Err(EdictError::NoFreeEdicts));
+}
+
+// spec QW-2.3: EDICT-3.5's bound over QuakeWorld's 768 edicts is 699026 field slots
+#[test]
+fn quake_world_field_bound_is_over_768_edicts() {
+    assert_eq!(QW_EDICT_MAX_FIELDS, 699_026);
+    let globals = SystemDefs::QUAKE_WORLD.globals_end();
+    assert!(EdictLayout::new(QW_EDICT_MAX_FIELDS, globals, Game::QuakeWorld).is_ok());
+    assert_eq!(
+        EdictLayout::new(QW_EDICT_MAX_FIELDS + 1, globals, Game::QuakeWorld),
+        Err(LayoutError::FieldsTooMany {
+            fields: QW_EDICT_MAX_FIELDS + 1,
+            most: QW_EDICT_MAX_FIELDS
+        })
+    );
+}
+
+// spec QW-2.1: QuakeWorld keeps the requested maxclients as svs.maxclients while its client
+// edicts are 1 to 32, and a store made with fewer than 768 edicts takes 768
+#[test]
+fn quake_world_keeps_maxclients_beside_its_32_client_slots() {
+    let store = EdictStore::with_capacity(qw_layout(), 8, crate::EdictCapacity::ID).unwrap();
+    assert_eq!(store.maxclients(), 8);
+    assert_eq!(store.client_slots(), 32);
+    assert_eq!(store.capacity().get(), 768);
+    assert!(store.is_client(EdictNumber::new(32)));
+    assert!(!store.is_client(EdictNumber::new(33)));
+    let quake = EdictStore::new(layout_105(), 8).unwrap();
+    assert_eq!(quake.client_slots(), 8);
+    assert!(!quake.is_client(EdictNumber::new(9)));
+}
+
+// spec QW-2.2, EDICT-1.10: the edict stepped on is the last of the array, whose size a larger
+// capacity names
+#[test]
+fn the_edict_stepped_on_is_the_arrays_last() {
+    let capacity = crate::EdictCapacity::at_least_ids(800);
+    let mut store = EdictStore::with_capacity(qw_layout(), 0, capacity).unwrap();
+    while store.num_edicts() < 800 {
+        _ = store.alloc(1.0).unwrap();
+    }
+    assert_eq!(
+        store.alloc(1.0),
+        Ok(Allocation::SteppedOn(EdictNumber::new(799)))
+    );
+}
+
+// spec QW-2.4: a store is carried to a new layout of its own game only; another game's is
+// refused
+#[test]
+fn a_store_keeps_its_game_across_a_reload() {
+    let quake = EdictStore::new(layout_105(), 1).unwrap();
+    assert_eq!(
+        quake.with_layout(qw_layout()).map(drop),
+        Err(EdictError::GameChanged {
+            from: Game::Quake,
+            to: Game::QuakeWorld
+        })
+    );
+    assert_eq!(
+        EdictError::GameChanged {
+            from: Game::Quake,
+            to: Game::QuakeWorld
+        }
+        .to_string(),
+        "the progs is for QuakeWorld, not Quake: load the map again"
+    );
+    let qw = EdictStore::new(qw_layout(), 1).unwrap();
+    assert!(qw.with_layout(qw_layout()).is_ok());
 }

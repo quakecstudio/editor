@@ -135,7 +135,8 @@ impl VmRunParams {
             let edict = machine
                 .edicts_mut()
                 .alloc(0.0)
-                .map_err(|e| VmRunError::Machine(e.to_string()))?;
+                .map_err(|e| VmRunError::Machine(e.to_string()))?
+                .number();
             for (name, value) in &self.self_fields {
                 let (slot, etype) = named_def(&program, program.field_defs().iter(), name)
                     .ok_or_else(|| VmRunError::Bad(format!("no field is named {name}")))?;

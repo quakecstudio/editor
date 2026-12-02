@@ -12,7 +12,7 @@
 //! written out with the wrap, truncation or exact comparison the spec fixes.
 
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal};
+use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_progs::opcode::Opcode;
 use qc_progs::{Progs, Statement};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, PointerRef, Slot};
@@ -921,27 +921,42 @@ fn done(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Cont
 
 /// `STATE` (VM-17): set the entity in `self`'s nextthink, frame and think fields.
 fn state(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Control, RunError> {
+    // VM-17.4, QW-1.5: self, time, frame, think and nextthink at the slots of the progs' game,
+    // progdefs.q1's for Quake.
+    let defs = SystemDefs::of(machine.edicts.layout().game());
+    let global = |var: SysGlobal| {
+        defs.global_slot(var)
+            .and_then(|slot| i32::try_from(slot).ok())
+    };
+    let [field_frame, field_think, field_nextthink] =
+        [SysField::Frame, SysField::Think, SysField::Nextthink].map(|var| defs.field_slot(var));
+    let (Some(self_slot), Some(time_slot)) =
+        (global(SysGlobal::SelfEntity), global(SysGlobal::Time))
+    else {
+        return Err(machine.divergence(progs, Divergence::StateSelf));
+    };
     // VM-17.1: STATE acts on the entity in the global self (slot 28).
-    let self_value = read_slot(machine, progs, SELF_SLOT)?.as_i32();
+    let self_value = read_slot(machine, progs, self_slot)?.as_i32();
     let number = machine
         .edicts
         .num_for_edict(EntityRef::from_bits(self_value))
         .map_err(|_| machine.divergence(progs, Divergence::StateSelf))?;
 
     // VM-17.1: nextthink = (float)((double)time + 0.1), 0.1 the double.
-    let time = read_slot(machine, progs, TIME_SLOT)?.as_f32();
+    let time = read_slot(machine, progs, time_slot)?.as_f32();
     let next_think = state_think_time(time);
     // A progs with fewer fields than nextthink, frame or think has nowhere to write them; the
     // write is dropped.
-    let _written = machine
-        .edicts
-        .set_field(number, FIELD_NEXTTHINK, Slot::from_f32(next_think));
+    if let Some(slot) = field_nextthink {
+        let _written = machine
+            .edicts
+            .set_field(number, slot, Slot::from_f32(next_think));
+    }
 
     // VM-17.2: frame = a's float only when a != frame as VM-6.2 compares.
     let a = read_slot(machine, progs, st.a)?;
-    let frame_now = machine
-        .edicts
-        .field(number, FIELD_FRAME)
+    let frame_now = field_frame
+        .and_then(|slot| machine.edicts.field(number, slot))
         .unwrap_or(Slot::ZERO);
     // VM-17.2: set frame only when the new float is not equal to the current frame; -0
     // equals +0, a NaN new value is not equal to anything so it is written.
@@ -950,13 +965,15 @@ fn state(machine: &mut Machine, progs: &Progs<'_>, st: &Statement) -> Result<Con
         reason = "spec VM-17.2: id's C if (ed->v.frame != a->_float), an exact IEEE comparison"
     )]
     let differs = a.as_f32() != frame_now.as_f32();
-    if differs {
-        let _written = machine.edicts.set_field(number, FIELD_FRAME, a);
+    if let (true, Some(slot)) = (differs, field_frame) {
+        let _written = machine.edicts.set_field(number, slot, a);
     }
 
     // VM-17.3: think = the 32-bit pattern in b, a function index, not checked.
     let b = read_slot(machine, progs, st.b)?;
-    let _written = machine.edicts.set_field(number, FIELD_THINK, b);
+    if let Some(slot) = field_think {
+        let _written = machine.edicts.set_field(number, slot, b);
+    }
     Ok(NEXT)
 }
 
@@ -975,14 +992,6 @@ fn state_think_time(time: f32) -> f32 {
 ///
 /// `VM_STATE_THINK_INTERVAL` in VM-17 (`docs/spec/vm.md`).
 const VM_STATE_THINK_INTERVAL: f64 = 0.1;
-
-/// The `self` and `time` global slots and the `frame`, `think` and `nextthink` field slots
-/// from id's `progdefs.q1` (VM-17.4).
-const SELF_SLOT: i32 = SysGlobal::SelfEntity.ofs();
-const TIME_SLOT: i32 = SysGlobal::Time.ofs();
-const FIELD_FRAME: usize = SysField::Frame.slot();
-const FIELD_THINK: usize = SysField::Think.slot();
-const FIELD_NEXTTHINK: usize = SysField::Nextthink.slot();
 
 /// `usize` as `i32`, saturating; a slot index is always small here.
 fn i32_from(value: usize) -> i32 {

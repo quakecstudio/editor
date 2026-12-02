@@ -20,7 +20,7 @@ use qc_progs::{Game, Progs};
 use qc_types::{EntityRef, PointerRef};
 
 use crate::system::SystemDefs;
-use crate::{EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EdictNumber};
+use crate::{EDICT_HEADER_SIZE, EDICT_MAX_FIELDS, EdictNumber, QW_EDICT_MAX_FIELDS};
 
 /// Why a progs cannot back an edict store.
 ///
@@ -45,10 +45,13 @@ pub enum LayoutError {
         /// The slot the game's system fields end at.
         needed: usize,
     },
-    /// The progs' `entityfields` is above `EDICT_MAX_FIELDS` (EDICT-3.5).
+    /// The progs' `entityfields` is above the most its game's edict array can address:
+    /// `EDICT_MAX_FIELDS` for Quake (EDICT-3.5), `QW_EDICT_MAX_FIELDS` for QuakeWorld (QW-2.3).
     FieldsTooMany {
         /// The progs' field slot count.
         fields: usize,
+        /// The game's most.
+        most: usize,
     },
 }
 
@@ -65,10 +68,10 @@ impl fmt::Display for LayoutError {
                 "progs.dat has {fields} field slots, fewer than the {needed} the system fields \
                  need"
             ),
-            Self::FieldsTooMany { fields } => write!(
+            Self::FieldsTooMany { fields, most } => write!(
                 f,
-                "progs.dat has {fields} field slots, more than the {EDICT_MAX_FIELDS} an entity \
-                 value can address"
+                "progs.dat has {fields} field slots, more than the {most} an entity value can \
+                 address"
             ),
         }
     }
@@ -87,11 +90,14 @@ pub struct EdictLayout {
     entityfields: usize,
     /// The edict size in bytes, `96 + 4 * entityfields` (EDICT-1.1).
     edict_size: i32,
+    /// The game whose system definitions the progs was compiled against, which sets the
+    /// edict array's own rules (QW-2).
+    game: Game,
 }
 
 impl EdictLayout {
     /// The layout for a progs with `entityfields` field slots and `numglobals` global slots,
-    /// compiled against the system definitions `defs`.
+    /// compiled against `game`'s system definitions.
     ///
     /// Implements EDICT-1.1, EDICT-2.4, EDICT-3.3 and EDICT-3.5, and QW-1.3 and QW-1.4 for
     /// QuakeWorld's.
@@ -100,11 +106,8 @@ impl EdictLayout {
     ///
     /// [`LayoutError`] when the progs cannot hold the system globals or fields, or its field
     /// count would overflow an entity value.
-    pub fn new(
-        entityfields: usize,
-        numglobals: usize,
-        defs: SystemDefs,
-    ) -> Result<Self, LayoutError> {
+    pub fn new(entityfields: usize, numglobals: usize, game: Game) -> Result<Self, LayoutError> {
+        let defs = SystemDefs::of(game);
         if numglobals < defs.globals_end() {
             return Err(LayoutError::GlobalsTooFew {
                 globals: numglobals,
@@ -117,9 +120,14 @@ impl EdictLayout {
                 needed: defs.fields_end(),
             });
         }
-        if entityfields > EDICT_MAX_FIELDS {
+        let most = match game {
+            Game::Quake => EDICT_MAX_FIELDS,
+            Game::QuakeWorld => QW_EDICT_MAX_FIELDS,
+        };
+        if entityfields > most {
             return Err(LayoutError::FieldsTooMany {
                 fields: entityfields,
+                most,
             });
         }
         // EDICT-1.1: 96 + 4 * entityfields. entityfields is at most EDICT_MAX_FIELDS, so this
@@ -131,11 +139,13 @@ impl EdictLayout {
         let Some(edict_size) = field_bytes else {
             return Err(LayoutError::FieldsTooMany {
                 fields: entityfields,
+                most,
             });
         };
         Ok(Self {
             entityfields,
             edict_size,
+            game,
         })
     }
 
@@ -150,7 +160,8 @@ impl EdictLayout {
     /// [`LayoutError`] as for [`EdictLayout::new`].
     pub fn for_progs(progs: &Progs<'_>) -> Result<Self, LayoutError> {
         let header = progs.header();
-        let defs = Game::of_header_crc(header.crc).map_or(SystemDefs::QUAKE, SystemDefs::of);
+        let game = Game::of_header_crc(header.crc).unwrap_or_default();
+        let defs = SystemDefs::of(game);
         let entityfields =
             usize::try_from(header.entityfields).map_err(|_| LayoutError::FieldsTooFew {
                 fields: 0,
@@ -161,7 +172,13 @@ impl EdictLayout {
                 globals: 0,
                 needed: defs.globals_end(),
             })?;
-        Self::new(entityfields, numglobals, defs)
+        Self::new(entityfields, numglobals, game)
+    }
+
+    /// The game whose system definitions the progs was compiled against (QW-1.2).
+    #[must_use]
+    pub const fn game(&self) -> Game {
+        self.game
     }
 
     /// The field slots each edict has, id's `entityfields`.

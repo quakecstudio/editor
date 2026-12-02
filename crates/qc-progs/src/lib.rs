@@ -26,7 +26,7 @@ mod fixtures;
 
 pub use fte_ops::{CallPassing, Op};
 pub use fte_target::{OpcodeTarget, Revision, TargetFormat};
-pub use game::{Game, QW_PROGS_HEADER_CRC};
+pub use game::{Game, QW_LIMIT_MAX_CLIENTS, QW_LIMIT_MAX_EDICTS, QW_PROGS_HEADER_CRC};
 pub use read::{HeaderCrc, Progs, ReadError, ReadOptions, StringSite, Table, TableIter};
 pub use records::{
     Def, Format, Function, Header, PROGS_DEF_SAVEGLOBAL, PROGS_DEF_SIZE, PROGS_FUNCTION_SIZE,

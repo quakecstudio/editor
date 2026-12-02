@@ -35,7 +35,7 @@ mod tests;
 pub use layout::{EdictLayout, LayoutError};
 pub use new_string::ed_new_string;
 pub use number::{EdictNumber, SoundEntity};
-pub use store::{EdictCapacity, EdictError, EdictEvent, EdictStore, Tracking};
+pub use store::{Allocation, EdictCapacity, EdictError, EdictEvent, EdictStore, Tracking};
 
 /// Bytes of engine state at the start of every edict, before its field slots.
 ///
@@ -61,17 +61,15 @@ pub const EDICT_SYS_FIELDS_END: usize = 105;
 /// progs with fewer than this many global slots cannot hold them (EDICT-2.4).
 pub const EDICT_SYS_GLOBALS_END: usize = 92;
 
-/// Most client slots a server has, id's `Host_FindMaxClients` clamp (EDICT-5.1).
-///
-/// A real server has 1 to 16 clients; [`EdictStore::new`] also accepts 0, which the VM test
-/// environment uses for a server with no client slots.
-pub(crate) const EDICT_MAX_CLIENTS: usize = 16;
-
 /// Most field slots a progs may declare before an entity value cannot name every edict.
 ///
 /// From EDICT-3.5: `(2147483647 / 600 - 96) / 4` with each division rounded down. A progs
 /// whose `entityfields` is greater than this is refused ([`LayoutError::FieldsTooMany`]).
 pub(crate) const EDICT_MAX_FIELDS: usize = 894_760;
+
+/// Most field slots a QuakeWorld progs may declare, EDICT-3.5's bound over QuakeWorld's 768
+/// edicts: `(2147483647 / 768 - 96) / 4` with each division rounded down (QW-2.3).
+pub(crate) const QW_EDICT_MAX_FIELDS: usize = 699_026;
 
 /// The reuse delay of EDICT-6.1: an edict freed more than this many seconds ago may be reused.
 ///
