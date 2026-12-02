@@ -271,7 +271,11 @@ fn quake_world_refuses_what_it_cannot_run_on() {
 // signon schedule's path beside the trace
 #[test]
 fn a_run_names_its_files_by_absolute_paths() {
-    let fake = Fake::new(|_: &Command| Reply::exit(0));
+    let given = std::sync::Mutex::new(Vec::new());
+    let fake = Fake::new(|command: &Command| {
+        given.lock().unwrap().push(args(command));
+        Reply::exit(0)
+    });
     let oracles = fake_oracles(&fresh_dir("absolute"), &fake);
     run_once(
         &oracles,
@@ -283,15 +287,22 @@ fn a_run_names_its_files_by_absolute_paths() {
     )
     .unwrap();
     let here = std::env::current_dir().unwrap();
-    let seen = fake.seen.lock().unwrap().clone();
-    assert_eq!(
-        seen,
-        [format!(
-            "engine-oracle {} {} -basedir g",
-            here.join("r/start.route").display(),
-            here.join("t/start.trace").display()
-        )]
+    let given = given.lock().unwrap().clone();
+    let [args] = given.as_slice() else {
+        panic!("one run: {given:?}")
+    };
+    // Compared by components, since the separators the OS writes differ.
+    let (script, trace) = (&args[0], &args[1]);
+    assert!(script.is_absolute() && trace.is_absolute(), "{args:?}");
+    assert!(
+        script.starts_with(&here) && script.ends_with("r/start.route"),
+        "{args:?}"
     );
+    assert!(
+        trace.starts_with(&here) && trace.ends_with("t/start.trace"),
+        "{args:?}"
+    );
+    assert_eq!(args[2..], [PathBuf::from("-basedir"), PathBuf::from("g")]);
     let failing = Fake::new(|_: &Command| Reply {
         stderr: "no map".to_owned(),
         ..Reply::exit(4)
