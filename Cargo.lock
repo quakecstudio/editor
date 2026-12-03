@@ -6391,6 +6391,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "qc-builtins",
  "qc-codegen",
+ "qc-edict",
  "qc-entities",
  "qc-ide",
  "qc-lexer",

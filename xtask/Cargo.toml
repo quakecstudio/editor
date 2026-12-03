@@ -13,6 +13,7 @@ cc = { workspace = true }
 clap = { workspace = true, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 qc-builtins = { workspace = true }
 qc-codegen = { workspace = true }
+qc-edict = { workspace = true }
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
 qc-lexer = { workspace = true }
 qc-lno = { workspace = true }
