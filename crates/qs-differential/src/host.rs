@@ -26,7 +26,7 @@
 use qc_builtins::mock::ModelBounds as MockModelBounds;
 use qc_builtins::{MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
-use qc_edict::system::{SysField, SysGlobal};
+use qc_edict::system::{SysField, SysGlobal, SystemDefs};
 use qc_progs::Progs;
 use qc_types::Slot;
 use qc_vm::trace::Detail;
@@ -250,10 +250,10 @@ impl<'s> Host<'s> {
         // DIFF-3.4, EDICT-4.1: the world's fields, before the globals.
         let world_model = format!("maps/{}.bsp", self.scenario.map);
         let model_string = self.make_string(world_model.into_bytes());
-        self.set_field(0, SysField::Model.slot(), Slot::from_i32(model_string));
-        self.set_field(0, SysField::Modelindex.slot(), Slot::from_f32(1.0));
-        self.set_field(0, SysField::Solid.slot(), Slot::from_f32(SOLID_BSP));
-        self.set_field(0, SysField::Movetype.slot(), movetype_slot(MOVETYPE_PUSH));
+        self.set_system_field(0, SysField::Model, Slot::from_i32(model_string));
+        self.set_system_field(0, SysField::Modelindex, Slot::from_f32(1.0));
+        self.set_system_field(0, SysField::Solid, Slot::from_f32(SOLID_BSP));
+        self.set_system_field(0, SysField::Movetype, movetype_slot(MOVETYPE_PUSH));
 
         // DIFF-3.4, EDICT-11.4: the globals.
         if coop != 0.0 {
@@ -295,7 +295,7 @@ impl<'s> Host<'s> {
         self.run_named(progs, SysGlobal::Setnewparms)?;
         let mut spawn_parms = [Slot::ZERO; NUM_SPAWN_PARMS];
         for (i, cell) in spawn_parms.iter_mut().enumerate() {
-            *cell = self.global_slot(parm_slot(i));
+            *cell = self.global_slot(self.parm_slot(i));
         }
 
         // Host_Spawn_f: zero the slot's edict without changing its free flag.
@@ -308,14 +308,14 @@ impl<'s> Host<'s> {
         }
         // colormap = edict number, team = 1, netname = engine string "player" (DIFF-4.1).
         let colormap = u8::try_from(edict).map_or(0.0, f32::from);
-        self.set_field(edict, SysField::Colormap.slot(), Slot::from_f32(colormap));
-        self.set_field(edict, SysField::Team.slot(), Slot::from_f32(1.0));
+        self.set_system_field(edict, SysField::Colormap, Slot::from_f32(colormap));
+        self.set_system_field(edict, SysField::Team, Slot::from_f32(1.0));
         let netname = self.make_string(CLIENT_NAME.to_vec());
-        self.set_field(edict, SysField::Netname.slot(), Slot::from_i32(netname));
+        self.set_system_field(edict, SysField::Netname, Slot::from_i32(netname));
 
         // Copy the spawn parms back to parm1..16 (DIFF-4.1).
         for (i, value) in spawn_parms.iter().enumerate() {
-            self.set_global_slot(parm_slot(i), *value);
+            self.set_global_slot(self.parm_slot(i), *value);
         }
 
         // time = (f32)clock, self = the edict, then ClientConnect and PutClientInServer.
@@ -361,13 +361,13 @@ impl<'s> Host<'s> {
             }
             let edict = slot.saturating_add(1);
             // ClientDisconnect saves and restores self (EDICT-9.2).
-            let saved = self.global_slot(SysGlobal::SelfEntity.ofs());
+            let saved = self.system_global(SysGlobal::SelfEntity);
             self.set_self(edict);
             if self.run_named(progs, SysGlobal::Clientdisconnect).is_err() {
                 // DIFF-8.5: an error during the shutdown ends the scenario at once.
                 return Ended::Error;
             }
-            self.set_global_slot(SysGlobal::SelfEntity.ofs(), saved);
+            self.set_global(SysGlobal::SelfEntity, saved);
         }
         Ended::Error
     }
@@ -393,7 +393,7 @@ impl<'s> Host<'s> {
         progs: &Progs<'_>,
         global: SysGlobal,
     ) -> Result<(), RunError> {
-        let function = self.global_slot(global.ofs()).as_i32();
+        let function = self.system_global(global).as_i32();
         self.run_function(progs, function)
     }
 
@@ -455,9 +455,55 @@ impl<'s> Host<'s> {
             .unwrap_or(Slot::ZERO)
     }
 
-    /// Writes the system global `global` (EDICT-2.1).
+    /// The system definitions of the loaded progs' game (QW-1.5, DIFF-12.31).
+    fn defs(&self) -> SystemDefs {
+        SystemDefs::of(self.machine.edicts().layout().game())
+    }
+
+    /// The slot of system field `field` in the progs' game, `None` when it has none (QW-1.5).
+    pub(crate) fn system_field_slot(&self, field: SysField) -> Option<usize> {
+        self.defs().field_slot(field)
+    }
+
+    /// Reads system field `field` of edict `edict`, or 0 when the game has no such field.
+    pub(crate) fn system_field(&self, edict: usize, field: SysField) -> Slot {
+        self.system_field_slot(field)
+            .map_or(Slot::ZERO, |slot| self.field(edict, slot))
+    }
+
+    /// Writes system field `field` of edict `edict`, unless the game has no such field.
+    pub(crate) fn set_system_field(&mut self, edict: usize, field: SysField, value: Slot) {
+        if let Some(slot) = self.system_field_slot(field) {
+            self.set_field(edict, slot, value);
+        }
+    }
+
+    /// The slot of system global `global` in the progs' game, `None` when it has none
+    /// (QW-1.5).
+    fn system_global_ofs(&self, global: SysGlobal) -> Option<i32> {
+        self.defs()
+            .global_slot(global)
+            .and_then(|slot| i32::try_from(slot).ok())
+    }
+
+    /// Reads system global `global`, or 0 when the game has no such global.
+    pub(crate) fn system_global(&self, global: SysGlobal) -> Slot {
+        self.system_global_ofs(global)
+            .map_or(Slot::ZERO, |ofs| self.global_slot(ofs))
+    }
+
+    /// Writes the system global `global` (EDICT-2.1), unless the game has no such global.
     pub(crate) fn set_global(&mut self, global: SysGlobal, value: Slot) {
-        self.set_global_slot(global.ofs(), value);
+        if let Some(ofs) = self.system_global_ofs(global) {
+            self.set_global_slot(ofs, value);
+        }
+    }
+
+    /// The global slot of `parm<n+1>` (EDICT-2.1): `parm1`'s slot in the progs' game plus n.
+    fn parm_slot(&self, n: usize) -> i32 {
+        let base = self.system_global_ofs(SysGlobal::Parm1).unwrap_or_default();
+        base.checked_add(i32::try_from(n).unwrap_or(0))
+            .unwrap_or(base)
     }
 
     /// Writes global slot `slot`, ignoring an out-of-range slot (it cannot happen for a system
@@ -524,13 +570,6 @@ pub(crate) fn f32_of(value: f64) -> f32 {
     )]
     let rounded = value as f32;
     rounded
-}
-
-/// The global slot of `parm<n+1>` (EDICT-2.1): `parm1` is slot 43, so `parm<n+1>` is 43 + n.
-fn parm_slot(n: usize) -> i32 {
-    let base = SysGlobal::Parm1.ofs();
-    base.checked_add(i32::try_from(n).unwrap_or(0))
-        .unwrap_or(base)
 }
 
 #[cfg(test)]

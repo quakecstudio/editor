@@ -96,19 +96,20 @@ impl Host<'_> {
             let edict = usize::try_from(input.edict()).unwrap_or(0);
             match *input {
                 Input::Button0 { value, .. } => {
-                    self.set_field(edict, SysField::Button0.slot(), Slot::from_f32(value));
+                    self.set_system_field(edict, SysField::Button0, Slot::from_f32(value));
                 }
                 Input::Button2 { value, .. } => {
-                    self.set_field(edict, SysField::Button2.slot(), Slot::from_f32(value));
+                    self.set_system_field(edict, SysField::Button2, Slot::from_f32(value));
                 }
                 Input::Impulse { value, .. } => {
-                    self.set_field(edict, SysField::Impulse.slot(), Slot::from_f32(value));
+                    self.set_system_field(edict, SysField::Impulse, Slot::from_f32(value));
                 }
                 Input::VAngle { values, .. } => {
-                    let base = SysField::VAngle.slot();
-                    self.set_field(edict, base, Slot::from_f32(values[0]));
-                    self.set_field(edict, base.saturating_add(1), Slot::from_f32(values[1]));
-                    self.set_field(edict, base.saturating_add(2), Slot::from_f32(values[2]));
+                    if let Some(base) = self.system_field_slot(SysField::VAngle) {
+                        self.set_field(edict, base, Slot::from_f32(values[0]));
+                        self.set_field(edict, base.saturating_add(1), Slot::from_f32(values[1]));
+                        self.set_field(edict, base.saturating_add(2), Slot::from_f32(values[2]));
+                    }
                 }
             }
         }
@@ -178,10 +179,10 @@ impl Host<'_> {
             // writes absmin and absmax (EDICT-12.2), which is not a no-op even without
             // movement, so the oracle's settle-frame links show in its trace.
             let maxclients = self.machine.edicts().maxclients();
-            if self.global_slot(SysGlobal::ForceRetouch.ofs()).as_f32() != 0.0 {
+            if self.system_global(SysGlobal::ForceRetouch).as_f32() != 0.0 {
                 self.link_edict(i);
             }
-            let movetype = ftoi(self.field(i, SysField::Movetype.slot()).as_f32());
+            let movetype = ftoi(self.system_field(i, SysField::Movetype).as_f32());
             if i >= 1 && i <= maxclients {
                 self.physics_client(progs, i)?;
             } else if movetype == MOVETYPE_PUSH {
@@ -205,7 +206,7 @@ impl Host<'_> {
 
         // DIFF-5.3: after the last edict, when force_retouch is not 0 it is decreased by 1 in
         // f32; id's SV_Physics does this right before advancing the clock.
-        let retouch = self.global_slot(SysGlobal::ForceRetouch.ofs()).as_f32();
+        let retouch = self.system_global(SysGlobal::ForceRetouch).as_f32();
         if retouch != 0.0 {
             self.set_global(SysGlobal::ForceRetouch, Slot::from_f32(retouch - 1.0));
         }
@@ -227,15 +228,19 @@ impl Host<'_> {
         let origin = self.field_vector(edict, SysField::Origin);
         let mins = self.field_vector(edict, SysField::Mins);
         let maxs = self.field_vector(edict, SysField::Maxs);
-        let flags = ftoi(self.field(edict, SysField::Flags.slot()).as_f32());
+        let flags = ftoi(self.system_field(edict, SysField::Flags).as_f32());
         // EDICT-12.2: FL_ITEM (256) widens by 15 on x and y and 0 on z; else by 1 on each axis.
         let widen = if flags & FL_ITEM != 0 {
             [15.0_f32, 15.0, 0.0]
         } else {
             [1.0, 1.0, 1.0]
         };
-        let base_absmin = SysField::Absmin.slot();
-        let base_absmax = SysField::Absmax.slot();
+        let (Some(base_absmin), Some(base_absmax)) = (
+            self.system_field_slot(SysField::Absmin),
+            self.system_field_slot(SysField::Absmax),
+        ) else {
+            return;
+        };
         for axis in 0..3 {
             let o = origin.get(axis).copied().unwrap_or(0.0);
             let mn = mins.get(axis).copied().unwrap_or(0.0);
@@ -256,7 +261,9 @@ impl Host<'_> {
 
     /// The three `f32` components of a vector field of `edict`, from its base slot.
     fn field_vector(&self, edict: usize, field: SysField) -> [f32; 3] {
-        let base = field.slot();
+        let Some(base) = self.system_field_slot(field) else {
+            return [0.0; 3];
+        };
         [0, 1, 2].map(|axis| self.field(edict, base.saturating_add(axis)).as_f32())
     }
 
@@ -280,7 +287,7 @@ impl Host<'_> {
 
         // DIFF-5.4: think by the movetype; 0/3/5/8 end the turn if the edict is then free,
         // 6/10 go on; any other value is the fatal SV_Physics_client error.
-        let movetype = ftoi(self.field(edict, SysField::Movetype.slot()).as_f32());
+        let movetype = ftoi(self.system_field(edict, SysField::Movetype).as_f32());
         match movetype {
             MOVETYPE_NONE | MOVETYPE_WALK | MOVETYPE_FLY | MOVETYPE_NOCLIP => {
                 self.run_think(progs, edict, self.scenario.frametime)?;
@@ -310,7 +317,7 @@ impl Host<'_> {
 
     /// DIFF-5.6: thinking, id's `SV_RunThink` (EDICT-10.3).
     fn run_think(&mut self, progs: &Progs<'_>, edict: usize, t: f64) -> Result<(), RunError> {
-        let nextthink = self.field(edict, SysField::Nextthink.slot()).as_f32();
+        let nextthink = self.system_field(edict, SysField::Nextthink).as_f32();
         let clock = self.builtins.engine().clock;
         // DIFF-5.6: runs when nextthink > 0 and <= clock + t (in double).
         if !(nextthink > 0.0 && f64::from(nextthink) <= clock + t) {
@@ -329,18 +336,18 @@ impl Host<'_> {
         };
         self.set_global(SysGlobal::Time, Slot::from_f32(time));
         // nextthink = 0, self = the edict, other = the world, run think.
-        self.set_field(edict, SysField::Nextthink.slot(), Slot::from_f32(0.0));
+        self.set_system_field(edict, SysField::Nextthink, Slot::from_f32(0.0));
         self.set_self(edict);
         self.set_other(0);
-        let think = self.field(edict, SysField::Think.slot()).as_i32();
+        let think = self.system_field(edict, SysField::Think).as_i32();
         self.run_function(progs, think)
     }
 
     /// DIFF-5.5: a `MOVETYPE_PUSH` edict's turn, id's `SV_Physics_Pusher` with the zero-velocity
     /// branch of `SV_PushMove`; nothing moves.
     fn physics_pusher(&mut self, progs: &Progs<'_>, edict: usize, t: f64) -> Result<(), RunError> {
-        let ltime = self.field(edict, SysField::Ltime.slot()).as_f32();
-        let thinktime = self.field(edict, SysField::Nextthink.slot()).as_f32();
+        let ltime = self.system_field(edict, SysField::Ltime).as_f32();
+        let thinktime = self.system_field(edict, SysField::Nextthink).as_f32();
         let old_ltime = ltime;
         // movetime: if thinktime < ltime + t (in double), thinktime - ltime (0 if negative),
         // else (f32)t.
@@ -358,7 +365,7 @@ impl Host<'_> {
         let mut new_ltime = ltime;
         if movetime != 0.0 {
             new_ltime = ltime + movetime;
-            self.set_field(edict, SysField::Ltime.slot(), Slot::from_f32(new_ltime));
+            self.set_system_field(edict, SysField::Ltime, Slot::from_f32(new_ltime));
         }
         // DIFF-5.5: if thinktime > old_ltime and <= ltime, think with time = (f32)clock,
         // self = the edict, other = the world.
@@ -370,10 +377,10 @@ impl Host<'_> {
             )]
             let time = clock as f32;
             self.set_global(SysGlobal::Time, Slot::from_f32(time));
-            self.set_field(edict, SysField::Nextthink.slot(), Slot::from_f32(0.0));
+            self.set_system_field(edict, SysField::Nextthink, Slot::from_f32(0.0));
             self.set_self(edict);
             self.set_other(0);
-            let think = self.field(edict, SysField::Think.slot()).as_i32();
+            let think = self.system_field(edict, SysField::Think).as_i32();
             self.run_function(progs, think)?;
         }
         Ok(())
@@ -382,7 +389,9 @@ impl Host<'_> {
     /// DIFF-5.1: clear `EF_MUZZLEFLASH` in `effects` on edicts 1 to num_edicts - 1.
     fn clear_muzzle_flashes(&mut self) {
         let num = self.machine.edicts().num_edicts();
-        let effects_slot = SysField::Effects.slot();
+        let Some(effects_slot) = self.system_field_slot(SysField::Effects) else {
+            return;
+        };
         for edict in 1..num {
             let effects = ftoi(self.field(edict, effects_slot).as_f32());
             let cleared = effects & !EF_MUZZLEFLASH;

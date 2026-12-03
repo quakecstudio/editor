@@ -773,6 +773,13 @@ up. Implemented by `qs-differential` (`calls` module, `compiler-diff` binary) an
   `target/compiler-diff/<id>/summary.md`: the codebase, the oracle's progs and ours, the
   divergences, the statements executed, and whether it passes; the nightly differential workflow
   publishes each job's table as the run's summary.
+- **DIFF-12.31** `compiler-diff --game quakeworld` reads both progs as QuakeWorld's
+  (`qwprogs.dat`, QW-1.5) and runs them in the QuakeWorld world: the progs' CRC is checked
+  against QuakeWorld's, and the system globals and fields the harness reads and sets are
+  QuakeWorld's slots, the fields QuakeWorld lacks (`v_angle`'s Quake slot, `absmin`, `absmax`,
+  `effects` among them) skipped. `--gamedir <dir>` sets the serverinfo key `*gamedir` to `dir`
+  as QuakeWorld's `gamedir` command does (QW-15.3), for a mod such as Team Fortress that refuses
+  to run without it. With no `--game` both are Quake's and nothing else changes.
 - **DIFF-12.18** `cargo xtask compiler-diff --full` also compares the corpus mods the pinned
   FTEQCC compiles with `-Tid` (COMP-8): Copper, Arcane Dimensions, librequake, crmod7, QC
   Conduit and SWAB, each compiled with the flags of DIFF-12.30 in a copy of its directory, and
