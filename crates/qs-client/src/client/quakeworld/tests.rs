@@ -262,6 +262,32 @@ fn the_lists_come_in_parts_and_end_in_prespawn() {
     assert_eq!(client.entities()[0].model, 1);
 }
 
+// spec QW-15.10: the stuffed strings of one packet run as one text once it is read, so a
+// command stuffed in pieces runs whole; a packet's unfinished last line still runs
+#[test]
+fn a_packets_stuffed_text_runs_as_one() {
+    let mut client = signed_on();
+    let packet = Msg::default()
+        .byte(SVC_STUFFTEXT)
+        .string("color ")
+        .byte(SVC_STUFFTEXT)
+        .string("13")
+        .byte(SVC_STUFFTEXT)
+        .string("\ncmd say")
+        .byte(SVC_STUFFTEXT)
+        .string(" hi\nskin");
+    let events = read(&mut client, 0.0, packet).unwrap();
+    let stuffed: Vec<&[u8]> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::StuffText(text) => Some(text.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stuffed, [&b"color 13\n"[..], b"skin\n"]);
+    assert_eq!(commands(&events), ["say hi"]);
+}
+
 // spec QW-14.2: a stuffed `cmd` line goes to the server without its first word, a full
 // serverinfo replaces the client's, `changing` waits for the next serverdata and `reconnect`
 // then asks for it; any other line is the host's

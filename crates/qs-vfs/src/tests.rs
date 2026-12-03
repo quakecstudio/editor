@@ -13,8 +13,8 @@ use qs_wad::WadError;
 
 use crate::fixtures::{MemFs, pak, pak_with_extra, pop_lmp, unmodified_pak, wad, zip};
 use crate::{
-    Element, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef, Location, Registration,
-    Vfs, VfsError,
+    Element, FS_GAMENAME, FS_POP_PATH, FS_POP_SIZE, FS_POP_TABLE, FileRef, Location, QW_GAMENAME,
+    Registration, Vfs, VfsError, is_single_filename,
 };
 
 /// No command-line arguments.
@@ -971,4 +971,64 @@ fn the_registered_setting_follows_the_game() {
     assert_eq!(Registration::Registered.cvar(), "1");
     assert_eq!(Registration::Shareware.cvar(), "0");
     assert_eq!(Registration::default(), Registration::Shareware);
+}
+
+/// The spec tree with a `qw` directory and its pack, and a `fortress` game directory.
+fn quake_world_tree(base: &str) -> MemFs {
+    let at = |path: &str| format!("{base}/{path}");
+    spec_tree(base)
+        .file(&at("qw/pak0.pak"), &pak(&[("a.txt", "qw-pak0")]))
+        .file(&at("qw/b.txt"), b"qw-loose-b")
+        .file(&at("fortress/a.txt"), b"fortress-loose")
+}
+
+// spec QW-15.1: QuakeWorld's search path is `id1` then `qw` under the base directory, each with
+// its packs, a later one searched first; `-basedir` names the base and `-game` is not read
+#[test]
+fn quake_world_searches_qw_after_id1() {
+    let vfs = Vfs::quake_world(quake_world_tree("."), NO_ARGS, ".", None).unwrap();
+    assert_eq!(
+        path_names(&vfs),
+        [
+            "./qw/pak0.pak",
+            "./qw",
+            "./id1/pak1.pak",
+            "./id1/pak0.pak",
+            "./id1"
+        ]
+    );
+    assert_eq!(lookup(&vfs, "a.txt").as_deref(), Some("qw-pak0"));
+    assert_eq!(lookup(&vfs, "b.txt").as_deref(), Some("qw-loose-b"));
+    assert_eq!(QW_GAMENAME, "qw");
+
+    let game = Vfs::quake_world(quake_world_tree("."), &["-game", "fortress"], ".", None).unwrap();
+    assert_eq!(path_names(&game), path_names(&vfs));
+
+    let based = Vfs::quake_world(quake_world_tree("/q"), &["-basedir", "/q"], ".", None).unwrap();
+    assert_eq!(path_names(&based).first(), Some(&"/q/qw/pak0.pak"));
+    // `if (i && i < com_argc-1)`: a `-basedir` with nothing after it is not read.
+    let last = Vfs::quake_world(quake_world_tree("."), &["-basedir"], ".", None).unwrap();
+    assert_eq!(path_names(&last), path_names(&vfs));
+}
+
+// spec QW-15.2: `COM_Gamedir` adds a single file name's directory after `id1` and `qw`, and
+// leaves the base path for `id1`, `qw` or a name that is a path
+#[test]
+fn quake_world_gamedir_adds_one_directory() {
+    let base = Vfs::quake_world(quake_world_tree("."), NO_ARGS, ".", None).unwrap();
+    let fortress = Vfs::quake_world(quake_world_tree("."), NO_ARGS, ".", Some("fortress")).unwrap();
+    assert_eq!(path_names(&fortress).first(), Some(&"./fortress"));
+    assert_eq!(&path_names(&fortress)[1..], path_names(&base).as_slice());
+    assert_eq!(
+        lookup(&fortress, "a.txt").as_deref(),
+        Some("fortress-loose")
+    );
+    for dir in ["id1", "qw", "../up", "a/b", "a\\b", "c:d"] {
+        let vfs = Vfs::quake_world(quake_world_tree("."), NO_ARGS, ".", Some(dir)).unwrap();
+        assert_eq!(path_names(&vfs), path_names(&base), "{dir}");
+    }
+    assert!(is_single_filename("fortress"));
+    for dir in ["..", "a/b", "a\\b", "c:d"] {
+        assert!(!is_single_filename(dir), "{dir}");
+    }
 }

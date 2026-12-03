@@ -280,3 +280,28 @@ fn each_mission_pack_plays_its_own_cd() {
     assert_eq!(sheet(&["-game", "hipnotic", "-game", "mymod"]), "gamea.cue");
     assert_eq!(sheet(&["-rogue", "-hipnotic"]), "gamea.cue");
 }
+
+// spec QW-15.8: a new QuakeWorld host started with `-game` runs `gamedir` with the last one
+// before the first level; a Quake host, or one with no `-game`, runs nothing
+#[test]
+fn a_quake_world_host_runs_gamedir_for_its_game() {
+    let mut startup = b"exec x.cfg\n".to_vec();
+    let world = args(&[
+        "--definition",
+        "quakeworld",
+        "-game",
+        "ctf",
+        "-game",
+        "fortress",
+    ]);
+    assert_eq!(
+        world.quake_world_gamedir(None, &mut startup).as_deref(),
+        Some("fortress")
+    );
+    assert_eq!(startup, b"exec x.cfg\ngamedir \"fortress\"\n");
+    for words in [&["-game", "fortress"][..], &["--definition", "quakeworld"]] {
+        let mut startup = Vec::new();
+        assert_eq!(args(words).quake_world_gamedir(None, &mut startup), None);
+        assert!(startup.is_empty(), "{words:?}");
+    }
+}

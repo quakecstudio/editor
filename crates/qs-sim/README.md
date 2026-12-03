@@ -19,7 +19,12 @@ server runs them. Collision, monster movement, physics and the player all follow
   project's design. BALANCE-1.1 of [`balance.md`](../../docs/spec/balance.md): what each map
   entity's spawn function added to `total_monsters` and `total_secrets` (`World::map_counts`).
   BOT-1 of [`bots.md`](../../docs/spec/bots.md): the slots of the bots the host drives and the
-  console's `addbot` and `removebot`, this project's design.
+  console's `addbot` and `removebot`, this project's design, and BOT-1.8's console of a bot,
+  which runs what the server stuffs into it. QW-15 of
+  [`quakeworld.md`](../../docs/spec/quakeworld.md): QuakeWorld's `gamedir`, `sv_gamedir`,
+  `serverinfo`, `localinfo` and `user` on the server's console, the client's userinfo settings
+  and `color` on a local player's, and stuffed text run in the player's console
+  (`World::stuff_text`).
 - **Ported from:** id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`:
   `WinQuake/world.c`, `sv_move.c`, `sv_phys.c`, `sv_user.c`, `sv_main.c` (`SV_SpawnServer`
   and the message writers) and `host_cmd.c` (the signon commands, `Host_Changelevel_f`, `Host_Savegame_f`, `Host_Loadgame_f`), `cmd.c` (the command buffer, aliases and `Cmd_ForwardToServer`), `cvar.c` (`Cvar_Command`), with parts of

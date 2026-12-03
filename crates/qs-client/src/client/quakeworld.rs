@@ -466,7 +466,7 @@ impl Client {
                 }
                 SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
                 // `Cbuf_AddText (s);`: the packet's stuffed text runs as one buffer once it
-                // is read, so a command stuffed in pieces runs whole (QW-14.2).
+                // is read, so a command stuffed in pieces runs whole (QW-15.10).
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => self.parse_damage(&mut r),
                 SVC_SERVERDATA => self.parse_serverdata(&mut r, events)?,

@@ -329,10 +329,10 @@ impl World {
     }
 
     /// `Cbuf_AddText` of what local client `id` was sent in an `svc_stufftext` (QW-15.10):
-    /// added to its own console's buffer, the host's for the first, which runs it at the start
-    /// of the next frame.
+    /// added to its own console's buffer, the host's for the first unless a bot the host drives
+    /// is in its slot (BOT-1.8), which runs it at the start of the next frame.
     pub fn stuff_text(&mut self, id: ClientId, text: &[u8]) {
-        if id == ClientId::FIRST {
+        if id == ClientId::FIRST && self.slot_kind(id) != Some(SlotKind::HostBot) {
             self.builtins
                 .mock
                 .engine_mut()

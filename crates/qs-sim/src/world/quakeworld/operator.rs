@@ -45,17 +45,20 @@ pub(crate) const USERINFO_SETTINGS: [&str; 10] = [
     "msg",
 ];
 
-/// QuakeWorld's game directory as the server's console sets it (QW-15.2, QW-15.3): `com_basedir`,
-/// and `gamedirfile`, the name `COM_Gamedir` last took, with the directory `com_gamedir` names.
+/// QuakeWorld's game directory as the server's console sets it (QW-15.2, QW-15.3): `com_basedir`;
+/// `gamedirfile`, the name `COM_Gamedir` last took; `com_gamedir`'s directory under the base,
+/// which `gamedir` prints; and the directory the search path has after `id1` and `qw`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GameDir {
     /// `com_basedir`, the host's base directory.
     pub(crate) basedir: String,
     /// `gamedirfile`, which `COM_Gamedir` compares a new name with.
     file: String,
-    /// The last directory `com_gamedir` was set to under the base: `qw`, or the last name
-    /// other than `id1` and `qw` `COM_Gamedir` took.
-    added: String,
+    /// `com_gamedir`'s directory under the base: `qw`, or the last name other than `id1` and
+    /// `qw` `COM_Gamedir` took, which a later `id1` or `qw` leaves as it is.
+    shown: String,
+    /// The directory the search path has after `id1` and `qw`, `None` for neither.
+    added: Option<String>,
 }
 
 impl Default for GameDir {
@@ -64,7 +67,8 @@ impl Default for GameDir {
         Self {
             basedir: String::new(),
             file: QW_GAMENAME.to_owned(),
-            added: QW_GAMENAME.to_owned(),
+            shown: QW_GAMENAME.to_owned(),
+            added: None,
         }
     }
 }
@@ -77,29 +81,34 @@ impl GameDir {
 
     /// `com_gamedir`, which `gamedir` prints: the base directory and the directory under it.
     fn path(&self) -> String {
-        format!("{}/{}", self.basedir, self.added)
+        format!("{}/{}", self.basedir, self.shown)
     }
 
-    /// The game directory `COM_Gamedir` last added, which the host adds to the next level's
-    /// search path after `id1` and `qw`; `None` while it is QuakeWorld's own (QW-15.2).
+    /// The game directory the host adds to the next level's search path after `id1` and `qw`;
+    /// `None` when there is none (QW-15.2).
     pub(crate) fn added(&self) -> Option<&str> {
-        (self.added != QW_GAMENAME).then_some(self.added.as_str())
+        self.added.as_deref()
     }
 
-    /// `COM_Gamedir (dir)` for a single file name: nothing for the name already in use; the
-    /// name kept, and for any but `id1` and `qw` its directory added (QW-15.2).
+    /// `COM_Gamedir (dir)` for a single file name: nothing for the name already in use; else
+    /// the name kept and the search path back to `id1` and `qw`, then for any name but `id1`
+    /// and `qw` its directory added and `com_gamedir` set to it (QW-15.2).
     fn com_gamedir(&mut self, dir: &str) {
         if self.file == dir {
             return;
         }
         dir.clone_into(&mut self.file);
+        self.added = None;
         if dir == qs_vfs::FS_GAMENAME || dir == QW_GAMENAME {
-            QW_GAMENAME.clone_into(&mut self.added);
-        } else {
-            dir.clone_into(&mut self.added);
+            return;
         }
+        dir.clone_into(&mut self.shown);
+        self.added = Some(dir.to_owned());
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl World {
     /// Runs `words` as QuakeWorld's operator command `name` when it is one of QW-15's; false
