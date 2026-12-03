@@ -18,7 +18,7 @@ use qc_vm::convert::double_to_float;
 use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::connection::Msg;
-use crate::clients::{ClientId, ClientSlot, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role};
+use crate::clients::{ClientId, ClientSlot, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind};
 use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
@@ -171,7 +171,9 @@ impl World {
                 }
                 // The client reads the packet after the frame (QW-13.9), and what it reads is
                 // its client's to parse (QW-14.1).
-                if let Some(read) = link.client.process(&packet).map(<[u8]>::to_vec) {
+                let read = link.client.process(&packet).map(<[u8]>::to_vec);
+                // A bot the host drives has no client to read what it is sent.
+                if let Some(read) = read.filter(|_| slot.kind != SlotKind::HostBot) {
                     slot.outbox.push(read);
                 }
             }
@@ -188,10 +190,64 @@ impl World {
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<bool, WorldError> {
-        self.get_challenge();
         let words = tokenize(id.connect_line().as_bytes());
         let sent = words.argv.get(1).cloned().unwrap_or_default();
-        self.connect_quakeworld(progs, id, &sent)?;
+        self.connect_with_userinfo(progs, id, &sent)
+    }
+
+    /// A bot the host drives brought into slot `id` as a local client is (BOT-1.2, QW-14.1):
+    /// connected with its name and colours in the userinfo, then every signon command its
+    /// client would send as the server answers, in its first packet: the lists, `prespawn`
+    /// with the map's `checksum2`, `spawn` and `begin`. Its packets are read by no client.
+    /// False when the server refused it.
+    pub(super) fn bring_in_bot_quakeworld(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        name: &[u8],
+        (top, bottom): (i32, i32),
+    ) -> Result<bool, WorldError> {
+        let mut userinfo = b"\\name\\".to_vec();
+        userinfo.extend_from_slice(name);
+        userinfo.extend_from_slice(
+            format!("\\topcolor\\{top}\\bottomcolor\\{bottom}\\rate\\2500\\msg\\1\\noaim\\0")
+                .as_bytes(),
+        );
+        if !self.connect_with_userinfo(progs, id, &userinfo)? {
+            return Ok(false);
+        }
+        if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
+            slot.kind = SlotKind::HostBot;
+        }
+        let spawncount = self.builtins.quakeworld.spawncount;
+        let check = self
+            .builtins
+            .quakeworld
+            .map_checksums
+            .checksum2
+            .cast_signed();
+        for text in [
+            format!("soundlist {spawncount} 0"),
+            format!("modellist {spawncount} 0"),
+            format!("prespawn {spawncount} 0 {check}"),
+            format!("spawn {spawncount} 0"),
+            format!("begin {spawncount}"),
+        ] {
+            self.client_command(id, &text);
+        }
+        Ok(true)
+    }
+
+    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.1), and `new`
+    /// written once it is; false when the server refused it.
+    fn connect_with_userinfo(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        userinfo: &[u8],
+    ) -> Result<bool, WorldError> {
+        self.get_challenge();
+        self.connect_quakeworld(progs, id, userinfo)?;
         self.sync_ping(id);
         let connected = self
             .builtins

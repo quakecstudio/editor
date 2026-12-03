@@ -10,6 +10,9 @@ use qs_render::Look;
 use qs_sim::protocol::ProtocolVersion;
 use qs_sim::{BotSkill, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MaxPlayers};
 
+/// QuakeWorld's server's `maxclients` by default.
+const QW_MAXCLIENTS: i32 = 8;
+
 /// The engine-style options, each written with one dash as the engines and ADR-0008 write
 /// them; clap reads them with two.
 const ENGINE_OPTIONS: [&str; 8] = [
@@ -296,9 +299,15 @@ impl Args {
     }
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or
-    /// fewer than 1, else one.
+    /// fewer than 1, else one; with `--quakeworld` and no `-listen`, QuakeWorld's server's
+    /// `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.1).
     pub fn maxplayers(&self) -> MaxPlayers {
-        self.listen.map_or(MaxPlayers::SINGLE, |n| {
+        let unset = if self.quakeworld {
+            MaxPlayers::new(QW_MAXCLIENTS)
+        } else {
+            MaxPlayers::SINGLE
+        };
+        self.listen.map_or(unset, |n| {
             MaxPlayers::new(if n < 1 { LISTEN_SLOTS } else { n })
         })
     }

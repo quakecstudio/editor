@@ -13,7 +13,7 @@ use qs_bsp::{Bsp, BspLoader};
 use qs_client::{Client, Event, MissionPacks, ModelInfo, Models, Random, Stage};
 use qs_sim::{ClientId, QcValue, World};
 
-use super::server::{TIC, compiled, quake_world, read, settled, source};
+use super::server::{TIC, compiled, quake_world, read, settled, source, two_players};
 use crate::play_from_here::map;
 
 /// Models that are all there, each a brush model: the test reads no install.
@@ -104,4 +104,34 @@ fn a_client_signs_on_and_is_placed() {
             "{placed:?} against {origin:?}"
         );
     }
+}
+
+// spec QW-14.1: a bot the host drives connects as a local client does, with its name and
+// colours, and its signon commands bring it into the game over the next frame
+#[test]
+fn a_bot_signs_on_as_a_local_client() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "",
+        ".float gravity, maxspeed;\n\
+         void() info_player_start = {};\n\
+         void() PutClientInServer = { setorigin(self, '-200 0 24'); };",
+    ));
+    let progs = read(&bytes);
+    let mut world = two_players(&progs, &bsp);
+    let bot = world
+        .add_bot(&progs, qs_sim::BotSkill::from_setting(1.0), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(world.host_bots(), [bot]);
+    for _ in 0..10 {
+        world.frame(&progs, TIC).unwrap();
+    }
+    assert!(world.is_spawned(bot));
+    assert_eq!(world.client_name(bot), Some(b"Ash".to_vec()));
+    assert!(
+        world.take_messages(bot).packets.is_empty(),
+        "no client reads them"
+    );
 }

@@ -103,7 +103,7 @@ pub(super) fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
 }
 
 /// A QuakeWorld world of `progs` on `bsp` with two client slots, loaded and settled.
-fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+pub(super) fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     let mut world = World::load(
         progs,
         "room",

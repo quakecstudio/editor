@@ -1088,7 +1088,12 @@ where this section is silent.
 
 - **QW-14.1** Not id's, as a local client is not: a local player connects to its slot as the
   oracle's client does, with the userinfo `\name\<player>\topcolor\0\bottomcolor\0\rate\2500\msg\1\noaim\0`,
-  after `getchallenge`, and asks for the level with `new`. `CL_ParseServerMessage` reads each
+  after `getchallenge`, and asks for the level with `new`. A bot the host drives (BOT-1.2)
+  connects the same way with its name and colours in the userinfo, and sends every signon
+  command in its first packet: `soundlist` and `modellist` from 0, `prespawn` with the map's
+  `checksum2`, `spawn` and `begin`; no client reads what it is sent. With no `-listen`, the
+  host's server has QuakeWorld's 8 slots, `cvar_t maxclients = {"maxclients","8", false,
+  true};`. `CL_ParseServerMessage` reads each
   message of a packet to its end: `default: Host_EndGame ("CL_ParseServerMessage: Illegible
   server message");` for a byte that names none, and a read past the end ends the connection.
   What only serves a remote connection is not needed: the client asks for no download, so
