@@ -93,6 +93,8 @@ pub enum SpawnError {
         /// The number `atoi` gave.
         number: i32,
     },
+    /// QuakeWorld's `SV_FlushSignon` moved past its seventh signon buffer (QW-3.10).
+    SignonBuffers,
 }
 
 impl core::fmt::Display for SpawnError {
@@ -108,6 +110,7 @@ impl core::fmt::Display for SpawnError {
             Self::ParseError => f.write_str("ED_ParseEdict: parse error"),
             Self::NoFreeEdicts => f.write_str("ED_Alloc: no free edicts"),
             Self::BadEdictNumber { number } => write!(f, "EDICT_NUM: bad number {number}"),
+            Self::SignonBuffers => f.write_str("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1"),
         }
     }
 }
@@ -375,6 +378,14 @@ pub trait SpawnHost {
     ///
     /// Whatever the spawn function raises (DIFF-8.1).
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), qc_vm::RunError>;
+
+    /// After a spawn function of the map: QuakeWorld's `SV_FlushSignon` (QW-3.10), which
+    /// moves on to a new signon buffer once the last is near full; Quake has no such step.
+    ///
+    /// # Errors
+    ///
+    /// [`SpawnError::SignonBuffers`] when QuakeWorld's eight are in use.
+    fn flush_signon(&mut self) -> Result<(), SpawnError>;
 
     /// Frees edict `edict`, id's `ED_Free` (EDICT-7), for an inhibited or classless entity
     /// (EDICT-8.4, EDICT-8.5).
@@ -703,6 +714,7 @@ pub fn load_from_file<H: SpawnHost>(
                     // BALANCE-1.1: the counters around the spawn function.
                     let before = SpawnCounts::now(host);
                     host.spawn(edict, function).map_err(LoadError::Run)?;
+                    host.flush_signon().map_err(LoadError::Spawn)?;
                     (Some(edict), SpawnCounts::now(host).since(before))
                 };
                 spawned.push(LoadedEntity {

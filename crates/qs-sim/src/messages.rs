@@ -20,10 +20,12 @@
 //!
 //! Implements NET-1 to NET-5.
 
-use qc_builtins::mock::Precache;
+use qc_builtins::FatalError;
+use qc_builtins::mock::{MessageDest, Precache};
 use qc_edict::EdictNumber;
+use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
-use qc_vm::{Builtins as _, RunError};
+use qc_vm::{Builtins as _, ErrorKind, RunError};
 use qs_bsp::Bsp;
 
 use crate::builtins::{FL_ONGROUND, SimCall};
@@ -42,6 +44,10 @@ use crate::protocol::{
 use crate::settings::Setting;
 use crate::spawn::c_atof;
 use crate::{HALF, POINT};
+
+/// QuakeWorld's `svc_spawnbaseline`: its byte, the edict's short, four bytes, then three
+/// coordinates of two bytes and three angles of one (QW-3.10).
+const QW_BASELINE_BYTES: usize = 16;
 
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
 pub const NET_MAX_DATAGRAM: usize = 1024;
@@ -395,11 +401,14 @@ pub(crate) struct Vis {
     leafs: Vec<i32>,
     /// Each leaf's PVS row.
     pvs: Vec<Vec<u8>>,
+    /// Each leaf's PHS row, QuakeWorld's alone (`SV_CalcPHS`, QW-13.4).
+    phs: Vec<Vec<u8>>,
     row: usize,
 }
 
 impl Vis {
-    pub(crate) fn new(bsp: &Bsp<'_>) -> Self {
+    /// The map's nodes, leafs and PVS, and for QuakeWorld's server its PHS (QW-13.4).
+    pub(crate) fn new(bsp: &Bsp<'_>, game: qc_progs::Game) -> Self {
         // `fatbytes = (numleafs + 31) >> 3`; a map without visibility sees everything.
         let row = bsp.leafs.len().saturating_add(ROW_ROUND_UP) >> BYTE_SHIFT;
         let pvs = (0..bsp.leafs.len())
@@ -412,13 +421,19 @@ impl Vis {
                 found
             })
             .collect();
-        Self {
+        let mut vis = Self {
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
             planes: bsp.planes.iter().map(|p| (p.normal, p.dist)).collect(),
             leafs: bsp.leafs.iter().map(|l| l.contents).collect(),
             pvs,
+            phs: Vec::new(),
             row,
+        };
+        match game {
+            qc_progs::Game::Quake => {}
+            qc_progs::Game::QuakeWorld => vis.calc_phs(),
         }
+        vis
     }
 
     /// `Mod_PointInLeaf (p, sv.worldmodel)`: the leaf `p` is in, walking to a node's front
@@ -522,14 +537,14 @@ pub(crate) struct ServerMessages {
 }
 
 impl ServerMessages {
-    pub(crate) fn new(bsp: &Bsp<'_>, crc: i32, max: MaxPlayers) -> Self {
+    pub(crate) fn new(bsp: &Bsp<'_>, crc: i32, max: MaxPlayers, game: qc_progs::Game) -> Self {
         Self {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             signon: Message::new(NET_SIGNON_SIZE, Overflow::Fatal),
-            clients: Clients::new(max),
+            clients: Clients::new(max, game),
             baselines: Vec::new(),
-            vis: Vis::new(bsp),
+            vis: Vis::new(bsp, game),
             game: GameKind::Standard,
             crc,
             protocol: Protocol::NETQUAKE,
@@ -693,7 +708,7 @@ impl SimCall<'_, '_, '_> {
     /// (BUILTIN-11.1, NET-7.6).
     pub(crate) fn broadcast_print(&mut self, text: &[u8]) {
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active && client.spawned {
+            if client.is_active() && client.is_spawned() {
                 client.message.write_byte(SVC_PRINT);
                 client.message.write_string(text);
             }
@@ -932,7 +947,7 @@ impl SimCall<'_, '_, '_> {
         let style = float_to_int(self.context.parm_float(PARM0));
         let value = self.string_text(self.context.parm_raw(PARM1));
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active || client.spawned {
+            if client.is_active() || client.is_spawned() {
                 client.message.write_byte(SVC_LIGHTSTYLE);
                 client.message.write_byte(style);
                 client.message.write_string(&value);
@@ -1080,8 +1095,13 @@ impl SimCall<'_, '_, '_> {
             {
                 continue;
             }
-            let client = self.is_client_slot(n);
-            if n > self.maxclients() && self.float(n, "modelindex") == 0.0 {
+            // NET-2.1, QW-7.3: the slots kept for clients, `svs.maxclients` or `MAX_CLIENTS`.
+            let client = self
+                .context
+                .machine_view()
+                .edicts()
+                .is_client(EdictNumber::new(n));
+            if !client && n != 0 && self.float(n, "modelindex") == 0.0 {
                 continue;
             }
             let (colormap, modelindex) = if client {
@@ -1143,6 +1163,9 @@ impl SimCall<'_, '_, '_> {
             if let Some(slot) = baselines.get_mut(n) {
                 *slot = baseline;
             }
+            if self.game() == Game::QuakeWorld {
+                self.quake_world_baseline_signon()?;
+            }
             let signon = &mut self.sim.messages.signon;
             if bits == 0 {
                 signon.write_byte(SVC_SPAWNBASELINE);
@@ -1169,6 +1192,52 @@ impl SimCall<'_, '_, '_> {
         }
         self.sim.messages.baselines = baselines;
         Ok(())
+    }
+
+    /// QuakeWorld's `SV_CreateBaseline` for one edict (QW-3.10): `SV_FlushSignon ();`, then the
+    /// baseline's [`QW_BASELINE_BYTES`] in the signon buffer.
+    fn quake_world_baseline_signon(&mut self) -> Result<(), RunError> {
+        if self
+            .sim
+            .mock
+            .engine_mut()
+            .flush_quake_world_signon()
+            .is_err()
+        {
+            return Err(self.fatal(&FatalError::QuakeWorldSignonBuffers));
+        }
+        self.append_quake_world(MessageDest::Init, QW_BASELINE_BYTES)
+    }
+
+    /// `len` bytes the server writes to QuakeWorld's buffer `dest` (QW-3.10), failing as
+    /// `SZ_GetSpace` does when they do not fit.
+    pub(crate) fn append_quake_world(
+        &mut self,
+        dest: MessageDest,
+        len: usize,
+    ) -> Result<(), RunError> {
+        let appended = self
+            .sim
+            .mock
+            .engine_mut()
+            .append_quake_world_message(dest, len);
+        appended.map_err(|overflow| self.fatal(&overflow.fatal(len)))
+    }
+
+    /// `Cvar_Set (name, value)` through [`MockEngine::cvar_set`] (QW-9.4): whether the setting
+    /// existed, failing as `SZ_GetSpace` does when a serverinfo change does not fit.
+    ///
+    /// [`MockEngine::cvar_set`]: qc_builtins::mock::MockEngine::cvar_set
+    pub(crate) fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, RunError> {
+        let set = self.sim.mock.engine_mut().cvar_set(name, value);
+        set.map_err(|fatal| self.fatal(&fatal))
+    }
+
+    /// The run error of the engine's fatal error `fatal`.
+    fn fatal(&self, fatal: &FatalError) -> RunError {
+        self.context.run_error(ErrorKind::Fatal {
+            message: fatal.to_string(),
+        })
     }
 
     /// `SV_SendServerinfo` (NET-2.2), to client `client`.
@@ -1242,7 +1311,9 @@ impl SimCall<'_, '_, '_> {
         message.write_byte(SVC_SIGNONNUM);
         message.write_byte(1);
         slot.sendsignon = true;
-        slot.spawned = false;
+        if let Some(flags) = slot.quake_mut() {
+            flags.spawned = false;
+        }
     }
 
     /// `Host_PreSpawn_f` (NET-2.3).
@@ -1356,7 +1427,9 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get_mut(client) else {
             return;
         };
-        slot.spawned = true;
+        if let Some(flags) = slot.quake_mut() {
+            flags.spawned = true;
+        }
         slot.sendsignon = false;
         if !slot.message.is_empty() {
             slot.send_message();
@@ -1374,11 +1447,11 @@ impl SimCall<'_, '_, '_> {
             let Some(slot) = self.sim.messages.clients.get(id) else {
                 continue;
             };
-            if !slot.active {
+            if !slot.is_active() {
                 continue;
             }
             // NET-7.3: a bot is sent no datagram.
-            if slot.spawned && slot.kind == SlotKind::Local {
+            if slot.is_spawned() && slot.kind == SlotKind::Local {
                 let datagram = self.client_datagram(id.edict())?;
                 let time = double_to_float(self.clock());
                 if let Some(slot) = self.sim.messages.clients.get_mut(id) {
@@ -1389,7 +1462,7 @@ impl SimCall<'_, '_, '_> {
             let Some(slot) = self.sim.messages.clients.get_mut(id) else {
                 continue;
             };
-            if slot.spawned || slot.sendsignon {
+            if slot.is_spawned() || slot.sendsignon {
                 if slot.message.overflowed() {
                     // `SV_DropClient` and `overflowed = false`: a local client stays, its
                     // message starts over (NET-1.6).
@@ -1434,7 +1507,7 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             for client in clients.iter_mut() {
-                if client.active {
+                if client.is_active() {
                     client.message.write_byte(SVC_UPDATEFRAGS);
                     client.message.write_byte(id.byte());
                     client.message.write_short(frags);
@@ -1446,7 +1519,7 @@ impl SimCall<'_, '_, '_> {
         }
         let reliable = self.sim.messages.reliable_datagram.take();
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active {
+            if client.is_active() {
                 client.message.write_bytes(&reliable);
             }
         }
@@ -1998,6 +2071,9 @@ pub struct ClientMessages {
     /// Each packet: a reliable message or a datagram, oldest first.
     pub packets: Vec<Vec<u8>>,
 }
+
+mod quakeworld;
+pub(crate) use self::quakeworld::{PRINT_HIGH, PrecacheList, Redirect};
 
 #[cfg(test)]
 mod tests;

@@ -16,7 +16,15 @@ use qc_vm::{ErrorKind, RunError};
 
 use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
+use qs_bytes::crc::crc_block;
+
+use qs_bsp::MapChecksums;
+
+use crate::builtins::ModelFiles;
+use crate::messages::Redirect;
+use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
+use crate::world::WorldError;
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
@@ -38,14 +46,55 @@ pub(crate) struct QuakeWorldServer {
     /// `svs.spawncount`, which each level's spawn counts up from 0, and `spawn` and `begin`
     /// name (QW-8.2, QW-8.3).
     pub(crate) spawncount: i32,
+    /// `SV_CheckVars`' `static char *pw, *spw`, the `password` and `spectator_password` it last
+    /// saw, as how many times each had been set (QW-9.4); `None` before its first check.
+    pub(crate) checked_passwords: Option<(Option<u32>, Option<u32>)>,
+    /// pmove.c's globals as the last move left them, which no level clears (QW-10.13,
+    /// QW-11.3).
+    pub(crate) pmove: PmoveGlobals,
+    /// `sv_redirected` and `outputbuf`: the client whose user command is running, whose prints
+    /// it gathers (QW-13.2).
+    pub(crate) redirect: Option<Redirect>,
+    /// Whether `svs.challenges` holds the oracle's clients' address, which a server's first
+    /// `getchallenge` adds and no level clears (QW-8.6).
+    pub(crate) challenge_issued: bool,
+    /// `sv.model_player_checksum` and `sv.eyes_player_checksum`, read when the level spawns.
+    pub(crate) model_checks: ModelChecks,
+    /// `sv.worldmodel->checksum` and `checksum2`, the map's (QW-7.5).
+    pub(crate) map_checksums: MapChecksums,
 }
 
-/// `movevars_t`, the movement settings `SV_SetMoveVars` copies from the settings when the level
-/// spawns (QW-7.3).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MoveVars {
-    /// `movevars.gravity`, `sv_gravity` (QW-6.2).
-    pub(crate) gravity: f32,
+/// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModelChecks {
+    pub(crate) player: u16,
+    pub(crate) eyes: u16,
+}
+
+/// The models `SV_SpawnServer` checks, `sv.model_player_checksum` and
+/// `sv.eyes_player_checksum`'s.
+const CHECKED_MODELS: [&str; 2] = ["progs/player.mdl", "progs/eyes.mdl"];
+
+impl ModelChecks {
+    /// `SV_CheckModel ("progs/player.mdl")` and `"progs/eyes.mdl"`'s, `crc = CRC_Block(buf,
+    /// com_filesize);`, from the game's files.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::MissingModel`] for a model the game does not have: id's `CRC_Block (NULL,
+    /// -1)` reads through the null pointer and the server crashes (QW-13.8).
+    pub(crate) fn read(files: &ModelFiles) -> Result<Self, WorldError> {
+        let check = |name: &'static str| {
+            files(name)
+                .map(|bytes| crc_block(&bytes))
+                .ok_or(WorldError::MissingModel(name))
+        };
+        let [player, eyes] = CHECKED_MODELS;
+        Ok(Self {
+            player: check(player)?,
+            eyes: check(eyes)?,
+        })
+    }
 }
 
 impl QuakeWorldServer {
@@ -62,10 +111,21 @@ impl QuakeWorldServer {
 }
 
 impl SimCall<'_, '_, '_> {
-    /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns.
+    /// `SV_SetMoveVars` (QW-7.3): the movement settings, read once when the level spawns,
+    /// `entgravity` 1.
     pub(crate) fn set_move_vars(&mut self) {
-        let gravity = self.setting(Setting::Gravity);
-        self.sim.quakeworld.movevars = MoveVars { gravity };
+        self.sim.quakeworld.movevars = MoveVars {
+            gravity: self.setting(Setting::Gravity),
+            stopspeed: self.setting(Setting::StopSpeed),
+            maxspeed: self.setting(Setting::MaxSpeed),
+            spectatormaxspeed: self.setting(Setting::SpectatorMaxSpeed),
+            accelerate: self.setting(Setting::Accelerate),
+            airaccelerate: self.setting(Setting::AirAccelerate),
+            wateraccelerate: self.setting(Setting::WaterAccelerate),
+            friction: self.setting(Setting::Friction),
+            waterfriction: self.setting(Setting::WaterFriction),
+            entgravity: 1.0,
+        };
     }
 
     /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
@@ -145,7 +205,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_RunNewmis` (QW-5.5): the entity `newmis` names runs at once, a twentieth of a second,
     /// which stays the frame time for the rest of the frame's entities. Returns the frame time.
-    fn run_newmis(&mut self, frametime: f64) -> Result<f64, RunError> {
+    pub(crate) fn run_newmis(&mut self, frametime: f64) -> Result<f64, RunError> {
         let newmis = self.global("newmis").as_i32();
         if newmis == 0 {
             return Ok(frametime);

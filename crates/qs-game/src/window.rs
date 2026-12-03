@@ -1002,7 +1002,7 @@ impl Viewer {
             match event {
                 MenuEvent::Sound(name) => self.audio.local(name, &mut self.rand),
                 MenuEvent::Set { name, value } => {
-                    self.game.world_mut().set_setting(name, value);
+                    self.game.set_setting(name, value);
                 }
                 MenuEvent::Run(line) => self.run_line(line.as_bytes()),
                 MenuEvent::Unbind(command) => self.bindings.unbind_command(command.as_bytes()),

@@ -11,12 +11,14 @@
 //! The server's client slots, `svs.clients` (NET-7): how many there are, which one a client
 //! is, and what the server keeps for each, `client_t`.
 
+use qc_builtins::userinfo::ClientSlot as InfoSlot;
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
+pub(crate) use self::connection::{Connection, Link, NO_PING, Phase};
 use crate::builtins::{PARM0, SimCall};
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
@@ -24,6 +26,7 @@ use crate::messages::{
     Message, NET_MAX_MSGLEN, Overflow, SVC_DISCONNECT, SVC_UPDATECOLORS, SVC_UPDATEFRAGS,
     SVC_UPDATENAME,
 };
+use crate::pmove::MoveCmd;
 
 /// `MAX_SCOREBOARD` (`WinQuake/quakedef.h`), the most client slots a server has (NET-7.1).
 pub const MAX_SCOREBOARD: usize = 16;
@@ -77,6 +80,12 @@ impl ClientId {
     #[must_use]
     pub const fn slot(self) -> usize {
         self.0
+    }
+
+    /// The slot as the builtins' info strings and engine strings name it.
+    #[must_use]
+    pub(crate) const fn info_slot(self) -> InfoSlot {
+        InfoSlot::new(self.0)
     }
 
     /// The slot's edict, `EDICT_NUM (clientnum + 1)`.
@@ -151,8 +160,8 @@ pub enum SlotKind {
 /// A client slot, `client_t` (NET-1.6, NET-2, NET-7).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ClientSlot {
-    pub(crate) active: bool,
-    pub(crate) spawned: bool,
+    /// Whether a client is in the slot, as each game's server keeps it.
+    lifecycle: Lifecycle,
     pub(crate) sendsignon: bool,
     pub(crate) kind: SlotKind,
     /// `host_client->name`, which `spawn` gives its `netname` (PHYS-10.1): empty for a slot
@@ -187,11 +196,109 @@ pub(crate) struct ClientSlot {
     pub(crate) last_time: f32,
 }
 
+/// Whether a client is in a slot, and what the game's server keeps of it there.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Lifecycle {
+    /// Quake's `client_t`'s two flags (NET-7.2), which id's code sets apart: a drop clears
+    /// `active` and leaves `spawned`, which `lightstyle` reads (`active || spawned`).
+    Quake(QuakeFlags),
+    /// QuakeWorld's `client_t`, whose `state` is a [`Connection`] (QW-12.1).
+    QuakeWorld(Box<QuakeWorldClient>),
+}
+
+/// Quake's `client_t` `active` and `spawned` (NET-7.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QuakeFlags {
+    pub(crate) active: bool,
+    pub(crate) spawned: bool,
+}
+
+/// Whether a QuakeWorld client plays or watches, `client_t`'s `spectator`, fixed when it
+/// connects (QW-9.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// A player.
+    #[default]
+    Player,
+    /// A spectator, who connected with a `spectator` key in its userinfo.
+    Spectator,
+}
+
+/// What QuakeWorld's `client_t` keeps (QW-9.5, QW-12).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct QuakeWorldClient {
+    /// `state` and, for a slot in use, the link with its client (QW-12.1).
+    pub(crate) connection: Connection,
+    pub(crate) role: Role,
+    /// `lastnametime` and `lastnamecount`, the name-change flood check.
+    pub(crate) last_name_time: f64,
+    pub(crate) last_name_count: i32,
+    /// `messagelevel`, the least print level sent to it, the userinfo's `msg`.
+    pub(crate) message_level: i32,
+    /// `oldbuttons`, the buttons its last move left held (QW-10.7).
+    pub(crate) oldbuttons: u8,
+    /// `entgravity` and `maxspeed`, its move's gravity scale and top speed, from its edict's
+    /// `gravity` and `maxspeed` (QW-11.4).
+    pub(crate) entgravity: f32,
+    pub(crate) maxspeed: f32,
+    /// The oracle's client's `movemessages`, the moves it sent since it was sent the server's
+    /// data, counted from its first `soundlist`; `None` before it (QW-11.1).
+    pub(crate) movemessages: Option<u32>,
+    /// `lastcmd`, its last move with no buttons, which the other clients are sent (QW-13.6).
+    pub(crate) lastcmd: MoveCmd,
+    /// `spec_track`, the client a spectator follows, `None` for 0 (QW-13.13).
+    pub(crate) spec_track: Option<ClientId>,
+    /// `download`, `downloadsize` and `downloadcount`: the file being sent to it (QW-13.12).
+    pub(crate) download: Option<Download>,
+    /// `lockedtill`, `whensaid` and `whensaidhead`, its chat's flood check (QW-13.11).
+    pub(crate) flood: Flood,
+}
+
+/// A file `download` sends a client (QW-13.12): `downloadsize` and `downloadcount`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Download {
+    pub(crate) size: usize,
+    pub(crate) count: usize,
+}
+
+/// `whensaid`'s entries, `double whensaid[10];`.
+pub(crate) const WHENSAID: usize = 10;
+
+/// A client's chat flood check (QW-13.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Flood {
+    /// `lockedtill`, the `realtime` it may talk again from.
+    pub(crate) locked_till: f64,
+    /// `whensaid`, the `realtime` of its last messages, 0 for none.
+    pub(crate) when_said: [f64; WHENSAID],
+    /// `whensaidhead`, the entry of its last message.
+    pub(crate) head: usize,
+}
+
+impl Default for QuakeWorldClient {
+    fn default() -> Self {
+        Self {
+            connection: Connection::Free,
+            role: Role::Player,
+            last_name_time: 0.0,
+            last_name_count: 0,
+            message_level: 0,
+            oldbuttons: 0,
+            entgravity: 0.0,
+            maxspeed: 0.0,
+            movemessages: None,
+            lastcmd: MoveCmd::default(),
+            spec_track: None,
+            download: None,
+            flood: Flood::default(),
+        }
+    }
+}
+
 impl Default for ClientSlot {
     fn default() -> Self {
         Self {
-            active: false,
-            spawned: false,
+            lifecycle: Lifecycle::Quake(QuakeFlags::default()),
             sendsignon: false,
             kind: SlotKind::Local,
             name: Vec::new(),
@@ -212,6 +319,72 @@ impl Default for ClientSlot {
 }
 
 impl ClientSlot {
+    /// An empty slot of `game`'s server.
+    fn of(game: Game) -> Self {
+        let lifecycle = match game {
+            Game::Quake => Lifecycle::Quake(QuakeFlags::default()),
+            Game::QuakeWorld => Lifecycle::QuakeWorld(Box::default()),
+        };
+        Self {
+            lifecycle,
+            ..Self::default()
+        }
+    }
+
+    /// Quake's `active`; QuakeWorld's `state >= cs_connected`, connected or spawned.
+    pub(crate) fn is_active(&self) -> bool {
+        match &self.lifecycle {
+            Lifecycle::Quake(flags) => flags.active,
+            Lifecycle::QuakeWorld(client) => client.connection.is_active(),
+        }
+    }
+
+    /// Quake's `spawned`; QuakeWorld's `state == cs_spawned`.
+    pub(crate) fn is_spawned(&self) -> bool {
+        match &self.lifecycle {
+            Lifecycle::Quake(flags) => flags.spawned,
+            Lifecycle::QuakeWorld(client) => client.connection.is_spawned(),
+        }
+    }
+
+    /// Quake's `active`; QuakeWorld's `state != cs_free`, a zombie included.
+    pub(crate) fn is_in_use(&self) -> bool {
+        match &self.lifecycle {
+            Lifecycle::Quake(flags) => flags.active,
+            Lifecycle::QuakeWorld(client) => client.connection.is_in_use(),
+        }
+    }
+
+    /// Quake's flags, to change; `None` for a QuakeWorld slot.
+    pub(crate) fn quake_mut(&mut self) -> Option<&mut QuakeFlags> {
+        match &mut self.lifecycle {
+            Lifecycle::Quake(flags) => Some(flags),
+            Lifecycle::QuakeWorld(_) => None,
+        }
+    }
+
+    /// What QuakeWorld's server keeps; `None` for a Quake slot.
+    pub(crate) fn quake_world(&self) -> Option<&QuakeWorldClient> {
+        match &self.lifecycle {
+            Lifecycle::Quake(_) => None,
+            Lifecycle::QuakeWorld(client) => Some(client),
+        }
+    }
+
+    /// What QuakeWorld's server keeps, to change; `None` for a Quake slot.
+    pub(crate) fn quake_world_mut(&mut self) -> Option<&mut QuakeWorldClient> {
+        match &mut self.lifecycle {
+            Lifecycle::Quake(_) => None,
+            Lifecycle::QuakeWorld(client) => Some(client),
+        }
+    }
+
+    /// The link of a QuakeWorld slot in use, to change.
+    pub(crate) fn link_mut(&mut self) -> Option<&mut Link> {
+        self.quake_world_mut()
+            .and_then(|client| client.connection.link_mut())
+    }
+
     /// `SV_SendClientMessages` sending its message (NET-1.6): a local client's becomes a
     /// packet, and a bot's is dropped, as it has no one to send it to (NET-7.3).
     pub(crate) fn send_message(&mut self) {
@@ -271,15 +444,15 @@ pub(crate) struct Clients {
 
 impl Default for Clients {
     fn default() -> Self {
-        Self::new(MaxPlayers::SINGLE)
+        Self::new(MaxPlayers::SINGLE, Game::Quake)
     }
 }
 
 impl Clients {
-    /// `max` empty slots.
-    pub(crate) fn new(max: MaxPlayers) -> Self {
+    /// `max` empty slots of `game`'s server.
+    pub(crate) fn new(max: MaxPlayers, game: Game) -> Self {
         Self {
-            slots: vec![ClientSlot::default(); max.get()],
+            slots: vec![ClientSlot::of(game); max.get()],
         }
     }
 
@@ -315,17 +488,17 @@ impl Clients {
 
     /// Whether slot `id` is active.
     pub(crate) fn is_active(&self, id: ClientId) -> bool {
-        self.get(id).is_some_and(|slot| slot.active)
+        self.get(id).is_some_and(ClientSlot::is_active)
     }
 
     /// Each slot's `active`, as the mock engine keeps them (`clients_active`).
     pub(crate) fn active(&self) -> Vec<bool> {
-        self.slots.iter().map(|slot| slot.active).collect()
+        self.slots.iter().map(ClientSlot::is_active).collect()
     }
 
     /// How many slots are active, `net_activeconnections`.
     pub(crate) fn active_count(&self) -> usize {
-        self.slots.iter().filter(|slot| slot.active).count()
+        self.slots.iter().filter(|slot| slot.is_active()).count()
     }
 
     /// `SV_CheckForNewClients`' choice (NET-7.4): the first slot not active, `None` when
@@ -333,7 +506,7 @@ impl Clients {
     pub(crate) fn free(&self) -> Option<ClientId> {
         self.slots
             .iter()
-            .position(|slot| !slot.active)
+            .position(|slot| !slot.is_active())
             .map(ClientId)
     }
 
@@ -341,7 +514,7 @@ impl Clients {
     pub(crate) fn free_from_last(&self) -> Option<ClientId> {
         self.slots
             .iter()
-            .rposition(|slot| !slot.active)
+            .rposition(|slot| !slot.is_active())
             .map(ClientId)
     }
 }
@@ -369,7 +542,10 @@ impl SimCall<'_, '_, '_> {
         let commands = core::mem::take(&mut slot.commands);
         let saved = slot.spawn_parms;
         *slot = ClientSlot {
-            active: true,
+            lifecycle: Lifecycle::Quake(QuakeFlags {
+                active: true,
+                spawned: false,
+            }),
             kind,
             commands,
             message,
@@ -412,7 +588,9 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get_mut(id) else {
             return self.set_return_entity(0);
         };
-        slot.spawned = true;
+        if let Some(flags) = slot.quake_mut() {
+            flags.spawned = true;
+        }
         let (name, colors) = (slot.name.clone(), slot.colors);
         let name = self.sim.mock.engine_mut().strings.make(name);
         self.clear_client_edict(id, name, colors);
@@ -436,7 +614,7 @@ impl SimCall<'_, '_, '_> {
         let n = self.edict_of(self.context.parm_raw(PARM0));
         let bot = ClientId::of_edict(n)
             .and_then(|id| self.sim.messages.clients.get(id))
-            .is_some_and(|slot| slot.active && slot.kind != SlotKind::Local);
+            .is_some_and(|slot| slot.is_active() && slot.kind != SlotKind::Local);
         if bot {
             return self.set_return(CLIENTTYPE_BOT);
         }
@@ -466,12 +644,12 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get_mut(id) else {
             return Ok(());
         };
-        if !slot.active {
+        if !slot.is_active() {
             return Ok(());
         }
         slot.message.write_byte(SVC_DISCONNECT);
         slot.send_message();
-        if slot.spawned {
+        if slot.is_spawned() {
             let saved = self.global("self");
             let value = self.value_of(id.edict());
             self.set_global("self", Slot::from_i32(value));
@@ -480,7 +658,9 @@ impl SimCall<'_, '_, '_> {
             self.set_global("self", saved);
         }
         if let Some(slot) = self.sim.messages.clients.get_mut(id) {
-            slot.active = false;
+            if let Some(flags) = slot.quake_mut() {
+                flags.active = false;
+            }
             slot.name.clear();
             slot.old_frags = DROPPED_FRAGS;
             // `NET_Close`: what the connection sent and the server has not read goes with it.
@@ -490,7 +670,7 @@ impl SimCall<'_, '_, '_> {
             *active = false;
         }
         for client in self.sim.messages.clients.iter_mut() {
-            if !client.active {
+            if !client.is_active() {
                 continue;
             }
             client.message.write_byte(SVC_UPDATENAME);
@@ -534,5 +714,6 @@ impl SimCall<'_, '_, '_> {
     }
 }
 
+pub(crate) mod connection;
 #[cfg(test)]
 mod tests;

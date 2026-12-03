@@ -90,15 +90,19 @@ impl SignonSchedule {
         Ok(Self { commands })
     }
 
-    /// The commands `client` sends for server frame `frame`, in order; `connect` names the
-    /// client as the oracle's userinfo does (QW-8.1).
+    /// The commands `client` sends for server frame `frame`, in order; `connect` carries the
+    /// userinfo the oracle's client sends, `CL_SendConnectPacket`'s with id's defaults and the
+    /// client's name (QW-8.5, QW-9.5).
     fn at(&self, frame: usize, client: ClientId) -> impl Iterator<Item = String> + '_ {
         self.commands
             .iter()
             .filter(move |(at, who, _)| *at == frame && *who == client)
             .map(move |(_, _, command)| {
                 if command == "connect" {
-                    format!("connect \"{}\"", client.player_name())
+                    format!(
+                        "connect \"\\name\\{}\\topcolor\\0\\bottomcolor\\0\\rate\\2500\\msg\\1\\noaim\\0\"",
+                        client.player_name()
+                    )
                 } else {
                     command.clone()
                 }

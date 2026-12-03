@@ -55,6 +55,27 @@ impl core::fmt::Display for CollisionError {
     }
 }
 
+impl CollisionError {
+    /// The error as QuakeWorld's player move raises it, whose own copies of the hull walks
+    /// name themselves `PM_` (QW-10.2).
+    #[must_use]
+    pub(crate) fn in_player_move(self) -> Self {
+        match self {
+            Self::BadNode(trace::BAD_NODE) => {
+                Self::BadNode("PM_RecursiveHullCheck: bad node number")
+            }
+            Self::BadNode(hull::POINT_BAD_NODE) => {
+                Self::BadNode("PM_HullPointContents: bad node number")
+            }
+            other @ (Self::BadNode(_)
+            | Self::SolidBspWithoutPush
+            | Self::PushWithoutBsp
+            | Self::TriggerInClipList
+            | Self::Touch(_)) => other,
+        }
+    }
+}
+
 impl core::error::Error for CollisionError {}
 
 /// An entity's `solid`.

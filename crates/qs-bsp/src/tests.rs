@@ -1931,3 +1931,68 @@ fn a_planes_distance_is_read_by_its_type() {
         assert!((p.distance([0.0, 7.0, 0.0]) + 10.0).abs() < 1e-5);
     }
 }
+
+/// The `Com_BlockChecksum` of lump `id` of `bsp`.
+fn lump_checksum(bsp: &Bsp<'_>, id: LumpId) -> u32 {
+    let lump = bsp.lumps[id.index()];
+    let start = usize::try_from(lump.fileofs).unwrap();
+    let len = usize::try_from(lump.filelen).unwrap();
+    md4::block_checksum(&bsp.bytes[start..start + len])
+}
+
+// spec QW-7.5: checksum is every lump's but the entities', and checksum2 leaves out the
+// visibility, the leaves and the nodes too
+#[test]
+fn the_map_checksums_leave_out_their_lumps() {
+    let base = BspSpec::default().build();
+    let bsp = Bsp::read(&base, BspLoader::WinQuake).unwrap();
+    let sums = bsp.map_checksums();
+    let all = LumpId::ALL[1..]
+        .iter()
+        .fold(0, |sum, &id| sum ^ lump_checksum(&bsp, id));
+    assert_eq!(sums.checksum, all);
+    let left_out = [LumpId::Visibility, LumpId::Leafs, LumpId::Nodes]
+        .iter()
+        .fold(0, |sum, &id| sum ^ lump_checksum(&bsp, id));
+    assert_eq!(sums.checksum2, all ^ left_out);
+    let entities = BspSpec {
+        entities: b"{\n\"classname\" \"other\"\n}\n\0".to_vec(),
+        ..BspSpec::default()
+    }
+    .build();
+    assert_eq!(
+        Bsp::read(&entities, BspLoader::WinQuake)
+            .unwrap()
+            .map_checksums(),
+        sums,
+        "the entities are not counted"
+    );
+    let mut spec = BspSpec::default();
+    spec.visibility.push(0xff);
+    let seen = spec.build();
+    let seen = Bsp::read(&seen, BspLoader::WinQuake)
+        .unwrap()
+        .map_checksums();
+    assert_ne!(seen.checksum, sums.checksum);
+    assert_eq!(
+        seen.checksum2, sums.checksum2,
+        "nor the visibility in checksum2"
+    );
+    let mut spec = BspSpec::default();
+    spec.lighting.push(0x40);
+    let lit = spec.build();
+    let lit = Bsp::read(&lit, BspLoader::WinQuake)
+        .unwrap()
+        .map_checksums();
+    assert_ne!(lit.checksum, sums.checksum);
+    assert_ne!(lit.checksum2, sums.checksum2);
+}
+
+// spec QW-7.5: a BSP made in memory checksums its empty lumps: fourteen equal sums cancel, and
+// eleven leave one
+#[test]
+fn an_empty_bsp_checksums_its_empty_lumps() {
+    let sums = Bsp::empty(b"").map_checksums();
+    assert_eq!(sums.checksum, 0);
+    assert_eq!(sums.checksum2, md4::block_checksum(b""));
+}

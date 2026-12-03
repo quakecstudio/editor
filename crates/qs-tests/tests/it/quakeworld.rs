@@ -104,13 +104,14 @@ fn quake_world_definitions_compile_to_their_slots() {
 }
 
 /// A machine that has run `run` from `source`, compiled against `game`'s definitions, on a
-/// fresh edict as `self` at time 2: the machine, the edict, `run`'s function number and what the
-/// run returned.
+/// fresh edict as `self` at time 2: the machine, the edict, `run`'s function number, what the
+/// run returned and the builtins after it.
 struct Ran {
     machine: Machine,
     edict: EdictNumber,
     run: i32,
     result: Result<(), RunError>,
+    builtins: MockBuiltins,
 }
 
 fn run_in(game: Game, source: &str) -> Ran {
@@ -153,6 +154,7 @@ fn run_with(game: Game, source: &str, mut builtins: MockBuiltins) -> Ran {
         edict,
         run,
         result,
+        builtins,
     }
 }
 
@@ -408,4 +410,209 @@ fn quake_worlds_sound() {
         full,
     );
     assert_eq!(read.result.unwrap_err().message(), "invalid entity");
+}
+
+// spec QW-3.9: stuffcmd fails for an edict that is not a client, and its text "disconnect"
+// marks the client to be dropped instead of sending it
+#[test]
+fn quake_worlds_stuffcmd_drops_on_disconnect() {
+    let source = |entity: &str, text: &str| {
+        format!(
+            "void(entity e, string s) stuffcmd = #21;\n\
+             entity(entity e) nextent = #47;\n\
+             void() run = {{ stuffcmd({entity}, \"{text}\"); }};\n"
+        )
+    };
+    let qw = |entity: &str, text: &str| run_in(Game::QuakeWorld, &source(entity, text));
+    let world = qw("world", "echo\\n").result.unwrap_err();
+    assert_eq!(world.message(), "Parm 0 not a client");
+    let echo = qw("nextent(world)", "echo\\n");
+    echo.result.unwrap();
+    assert!(echo.builtins.engine().drops.is_empty());
+    let gone = qw("nextent(world)", "disconnect\\n");
+    gone.result.unwrap();
+    assert_eq!(
+        gone.builtins
+            .engine()
+            .drops
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    // Without its newline the text is sent like any other.
+    let plain = qw("nextent(world)", "disconnect");
+    assert!(plain.builtins.engine().drops.is_empty());
+}
+
+// spec QW-3.9: bprint, sprint and centerprint read their text, and the two to a client return
+// for an edict that is not one; changelevel adds "map <s>" once a level
+#[test]
+fn quake_worlds_prints_and_changelevel() {
+    let source = "void(float l, string s) bprint = #23;\n\
+                  void(entity e, float l, string s) sprint = #24;\n\
+                  void(entity e, string s) centerprint = #73;\n\
+                  void(string s) changelevel = #70;\n\
+                  void() run = { bprint(2, \"a\"); sprint(world, 2, \"b\"); sprint(self, 2, \"c\");\n\
+                  centerprint(world, \"d\"); centerprint(self, \"e\");\n\
+                  changelevel(\"e1m2\"); changelevel(\"e1m3\"); };\n";
+    let ran = run_in(Game::QuakeWorld, source);
+    ran.result.unwrap();
+    assert_eq!(ran.builtins.engine().command_buffer, b"map e1m2\n");
+    // Each reads its text whatever the edict, so a bad string fails even for the world, where
+    // Quake's sprint and centerprint return first. 1000000000's bits are no string offset.
+    for call in [
+        "bprint(2, 1000000000)",
+        "sprint(world, 2, 1000000000)",
+        "centerprint(world, 1000000000)",
+    ] {
+        let source = format!(
+            "void(float l, float s) bprint = #23;\n\
+             void(entity e, float l, float s) sprint = #24;\n\
+             void(entity e, float s) centerprint = #73;\n\
+             void() run = {{ {call}; }};\n"
+        );
+        assert!(run_in(Game::QuakeWorld, &source).result.is_err(), "{call}");
+    }
+}
+
+// spec QW-3.10: a destination of exactly 1.0 is msg_entity's client, which must be one; a
+// destination that only truncates to 1 is "Shouldn't be at MSG_ONE"
+#[test]
+fn quake_worlds_msg_one_is_a_float_test() {
+    let source = |entity: &str, dest: &str| {
+        format!(
+            "void(float to, float b) WriteByte = #52;\n\
+             entity(entity e) nextent = #47;\n\
+             void() run = {{ msg_entity = {entity}; WriteByte({dest}, 1); }};\n"
+        )
+    };
+    let qw = |entity: &str, dest: &str| run_in(Game::QuakeWorld, &source(entity, dest)).result;
+    qw("nextent(world)", "1").unwrap();
+    // world, and the test's edict past the 32 client slots
+    for entity in ["world", "self"] {
+        assert_eq!(
+            qw(entity, "1").unwrap_err().message(),
+            "WriteDest: not a client"
+        );
+    }
+    assert_eq!(
+        qw("nextent(world)", "1.5").unwrap_err().message(),
+        "Shouldn't be at MSG_ONE"
+    );
+    assert_eq!(
+        qw("nextent(world)", "5").unwrap_err().message(),
+        "WriteDest: bad destination"
+    );
+}
+
+// spec QW-3.10: MSG_INIT is written only while the map loads, and each destination counts into
+// its own buffer: a write's bytes, a string's with its NUL
+#[test]
+fn quake_worlds_write_destinations() {
+    let source = "void(float to, float b) WriteByte = #52;\n\
+                  void(float to, float b) WriteShort = #54;\n\
+                  void(float to, float b) WriteLong = #55;\n\
+                  void(float to, string s) WriteString = #58;\n\
+                  void(float to, entity e) WriteEntity = #59;\n\
+                  void(float to, float f) WriteCoord = #56;\n\
+                  void() run = { WriteByte(0, 1); WriteShort(2, 1); WriteLong(4, 1);\n\
+                  WriteCoord(4, 1); WriteEntity(4, self);\n\
+                  WriteString(3, \"abc\"); WriteEntity(3, self); };\n";
+    let ran = run_in(Game::QuakeWorld, source);
+    ran.result.unwrap();
+    let buffers = ran.builtins.engine().buffers;
+    assert_eq!(
+        (
+            buffers.unreliable,
+            buffers.reliable,
+            buffers.multicast,
+            buffers.signon
+        ),
+        (1, 2, 8, 6)
+    );
+    let mut loaded = MockBuiltins::default();
+    loaded.engine_mut().server_active = true;
+    let late = run_with(Game::QuakeWorld, source, loaded)
+        .result
+        .unwrap_err();
+    assert_eq!(
+        late.message(),
+        "PF_Write_*: MSG_INIT can only be written in spawn functions"
+    );
+}
+
+// spec QW-3.10: a buffer holds 1450 bytes; the datagram empties to take a write that does not
+// fit and fails only for one longer than itself, and the others fail
+#[test]
+fn quake_worlds_buffers_overflow() {
+    let source = |dest: u32| {
+        format!(
+            "void(float to, string s) WriteString = #58;\n\
+             void() run = {{ WriteString({dest}, \"0123456789\"); }};\n"
+        )
+    };
+    let full = |dest: u32, used: usize| {
+        let mut builtins = MockBuiltins::default();
+        let buffers = &mut builtins.engine_mut().buffers;
+        match dest {
+            0 => buffers.unreliable = used,
+            2 => buffers.reliable = used,
+            _ => buffers.multicast = used,
+        }
+        let ran = run_with(Game::QuakeWorld, &source(dest), builtins);
+        (ran.result, ran.builtins.engine().buffers)
+    };
+    let (fits, buffers) = full(2, 1450 - 11);
+    fits.unwrap();
+    assert_eq!(buffers.reliable, 1450);
+    for dest in [2, 4] {
+        let (over, _) = full(dest, 1450 - 10);
+        assert_eq!(
+            over.unwrap_err().message(),
+            "SZ_GetSpace: overflow without allowoverflow set (1450)"
+        );
+    }
+    let (cleared, buffers) = full(0, 1450 - 10);
+    cleared.unwrap();
+    assert_eq!(buffers.unreliable, 11);
+    let long = format!(
+        "void(float to, string s) WriteString = #58;\n\
+         void() run = {{ WriteString(0, \"{}\"); }};\n",
+        "x".repeat(1450)
+    );
+    let larger = run_in(Game::QuakeWorld, &long).result.unwrap_err();
+    assert_eq!(larger.message(), "SZ_GetSpace: 1451 is > full buffer size");
+}
+
+// spec QW-3.10: multicast fails for a kind past 0 to 5 and otherwise empties the multicast
+// buffer
+#[test]
+fn quake_worlds_multicast() {
+    let source = |to: &str| {
+        format!(
+            "void(float to, float b) WriteByte = #52;\n\
+             void(vector o, float to) multicast = #82;\n\
+             void() run = {{ WriteByte(4, 1); WriteByte(4, 1); multicast('0 0 0', {to}); }};\n"
+        )
+    };
+    for to in ["0", "5", "5.9"] {
+        let ran = run_in(Game::QuakeWorld, &source(to));
+        ran.result.unwrap();
+        assert_eq!(ran.builtins.engine().buffers.multicast, 0, "{to}");
+    }
+    for (to, shown) in [("6", 6), ("-1", -1)] {
+        let error = run_in(Game::QuakeWorld, &source(to)).result.unwrap_err();
+        assert_eq!(error.message(), format!("SV_Multicast: bad to:{shown}"));
+    }
+}
+
+// spec QW-9.6: infokey of an edict past the 32 client slots is "", not a client's address
+#[test]
+fn quake_worlds_infokey_past_the_clients_is_empty() {
+    // The test's edict, `self`, is the first after the client slots, 33.
+    let source = "string(entity e, string k) infokey = #80;\n\
+                  void(string s) error = #10;\n\
+                  void() run = { if (infokey(self, \"ip\") != \"\") error(\"an address\"); };\n";
+    run_in(Game::QuakeWorld, source).result.unwrap();
 }

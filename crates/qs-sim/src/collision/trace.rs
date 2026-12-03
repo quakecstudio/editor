@@ -16,7 +16,7 @@ pub const DIST_EPSILON: f64 = 0.03125;
 /// `frac -= 0.1`, the step a crossing backs up by while it is in solid (WORLD-3.6).
 const BACKUP: f64 = 0.1;
 /// The name of `SV_RecursiveHullCheck`'s error (WORLD-3.2).
-const BAD_NODE: &str = "SV_RecursiveHullCheck: bad node number";
+pub(crate) const BAD_NODE: &str = "SV_RecursiveHullCheck: bad node number";
 
 /// The plane a trace stopped on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

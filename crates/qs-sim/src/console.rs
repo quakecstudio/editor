@@ -30,7 +30,7 @@ use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{CLIENT_SETTINGS, SERVER_SETTINGS};
 use crate::world::LocalConsole;
-use crate::world::{ClientCommand, HostCommand, RawState as _, World};
+use crate::world::{ClientCommand, HostCommand, RawState as _, World, WorldError};
 
 /// `VERSION` (`WinQuake/quakedef.h`), which `version` and `status` print.
 pub(crate) const VERSION: &str = "1.09";
@@ -508,7 +508,7 @@ impl World {
             "path" => self.path(),
             "sv_protocol" => self.sv_protocol(&words),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
-            _ => self.alias_or_setting(&words, &first),
+            _ => self.alias_or_setting(progs, &words, &first),
         }
         Flow::Next
     }
@@ -608,7 +608,7 @@ impl World {
 
     /// An alias (`Cbuf_InsertText` of its text), else a setting (`Cvar_Command`), else
     /// "Unknown command" (PHYS-13.3).
-    fn alias_or_setting(&mut self, words: &Words, first: &[u8]) {
+    fn alias_or_setting(&mut self, progs: &Progs<'_>, words: &Words, first: &[u8]) {
         let name = String::from_utf8_lossy(first).into_owned();
         if let Some((_, value)) = self
             .aliases
@@ -619,7 +619,7 @@ impl World {
             self.insert_text(value.as_bytes());
             return;
         }
-        let cvars = &mut self.builtins.mock.engine_mut().cvars;
+        let cvars = &self.builtins.mock.engine().cvars;
         let Some(text) = cvars.text(&name).map(str::to_owned) else {
             self.print(format!("Unknown command \"{name}\"\n"));
             return;
@@ -628,7 +628,10 @@ impl World {
             None => self.print(format!("\"{name}\" is \"{text}\"\n")),
             Some(value) => {
                 let value = String::from_utf8_lossy(value).into_owned();
-                cvars.set(&name, &value);
+                // QW-9.4: `Cvar_Set`, whose overflow the console reports.
+                if let Err(WorldError::Frame(error)) = self.cvar_set(progs, &name, &value) {
+                    self.print(format!("{}\n", error.message()));
+                }
             }
         }
     }

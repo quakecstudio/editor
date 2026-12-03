@@ -16,7 +16,7 @@ use std::rc::Rc;
 use qc_progs::{Game, Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader};
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
-use qs_sim::{ClientId, LoadOptions, QcValue, World, WorldError};
+use qs_sim::{ClientId, LoadOptions, MaxPlayers, QcValue, UserCmd, World, WorldError};
 
 use super::progs_with;
 use crate::play_from_here::map;
@@ -84,14 +84,35 @@ fn room_with_pushers() -> Vec<u8> {
     room_with(&pushers.to_bytes())
 }
 
+/// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
+/// checks (QW-13.8), and nothing else.
+fn checked_models() -> qs_sim::ModelFiles {
+    Rc::new(|name: &str| {
+        ["progs/player.mdl", "progs/eyes.mdl"]
+            .contains(&name)
+            .then(|| name.as_bytes().to_vec())
+    })
+}
+
 /// A QuakeWorld world of `progs` on `bsp`, loaded and settled.
 fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+    let mut world =
+        World::load(progs, "room", bsp, checked_models(), LoadOptions::default()).unwrap();
+    world.settle(progs).unwrap();
+    world
+}
+
+/// A QuakeWorld world of `progs` on `bsp` with two client slots, loaded and settled.
+fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     let mut world = World::load(
         progs,
         "room",
         bsp,
-        Rc::new(|_: &str| None),
-        LoadOptions::default(),
+        checked_models(),
+        LoadOptions {
+            maxplayers: MaxPlayers::new(2),
+            ..LoadOptions::default()
+        },
     )
     .unwrap();
     world.settle(progs).unwrap();
@@ -282,7 +303,7 @@ fn tossed_entities_fall_by_the_levels_gravity() {
     ));
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
-    assert!(world.set_setting("sv_gravity", 100.0));
+    assert!(world.set_setting(&progs, "sv_gravity", 100.0).unwrap());
     frames(&mut world, &progs, 3);
     let fall = (0.0 - 800.0 * 3.0 * TIC) as f32;
     let g = entity(&global(&world, &progs, "g"));
@@ -313,7 +334,7 @@ fn a_step_mover_lands_hard_by_the_levels_gravity() {
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
     // -100 is below the level's 800 * -0.1, but not below 2000 * -0.1.
-    assert!(world.set_setting("sv_gravity", 2000.0));
+    assert!(world.set_setting(&progs, "sv_gravity", 2000.0).unwrap());
     frames(&mut world, &progs, 3);
     let s = entity(&global(&world, &progs, "s"));
     assert_eq!(float(&field(&world, &progs, s, "flags")), 512.0, "landed");
@@ -529,7 +550,7 @@ fn the_baselines_need_the_players_model() {
         &progs,
         "room",
         &bsp,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions::default(),
     )
     .unwrap();
@@ -593,11 +614,8 @@ fn a_client_signs_on() {
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
     let id = ClientId::new(0).unwrap();
-    let send = |world: &mut World, text: &str| {
-        world.client_command(id, text);
-        world.frame(&progs, TIC).unwrap();
-    };
-    send(&mut world, "connect \"player\"");
+    let send = |world: &mut World, text: &str| send(world, &progs, id, text);
+    send(&mut world, "connect \"\\name\\player\"");
     assert_eq!(float(&global(&world, &progs, "newparms")), 1.0);
     for refused in ["spawn 2 0", "spawn 1 33", "spawn 1 -1"] {
         send(&mut world, refused);
@@ -648,7 +666,7 @@ fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
         &progs,
         "room",
         &bsp,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions {
             host: Some(first.host_state()),
             ..LoadOptions::default()
@@ -663,16 +681,14 @@ fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
         (f64::from(waited as f32) + TIC) as f32
     );
     let id = ClientId::new(0).unwrap();
-    for text in ["connect \"player\"", "spawn 1 0"] {
-        world.client_command(id, text);
-        world.frame(&progs, TIC).unwrap();
+    for text in ["connect \"\\name\\player\"", "spawn 1 0"] {
+        send(&mut world, &progs, id, text);
     }
     assert_eq!(
         field(&world, &progs, 1, "netname"),
         QcValue::String(Vec::new())
     );
-    world.client_command(id, "spawn 2 0");
-    world.frame(&progs, TIC).unwrap();
+    send(&mut world, &progs, id, "spawn 2 0");
     assert_eq!(
         field(&world, &progs, 1, "netname"),
         QcValue::String(b"player".to_vec())
@@ -698,4 +714,644 @@ fn a_think_that_never_ends_fails_the_frame() {
         error.message(),
         "SV_RunThink: more than 100000 thinks in one move"
     );
+}
+
+/// Frames enough for a command to reach the server and its reply to be acknowledged: the
+/// client's first packet is dropped (QW-12.2) and `spawn`'s reply chokes the next packets for
+/// a third of a second (QW-12.3).
+const REPLY_FRAMES: usize = 60;
+
+/// Client `id`'s command `text`, and the frames its reply takes.
+fn send(world: &mut World, progs: &Progs<'_>, id: ClientId, text: &str) {
+    world.client_command(id, text);
+    frames(world, progs, REPLY_FRAMES);
+}
+
+/// Client `id` signed on with `userinfo` as the oracle's client does it: `connect` and `spawn`,
+/// each given the frames of its reply, then the first `soundlist`, which starts its moves
+/// (QW-11.1), and the next frame `begin`, up to the end of the frame that runs it; a client
+/// refused gets the frames.
+fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
+    for text in [format!("connect \"{userinfo}\""), "spawn 1 0".to_owned()] {
+        send(world, progs, id, &text);
+    }
+    world.client_command(id, "soundlist 1 0");
+    world.frame(progs, TIC).unwrap();
+    world.client_command(id, "begin 1");
+    for _ in 0..REPLY_FRAMES {
+        world.frame(progs, TIC).unwrap();
+        if world.is_spawned(id) {
+            return;
+        }
+    }
+}
+
+/// QuakeC for a walking player put at the room's start, `put` added to `PutClientInServer`,
+/// counting its thinks, with `rest` after.
+fn mover_source(worldspawn: &str, put: &str, rest: &str) -> String {
+    source(
+        worldspawn,
+        &format!(
+            ".float gravity, maxspeed;\n\
+             float pre, post, lastft, touches;\n\
+             entity toucher, blocker, pl;\n\
+             void() info_player_start = {{}};\n\
+             void() PutClientInServer = {{ self.solid = 3; self.movetype = 3; self.health = 100;\n\
+             setsize(self, '-16 -16 -24', '16 16 32'); setorigin(self, '-200 0 24'); {put} }};\n\
+             void() PlayerPreThink = {{ pre = pre + 1; lastft = frametime; }};\n\
+             void() PlayerPostThink = {{ post = post + 1; }};\n\
+             void() blocked_touch = {{ touches = touches + 1; toucher = other; }};\n\
+             {rest}"
+        ),
+    )
+}
+
+/// A box in the player's way, 50 units ahead of its start, that counts its touches.
+const BLOCKER: &str = "blocker = spawn(); blocker.solid = 2; blocker.touch = blocked_touch;\n\
+                       setsize(blocker, '-8 -8 -8', '8 8 8'); setorigin(blocker, '-150 0 24');";
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+// spec QW-11.1: a spawned client's first two moves of the level are empty, each still run with
+// the player's thinks around it
+// spec QW-11.2: a command sets the view, the body's pitch a third of it, the buttons and the
+// impulse, runs PlayerPreThink with the command's frametime, and moves the player
+// spec QW-11.4: PlayerPostThink runs after each command
+#[test]
+fn a_client_moves_by_its_commands() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&mover_source("", "", ""));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    assert_eq!(float(&global(&world, &progs, "pre")), 1.0);
+    assert_eq!(float(&global(&world, &progs, "post")), 1.0);
+    assert_eq!(float(&global(&world, &progs, "lastft")), 0.0);
+    world.set_command(
+        id,
+        UserCmd {
+            angles: [-30.0, 0.0, 0.0],
+            forward: 200.0,
+            buttons: 3,
+            impulse: 5,
+            ..UserCmd::default()
+        },
+    );
+    frames(&mut world, &progs, 1);
+    assert_eq!(float(&global(&world, &progs, "pre")), 2.0);
+    assert_eq!(float(&global(&world, &progs, "lastft")), 0.013);
+    let v_angle = vector(&field(&world, &progs, 1, "v_angle"));
+    assert!((v_angle[0] + 30.0).abs() < 0.01, "{v_angle:?}");
+    let angles = vector(&field(&world, &progs, 1, "angles"));
+    assert!(close(angles[0], -v_angle[0] / 3.0), "{angles:?}");
+    for (name, value) in [("button0", 1.0), ("button2", 1.0), ("impulse", 5.0)] {
+        assert_eq!(float(&field(&world, &progs, 1, name)), value, "{name}");
+    }
+    frames(&mut world, &progs, 10);
+    // forward, and off the ground: button 2 is the jump
+    let origin = vector(&field(&world, &progs, 1, "origin"));
+    assert!(
+        origin[0] > -200.0 && origin[1] == 0.0 && origin[2] > 24.0,
+        "{origin:?}"
+    );
+    // A frame of 0.1 seconds sends a command of 100 milliseconds, run as two of 50.
+    world.frame(&progs, 0.1).unwrap();
+    assert_eq!(float(&global(&world, &progs, "pre")), 14.0);
+    assert_eq!(float(&global(&world, &progs, "post")), 13.0);
+    assert_eq!(float(&global(&world, &progs, "lastft")), 0.05);
+}
+
+// spec QW-11.2: with fixangle set the body keeps its angles, while the move still takes the
+// command's view
+#[test]
+fn fixangle_keeps_the_body() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    // The datagram clears fixangle once sent (QW-13.6), so StartFrame sets it again.
+    let bytes = quake_world(&mover_source(
+        "",
+        "pl = self;",
+        "void() StartFrame = { if (pl) pl.fixangle = 1; };",
+    ));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    world.set_command(
+        id,
+        UserCmd {
+            angles: [-30.0, 45.0, 0.0],
+            ..UserCmd::default()
+        },
+    );
+    // Frames past sv_mintic, so StartFrame runs before each command (QW-5.2).
+    for _ in 0..3 {
+        world.frame(&progs, 0.05).unwrap();
+    }
+    let v_angle = vector(&field(&world, &progs, 1, "v_angle"));
+    assert!(
+        (v_angle[0] + 30.0).abs() < 0.01 && close(v_angle[1], 45.0),
+        "{v_angle:?}"
+    );
+    assert_eq!(vector(&field(&world, &progs, 1, "angles")), [0.0; 3]);
+}
+
+// spec QW-11.2: a solid entity the player walks into stops it and runs its touch, once a
+// command, with other the player
+// spec QW-11.3: an entity the player owns is not a physent, so the player walks through it
+#[test]
+fn the_player_touches_what_stops_it_but_not_what_it_owns() {
+    let walk = |put: &str| {
+        let bsp_bytes = compiled(&map());
+        let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+        let bytes = quake_world(&mover_source(BLOCKER, put, ""));
+        let progs = read(&bytes);
+        let mut world = settled(&progs, &bsp);
+        let id = ClientId::new(0).unwrap();
+        sign_on(&mut world, &progs, id, "\\name\\player");
+        world.set_command(
+            id,
+            UserCmd {
+                forward: 400.0,
+                ..UserCmd::default()
+            },
+        );
+        frames(&mut world, &progs, 60);
+        (
+            vector(&field(&world, &progs, 1, "origin"))[0],
+            float(&global(&world, &progs, "touches")),
+            float(&global(&world, &progs, "post")),
+            global(&world, &progs, "toucher"),
+        )
+    };
+    let (x, touches, posts, toucher) = walk("");
+    assert!(x < -150.0 - 8.0 - 16.0 + 0.1, "{x}");
+    assert!(touches >= 1.0 && touches < posts, "{touches} of {posts}");
+    assert_eq!(entity(&toucher), 1);
+    let (x, touches, _, _) = walk("blocker.owner = self;");
+    assert!(x > -150.0, "{x}");
+    assert_eq!(touches, 0.0);
+}
+
+// spec QW-11.3: a solid BSP entity whose model index names no brush model is clipped as the
+// box its physent last held, a point until a box entity has held it
+#[test]
+fn a_solid_bsp_entity_without_a_brush_is_the_last_box() {
+    let walk = |worldspawn: &str, rest: &str| {
+        let bsp_bytes = compiled(&map());
+        let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+        let bytes = quake_world(&mover_source(&format!("{BLOCKER} {worldspawn}"), "", rest));
+        let progs = read(&bytes);
+        let mut world = settled(&progs, &bsp);
+        let id = ClientId::new(0).unwrap();
+        sign_on(&mut world, &progs, id, "\\name\\player");
+        world.set_command(
+            id,
+            UserCmd {
+                forward: 400.0,
+                ..UserCmd::default()
+            },
+        );
+        frames(&mut world, &progs, 60);
+        vector(&field(&world, &progs, 1, "origin"))[0]
+    };
+    // A point at the blocker's origin stops the player's box 16 units short of it.
+    let x = walk("blocker.solid = 4;", "");
+    assert!(x > -150.0 - 16.0 - 0.1 && x < -150.0 - 16.0 + 0.1, "{x}");
+    // Once the blocker has been a box, its physent keeps the box's bounds.
+    let x = walk(
+        "",
+        "void() StartFrame = { if (post == 20) { blocker.solid = 4; \
+         setorigin(blocker, blocker.origin); } };",
+    );
+    assert!(x < -150.0 - 8.0 - 16.0 + 0.1, "{x}");
+}
+
+// spec QW-11.4: a client's speed limit and gravity scale follow its edict's maxspeed and
+// gravity from the frame after they are set
+#[test]
+fn the_move_limits_follow_the_edict() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let put = "self.maxspeed = 50; self.gravity = 0; setorigin(self, '-200 0 60');";
+    let bytes = quake_world(&mover_source("", put, ""));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    world.set_command(
+        id,
+        UserCmd {
+            forward: 400.0,
+            ..UserCmd::default()
+        },
+    );
+    frames(&mut world, &progs, 20);
+    let origin = vector(&field(&world, &progs, 1, "origin"));
+    let velocity = vector(&field(&world, &progs, 1, "velocity"));
+    assert_eq!(origin[2], 60.0);
+    assert!(
+        velocity[0] > 0.0 && velocity[0] <= 50.0 + 1e-3,
+        "{velocity:?}"
+    );
+}
+
+// spec QW-9.8: a spectator begins at the first info_player_start with its view 22 up, runs
+// SpectatorConnect and, after each command, SpectatorThink, and no player thinks
+// spec QW-9.5: a spectator key not 0 makes a spectator, its key replaced by *spectator 1
+// spec QW-11.4: a spectator's command is followed by SpectatorThink
+#[test]
+fn a_spectator_begins_at_the_start() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let rest = "string(entity e, string k) infokey = #80;\n\
+                float sconnects, sthinks, starred, keyed;\n\
+                void() SpectatorConnect = { sconnects = sconnects + 1;\n\
+                if (infokey(self, \"*spectator\") == \"1\") starred = 1;\n\
+                if (infokey(self, \"spectator\") == \"\") keyed = 0; else keyed = 1; };\n\
+                void() SpectatorThink = { sthinks = sthinks + 1; };";
+    let bytes = quake_world(&mover_source("", "", rest));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\spec\\spectator\\1");
+    assert_eq!(
+        vector(&field(&world, &progs, 1, "origin")),
+        [-200.0, 0.0, 24.0]
+    );
+    assert_eq!(
+        vector(&field(&world, &progs, 1, "view_ofs")),
+        [0.0, 0.0, 22.0]
+    );
+    assert_eq!(float(&global(&world, &progs, "sconnects")), 1.0);
+    assert_eq!(float(&global(&world, &progs, "starred")), 1.0);
+    assert_eq!(float(&global(&world, &progs, "keyed")), 0.0);
+    frames(&mut world, &progs, 3);
+    assert_eq!(float(&global(&world, &progs, "sthinks")), 4.0);
+    assert_eq!(float(&global(&world, &progs, "pre")), 0.0);
+    assert_eq!(float(&global(&world, &progs, "post")), 0.0);
+}
+
+/// QuakeC that reads the first client's and the world's info strings each frame into `got`.
+fn info_source(worldspawn: &str, look: &str) -> String {
+    mover_source(
+        worldspawn,
+        "pl = self;",
+        &format!(
+            "string(entity e, string k) infokey = #80;\n\
+             void(string n, string v) cvar_set = #72;\n\
+             string got;\n\
+             void() StartFrame = {{ {look} }};"
+        ),
+    )
+}
+
+/// `got` after `frames` more frames of a world of `source` whose first client signed on with
+/// `userinfo` and then sent `commands`.
+fn got(source: &str, userinfo: &str, commands: &[&str]) -> QcValue {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(source);
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, userinfo);
+    for text in commands {
+        send(&mut world, &progs, id, text);
+    }
+    frames(&mut world, &progs, 2);
+    global(&world, &progs, "got")
+}
+
+fn text(value: &QcValue) -> &[u8] {
+    let QcValue::String(text) = value else {
+        panic!("{value:?} is not a string");
+    };
+    text
+}
+
+// spec QW-9.4: the serverinfo holds the flagged settings, the version, the progs' checksum and
+// the level's name
+#[test]
+fn the_serverinfo_holds_the_settings_and_the_level() {
+    for (key, value) in [
+        ("maxclients", &b"8"[..]),
+        ("hostname", b"unnamed"),
+        ("*version", b"2.40"),
+        ("map", b"room"),
+        ("needpass", b""),
+    ] {
+        let source = info_source("", &format!("got = infokey(world, \"{key}\");"));
+        assert_eq!(text(&got(&source, "\\name\\player", &[])), value, "{key}");
+    }
+    let source = info_source("", "got = infokey(world, \"*progs\");");
+    let progs = got(&source, "\\name\\player", &[]);
+    assert!(
+        !text(&progs).is_empty()
+            && text(&progs)
+                .iter()
+                .all(|b| b.is_ascii_digit() || *b == b'-'),
+        "{progs:?}"
+    );
+}
+
+// spec QW-9.4: needpass is 1 for a players' password, 2 for a spectators', 3 for both, and none
+// for "none"
+// spec QW-9.5: a player without the password is refused, and one with it is let in with the
+// key removed
+#[test]
+fn needpass_follows_the_passwords() {
+    for (set, value) in [
+        ("cvar_set(\"password\", \"pw\");", &b"1"[..]),
+        ("cvar_set(\"spectator_password\", \"pw\");", b"2"),
+        (
+            "cvar_set(\"password\", \"pw\"); cvar_set(\"spectator_password\", \"s\");",
+            b"3",
+        ),
+        ("cvar_set(\"password\", \"none\");", b""),
+    ] {
+        let source = info_source(set, "got = infokey(world, \"needpass\");");
+        assert_eq!(
+            text(&got(&source, "\\name\\player\\password\\pw", &[])),
+            value,
+            "{set}"
+        );
+    }
+    let source = info_source(
+        "cvar_set(\"password\", \"pw\");",
+        "if (pl) got = infokey(pl, \"password\"); else got = \"refused\";",
+    );
+    assert_eq!(text(&got(&source, "\\name\\player", &[])), b"refused");
+    assert_eq!(
+        text(&got(&source, "\\name\\player\\password\\pw", &[])),
+        b""
+    );
+}
+
+// spec QW-9.5: the name is trimmed of spaces, unnamed for none or console; setinfo sets a key
+// but a star key, and a change takes the name again
+#[test]
+fn the_userinfo_names_the_client() {
+    let name = info_source("", "if (pl) got = pl.netname;");
+    for (userinfo, value) in [
+        ("\\name\\  bob \\rate\\25000", &b"bob"[..]),
+        ("\\name\\console", b"unnamed"),
+        ("\\team\\red", b"unnamed"),
+    ] {
+        assert_eq!(text(&got(&name, userinfo, &[])), value, "{userinfo}");
+    }
+    assert_eq!(
+        text(&got(&name, "\\name\\bob", &["setinfo name carol"])),
+        b"carol"
+    );
+    let team = info_source("", "if (pl) got = infokey(pl, \"team\");");
+    assert_eq!(
+        text(&got(&team, "\\name\\bob", &["setinfo team red"])),
+        b"red"
+    );
+    let star = info_source("", "if (pl) got = infokey(pl, \"*x\");");
+    assert_eq!(text(&got(&star, "\\name\\bob", &["setinfo *x 1"])), b"");
+}
+
+// spec QW-9.4: setting the level's name in the serverinfo looks the key up first, in the next
+// of the info buffers, which a string QuakeC holds from it then reads
+#[test]
+fn the_map_set_takes_an_info_buffer() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let look = |extra: usize| {
+        let rest = "string(entity e, string k) infokey = #80;\nstring got;";
+        let worldspawn = format!(
+            "got = infokey(world, \"hostname\"); {}",
+            "infokey(world, \"hostname\"); ".repeat(extra)
+        );
+        let bytes = quake_world(&mover_source(&worldspawn, "", rest));
+        let progs = read(&bytes);
+        let world = settled(&progs, &bsp);
+        text(&global(&world, &progs, "got")).to_vec()
+    };
+    // Three more lookups leave `got`'s buffer the next. The set's lookup of `map`, which the
+    // serverinfo does not have yet, copies each value it passes there, the last `*progs`.
+    let progs = look(3);
+    assert!(
+        !progs.is_empty() && progs.iter().all(u8::is_ascii_digit),
+        "{progs:?}"
+    );
+    assert_eq!(look(2), b"unnamed");
+}
+
+// spec QW-9.5: a changed userinfo key goes to every client in the reliable datagram, which
+// fails when a frame's changes fill it
+#[test]
+fn a_changed_key_fills_the_reliable_datagram() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&mover_source("", "", ""));
+    let progs = read(&bytes);
+    // Each change is 65 bytes: svc_setinfo, the slot, "a" and the value, each string ended;
+    // 22 of them fit the 1450 bytes and the 23rd does not. A client's 71-byte commands fill
+    // its own 1450-byte message first, so two clients share them, each a packet in one frame.
+    let changes = |counts: [usize; 2]| {
+        let mut world = two_players(&progs, &bsp);
+        let ids = [ClientId::new(0).unwrap(), ClientId::new(1).unwrap()];
+        for (id, name) in ids.into_iter().zip(["\\name\\bob", "\\name\\ann"]) {
+            sign_on(&mut world, &progs, id, name);
+        }
+        frames(&mut world, &progs, REPLY_FRAMES);
+        for (id, count) in ids.into_iter().zip(counts) {
+            for n in 0..count {
+                let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
+                world.client_command(id, &format!("setinfo a {value}"));
+            }
+        }
+        (0..REPLY_FRAMES).try_for_each(|_| world.frame(&progs, TIC))
+    };
+    changes([11, 11]).unwrap();
+    let error = changes([12, 11]).unwrap_err();
+    assert!(error.to_string().contains("allowoverflow"), "{error}");
+}
+
+// spec QW-9.5: a second spawned client with the same name is numbered
+#[test]
+fn a_duplicate_name_is_numbered() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&mover_source("", "", ""));
+    let progs = read(&bytes);
+    let mut world = two_players(&progs, &bsp);
+    sign_on(&mut world, &progs, ClientId::new(0).unwrap(), "\\name\\bob");
+    sign_on(&mut world, &progs, ClientId::new(1).unwrap(), "\\name\\BOB");
+    assert_eq!(
+        field(&world, &progs, 2, "netname"),
+        QcValue::String(b"(1)BOB".to_vec())
+    );
+}
+
+// spec QW-9.6: infokey reads a client's address, its ping, its userinfo, and "" for an edict
+// that is not a client or the world
+#[test]
+fn infokey_reads_the_clients() {
+    for (look, value) in [
+        ("if (pl) got = infokey(pl, \"ip\");", &b"127.0.0.1"[..]),
+        ("if (pl) got = infokey(pl, \"name\");", b"player"),
+        ("if (pl) got = infokey(pl, \"nokey\");", b""),
+        (
+            "got = infokey(nextent(nextent(world)), \"ip\");",
+            b"0.0.0.0",
+        ),
+        ("if (blocker) got = infokey(blocker, \"name\");", b""),
+        ("got = infokey(world, \"nokey\");", b""),
+    ] {
+        let source = info_source(BLOCKER, look).replace(
+            "string got;",
+            "string got;\nentity(entity e) nextent = #47;",
+        );
+        assert_eq!(text(&got(&source, "\\name\\player", &[])), value, "{look}");
+    }
+    // The ping is the mean of the acknowledged frames' round trips (QW-12.7), each at least a
+    // frame of 1/72 second, 13 milliseconds truncated.
+    let source = info_source(BLOCKER, "if (pl) got = infokey(pl, \"ping\");");
+    let ping: i32 = String::from_utf8(text(&got(&source, "\\name\\player", &[])).to_vec())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((13..9999).contains(&ping), "{ping}");
+}
+
+// spec QW-9.7: a client dropped by stuffcmd's "disconnect" runs ClientDisconnect with self its
+// edict and loses its frags and userinfo
+// spec QW-3.9: stuffcmd's "disconnect" drops the client as the frame's messages are sent
+#[test]
+fn a_dropped_client_disconnects() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let rest = "string(entity e, string k) infokey = #80;\n\
+                void(entity e, string s) stuffcmd = #21;\n\
+                entity left;\n\
+                float disconnects;\n\
+                string got;\n\
+                void() ClientDisconnect = { disconnects = disconnects + 1; left = self; };\n\
+                void() StartFrame = { if (pl) got = infokey(pl, \"name\");\n\
+                if (pl.impulse == 9) { pl.impulse = 0; pl.frags = 5; stuffcmd(pl, \"disconnect\\n\"); } };";
+    let bytes = quake_world(&mover_source("", "pl = self;", rest));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    frames(&mut world, &progs, 3);
+    assert_eq!(text(&global(&world, &progs, "got")), b"player");
+    world.set_command(
+        id,
+        UserCmd {
+            impulse: 9,
+            ..UserCmd::default()
+        },
+    );
+    frames(&mut world, &progs, 10);
+    assert_eq!(float(&global(&world, &progs, "disconnects")), 1.0);
+    assert_eq!(entity(&global(&world, &progs, "left")), 1);
+    assert_eq!(float(&field(&world, &progs, 1, "frags")), 0.0);
+    assert_eq!(text(&global(&world, &progs, "got")), b"");
+    assert!(!world.is_spawned(id));
+}
+
+// spec QW-3.9: a slot marked to drop while no client uses it loses the mark when a client
+// connects to it
+#[test]
+fn a_new_client_does_not_keep_an_old_drop() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let rest = "void(entity e, string s) stuffcmd = #21;\n\
+                entity(entity e) nextent = #47;";
+    let bytes = quake_world(&mover_source(
+        "stuffcmd(nextent(world), \"disconnect\\n\");",
+        "",
+        rest,
+    ));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    frames(&mut world, &progs, 2);
+    let id = ClientId::new(0).unwrap();
+    sign_on(&mut world, &progs, id, "\\name\\player");
+    frames(&mut world, &progs, 2);
+    assert!(world.is_spawned(id));
+}
+
+// spec QW-3.9: aim returns v_forward for a client whose userinfo asks for no aim, and else
+// turns toward a target in reach
+#[test]
+fn noaim_keeps_the_aim_forward() {
+    let target = "local entity t; t = spawn(); t.solid = 2; t.takedamage = 2;\n\
+                  setsize(t, '-16 -16 -16', '16 16 16'); setorigin(t, '-100 30 60');\n\
+                  cvar_set(\"sv_aim\", \"0.5\");";
+    let rest = "vector(entity e, float s) aim = #44;\n\
+                void(vector v) makevectors = #1;\n\
+                void(string n, string v) cvar_set = #72;\n\
+                vector aimed;\n\
+                void() PlayerPostThink = { makevectors(self.v_angle); aimed = aim(self, 1000); };";
+    let aimed = |userinfo: &str| {
+        let bsp_bytes = compiled(&map());
+        let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+        let bytes = quake_world(
+            &mover_source(target, "", rest)
+                .replace("void() PlayerPostThink = { post = post + 1; };\n", ""),
+        );
+        let progs = read(&bytes);
+        let mut world = settled(&progs, &bsp);
+        sign_on(&mut world, &progs, ClientId::new(0).unwrap(), userinfo);
+        vector(&global(&world, &progs, "aimed"))
+    };
+    assert_eq!(aimed("\\name\\player\\noaim\\1"), [1.0, 0.0, 0.0]);
+    let turned = aimed("\\name\\player");
+    assert!(turned[2] > 0.0, "{turned:?}");
+}
+
+// spec QW-3.10: after each spawn function, and before each baseline, the signon moves to a new
+// buffer once 938 bytes are in it, and the eighth fails
+#[test]
+fn the_signon_has_eight_buffers() {
+    let load = |blobs: usize, small: bool| {
+        let mut entities = "{\n\"classname\" \"blob\"\n}\n".repeat(blobs);
+        if small {
+            entities.push_str("{\n\"classname\" \"small\"\n}\n");
+        }
+        let bsp_bytes = compiled(&room_with(entities.as_bytes()));
+        let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+        let rest = format!(
+            "void(float to, string s) WriteString = #58;\n\
+             void() blob = {{ WriteString(3, \"{}\"); }};\n\
+             void() small = {{ WriteString(3, \"{}\"); }};",
+            "x".repeat(937),
+            "x".repeat(929)
+        );
+        let bytes = quake_world(&source("", &rest));
+        let progs = read(&bytes);
+        World::load(
+            &progs,
+            "room",
+            &bsp,
+            checked_models(),
+            LoadOptions::default(),
+        )
+        .and_then(|mut world| world.settle(&progs))
+    };
+    load(6, false).unwrap();
+    // QW-3.10: 930 bytes stay after the last spawn function; the world's baseline of 16 bytes
+    // then passes 938, and the first client slot's needs the eighth buffer.
+    load(5, true).unwrap();
+    for (blobs, small) in [(7, false), (6, true)] {
+        let Err(error) = load(blobs, small) else {
+            panic!("{blobs} full buffers and {small} move past the last");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1"),
+            "{error}"
+        );
+    }
 }

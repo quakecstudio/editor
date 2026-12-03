@@ -669,6 +669,19 @@ impl Game {
         }
     }
 
+    /// A menu's setting, `Cvar_SetValue` (MENU); a failure stops the game as a frame's does
+    /// (BRIDGE-3.3).
+    pub(crate) fn set_setting(&mut self, name: &str, value: f32) {
+        let set = self.with_progs(|game, progs| {
+            if let Err(error) = game.world.set_setting(progs, name, value) {
+                game.fail(Some(progs), &error);
+            }
+        });
+        if let Err(error) = set {
+            self.fail(None, &WorldError::Progs(error.message));
+        }
+    }
+
     /// Runs the console's buffer alone, `Cbuf_Execute`, in a host frame whose server stands
     /// still because a demo plays (CLIENT-10.6); the commands it forwarded to the server,
     /// which is not the one the client hears.

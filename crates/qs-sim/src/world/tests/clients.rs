@@ -187,7 +187,9 @@ fn say_reaches_every_client_and_say_team_the_team() {
     run.world.set_float_field(1, "team", 1.0);
     run.world.set_float_field(2, "team", 1.0);
     run.world.set_float_field(3, "team", 2.0);
-    assert!(run.world.set_setting("teamplay", 1.0));
+    let progs_bytes = run.progs.clone();
+    let progs = Progs::read(&progs_bytes).unwrap();
+    assert!(run.world.set_setting(&progs, "teamplay", 1.0).unwrap());
     says(&mut run, ClientId::FIRST, "say_team go");
     assert!(holds(&sent(&mut run, ClientId::FIRST), b"player: go\n"));
     assert!(holds(&sent(&mut run, id(1)), b"player: go\n"));
@@ -195,7 +197,7 @@ fn say_reaches_every_client_and_say_team_the_team() {
         !holds(&sent(&mut run, id(2)), b"player: go\n"),
         "another team"
     );
-    assert!(run.world.set_setting("teamplay", 0.0));
+    assert!(run.world.set_setting(&progs, "teamplay", 0.0).unwrap());
     says(&mut run, ClientId::FIRST, "say_team all");
     assert!(
         holds(&sent(&mut run, id(2)), b"player: all\n"),
@@ -527,7 +529,7 @@ fn slot_kind(run: &Running, id: ClientId) -> Option<SlotKind> {
         .messages
         .clients
         .get(id)
-        .filter(|slot| slot.active)
+        .filter(|slot| slot.is_active())
         .map(|slot| slot.kind)
 }
 

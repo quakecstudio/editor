@@ -359,7 +359,7 @@ impl Args {
                 let acted = match self.load_map(
                     &save.map,
                     None,
-                    Start::Kept(host),
+                    Start::Kept(Box::new(host)),
                     (Some(&save), None),
                     recorder,
                 ) {
@@ -386,7 +386,7 @@ impl Args {
         match self.load_map(
             &next.map,
             next.carried,
-            Start::Kept(next.host),
+            Start::Kept(Box::new(next.host)),
             (None, watched),
             Some(recorder),
         ) {
@@ -552,6 +552,9 @@ impl Args {
                     Element::Directory(directory) => directory.name().to_owned(),
                 })
                 .collect(),
+            // QW-13.12: only QuakeWorld's `download` reads them, and the game reads its progs
+            // as Quake's, `Progs::read`.
+            packed_files: std::collections::BTreeSet::new(),
             seed: None,
             settings,
             // NET-6.11: QuakeSpasm's `-protocol`, which a later level's kept host overrides.
@@ -866,7 +869,7 @@ pub(crate) enum Start {
     /// A new host, with or without its startup configuration (INPUT-3.7).
     New(Startup),
     /// The last level's host, kept (MOVE-6.3, PHYS-12.3).
-    Kept(HostState),
+    Kept(Box<HostState>),
 }
 
 impl Start {
@@ -876,7 +879,7 @@ impl Start {
         match self {
             Self::New(Startup::QuakeRc) => (None, STARTUP.to_vec()),
             Self::New(Startup::Bare) => (None, Vec::new()),
-            Self::Kept(host) => (Some(host), Vec::new()),
+            Self::Kept(host) => (Some(*host), Vec::new()),
         }
     }
 }
@@ -896,7 +899,9 @@ pub(crate) enum Startup {
 pub(crate) fn load_failure(progs: &Progs<'_>, lines: &[i32], error: &WorldError) -> String {
     let run = match error {
         WorldError::Spawn(LoadError::Run(run)) | WorldError::Frame(run) => run,
-        WorldError::Spawn(LoadError::Spawn(_)) | WorldError::Progs(_) => {
+        WorldError::Spawn(LoadError::Spawn(_))
+        | WorldError::Progs(_)
+        | WorldError::MissingModel(_) => {
             return error.to_string();
         }
     };

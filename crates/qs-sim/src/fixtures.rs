@@ -93,6 +93,7 @@ pub(crate) fn bsp(spec: &MapSpec) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
+        bytes: &[],
         entity_lump: b"",
         planes: spec.planes.clone(),
         textures: Vec::new(),

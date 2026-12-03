@@ -39,6 +39,7 @@ mod cstring;
 mod dispatch;
 mod error;
 pub mod files;
+pub mod info;
 pub mod localization;
 pub mod math;
 pub mod mock;

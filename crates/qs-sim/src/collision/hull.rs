@@ -121,6 +121,9 @@ impl HullSet {
     }
 }
 
+/// The name of `SV_HullPointContents`' error (WORLD-2.1).
+pub(crate) const POINT_BAD_NODE: &str = "SV_HullPointContents: bad node number";
+
 /// `count - 1`, the last index a hull of `count` clipnodes may visit.
 fn last_index(count: usize) -> i32 {
     i32::try_from(count).map_or(i32::MAX, |c| c.saturating_sub(1))
@@ -182,12 +185,13 @@ impl<'a> Hull<'a> {
     /// [`CollisionError::BadNode`] at a clipnode outside the hull, and when the walk visits
     /// more clipnodes than the hull has, which only a cycle can do.
     pub fn point_contents(&self, num: i32, p: [f32; 3]) -> Result<i32, CollisionError> {
-        const NAME: &str = "SV_HullPointContents: bad node number";
         let mut num = num;
         let mut budget = self.nodes.len();
         while num >= 0 {
-            budget = budget.checked_sub(1).ok_or(CollisionError::BadNode(NAME))?;
-            let (node, plane) = self.node(num, NAME)?;
+            budget = budget
+                .checked_sub(1)
+                .ok_or(CollisionError::BadNode(POINT_BAD_NODE))?;
+            let (node, plane) = self.node(num, POINT_BAD_NODE)?;
             let [front, back] = node.children;
             num = if plane.distance(p) < 0.0 { back } else { front };
         }

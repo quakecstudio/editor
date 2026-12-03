@@ -655,6 +655,8 @@ static void send_all(void) {
         switch (cl->step) {
         case QS_CHALLENGE:
             out_of_band(client, "getchallenge\n");
+            // The server draws two random numbers for the first challenge it makes (QW-8.6).
+            log_signon(client, "getchallenge");
             cl->step = QS_WAIT_CHALLENGE;
             break;
         case QS_CONNECT:

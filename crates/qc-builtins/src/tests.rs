@@ -647,6 +647,159 @@ mod mock_engine {
         assert_eq!(cvars.value("nope"), None);
     }
 
+    // spec QW-9.4: each set of a setting counts, whatever its text; QuakeWorld's settings start
+    // empty and each serverinfo setting copies its sets into the serverinfo, another does not
+    #[test]
+    fn quake_world_settings_count_their_sets() {
+        use crate::info::InfoTable;
+        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        assert_eq!(cvars.text("skill"), None);
+        cvars.create_server_info("hostname", "a");
+        cvars.create("password", "");
+        assert_eq!(cvars.sets("hostname"), Some(1));
+        assert_eq!(cvars.sets("password"), Some(0));
+        assert!(cvars.set("password", ""));
+        assert!(cvars.set("password", ""));
+        assert_eq!(cvars.sets("password"), Some(2));
+        assert_eq!(cvars.sets("nope"), None);
+        let server = |cvars: &mut Cvars, key: &[u8]| {
+            cvars
+                .info_mut()
+                .value_for_key(InfoTable::Server, key)
+                .text()
+                .to_vec()
+        };
+        assert!(cvars.set("hostname", "b"));
+        assert_eq!(server(&mut cvars, b"hostname"), b"b");
+        assert!(cvars.set("password", "pw"));
+        assert_eq!(server(&mut cvars, b"password"), b"");
+    }
+
+    // spec QW-3.10: the datagram empties for a write that does not fit, and fails only for one
+    // longer than the whole buffer; the other buffers fail when full
+    #[test]
+    fn quake_worlds_datagram_empties_when_full() {
+        use crate::mock::{QW_MAX_MSGLEN, QuakeWorldOverflow};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.buffers.unreliable = 10;
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, 10),
+            Ok(())
+        );
+        assert!(!engine.buffers.unreliable_overflowed, "20 bytes fit");
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN),
+            Ok(())
+        );
+        assert_eq!(engine.buffers.unreliable, QW_MAX_MSGLEN);
+        assert!(engine.buffers.unreliable_overflowed);
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN + 1),
+            Err(QuakeWorldOverflow::Larger)
+        );
+        engine.buffers.reliable = 10;
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::All, QW_MAX_MSGLEN - 10),
+            Ok(())
+        );
+        assert_eq!(
+            engine.append_quake_world_message(MessageDest::All, 1),
+            Err(QuakeWorldOverflow::Full)
+        );
+    }
+
+    // spec QW-9.9: a serverinfo setting's set sends `svc_serverinfo`, its key and the value
+    // given to the reliable datagram once a level has begun, and fails when they do not fit;
+    // another setting, an unknown one, or a set before the level sends nothing
+    #[test]
+    fn a_serverinfo_setting_tells_the_clients() {
+        use crate::error::FatalError;
+        use crate::mock::{Cvars, LevelState, QW_MAX_MSGLEN};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        engine.cvars.create_server_info("teamplay", "0");
+        engine.cvars.create("password", "");
+        assert_eq!(engine.cvar_set("teamplay", "1"), Ok(true));
+        assert_eq!(engine.buffers.reliable, 0, "no level yet");
+        engine.level = LevelState::Begun;
+        assert_eq!(engine.cvar_set("teamplay", "12"), Ok(true));
+        // svc_serverinfo, "teamplay" and its NUL, "12" and its NUL.
+        assert_eq!(engine.buffers.reliable, 1 + 9 + 3);
+        assert_eq!(engine.cvar_set("password", "x"), Ok(true));
+        assert_eq!(engine.cvar_set("nope", "x"), Ok(false));
+        assert_eq!(engine.buffers.reliable, 13, "nothing for the others");
+        engine.buffers.reliable = QW_MAX_MSGLEN - 12;
+        assert_eq!(engine.cvar_set("teamplay", "3"), Ok(true), "exactly full");
+        assert_eq!(engine.buffers.reliable, QW_MAX_MSGLEN);
+        assert_eq!(
+            engine.cvar_set("teamplay", "4"),
+            Err(FatalError::QuakeWorldOverflow)
+        );
+        assert_eq!(engine.cvars.text("teamplay"), Some("4"), "set all the same");
+    }
+
+    // spec QW-3.10: the signon buffer moves on once it holds the flush size or more, its size
+    // kept, and the eighth is an error
+    #[test]
+    fn quake_worlds_signon_moves_on_near_full() {
+        use crate::mock::{QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.buffers.signon = QW_SIGNON_FLUSH - 1;
+        assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        assert_eq!(
+            engine.buffers.extra_signon_buffers, 0,
+            "below the flush size"
+        );
+        engine.buffers.signon = QW_SIGNON_FLUSH;
+        assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        assert_eq!(engine.buffers.extra_signon_buffers, 1);
+        assert_eq!(engine.buffers.signon, 0);
+        assert_eq!(engine.buffers.quake_world_signon_sizes[0], QW_SIGNON_FLUSH);
+        for _ in 2..QW_MAX_SIGNON_BUFFERS - 1 {
+            engine.buffers.signon = QW_SIGNON_FLUSH + 1;
+            assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        }
+        assert_eq!(
+            engine.buffers.extra_signon_buffers,
+            QW_MAX_SIGNON_BUFFERS - 2
+        );
+        engine.buffers.signon = QW_SIGNON_FLUSH;
+        assert!(engine.flush_quake_world_signon().is_err());
+    }
+
+    // spec QW-13.6: the precache lists' names, entry 0 empty, as SV_FindModelNumbers reads them
+    #[test]
+    fn precache_names_list_each_kind() {
+        use crate::mock::Precache;
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine
+            .precache(Precache::Model, "progs/player.mdl")
+            .unwrap();
+        engine.precache(Precache::Sound, "a.wav").unwrap();
+        for (kind, name) in [
+            (Precache::Model, "progs/player.mdl"),
+            (Precache::Sound, "a.wav"),
+        ] {
+            let names = engine.precache_names(kind);
+            assert_eq!(names[0], "");
+            assert_eq!(names.last().map(String::as_str), Some(name));
+            assert_eq!(engine.precache_index(kind, name), Some(names.len() - 1));
+        }
+    }
+
+    // spec QW-9.3: a new info pair keeps high characters only while sv_highchars is not 0, and
+    // is filtered before the setting exists
+    #[test]
+    fn high_characters_follow_sv_highchars() {
+        use crate::info::HighChars;
+        let mut cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        assert_eq!(cvars.high_chars(), HighChars::Filtered);
+        cvars.create("sv_highchars", "0");
+        assert_eq!(cvars.high_chars(), HighChars::Filtered);
+        assert!(cvars.set("sv_highchars", "1"));
+        assert_eq!(cvars.high_chars(), HighChars::Kept);
+    }
+
     // spec DIFF-6.2: the random source advances state = state*mult + inc, returning
     // (state >> 16) & 0x7fff; the shift and mask are pinned by a seeded draw.
     #[test]

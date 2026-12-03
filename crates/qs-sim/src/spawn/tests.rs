@@ -221,6 +221,9 @@ impl SpawnHost for RecordingHost {
         self.spawned.push(edict.index());
         Ok(())
     }
+    fn flush_signon(&mut self) -> Result<(), SpawnError> {
+        Ok(())
+    }
     fn free(&mut self, edict: EdictNumber) {
         self.freed.push(edict.index());
     }

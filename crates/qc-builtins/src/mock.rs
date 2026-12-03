@@ -3,6 +3,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_precache_model, PF_precache_sound, PF_lightstyle, PF_cvar, PF_cvar_set
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cvar.c, Cvar_Set
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_ccmds.c, SV_SendServerInfoChange
 
 //! The deterministic mock engine of `differential.md` (DIFF-6, DIFF-7).
 //!
@@ -15,14 +17,18 @@
 //! `changelevel` flag, the command buffer and the sizes of the three message buffers
 //! (DIFF-6.5), and the DIFF-6.2 random source.
 
+use std::collections::BTreeSet;
+
 use qc_progs::Game;
 
+use crate::error::FatalError;
 use crate::files::Files;
+use crate::info::{HighChars, INFO_VALUE_BUFFERS, InfoTable, QuakeWorldInfo};
 use crate::localization::Localization;
 use crate::math::q_atof;
 use crate::strbuf::StringBuffers;
 use crate::tokenize::Tokens;
-use crate::userinfo::Clients;
+use crate::userinfo::{ClientSlot, Clients};
 
 /// The settings the mock keeps, with the texts of DIFF-2.4.
 ///
@@ -32,17 +38,30 @@ use crate::userinfo::Clients;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cvars {
     entries: Vec<(String, String)>,
+    /// How many times each setting of `entries`, by its place, has been set: QuakeWorld's
+    /// `SV_CheckVars` notices a set by its new `string` pointer, whatever the text (QW-9.4).
+    sets: Vec<u32>,
+    /// The names of the settings QuakeWorld's server declares serverinfo, `cvar_t`'s `info`
+    /// (QW-9.4), which each set copies into the serverinfo of [`Cvars::info`].
+    info_names: Vec<String>,
+    /// QuakeWorld's info strings (QW-9.1), which `Cvar_Set` writes the serverinfo of; empty
+    /// for Quake's server, which has none.
+    info: QuakeWorldInfo,
 }
 
 impl Default for Cvars {
     fn default() -> Self {
+        let entries = vec![
+            ("skill".to_string(), "1".to_string()),
+            ("deathmatch".to_string(), "0".to_string()),
+            ("coop".to_string(), "0".to_string()),
+            ("teamplay".to_string(), "0".to_string()),
+        ];
         Self {
-            entries: vec![
-                ("skill".to_string(), "1".to_string()),
-                ("deathmatch".to_string(), "0".to_string()),
-                ("coop".to_string(), "0".to_string()),
-                ("teamplay".to_string(), "0".to_string()),
-            ],
+            sets: vec![0; entries.len()],
+            entries,
+            info_names: Vec::new(),
+            info: QuakeWorldInfo::default(),
         }
     }
 }
@@ -56,6 +75,8 @@ impl Cvars {
             Game::Quake => Self::default(),
             Game::QuakeWorld => Self {
                 entries: Vec::new(),
+                sets: Vec::new(),
+                ..Self::default()
             },
         }
     }
@@ -78,12 +99,78 @@ impl Cvars {
 
     /// Sets the text of `name` when it is a known setting, else does nothing (BUILTIN-11.8,
     /// DIFF-2.4). Returns whether the setting existed.
+    ///
+    /// A serverinfo setting's new text goes to the server's info string too, as QuakeWorld's
+    /// `Cvar_Set` does it, `if (var->info) Info_SetValueForKey (svs.info, var_name, value,
+    /// MAX_SERVERINFO_STRING);` (QW-9.4).
     pub fn set(&mut self, name: &str, value: &str) -> bool {
-        if let Some(entry) = self.entries.iter_mut().find(|(key, _)| key == name) {
+        let Some(place) = self.entries.iter().position(|(key, _)| key == name) else {
+            return false;
+        };
+        if let Some(entry) = self.entries.get_mut(place) {
             entry.1 = value.to_string();
-            true
-        } else {
-            false
+        }
+        if let Some(sets) = self.sets.get_mut(place) {
+            *sets = sets.wrapping_add(1);
+        }
+        if self.is_server_info(name) {
+            let high = self.high_chars();
+            // A refusal is only printed.
+            let _refused = self.info.set_value_for_key(
+                InfoTable::Server,
+                name.as_bytes(),
+                value.as_bytes(),
+                high,
+            );
+        }
+        true
+    }
+
+    /// Whether `name` is a serverinfo setting, `var->info` (QW-9.4).
+    #[must_use]
+    pub fn is_server_info(&self, name: &str) -> bool {
+        self.info_names.iter().any(|info| info == name)
+    }
+
+    /// QuakeWorld's `Cvar_RegisterVariable` of a serverinfo setting (QW-9.4): `name` created
+    /// with `value` unless it exists, then set through [`Cvars::set`], which copies it into
+    /// the server's info string.
+    pub fn create_server_info(&mut self, name: &str, value: &str) {
+        if self.text(name).is_some() {
+            return;
+        }
+        self.entries.push((name.to_owned(), String::new()));
+        self.sets.push(0);
+        self.info_names.push(name.to_owned());
+        let _existed = self.set(name, value);
+    }
+
+    /// How many times the setting `name` has been set, `None` when there is none: a new
+    /// count stands for the new `string` pointer `Cvar_Set` makes (QW-9.4).
+    #[must_use]
+    pub fn sets(&self, name: &str) -> Option<u32> {
+        let place = self.entries.iter().position(|(key, _)| key == name)?;
+        self.sets.get(place).copied()
+    }
+
+    /// QuakeWorld's info strings (QW-9.1).
+    #[must_use]
+    pub const fn info(&self) -> &QuakeWorldInfo {
+        &self.info
+    }
+
+    /// QuakeWorld's info strings, for changing (QW-9.1).
+    pub const fn info_mut(&mut self) -> &mut QuakeWorldInfo {
+        &mut self.info
+    }
+
+    /// Whether a new info pair keeps high characters: `sv_highchars.value`, 0 until the setting
+    /// is registered, as id's `cvar_t` starts with no value (QW-9.3).
+    #[must_use]
+    pub fn high_chars(&self) -> HighChars {
+        match self.value("sv_highchars") {
+            Some(value) if value != 0.0 => HighChars::Kept,
+            Some(_) | None => HighChars::Filtered,
         }
     }
 
@@ -92,6 +179,7 @@ impl Cvars {
     pub fn create(&mut self, name: &str, value: &str) {
         if self.text(name).is_none() {
             self.entries.push((name.to_owned(), value.to_owned()));
+            self.sets.push(0);
         }
     }
 }
@@ -153,6 +241,12 @@ pub struct Buffers {
     pub extra_signon_buffers: usize,
     /// Bytes in vkQuake's multicast buffer (`MSG_MULTICAST`, BUILTIN-18.40).
     pub multicast: usize,
+    /// QuakeWorld's `sv.datagram.overflowed`: a write emptied the unreliable datagram since
+    /// it was last cleared (QW-3.10).
+    pub unreliable_overflowed: bool,
+    /// QuakeWorld's `sv.signon_buffer_size` of each signon buffer `SV_FlushSignon` has moved
+    /// past (QW-3.10).
+    pub quake_world_signon_sizes: [usize; QW_MAX_SIGNON_BUFFERS],
 }
 
 /// `LIMIT_MAX_DATAGRAM`, the datagram size (BUILTIN-13.3).
@@ -308,6 +402,61 @@ pub enum Precache {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Overflow;
 
+/// QuakeWorld's `MAX_MSGLEN` and `MAX_DATAGRAM`, 1450 each: the size of every server message
+/// buffer (QW-3.10).
+pub const QW_MAX_MSGLEN: usize = 1450;
+/// `SV_FlushSignon`'s `sv.signon.maxsize - 512`: the bytes at which QuakeWorld moves to a new
+/// signon buffer (QW-3.10).
+pub const QW_SIGNON_FLUSH: usize = QW_MAX_MSGLEN - 512;
+/// QuakeWorld's `MAX_SIGNON_BUFFERS` (QW-3.10).
+pub const QW_MAX_SIGNON_BUFFERS: usize = 8;
+
+/// What a QuakeWorld message buffer does with bytes that do not fit, its `allowoverflow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AllowOverflow {
+    /// Set: the buffer is cleared and takes them.
+    Cleared,
+    /// Not set: `Sys_Error`.
+    Error,
+}
+
+/// QuakeWorld's `sv.state` as `SV_SendServerInfoChange` reads it, `if (!sv.state) return;`
+/// (QW-9.4): whether a level has begun to spawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LevelState {
+    /// `ss_dead`: before `SV_SpawnServer` sets `sv.state = ss_loading;`.
+    #[default]
+    Dead,
+    /// `ss_loading` or `ss_active`: from the level's spawn on.
+    Begun,
+}
+
+/// `svc_serverinfo`'s byte before the key and the value (QW-9.4).
+const SVC_SERVERINFO_BYTES: usize = 1;
+
+/// The NUL `MSG_WriteString` ends each string with.
+const STRING_END: usize = 1;
+
+/// A QuakeWorld message write that did not fit (QW-3.10), id's `SZ_GetSpace` errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuakeWorldOverflow {
+    /// `overflow without allowoverflow set`.
+    Full,
+    /// `%i is > full buffer size`, of a buffer with `allowoverflow`.
+    Larger,
+}
+
+impl QuakeWorldOverflow {
+    /// The `Sys_Error` of a write of `length` bytes that did not fit.
+    #[must_use]
+    pub const fn fatal(self, length: usize) -> FatalError {
+        match self {
+            Self::Full => FatalError::QuakeWorldOverflow,
+            Self::Larger => FatalError::QuakeWorldLarger { length },
+        }
+    }
+}
+
 /// A network message destination id's `WriteDest` resolves `to` to (BUILTIN-13.1).
 ///
 /// A client slot's reliable message ([`MessageDest::One`]) is not kept by the mock and never
@@ -366,6 +515,8 @@ pub struct MockEngine {
     /// `false` while the map loads (DIFF-3.2) and `true` from the settle frames on (DIFF-3.6);
     /// it decides whether `cvar_set` broadcasts and whether `lightstyle` sends.
     pub server_active: bool,
+    /// QuakeWorld's `sv.state` as a serverinfo setting's change reads it (QW-9.4).
+    pub level: LevelState,
     /// Whose rules the mock follows (BUILTIN-18); id's unless the caller chooses another.
     pub profile: EngineProfile,
     /// Precache lists of more entries than the profile's, for counting a map's precaches
@@ -378,6 +529,9 @@ pub struct MockEngine {
     pub tokens: Tokens,
     /// Each client's userinfo, name and colours under vkQuake's profile (BUILTIN-18.27).
     pub clients: Clients,
+    /// The client slots, from 0, QuakeWorld's `stuffcmd(e, "disconnect\n")` marked to be
+    /// dropped as the frame's messages are sent, `cl->drop` (QW-3.9).
+    pub drops: BTreeSet<usize>,
     /// The files QuakeC wrote and the open file table, under vkQuake's profile (BUILTIN-18.36).
     pub files: Files,
     /// vkQuake's 64 string buffers (BUILTIN-18.39).
@@ -421,6 +575,23 @@ pub struct EngineStrings {
     /// Whether the buffer was allocated or given a different text since the last
     /// `take_temp_change` (DIFF-3.9).
     temp_changed: bool,
+    /// The other fixed buffers the engine returns strings from, each value once allocated.
+    statics: Vec<(StaticBuffer, i32)>,
+}
+
+/// A fixed buffer of id's code whose text a builtin returns as a string, so a string held
+/// from it changes when the buffer does (QW-4.2, QW-9.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticBuffer {
+    /// One of `Info_ValueForKey`'s four `value` buffers.
+    InfoValue(usize),
+    /// `PF_infokey`'s own `static char ov[256]`.
+    InfoKeyOther,
+    /// The constant `""` a missing key returns.
+    Empty,
+    /// QuakeWorld's `client_t` `name` of a client slot, which the slot's edict's `netname`
+    /// points to, `ent->v.netname = PR_SetString(host_client->name);` (QW-4.2).
+    ClientName(ClientSlot),
 }
 
 /// Whether `strunzone` may free an engine string (BUILTIN-18.9).
@@ -458,6 +629,33 @@ impl EngineStrings {
             self.temp_changed = true;
         }
         value
+    }
+
+    /// Sets the fixed buffer `buffer` to `text` and returns its value: allocated the first time,
+    /// its text overwritten after, so a string taken from it earlier changes too (QW-9.6).
+    pub fn set_static(&mut self, buffer: StaticBuffer, text: Vec<u8>) -> i32 {
+        let value = match self.static_value(buffer) {
+            Some(value) => value,
+            None => {
+                let value = self.next_value();
+                self.entries.push((Zone::Kept, Vec::new()));
+                self.statics.push((buffer, value));
+                value
+            }
+        };
+        if let Some(entry) = self.entry_mut(value) {
+            entry.1 = text;
+        }
+        value
+    }
+
+    /// The value of the fixed buffer `buffer`, when a builtin has returned a string from it.
+    #[must_use]
+    pub fn static_value(&self, buffer: StaticBuffer) -> Option<i32> {
+        self.statics
+            .iter()
+            .find(|(named, _)| *named == buffer)
+            .map(|&(_, value)| value)
     }
 
     /// Makes a new engine string holding `text`, with a fresh value (EDICT-13.1).
@@ -561,6 +759,42 @@ pub const BUILTIN_FL_FLY: i32 = 1;
 pub const BUILTIN_FL_SWIM: i32 = 2;
 
 impl MockEngine {
+    /// Each string QuakeC holds from one of `Info_ValueForKey`'s buffers given the buffer's
+    /// text now, as it points into the buffer, which every lookup writes (QW-9.2, QW-9.6).
+    pub fn sync_info_buffers(&mut self) {
+        for buffer in 0..INFO_VALUE_BUFFERS {
+            let named = StaticBuffer::InfoValue(buffer);
+            if self.strings.static_value(named).is_some() {
+                let text = self.cvars.info().buffer(buffer).to_vec();
+                let _value = self.strings.set_static(named, text);
+            }
+        }
+    }
+
+    /// `Cvar_Set (name, value)`: the setting set through [`Cvars::set`], the info buffers
+    /// QuakeC holds brought up to date, and for a QuakeWorld serverinfo setting once a level
+    /// has begun to spawn, `SV_SendServerInfoChange`'s `svc_serverinfo`, the key and the value
+    /// to `sv.reliable_datagram` (QW-9.4). Returns whether the setting existed.
+    ///
+    /// # Errors
+    ///
+    /// [`FatalError::QuakeWorldOverflow`] when the change does not fit the reliable datagram,
+    /// which has no `allowoverflow`; the setting is set.
+    pub fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, FatalError> {
+        let existed = self.cvars.set(name, value);
+        self.sync_info_buffers();
+        if self.level == LevelState::Begun && self.cvars.is_server_info(name) {
+            let len = SVC_SERVERINFO_BYTES
+                .saturating_add(name.len())
+                .saturating_add(STRING_END)
+                .saturating_add(value.len())
+                .saturating_add(STRING_END);
+            self.append_quake_world_message(MessageDest::All, len)
+                .map_err(|overflow| overflow.fatal(len))?;
+        }
+        Ok(existed)
+    }
+
     /// A fresh fixture for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).
     ///
     /// The sound list holds entry 0; the model list holds entry 0, `maps/<map>.bsp` and the
@@ -586,11 +820,13 @@ impl MockEngine {
             checkclient: CheckClient::default(),
             clients_active: Vec::new(),
             server_active: false,
+            level: LevelState::Dead,
             profile: EngineProfile::Id,
             precache_room: None,
             unimplemented: Unimplemented::Error,
             tokens: Tokens::default(),
             clients: Clients::default(),
+            drops: BTreeSet::new(),
             files: Files::default(),
             string_buffers: StringBuffers::default(),
             localization: Localization::default(),
@@ -608,6 +844,12 @@ impl MockEngine {
             .and_then(|index| self.clients_active.get(index))
             .copied()
             .unwrap_or(false)
+    }
+
+    /// The names of precache list `kind`, entry 0 the empty string.
+    #[must_use]
+    pub fn precache_names(&self, kind: Precache) -> &[String] {
+        self.precache_list(kind)
     }
 
     /// The list `kind` names.
@@ -696,6 +938,73 @@ impl MockEngine {
             }
             _ => Err(Overflow),
         }
+    }
+
+    /// Appends `len` bytes to QuakeWorld's message buffer `dest` (QW-3.10), every one
+    /// [`QW_MAX_MSGLEN`] bytes: `sv.datagram`, the one with `allowoverflow`, is cleared and
+    /// takes the bytes when they do not fit, as `SZ_GetSpace` does; `MSG_ONE` goes to the
+    /// client's reliable stream and is not kept.
+    ///
+    /// # Errors
+    ///
+    /// [`QuakeWorldOverflow::Full`] when the bytes do not fit a buffer without
+    /// `allowoverflow`, [`QuakeWorldOverflow::Larger`] when they are more than a whole buffer;
+    /// the size is not changed.
+    pub fn append_quake_world_message(
+        &mut self,
+        dest: MessageDest,
+        len: usize,
+    ) -> Result<(), QuakeWorldOverflow> {
+        let (used, overflow) = match dest {
+            MessageDest::Broadcast => (&mut self.buffers.unreliable, AllowOverflow::Cleared),
+            MessageDest::All => (&mut self.buffers.reliable, AllowOverflow::Error),
+            MessageDest::Init => (&mut self.buffers.signon, AllowOverflow::Error),
+            MessageDest::Multicast => (&mut self.buffers.multicast, AllowOverflow::Error),
+            MessageDest::One => return Ok(()),
+        };
+        match used.checked_add(len) {
+            Some(new) if new <= QW_MAX_MSGLEN => *used = new,
+            _ => match overflow {
+                AllowOverflow::Error => return Err(QuakeWorldOverflow::Full),
+                AllowOverflow::Cleared if len > QW_MAX_MSGLEN => {
+                    return Err(QuakeWorldOverflow::Larger);
+                }
+                AllowOverflow::Cleared => {
+                    *used = len;
+                    self.buffers.unreliable_overflowed = true;
+                }
+            },
+        }
+        Ok(())
+    }
+
+    /// QuakeWorld's `SV_FlushSignon` (QW-3.10), after each spawn function of the map: once
+    /// the signon buffer holds [`QW_SIGNON_FLUSH`] bytes or more, a new, empty one; the
+    /// eighth is an error.
+    ///
+    /// # Errors
+    ///
+    /// [`Overflow`] when the buffer must move on and seven are in use, id's
+    /// `sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1`.
+    pub fn flush_quake_world_signon(&mut self) -> Result<(), Overflow> {
+        if self.buffers.signon < QW_SIGNON_FLUSH {
+            return Ok(());
+        }
+        let next = self.buffers.extra_signon_buffers.saturating_add(1);
+        if next >= QW_MAX_SIGNON_BUFFERS.saturating_sub(1) {
+            return Err(Overflow);
+        }
+        // `sv.signon_buffer_size[sv.num_signon_buffers-1] = sv.signon.cursize;`
+        if let Some(size) = self
+            .buffers
+            .quake_world_signon_sizes
+            .get_mut(self.buffers.extra_signon_buffers)
+        {
+            *size = self.buffers.signon;
+        }
+        self.buffers.extra_signon_buffers = next;
+        self.buffers.signon = 0;
+        Ok(())
     }
 
     /// vkQuake's `SV_ReserveSignonSpace (bytes)` (BUILTIN-18.40): a new, empty signon buffer

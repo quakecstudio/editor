@@ -409,7 +409,7 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .iter()
-            .filter(|(_, slot)| slot.active && slot.spawned)
+            .filter(|(_, slot)| slot.is_active() && slot.is_spawned())
             .map(|(other, _)| other)
             .collect();
         for other in heard {
@@ -442,7 +442,9 @@ impl SimCall<'_, '_, '_> {
         let to = words.argv.get(1).cloned().unwrap_or_default();
         let found = clients
             .iter()
-            .find(|(_, slot)| slot.active && slot.spawned && slot.name.eq_ignore_ascii_case(&to))
+            .find(|(_, slot)| {
+                slot.is_active() && slot.is_spawned() && slot.name.eq_ignore_ascii_case(&to)
+            })
             .map(|(other, _)| other);
         if let Some(other) = found {
             self.client_printf(other.edict(), &text);
@@ -489,7 +491,7 @@ impl SimCall<'_, '_, '_> {
             .into_bytes(),
         );
         for (id, slot) in clients.iter() {
-            if !slot.active {
+            if !slot.is_active() {
                 continue;
             }
             let name = String::from_utf8_lossy(&slot.name).into_owned();
@@ -519,7 +521,7 @@ impl SimCall<'_, '_, '_> {
             .messages
             .clients
             .iter()
-            .filter(|(_, slot)| slot.active)
+            .filter(|(_, slot)| slot.is_active())
             .map(|(_, slot)| {
                 let mut line = format!("{:4} ", slot.mean_ping_ms()).into_bytes();
                 line.extend_from_slice(&slot.name);
@@ -558,7 +560,7 @@ impl SimCall<'_, '_, '_> {
             let name = words.argv.get(1).cloned().unwrap_or_default();
             clients
                 .iter()
-                .find(|(_, slot)| slot.active && slot.name.eq_ignore_ascii_case(&name))
+                .find(|(_, slot)| slot.is_active() && slot.name.eq_ignore_ascii_case(&name))
                 .map(|(id, _)| id)
         };
         let Some(target) = target else {
