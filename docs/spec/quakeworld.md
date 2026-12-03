@@ -160,8 +160,8 @@ slot the tables above give.
   sample); return;`, before `e` is read through `NUM_FOR_EDICT`. The message goes to the
   multicast buffer, emptied by every multicast, so it is never dropped for a full datagram as
   Quake's is (BUILTIN-12.2).
-- **QW-3.9** The print builtins read their parameters and send to clients' reliable messages,
-  which the simulation does not keep. `bprint(level, s...)` reads the level, `level =
+- **QW-3.9** The print builtins read their parameters and send to clients' reliable messages
+  (QW-13.3). `bprint(level, s...)` reads the level, `level =
   G_FLOAT(OFS_PARM0);`, and the text from the second parameter, `s = PF_VarString(1);`.
   `sprint(e, level, s...)` reads the edict, the level and the text from the third, then for an
   edict outside the clients prints and returns, `if (entnum < 1 || entnum > MAX_CLIENTS) {
@@ -181,7 +181,7 @@ slot the tables above give.
 - **QW-3.10** QuakeWorld's message buffers are its own. `WriteByte` to `WriteEntity` test the
   destination as a float first, `if (G_FLOAT(OFS_PARM0) == MSG_ONE)`, and send exactly 1.0 to
   `msg_entity`'s client, which must be one, `if (entnum < 1 || entnum > MAX_CLIENTS) PR_RunError
-  ("WriteDest: not a client");`; its reliable message is not kept. Any other destination is
+  ("WriteDest: not a client");`, on its reliable message (QW-13.3). Any other destination is
   truncated by `WriteDest`, `dest = G_FLOAT(OFS_PARM0);`: 0 is `sv.datagram`, a value that
   truncates to 1 is `SV_Error("Shouldn't be at MSG_ONE");`, 2 `sv.reliable_datagram`, 3
   `sv.signon`, only while the map loads, `if (sv.state != ss_loading) PR_RunError ("PF_Write_*:
@@ -366,13 +366,18 @@ starts, and one in a solid zeroes a velocity that is already zero.
   is started over and runs no QuakeC. Otherwise its parms are copied to `parm1` to `parm16`, and
   `ClientConnect` and then `PutClientInServer` run, each with `time` the server's and `self` the
   client's edict.
-- **QW-8.4** The other signon commands and the rest of `ucmds` send the client what it asks for
-  and run no QuakeC, and there is no `god`; a command not in the table is "Bad user command".
-  The simulation leaves them out.
+- **QW-8.4** The other signon commands send the client what it asks for (QW-13.8) and run no
+  QuakeC. There is no `god` in `ucmds`; a command not in the table prints `"Bad user command:
+  %s\n"` (QW-13.2). The simulation models the signon commands and `setinfo`, and the rest of
+  `ucmds` do nothing.
 - **QW-8.5** Not id's: a QuakeWorld route's clients send their commands in the server frames
   qwsv read them, from the oracle's schedule of `<frame> <client> <command>` lines, so qs-sim's
   frames meet the same commands. Its clients are named `player`, `player2` and so on, as the
   oracle's.
+- **QW-8.6** Before connecting, a client asks for a challenge. `SVC_GetChallenge` keeps one per
+  address and makes it only for an address it has none for, `svs.challenges[oldest].challenge =
+  (rand() << 16) ^ rand();`, so it draws two random numbers the first time and none after. The
+  simulation's clients share one address, so only the server's first `getchallenge` draws.
 
 ## QW-9 Info strings and clients
 
@@ -454,12 +459,14 @@ starts, and one in a solid zeroes a velocity that is already zero.
   (svs.clients[e1-1].netchan.remote_address)`, `127.0.0.1` for the simulation's local clients and
   `0.0.0.0` for a slot never used, its ping for `ping`, `sprintf(ov, "%d", ping);`, and else its
   userinfo's value; for any other edict `""`. The ping is `SV_CalcPing`'s mean of the client's
-  frames' round trips in milliseconds, `9999` when none has one, `if (!count) return 9999;`. Not
-  yet modelled: the simulation keeps no frame round trips, so every client's ping is 9999.
+  frames' round trips in milliseconds, `9999` when none has one, `if (!count) return 9999;`,
+  over the frames the netchan model keeps (QW-12.7).
 - **QW-9.7** `SV_DropClient` runs `ClientDisconnect` for a spawned player, or `SpectatorDisconnect`
   for a spawned spectator when the progs has one, each with `self` the client's edict, then makes
   the client a zombie with no frags, name or userinfo, `drop->state = cs_zombie;`,
-  `drop->edict->v.frags = 0;`, `memset (drop->userinfo, 0, sizeof(drop->userinfo));`. A client
+  `drop->edict->v.frags = 0;`, `memset (drop->userinfo, 0, sizeof(drop->userinfo));`, prints
+  `"Client %s removed\n"` or `"Spectator %s removed\n"` to the console and sends everyone the
+  slot's details (QW-13.5). A client
   `stuffcmd`'s `disconnect` marked (QW-3.9) is dropped as the frame's messages are sent, `if
   (c->drop) { SV_DropClient(c); c->drop = false; continue; }`. Each frame `SV_CheckTimeouts`
   frees a zombie's slot once `zombietime` has passed since it was dropped, `realtime -
@@ -646,3 +653,202 @@ starts, and one in a solid zeroes a velocity that is already zero.
   spawns, and as the frame's messages are sent each spawned client takes them from its edict's
   `gravity` and `maxspeed` when the progs has those fields, `val = GetEdictFieldValue(ent,
   "gravity"); if (val && host_client->entgravity != val->_float)`, for its next command.
+
+## QW-12 Connections and the netchan
+
+**Source:** `QW/client/net_chan.c`, `Netchan_Setup`, `Netchan_CanPacket`, `Netchan_CanReliable`,
+`Netchan_Transmit`, `Netchan_Process`; `QW/client/common.c`, `SZ_GetSpace`, `SZ_Clear`;
+`QW/server/sv_nchan.c`, `ClientReliableCheckBlock`, `ClientReliable_FinishWrite`;
+`QW/server/sv_main.c`, `SV_CalcPing`, `SV_DropClient`, `SV_CheckTimeouts`;
+`QW/server/sv_user.c`, `SV_ExecuteClientMessage`; `QW/server/sv_send.c`,
+`SV_SendClientMessages` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+### Behaviour
+
+- **QW-12.1** A client slot is free, connected, spawned or a zombie, `client_t`'s `state`.
+  `SVC_DirectConnect` connects a free slot and sets up its netchan, `Netchan_Setup`; `begin`
+  spawns a connected client (QW-8.3); `SV_DropClient` makes a connected or spawned client a
+  zombie, `drop->state = cs_zombie;`, which `SV_CheckTimeouts` frees once more than `zombietime`
+  has passed (QW-9.7). A zombie's link stays until then: its packets are read and answered
+  but never run (QW-13.1).
+- **QW-12.2** `Netchan_Process` discards a packet whose sequence is not past the last one read,
+  `if (sequence <= (unsigned)chan->incoming_sequence)`, so a new channel's first packet,
+  sequence 0, is never read. A packet read frees the reliable message waiting when it
+  acknowledges it, `if (reliable_ack == (unsigned)chan->reliable_sequence) chan->reliable_length = 0;`,
+  and one carrying a reliable message flips the sequence the other side is told,
+  `chan->incoming_reliable_sequence ^= 1;`.
+- **QW-12.3** `Netchan_Transmit (chan, length, data)` fails with nothing sent for an
+  overflowed message, `chan->fatal_error = true;`. The waiting reliable message goes again when the other side has acknowledged a
+  later packet without it, `if (chan->incoming_acknowledged > chan->last_reliable_sequence &&
+  chan->incoming_reliable_acknowledged != chan->reliable_sequence)`, and when none waits the
+  message written since becomes the reliable message, `memcpy (chan->reliable_buf,
+  chan->message_buf, chan->message.cursize);` and `chan->message.cursize = 0;`. A packet is its
+  8-byte header, the reliable message when sent and the unreliable part when it fits after it,
+  `if (send.maxsize - send.cursize >= length)`, and it takes its size times the rate from the
+  choke, `chan->cleartime = realtime + send.cursize*chan->rate;` when the choke is clear and
+  `chan->cleartime += send.cursize*chan->rate;` otherwise; a paused server's choke is cleared
+  after every packet, `if (ServerPaused()) chan->cleartime = realtime;`. The rate starts as
+  `chan->rate = 1.0/2500;`. A client's packet header is 10 bytes, `MSG_WriteShort (&send,
+  cls.qport);`, which changes nothing the server keeps.
+- **QW-12.4** `Netchan_CanPacket` lets a packet go while what was sent ends less than 200
+  bytes' time ahead, `#define MAX_BACKUP 200` and `if (chan->cleartime < realtime +
+  MAX_BACKUP*chan->rate) return true;`, and `Netchan_CanReliable` also needs no reliable
+  message waiting, `if (chan->reliable_length) return false;`.
+- **QW-12.5** A write past the end of a buffer that may overflow empties it and marks it,
+  `Sys_Printf ("SZ_GetSpace: overflow\n");` and `SZ_Clear (buf);
+  buf->overflowed = true;`, then
+  writes; one longer than the whole buffer fails, `Sys_Error ("SZ_GetSpace: %i is > full buffer
+  size", length);`, and so does any write past the end of a buffer that may not overflow.
+  `SZ_Clear` empties a buffer and takes away its mark, `buf->cursize = 0; buf->overflowed =
+  false;`. A client's reliable message holds `MAX_MSGLEN`, 1450 bytes, and may overflow.
+- **QW-12.6** A reliable write of up to `maxsize` bytes that might not fit in the message,
+  `if (cl->num_backbuf || cl->netchan.message.cursize > cl->netchan.message.maxsize - maxsize -
+  1)`, goes to a backbuffer of 1450 bytes, a new one when the last cannot take it, and every
+  write after it too; past the fourth, `if (cl->num_backbuf == MAX_BACK_BUFFERS)`, the message is
+  marked overflowed and the last backbuffer emptied, and a backbuffer that overflows marks the
+  message, `if (cl->backbuf.overflowed)` and `cl->netchan.message.overflowed = true;`. As the
+  frame's messages are sent the oldest backbuffer moves into the message when it fits with room
+  to spare, `if (c->netchan.message.cursize + c->backbuf_size[0] < c->netchan.message.maxsize)`,
+  and the last left is written to again as `memset` leaves it, unable to overflow. The signon
+  replies (QW-13.8) drop the backbuffers and empty the message, `host_client->num_backbuf = 0;
+  SZ_Clear(&host_client->netchan.message);`.
+- **QW-12.7** Reading a client's packet, `SV_ExecuteClientMessage` times the frame it
+  acknowledges, `frame->ping_time = realtime - frame->senttime;`, takes the client's sequence as
+  the reply's, `if (cl->netchan.incoming_sequence >= cl->netchan.outgoing_sequence)
+  cl->netchan.outgoing_sequence = cl->netchan.incoming_sequence; else cl->send_message =
+  false;`, stamps the reply's frame, `senttime = realtime;` and `ping_time = -1;`, and keeps the
+  server's time, `cl->localtime = sv.time;`. `SV_CalcPing` is the mean of the 64 frames' times
+  above 0, in milliseconds, truncated, `ping /= count; return ping*1000;`, and 9999 with none;
+  it is `infokey`'s `ping` (QW-9.6).
+
+## QW-13 What the server sends its clients
+
+**Source:** `QW/server/sv_send.c`, `Con_Printf`, `SV_FlushRedirect`, `SV_EndRedirect`,
+`SV_PrintToClient`, `SV_ClientPrintf`, `SV_BroadcastPrintf`, `SV_Multicast`, `SV_StartSound`,
+`SV_FindModelNumbers`, `SV_WriteClientdataToMessage`, `SV_UpdateClientStats`,
+`SV_SendClientDatagram`, `SV_UpdateToReliableMessages`, `SV_SendClientMessages`;
+`QW/server/sv_ents.c`, `SV_AddNailUpdate`, `SV_EmitNailUpdate`, `SV_WriteDelta`,
+`SV_EmitPacketEntities`, `SV_WritePlayersToClient`, `SV_WriteEntitiesToClient`;
+`QW/server/sv_main.c`, `SV_FullClientUpdate`, `SV_FullClientUpdateToClient`, `SV_ReadPackets`;
+`QW/server/sv_user.c`, `SV_New_f`, `SV_Soundlist_f`, `SV_Modellist_f`, `SV_PreSpawn_f`,
+`SV_Spawn_f`, `SV_Begin_f`, `SV_SetInfo_f`, `SV_ExecuteUserCommand`; `QW/server/sv_init.c`,
+`SV_CalcPHS`, `SV_CheckModel`; `QW/server/pr_cmds.c`, `PF_bprint`, `PF_sprint`,
+`PF_centerprint`, `PF_stuffcmd`, `PF_lightstyle`, `PF_dprint`, `PF_Write*`, `PF_multicast`;
+`QW/client/common.c`, `MSG_WriteDeltaUsercmd`, `Info_RemovePrefixedKeys`, `Info_Print`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+The simulation keeps how many bytes each message holds, not the bytes: they decide when the
+rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a player's
+`fixangle` and damage (QW-13.6).
+
+### Behaviour
+
+- **QW-13.1** Not id's: once connected, the oracle's client sends a packet every frame before
+  the server's, `send_cmd`, with the string commands it wrote since on its reliable message and
+  its move, and reads the server's packets after the frame, `Netchan_Process`. `SV_ReadPackets`
+  reads a client's packet through `Netchan_Process` (QW-12.2) and marks the client for a reply,
+  `cl->send_message = true;`, then runs it unless the client is a zombie, `if (cl->state !=
+  cs_zombie) SV_ExecuteClientMessage (cl);`: the ping (QW-12.7), the string commands, then the
+  move (QW-11.1), after which the move is the client's last, `cl->lastcmd = newcmd;
+  cl->lastcmd.buttons = 0;`.
+- **QW-13.2** `SV_ExecuteUserCommand` runs the command of `ucmds` its first word names, or prints
+  `"Bad user command: %s\n"`, with the console's prints gathered, `SV_BeginRedirect
+  (RD_CLIENT);`, in `outputbuf`, `char outputbuf[8000];`, which a print that would not fit sends
+  first, `if (strlen (msg) + strlen(outputbuf) > sizeof(outputbuf) - 1) SV_FlushRedirect ();`.
+  `SV_EndRedirect` sends what was gathered, even nothing, `ClientReliableWrite_Begin
+  (host_client, svc_print, strlen(outputbuf)+3);`. `dprint` is a console print,
+  `Con_Printf("%s",s);`, and so is the drop's `"Client %s removed\n"`; outside a user command no
+  client sees one. `setinfo` with no words prints `"User info settings:\n"` and `Info_Print` of
+  the userinfo, each key padded to 20 bytes and its value on the same line, `"MISSING VALUE\n"`
+  for a key the text ends after; with other than two it prints its usage.
+- **QW-13.3** A print to a client is `svc_print`, its level and the text, `strlen(string)+3`
+  bytes, sent when the level is not below the client's `msg`, `if (level < cl->messagelevel)
+  return;`. `SV_BroadcastPrintf` prints to every slot not free, zombies too, `if (!cl->state)
+  continue;`. `bprint` broadcasts; `sprint` prints to its client and `centerprint` sends
+  `svc_centerprint` and the text, `2 + strlen(s)` bytes, each to an edict 1 to 32 or else prints
+  `"tried to sprint to a non-client\n"`; `stuffcmd` sends `svc_stufftext` and the text, but
+  for `disconnect` (QW-3.9). `lightstyle` sends `svc_lightstyle`, the style and the text,
+  `strlen(val)+3` bytes, to every spawned client once the server is active, `if (sv.state !=
+  ss_active) return;`. A `Write*` to `MSG_ONE` (QW-3.10) checks and writes its own bytes:
+  `ClientReliableCheckBlock(cl, 1)` for a byte, char or angle, 2 for a short, coordinate or
+  entity, 4 for a long and `1+strlen(s)` for a string.
+- **QW-13.4** `SV_Multicast (origin, to)` sends what the multicast buffer holds to each spawned
+  client whose leaf, `leafnum = leaf - sv.worldmodel->leafs - 1;`, has its bit in the row of
+  the origin's leaf, `mask = sv.pvs + leafnum * 4*((sv.worldmodel->numleafs+31)>>5);`: the PVS's
+  for `MULTICAST_PVS`, the PHS's for `MULTICAST_PHS`, and row 0, every leaf's, for
+  `MULTICAST_ALL`; for the PHS a client within 1024 units is in range whatever its leaf, `if
+  (Length(delta) <= 1024) goto inrange;`. The `_R` kinds go to the reliable message,
+  `ClientReliableCheckBlock(client, sv.multicast.cursize);`, the others to the client's
+  datagram. `SV_CalcPHS` makes each leaf's PHS row its PVS row with the PVS row of each leaf
+  it sees OR-ed in, `index = ((j<<3)+k+1); if (index >= num) continue;`. A client in leaf 0
+  reads the byte before the row, `mask[-1]`, which id does not define: the simulation reads
+  the last byte of the row before, and none for row 0. `SV_StartSound` sends a precached
+  sound, else prints `"SV_StartSound: %s not precacheed\n"`, as `svc_sound`, the channel short,
+  a volume byte when it is not 255, an attenuation byte when it is not 1, the sound and three
+  coordinates, from the entity's origin or a brush entity's centre, `if (entity->v.solid ==
+  SOLID_BSP)`; to the PHS, or to all for a channel with 8 set, reliably, or with `sv_phs` 0,
+  `if ((channel & 8) || !sv_phs.value)`.
+- **QW-13.5** `SV_UpdateToReliableMessages`, for each spawned client: sends everyone its
+  details when it has just connected, `if (host_client->sendinfo)`, `SV_FullClientUpdate`'s
+  24 bytes and its userinfo without the keys starting `_`, `Info_RemovePrefixedKeys (info,
+  '_');`, to the server's reliable datagram; sends its frags to every connected or spawned
+  client when they changed, `if (host_client->old_frags != host_client->edict->v.frags)`, 4
+  bytes each; and sends it its gravity scale and speed limit, 5 bytes each, when they changed
+  (QW-11.4). Then each connected or spawned client gets the reliable datagram, `ClientReliableCheckBlock(client,
+  sv.reliable_datagram.cursize);`, and each spawned one the datagram, unless it overflowed, and
+  both are emptied. `SV_DropClient` sends the dropped client's details, its userinfo now empty,
+  to the reliable datagram.
+- **QW-13.6** `SV_SendClientDatagram` builds a message of `MAX_DATAGRAM`, 1450 bytes, emptied
+  when it overflows: the chokes since the last, 2 bytes, `if (client->chokecount)`, then 0; the
+  damage taken, 9 bytes, `if (ent->v.dmg_take || ent->v.dmg_save)`, then both 0; a set view
+  angle, 4 bytes, `if ( ent->v.fixangle )`, then 0; then the players: for each spawned client,
+  itself always and another player when it touches a leaf of the fat PVS at the client's eye,
+  11 bytes, 2 more for each velocity axis not 0, a byte each for a model not the player's, a skin
+  and effects not 0; a spectator's velocity alone, `pflags &= PF_VELOCITY1 | PF_VELOCITY2 |
+  PF_VELOCITY3;`; its own weapon frame when not 0; another's time and last command,
+  `MSG_WriteDeltaUsercmd (msg, &nullcmd, &cmd);`, a bits byte, 2 bytes for each angle and move
+  not 0 and a `msec` byte, a dead player's pitch 0 and yaw its own. Then `svc_packetentities`,
+  for each entity from 33 with a model touching a leaf of the PVS, up to 64, its delta from its
+  baseline, 2 bytes, a byte of low bits when an angle 1 or 3, the model, colormap, skin or
+  effects differs, `if (bits & 511)`, a byte for each of those and the frame that differs, 2
+  for each axis more than 0.1 away and 1 for each angle that differs, failing for one numbered
+  512 or more, `SV_Error ("Entity number >= 512");`; then 2 bytes; then the nails,
+  `progs/spike.mdl` and `progs/s_spike.mdl`, up to 32, 2 bytes and 6 for each. Then the client's
+  datagram unless it overflowed, which is emptied; the stats when the netchan can take a
+  reliable message, `if (Netchan_CanReliable (&client->netchan)) SV_UpdateClientStats (client);`
+  (QW-13.7); and the packet.
+- **QW-13.7** `SV_UpdateClientStats` sends each stat that changed since it was last sent on the
+  client's reliable message, `ClientReliableWrite_Begin(client, svc_updatestat, 3);` for 0 to
+  255 and `ClientReliableWrite_Begin(client, svc_updatestatlong, 6);` for any other: health,
+  the weapon model's index, `currentammo`, armour, the four ammunitions, the weapon but for a spectator, and the items with the server
+  flags above bit 28, `(int)ent->v.items | ((int)pr_global_struct->serverflags << 28)`. A
+  weapon model not precached fails, `SV_Error ("SV_ModelIndex: model %s not precached", name);`.
+- **QW-13.8** The signon replies write to the client's message itself. `new`, for a client not
+  spawned: `svc_serverdata`, 50 bytes with the game directory, `*gamedir` or `qw`, and the
+  level's name, `svc_cdtrack`, 2 bytes, and `fullserverinfo "<info>"\n`. `soundlist <count> <n>`
+  and `modellist`: 2 bytes, each name after entry `n` while the message holds less than 725
+  bytes, `host_client->netchan.message.cursize < (MAX_MSGLEN/2)`, then 2; an `n` below 0 sends
+  no name. `prespawn <count> <buf>`: signon buffer `buf`, the first for one past the last, and
+  `cmd spawn <count> 0\n` after the last or `cmd prespawn <count> <next>\n`. `spawn`: the message
+  emptied, `SZ_Clear (&host_client->netchan.message);`, then for every one of the 32 slots from
+  `n` its details, checked as `24 + strlen(client->userinfo)`, the 64 lightstyles, checked as
+  `3 + (sv.lightstyles[i] ? strlen(sv.lightstyles[i]) : 1)`, four level stats of 6 bytes and
+  `skins`, 8 bytes; the sent stats are forgotten. Each of these but `new` does nothing for a
+  client not connected but print `"<command> not valid -- allready spawned\n"`, and for another
+  level prints `"SV_<Command>_f from different level\n"` and runs `new`; `spawn` past the
+  clients prints `"SV_Spawn_f invalid client start\n"` and runs `new`. `begin` from another
+  level prints `"SV_Begin_f from different level\n"`. After `begin`'s QuakeC, the server
+  prints to everyone `"%s WARNING: non standard player/eyes model detected\n"` when the
+  userinfo's `pmodel` or `emodel` is not the CRC of `progs/player.mdl` or `progs/eyes.mdl`,
+  `SV_CheckModel`, and on a paused server sends the pause and prints `"Server is paused.\n"`.
+  A game without one of the models leaves `CRC_Block` reading a null file, which id does not
+  define: the simulation takes no CRC to match. `prespawn 0`'s map check, `sv_mapcheck`, is
+  not modelled.
+- **QW-13.9** `SV_SendClientMessages`, after `SV_UpdateToReliableMessages`, for each slot not
+  free: drops a client `stuffcmd` marked; moves a backbuffer (QW-12.6); drops a client whose
+  message overflowed, after printing `"%s overflowed\n"` to everyone, and lets its last packet
+  through, `c->send_message = true; c->netchan.cleartime = 0;`; then for a client whose packet
+  was read this frame, unless paused, counts a choke when no packet may go, `if (!sv.paused && !Netchan_CanPacket
+  (&c->netchan))` and `c->chokecount++;`, and else sends a spawned
+  client its datagram (QW-13.6) and any other its reliable message alone, `Netchan_Transmit
+  (&c->netchan, 0, NULL);`.
