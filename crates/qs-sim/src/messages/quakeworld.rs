@@ -1437,9 +1437,7 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn begin_reply(&mut self, id: ClientId, models: (u32, u32)) -> Result<(), RunError> {
         let checks = self.sim.quakeworld.model_checks;
-        if Some(models.0) != checks.player.map(u32::from)
-            || Some(models.1) != checks.eyes.map(u32::from)
-        {
+        if models.0 != u32::from(checks.player) || models.1 != u32::from(checks.eyes) {
             let mut text = self
                 .sim
                 .messages

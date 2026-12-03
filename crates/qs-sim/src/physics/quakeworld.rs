@@ -24,6 +24,7 @@ use crate::builtins::ModelFiles;
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
+use crate::world::WorldError;
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
@@ -63,22 +64,36 @@ pub(crate) struct QuakeWorldServer {
     pub(crate) map_checksums: MapChecksums,
 }
 
-/// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8); `None` for a
-/// model the game does not have.
+/// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ModelChecks {
-    pub(crate) player: Option<u16>,
-    pub(crate) eyes: Option<u16>,
+    pub(crate) player: u16,
+    pub(crate) eyes: u16,
 }
+
+/// The models `SV_SpawnServer` checks, `sv.model_player_checksum` and
+/// `sv.eyes_player_checksum`'s.
+const CHECKED_MODELS: [&str; 2] = ["progs/player.mdl", "progs/eyes.mdl"];
 
 impl ModelChecks {
     /// `SV_CheckModel ("progs/player.mdl")` and `"progs/eyes.mdl"`'s, `crc = CRC_Block(buf,
     /// com_filesize);`, from the game's files.
-    pub(crate) fn read(files: &ModelFiles) -> Self {
-        Self {
-            player: files("progs/player.mdl").map(|bytes| crc_block(&bytes)),
-            eyes: files("progs/eyes.mdl").map(|bytes| crc_block(&bytes)),
-        }
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::MissingModel`] for a model the game does not have: id's `CRC_Block (NULL,
+    /// -1)` reads through the null pointer and the server crashes (QW-13.8).
+    pub(crate) fn read(files: &ModelFiles) -> Result<Self, WorldError> {
+        let check = |name: &'static str| {
+            files(name)
+                .map(|bytes| crc_block(&bytes))
+                .ok_or(WorldError::MissingModel(name))
+        };
+        let [player, eyes] = CHECKED_MODELS;
+        Ok(Self {
+            player: check(player)?,
+            eyes: check(eyes)?,
+        })
     }
 }
 

@@ -882,8 +882,12 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   prints to everyone `"%s WARNING: non standard player/eyes model detected\n"` when the
   userinfo's `pmodel` or `emodel` is not the CRC of `progs/player.mdl` or `progs/eyes.mdl`,
   `SV_CheckModel`, and on a paused server sends the pause and prints `"Server is paused.\n"`.
-  A game without one of the models leaves `CRC_Block` reading a null file, which id does not
-  define: the simulation takes no CRC to match. `prespawn` for buffer 0, after the buffer is
+  The CRCs are taken as the level loads, `sv.model_player_checksum =
+  SV_CheckModel("progs/player.mdl");`, from `buf = (byte *)COM_LoadStackFile (mdl, stackbuf,
+  sizeof(stackbuf)); crc = CRC_Block(buf, com_filesize);`. A game without one of the models has
+  `COM_FOpenFile` set `com_filesize = -1;` and `COM_LoadFile` return `NULL`, so `CRC_Block`'s
+  `while (count--)` reads through the null pointer and the server crashes: the simulation
+  refuses to load the level, naming the model. `prespawn` for buffer 0, after the buffer is
   chosen, checks the client's map, `check = atoi(Cmd_Argv(3));`: with `sv_mapcheck` set, its
   default 1, a check that is neither of the map's checksums (QW-7.5), `if (sv_mapcheck.value &&
   check != sv.worldmodel->checksum && check != sv.worldmodel->checksum2)`, prints to the

@@ -81,6 +81,8 @@ pub enum WorldError {
     Spawn(LoadError),
     /// A server frame failed (PHYS-1).
     Frame(RunError),
+    /// QuakeWorld's server found no such model to check, which crashes id's (QW-13.8).
+    MissingModel(&'static str),
 }
 
 impl core::fmt::Display for WorldError {
@@ -92,6 +94,9 @@ impl core::fmt::Display for WorldError {
                 write!(f, "a spawn function failed: {}", error.message())
             }
             Self::Frame(error) => write!(f, "a server frame failed: {}", error.message()),
+            Self::MissingModel(name) => {
+                write!(f, "QuakeWorld's server cannot start without {name}")
+            }
         }
     }
 }
@@ -530,7 +535,10 @@ impl World {
         engine
             .cvars
             .create("registered", options.registration.cvar());
-        let model_checks = ModelChecks::read(&files);
+        let model_checks = match game {
+            Game::Quake => ModelChecks::default(),
+            Game::QuakeWorld => ModelChecks::read(&files)?,
+        };
         let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
         let mut world = Self {
             machine,

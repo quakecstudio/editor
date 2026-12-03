@@ -21,7 +21,7 @@ use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
-use crate::world::{LoadOptions, MaxPlayers, World};
+use crate::world::{LoadOptions, MaxPlayers, World, WorldError};
 
 /// QuakeWorld's frame of 1/72 second, as its clients send their moves.
 pub(super) const TIC: f64 = 1.0 / 72.0;
@@ -64,6 +64,16 @@ fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
     qc_progs::write(&compiled.progs).unwrap()
 }
 
+/// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
+/// checks (QW-13.8), and nothing else.
+fn checked_models() -> crate::ModelFiles {
+    Rc::new(|name: &str| {
+        ["progs/player.mdl", "progs/eyes.mdl"]
+            .contains(&name)
+            .then(|| name.as_bytes().to_vec())
+    })
+}
+
 /// A settled QuakeWorld world of the fixture map with `players` client slots.
 pub(super) fn settled(progs: &Progs<'_>, players: i32) -> World {
     let mut map = bsp(&MapSpec::default());
@@ -72,7 +82,7 @@ pub(super) fn settled(progs: &Progs<'_>, players: i32) -> World {
         progs,
         "room",
         &map,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions {
             maxplayers: MaxPlayers::new(players),
             ..LoadOptions::default()
@@ -138,6 +148,28 @@ fn first() -> ClientId {
 
 fn second() -> ClientId {
     ClientId::new(1).unwrap()
+}
+
+// spec QW-13.8: a game without `progs/player.mdl` or `progs/eyes.mdl` gives `SV_CheckModel`
+// no file to take a CRC of, so the level does not load, naming the first model missing
+#[test]
+fn a_level_without_a_checked_model_does_not_load() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut map = bsp(&MapSpec::default());
+    map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
+    for (present, missing) in [
+        ("progs/eyes.mdl", "progs/player.mdl"),
+        ("progs/player.mdl", "progs/eyes.mdl"),
+    ] {
+        let files: crate::ModelFiles =
+            Rc::new(move |name: &str| (name == present).then(|| name.as_bytes().to_vec()));
+        let result = World::load(&progs, "room", &map, files, LoadOptions::default());
+        assert!(
+            matches!(result, Err(WorldError::MissingModel(name)) if name == missing),
+            "{missing}"
+        );
+    }
 }
 
 // spec QW-8.6: the first `getchallenge` draws two random numbers; every later one, from any of
@@ -512,7 +544,7 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
         &progs,
         "room",
         &map,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions {
             maxplayers: MaxPlayers::new(1),
             ..LoadOptions::default()

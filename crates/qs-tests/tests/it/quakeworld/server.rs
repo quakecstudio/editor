@@ -84,16 +84,20 @@ fn room_with_pushers() -> Vec<u8> {
     room_with(&pushers.to_bytes())
 }
 
+/// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
+/// checks (QW-13.8), and nothing else.
+fn checked_models() -> qs_sim::ModelFiles {
+    Rc::new(|name: &str| {
+        ["progs/player.mdl", "progs/eyes.mdl"]
+            .contains(&name)
+            .then(|| name.as_bytes().to_vec())
+    })
+}
+
 /// A QuakeWorld world of `progs` on `bsp`, loaded and settled.
 fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
-    let mut world = World::load(
-        progs,
-        "room",
-        bsp,
-        Rc::new(|_: &str| None),
-        LoadOptions::default(),
-    )
-    .unwrap();
+    let mut world =
+        World::load(progs, "room", bsp, checked_models(), LoadOptions::default()).unwrap();
     world.settle(progs).unwrap();
     world
 }
@@ -104,7 +108,7 @@ fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
         progs,
         "room",
         bsp,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions {
             maxplayers: MaxPlayers::new(2),
             ..LoadOptions::default()
@@ -546,7 +550,7 @@ fn the_baselines_need_the_players_model() {
         &progs,
         "room",
         &bsp,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions::default(),
     )
     .unwrap();
@@ -662,7 +666,7 @@ fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
         &progs,
         "room",
         &bsp,
-        Rc::new(|_: &str| None),
+        checked_models(),
         LoadOptions {
             host: Some(first.host_state()),
             ..LoadOptions::default()
@@ -1330,7 +1334,7 @@ fn the_signon_has_eight_buffers() {
             &progs,
             "room",
             &bsp,
-            Rc::new(|_: &str| None),
+            checked_models(),
             LoadOptions::default(),
         )
         .and_then(|mut world| world.settle(&progs))
