@@ -305,3 +305,20 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
         assert!(startup.is_empty(), "{words:?}");
     }
 }
+
+// spec QW-15.8: a QuakeWorld host's first level is read again when the startup text leaves a
+// game directory other than the one it was read through, `id1` and `qw` adding none; never a
+// Quake host's
+#[test]
+fn a_startup_gamedir_reads_the_first_level_again() {
+    let plain = args(&["--definition", "quakeworld"]);
+    assert!(!plain.reads_first_level_again(None));
+    assert!(plain.reads_first_level_again(Some("fortress")));
+    let fortress = args(&["--definition", "quakeworld", "-game", "fortress"]);
+    assert!(!fortress.reads_first_level_again(Some("fortress")));
+    assert!(fortress.reads_first_level_again(None));
+    for dir in ["qw", "id1"] {
+        assert!(!args(&["--definition", "quakeworld", "-game", dir]).reads_first_level_again(None));
+    }
+    assert!(!args(&[]).reads_first_level_again(Some("fortress")));
+}

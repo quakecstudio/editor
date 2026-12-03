@@ -21,7 +21,7 @@
 //! frames that drop monsters to the floor and run their thinks are the rest of P3-24.
 
 use qc_builtins::MockEngine;
-use qc_builtins::info::InfoTable;
+use qc_builtins::info::{InfoString, InfoTable};
 use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
@@ -37,6 +37,7 @@ use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
 use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKind};
+use crate::console::ConsoleKind;
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
@@ -188,6 +189,11 @@ pub struct World {
     /// The local client whose console runs the buffer, the one `Cmd_ForwardToServer` sends
     /// to: the first, but while another local player's console runs (NET-7.12).
     pub(crate) console_client: ClientId,
+    /// Whose console runs the buffer: the host's, or a local client's own (QW-15.7, BOT-1.8).
+    pub(crate) console_kind: ConsoleKind,
+    /// The userinfo each local QuakeWorld client keeps, `cls.userinfo`, which its console's
+    /// settings set and it connects with (QW-15.9).
+    pub(crate) local_userinfo: BTreeMap<ClientId, InfoString>,
     /// Each other local player's console: its buffer, which a `wait` leaves to the next frame,
     /// and the client's commands it met, waiting for the host (NET-7.12).
     pub(crate) local_consoles: BTreeMap<ClientId, LocalConsole>,
@@ -572,6 +578,8 @@ impl World {
             pending_host: None,
             bot_changes: Vec::new(),
             console_client: ClientId::FIRST,
+            console_kind: ConsoleKind::Host,
+            local_userinfo: BTreeMap::new(),
             local_consoles: BTreeMap::new(),
             client_commands: Vec::new(),
             aliases,

@@ -22,7 +22,7 @@ use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
 use qs_vfs::zip::Zip;
-use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
+use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
 use crate::AXES;
 use crate::Error;
@@ -419,6 +419,18 @@ impl Args {
         Some(game.clone())
     }
 
+    /// Whether the first level is read again through the game directory the startup text
+    /// `left` (QW-15.8): under QuakeWorld, when it is not the one the level was read through,
+    /// as qwsv runs a `+gamedir` before its `+map`.
+    fn reads_first_level_again(&self, left: Option<&str>) -> bool {
+        let read_through = self
+            .game
+            .last()
+            .map(String::as_str)
+            .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
+        self.definition == GameDefinition::QuakeWorld && left != read_through
+    }
+
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
     /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
@@ -444,6 +456,22 @@ impl Args {
             (None, None),
             Some(demos.recorder()),
         )?;
+        // QW-15.8: what the startup printed is still shown after the level is read again.
+        let host = loaded.game.world().host_state();
+        if self.reads_first_level_again(host.quake_world_gamedir()) {
+            let printed = loaded.game.take_printed();
+            demos = Demos::new();
+            loaded = self.load_map(
+                &self.map,
+                None,
+                Start::Kept(Box::new(host)),
+                (None, None),
+                Some(demos.recorder()),
+            )?;
+            for line in printed {
+                loaded.game.console_line(&String::from_utf8_lossy(&line));
+            }
+        }
         loaded.demos = demos;
         // NET-7.13: the other local players join after the first, each in the next free slot;
         // the game brings them into each later level itself.

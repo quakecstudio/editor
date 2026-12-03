@@ -58,8 +58,9 @@ bits `IT_SHOTGUN` 1 to `IT_LIGHTNING` 64 and `IT_AXE` 4096.
 - **BOT-1.8** A bot the host drives has a console of its own, as each other local player does
   (NET-7.12): the text `stuffcmd` sends it, which no client reads, joins that console's buffer
   and runs at the start of the next frame, so a mod that has its clients set their colours or
-  team (`color`, QW-15.9) sees the bot do so. What the console prints, and a command it would
-  send as a client's input, go nowhere: the bot has no screen and its mind sends its moves.
+  team (`color`, QW-15.9) sees the bot do so. What the console itself prints, and a command it
+  would send as a client's input, go nowhere: the bot has no screen and its mind sends its
+  moves. What the server prints while the console runs is the server's and is kept.
 
 ## BOT-2 The ground as a graph
 

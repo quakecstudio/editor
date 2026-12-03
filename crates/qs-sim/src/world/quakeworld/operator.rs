@@ -13,14 +13,14 @@
 //! and the client's `color` and userinfo settings, which a local player's console runs as
 //! QuakeWorld's client does.
 
-use qc_builtins::info::{InfoRefusal, InfoTable};
+use qc_builtins::info::{HighChars, InfoRefusal, InfoString, InfoTable, MAX_INFO_STRING};
 use qc_progs::Progs;
 use qs_vfs::{QW_GAMENAME, is_single_filename};
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::ClientId;
-use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi};
+use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
 
 /// `Cmd_Argc() == 1`: the command alone.
 const ALONE: usize = 1;
@@ -332,17 +332,34 @@ impl World {
         self.set_userinfo_setting(id, name, value);
     }
 
-    /// The value of `key` in local client `id`'s userinfo, the server's copy of the client's
-    /// own.
-    fn userinfo_value(&mut self, id: ClientId, key: &[u8]) -> Vec<u8> {
-        let table = InfoTable::User(id.info_slot());
-        self.info_op(|info, _| info.value_for_key(table, key).text().to_vec())
+    /// The value of `key` in local client `id`'s own userinfo, as `Cvar_Command` prints the
+    /// setting's string.
+    fn userinfo_value(&self, id: ClientId, key: &[u8]) -> Vec<u8> {
+        self.local_userinfo(id).value_for_key(key)
     }
 
-    /// `Cvar_Set` of a userinfo setting on local client `id`'s client: once connected, the
-    /// client sends `setinfo "<key>" "<value>"`, which sets its userinfo on the server. A local
-    /// client not in use keeps no userinfo of its own until it joins, so it sends nothing.
+    /// Local client `id`'s own userinfo, `cls.userinfo`: what its console set, kept whether
+    /// or not it is in use, over the userinfo it connects with by default (QW-8.5, QW-15.9).
+    pub(crate) fn local_userinfo(&self, id: ClientId) -> InfoString {
+        self.local_userinfo.get(&id).cloned().unwrap_or_else(|| {
+            let words = tokenize(id.connect_line().as_bytes());
+            InfoString::of(
+                words.argv.get(1).map_or_default(Vec::as_slice),
+                MAX_INFO_STRING,
+            )
+        })
+    }
+
+    /// `Cvar_Set` of a userinfo setting on local client `id`'s client: `Info_SetValueForKey
+    /// (cls.userinfo, var_name, value, MAX_INFO_STRING);`, then once connected it sends
+    /// `setinfo "<key>" "<value>"`, which sets its userinfo on the server. A local client not
+    /// in use sends nothing, and connects with its userinfo when it joins.
     fn set_userinfo_setting(&mut self, id: ClientId, key: &[u8], value: &[u8]) {
+        let mut info = self.local_userinfo(id);
+        match info.set_value_for_key(key, value, HighChars::Client) {
+            Ok(()) => drop(self.local_userinfo.insert(id, info)),
+            Err(refusal) => self.print(refusal.message()),
+        }
         if !self.builtins.messages.clients.is_active(id) {
             return;
         }

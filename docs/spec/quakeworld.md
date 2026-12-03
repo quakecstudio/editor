@@ -1230,18 +1230,28 @@ these as id's server and client do.
   whose `userid` is `atoi` of it, and its userinfo is printed as `Info_Print` prints it; with
   none, `Con_Printf ("Userid %i is not on the server\n", idnum);`. Each of `serverinfo`,
   `localinfo`, `user`, `gamedir` and `sv_gamedir` is the server's command, run before Quake's
-  console commands of the same name.
+  console commands of the same name, on the host's console only. A client's console, which
+  runs what the server stuffs into it (QW-15.10), has none of them: it forwards `serverinfo` to
+  the server, `Cmd_AddCommand ("serverinfo", NULL);`, which prints the serverinfo to it, and
+  the others are unknown to it.
 - **QW-15.8** Not id's: the preview host started with `-game <dir>` under the QuakeWorld
   definition runs `gamedir "<dir>"` before the first level loads, as a QuakeWorld server is
   started with `+gamedir`, so a mod that reads `*gamedir` sees its own directory and its files
-  are found.
+  are found. When the startup text leaves a game directory other than the one the first level
+  was read through, as a `gamedir` in a configuration with no `-game` does, that level is read
+  again through it, its host kept, as qwsv runs a `+gamedir` before its `+map`.
 - **QW-15.9** A local player's console runs QuakeWorld's client settings with `info` set,
   `password`, `spectator`, `name`, `team`, `skin`, `topcolor`, `bottomcolor`, `rate`, `noaim`
   and `msg`, as `Cvar_Command` runs them: alone, `Con_Printf ("\"%s\" is \"%s\"\n", v->name,
   v->string);`, its value the player's userinfo's; with an argument, `Cvar_Set`, which a
   connected client sends as `SZ_Print (&cls.netchan.message, va("setinfo \"%s\" \"%s\"\n",
-  var_name, value));` (QW-9.5). `color` is `CL_Color_f`: alone it prints `"color" is "<top>
-  <bottom>"` from the userinfo and `color <0-13> [0-13]`; with one argument both colours are
+  var_name, value));` (QW-9.5). The client's own userinfo is set first, `Info_SetValueForKey
+  (cls.userinfo, var_name, value, MAX_INFO_STRING);`, connected or not, and a setting alone
+  prints its value there; a local player joins with it, so what its console set before it was
+  in use reaches the server. Not id's, as the host's console is also qwsv's: there a name the
+  server registers too, `password`, is the server's setting. `color` is `CL_Color_f`: alone
+  it prints `"color" is "<top> <bottom>"` from the userinfo and `color <0-13> [0-13]`; with one
+  argument both colours are
   its `atoi`, with two each its own, each `&= 15` and held to 13, `if (top > 13) top = 13;`,
   then `Cvar_Set ("topcolor", num)` and `Cvar_Set ("bottomcolor", num)`. A local player not in
   use sends nothing.
@@ -1249,6 +1259,7 @@ these as id's server and client do.
   (s);`, which runs after the packet is read, so the strings of one packet run as one text and
   a command stuffed in pieces, `stuffcmd (self, "color "); stuffcmd (self, st); stuffcmd (self,
   "\n");`, runs whole. Each line the client does not run itself (QW-14.2) goes to the local
-  player's own console, the host's for the first player, and runs at the start of the next
-  frame. Not id's, as a local client is not: what a bot the host drives is stuffed runs in its
+  player's own console, a client's and not the host's, the first player's included, and runs
+  at the start of the next frame. A packet's text stuffed before an `svc_disconnect` still
+  runs, as `Host_EndGame` leaves the buffer `Cbuf_AddText` filled. Not id's, as a local client is not: what a bot the host drives is stuffed runs in its
   console (BOT-1.8).

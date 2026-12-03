@@ -9,6 +9,7 @@
 //! QW-8): the server runs its physics on its own clock, then reads each client's packet, its
 //! string commands first.
 
+use qc_builtins::info::{InfoString, MAX_INFO_STRING};
 use qc_builtins::mock::StaticBuffer;
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
@@ -183,17 +184,17 @@ impl World {
     }
 
     /// A local client of the preview host connects in slot `id` as id's client does (QW-14.1):
-    /// it asks for a challenge, sends its `connect` with the userinfo the oracle's client sends,
-    /// and once connected writes `new` on its reliable message; the signon goes on over the
-    /// frames as the server answers. False when the server refused it.
+    /// it asks for a challenge, sends its `connect` with its own userinfo, the oracle's
+    /// client's unless its console set a key (QW-15.9), and once connected writes `new` on its
+    /// reliable message; the signon goes on over the frames as the server answers. False when
+    /// the server refused it.
     pub(super) fn connect_local_quakeworld(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<bool, WorldError> {
-        let words = tokenize(id.connect_line().as_bytes());
-        let sent = words.argv.get(1).cloned().unwrap_or_default();
-        self.connect_with_userinfo(progs, id, &sent)
+        let sent = self.local_userinfo(id);
+        self.connect_with_userinfo(progs, id, sent.as_bytes())
     }
 
     /// A bot the host drives brought into slot `id` as a local client is (BOT-1.2, QW-14.1):
@@ -229,6 +230,11 @@ impl World {
         if !self.connect_with_userinfo(progs, id, &userinfo)? {
             return Ok(false);
         }
+        // A bot's own userinfo, which what it is stuffed sets (BOT-1.8).
+        drop(
+            self.local_userinfo
+                .insert(id, InfoString::of(&userinfo, MAX_INFO_STRING)),
+        );
         if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
             slot.kind = SlotKind::HostBot;
         }
