@@ -818,7 +818,11 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   a volume byte when it is not 255, an attenuation byte when it is not 1, the sound and three
   coordinates, from the entity's origin or a brush entity's centre, `if (entity->v.solid ==
   SOLID_BSP)`; to the PHS, or to all for a channel with 8 set, reliably, or with `sv_phs` 0,
-  `if ((channel & 8) || !sv_phs.value)`.
+  `if ((channel & 8) || !sv_phs.value)`. The sound is written to the multicast buffer,
+  `MSG_WriteByte (&sv.multicast, svc_sound);`, after whatever QuakeC wrote there with
+  `MSG_MULTICAST`, and `SV_Multicast` sends the whole buffer, `ClientReliableWrite_SZ(client,
+  sv.multicast.data, sv.multicast.cursize);` or `SZ_Write (&client->datagram,
+  sv.multicast.data, sv.multicast.cursize);`, then clears it, `SZ_Clear (&sv.multicast);`.
 - **QW-13.5** `SV_UpdateToReliableMessages`, for each spawned client: sends everyone its
   details when it has just connected, `if (host_client->sendinfo)`, `SV_FullClientUpdate`'s
   24 bytes and its userinfo without the keys starting `_`, `Info_RemovePrefixedKeys (info,

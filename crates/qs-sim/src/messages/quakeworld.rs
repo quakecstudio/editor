@@ -625,9 +625,10 @@ impl SimCall<'_, '_, '_> {
     }
 
     /// `SV_StartSound` (QW-13.4) once the mock has checked the call: a precached sound's
-    /// `svc_sound` multicast from the entity's origin, a brush entity's centre, to the clients
-    /// that may hear it, or to every client and reliably for a channel with 8 set or with
-    /// `sv_phs` 0.
+    /// `svc_sound` written to the multicast buffer, after what QuakeC wrote there, and the
+    /// buffer multicast from the entity's origin, a brush entity's centre, to the clients that
+    /// may hear it, or to every client and reliably for a channel with 8 set or with `sv_phs`
+    /// 0.
     fn start_sound_quakeworld(&mut self) -> Result<(), RunError> {
         let ent = self.edict_of(self.context.parm_raw(PARM0));
         let channel = float_to_int(self.context.parm_float(PARM1));
@@ -675,7 +676,11 @@ impl SimCall<'_, '_, '_> {
         } else {
             self.vector(ent, "origin")
         };
-        self.multicast(origin, kind, delivery, len)
+        // `MSG_WriteByte (&sv.multicast, svc_sound);` and the rest, after what QuakeC has
+        // written there, then `SV_Multicast` sends the whole buffer and clears it.
+        self.append_quake_world(MessageDest::Multicast, len)?;
+        let held = core::mem::take(&mut self.sim.mock.engine_mut().buffers.multicast);
+        self.multicast(origin, kind, delivery, held)
     }
 
     /// `multicast(org, to)` once the mock has checked `to` and emptied the buffer of `len`

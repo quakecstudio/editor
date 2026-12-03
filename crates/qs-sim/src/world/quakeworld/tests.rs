@@ -37,10 +37,15 @@ const PRINT_EXTRA: usize = 3;
 /// The progs of QuakeWorld's system definitions, a `worldspawn` that precaches the player's
 /// model and an empty function for every other entry point.
 pub(super) fn quake_world_progs() -> Vec<u8> {
+    quake_world_progs_with("", "")
+}
+
+/// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it.
+fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
     let defs = SystemDefs::of(Game::QuakeWorld);
-    let mut bodies = String::from(
-        "string(string s) precache_model = #20;\n\
-         void() worldspawn = { precache_model(\"progs/player.mdl\"); };\n",
+    let mut bodies = format!(
+        "string(string s) precache_model = #20;\n{rest}\n\
+         void() worldspawn = {{ precache_model(\"progs/player.mdl\"); {spawned} }};\n",
     );
     for var in defs.globals() {
         if var.etype == Etype::Function && var.name != "worldspawn" {
@@ -539,4 +544,35 @@ fn a_released_pause_tells_the_spectators() {
         print + 2,
         "an unpaused server sends nothing"
     );
+}
+
+// spec QW-13.4: a sound goes into the multicast buffer after what QuakeC wrote there, and the
+// whole buffer is multicast and cleared
+#[test]
+fn a_sound_takes_the_multicast_buffer_with_it() {
+    let bytes = quake_world_progs_with(
+        "precache_sound(\"a.wav\");",
+        "string(string s) precache_sound = #19;\n\
+         void(entity e, float chan, string samp, float vol, float atten) sound = #8;\n\
+         void(float to, float f) WriteByte = #52;\n\
+         void() quiet = { sound(world, 0, \"a.wav\", 1, 1); };\n\
+         void() noisy = { WriteByte(4, 1); WriteByte(4, 2); sound(world, 0, \"a.wav\", 1, 1); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let id = first();
+    sign_on(&mut world, &progs, id, "\\name\\a");
+    let mut sent = |name: &str| {
+        world.link_mut(id).unwrap().datagram.clear();
+        let target = progs.ed_find_function(name.as_bytes()).unwrap();
+        let function = progs.functions().iter().position(|f| f == target).unwrap();
+        SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+            .run(i32::try_from(function).unwrap())
+            .unwrap();
+        assert_eq!(world.builtins.mock.engine().buffers.multicast, 0, "cleared");
+        link(&world, id).datagram.len()
+    };
+    let quiet = sent("quiet");
+    assert!(quiet > 0, "the client hears the sound");
+    assert_eq!(sent("noisy"), quiet + 2);
 }
