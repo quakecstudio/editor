@@ -264,6 +264,9 @@ impl Flags {
             executed,
             setup_functions: setup,
         } = self;
+        if gamedir.is_some() && game != Game::QuakeWorld {
+            return Err("--gamedir needs --game quakeworld".to_owned());
+        }
         let engine = Engine {
             profile,
             game,
@@ -791,7 +794,7 @@ mod tests {
 
     // spec DIFF-12.31: `--game quakeworld` reads both progs as QuakeWorld's and `--gamedir`
     // names the game directory; with neither the engine is Quake's with no game directory, and
-    // a game other than quake or quakeworld is refused
+    // a game other than quake or quakeworld, or a game directory for Quake, is refused
     #[test]
     fn the_game_and_its_directory_parse() {
         let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -819,6 +822,10 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("--game takes quake or quakeworld"), "{err}");
+        let err = parse(&args(&["--pairs", "p.tsv", "--gamedir", "fortress"]))
+            .err()
+            .unwrap();
+        assert!(err.contains("--gamedir needs --game quakeworld"), "{err}");
     }
 
     // spec DIFF-14.5: a divergence from the oracle passes only when the fixed oracle agrees with
