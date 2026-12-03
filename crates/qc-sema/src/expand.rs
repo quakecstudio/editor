@@ -13,12 +13,15 @@
 //! file, while the lossless tree of the file as written stays the editing view.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use qc_diag::{Code, Span};
 use qc_lexer::TokenKind;
-use qc_preproc::{CommandLine, FileSpan, Loader, PpToken, Preprocessor, WarningSettings};
+use qc_preproc::{
+    CommandLine, FileRules, FileSpan, Loader, PpToken, Preprocessor, WarningSettings, stored_among,
+};
 use qc_project::{FileGraph, Form, Module, Via};
 
 use crate::resolve::FileDiagnostic;
@@ -58,6 +61,10 @@ pub struct ModuleInput {
     /// Why each file the graph could not read was not read (PRJ-4.15), so the preprocessor's
     /// E0111 gives the reason; none by default.
     pub unread: BTreeMap<PathBuf, String>,
+    /// How the module's names open its files (PRJ-7); as the host does by default.
+    pub file_rules: FileRules,
+    /// The module's fixed names (PRJ-5.19); none by default.
+    pub fixed: Vec<String>,
 }
 
 impl ModuleInput {
@@ -115,6 +122,12 @@ impl ModuleInput {
             input.compiled = compiled;
             input.command_line = CommandLine::new(&["-std=gmqcc"]);
         }
+        // PRJ-2.17: a PreQCC module is read as FTEQCC reads it with `-std=preqcc`.
+        if module.dialect == qc_project::Dialect::Preqcc {
+            input.command_line = CommandLine::new(&["-std=preqcc"]);
+        }
+        input.file_rules = module.dialect.file_rules();
+        input.fixed.clone_from(&module.fixed);
         input
     }
 }
@@ -297,6 +310,11 @@ struct DbLoader<'a> {
 }
 
 impl Loader for DbLoader<'_> {
+    /// Among the database's files, so PRJ-7.4's names find the files the graph found.
+    fn stored_name(&mut self, path: &Path) -> Option<OsString> {
+        stored_among(path, self.texts.keys().map(PathBuf::as_path))
+    }
+
     fn load(&mut self, path: &Path) -> io::Result<Vec<u8>> {
         if let Some(text) = self.texts.get(path) {
             return Ok(text.to_vec());
@@ -342,6 +360,8 @@ pub(crate) fn preprocess(
         .with_command_line(input.command_line.clone())
         .with_include_dirs(&input.include_dirs)
         .with_defines(&input.defines)
+        .with_fixed(&input.fixed)
+        .with_file_rules(input.file_rules)
         .with_working_dir(&input.dir);
     let (mut pass, prelude) = files.run(&mut pp, input);
     // FTEF-14.72: the command line's `-Fautoproto` sets `autoprototype` before the first pass.

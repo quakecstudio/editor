@@ -14,7 +14,7 @@
 //! The server speaks over standard input and output. A project with no `quakec.toml`, such as
 //! the rerelease, is given its dialect, target engine and autoprototyping in the `initialize`
 //! request's `initializationOptions`: `{"dialect": "fteqcc", "target": "rerelease",
-//! "autoproto": false}`, the names a `quakec.toml` uses (PRJ-2.8, PRJ-2.9).
+//! "autoproto": false}`, the names a `quakec.toml` uses (PRJ-2.17, PRJ-2.9).
 //!
 //! # Layer
 //!

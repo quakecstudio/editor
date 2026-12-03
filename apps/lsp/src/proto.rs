@@ -168,7 +168,7 @@ pub struct WorkspaceFolder {
 /// would give, for a project that has none, such as the rerelease.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 pub struct InitializationOptions {
-    /// The dialect, as `quakec.toml` writes it: `vanilla`, `fteqcc` or `gmqcc` (PRJ-2.8).
+    /// The dialect, as `quakec.toml` writes it: `vanilla`, `fteqcc` or `gmqcc` (PRJ-2.17).
     pub dialect: Option<qc_project::Dialect>,
     /// The target engine, as `quakec.toml` writes it (PRJ-2.9).
     pub target: Option<qc_project::Target>,

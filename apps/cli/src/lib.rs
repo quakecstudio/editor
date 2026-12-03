@@ -24,7 +24,7 @@
 //! object `<json>` as its parameters (`{}` when absent), after opening `--project` when given,
 //! and prints what it returned as JSON. `commands` lists every command (`commands.list`). The
 //! project is the current directory when none is named; `--dialect` reads a project with no
-//! `quakec.toml` in that dialect (PRJ-2.8), vanilla otherwise. The arguments are read with
+//! `quakec.toml` in that dialect (PRJ-2.17), vanilla otherwise. The arguments are read with
 //! clap, which prints `--help` and `--version` and says what is wrong with a command line.
 
 mod doctor;

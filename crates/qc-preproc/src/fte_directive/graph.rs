@@ -11,7 +11,7 @@
 //! met where the preprocessor meets one. The graph opens the files; [`FteFileReader::next`] says
 //! what it met.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use qc_lexer::{Code, Dialect, Punct, TokenKind};
 
@@ -42,6 +42,8 @@ struct GraphMacro {
 pub struct ModuleState {
     macros: HashMap<String, GraphMacro>,
     ifs: usize,
+    /// The module's fixed names (PRJ-5.19), which no `#define` or `#undef` changes.
+    fixed: HashSet<String>,
 }
 
 impl ModuleState {
@@ -61,6 +63,14 @@ impl ModuleState {
         Self::new(own.into_iter().chain(defines))
     }
 
+    /// The state with the names `fixed` fixed (PRJ-5.19): each keeps the value it has, or
+    /// stays undefined, whatever the module's files define.
+    #[must_use]
+    pub fn with_fixed(mut self, fixed: &[String]) -> Self {
+        self.fixed = fixed.iter().cloned().collect();
+        self
+    }
+
     /// Whether `name` is a macro.
     #[must_use]
     pub fn is_defined(&self, name: &str) -> bool {
@@ -73,19 +83,29 @@ impl ModuleState {
         self.macros.get(name).map(|m| m.value.as_str())
     }
 
-    /// Defines the object-like macro `name` as `value`, replacing any macro of that name.
+    /// Defines the object-like macro `name` as `value`, replacing any macro of that name,
+    /// unless the name is fixed (PRJ-5.19).
     pub fn define(&mut self, name: String, value: String) {
         let mac = GraphMacro {
             value,
             params: None,
             variadic: Variadic::No,
         };
-        self.macros.insert(name, mac);
+        self.insert(name, mac);
     }
 
-    /// Removes the macro `name`, if there is one.
+    /// Defines `mac` as `name` unless the name is fixed (PRJ-5.19).
+    fn insert(&mut self, name: String, mac: GraphMacro) {
+        if !self.fixed.contains(&name) {
+            self.macros.insert(name, mac);
+        }
+    }
+
+    /// Removes the macro `name`, if there is one and the name is not fixed (PRJ-5.19).
     pub fn undefine(&mut self, name: &str) {
-        self.macros.remove(name);
+        if !self.fixed.contains(name) {
+            self.macros.remove(name);
+        }
     }
 }
 
@@ -452,7 +472,7 @@ impl FteFileReader {
                         }
                         _ => new.value.clone(),
                     };
-                    state.macros.insert(name, GraphMacro { value, ..new });
+                    state.insert(name, GraphMacro { value, ..new });
                 }
                 self.at = skip_to_end_of_line(text, stop, Junk::Ignored).at;
             }

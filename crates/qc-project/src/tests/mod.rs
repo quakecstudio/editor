@@ -11,13 +11,14 @@ mod case;
 mod directives;
 mod forms;
 mod manifest;
+mod module_rules;
 mod names;
 mod open;
 mod properties;
 
 use std::path::{Path, PathBuf};
 
-use crate::{Code, Define, FileGraph, MemoryLoader, Via, build_graph};
+use crate::{Code, Define, FileGraph, FileRules, MemoryLoader, ModuleRules, Via, build_graph};
 
 /// A module to build a graph for: its files, its source, its defines and include
 /// directories. By default a list-form `progs.src` naming one empty file.
@@ -31,6 +32,10 @@ struct GraphSpec<'a> {
     ignore_case: bool,
     /// The module's dialect, which decides how an `#if` reads (FTEF-14.33).
     dialect: qc_lexer::Dialect,
+    /// How the module's names open its files (PRJ-7).
+    file_rules: FileRules,
+    /// The module's fixed names (PRJ-5.19).
+    fixed: &'a [&'a str],
 }
 
 impl Default for GraphSpec<'_> {
@@ -42,6 +47,8 @@ impl Default for GraphSpec<'_> {
             include_dirs: &[],
             ignore_case: false,
             dialect: qc_lexer::Dialect::Vanilla,
+            file_rules: FileRules::Host,
+            fixed: &[],
         }
     }
 }
@@ -70,12 +77,17 @@ fn build(spec: &GraphSpec<'_>) -> FileGraph {
         .map(|d| Define::parse(d).unwrap())
         .collect();
     let dirs: Vec<PathBuf> = spec.include_dirs.iter().map(PathBuf::from).collect();
+    let fixed: Vec<String> = spec.fixed.iter().map(|name| (*name).to_owned()).collect();
     build_graph(
         &mut loader,
         Path::new(spec.src),
         &defines,
         &dirs,
         spec.dialect,
+        ModuleRules {
+            files: spec.file_rules,
+            fixed: &fixed,
+        },
     )
 }
 

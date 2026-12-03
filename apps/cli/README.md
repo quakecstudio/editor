@@ -38,7 +38,7 @@ quakec-ide doctor [--check <games|host|keychain>]... [--game <folder>] [--requir
 
 The project is the current directory when none is named, and a directory with no
 `quakec.toml`, `progs.src` or `csprogs.src` is refused. `--dialect` reads a project with no
-`quakec.toml` in that dialect (PRJ-2.8); it is vanilla otherwise, so the rerelease builds with
+`quakec.toml` in that dialect (PRJ-2.17); it is vanilla otherwise, so the rerelease builds with
 `quakec-ide build <rerelease> --dialect fteqcc`.
 
 The exit status is 0 when the build wrote every module, the check found no error, no test

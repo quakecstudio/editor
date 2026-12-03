@@ -169,7 +169,7 @@ fn build_and_check_are_commands() {
     assert!(session.execute(BUILD_PROJECT, json!({ "x": 1 })).is_err());
 }
 
-// No spec statement: a dialect the editor gives is the build's too (PRJ-2.8).
+// No spec statement: a dialect the editor gives is the build's too (PRJ-2.17).
 #[test]
 fn the_build_reads_the_project_in_the_editors_dialect() {
     let dir = root("dialect");

@@ -14,8 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use qc_lexer::{Code, Dialect, is_whitespace};
 use qc_lexer::{Directive, Pragma, is_name_char, is_name_start};
 use qc_preproc::{
-    FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond, include_dir_name,
-    join_paths, normalize, pragma_include_dir, qcc_load_as,
+    FileRules, FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond,
+    include_dir_name, join_paths, normalize, pragma_include_dir, qcc_load_as,
 };
 
 /// Most entries a module's file graph may hold (PRJ-6.4).
@@ -564,6 +564,18 @@ struct Builder<'l, L> {
     graph: FileGraph,
     /// The module's dialect, which decides how an `#if` reads (PRJ-5.5, FTEF-14.33).
     dialect: Dialect,
+    /// How the module's names open its files (PRJ-7).
+    files: FileRules,
+}
+
+/// What a module's dialect and manifest decide of how its files are read, beyond its defines
+/// and include directories.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ModuleRules<'a> {
+    /// How its names open its files (PRJ-7.1, PRJ-7.4).
+    pub files: FileRules,
+    /// Its fixed names (PRJ-5.19).
+    pub fixed: &'a [String],
 }
 
 /// An include directory: under FTEQCC its name, which a file found in it is named by
@@ -1013,9 +1025,9 @@ impl<L: Loader> Builder<'_, L> {
         let mut first_error: Option<io::Error> = None;
         let mut found = None;
         for (name, candidate) in &candidates {
-            match self.loader.load(candidate) {
-                Ok(bytes) => {
-                    found = Some((name.clone(), candidate.clone(), bytes));
+            match self.files.open(self.loader, candidate) {
+                Ok((path, bytes)) => {
+                    found = Some((name.clone(), path, bytes));
                     break;
                 }
                 Err(err) => {
@@ -1041,7 +1053,10 @@ impl<L: Loader> Builder<'_, L> {
             self.report(code, message, &from, line);
             return;
         };
-        if let Some(stored) = self.stored_spelling(relative, &path) {
+        // PRJ-7.4: under DOS's rules the name opens the stored one on every host.
+        if self.files == FileRules::Host
+            && let Some(stored) = self.stored_spelling(relative, &path)
+        {
             let message = format!("{word} differs in case from the file it opens, {stored}");
             self.report(Code::W0402, message, &from, line);
         }
@@ -1148,17 +1163,19 @@ fn source_form(text: &[u8], dialect: Dialect) -> Option<Form> {
     None
 }
 
-/// Builds the file graph of the module whose source is `src` (PRJ-4 to PRJ-6).
+/// Builds the file graph of the module whose source is `src` (PRJ-4 to PRJ-7).
 ///
 /// `defines` are defined before the first file (PRJ-5.4) and `include_dirs` are searched
 /// after the including file's directory (PRJ-5.2); an `#if` is read as `dialect` reads it
-/// (PRJ-5.5, FTEF-14.33). Implements PRJ-4, PRJ-5 and PRJ-6; the list form follows QC-23.
+/// (PRJ-5.5, FTEF-14.33); `rules` say which names no file changes and how names open files
+/// (PRJ-5.19, PRJ-7). Implements PRJ-4 to PRJ-7; the list form follows QC-23.
 pub fn build_graph<L: Loader>(
     loader: &mut L,
     src: &Path,
     defines: &[Define],
     include_dirs: &[PathBuf],
     dialect: Dialect,
+    rules: ModuleRules<'_>,
 ) -> FileGraph {
     let src = normalize(src);
     // PRJ-6.7: FTEQCC is run in the source's directory, so it names the source by its file
@@ -1198,6 +1215,7 @@ pub fn build_graph<L: Loader>(
             } else {
                 ModuleState::new(defines)
             }
+            .with_fixed(rules.fixed)
         },
         include_dirs,
         once: HashSet::new(),
@@ -1207,9 +1225,10 @@ pub fn build_graph<L: Loader>(
             ..FileGraph::default()
         },
         dialect,
+        files: rules.files,
     };
-    let text = match builder.loader.load(&src) {
-        Ok(text) => text,
+    let (src, text) = match rules.files.open(builder.loader, &src) {
+        Ok(opened) => opened,
         Err(err) => {
             let message = format!("Error opening {}: {err}", src.display());
             builder.report(Code::E0402, message, &src, 0);

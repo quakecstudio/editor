@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use qc_lexer::Dialect;
 
 use super::{GraphSpec, build, diags, names, source, vias};
-use crate::{Form, MemoryLoader, PRJ_MAX_DEPTH, PRJ_MAX_FILES, Via, build_graph};
+use crate::{Form, MemoryLoader, ModuleRules, PRJ_MAX_DEPTH, PRJ_MAX_FILES, Via, build_graph};
 
 // spec QC-23.1: the first token names the output, each later one a source file
 // spec PRJ-4.12: in list form the output and the files are resolved against the progs.src's directory
@@ -166,7 +166,14 @@ fn loaded_graph(progs: &[u8], dialect: Dialect) -> crate::FileGraph {
     loader.insert("progs.src", progs);
     loader.insert("a.qc", b"".as_slice());
     loader.insert("b.qc", b"".as_slice());
-    build_graph(&mut loader, Path::new("progs.src"), &[], &[], dialect)
+    build_graph(
+        &mut loader,
+        Path::new("progs.src"),
+        &[],
+        &[],
+        dialect,
+        ModuleRules::default(),
+    )
 }
 
 /// `text` as UTF-16LE, UTF-16BE, UTF-32LE and UTF-32BE, each after its byte order mark.
@@ -337,6 +344,7 @@ fn a_vanilla_file_ends_at_its_first_nul() {
         &[],
         &[],
         Dialect::Vanilla,
+        ModuleRules::default(),
     );
     assert_eq!(names(&graph), ["a.qc"]);
     let graph = build_graph(
@@ -345,6 +353,7 @@ fn a_vanilla_file_ends_at_its_first_nul() {
         &[],
         &[],
         Dialect::Fteqcc,
+        ModuleRules::default(),
     );
     assert_eq!(names(&graph), ["a.qc", "b.qc"]);
 }

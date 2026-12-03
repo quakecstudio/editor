@@ -28,7 +28,11 @@ directory (PRJ-6.7), and is the file of that name there, `#pragma once` comparin
 
 Files open as the host file system opens them, as FTEQCC and id's `qcc` do, and a name whose
 case differs from the file it opened is warning W0402 on every OS, so a project that would
-fail on a case-sensitive file system says so on macOS and Windows too (PRJ-7).
+fail on a case-sensitive file system says so on macOS and Windows too (PRJ-7). A module that
+opens its files by DOS rules, as PreQCC does (`dialect = "preqcc"`, PRJ-2.17), opens a name in
+any case on every host, ends each file at its first Ctrl-Z and gives no W0402 (PRJ-7.4). A
+module's `fixed` names keep the value its `defines` give them: a file's `#define`, `#append` or
+`#undef` of one changes nothing (PRJ-5.19).
 
 Written from the spec, not ported. Output paths follow
 [ADR-0008](../../docs/adr/0008-game-directories.md): `build/<mod>/progs.dat` and so on, in the

@@ -550,6 +550,7 @@ fn module_input_from_a_graph() {
         output: PathBuf::from("progs.dat"),
         defines: Vec::new(),
         include_dirs: vec![PathBuf::from("lib")],
+        fixed: Vec::new(),
         graph,
     };
     let input = ModuleInput::from_module(&module);
@@ -588,6 +589,7 @@ fn a_gmqcc_source_form_root_is_compiled() {
         output: PathBuf::from("progs.dat"),
         defines: Vec::new(),
         include_dirs: Vec::new(),
+        fixed: Vec::new(),
         graph: graph.clone(),
     };
     let gmqcc = ModuleInput::from_module(&module(qc_project::Dialect::Gmqcc));
@@ -611,6 +613,7 @@ fn a_gmqcc_module_reads_gmqcc_code() {
         output: PathBuf::from("progs.dat"),
         defines: Vec::new(),
         include_dirs: Vec::new(),
+        fixed: Vec::new(),
         graph: FileGraph::default(),
     };
     let gmqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Gmqcc));
@@ -693,6 +696,7 @@ fn a_module_s_defines_hold_from_its_first_file() {
         output: PathBuf::from("progs.dat"),
         defines: vec![qc_project::Define::parse("X=1").unwrap()],
         include_dirs: Vec::new(),
+        fixed: Vec::new(),
         graph: FileGraph::default(),
     };
     let input = ModuleInput::from_module(&module);
@@ -1222,4 +1226,66 @@ fn the_name_after_an_ellipsis_is_the_argument_count() {
         .find(|d| d.name == "cmdargc")
         .unwrap();
     assert_eq!(count.kind, DefKind::Local);
+}
+
+// spec PRJ-2.17: a PreQCC module is read with `-std=preqcc` and DOS's file rules, the others
+// with the host's
+// spec PRJ-5.19: the module's fixed names are the input's
+#[test]
+fn a_preqcc_module_reads_with_preqcc_rules() {
+    let spec = |dialect| qc_project::Module {
+        name: "lan".to_owned(),
+        kind: qc_project::ModuleKind::Ssqc,
+        src: PathBuf::from("PREPROGS.SRC"),
+        dialect,
+        target: qc_project::Target::Quake,
+        output: PathBuf::from("progs.dat"),
+        defines: Vec::new(),
+        include_dirs: Vec::new(),
+        fixed: vec!["QUAKE_WORLD".to_owned()],
+        graph: FileGraph::default(),
+    };
+    let preqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Preqcc));
+    assert_eq!(preqcc.command_line, CommandLine::new(&["-std=preqcc"]));
+    assert_eq!(preqcc.file_rules, qc_preproc::FileRules::Dos);
+    assert_eq!(preqcc.fixed, ["QUAKE_WORLD"]);
+    let fteqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Fteqcc));
+    assert_eq!(fteqcc.command_line, CommandLine::default());
+    assert_eq!(fteqcc.file_rules, qc_preproc::FileRules::Host);
+}
+
+// spec PRJ-7.4: under DOS's rules an `#include` finds the database's file in another case, and
+// a file's text ends at its first Ctrl-Z
+// spec PRJ-5.19: a fixed name keeps the module's value through the files
+#[test]
+fn a_dos_module_reads_the_database_by_dos_rules() {
+    let files = [
+        (
+            "Main.qc",
+            "#define QW\n#include \"DEFS.QH\"\n\x1a\nfloat after;\n",
+        ),
+        (
+            "Defs.qh",
+            "#ifdef QW\nfloat qw;\n#else\nfloat lan;\n#endif\n",
+        ),
+    ];
+    let (mut db, mut input) = module(&files, &["Main.qc"], Dialect::Fteqcc);
+    input.file_rules = qc_preproc::FileRules::Dos;
+    input.fixed = vec!["QW".to_owned()];
+    let analysis = db.analyze_module(&input);
+    assert!(codes(&analysis).is_empty(), "{:?}", codes(&analysis));
+    let names: Vec<_> = analysis
+        .index
+        .defs
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect();
+    assert_eq!(names, ["lan"]);
+    input.file_rules = qc_preproc::FileRules::Host;
+    let analysis = db.analyze_module(&input);
+    assert!(
+        codes(&analysis).contains(&Code::E0111),
+        "{:?}",
+        codes(&analysis)
+    );
 }

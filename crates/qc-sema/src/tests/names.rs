@@ -68,6 +68,7 @@ fn bound_name(spec: &ProjectSpec<'_>, given: Given) -> (Option<String>, Vec<qc_d
         &[],
         &include_dirs,
         qc_syntax::Dialect::Fteqcc,
+        qc_project::ModuleRules::default(),
     );
     assert!(graph.diagnostics.is_empty(), "{:?}", graph.diagnostics);
     let mut db = Db::new();

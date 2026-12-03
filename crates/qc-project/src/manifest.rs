@@ -35,6 +35,8 @@ pub(crate) struct ModuleTable {
     pub(crate) defines: Vec<String>,
     #[serde(default)]
     pub(crate) include_dirs: Vec<String>,
+    #[serde(default)]
+    pub(crate) fixed: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +235,7 @@ pub(crate) struct CheckedModule {
     pub(crate) output: Option<String>,
     pub(crate) defines: Vec<Define>,
     pub(crate) include_dirs: Vec<String>,
+    pub(crate) fixed: Vec<String>,
 }
 
 /// What is wrong with a `quakec.toml` (PRJ-2.1 to PRJ-2.6).
@@ -267,6 +270,13 @@ pub enum ManifestError {
     },
     /// The module's `defines` entry is not `NAME` or `NAME=VALUE` (PRJ-2.6).
     BadDefine {
+        /// The module.
+        module: String,
+        /// The entry.
+        entry: String,
+    },
+    /// The module's `fixed` entry is not a QuakeC name (PRJ-5.19).
+    BadFixed {
         /// The module.
         module: String,
         /// The entry.
@@ -310,6 +320,9 @@ impl fmt::Display for ManifestError {
             ),
             Self::BadDefine { module, entry } => {
                 write!(f, "module {module}: {entry:?} is not NAME or NAME=VALUE")
+            }
+            Self::BadFixed { module, entry } => {
+                write!(f, "module {module}: fixed {entry:?} is not a name")
             }
             Self::BadTaskName(name) if name.is_empty() => f.write_str("a task has no name"),
             Self::BadTaskName(name) => write!(f, "task name {name:?} is used twice"),
@@ -398,6 +411,16 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
             };
             defines.push(define);
         }
+        if let Some(entry) = module
+            .fixed
+            .iter()
+            .find(|entry| entry.contains('=') || Define::parse(entry).is_none())
+        {
+            return Err(ManifestError::BadFixed {
+                module: name,
+                entry: entry.clone(),
+            });
+        }
         modules.push(CheckedModule {
             name,
             kind: module.kind,
@@ -407,6 +430,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
             output: module.output,
             defines,
             include_dirs: module.include_dirs,
+            fixed: module.fixed,
         });
     }
     let mut tasks: Vec<Task> = Vec::new();

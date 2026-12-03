@@ -30,7 +30,7 @@ written, the editing view. Each compiled file is given to the preprocessor by th
 names its `#include`s are joined to are opened in the graph's directory, so `__FILE__` and the
 names of included files are FTEQCC's (FTEF-14.75).
 
-`Db::set_dialect` chooses the dialect the model parses and resolves in (PRJ-2.8). Under an
+`Db::set_dialect` chooses the dialect the model parses and resolves in (PRJ-2.17). Under an
 FTEQCC dialect the binding forms of `docs/spec/dialect-fteqcc-rerelease.md` resolve: `enum`
 names and a `typedef` type name become definitions (FTE-14, FTE-15), `const`/`var`/`nosave`
 globals and `for`-loop locals are ordinary definitions (FTE-2, FTE-10 to FTE-12), and the

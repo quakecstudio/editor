@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The project file `cargo xtask corpus fetch teamfortress-2.9` writes into Team Fortress 2.9's
+# source (the codebase's `project` in corpus/manifest.toml). Its MAKEFILE runs each file through
+# the C preprocessor, `gcc -E -P -nostdinc -imacros defs.h -x c $< > $@`, and compiles the .pqc
+# files in its OBJ order ("OBJ order significant!") to qwprogs.dat; the archive's tf_29src.txt
+# says this zip "will compile the qwprogs.dat with the modern fteqcc compiler". tf29.src beside
+# this file lists DEFS.H and then the OBJ order's files as the zip spells them, so our
+# preprocessor reads DEFS.H's macros before every file. -imacros gives each file DEFS.H's macros
+# afresh, where one list carries a file's own macros into the next; no name a file defines is
+# used by another, so the two read the same.
+
+[project]
+name = "Team Fortress 2.9"
+mod = "fortress"
+dialect = "fteqcc"
+
+[[module]]
+name = "quakeworld"
+kind = "ssqc"
+src = "tf29.src"
+output = "build/quakeworld/qwprogs.dat"
