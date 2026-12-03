@@ -708,6 +708,36 @@ mod mock_engine {
         );
     }
 
+    // spec QW-9.9: a serverinfo setting's set sends `svc_serverinfo`, its key and the value
+    // given to the reliable datagram once a level has begun, and fails when they do not fit;
+    // another setting, an unknown one, or a set before the level sends nothing
+    #[test]
+    fn a_serverinfo_setting_tells_the_clients() {
+        use crate::error::FatalError;
+        use crate::mock::{Cvars, LevelState, QW_MAX_MSGLEN};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.cvars = Cvars::of(qc_progs::Game::QuakeWorld);
+        engine.cvars.create_server_info("teamplay", "0");
+        engine.cvars.create("password", "");
+        assert_eq!(engine.cvar_set("teamplay", "1"), Ok(true));
+        assert_eq!(engine.buffers.reliable, 0, "no level yet");
+        engine.level = LevelState::Begun;
+        assert_eq!(engine.cvar_set("teamplay", "12"), Ok(true));
+        // svc_serverinfo, "teamplay" and its NUL, "12" and its NUL.
+        assert_eq!(engine.buffers.reliable, 1 + 9 + 3);
+        assert_eq!(engine.cvar_set("password", "x"), Ok(true));
+        assert_eq!(engine.cvar_set("nope", "x"), Ok(false));
+        assert_eq!(engine.buffers.reliable, 13, "nothing for the others");
+        engine.buffers.reliable = QW_MAX_MSGLEN - 12;
+        assert_eq!(engine.cvar_set("teamplay", "3"), Ok(true), "exactly full");
+        assert_eq!(engine.buffers.reliable, QW_MAX_MSGLEN);
+        assert_eq!(
+            engine.cvar_set("teamplay", "4"),
+            Err(FatalError::QuakeWorldOverflow)
+        );
+        assert_eq!(engine.cvars.text("teamplay"), Some("4"), "set all the same");
+    }
+
     // spec QW-3.10: the signon buffer moves on once it holds the flush size or more, its size
     // kept, and the eighth is an error
     #[test]

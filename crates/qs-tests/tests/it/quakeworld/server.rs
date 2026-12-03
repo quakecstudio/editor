@@ -299,7 +299,7 @@ fn tossed_entities_fall_by_the_levels_gravity() {
     ));
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
-    assert!(world.set_setting("sv_gravity", 100.0));
+    assert!(world.set_setting(&progs, "sv_gravity", 100.0).unwrap());
     frames(&mut world, &progs, 3);
     let fall = (0.0 - 800.0 * 3.0 * TIC) as f32;
     let g = entity(&global(&world, &progs, "g"));
@@ -330,7 +330,7 @@ fn a_step_mover_lands_hard_by_the_levels_gravity() {
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
     // -100 is below the level's 800 * -0.1, but not below 2000 * -0.1.
-    assert!(world.set_setting("sv_gravity", 2000.0));
+    assert!(world.set_setting(&progs, "sv_gravity", 2000.0).unwrap());
     frames(&mut world, &progs, 3);
     let s = entity(&global(&world, &progs, "s"));
     assert_eq!(float(&field(&world, &progs, s, "flags")), 512.0, "landed");

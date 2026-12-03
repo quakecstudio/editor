@@ -39,7 +39,7 @@ fn a_zombie_fills_the_server_until_its_time_is_up() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = settled(&progs, 2);
-    assert!(world.set_setting("maxclients", 1.0));
+    assert!(world.set_setting(&progs, "maxclients", 1.0).unwrap());
     let (first, second) = (ClientId::new(0).unwrap(), ClientId::new(1).unwrap());
     sign_on(&mut world, &progs, first, "\\name\\a");
     connect(&mut world, &progs, second, "\\name\\b");

@@ -396,7 +396,7 @@ fn prespawn_checks_the_map() {
     let sums = settled(&progs, 1).builtins.quakeworld.map_checksums;
     let prespawn = |check: String, mapcheck: f32| {
         let mut world = settled(&progs, 1);
-        assert!(world.set_setting("sv_mapcheck", mapcheck));
+        assert!(world.set_setting(&progs, "sv_mapcheck", mapcheck).unwrap());
         connect(&mut world, &progs, first(), "\\name\\a");
         frames(&mut world, &progs, REPLY_FRAMES);
         world.link_mut(first()).unwrap().netchan.clear_message();
@@ -482,4 +482,38 @@ fn an_overflowed_client_is_sent_only_its_disconnect() {
         "{sent} bytes, cleartime {} at {realtime}",
         netchan.cleartime
     );
+}
+
+// spec QW-9.9: once the level has spawned, a serverinfo setting set by `Cvar_SetValue` or the
+// console goes to the reliable datagram as `svc_serverinfo`, its key and the value given
+#[test]
+fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let reliable = |world: &World| world.builtins.mock.engine().buffers.reliable;
+    let before = reliable(&world);
+    assert!(world.set_setting(&progs, "teamplay", 1.0).unwrap());
+    // svc_serverinfo, "teamplay" and its NUL, "1.000000" and its NUL.
+    assert_eq!(reliable(&world), before + 1 + 9 + 9);
+    world.console("teamplay 2\n");
+    world.execute_console(&progs);
+    assert_eq!(reliable(&world), before + 19 + 1 + 9 + 2);
+    assert!(world.set_setting(&progs, "sv_gravity", 100.0).unwrap());
+    assert_eq!(reliable(&world), before + 31, "not a serverinfo setting");
+    let mut map = bsp(&MapSpec::default());
+    map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
+    let mut prepared = World::prepare(
+        &progs,
+        "room",
+        &map,
+        Rc::new(|_: &str| None),
+        LoadOptions {
+            maxplayers: MaxPlayers::new(1),
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(prepared.set_setting(&progs, "teamplay", 1.0).unwrap());
+    assert_eq!(reliable(&prepared), 0, "before the level spawns");
 }

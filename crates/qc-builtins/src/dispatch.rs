@@ -33,7 +33,7 @@ use crate::math;
 use crate::mock::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
-    Precache, QuakeWorldOverflow, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
+    Precache, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
 };
 use crate::strbuf::{BufferSlot, Placement, StringIndex};
 use crate::tokenize::MAX_SEPARATORS;
@@ -606,10 +606,12 @@ impl MockBuiltins {
         let val_bytes = self.engine.read_parm_string(context, PARM1)?;
         let var = String::from_utf8_lossy(&var_bytes).into_owned();
         let val = String::from_utf8_lossy(&val_bytes).into_owned();
-        // An unknown name is a console message, not an error (BUILTIN-11.8).
-        let _existed = self.engine.cvars.set(&var, &val);
-        // QW-9.4: a serverinfo setting's set looks its key up in a buffer QuakeC may hold.
-        self.engine.sync_info_buffers();
+        // An unknown name is a console message, not an error (BUILTIN-11.8); QW-9.4: a
+        // serverinfo setting's set looks its key up in a buffer QuakeC may hold and is sent.
+        let _existed = self
+            .engine
+            .cvar_set(&var, &val)
+            .map_err(BuiltinError::from)?;
         Ok(())
     }
 
@@ -1944,12 +1946,7 @@ impl MockBuiltins {
             return self
                 .engine
                 .append_quake_world_message(dest, len)
-                .map_err(|overflow| {
-                    BuiltinError::from(match overflow {
-                        QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
-                        QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger { length: len },
-                    })
-                });
+                .map_err(|overflow| BuiltinError::from(overflow.fatal(len)));
         }
         self.engine
             .append_message(dest, len)

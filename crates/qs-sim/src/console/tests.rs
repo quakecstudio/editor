@@ -652,12 +652,18 @@ fn the_clients_settings_have_ids_defaults() {
     assert_eq!(console(&mut run, "viewsize\n"), ["\"viewsize\" is \"100\""]);
     assert!(console(&mut run, "viewsize 110\n").is_empty());
     assert_eq!(run.world.setting("viewsize"), Some(110.0));
-    assert!(run.world.set_setting("volume", 0.8));
+    let progs_bytes = run.progs.clone();
+    let progs = Progs::read(&progs_bytes).unwrap();
+    assert!(run.world.set_setting(&progs, "volume", 0.8).unwrap());
     assert_eq!(
         console(&mut run, "volume\n"),
         ["\"volume\" is \"0.800000\""]
     );
-    assert!(!run.world.set_setting("no_such_setting", 1.0));
+    assert!(
+        !run.world
+            .set_setting(&progs, "no_such_setting", 1.0)
+            .unwrap()
+    );
     assert_eq!(run.world.setting("no_such_setting"), None);
     assert_eq!(run.world.complete("sensi").as_deref(), Some("sensitivity"));
 }

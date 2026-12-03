@@ -22,7 +22,7 @@
 
 use qc_builtins::MockEngine;
 use qc_builtins::info::InfoTable;
-use qc_builtins::mock::{Cvars, EngineProfile, Rng};
+use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Game, Progs};
@@ -662,6 +662,8 @@ impl World {
         if let Some(debugger) = &mut self.builtins.debugger {
             debugger.begin_frame();
         }
+        // QW-9.4: `sv.state = ss_loading;`, from which a serverinfo setting's change is sent.
+        self.builtins.mock.engine_mut().level = LevelState::Begun;
         // QW-7.1: QuakeWorld's server runs `StartFrame` before the entities spawn.
         if self.game() == Game::QuakeWorld {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
@@ -1215,15 +1217,37 @@ impl World {
             .collect()
     }
 
-    /// `Cvar_SetValue`: the setting `name` to `value`, written as C's `%f` writes it; false
-    /// for a name no one registered.
-    pub fn set_setting(&mut self, name: &str, value: f32) -> bool {
-        let text = format!("{value:.6}");
-        let engine = self.builtins.mock.engine_mut();
-        let existed = engine.cvars.set(name, &text);
-        // QW-9.4: a serverinfo setting's set takes one of the info buffers.
-        engine.sync_info_buffers();
-        existed
+    /// `Cvar_SetValue`: the setting `name` to `value`, written as C's `%f` writes it, through
+    /// `Cvar_Set` (QW-9.4); false for a name no one registered.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a QuakeWorld serverinfo change does not fit the reliable
+    /// datagram.
+    pub fn set_setting(
+        &mut self,
+        progs: &Progs<'_>,
+        name: &str,
+        value: f32,
+    ) -> Result<bool, WorldError> {
+        self.cvar_set(progs, name, &format!("{value:.6}"))
+    }
+
+    /// `Cvar_Set`: the setting `name` to `value` (QW-9.4); false for a name no one registered.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a QuakeWorld serverinfo change does not fit the reliable
+    /// datagram.
+    pub fn cvar_set(
+        &mut self,
+        progs: &Progs<'_>,
+        name: &str,
+        value: &str,
+    ) -> Result<bool, WorldError> {
+        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            .cvar_set(name, value)
+            .map_err(WorldError::Frame)
     }
 
     /// The map's name, `sv.name`, which `restart` spawns again (PHYS-10.6).

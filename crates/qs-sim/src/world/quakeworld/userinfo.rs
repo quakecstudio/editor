@@ -150,7 +150,7 @@ impl World {
         let Some(role) = self.check_passwords() else {
             return Ok(());
         };
-        self.clamp_client_limits();
+        self.clamp_client_limits(progs)?;
         if self.server_full(role) {
             // "server is full"
             return Ok(());
@@ -241,19 +241,20 @@ impl World {
     /// `SVC_DirectConnect`'s limits: `maxclients` and `maxspectators` cut to `MAX_CLIENTS`, and
     /// `maxspectators` set to `MAX_CLIENTS - maxspectators.value + maxclients.value` when the
     /// two together are more, as id writes it.
-    fn clamp_client_limits(&mut self) {
+    fn clamp_client_limits(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
         let most = int_to_float(i32::try_from(QW_LIMIT_MAX_CLIENTS).unwrap_or(i32::MAX));
         if self.setting_value("maxclients") > most {
-            self.set_setting("maxclients", most);
+            self.set_setting(progs, "maxclients", most)?;
         }
         if self.setting_value("maxspectators") > most {
-            self.set_setting("maxspectators", most);
+            self.set_setting(progs, "maxspectators", most)?;
         }
         let clients = self.setting_value("maxclients");
         let spectators = self.setting_value("maxspectators");
         if spectators + clients > most {
-            self.set_setting("maxspectators", most - spectators + clients);
+            self.set_setting(progs, "maxspectators", most - spectators + clients)?;
         }
+        Ok(())
     }
 
     /// Whether the clients or spectators in slots that are not free, as `role` counts, are at

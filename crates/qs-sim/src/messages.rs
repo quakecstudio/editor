@@ -21,7 +21,7 @@
 //! Implements NET-1 to NET-5.
 
 use qc_builtins::FatalError;
-use qc_builtins::mock::{MessageDest, Precache, QuakeWorldOverflow};
+use qc_builtins::mock::{MessageDest, Precache};
 use qc_edict::EdictNumber;
 use qc_progs::Game;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
@@ -1221,12 +1221,16 @@ impl SimCall<'_, '_, '_> {
             .mock
             .engine_mut()
             .append_quake_world_message(dest, len);
-        appended.map_err(|overflow| {
-            self.fatal(&match overflow {
-                QuakeWorldOverflow::Full => FatalError::QuakeWorldOverflow,
-                QuakeWorldOverflow::Larger => FatalError::QuakeWorldLarger { length: len },
-            })
-        })
+        appended.map_err(|overflow| self.fatal(&overflow.fatal(len)))
+    }
+
+    /// `Cvar_Set (name, value)` through [`MockEngine::cvar_set`] (QW-9.4): whether the setting
+    /// existed, failing as `SZ_GetSpace` does when a serverinfo change does not fit.
+    ///
+    /// [`MockEngine::cvar_set`]: qc_builtins::mock::MockEngine::cvar_set
+    pub(crate) fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, RunError> {
+        let set = self.sim.mock.engine_mut().cvar_set(name, value);
+        set.map_err(|fatal| self.fatal(&fatal))
     }
 
     /// The run error of the engine's fatal error `fatal`.

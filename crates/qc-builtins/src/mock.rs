@@ -3,6 +3,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_precache_model, PF_precache_sound, PF_lightstyle, PF_cvar, PF_cvar_set
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cvar.c, Cvar_Set
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_ccmds.c, SV_SendServerInfoChange
 
 //! The deterministic mock engine of `differential.md` (DIFF-6, DIFF-7).
 //!
@@ -19,6 +21,7 @@ use std::collections::BTreeSet;
 
 use qc_progs::Game;
 
+use crate::error::FatalError;
 use crate::files::Files;
 use crate::info::{HighChars, INFO_VALUE_BUFFERS, InfoTable, QuakeWorldInfo};
 use crate::localization::Localization;
@@ -110,7 +113,7 @@ impl Cvars {
         if let Some(sets) = self.sets.get_mut(place) {
             *sets = sets.wrapping_add(1);
         }
-        if self.info_names.iter().any(|info| info == name) {
+        if self.is_server_info(name) {
             let high = self.high_chars();
             // A refusal is only printed.
             let _refused = self.info.set_value_for_key(
@@ -121,6 +124,12 @@ impl Cvars {
             );
         }
         true
+    }
+
+    /// Whether `name` is a serverinfo setting, `var->info` (QW-9.4).
+    #[must_use]
+    pub fn is_server_info(&self, name: &str) -> bool {
+        self.info_names.iter().any(|info| info == name)
     }
 
     /// QuakeWorld's `Cvar_RegisterVariable` of a serverinfo setting (QW-9.4): `name` created
@@ -411,6 +420,23 @@ enum AllowOverflow {
     Error,
 }
 
+/// QuakeWorld's `sv.state` as `SV_SendServerInfoChange` reads it, `if (!sv.state) return;`
+/// (QW-9.4): whether a level has begun to spawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LevelState {
+    /// `ss_dead`: before `SV_SpawnServer` sets `sv.state = ss_loading;`.
+    #[default]
+    Dead,
+    /// `ss_loading` or `ss_active`: from the level's spawn on.
+    Begun,
+}
+
+/// `svc_serverinfo`'s byte before the key and the value (QW-9.4).
+const SVC_SERVERINFO_BYTES: usize = 1;
+
+/// The NUL `MSG_WriteString` ends each string with.
+const STRING_END: usize = 1;
+
 /// A QuakeWorld message write that did not fit (QW-3.10), id's `SZ_GetSpace` errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuakeWorldOverflow {
@@ -418,6 +444,17 @@ pub enum QuakeWorldOverflow {
     Full,
     /// `%i is > full buffer size`, of a buffer with `allowoverflow`.
     Larger,
+}
+
+impl QuakeWorldOverflow {
+    /// The `Sys_Error` of a write of `length` bytes that did not fit.
+    #[must_use]
+    pub const fn fatal(self, length: usize) -> FatalError {
+        match self {
+            Self::Full => FatalError::QuakeWorldOverflow,
+            Self::Larger => FatalError::QuakeWorldLarger { length },
+        }
+    }
 }
 
 /// A network message destination id's `WriteDest` resolves `to` to (BUILTIN-13.1).
@@ -478,6 +515,8 @@ pub struct MockEngine {
     /// `false` while the map loads (DIFF-3.2) and `true` from the settle frames on (DIFF-3.6);
     /// it decides whether `cvar_set` broadcasts and whether `lightstyle` sends.
     pub server_active: bool,
+    /// QuakeWorld's `sv.state` as a serverinfo setting's change reads it (QW-9.4).
+    pub level: LevelState,
     /// Whose rules the mock follows (BUILTIN-18); id's unless the caller chooses another.
     pub profile: EngineProfile,
     /// Precache lists of more entries than the profile's, for counting a map's precaches
@@ -732,6 +771,30 @@ impl MockEngine {
         }
     }
 
+    /// `Cvar_Set (name, value)`: the setting set through [`Cvars::set`], the info buffers
+    /// QuakeC holds brought up to date, and for a QuakeWorld serverinfo setting once a level
+    /// has begun to spawn, `SV_SendServerInfoChange`'s `svc_serverinfo`, the key and the value
+    /// to `sv.reliable_datagram` (QW-9.4). Returns whether the setting existed.
+    ///
+    /// # Errors
+    ///
+    /// [`FatalError::QuakeWorldOverflow`] when the change does not fit the reliable datagram,
+    /// which has no `allowoverflow`; the setting is set.
+    pub fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, FatalError> {
+        let existed = self.cvars.set(name, value);
+        self.sync_info_buffers();
+        if self.level == LevelState::Begun && self.cvars.is_server_info(name) {
+            let len = SVC_SERVERINFO_BYTES
+                .saturating_add(name.len())
+                .saturating_add(STRING_END)
+                .saturating_add(value.len())
+                .saturating_add(STRING_END);
+            self.append_quake_world_message(MessageDest::All, len)
+                .map_err(|overflow| overflow.fatal(len))?;
+        }
+        Ok(existed)
+    }
+
     /// A fresh fixture for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).
     ///
     /// The sound list holds entry 0; the model list holds entry 0, `maps/<map>.bsp` and the
@@ -757,6 +820,7 @@ impl MockEngine {
             checkclient: CheckClient::default(),
             clients_active: Vec::new(),
             server_active: false,
+            level: LevelState::Dead,
             profile: EngineProfile::Id,
             precache_room: None,
             unimplemented: Unimplemented::Error,

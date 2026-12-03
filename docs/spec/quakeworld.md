@@ -398,7 +398,8 @@ starts, and one in a solid zeroes a velocity that is already zero.
 `Cvar_RegisterVariable`; `QW/server/sv_main.c`, `SVC_DirectConnect`, `SV_ExtractFromUserinfo`,
 `SV_DropClient`, `SV_CheckTimeouts`, `SV_CheckVars`, `SV_CalcPing`, `SV_InitLocal`;
 `QW/server/sv_user.c`, `SV_SetInfo_f`, `SV_Begin_f`, `SV_SpawnSpectator`; `QW/server/sv_init.c`,
-`SV_SpawnServer`; `QW/server/pr_edict.c`, `PR_LoadProgs`; `QW/server/pr_cmds.c`, `PF_infokey`
+`SV_SpawnServer`; `QW/server/sv_ccmds.c`, `SV_SendServerInfoChange`; `QW/server/pr_edict.c`,
+`PR_LoadProgs`; `QW/server/pr_cmds.c`, `PF_infokey`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
 ### Behaviour
@@ -488,6 +489,13 @@ starts, and one in a solid zeroes a velocity that is already zero.
   from edict `MAX_CLIENTS - 1` on, `for (i=MAX_CLIENTS-1 ; i<sv.num_edicts ; i++)`, and then
   `SpectatorConnect` when the progs has one, with its parms, `time` and `self` set as a
   player's are.
+- **QW-9.9** Setting a serverinfo setting, as `cvar_set`, the console or `Cvar_SetValue` does,
+  also tells the clients, `SV_SendServerInfoChange(var_name, value);`, once a level has begun
+  to spawn, `if (!sv.state) return;`: `MSG_WriteByte (&sv.reliable_datagram, svc_serverinfo);
+  MSG_WriteString (&sv.reliable_datagram, key); MSG_WriteString (&sv.reliable_datagram,
+  value);`, the value as it was given, which every client then gets (QW-13.5). The reliable
+  datagram has no `allowoverflow`, so a change that does not fit is `SZ_GetSpace`'s fatal error.
+  Any other setting sends nothing.
 
 ## QW-10 The player move
 
