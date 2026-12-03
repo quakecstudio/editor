@@ -79,6 +79,8 @@ const MSEC: f64 = 0.001;
 
 /// `(player_mins[2] + player_maxs[2])*0.5`: the middle of the player's box (QW-10.6).
 const HALF: f64 = 0.5;
+/// The water level with the waist under, from which the player swims (QW-10.6).
+const WATERLEVEL_WAIST: u8 = 2;
 /// The water level with the eyes under (QW-10.6).
 const WATERLEVEL_EYES: u8 = 3;
 /// `!pmove.cmd.forwardmove && !pmove.cmd.sidemove && !pmove.cmd.upmove` (QW-10.9).
@@ -316,7 +318,7 @@ impl<'a> PlayerMove<'a> {
         // "take angles directly from command"
         self.angles = self.cmd.angles;
         self.categorize_position()?;
-        if self.waterlevel == 2 {
+        if self.waterlevel == WATERLEVEL_WAIST {
             self.check_water_jump()?;
         }
         if self.velocity[2] < 0.0 {
@@ -328,7 +330,7 @@ impl<'a> PlayerMove<'a> {
             self.jump_button();
         }
         self.friction()?;
-        if self.waterlevel >= 2 {
+        if self.waterlevel >= WATERLEVEL_WAIST {
             self.water_move()?;
         } else {
             self.air_move()?;
@@ -494,7 +496,7 @@ impl<'a> PlayerMove<'a> {
             }
         }
         let mut drop = 0.0;
-        if self.waterlevel >= 2 {
+        if self.waterlevel >= WATERLEVEL_WAIST {
             drop += speed * self.vars.waterfriction * f32::from(self.waterlevel) * self.frametime;
         } else if self.onground.is_some() {
             let control = if speed < self.vars.stopspeed {
@@ -649,7 +651,7 @@ impl<'a> PlayerMove<'a> {
                 f64::from(self.origin[2]) + f64::from(PLAYER_MINS[2] + PLAYER_MAXS[2]) * HALF,
             );
             if self.point_contents([x, y, waist])? <= CONTENTS_WATER {
-                self.waterlevel = 2;
+                self.waterlevel = WATERLEVEL_WAIST;
                 let eyes = self.origin[2] + EYE_DEPTH;
                 if self.point_contents([x, y, eyes])? <= CONTENTS_WATER {
                     self.waterlevel = WATERLEVEL_EYES;
@@ -674,7 +676,7 @@ impl<'a> PlayerMove<'a> {
             }
             return;
         }
-        if self.waterlevel >= 2 {
+        if self.waterlevel >= WATERLEVEL_WAIST {
             // "swimming, not jumping"
             self.onground = None;
             let [water, slime, lava] = SWIM_UP;
