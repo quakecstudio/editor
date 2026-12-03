@@ -132,29 +132,68 @@ pub(crate) struct MoveVars {
     pub(crate) entgravity: f32,
 }
 
-/// The `mins` and `maxs` each of the `physents` last held (QW-11.3): `pmove` is a global no
-/// level clears, so a solid BSP entity whose model index names no brush model, `pe->model =
-/// sv.models[(int)(check->v.modelindex)];` with that entry `NULL`, is clipped as the box a box
-/// entity last left in its place, all zero until one has.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct PhysentBoxes([([f32; 3], [f32; 3]); MAX_PHYSENTS]);
+/// What pmove.c's globals keep from one move to the next, as no level clears them: each
+/// physent place's box and edict (QW-11.3), and `onground`, `waterlevel` and `watertype`, which
+/// a spectator's move leaves as they were (QW-10.13).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PmoveGlobals {
+    /// Each place's `mins` and `maxs`, written only by a box: a solid BSP entity whose model
+    /// index names no brush model, `pe->model = sv.models[(int)(check->v.modelindex)];` with
+    /// that entry `NULL`, is clipped as the box a box entity last left in its place, all zero
+    /// until one has.
+    boxes: [([f32; 3], [f32; 3]); MAX_PHYSENTS],
+    /// Each place's `info`, its edict.
+    infos: [usize; MAX_PHYSENTS],
+    /// `onground`.
+    onground: Option<usize>,
+    /// `waterlevel`.
+    waterlevel: u8,
+    /// `watertype`.
+    watertype: i32,
+}
 
-impl PhysentBoxes {
+impl Default for PmoveGlobals {
+    /// `int onground; int waterlevel; int watertype;`, zero before any move: on physent 0, the
+    /// world, out of water, a `watertype` of 0.
+    fn default() -> Self {
+        Self {
+            boxes: [(ZERO, ZERO); MAX_PHYSENTS],
+            infos: [0; MAX_PHYSENTS],
+            onground: Some(0),
+            waterlevel: 0,
+            watertype: 0,
+        }
+    }
+}
+
+impl PmoveGlobals {
     /// The box the next physent after `physents` holds: its `mins` and `maxs`.
     pub(crate) fn next_box(&self, physents: &[PhysEnt]) -> Shape {
-        let (mins, maxs) = self.0.get(physents.len()).copied().unwrap_or_default();
+        let (mins, maxs) = self.boxes.get(physents.len()).copied().unwrap_or_default();
         Shape::Box { mins, maxs }
     }
 
-    /// The bounds `physents` leave behind: each box's, the rest unchanged.
+    /// The globals `pm` leaves: each of its physents' edict and box's bounds, the other places
+    /// unchanged, and its ground and water.
     #[must_use]
-    pub(crate) fn after(mut self, physents: &[PhysEnt]) -> Self {
-        for (bounds, pe) in self.0.iter_mut().zip(physents) {
+    pub(crate) fn after(mut self, pm: &PlayerMove<'_>) -> Self {
+        for ((bounds, info), pe) in self.boxes.iter_mut().zip(&mut self.infos).zip(&pm.physents) {
             if let Shape::Box { mins, maxs } = pe.shape {
                 *bounds = (mins, maxs);
             }
+            *info = pe.info;
         }
+        self.onground = pm.onground;
+        self.waterlevel = pm.waterlevel;
+        self.watertype = pm.watertype;
         self
+    }
+
+    /// The ground's edict, `EDICT_NUM(pmove.physents[onground].info)`, read from the place
+    /// `onground` names, which a spectator's move leaves from an earlier one, or `None` off
+    /// the ground.
+    pub(crate) fn ground(&self) -> Option<usize> {
+        self.onground.and_then(|n| self.infos.get(n).copied())
     }
 }
 
@@ -230,8 +269,9 @@ pub(crate) struct PlayerMove<'a> {
 }
 
 impl<'a> PlayerMove<'a> {
-    /// A move through `collision`'s world, physent 0, with nothing else in it.
-    pub(crate) fn new(collision: &'a Collision, world: BrushModel) -> Self {
+    /// A move through `collision`'s world, physent 0, with nothing else in it, its ground and
+    /// water as `globals` left them.
+    pub(crate) fn new(collision: &'a Collision, world: BrushModel, globals: &PmoveGlobals) -> Self {
         Self {
             collision,
             physents: vec![PhysEnt {
@@ -249,9 +289,9 @@ impl<'a> PlayerMove<'a> {
             life: Life::Alive,
             role: Role::Player,
             touches: Vec::new(),
-            onground: None,
-            waterlevel: 0,
-            watertype: CONTENTS_EMPTY,
+            onground: globals.onground,
+            waterlevel: globals.waterlevel,
+            watertype: globals.watertype,
             frametime: 0.0,
             forward: ZERO,
             right: ZERO,

@@ -22,7 +22,7 @@ use qs_bsp::MapChecksums;
 
 use crate::builtins::ModelFiles;
 use crate::messages::Redirect;
-use crate::pmove::{MoveVars, PhysentBoxes};
+use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
@@ -48,8 +48,9 @@ pub(crate) struct QuakeWorldServer {
     /// `SV_CheckVars`' `static char *pw, *spw`, the `password` and `spectator_password` it last
     /// saw, as how many times each had been set (QW-9.4); `None` before its first check.
     pub(crate) checked_passwords: Option<(Option<u32>, Option<u32>)>,
-    /// The bounds the player move's physents last held (QW-11.3), which no level clears.
-    pub(crate) physent_boxes: PhysentBoxes,
+    /// pmove.c's globals as the last move left them, which no level clears (QW-10.13,
+    /// QW-11.3).
+    pub(crate) pmove: PmoveGlobals,
     /// `sv_redirected` and `outputbuf`: the client whose user command is running, whose prints
     /// it gathers (QW-13.2).
     pub(crate) redirect: Option<Redirect>,

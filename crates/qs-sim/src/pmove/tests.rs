@@ -12,7 +12,8 @@
 use qs_bsp::ClipNode;
 
 use super::{
-    BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, Shape, clip_velocity,
+    BUTTON_JUMP, CONTENTS_SLIME, Life, MoveCmd, MoveVars, PhysEnt, PlayerMove, PmoveGlobals, Shape,
+    clip_velocity,
 };
 use crate::clients::Role;
 use crate::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
@@ -37,8 +38,8 @@ const STANDING: [f32; 3] = [0.0, 0.0, 24.0];
 
 const CONTENTS_LAVA: i32 = -5;
 
-/// A move through the map `spec` with QuakeWorld's settings, set up by `setup`, then `run` on
-/// it; what `run` returns.
+/// A move through the map `spec` with QuakeWorld's settings, off the ground and out of water,
+/// set up by `setup`, then `run` on it; what `run` returns.
 fn with_move<T>(
     spec: &MapSpec,
     setup: impl FnOnce(&mut PlayerMove<'_>),
@@ -46,7 +47,15 @@ fn with_move<T>(
 ) -> T {
     let collision = Collision::new(&bsp(spec));
     let world = *collision.model(1.0).unwrap();
-    let mut pm = PlayerMove::new(&collision, world);
+    let mut pm = PlayerMove::new(
+        &collision,
+        world,
+        &PmoveGlobals {
+            onground: None,
+            watertype: CONTENTS_EMPTY,
+            ..PmoveGlobals::default()
+        },
+    );
     pm.vars = VARS;
     setup(&mut pm);
     run(&mut pm)
@@ -892,4 +901,93 @@ fn a_spectator_flies_up_to_its_top_speed() {
         close(speed, 500.0) && close(velocity[0], velocity[2]),
         "{velocity:?}"
     );
+}
+
+// spec QW-10.13: a spectator's move leaves onground, waterlevel and watertype as the last move
+// did, and they start as zero: on physent 0, waterlevel 0, watertype 0
+#[test]
+fn a_spectator_keeps_the_last_moves_ground_and_water() {
+    let collision = Collision::new(&bsp(&MapSpec::default()));
+    let world = *collision.model(1.0).unwrap();
+    let start = PmoveGlobals::default();
+    assert_eq!(
+        (start.onground, start.waterlevel, start.watertype),
+        (Some(0), 0, 0)
+    );
+    let left = PmoveGlobals {
+        onground: Some(3),
+        waterlevel: 2,
+        watertype: CONTENTS_SLIME,
+        ..start
+    };
+    let mut pm = PlayerMove::new(&collision, world, &left);
+    pm.vars = VARS;
+    pm.role = Role::Spectator;
+    pm.cmd.msec = 13;
+    pm.cmd.moves = [200, 0, 0];
+    pm.player_move().unwrap();
+    assert!(pm.velocity[0] > 0.0, "the spectator moved");
+    let after = left.after(&pm);
+    assert_eq!(
+        (after.onground, after.waterlevel, after.watertype),
+        (Some(3), 2, CONTENTS_SLIME)
+    );
+    let mut pm = PlayerMove::new(&collision, world, &left);
+    pm.vars = VARS;
+    pm.origin = STANDING;
+    pm.player_move().unwrap();
+    let after = left.after(&pm);
+    assert_eq!(
+        (after.onground, after.waterlevel, after.watertype),
+        (Some(0), 0, CONTENTS_EMPTY),
+        "a player's move finds its own"
+    );
+}
+
+// spec QW-10.13: the ground is the edict of the physent place onground names, one an earlier
+// move filled when this move has fewer physents
+#[test]
+fn the_ground_is_read_from_the_place_onground_names() {
+    let collision = Collision::new(&bsp(&MapSpec::default()));
+    let world = *collision.model(1.0).unwrap();
+    let start = PmoveGlobals::default();
+    assert_eq!(start.ground(), Some(0));
+    let mut pm = PlayerMove::new(&collision, world, &start);
+    for info in [5, 9] {
+        pm.physents.push(PhysEnt {
+            origin: [0.0; 3],
+            shape: Shape::Box {
+                mins: [-1.0; 3],
+                maxs: [1.0; 3],
+            },
+            info,
+        });
+    }
+    pm.onground = Some(2);
+    let earlier = start.after(&pm);
+    assert_eq!(earlier.ground(), Some(9));
+    let mut pm = PlayerMove::new(&collision, world, &earlier);
+    pm.role = Role::Spectator;
+    pm.physents.push(PhysEnt {
+        origin: [0.0; 3],
+        shape: Shape::Brush(world),
+        info: 7,
+    });
+    let later = earlier.after(&pm);
+    assert_eq!(
+        later.ground(),
+        Some(9),
+        "place 2 kept from the earlier move"
+    );
+    assert_eq!(later.infos[1], 7);
+    assert_eq!(
+        later.boxes[1],
+        ([-1.0; 3], [1.0; 3]),
+        "a brush keeps the box"
+    );
+    let off = PmoveGlobals {
+        onground: None,
+        ..later
+    };
+    assert_eq!(off.ground(), None);
 }

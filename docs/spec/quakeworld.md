@@ -599,6 +599,15 @@ starts, and one in a solid zeroes a velocity that is already zero.
   `movevars.accelerate` as `PM_Accelerate` does, and moves through everything,
   `VectorMA (pmove.origin, frametime, pmove.velocity, pmove.origin);`, unless it has nothing to
   add, `if (addspeed <= 0) return;`, when it does not move at all.
+- **QW-10.13** `onground`, `waterlevel` and `watertype` are pmove.c's globals, `int onground;
+  int waterlevel; int watertype;`, so they start as 0 and no level clears them. `SpectatorMove`
+  sets none of them, so after a spectator's move `SV_RunCmd` gives its edict what the last move
+  left, `sv_player->v.waterlevel = waterlevel; sv_player->v.watertype = watertype;`, and with
+  `onground` not -1 sets `FL_ONGROUND` and its `groundentity`,
+  `EDICT_TO_PROG(EDICT_NUM(pmove.physents[onground].info))`: the edict of the physent place
+  `onground` names, which `AddLinksToPmove` filled in this move, `pe->info =
+  NUM_FOR_EDICT(check);`, or past this move's physents in an earlier one. Before any move that
+  is place 0, whose `info` nothing sets, the world.
 
 ## QW-11 Running a client's command
 

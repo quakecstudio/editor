@@ -20,7 +20,7 @@ use crate::client::{UserCmd, angle_vectors};
 use crate::clients::{ClientId, ClientSlot, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::pmove::{
-    Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PhysentBoxes, PlayerMove, Shape,
+    Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };
 use crate::settings::Setting;
 
@@ -170,7 +170,7 @@ impl SimCall<'_, '_, '_> {
             self.run_think(player, frametime)?;
         }
         let result = self.player_move(id, role, cmd)?;
-        self.sim.quakeworld.physent_boxes = result.physent_boxes;
+        self.sim.quakeworld.pmove = result.pmove;
         self.apply_move(id, role, &result, touched)
     }
 
@@ -191,7 +191,7 @@ impl SimCall<'_, '_, '_> {
             .model(1.0)
             .copied()
             .ok_or_else(|| self.error(CollisionError::PushWithoutBsp))?;
-        let mut pm = PlayerMove::new(collision, world);
+        let mut pm = PlayerMove::new(collision, world, &self.sim.quakeworld.pmove);
         let (origin, mins) = (self.vector(player, "origin"), self.vector(player, "mins"));
         for ((o, m), (at, p)) in pm
             .origin
@@ -224,8 +224,9 @@ impl SimCall<'_, '_, '_> {
         self.add_links_to_pmove(0, player, reach, &mut pm.physents)
             .map_err(|e| self.error(e))?;
         pm.player_move().map_err(|e| self.error(e))?;
+        let pmove = self.sim.quakeworld.pmove.after(&pm);
         Ok(Moved {
-            physent_boxes: self.sim.quakeworld.physent_boxes.after(&pm.physents),
+            pmove,
             origin: pm.origin,
             velocity: pm.velocity,
             angles: pm.angles,
@@ -233,10 +234,7 @@ impl SimCall<'_, '_, '_> {
             waterjumptime: pm.waterjumptime,
             waterlevel: pm.waterlevel,
             watertype: pm.watertype,
-            ground: pm
-                .onground
-                .and_then(|n| pm.physents.get(n))
-                .map(|pe| pe.info),
+            ground: pmove.ground(),
             touched: pm
                 .touches
                 .iter()
@@ -284,7 +282,7 @@ impl SimCall<'_, '_, '_> {
             let shape = if body.solid == Solid::Bsp {
                 match self.sim.collision.model(body.modelindex) {
                     Some(&model) => Shape::Brush(model),
-                    None => self.sim.quakeworld.physent_boxes.next_box(physents),
+                    None => self.sim.quakeworld.pmove.next_box(physents),
                 }
             } else {
                 Shape::Box {
@@ -419,8 +417,8 @@ struct Moved {
     ground: Option<usize>,
     /// The edicts touched, in order.
     touched: Vec<usize>,
-    /// The bounds the move's physents leave behind.
-    physent_boxes: PhysentBoxes,
+    /// pmove.c's globals as the move leaves them.
+    pmove: PmoveGlobals,
 }
 
 #[cfg(test)]
