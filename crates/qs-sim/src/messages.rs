@@ -45,10 +45,6 @@ use crate::settings::Setting;
 use crate::spawn::c_atof;
 use crate::{HALF, POINT};
 
-/// QuakeWorld's `svc_spawnbaseline`: its byte, the edict's short, four bytes, then three
-/// coordinates of two bytes and three angles of one (QW-3.10).
-const QW_BASELINE_BYTES: usize = 16;
-
 /// `MAX_DATAGRAM`: the unreliable and reliable datagrams' size (NET-1.2).
 pub const NET_MAX_DATAGRAM: usize = 1024;
 /// `MAX_MSGLEN`: a client's reliable message's size (NET-1.2).
@@ -518,6 +514,8 @@ pub(crate) struct ServerMessages {
     pub(crate) datagram: Message,
     pub(crate) reliable_datagram: Message,
     pub(crate) signon: Message,
+    /// QuakeWorld's own buffers (QW-3.10).
+    pub(crate) quake_world: quakeworld::QuakeWorldBuffers,
     pub(crate) clients: Clients,
     pub(crate) baselines: Vec<Baseline>,
     pub(crate) vis: Vis,
@@ -542,6 +540,7 @@ impl ServerMessages {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             signon: Message::new(NET_SIGNON_SIZE, Overflow::Fatal),
+            quake_world: quakeworld::QuakeWorldBuffers::default(),
             clients: Clients::new(max, game),
             baselines: Vec::new(),
             vis: Vis::new(bsp, game),
@@ -1135,6 +1134,14 @@ impl SimCall<'_, '_, '_> {
                 alpha,
                 scale,
             };
+            // QW-3.10: QuakeWorld's baseline has no protocol to fit and no high bytes to drop.
+            if self.game() == Game::QuakeWorld {
+                self.quake_world_baseline_signon(n, &baseline)?;
+                if let Some(slot) = baselines.get_mut(n) {
+                    *slot = baseline;
+                }
+                continue;
+            }
             let mut bits = 0;
             if protocol.is_netquake() {
                 // "still want to send baseline in PROTOCOL_NETQUAKE, so reset these values"
@@ -1162,9 +1169,6 @@ impl SimCall<'_, '_, '_> {
             }
             if let Some(slot) = baselines.get_mut(n) {
                 *slot = baseline;
-            }
-            if self.game() == Game::QuakeWorld {
-                self.quake_world_baseline_signon()?;
             }
             let signon = &mut self.sim.messages.signon;
             if bits == 0 {
@@ -1194,21 +1198,6 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// QuakeWorld's `SV_CreateBaseline` for one edict (QW-3.10): `SV_FlushSignon ();`, then the
-    /// baseline's [`QW_BASELINE_BYTES`] in the signon buffer.
-    fn quake_world_baseline_signon(&mut self) -> Result<(), RunError> {
-        if self
-            .sim
-            .mock
-            .engine_mut()
-            .flush_quake_world_signon()
-            .is_err()
-        {
-            return Err(self.fatal(&FatalError::QuakeWorldSignonBuffers));
-        }
-        self.append_quake_world(MessageDest::Init, QW_BASELINE_BYTES)
-    }
-
     /// `len` bytes the server writes to QuakeWorld's buffer `dest` (QW-3.10), failing as
     /// `SZ_GetSpace` does when they do not fit.
     pub(crate) fn append_quake_world(
@@ -1229,8 +1218,11 @@ impl SimCall<'_, '_, '_> {
     ///
     /// [`MockEngine::cvar_set`]: qc_builtins::mock::MockEngine::cvar_set
     pub(crate) fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, RunError> {
+        let before = self.sim.mock.engine().buffers.reliable;
         let set = self.sim.mock.engine_mut().cvar_set(name, value);
-        set.map_err(|fatal| self.fatal(&fatal))
+        let existed = set.map_err(|fatal| self.fatal(&fatal))?;
+        self.serverinfo_change_quakeworld(name.as_bytes(), value.as_bytes(), before);
+        Ok(existed)
     }
 
     /// The run error of the engine's fatal error `fatal`.
@@ -2073,7 +2065,7 @@ pub struct ClientMessages {
 }
 
 mod quakeworld;
-pub(crate) use self::quakeworld::{PRINT_HIGH, PrecacheList, Redirect};
+pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect};
 
 #[cfg(test)]
 mod tests;

@@ -53,8 +53,11 @@ pub enum ModelKind {
     },
     /// A `.bsp`, the world or a brush model.
     Brush,
-    /// A `.spr`.
-    Sprite,
+    /// A `.spr`: how many frame entries it has, `numframes`.
+    Sprite {
+        /// Its frame entries.
+        frames: usize,
+    },
 }
 
 /// What the client knows of one model.
@@ -69,6 +72,9 @@ pub struct ModelInfo {
     /// Whether the animation lerp is off for it (`MOD_NOLERP`), as the FitzQuake lineage
     /// sets for a few models (CLIENT-7.3); never set by the files themselves.
     pub nolerp: bool,
+    /// The CRC of its file, `CRC_Block`'s, which QuakeWorld's client sends the server for
+    /// `progs/player.mdl` and `progs/eyes.mdl` (QW-14.2); 0 where the host does not read it.
+    pub crc: u16,
 }
 
 impl ModelInfo {
@@ -80,6 +86,7 @@ impl ModelInfo {
             flags: 0,
             random_sync: false,
             nolerp: false,
+            crc: 0,
         }
     }
 
@@ -112,6 +119,7 @@ impl ModelInfo {
             flags: mdl.header.flags,
             random_sync: mdl.header.synctype == SYNCTYPE_RAND,
             nolerp: false,
+            crc: 0,
         }
     }
 
@@ -119,10 +127,13 @@ impl ModelInfo {
     #[must_use]
     pub fn sprite(sprite: &Sprite<'_>) -> Self {
         Self {
-            kind: ModelKind::Sprite,
+            kind: ModelKind::Sprite {
+                frames: sprite.frames.len(),
+            },
             flags: 0,
             random_sync: sprite.header.sync_type == SYNCTYPE_RAND,
             nolerp: false,
+            crc: 0,
         }
     }
 
@@ -132,7 +143,7 @@ impl ModelInfo {
     pub fn frame(&self, frame: usize) -> Option<FrameInfo> {
         match &self.kind {
             ModelKind::Alias { frames } => frames.get(frame).or_else(|| frames.first()).copied(),
-            ModelKind::Brush | ModelKind::Sprite => None,
+            ModelKind::Brush | ModelKind::Sprite { .. } => None,
         }
     }
 }

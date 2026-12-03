@@ -7,10 +7,11 @@
 )]
 
 use super::{Connection, Link, MAX_MSGLEN, NO_PING, Phase};
+use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
 fn link() -> Link {
-    Link::setup()
+    Link::setup(0)
 }
 
 // spec QW-12.1: a connection is connected, then spawned; a drop makes a zombie, which is free
@@ -49,13 +50,13 @@ fn only_a_connected_slot_begins() {
 #[test]
 fn a_write_that_might_not_fit_waits_in_a_backbuffer() {
     let mut link = link();
-    link.block(1000, 1000).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
     assert_eq!(link.netchan.message.len(), 1000);
     // 1000 + 450 + 1 > 1450: to a backbuffer.
-    link.block(450, 10).unwrap();
+    link.block(450, &[0; 10]).unwrap();
     assert_eq!(link.netchan.message.len(), 1000);
     assert_eq!(link.backbufs.len(), 1);
-    link.block(1, 1).unwrap();
+    link.block(1, &[0; 1]).unwrap();
     assert_eq!(link.backbufs[0].len(), 11);
     // 1000 + 11 < 1450: moved.
     link.move_backbuf();
@@ -63,8 +64,8 @@ fn a_write_that_might_not_fit_waits_in_a_backbuffer() {
     assert!(link.backbufs.is_empty());
     // 1000 + 449 + 1 is not past 1450: to the message.
     let mut link = self::link();
-    link.block(1000, 1000).unwrap();
-    link.block(449, 449).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
+    link.block(449, &[0; 449]).unwrap();
     assert_eq!(link.netchan.message.len(), 1449);
 }
 
@@ -73,9 +74,9 @@ fn a_write_that_might_not_fit_waits_in_a_backbuffer() {
 #[test]
 fn a_backbuffer_moves_when_it_fits() {
     let mut link = link();
-    link.block(1000, 1000).unwrap();
-    link.block(500, 400).unwrap();
-    link.block(1100, 1000).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
+    link.block(500, &[0; 400]).unwrap();
+    link.block(1100, &[0; 1000]).unwrap();
     assert_eq!(link.backbufs.len(), 2);
     link.move_backbuf();
     assert_eq!(link.netchan.message.len(), 1400);
@@ -84,11 +85,11 @@ fn a_backbuffer_moves_when_it_fits() {
     link.move_backbuf();
     assert_eq!(link.backbufs.len(), 1);
     // The one left was made by memset: a write past it fails.
-    assert!(link.write(451).is_err());
+    assert!(link.write(&[0; 451]).is_err());
     // A message and backbuffer that make exactly 1450 do not move.
     let mut link = self::link();
-    link.block(1000, 1000).unwrap();
-    link.block(500, 450).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
+    link.block(500, &[0; 450]).unwrap();
     link.move_backbuf();
     assert_eq!(link.backbufs.len(), 1);
 }
@@ -99,18 +100,18 @@ fn a_backbuffer_moves_when_it_fits() {
 fn too_many_backbuffers_overflow_the_message() {
     let mut link = link();
     for _ in 0..5 {
-        link.block(1000, 1000).unwrap();
+        link.block(1000, &[0; 1000]).unwrap();
     }
     assert_eq!(link.backbufs.len(), 4);
     assert!(!link.netchan.message.overflowed());
-    link.block(1000, 10).unwrap();
+    link.block(1000, &[0; 10]).unwrap();
     assert_eq!(link.backbufs.len(), 4);
     assert_eq!(link.backbufs[3].len(), 10, "emptied, then written");
     assert!(link.netchan.message.overflowed());
     let mut link = self::link();
-    link.block(1000, 1000).unwrap();
-    link.block(1000, 1000).unwrap();
-    link.write(1000).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
+    link.block(1000, &[0; 1000]).unwrap();
+    link.write(&[0; 1000]).unwrap();
     assert!(link.netchan.message.overflowed());
 }
 
@@ -118,14 +119,14 @@ fn too_many_backbuffers_overflow_the_message() {
 #[test]
 fn a_signon_reply_drops_the_backbuffers() {
     let mut link = link();
-    link.block(10, 10).unwrap();
+    link.block(10, &[0; 10]).unwrap();
     link.drop_backbufs();
     assert_eq!(
         link.netchan.message.len(),
         10,
         "no backbuffer, nothing dropped"
     );
-    link.block(MAX_MSGLEN, 10).unwrap();
+    link.block(MAX_MSGLEN, &[0; 10]).unwrap();
     link.drop_backbufs();
     assert_eq!(link.netchan.message.len(), 0);
     assert!(link.backbufs.is_empty());
@@ -192,4 +193,32 @@ fn a_move_sends_the_two_commands_before_it() {
     );
     link.client.outgoing_sequence = 66;
     assert_eq!(link.send_cmd(cmd(5)), ([cmd(1), cmd(4), cmd(5)], 66));
+}
+
+// spec QW-13.14: each frame keeps the entities its packet carried, indexed by sequence `&
+// UPDATE_MASK`, and a packet read asks for no delta until its `clc_delta` does
+#[test]
+fn a_frame_keeps_the_entities_it_sent() {
+    let mut link = link();
+    let entity = EntityState {
+        number: 40,
+        ..EntityState::default()
+    };
+    link.set_frame_entities(3, vec![entity]);
+    assert_eq!(link.frame_entities(3), [entity]);
+    assert_eq!(
+        link.frame_entities(67),
+        [entity],
+        "64 sequences later, the same frame"
+    );
+    assert!(link.frame_entities(4).is_empty());
+    link.delta_sequence = Some(3);
+    link.netchan.incoming_sequence = 1;
+    link.read_packet(1.0, 1.0);
+    assert_eq!(link.delta_sequence, None);
+    assert_eq!(
+        link.frame_entities(3),
+        [entity],
+        "stamping a frame keeps its entities"
+    );
 }

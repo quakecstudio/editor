@@ -99,10 +99,7 @@ impl SignonSchedule {
             .filter(move |(at, who, _)| *at == frame && *who == client)
             .map(move |(_, _, command)| {
                 if command == "connect" {
-                    format!(
-                        "connect \"\\name\\{}\\topcolor\\0\\bottomcolor\\0\\rate\\2500\\msg\\1\\noaim\\0\"",
-                        client.player_name()
-                    )
+                    client.connect_line()
                 } else {
                     command.clone()
                 }
@@ -456,7 +453,7 @@ impl Scenario {
                                     1 => world.connect_next_frame(client),
                                     2 => world.client_command(client, "prespawn"),
                                     3 => {
-                                        world.client_command(client, &client.signon_name());
+                                        world.client_command(client, client.signon_name());
                                         world.client_command(client, "color 0 0\n");
                                         world.client_command(client, "spawn ");
                                     }
@@ -546,6 +543,15 @@ impl ClientId {
         } else {
             format!("player{}", self.slot().saturating_add(1))
         }
+    }
+
+    /// The `connect` the client sends, carrying `CL_SendConnectPacket`'s userinfo with id's
+    /// defaults and the client's name (QW-8.5, QW-9.5).
+    pub(crate) fn connect_line(self) -> String {
+        format!(
+            "connect \"\\name\\{}\\topcolor\\0\\bottomcolor\\0\\rate\\2500\\msg\\1\\noaim\\0\"",
+            self.player_name()
+        )
     }
 
     /// What a scenario line naming this client past its `players` is told (DIFF-16.7).

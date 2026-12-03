@@ -1830,7 +1830,7 @@ fn a_breakpoint_in_a_spawn_function_stops_the_next_level() {
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Bridge);
     next.set_lines(lines);
-    next.hold_load(held, level);
+    next.hold_load(held, level, "progs.dat");
     next.carry_from(game);
     assert_eq!(
         next.state,
@@ -2141,7 +2141,7 @@ fn bots_wait_for_a_held_load() {
         connection: Connection::New,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
-    next.hold_load(held, level);
+    next.hold_load(held, level, "progs.dat");
     next.carry_from(game);
     assert!(
         next.world().host_bots().is_empty(),
@@ -2234,7 +2234,10 @@ fn two_local_players_each_read_their_own_messages() {
     assert_eq!(player.number, 2);
     assert_eq!(player.loopback.id().slot(), 1, "the slot after the first");
     assert_eq!(game.local_players(), [player]);
-    let mut seat = Seat::new(player, qs_client::MissionPacks::Standard);
+    let mut seat = Seat::new(
+        player,
+        &qs_client::Client::new(qs_client::MissionPacks::Standard),
+    );
     seat.read(game.world_mut(), 0.0, (&mut describer, &mut rand))
         .unwrap();
     assert_eq!(first.viewentity(), 1);
@@ -2383,7 +2386,7 @@ fn local_players_wait_for_a_held_load() {
         connection: Connection::New,
     };
     let mut next = Game::new(world, bytes.clone(), Reporting::Off);
-    next.hold_load(held, level);
+    next.hold_load(held, level, "progs.dat");
     next.carry_from(game);
     assert!(
         next.local_players().is_empty(),

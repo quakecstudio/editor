@@ -44,7 +44,7 @@ fn heard(
 ) -> Vec<usize> {
     for &other in ids {
         if let Some(link) = world.link_mut(other) {
-            link.netchan.clear_message();
+            link.netchan.message.clear();
         }
     }
     world
@@ -124,7 +124,9 @@ fn drop_tells_everyone_and_drops_the_client() {
     );
 }
 
-// spec QW-13.10: `pings` sends the client every spawned client's ping and loss, 4 bytes each
+// spec QW-13.16: `svc_updatepl` writes three of the four bytes it asks room for
+// spec QW-13.10: `pings` sends the client every spawned client's ping, `svc_updateping`, the
+// slot and a short, and its loss, `svc_updatepl`, the slot and a byte
 #[test]
 fn pings_sends_each_spawned_clients_ping_and_loss() {
     let bytes = progs_bytes();
@@ -132,7 +134,7 @@ fn pings_sends_each_spawned_clients_ping_and_loss() {
     let mut world = signed_on(&progs, &["\\name\\a", "\\name\\b"]);
     assert_eq!(
         heard(&mut world, &progs, first(), "pings", &[first()]),
-        [REDIRECT + 2 * (4 + 4)]
+        [REDIRECT + 2 * (4 + 3)]
     );
     // A client not spawned is left out.
     let mut world = settled(&progs, 2);
@@ -140,7 +142,7 @@ fn pings_sends_each_spawned_clients_ping_and_loss() {
     super::super::tests::connect(&mut world, &progs, second(), "\\name\\b");
     assert_eq!(
         heard(&mut world, &progs, first(), "pings", &[first()]),
-        [REDIRECT + 4 + 4]
+        [REDIRECT + 4 + 3]
     );
 }
 
@@ -448,7 +450,7 @@ fn download_of(world: &World) -> Option<Download> {
         .clients
         .get(first())
         .and_then(ClientSlot::quake_world)
-        .and_then(|state| state.download)
+        .and_then(|state| state.download.clone())
 }
 
 /// `svc_download`'s command, short and percent.
@@ -469,7 +471,7 @@ fn download_sends_a_file_in_chunks() {
     assert_eq!(
         download_of(&world),
         Some(Download {
-            size: 1000,
+            file: vec![0; 1000],
             count: 768
         })
     );

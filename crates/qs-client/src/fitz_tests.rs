@@ -43,6 +43,7 @@ impl Models for TestModels {
                 flags: 0,
                 random_sync: false,
                 nolerp: false,
+                crc: 0,
             }),
             _ => None,
         }

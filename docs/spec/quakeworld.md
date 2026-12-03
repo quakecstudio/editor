@@ -3,9 +3,9 @@
 Prefix: `QW` (registered in [`README.md`](README.md)). IDs follow the rules there:
 never renumbered, never reused, withdrawn rather than deleted.
 
-Describes what id's QuakeWorld server does that WinQuake does not, as implemented by `QW/server/`
-in [id-Software/Quake](https://github.com/id-Software/Quake) at commit
-`bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the same commit as WinQuake's specs. QuakeWorld is a
+Describes what id's QuakeWorld server and client do that WinQuake does not, as implemented by
+`QW/server/` and `QW/client/` in [id-Software/Quake](https://github.com/id-Software/Quake) at
+commit `bf4ac424ce754894ac8f1dae6a3981954bc9852d`, the same commit as WinQuake's specs. QuakeWorld is a
 second game beside Quake's, never a change to Quake's: where this spec is silent, QuakeWorld does
 what WinQuake does. Implemented by `crates/qc-progs` (`Game`) and `crates/qc-edict`
 (`SystemDefs`) for L-93 ([#1175](https://github.com/quakecstudio/editor/issues/1175)); the
@@ -708,6 +708,36 @@ starts, and one in a solid zeroes a velocity that is already zero.
   `lastcmd` is kept. `Con_DPrintf` prints only with `developer` set, `if (!developer.value)
   return;`. The modelled client and server take the byte over the same bytes and sequence, so
   the check passes for every packet it sends.
+- **QW-11.6** `SV_ExecuteClientMessage` reads the client's packet message by message after
+  `cl->delta_sequence = -1; // no delta unless requested`. Before each, a read past the end of
+  the packet, `if (msg_badread)`, prints `"SV_ReadClientMessage: badread\n"` and drops the
+  client, `SV_DropClient (cl); return;`; at the end, `if (c == -1) break;`, the packet is done.
+  A byte that is no client message prints `"SV_ReadClientMessage: unknown command char\n"` and
+  drops the client. `clc_nop` is nothing; `clc_delta` keeps its byte as the frame the
+  entities are sent as a delta from (QW-13.14); `clc_move` (QW-11.5) keeps its loss in
+  `cl->lossage` whether or not the client has spawned, and a second in one packet ends it, `if
+  (move_issued) return;`; `clc_stringcmd` runs `SV_ExecuteUserCommand` of its string (QW-13.2);
+  `clc_tmove`'s three coordinates become a spectator's origin, linked, `if
+  (host_client->spectator)`, and are passed over for a player; `clc_upload`, `SV_NextUpload`,
+  with no upload asked for, `if (!*host_client->uploadfn)`, which only the server console's
+  `snap` asks and the simulation has none, prints `"Upload denied\n"` to the client, stuffs
+  `stopul`, `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);`, and passes over the
+  rest, `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount += size;`; a negative size
+  passes over nothing.
+- **QW-11.7** A spawned client's move, unless paused, runs the commands of the packets lost
+  before it, `net_drop`, when fewer than 20 were lost, `if (net_drop < 20)`: its last command
+  for each lost past two, `while (net_drop > 2) { SV_RunCmd (&cl->lastcmd); net_drop--; }`, then
+  the oldest of the three for a second lost and the older for the first, `if (net_drop > 1)
+  SV_RunCmd (&oldest); if (net_drop > 0) SV_RunCmd (&oldcmd);`; then the newest, `SV_RunCmd
+  (&newcmd);`, all between one `SV_PreRunCmd` and `SV_PostRunCmd`.
+- **QW-11.8** The server reads its client's packet as `MSG_Read*` reads `net_message`: a read
+  past the end sets `msg_badread` and returns -1, `if (msg_readcount+1 > net_message.cursize) {
+  msg_badread = true; return -1; }`, leaving the count where it was. A move cut short so reads
+  -1 for each byte past the end, every bit of a command set, `(byte)MSG_ReadByte ()` 255 for the
+  check byte and the loss, and its check byte covers only the bytes there were,
+  `MSG_GetReadCount() - checksumIndex - 1`. `MSG_ReadString` stops at a NUL, at `MSG_ReadChar`'s
+  -1, which a byte 255 is too, or at the end, at most 2047 bytes, `while (l <
+  sizeof(string)-1)`; `MSG_ReadCoord` is `MSG_ReadShort() * (1.0/8)`.
 
 ## QW-12 Connections and the netchan
 
@@ -775,6 +805,14 @@ starts, and one in a solid zeroes a velocity that is already zero.
   server's time, `cl->localtime = sv.time;`. `SV_CalcPing` is the mean of the 64 frames' times
   above 0, in milliseconds, truncated, `ping /= count; return ping*1000;`, and 9999 with none;
   it is `infokey`'s `ping` (QW-9.6).
+- **QW-12.8** Every message is written with `MSG_Write*`, little-endian: `MSG_WriteChar` and
+  `MSG_WriteByte` a byte, `MSG_WriteShort` two, `MSG_WriteLong` four, `MSG_WriteFloat` the
+  float's four, `MSG_WriteString` the text and its NUL, `MSG_WriteCoord` `(int)(f*8)` as a
+  short and `MSG_WriteAngle` `(int)(f*256/360) & 255` as a byte, the float multiplied before
+  it is truncated. Not id's: the simulation writes each message whole and then into its buffer
+  in one `SZ_Write`, where id's writes it piece by piece. The two differ only in what a buffer
+  that overflowed in the middle of a message holds, and such a buffer is emptied or never sent
+  (QW-12.5, QW-13.9).
 
 ## QW-13 What the server sends its clients
 
@@ -792,9 +830,9 @@ starts, and one in a solid zeroes a velocity that is already zero.
 `QW/client/common.c`, `MSG_WriteDeltaUsercmd`, `Info_RemovePrefixedKeys`, `Info_Print`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
-The simulation keeps how many bytes each message holds, not the bytes: they decide when the
-rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a player's
-`fixangle` and damage (QW-13.6).
+The simulation writes the bytes id's server writes, into the same buffers: their sizes decide
+when the rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a
+player's `fixangle` and damage (QW-13.6), and a client reads them to play.
 
 ### Behaviour
 
@@ -982,3 +1020,152 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   frame when not 0, `pflags |= PF_WEAPONFRAME;` after a spectator's flags are cut to its
   velocity, and that client's stats, `ent = svs.clients[client->spec_track - 1].edict;`
   (QW-13.6, QW-13.7).
+- **QW-13.14** Each client's 64 frames, indexed by sequence `& UPDATE_MASK`, keep the packet
+  entities its packet carried, `pack = &frame->entities;`, each `entity_state_t`'s number,
+  origin, angles, model, frame, colormap, skin and effects. With no frame asked for,
+  `SV_EmitPacketEntities` writes `svc_packetentities` and each entity from its baseline, forced;
+  with one, `svc_deltapacketentities` and the frame's byte, then, the two lists in number order,
+  an entity in both as a delta from the frame's, not forced, one only in the new list from its
+  baseline, forced, and one only in the frame's as its number `| U_REMOVE`; then a short 0.
+  `SV_WriteDelta (from, to, msg, force)` sets a bit for each origin axis more than 0.1 away,
+  each angle that differs exactly and each of the model, frame, colormap, skin and effects that
+  differs, `U_MOREBITS` when any of the low nine bits is set, `if (bits & 511)`; writes nothing
+  when none is set and the write is not forced; else the short `to->number | (bits&~511)`, the
+  low byte when `U_MOREBITS` is set, then the model, frame, colormap, skin and effects bytes the
+  bits name, then for each axis its coordinate and its angle. `svc_playerinfo` is the slot, a
+  short of flags, three coordinates and the frame, then `msec`, at most 255, the last command
+  from `nullcmd`, each velocity axis's short, and the model, skin, effects and weapon frame
+  bytes the flags name; its flags also mark a player dead, `if (ent->v.health <= 0) pflags |=
+  PF_DEAD;`, and gibbed, `if (ent->v.mins[2] != -24) pflags |= PF_GIB;`, which add no bytes.
+  Each nail is six bytes, `(int)(ent->v.origin[i]+4096)>>1` for each of x, y and z in twelve
+  bits, the pitch in sixteenths of a turn in four and the yaw in 256ths in eight.
+- **QW-13.15** `SV_FullClientUpdate` writes `svc_updatefrags`, the slot and `old_frags`;
+  `svc_updateping` and `SV_CalcPing`; `svc_updatepl` and `lossage`; `svc_updateentertime` and
+  `realtime - client->connection_started` as a float; and `svc_updateuserinfo`, the slot, the
+  `userid` as a long and the userinfo without its keys starting `_`. `userid` is
+  `SVC_DirectConnect`'s `static int userid;`, counted up once a connect passes the password
+  checks, `userid++; // so every client gets a unique id`, and kept across levels.
+  `connection_started` is set by `new`, `host_client->connection_started = realtime;`, and by a
+  drop.
+- **QW-13.16** The server's own buffers hold the bytes written to them: a `Write*` to
+  `MSG_BROADCAST`, `MSG_ALL`, `MSG_INIT` or `MSG_MULTICAST` goes to `sv.datagram`,
+  `sv.reliable_datagram`, the signon buffer or `sv.multicast`, and to `MSG_ONE` to `msg_entity`'s
+  client's reliable message after `ClientReliableCheckBlock`. The signon buffer takes each
+  baseline, `svc_spawnbaseline`, the edict's short, its model, frame, colormap and skin, then
+  each axis's coordinate and angle, a client slot's with the player's model and its edict as its
+  colormap; `ambientsound`'s `svc_spawnstaticsound`, three coordinates, the sound's entry, the
+  volume times 255 and the attenuation times 64; and `makestatic`'s `svc_spawnstatic`, the
+  model's entry, frame, colormap and skin, then each axis's coordinate and angle.
+  `SV_FlushSignon` starts a new buffer once the one written holds `MAX_MSGLEN - 512` bytes or
+  more. A serverinfo setting changed by `Cvar_Set` writes `svc_serverinfo`, the key and the value
+  to `sv.reliable_datagram`, `SV_SendServerInfoChange`, and `setinfo` writes `svc_setinfo`, the
+  slot, the key and the value the userinfo now holds. `pings` writes `svc_updateping`, the slot
+  and a short, and `svc_updatepl`, the slot and a byte: three of the four bytes its
+  `ClientReliableWrite_Begin (host_client, svc_updatepl, 4);` asks room for.
+
+## QW-14 The client
+
+**Source:** `QW/client/cl_parse.c`, `CL_ParseServerMessage`, `CL_ParseServerData`,
+`CL_ParseSoundlist`, `CL_ParseModellist`, `Sound_NextDownload`, `Model_NextDownload`,
+`CL_ParseStartSoundPacket`, `CL_ProcessUserInfo`, `CL_NewTranslation`, `CL_UpdateUserinfo`,
+`CL_SetInfo`, `CL_ServerInfo`, `CL_SetStat`, `CL_MuzzleFlash`; `QW/client/cl_ents.c`,
+`CL_ParseDelta`, `FlushEntityPacket`, `CL_ParsePacketEntities`, `CL_ParseProjectiles`,
+`CL_LinkProjectiles`, `CL_ParsePlayerinfo`, `CL_LinkPlayers`, `CL_LinkPacketEntities`;
+`QW/client/cl_tent.c`, `CL_ParseTEnt`, `CL_AllocExplosion`, `CL_UpdateExplosions`;
+`QW/client/cl_pred.c`, `CL_PredictMove`; `QW/client/cl_main.c`, `CL_Changing_f`,
+`CL_Reconnect_f`, `CL_FullServerinfo_f`; `QW/client/cmd.c`, `Cmd_ForwardToServer_f`;
+`QW/client/skin.c`, `Skin_Skins_f`, `Skin_NextDownload`; `QW/client/view.c`, `V_RenderView`,
+`DropPunchAngle`, `V_CalcRefdef`; `QW/client/common.c`, `Info_SetValueForStarKey`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+The preview host plays QuakeWorld with a client of id's protocol 28 for each local player, over
+the server's own loopback: what it reads, the string commands it answers with, and where it draws
+the players and entities of each frame. The client is `crates/qs-client`'s `Client` read as
+QuakeWorld's; what it draws and plays is Quake's client's, the status bar and view included,
+where this section is silent.
+
+### Behaviour
+
+- **QW-14.1** Not id's, as a local client is not: a local player connects to its slot as the
+  oracle's client does, with the userinfo `\name\<player>\topcolor\0\bottomcolor\0\rate\2500\msg\1\noaim\0`,
+  after `getchallenge`, and asks for the level with `new`. A bot the host drives (BOT-1.2)
+  connects the same way with its name and colours in the userinfo, and `pmodel` and `emodel`
+  the server's own CRCs of the two models QW-14.2 names, as it loads no model; it sends every signon
+  command in its first packet: `soundlist` and `modellist` from 0, `prespawn` with the map's
+  `checksum2`, `spawn` and `begin`; no client reads what it is sent. With no `-listen`, the
+  host's server has QuakeWorld's 8 slots, `cvar_t maxclients = {"maxclients","8", false,
+  true};`. `CL_ParseServerMessage` reads each
+  message of a packet to its end: `default: Host_EndGame ("CL_ParseServerMessage: Illegible
+  server message");` for a byte that names none, and a read past the end ends the connection.
+  What only serves a remote connection is not needed: the client asks for no download, so
+  `svc_download`'s bytes are passed over; it keeps no net graph, so `svc_chokecount`'s are; and
+  the game directory the serverdata names is the host's already, so `COM_Gamedir` and its
+  `config.cfg` are not run. A QuakeWorld client records no Quake demo.
+- **QW-14.2** `CL_ParseServerData` clears the client, checks the protocol, `if (protover !=
+  PROTOCOL_VERSION && ...) Host_EndGame ("Server returned version %i, not %i...")`, and reads
+  the level count, the game directory, the player's slot, `if (cl.playernum & 128) {
+  cl.spectator = true; cl.playernum &= ~128; }`, the level's name and the ten movevars; it
+  prints the divider, `\35`, thirty-four `\36` and `\37` between blank lines, then `Con_Printf
+  ("%c%s\n", 2, str);`, and asks for `soundlist %i 0` with the level count. A sound or model
+  list is a count byte, names to an empty one and the next part's count: a count not 0 asks for
+  `soundlist %i %i` or `modellist %i %i` from it; the sound list whole asks for `modellist %i
+  0`, and the model list whole loads each model, the world's first, then the client's own
+  (QW-14.6), sending for `progs/player.mdl` and `progs/eyes.mdl` the CRC of the file,
+  `sprintf(st, "setinfo %s %d", !strcmp(loadmodel->name, "progs/player.mdl") ? pmodel_name :
+  emodel_name, (int)crc);` (`Mod_LoadAliasModel`), which `SV_Begin_f` checks, and asks for `prespawn %i 0 %i` with the level count and the world's `checksum2`.
+  The server's stuffed text runs as the client's command buffer runs it, line by line: `cmd`
+  sends the rest of its line to the server, `Cmd_ForwardToServer_f`, and nothing with no
+  argument; `fullserverinfo` with one argument makes it the serverinfo, and otherwise prints
+  `usage: fullserverinfo <complete info string>`; `changing` ends the intermission and waits for
+  the next serverdata, `cls.state = ca_connected;`, printing `\nChanging map...\n`; `reconnect`
+  while waiting asks for `new` again, printing `reconnecting...\n`; `bf` flashes the bonus;
+  every other line is the host's, as Quake's stuffed text is.
+- **QW-14.3** `svc_playerinfo` is the slot, a short of flags, three coordinates and the frame,
+  then the bytes its flags name (QW-13.14), the last command read as `MSG_ReadDeltaUsercmd` from
+  `nullcmd` for its angles; a slot past `MAX_CLIENTS` ends the connection. `svc_packetentities`
+  is each entity from its baseline, to a short 0, `CL_ParseDelta`; a removal in it, `Con_Printf
+  ("WARNING: U_REMOVE on full update\n");`, makes the frame invalid and the rest is passed over,
+  `FlushEntityPacket`, and the client draws the last valid frame's entities; more than
+  `MAX_PACKET_ENTITIES` ends the connection. The client sends no `clc_delta`, as with
+  `cl_nodelta 1`, so a `svc_deltapacketentities` is illegible to it. A nail is six bytes,
+  `pr->origin[0] = ( ( bits[0] + ((bits[1]&15)<<8) ) <<1) - 4096;` and the same for the others,
+  `pr->angles[0] = 360*(bits[4]>>4)/16; pr->angles[1] = 360*bits[5]/256;`, drawn on
+  `progs/spike.mdl` until the next packet; past `MAX_PROJECTILES` the rest are read and dropped.
+  Each frame `CL_LinkPlayers` puts each player of the latest packet in its slot at its origin,
+  `if (state->messagenum != cl.parsecount) continue; // not present this frame`, its skin
+  `ent->skinnum = state->skinnum;` whatever its model, `ent->angles[PITCH] =
+  -state->viewangles[PITCH]/3;`, the yaw its view's and the roll `V_CalcRoll`'s times 4, wearing
+  its own colours, and `CL_LinkPacketEntities` each packet entity, wearing a player's colours
+  only on that player's model, `if (s1->colormap && (s1->colormap < MAX_CLIENTS) &&
+  s1->modelindex == cl_playerindex)`. Not id's: the client draws each where its latest packet
+  put it, with no interpolation between packets, as with `cl_predict_players 0`.
+- **QW-14.4** `CL_SetStat` ends the connection for a stat past `MAX_CL_STATS`, and times each
+  item bit `STAT_ITEMS` gains for its flash. `CL_ProcessUserInfo` takes the player's name and
+  colours from its userinfo, `atoi(Info_ValueForKey (player->userinfo, "topcolor"))`, and
+  `CL_NewTranslation` takes a colour outside 0 to 13 as 13, `if (top > 13 || top < 0) top =
+  13;`, the bottom the same; a slot past `MAX_CLIENTS` ends the connection. The client's build
+  of `Info_SetValueForStarKey`, `#ifndef SERVERONLY`, which `svc_setinfo` and `svc_serverinfo`
+  reach through `Info_SetValueForKey`, refusing a key that starts with `*`, `Con_Printf ("Can't
+  set * keys\n");`, keeps every byte of a `name`, `// client only allows highbits on name`, masks any other
+  key's pair to seven bits and drops a byte below 32, and lowers a `team`'s, `// auto lowercase
+  team`. `CL_MuzzleFlash` lights 18 units ahead of the player's view, a radius of 200 and
+  `rand()&31`, for a tenth of a second.
+- **QW-14.5** `skins`, `Skin_Skins_f`, ends in `Skin_NextDownload`, which asks to begin while
+  the client is not yet active: `if (cls.state != ca_active) { ... va("begin %i",
+  cl.servercount)); }`.
+- **QW-14.6** `CL_ParseTEnt`'s gunshot and blood carry a count byte before the position,
+  `R_RunParticleEffect (pos, vec3_origin, 0, 20*cnt);` and 73; lightning blood is its own,
+  `R_RunParticleEffect (pos, vec3_origin, 225, 50);`; an explosion is Quake's with its sprite,
+  `ex->model = Mod_ForName ("progs/s_explod.spr", true);`, drawn at frame `f = 10*(cl.time -
+  ex->start);` until `f >= ex->model->numframes`, in the free slot or the one started first;
+  the rest are Quake's. The client loads `progs/bolt.mdl` to `progs/bolt3.mdl` and the sprite
+  itself, after the server's models.
+- **QW-14.7** `CL_PredictMove` makes the first frame after the signon the client's first
+  active one, `// first update is the final signon stage`, and its clock the host's,
+  `cl.time = realtime - cls.latency - cl_pushlatency.value*0.001; if (cl.time > realtime)
+  cl.time = realtime;` with `pushlatency` -999. Not id's: the client predicts no move, as with
+  `cl_nopred 1`, `VectorCopy (from->playerstate[cl.playernum].origin, cl.simorg);`: its own
+  player's view is at the frame's origin with its velocity and weapon frame, 22 units up, -16
+  dead and 8 gibbed, `V_CalcRefdef`. `V_RenderView` runs `DropPunchAngle` before
+  `V_CalcRefdef` reads the punch, `cl.punchangle -= 10*host_frametime; if (cl.punchangle < 0)
+  cl.punchangle = 0;`, so a kick, -2 or -4, is dropped to 0 before it is drawn.

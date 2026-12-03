@@ -424,6 +424,7 @@ impl Viewer {
             &mut self.game,
         ) {
             Ok(events) => {
+                Loopback::FIRST.answer(self.game.world_mut(), &events);
                 self.print_events(&events);
                 self.audio.handle(&events, &mut self.rand);
             }
@@ -647,10 +648,11 @@ impl Viewer {
         self.camera = camera;
         let old = core::mem::replace(&mut self.game, game);
         self.game.carry_from(old);
-        // NET-7.13: each local player plays on in the next level in its own window.
+        self.client = client;
+        // NET-7.13: each local player plays on in the next level in its own window, its client
+        // made from the new level's first one (`Seat::new`).
         self.seat_players();
         self.audio = audio;
-        self.client = client;
         self.bsp = bsp;
         self.describer = describer;
         self.rand = rand;
@@ -1249,7 +1251,7 @@ impl Viewer {
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
         for player in self.game.local_players() {
-            let seat = Seat::new(*player, self.client.game());
+            let seat = Seat::new(*player, &self.client);
             match views
                 .iter()
                 .position(|view| view.seat().player().number == player.number)

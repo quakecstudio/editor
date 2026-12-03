@@ -6,7 +6,7 @@
 //! host's (`qs-bots`); the server runs a bot as any other client, so the mod's own player
 //! QuakeC plays it.
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 
 use super::{Signon, World, WorldError};
 use crate::ZERO;
@@ -212,6 +212,12 @@ impl World {
     ) -> Result<(), WorldError> {
         let name = self.bot_name(name);
         let (top, bottom) = BOT_COLOURS.get(id.slot()).copied().unwrap_or_default();
+        if self.game() == Game::QuakeWorld {
+            if self.bring_in_bot_quakeworld(progs, id, &name, (top, bottom))? {
+                self.bot_changes.push(BotChange::Joined { id, skill });
+            }
+            return Ok(());
+        }
         self.signon_connect(progs, id, SlotKind::HostBot)?;
         let mut named = b"name \"".to_vec();
         named.extend_from_slice(&name);

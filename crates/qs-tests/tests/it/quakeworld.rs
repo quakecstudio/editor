@@ -21,6 +21,7 @@ use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::{Etype, Slot};
 use qc_vm::{ErrorKind, Machine, NoObserver, RunError, ServerState};
 
+mod client;
 mod server;
 
 /// The progs our compiler writes for `game`'s system definitions, each entry point an empty

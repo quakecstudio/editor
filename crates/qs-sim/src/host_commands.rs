@@ -82,14 +82,17 @@ pub(crate) enum SignonCommand {
 /// One command's words and, after the first, the rest of its text, `Cmd_TokenizeString`'s
 /// `cmd_argv` and `cmd_args` (PHYS-11.1).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Words {
-    pub(crate) argv: Vec<Vec<u8>>,
-    pub(crate) args: Vec<u8>,
+pub struct Words {
+    /// `cmd_argv`: the words.
+    pub argv: Vec<Vec<u8>>,
+    /// `cmd_args`: the text after the first word.
+    pub args: Vec<u8>,
 }
 
 /// `Cmd_TokenizeString (text)`: the words of the text's first line, each read by `COM_Parse`;
 /// a `;` separates nothing.
-pub(crate) fn tokenize(text: &[u8]) -> Words {
+#[must_use]
+pub fn tokenize(text: &[u8]) -> Words {
     let mut words = Words::default();
     let mut at = 0_usize;
     loop {

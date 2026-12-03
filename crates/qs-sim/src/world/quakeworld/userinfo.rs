@@ -20,11 +20,13 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::ZERO;
 use crate::builtins::SimCall;
+use crate::clients::connection::Msg;
 use crate::clients::{
     ClientId, ClientSlot, Connection, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
 use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
+use crate::protocol::quakeworld::{SVC_DISCONNECT, SVC_SETINFO};
 use crate::world::WorldError;
 
 /// `SVC_DirectConnect`'s `strncpy (userinfo, Cmd_Argv(4), sizeof(userinfo)-2);`, the most of a
@@ -59,12 +61,6 @@ pub(super) const MAX_RATE: i32 = 10000;
 const SPECTATOR_VIEW_HEIGHT: f32 = 22.0;
 /// `setinfo <key> <value>`'s words.
 const SETINFO_WORDS: usize = 3;
-/// `svc_setinfo`'s bytes before its strings: the command and the client's slot.
-const SETINFO_HEADER_BYTES: usize = 2;
-/// The terminating NULs of `svc_setinfo`'s two strings.
-const STRING_ENDS: usize = 2;
-/// `svc_disconnect`, a byte (QW-12.6).
-const SVC_DISCONNECT_BYTES: usize = 1;
 /// `Info_Print`'s key width, `if (l < 20)`.
 const INFO_PRINT_KEY: usize = 20;
 /// `needpass`'s bits: a password for players, then for spectators.
@@ -150,6 +146,9 @@ impl World {
         let Some(role) = self.check_passwords() else {
             return Ok(());
         };
+        // "so every client gets a unique id"
+        let userid = self.builtins.quakeworld.userid.wrapping_add(1);
+        self.builtins.quakeworld.userid = userid;
         self.clamp_client_limits(progs)?;
         if self.server_full(role) {
             // "server is full"
@@ -165,7 +164,11 @@ impl World {
                     .filter(|byte| LOW_KEPT.contains(byte))
                     .take(SLOT_USERINFO)
                     .collect(),
-                HighChars::Kept => connecting.iter().copied().take(SLOT_USERINFO).collect(),
+                // The server's `sv_highchars` is never the client's build, which filters only
+                // as it sets a key.
+                HighChars::Kept | HighChars::Client => {
+                    connecting.iter().copied().take(SLOT_USERINFO).collect()
+                }
             };
             info.replace(
                 InfoTable::User(id.info_slot()),
@@ -185,6 +188,7 @@ impl World {
                 *state = QuakeWorldClient {
                     connection: Connection::connect(),
                     role,
+                    userid,
                     ..QuakeWorldClient::default()
                 };
             }
@@ -479,12 +483,12 @@ impl World {
         // `svc_setinfo`, the slot, the key and `Info_ValueForKey(host_client->userinfo,
         // Cmd_Argv(1))` to `sv.reliable_datagram`.
         let value = self.info_op(|info, _| info.value_for_key(table, key));
-        let len = SETINFO_HEADER_BYTES
-            .saturating_add(key.len())
-            .saturating_add(value.text().len())
-            .saturating_add(STRING_ENDS);
+        let msg = Msg::of(SVC_SETINFO)
+            .byte(i32::try_from(id.slot()).unwrap_or(0))
+            .string(key)
+            .string(value.text());
         SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .append_quake_world(MessageDest::All, len)
+            .write_quake_world(MessageDest::All, msg.bytes())
             .map_err(WorldError::Frame)
     }
 
@@ -557,7 +561,7 @@ impl World {
             .get_mut(id)
             .and_then(ClientSlot::link_mut)
         {
-            let _cleared = link.netchan.message.write(SVC_DISCONNECT_BYTES);
+            let _cleared = link.netchan.message.write(&[SVC_DISCONNECT]);
         }
         let ent = id.edict();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
@@ -595,6 +599,7 @@ impl World {
             client.name.clear();
             if let Some(state) = client.quake_world_mut() {
                 state.connection.drop_at(realtime);
+                state.connection_started = realtime;
             }
         }
         self.sync_client_name(id);

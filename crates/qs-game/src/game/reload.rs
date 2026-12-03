@@ -31,14 +31,14 @@ impl Game {
         let mut bytes = self.read_file(&path)?;
         // RRE-4.1: the rerelease's named builtins, as the progs was patched when loaded.
         let table = patch_builtins(&mut bytes);
-        let new = Progs::read(&bytes)
+        let new = Progs::read_with(&bytes, self.read_options())
             .map_err(|e| RpcError::new(ErrorCode::InvalidParams, format!("{path}: {e}")))?;
         // BRIDGE-4.11: a dry run migrates a copy of the world and changes nothing.
         if params.get("dry_run").and_then(Value::as_bool) == Some(true) {
             return self.predict(&path, &new, table);
         }
         let old_bytes = core::mem::take(&mut self.progs);
-        let migration = match Progs::read(&old_bytes) {
+        let migration = match Progs::read_with(&old_bytes, self.read_options()) {
             Ok(old) => {
                 // The changes the old progs made are reported before its values move.
                 self.report_changes(&old);
@@ -76,7 +76,7 @@ impl Game {
     /// the same migration run over a copy of the world, and the breakpoints it would clear;
     /// the running world, its progs, breakpoints and events are left as they were.
     fn predict(&self, path: &str, new: &Progs<'_>, table: BuiltinTable) -> Result<Value, RpcError> {
-        let old = Progs::read(&self.progs)
+        let old = Progs::read_with(&self.progs, self.read_options())
             .map_err(|e| RpcError::new(ErrorCode::InternalError, e.to_string()))?;
         let mut copy = self.world.clone();
         let migration = copy
@@ -139,7 +139,9 @@ impl Game {
     /// `progs/loaded` for the progs now running (BRIDGE-3.1).
     pub(super) fn progs_loaded(&mut self, path: &str) {
         let time = self.world.time();
-        let Ok(header) = Progs::read(&self.progs).map(|progs| *progs.header()) else {
+        let Ok(header) =
+            Progs::read_with(&self.progs, self.read_options()).map(|progs| *progs.header())
+        else {
             return;
         };
         let progs_loaded = json!({

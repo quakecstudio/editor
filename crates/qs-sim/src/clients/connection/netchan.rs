@@ -3,22 +3,37 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_chan.c, Netchan_Setup, Netchan_CanPacket, Netchan_CanReliable, Netchan_Transmit, Netchan_Process
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, SZ_GetSpace, MSG_WriteString
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, SZ_Clear, SZ_GetSpace, SZ_Write, MSG_WriteChar, MSG_WriteByte, MSG_WriteShort, MSG_WriteLong, MSG_WriteFloat, MSG_WriteString, MSG_WriteCoord, MSG_WriteAngle
 
 //! QuakeWorld's network channel (`docs/spec/quakeworld.md`, QW-12): the sequenced packets
 //! between the server and a client, the reliable message each side resends until it is
-//! acknowledged, and the rate choke that decides when the server may send. The simulation
-//! keeps the sizes of what is written, not the bytes: the choke and the acknowledgements read
-//! only those.
+//! acknowledged, and the rate choke that decides when the server may send; and `sizebuf_t`
+//! with QuakeWorld's `MSG_Write*`, which every message is written with.
+
+use qc_vm::convert::float_to_int;
 
 /// `MAX_MSGLEN` and `MAX_DATAGRAM`, the size of a message buffer (QW-3.10).
 pub(crate) const MAX_MSGLEN: usize = 1450;
 /// `PACKET_HEADER`, the two sequence words before a packet's messages.
 const PACKET_HEADER: usize = 8;
+/// A client's packet header as the server reads it: the two words and `cls.qport`, a short.
+const CLIENT_PACKET_HEADER: usize = PACKET_HEADER + 2;
+/// The bytes of a long and a float.
+const LONG: usize = 4;
 /// `MAX_BACKUP`, the packets the choke lets wait: `cleartime < realtime + MAX_BACKUP*rate`.
 const MAX_BACKUP: f32 = 200.0;
 /// `1.0/2500`, `Netchan_Setup`'s rate: the seconds a byte takes.
 pub(crate) const SETUP_RATE: f32 = 1.0 / 2500.0;
+/// A sequence word's top bit, the reliable flag: `send_reliable<<31`.
+const RELIABLE_BIT: u32 = 1 << 31;
+/// `MSG_WriteCoord`'s steps per unit, `(int)(f*8)`.
+const COORD_STEPS: f32 = 8.0;
+/// `MSG_WriteAngle`'s steps per turn, `(int)(f*256/360) & 255`.
+const ANGLE_STEPS: f32 = 256.0;
+/// A turn in degrees.
+const FULL_TURN: f32 = 360.0;
+/// `& 255`.
+const BYTE_MASK: i32 = 0xff;
 
 /// Why a write to a [`SizeBuf`] failed, as `SZ_GetSpace` fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,10 +53,10 @@ pub(crate) enum OnOverflow {
     Fail,
 }
 
-/// A `sizebuf_t` by its size alone: what is written counts, the bytes are not kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A `sizebuf_t` (QW-12.5): the bytes written, up to its size.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SizeBuf {
-    cursize: usize,
+    data: Vec<u8>,
     maxsize: usize,
     on_overflow: OnOverflow,
     overflowed: bool,
@@ -51,7 +66,7 @@ impl SizeBuf {
     /// An empty buffer of `maxsize` bytes.
     pub(crate) const fn new(maxsize: usize, on_overflow: OnOverflow) -> Self {
         Self {
-            cursize: 0,
+            data: Vec::new(),
             maxsize,
             on_overflow,
             overflowed: false,
@@ -60,12 +75,17 @@ impl SizeBuf {
 
     /// `cursize`.
     pub(crate) const fn len(&self) -> usize {
-        self.cursize
+        self.data.len()
     }
 
     /// `maxsize`.
     pub(crate) const fn max(&self) -> usize {
         self.maxsize
+    }
+
+    /// The bytes written, `data` up to `cursize`.
+    pub(crate) fn data(&self) -> &[u8] {
+        &self.data
     }
 
     /// `overflowed`.
@@ -74,14 +94,14 @@ impl SizeBuf {
     }
 
     /// `SZ_Clear`: empty and no longer overflowed.
-    pub(crate) const fn clear(&mut self) {
-        self.cursize = 0;
+    pub(crate) fn clear(&mut self) {
+        self.data.clear();
         self.overflowed = false;
     }
 
     /// `cursize = 0` alone: empty, `overflowed` and `allowoverflow` kept.
-    pub(crate) const fn empty(&mut self) {
-        self.cursize = 0;
+    pub(crate) fn empty(&mut self) {
+        self.data.clear();
     }
 
     /// `overflowed = true`, as a backbuffer's overflow and the last backbuffer mark a client's
@@ -90,10 +110,11 @@ impl SizeBuf {
         self.overflowed = true;
     }
 
-    /// The buffer after `memset (&c->backbuf, 0, sizeof(c->backbuf))` with its size put back:
-    /// what it holds kept, no longer overflowed, and no longer allowed to overflow (QW-12.6).
+    /// The buffer after `memset (&c->backbuf, 0, sizeof(c->backbuf))` with its data and size
+    /// put back: what it holds kept, no longer overflowed, and no longer allowed to overflow
+    /// (QW-12.6).
     #[must_use]
-    pub(crate) const fn after_memset(self) -> Self {
+    pub(crate) fn after_memset(self) -> Self {
         Self {
             on_overflow: OnOverflow::Fail,
             overflowed: false,
@@ -101,26 +122,117 @@ impl SizeBuf {
         }
     }
 
-    /// `SZ_GetSpace (buf, length)`: `length` more bytes, or for a buffer that may overflow and
-    /// has no room, empty then `length`, marked overflowed.
-    pub(crate) fn write(&mut self, length: usize) -> Result<(), SizeError> {
-        if self.cursize.saturating_add(length) > self.maxsize {
+    /// `SZ_Write (buf, data, length)`, `SZ_GetSpace` then the copy: `bytes` appended, or for
+    /// a buffer that may overflow and has no room, emptied, marked overflowed, then `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s two `Sys_Error`s, with nothing written.
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), SizeError> {
+        if self.data.len().saturating_add(bytes.len()) > self.maxsize {
             if self.on_overflow == OnOverflow::Fail {
                 return Err(SizeError::Full);
             }
-            if length > self.maxsize {
+            if bytes.len() > self.maxsize {
                 return Err(SizeError::Larger);
             }
-            self.cursize = 0;
+            self.clear();
             self.overflowed = true;
         }
-        self.cursize = self.cursize.saturating_add(length);
+        self.data.extend_from_slice(bytes);
         Ok(())
     }
+}
 
-    /// `MSG_WriteString`: the text and its NUL in one `SZ_Write`.
-    pub(crate) fn write_string(&mut self, text: &[u8]) -> Result<(), SizeError> {
-        self.write(text.len().saturating_add(1))
+/// A message being written, the `MSG_Write*` of one message before it goes into a buffer with
+/// one `SZ_Write`: each message the server sends is written whole, which only changes what an
+/// overflowed buffer holds, and that is never sent (QW-12.5).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Msg(Vec<u8>);
+
+impl Msg {
+    /// A message starting with the byte `svc`.
+    #[must_use]
+    pub(crate) fn of(svc: u8) -> Self {
+        Self(vec![svc])
+    }
+
+    /// The bytes written.
+    #[must_use]
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The bytes written, the message used up.
+    #[must_use]
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+
+    /// `cursize`.
+    #[must_use]
+    pub(crate) const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// `SZ_Write` of `bytes` as they are.
+    #[must_use]
+    pub(crate) fn raw(mut self, bytes: &[u8]) -> Self {
+        self.0.extend_from_slice(bytes);
+        self
+    }
+
+    /// `MSG_WriteByte` and `MSG_WriteChar`: the low 8 bits.
+    #[must_use]
+    pub(crate) fn byte(mut self, c: i32) -> Self {
+        let [low, ..] = c.to_le_bytes();
+        self.0.push(low);
+        self
+    }
+
+    /// `MSG_WriteShort`: `c&0xff` then `c>>8`, the low 16 bits.
+    #[must_use]
+    pub(crate) fn short(mut self, c: i32) -> Self {
+        let [a, b, ..] = c.to_le_bytes();
+        self.0.extend([a, b]);
+        self
+    }
+
+    /// `MSG_WriteLong`: all 32 bits, little-endian.
+    #[must_use]
+    pub(crate) fn long(mut self, c: i32) -> Self {
+        self.0.extend(c.to_le_bytes());
+        self
+    }
+
+    /// `MSG_WriteFloat`: the float's bytes, little-endian.
+    #[must_use]
+    pub(crate) fn float(mut self, f: f32) -> Self {
+        self.0.extend(f.to_le_bytes());
+        self
+    }
+
+    /// `MSG_WriteString`: the text up to its first NUL, and the NUL.
+    #[must_use]
+    pub(crate) fn string(mut self, text: &[u8]) -> Self {
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        self.0
+            .extend_from_slice(text.get(..end).unwrap_or_default());
+        self.0.push(0);
+        self
+    }
+
+    /// QuakeWorld's `MSG_WriteCoord`, `MSG_WriteShort (sb, (int)(f*8));`.
+    #[must_use]
+    pub(crate) fn coord(self, f: f32) -> Self {
+        self.short(float_to_int(f * COORD_STEPS))
+    }
+
+    /// QuakeWorld's `MSG_WriteAngle`, `MSG_WriteByte (sb, (int)(f*256/360) & 255);`: the
+    /// angle is scaled before it is made an int, unlike WinQuake's (QW-12.8).
+    #[must_use]
+    pub(crate) fn angle(self, f: f32) -> Self {
+        self.byte(float_to_int(f * ANGLE_STEPS / FULL_TURN) & BYTE_MASK)
     }
 }
 
@@ -143,46 +255,52 @@ impl Parity {
             Self::Odd => Self::Even,
         }
     }
-}
 
-/// A sequenced packet: its two header words, the reliable message it carries, and the size of
-/// its unreliable part.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Packet {
-    /// `w1` without its top bit: the sender's `outgoing_sequence`.
-    pub(crate) sequence: u32,
-    /// `w2` without its top bit: the last sequence the sender received.
-    pub(crate) ack: u32,
-    /// `w2`'s top bit: the sender's `incoming_reliable_sequence`.
-    pub(crate) reliable_ack: Parity,
-    /// The reliable message, when `w1`'s top bit is set: its size and, from a client, the
-    /// string commands it holds.
-    pub(crate) reliable: Option<Reliable>,
-    /// The unreliable part's size.
-    pub(crate) unreliable: usize,
-}
+    /// The bit as a sequence word's top bit.
+    const fn top_bit(self) -> u32 {
+        match self {
+            Self::Even => 0,
+            Self::Odd => RELIABLE_BIT,
+        }
+    }
 
-impl Packet {
-    /// `send.cursize`: the header, the reliable message and the unreliable part.
-    pub(crate) fn len(&self) -> usize {
-        PACKET_HEADER
-            .saturating_add(self.reliable.as_ref().map_or(0, |r| r.size))
-            .saturating_add(self.unreliable)
+    /// The top bit of a sequence word.
+    const fn of_word(word: u32) -> Self {
+        if word & RELIABLE_BIT == 0 {
+            Self::Even
+        } else {
+            Self::Odd
+        }
     }
 }
 
-/// A reliable message: its size and the string commands a client wrote into it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Reliable {
-    /// `reliable_length`.
-    pub(crate) size: usize,
-    /// The `clc_stringcmd` texts, in order.
-    pub(crate) commands: Vec<Vec<u8>>,
+/// Which end of the link a channel is, which decides whether its packets carry the qport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// The server's end, built `SERVERONLY`: it reads a qport after the header.
+    Server,
+    /// A client's end: it writes `cls.qport` after the header, `MSG_WriteShort (&send,
+    /// cls.qport);`.
+    Client {
+        /// `cls.qport`.
+        qport: i32,
+    },
+}
+
+impl Side {
+    /// The bytes before a packet's messages, the header and a client's qport.
+    const fn header(self) -> usize {
+        match self {
+            Self::Server => CLIENT_PACKET_HEADER,
+            Self::Client { .. } => PACKET_HEADER,
+        }
+    }
 }
 
 /// `netchan_t` (QW-12.1).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Netchan {
+    side: Side,
     /// `incoming_sequence`, the last sequence read.
     pub(crate) incoming_sequence: u32,
     /// `incoming_acknowledged`, the last of ours the other side read.
@@ -193,30 +311,25 @@ pub(crate) struct Netchan {
     pub(crate) outgoing_sequence: u32,
     reliable_sequence: Parity,
     last_reliable_sequence: u32,
+    /// `net_drop`, the packets missed before the last one read.
+    pub(crate) drop: u32,
     /// `message`, the reliable message being written.
     pub(crate) message: SizeBuf,
-    /// The string commands written to `message`.
-    message_commands: Vec<Vec<u8>>,
-    /// `reliable_buf` and `reliable_length`, the reliable message sent and not yet
-    /// acknowledged; `None` for a `reliable_length` of 0.
-    reliable: Option<Reliable>,
+    /// `reliable_buf` up to `reliable_length`, the reliable message sent and not yet
+    /// acknowledged; empty for a `reliable_length` of 0.
+    reliable: Vec<u8>,
     /// `cleartime`, when the choke lets the next packet go.
     pub(crate) cleartime: f64,
     /// `rate`, the seconds a byte takes.
     pub(crate) rate: f32,
 }
 
-impl Default for Netchan {
-    fn default() -> Self {
-        Self::setup()
-    }
-}
-
 impl Netchan {
-    /// `Netchan_Setup`: every sequence 0, an empty message that may overflow, the rate
-    /// `1.0/2500`.
-    pub(crate) const fn setup() -> Self {
+    /// `Netchan_Setup` for `side`: every sequence 0, an empty message that may overflow, the
+    /// rate `1.0/2500`.
+    pub(crate) const fn setup(side: Side) -> Self {
         Self {
+            side,
             incoming_sequence: 0,
             incoming_acknowledged: 0,
             incoming_reliable_acknowledged: Parity::Even,
@@ -224,9 +337,9 @@ impl Netchan {
             outgoing_sequence: 0,
             reliable_sequence: Parity::Even,
             last_reliable_sequence: 0,
+            drop: 0,
             message: SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear),
-            message_commands: Vec::new(),
-            reliable: None,
+            reliable: Vec::new(),
             cleartime: 0.0,
             rate: SETUP_RATE,
         }
@@ -242,28 +355,19 @@ impl Netchan {
     /// `Netchan_CanReliable`: no reliable message waits for its acknowledgement and the choke
     /// lets a packet go.
     pub(crate) fn can_reliable(&self, realtime: f64) -> bool {
-        self.reliable.is_none() && self.can_packet(realtime)
+        self.reliable.is_empty() && self.can_packet(realtime)
     }
 
-    /// `SZ_Clear (&chan->message)`.
-    pub(crate) fn clear_message(&mut self) {
-        self.message.clear();
-        self.message_commands.clear();
+    /// `reliable_length`, the reliable message sent and not yet acknowledged.
+    #[cfg(test)]
+    pub(crate) fn reliable_length(&self) -> usize {
+        self.reliable.len()
     }
 
-    /// A client's `clc_stringcmd`, `MSG_WriteByte (&cls.netchan.message, clc_stringcmd);
-    /// MSG_WriteString (&cls.netchan.message, ...)`.
-    pub(crate) fn write_command(&mut self, text: &[u8]) -> Result<(), SizeError> {
-        self.message.write(1)?;
-        self.message.write_string(text)?;
-        self.message_commands.push(text.to_vec());
-        Ok(())
-    }
-
-    /// `Netchan_Transmit (chan, length, data)` at `realtime`: the reliable message again when
-    /// the other side missed it, or the message written since when none waits, and the
-    /// unreliable part when it fits; `None` with an overflowed message, `fatal_error`.
-    pub(crate) fn transmit(&mut self, length: usize, realtime: f64) -> Option<Packet> {
+    /// `Netchan_Transmit (chan, length, data)` at `realtime`: the packet, its header, the
+    /// reliable message again when the other side missed it or the message written since when
+    /// none waits, and `data` when it fits; `None` with an overflowed message, `fatal_error`.
+    pub(crate) fn transmit(&mut self, data: &[u8], realtime: f64) -> Option<Vec<u8>> {
         if self.message.overflowed() {
             return None;
         }
@@ -271,76 +375,81 @@ impl Netchan {
         let mut send_reliable = self.incoming_acknowledged > self.last_reliable_sequence
             && self.incoming_reliable_acknowledged != self.reliable_sequence;
         // "if the reliable transmit buffer is empty, copy the current message out"
-        if self.reliable.is_none() && self.message.len() > 0 {
-            self.reliable = Some(Reliable {
-                size: self.message.len(),
-                commands: core::mem::take(&mut self.message_commands),
-            });
+        if self.reliable.is_empty() && self.message.len() > 0 {
+            self.reliable = self.message.data().to_vec();
             // `chan->message.cursize = 0;`: the message is not overflowed, or nothing is sent.
             self.message.clear();
             self.reliable_sequence = self.reliable_sequence.flipped();
             send_reliable = true;
         }
-        let sequence = self.outgoing_sequence;
+        let w1 = self.outgoing_sequence | if send_reliable { RELIABLE_BIT } else { 0 };
+        let w2 = self.incoming_sequence | self.incoming_reliable_sequence.top_bit();
         self.outgoing_sequence = self.outgoing_sequence.wrapping_add(1);
-        let reliable = if send_reliable {
-            self.last_reliable_sequence = self.outgoing_sequence;
+        let mut send = Msg::default().raw(&w1.to_le_bytes()).raw(&w2.to_le_bytes());
+        if let Side::Client { qport } = self.side {
+            send = send.short(qport);
+        }
+        if send_reliable {
             // A resend with nothing waiting sends the flag and no bytes, as id's does.
-            Some(self.reliable.clone().unwrap_or_default())
-        } else {
-            None
-        };
-        let sent = PACKET_HEADER.saturating_add(reliable.as_ref().map_or(0, |r| r.size));
-        // "add the unreliable part if space is available"
-        let unreliable = if MAX_MSGLEN
+            send = send.raw(&self.reliable);
+            self.last_reliable_sequence = self.outgoing_sequence;
+        }
+        // "add the unreliable part if space is available": `send_buf` holds `MAX_MSGLEN +
+        // PACKET_HEADER`.
+        let room = MAX_MSGLEN
             .saturating_add(PACKET_HEADER)
-            .saturating_sub(sent)
-            >= length
-        {
-            length
-        } else {
-            0
-        };
-        let packet = Packet {
-            sequence,
-            ack: self.incoming_sequence,
-            reliable_ack: self.incoming_reliable_sequence,
-            reliable,
-            unreliable,
-        };
+            .saturating_sub(send.len());
+        if room >= data.len() {
+            send = send.raw(data);
+        }
         #[expect(
             clippy::cast_precision_loss,
             reason = "spec QW-12.3: send.cursize*chan->rate, an int a float multiplies"
         )]
-        let took = f64::from(self.rate * packet.len() as f32);
+        let took = f64::from(self.rate * send.len() as f32);
         if self.cleartime < realtime {
             self.cleartime = realtime + took;
         } else {
             self.cleartime += took;
         }
-        Some(packet)
+        Some(send.into_bytes())
     }
 
-    /// `Netchan_Process`: whether `packet` is read, a later sequence than any before; then the
-    /// reliable message acknowledged frees the buffer, and a reliable message in it flips the
-    /// sequence the other side is told.
-    pub(crate) fn process(&mut self, packet: &Packet) -> bool {
+    /// `Netchan_Process`: the messages of `packet` after its header when it is read, a later
+    /// sequence than any before; then the reliable message acknowledged frees the buffer, and a
+    /// reliable message in it flips the sequence the other side is told. `None` for a packet
+    /// discarded, stale, a duplicate or shorter than its header.
+    pub(crate) fn process<'a>(&mut self, packet: &'a [u8]) -> Option<&'a [u8]> {
+        let word = |at: usize| -> Option<u32> {
+            let end = at.checked_add(LONG)?;
+            let bytes: [u8; LONG] = packet.get(at..end)?.try_into().ok()?;
+            Some(u32::from_le_bytes(bytes))
+        };
+        let sequence = word(0)?;
+        let sequence_ack = word(LONG)?;
+        let messages = packet.get(self.side.header()..)?;
+        let reliable_message = Parity::of_word(sequence) == Parity::Odd;
+        let reliable_ack = Parity::of_word(sequence_ack);
+        let sequence = sequence & !RELIABLE_BIT;
+        let sequence_ack = sequence_ack & !RELIABLE_BIT;
         // "discard stale or duplicated packets"
-        if packet.sequence <= self.incoming_sequence {
-            return false;
+        if sequence <= self.incoming_sequence {
+            return None;
         }
+        // `net_drop = sequence - (chan->incoming_sequence+1);`
+        self.drop = sequence.wrapping_sub(self.incoming_sequence.wrapping_add(1));
         // "if the current outgoing reliable message has been acknowledged clear the buffer to
         // make way for the next"
-        if packet.reliable_ack == self.reliable_sequence {
-            self.reliable = None;
+        if reliable_ack == self.reliable_sequence {
+            self.reliable.clear();
         }
-        self.incoming_sequence = packet.sequence;
-        self.incoming_acknowledged = packet.ack;
-        self.incoming_reliable_acknowledged = packet.reliable_ack;
-        if packet.reliable.is_some() {
+        self.incoming_sequence = sequence;
+        self.incoming_acknowledged = sequence_ack;
+        self.incoming_reliable_acknowledged = reliable_ack;
+        if reliable_message {
             self.incoming_reliable_sequence = self.incoming_reliable_sequence.flipped();
         }
-        true
+        Some(messages)
     }
 }
 

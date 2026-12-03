@@ -17,9 +17,11 @@ use qc_vm::convert::{double_to_float, double_to_int};
 use super::userinfo::{MAX_RATE, MIN_RATE};
 use crate::World;
 use crate::builtins::SimCall;
+use crate::clients::connection::Msg;
 use crate::clients::{ClientId, ClientSlot, Download, Flood, QuakeWorldClient, Role, WHENSAID};
 use crate::host_commands::atoi;
 use crate::messages::PRINT_HIGH;
+use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
 use crate::world::WorldError;
 
 /// `PRINT_CHAT`, the print level of `say`.
@@ -37,11 +39,12 @@ const SAY_WORDS: usize = 2;
 /// `svc_updateping` and `svc_updatepl`, each `ClientReliableWrite_Begin (..., 4)` with a byte
 /// and a short, or two bytes, after it.
 const UPDATE_PING_BYTES: usize = 4;
-/// `svc_download`'s command, short and percent byte: a refusal is these alone,
-/// `ClientReliableWrite_Begin (host_client, svc_download, 4);`.
+/// `ClientReliableWrite_Begin (host_client, svc_download, 4);`, a refusal's room.
 const DOWNLOAD_BYTES: usize = 4;
 /// `ClientReliableWrite_Begin (host_client, svc_download, 6+r);`, the room a chunk asks for.
 const DOWNLOAD_ROOM: usize = 6;
+/// `percent = host_client->downloadcount*100/size;`.
+const PERCENT: usize = 100;
 /// `if (r > 768) r = 768;`, the most of a file one `nextdl` sends.
 const DOWNLOAD_CHUNK: usize = 768;
 /// `strncmp`'s length in `SV_BeginDownload_f`'s checks, 6, and in its pack check, 5.
@@ -76,7 +79,7 @@ impl World {
     }
 
     /// Client `id`'s QuakeWorld state, to change.
-    fn quake_world_client_mut(&mut self, id: ClientId) -> Option<&mut QuakeWorldClient> {
+    pub(super) fn quake_world_client_mut(&mut self, id: ClientId) -> Option<&mut QuakeWorldClient> {
         self.builtins
             .messages
             .clients
@@ -85,7 +88,7 @@ impl World {
     }
 
     /// Whether client `id` is a spectator, `host_client->spectator`.
-    fn is_spectator(&self, id: ClientId) -> bool {
+    pub(super) fn is_spectator(&self, id: ClientId) -> bool {
         self.quake_world_client(id)
             .is_some_and(|state| state.role == Role::Spectator)
     }
@@ -122,33 +125,38 @@ impl World {
         self.drop_quakeworld(progs, id)
     }
 
-    /// `SV_Pings_f` (QW-13.10): for each spawned client, its ping and its loss to client `id`,
-    /// each four bytes of its reliable message.
+    /// `SV_Pings_f` (QW-13.10): for each spawned client, its ping and its loss to client `id`.
     pub(super) fn pings_command(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
     ) -> Result<(), WorldError> {
-        let spawned = self
-            .builtins
-            .messages
-            .clients
-            .max()
-            .ids()
-            .filter(|&other| {
-                self.builtins
-                    .messages
-                    .clients
-                    .get(other)
-                    .is_some_and(ClientSlot::is_spawned)
-            })
-            .count();
+        let mut sends = Vec::new();
+        for other in self.builtins.messages.clients.max().ids() {
+            let Some(state) = self
+                .builtins
+                .messages
+                .clients
+                .get(other)
+                .and_then(ClientSlot::quake_world)
+            else {
+                continue;
+            };
+            let Some(link) = state
+                .connection
+                .link()
+                .filter(|_| state.connection.is_spawned())
+            else {
+                continue;
+            };
+            let j = i32::try_from(other.slot()).unwrap_or(0);
+            sends.push(Msg::of(SVC_UPDATEPING).byte(j).short(link.ping()));
+            sends.push(Msg::of(SVC_UPDATEPL).byte(j).byte(i32::from(state.lossage)));
+        }
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        for _ in 0..spawned {
-            for _ping_then_loss in 0..2 {
-                call.reliable_block(id, UPDATE_PING_BYTES, UPDATE_PING_BYTES)
-                    .map_err(WorldError::Frame)?;
-            }
+        for msg in sends {
+            call.reliable_block(id, UPDATE_PING_BYTES, msg.bytes())
+                .map_err(WorldError::Frame)?;
         }
         Ok(())
     }
@@ -408,22 +416,23 @@ impl World {
         }
         let name = name.to_ascii_lowercase();
         let text = String::from_utf8_lossy(&name).into_owned();
-        let size = (self.builtins.files)(&text).map(|bytes| bytes.len());
+        let file = (self.builtins.files)(&text);
         let packed_map =
             c_prefix_eq(&name, b"maps/", MAP_PREFIX_CHECK) && self.packed_files.contains(&text);
-        let Some(size) = size.filter(|_| !packed_map) else {
+        let Some(file) = file.filter(|_| !packed_map) else {
             return self.refuse_download(progs, id);
         };
         if let Some(state) = self.quake_world_client_mut(id) {
-            state.download = Some(Download { size, count: 0 });
+            state.download = Some(Download { file, count: 0 });
         }
         self.next_download_command(progs, id)
     }
 
     /// `SV_BeginDownload_f`'s refusal: `svc_download`, `-1` and 0.
     fn refuse_download(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
+        let msg = Msg::of(SVC_DOWNLOAD).short(-1).byte(0);
         SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .reliable_block(id, DOWNLOAD_BYTES, DOWNLOAD_BYTES)
+            .reliable_block(id, DOWNLOAD_BYTES, msg.bytes())
             .map_err(WorldError::Frame)
     }
 
@@ -441,20 +450,29 @@ impl World {
         let Some(download) = &mut state.download else {
             return Ok(());
         };
-        let r = download
-            .size
-            .saturating_sub(download.count)
-            .min(DOWNLOAD_CHUNK);
+        let size = download.file.len();
+        let r = size.saturating_sub(download.count).min(DOWNLOAD_CHUNK);
+        let chunk = download
+            .file
+            .get(download.count..download.count.saturating_add(r))
+            .unwrap_or_default()
+            .to_vec();
         download.count = download.count.saturating_add(r);
-        if download.count == download.size {
+        // `if (!size) size = 1;`
+        let percent = download
+            .count
+            .saturating_mul(PERCENT)
+            .checked_div(size.max(1))
+            .unwrap_or(0);
+        if download.count == size {
             state.download = None;
         }
+        let msg = Msg::of(SVC_DOWNLOAD)
+            .short(i32::try_from(r).unwrap_or(0))
+            .byte(i32::try_from(percent).unwrap_or(0))
+            .raw(&chunk);
         SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .reliable_block(
-                id,
-                DOWNLOAD_ROOM.saturating_add(r),
-                DOWNLOAD_BYTES.saturating_add(r),
-            )
+            .reliable_block(id, DOWNLOAD_ROOM.saturating_add(r), msg.bytes())
             .map_err(WorldError::Frame)
     }
 

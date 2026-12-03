@@ -202,6 +202,28 @@ fn a_new_pair_drops_control_bytes() {
     assert_eq!(user.value_for_key(b"n"), b"a b");
 }
 
+// spec QW-14.4: the client's build keeps every byte of a name, masks and filters any other
+// key's as the server's filtered setting does, and lowers a team's, key and all
+#[test]
+fn the_clients_build_keeps_only_a_names_high_bytes() {
+    let mut user = info(b"");
+    assert_eq!(
+        user.set_value_for_key(b"name", b"\xd2a\x0eb", HighChars::Client),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"name"), b"\xd2a\x0eb");
+    assert_eq!(
+        user.set_value_for_key(b"skin", b"\xc2Lu\x1fe", HighChars::Client),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"skin"), b"BLue");
+    assert_eq!(
+        user.set_value_for_key(b"TEAM", b"\xc2LUE", HighChars::Client),
+        Ok(())
+    );
+    assert_eq!(user.value_for_key(b"team"), b"blue");
+}
+
 // spec QW-9.5: a duplicate name's cut is written into the buffer its lookup took
 #[test]
 fn a_buffer_can_be_cut() {

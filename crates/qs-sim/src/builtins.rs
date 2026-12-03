@@ -16,7 +16,9 @@ use qc_builtins::mock::EngineProfile;
 use std::rc::Rc;
 
 use qc_builtins::info::InfoTable;
-use qc_builtins::mock::{BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Precache};
+use qc_builtins::mock::{
+    BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_NOTARGET, ModelBounds, Overflow, Precache,
+};
 use qc_builtins::userinfo::ClientSlot;
 use qc_builtins::{INLINE_MODEL_PREFIX, MockBuiltins, MockEngine};
 use qc_edict::EdictNumber;
@@ -104,7 +106,9 @@ pub(crate) const DPRINT: u32 = 25;
 /// `multicast`, QuakeWorld's (QW-3.10).
 pub(crate) const MULTICAST: u32 = 82;
 /// `ambientsound` (BUILTIN-12.4).
-const AMBIENTSOUND: u32 = 74;
+pub(crate) const AMBIENTSOUND: u32 = 74;
+/// `cvar_set`.
+const CVAR_SET: u32 = 72;
 /// `setspawnparms` (BUILTIN-8.7).
 const SETSPAWNPARMS: u32 = 78;
 /// vkQuake's `dropclient`, `spawnclient` and `clienttype` (BUILTIN-18.46, BUILTIN-18.45,
@@ -191,6 +195,21 @@ impl SimBuiltins {
             loaded: false,
             quakeworld: QuakeWorldServer::default(),
         }
+    }
+
+    /// QuakeWorld's `SV_FlushSignon` (QW-3.10): the mock's, and the bytes' new signon buffer
+    /// when it moved to one.
+    ///
+    /// # Errors
+    ///
+    /// The mock's, when the eighth buffer would be needed.
+    pub(crate) fn flush_quake_world_signon(&mut self) -> Result<(), Overflow> {
+        let before = self.mock.engine().buffers.extra_signon_buffers;
+        self.mock.engine_mut().flush_quake_world_signon()?;
+        if self.mock.engine().buffers.extra_signon_buffers != before {
+            self.messages.quake_world.next_signon();
+        }
+        Ok(())
     }
 
     /// The map `name`'s collision, PVS and brush model bounds made again from `bsp`, a new
@@ -323,6 +342,16 @@ impl Builtins for SimBuiltins {
         // send each client is sized after (QW-13.3, QW-13.4).
         let quake_world =
             Vm::Builtin(context).machine_view().edicts().layout().game() == Game::QuakeWorld;
+        // QW-9.9: a serverinfo setting's change, which the mock counts, is written.
+        if quake_world && number == CVAR_SET {
+            let before = self.mock.engine().buffers.reliable;
+            self.mock.call(number, context)?;
+            let mut call = SimCall::new(context, self);
+            let key = call.string_text(call.context.parm_raw(PARM0));
+            let value = call.string_text(call.context.parm_raw(PARM1));
+            call.serverinfo_change_quakeworld(&key, &value, before);
+            return Ok(());
+        }
         if quake_world
             && matches!(
                 number,
@@ -339,9 +368,9 @@ impl Builtins for SimBuiltins {
                     | WRITE_BYTE..=WRITE_ENTITY
             )
         {
-            let multicast = self.mock.engine().buffers.multicast;
+            let signon = self.mock.engine().buffers.signon;
             self.mock.call(number, context)?;
-            return SimCall::new(context, self).quake_world_message(number, multicast);
+            return SimCall::new(context, self).quake_world_message(number, signon);
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.
@@ -384,11 +413,21 @@ impl Builtins for SimBuiltins {
             }
             MAKESTATIC => {
                 // NET-5.1: the static's bytes are read before the mock frees the edict.
-                let bytes = SimCall::new(context, self).static_bytes()?;
+                let ent = Vm::Builtin(context).parm_edict(PARM0)?;
+                let call = SimCall::new(context, self);
+                let bytes = if quake_world {
+                    call.static_bytes_quakeworld(ent)?
+                } else {
+                    call.static_bytes()?
+                };
                 let before = self.mock.engine().buffers.signon;
                 self.mock.call(number, context)?;
-                if self.mock.engine().buffers.signon > before {
-                    self.messages.signon.write_bytes(&bytes);
+                if self.mock.engine().buffers.signon != before {
+                    if quake_world {
+                        SimCall::new(context, self).signon_write_quakeworld(&bytes);
+                    } else {
+                        self.messages.signon.write_bytes(&bytes);
+                    }
                 }
                 let ent = Vm::Builtin(context).parm_edict(PARM0)?;
                 self.collision.unlink(ent);

@@ -15,12 +15,15 @@
 
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
+use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
-pub(crate) use self::netchan::{MAX_MSGLEN, Netchan, OnOverflow, Packet, SizeBuf, SizeError};
+pub(crate) use self::netchan::{MAX_MSGLEN, Msg, Netchan, OnOverflow, Side, SizeBuf, SizeError};
 
 mod netchan;
 
+/// The modelled client's `cls.qport`, which the server reads and keeps no use of (QW-12.3).
+const MODELLED_QPORT: i32 = 0;
 /// `UPDATE_BACKUP`, the frames a client keeps, indexed by sequence `& UPDATE_MASK`.
 pub(crate) const UPDATE_BACKUP: usize = 64;
 /// `UPDATE_MASK`.
@@ -73,7 +76,7 @@ impl Connection {
     pub(crate) fn connect() -> Self {
         Self::InUse {
             phase: Phase::Connected,
-            link: Box::new(Link::setup()),
+            link: Box::new(Link::setup(MODELLED_QPORT)),
         }
     }
 
@@ -159,14 +162,16 @@ impl Connection {
     }
 }
 
-/// `client_frame_t`'s timing (QW-12.7): when the packet of a sequence was sent and how long it
-/// took to be acknowledged.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// `client_frame_t` (QW-12.7, QW-13.6): when the packet of a sequence was sent, how long it
+/// took to be acknowledged, and the entities it carried.
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Frame {
     /// `senttime`, a double.
     senttime: f64,
     /// `ping_time`, a float: -1 until acknowledged.
     ping_time: f32,
+    /// `entities`, the packet entities sent with it.
+    entities: Vec<EntityState>,
 }
 
 /// What a slot in use keeps of the link with its client (QW-12).
@@ -193,6 +198,9 @@ pub(crate) struct Link {
     pub(crate) sendinfo: bool,
     /// `localtime`, `sv.time` when its last packet was read.
     pub(crate) localtime: f64,
+    /// `delta_sequence`, the frame the client's last packet asked the entities as a delta
+    /// from, `clc_delta`'s byte; `None` for `-1` (QW-13.6).
+    pub(crate) delta_sequence: Option<u8>,
     /// The client's `cmds`, its command of each of its last sequences, indexed by sequence `&
     /// UPDATE_MASK` (QW-11.5).
     client_cmds: [MoveCmd; UPDATE_BACKUP],
@@ -201,18 +209,19 @@ pub(crate) struct Link {
 impl Link {
     /// The link `SVC_DirectConnect` makes: `memset (newcl, 0, sizeof(client_t));`, each end's
     /// `Netchan_Setup`, a datagram that may overflow and `sendinfo` set.
-    fn setup() -> Self {
+    fn setup(qport: i32) -> Self {
         Self {
-            netchan: Netchan::setup(),
-            client: Netchan::setup(),
+            netchan: Netchan::setup(Side::Server),
+            client: Netchan::setup(Side::Client { qport }),
             backbufs: Vec::new(),
             datagram: SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear),
-            frames: [Frame::default(); UPDATE_BACKUP],
+            frames: core::array::from_fn(|_| Frame::default()),
             send_message: false,
             chokecount: 0,
             stats: [0; MAX_CL_STATS],
             sendinfo: true,
             localtime: 0.0,
+            delta_sequence: None,
             client_cmds: [MoveCmd::default(); UPDATE_BACKUP],
         }
     }
@@ -263,34 +272,34 @@ impl Link {
             .push(SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear));
     }
 
-    /// `ClientReliableWrite_*` of `len` bytes (QW-12.6): to the last backbuffer when there is
+    /// `ClientReliableWrite_*` of `bytes` (QW-12.6): to the last backbuffer when there is
     /// one, whose overflow marks the message overflowed, `ClientReliable_FinishWrite`; else to
     /// the message.
     ///
     /// # Errors
     ///
     /// `SZ_GetSpace`'s, for a backbuffer a move left unable to overflow.
-    pub(crate) fn write(&mut self, len: usize) -> Result<(), SizeError> {
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), SizeError> {
         match self.backbufs.last_mut() {
             Some(last) => {
-                last.write(len)?;
+                last.write(bytes)?;
                 if last.overflowed() {
                     self.netchan.message.mark_overflowed();
                 }
                 Ok(())
             }
-            None => self.netchan.message.write(len),
+            None => self.netchan.message.write(bytes),
         }
     }
 
-    /// `ClientReliableWrite_Begin (cl, c, maxsize)` and the writes after it, `len` bytes in all.
+    /// `ClientReliableWrite_Begin (cl, c, maxsize)` and the writes after it, `bytes` in all.
     ///
     /// # Errors
     ///
     /// As [`Link::write`].
-    pub(crate) fn block(&mut self, maxsize: usize, len: usize) -> Result<(), SizeError> {
+    pub(crate) fn block(&mut self, maxsize: usize, bytes: &[u8]) -> Result<(), SizeError> {
         self.check_block(maxsize);
-        self.write(len)
+        self.write(bytes)
     }
 
     /// The signon replies' `if (host_client->num_backbuf) { host_client->num_backbuf = 0;
@@ -306,24 +315,24 @@ impl Link {
     /// when it fits, `cursize + backbuf_size[0] < maxsize`, and the last left is written to
     /// again as `memset` leaves it.
     pub(crate) fn move_backbuf(&mut self) {
-        let Some(first) = self.backbufs.first().map(SizeBuf::len) else {
+        let Some(first) = self.backbufs.first() else {
             return;
         };
         let message = &mut self.netchan.message;
-        if message.len().saturating_add(first) >= message.max() {
+        if message.len().saturating_add(first.len()) >= message.max() {
             return;
         }
         // It fits, so the write cannot fail.
-        let _fits = message.write(first);
+        let _fits = message.write(first.data());
         self.backbufs.remove(0);
-        if let Some(last) = self.backbufs.last_mut() {
-            *last = last.after_memset();
+        if let Some(last) = self.backbufs.pop() {
+            self.backbufs.push(last.after_memset());
         }
     }
 
     /// `SV_ExecuteClientMessage`'s start (QW-12.7) at `realtime` and `sv_time`: the ping of the
     /// frame the client acknowledged, the reply's sequence the client's, or no reply when the
-    /// sequences have slipped, then the reply's frame stamped.
+    /// sequences have slipped, then the reply's frame stamped and no delta asked for yet.
     pub(crate) fn read_packet(&mut self, realtime: f64, sv_time: f64) {
         let acknowledged = self.netchan.incoming_acknowledged;
         if let Some(frame) = self.frame_mut(acknowledged) {
@@ -337,12 +346,12 @@ impl Link {
         }
         let outgoing = self.netchan.outgoing_sequence;
         if let Some(frame) = self.frame_mut(outgoing) {
-            *frame = Frame {
-                senttime: realtime,
-                ping_time: PING_UNANSWERED,
-            };
+            frame.senttime = realtime;
+            frame.ping_time = PING_UNANSWERED;
         }
         self.localtime = sv_time;
+        // "no delta unless requested"
+        self.delta_sequence = None;
     }
 
     /// `SV_CalcPing` (QW-12.7): the mean of the frames' ping times above 0, in milliseconds,
@@ -361,6 +370,22 @@ impl Link {
         }
         ping /= int_to_float(count);
         float_to_int(ping * MS_PER_SECOND)
+    }
+
+    /// The entities sent with the packet of `sequence`'s frame (QW-13.6).
+    pub(crate) fn frame_entities(&self, sequence: u32) -> &[EntityState] {
+        usize::try_from(sequence & UPDATE_MASK)
+            .ok()
+            .and_then(|n| self.frames.get(n))
+            .map_or(&[], |frame| frame.entities.as_slice())
+    }
+
+    /// `SV_WriteEntitiesToClient`'s `pack = &frame->entities;`: the entities of `sequence`'s
+    /// frame (QW-13.6).
+    pub(crate) fn set_frame_entities(&mut self, sequence: u32, entities: Vec<EntityState>) {
+        if let Some(frame) = self.frame_mut(sequence) {
+            frame.entities = entities;
+        }
     }
 
     fn frame_mut(&mut self, sequence: u32) -> Option<&mut Frame> {

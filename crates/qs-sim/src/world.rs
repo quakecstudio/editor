@@ -500,7 +500,10 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
-        let quakeworld = options.host.as_ref().map_or_default(|h| h.quakeworld);
+        let quakeworld = options
+            .host
+            .as_ref()
+            .map_or_default(|h| h.quakeworld.clone());
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
             .host
@@ -964,7 +967,7 @@ impl World {
             buffer: engine.command_buffer.clone(),
             aliases: self.aliases.clone(),
             protocol: self.protocol,
-            quakeworld: self.builtins.quakeworld,
+            quakeworld: self.builtins.quakeworld.clone(),
         }
     }
 
@@ -1019,6 +1022,9 @@ impl World {
         let Some(id) = self.builtins.messages.clients.free() else {
             return Ok(None);
         };
+        if self.game() == Game::QuakeWorld {
+            return Ok(self.connect_local_quakeworld(progs, id)?.then_some(id));
+        }
         self.connect_stages(progs, id)?;
         Ok(Some(id))
     }
@@ -1038,10 +1044,14 @@ impl World {
             .clients
             .get(id)
             .is_some_and(|slot| !slot.is_active());
-        if free {
-            self.connect_stages(progs, id)?;
+        if !free {
+            return Ok(false);
         }
-        Ok(free)
+        if self.game() == Game::QuakeWorld {
+            return self.connect_local_quakeworld(progs, id);
+        }
+        self.connect_stages(progs, id)?;
+        Ok(true)
     }
 
     /// Every stage of [`Signon`] for a local client in slot `id`, at once.
@@ -1330,9 +1340,9 @@ impl World {
 
     /// A string command from client `id`, such as `god`, read at the start of the next frame
     /// (PHYS-11).
-    pub fn client_command(&mut self, id: ClientId, text: &str) {
+    pub fn client_command(&mut self, id: ClientId, text: impl AsRef<[u8]>) {
         if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
-            slot.commands.push(text.as_bytes().to_vec());
+            slot.commands.push(text.as_ref().to_vec());
         }
     }
 
@@ -1683,8 +1693,6 @@ impl SpawnHost for Spawner<'_, '_> {
             Game::QuakeWorld => self
                 .world
                 .builtins
-                .mock
-                .engine_mut()
                 .flush_quake_world_signon()
                 .map_err(|_full| SpawnError::SignonBuffers),
         }

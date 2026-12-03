@@ -8,7 +8,7 @@
     reason = "test code: a failed read or index is a failed test; the bytes are 0 to 255"
 )]
 
-use super::{ClientMove, MoveMessage, block_sequence_crc_byte};
+use super::{ClientMove, ClientReader, MoveMessage, block_sequence_crc_byte};
 use crate::pmove::MoveCmd;
 
 /// `b[i] = (byte)(i*7+1)`, the bytes the vectors were taken over.
@@ -73,7 +73,7 @@ fn a_command_writes_what_differs_from_the_one_before() {
     assert_eq!(bytes[12..14], 200_i16.to_le_bytes());
     assert_eq!(bytes[14..16], (-508_i16).to_le_bytes());
     assert_eq!(bytes[16..], [3, 9, 13]);
-    assert_eq!(message.len(), 19);
+    assert_eq!(message.bytes().len(), 19);
     assert_eq!(bytes[1], block_sequence_crc_byte(&bytes[2..], 7));
 }
 
@@ -97,6 +97,7 @@ fn the_server_reads_the_commands_and_the_same_check() {
         read,
         ClientMove {
             checksum: message.0[1],
+            lossage: 0,
             cmds: [first, first, arrived],
             calculated: message.0[1],
         }
@@ -117,15 +118,55 @@ fn a_changed_message_or_sequence_fails_the_check() {
     assert_eq!(read.cmds[2].impulse, 8);
 }
 
-// spec QW-11.5: only a whole clc_move is read
+// spec QW-11.8: a move cut short reads -1 for each byte past its end, as `MSG_ReadByte` returns,
+// so every bit of a command is set, and its check byte covers only the bytes there were
 #[test]
-fn a_message_cut_short_or_of_another_command_is_not_read() {
+fn a_message_cut_short_reads_minus_one_past_its_end() {
     let message = MoveMessage::write([MoveCmd::default(), MoveCmd::default(), walking()], 1);
-    for len in 0..message.len() {
-        let cut = MoveMessage(message.0[..len].to_vec());
-        assert_eq!(cut.read(1), None, "{len} bytes");
-    }
+    let cut = MoveMessage(message.0[..3].to_vec());
+    let read = cut.read(1).unwrap();
+    let minus_one = MoveCmd {
+        angles: [(-360.0 / 65536.0) as f32; 3],
+        moves: [-1; 3],
+        buttons: 255,
+        impulse: 255,
+        msec: 255,
+    };
+    assert_eq!(read.cmds, [minus_one; 3]);
+    assert_eq!(read.checksum, message.0[1]);
+    assert_eq!(read.lossage, 0);
+    assert_eq!(
+        read.calculated,
+        block_sequence_crc_byte(&message.0[2..3], 1)
+    );
+    let empty = MoveMessage(vec![3]).read(1).unwrap();
+    assert_eq!((empty.checksum, empty.lossage), (255, 255));
     let mut other = message;
     other.0[0] = 4;
     assert_eq!(other.read(1), None);
+    assert_eq!(MoveMessage(Vec::new()).read(1), None);
+}
+
+// spec QW-11.8: `MSG_ReadString` stops at a NUL, a byte 255 or the end, at most 2047 bytes;
+// `MSG_ReadCoord` is a short's eighths; a read past the end sets `msg_badread`
+#[test]
+fn the_reader_reads_as_msg_read() {
+    let mut reader = ClientReader::new(b"ab\0cd\xffe\x08\x00\xf8\xff");
+    assert_eq!(reader.string(), b"ab");
+    assert_eq!(reader.string(), b"cd");
+    assert_eq!(reader.byte(), Some(b'e'));
+    assert_eq!(reader.coord(), 1.0);
+    assert_eq!(reader.coord(), -1.0);
+    assert!(!reader.badread());
+    assert_eq!(reader.count(), 11);
+    assert_eq!(reader.string(), b"");
+    assert!(reader.badread());
+    assert_eq!(reader.short(), -1);
+    assert_eq!(reader.count(), 11);
+    let long = vec![b'x'; 3000];
+    let mut reader = ClientReader::new(&long);
+    assert_eq!(reader.string().len(), 2047);
+    assert_eq!(reader.count(), 2047);
+    reader.skip(5000);
+    assert_eq!(reader.byte(), None);
 }

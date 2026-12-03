@@ -5,7 +5,7 @@
 //! raises.
 
 use qc_edict::EdictNumber;
-use qc_progs::Progs;
+use qc_progs::{Progs, ReadOptions};
 use qc_vm::StackEntry;
 use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, RpcError};
 use qs_render::{Camera, Degrees};
@@ -708,10 +708,15 @@ impl Game {
             .map_err(|error| Error::Load(error.to_string()))
     }
 
+    /// How the running progs read: with the header CRC of the game the world runs (QW-1.2).
+    pub(crate) fn read_options(&self) -> ReadOptions {
+        ReadOptions::of(self.world.game())
+    }
+
     /// Runs `f` with the progs read from its bytes; the error says why they did not read.
     fn with_progs<T>(&mut self, f: impl FnOnce(&mut Self, &Progs<'_>) -> T) -> Result<T, RpcError> {
         let bytes = core::mem::take(&mut self.progs);
-        let outcome = match Progs::read(&bytes) {
+        let outcome = match Progs::read_with(&bytes, self.read_options()) {
             Ok(progs) => Ok(f(self, &progs)),
             Err(error) => Err(RpcError::new(ErrorCode::InternalError, error.to_string())),
         };
@@ -731,7 +736,7 @@ impl Game {
             // BRIDGE-3.4: with a .lno each frame names its file and line. The progs are the
             // caller's, or read again when it holds none.
             let bytes = self.progs.clone();
-            let read = Progs::read(&bytes).ok();
+            let read = Progs::read_with(&bytes, self.read_options()).ok();
             if let Some(progs) = progs.or(read.as_ref()) {
                 let stack = self.stack_json(progs, &run.trace);
                 location = run
@@ -1109,7 +1114,7 @@ impl Game {
     /// `player` in the game: it sends its name, and the game keeps it for the next level.
     fn welcome(&mut self, player: LocalPlayer) -> LocalPlayer {
         self.world
-            .client_command(player.loopback.id(), &player.name_line());
+            .client_command(player.loopback.id(), player.name_line());
         self.local_players.push(player);
         player
     }

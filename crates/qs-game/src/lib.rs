@@ -25,7 +25,7 @@ mod window;
 
 use load::{Start, Startup};
 
-pub use args::{Args, BotSkillArg, LookArg, Rules, Show};
+pub use args::{Args, BotSkillArg, GameDefinition, LookArg, Rules, Show};
 pub use error::Error;
 pub use window::{GameView, Running};
 
@@ -74,13 +74,17 @@ impl args::Args {
                 .map_err(Error::Load)?;
             let script = view_script::ViewScript::parse(&text)?;
             // `load` keeps the sound for a view script (VIEWDIFF-1.3).
-            let loaded = args.load_map(
+            let mut loaded = args.load_map(
                 &script.map,
                 None,
                 Start::New(Startup::Bare),
                 (None, None),
                 None,
             )?;
+            // BOT-9.3: the bots the command line asks for, as the first map brings them in.
+            for line in args.bot_lines() {
+                loaded.game.world_mut().console(&line);
+            }
             let size = args
                 .view_size
                 .as_deref()

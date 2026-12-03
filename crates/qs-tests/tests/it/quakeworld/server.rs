@@ -23,11 +23,11 @@ use crate::play_from_here::map;
 
 /// One server frame at 72 frames a second, so the physics run every third (QW-5.2), as the
 /// float `SV_Frame` takes (QW-5.1).
-const TIC: f64 = (1.0_f32 / 72.0) as f64;
+pub(super) const TIC: f64 = (1.0_f32 / 72.0) as f64;
 
 /// The builtins the tests' QuakeC calls, and a `worldspawn` that precaches the player's model
 /// the baselines need (QW-7.3) before `body`.
-fn source(worldspawn: &str, rest: &str) -> String {
+pub(super) fn source(worldspawn: &str, rest: &str) -> String {
     format!(
         "void(entity e, vector o) setorigin = #2;\n\
          void(entity e, string m) setmodel = #3;\n\
@@ -43,7 +43,7 @@ fn source(worldspawn: &str, rest: &str) -> String {
 }
 
 /// `map`'s BSP, compiled.
-fn compiled(map: &[u8]) -> Vec<u8> {
+pub(super) fn compiled(map: &[u8]) -> Vec<u8> {
     qs_map_bsp::Compiler::default()
         .compile(map, None)
         .unwrap()
@@ -95,7 +95,7 @@ fn checked_models() -> qs_sim::ModelFiles {
 }
 
 /// A QuakeWorld world of `progs` on `bsp`, loaded and settled.
-fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+pub(super) fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     let mut world =
         World::load(progs, "room", bsp, checked_models(), LoadOptions::default()).unwrap();
     world.settle(progs).unwrap();
@@ -103,7 +103,7 @@ fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
 }
 
 /// A QuakeWorld world of `progs` on `bsp` with two client slots, loaded and settled.
-fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+pub(super) fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     let mut world = World::load(
         progs,
         "room",
@@ -160,11 +160,11 @@ fn entity(value: &QcValue) -> usize {
 }
 
 /// The progs of `source` for QuakeWorld.
-fn quake_world(source: &str) -> Vec<u8> {
+pub(super) fn quake_world(source: &str) -> Vec<u8> {
     progs_with(Game::QuakeWorld, source)
 }
 
-fn read(bytes: &[u8]) -> Progs<'_> {
+pub(super) fn read(bytes: &[u8]) -> Progs<'_> {
     Progs::read_with(bytes, ReadOptions::of(Game::QuakeWorld)).unwrap()
 }
 
@@ -1165,7 +1165,7 @@ fn a_changed_key_fills_the_reliable_datagram() {
         for (id, count) in ids.into_iter().zip(counts) {
             for n in 0..count {
                 let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
-                world.client_command(id, &format!("setinfo a {value}"));
+                world.client_command(id, format!("setinfo a {value}"));
             }
         }
         (0..REPLY_FRAMES).try_for_each(|_| world.frame(&progs, TIC))

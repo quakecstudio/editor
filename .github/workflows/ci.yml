@@ -576,6 +576,12 @@ jobs:
             "$RUNNER_TEMP_DIR/qw-start.trace" \
             --expect oracles/qwsv/routes/start.expected.jsonl \
             -- -basedir "$QS_TEST_ASSETS/librequake-lite"
+      # L-93 (QW-1.1, QW-1.2): id's qwprogs.dat and qw-qc compiled by our compiler each load
+      # under QuakeWorld's game definition and are refused under Quake's.
+      - name: Load qw-qc's programs under QuakeWorld's definition
+        if: env.CI_PATH == 'full' && github.event_name != 'push'
+        run: |
+          cargo xtask codegen-corpus --game quakeworld "$QS_TEST_ASSETS/codebase/quakeworld"
       # L-93 (QW-5 to QW-13): the QuakeWorld route through qs-sim, its signon, moves, packets
       # and rate choke, the same state as qwsv's after every frame.
       - name: Compare qs-sim with id's QuakeWorld server on the route

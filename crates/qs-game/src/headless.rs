@@ -463,7 +463,7 @@ impl Headless {
             .game
             .local_players()
             .iter()
-            .map(|&player| Seat::new(player, self.client.game()))
+            .map(|&player| Seat::new(player, &self.client))
             .collect();
     }
 
@@ -661,9 +661,13 @@ impl Headless {
             (&mut self.describer, &mut self.rand),
             &mut self.game,
         ) {
-            // The sound is mixed only when it is kept, for `--view-script`.
-            Ok(events) if self.audio.captures() => self.audio.handle(&events, &mut self.rand),
-            Ok(_) => {}
+            Ok(events) => {
+                Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // The sound is mixed only when it is kept, for `--view-script`.
+                if self.audio.captures() {
+                    self.audio.handle(&events, &mut self.rand);
+                }
+            }
             Err(error) => tracing::warn!(%error, "client"),
         }
         for seat in &mut self.seats {

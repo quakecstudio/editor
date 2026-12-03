@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask codegen-corpus <dir>...`: compiles every module of each codebase with
-//! `qc-codegen` under the FTEQCC profile (P2-07, COMP-3), as `fteqcc-profile` opens them,
-//! printing for each module that does not compile its first problem at its file and line, and
-//! fails when any does not.
+//! `cargo xtask codegen-corpus [--game <game>] <dir>...`: compiles every module of each
+//! codebase with `qc-codegen` under the FTEQCC profile (P2-07, COMP-3), as `fteqcc-profile`
+//! opens them, printing for each module that does not compile its first problem at its file and
+//! line, and fails when any does not. With `--game`, each compiled program, and the program the
+//! codebase ships when it has one, must load under that game's definition and be refused under
+//! every other (QW-1.1, QW-1.2).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use qc_lexer::LineIndex;
 use qc_project::{Dialect, Module, open};
 use qc_sema::{Db, FileId, ModuleInput};
 
+use crate::oracles::Game;
 use crate::oracles::rerelease::autoprototypes;
 
 /// `cargo xtask codegen-corpus <codebase directory>...`.
@@ -21,6 +24,10 @@ pub(crate) struct Args {
     /// The codebase directories.
     #[arg(required = true)]
     dirs: Vec<PathBuf>,
+    /// The game whose definition each program must load under, such as `quakeworld` for id's
+    /// `qw-qc` (QW-1.2).
+    #[arg(long, value_enum)]
+    game: Option<Game>,
 }
 
 /// Runs `cargo xtask codegen-corpus` with the arguments `args`.
@@ -33,15 +40,33 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
             .and_then(|name| name.to_str())
             .is_some_and(autoprototypes);
         for module in &project.modules {
-            match compile(module, Dialect::Fteqcc, autoproto)? {
-                Ok(statements) => println!(
-                    "ok    {} {}: {statements} statements",
-                    dir.display(),
-                    module.name
-                ),
+            match compiled(module, Dialect::Fteqcc, autoproto)? {
+                Ok(built) => {
+                    println!(
+                        "ok    {} {}: {} statements",
+                        dir.display(),
+                        module.name,
+                        built.progs.statements.len()
+                    );
+                    if let Some(game) = args.game {
+                        let bytes = qc_progs::write(&built.progs)
+                            .map_err(|e| format!("{}: {e}", dir.display()))?;
+                        let what = format!("{} {}, compiled", dir.display(), module.name);
+                        ok &= loads_only_under(&bytes, game.progs_game(), &what);
+                    }
+                }
                 Err(problem) => {
                     ok = false;
                     println!("FAIL  {} {}: {problem}", dir.display(), module.name);
+                }
+            }
+        }
+        if let Some(game) = args.game {
+            let game = game.progs_game();
+            for name in game.progs_files() {
+                let path = dir.join(name);
+                if let Ok(bytes) = fs::read(&path) {
+                    ok &= loads_only_under(&bytes, game, &path.display().to_string());
                 }
             }
         }
@@ -55,6 +80,28 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
         }
     );
     Ok(ok)
+}
+
+/// Whether the program `bytes`, named `what`, loads under `game`'s definition and is refused
+/// for its header CRC under every other game's (QW-1.2), each printed.
+fn loads_only_under(bytes: &[u8], game: qc_progs::Game, what: &str) -> bool {
+    let mut ok = true;
+    for other in qc_progs::Game::ALL {
+        let read = qc_progs::Progs::read_with(bytes, qc_progs::ReadOptions::of(other));
+        let expected = if other == game {
+            read.is_ok()
+        } else {
+            matches!(read, Err(qc_progs::ReadError::HeaderCrc { .. }))
+        };
+        let verdict = if other == game { "loads" } else { "is refused" };
+        if expected {
+            println!("ok    {what}: {verdict} under {other:?}");
+        } else {
+            ok = false;
+            println!("FAIL  {what}: under {other:?}, {:?}", read.err());
+        }
+    }
+    ok
 }
 
 /// A module's name and its statement count or first problem.
@@ -164,5 +211,63 @@ fn describe(db: &Db, error: &CompileError) -> String {
             internal,
         } => format!("{} {internal:?}", place(*file, span.start)),
         other => format!("{other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use std::fmt::Write as _;
+    use std::path::PathBuf;
+
+    use qc_codegen::compile_module;
+    use qc_edict::system::SystemDefs;
+    use qc_progs::Game;
+    use qc_sema::{Db, FileId, ModuleInput};
+    use qc_types::Etype;
+
+    use super::loads_only_under;
+
+    /// A program of `game`'s system definitions, each entry point empty, as our compiler
+    /// writes it.
+    fn defs_progs(game: Game) -> Vec<u8> {
+        let defs = SystemDefs::of(game);
+        let mut source = defs.defs_source();
+        for var in defs.globals() {
+            if var.etype == Etype::Function {
+                _ = writeln!(source, "void() {} = {{}};", var.name);
+            }
+        }
+        let mut db = Db::new();
+        let mut input = ModuleInput::default();
+        db.set_file(
+            FileId::new(0),
+            PathBuf::from("defs.qc"),
+            source.into_bytes(),
+        );
+        input.compiled.push(FileId::new(0));
+        let compiled = compile_module(&mut db, &input, |_| "defs.qc".to_owned()).unwrap();
+        qc_progs::write(&compiled.progs).unwrap()
+    }
+
+    // spec QW-1.2: a program loads under its own game's definition and is refused for its
+    // header CRC under the other's
+    #[test]
+    fn a_program_loads_only_under_its_game() {
+        for game in Game::ALL {
+            let bytes = defs_progs(game);
+            assert!(loads_only_under(&bytes, game, "defs"), "{game:?}");
+            for other in Game::ALL.into_iter().filter(|&other| other != game) {
+                assert!(
+                    !loads_only_under(&bytes, other, "defs"),
+                    "{game:?} as {other:?}"
+                );
+            }
+        }
+        assert!(!loads_only_under(b"not a program", Game::Quake, "junk"));
     }
 }

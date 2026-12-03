@@ -141,7 +141,7 @@ cargo xtask lex-corpus <dir>              # every corpus file under dir lexes
 cargo xtask parse-corpus|project-corpus|fteqcc-profile <codebase>...  # every file parses; each file graph matches FTEQCC's; every module resolves under the FTEQCC profile
 cargo xtask sema-corpus <codebase>=<progs.dat>...  # each module's index against its golden file and the oracle's progs
 cargo xtask lsp-corpus <codebase>         # the language server over a codebase, against its golden file
-cargo xtask codegen-corpus <codebase>...  # every module of each codebase compiles with our compiler
+cargo xtask codegen-corpus [--game quakeworld] <codebase>...  # every module of each codebase compiles with our compiler; with --game, each progs loads only under that game
 cargo xtask map-corpus <dir>...           # every .map round-trips
 cargo xtask pack-corpus [--write] [<pack>...]  # every map, model and picture of the map packs reads; what stops each engine (L-96; network, GBs)
 cargo xtask differential [--fast|--full]  # the VM differential suite against the oracle: the CI subset, or every scenario

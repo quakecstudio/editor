@@ -61,6 +61,16 @@ impl Loopback {
         world.take_messages(self.0).packets
     }
 
+    /// Sends the string commands the client's messages asked for (QW-14.2): QuakeWorld's
+    /// signon answers, on the slot's reliable message for the next frame.
+    pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
+        for event in events {
+            if let Event::ServerCommand(text) = event {
+                world.client_command(self.0, text);
+            }
+        }
+    }
+
     /// Drops what every slot was sent since the last call: a frame stopped part way never
     /// reaches a client, since it replays from before it (WORLD-9.2).
     pub(crate) fn discard_all(world: &mut World) {
@@ -113,11 +123,11 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// A client of `game` for `player`, which has read nothing yet.
-    pub(crate) fn new(player: LocalPlayer, game: qs_client::MissionPacks) -> Self {
+    /// A client for `player` of the server `first` plays on, which has read nothing yet.
+    pub(crate) fn new(player: LocalPlayer, first: &Client) -> Self {
         Self {
             player,
-            client: Client::new(game),
+            client: first.for_same_server(),
         }
     }
 
@@ -137,7 +147,9 @@ impl Seat {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        self.client.frame(frametime, &packets, models, rand)
+        let events = self.client.frame(frametime, &packets, models, rand)?;
+        self.player.loopback.answer(world, &events);
+        Ok(events)
     }
 
     /// Its player.
@@ -154,5 +166,35 @@ impl Seat {
     /// Its client, to steer and to draw.
     pub(crate) const fn client_mut(&mut self) -> &mut Client {
         &mut self.client
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use qs_client::Event;
+
+    use super::Loopback;
+    use crate::game::tests::game_with;
+
+    /// The host's frame, a 72nd of a second.
+    const FRAME: f64 = 1.0 / 72.0;
+
+    // spec NET-7.3: what the client sends goes to its slot byte for byte, a name's high bytes
+    // included
+    #[test]
+    fn a_command_reaches_the_server_byte_for_byte() {
+        let (mut game, _session) = game_with("");
+        let name = b"A\xe4sh".to_vec();
+        let mut command = b"name ".to_vec();
+        command.extend_from_slice(&name);
+        Loopback::FIRST.answer(game.world_mut(), &[Event::ServerCommand(command)]);
+        game.frame(FRAME);
+        let named = game.world().client_name(Loopback::FIRST.0).unwrap();
+        assert_eq!(named, name);
     }
 }
