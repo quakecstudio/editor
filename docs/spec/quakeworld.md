@@ -814,8 +814,12 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   `ClientReliableCheckBlock(client, sv.multicast.cursize);`, the others to the client's
   datagram. `SV_CalcPHS` makes each leaf's PHS row its PVS row with the PVS row of each leaf
   it sees OR-ed in, `index = ((j<<3)+k+1); if (index >= num) continue;`. A client in leaf 0
-  reads the byte before the row, `mask[-1]`, which id does not define: the simulation reads
-  the last byte of the row before, and none for row 0. `SV_StartSound` sends a precached
+  reads bit 7 of the byte before the row, `mask[leafnum>>3] & (1<<(leafnum&7))` with
+  `leafnum` -1: the last byte of the row before, as the rows are one block, `sv.pvs =
+  Hunk_Alloc (rowbytes*num);`, and for row 0 the last byte of the block's header, which is 0:
+  `Hunk_Alloc` is `Hunk_AllocName (size, "unknown")`, whose header, `int sentinal; int size;
+  char name[8];`, is cleared, `memset (h, 0, size);`, before the seven letters go in, and the
+  block follows it, `return (void *)(h+1);`. `SV_StartSound` sends a precached
   sound, else prints `"SV_StartSound: %s not precacheed\n"`, as `svc_sound`, the channel short,
   a volume byte when it is not 255, an attenuation byte when it is not 1, the sound and three
   coordinates, from the entity's origin or a brush entity's centre, `if (entity->v.solid ==

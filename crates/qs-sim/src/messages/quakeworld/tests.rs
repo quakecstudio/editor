@@ -36,7 +36,7 @@ fn the_phs_adds_what_each_visible_leaf_sees() {
 }
 
 // spec QW-13.4: a client is in a row when its leaf's bit is set; a client in leaf 0 reads the
-// byte before the row, the last of the row before it, and nothing before row 0
+// byte before the row, the last of the row before it, and before row 0 the hunk header's 0
 #[test]
 fn a_client_in_leaf_zero_reads_the_byte_before_the_row() {
     let vis = two_rooms(-2);

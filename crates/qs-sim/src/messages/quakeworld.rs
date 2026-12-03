@@ -226,7 +226,8 @@ impl Vis {
 
     /// Whether a client in the leaf of `point` is in `row`, a PVS or PHS row: `leafnum = leaf -
     /// sv.worldmodel->leafs - 1; if ( !(mask[leafnum>>3] & (1<<(leafnum&7)) ) )`. A client in
-    /// leaf 0 reads the byte before the row, the last of the row before it.
+    /// leaf 0 reads bit 7 of the byte before the row: the last of the row before it, or for row
+    /// 0 the zeroed last byte of `Hunk_AllocName`'s header, `None` here (QW-13.4).
     fn sees(&self, row: &[u8], before: Option<&[u8]>, point: [f32; 3]) -> bool {
         let Some(leaf) = self.point_in_leaf(point) else {
             return true;
