@@ -452,7 +452,10 @@ impl Client {
             };
             match cmd {
                 SVC_NOP => {}
+                // `Host_EndGame` leaves what `Cbuf_AddText` added earlier in the packet in the
+                // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
+                    self.run_stuffed(&stuffed, events);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
