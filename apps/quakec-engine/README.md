@@ -46,6 +46,10 @@ forwards goes to that player's slot (NET-7.12); the console and the menus are th
 player's. Closing a player's window drops that player from the game (NET-7.9). `--bots <n>`
 types `addbot` that many times as the first map starts, with `--bot-skill <0-3>` when given
 (BOT-9.3). The IDE's toolbar chooses all of these with its play options.
+`--definition quakeworld` plays id's QuakeWorld instead (QW-1, QW-14): the server reads
+`qwprogs.dat` before `progs.dat` and runs QuakeWorld's server, each local player is a
+QuakeWorld client that signs on over the frames, bots join as local clients, and the server
+has QuakeWorld's 8 slots unless `-listen` says otherwise.
 
 **Docking (P3-11, ENG-9).** The IDE opens the window beside its own with `--position` and
 `--size`, then keeps it there with `window/place` (BRIDGE-4.10). It sends a new frame when the

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, Lit};
+use qs_bytes::crc::crc_block;
 use qs_client::{Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, Random};
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
@@ -25,7 +26,7 @@ use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
 
 use crate::AXES;
 use crate::Error;
-use crate::args::{Args, Show};
+use crate::args::{Args, GameDefinition, Show};
 use crate::audio::{Audio, CdImage, Device};
 use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
@@ -160,6 +161,7 @@ impl Models for Describer {
         }
         let mut info = ModelInfo::alias(&Mdl::read(&bytes).ok()?);
         info.nolerp = NOLERP.contains(&name);
+        info.crc = crc_block(&bytes);
         Some(info)
     }
 }
@@ -492,7 +494,9 @@ impl Args {
         // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
         let map_checksum2 = bsp.map_checksums().checksum2;
         // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one.
-        let progs_name = if self.quakeworld && vfs.find(b"qwprogs.dat").is_some() {
+        let progs_name = if self.definition == GameDefinition::QuakeWorld
+            && vfs.find(b"qwprogs.dat").is_some()
+        {
             "qwprogs.dat"
         } else {
             "progs.dat"
@@ -623,8 +627,8 @@ impl Args {
         game.set_lines(lines);
         game.set_files(files()?);
         match held {
-            Some((spawn, level)) => game.hold_load(spawn, level),
-            None => game.announce("progs.dat", &map),
+            Some((spawn, level)) => game.hold_load(spawn, level, progs_name),
+            None => game.announce(progs_name, &map),
         }
         // The client reads the serverinfo and the spawn messages the connection wrote; a
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's

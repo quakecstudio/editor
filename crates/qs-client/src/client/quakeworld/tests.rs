@@ -10,9 +10,9 @@
 )]
 
 use qs_sim::protocol::quakeworld::{
-    PF_COMMAND, PF_DEAD, PF_GIB, PF_MSEC, PF_VELOCITY1, PF_WEAPONFRAME, PROTOCOL_VERSION,
-    STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES,
-    SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
+    PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_WEAPONFRAME,
+    PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_MODELLIST, SVC_NAILS,
+    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
     SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNINGBLOOD,
     U_COLORMAP, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
@@ -26,7 +26,13 @@ const MAP_CHECK: u32 = 0xdead_beef;
 /// The serverdata's level count.
 const SERVERCOUNT: i32 = 7;
 
-/// Models that are all there: the explosion a sprite of three frames, every other a brush.
+/// The CRC the tests' `progs/player.mdl` has.
+const PLAYER_CRC: u16 = 0x1234;
+/// The CRC the tests' `progs/eyes.mdl` has.
+const EYES_CRC: u16 = 0x5678;
+
+/// Models that are all there: the explosion a sprite of three frames, every other a brush;
+/// player.mdl and eyes.mdl with CRCs of their own.
 struct AnyModel;
 
 impl Models for AnyModel {
@@ -36,8 +42,14 @@ impl Models for AnyModel {
         } else {
             ModelKind::Brush
         };
+        let crc = match name {
+            "progs/player.mdl" => PLAYER_CRC,
+            "progs/eyes.mdl" => EYES_CRC,
+            _ => 0,
+        };
         Some(ModelInfo {
             kind,
+            crc,
             ..ModelInfo::brush()
         })
     }
@@ -218,7 +230,7 @@ fn the_lists_come_in_parts_and_end_in_prespawn() {
     let events = read(
         &mut client,
         0.0,
-        list(SVC_MODELLIST, 1, &["progs/player.mdl"], 0),
+        list(SVC_MODELLIST, 1, &["progs/player.mdl", "progs/eyes.mdl"], 0),
     )
     .unwrap();
     let Some(Event::NewMap { models, sounds, .. }) =
@@ -231,6 +243,7 @@ fn the_lists_come_in_parts_and_end_in_prespawn() {
         &[
             "maps/room.bsp",
             "progs/player.mdl",
+            "progs/eyes.mdl",
             "progs/bolt.mdl",
             "progs/bolt2.mdl",
             "progs/bolt3.mdl",
@@ -240,7 +253,11 @@ fn the_lists_come_in_parts_and_end_in_prespawn() {
     assert_eq!(sounds, &["a.wav", "b.wav"]);
     assert_eq!(
         commands(&events),
-        [format!("prespawn 7 0 {}", MAP_CHECK.cast_signed())]
+        [
+            format!("setinfo pmodel {PLAYER_CRC}"),
+            format!("setinfo emodel {EYES_CRC}"),
+            format!("prespawn 7 0 {}", MAP_CHECK.cast_signed())
+        ]
     );
     assert_eq!(client.entities()[0].model, 1);
 }
@@ -382,6 +399,46 @@ fn a_frame_places_the_players_and_entities() {
         read(&mut client, 1.0, msg).unwrap();
         assert_eq!(client.viewheight, height);
     }
+}
+
+// spec QW-14.3: a player is drawn only from the packet that names it, with its own skin
+// whatever its model
+#[test]
+fn a_player_not_in_the_packet_is_not_drawn() {
+    let mut client = signed_on();
+    let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], 0);
+    // Slot 1 on spike.mdl (3), skin 2: PF_MODEL's byte, then PF_SKINNUM's.
+    msg.0.extend(
+        playerinfo(1, [-8.0, 0.0, 24.0], [0.0; 3], PF_MODEL | PF_SKINNUM)
+            .byte(3)
+            .byte(2)
+            .0,
+    );
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    let other = &client.entities()[2];
+    assert_eq!(other.model, 3);
+    assert_eq!(other.skin, 2, "its skin on a model not player.mdl");
+    let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], 0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    assert_eq!(client.entities()[2].model, 0, "slot 1 is not in this packet");
+    assert_eq!(client.entities()[1].model, 2);
+}
+
+// spec QW-14.4: a serverinfo key that starts with `*` is refused, and any other is set
+#[test]
+fn the_server_cannot_set_a_star_key_in_the_serverinfo() {
+    let mut client = signed_on();
+    let msg = Msg::default()
+        .byte(SVC_SERVERINFO)
+        .string("*version")
+        .string("x")
+        .byte(SVC_SERVERINFO)
+        .string("maxfps")
+        .string("72");
+    read(&mut client, 0.0, msg).unwrap();
+    assert_eq!(qw(&client).serverinfo(), b"\\maxfps\\72");
 }
 
 // spec QW-14.3: the client asks for no delta, so a delta packet ends the connection

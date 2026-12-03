@@ -199,9 +199,11 @@ impl Game {
     }
 
     /// Holds this level's load, which a spawn function stopped, until going on spawns it to its
-    /// end; the host then loads `level` again with no stop (WORLD-9.7).
-    pub(crate) fn hold_load(&mut self, spawn: HeldSpawn, level: NextLevel) {
+    /// end; the host then loads `level` again with no stop (WORLD-9.7). `progs` is the file
+    /// the world runs, which a reload with no path reads.
+    pub(crate) fn hold_load(&mut self, spawn: HeldSpawn, level: NextLevel, progs: &str) {
         self.loading = Loading::Held { spawn, level };
+        progs.clone_into(&mut self.progs_path);
     }
 
     /// Pauses at the stop a held load's spawning made, once [`Game::carry_from`] has given the

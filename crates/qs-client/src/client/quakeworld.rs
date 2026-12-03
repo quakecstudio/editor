@@ -41,7 +41,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::{next_line, tokenize};
 
 use super::{
-    BaselineForm, CLIENT_BEAM_MODELS, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
+    BaselineForm, CLIENT_BEAM_MODELS, CONSOLE_MARK, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
     INTERMISSION_FINALE, INTERMISSION_LEVEL_END, ParseError, SHORT_BITS, SOUND_ATTENUATION_STEP,
     SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, Score, SoundRef, SoundStart, stat,
 };
@@ -76,6 +76,10 @@ const MOVEVARS: usize = 10;
 const EXPLOSION_SPRITE: &str = "progs/s_explod.spr";
 /// `progs/player.mdl`, whose entities wear their client's colours.
 const PLAYER_MODEL: &str = "progs/player.mdl";
+/// The models whose file's CRC the client sends the server, each with its userinfo key:
+/// `Mod_LoadAliasModel`'s `!strcmp(loadmodel->name, "progs/player.mdl") ? pmodel_name :
+/// emodel_name` for `progs/player.mdl` and `progs/eyes.mdl` (QW-14.2).
+const CHECKED_MODELS: [(&str, &str); 2] = [(PLAYER_MODEL, "pmodel"), ("progs/eyes.mdl", "emodel")];
 /// `progs/spike.mdl`, `cl_spikeindex`: what a nail is drawn with.
 const SPIKE_MODEL: &str = "progs/spike.mdl";
 /// The view heights of `V_CalcRefdef`: `+= 8` gibbed, `-= 16` dead, `+= 22` otherwise.
@@ -301,7 +305,7 @@ pub struct QuakeWorld {
     /// `cl.validsequence`: whether a packet's entities were read whole.
     valid: bool,
     players: Vec<PlayerInfo>,
-    /// Each player's state in the latest packet that carried any, `None` for one not in it.
+    /// Each player's state in the packet read, `None` for one not in it.
     states: Vec<Option<PlayerState>>,
     projectiles: Vec<Projectile>,
     explosions: Vec<Option<Explosion>>,
@@ -412,9 +416,9 @@ impl Client {
         self.quake_world.as_deref()
     }
 
-    /// `CL_ParseServerMessage` (QW-14.1): the projectiles of the last message dropped, then
-    /// each message of the packet until its end; a read past the end, or a byte that names
-    /// no message, ends the connection.
+    /// `CL_ParseServerMessage` (QW-14.1): the projectiles and player states of the last
+    /// message dropped, then each message of the packet until its end; a read past the end, or
+    /// a byte that names no message, ends the connection.
     #[expect(
         clippy::too_many_lines,
         reason = "CL_ParseServerMessage is one switch over the messages, which reads best whole"
@@ -429,6 +433,10 @@ impl Client {
         let mut r = Reader::new(bytes);
         if let Some(qw) = self.quake_world.as_deref_mut() {
             qw.projectiles.clear();
+            // `CL_ParseClientdata` moves `cl.parsecount` on with each packet, and
+            // `CL_LinkPlayers` skips a state of an earlier one: `if (state->messagenum !=
+            // cl.parsecount) continue; // not present this frame` (QW-14.3).
+            qw.states.fill(None);
         }
         loop {
             if r.bad() {
@@ -605,11 +613,12 @@ impl Client {
                 SVC_SERVERINFO => {
                     let key = r.string();
                     let value = r.string();
-                    let _refused = self.qw_mut().serverinfo.set_value_for_star_key(
-                        &key,
-                        &value,
-                        HighChars::Client,
-                    );
+                    // `CL_ServerInfo`: `Info_SetValueForKey (cl.serverinfo, key, value,
+                    // MAX_SERVERINFO_STRING);`, which refuses a `*` key.
+                    let _refused =
+                        self.qw_mut()
+                            .serverinfo
+                            .set_value_for_key(&key, &value, HighChars::Client);
                 }
                 SVC_DOWNLOAD => {
                     // QW-14.1: the client asks for no download, so a download's bytes are
@@ -727,7 +736,7 @@ impl Client {
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
         divider.extend(b"\x1f\n\n");
         events.push(Event::Print(divider));
-        let mut name = vec![2];
+        let mut name = vec![CONSOLE_MARK];
         name.extend_from_slice(&self.levelname);
         name.push(b'\n');
         events.push(Event::Print(name));
@@ -780,6 +789,12 @@ impl Client {
             let info: ModelInfo = models
                 .describe(name)
                 .ok_or_else(|| ParseError::ModelNotFound(name.clone()))?;
+            // `Mod_LoadAliasModel`, connected: `sprintf(st, "setinfo %s %d", ..., (int)crc);`.
+            if let Some((_, key)) = CHECKED_MODELS.iter().find(|(model, _)| model == name) {
+                events.push(Event::ServerCommand(
+                    format!("setinfo {key} {}", info.crc).into_bytes(),
+                ));
+            }
             infos.push(Some(info));
         }
         self.models = infos;
@@ -1264,7 +1279,6 @@ impl Client {
             Vec::new()
         };
         let playernum = qw.playernum;
-        let playerindex = self.model_index(PLAYER_MODEL);
         self.mtime = [self.time, self.mtime[0]];
         for (j, state) in states.iter().enumerate() {
             let Some(state) = state else {
@@ -1286,11 +1300,6 @@ impl Client {
                 ) * ROLL_SCALE,
             ];
             let colormap = i32::try_from(n).unwrap_or(0);
-            let skin = if state.modelindex == playerindex {
-                state.skin
-            } else {
-                0
-            };
             self.place_entity(
                 n,
                 &EntityState {
@@ -1298,7 +1307,7 @@ impl Client {
                     modelindex: state.modelindex,
                     frame: state.frame,
                     colormap,
-                    skin,
+                    skin: state.skin,
                     effects: state.effects,
                     origin: state.origin,
                     angles,
@@ -1358,6 +1367,9 @@ impl Client {
     /// The frame's QuakeWorld work after the relink (QW-14.3, QW-14.6): the nails and the
     /// explosion sprites drawn, and the punch angle dropped, `DropPunchAngle`.
     pub(super) fn finish_quakeworld(&mut self) {
+        if self.quake_world.is_none() {
+            return;
+        }
         let time = self.time;
         let frametime = self.time - self.oldtime;
         let spikeindex = self.model_index(SPIKE_MODEL);

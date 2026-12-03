@@ -23,7 +23,7 @@ fn a_seventh_quick_rename_drops_the_client() {
         let id = ClientId::new(0).unwrap();
         sign_on(&mut world, &progs, id, "\\name\\a");
         for n in 0..renames {
-            world.client_command(id, &format!("setinfo name b{n}"));
+            world.client_command(id, format!("setinfo name b{n}"));
             world.frame(&progs, TIC).unwrap();
         }
         frames(&mut world, &progs, REPLY_FRAMES);

@@ -1114,7 +1114,7 @@ impl Game {
     /// `player` in the game: it sends its name, and the game keeps it for the next level.
     fn welcome(&mut self, player: LocalPlayer) -> LocalPlayer {
         self.world
-            .client_command(player.loopback.id(), &player.name_line());
+            .client_command(player.loopback.id(), player.name_line());
         self.local_players.push(player);
         player
     }

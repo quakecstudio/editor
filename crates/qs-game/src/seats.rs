@@ -66,7 +66,7 @@ impl Loopback {
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
         for event in events {
             if let Event::ServerCommand(text) = event {
-                world.client_command(self.0, &String::from_utf8_lossy(text));
+                world.client_command(self.0, text);
             }
         }
     }
@@ -166,5 +166,35 @@ impl Seat {
     /// Its client, to steer and to draw.
     pub(crate) const fn client_mut(&mut self) -> &mut Client {
         &mut self.client
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
+
+    use qs_client::Event;
+
+    use super::Loopback;
+    use crate::game::tests::game_with;
+
+    /// The host's frame, a 72nd of a second.
+    const FRAME: f64 = 1.0 / 72.0;
+
+    // spec NET-7.3: what the client sends goes to its slot byte for byte, a name's high bytes
+    // included
+    #[test]
+    fn a_command_reaches_the_server_byte_for_byte() {
+        let (mut game, _session) = game_with("");
+        let name = b"A\xe4sh".to_vec();
+        let mut command = b"name ".to_vec();
+        command.extend_from_slice(&name);
+        Loopback::FIRST.answer(game.world_mut(), &[Event::ServerCommand(command)]);
+        game.frame(FRAME);
+        let named = game.world().client_name(Loopback::FIRST.0).unwrap();
+        assert_eq!(named, name);
     }
 }

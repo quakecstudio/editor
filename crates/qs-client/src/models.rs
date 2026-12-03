@@ -72,6 +72,9 @@ pub struct ModelInfo {
     /// Whether the animation lerp is off for it (`MOD_NOLERP`), as the FitzQuake lineage
     /// sets for a few models (CLIENT-7.3); never set by the files themselves.
     pub nolerp: bool,
+    /// The CRC of its file, `CRC_Block`'s, which QuakeWorld's client sends the server for
+    /// `progs/player.mdl` and `progs/eyes.mdl` (QW-14.2); 0 where the host does not read it.
+    pub crc: u16,
 }
 
 impl ModelInfo {
@@ -83,6 +86,7 @@ impl ModelInfo {
             flags: 0,
             random_sync: false,
             nolerp: false,
+            crc: 0,
         }
     }
 
@@ -115,6 +119,7 @@ impl ModelInfo {
             flags: mdl.header.flags,
             random_sync: mdl.header.synctype == SYNCTYPE_RAND,
             nolerp: false,
+            crc: 0,
         }
     }
 
@@ -128,6 +133,7 @@ impl ModelInfo {
             flags: 0,
             random_sync: sprite.header.sync_type == SYNCTYPE_RAND,
             nolerp: false,
+            crc: 0,
         }
     }
 

@@ -28,6 +28,7 @@ qc-vm = { workspace = true }
 qs-bridge = { workspace = true }
 qs-bots = { workspace = true }
 qs-bsp = { workspace = true }
+qs-bytes = { workspace = true }
 qs-client = { workspace = true }
 qs-paths = { workspace = true }
 qs-mdl = { workspace = true }

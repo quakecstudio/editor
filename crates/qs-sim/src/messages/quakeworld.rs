@@ -89,6 +89,14 @@ const CHANNEL_SHIFT: u32 = 3;
 const PHS_RANGE: f32 = 1024.0;
 /// `msg_entity`'s client: `MSG_ONE`.
 const MSG_ONE: f32 = 1.0;
+/// `#define MSG_BROADCAST 0 // unreliable to all` (`QW/server/pr_cmds.c`).
+const MSG_BROADCAST: i32 = 0;
+/// `#define MSG_ALL 2 // reliable to all`.
+const MSG_ALL: i32 = 2;
+/// `#define MSG_INIT 3 // write to the init string`.
+const MSG_INIT: i32 = 3;
+/// `#define MSG_MULTICAST 4 // for multicast()`.
+const MSG_MULTICAST: i32 = 4;
 /// `PF_stuffcmd`'s text that drops its client.
 const DISCONNECT: &[u8] = b"disconnect\n";
 /// The first edict after the clients', `MAX_CLIENTS+1`.
@@ -750,10 +758,10 @@ impl SimCall<'_, '_, '_> {
             return self.reliable_block(id, msg.len(), msg.bytes());
         }
         let dest = match float_to_int(self.context.parm_float(PARM0)) {
-            0 => MessageDest::Broadcast,
-            2 => MessageDest::All,
-            3 => MessageDest::Init,
-            4 => MessageDest::Multicast,
+            MSG_BROADCAST => MessageDest::Broadcast,
+            MSG_ALL => MessageDest::All,
+            MSG_INIT => MessageDest::Init,
+            MSG_MULTICAST => MessageDest::Multicast,
             _ => return Ok(()),
         };
         // The mock checked the write fits: only `sv.datagram` may overflow, and it empties.

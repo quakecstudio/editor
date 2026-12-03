@@ -197,15 +197,15 @@ fn the_local_players_are_one_to_four() {
     assert!(room.check_players(room.maxplayers()).is_ok());
 }
 
-// spec QW-14.1: with `--quakeworld` and no `-listen` the server has QuakeWorld's 8 slots, and
-// `-listen` still chooses them
-// spec QW-1.1: `--quakeworld` plays QuakeWorld's game definition
+// spec QW-14.1: with `--definition quakeworld` and no `-listen` the server has QuakeWorld's 8
+// slots, and `-listen` still chooses them
+// spec QW-1.1: `--definition quakeworld` plays QuakeWorld's game definition
 #[test]
 fn quakeworld_has_its_eight_slots() {
-    let args = parse(&["--quakeworld", "start"]).unwrap();
+    let args = parse(&["--definition", "quakeworld", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 8);
     assert_eq!(args.progs_game(), qc_progs::Game::QuakeWorld);
-    let args = parse(&["--quakeworld", "-listen", "4", "start"]).unwrap();
+    let args = parse(&["--definition", "quakeworld", "-listen", "4", "start"]).unwrap();
     assert_eq!(args.maxplayers().get(), 4);
     assert_eq!(
         parse(&["start"]).unwrap().progs_game(),

@@ -453,7 +453,7 @@ impl Scenario {
                                     1 => world.connect_next_frame(client),
                                     2 => world.client_command(client, "prespawn"),
                                     3 => {
-                                        world.client_command(client, &client.signon_name());
+                                        world.client_command(client, client.signon_name());
                                         world.client_command(client, "color 0 0\n");
                                         world.client_command(client, "spawn ");
                                     }

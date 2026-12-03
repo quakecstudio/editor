@@ -175,6 +175,9 @@ const INTERMISSION_CUTSCENE: i32 = 3;
 const DIVIDER_MIDDLE: u8 = 0x1e;
 /// How many middle characters the divider has.
 const DIVIDER_LENGTH: usize = 35;
+/// The byte before the level's name, `Con_Printf ("%c%s\n", 2, str);` in
+/// `CL_ParseServerInfo` and QuakeWorld's `CL_ParseServerData`.
+const CONSOLE_MARK: u8 = 2;
 /// The bits of a byte, by which an update's second bits byte is shifted (`i<<8`).
 const BYTE_BITS: i32 = 8;
 /// A short read as unsigned, `(unsigned short) MSG_ReadShort ()` (CLIENT-9.6, CLIENT-9.7).
@@ -1678,7 +1681,7 @@ impl Client {
         divider.extend([DIVIDER_MIDDLE; DIVIDER_LENGTH]);
         divider.extend(b"\x1f\n\n");
         events.push(Event::Print(divider));
-        let mut name = vec![2];
+        let mut name = vec![CONSOLE_MARK];
         name.extend_from_slice(&self.levelname);
         name.push(b'\n');
         events.push(Event::Print(name));

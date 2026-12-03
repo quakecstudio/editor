@@ -110,7 +110,7 @@ pub(super) fn settled_with(
 
 /// Client `id`'s `connect` with `userinfo`, and its frame.
 pub(super) fn connect(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
-    world.client_command(id, &format!("connect \"{userinfo}\""));
+    world.client_command(id, format!("connect \"{userinfo}\""));
     world.frame(progs, TIC).unwrap();
 }
 

@@ -196,9 +196,11 @@ impl World {
     }
 
     /// A bot the host drives brought into slot `id` as a local client is (BOT-1.2, QW-14.1):
-    /// connected with its name and colours in the userinfo, then every signon command its
-    /// client would send as the server answers, in its first packet: the lists, `prespawn`
-    /// with the map's `checksum2`, `spawn` and `begin`. Its packets are read by no client.
+    /// connected with its name and colours in the userinfo, and the server's own CRCs of
+    /// `progs/player.mdl` and `progs/eyes.mdl` as `pmodel` and `emodel`, which a client sends
+    /// once it loads them, then every signon command its client would send as the server
+    /// answers, in its first packet: the lists, `prespawn` with the map's `checksum2`, `spawn`
+    /// and `begin`. Its packets are read by no client.
     /// False when the server refused it.
     pub(super) fn bring_in_bot_quakeworld(
         &mut self,
@@ -207,11 +209,21 @@ impl World {
         name: &[u8],
         (top, bottom): (i32, i32),
     ) -> Result<bool, WorldError> {
+        let checks = self.builtins.quakeworld.model_checks;
         let mut userinfo = b"\\name\\".to_vec();
         userinfo.extend_from_slice(name);
         userinfo.extend_from_slice(
-            format!("\\topcolor\\{top}\\bottomcolor\\{bottom}\\rate\\2500\\msg\\1\\noaim\\0")
-                .as_bytes(),
+            format!(
+                concat!(
+                    "\\topcolor\\{top}\\bottomcolor\\{bottom}\\rate\\2500\\msg\\1\\noaim\\0",
+                    "\\pmodel\\{player}\\emodel\\{eyes}",
+                ),
+                top = top,
+                bottom = bottom,
+                player = checks.player,
+                eyes = checks.eyes,
+            )
+            .as_bytes(),
         );
         if !self.connect_with_userinfo(progs, id, &userinfo)? {
             return Ok(false);

@@ -48,7 +48,7 @@ fn frame(world: &mut World, progs: &qc_progs::Progs<'_>, id: ClientId, client: &
         .unwrap();
     for event in events {
         if let Event::ServerCommand(text) = event {
-            world.client_command(id, &String::from_utf8(text).unwrap());
+            world.client_command(id, text);
         }
     }
 }
@@ -107,7 +107,8 @@ fn a_client_signs_on_and_is_placed() {
 }
 
 // spec QW-14.1: a bot the host drives connects as a local client does, with its name and
-// colours, and its signon commands bring it into the game over the next frame
+// colours and the server's own model CRCs, so no one is warned of its models, and its signon
+// commands bring it into the game over the next frame
 #[test]
 fn a_bot_signs_on_as_a_local_client() {
     let bsp_bytes = compiled(&map());
@@ -120,18 +121,47 @@ fn a_bot_signs_on_as_a_local_client() {
     ));
     let progs = read(&bytes);
     let mut world = two_players(&progs, &bsp);
+    let mut client = Client::quake_world(MissionPacks::Standard, bsp.map_checksums().checksum2);
+    let id = world.connect(&progs).unwrap().unwrap();
+    let mut printed = Vec::new();
+    let mut play = |world: &mut World, frames: usize| {
+        for _ in 0..frames {
+            world.frame(&progs, TIC).unwrap();
+            let packets = world.take_messages(id).packets;
+            for event in client
+                .frame(0.0, &packets, &mut AnyModel, &mut NoRand)
+                .unwrap()
+            {
+                match event {
+                    Event::ServerCommand(text) => world.client_command(id, text),
+                    Event::Print(text) => printed.extend(text),
+                    _ => {}
+                }
+            }
+        }
+    };
+    play(&mut world, 200);
+    assert!(world.is_spawned(id));
     let bot = world
         .add_bot(&progs, qs_sim::BotSkill::from_setting(1.0), None)
         .unwrap()
         .unwrap();
     assert_eq!(world.host_bots(), [bot]);
-    for _ in 0..10 {
-        world.frame(&progs, TIC).unwrap();
-    }
+    play(&mut world, 10);
     assert!(world.is_spawned(bot));
     assert_eq!(world.client_name(bot), Some(b"Ash".to_vec()));
     assert!(
         world.take_messages(bot).packets.is_empty(),
         "no client reads them"
+    );
+    let printed = String::from_utf8_lossy(&printed);
+    // The local client sends the CRCs of the test's models, which are not the server's files.
+    assert!(
+        printed.contains("player WARNING: non standard player/eyes model detected"),
+        "{printed}"
+    );
+    assert!(
+        !printed.contains("Ash WARNING: non standard player/eyes model detected"),
+        "{printed}"
     );
 }

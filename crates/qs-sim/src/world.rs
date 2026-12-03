@@ -1340,9 +1340,9 @@ impl World {
 
     /// A string command from client `id`, such as `god`, read at the start of the next frame
     /// (PHYS-11).
-    pub fn client_command(&mut self, id: ClientId, text: &str) {
+    pub fn client_command(&mut self, id: ClientId, text: impl AsRef<[u8]>) {
         if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
-            slot.commands.push(text.as_bytes().to_vec());
+            slot.commands.push(text.as_ref().to_vec());
         }
     }
 

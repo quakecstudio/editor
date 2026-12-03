@@ -71,6 +71,7 @@ fn alias(flags: i32, random_sync: bool) -> ModelInfo {
         flags,
         random_sync,
         nolerp: false,
+        crc: 0,
     }
 }
 
@@ -88,6 +89,7 @@ impl Models for TestModels {
                 flags: 0,
                 random_sync: false,
                 nolerp: false,
+                crc: 0,
             }),
             _ => None,
         }

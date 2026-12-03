@@ -1165,7 +1165,7 @@ fn a_changed_key_fills_the_reliable_datagram() {
         for (id, count) in ids.into_iter().zip(counts) {
             for n in 0..count {
                 let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
-                world.client_command(id, &format!("setinfo a {value}"));
+                world.client_command(id, format!("setinfo a {value}"));
             }
         }
         (0..REPLY_FRAMES).try_for_each(|_| world.frame(&progs, TIC))

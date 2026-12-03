@@ -1089,7 +1089,8 @@ where this section is silent.
 - **QW-14.1** Not id's, as a local client is not: a local player connects to its slot as the
   oracle's client does, with the userinfo `\name\<player>\topcolor\0\bottomcolor\0\rate\2500\msg\1\noaim\0`,
   after `getchallenge`, and asks for the level with `new`. A bot the host drives (BOT-1.2)
-  connects the same way with its name and colours in the userinfo, and sends every signon
+  connects the same way with its name and colours in the userinfo, and `pmodel` and `emodel`
+  the server's own CRCs of the two models QW-14.2 names, as it loads no model; it sends every signon
   command in its first packet: `soundlist` and `modellist` from 0, `prespawn` with the map's
   `checksum2`, `spawn` and `begin`; no client reads what it is sent. With no `-listen`, the
   host's server has QuakeWorld's 8 slots, `cvar_t maxclients = {"maxclients","8", false,
@@ -1109,7 +1110,9 @@ where this section is silent.
   list is a count byte, names to an empty one and the next part's count: a count not 0 asks for
   `soundlist %i %i` or `modellist %i %i` from it; the sound list whole asks for `modellist %i
   0`, and the model list whole loads each model, the world's first, then the client's own
-  (QW-14.6), and asks for `prespawn %i 0 %i` with the level count and the world's `checksum2`.
+  (QW-14.6), sending for `progs/player.mdl` and `progs/eyes.mdl` the CRC of the file,
+  `sprintf(st, "setinfo %s %d", !strcmp(loadmodel->name, "progs/player.mdl") ? pmodel_name :
+  emodel_name, (int)crc);` (`Mod_LoadAliasModel`), which `SV_Begin_f` checks, and asks for `prespawn %i 0 %i` with the level count and the world's `checksum2`.
   The server's stuffed text runs as the client's command buffer runs it, line by line: `cmd`
   sends the rest of its line to the server, `Cmd_ForwardToServer_f`, and nothing with no
   argument; `fullserverinfo` with one argument makes it the serverinfo, and otherwise prints
@@ -1128,7 +1131,9 @@ where this section is silent.
   `pr->origin[0] = ( ( bits[0] + ((bits[1]&15)<<8) ) <<1) - 4096;` and the same for the others,
   `pr->angles[0] = 360*(bits[4]>>4)/16; pr->angles[1] = 360*bits[5]/256;`, drawn on
   `progs/spike.mdl` until the next packet; past `MAX_PROJECTILES` the rest are read and dropped.
-  Each frame `CL_LinkPlayers` puts each player of the frame in its slot at its origin, `ent->angles[PITCH] =
+  Each frame `CL_LinkPlayers` puts each player of the latest packet in its slot at its origin,
+  `if (state->messagenum != cl.parsecount) continue; // not present this frame`, its skin
+  `ent->skinnum = state->skinnum;` whatever its model, `ent->angles[PITCH] =
   -state->viewangles[PITCH]/3;`, the yaw its view's and the roll `V_CalcRoll`'s times 4, wearing
   its own colours, and `CL_LinkPacketEntities` each packet entity, wearing a player's colours
   only on that player's model, `if (s1->colormap && (s1->colormap < MAX_CLIENTS) &&
@@ -1140,7 +1145,8 @@ where this section is silent.
   `CL_NewTranslation` takes a colour outside 0 to 13 as 13, `if (top > 13 || top < 0) top =
   13;`, the bottom the same; a slot past `MAX_CLIENTS` ends the connection. The client's build
   of `Info_SetValueForStarKey`, `#ifndef SERVERONLY`, which `svc_setinfo` and `svc_serverinfo`
-  use, keeps every byte of a `name`, `// client only allows highbits on name`, masks any other
+  reach through `Info_SetValueForKey`, refusing a key that starts with `*`, `Con_Printf ("Can't
+  set * keys\n");`, keeps every byte of a `name`, `// client only allows highbits on name`, masks any other
   key's pair to seven bits and drops a byte below 32, and lowers a `team`'s, `// auto lowercase
   team`. `CL_MuzzleFlash` lights 18 units ahead of the player's view, a radius of 200 and
   `rand()&31`, for a tenth of a second.

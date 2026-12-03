@@ -648,10 +648,11 @@ impl Viewer {
         self.camera = camera;
         let old = core::mem::replace(&mut self.game, game);
         self.game.carry_from(old);
-        // NET-7.13: each local player plays on in the next level in its own window.
+        self.client = client;
+        // NET-7.13: each local player plays on in the next level in its own window, its client
+        // made from the new level's first one (`Seat::new`).
         self.seat_players();
         self.audio = audio;
-        self.client = client;
         self.bsp = bsp;
         self.describer = describer;
         self.rand = rand;

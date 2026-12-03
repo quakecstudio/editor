@@ -75,11 +75,12 @@ pub struct Args {
     /// `deathmatch` 1.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
-    /// Play as QuakeWorld's server loads its game (QW-1.1): `qwprogs.dat` read before
-    /// `progs.dat`, the game the progs' CRC names (QW-1.2), and each local player a QuakeWorld
-    /// client that signs on over the frames.
-    #[arg(long)]
-    pub quakeworld: bool,
+    /// The game definition the host plays (QW-1.2): Quake's, or QuakeWorld's, whose server
+    /// loads its game as QW-1.1 says, `qwprogs.dat` read before `progs.dat`, the game the
+    /// progs' CRC names, and each local player a QuakeWorld client that signs on over the
+    /// frames.
+    #[arg(long, value_enum, default_value_t = GameDefinition::Quake)]
+    pub definition: GameDefinition,
     /// The local players, 1 to 4 (L-86): the first in the window or the Game tab, each other
     /// one in a window of its own, joined after the first; it needs as many slots
     /// (`-listen`).
@@ -212,6 +213,27 @@ pub enum Rules {
     Deathmatch,
 }
 
+/// What `--definition` takes: the game definition the host plays (QW-1.2).
+#[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameDefinition {
+    /// id's Quake, protocol 15: WinQuake's server and client.
+    #[default]
+    Quake,
+    /// id's QuakeWorld, protocol 28: its server, `qwsv`, and its client.
+    #[value(name = "quakeworld")]
+    QuakeWorld,
+}
+
+impl GameDefinition {
+    /// The game whose progs it runs.
+    pub const fn game(self) -> qc_progs::Game {
+        match self {
+            Self::Quake => qc_progs::Game::Quake,
+            Self::QuakeWorld => qc_progs::Game::QuakeWorld,
+        }
+    }
+}
+
 /// What `--bot-skill` takes (BOT-1.4).
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotSkillArg {
@@ -287,25 +309,20 @@ impl Args {
         engine
     }
 
-    /// The game whose progs the host runs (QW-1.2): QuakeWorld's with `--quakeworld`, which
-    /// refuses Quake's progs as QuakeWorld's server does, else Quake's.
+    /// The game whose progs the host runs (QW-1.2): QuakeWorld's with `--definition quakeworld`,
+    /// which refuses Quake's progs as QuakeWorld's server does, else Quake's.
     #[must_use]
     pub const fn progs_game(&self) -> qc_progs::Game {
-        if self.quakeworld {
-            qc_progs::Game::QuakeWorld
-        } else {
-            qc_progs::Game::Quake
-        }
+        self.definition.game()
     }
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or
-    /// fewer than 1, else one; with `--quakeworld` and no `-listen`, QuakeWorld's server's
-    /// `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.1).
+    /// fewer than 1, else one; with `--definition quakeworld` and no `-listen`, QuakeWorld's
+    /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.1).
     pub fn maxplayers(&self) -> MaxPlayers {
-        let unset = if self.quakeworld {
-            MaxPlayers::new(QW_MAXCLIENTS)
-        } else {
-            MaxPlayers::SINGLE
+        let unset = match self.definition {
+            GameDefinition::Quake => MaxPlayers::SINGLE,
+            GameDefinition::QuakeWorld => MaxPlayers::new(QW_MAXCLIENTS),
         };
         self.listen.map_or(unset, |n| {
             MaxPlayers::new(if n < 1 { LISTEN_SLOTS } else { n })
