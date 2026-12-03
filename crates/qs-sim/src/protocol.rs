@@ -473,5 +473,7 @@ pub fn q_rint_f64(x: f64) -> i32 {
     }
 }
 
+pub mod quakeworld;
+
 #[cfg(test)]
 mod tests;

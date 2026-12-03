@@ -252,12 +252,19 @@ pub(crate) struct QuakeWorldClient {
     pub(crate) download: Option<Download>,
     /// `lockedtill`, `whensaid` and `whensaidhead`, its chat's flood check (QW-13.11).
     pub(crate) flood: Flood,
+    /// `userid`, the server's count of connects when it connected (QW-13.5).
+    pub(crate) userid: i32,
+    /// `connection_started`, the `realtime` it was sent the server's data or was dropped.
+    pub(crate) connection_started: f64,
+    /// `lossage`, the packet loss its last move reported, in percent (QW-11.5).
+    pub(crate) lossage: u8,
 }
 
-/// A file `download` sends a client (QW-13.12): `downloadsize` and `downloadcount`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A file `download` sends a client (QW-13.12): the file, its length `downloadsize`, and
+/// `downloadcount`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Download {
-    pub(crate) size: usize,
+    pub(crate) file: Vec<u8>,
     pub(crate) count: usize,
 }
 
@@ -291,6 +298,9 @@ impl Default for QuakeWorldClient {
             spec_track: None,
             download: None,
             flood: Flood::default(),
+            userid: 0,
+            connection_started: 0.0,
+            lossage: 0,
         }
     }
 }

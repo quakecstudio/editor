@@ -14,9 +14,8 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 
 use crate::pmove::MoveCmd;
+use crate::protocol::quakeworld::CLC_MOVE;
 
-/// `clc_move`, the command byte of a move.
-const CLC_MOVE: u8 = 3;
 /// `CM_ANGLE1`.
 const CM_ANGLE1: u8 = 1 << 0;
 /// `CM_ANGLE3`.
@@ -51,6 +50,10 @@ const CHKTBL_STARTS: u32 = 1024 + 4 - 8;
 const ANGLE16_STEPS_F32: f32 = 65536.0;
 const DEGREES_F32: f32 = 360.0;
 const ANGLE16_STEP: f64 = 360.0 / 65536.0;
+/// `MSG_ReadCoord`'s `(1.0/8)`.
+const COORD_STEP: f64 = 1.0 / 8.0;
+/// `MSG_ReadString`'s `static char string[2048];`, less its NUL.
+const MAX_STRING: usize = 2047;
 
 /// `chktbl`'s initialized bytes: its declaration is `byte chktbl[1024 + 4]`, but its
 /// initializer has 512 bytes and then the four of `// map checksum goes here`, all 0, so every
@@ -109,7 +112,7 @@ impl MoveCmd {
     /// `MSG_WriteDeltaUsercmd (buf, from, cmd)`: a byte of the bits of what differs from
     /// `from`, each angle that does in 16 bits, each move a short, the buttons and the impulse
     /// a byte, then `msec`.
-    fn write_delta(&self, from: &Self, buf: &mut Vec<u8>) {
+    pub(crate) fn write_delta(&self, from: &Self, buf: &mut Vec<u8>) {
         let mut bits = 0;
         for ((to, from), bit) in self.angles.iter().zip(from.angles).zip(CM_ANGLES) {
             #[expect(
@@ -156,7 +159,7 @@ impl MoveCmd {
 
     /// `MSG_ReadDeltaUsercmd (from, move)`: `from` with what the bits say differs read over
     /// it, an angle as its signed short times `360.0/65536`; `None` past the end of `bytes`.
-    fn read_delta(from: Self, bytes: &mut impl Iterator<Item = u8>) -> Option<Self> {
+    pub(crate) fn read_delta(from: Self, bytes: &mut impl Iterator<Item = u8>) -> Option<Self> {
         let mut read = from;
         let bits = bytes.next()?;
         let mut short = || Some(i16::from_le_bytes([bytes.next()?, bytes.next()?]));
@@ -190,6 +193,8 @@ pub(crate) struct MoveMessage(Vec<u8>);
 pub(crate) struct ClientMove {
     /// `checksum`, the check byte the client sent.
     pub(crate) checksum: u8,
+    /// `lossage`, the loss the client reported, in percent.
+    pub(crate) lossage: u8,
     /// `oldest`, `oldcmd` and `newcmd`.
     pub(crate) cmds: [MoveCmd; 3],
     /// `calculatedChecksum`, the check byte the server takes of the commands it read.
@@ -219,34 +224,135 @@ impl MoveMessage {
         Self(buf)
     }
 
-    /// `buf.cursize`, the length `Netchan_Transmit` is given.
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
+    /// The message's bytes, `buf.data` up to `buf.cursize`.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
     }
 
-    /// `SV_ExecuteClientMessage`'s `clc_move` (QW-11.5): the check byte, the loss, which the
-    /// server keeps as `cl->lossage` and no message of the simulation reads, and the three
-    /// commands, each read over the one before; then the check byte of the bytes read after the
-    /// sent one, `seq_hash = cl->netchan.incoming_sequence;`. `None` for a message that is not
-    /// a whole `clc_move`.
+    /// The move as `SV_ExecuteClientMessage` reads it (QW-11.5), `None` for a message that
+    /// does not start with `clc_move`.
+    #[cfg(test)]
     pub(crate) fn read(&self, sequence: u32) -> Option<ClientMove> {
-        let (&command, rest) = self.0.split_first()?;
-        if command != CLC_MOVE {
-            return None;
-        }
-        let mut bytes = rest.iter().copied();
-        let checksum = bytes.next()?;
-        let _lossage = bytes.next()?;
-        let oldest = MoveCmd::read_delta(MoveCmd::default(), &mut bytes)?;
-        let oldcmd = MoveCmd::read_delta(oldest, &mut bytes)?;
-        let newcmd = MoveCmd::read_delta(oldcmd, &mut bytes)?;
-        let read = rest.len().saturating_sub(bytes.count());
-        let checked = rest.get(1..read).unwrap_or_default();
-        Some(ClientMove {
+        let mut reader = ClientReader::new(&self.0);
+        (reader.byte() == Some(CLC_MOVE)).then(|| ClientMove::read(&mut reader, sequence))
+    }
+}
+
+impl ClientMove {
+    /// `SV_ExecuteClientMessage`'s `clc_move` after its command byte (QW-11.5): the check byte,
+    /// the loss, and the three commands, each read over the one before; then the check byte of
+    /// the bytes read after the sent one, `seq_hash = cl->netchan.incoming_sequence;`. A
+    /// message cut short reads `-1` for each byte past its end, as `MSG_ReadByte` returns,
+    /// and the check byte covers only the bytes there were.
+    pub(crate) fn read(reader: &mut ClientReader<'_>, sequence: u32) -> Self {
+        let checksum_index = reader.count();
+        let checksum = reader.next_byte();
+        let lossage = reader.next_byte();
+        let cmds = {
+            let mut bytes = core::iter::from_fn(|| Some(reader.next_byte()));
+            let oldest = MoveCmd::read_delta(MoveCmd::default(), &mut bytes).unwrap_or_default();
+            let oldcmd = MoveCmd::read_delta(oldest, &mut bytes).unwrap_or_default();
+            let newcmd = MoveCmd::read_delta(oldcmd, &mut bytes).unwrap_or_default();
+            [oldest, oldcmd, newcmd]
+        };
+        let checked = reader.read_since(checksum_index.saturating_add(1));
+        Self {
             checksum,
-            cmds: [oldest, oldcmd, newcmd],
+            lossage,
+            cmds,
             calculated: block_sequence_crc_byte(checked, sequence),
-        })
+        }
+    }
+}
+
+/// `net_message` as `MSG_Read*` reads it (QW-11.5): `msg_readcount` and `msg_badread`. A read
+/// past the end sets `msg_badread`, returns `-1` and leaves the count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClientReader<'a> {
+    data: &'a [u8],
+    count: usize,
+    badread: bool,
+}
+
+impl<'a> ClientReader<'a> {
+    /// `MSG_BeginReading` of `data`.
+    pub(crate) const fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            count: 0,
+            badread: false,
+        }
+    }
+
+    /// `MSG_GetReadCount ()`.
+    pub(crate) const fn count(&self) -> usize {
+        self.count
+    }
+
+    /// `msg_badread`.
+    pub(crate) const fn badread(&self) -> bool {
+        self.badread
+    }
+
+    /// `MSG_ReadByte`, `None` for its `-1` past the end.
+    pub(crate) fn byte(&mut self) -> Option<u8> {
+        let Some(&byte) = self.data.get(self.count) else {
+            self.badread = true;
+            return None;
+        };
+        self.count = self.count.saturating_add(1);
+        Some(byte)
+    }
+
+    /// `(byte)MSG_ReadByte ()`: 255 for its `-1` past the end.
+    pub(crate) fn next_byte(&mut self) -> u8 {
+        self.byte().unwrap_or(u8::MAX)
+    }
+
+    /// `MSG_ReadShort`, `-1` past the end.
+    pub(crate) fn short(&mut self) -> i16 {
+        let Some(bytes) = self
+            .count
+            .checked_add(2)
+            .and_then(|end| self.data.get(self.count..end))
+        else {
+            self.badread = true;
+            return -1;
+        };
+        let short = i16::from_le_bytes([
+            bytes.first().copied().unwrap_or(0),
+            bytes.get(1).copied().unwrap_or(0),
+        ]);
+        self.count = self.count.saturating_add(2);
+        short
+    }
+
+    /// `MSG_ReadCoord`, `MSG_ReadShort() * (1.0/8)`.
+    pub(crate) fn coord(&mut self) -> f32 {
+        double_to_float(f64::from(self.short()) * COORD_STEP)
+    }
+
+    /// `MSG_ReadString`: the bytes up to a NUL, a byte 255 (`MSG_ReadChar`'s `-1`) or the end,
+    /// which ends it unread, at most 2047.
+    pub(crate) fn string(&mut self) -> Vec<u8> {
+        let mut string = Vec::new();
+        while string.len() < MAX_STRING {
+            match self.byte() {
+                None | Some(0 | u8::MAX) => break,
+                Some(c) => string.push(c),
+            }
+        }
+        string
+    }
+
+    /// `msg_readcount += size;`: the count moved on, past the end if it goes there.
+    pub(crate) fn skip(&mut self, size: usize) {
+        self.count = self.count.saturating_add(size);
+    }
+
+    /// The bytes read from `start` to the count.
+    fn read_since(&self, start: usize) -> &'a [u8] {
+        self.data.get(start..self.count).unwrap_or_default()
     }
 }
 

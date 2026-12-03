@@ -500,7 +500,10 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
-        let quakeworld = options.host.as_ref().map_or_default(|h| h.quakeworld);
+        let quakeworld = options
+            .host
+            .as_ref()
+            .map_or_default(|h| h.quakeworld.clone());
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
             .host
@@ -964,7 +967,7 @@ impl World {
             buffer: engine.command_buffer.clone(),
             aliases: self.aliases.clone(),
             protocol: self.protocol,
-            quakeworld: self.builtins.quakeworld,
+            quakeworld: self.builtins.quakeworld.clone(),
         }
     }
 
@@ -1683,8 +1686,6 @@ impl SpawnHost for Spawner<'_, '_> {
             Game::QuakeWorld => self
                 .world
                 .builtins
-                .mock
-                .engine_mut()
                 .flush_quake_world_signon()
                 .map_err(|_full| SpawnError::SignonBuffers),
         }

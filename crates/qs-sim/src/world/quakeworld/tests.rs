@@ -15,13 +15,15 @@ use qc_edict::system::SystemDefs;
 use qc_progs::{Game, Progs, ReadOptions};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
+use qc_vm::convert::double_to_float;
 
 use crate::builtins::SimCall;
+use crate::clients::Phase;
 use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
-use crate::world::quakeworld::move_message::ClientMove;
+use crate::world::quakeworld::move_message::{ClientMove, MoveMessage};
 use crate::world::{LoadOptions, MaxPlayers, World, WorldError};
 
 /// QuakeWorld's frame of 1/72 second, as its clients send their moves.
@@ -312,7 +314,7 @@ fn a_new_client_sends_its_details_without_underscore_keys() {
     connect(&mut world, &progs, second(), "\\name\\b");
     frames(&mut world, &progs, REPLY_FRAMES);
     for id in [first(), second()] {
-        world.link_mut(id).unwrap().netchan.clear_message();
+        world.link_mut(id).unwrap().netchan.message.clear();
     }
     world.link_mut(first()).unwrap().sendinfo = true;
     for _ in 0..2 {
@@ -338,7 +340,19 @@ pub(super) fn datagram(world: &mut World, progs: &Progs<'_>, id: ClientId) -> (u
         .send_client_datagram(id, realtime)
         .unwrap()
         .unwrap();
-    (packet.unreliable, packet.reliable.map_or(0, |r| r.size))
+    // The header's reliable bit says the reliable message went first.
+    let reliable = if packet[3] & 0x80 == 0 {
+        0
+    } else {
+        world.link_mut(id).unwrap().netchan.reliable_length()
+    };
+    let unreliable = packet
+        .len()
+        .checked_sub(8)
+        .unwrap()
+        .checked_sub(reliable)
+        .unwrap();
+    (unreliable, reliable)
 }
 
 // spec QW-13.6: the chokes since the last datagram are 2 bytes of it
@@ -393,14 +407,14 @@ fn signon_replies_check_the_client_and_the_level() {
         .execute_user_command(&progs, id, b"soundlist 1 -1")
         .unwrap();
     assert_eq!(reliable(&world, id), before + 4 + PRINT_EXTRA);
-    world.link_mut(id).unwrap().netchan.clear_message();
+    world.link_mut(id).unwrap().netchan.message.clear();
     world
         .execute_user_command(&progs, id, b"modellist 7 0")
         .unwrap();
     let print = b"SV_Modellist_f from different level\n".len() + PRINT_EXTRA;
     assert!(reliable(&world, id) > print, "new's reply");
     sign_on(&mut world, &progs, second(), "\\name\\b");
-    world.link_mut(second()).unwrap().netchan.clear_message();
+    world.link_mut(second()).unwrap().netchan.message.clear();
     world
         .execute_user_command(&progs, second(), b"soundlist 1 0")
         .unwrap();
@@ -445,7 +459,7 @@ fn prespawn_checks_the_map() {
         assert!(world.set_setting(&progs, "sv_mapcheck", mapcheck).unwrap());
         connect(&mut world, &progs, first(), "\\name\\a");
         frames(&mut world, &progs, REPLY_FRAMES);
-        world.link_mut(first()).unwrap().netchan.clear_message();
+        world.link_mut(first()).unwrap().netchan.message.clear();
         world
             .execute_user_command(&progs, first(), format!("prespawn 1 0 {check}").as_bytes())
             .unwrap();
@@ -530,6 +544,7 @@ fn an_overflowed_client_is_sent_only_its_disconnect() {
     );
 }
 
+// spec QW-13.16: a serverinfo change is `svc_serverinfo`, the key and the value
 // spec QW-9.9: once the level has spawned, a serverinfo setting set by `Cvar_SetValue` or the
 // console goes to the reliable datagram as `svc_serverinfo`, its key and the value given
 #[test]
@@ -547,6 +562,10 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
     assert_eq!(reliable(&world), before + 19 + 1 + 9 + 2);
     assert!(world.set_setting(&progs, "sv_gravity", 100.0).unwrap());
     assert_eq!(reliable(&world), before + 31, "not a serverinfo setting");
+    assert_eq!(
+        world.builtins.messages.quake_world.reliable_datagram.data(),
+        b"\x34teamplay\x001.000000\x00\x34teamplay\x002\x00"
+    );
     let mut map = bsp(&MapSpec::default());
     map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
     let mut prepared = World::prepare(
@@ -574,7 +593,7 @@ fn a_released_pause_tells_the_spectators() {
     let id = first();
     sign_on(&mut world, &progs, id, "\\name\\s\\spectator\\1");
     world.builtins.paused = true;
-    world.link_mut(id).unwrap().netchan.clear_message();
+    world.link_mut(id).unwrap().netchan.message.clear();
     world.check_timeouts(&progs).unwrap();
     assert!(!world.builtins.paused);
     let print = b"Pause released since no players are left.\n".len() + PRINT_EXTRA;
@@ -637,7 +656,7 @@ fn a_print_to_an_unused_client_says_nothing() {
     sign_on(&mut world, &progs, id, "\\name\\a");
     // What the command printed, sent to its client when the redirect ends.
     let mut printed = |name: &str| {
-        world.link_mut(id).unwrap().netchan.clear_message();
+        world.link_mut(id).unwrap().netchan.message.clear();
         let target = progs.ed_find_function(name.as_bytes()).unwrap();
         let function = progs.functions().iter().position(|f| f == target).unwrap();
         let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
@@ -664,11 +683,12 @@ fn a_failed_checksum_prints_only_for_a_developer() {
     sign_on(&mut world, &progs, id, "\\name\\a");
     let read = ClientMove {
         checksum: 7,
+        lossage: 0,
         cmds: [MoveCmd::default(); 3],
         calculated: 9,
     };
     let printed = |world: &mut World| {
-        world.link_mut(id).unwrap().netchan.clear_message();
+        world.link_mut(id).unwrap().netchan.message.clear();
         let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
         call.begin_redirect(id);
         call.failed_command_checksum(id, 12, read).unwrap();
@@ -681,4 +701,237 @@ fn a_failed_checksum_prints_only_for_a_developer() {
         printed(&mut world),
         b"Failed command checksum for a(12) (7 != 9)\n".len()
     );
+}
+
+/// The world of [`settled`] with one client `a` connected and not spawned, and one spawned
+/// when `spawned`.
+fn one_client(progs: &Progs<'_>, spawned: bool) -> World {
+    let mut world = settled(progs, 1);
+    if spawned {
+        sign_on(&mut world, progs, first(), "\\name\\a");
+    } else {
+        connect(&mut world, progs, first(), "\\name\\a");
+    }
+    world
+}
+
+fn is_zombie(world: &World, id: ClientId) -> bool {
+    matches!(
+        world
+            .builtins
+            .messages
+            .clients
+            .get(id)
+            .and_then(ClientSlot::quake_world)
+            .and_then(|state| state.connection.phase()),
+        Some(Phase::Zombie { .. })
+    )
+}
+
+// spec QW-11.6: a byte that is no client message drops the client, and so does a read past the
+// end of the packet before the next message; `clc_nop` is nothing and `clc_delta` keeps the
+// frame its byte names
+#[test]
+fn a_client_message_the_server_cannot_read_drops_the_client() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = one_client(&progs, false);
+    world
+        .execute_client_message(&progs, first(), &[1, 5, 7])
+        .unwrap();
+    assert_eq!(link(&world, first()).delta_sequence, Some(7));
+    assert!(!is_zombie(&world, first()));
+    world.execute_client_message(&progs, first(), &[]).unwrap();
+    assert!(!is_zombie(&world, first()), "an empty packet is read whole");
+    world.execute_client_message(&progs, first(), &[2]).unwrap();
+    assert!(
+        is_zombie(&world, first()),
+        "svc_disconnect is no client message"
+    );
+    let mut world = one_client(&progs, false);
+    world.execute_client_message(&progs, first(), &[5]).unwrap();
+    assert!(is_zombie(&world, first()), "clc_delta's byte past the end");
+}
+
+// spec QW-11.6: a second `clc_move` in one packet ends it; a move from a client not spawned is
+// read, its loss kept, and not run
+#[test]
+fn only_one_move_is_read_from_a_packet() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = one_client(&progs, false);
+    let mut message = MoveMessage::write([MoveCmd::default(); 3], 1)
+        .bytes()
+        .to_vec();
+    message[2] = 30;
+    message.extend_from_slice(&[3, 5, 9]);
+    world
+        .execute_client_message(&progs, first(), &message)
+        .unwrap();
+    assert_eq!(link(&world, first()).delta_sequence, None, "not read");
+    let state = world.builtins.messages.clients.get(first()).unwrap();
+    assert_eq!(state.quake_world().unwrap().lossage, 30);
+    assert!(!is_zombie(&world, first()));
+}
+
+// spec QW-11.6: `clc_stringcmd` runs its user command; `clc_upload`, which no `snap` asked for,
+// prints "Upload denied", stuffs `stopul` and passes over the rest of the upload
+#[test]
+fn string_commands_run_and_uploads_are_refused() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = one_client(&progs, true);
+    world.link_mut(first()).unwrap().netchan.message.clear();
+    world
+        .execute_client_message(&progs, first(), b"\x04pings\x00")
+        .unwrap();
+    // The redirect's empty print, then the ping and the loss.
+    assert_eq!(reliable(&world, first()), PRINT_EXTRA + 4 + 3);
+    world.link_mut(first()).unwrap().netchan.message.clear();
+    world
+        .execute_client_message(&progs, first(), &[7, 3, 0, 50, 1, 2, 3, 5, 9])
+        .unwrap();
+    let mut expected = vec![8, u8::try_from(PRINT_HIGH).unwrap()];
+    expected.extend_from_slice(b"Upload denied\n\0");
+    expected.extend_from_slice(b"\x09stopul\0");
+    assert_eq!(link(&world, first()).netchan.message.data(), expected);
+    assert_eq!(link(&world, first()).delta_sequence, Some(9));
+}
+
+// spec QW-11.6: `clc_tmove`'s three coordinates move a spectator and nothing else
+#[test]
+fn a_teleport_moves_only_a_spectator() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let tmove = [6, 8, 0, 16, 0, 0xf8, 0xff];
+    for (userinfo, moved) in [("\\name\\s\\spectator\\1", true), ("\\name\\a", false)] {
+        let mut world = settled(&progs, 1);
+        sign_on(&mut world, &progs, first(), userinfo);
+        world
+            .execute_client_message(&progs, first(), &tmove)
+            .unwrap();
+        let origin = SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+            .vector(first().edict(), "origin");
+        let teleported = origin.map(f32::to_bits) == [1.0_f32, 2.0, -1.0].map(f32::to_bits);
+        assert_eq!(teleported, moved, "{userinfo}");
+    }
+}
+
+// spec QW-11.7: with fewer than 20 packets lost, the client's last command runs for each lost
+// past two, then the oldest and older of the three for the two before, then the newest; with
+// 20 or more only the newest
+#[test]
+fn lost_packets_run_the_commands_they_carried() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void() PlayerPreThink = { self.frags = self.frags + 1; };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = one_client(&progs, true);
+    let cmd = MoveCmd {
+        msec: 10,
+        ..MoveCmd::default()
+    };
+    for (net_drop, runs) in [
+        (0, 1.0),
+        (1, 2.0),
+        (2, 3.0),
+        (5, 6.0),
+        (19, 20.0),
+        (20, 1.0),
+        (40, 1.0),
+    ] {
+        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        let before = call.float(first().edict(), "frags");
+        call.client_move(first(), [cmd; 3], net_drop).unwrap();
+        let ran = call.float(first().edict(), "frags") - before;
+        assert_eq!(ran, runs, "{net_drop} lost");
+    }
+}
+
+// spec QW-13.15: a client's details are its frags as last sent, ping, loss, time connected and
+// userinfo after its userid, which counts up with each connect past the passwords
+#[test]
+fn a_clients_details_carry_its_userid() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    connect(&mut world, &progs, second(), "\\name\\b");
+    let userid = |world: &World, id| {
+        let slot = world.builtins.messages.clients.get(id).unwrap();
+        slot.quake_world().unwrap().userid
+    };
+    assert_eq!((userid(&world, first()), userid(&world, second())), (1, 2));
+    world.link_mut(first()).unwrap().netchan.message.clear();
+    world.link_mut(first()).unwrap().sendinfo = true;
+    SimCall::frame(&mut world.machine, &progs, &mut world.builtins)
+        .update_to_reliable()
+        .unwrap();
+    let data = link(&world, first()).netchan.message.data().to_vec();
+    let ping = link(&world, first()).ping();
+    assert_eq!(data[..4], [14, 0, 0, 0], "svc_updatefrags");
+    let [low, high] = i16::try_from(ping).unwrap().to_le_bytes();
+    assert_eq!(data[4..8], [36, 0, low, high]);
+    assert_eq!(data[8..11], [53, 0, 0], "svc_updatepl");
+    assert_eq!(data[11..13], [37, 0]);
+    let started = world
+        .builtins
+        .messages
+        .clients
+        .get(first())
+        .unwrap()
+        .quake_world()
+        .unwrap()
+        .connection_started;
+    let connected = double_to_float(world.builtins.quakeworld.realtime - started);
+    assert_eq!(data[13..17], connected.to_le_bytes());
+    assert_eq!(
+        data[17..23],
+        [40, 0, 1, 0, 0, 0],
+        "svc_updateuserinfo and the userid"
+    );
+    assert_eq!(&data[23..], b"\\name\\a\0");
+}
+
+// spec QW-13.16: a `Write*` to `MSG_BROADCAST`, `MSG_ALL` or `MSG_MULTICAST` writes its bytes
+// to the server's datagram, reliable datagram or multicast buffer, and to `MSG_ONE`, to
+// `msg_entity`'s client's reliable message
+#[test]
+fn writes_go_to_the_buffer_they_name() {
+    let bytes = quake_world_progs_with(
+        "",
+        "void(float to, float f) WriteByte = #52; void(float to, float f) WriteShort = #54; \
+         void() send = { WriteByte(0, 5); WriteShort(2, 513); WriteByte(4, 9); \
+         msg_entity = self; WriteByte(1, 66); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = one_client(&progs, true);
+    world.link_mut(first()).unwrap().netchan.message.clear();
+    let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+    let player = call.value_of(first().edict());
+    call.set_global("self", qc_types::Slot::from_i32(player));
+    let send = call.function_named(b"send");
+    call.run(send).unwrap();
+    let buffers = &world.builtins.messages.quake_world;
+    assert_eq!(buffers.datagram.data(), [5]);
+    assert_eq!(buffers.reliable_datagram.data(), [1, 2]);
+    assert_eq!(buffers.multicast.data(), [9]);
+    assert_eq!(link(&world, first()).netchan.message.data(), [66]);
+}
+
+// spec QW-13.16: a baseline is `svc_spawnbaseline`, the edict's short, its model, frame,
+// colormap and skin, then each axis's coordinate and angle, in the signon buffer
+#[test]
+fn a_baseline_is_written_to_the_signon_buffer() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 1);
+    let signon = world.builtins.messages.quake_world.signon(0);
+    // The world: edict 0, model 1, the rest 0.
+    assert_eq!(signon[..7], [22, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(signon[7..16], [0; 9]);
+    // Then every client slot's, from the player's model, its colormap its edict.
+    assert_eq!(signon[16..23], [22, 1, 0, 2, 0, 1, 0]);
+    assert_eq!(signon.len(), 16 * (1 + 32));
 }

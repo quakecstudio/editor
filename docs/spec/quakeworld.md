@@ -708,6 +708,36 @@ starts, and one in a solid zeroes a velocity that is already zero.
   `lastcmd` is kept. `Con_DPrintf` prints only with `developer` set, `if (!developer.value)
   return;`. The modelled client and server take the byte over the same bytes and sequence, so
   the check passes for every packet it sends.
+- **QW-11.6** `SV_ExecuteClientMessage` reads the client's packet message by message after
+  `cl->delta_sequence = -1; // no delta unless requested`. Before each, a read past the end of
+  the packet, `if (msg_badread)`, prints `"SV_ReadClientMessage: badread\n"` and drops the
+  client, `SV_DropClient (cl); return;`; at the end, `if (c == -1) break;`, the packet is done.
+  A byte that is no client message prints `"SV_ReadClientMessage: unknown command char\n"` and
+  drops the client. `clc_nop` is nothing; `clc_delta` keeps its byte as the frame the
+  entities are sent as a delta from (QW-13.14); `clc_move` (QW-11.5) keeps its loss in
+  `cl->lossage` whether or not the client has spawned, and a second in one packet ends it, `if
+  (move_issued) return;`; `clc_stringcmd` runs `SV_ExecuteUserCommand` of its string (QW-13.2);
+  `clc_tmove`'s three coordinates become a spectator's origin, linked, `if
+  (host_client->spectator)`, and are passed over for a player; `clc_upload`, `SV_NextUpload`,
+  with no upload asked for, `if (!*host_client->uploadfn)`, which only the server console's
+  `snap` asks and the simulation has none, prints `"Upload denied\n"` to the client, stuffs
+  `stopul`, `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);`, and passes over the
+  rest, `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount += size;`; a negative size
+  passes over nothing.
+- **QW-11.7** A spawned client's move, unless paused, runs the commands of the packets lost
+  before it, `net_drop`, when fewer than 20 were lost, `if (net_drop < 20)`: its last command
+  for each lost past two, `while (net_drop > 2) { SV_RunCmd (&cl->lastcmd); net_drop--; }`, then
+  the oldest of the three for a second lost and the older for the first, `if (net_drop > 1)
+  SV_RunCmd (&oldest); if (net_drop > 0) SV_RunCmd (&oldcmd);`; then the newest, `SV_RunCmd
+  (&newcmd);`, all between one `SV_PreRunCmd` and `SV_PostRunCmd`.
+- **QW-11.8** The server reads its client's packet as `MSG_Read*` reads `net_message`: a read
+  past the end sets `msg_badread` and returns -1, `if (msg_readcount+1 > net_message.cursize) {
+  msg_badread = true; return -1; }`, leaving the count where it was. A move cut short so reads
+  -1 for each byte past the end, every bit of a command set, `(byte)MSG_ReadByte ()` 255 for the
+  check byte and the loss, and its check byte covers only the bytes there were,
+  `MSG_GetReadCount() - checksumIndex - 1`. `MSG_ReadString` stops at a NUL, at `MSG_ReadChar`'s
+  -1, which a byte 255 is too, or at the end, at most 2047 bytes, `while (l <
+  sizeof(string)-1)`; `MSG_ReadCoord` is `MSG_ReadShort() * (1.0/8)`.
 
 ## QW-12 Connections and the netchan
 
@@ -775,6 +805,14 @@ starts, and one in a solid zeroes a velocity that is already zero.
   server's time, `cl->localtime = sv.time;`. `SV_CalcPing` is the mean of the 64 frames' times
   above 0, in milliseconds, truncated, `ping /= count; return ping*1000;`, and 9999 with none;
   it is `infokey`'s `ping` (QW-9.6).
+- **QW-12.8** Every message is written with `MSG_Write*`, little-endian: `MSG_WriteChar` and
+  `MSG_WriteByte` a byte, `MSG_WriteShort` two, `MSG_WriteLong` four, `MSG_WriteFloat` the
+  float's four, `MSG_WriteString` the text and its NUL, `MSG_WriteCoord` `(int)(f*8)` as a
+  short and `MSG_WriteAngle` `(int)(f*256/360) & 255` as a byte, the float multiplied before
+  it is truncated. Not id's: the simulation writes each message whole and then into its buffer
+  in one `SZ_Write`, where id's writes it piece by piece. The two differ only in what a buffer
+  that overflowed in the middle of a message holds, and such a buffer is emptied or never sent
+  (QW-12.5, QW-13.9).
 
 ## QW-13 What the server sends its clients
 
@@ -792,9 +830,9 @@ starts, and one in a solid zeroes a velocity that is already zero.
 `QW/client/common.c`, `MSG_WriteDeltaUsercmd`, `Info_RemovePrefixedKeys`, `Info_Print`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
-The simulation keeps how many bytes each message holds, not the bytes: they decide when the
-rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a player's
-`fixangle` and damage (QW-13.6).
+The simulation writes the bytes id's server writes, into the same buffers: their sizes decide
+when the rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a
+player's `fixangle` and damage (QW-13.6), and a client reads them to play.
 
 ### Behaviour
 
@@ -982,3 +1020,45 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   frame when not 0, `pflags |= PF_WEAPONFRAME;` after a spectator's flags are cut to its
   velocity, and that client's stats, `ent = svs.clients[client->spec_track - 1].edict;`
   (QW-13.6, QW-13.7).
+- **QW-13.14** Each client's 64 frames, indexed by sequence `& UPDATE_MASK`, keep the packet
+  entities its packet carried, `pack = &frame->entities;`, each `entity_state_t`'s number,
+  origin, angles, model, frame, colormap, skin and effects. With no frame asked for,
+  `SV_EmitPacketEntities` writes `svc_packetentities` and each entity from its baseline, forced;
+  with one, `svc_deltapacketentities` and the frame's byte, then, the two lists in number order,
+  an entity in both as a delta from the frame's, not forced, one only in the new list from its
+  baseline, forced, and one only in the frame's as its number `| U_REMOVE`; then a short 0.
+  `SV_WriteDelta (from, to, msg, force)` sets a bit for each origin axis more than 0.1 away,
+  each angle that differs exactly and each of the model, frame, colormap, skin and effects that
+  differs, `U_MOREBITS` when any of the low nine bits is set, `if (bits & 511)`; writes nothing
+  when none is set and the write is not forced; else the short `to->number | (bits&~511)`, the
+  low byte when `U_MOREBITS` is set, then the model, frame, colormap, skin and effects bytes the
+  bits name, then for each axis its coordinate and its angle. `svc_playerinfo` is the slot, a
+  short of flags, three coordinates and the frame, then `msec`, at most 255, the last command
+  from `nullcmd`, each velocity axis's short, and the model, skin, effects and weapon frame
+  bytes the flags name; its flags also mark a player dead, `if (ent->v.health <= 0) pflags |=
+  PF_DEAD;`, and gibbed, `if (ent->v.mins[2] != -24) pflags |= PF_GIB;`, which add no bytes.
+  Each nail is six bytes, `(int)(ent->v.origin[i]+4096)>>1` for each of x, y and z in twelve
+  bits, the pitch in sixteenths of a turn in four and the yaw in 256ths in eight.
+- **QW-13.15** `SV_FullClientUpdate` writes `svc_updatefrags`, the slot and `old_frags`;
+  `svc_updateping` and `SV_CalcPing`; `svc_updatepl` and `lossage`; `svc_updateentertime` and
+  `realtime - client->connection_started` as a float; and `svc_updateuserinfo`, the slot, the
+  `userid` as a long and the userinfo without its keys starting `_`. `userid` is
+  `SVC_DirectConnect`'s `static int userid;`, counted up once a connect passes the password
+  checks, `userid++; // so every client gets a unique id`, and kept across levels.
+  `connection_started` is set by `new`, `host_client->connection_started = realtime;`, and by a
+  drop.
+- **QW-13.16** The server's own buffers hold the bytes written to them: a `Write*` to
+  `MSG_BROADCAST`, `MSG_ALL`, `MSG_INIT` or `MSG_MULTICAST` goes to `sv.datagram`,
+  `sv.reliable_datagram`, the signon buffer or `sv.multicast`, and to `MSG_ONE` to `msg_entity`'s
+  client's reliable message after `ClientReliableCheckBlock`. The signon buffer takes each
+  baseline, `svc_spawnbaseline`, the edict's short, its model, frame, colormap and skin, then
+  each axis's coordinate and angle, a client slot's with the player's model and its edict as its
+  colormap; `ambientsound`'s `svc_spawnstaticsound`, three coordinates, the sound's entry, the
+  volume times 255 and the attenuation times 64; and `makestatic`'s `svc_spawnstatic`, the
+  model's entry, frame, colormap and skin, then each axis's coordinate and angle.
+  `SV_FlushSignon` starts a new buffer once the one written holds `MAX_MSGLEN - 512` bytes or
+  more. A serverinfo setting changed by `Cvar_Set` writes `svc_serverinfo`, the key and the value
+  to `sv.reliable_datagram`, `SV_SendServerInfoChange`, and `setinfo` writes `svc_setinfo`, the
+  slot, the key and the value the userinfo now holds. `pings` writes `svc_updateping`, the slot
+  and a short, and `svc_updatepl`, the slot and a byte: three of the four bytes its
+  `ClientReliableWrite_Begin (host_client, svc_updatepl, 4);` asks room for.

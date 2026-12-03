@@ -28,6 +28,10 @@ use super::move_message::ClientMove;
 
 /// `if (cmd.msec > 50)`: a longer command runs as two halves (QW-11.2).
 const MSEC_CHOP: u8 = 50;
+/// `if (net_drop < 20)`: the most packets lost whose commands are run again.
+const MAX_CATCH_UP: u32 = 20;
+/// `while (net_drop > 2)`: the lost packets the oldest and older commands stand for.
+const LOST_COMMANDS: u32 = 2;
 /// `if (host_frametime > 0.1)`, the longest a command moves (QW-11.2).
 const MAX_FRAMETIME: f64 = 0.1;
 /// `ucmd->msec * 0.001`, a millisecond in seconds (QW-11.2).
@@ -88,9 +92,15 @@ impl MoveCmd {
 
 impl SimCall<'_, '_, '_> {
     /// `SV_ExecuteClientMessage`'s `clc_move` (QW-11.1): for a spawned client, unless the
-    /// server is paused, `SV_PreRunCmd`, the command and `SV_PostRunCmd`. The loopback loses
-    /// no packet, so `net_drop` is 0 and only the newest of the three commands runs.
-    pub(crate) fn client_move(&mut self, id: ClientId, cmd: MoveCmd) -> Result<(), RunError> {
+    /// server is paused, `SV_PreRunCmd`, then for fewer than 20 packets lost before this one,
+    /// `lastcmd` for each lost past two and the oldest and older of `cmds` for the two lost
+    /// before it, then the newest, then `SV_PostRunCmd`.
+    pub(crate) fn client_move(
+        &mut self,
+        id: ClientId,
+        cmds: [MoveCmd; 3],
+        net_drop: u32,
+    ) -> Result<(), RunError> {
         let Some(slot) = self.sim.messages.clients.get(id) else {
             return Ok(());
         };
@@ -101,9 +111,22 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         let role = state.role;
+        let lastcmd = state.lastcmd;
+        let [oldest, oldcmd, newcmd] = cmds;
         // SV_PreRunCmd: `memset(playertouch, 0, sizeof(playertouch));`.
         let mut touched = BTreeSet::new();
-        self.run_cmd(id, role, cmd, &mut touched)?;
+        if net_drop < MAX_CATCH_UP {
+            for _ in LOST_COMMANDS..net_drop {
+                self.run_cmd(id, role, lastcmd, &mut touched)?;
+            }
+            if net_drop > 1 {
+                self.run_cmd(id, role, oldest, &mut touched)?;
+            }
+            if net_drop > 0 {
+                self.run_cmd(id, role, oldcmd, &mut touched)?;
+            }
+        }
+        self.run_cmd(id, role, newcmd, &mut touched)?;
         self.post_run_cmd(id, role)
     }
 

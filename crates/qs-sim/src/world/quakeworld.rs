@@ -17,17 +17,23 @@ use qc_vm::convert::double_to_float;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
+use crate::clients::connection::Msg;
 use crate::clients::{ClientId, ClientSlot, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role};
 use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
+use crate::protocol::quakeworld::{
+    CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD, SVC_STUFFTEXT,
+};
 use crate::settings::Setting;
 
-use self::move_message::MoveMessage;
+use self::move_message::{ClientMove, ClientReader, MoveMessage};
 use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
+/// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
+const STOPUL_BYTES: usize = 8;
 
 mod move_message;
 mod run_cmd;
@@ -110,7 +116,7 @@ impl World {
             };
             link.move_backbuf();
             if link.netchan.message.overflowed() {
-                link.netchan.clear_message();
+                link.netchan.message.clear();
                 link.datagram.clear();
                 let mut text = name;
                 text.extend_from_slice(b" overflowed\n");
@@ -150,7 +156,7 @@ impl World {
                     .map_err(WorldError::Frame)?
             } else {
                 // "just update reliable"
-                link.netchan.transmit(0, realtime)
+                link.netchan.transmit(&[], realtime)
             };
             let Some(link) = self.link_mut(id) else {
                 continue;
@@ -248,9 +254,14 @@ impl World {
             return Ok(());
         };
         for text in &commands {
-            // The oracle's client writes a command only when it fits; one that does not is
-            // never sent.
-            let _written = link.client.write_command(text);
+            // `MSG_WriteByte (&cls.netchan.message, clc_stringcmd);` and the command: the
+            // oracle's client writes a command only when it fits, and one that does not is never
+            // sent.
+            let msg = Msg::of(CLC_STRINGCMD).string(text);
+            let message = &mut link.client.message;
+            if message.len().saturating_add(msg.len()) <= message.max() {
+                let _written = message.write(msg.bytes());
+            }
             // QW-11.1: the oracle's client counts its moves from its first `soundlist`.
             let words = tokenize(text);
             if words.argv.first().map(Vec::as_slice) == Some(b"soundlist")
@@ -268,13 +279,11 @@ impl World {
         };
         let (cmds, sequence) = link.send_cmd(cmd);
         let message = MoveMessage::write(cmds, sequence);
-        let Some(packet) = link.client.transmit(message.len(), realtime) else {
+        let Some(packet) = link.client.transmit(message.bytes(), realtime) else {
             return Ok(());
         };
-        let read = link.netchan.process(&packet);
-        // `seq_hash = cl->netchan.incoming_sequence;`
-        let seq_hash = link.netchan.incoming_sequence;
-        if read {
+        let payload = link.netchan.process(&packet).map(<[u8]>::to_vec);
+        if payload.is_some() {
             link.send_message = true;
         }
         let zombie = matches!(
@@ -284,46 +293,137 @@ impl World {
         if let Some(state) = slot.quake_world_mut() {
             state.movemessages = moves;
         }
-        if !read || zombie {
+        let Some(payload) = payload.filter(|_| !zombie) else {
             return Ok(());
-        }
+        };
         if let Some(link) = slot.link_mut() {
             link.read_packet(realtime, sv_time);
         }
         self.sync_ping(id);
-        let commands = packet.reliable.map_or_default(|r| r.commands);
-        for text in commands {
-            self.execute_user_command(progs, id, &text)?;
-        }
-        // The move, when it fitted in the packet.
-        if packet.unreliable == 0 {
-            return Ok(());
-        }
-        let Some(read) = message.read(seq_hash) else {
+        self.execute_client_message(progs, id, &payload)
+    }
+
+    /// `SV_ExecuteClientMessage`'s loop (QW-11.5, QW-13.1) over the messages of client `id`'s
+    /// packet: a read past the end drops the client before the next, and so does a byte that
+    /// is no message; `clc_nop`, `clc_delta`'s frame, one `clc_move`, run once the client has
+    /// spawned and its check byte matches, a second ending the packet, `clc_stringcmd`'s user
+    /// command, `clc_tmove`'s position for a spectator, and `clc_upload`'s refusal.
+    fn execute_client_message(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        payload: &[u8],
+    ) -> Result<(), WorldError> {
+        // `seq_hash = cl->netchan.incoming_sequence;`
+        let Some((seq_hash, net_drop)) = self
+            .link_mut(id)
+            .map(|link| (link.netchan.incoming_sequence, link.netchan.drop))
+        else {
             return Ok(());
         };
-        if !self.is_spawned(id) {
-            return Ok(());
+        let mut reader = ClientReader::new(payload);
+        let mut move_issued = false;
+        loop {
+            if reader.badread() {
+                return self.drop_bad_message(progs, id, b"SV_ReadClientMessage: badread\n");
+            }
+            let Some(c) = reader.byte() else {
+                return Ok(());
+            };
+            match c {
+                CLC_NOP => {}
+                CLC_DELTA => {
+                    let sequence = reader.byte();
+                    if let Some(link) = self.link_mut(id) {
+                        link.delta_sequence = sequence;
+                    }
+                }
+                CLC_MOVE => {
+                    // "someone is trying to cheat..."
+                    if core::mem::replace(&mut move_issued, true) {
+                        return Ok(());
+                    }
+                    let read = ClientMove::read(&mut reader, seq_hash);
+                    if let Some(state) = self.quake_world_client_mut(id) {
+                        state.lossage = read.lossage;
+                    }
+                    if !self.is_spawned(id) {
+                        continue;
+                    }
+                    let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+                    // "if the checksum fails, ignore the rest of the packet"
+                    if read.calculated != read.checksum {
+                        return call
+                            .failed_command_checksum(id, seq_hash, read)
+                            .map_err(WorldError::Frame);
+                    }
+                    call.client_move(id, read.cmds, net_drop)
+                        .map_err(WorldError::Frame)?;
+                    let [_, _, newcmd] = read.cmds;
+                    // `cl->lastcmd = newcmd; cl->lastcmd.buttons = 0;`
+                    if let Some(state) = self.quake_world_client_mut(id) {
+                        state.lastcmd = MoveCmd {
+                            buttons: 0,
+                            ..newcmd
+                        };
+                    }
+                }
+                CLC_STRINGCMD => {
+                    let text = reader.string();
+                    self.execute_user_command(progs, id, &text)?;
+                }
+                CLC_TMOVE => {
+                    let origin = [reader.coord(), reader.coord(), reader.coord()];
+                    // "only allowed by spectators"
+                    if self.is_spectator(id) {
+                        let ent = id.edict();
+                        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+                        call.set_vector(ent, "origin", origin);
+                        call.link(ent, false).map_err(WorldError::Frame)?;
+                    }
+                }
+                CLC_UPLOAD => self.next_upload(progs, id, &mut reader)?,
+                _ => {
+                    return self.drop_bad_message(
+                        progs,
+                        id,
+                        b"SV_ReadClientMessage: unknown command char\n",
+                    );
+                }
+            }
         }
-        let [_, _, cmd] = read.cmds;
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        // "if the checksum fails, ignore the rest of the packet"
-        if read.calculated != read.checksum {
-            return call
-                .failed_command_checksum(id, seq_hash, read)
-                .map_err(WorldError::Frame);
-        }
-        call.client_move(id, cmd).map_err(WorldError::Frame)?;
-        // `cl->lastcmd = newcmd; cl->lastcmd.buttons = 0;`
-        if let Some(state) = self
-            .builtins
-            .messages
-            .clients
-            .get_mut(id)
-            .and_then(ClientSlot::quake_world_mut)
-        {
-            state.lastcmd = MoveCmd { buttons: 0, ..cmd };
-        }
+    }
+
+    /// `Con_Printf (text); SV_DropClient (cl);` for a client message the server cannot read.
+    fn drop_bad_message(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        text: &[u8],
+    ) -> Result<(), WorldError> {
+        self.signon_reply(progs, |call| call.con_printf(text))?;
+        self.drop_quakeworld(progs, id)
+    }
+
+    /// `SV_NextUpload` (QW-13.10) with no upload asked for, `if (!*host_client->uploadfn)`,
+    /// which only the server console's `snap` asks and the simulation has none:
+    /// `"Upload denied\n"`, `stopul` stuffed, and the rest of the upload passed over.
+    fn next_upload(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        reader: &mut ClientReader<'_>,
+    ) -> Result<(), WorldError> {
+        self.signon_reply(progs, |call| {
+            call.client_print(id, PRINT_HIGH, b"Upload denied\n")?;
+            let msg = Msg::of(SVC_STUFFTEXT).string(b"stopul");
+            call.reliable_block(id, STOPUL_BYTES, msg.bytes())
+        })?;
+        // "suck out rest of packet": `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount
+        // += size;`
+        let size = reader.short();
+        let _percent = reader.byte();
+        reader.skip(usize::try_from(size).unwrap_or(0));
         Ok(())
     }
 

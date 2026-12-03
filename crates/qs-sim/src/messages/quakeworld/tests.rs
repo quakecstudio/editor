@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{Baseline, EntityState, Vis};
+use super::{Baseline, EntityState, Send, Vis};
+use crate::clients::connection::Msg;
 use crate::fixtures::{CONTENTS_EMPTY, CONTENTS_SOLID};
 use crate::pmove::MoveCmd;
 
@@ -50,29 +51,45 @@ fn a_client_in_leaf_zero_reads_the_byte_before_the_row() {
     assert!(!leaf_zero.sees(&[0xff], None, point));
 }
 
-// spec QW-13.6: a command from `nullcmd` is its bits and `msec`, two bytes for each angle and
-// move not 0 and one for buttons and impulse
+/// `cmd`'s delta from `nullcmd`.
+fn cmd_bytes(cmd: MoveCmd) -> Vec<u8> {
+    let mut buf = Vec::new();
+    cmd.write_delta(&MoveCmd::default(), &mut buf);
+    buf
+}
+
+// spec QW-13.6: another player's last command is sent from `nullcmd`
+// spec QW-11.5: a command from `nullcmd` is its bits, each angle that differs in 16 bits, each
+// move a short, the buttons and impulse a byte, then `msec`
 #[test]
 fn a_command_writes_what_differs_from_nothing() {
-    assert_eq!(MoveCmd::default().delta_bytes(), 2);
+    assert_eq!(cmd_bytes(MoveCmd::default()), [0, 0]);
     let cmd = MoveCmd {
         msec: 13,
         angles: [0.0, 90.0, 0.0],
         moves: [200, 0, -4],
         ..MoveCmd::default()
     };
-    assert_eq!(cmd.delta_bytes(), 2 + 2 + 2 + 2);
+    // CM_ANGLE2 | CM_FORWARD | CM_UP, 90 degrees as 16384, 200, -4, then msec.
+    assert_eq!(cmd_bytes(cmd), [0x94, 0x00, 0x40, 200, 0, 0xfc, 0xff, 13]);
     let buttons = MoveCmd {
         buttons: 1,
         impulse: 9,
         ..MoveCmd::default()
     };
-    assert_eq!(buttons.delta_bytes(), 2 + 1 + 1);
+    assert_eq!(cmd_bytes(buttons), [0x60, 1, 9, 0]);
 }
 
-// spec QW-13.6: an entity's delta from its baseline is 2 bytes, a byte of low bits when angle 1
-// or 3, the model, colormap, skin or effects differs, a byte for each of those and the frame,
-// 2 for each axis more than 0.1 away and 1 for each angle that differs
+/// Edict 40's delta from `base`, forced as a new entity's is.
+fn delta(to: EntityState, base: &Baseline) -> Vec<u8> {
+    to.write_delta(&EntityState::of_baseline(40, base), Send::Always)
+        .map_or_default(Msg::into_bytes)
+}
+
+// spec QW-13.14: an entity's delta is its number with the high bits, a byte of low bits when
+// angle 1 or 3, the model, colormap, skin or effects differs, then the model, frame, colormap,
+// skin and effects that differ, then each axis's coordinate more than 0.1 away and angle that
+// differs; nothing when none does and the write is not forced
 #[test]
 fn a_delta_writes_what_moved_from_the_baseline() {
     let base = Baseline {
@@ -81,51 +98,74 @@ fn a_delta_writes_what_moved_from_the_baseline() {
         ..Baseline::default()
     };
     let same = EntityState {
+        number: 40,
         origin: base.origin,
         modelindex: 5,
         ..EntityState::default()
     };
-    assert_eq!(same.delta_bytes(&base), 2);
+    assert_eq!(delta(same, &base), [40, 0]);
+    assert_eq!(
+        same.write_delta(&EntityState::of_baseline(40, &base), Send::IfChanged),
+        None
+    );
     let near = EntityState {
         origin: [1.0625, 2.0, 2.9375],
         ..same
     };
-    assert_eq!(near.delta_bytes(&base), 2, "less than 0.1 away is not sent");
+    assert_eq!(
+        delta(near, &base),
+        [40, 0],
+        "less than 0.1 away is not sent"
+    );
     let moved = EntityState {
         origin: [1.125, 2.0, 3.0],
         ..same
     };
-    assert_eq!(moved.delta_bytes(&base), 4);
+    // U_ORIGIN1, then 1.125 in eighths.
+    assert_eq!(delta(moved, &base), [40, 0x02, 9, 0]);
     let turned = EntityState {
         angles: [0.0, 45.0, 0.0],
         frame: 3,
         ..same
     };
-    assert_eq!(
-        turned.delta_bytes(&base),
-        2 + 1 + 1,
-        "angle 2 and the frame are high bits"
-    );
-    for low in [
-        EntityState {
-            angles: [45.0, 0.0, 0.0],
-            ..same
-        },
-        EntityState {
-            angles: [0.0, 0.0, 45.0],
-            ..same
-        },
-        EntityState {
-            modelindex: 6,
-            ..same
-        },
-        EntityState {
-            colormap: 1,
-            ..same
-        },
-        EntityState { skin: 1, ..same },
-        EntityState { effects: 1, ..same },
+    // U_ANGLE2 | U_FRAME are high bits: the frame, then 45 degrees as 32.
+    assert_eq!(delta(turned, &base), [40, 0x30, 3, 32]);
+    for (low, bits, value) in [
+        (
+            EntityState {
+                angles: [45.0, 0.0, 0.0],
+                ..same
+            },
+            0x01,
+            32,
+        ),
+        (
+            EntityState {
+                angles: [0.0, 0.0, 45.0],
+                ..same
+            },
+            0x02,
+            32,
+        ),
+        (
+            EntityState {
+                modelindex: 6,
+                ..same
+            },
+            0x04,
+            6,
+        ),
+        (
+            EntityState {
+                colormap: 1,
+                ..same
+            },
+            0x08,
+            1,
+        ),
+        (EntityState { skin: 2, ..same }, 0x10, 2),
+        (EntityState { effects: 4, ..same }, 0x20, 4),
     ] {
-        assert_eq!(low.delta_bytes(&base), 2 + 1 + 1, "{low:?}");
+        assert_eq!(delta(low, &base), [40, 0x80, bits, value], "{low:?}");
     }
 }

@@ -35,7 +35,7 @@ const SNAP_LENGTH: f64 = 1.0 / 64.0;
 const SOLID_BSP: f32 = 4.0;
 
 /// QuakeWorld's server state the physics read: its clocks and the level's movement settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct QuakeWorldServer {
     /// `realtime`, the time the server has run, which `SV_Frame` advances unless paused (QW-5.1).
     pub(crate) realtime: f64,
@@ -62,6 +62,9 @@ pub(crate) struct QuakeWorldServer {
     pub(crate) model_checks: ModelChecks,
     /// `sv.worldmodel->checksum` and `checksum2`, the map's (QW-7.5).
     pub(crate) map_checksums: MapChecksums,
+    /// `SVC_DirectConnect`'s `static int userid`, counted up for each connect that gets past
+    /// the passwords, which no level clears (QW-13.5).
+    pub(crate) userid: i32,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).
@@ -131,8 +134,8 @@ impl SimCall<'_, '_, '_> {
     /// QuakeWorld's `SV_Physics` (QW-5.2, QW-5.3): nothing until `sv_mintic` has passed since
     /// the last run, then `StartFrame` and every edict but the clients', in order.
     pub(crate) fn physics_quakeworld(&mut self) -> Result<(), RunError> {
-        let server = self.sim.quakeworld;
-        let mut frametime = server.realtime - server.old_time;
+        let realtime = self.sim.quakeworld.realtime;
+        let mut frametime = realtime - self.sim.quakeworld.old_time;
         if frametime < f64::from(self.setting(Setting::MinTic)) {
             return Ok(());
         }
@@ -140,7 +143,7 @@ impl SimCall<'_, '_, '_> {
         if frametime > maxtic {
             frametime = maxtic;
         }
-        self.sim.quakeworld.old_time = server.realtime;
+        self.sim.quakeworld.old_time = realtime;
         self.set_global("frametime", Slot::from_f32(double_to_float(frametime)));
         self.prog_start_frame()?;
         let mut n = 0;
