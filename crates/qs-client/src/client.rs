@@ -48,7 +48,6 @@ use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, Scen
 use crate::view::{
     AXES, Contents, FULL_TURN, Footing, HALF_TURN, Refdef, ViewInput, ViewSettings, ViewState,
 };
-use qs_sim::GameKind;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -56,6 +55,7 @@ use qs_sim::protocol::{
     SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
     U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
+use qs_sim::{GameKind, Words, next_line, tokenize};
 
 /// `IT_INVISIBILITY`, which hides the view model (REND-4.11).
 const IT_INVISIBILITY: i32 = 524_288;
@@ -1431,11 +1431,13 @@ impl Client {
     ) -> Result<(), ParseError> {
         self.onground = Footing::InAir;
         let mut r = Reader::new(bytes).with_protocol(self.protocol);
+        let mut stuffed = Vec::new();
         loop {
             if r.bad() {
                 return Err(ParseError::BadMessage);
             }
             if r.done() {
+                self.run_stuffed_text(&stuffed, events);
                 return Ok(());
             }
             let cmd = r.byte();
@@ -1467,12 +1469,15 @@ impl Client {
                     r.set_protocol(self.protocol);
                 }
                 SVC_DISCONNECT => {
+                    self.run_stuffed_text(&stuffed, events);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
                 SVC_PRINT => events.push(Event::Print(r.string())),
                 SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
-                SVC_STUFFTEXT => events.push(Event::StuffText(r.string())),
+                // `Cbuf_AddText (MSG_ReadString ());`: the message's stuffed text runs as one
+                // buffer once it is read, so a command stuffed in pieces runs whole (CLIENT-1.8).
+                SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => {
                     let armor = r.byte();
                     let blood = r.byte();
@@ -1637,6 +1642,33 @@ impl Client {
                     events.push(Event::LocalSound(sound));
                 }
                 other => return Err(ParseError::Illegible(other)),
+            }
+        }
+    }
+
+    /// `Cbuf_AddText` of the text a message stuffed, run as `Cbuf_Execute` runs it (CLIENT-1.8):
+    /// each line given to [`Self::run_stuffed_line`].
+    fn run_stuffed_text(&mut self, text: &[u8], events: &mut Vec<Event>) {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let (line, next) = next_line(rest);
+            rest = next;
+            self.run_stuffed_line(line, &tokenize(line), events);
+        }
+    }
+
+    /// One line of stuffed text, of `words`, that no QuakeWorld command of the client's runs
+    /// (QW-14.2): `bf`, the client's `V_BonusFlash_f`, flashes the view (VIEW-4.2); any other
+    /// command goes to the host as the local player's stuffed text, for its console (CLIENT-1.8,
+    /// QW-15.10). A line with no word runs nothing.
+    fn run_stuffed_line(&mut self, line: &[u8], words: &Words, events: &mut Vec<Event>) {
+        match words.argv.first().map(Vec::as_slice) {
+            None => {}
+            Some(b"bf") => self.view.bonus_flash(),
+            Some(_) => {
+                let mut line = line.to_vec();
+                line.push(b'\n');
+                events.push(Event::StuffText(line));
             }
         }
     }

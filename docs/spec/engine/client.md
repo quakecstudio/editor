@@ -84,6 +84,17 @@ eighth of a unit and angles to 1.40625 degrees.
   `\35`, 35 of `\36`, `\37` and two line feeds, then the level name after the colour byte 2
   and a line feed ("`Con_Printf ("%c%s\n", 2, str);`"), so the console shows the level's name
   in the other colour below a rule.
+- **CLIENT-1.8** `svc_stufftext` adds its string to the command buffer, `case svc_stufftext:
+  Cbuf_AddText (MSG_ReadString ());` (`CL_ParseServerMessage`), which `Host_Frame` runs with
+  `Cbuf_Execute ();` at the start of the next frame, before the server's: the strings of one
+  message run as one text, so a command stuffed in pieces, `stuffcmd (self, "color ");
+  stuffcmd (self, st); stuffcmd (self, "\n");`, runs whole, and a `;` separates commands as in
+  any console line. The client runs its own commands: `bf`, `Cmd_AddCommand ("bf",
+  V_BonusFlash_f);` (`view.c`), flashes the view (VIEW-4.2). Every other command goes to the
+  local player's own console, the host's for the first player (NET-7.12), and runs there at the
+  start of the next frame, as QuakeWorld's do (QW-15.10); a command the console does not know
+  prints `Unknown command`, as id's `Cmd_ExecuteString` does. Team Fortress 2.82 sets a player's
+  colours with `color` this way and kicks a player whose `team` does not follow.
 
 ### Constants
 

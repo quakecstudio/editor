@@ -1247,12 +1247,7 @@ impl Client {
                         events.push(Event::ServerCommand(b"new".to_vec()));
                     }
                 }
-                b"bf" => self.view.bonus_flash(),
-                _ => {
-                    let mut line = line.to_vec();
-                    line.push(b'\n');
-                    events.push(Event::StuffText(line));
-                }
+                _ => self.run_stuffed_line(line, &words, events),
             }
         }
     }

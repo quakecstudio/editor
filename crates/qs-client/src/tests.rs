@@ -458,8 +458,71 @@ fn quakespasm_limits_are_the_default() {
     assert_eq!(ClientLimits::WINQUAKE.dlights, CLIENT_MAX_DLIGHTS);
 }
 
+/// A message of `svc_stufftext` strings, then, when `disconnect`, `svc_disconnect`.
+fn stuffed(strings: &[&[u8]], disconnect: bool) -> Vec<u8> {
+    let mut m = msg();
+    for s in strings {
+        m.write_byte(9);
+        m.write_string(s);
+    }
+    if disconnect {
+        m.write_byte(2);
+    }
+    m.take()
+}
+
+/// The stuffed text among `events`.
+fn stuffed_text(events: &[Event]) -> Vec<Vec<u8>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::StuffText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// spec CLIENT-1.8: the strings one message stuffs run as one text, so a command stuffed in
+// pieces is one line; each line, `;`-separated commands among them, goes on, and a line with no
+// word goes nowhere
+#[test]
+fn stuffed_pieces_run_as_one_text() {
+    let mut client = connected();
+    let message = stuffed(
+        &[b"color ", b"13", b"\n", b"\n", b"alias a b; echo x\n"],
+        false,
+    );
+    let events = frame(&mut client, 0.1, &[message]);
+    assert_eq!(
+        stuffed_text(&events),
+        [
+            b"color 13\n".to_vec(),
+            b"alias a b\n".to_vec(),
+            b" echo x\n".to_vec()
+        ]
+    );
+    let events = frame(&mut client, 0.1, &[stuffed(&[], false)]);
+    assert!(stuffed_text(&events).is_empty());
+}
+
+// spec CLIENT-1.8: `bf` is the client's own command, which flashes the view (VIEW-4.2) and is
+// not handed on; the text a message stuffed before `svc_disconnect` still runs
+#[test]
+fn the_client_runs_its_own_bonus_flash() {
+    let mut client = connected();
+    assert_eq!(client.scene().blend[3], 0.0, "no shift before");
+    let events = frame(
+        &mut client,
+        0.0,
+        &[stuffed(&[b"bf\n", b"impulse 1\n"], true)],
+    );
+    assert_eq!(stuffed_text(&events), [b"impulse 1\n".to_vec()]);
+    assert_eq!(events.last(), Some(&Event::Disconnect));
+    assert!(client.scene().blend[3] > 0.0, "the bonus flash shows");
+}
+
 // spec CLIENT-1.4: each command of a server message; an unknown one and a short one are
-// errors
+// errors; stuffed text is handed on once the message is read (CLIENT-1.8)
 // spec CLIENT-4.2: a static sound's origin, index, volume and attenuation go to the mixer
 #[test]
 fn every_command_is_read() {
@@ -519,7 +582,6 @@ fn every_command_is_read() {
         [
             Event::Print(b"printed".to_vec()),
             Event::CenterPrint(b"centred".to_vec()),
-            Event::StuffText(b"cmd\n".to_vec()),
             Event::StopSound {
                 entity: SoundEntity::new(5),
                 channel: 2
@@ -536,6 +598,7 @@ fn every_command_is_read() {
                 loop_track: 5
             },
             Event::SellScreen,
+            Event::StuffText(b"cmd\n".to_vec()),
         ]
     );
     assert_eq!(client.viewangles(), [9.84375, 19.6875, 29.53125]);

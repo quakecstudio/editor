@@ -2438,3 +2438,34 @@ fn a_deathmatch_with_three_bots_spawns_the_player_and_the_bots() {
     game.frame(1.0 / 72.0);
     assert_eq!(game.bots.skill(slot(1)), Some(qs_sim::BotSkill::Hard));
 }
+
+// spec CLIENT-1.8: in Quake, as in QuakeWorld, the text the server stuffed into a local client
+// runs in that player's console at the next frame: the host's for the first player, its own for
+// another, so a command each forwards is sent from its own slot
+#[test]
+fn stuffed_text_runs_in_each_local_players_console() {
+    let mut game = game_with_room_for_bots();
+    let player = game.join_local_player(2).unwrap().unwrap();
+    game.frame(1.0 / 72.0);
+    Loopback::FIRST.answer(
+        game.world_mut(),
+        &[
+            qs_client::Event::StuffText(b"name ".to_vec()),
+            qs_client::Event::StuffText(b"stuffed\n".to_vec()),
+        ],
+    );
+    player.loopback.answer(
+        game.world_mut(),
+        &[qs_client::Event::StuffText(b"name second\n".to_vec())],
+    );
+    game.frame(1.0 / 72.0);
+    game.frame(1.0 / 72.0);
+    assert_eq!(
+        game.world().client_name(Loopback::FIRST.id()),
+        Some(b"stuffed".to_vec())
+    );
+    assert_eq!(
+        game.world().client_name(player.loopback.id()),
+        Some(b"second".to_vec())
+    );
+}
