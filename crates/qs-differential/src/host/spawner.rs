@@ -104,9 +104,9 @@ impl SpawnHost for Spawner<'_, '_, '_> {
             .map_or(0.0, |var| self.host.field(edict.index(), var.slot).as_f32())
     }
 
-    /// The differential's host is WinQuake's (QW-3.4).
+    /// The loaded progs' game (QW-3.4, DIFF-12.31).
     fn game(&self) -> Game {
-        Game::Quake
+        self.host.machine.edicts().layout().game()
     }
 
     fn spawn(&mut self, edict: EdictNumber, function: i32) -> Result<(), qc_vm::RunError> {

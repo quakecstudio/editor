@@ -11,10 +11,11 @@
 
 use qs_sim::protocol::quakeworld::{
     PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_WEAPONFRAME,
-    PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_MODELLIST, SVC_NAILS,
-    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
-    SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
-    TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_COLORMAP, U_MOREBITS, U_ORIGIN1, U_REMOVE,
+    PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_DISCONNECT,
+    SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO,
+    SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO,
+    TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_COLORMAP, U_MOREBITS, U_ORIGIN1,
+    U_REMOVE,
 };
 
 use super::{QuakeWorld, Role, Stage};
@@ -260,6 +261,48 @@ fn the_lists_come_in_parts_and_end_in_prespawn() {
         ]
     );
     assert_eq!(client.entities()[0].model, 1);
+}
+
+// spec QW-15.10: the stuffed strings of one packet run as one text once it is read, so a
+// command stuffed in pieces runs whole; a packet's unfinished last line still runs
+#[test]
+fn a_packets_stuffed_text_runs_as_one() {
+    let mut client = signed_on();
+    let packet = Msg::default()
+        .byte(SVC_STUFFTEXT)
+        .string("color ")
+        .byte(SVC_STUFFTEXT)
+        .string("13")
+        .byte(SVC_STUFFTEXT)
+        .string("\ncmd say")
+        .byte(SVC_STUFFTEXT)
+        .string(" hi\nskin");
+    let events = read(&mut client, 0.0, packet).unwrap();
+    let stuffed: Vec<&[u8]> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::StuffText(text) => Some(text.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stuffed, [&b"color 13\n"[..], b"skin\n"]);
+    assert_eq!(commands(&events), ["say hi"]);
+}
+
+// spec QW-15.10: text stuffed before a disconnect in the same packet still runs, before the
+// disconnect, as `Host_EndGame` leaves `Cbuf_AddText`'s buffer to run
+#[test]
+fn stuffed_text_before_a_disconnect_runs() {
+    let mut client = signed_on();
+    let packet = Msg::default()
+        .byte(SVC_STUFFTEXT)
+        .string("color 13\n")
+        .byte(SVC_DISCONNECT);
+    let events = read(&mut client, 0.0, packet).unwrap();
+    assert_eq!(
+        events.get(events.len().saturating_sub(2)..),
+        Some(&[Event::StuffText(b"color 13\n".to_vec()), Event::Disconnect][..])
+    );
 }
 
 // spec QW-14.2: a stuffed `cmd` line goes to the server without its first word, a full

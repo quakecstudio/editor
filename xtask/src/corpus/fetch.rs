@@ -8,7 +8,12 @@
 //! the codebase's `path` are read from it, and every pinned checksum under that path must match
 //! before anything is written to `<cache>/codebase/<id>/`; so from Quake-Tools only
 //! `qcc/v101qc/` becomes corpus, and id's compiler and engine sources stay with the oracles
-//! build. A codebase with a `project` gets that file of this repository as its `quakec.toml`.
+//! build. A codebase with a `project` gets the files of that directory of this repository, its
+//! `quakec.toml` among them.
+//! A codebase with an `archive` is read from that zip of its source instead: the zip alone is
+//! downloaded, kept as `<source>-<commit>-<zip path>` with `_` for `/`, and checked against its
+//! pinned SHA-256 and each pinned member, `<zip>!<member>`, against its own before its files
+//! under `path` are written.
 //! A tree writes each of its codebases to its directory under `<cache>/tree/<id>/`. A map is one
 //! pinned file, kept as `<cache>/map/<id>.map` and checked against its SHA-256. Anything already
 //! in the cache with the right content is not downloaded again, so a second run works offline.
@@ -16,13 +21,15 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
+
+use qs_vfs::zip::Zip;
 
 use super::archive::read_tar_gz;
 use super::manifest::{Entry, Manifest, Source};
 use super::safe_member;
-use super::verify::{archive_scope, archive_url, raw_url};
+use super::verify::{archive_scope, archive_url, raw_url, zip_member};
 use crate::download::Net;
 use crate::oracles::sha256::hex_digest;
 
@@ -91,6 +98,9 @@ pub(crate) fn codebase_files(
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let (e, src) = usable(m, "codebase", id)?;
     let base = base_dir(e);
+    if let Some(zip) = e.archive.as_deref() {
+        return zip_codebase(src, zip, &base, dest, net).map_err(|x| format!("codebase {id}: {x}"));
+    }
     let scope = archive_scope(&src.url, &base);
     let name = if scope.is_empty() {
         format!("{}-{}.tar.gz", src.id, src.commit)
@@ -172,6 +182,81 @@ fn read_codebase(
         .collect())
 }
 
+/// The files under `base` of the zip at `zip` in source `src`, by path relative to `base`: the
+/// zip is downloaded unless the cache has it, and checked against its pinned SHA-256, and each
+/// of its members pinned as `<zip>!<member>` against its own.
+fn zip_codebase(
+    src: &Source,
+    zip: &str,
+    base: &str,
+    dest: &Path,
+    net: &dyn Net,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let want = src
+        .checksums
+        .get(zip)
+        .ok_or_else(|| format!("{zip} has no pinned checksum in source {}", src.id))?;
+    let name = format!("{}-{}-{}", src.id, src.commit, zip.replace('/', "_"));
+    let cached = dest.join("downloads").join(name);
+    let bytes = match fs::read(&cached) {
+        Ok(bytes) if hex_digest(&bytes) == *want => bytes,
+        _ => {
+            let url = raw_url(&src.url, &src.commit, zip)?;
+            let bytes = net
+                .get(&url)
+                .map_err(|x| format!("download of {url} failed: {x}"))?;
+            let got = hex_digest(&bytes);
+            if got != *want {
+                return Err(format!("{url}: sha256 {got}, manifest says {want}"));
+            }
+            write_file(&cached, &bytes)?;
+            bytes
+        }
+    };
+    read_zip_codebase(src, zip, bytes, base)
+}
+
+/// The files under `base` of the zip `bytes`, the source's `zip`, once every member the source
+/// pins in it matches.
+fn read_zip_codebase(
+    src: &Source,
+    zip: &str,
+    bytes: Vec<u8>,
+    base: &str,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut archive = Zip::open(Cursor::new(bytes)).map_err(|x| format!("{zip}: {x}"))?;
+    for (key, want) in &src.checksums {
+        let Some((_, member)) = zip_member(key).filter(|(of, _)| *of == zip) else {
+            continue;
+        };
+        let data = archive
+            .read(member)
+            .map_err(|x| format!("{zip}: {member}: {x}"))?
+            .ok_or_else(|| format!("{zip}: no member {member}"))?;
+        let got = hex_digest(&data);
+        if got != *want {
+            return Err(format!(
+                "{}:{key}: sha256 {got}, manifest says {want}",
+                src.id
+            ));
+        }
+    }
+    let names: Vec<String> = archive
+        .names()
+        .filter(|name| name.starts_with(base) && !name.ends_with('/'))
+        .map(str::to_owned)
+        .collect();
+    let mut files = BTreeMap::new();
+    for name in names {
+        let data = archive
+            .read(&name)
+            .map_err(|x| format!("{zip}: {name}: {x}"))?
+            .ok_or_else(|| format!("{zip}: no member {name}"))?;
+        files.insert(name.get(base.len()..).unwrap_or_default().to_owned(), data);
+    }
+    Ok(files)
+}
+
 /// Writes every file of codebase `id` to `<dest>/codebase/<id>/`; returns the directory and
 /// the number of files.
 pub(crate) fn write_codebase(
@@ -186,9 +271,9 @@ pub(crate) fn write_codebase(
     Ok((dir, count))
 }
 
-/// Every file of codebase `id`, its `project` file as `quakec.toml` included, by path relative
-/// to its directory. Every member is checked before any is written, so a refused archive
-/// writes nothing.
+/// Every file of codebase `id`, the files of its `project` directory included, by path
+/// relative to its directory. Every member is checked before any is written, so a refused
+/// archive writes nothing.
 fn checked_files(
     m: &Manifest,
     id: &str,
@@ -202,10 +287,28 @@ fn checked_files(
         ));
     }
     if let Some(project) = m.entry(id).and_then(|(_, e)| e.project.as_deref()) {
-        let path = m.dir.join(project);
-        let data =
-            fs::read(&path).map_err(|e| format!("codebase {id}: {}: {e}", path.display()))?;
-        files.insert("quakec.toml".to_owned(), data);
+        let dir = m.dir.join(project);
+        let read = |x: std::io::Error| format!("codebase {id}: {}: {x}", dir.display());
+        let mut found = false;
+        for entry in fs::read_dir(&dir).map_err(read)? {
+            let path = entry.map_err(read)?.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !path.is_file() {
+                continue;
+            }
+            found |= name == "quakec.toml";
+            let data =
+                fs::read(&path).map_err(|e| format!("codebase {id}: {}: {e}", path.display()))?;
+            files.insert(name.to_owned(), data);
+        }
+        if !found {
+            return Err(format!(
+                "codebase {id}: {} has no quakec.toml",
+                dir.display()
+            ));
+        }
     }
     Ok(files)
 }

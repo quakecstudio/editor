@@ -783,16 +783,30 @@ impl MockEngine {
     pub fn cvar_set(&mut self, name: &str, value: &str) -> Result<bool, FatalError> {
         let existed = self.cvars.set(name, value);
         self.sync_info_buffers();
-        if self.level == LevelState::Begun && self.cvars.is_server_info(name) {
-            let len = SVC_SERVERINFO_BYTES
-                .saturating_add(name.len())
-                .saturating_add(STRING_END)
-                .saturating_add(value.len())
-                .saturating_add(STRING_END);
-            self.append_quake_world_message(MessageDest::All, len)
-                .map_err(|overflow| overflow.fatal(len))?;
+        if self.cvars.is_server_info(name) {
+            self.send_server_info_change(name.as_bytes(), value.as_bytes())?;
         }
         Ok(existed)
+    }
+
+    /// `SV_SendServerInfoChange (key, value)` (QW-9.4, QW-15.5): once a level has begun to
+    /// spawn, `svc_serverinfo`, the key and the value to `sv.reliable_datagram`; before, nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`FatalError::QuakeWorldOverflow`] when the change does not fit the reliable datagram,
+    /// which has no `allowoverflow`.
+    pub fn send_server_info_change(&mut self, key: &[u8], value: &[u8]) -> Result<(), FatalError> {
+        if self.level != LevelState::Begun {
+            return Ok(());
+        }
+        let len = SVC_SERVERINFO_BYTES
+            .saturating_add(key.len())
+            .saturating_add(STRING_END)
+            .saturating_add(value.len())
+            .saturating_add(STRING_END);
+        self.append_quake_world_message(MessageDest::All, len)
+            .map_err(|overflow| overflow.fatal(len))
     }
 
     /// A fresh fixture for a map, before any spawn function runs (DIFF-3.2, DIFF-3.3).

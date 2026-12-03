@@ -30,7 +30,7 @@ fn manifest_error(manifest: &str) -> ManifestError {
 const ONE_MODULE: &str = "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
 
 // spec PRJ-2.1: an optional [project] table and one or more [[module]] tables
-// spec PRJ-2.8, PRJ-2.9: a module without dialect or target takes the project's, and the defaults are vanilla and quake
+// spec PRJ-2.17, PRJ-2.9: a module without dialect or target takes the project's, and the defaults are vanilla and quake
 #[test]
 fn smallest_manifest() {
     let project = open_manifest(
@@ -53,7 +53,7 @@ fn smallest_manifest() {
 }
 
 // spec PRJ-2.1: every key of [project] and [[module]] is read
-// spec PRJ-2.8, PRJ-2.9: dialect and target take each listed value, and a module's own wins
+// spec PRJ-2.17, PRJ-2.9: dialect and target take each listed value, and a module's own wins
 // spec PRJ-2.5: src, output and include_dirs resolve against the project directory
 // spec PRJ-2.6: defines are NAME or NAME=VALUE
 // spec PRJ-3.2: an explicit output is used, and the declared output is kept separately
@@ -134,7 +134,7 @@ target = "rerelease"
     assert_eq!(menu.output, Path::new("proj/build/copper/menu.dat"));
 }
 
-// spec PRJ-2.8, PRJ-2.9: vanilla, fteqcc, gmqcc and quake, quakespasm, ironwail, vkquake,
+// spec PRJ-2.17, PRJ-2.9: vanilla, fteqcc, gmqcc, preqcc and quake, quakespasm, ironwail, vkquake,
 // rerelease, fte, dp are the values
 #[test]
 fn every_dialect_and_target() {
@@ -142,6 +142,7 @@ fn every_dialect_and_target() {
         ("vanilla", Dialect::Vanilla),
         ("fteqcc", Dialect::Fteqcc),
         ("gmqcc", Dialect::Gmqcc),
+        ("preqcc", Dialect::Preqcc),
     ];
     let targets = [
         ("quake", Target::Quake),
@@ -163,7 +164,7 @@ fn every_dialect_and_target() {
     }
 }
 
-// spec PRJ-2.8: a module's dialect selects the lexer and parser dialect one for one, so the
+// spec PRJ-2.17: a module's dialect selects the lexer and parser dialect one for one, so the
 // parser and semantic model build it in the right profile (LANG-5, COMP-3).
 #[test]
 fn dialect_selects_the_lexer_dialect() {
@@ -724,4 +725,77 @@ fn faults_say_what_is_wrong() {
             .to_string()
             .contains("blank")
     );
+}
+
+// spec PRJ-5.19: fixed lists QuakeC names, kept on the module; a module without it fixes none
+#[test]
+fn fixed_names_are_read_from_a_module() {
+    let manifest = "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\n\
+        fixed = [\"QUAKE_WORLD\", \"_N1\"]\n\
+        [[module]]\nname = \"other\"\nkind = \"ssqc\"\nsrc = \"progs.src\"\n";
+    let project = open_manifest(
+        manifest,
+        &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
+    )
+    .unwrap();
+    assert_eq!(project.modules[0].fixed, ["QUAKE_WORLD", "_N1"]);
+    assert!(project.modules[1].fixed.is_empty());
+}
+
+// spec PRJ-5.19: a fixed entry that is not a QuakeC name, a NAME=VALUE among them, is an error
+#[test]
+fn a_fixed_entry_must_be_a_name() {
+    for bad in ["", "A=1", "A=", "1A", "a b", "-x"] {
+        let manifest = format!("{ONE_MODULE}fixed = [\"{bad}\"]\n");
+        let error = manifest_error(&manifest);
+        assert_eq!(
+            error,
+            ManifestError::BadFixed {
+                module: "ssqc".to_owned(),
+                entry: bad.to_owned()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("module ssqc: fixed {bad:?} is not a name")
+        );
+    }
+}
+
+// spec PRJ-2.17: preqcc is read as the FTEQCC dialect is, its files opened by DOS's rules
+// (PRJ-7.4); the other dialects open them as the host does
+// spec PRJ-7.4: a preqcc module's PREPROGS.SRC names its files in any case, on every host
+#[test]
+fn preqcc_opens_its_files_by_dos_rules() {
+    assert_eq!(Dialect::Preqcc.file_rules(), crate::FileRules::Dos);
+    for dialect in [Dialect::Vanilla, Dialect::Fteqcc, Dialect::Gmqcc] {
+        assert_eq!(dialect.file_rules(), crate::FileRules::Host);
+    }
+    assert_eq!(
+        qc_lexer::Dialect::from(Dialect::Preqcc),
+        qc_lexer::Dialect::Fteqcc
+    );
+    let manifest = "[project]\ndialect = \"preqcc\"\n\
+        [[module]]\nkind = \"ssqc\"\nsrc = \"preprogs.src\"\n";
+    let files = [
+        (
+            "proj/PREPROGS.SRC",
+            "#include \"defs.qc\"\n\x1a\n#include \"x.qc\"\n",
+        ),
+        ("proj/Defs.qc", ""),
+        ("proj/x.qc", ""),
+    ];
+    let project = open_manifest(manifest, &files).unwrap();
+    let module = &project.modules[0];
+    let paths: Vec<&Path> = module
+        .graph
+        .files
+        .iter()
+        .map(|f| f.path.as_path())
+        .collect();
+    assert_eq!(
+        paths,
+        [Path::new("proj/PREPROGS.SRC"), Path::new("proj/Defs.qc")]
+    );
+    assert!(module.graph.diagnostics.is_empty());
 }

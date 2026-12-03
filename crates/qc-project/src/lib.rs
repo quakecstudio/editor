@@ -20,11 +20,12 @@ mod tests;
 #[cfg(test)]
 pub(crate) use graph::PRJ_MAX_DEPTH;
 pub use graph::{
-    Define, Diagnostic, FileGraph, Form, GraphFile, GraphIndex, PRJ_MAX_FILES, Via, build_graph,
+    Define, Diagnostic, FileGraph, Form, GraphFile, GraphIndex, ModuleRules, PRJ_MAX_FILES, Via,
+    build_graph,
 };
 pub use manifest::{Action, ActionFault, Binding, Impulse, ManifestError, Task, tasks};
 pub use qc_lexer::Code;
-pub use qc_preproc::{FsLoader, Loader, MemoryLoader, normalize};
+pub use qc_preproc::{FileRules, FsLoader, Loader, MemoryLoader, normalize};
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -44,7 +45,7 @@ pub(crate) const PRJ_MENUQC_OUTPUT: &str = "menu.dat";
 /// The directory, in the project, that build output goes in (PRJ-3.2, ADR-0008).
 pub(crate) const PRJ_BUILD_DIR: &str = "build";
 
-/// The QuakeC dialect a module is written in (PRJ-2.8).
+/// The QuakeC dialect a module is written in (PRJ-2.17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Dialect {
@@ -54,6 +55,21 @@ pub enum Dialect {
     Fteqcc,
     /// GMQCC's QuakeC.
     Gmqcc,
+    /// PreQCC, which Team Fortress 2.5 and 2.82 are built with: FTEQCC's QuakeC as `-std=preqcc`
+    /// reads it, from a `PREPROGS.SRC` (PRJ-2.17).
+    Preqcc,
+}
+
+impl Dialect {
+    /// How a module of the dialect opens and reads its files: as DOS did for PreQCC, as the
+    /// host does for the others (PRJ-7.1, PRJ-7.4).
+    #[must_use]
+    pub const fn file_rules(self) -> FileRules {
+        match self {
+            Self::Preqcc => FileRules::Dos,
+            Self::Vanilla | Self::Fteqcc | Self::Gmqcc => FileRules::Host,
+        }
+    }
 }
 
 impl From<Dialect> for qc_lexer::Dialect {
@@ -63,7 +79,7 @@ impl From<Dialect> for qc_lexer::Dialect {
     fn from(dialect: Dialect) -> Self {
         match dialect {
             Dialect::Vanilla => Self::Vanilla,
-            Dialect::Fteqcc => Self::Fteqcc,
+            Dialect::Fteqcc | Dialect::Preqcc => Self::Fteqcc,
             Dialect::Gmqcc => Self::Gmqcc,
         }
     }
@@ -168,6 +184,9 @@ pub struct Module {
     pub defines: Vec<Define>,
     /// Directories searched for included files, after the including file's own.
     pub include_dirs: Vec<PathBuf>,
+    /// Names whose value only [`Self::defines`] sets, which no `#define` or `#undef` in its
+    /// files changes (PRJ-5.19).
+    pub fixed: Vec<String>,
     /// The files it compiles, in order.
     pub graph: FileGraph,
 }
@@ -394,6 +413,10 @@ fn from_manifest<L: Loader>(
             &module.defines,
             &include_dirs,
             module_dialect.into(),
+            ModuleRules {
+                files: module_dialect.file_rules(),
+                fixed: &module.fixed,
+            },
         );
         // PRJ-2.12: a module whose source cannot be read is the manifest's problem, named by
         // the module that declares it.
@@ -412,6 +435,7 @@ fn from_manifest<L: Loader>(
             output,
             defines: module.defines,
             include_dirs,
+            fixed: module.fixed,
             graph,
         });
     }
@@ -465,7 +489,14 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
     let mut seen: Vec<PathBuf> = queue.iter().cloned().collect();
     let mut modules: Vec<Module> = Vec::new();
     while let Some(src) = queue.pop_front() {
-        let graph = build_graph(loader, &src, &[], &[], qc_lexer::Dialect::Vanilla);
+        let graph = build_graph(
+            loader,
+            &src,
+            &[],
+            &[],
+            qc_lexer::Dialect::Vanilla,
+            ModuleRules::default(),
+        );
         for registered in &graph.sourcefiles {
             if !seen.contains(registered) {
                 seen.push(registered.clone());
@@ -489,6 +520,7 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
             target: Target::Quake,
             defines: Vec::new(),
             include_dirs: Vec::new(),
+            fixed: Vec::new(),
             graph,
         });
     }

@@ -231,7 +231,7 @@ fn the_host_answers_the_projects_base() {
     assert_eq!(built_on.project_base(), None);
 }
 
-// spec PRJ-2.8: the editor's dialect reads a project with no `quakec.toml`; a project file's
+// spec PRJ-2.17: the editor's dialect reads a project with no `quakec.toml`; a project file's
 // dialect, vanilla when it names none, wins over it
 #[test]
 fn a_project_files_dialect_wins_over_the_editors() {

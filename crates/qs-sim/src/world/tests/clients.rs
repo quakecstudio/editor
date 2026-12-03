@@ -1046,3 +1046,34 @@ fn a_local_player_rejoins_its_own_slot() {
         "the first free slot is still free"
     );
 }
+
+// spec BOT-1.8: what `stuffcmd` sends a bot runs in its own console, its `color` reaching its
+// slot as another local player's does, and what the console prints goes nowhere
+#[test]
+fn a_bot_runs_what_it_is_stuffed() {
+    let mut run = players(
+        2,
+        1,
+        "stuffcmd(self, \"color \"); stuffcmd(self, \"4 9\\n\"); \
+         stuffcmd(self, \"nosuchcommand\\n\");",
+        "",
+    );
+    let bytes = run.progs.clone();
+    let progs = Progs::read(&bytes).unwrap();
+    drop(run.world.take_console_output());
+    let bot = run
+        .world
+        .add_bot(&progs, crate::BotSkill::Normal, None)
+        .unwrap()
+        .unwrap();
+    run.frames(10, FRAME).unwrap();
+    let colors = run.world.builtins.messages.clients.get(bot).unwrap().colors;
+    assert_eq!(colors, 4 * 16 + 9);
+    let printed = run.world.take_console_output();
+    assert!(
+        !printed
+            .iter()
+            .any(|line| line.starts_with(b"Unknown command")),
+        "{printed:?}"
+    );
+}

@@ -21,8 +21,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
+use qc_builtins::info::InfoTable;
 use qc_builtins::{EngineProfile, MockBuiltins, Unimplemented};
-use qc_progs::{Def, Progs};
+use qc_progs::{Def, Game, Progs, ReadOptions};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::trace::Detail;
 use qc_vm::{ErrorKind, Machine, Observer, RunError};
@@ -300,6 +301,38 @@ impl CodebaseReport {
     }
 }
 
+/// The engine the two progs run on: whose builtin rules the mock follows, the game whose
+/// definition both are read under, and for QuakeWorld the game directory its server was given
+/// (DIFF-12.31).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Engine {
+    /// Whose builtin rules the mock follows (BUILTIN-18).
+    pub profile: EngineProfile,
+    /// The game whose definition both progs are read under (QW-1.2).
+    pub game: Game,
+    /// The game directory QuakeWorld's `gamedir` command set, in the serverinfo as `*gamedir`
+    /// (QW-15.3); none by default.
+    pub gamedir: Option<String>,
+}
+
+impl From<EngineProfile> for Engine {
+    /// Quake's engine under `profile`'s rules.
+    fn from(profile: EngineProfile) -> Self {
+        Self {
+            profile,
+            ..Self::default()
+        }
+    }
+}
+
+impl Engine {
+    /// The progs of `bytes`, read under the game's definition (QW-1.2).
+    fn read<'b>(&self, bytes: &'b [u8]) -> Result<Progs<'b>, CallsError> {
+        Progs::read_with(bytes, ReadOptions::of(self.game))
+            .map_err(|e| CallsError::Refused(RunRefused::Progs(e.to_string())))
+    }
+}
+
 /// The compiler that wrote the first progs, which says how the two progs' global definitions
 /// must agree (DIFF-12.3, DIFF-12.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,14 +399,14 @@ pub fn run_codebase(
     theirs: &[u8],
     ours: &[u8],
     rounds: u32,
-    profile: EngineProfile,
+    engine: impl Into<Engine>,
     progress: &Progress<'_>,
 ) -> Result<CodebaseReport, CallsError> {
     run_scenarios(
         scenarios(codebase),
         oracle,
         (theirs, ours),
-        (rounds, profile),
+        (rounds, &engine.into()),
         Called::Every,
         progress,
     )
@@ -384,7 +417,7 @@ fn run_scenarios(
     specs: Vec<ScenarioSpec>,
     oracle: Oracle,
     (theirs, ours): (&[u8], &[u8]),
-    (rounds, profile): (u32, EngineProfile),
+    (rounds, engine): (u32, &Engine),
     called: Called<'_>,
     progress: &Progress<'_>,
 ) -> Result<CodebaseReport, CallsError> {
@@ -408,7 +441,7 @@ fn run_scenarios(
                     theirs,
                     ours,
                     (scenario, entities),
-                    (rounds, profile),
+                    (rounds, engine),
                     called,
                     &report,
                 )
@@ -452,14 +485,14 @@ pub fn run_functions(
     theirs: &[u8],
     ours: &[u8],
     rounds: u32,
-    profile: EngineProfile,
+    engine: impl Into<Engine>,
     functions: &BTreeSet<Vec<u8>>,
 ) -> Result<CodebaseReport, CallsError> {
     run_scenarios(
         scenarios(codebase),
         oracle,
         (theirs, ours),
-        (rounds, profile),
+        (rounds, &engine.into()),
         Called::Only(functions),
         &|_, _, _| {},
     )
@@ -476,10 +509,10 @@ pub fn run_functions(
 pub fn setup_functions(
     codebase: &str,
     bytes: &[u8],
-    profile: EngineProfile,
+    engine: impl Into<Engine>,
 ) -> Result<BTreeSet<Vec<u8>>, CallsError> {
-    let progs =
-        Progs::read(bytes).map_err(|e| CallsError::Refused(RunRefused::Progs(e.to_string())))?;
+    let engine = engine.into();
+    let progs = engine.read(bytes)?;
     let bodies = bodies(bytes)?;
     let mut names = BTreeSet::new();
     for spec in scenarios(codebase) {
@@ -487,7 +520,7 @@ pub fn setup_functions(
         let scenario = scenario::read(text.as_bytes(), Path::new("."))
             .map_err(|e| CallsError::Scenario(format!("{}: {e}", spec.name)))?;
         let entities = spec.entities.unwrap_or_default();
-        let executed = match World::new(&progs, &scenario, &entities, profile) {
+        let executed = match World::new(&progs, &scenario, &entities, &engine) {
             Ok(world) => world.setup_executed,
             Err(CallsError::Setup(_)) => continue,
             Err(error) => return Err(error),
@@ -551,14 +584,14 @@ pub fn run_calls(
     scenario: &Scenario,
     entities: &[u8],
     rounds: u32,
-    profile: EngineProfile,
+    engine: impl Into<Engine>,
 ) -> Result<Report, CallsError> {
     run_calls_reporting(
         oracle,
         theirs,
         ours,
         (scenario, entities),
-        (rounds, profile),
+        (rounds, &engine.into()),
         Called::Every,
         &|_, _| {},
     )
@@ -575,21 +608,20 @@ fn run_calls_reporting(
     theirs: &[u8],
     ours: &[u8],
     (scenario, entities): (&Scenario, &[u8]),
-    (rounds, profile): (u32, EngineProfile),
+    (rounds, engine): (u32, &Engine),
     called: Called<'_>,
     progress: &dyn Fn(usize, usize),
 ) -> Result<Report, CallsError> {
-    let refused = |e: qc_progs::ReadError| CallsError::Refused(RunRefused::Progs(e.to_string()));
-    let their_progs = Progs::read(theirs).map_err(refused)?;
-    let our_progs = Progs::read(ours).map_err(refused)?;
+    let their_progs = engine.read(theirs)?;
+    let our_progs = engine.read(ours)?;
     let total = u32::try_from(their_progs.statements().len())
         .unwrap_or(u32::MAX)
         .saturating_sub(1);
     // DIFF-12.20: a setup both progs end in the same error is compared as two calls are, and
     // agrees; one that only one ends, or that they end differently, stops the run.
     let (mut their_world, mut our_world) = match (
-        World::new(&their_progs, scenario, entities, profile),
-        World::new(&our_progs, scenario, entities, profile),
+        World::new(&their_progs, scenario, entities, engine),
+        World::new(&our_progs, scenario, entities, engine),
     ) {
         (Ok(theirs), Ok(ours)) => (theirs, ours),
         (Err(CallsError::Setup(a)), Err(CallsError::Setup(b))) if a == b => {
@@ -1178,12 +1210,23 @@ impl<'a, 'p, 's> World<'a, 'p, 's> {
         progs: &'a Progs<'p>,
         scenario: &'s Scenario,
         entities: &[u8],
-        profile: EngineProfile,
+        engine: &Engine,
     ) -> Result<Self, CallsError> {
+        let profile = engine.profile;
         // The setup's records are read for the statements that ran alone, and a call's are
         // never read, so no change set is found.
         let mut host = Host::new(scenario, progs, Detail::Steps).map_err(CallsError::Refused)?;
         host.builtins.engine_mut().profile = profile;
+        // DIFF-12.31: QuakeWorld's `gamedir` command, `Info_SetValueForStarKey (svs.info,
+        // "*gamedir", dir, MAX_SERVERINFO_STRING);` (QW-15.3), before the map starts.
+        if let Some(dir) = &engine.gamedir {
+            let cvars = &mut host.builtins.engine_mut().cvars;
+            let high = cvars.high_chars();
+            cvars
+                .info_mut()
+                .set_value_for_star_key(InfoTable::Server, b"*gamedir", dir.as_bytes(), high)
+                .map_err(|e| CallsError::Setup(format!("*gamedir {dir}: {e:?}")))?;
+        }
         // LIMIT-4.3: the engine's runaway count while the world is set up, so a mod's long loop
         // runs as it does there.
         host.machine.set_runaway(profile.runaway());

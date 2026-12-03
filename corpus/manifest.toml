@@ -22,6 +22,7 @@ never = ["quakec-1.06", "quoth", "id1-paks", "qbj3", "qfm"]
 # fixtures, written for its tests and carrying its SPDX line, not corpus files.
 fixture_dirs = [
   "apps/desktop/fixtures/",
+  "corpus/projects/",
   "crates/qc-syntax/src/tests/",
   "evals/",
   "oracles/maps/",
@@ -232,6 +233,20 @@ commit = "cdf6788628638b30fc5be9f739df5e547b381a03"
 [source.checksums]
 "docs/ABOUT" = "76617255730c4a5d9e41e7d5bc2490d5a759e900ff57356cf87061087d5122e5"
 "docs/COPYING" = "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+
+[[source]]
+id = "teamfortress-archive"
+url = "https://github.com/Jason2Brownlee/TeamFortressQuakeArchive"
+commit = "97307db624a2de22845bf7f84ef8f75496bc6f5a"
+[source.checksums]
+"bin/tf25src.zip" = "ddfd8fedeb9aec558537d94f401e6e442f8cb7e581867f378df4aa46529f0226"
+"bin/tf25src.zip!README.TXT" = "b9ef0e108cb3bd97b711463fa680defdb8ae6d369766da9c9d9f73bd901dfa06"
+"bin/tf282Bsrc.zip" = "b6b3de224a7721966c7ee261a81fd35e833770006bb1682af972bb81fc9e7b86"
+"bin/tf282Bsrc.zip!README.TXT" = "69556901345ff19bf5b5c0dd91fc410eaa16f881055a125ba7a29ac10f1d8b53"
+"bin/tf29qw.zip" = "85b24b677bbe3c6848949a90b06c5470dee40dab6db5f16c69472ba9d3194e4d"
+"bin/tf29qw.zip!README.TXT" = "cf64e95415afbd1705288ffead3c81541fb0f4c699c3e4d2f5c98e4e0df0a833"
+"bin/tf_29src.txt" = "50d27a4925bed90652d36a0d397d23adf9b1378bd32aff41dc9b53669fbf5ecb"
+"bin/tf_29src_alt.zip" = "43c84cbba37a022078b1aa027a78ddd58f0f95388ec2ff077e789e4cb7f481ff"
 
 # ---------------------------------------------------------------------------
 # QuakeC codebases. `kind` is "id" for id Software's code, "game" for another
@@ -474,7 +489,7 @@ path = "src"
 license = "ISC"
 use = "vendor"
 evidence = ["COPYING"]
-project = "projects/freecs/quakec.toml"
+project = "projects/freecs"
 notes = "Builds against the nuclide and freehl entries, laid out by the freecs-tree tree; game data is fetched by the user's own install scripts and is not part of the corpus. Its Makefiles give FTEQCC include directories, so its modules are opened through the quakec.toml in project, whose ../../src and ../../valve/src directories are the Nuclide tree's and Rad-Therapy's in freecs-tree."
 
 [[codebase]]
@@ -486,7 +501,7 @@ path = "src"
 license = "ISC"
 use = "vendor"
 evidence = ["COPYING", "README.md"]
-project = "projects/freehl/quakec.toml"
+project = "projects/freehl"
 notes = "The valve game FreeCS builds against (its progs.src files list files under valve/src). COPYING and the README's Source Code section: ISC. Only src/ is corpus; the repository's game data and compiled progs are not. Its Makefiles give FTEQCC include directories, so its modules are opened through the quakec.toml in project, whose ../../src directories are the Nuclide tree's in freecs-tree."
 
 [[codebase]]
@@ -531,8 +546,47 @@ path = "qcsrc"
 license = "GPL-3.0-or-later"
 use = "vendor"
 evidence = ["xonotic:COPYING", "xonotic:GPL-3"]
-project = "projects/xonotic/quakec.toml"
+project = "projects/xonotic"
 notes = "GMQCC dialect. Xonotic's COPYING covers the Team Xonotic-owned branches of its repositories, including xonotic-data master: GPL version 3 or any later version. Built with the C preprocessor, so its modules are opened through the quakec.toml in project."
+
+[[codebase]]
+id = "teamfortress-2.5"
+name = "Team Fortress 2.5"
+kind = "mod"
+source = "teamfortress-archive"
+archive = "bin/tf25src.zip"
+path = "."
+license = "LicenseRef-TeamFortress-readme"
+use = "fetch-at-test"
+evidence = ["bin/tf25src.zip!README.TXT"]
+project = "projects/teamfortress-2.5"
+notes = "Team Fortress Software's source release, read from the archive's zip. README.TXT: \"Authors may use this code for the basis of other freeware quakec code\" with credit, and the patch may be distributed unmodified; no SPDX license, so never vendored. Built with PreQCC from PREPROGS.SRC; the quakec.toml in project gives the four builds README.TXT names."
+
+[[codebase]]
+id = "teamfortress-2.82"
+name = "Team Fortress 2.82"
+kind = "mod"
+source = "teamfortress-archive"
+archive = "bin/tf282Bsrc.zip"
+path = "."
+license = "LicenseRef-TeamFortress-readme"
+use = "fetch-at-test"
+evidence = ["bin/tf282Bsrc.zip!README.TXT"]
+project = "projects/teamfortress-2.82"
+notes = "As teamfortress-2.5: README.TXT's terms, PreQCC from PREPROGS.SRC, four builds chosen by OPTIONS.QC's lines, given by the quakec.toml in project."
+
+[[codebase]]
+id = "teamfortress-2.9"
+name = "Team Fortress 2.9"
+kind = "mod"
+source = "teamfortress-archive"
+archive = "bin/tf_29src_alt.zip"
+path = "."
+license = "LicenseRef-TeamFortress-readme"
+use = "fetch-at-test"
+evidence = ["bin/tf29qw.zip!README.TXT", "bin/tf_29src.txt"]
+project = "projects/teamfortress-2.9"
+notes = "The QuakeWorld build's source with the MAKEFILE tf_29src.txt describes (\"a working Makefile for UNIX like systems that will compile the qwprogs.dat with the modern fteqcc compiler\"). The source zip has no README.TXT; the release zip tf29qw.zip carries the same terms as 2.82's. Built with the C preprocessor, so the quakec.toml in project lists the files in the MAKEFILE's order after DEFS.H."
 
 [[codebase]]
 id = "quakec-1.06"

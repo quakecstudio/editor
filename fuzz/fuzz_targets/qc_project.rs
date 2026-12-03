@@ -12,7 +12,7 @@ use std::path::Path;
 
 use libfuzzer_sys::fuzz_target;
 use qc_lexer::Dialect;
-use qc_project::{MemoryLoader, PRJ_MAX_FILES, build_graph};
+use qc_project::{MemoryLoader, ModuleRules, PRJ_MAX_FILES, build_graph};
 
 fuzz_target!(|data: &[u8]| {
     let (root, other) = match data.iter().position(|b| *b == 0) {
@@ -23,7 +23,14 @@ fuzz_target!(|data: &[u8]| {
         let mut loader = MemoryLoader::new();
         loader.insert("main.src", root);
         loader.insert("a.qc", other);
-        let graph = build_graph(&mut loader, Path::new("main.src"), &[], &[], dialect);
+        let graph = build_graph(
+            &mut loader,
+            Path::new("main.src"),
+            &[],
+            &[],
+            dialect,
+            ModuleRules::default(),
+        );
         assert!(graph.files.len() <= PRJ_MAX_FILES);
         for (i, file) in graph.files.iter().enumerate() {
             assert!(file.parent.is_none_or(|p| p.index() < i));

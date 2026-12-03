@@ -1635,6 +1635,7 @@ fn graph_input(db: &mut Db, case: &Case) -> ModuleInput {
         &[],
         &include_dirs,
         case.dialect,
+        qc_project::ModuleRules::default(),
     );
     let text_of = |path: &Path| {
         texts
@@ -2033,6 +2034,7 @@ fn graph_reads(case: &Case) -> (bool, bool) {
         &[],
         &dirs,
         case.dialect,
+        qc_project::ModuleRules::default(),
     );
     let binds = graph.files.iter().any(|file| binding.contains(&file.path));
     let errs = graph.diagnostics.iter().any(|d| d.code.is_error());

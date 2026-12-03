@@ -965,8 +965,9 @@ fn fs_loader_reads_stored_names() {
 
 // spec PRJ-7.1: a memory loader matches paths exactly, or, made case-insensitive, ignoring
 // the case of each component
-// spec PRJ-7.2: its stored name is the held spelling, and a case-sensitive loader has none
-// for a name in the wrong case
+// spec PRJ-7.2: its stored name is the held spelling, read from what it holds as the file
+// system's loader lists a directory, so a case-sensitive loader names it too for a name in the
+// wrong case it does not open
 #[test]
 fn memory_loader_case_rules() {
     use super::Loader as _;
@@ -983,7 +984,11 @@ fn memory_loader_case_rules() {
         Some("Animations.h")
     );
     assert_eq!(stored(&mut exact, "Sub").as_deref(), Some("Sub"));
-    assert_eq!(stored(&mut exact, "Sub/animations.h"), None);
+    assert_eq!(
+        stored(&mut exact, "Sub/animations.h").as_deref(),
+        Some("Animations.h")
+    );
+    assert_eq!(stored(&mut exact, "Sub/c.h"), None);
     let mut folded = MemoryLoader::case_insensitive();
     folded.insert("Sub/Animations.h", "x");
     folded.insert("Sub/b.h", "y");
@@ -1106,6 +1111,7 @@ mod fteqcc;
 mod graph;
 mod lines;
 mod load;
+mod module_rules;
 mod reviewer;
 mod spacing;
 mod text;

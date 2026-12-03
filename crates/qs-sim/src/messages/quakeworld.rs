@@ -545,7 +545,9 @@ impl SimCall<'_, '_, '_> {
     /// `SZ_GetSpace`'s fatal error.
     pub(crate) fn con_printf(&mut self, text: &[u8]) -> Result<(), RunError> {
         let text = text.get(..c_len(text)).unwrap_or_default();
+        // `Sys_Printf ("%s", msg); // also echo to debugging console`: the host's console.
         let Some(redirect) = &self.sim.quakeworld.redirect else {
+            self.sim.console_out.extend_from_slice(text);
             return Ok(());
         };
         if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {
@@ -693,6 +695,9 @@ impl SimCall<'_, '_, '_> {
                 };
                 if text == DISCONNECT {
                     return Ok(());
+                }
+                if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                    slot.stuff_bot(&text);
                 }
                 let msg = Msg::of(SVC_STUFFTEXT).string(&text);
                 self.reliable_block(id, c_len(&text).saturating_add(TEXT_EXTRA), msg.bytes())

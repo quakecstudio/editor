@@ -120,8 +120,13 @@ pub(crate) struct Entry {
     /// Precached file, and the file in the paks that stands in for it.
     #[serde(default)]
     pub(crate) stand_ins: BTreeMap<String, String>,
-    /// A codebase's `quakec.toml` in this repository, relative to the manifest's directory.
+    /// A codebase's project directory in this repository, relative to the manifest's
+    /// directory: its files, `quakec.toml` among them, are written into the codebase.
     pub(crate) project: Option<String>,
+    /// A codebase read from a zip in its source rather than from the repository's tree: the
+    /// zip's path in the repository, pinned in the source's checksums; `path` is then the
+    /// codebase's directory in the zip.
+    pub(crate) archive: Option<String>,
 }
 
 impl Entry {

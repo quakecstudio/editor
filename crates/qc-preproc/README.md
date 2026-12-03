@@ -39,7 +39,9 @@ II target turning on its keywords after them (FTEF-14.72, FTEF-20.3). FTEQCC's k
 to read each keyword with the flags in force at its token (FTEF-20.1, FTEF-20.2, FTEF-20.4). Under GMQCC an `#include` is tried beside the file that holds it first
 (PRJ-5.12), and `FTEQCC` and `__FTEQCC__` are not defined (PRJ-5.15). In the vanilla dialect
 an `#include` not beside the file that holds it is looked for in the module's include
-directories (QC-9.20). `fte_directive/graph.rs` gives the
+directories (QC-9.20). A fixed name (`Preprocessor::with_fixed`, PRJ-5.19) keeps the module's value under
+every dialect, and DOS rules (PRJ-7.4) open a name in any case and end a file at its first
+Ctrl-Z. `fte_directive/graph.rs` gives the
 project graph the same reader (`FteFileReader`, with `ModuleState` for what a module keeps from
 file to file): it runs the directives of an FTEQCC file as the preprocessor does, reads the
 code between them as the preprocessor does, a token of the lexer at a time, and says which files

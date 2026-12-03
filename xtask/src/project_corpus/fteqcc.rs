@@ -285,6 +285,7 @@ mod tests {
             &[],
             &[],
             qc_lexer::Dialect::Vanilla,
+            qc_project::ModuleRules::default(),
         );
         let module = Module {
             name: "m".to_owned(),
@@ -295,6 +296,7 @@ mod tests {
             output: PathBuf::from("/m/progs.dat"),
             defines: Vec::new(),
             include_dirs: Vec::new(),
+            fixed: Vec::new(),
             graph,
         };
         let reported = reported_entries(&module);

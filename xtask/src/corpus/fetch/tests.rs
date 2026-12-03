@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::super::archive::tests::tar_gz;
+use super::super::archive::tests::{tar_gz, zip};
 use super::super::manifest::{Entry, Manifest, Source, Tree};
 use super::{cmd_fetch, codebase_files, write_codebase, write_tree};
 use crate::download::Net;
@@ -495,27 +495,159 @@ fn a_tree_is_fetched_with_everything_and_fails_by_name() {
     assert!(!other.0.join("up").exists());
 }
 
-// A codebase's project file from this repository becomes its quakec.toml.
+// A codebase's project directory from this repository is written into it, its quakec.toml
+// and the files beside it; a directory with no quakec.toml, or none at all, is refused.
 #[test]
-fn a_project_file_is_written_as_quakec_toml() {
+fn a_project_directory_is_written_into_the_codebase() {
     let tmp = TempDir::new();
     let mut m = manifest(&hex_digest(DEFS));
     m.dir = tmp.0.join("repo");
-    fs::create_dir_all(m.dir.join("projects")).unwrap();
-    fs::write(m.dir.join("projects/rr.toml"), b"[[module]]\n").unwrap();
-    m.codebase[0].project = Some("projects/rr.toml".to_owned());
+    fs::create_dir_all(m.dir.join("projects/rr/nested")).unwrap();
+    fs::write(m.dir.join("projects/rr/quakec.toml"), b"[[module]]\n").unwrap();
+    fs::write(m.dir.join("projects/rr/list.src"), b"defs.qc\n").unwrap();
+    m.codebase[0].project = Some("projects/rr".to_owned());
     let cache = tmp.0.join("cache");
     let net = FakeNet::serving(&archive_url(), &standard_archive());
     let (dir, count) = write_codebase(&m, "rr", &cache, &net).unwrap();
-    assert_eq!(count, 4);
+    assert_eq!(count, 5);
     assert_eq!(fs::read(dir.join("quakec.toml")).unwrap(), b"[[module]]\n");
+    assert_eq!(fs::read(dir.join("list.src")).unwrap(), b"defs.qc\n");
+    assert!(!dir.join("nested").exists());
 
-    m.codebase[0].project = Some("projects/gone.toml".to_owned());
+    fs::remove_file(m.dir.join("projects/rr/quakec.toml")).unwrap();
+    let err = write_codebase(&m, "rr", &cache, &net).unwrap_err();
+    assert!(err.contains("has no quakec.toml"), "{err}");
+
+    m.codebase[0].project = Some("projects/gone".to_owned());
     let err = write_codebase(&m, "rr", &cache, &net).unwrap_err();
     assert!(
-        err.contains("codebase rr: ") && err.contains("gone.toml"),
+        err.contains("codebase rr: ") && err.contains("gone"),
         "{err}"
     );
+}
+
+/// Codebase `rr` read from `bin/rr.zip` of source `s`, whose bytes are `zip`, with its
+/// `README.TXT` member pinned to `readme`.
+fn zip_manifest(zip: &[u8], readme: &[u8]) -> Manifest {
+    let mut m = manifest(&hex_digest(DEFS));
+    let pins = &mut m.source[0].checksums;
+    pins.insert("bin/rr.zip".to_owned(), hex_digest(zip));
+    pins.insert("bin/rr.zip!README.TXT".to_owned(), hex_digest(readme));
+    m.codebase[0].archive = Some("bin/rr.zip".to_owned());
+    m.codebase[0].path = Some(".".to_owned());
+    m
+}
+
+fn zip_url() -> String {
+    format!("https://raw.githubusercontent.com/o/r/{COMMIT}/bin/rr.zip")
+}
+
+const README: &[u8] = b"You may distribute this patch";
+
+// A codebase with an archive is read from that zip alone: it is downloaded once, checked
+// against its pin and its pinned members, every file under path is written, and a second run
+// reads the cache.
+#[test]
+fn a_zip_codebase_is_read_from_its_pinned_zip() {
+    let tmp = TempDir::new();
+    let bytes = zip(
+        &[
+            ("README.TXT", README),
+            ("DEFS.QC", DEFS),
+            ("SUB/", b""),
+            ("SUB/WORLD.QC", b"void() main = {};"),
+        ],
+        true,
+    );
+    let m = zip_manifest(&bytes, README);
+    let net = FakeNet::serving(&zip_url(), &bytes);
+    let (dir, count) = write_codebase(&m, "rr", &tmp.0, &net).unwrap();
+    assert_eq!(count, 3);
+    assert_eq!(written(&dir), ["DEFS.QC", "README.TXT", "SUB/WORLD.QC"]);
+    assert_eq!(*net.requests.borrow(), [zip_url()]);
+    let cached = tmp
+        .0
+        .join("downloads")
+        .join(format!("s-{COMMIT}-bin_rr.zip"));
+    assert_eq!(fs::read(&cached).unwrap(), bytes);
+    write_codebase(&m, "rr", &tmp.0, &net).unwrap();
+    assert_eq!(net.calls(), 1);
+}
+
+// Only the files under the codebase's path are read, without that directory.
+#[test]
+fn a_zip_codebase_takes_only_its_path() {
+    let tmp = TempDir::new();
+    let bytes = zip(
+        &[
+            ("README.TXT", README),
+            ("src/DEFS.QC", DEFS),
+            ("other/X.QC", b"x"),
+        ],
+        false,
+    );
+    let mut m = zip_manifest(&bytes, README);
+    m.codebase[0].path = Some("src".to_owned());
+    let net = FakeNet::serving(&zip_url(), &bytes);
+    let files = codebase_files(&m, "rr", &tmp.0, &net).unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["DEFS.QC"]);
+}
+
+// A zip whose bytes differ from its pin, a pinned member that differs or is missing, and a zip
+// that does not open are refused before anything is written.
+#[test]
+fn a_zip_codebase_refuses_what_its_pins_do_not_match() {
+    let tmp = TempDir::new();
+    let bytes = zip(&[("README.TXT", README), ("DEFS.QC", DEFS)], false);
+
+    let mut m = zip_manifest(&bytes, README);
+    m.source[0]
+        .checksums
+        .insert("bin/rr.zip".to_owned(), "0".repeat(64));
+    let net = FakeNet::serving(&zip_url(), &bytes);
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(err.contains("bin/rr.zip: sha256 "), "{err}");
+
+    let m = zip_manifest(&bytes, b"other terms");
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(err.contains("s:bin/rr.zip!README.TXT: sha256 "), "{err}");
+
+    let bare = zip(&[("DEFS.QC", DEFS)], false);
+    let m = zip_manifest(&bare, README);
+    let net = FakeNet::serving(&zip_url(), &bare);
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(err.contains("no member README.TXT"), "{err}");
+
+    let junk = b"not a zip".to_vec();
+    let m = zip_manifest(&junk, README);
+    let net = FakeNet::serving(&zip_url(), &junk);
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(err.starts_with("codebase rr: bin/rr.zip: "), "{err}");
+
+    let mut m = zip_manifest(&bytes, README);
+    m.source[0].checksums.remove("bin/rr.zip");
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(err.contains("has no pinned checksum"), "{err}");
+
+    let m = zip_manifest(&bytes, README);
+    let err = write_codebase(&m, "rr", &tmp.0, &FakeNet::default()).unwrap_err();
+    assert!(err.contains("download of "), "{err}");
+    assert!(!tmp.0.join("codebase/rr").exists());
+}
+
+// A zip member that would land outside the codebase's directory is refused.
+#[test]
+fn a_zip_codebase_refuses_an_unsafe_member() {
+    let tmp = TempDir::new();
+    let bytes = zip(&[("README.TXT", README), ("../up.qc", b"x")], false);
+    let m = zip_manifest(&bytes, README);
+    let net = FakeNet::serving(&zip_url(), &bytes);
+    let err = write_codebase(&m, "rr", &tmp.0, &net).unwrap_err();
+    assert!(
+        err.contains("\"../up.qc\" is not a safe relative path"),
+        "{err}"
+    );
+    assert!(!tmp.0.join("up.qc").exists());
 }
 
 // From GitLab only the codebase's directory is downloaded, and cached under its own name.

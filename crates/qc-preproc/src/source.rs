@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use qc_lexer::{LineIndex, Span};
@@ -168,6 +168,84 @@ fn same_ignoring_case(a: &OsStr, b: &OsStr) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
+/// The byte that ends a file read in DOS's text mode, Ctrl-Z (PRJ-7.4).
+const DOS_EOF: u8 = 0x1a;
+
+/// How the names of a module's files find them and how much of each is read (PRJ-7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FileRules {
+    /// As the host opens a path and every byte of the file, as FTEQCC and id's `qcc` read it
+    /// (PRJ-7.1).
+    #[default]
+    Host,
+    /// As DOS, where PreQCC ran, opens and reads one: each component of a name opens the
+    /// entry whose name differs from it only in case when none has its own spelling, and a
+    /// file's text ends at its first Ctrl-Z (PRJ-7.4).
+    Dos,
+}
+
+impl FileRules {
+    /// The path of the file `path` names, and its text, read through `loader` (PRJ-7.1,
+    /// PRJ-7.4): under [`Self::Dos`] the path in the spelling its directories store.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the file being read.
+    pub fn open<L: Loader + ?Sized>(
+        self,
+        loader: &mut L,
+        path: &Path,
+    ) -> io::Result<(PathBuf, Vec<u8>)> {
+        match self {
+            Self::Host => Ok((path.to_path_buf(), loader.load(path)?)),
+            Self::Dos => {
+                let path = stored_path(loader, path);
+                let mut bytes = loader.load(&path)?;
+                if let Some(end) = bytes.iter().position(|&byte| byte == DOS_EOF) {
+                    bytes.truncate(end);
+                }
+                Ok((path, bytes))
+            }
+        }
+    }
+}
+
+/// `path` with each component spelt as the directory holding it stores it
+/// ([`Loader::stored_name`]), each one the loader cannot tell kept as written (PRJ-7.4).
+fn stored_path<L: Loader + ?Sized>(loader: &mut L, path: &Path) -> PathBuf {
+    let mut stored = PathBuf::new();
+    for component in path.components() {
+        stored.push(component);
+        let Some(name) = loader.stored_name(&stored) else {
+            continue;
+        };
+        stored.set_file_name(name);
+    }
+    stored
+}
+
+/// Of the files at `paths`, the spelling of the entry `path` names in the directory holding it
+/// ([`Loader::stored_name`]): the entries are the components, at `path`'s depth, of the paths
+/// under that directory. For a [`Loader`] that holds files by path.
+pub fn stored_among<'a>(
+    path: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Option<OsString> {
+    let name = path.file_name()?;
+    let parent: Vec<Component<'_>> = path.parent()?.components().collect();
+    let entries = paths.into_iter().filter_map(|held| {
+        let mut components = held.components();
+        let under = parent
+            .iter()
+            .all(|part| components.next().is_some_and(|c| c == *part));
+        under
+            .then(|| components.next())
+            .flatten()
+            .map(|c| c.as_os_str().to_os_string())
+    });
+    stored_entry(name, entries)
+}
+
 /// Reads files from the file system: regular files only, so a device such as `/dev/zero` or a
 /// FIFO named by a source or an `#include` is refused rather than read without end (PRJ-4.15).
 #[derive(Clone, Copy, Debug, Default)]
@@ -289,9 +367,7 @@ impl Loader for MemoryLoader {
         if exact {
             return path.file_name().map(OsStr::to_os_string);
         }
-        if !self.ignore_case {
-            return None;
-        }
+        // As the file system's loader lists the directory whichever way it matches case.
         self.folded(path)?.last().map(|n| n.to_os_string())
     }
 }

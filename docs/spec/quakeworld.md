@@ -1169,3 +1169,97 @@ where this section is silent.
   dead and 8 gibbed, `V_CalcRefdef`. `V_RenderView` runs `DropPunchAngle` before
   `V_CalcRefdef` reads the punch, `cl.punchangle -= 10*host_frametime; if (cl.punchangle < 0)
   cl.punchangle = 0;`, so a kick, -2 or -4, is dropped to 0 before it is drawn.
+
+## QW-15 The game directory, the info commands and stuffed text
+
+**Source:** `QW/client/common.c`, `COM_InitFilesystem`, `COM_AddGameDirectory`, `COM_Gamedir`;
+`QW/server/sv_ccmds.c`, `SV_SetPlayer`, `SV_SendServerInfoChange`, `SV_Serverinfo_f`,
+`SV_Localinfo_f`, `SV_User_f`, `SV_Gamedir`, `SV_Gamedir_f`, `SV_InitOperatorCommands`;
+`QW/client/cvar.c`, `Cvar_Set`, `Cvar_Command`; `QW/client/cl_main.c`, `CL_Color_f`, the
+settings registered with `info` set; `QW/client/cl_parse.c`, `CL_ParseServerMessage`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+QuakeWorld's server keeps its own search path, which the operator's `gamedir` command chooses,
+and its own console commands for the info strings. Team Fortress 2.9 reads `*gamedir` at
+worldspawn and stuffs commands into its clients that they must run, so the preview host runs
+these as id's server and client do.
+
+### Behaviour
+
+- **QW-15.1** `COM_InitFilesystem` takes the base directory from `-basedir`, `if (i && i <
+  com_argc-1) strcpy (com_basedir, com_argv[i+1]);`, else the host's, and adds two directories
+  under it, `COM_AddGameDirectory (va("%s/id1", com_basedir) ); COM_AddGameDirectory
+  (va("%s/qw", com_basedir) );`, each with its `pak0.pak`, `pak1.pak` and on to the first
+  missing, a later one searched first; `-game` is not read. The server's `COM_CheckRegistered`
+  is Quake's, with no refusal of the shareware data, which only the client has.
+- **QW-15.2** `COM_Gamedir (dir)` refuses a name with `..`, `/`, `\` or `:` in it, `Con_Printf
+  ("Gamedir should be a single filename, not a path\n");`; does nothing for the name it last
+  took, `if (!strcmp(gamedirfile, dir)) return; // still the same`, that name `qw` after
+  `COM_AddGameDirectory`; else takes the name, frees the search path back to `id1` and `qw`,
+  and for `id1` or `qw` stops there, `if (!strcmp(dir,"id1") || !strcmp(dir, "qw")) return;`,
+  leaving `com_gamedir` as it was; for any other name sets `sprintf (com_gamedir, "%s/%s",
+  com_basedir, dir);` and adds that directory and its packs after `id1` and `qw`. Not id's: the
+  preview host reads a level's files through a search path it builds as the level loads, so the
+  directory `COM_Gamedir` added stays the server's until the next level, which is loaded through
+  `id1`, `qw` and it.
+- **QW-15.3** `gamedir` alone prints `Con_Printf ("Current gamedir: %s\n", com_gamedir);`; with
+  more than one argument `Con_Printf ("Usage: gamedir <newdir>\n");`; with a name that is not a
+  single file name `Con_Printf ("Gamedir should be a single filename, not a path\n");`; else
+  `COM_Gamedir (dir); Info_SetValueForStarKey (svs.info, "*gamedir", dir,
+  MAX_SERVERINFO_STRING);`. The base directory is `-basedir`'s, else the directory the host was
+  started in.
+- **QW-15.4** `sv_gamedir` alone prints `Con_Printf ("Current *gamedir: %s\n", Info_ValueForKey
+  (svs.info, "*gamedir"));`; with more than one argument `Con_Printf ("Usage: sv_gamedir
+  <newgamedir>\n");`; with a name that is not a single file name `Con_Printf ("*Gamedir should
+  be a single filename, not a path\n");`; else sets `*gamedir` alone and leaves the search path
+  as it is.
+- **QW-15.5** `serverinfo` alone prints `Server info settings:` and the serverinfo as
+  `Info_Print` prints it (QW-13.2); with other than two arguments `Con_Printf ("usage:
+  serverinfo [ <key> <value> ]\n");`; a key starting with `*` `Con_Printf ("Star variables
+  cannot be changed.\n");`; else `Info_SetValueForKey (svs.info, Cmd_Argv(1), Cmd_Argv(2),
+  MAX_SERVERINFO_STRING);`, then "if this is a cvar, change it too", its string replaced with
+  no other effect, then `SV_SendServerInfoChange`. That, and the server's `Cvar_Set` of a
+  setting with `info` set, `Info_SetValueForKey (svs.info, var_name, value,
+  MAX_SERVERINFO_STRING); SV_SendServerInfoChange(var_name, value);`, write `svc_serverinfo`,
+  the key and the value to the reliable datagram once a level runs, `if (!sv.state) return;`.
+- **QW-15.6** `localinfo` is `serverinfo` on the localinfo, `Local info settings:` and `usage:
+  localinfo [ <key> <value> ]`, limited to `MAX_LOCALINFO_STRING`, with no setting changed and
+  nothing sent.
+- **QW-15.7** `user` with other than one argument prints `Con_Printf ("Usage: info
+  <userid>\n");`; else `SV_SetPlayer` finds the client in use, `if (!cl->state) continue;`,
+  whose `userid` is `atoi` of it, and its userinfo is printed as `Info_Print` prints it; with
+  none, `Con_Printf ("Userid %i is not on the server\n", idnum);`. Each of `serverinfo`,
+  `localinfo`, `user`, `gamedir` and `sv_gamedir` is the server's command, run before Quake's
+  console commands of the same name, on the host's console only. A client's console, which
+  runs what the server stuffs into it (QW-15.10), has none of them: it forwards `serverinfo` to
+  the server, `Cmd_AddCommand ("serverinfo", NULL);`, which prints the serverinfo to it, and
+  the others are unknown to it.
+- **QW-15.8** Not id's: the preview host started with `-game <dir>` under the QuakeWorld
+  definition runs `gamedir "<dir>"` before the first level loads, as a QuakeWorld server is
+  started with `+gamedir`, so a mod that reads `*gamedir` sees its own directory and its files
+  are found. When the startup text leaves a game directory other than the one the first level
+  was read through, as a `gamedir` in a configuration with no `-game` does, that level is read
+  again through it, its host kept, as qwsv runs a `+gamedir` before its `+map`.
+- **QW-15.9** A local player's console runs QuakeWorld's client settings with `info` set,
+  `password`, `spectator`, `name`, `team`, `skin`, `topcolor`, `bottomcolor`, `rate`, `noaim`
+  and `msg`, as `Cvar_Command` runs them: alone, `Con_Printf ("\"%s\" is \"%s\"\n", v->name,
+  v->string);`, its value the player's userinfo's; with an argument, `Cvar_Set`, which a
+  connected client sends as `SZ_Print (&cls.netchan.message, va("setinfo \"%s\" \"%s\"\n",
+  var_name, value));` (QW-9.5). The client's own userinfo is set first, `Info_SetValueForKey
+  (cls.userinfo, var_name, value, MAX_INFO_STRING);`, connected or not, and a setting alone
+  prints its value there; a local player joins with it, so what its console set before it was
+  in use reaches the server. Not id's, as the host's console is also qwsv's: there a name the
+  server registers too, `password`, is the server's setting. `color` is `CL_Color_f`: alone
+  it prints `"color" is "<top> <bottom>"` from the userinfo and `color <0-13> [0-13]`; with one
+  argument both colours are
+  its `atoi`, with two each its own, each `&= 15` and held to 13, `if (top > 13) top = 13;`,
+  then `Cvar_Set ("topcolor", num)` and `Cvar_Set ("bottomcolor", num)`. A local player not in
+  use sends nothing.
+- **QW-15.10** `svc_stufftext` adds its string to the client's command buffer, `Cbuf_AddText
+  (s);`, which runs after the packet is read, so the strings of one packet run as one text and
+  a command stuffed in pieces, `stuffcmd (self, "color "); stuffcmd (self, st); stuffcmd (self,
+  "\n");`, runs whole. Each line the client does not run itself (QW-14.2) goes to the local
+  player's own console, a client's and not the host's, the first player's included, and runs
+  at the start of the next frame. A packet's text stuffed before an `svc_disconnect` still
+  runs, as `Host_EndGame` leaves the buffer `Cbuf_AddText` filled. Not id's, as a local client is not: what a bot the host drives is stuffed runs in its
+  console (BOT-1.8).

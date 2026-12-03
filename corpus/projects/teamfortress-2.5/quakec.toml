@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The project file `cargo xtask corpus fetch teamfortress-2.5` writes into Team Fortress 2.5's
+# source (the codebase's `project` in corpus/manifest.toml), built with PreQCC from PREPROGS.SRC
+# as 2.82 is (projects/teamfortress-2.82/quakec.toml). Its README.TXT names the same four builds,
+# chosen by commenting lines of OPTIONS.QC. As shipped OPTIONS.QC is the LAN QuakeWorld build:
+# `#define QUAKE_WORLD`, and both `#define NET_SERVER` lines inside `#ifdef QUAKE_WORLD`
+# commented out. Each other build fixes the names its lines would change (PRJ-5.19):
+#
+# - LAN TF: `#define QUAKE_WORLD` commented out.
+# - Internet TF: that, and `//#define NET_SERVER` uncommented.
+# - QuakeWorld TF: both `//	#define NET_SERVER` lines uncommented, so NET_SERVER is defined
+#   throughout, the `#undef NET_SERVER` before the second one included.
+
+[project]
+name = "Team Fortress 2.5"
+mod = "fortress"
+dialect = "preqcc"
+
+[[module]]
+name = "lan"
+kind = "ssqc"
+src = "PREPROGS.SRC"
+output = "build/lan/progs.dat"
+fixed = ["QUAKE_WORLD"]
+
+[[module]]
+name = "internet"
+kind = "ssqc"
+src = "PREPROGS.SRC"
+output = "build/internet/progs.dat"
+defines = ["NET_SERVER"]
+fixed = ["QUAKE_WORLD", "NET_SERVER"]
+
+[[module]]
+name = "quakeworld"
+kind = "ssqc"
+src = "PREPROGS.SRC"
+output = "build/quakeworld/qwprogs.dat"
+defines = ["NET_SERVER"]
+fixed = ["NET_SERVER"]
+
+[[module]]
+name = "lan-quakeworld"
+kind = "ssqc"
+src = "PREPROGS.SRC"
+output = "build/lan-quakeworld/qwprogs.dat"

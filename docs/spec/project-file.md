@@ -72,7 +72,7 @@ compiles `progs.src` in its source directory when given no file (`QCC_main`).
 name = "Copper"            # optional; default: the project directory's name
 mod = "copper"             # optional; default as for a bare project (PRJ-1.4)
 base = "hipnotic"          # optional; the add-on of the game the mod is built on (PRJ-2.13)
-dialect = "fteqcc"         # optional; vanilla (default), fteqcc or gmqcc
+dialect = "fteqcc"         # optional; vanilla (default), fteqcc, gmqcc or preqcc
 target = "quake"           # optional; quake (default), quakespasm, ironwail, vkquake,
                            # rerelease, fte or dp
 title = "Copper"           # optional; the mod's name in the engines' Mods menu (PRJ-2.15)
@@ -85,6 +85,7 @@ dialect = "fteqcc"         # optional; default: the project's
 target = "fte"             # optional; default: the project's
 output = "build/copper/progs.dat"  # optional; default: PRJ-3.2
 defines = ["CSQC", "VERSION=2"]    # optional; macros defined before the first file
+fixed = ["CSQC"]                   # optional; names no file's #define or #undef changes (PRJ-5.19)
 include_dirs = ["lib"]             # optional; searched after the including file's directory
 
 [[task]]
@@ -118,8 +119,7 @@ command = "+hook"
   (QC-3.1); `NAME` alone defines the macro with an empty body. Any other entry is an error.
 - **PRJ-2.7** A module's `#pragma sourcefile` lines (PRJ-5.7) add no modules: the modules of
   a project with `quakec.toml` are exactly those it declares.
-- **PRJ-2.8** `dialect` is one of `vanilla`, `fteqcc` and `gmqcc`. A module without its own
-  `dialect` takes the project's.
+- **PRJ-2.8** **Withdrawn** (#1173): it allowed only three dialects. Replaced by PRJ-2.17.
 - **PRJ-2.9** `target` is one of `quake` (id's engine, which the preview host follows),
   `quakespasm`, `ironwail`, `vkquake`, `rerelease` (the 2021 KEX engine, a compile target
   only, ENG-8), `fte` and `dp`; each selects an engine of the engine-target database
@@ -168,6 +168,12 @@ command = "+hook"
   which marks a separator; and the line `"command" "label"` with its newline is shorter than the
   1024 bytes QSS reads a line into (`char line[1024]`, `fgets(line, sizeof(line), file)` in
   `M_Keys_Populate`). An error names the table's line. A bare project has no actions.
+- **PRJ-2.17** `dialect` is one of `vanilla`, `fteqcc`, `gmqcc` and `preqcc`. A module without
+  its own `dialect` takes the project's. `preqcc` is PreQCC, the preprocessor Team Fortress 2.5
+  ships as `PREQCC.EXE` and 2.82 builds from its `PREPROGS.SRC` with, writing a `.pqc` per file: its files are lexed, parsed and checked as the
+  FTEQCC dialect's, with the command line `-std=preqcc` that FTEQCC reads PreQCC's source with
+  (FTEF-14.72: `preqcc` turns `hashonly` and `macroinstrings` on), and everything this
+  specification says of the FTEQCC dialect holds for it; its files are opened as PRJ-7.4 says.
 
 ## PRJ-3 Modules and output paths
 
@@ -495,6 +501,16 @@ malformed directive without a diagnostic.
   `E0112`. Xonotic's generated `menu/xonotic/guide/_mod.qh` includes `guide.qh`, which includes
   `_mod.qh` again; the files it includes carry `#pragma once`, so the second reading ends. Under
   the FTEQCC dialect an `#include` of an open file is `E0112` "recursive #include of PATH".
+- **PRJ-5.19** Each `fixed` entry of a module is a QuakeC name (QC-3.1), with no `=VALUE`; any
+  other entry is an error. A fixed name keeps, through every file of the module, the value the
+  module's `defines` give it, or stays undefined when they give it none: a `#define`, `#append`
+  or `#undef` of it in a file changes nothing and is no redefinition, with no diagnostic, in
+  the graph (so `#ifdef` and `#if` choose files by it) as in the preprocessor. This is our own
+  rule, for a codebase whose builds are chosen by editing a file: Team Fortress 2.82's README.TXT
+  says of its four builds "Before compiling, comment out the appropriate lines in the options.qc
+  file to select the version you want to compile to", and a module that fixes the names those
+  lines define is that build of the files as shipped. FTEQCC and the C preprocessor have no such
+  option: a `-D` name is redefined by the first `#define` of it.
 
 ## PRJ-6 The file graph
 
@@ -675,6 +691,15 @@ that ignores case (macOS and Windows by default) and fails on one that does not 
 - **PRJ-7.3** Names that bring no file into the graph are opened as PRJ-7.1 says and not
   compared: a module's `src`, the `progs.src` and `csprogs.src` of PRJ-1.2, `#pragma
   sourcefile` entries, include directories and declared outputs.
+- **PRJ-7.4** Under the PreQCC dialect (PRJ-2.17) every file the module reads, its `src`
+  included, is opened as DOS, where PreQCC ran, opened it, on every host: each component of the
+  resolved path is replaced by the entry the directory holding it stores whose name differs at
+  most in case (PRJ-7.2's comparison), a component with no such entry kept as written, and the
+  file's text ends before its first Ctrl-Z byte (0x1a), the end of a DOS text file. No `W0402`
+  is reported, a mismatch in case being no fault on DOS. Team Fortress 2.82's `PREPROGS.SRC`
+  lists `defs.qc` and `combat.qc` for the stored `Defs.qc` and `COMBAT.QC`, and `COMBAT.QC`
+  ends with a 0x1a byte after its last `};`, which the `combat.pqc` PreQCC wrote beside it
+  stops before.
 
 ### Why not FS-3.7
 

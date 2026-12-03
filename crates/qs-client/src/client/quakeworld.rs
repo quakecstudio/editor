@@ -438,6 +438,7 @@ impl Client {
             // cl.parsecount) continue; // not present this frame` (QW-14.3).
             qw.states.fill(None);
         }
+        let mut stuffed = Vec::new();
         loop {
             if r.bad() {
                 return Err(ParseError::BadMessage);
@@ -451,7 +452,10 @@ impl Client {
             };
             match cmd {
                 SVC_NOP => {}
+                // `Host_EndGame` leaves what `Cbuf_AddText` added earlier in the packet in the
+                // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
+                    self.run_stuffed(&stuffed, events);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
@@ -464,10 +468,9 @@ impl Client {
                     events.push(Event::Print(text));
                 }
                 SVC_CENTERPRINT => events.push(Event::CenterPrint(r.string())),
-                SVC_STUFFTEXT => {
-                    let text = r.string();
-                    self.run_stuffed(&text, events);
-                }
+                // `Cbuf_AddText (s);`: the packet's stuffed text runs as one buffer once it
+                // is read, so a command stuffed in pieces runs whole (QW-15.10).
+                SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => self.parse_damage(&mut r),
                 SVC_SERVERDATA => self.parse_serverdata(&mut r, events)?,
                 SVC_SETANGLE => {
@@ -667,6 +670,7 @@ impl Client {
             return Err(ParseError::BadMessage);
         }
         self.place_quakeworld();
+        self.run_stuffed(&stuffed, events);
         Ok(())
     }
 
@@ -1246,12 +1250,7 @@ impl Client {
                         events.push(Event::ServerCommand(b"new".to_vec()));
                     }
                 }
-                b"bf" => self.view.bonus_flash(),
-                _ => {
-                    let mut line = line.to_vec();
-                    line.push(b'\n');
-                    events.push(Event::StuffText(line));
-                }
+                _ => self.run_stuffed_line(line, &words, events),
             }
         }
     }

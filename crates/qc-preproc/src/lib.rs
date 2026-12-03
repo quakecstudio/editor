@@ -42,7 +42,10 @@ pub use fte_pragma::FlagSettings;
 pub use fte_tables::{FteFlag, is_opcode_name};
 pub use fte_warning::{FteWarning, WarningAction, WarningSettings};
 pub use source::TextOrigin;
-pub use source::{FileId, FileSpan, FsLoader, Loader, MemoryLoader, SourceFile, SourceMap};
+pub use source::{
+    FileId, FileRules, FileSpan, FsLoader, Loader, MemoryLoader, SourceFile, SourceMap,
+    stored_among,
+};
 
 use qc_progs::{OpcodeTarget, TargetFormat};
 
@@ -200,6 +203,8 @@ struct MacroTable {
     /// spelling it was defined with.
     entries: HashMap<String, (String, Rc<Macro>)>,
     any_case: bool,
+    /// The module's fixed names (PRJ-5.19), which no `#define` or `#undef` changes.
+    fixed: HashSet<String>,
 }
 
 impl MacroTable {
@@ -237,8 +242,29 @@ impl MacroTable {
         self.entries.contains_key(&*self.key(name))
     }
 
-    /// Defines `name`, replacing the macro a name of any case in the search named.
+    /// Whether `name` is one of the module's fixed names (PRJ-5.19).
+    fn is_fixed(&self, name: &str) -> bool {
+        // As the table searches now, which `caseinsensitive` may change after the names are
+        // fixed (FTEF-14.73).
+        if self.any_case {
+            self.fixed
+                .iter()
+                .any(|fixed| fixed.eq_ignore_ascii_case(name))
+        } else {
+            self.fixed.contains(name)
+        }
+    }
+
+    /// Defines `name`, replacing the macro a name of any case in the search named, unless it
+    /// is fixed (PRJ-5.19).
     fn insert(&mut self, name: String, mac: Rc<Macro>) {
+        if !self.is_fixed(&name) {
+            self.insert_module(name, mac);
+        }
+    }
+
+    /// Defines the module's define `name` (PRJ-5.4), fixed or not.
+    fn insert_module(&mut self, name: String, mac: Rc<Macro>) {
         self.entries
             .insert(self.key(&name).into_owned(), (name, mac));
     }
@@ -248,7 +274,11 @@ impl MacroTable {
     /// compares the name exactly and hashes it as written; a macro written in another case is
     /// kept, and one with an upper case letter is looked for in a bucket it is not in
     /// (FTEF-14.73).
+    /// A fixed name is kept, defined or not, with no warning (PRJ-5.19).
     fn remove(&mut self, name: &str) -> Undef {
+        if self.is_fixed(name) {
+            return Undef::Kept;
+        }
         let key = self.key(name).into_owned();
         match self.entries.get(&key) {
             None => Undef::Absent,
@@ -270,7 +300,8 @@ impl MacroTable {
 enum Undef {
     /// No macro has the name.
     Absent,
-    /// A macro has it in another spelling, which `Hash_Remove` does not match.
+    /// A macro has it in another spelling, which `Hash_Remove` does not match, or the name is
+    /// fixed (PRJ-5.19).
     Kept,
     /// The macro was removed.
     Removed,
@@ -1253,6 +1284,8 @@ pub struct Preprocessor<L> {
     macro_edits: u64,
     /// The module's defines (PRJ-5.4), defined again at each restart.
     defines: Vec<(String, String)>,
+    /// How the module's names open its files (PRJ-7).
+    file_rules: FileRules,
 }
 
 /// The path with `.` removed and `..` folded into the component before it, so one file has
@@ -1299,6 +1332,7 @@ impl<L: Loader> Preprocessor<L> {
             working_dir: PathBuf::new(),
             macro_edits: 0,
             defines: Vec::new(),
+            file_rules: FileRules::Host,
         }
     }
 
@@ -1335,9 +1369,26 @@ impl<L: Loader> Preprocessor<L> {
                 evil: false,
                 spelled: Some(value.as_str().into()),
             };
-            self.macros.insert(name, Rc::new(mac));
+            self.macros.insert_module(name, Rc::new(mac));
         }
         self.macros_changed();
+    }
+
+    /// Fixes the module's names `fixed` (PRJ-5.19): each keeps the value
+    /// [`Self::with_defines`] gives it, or stays undefined when that gives none, and no
+    /// `#define`, `#append` or `#undef` of it in the module's files changes it.
+    #[must_use]
+    pub fn with_fixed(mut self, fixed: &[String]) -> Self {
+        self.macros.fixed = fixed.iter().cloned().collect();
+        self
+    }
+
+    /// Opens the module's files as `rules` says (PRJ-7.1, PRJ-7.4); as the host does by
+    /// default.
+    #[must_use]
+    pub fn with_file_rules(mut self, rules: FileRules) -> Self {
+        self.file_rules = rules;
+        self
     }
 
     /// How a text is lexed from here: in the dialect and, under FTEQCC, with the compiler flags
@@ -1385,7 +1436,7 @@ impl<L: Loader> Preprocessor<L> {
         self.fte.target
     }
 
-    /// Sets the dialect this preprocessor accepts (PRJ-2.8). In an FTEQCC dialect the
+    /// Sets the dialect this preprocessor accepts (PRJ-2.17). In an FTEQCC dialect the
     /// FTEQCC `#pragma` directive (FTE-16) is accepted rather than reported as an unknown
     /// directive (QC-9.9), and under FTEQCC, not GMQCC, `FTEQCC` and `__FTEQCC__` are defined
     /// (FTEF-14.48, PRJ-5.15). Vanilla is the default.
@@ -1551,8 +1602,7 @@ impl<L: Loader> Preprocessor<L> {
         name: Vec<u8>,
         start: FileStart,
     ) -> io::Result<FileOutput> {
-        let path = normalize(path);
-        let bytes = self.loader.load(&path)?;
+        let (path, bytes) = self.file_rules.open(&mut self.loader, &normalize(path))?;
         let warnings = self
             .dialect
             .has_fteqcc_extensions()
@@ -2056,6 +2106,10 @@ impl<L: Loader> Preprocessor<L> {
             .iter()
             .map(|t| (file, t.clone()))
             .collect();
+        // PRJ-5.19: a fixed name's definition changes nothing, and is no redefinition.
+        if self.macros.is_fixed(name) {
+            return;
+        }
         if let Some(old) = self.macros.get(name) {
             let old_body = old.tokens();
             let same_body = old_body.len() == body.len()
@@ -2118,9 +2172,9 @@ impl<L: Loader> Preprocessor<L> {
         let mut first_error = None;
         let mut found = None;
         for candidate in &candidates {
-            match self.loader.load(candidate) {
-                Ok(bytes) => {
-                    found = Some((candidate.clone(), bytes));
+            match self.file_rules.open(&mut self.loader, candidate) {
+                Ok(opened) => {
+                    found = Some(opened);
                     break;
                 }
                 Err(err) => {

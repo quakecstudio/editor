@@ -62,11 +62,15 @@ impl Loopback {
     }
 
     /// Sends the string commands the client's messages asked for (QW-14.2): QuakeWorld's
-    /// signon answers, on the slot's reliable message for the next frame.
+    /// signon answers, on the slot's reliable message for the next frame; and adds the text the
+    /// server stuffed into the client to the client's console, as id's Quake and QuakeWorld
+    /// clients both do (CLIENT-1.8, QW-15.10).
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
         for event in events {
-            if let Event::ServerCommand(text) = event {
-                world.client_command(self.0, text);
+            match event {
+                Event::ServerCommand(text) => world.client_command(self.0, text),
+                Event::StuffText(text) => world.stuff_text(self.0, text),
+                _ => {}
             }
         }
     }

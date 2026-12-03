@@ -52,7 +52,8 @@ depends on it (`layers.toml`); outside the workspace, the `qc_vm` fuzz target
   The `compiler-diff` binary (`src/bin/compiler-diff.rs`) runs it on progs files;
   `cargo xtask compiler-diff` compiles id 1.01 with `qcc` and with `qc-codegen` and runs it, and with `--full` the
   rerelease against the pinned FTEQCC (`calls::Oracle`, DIFF-12.30, DIFF-12.11), adding a row of
-  the results table `target/compiler-diff/summary.md` for each pair.
+  the results table `target/compiler-diff/summary.md` for each pair. `--game quakeworld` and
+  `--gamedir` run a QuakeWorld program in QuakeWorld's world (DIFF-12.31).
 - `docs/spec/differential.md` DIFF-15: the per-function differential. `calls::run_functions`
   calls the functions of a cut program and nothing else, in `FUNCTION_ROUNDS` rounds, from
   each scenario's world, and `calls::executed_by_function` lists the statements it executed by

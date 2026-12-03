@@ -149,7 +149,7 @@ pub(crate) trait Env {
     fn in_class(&self) -> bool;
     /// The class of `this` in a member function's body, `pr_classtype` (FTEF-17.14).
     fn this_type(&self) -> Option<Type>;
-    /// Whether the module follows FTEQCC (PRJ-2.8).
+    /// Whether the module follows FTEQCC (PRJ-2.17).
     fn fteqcc(&self) -> bool;
     /// Reports a diagnostic at `span` of the body's text, under the warning settings in force
     /// there.

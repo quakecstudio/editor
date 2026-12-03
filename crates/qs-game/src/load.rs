@@ -22,7 +22,7 @@ use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
 use qs_vfs::zip::Zip;
-use qs_vfs::{Element, LoadedFile, StdFs, Vfs};
+use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
 use crate::AXES;
 use crate::Error;
@@ -400,6 +400,37 @@ impl Args {
         }
     }
 
+    /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
+    /// last `-game`, run as the server's `gamedir` after the startup text, as a QuakeWorld server's
+    /// configuration runs it; a kept host's, as its console last set it. `None` for Quake.
+    fn quake_world_gamedir(
+        &self,
+        host: Option<&HostState>,
+        startup: &mut Vec<u8>,
+    ) -> Option<String> {
+        if self.definition != GameDefinition::QuakeWorld {
+            return None;
+        }
+        if let Some(host) = host {
+            return host.quake_world_gamedir().map(str::to_owned);
+        }
+        let game = self.game.last()?;
+        startup.extend_from_slice(format!("gamedir \"{game}\"\n").as_bytes());
+        Some(game.clone())
+    }
+
+    /// Whether the first level is read again through the game directory the startup text
+    /// `left` (QW-15.8): under QuakeWorld, when it is not the one the level was read through,
+    /// as qwsv runs a `+gamedir` before its `+map`.
+    fn reads_first_level_again(&self, left: Option<&str>) -> bool {
+        let read_through = self
+            .game
+            .last()
+            .map(String::as_str)
+            .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
+        self.definition == GameDefinition::QuakeWorld && left != read_through
+    }
+
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
     /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
@@ -425,6 +456,22 @@ impl Args {
             (None, None),
             Some(demos.recorder()),
         )?;
+        // QW-15.8: what the startup printed is still shown after the level is read again.
+        let host = loaded.game.world().host_state();
+        if self.reads_first_level_again(host.quake_world_gamedir()) {
+            let printed = loaded.game.take_printed();
+            demos = Demos::new();
+            loaded = self.load_map(
+                &self.map,
+                None,
+                Start::Kept(Box::new(host)),
+                (None, None),
+                Some(demos.recorder()),
+            )?;
+            for line in printed {
+                loaded.game.console_line(&String::from_utf8_lossy(&line));
+            }
+        }
         loaded.demos = demos;
         // NET-7.13: the other local players join after the first, each in the next free slot;
         // the game brings them into each later level itself.
@@ -473,7 +520,19 @@ impl Args {
             .and_then(|values| <[f32; 4]>::try_from(values).ok());
         let look = self.look.look();
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
-        let vfs = Vfs::new(StdFs, &engine, ".").map_err(|e| Error::Load(format!("{e:?}")))?;
+        let (host, mut startup) = host.host_and_startup();
+        let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
+        // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
+        let open = || -> Result<Vfs<StdFs>, Error> {
+            match self.definition {
+                GameDefinition::Quake => Vfs::new(StdFs, &engine, "."),
+                GameDefinition::QuakeWorld => {
+                    Vfs::quake_world(StdFs, &engine, ".", gamedir.as_deref())
+                }
+            }
+            .map_err(|e| Error::Load(format!("{e:?}")))
+        };
+        let vfs = open()?;
         let read = |name: &str| -> Result<Vec<u8>, Error> {
             vfs.load(name.as_bytes())
                 .map_err(|e| Error::Load(format!("{name}: {e:?}")))?
@@ -510,7 +569,7 @@ impl Args {
         // The world reads the other models the progs precaches, such as the health boxes, from the
         // same search path; so do the client and the renderer.
         let reader = || -> Result<Reader, Error> {
-            let files = Vfs::new(StdFs, &engine, ".").map_err(|e| Error::Load(format!("{e:?}")))?;
+            let files = open()?;
             Ok(Rc::new(move |name: &str| {
                 files
                     .load(name.as_bytes())
@@ -529,7 +588,7 @@ impl Args {
         // The search-path element a file is found in, which decides whether an MD5 model
         // replaces its `.mdl` (REND-12.1).
         let ranker = || -> Result<Ranker, Error> {
-            let files = Vfs::new(StdFs, &engine, ".").map_err(|e| Error::Load(format!("{e:?}")))?;
+            let files = open()?;
             Ok(Box::new(move |name: &str| {
                 files.find(name.as_bytes()).map(|file| file.element())
             }))
@@ -537,7 +596,6 @@ impl Args {
         // RRE-1.6, RRE-1.10: the rerelease's strings, read before the map as QuakeSpasm's
         // `LOC_Init` reads them, from the search path, the base directory or `QuakeEX.kpf`.
         let text = self.localization(&vfs)?;
-        let (host, startup) = host.host_and_startup();
         // NET-7.1: `-listen`'s slots; a new game of several sets `deathmatch` 1, and coop
         // `coop` 1, which a later level keeps in its host.
         let maxplayers = self.maxplayers();
@@ -576,6 +634,11 @@ impl Args {
             room: Room::default(),
             maxplayers,
             profile: qs_sim::EngineProfile::Id,
+            // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
+            basedir: self
+                .basedir
+                .as_ref()
+                .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string()),
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).

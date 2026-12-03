@@ -28,7 +28,7 @@ use qc_syntax::Parse;
 pub struct Config {
     /// The dialect a project with no `quakec.toml` is read in, vanilla otherwise as
     /// `qc_project::open` gives it, and an open file no module compiles; a project file's
-    /// dialect, vanilla when it names none, wins (PRJ-2.8).
+    /// dialect, vanilla when it names none, wins (PRJ-2.17).
     pub dialect: Option<Dialect>,
     /// The engine a project with no `quakec.toml` targets, and an open file no module
     /// compiles: the engine whose builtin table the hover and `W0311` read; a project file's

@@ -22,18 +22,31 @@ use qc_progs::Progs;
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
 
-use crate::clients::ClientId;
+use crate::clients::{ClientId, SlotKind};
 use crate::host_commands::{COLOR_MASK, COLOR_ROW, MAX_COLOR, Words, atoi, tokenize};
 use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
-use crate::settings::{CLIENT_SETTINGS, SERVER_SETTINGS};
+use crate::settings::{CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
 use crate::world::LocalConsole;
+use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, World, WorldError};
 
 /// `VERSION` (`WinQuake/quakedef.h`), which `version` and `status` print.
 pub(crate) const VERSION: &str = "1.09";
+
+/// Whose console runs the buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsoleKind {
+    /// The host's: the operator's, and the first player's but for QuakeWorld's stuffed text.
+    Host,
+    /// A local client's own: another local player's, or the first player's stuffed text under
+    /// QuakeWorld, where the client is not the server and has none of its commands (QW-15.7).
+    Client,
+    /// A bot's, which has no screen: what it prints goes nowhere (BOT-1.8).
+    Bot,
+}
 /// `MAX_ALIAS_NAME` (`WinQuake/cmd.c`).
 const MAX_ALIAS_NAME: usize = 32;
 
@@ -327,8 +340,55 @@ impl World {
         self.execute_local_console(progs, id);
     }
 
+    /// `Cbuf_AddText` of what local client `id` was sent in an `svc_stufftext` (CLIENT-1.8,
+    /// QW-15.10): added to its own console's buffer, the host's for the first unless a bot the
+    /// host drives is in its slot (BOT-1.8), which runs it at the start of the next frame.
+    pub fn stuff_text(&mut self, id: ClientId, text: &[u8]) {
+        if id == ClientId::FIRST
+            && self.slot_kind(id) != Some(SlotKind::HostBot)
+            && self.game() == qc_progs::Game::Quake
+        {
+            self.builtins
+                .mock
+                .engine_mut()
+                .command_buffer
+                .extend_from_slice(text);
+            return;
+        }
+        self.local_consoles
+            .entry(id)
+            .or_default()
+            .buffer
+            .extend_from_slice(text);
+    }
+
+    /// `Cbuf_Execute` on every console the host keeps: the host's, then each other local
+    /// player's with text waiting (NET-7.12), a bot's taking first what the server stuffed into
+    /// it (BOT-1.8).
+    pub(crate) fn execute_consoles(&mut self, progs: &Progs<'_>) {
+        self.execute_console(progs);
+        let stuffed: Vec<ClientId> = self
+            .builtins
+            .messages
+            .clients
+            .iter()
+            .filter(|(_, slot)| !slot.stuffed.is_empty())
+            .map(|(id, _)| id)
+            .collect();
+        for id in stuffed {
+            let text = self
+                .builtins
+                .messages
+                .clients
+                .get_mut(id)
+                .map_or_default(|slot| core::mem::take(&mut slot.stuffed));
+            self.stuff_text(id, &text);
+        }
+        self.execute_local_consoles(progs);
+    }
+
     /// `Cbuf_Execute` on each other local player's console with text waiting (NET-7.12).
-    pub(crate) fn execute_local_consoles(&mut self, progs: &Progs<'_>) {
+    fn execute_local_consoles(&mut self, progs: &Progs<'_>) {
         let waiting: Vec<ClientId> = self
             .local_consoles
             .iter()
@@ -349,14 +409,31 @@ impl World {
             console.buffer,
         );
         let host_commands = core::mem::replace(&mut self.client_commands, console.commands);
+        let kind = if self.slot_kind(id) == Some(SlotKind::HostBot) {
+            ConsoleKind::Bot
+        } else {
+            ConsoleKind::Client
+        };
         self.console_client = id;
+        self.console_kind = kind;
         self.execute_console(progs);
         self.console_client = ClientId::FIRST;
+        self.console_kind = ConsoleKind::Host;
         let buffer = core::mem::replace(
             &mut self.builtins.mock.engine_mut().command_buffer,
             host_buffer,
         );
-        let commands = core::mem::replace(&mut self.client_commands, host_commands);
+        let mut commands = core::mem::replace(&mut self.client_commands, host_commands);
+        match kind {
+            // BOT-1.8: a bot's mind sends its moves, so the client's commands it meets go
+            // nowhere.
+            ConsoleKind::Bot => commands.clear(),
+            // QW-15.10: the first player's are the host's, whichever console met them.
+            ConsoleKind::Client if id == ClientId::FIRST => {
+                self.client_commands.append(&mut commands);
+            }
+            ConsoleKind::Client | ConsoleKind::Host => {}
+        }
         self.local_consoles
             .insert(id, LocalConsole { buffer, commands });
     }
@@ -423,8 +500,14 @@ impl World {
     }
 
     /// `Con_Printf`.
-    fn print(&mut self, text: impl AsRef<[u8]>) {
-        self.builtins.console_out.extend_from_slice(text.as_ref());
+    pub(crate) fn print(&mut self, text: impl AsRef<[u8]>) {
+        match self.console_kind {
+            ConsoleKind::Host | ConsoleKind::Client => {
+                self.builtins.console_out.extend_from_slice(text.as_ref());
+            }
+            // BOT-1.8: only what the console itself prints; the server's prints are kept.
+            ConsoleKind::Bot => {}
+        }
     }
 
     /// `Cmd_ExecuteString (text, src_command)` (PHYS-13.1): the first word, ASCII
@@ -441,11 +524,46 @@ impl World {
                 .get(n)
                 .map_or_default(|w| String::from_utf8_lossy(w).into_owned())
         };
+        // QW-15.7: QuakeWorld's operator commands come before Quake's of the same name, on the
+        // host's console only: a client has none of the server's, and forwards `serverinfo`,
+        // `Cmd_AddCommand ("serverinfo", NULL);`.
+        if self.game() == qc_progs::Game::QuakeWorld {
+            match self.console_kind {
+                ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
+                    Ok(true) => return Flow::Next,
+                    Ok(false) => {}
+                    // QW-9.4: a serverinfo change's overflow, which the console reports.
+                    Err(error) => {
+                        if let WorldError::Frame(error) = error {
+                            self.print(format!("{}\n", error.message()));
+                        }
+                        return Flow::Next;
+                    }
+                },
+                ConsoleKind::Client | ConsoleKind::Bot if name == "serverinfo" => {
+                    self.forward(&words, Forward::Named);
+                    return Flow::Next;
+                }
+                ConsoleKind::Client | ConsoleKind::Bot => {}
+            }
+        }
         if let Some(command) = words.client_command(&name) {
             self.client_commands.push(command);
             return Flow::Next;
         }
         match name.as_str() {
+            // QW-15.9: QuakeWorld's client keeps these in its userinfo; on the host's console a
+            // name the server registers too, `password`, is the server's.
+            setting
+                if self.game() == qc_progs::Game::QuakeWorld
+                    && USERINFO_SETTINGS.contains(&setting)
+                    && !(self.console_kind == ConsoleKind::Host
+                        && QUAKEWORLD_SERVER_SETTINGS
+                            .iter()
+                            .any(|(server, _)| *server == setting)) =>
+            {
+                self.userinfo_setting_quakeworld(self.console_client, &words);
+            }
             "wait" => return Flow::Wait,
             "cmdlist" => self.cmdlist(&words),
             "echo" => self.echo(&words),
@@ -458,6 +576,9 @@ impl World {
             "stuffcmds" => {}
             "cmd" => self.forward(&words, Forward::Args),
             "name" => self.name(&words),
+            "color" if self.game() == qc_progs::Game::QuakeWorld => {
+                self.color_quake_world(self.console_client, &words);
+            }
             "color" => self.color(&words),
             "status" => self.status(progs),
             "kick" => {

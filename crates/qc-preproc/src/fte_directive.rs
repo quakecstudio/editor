@@ -1940,8 +1940,8 @@ impl<L: Loader> Preprocessor<L> {
         let mut found = None;
         for candidate in &names {
             let path = self.open_path(Path::new(&lossy(candidate)));
-            match self.loader.load(&path) {
-                Ok(text) => {
+            match self.file_rules.open(&mut self.loader, &path) {
+                Ok((path, text)) => {
                     found = Some((candidate.clone(), path, text));
                     break;
                 }

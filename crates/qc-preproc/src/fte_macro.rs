@@ -1558,6 +1558,10 @@ impl<L: Loader> Preprocessor<L> {
         let params = definition.params;
         let variadic = definition.variadic;
         let mut value = definition.value;
+        // PRJ-5.19: a fixed name's definition changes nothing, and is no redefinition.
+        if self.macros.is_fixed(&name) {
+            return Ok(end);
+        }
         let old = self.macros.get(&name).cloned();
         // FTEF-14.58: `#append` keeps the old body only when the counts and the names of the
         // parameters are the same, else it warns and defines the macro anew.

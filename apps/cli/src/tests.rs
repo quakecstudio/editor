@@ -570,7 +570,7 @@ fn run_refuses_parameters_that_are_not_an_object() {
     }
 }
 
-// PRJ-2.8 and the README: `--dialect` reads a project with no `quakec.toml` in that dialect,
+// PRJ-2.17 and the README: `--dialect` reads a project with no `quakec.toml` in that dialect,
 // so a project file's dialect, vanilla when it names none, wins over the option.
 #[test]
 fn the_project_file_dialect_wins_over_the_option() {

@@ -14,7 +14,7 @@ use qc_progs::TargetFormat;
 
 use crate::resolve::ResolveOptions;
 
-/// The compiler whose behaviour a module follows (PRJ-2.8).
+/// The compiler whose behaviour a module follows (PRJ-2.17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Compiler {
     /// id's `qcc` (`docs/spec/language.md`).

@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 use qc_builtins::EngineProfile;
 use qc_codegen::compile_module;
-use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS};
-use qc_progs::Progs;
+use qc_edict::system::{SYSTEM_FIELDS, SYSTEM_GLOBALS, SystemDefs};
 use qc_progs::opcode::Opcode;
+use qc_progs::{Game, Progs};
 use qc_sema::{Db, FileId, ModuleInput};
 use qc_types::Etype;
 use qc_vm::{ErrorKind, ServerState};
@@ -253,7 +253,7 @@ fn what_agreed_is_compared_again_once_it_is_written() {
     let progs = compile("float x;\nstring s;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let world = || World::new(&progs, &scenario, WORLD, EngineProfile::Id).unwrap();
+    let world = || World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
     let (mut a, b) = (world(), world());
     let pair = super::Pair::new(Oracle::Qcc, &a, &b);
     let globals = pair.globals.as_deref().unwrap();
@@ -833,7 +833,7 @@ fn with_drawer_of(source: &str, test: impl FnOnce(&Drawer<'_, '_>, &Progs<'_>)) 
     let bytes = compile(source);
     let progs = Progs::read(&bytes).unwrap();
     let scenario = scenario();
-    let world = World::new(&progs, &scenario, WORLD, EngineProfile::Id).unwrap();
+    let world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
     let drawer = Drawer::new(&world);
     test(&drawer, &progs);
 }
@@ -1143,7 +1143,7 @@ fn entities_and_fields_read_by_edict_and_name() {
     let progs = compile("entity e;\n.float f;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let mut world = World::new(&progs, &scenario, WORLD, EngineProfile::Id).unwrap();
+    let mut world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
     let size = world.host.machine.edicts().layout().edict_size();
     let entity = |world: &World<'_, '_, '_>| {
         world
@@ -1354,7 +1354,7 @@ fn a_context_clears_the_slots_past_its_parameters() {
     let progs = compile("float x;\n");
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let mut world = World::new(&progs, &scenario, WORLD, EngineProfile::Id).unwrap();
+    let mut world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
     for slot in 4..28 {
         world
             .host
@@ -1447,7 +1447,7 @@ fn a_function_is_owned_by_the_edicts_that_hold_it() {
         compile("void() f = {};\nvoid() g = {};\nvoid() worldspawn = { self.think = f; };\n");
     let progs = Progs::read(&bytes).unwrap();
     let scenario = scenario();
-    let world = World::new(&progs, &scenario, WORLD, EngineProfile::Id).unwrap();
+    let world = World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into()).unwrap();
     let first = |name: &str| {
         progs
             .functions()
@@ -1927,8 +1927,8 @@ fn debug_replay() {
         Ok("vkquake") => EngineProfile::VkQuake,
         _ => EngineProfile::Id,
     };
-    let mut tw = World::new(&tp, &scenario, &entities, profile).unwrap();
-    let mut ow = World::new(&op, &scenario, &entities, profile).unwrap();
+    let mut tw = World::new(&tp, &scenario, &entities, &profile.into()).unwrap();
+    let mut ow = World::new(&op, &scenario, &entities, &profile.into()).unwrap();
     let mut pair = super::Pair::new(Oracle::Fteqcc, &tw, &ow);
     let drawer = Drawer::new(&tw);
     let function = tp.ed_find_function(fn_name.as_bytes()).unwrap();
@@ -2237,7 +2237,7 @@ fn a_vkquake_world_runs_past_ids_runaway() {
     );
     let progs = Progs::read(&progs).unwrap();
     let scenario = scenario();
-    let vkquake = World::new(&progs, &scenario, WORLD, EngineProfile::VkQuake);
+    let vkquake = World::new(&progs, &scenario, WORLD, &EngineProfile::VkQuake.into());
     assert!(vkquake.is_ok(), "{:?}", vkquake.err());
     let mut world = vkquake.unwrap();
     let spin = (0_i32..)
@@ -2260,9 +2260,72 @@ fn a_vkquake_world_runs_past_ids_runaway() {
         "{:?}",
         outcome.error
     );
-    let Err(CallsError::Setup(message)) = World::new(&progs, &scenario, WORLD, EngineProfile::Id)
+    let Err(CallsError::Setup(message)) =
+        World::new(&progs, &scenario, WORLD, &EngineProfile::Id.into())
     else {
         panic!("id's runaway ends the setup");
     };
     assert!(message.contains("Runaway"), "{message}");
+}
+
+/// The progs `qc-codegen` writes for `source` after QuakeWorld's system defs, with `infokey`
+/// (QW-9.6) and QuakeWorld's entry points.
+fn compile_quakeworld(source: &str) -> Vec<u8> {
+    let defs = format!(
+        "{}string(entity e, string key) infokey = #80;\nvoid(string e) error = #10;\n",
+        SystemDefs::of(Game::QuakeWorld).defs_source()
+    );
+    let entry = "void() main = {};\nvoid() StartFrame = {};\n\
+        void() PlayerPreThink = {};\nvoid() PlayerPostThink = {};\nvoid() ClientKill = {};\n\
+        void() ClientConnect = {};\nvoid() PutClientInServer = {};\n\
+        void() ClientDisconnect = {};\nvoid() SetNewParms = {};\nvoid() SetChangeParms = {};\n\
+        void() info_notnull = {};\n";
+    let files = [
+        ("defs.qc", defs),
+        ("entry.qc", entry.to_owned()),
+        ("t.qc", format!("{source}{PADDING}")),
+    ];
+    let mut db = Db::new();
+    let mut input = ModuleInput::default();
+    for (i, (name, text)) in files.iter().enumerate() {
+        db.set_file(
+            FileId::new(i),
+            PathBuf::from(name),
+            text.as_bytes().to_vec(),
+        );
+        input.compiled.push(FileId::new(i));
+    }
+    let names: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    let compiled = compile_module(&mut db, &input, |id| names[id.index()].clone())
+        .unwrap_or_else(|e| panic!("{source:?} did not compile: {e:?}"));
+    qc_progs::write(&compiled.progs).unwrap()
+}
+
+// spec DIFF-12.31: a QuakeWorld progs is read under QuakeWorld's definition and its world set
+// up on QuakeWorld's slots; `--gamedir` puts `*gamedir` in the serverinfo, so a mod that
+// refuses to run without one, as Team Fortress does, sets up
+#[test]
+fn a_quakeworld_world_has_its_game_directory() {
+    let bytes = compile_quakeworld(
+        "void() worldspawn = { if (infokey(world, \"*gamedir\") != \"fortress\") \
+         error(\"no gamedir\"); };\n",
+    );
+    let engine = |gamedir: Option<&str>| super::Engine {
+        profile: EngineProfile::Id,
+        game: qc_progs::Game::QuakeWorld,
+        gamedir: gamedir.map(str::to_owned),
+    };
+    let progs = engine(None).read(&bytes).unwrap();
+    assert!(
+        super::Engine::from(EngineProfile::Id).read(&bytes).is_err(),
+        "a QuakeWorld progs is refused under Quake's definition"
+    );
+    let scenario = scenario();
+    let world = World::new(&progs, &scenario, WORLD, &engine(Some("fortress")));
+    assert!(world.is_ok(), "{:?}", world.err());
+    let Err(CallsError::Setup(message)) = World::new(&progs, &scenario, WORLD, &engine(None))
+    else {
+        panic!("with no game directory the progs refuses to set up");
+    };
+    assert!(message.contains("no gamedir"), "{message}");
 }
