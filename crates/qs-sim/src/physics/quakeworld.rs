@@ -18,6 +18,8 @@ use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
 use qs_bytes::crc::crc_block;
 
+use qs_bsp::MapChecksums;
+
 use crate::builtins::ModelFiles;
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PhysentBoxes};
@@ -56,6 +58,8 @@ pub(crate) struct QuakeWorldServer {
     pub(crate) challenge_issued: bool,
     /// `sv.model_player_checksum` and `sv.eyes_player_checksum`, read when the level spawns.
     pub(crate) model_checks: ModelChecks,
+    /// `sv.worldmodel->checksum` and `checksum2`, the map's (QW-7.5).
+    pub(crate) map_checksums: MapChecksums,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8); `None` for a

@@ -157,6 +157,7 @@ pub(crate) fn floor(entities: &'static [u8]) -> Bsp<'static> {
     Bsp {
         version: BspVersion::Bsp29,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
+        bytes: &[],
         entity_lump: entities,
         planes: vec![plane(0.0), plane(24.0)],
         textures: Vec::new(),

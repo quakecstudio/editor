@@ -624,6 +624,7 @@ impl World {
         if game == Game::QuakeWorld {
             world.builtins.quakeworld = QuakeWorldServer {
                 model_checks,
+                map_checksums: bsp.map_checksums(),
                 ..quakeworld.next_level()
             };
             // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,

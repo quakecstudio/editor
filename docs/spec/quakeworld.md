@@ -314,7 +314,8 @@ starts, and one in a solid zeroes a velocity that is already zero.
 
 **Source:** `QW/server/sv_init.c`, `SV_SpawnServer`, `SV_CreateBaseline`, `SV_ModelIndex`;
 `QW/server/pr_edict.c`, `ED_LoadFromFile`; `QW/server/sv_phys.c`, `SV_SetMoveVars`;
-`QW/server/sv_main.c`, `SV_InitLocal` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+`QW/server/sv_main.c`, `SV_InitLocal`; `QW/server/model.c`, `Mod_LoadBrushModel`;
+`QW/client/md4.c`, `Com_BlockChecksum` (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
 ### Behaviour
 
@@ -341,6 +342,16 @@ starts, and one in a solid zeroes a velocity that is already zero.
   `sv_maxspeed` 320. Quake's `skill`, `coop` and `noexit` are not QuakeWorld's settings, and
   `cvar` of a name the server does not have returns 0 (BUILTIN-11.7). Not modelled: `qport`, which
   is random, and the system information `serverinfo` keeps.
+- **QW-7.5** Loading the map takes two checksums of it, `mod->checksum` over every lump but the
+  entities', `if (i == LUMP_ENTITIES) continue;`, and `mod->checksum2` over those but the
+  visibility, the leaves and the nodes too, `if (i == LUMP_VISIBILITY || i == LUMP_LEAFS || i ==
+  LUMP_NODES) continue;`, each the lumps' `Com_BlockChecksum`s exclusive-ored, `mod->checksum
+  ^= LittleLong(Com_BlockChecksum(mod_base + header->lumps[i].fileofs,
+  header->lumps[i].filelen));`. `Com_BlockChecksum` is the MD4 digest of the block (id's file
+  is derived from the RSA Data Security, Inc. MD4 Message-Digest Algorithm), its four words
+  exclusive-ored, `val = digest[0] ^ digest[1] ^ digest[2] ^ digest[3];`, its `UINT4` 32 bits
+  as on the original x86 build, `typedef unsigned long int UINT4;`. A new build of the running
+  map swapped in (BRIDGE-4.15) takes the new build's checksums.
 
 ## QW-8 Clients signing on
 
@@ -842,8 +853,14 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   userinfo's `pmodel` or `emodel` is not the CRC of `progs/player.mdl` or `progs/eyes.mdl`,
   `SV_CheckModel`, and on a paused server sends the pause and prints `"Server is paused.\n"`.
   A game without one of the models leaves `CRC_Block` reading a null file, which id does not
-  define: the simulation takes no CRC to match. `prespawn 0`'s map check, `sv_mapcheck`, is
-  not modelled.
+  define: the simulation takes no CRC to match. `prespawn` for buffer 0, after the buffer is
+  chosen, checks the client's map, `check = atoi(Cmd_Argv(3));`: with `sv_mapcheck` set, its
+  default 1, a check that is neither of the map's checksums (QW-7.5), `if (sv_mapcheck.value &&
+  check != sv.worldmodel->checksum && check != sv.worldmodel->checksum2)`, prints to the
+  client `"Map model file does not match (%s), %i != %i/%i.\n"` and `"You may need a new
+  version of the map, or the proper install files.\n"`, with `sv.modelname`, the check and
+  the two checksums, and drops it, `SV_DropClient (host_client);`, before any reply. The
+  oracle's client sends the map's `checksum2`.
 - **QW-13.9** `SV_SendClientMessages`, after `SV_UpdateToReliableMessages`, for each slot not
   free: drops a client `stuffcmd` marked; moves a backbuffer (QW-12.6); drops a client whose
   message overflowed, after printing `"%s overflowed\n"` to everyone, and lets its last packet

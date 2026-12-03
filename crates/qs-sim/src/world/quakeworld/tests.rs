@@ -385,3 +385,75 @@ fn the_rate_chokes_a_client_unless_paused() {
     let realtime = world.builtins.quakeworld.realtime;
     assert_eq!(link(&world, id).netchan.cleartime, realtime);
 }
+
+// spec QW-13.8: `prespawn <count> 0 <check>` drops a client whose check is neither of the
+// map's checksums, after printing why, unless sv_mapcheck is 0; a buffer past the last is
+// buffer 0, so it is checked too
+#[test]
+fn prespawn_checks_the_map() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let sums = settled(&progs, 1).builtins.quakeworld.map_checksums;
+    let prespawn = |check: String, mapcheck: f32| {
+        let mut world = settled(&progs, 1);
+        assert!(world.set_setting("sv_mapcheck", mapcheck));
+        connect(&mut world, &progs, first(), "\\name\\a");
+        frames(&mut world, &progs, REPLY_FRAMES);
+        world.link_mut(first()).unwrap().netchan.clear_message();
+        world
+            .execute_user_command(&progs, first(), format!("prespawn 1 0 {check}").as_bytes())
+            .unwrap();
+        (connected(&world, first()), reliable(&world, first()))
+    };
+    let (kept, sent) = prespawn(sums.checksum.cast_signed().to_string(), 1.0);
+    assert!(kept);
+    let (kept, sent2) = prespawn(sums.checksum2.cast_signed().to_string(), 1.0);
+    assert!(kept);
+    assert_eq!(sent, sent2, "either checksum gets the same reply");
+    let wrong = sums.checksum.wrapping_add(1).cast_signed().to_string();
+    let (kept, _) = prespawn(wrong.clone(), 1.0);
+    assert!(!kept, "dropped");
+    assert!(
+        prespawn(wrong.clone(), 0.0).0,
+        "sv_mapcheck 0 checks nothing"
+    );
+    // A buffer past the last is buffer 0, which is checked: the fixture map has one.
+    let mut world = settled(&progs, 1);
+    assert_eq!(
+        SimCall::frame(&mut world.machine, &progs, &mut world.builtins).signon_buffers(),
+        1
+    );
+    connect(&mut world, &progs, first(), "\\name\\a");
+    frames(&mut world, &progs, REPLY_FRAMES);
+    world
+        .execute_user_command(&progs, first(), format!("prespawn 1 1 {wrong}").as_bytes())
+        .unwrap();
+    assert!(!connected(&world, first()));
+}
+
+// spec QW-7.5: the map's checksums are taken when it loads, and a new build swapped in takes
+// its own
+#[test]
+fn a_swapped_build_takes_its_checksums() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let loaded = bsp(&MapSpec::default());
+    assert_eq!(
+        world.builtins.quakeworld.map_checksums,
+        loaded.map_checksums()
+    );
+    let raw = [7_u8; 8];
+    let mut rebuilt = bsp(&MapSpec::default());
+    rebuilt.bytes = &raw;
+    rebuilt.lumps[qs_bsp::LumpId::Planes.index()] = qs_bsp::Lump {
+        fileofs: 0,
+        filelen: 8,
+    };
+    assert_ne!(rebuilt.map_checksums(), loaded.map_checksums());
+    world.builtins.swap_map("room", &rebuilt, Game::QuakeWorld);
+    assert_eq!(
+        world.builtins.quakeworld.map_checksums,
+        rebuilt.map_checksums()
+    );
+}

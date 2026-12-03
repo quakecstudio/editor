@@ -23,6 +23,9 @@ use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
 use crate::settings::Setting;
 
+/// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
+const PRESPAWN_CHECK_ARG: usize = 3;
+
 mod run_cmd;
 #[cfg(test)]
 mod tests;
@@ -402,7 +405,8 @@ impl World {
         self.signon_reply(progs, |call| call.list_reply(id, list, first))
     }
 
-    /// `SV_PreSpawn_f` (QW-13.8): signon buffer `buf`, the first for one past the last.
+    /// `SV_PreSpawn_f` (QW-13.8): signon buffer `buf`, the first for one past the last; for
+    /// the first, the client's map checksum checked first.
     fn prespawn_quakeworld(
         &mut self,
         progs: &Progs<'_>,
@@ -415,15 +419,46 @@ impl World {
             return Ok(());
         }
         let spawncount = self.builtins.quakeworld.spawncount;
-        self.signon_reply(progs, |call| {
-            // `buf = atoi(Cmd_Argv(2)); if (buf >= sv.num_signon_buffers) buf = 0;`, unsigned.
-            let buf = argv
-                .get(2)
-                .and_then(|word| usize::try_from(atoi(word)).ok())
-                .filter(|&buf| buf < call.signon_buffers())
-                .unwrap_or(0);
-            call.prespawn_reply(id, buf, spawncount)
-        })
+        let call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        // `buf = atoi(Cmd_Argv(2)); if (buf >= sv.num_signon_buffers) buf = 0;`, unsigned.
+        let buf = argv
+            .get(2)
+            .and_then(|word| usize::try_from(atoi(word)).ok())
+            .filter(|&buf| buf < call.signon_buffers())
+            .unwrap_or(0);
+        if buf == 0 && !self.map_matches(argv) {
+            let sums = self.builtins.quakeworld.map_checksums;
+            let check = argv.get(PRESPAWN_CHECK_ARG).map_or(0, |word| atoi(word));
+            // `"Map model file does not match (%s), %i != %i/%i.\n..."`, the checksums printed
+            // as ints.
+            let print = format!(
+                "Map model file does not match (maps/{}.bsp), {check} != {}/{}.\n\
+                 You may need a new version of the map, or the proper install files.\n",
+                self.map,
+                sums.checksum.cast_signed(),
+                sums.checksum2.cast_signed(),
+            );
+            self.signon_reply(progs, |call| {
+                call.client_print(id, PRINT_HIGH, print.as_bytes())
+            })?;
+            return self.drop_quakeworld(progs, id);
+        }
+        self.signon_reply(progs, |call| call.prespawn_reply(id, buf, spawncount))
+    }
+
+    /// `SV_PreSpawn_f`'s map check (QW-13.8): with `sv_mapcheck` set, the client's checksum,
+    /// `check = atoi(Cmd_Argv(3));` as an unsigned, must be the map's `checksum` or
+    /// `checksum2`.
+    fn map_matches(&self, argv: &[Vec<u8>]) -> bool {
+        if self.setting(Setting::MapCheck.name()).unwrap_or(0.0) == 0.0 {
+            return true;
+        }
+        let check = argv
+            .get(PRESPAWN_CHECK_ARG)
+            .map_or(0, |word| atoi(word))
+            .cast_unsigned();
+        let sums = self.builtins.quakeworld.map_checksums;
+        check == sums.checksum || check == sums.checksum2
     }
 
     /// `SV_Spawn_f` (QW-8.2): a connected client's edict cleared and named, its `gravity` 1 and

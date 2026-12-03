@@ -5,6 +5,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/model.c, Mod_LoadBrushModel, Mod_LoadVertexes, Mod_LoadEdges, Mod_LoadSurfedges, Mod_LoadTextures, Mod_LoadLighting, Mod_LoadPlanes, Mod_LoadTexinfo, CalcSurfaceExtents, Mod_LoadFaces, Mod_LoadMarksurfaces, Mod_LoadVisibility, Mod_LoadLeafs, Mod_LoadNodes, Mod_LoadClipnodes, Mod_LoadEntities, Mod_LoadSubmodels, Mod_MakeHull0, RadiusFromBounds, Mod_DecompressVis, Mod_LeafPVS, Mod_PointInLeaf
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_model.c, CalcSurfaceExtents, Mod_LoadLeafs
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_HullForEntity, SV_HullPointContents
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/model.c, Mod_LoadBrushModel
 
 //! Reads compiled maps: BSP29 as id's engine loads it, the two BSP2 variants, and `.lit`
 //! coloured light (`docs/spec/bsp.md`, BSP-1 to BSP-20).
@@ -22,6 +23,7 @@
 pub mod bspx;
 pub mod ent;
 pub mod lit;
+mod md4;
 pub mod wads;
 pub mod write;
 
@@ -899,6 +901,16 @@ pub struct Model {
     pub radius: f32,
 }
 
+/// QuakeWorld's two checksums of a map, `Mod_LoadBrushModel`'s `checksum` and `checksum2`
+/// (`docs/spec/quakeworld.md`, QW-7.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapChecksums {
+    /// Every lump but the entities'.
+    pub checksum: u32,
+    /// Every lump but the entities', the visibility, the leaves and the nodes.
+    pub checksum2: u32,
+}
+
 /// A loaded BSP.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bsp<'a> {
@@ -906,6 +918,9 @@ pub struct Bsp<'a> {
     pub version: BspVersion,
     /// The directory.
     pub lumps: [Lump; BSP_HEADER_LUMPS],
+    /// The whole file as read, which the directory's lumps lie in; empty for a BSP made in
+    /// memory.
+    pub bytes: &'a [u8],
     /// The entities lump.
     pub entity_lump: &'a [u8],
     /// The planes.
@@ -939,6 +954,32 @@ pub struct Bsp<'a> {
 }
 
 impl<'a> Bsp<'a> {
+    /// QuakeWorld's `Mod_LoadBrushModel` checksums (QW-7.5): `Com_BlockChecksum` of each
+    /// lump's bytes, exclusive-ored, but the entities', `if (i == LUMP_ENTITIES) continue;`, for
+    /// `checksum`, and also but the visibility, the leaves and the nodes for `checksum2`.
+    #[must_use]
+    pub fn map_checksums(&self) -> MapChecksums {
+        let mut sums = MapChecksums::default();
+        for id in LumpId::ALL {
+            if id == LumpId::Entities {
+                continue;
+            }
+            let lump = self.lumps.get(id.index()).copied().unwrap_or_default();
+            let bytes = usize::try_from(lump.fileofs)
+                .ok()
+                .zip(usize::try_from(lump.filelen).ok())
+                .and_then(|(start, len)| self.bytes.get(start..start.checked_add(len)?))
+                .unwrap_or_default();
+            let sum = md4::block_checksum(bytes);
+            sums.checksum ^= sum;
+            if matches!(id, LumpId::Visibility | LumpId::Leafs | LumpId::Nodes) {
+                continue;
+            }
+            sums.checksum2 ^= sum;
+        }
+        sums
+    }
+
     /// A BSP with no geometry and the entity text `entities`: one world model whose hulls
     /// hold nothing but empty space (`BSP_CONTENTS_EMPTY`), for spawning a map's entities that
     /// has not been compiled. Not one id's loader reads: nothing in it is drawn or collided
@@ -948,6 +989,7 @@ impl<'a> Bsp<'a> {
         Self {
             version: BspVersion::Bsp29,
             lumps: [Lump::default(); BSP_HEADER_LUMPS],
+            bytes: &[],
             entity_lump: entities,
             planes: Vec::new(),
             textures: Vec::new(),
@@ -1040,6 +1082,7 @@ impl<'a> Bsp<'a> {
         let mut bsp = Self {
             version,
             lumps,
+            bytes,
             entity_lump: &[],
             planes: Vec::new(),
             textures: Vec::new(),

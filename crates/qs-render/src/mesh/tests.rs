@@ -81,6 +81,7 @@ pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     Bsp {
         version: BspVersion::Bsp29,
         lumps: [Lump::default(); BSP_HEADER_LUMPS],
+        bytes: &[],
         entity_lump: b"",
         planes: vec![Plane {
             normal: [0.0, 0.0, 1.0],

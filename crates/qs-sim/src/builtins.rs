@@ -207,6 +207,10 @@ impl SimBuiltins {
         );
         let world = format!("maps/{name}.bsp");
         self.messages.vis = Vis::new(bsp, game);
+        // QW-7.5: the new build's checksums are the ones `prespawn` checks.
+        if game == Game::QuakeWorld {
+            self.quakeworld.map_checksums = bsp.map_checksums();
+        }
         self.checkpvs.clear();
         let bounds = &mut self.mock.engine_mut().model_bounds;
         bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());

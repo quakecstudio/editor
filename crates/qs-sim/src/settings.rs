@@ -207,6 +207,8 @@ pub(crate) enum Setting {
     RollAngle,
     /// QuakeWorld's server's `cl_rollspeed`, the side speed of the most lean (QW-11.2).
     RollSpeed,
+    /// QuakeWorld's `sv_mapcheck`, which drops a client whose map checksum differs (QW-13.8).
+    MapCheck,
 }
 
 impl Setting {
@@ -233,6 +235,7 @@ impl Setting {
             Self::WaterFriction => "sv_waterfriction",
             Self::RollAngle => "cl_rollangle",
             Self::RollSpeed => "cl_rollspeed",
+            Self::MapCheck => "sv_mapcheck",
         }
     }
 }
