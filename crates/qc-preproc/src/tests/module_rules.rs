@@ -3,12 +3,13 @@
 //! A module's fixed names (PRJ-5.19) and DOS's rules for its files (PRJ-7.4), as the
 //! preprocessor reads them.
 
+use std::ffi::OsString;
 use std::path::Path;
 
 use qc_lexer::Dialect;
 
 use super::{codes, tokens};
-use crate::{CommandLine, FileOutput, FileRules, Loader, MemoryLoader, Preprocessor};
+use crate::{CommandLine, FileOutput, FileRules, Loader, MemoryLoader, Preprocessor, stored_among};
 
 /// `a.qc` holding `text` preprocessed under `dialect` with the module's `defines` and `fixed`
 /// names.
@@ -157,4 +158,27 @@ fn the_preprocessor_opens_files_by_dos_rules() {
             "{dialect:?}"
         );
     }
+}
+
+// spec PRJ-7.4: of the files a loader holds by path, the entry a name finds in its directory
+// is the spelling stored there, under that directory and at that depth only
+#[test]
+fn stored_among_gives_the_spelling_held_in_the_directory() {
+    let held = [
+        Path::new("Top.qc"),
+        Path::new("SUB/Defs.qc"),
+        Path::new("SUB/deep/X.qc"),
+        Path::new("other/Y.qc"),
+    ];
+    let found = |path: &str| stored_among(Path::new(path), held);
+    assert_eq!(found("top.QC"), Some(OsString::from("Top.qc")));
+    assert_eq!(found("SUB/defs.qc"), Some(OsString::from("Defs.qc")));
+    assert_eq!(found("SUB/DEEP"), Some(OsString::from("deep")));
+    assert_eq!(
+        found("sub/Defs.qc"),
+        None,
+        "the parent is matched as written"
+    );
+    assert_eq!(found("SUB/y.qc"), None, "a name in another directory");
+    assert_eq!(found("SUB/deep/gone.qc"), None);
 }
