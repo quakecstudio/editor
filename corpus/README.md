@@ -8,7 +8,7 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 
 - **QuakeC 1.06 is never fetched, built, vendored or bundled.** id released it with no license (LIC-5). It is in the manifest's `never` list, it has no source, and `blocked_urls` names the repository that carries it so no entry can point there. id's QuakeC 1.01 (GPL, in Quake-Tools) and the rerelease QuakeC stand in for it.
 - **id's game data (pak0/pak1) never enters the repository or CI** (LIC-4). It is the `id1-paks` entry in the `never` list, `cargo xtask corpus verify` fails on any tracked `.pak` file, and `cargo xtask assets fetch` extracts only archive members pinned by SHA-256.
-- **Corpus files are fetched, not committed.** `cargo xtask corpus verify` fails on any tracked Quake content file (`.qc`, `.src`, `.map`, `.bsp`, `.wad` and so on) outside the directories listed in the manifest's `fixture_dirs`, and on any tracked file that is a byte-for-byte copy of a pinned corpus file. An issue that adds test fixtures lists their directory in `fixture_dirs` in the same PR; `crates/qc-syntax/src/tests/` holds the parser's hand-written QuakeC sample.
+- **Corpus files are fetched, not committed.** `cargo xtask corpus verify` fails on any tracked Quake content file (`.qc`, `.src`, `.map`, `.bsp`, `.wad` and so on) outside the directories listed in the manifest's `fixture_dirs`, and on any tracked file that is a byte-for-byte copy of a pinned corpus file. An issue that adds test fixtures lists their directory in `fixture_dirs` in the same PR; `crates/qc-syntax/src/tests/` holds the parser's hand-written QuakeC sample. `corpus/projects/` holds the project files written into codebases, such as Team Fortress 2.9's file list.
 - **Licenses come from the item's own files.** Every entry names the files its license was read from (`evidence`), and each of those files is pinned by SHA-256, so a license change upstream fails `cargo xtask corpus verify --online`. When an item ships only the GPL text with no "or any later version" grant from its authors, it is recorded as `-only`: the conservative reading, which never claims more rights than the files give.
 
 ## Fields
@@ -20,7 +20,7 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 | `id` | Short name the entries refer to |
 | `url` | `https://github.com/owner/repo` or `https://gitlab.com/owner/repo` |
 | `commit` | Full 40-character commit SHA |
-| `[source.checksums]` | SHA-256 of each pinned file in that commit: license evidence and every map |
+| `[source.checksums]` | SHA-256 of each pinned file in that commit: license evidence, every map and every zip a codebase is read from. A key `<zip>!<member>` pins a file inside a pinned zip, such as a release's README |
 
 `[[codebase]]` and `[[map]]` are the corpus entries:
 
@@ -29,12 +29,13 @@ Nothing in the manifest is committed to this repository. Tools fetch each entry 
 | `id` | Unique across codebases and maps |
 | `name`, `kind` | Codebases only. `kind` is `id` (id Software's code), `game` (another studio's game on Quake's engine) or `mod` |
 | `source`, `path` | Where it lives: a directory for a codebase, a `.map` file for a map (whose SHA-256 is in the source's checksums) |
+| `archive` | Codebases only, optional. A `.zip` in the source, pinned in its checksums, that the codebase is read from; `path` is then the directory inside the zip. For a codebase released only as a zip, such as Team Fortress |
 | `license` | SPDX identifier, `LicenseRef-*` for a custom notice, or `NONE` |
 | `use` | See below |
 | `evidence` | Files the license was read from: `path` in the entry's source, or `source-id:path` in another |
 | `reason` | Required for `use = "never"` |
 | `notes` | What the evidence says, in a sentence |
-| `project` | Codebases only, optional. A `quakec.toml` in this repository, relative to this directory, that `corpus fetch` writes into the codebase: for a codebase whose build gives its modules defines no `progs.src` states, such as Xonotic's (`projects/xonotic/quakec.toml`) |
+| `project` | Codebases only, optional. A directory of this repository, relative to this directory, holding a `quakec.toml` and any files it names, that `corpus fetch` writes into the codebase: for a codebase whose build gives its modules defines no `progs.src` states, such as Xonotic's (`projects/xonotic`), or chooses its builds by editing a file, such as Team Fortress 2.82's (`projects/teamfortress-2.82`) |
 
 `[[tree]]` lays codebases out together as the directory tree their sources expect, such as FreeCS, whose `progs.src` files reach into the Nuclide SDK and Rad-Therapy beside it. `corpus fetch <tree>` writes each codebase to its directory under `<cache>/tree/<id>/`.
 
@@ -78,7 +79,7 @@ A pack whose terms do not allow fetching it for tests is `use = "never"`, its `r
 
 **Games:** Raven's Hexen II, its mission pack Portal of Praevus, HexenWorld and HexenWorld's Siege, the HexenC that Hammer of Thyrion (uHexen2) maintains (GPL-2.0-only, so `fetch-at-test`).
 
-**Mods (15):** Copper, Alkaline, Arcane Dimensions, progs_dump, LibreQuake, Re:Mobilize, Conduit, Quake Reignited, Nuclide, FreeCS, Rad-Therapy (FreeHL, the Half-Life game FreeCS builds against), Nazi Zombies: Portable, CRMod 7, Starts with a Bang and Xonotic. Together they cover vanilla QuakeC, the FTEQCC dialect with CSQC (Nuclide, FreeCS, Copper, Arcane Dimensions) and GMQCC (Xonotic).
+**Mods (18):** Copper, Alkaline, Arcane Dimensions, progs_dump, LibreQuake, Re:Mobilize, Conduit, Quake Reignited, Nuclide, FreeCS, Rad-Therapy (FreeHL, the Half-Life game FreeCS builds against), Nazi Zombies: Portable, CRMod 7, Starts with a Bang, Xonotic, and Team Fortress 2.5, 2.82 and 2.9. Together they cover vanilla QuakeC, the FTEQCC dialect with CSQC (Nuclide, FreeCS, Copper, Arcane Dimensions), GMQCC (Xonotic), PreQCC (Team Fortress 2.5 and 2.82) and QuakeWorld progs (Team Fortress). Team Fortress is read from the zips of the Team Fortress Quake Archive, under its readme's freeware terms (`fetch-at-test`).
 
 **Trees:** `freecs-tree`, FreeCS at `cstrike/src` in the Nuclide SDK's `src`, with Rad-Therapy at `valve/src`, as FreeCS's README builds it. It opens with no error only on a case-insensitive file system, such as macOS's default (CI runs it there): FreeCS's `shared/defs.h` includes `animations.h` and the file is `Animations.h`.
 

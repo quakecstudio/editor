@@ -782,17 +782,20 @@ fn a_tree_lays_out_usable_codebases_in_separate_directories() {
 }
 
 #[test]
-fn a_project_file_is_a_tracked_relative_path_on_a_codebase() {
+fn a_project_is_a_tracked_directory_with_a_quakec_toml_on_a_codebase() {
     let mut m = base();
-    cb(&mut m, "mod0").project = Some("projects/mod0.toml".to_owned());
+    cb(&mut m, "mod0").project = Some("projects/mod0".to_owned());
     assert_eq!(check(&m), Vec::<String>::new());
     let read = |_: &str| Ok(Vec::new());
-    let tracked = strings(&["corpus/projects/mod0.toml"]);
+    let tracked = strings(&["corpus/projects/mod0/quakec.toml"]);
     assert_eq!(check_repo(&m, &tracked, &read), Vec::<String>::new());
+    let missing = "codebase mod0: project corpus/projects/mod0/quakec.toml is not tracked in git";
     assert_eq!(
-        check_repo(&m, &strings(&["projects/mod0.toml"]), &read),
-        ["codebase mod0: project corpus/projects/mod0.toml is not tracked in git"]
+        check_repo(&m, &strings(&["corpus/projects/mod0/notes.txt"]), &read),
+        [missing]
     );
+    cb(&mut m, "mod0").project = Some("projects/mod0/".to_owned());
+    assert_eq!(check_repo(&m, &tracked, &read), Vec::<String>::new());
 
     cb(&mut m, "mod1").project = Some("/etc/quakec.toml".to_owned());
     m.map[0].project = Some("p.toml".to_owned());
@@ -915,4 +918,105 @@ fn a_pack_id_is_unique() {
     let mut m = base();
     pack(&mut m).id = "map0".to_owned();
     assert_has(&errs(&m), "pack map0: duplicate id");
+}
+
+/// Counts requests and serves `body` for every URL.
+struct Counting(Vec<u8>, std::cell::Cell<usize>);
+
+impl Net for Counting {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, String> {
+        self.1.set(self.1.get().saturating_add(1));
+        Ok(self.0.clone())
+    }
+
+    fn download(&self, _url: &str, _out: &Path) -> Result<(), String> {
+        Err("not used".to_owned())
+    }
+}
+
+// A codebase read from a zip names a .zip pinned in its source, and its evidence may be a
+// member of that zip, pinned as `<zip>!<member>`.
+#[test]
+fn a_codebase_archive_is_a_pinned_zip_and_its_members_may_be_evidence() {
+    let mut m = base();
+    let pins = &mut m.source[0].checksums;
+    pins.insert("bin/a.zip".to_owned(), H1.to_owned());
+    pins.insert("bin/a.zip!README.TXT".to_owned(), H2.to_owned());
+    let e = cb(&mut m, "mod0");
+    e.archive = Some("bin/a.zip".to_owned());
+    e.evidence = strings(&["bin/a.zip!README.TXT"]);
+    assert_eq!(check(&m), Vec::<String>::new());
+
+    cb(&mut m, "mod0").archive = Some("bin/b.zip".to_owned());
+    m.map[0].archive = Some("bin/a.zip".to_owned());
+    let text = errs(&m);
+    assert_has(
+        &text,
+        "codebase mod0: archive \"bin/b.zip\" must be a .zip pinned in source src, on a codebase",
+    );
+    assert_has(
+        &text,
+        "map map0: archive \"bin/a.zip\" must be a .zip pinned in source src, on a codebase",
+    );
+
+    let mut m = base();
+    m.source[0]
+        .checksums
+        .insert("LICENSE!x".to_owned(), H2.to_owned());
+    cb(&mut m, "mod0").archive = Some("LICENSE".to_owned());
+    let text = errs(&m);
+    assert_has(&text, "archive \"LICENSE\" must be a .zip");
+    assert_has(
+        &text,
+        "source src: LICENSE!x: a member must be a safe path in a pinned .zip",
+    );
+}
+
+// A member key needs its zip pinned and a member path that stays inside the zip.
+#[test]
+fn a_member_pin_needs_a_pinned_zip_and_a_safe_path() {
+    for key in ["bin/gone.zip!README.TXT", "bin/a.zip!../x", "bin/a.zip!/x"] {
+        let mut m = base();
+        let pins = &mut m.source[0].checksums;
+        pins.insert("bin/a.zip".to_owned(), H1.to_owned());
+        pins.insert(key.to_owned(), H2.to_owned());
+        assert_has(
+            &errs(&m),
+            &format!("source src: {key}: a member must be a safe path in a pinned .zip"),
+        );
+    }
+}
+
+// Online, a pinned member is read from its zip as downloaded, each zip fetched once; a member
+// that differs or is missing is reported.
+#[test]
+fn online_members_are_read_from_their_zip() {
+    let readme = b"You may distribute this patch";
+    let zip = super::super::archive::tests::zip(&[("README.TXT", readme), ("A.QC", b"x")], true);
+    let mut m = online_manifest(b"ok");
+    m.source[0].checksums = map(&[
+        ("bin/a.zip", &hex_digest(&zip)),
+        ("bin/a.zip!README.TXT", &hex_digest(readme)),
+        ("bin/a.zip!A.QC", &hex_digest(b"x")),
+    ]);
+    let net = Counting(zip.clone(), std::cell::Cell::new(0));
+    assert_eq!(check_online(&m, &net), Vec::<String>::new());
+    assert_eq!(net.1.get(), 2);
+
+    m.source[0]
+        .checksums
+        .insert("bin/a.zip!A.QC".to_owned(), hex_digest(b"y"));
+    m.source[0]
+        .checksums
+        .insert("bin/a.zip!GONE.TXT".to_owned(), H1.to_owned());
+    let out = check_online(&m, &Fixed(Ok(zip)));
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_has(&out[0], "source s: bin/a.zip!A.QC: sha256");
+    assert_eq!(
+        out[1],
+        "source s: bin/a.zip!GONE.TXT: fetch failed: no member GONE.TXT"
+    );
+
+    let out = check_online(&m, &Fixed(Ok(b"not a zip".to_vec())));
+    assert_has(&out.join("\n"), "source s: bin/a.zip!A.QC: fetch failed: ");
 }

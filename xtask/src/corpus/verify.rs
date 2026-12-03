@@ -13,6 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use qs_vfs::zip::Zip;
+
 use super::manifest::{Entry, Manifest, Source, Tree};
 use super::{MANIFEST, safe_member};
 use crate::download::Net;
@@ -147,6 +149,14 @@ fn check_sources<'m>(m: &'m Manifest, errs: &mut Vec<String>) -> BTreeMap<&'m st
             if !is_hex(h, 64) {
                 errs.push(format!("source {sid}: {p}: bad sha256"));
             }
+            if let Some((zip, member)) = zip_member(p) {
+                let pinned = zip.ends_with(".zip") && s.checksums.contains_key(zip);
+                if !pinned || !safe_member(member) {
+                    errs.push(format!(
+                        "source {sid}: {p}: a member must be a safe path in a pinned .zip"
+                    ));
+                }
+            }
         }
     }
     sources
@@ -207,6 +217,15 @@ fn check_pins(
     let path = e.path.as_deref().unwrap_or_default();
     if path.is_empty() {
         errs.push(format!("{at}: missing path"));
+    }
+    if let Some(zip) = &e.archive {
+        let pinned = src.checksums.contains_key(zip.as_str());
+        if table != "codebase" || !zip.ends_with(".zip") || !pinned {
+            errs.push(format!(
+                "{at}: archive {zip:?} must be a .zip pinned in source {}, on a codebase",
+                src.id
+            ));
+        }
     }
     if table == "map" {
         if !path.ends_with(".map") {
@@ -463,7 +482,10 @@ pub(crate) fn check_repo(
     let manifest_dir = MANIFEST.rsplit_once('/').map_or("", |(dir, _)| dir);
     for e in &m.codebase {
         if let Some(project) = &e.project {
-            let path = format!("{manifest_dir}/{project}");
+            let path = format!(
+                "{manifest_dir}/{}/quakec.toml",
+                project.trim_end_matches('/')
+            );
             if !files.contains(&path) {
                 errs.push(format!(
                     "codebase {}: project {path} is not tracked in git",
@@ -475,12 +497,21 @@ pub(crate) fn check_repo(
     errs
 }
 
-/// Downloads every pinned file at its commit and compares SHA-256.
+/// Downloads every pinned file at its commit and compares SHA-256; a pinned zip member is read
+/// from its zip as downloaded.
 pub(crate) fn check_online(m: &Manifest, net: &dyn Net) -> Vec<String> {
     let mut errs = Vec::new();
     for s in &m.source {
+        let mut zips: BTreeMap<&str, Result<Vec<u8>, String>> = BTreeMap::new();
         for (p, want) in &s.checksums {
-            let fetched = raw_url(&s.url, &s.commit, p).and_then(|url| net.get(&url));
+            let fetched = match zip_member(p) {
+                Some((zip, member)) => zips
+                    .entry(zip)
+                    .or_insert_with(|| raw_url(&s.url, &s.commit, zip).and_then(|u| net.get(&u)))
+                    .clone()
+                    .and_then(|bytes| read_member(bytes, member)),
+                None => raw_url(&s.url, &s.commit, p).and_then(|url| net.get(&url)),
+            };
             match fetched {
                 Ok(bytes) => {
                     let got = hex_digest(&bytes);
@@ -496,6 +527,20 @@ pub(crate) fn check_online(m: &Manifest, net: &dyn Net) -> Vec<String> {
         }
     }
     errs
+}
+
+/// The member `member` of the zip `bytes`.
+fn read_member(bytes: Vec<u8>, member: &str) -> Result<Vec<u8>, String> {
+    Zip::open(std::io::Cursor::new(bytes))
+        .and_then(|mut zip| zip.read(member))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no member {member}"))
+}
+
+/// The zip and the member a pinned checksum's key `<zip>!<member>` names, or `None` for a key
+/// that names a file of the repository.
+pub(crate) fn zip_member(key: &str) -> Option<(&str, &str)> {
+    key.split_once('!')
 }
 
 /// Where a source's host serves one file at a commit.
