@@ -17,7 +17,7 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 
 use crate::builtins::{FL_ONGROUND, SimCall};
 use crate::client::{UserCmd, angle_vectors};
-use crate::clients::{ClientId, Role};
+use crate::clients::{ClientId, ClientSlot, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PhysentBoxes, PlayerMove, Shape,
@@ -100,10 +100,13 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get(id) else {
             return Ok(());
         };
-        if !slot.spawned || self.sim.paused {
+        let Some(state) = slot.quake_world() else {
+            return Ok(());
+        };
+        if !state.connection.is_spawned() || self.sim.paused {
             return Ok(());
         }
-        let role = slot.quakeworld.role;
+        let role = state.role;
         // SV_PreRunCmd: `memset(playertouch, 0, sizeof(playertouch));`.
         let mut touched = BTreeSet::new();
         self.run_cmd(id, role, cmd, &mut touched)?;
@@ -176,12 +179,13 @@ impl SimCall<'_, '_, '_> {
     /// and the solid entities within 256 units of it, by `AddLinksToPmove`.
     fn player_move(&self, id: ClientId, role: Role, cmd: MoveCmd) -> Result<Moved, RunError> {
         let player = id.edict();
-        let client = self
+        let (oldbuttons, entgravity, maxspeed) = self
             .sim
             .messages
             .clients
             .get(id)
-            .map_or_default(|slot| slot.quakeworld);
+            .and_then(ClientSlot::quake_world)
+            .map_or_default(|state| (state.oldbuttons, state.entgravity, state.maxspeed));
         let collision = &self.sim.collision;
         let world = collision
             .model(1.0)
@@ -207,10 +211,10 @@ impl SimCall<'_, '_, '_> {
         } else {
             Life::Alive
         };
-        pm.oldbuttons = client.oldbuttons;
+        pm.oldbuttons = oldbuttons;
         pm.vars = MoveVars {
-            entgravity: client.entgravity,
-            maxspeed: client.maxspeed,
+            entgravity,
+            maxspeed,
             ..self.sim.quakeworld.movevars
         };
         let reach = (
@@ -317,8 +321,14 @@ impl SimCall<'_, '_, '_> {
         touched: &mut BTreeSet<usize>,
     ) -> Result<(), RunError> {
         let player = id.edict();
-        if let Some(slot) = self.sim.messages.clients.get_mut(id) {
-            slot.quakeworld.oldbuttons = moved.oldbuttons;
+        if let Some(state) = self
+            .sim
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(ClientSlot::quake_world_mut)
+        {
+            state.oldbuttons = moved.oldbuttons;
         }
         self.set_float(player, "teleport_time", moved.waterjumptime);
         self.set_float(player, "waterlevel", f32::from(moved.waterlevel));
@@ -393,26 +403,6 @@ impl SimCall<'_, '_, '_> {
             value
         };
         lean * sign
-    }
-
-    /// `SV_UpdateToReliableMessages`' `maxspeed/entgravity changes` (QW-11.4): each spawned
-    /// client's move takes its edict's `gravity` and `maxspeed` when the progs has the fields.
-    pub(crate) fn update_move_limits(&mut self, id: ClientId) {
-        let player = id.edict();
-        let gravity = self.progs_field(player, "gravity").map(Slot::as_f32);
-        let maxspeed = self.progs_field(player, "maxspeed").map(Slot::as_f32);
-        let Some(slot) = self.sim.messages.clients.get_mut(id) else {
-            return;
-        };
-        if !slot.spawned {
-            return;
-        }
-        if let Some(gravity) = gravity {
-            slot.quakeworld.entgravity = gravity;
-        }
-        if let Some(maxspeed) = maxspeed {
-            slot.quakeworld.maxspeed = maxspeed;
-        }
     }
 }
 

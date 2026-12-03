@@ -61,6 +61,28 @@ fn removing_a_key_takes_out_its_pair() {
     assert_eq!(user.as_bytes(), b"\\a\\1\\b\\2");
 }
 
+// spec QW-9.3: removing the keys with a prefix takes out every pair whose key starts with it,
+// and stops at a text that ends inside a key
+#[test]
+fn removing_prefixed_keys_takes_out_each_pair() {
+    let mut user = info(b"\\_pw\\x\\name\\player\\_a\\1\\msg\\_b");
+    user.remove_prefixed_keys(b'_');
+    assert_eq!(user.as_bytes(), b"\\name\\player\\msg\\_b");
+    let mut user = info(b"\\name\\p\\_last");
+    user.remove_prefixed_keys(b'_');
+    assert_eq!(user.as_bytes(), b"\\name\\p\\_last");
+    // A value starting with the prefix is not a key.
+    let mut user = info(b"\\name\\_x\\k\\v");
+    user.remove_prefixed_keys(b'_');
+    assert_eq!(user.as_bytes(), b"\\name\\_x\\k\\v");
+    let mut user = info(b"_a\\1");
+    user.remove_prefixed_keys(b'_');
+    assert_eq!(user.as_bytes(), b"");
+    let mut user = info(b"");
+    user.remove_prefixed_keys(b'_');
+    assert_eq!(user.as_bytes(), b"");
+}
+
 // spec QW-9.3: a set key is removed and added again at the end, and an empty value only
 // removes it
 #[test]

@@ -16,6 +16,10 @@ use qc_vm::{ErrorKind, RunError};
 
 use super::{MoveType, Solid, add, is_zero, subtract, test_entity_position};
 use crate::builtins::{FL_ONGROUND, SimCall};
+use qs_bytes::crc::crc_block;
+
+use crate::builtins::ModelFiles;
+use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PhysentBoxes};
 use crate::settings::Setting;
 
@@ -44,6 +48,33 @@ pub(crate) struct QuakeWorldServer {
     pub(crate) checked_passwords: Option<(Option<u32>, Option<u32>)>,
     /// The bounds the player move's physents last held (QW-11.3), which no level clears.
     pub(crate) physent_boxes: PhysentBoxes,
+    /// `sv_redirected` and `outputbuf`: the client whose user command is running, whose prints
+    /// it gathers (QW-13.2).
+    pub(crate) redirect: Option<Redirect>,
+    /// Whether `svs.challenges` holds the oracle's clients' address, which a server's first
+    /// `getchallenge` adds and no level clears (QW-8.6).
+    pub(crate) challenge_issued: bool,
+    /// `sv.model_player_checksum` and `sv.eyes_player_checksum`, read when the level spawns.
+    pub(crate) model_checks: ModelChecks,
+}
+
+/// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8); `None` for a
+/// model the game does not have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ModelChecks {
+    pub(crate) player: Option<u16>,
+    pub(crate) eyes: Option<u16>,
+}
+
+impl ModelChecks {
+    /// `SV_CheckModel ("progs/player.mdl")` and `"progs/eyes.mdl"`'s, `crc = CRC_Block(buf,
+    /// com_filesize);`, from the game's files.
+    pub(crate) fn read(files: &ModelFiles) -> Self {
+        Self {
+            player: files("progs/player.mdl").map(|bytes| crc_block(&bytes)),
+            eyes: files("progs/eyes.mdl").map(|bytes| crc_block(&bytes)),
+        }
+    }
 }
 
 impl QuakeWorldServer {

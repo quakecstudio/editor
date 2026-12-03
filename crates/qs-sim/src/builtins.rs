@@ -28,7 +28,6 @@ use qc_vm::{Builtins, Context, ErrorKind, Machine, RunError, ServerState};
 use qs_bsp::{Bsp, BspLoader, Submodel};
 use qs_mdl::Sprite;
 
-use crate::clients::MaxPlayers;
 use crate::collision::{
     Body, Collision, CollisionError, Host, MoveKind, Solid, Trace, link_edict, sv_move,
 };
@@ -78,15 +77,15 @@ const MOVETOGOAL: u32 = 67;
 /// `makestatic`.
 const MAKESTATIC: u32 = 69;
 /// `sound` (BUILTIN-12.1).
-const SOUND: u32 = 8;
+pub(crate) const SOUND: u32 = 8;
 /// `stuffcmd` (BUILTIN-11.4).
-const STUFFCMD: u32 = 21;
+pub(crate) const STUFFCMD: u32 = 21;
 /// `bprint` (BUILTIN-11.1).
-const BPRINT: u32 = 23;
+pub(crate) const BPRINT: u32 = 23;
 /// `sprint` (BUILTIN-11.2).
-const SPRINT: u32 = 24;
+pub(crate) const SPRINT: u32 = 24;
 /// `lightstyle` (BUILTIN-12.6).
-const LIGHTSTYLE: u32 = 35;
+pub(crate) const LIGHTSTYLE: u32 = 35;
 /// `particle` (BUILTIN-12.5).
 const PARTICLE: u32 = 48;
 /// `PF_aim`: the start's height above the origin and the straight trace's length (WORLD-8.8).
@@ -99,7 +98,11 @@ pub(crate) const PARM2: u16 = 2;
 pub(crate) const PARM3: u16 = 3;
 pub(crate) const PARM4: u16 = 4;
 /// `centerprint` (BUILTIN-11.2).
-const CENTERPRINT: u32 = 73;
+pub(crate) const CENTERPRINT: u32 = 73;
+/// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
+pub(crate) const DPRINT: u32 = 25;
+/// `multicast`, QuakeWorld's (QW-3.10).
+pub(crate) const MULTICAST: u32 = 82;
 /// `ambientsound` (BUILTIN-12.4).
 const AMBIENTSOUND: u32 = 74;
 /// `setspawnparms` (BUILTIN-8.7).
@@ -158,15 +161,14 @@ pub struct SimBuiltins {
 
 impl SimBuiltins {
     /// The builtins of the map `map`, named `name`, with its brush models' bounds for
-    /// `setmodel` (WORLD-8.2), reading other models with `files`.
+    /// `setmodel` (WORLD-8.2), reading other models with `files`, and the server's `messages`.
     pub(crate) fn new(
         engine: MockEngine,
         name: &str,
         map: &Bsp<'_>,
         files: ModelFiles,
-        crc: i32,
         table: BuiltinTable,
-        max: MaxPlayers,
+        messages: ServerMessages,
     ) -> Self {
         let mut mock = MockBuiltins::with_engine(engine);
         mock.engine_mut()
@@ -176,7 +178,7 @@ impl SimBuiltins {
             mock,
             collision: Collision::new(map),
             sounds: Vec::new(),
-            messages: ServerMessages::new(map, crc, max),
+            messages,
             table,
             debugger: None,
             tracer: None,
@@ -195,7 +197,7 @@ impl SimBuiltins {
     /// build of it (BRIDGE-4.15): the world model index 1 and each `*n` at its place in the
     /// model precache list, each other BSP of the list at its own index again; no edict is
     /// linked.
-    pub(crate) fn swap_map(&mut self, name: &str, bsp: &Bsp<'_>) {
+    pub(crate) fn swap_map(&mut self, name: &str, bsp: &Bsp<'_>, game: Game) {
         let engine = self.mock.engine();
         // The other BSPs are not the map's: their hulls are kept, not read again.
         self.collision = Collision::rebuilt(
@@ -204,7 +206,7 @@ impl SimBuiltins {
             &self.collision,
         );
         let world = format!("maps/{name}.bsp");
-        self.messages.vis = Vis::new(bsp);
+        self.messages.vis = Vis::new(bsp, game);
         self.checkpvs.clear();
         let bounds = &mut self.mock.engine_mut().model_bounds;
         bounds.retain(|(key, _)| *key != world && Submodel::parse(key).is_none());
@@ -313,7 +315,8 @@ impl Builtins for SimBuiltins {
             return self.rerelease_call(number, context);
         }
         // QW-3.9: QuakeWorld's message builtins write to its own buffers and clients, which
-        // Quake's message mirrors do not model; the mock's checks are the whole of them.
+        // Quake's message mirrors do not model: the mock checks and counts them, and what they
+        // send each client is sized after (QW-13.3, QW-13.4).
         let quake_world =
             Vm::Builtin(context).machine_view().edicts().layout().game() == Game::QuakeWorld;
         if quake_world
@@ -327,10 +330,14 @@ impl Builtins for SimBuiltins {
                     | SPRINT
                     | CENTERPRINT
                     | STUFFCMD
+                    | DPRINT
+                    | MULTICAST
                     | WRITE_BYTE..=WRITE_ENTITY
             )
         {
-            return self.mock.call(number, context);
+            let multicast = self.mock.engine().buffers.multicast;
+            self.mock.call(number, context)?;
+            return SimCall::new(context, self).quake_world_message(number, multicast);
         }
         match number {
             // WORLD-8.1: the mock sets the fields; the world links.

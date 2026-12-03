@@ -81,7 +81,8 @@ impl World {
         models: &[(MapPlace, Submodel)],
     ) -> Result<usize, SwapError> {
         let Placed { given, in_use } = self.placed(bsp, models)?;
-        self.builtins.swap_map(&self.map, bsp);
+        let game = self.game();
+        self.builtins.swap_map(&self.map, bsp, game);
         for &(edict, model, index) in &given {
             self.give_model(progs, (edict, model, index), bsp);
         }

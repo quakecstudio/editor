@@ -232,6 +232,12 @@ pub struct Buffers {
     pub extra_signon_buffers: usize,
     /// Bytes in vkQuake's multicast buffer (`MSG_MULTICAST`, BUILTIN-18.40).
     pub multicast: usize,
+    /// QuakeWorld's `sv.datagram.overflowed`: a write emptied the unreliable datagram since
+    /// it was last cleared (QW-3.10).
+    pub unreliable_overflowed: bool,
+    /// QuakeWorld's `sv.signon_buffer_size` of each signon buffer `SV_FlushSignon` has moved
+    /// past (QW-3.10).
+    pub quake_world_signon_sizes: [usize; QW_MAX_SIGNON_BUFFERS],
 }
 
 /// `LIMIT_MAX_DATAGRAM`, the datagram size (BUILTIN-13.3).
@@ -776,6 +782,12 @@ impl MockEngine {
             .unwrap_or(false)
     }
 
+    /// The names of precache list `kind`, entry 0 the empty string.
+    #[must_use]
+    pub fn precache_names(&self, kind: Precache) -> &[String] {
+        self.precache_list(kind)
+    }
+
     /// The list `kind` names.
     fn precache_list(&self, kind: Precache) -> &Vec<String> {
         match kind {
@@ -893,7 +905,10 @@ impl MockEngine {
                 AllowOverflow::Cleared if len > QW_MAX_MSGLEN => {
                     return Err(QuakeWorldOverflow::Larger);
                 }
-                AllowOverflow::Cleared => *used = len,
+                AllowOverflow::Cleared => {
+                    *used = len;
+                    self.buffers.unreliable_overflowed = true;
+                }
             },
         }
         Ok(())
@@ -914,6 +929,14 @@ impl MockEngine {
         let next = self.buffers.extra_signon_buffers.saturating_add(1);
         if next >= QW_MAX_SIGNON_BUFFERS.saturating_sub(1) {
             return Err(Overflow);
+        }
+        // `sv.signon_buffer_size[sv.num_signon_buffers-1] = sv.signon.cursize;`
+        if let Some(size) = self
+            .buffers
+            .quake_world_signon_sizes
+            .get_mut(self.buffers.extra_signon_buffers)
+        {
+            *size = self.buffers.signon;
         }
         self.buffers.extra_signon_buffers = next;
         self.buffers.signon = 0;

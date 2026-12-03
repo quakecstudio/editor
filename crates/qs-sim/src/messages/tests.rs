@@ -512,6 +512,7 @@ fn the_fat_pvs_reaches_the_leafs_near_the_eye() {
         planes: vec![([1.0, 0.0, 0.0], 0.0)],
         leafs: vec![CONTENTS_SOLID, CONTENTS_EMPTY, CONTENTS_EMPTY],
         pvs: vec![vec![0xff], vec![0b01], vec![0b10]],
+        phs: Vec::new(),
         row: 1,
     };
     assert_eq!(vis.fat_pvs([20.0, 0.0, 0.0]), [0b01]);

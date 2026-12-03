@@ -359,7 +359,7 @@ impl Args {
                 let acted = match self.load_map(
                     &save.map,
                     None,
-                    Start::Kept(host),
+                    Start::Kept(Box::new(host)),
                     (Some(&save), None),
                     recorder,
                 ) {
@@ -386,7 +386,7 @@ impl Args {
         match self.load_map(
             &next.map,
             next.carried,
-            Start::Kept(next.host),
+            Start::Kept(Box::new(next.host)),
             (None, watched),
             Some(recorder),
         ) {
@@ -866,7 +866,7 @@ pub(crate) enum Start {
     /// A new host, with or without its startup configuration (INPUT-3.7).
     New(Startup),
     /// The last level's host, kept (MOVE-6.3, PHYS-12.3).
-    Kept(HostState),
+    Kept(Box<HostState>),
 }
 
 impl Start {
@@ -876,7 +876,7 @@ impl Start {
         match self {
             Self::New(Startup::QuakeRc) => (None, STARTUP.to_vec()),
             Self::New(Startup::Bare) => (None, Vec::new()),
-            Self::Kept(host) => (Some(host), Vec::new()),
+            Self::Kept(host) => (Some(*host), Vec::new()),
         }
     }
 }

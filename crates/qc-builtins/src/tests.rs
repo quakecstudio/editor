@@ -683,10 +683,16 @@ mod mock_engine {
         let mut engine = MockEngine::new("test", 0, 1);
         engine.buffers.unreliable = 10;
         assert_eq!(
+            engine.append_quake_world_message(MessageDest::Broadcast, 10),
+            Ok(())
+        );
+        assert!(!engine.buffers.unreliable_overflowed, "20 bytes fit");
+        assert_eq!(
             engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN),
             Ok(())
         );
         assert_eq!(engine.buffers.unreliable, QW_MAX_MSGLEN);
+        assert!(engine.buffers.unreliable_overflowed);
         assert_eq!(
             engine.append_quake_world_message(MessageDest::Broadcast, QW_MAX_MSGLEN + 1),
             Err(QuakeWorldOverflow::Larger)
@@ -700,6 +706,55 @@ mod mock_engine {
             engine.append_quake_world_message(MessageDest::All, 1),
             Err(QuakeWorldOverflow::Full)
         );
+    }
+
+    // spec QW-3.10: the signon buffer moves on once it holds the flush size or more, its size
+    // kept, and the eighth is an error
+    #[test]
+    fn quake_worlds_signon_moves_on_near_full() {
+        use crate::mock::{QW_MAX_SIGNON_BUFFERS, QW_SIGNON_FLUSH};
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine.buffers.signon = QW_SIGNON_FLUSH - 1;
+        assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        assert_eq!(
+            engine.buffers.extra_signon_buffers, 0,
+            "below the flush size"
+        );
+        engine.buffers.signon = QW_SIGNON_FLUSH;
+        assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        assert_eq!(engine.buffers.extra_signon_buffers, 1);
+        assert_eq!(engine.buffers.signon, 0);
+        assert_eq!(engine.buffers.quake_world_signon_sizes[0], QW_SIGNON_FLUSH);
+        for _ in 2..QW_MAX_SIGNON_BUFFERS - 1 {
+            engine.buffers.signon = QW_SIGNON_FLUSH + 1;
+            assert_eq!(engine.flush_quake_world_signon(), Ok(()));
+        }
+        assert_eq!(
+            engine.buffers.extra_signon_buffers,
+            QW_MAX_SIGNON_BUFFERS - 2
+        );
+        engine.buffers.signon = QW_SIGNON_FLUSH;
+        assert!(engine.flush_quake_world_signon().is_err());
+    }
+
+    // spec QW-13.6: the precache lists' names, entry 0 empty, as SV_FindModelNumbers reads them
+    #[test]
+    fn precache_names_list_each_kind() {
+        use crate::mock::Precache;
+        let mut engine = MockEngine::new("test", 0, 1);
+        engine
+            .precache(Precache::Model, "progs/player.mdl")
+            .unwrap();
+        engine.precache(Precache::Sound, "a.wav").unwrap();
+        for (kind, name) in [
+            (Precache::Model, "progs/player.mdl"),
+            (Precache::Sound, "a.wav"),
+        ] {
+            let names = engine.precache_names(kind);
+            assert_eq!(names[0], "");
+            assert_eq!(names.last().map(String::as_str), Some(name));
+            assert_eq!(engine.precache_index(kind, name), Some(names.len() - 1));
+        }
     }
 
     // spec QW-9.3: a new info pair keeps high characters only while sv_highchars is not 0, and

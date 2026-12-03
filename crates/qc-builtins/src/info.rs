@@ -210,6 +210,38 @@ impl InfoString {
         }
     }
 
+    /// `Info_RemovePrefixedKeys (start, prefix)` (QW-9.3): each pair whose key starts with
+    /// `prefix` removed with [`InfoString::remove_key`], the scan starting over after each;
+    /// the text ending inside a key ends it.
+    pub fn remove_prefixed_keys(&mut self, prefix: u8) {
+        let mut at = 0;
+        loop {
+            if self.text.get(at) == Some(&SEPARATOR) {
+                at = at.saturating_add(1);
+            }
+            let rest = self.text.get(at..).unwrap_or_default();
+            let Some(key_end) = rest.iter().position(|&byte| byte == SEPARATOR) else {
+                return;
+            };
+            let key = rest.get(..key_end).unwrap_or_default().to_vec();
+            let value_start = at.saturating_add(key_end).saturating_add(1);
+            let after = self.text.get(value_start..).unwrap_or_default();
+            at = value_start.saturating_add(
+                after
+                    .iter()
+                    .position(|&byte| byte == SEPARATOR)
+                    .unwrap_or(after.len()),
+            );
+            if key.first() == Some(&prefix) {
+                self.remove_key(&key);
+                at = 0;
+            }
+            if at >= self.text.len() {
+                return;
+            }
+        }
+    }
+
     /// `Info_SetValueForStarKey` (QW-9.3): `key` set to `value`, any star key among them. A
     /// key or value holding a separator or a quote, or longer than 63 bytes, is refused; so is
     /// a new value that would take the text past its size. The old pair is removed and, for a

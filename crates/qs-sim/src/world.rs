@@ -40,13 +40,11 @@ use crate::clients::{ClientId, ConnectParms, MaxPlayers, NUM_SPAWN_PARMS, SlotKi
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-#[cfg(test)]
-use crate::messages::ServerMessages;
-use crate::messages::{ClientMessages, GameKind};
+use crate::messages::{ClientMessages, GameKind, ServerMessages};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
-use crate::physics::quakeworld::QuakeWorldServer;
+use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
@@ -532,17 +530,11 @@ impl World {
         engine
             .cvars
             .create("registered", options.registration.cvar());
+        let model_checks = ModelChecks::read(&files);
+        let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
         let mut world = Self {
             machine,
-            builtins: SimBuiltins::new(
-                engine,
-                map,
-                bsp,
-                files,
-                progs.header().crc,
-                options.builtins,
-                maxplayers,
-            ),
+            builtins: SimBuiltins::new(engine, map, bsp, files, options.builtins, messages),
             focus: KeyFocus::Game,
             pending_host: None,
             bot_changes: Vec::new(),
@@ -630,7 +622,10 @@ impl World {
         world.set_global("coop", Slot::from_f32(coop));
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
-            world.builtins.quakeworld = quakeworld.next_level();
+            world.builtins.quakeworld = QuakeWorldServer {
+                model_checks,
+                ..quakeworld.next_level()
+            };
             // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
             // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
             let crc = crc_block(progs.bytes()).to_string();
@@ -768,7 +763,7 @@ impl World {
             .messages
             .clients
             .get(id)
-            .is_some_and(|slot| slot.active && slot.spawned)
+            .is_some_and(|slot| slot.is_active() && slot.is_spawned())
     }
 
     /// Sets where the client's keys go (PHYS-11.9): a frame while they go elsewhere than the
@@ -899,11 +894,11 @@ impl World {
             .messages
             .clients
             .get_mut(id)
-            .filter(|slot| slot.active)
+            .filter(|slot| slot.is_active())
         else {
             return Ok(());
         };
-        if !slot.spawned {
+        if !slot.is_spawned() {
             // "clear client movement until a new packet is received".
             slot.cmd = UserCmd::default();
             return Ok(());
@@ -1020,7 +1015,7 @@ impl World {
             .messages
             .clients
             .get(id)
-            .is_some_and(|slot| !slot.active);
+            .is_some_and(|slot| !slot.is_active());
         if free {
             self.connect_stages(progs, id)?;
         }
@@ -1304,7 +1299,7 @@ impl World {
         let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
             return;
         };
-        if !slot.active || !slot.spawned {
+        if !slot.is_active() || !slot.is_spawned() {
             return;
         }
         let impulse = if cmd.impulse == 0 {

@@ -194,7 +194,7 @@ impl World {
             .messages
             .clients
             .get(id)
-            .is_some_and(|slot| !slot.active);
+            .is_some_and(|slot| !slot.is_active());
         if !free {
             return Ok(false);
         }
@@ -250,7 +250,7 @@ impl World {
             .messages
             .clients
             .iter()
-            .filter(|(_, slot)| slot.active && slot.kind == SlotKind::HostBot)
+            .filter(|(_, slot)| slot.is_active() && slot.kind == SlotKind::HostBot)
             .filter(|(_, slot)| name.is_none_or(|name| slot.name.eq_ignore_ascii_case(name)))
             .map(|(id, _)| id)
             .last();
@@ -274,7 +274,7 @@ impl World {
             .messages
             .clients
             .iter()
-            .filter(|(_, slot)| slot.active && slot.kind == SlotKind::HostBot)
+            .filter(|(_, slot)| slot.is_active() && slot.kind == SlotKind::HostBot)
             .map(|(id, _)| id)
             .collect()
     }
@@ -286,7 +286,7 @@ impl World {
             .messages
             .clients
             .get(id)
-            .filter(|slot| slot.active)
+            .filter(|slot| slot.is_active())
             .map(|slot| slot.name.clone())
     }
 
@@ -297,7 +297,7 @@ impl World {
             .messages
             .clients
             .get(id)
-            .filter(|slot| slot.active)
+            .filter(|slot| slot.is_active())
             .map(|slot| slot.kind)
     }
 
@@ -365,9 +365,9 @@ impl World {
         }
         let clients = &self.builtins.messages.clients;
         let taken = |name: &str| {
-            clients
-                .iter()
-                .any(|(_, slot)| slot.active && slot.name.eq_ignore_ascii_case(name.as_bytes()))
+            clients.iter().any(|(_, slot)| {
+                slot.is_active() && slot.name.eq_ignore_ascii_case(name.as_bytes())
+            })
         };
         if let Some(free) = BOT_NAMES.iter().find(|name| !taken(name)) {
             return free.as_bytes().to_vec();

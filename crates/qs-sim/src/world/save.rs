@@ -173,7 +173,7 @@ impl World {
         }
         let clients = &self.builtins.messages.clients;
         for (id, slot) in clients.iter() {
-            if slot.active && self.field(id.edict(), "health").as_f32() <= 0.0 {
+            if slot.is_active() && self.field(id.edict(), "health").as_f32() <= 0.0 {
                 return Err(SaveError::DeadPlayer);
             }
         }

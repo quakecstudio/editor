@@ -20,8 +20,11 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::ZERO;
 use crate::builtins::SimCall;
-use crate::clients::{ClientId, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind};
+use crate::clients::{
+    ClientId, ClientSlot, Connection, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
+};
 use crate::host_commands::atoi;
+use crate::messages::PRINT_HIGH;
 use crate::world::WorldError;
 
 /// `SVC_DirectConnect`'s `strncpy (userinfo, Cmd_Argv(4), sizeof(userinfo)-2);`, the most of a
@@ -60,6 +63,10 @@ const SETINFO_WORDS: usize = 3;
 const SETINFO_HEADER_BYTES: usize = 2;
 /// The terminating NULs of `svc_setinfo`'s two strings.
 const STRING_ENDS: usize = 2;
+/// `svc_disconnect`, a byte (QW-12.6).
+const SVC_DISCONNECT_BYTES: usize = 1;
+/// `Info_Print`'s key width, `if (l < 20)`.
+const INFO_PRINT_KEY: usize = 20;
 /// `needpass`'s bits: a password for players, then for spectators.
 const NEEDPASS_PLAYERS: i32 = 1;
 const NEEDPASS_SPECTATORS: i32 = 2;
@@ -172,14 +179,15 @@ impl World {
         // `memset (newcl, 0, sizeof(client_t));`: a mark left on the slot is gone (QW-3.9).
         engine.drops.remove(&slot);
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
-            client.active = true;
-            client.spawned = false;
             client.kind = SlotKind::Local;
             client.name.clear();
-            client.quakeworld = QuakeWorldClient {
-                role,
-                ..QuakeWorldClient::default()
-            };
+            if let Some(state) = client.quake_world_mut() {
+                *state = QuakeWorldClient {
+                    connection: Connection::connect(),
+                    role,
+                    ..QuakeWorldClient::default()
+                };
+            }
         }
         self.sync_client_name(id);
         self.extract_from_userinfo(progs, id)?;
@@ -256,10 +264,13 @@ impl World {
             let Some(client) = self.builtins.messages.clients.get(id) else {
                 continue;
             };
-            if !client.active && client.quakeworld.zombie_since.is_none() {
+            let Some(state) = client.quake_world() else {
+                continue;
+            };
+            if !state.connection.is_in_use() {
                 continue;
             }
-            match client.quakeworld.role {
+            match state.role {
                 Role::Player => players = players.saturating_add(1),
                 Role::Spectator => spectators = spectators.saturating_add(1),
             }
@@ -317,20 +328,51 @@ impl World {
         let Some(client) = self.builtins.messages.clients.get_mut(id) else {
             return Ok(());
         };
-        if !val.text().starts_with(&client.name) && !paused {
-            let state = &mut client.quakeworld;
-            if state.last_name_time == 0.0 || realtime - state.last_name_time > NAME_SPAM_SECONDS {
-                state.last_name_count = 0;
-                state.last_name_time = realtime;
-            } else {
-                let count = state.last_name_count;
-                state.last_name_count = count.wrapping_add(1);
-                if count > NAME_SPAM_COUNT {
-                    // "%s was kicked for name spam"
-                    return self.drop_quakeworld(progs, id);
+        let starts = val.text().starts_with(&client.name);
+        let old_name = client.name.clone();
+        if !starts {
+            let Some(state) = client.quake_world_mut() else {
+                return Ok(());
+            };
+            if !paused {
+                if state.last_name_time == 0.0
+                    || realtime - state.last_name_time > NAME_SPAM_SECONDS
+                {
+                    state.last_name_count = 0;
+                    state.last_name_time = realtime;
+                } else {
+                    let count = state.last_name_count;
+                    state.last_name_count = count.wrapping_add(1);
+                    if count > NAME_SPAM_COUNT {
+                        let mut kicked = old_name;
+                        kicked.extend_from_slice(b" was kicked for name spam\n");
+                        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+                        call.broadcast_print_quakeworld(PRINT_HIGH, &kicked)
+                            .and_then(|()| {
+                                call.client_print(
+                                    id,
+                                    PRINT_HIGH,
+                                    b"You were kicked from the game for name spamming\n",
+                                )
+                            })
+                            .map_err(WorldError::Frame)?;
+                        return self.drop_quakeworld(progs, id);
+                    }
                 }
             }
+            if state.connection.is_spawned() && state.role == Role::Player {
+                let mut changed = old_name;
+                changed.extend_from_slice(b" changed name to ");
+                changed.extend_from_slice(val.text());
+                changed.push(b'\n');
+                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                    .broadcast_print_quakeworld(PRINT_HIGH, &changed)
+                    .map_err(WorldError::Frame)?;
+            }
         }
+        let Some(client) = self.builtins.messages.clients.get_mut(id) else {
+            return Ok(());
+        };
         client.name = val
             .text()
             .get(..CLIENT_NAME)
@@ -345,13 +387,22 @@ impl World {
             .info_op(|info, _| info.value_for_key(table, b"msg"))
             .text()
             .to_vec();
-        if let Some(client) = self.builtins.messages.clients.get_mut(id) {
-            if !rate.is_empty() {
+        if let Some(state) = self
+            .builtins
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(ClientSlot::quake_world_mut)
+        {
+            if !rate.is_empty()
+                && let Some(link) = state.connection.link_mut()
+            {
                 let rate = atoi(&rate).clamp(MIN_RATE, MAX_RATE);
-                client.quakeworld.rate = double_to_float(1.0 / f64::from(rate));
+                // `cl->netchan.rate = 1.0/i;`
+                link.netchan.rate = double_to_float(1.0 / f64::from(rate));
             }
             if !message_level.is_empty() {
-                client.quakeworld.message_level = atoi(&message_level);
+                state.message_level = atoi(&message_level);
             }
         }
         Ok(())
@@ -359,12 +410,15 @@ impl World {
 
     /// `SV_Begin_f`'s look-ups of the client's `pmodel` and `emodel`, which take two of the
     /// info buffers (QW-9.5).
-    pub(super) fn look_up_model_checks(&mut self, id: ClientId) {
+    pub(super) fn look_up_model_checks(&mut self, id: ClientId) -> (u32, u32) {
         let table = InfoTable::User(id.info_slot());
+        // `unsigned pmodel = atoi (...)`: the int as an unsigned.
+        let unsigned = |value: InfoValue| u32::from_ne_bytes(atoi(value.text()).to_ne_bytes());
         self.info_op(|info, _| {
-            let _pmodel = info.value_for_key(table, b"pmodel");
-            let _emodel = info.value_for_key(table, b"emodel");
-        });
+            let pmodel = info.value_for_key(table, b"pmodel");
+            let emodel = info.value_for_key(table, b"emodel");
+            (unsigned(pmodel), unsigned(emodel))
+        })
     }
 
     /// `Info_SetValueForKey (cl->userinfo, key, value, MAX_INFO_STRING); val =
@@ -382,7 +436,7 @@ impl World {
             .ids()
             .filter(|&other| other != id)
             .filter_map(|other| self.builtins.messages.clients.get(other))
-            .any(|client| client.spawned && client.name.eq_ignore_ascii_case(name))
+            .any(|client| client.is_spawned() && client.name.eq_ignore_ascii_case(name))
     }
 
     /// `SV_SetInfo_f` (QW-9.5): `setinfo <key> <value>` sets a key of the client's userinfo
@@ -394,9 +448,13 @@ impl World {
         id: ClientId,
         argv: &[Vec<u8>],
     ) -> Result<(), WorldError> {
-        // "usage: setinfo [ <key> <value> ]", or with no words the userinfo printed.
+        if argv.len() == 1 {
+            return self.print_userinfo(progs, id);
+        }
         if argv.len() != SETINFO_WORDS {
-            return Ok(());
+            return SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .con_printf(b"usage: setinfo [ <key> <value> ]\n")
+                .map_err(WorldError::Frame);
         }
         let [_, key, value] = argv else {
             return Ok(());
@@ -426,6 +484,49 @@ impl World {
             .map_err(WorldError::Frame)
     }
 
+    /// `SV_SetInfo_f` with no words (QW-13.2): `"User info settings:\n"`, then `Info_Print`
+    /// of the userinfo, each key padded to 20 bytes and its value on the same line, or
+    /// `"MISSING VALUE\n"` for a key the text ends after.
+    fn print_userinfo(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
+        let text = self
+            .builtins
+            .mock
+            .engine()
+            .cvars
+            .info()
+            .table(InfoTable::User(id.info_slot()))
+            .as_bytes()
+            .to_vec();
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        call.con_printf(b"User info settings:\n")
+            .map_err(WorldError::Frame)?;
+        let mut rest = text.strip_prefix(b"\\").unwrap_or(&text);
+        while !rest.is_empty() {
+            let key_end = rest.iter().position(|&b| b == b'\\').unwrap_or(rest.len());
+            let (key, after) = rest.split_at(key_end);
+            let mut key = key.to_vec();
+            if key.len() < INFO_PRINT_KEY {
+                key.resize(INFO_PRINT_KEY, b' ');
+            }
+            call.con_printf(&key).map_err(WorldError::Frame)?;
+            let Some(after) = after.get(1..) else {
+                return call
+                    .con_printf(b"MISSING VALUE\n")
+                    .map_err(WorldError::Frame);
+            };
+            let value_end = after
+                .iter()
+                .position(|&b| b == b'\\')
+                .unwrap_or(after.len());
+            let (value, tail) = after.split_at(value_end);
+            let mut line = value.to_vec();
+            line.push(b'\n');
+            call.con_printf(&line).map_err(WorldError::Frame)?;
+            rest = tail.get(1..).unwrap_or_default();
+        }
+        Ok(())
+    }
+
     /// QuakeWorld's `SV_DropClient` (QW-9.7): a spawned player's `ClientDisconnect`, or a
     /// spawned spectator's `SpectatorDisconnect` when the progs has one, each with `self` the
     /// client's edict; then the client is a zombie, its frags, name and userinfo cleared.
@@ -437,7 +538,20 @@ impl World {
         let Some(client) = self.builtins.messages.clients.get(id) else {
             return Ok(());
         };
-        let (spawned, role) = (client.spawned, client.quakeworld.role);
+        let Some(state) = client.quake_world() else {
+            return Ok(());
+        };
+        let (spawned, role) = (state.connection.is_spawned(), state.role);
+        // `MSG_WriteByte (&drop->netchan.message, svc_disconnect);`, which may overflow.
+        if let Some(link) = self
+            .builtins
+            .messages
+            .clients
+            .get_mut(id)
+            .and_then(ClientSlot::link_mut)
+        {
+            let _cleared = link.netchan.message.write(SVC_DISCONNECT_BYTES);
+        }
         let ent = id.edict();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         if spawned {
@@ -451,14 +565,30 @@ impl World {
                 call.run(function).map_err(WorldError::Frame)?;
             }
         }
+        // `Con_Printf ("Client %s removed\n",drop->name);`, which a user command's redirect
+        // sends (QW-13.2).
+        let mut print = match role {
+            Role::Player => b"Client ".to_vec(),
+            Role::Spectator => b"Spectator ".to_vec(),
+        };
+        print.extend_from_slice(
+            &call
+                .sim
+                .messages
+                .clients
+                .get(id)
+                .map_or_default(|c| c.name.clone()),
+        );
+        print.extend_from_slice(b" removed\n");
+        call.con_printf(&print).map_err(WorldError::Frame)?;
         call.set_float(ent, "frags", 0.0);
         let realtime = self.builtins.quakeworld.realtime;
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
-            client.active = false;
-            client.spawned = false;
             client.old_frags = 0;
             client.name.clear();
-            client.quakeworld.zombie_since = Some(realtime);
+            if let Some(state) = client.quake_world_mut() {
+                state.connection.drop_at(realtime);
+            }
         }
         self.sync_client_name(id);
         if let Some(active) = self
@@ -471,7 +601,11 @@ impl World {
             *active = false;
         }
         self.info_op(|info, _| info.clear_user(id.info_slot()));
-        Ok(())
+        // "send notification to all remaining clients": `SV_FullClientUpdate (drop,
+        // &sv.reliable_datagram);` (QW-13.5).
+        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            .full_client_update_all(id)
+            .map_err(WorldError::Frame)
     }
 
     /// `SV_CheckTimeouts` (QW-9.7): a zombie's slot is free once `zombietime` has passed since
@@ -482,17 +616,19 @@ impl World {
         let zombietime = f64::from(self.setting_value("zombietime"));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
-            let Some(client) = self.builtins.messages.clients.get_mut(id) else {
+            let Some(state) = self
+                .builtins
+                .messages
+                .clients
+                .get_mut(id)
+                .and_then(ClientSlot::quake_world_mut)
+            else {
                 continue;
             };
-            if client.active && client.quakeworld.role == Role::Player {
+            if state.connection.is_active() && state.role == Role::Player {
                 players = players.saturating_add(1);
             }
-            if let Some(since) = client.quakeworld.zombie_since
-                && realtime - since > zombietime
-            {
-                client.quakeworld.zombie_since = None;
-            }
+            state.connection.free_zombie(realtime, zombietime);
         }
         if self.builtins.paused && players == 0 {
             // `SV_TogglePause ("Pause released since no players are left.\n");`

@@ -115,6 +115,11 @@ impl SpawnHost for Spawner<'_, '_, '_> {
         self.host.run_function(self.progs, function)
     }
 
+    /// WinQuake has no signon buffers to move on (QW-3.10).
+    fn flush_signon(&mut self) -> Result<(), SpawnError> {
+        Ok(())
+    }
+
     fn free(&mut self, edict: EdictNumber) {
         // EDICT-7: ED_Free at the map-start clock.
         let clock = self.host.builtins.engine().clock;

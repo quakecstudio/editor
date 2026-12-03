@@ -1937,7 +1937,7 @@ fn only_a_new_windowed_host_runs_quake_rc() {
         (None, Vec::new())
     );
     assert_eq!(
-        Start::Kept(host.clone()).host_and_startup(),
+        Start::Kept(Box::new(host.clone())).host_and_startup(),
         (Some(host), Vec::new())
     );
 }

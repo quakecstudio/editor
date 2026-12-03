@@ -527,7 +527,7 @@ fn slot_kind(run: &Running, id: ClientId) -> Option<SlotKind> {
         .messages
         .clients
         .get(id)
-        .filter(|slot| slot.active)
+        .filter(|slot| slot.is_active())
         .map(|slot| slot.kind)
 }
 

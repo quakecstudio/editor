@@ -401,11 +401,14 @@ pub(crate) struct Vis {
     leafs: Vec<i32>,
     /// Each leaf's PVS row.
     pvs: Vec<Vec<u8>>,
+    /// Each leaf's PHS row, QuakeWorld's alone (`SV_CalcPHS`, QW-13.4).
+    phs: Vec<Vec<u8>>,
     row: usize,
 }
 
 impl Vis {
-    pub(crate) fn new(bsp: &Bsp<'_>) -> Self {
+    /// The map's nodes, leafs and PVS, and for QuakeWorld's server its PHS (QW-13.4).
+    pub(crate) fn new(bsp: &Bsp<'_>, game: qc_progs::Game) -> Self {
         // `fatbytes = (numleafs + 31) >> 3`; a map without visibility sees everything.
         let row = bsp.leafs.len().saturating_add(ROW_ROUND_UP) >> BYTE_SHIFT;
         let pvs = (0..bsp.leafs.len())
@@ -418,13 +421,19 @@ impl Vis {
                 found
             })
             .collect();
-        Self {
+        let mut vis = Self {
             nodes: bsp.nodes.iter().map(|n| (n.planenum, n.children)).collect(),
             planes: bsp.planes.iter().map(|p| (p.normal, p.dist)).collect(),
             leafs: bsp.leafs.iter().map(|l| l.contents).collect(),
             pvs,
+            phs: Vec::new(),
             row,
+        };
+        match game {
+            qc_progs::Game::Quake => {}
+            qc_progs::Game::QuakeWorld => vis.calc_phs(),
         }
+        vis
     }
 
     /// `Mod_PointInLeaf (p, sv.worldmodel)`: the leaf `p` is in, walking to a node's front
@@ -528,14 +537,14 @@ pub(crate) struct ServerMessages {
 }
 
 impl ServerMessages {
-    pub(crate) fn new(bsp: &Bsp<'_>, crc: i32, max: MaxPlayers) -> Self {
+    pub(crate) fn new(bsp: &Bsp<'_>, crc: i32, max: MaxPlayers, game: qc_progs::Game) -> Self {
         Self {
             datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             reliable_datagram: Message::new(NET_MAX_DATAGRAM, Overflow::Fatal),
             signon: Message::new(NET_SIGNON_SIZE, Overflow::Fatal),
-            clients: Clients::new(max),
+            clients: Clients::new(max, game),
             baselines: Vec::new(),
-            vis: Vis::new(bsp),
+            vis: Vis::new(bsp, game),
             game: GameKind::Standard,
             crc,
             protocol: Protocol::NETQUAKE,
@@ -699,7 +708,7 @@ impl SimCall<'_, '_, '_> {
     /// (BUILTIN-11.1, NET-7.6).
     pub(crate) fn broadcast_print(&mut self, text: &[u8]) {
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active && client.spawned {
+            if client.is_active() && client.is_spawned() {
                 client.message.write_byte(SVC_PRINT);
                 client.message.write_string(text);
             }
@@ -938,7 +947,7 @@ impl SimCall<'_, '_, '_> {
         let style = float_to_int(self.context.parm_float(PARM0));
         let value = self.string_text(self.context.parm_raw(PARM1));
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active || client.spawned {
+            if client.is_active() || client.is_spawned() {
                 client.message.write_byte(SVC_LIGHTSTYLE);
                 client.message.write_byte(style);
                 client.message.write_string(&value);
@@ -1298,7 +1307,9 @@ impl SimCall<'_, '_, '_> {
         message.write_byte(SVC_SIGNONNUM);
         message.write_byte(1);
         slot.sendsignon = true;
-        slot.spawned = false;
+        if let Some(flags) = slot.quake_mut() {
+            flags.spawned = false;
+        }
     }
 
     /// `Host_PreSpawn_f` (NET-2.3).
@@ -1412,7 +1423,9 @@ impl SimCall<'_, '_, '_> {
         let Some(slot) = self.sim.messages.clients.get_mut(client) else {
             return;
         };
-        slot.spawned = true;
+        if let Some(flags) = slot.quake_mut() {
+            flags.spawned = true;
+        }
         slot.sendsignon = false;
         if !slot.message.is_empty() {
             slot.send_message();
@@ -1430,11 +1443,11 @@ impl SimCall<'_, '_, '_> {
             let Some(slot) = self.sim.messages.clients.get(id) else {
                 continue;
             };
-            if !slot.active {
+            if !slot.is_active() {
                 continue;
             }
             // NET-7.3: a bot is sent no datagram.
-            if slot.spawned && slot.kind == SlotKind::Local {
+            if slot.is_spawned() && slot.kind == SlotKind::Local {
                 let datagram = self.client_datagram(id.edict())?;
                 let time = double_to_float(self.clock());
                 if let Some(slot) = self.sim.messages.clients.get_mut(id) {
@@ -1445,7 +1458,7 @@ impl SimCall<'_, '_, '_> {
             let Some(slot) = self.sim.messages.clients.get_mut(id) else {
                 continue;
             };
-            if slot.spawned || slot.sendsignon {
+            if slot.is_spawned() || slot.sendsignon {
                 if slot.message.overflowed() {
                     // `SV_DropClient` and `overflowed = false`: a local client stays, its
                     // message starts over (NET-1.6).
@@ -1490,7 +1503,7 @@ impl SimCall<'_, '_, '_> {
                 continue;
             }
             for client in clients.iter_mut() {
-                if client.active {
+                if client.is_active() {
                     client.message.write_byte(SVC_UPDATEFRAGS);
                     client.message.write_byte(id.byte());
                     client.message.write_short(frags);
@@ -1502,7 +1515,7 @@ impl SimCall<'_, '_, '_> {
         }
         let reliable = self.sim.messages.reliable_datagram.take();
         for client in self.sim.messages.clients.iter_mut() {
-            if client.active {
+            if client.is_active() {
                 client.message.write_bytes(&reliable);
             }
         }
@@ -2054,6 +2067,9 @@ pub struct ClientMessages {
     /// Each packet: a reliable message or a datagram, oldest first.
     pub packets: Vec<Vec<u8>>,
 }
+
+mod quakeworld;
+pub(crate) use self::quakeworld::{PRINT_HIGH, PrecacheList, Redirect};
 
 #[cfg(test)]
 mod tests;

@@ -98,6 +98,23 @@ fn settled(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
     world
 }
 
+/// A QuakeWorld world of `progs` on `bsp` with two client slots, loaded and settled.
+fn two_players(progs: &Progs<'_>, bsp: &Bsp<'_>) -> World {
+    let mut world = World::load(
+        progs,
+        "room",
+        bsp,
+        Rc::new(|_: &str| None),
+        LoadOptions {
+            maxplayers: MaxPlayers::new(2),
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    world.settle(progs).unwrap();
+    world
+}
+
 /// `n` server frames of [`TIC`].
 fn frames(world: &mut World, progs: &Progs<'_>, n: usize) {
     for _ in 0..n {
@@ -593,10 +610,7 @@ fn a_client_signs_on() {
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
     let id = ClientId::new(0).unwrap();
-    let send = |world: &mut World, text: &str| {
-        world.client_command(id, text);
-        world.frame(&progs, TIC).unwrap();
-    };
+    let send = |world: &mut World, text: &str| send(world, &progs, id, text);
     send(&mut world, "connect \"\\name\\player\"");
     assert_eq!(float(&global(&world, &progs, "newparms")), 1.0);
     for refused in ["spawn 2 0", "spawn 1 33", "spawn 1 -1"] {
@@ -664,15 +678,13 @@ fn the_next_level_carries_the_clocks_and_counts_its_spawn() {
     );
     let id = ClientId::new(0).unwrap();
     for text in ["connect \"\\name\\player\"", "spawn 1 0"] {
-        world.client_command(id, text);
-        world.frame(&progs, TIC).unwrap();
+        send(&mut world, &progs, id, text);
     }
     assert_eq!(
         field(&world, &progs, 1, "netname"),
         QcValue::String(Vec::new())
     );
-    world.client_command(id, "spawn 2 0");
-    world.frame(&progs, TIC).unwrap();
+    send(&mut world, &progs, id, "spawn 2 0");
     assert_eq!(
         field(&world, &progs, 1, "netname"),
         QcValue::String(b"player".to_vec())
@@ -700,17 +712,33 @@ fn a_think_that_never_ends_fails_the_frame() {
     );
 }
 
-/// Client `id` signed on with `userinfo` as the oracle's client does it, a command a frame:
-/// `connect`, `spawn`, the first `soundlist` that starts its moves (QW-11.1), and `begin`.
+/// Frames enough for a command to reach the server and its reply to be acknowledged: the
+/// client's first packet is dropped (QW-12.2) and `spawn`'s reply chokes the next packets for
+/// a third of a second (QW-12.3).
+const REPLY_FRAMES: usize = 60;
+
+/// Client `id`'s command `text`, and the frames its reply takes.
+fn send(world: &mut World, progs: &Progs<'_>, id: ClientId, text: &str) {
+    world.client_command(id, text);
+    frames(world, progs, REPLY_FRAMES);
+}
+
+/// Client `id` signed on with `userinfo` as the oracle's client does it: `connect` and `spawn`,
+/// each given the frames of its reply, then the first `soundlist`, which starts its moves
+/// (QW-11.1), and the next frame `begin`, up to the end of the frame that runs it; a client
+/// refused gets the frames.
 fn sign_on(world: &mut World, progs: &Progs<'_>, id: ClientId, userinfo: &str) {
-    for text in [
-        format!("connect \"{userinfo}\""),
-        "spawn 1 0".to_owned(),
-        "soundlist 1 0".to_owned(),
-        "begin 1".to_owned(),
-    ] {
-        world.client_command(id, &text);
+    for text in [format!("connect \"{userinfo}\""), "spawn 1 0".to_owned()] {
+        send(world, progs, id, &text);
+    }
+    world.client_command(id, "soundlist 1 0");
+    world.frame(progs, TIC).unwrap();
+    world.client_command(id, "begin 1");
+    for _ in 0..REPLY_FRAMES {
         world.frame(progs, TIC).unwrap();
+        if world.is_spawned(id) {
+            return;
+        }
     }
 }
 
@@ -799,7 +827,12 @@ fn a_client_moves_by_its_commands() {
 fn fixangle_keeps_the_body() {
     let bsp_bytes = compiled(&map());
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
-    let bytes = quake_world(&mover_source("", "self.fixangle = 1;", ""));
+    // The datagram clears fixangle once sent (QW-13.6), so StartFrame sets it again.
+    let bytes = quake_world(&mover_source(
+        "",
+        "pl = self;",
+        "void() StartFrame = { if (pl) pl.fixangle = 1; };",
+    ));
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
     let id = ClientId::new(0).unwrap();
@@ -811,7 +844,10 @@ fn fixangle_keeps_the_body() {
             ..UserCmd::default()
         },
     );
-    frames(&mut world, &progs, 3);
+    // Frames past sv_mintic, so StartFrame runs before each command (QW-5.2).
+    for _ in 0..3 {
+        world.frame(&progs, 0.05).unwrap();
+    }
     let v_angle = vector(&field(&world, &progs, 1, "v_angle"));
     assert!(
         (v_angle[0] + 30.0).abs() < 0.01 && close(v_angle[1], 45.0),
@@ -981,8 +1017,7 @@ fn got(source: &str, userinfo: &str, commands: &[&str]) -> QcValue {
     let id = ClientId::new(0).unwrap();
     sign_on(&mut world, &progs, id, userinfo);
     for text in commands {
-        world.client_command(id, text);
-        world.frame(&progs, TIC).unwrap();
+        send(&mut world, &progs, id, text);
     }
     frames(&mut world, &progs, 2);
     global(&world, &progs, "got")
@@ -1059,7 +1094,7 @@ fn needpass_follows_the_passwords() {
 fn the_userinfo_names_the_client() {
     let name = info_source("", "if (pl) got = pl.netname;");
     for (userinfo, value) in [
-        ("\\name\\  bob \\rate\\100", &b"bob"[..]),
+        ("\\name\\  bob \\rate\\25000", &b"bob"[..]),
         ("\\name\\console", b"unnamed"),
         ("\\team\\red", b"unnamed"),
     ] {
@@ -1113,20 +1148,26 @@ fn a_changed_key_fills_the_reliable_datagram() {
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
     let bytes = quake_world(&mover_source("", "", ""));
     let progs = read(&bytes);
-    let changes = |count: usize| {
-        let mut world = settled(&progs, &bsp);
-        let id = ClientId::new(0).unwrap();
-        sign_on(&mut world, &progs, id, "\\name\\bob");
-        // Each change is 65 bytes: svc_setinfo, the slot, "a" and the value, each string
-        // ended; 22 of them fit the 1450 bytes and the 23rd does not.
-        for n in 0..count {
-            let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
-            world.client_command(id, &format!("setinfo a {value}"));
+    // Each change is 65 bytes: svc_setinfo, the slot, "a" and the value, each string ended;
+    // 22 of them fit the 1450 bytes and the 23rd does not. A client's 71-byte commands fill
+    // its own 1450-byte message first, so two clients share them, each a packet in one frame.
+    let changes = |counts: [usize; 2]| {
+        let mut world = two_players(&progs, &bsp);
+        let ids = [ClientId::new(0).unwrap(), ClientId::new(1).unwrap()];
+        for (id, name) in ids.into_iter().zip(["\\name\\bob", "\\name\\ann"]) {
+            sign_on(&mut world, &progs, id, name);
         }
-        world.frame(&progs, TIC)
+        frames(&mut world, &progs, REPLY_FRAMES);
+        for (id, count) in ids.into_iter().zip(counts) {
+            for n in 0..count {
+                let value = if n % 2 == 0 { "x" } else { "y" }.repeat(60);
+                world.client_command(id, &format!("setinfo a {value}"));
+            }
+        }
+        (0..REPLY_FRAMES).try_for_each(|_| world.frame(&progs, TIC))
     };
-    changes(22).unwrap();
-    let error = changes(23).unwrap_err();
+    changes([11, 11]).unwrap();
+    let error = changes([12, 11]).unwrap_err();
     assert!(error.to_string().contains("allowoverflow"), "{error}");
 }
 
@@ -1137,18 +1178,7 @@ fn a_duplicate_name_is_numbered() {
     let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
     let bytes = quake_world(&mover_source("", "", ""));
     let progs = read(&bytes);
-    let mut world = World::load(
-        &progs,
-        "room",
-        &bsp,
-        Rc::new(|_: &str| None),
-        LoadOptions {
-            maxplayers: MaxPlayers::new(2),
-            ..LoadOptions::default()
-        },
-    )
-    .unwrap();
-    world.settle(&progs).unwrap();
+    let mut world = two_players(&progs, &bsp);
     sign_on(&mut world, &progs, ClientId::new(0).unwrap(), "\\name\\bob");
     sign_on(&mut world, &progs, ClientId::new(1).unwrap(), "\\name\\BOB");
     assert_eq!(
@@ -1163,7 +1193,6 @@ fn a_duplicate_name_is_numbered() {
 fn infokey_reads_the_clients() {
     for (look, value) in [
         ("if (pl) got = infokey(pl, \"ip\");", &b"127.0.0.1"[..]),
-        ("if (pl) got = infokey(pl, \"ping\");", b"9999"),
         ("if (pl) got = infokey(pl, \"name\");", b"player"),
         ("if (pl) got = infokey(pl, \"nokey\");", b""),
         (
@@ -1179,6 +1208,14 @@ fn infokey_reads_the_clients() {
         );
         assert_eq!(text(&got(&source, "\\name\\player", &[])), value, "{look}");
     }
+    // The ping is the mean of the acknowledged frames' round trips (QW-12.7), each at least a
+    // frame of 1/72 second, 13 milliseconds truncated.
+    let source = info_source(BLOCKER, "if (pl) got = infokey(pl, \"ping\");");
+    let ping: i32 = String::from_utf8(text(&got(&source, "\\name\\player", &[])).to_vec())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((13..9999).contains(&ping), "{ping}");
 }
 
 // spec QW-9.7: a client dropped by stuffcmd's "disconnect" runs ClientDisconnect with self its

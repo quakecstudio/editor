@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
 use super::{ClientSlot, Clients, MaxPlayers};
 
 // spec NET-7.4: a new client takes the first slot not active
 // spec BUILTIN-18.45: spawnclient takes the last slot not active
 #[test]
 fn free_slots_are_found_from_each_end() {
-    let mut clients = Clients::new(MaxPlayers::new(3));
+    let mut clients = Clients::new(MaxPlayers::new(3), qc_progs::Game::Quake);
     assert_eq!(clients.free().map(super::ClientId::slot), Some(0));
     assert_eq!(clients.free_from_last().map(super::ClientId::slot), Some(2));
     for slot in clients.iter_mut() {
-        slot.active = true;
+        slot.quake_mut().unwrap().active = true;
     }
     assert_eq!(clients.free(), None);
     assert_eq!(clients.free_from_last(), None);
