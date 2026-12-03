@@ -1081,7 +1081,7 @@ impl SimCall<'_, '_, '_> {
         let [vx, vy, vz] = self.vector(clent, "view_ofs");
         let pvs = self.sim.messages.vis.fat_pvs([ox + vx, oy + vy, oz + vz]);
         let numbers = self.model_numbers();
-        let players = self.players_bytes(clent, &pvs, &numbers);
+        let players = self.players_bytes(id, &pvs, &numbers);
         self.datagram_write(msg, players)?;
         let count = self.context.machine_view().edicts().num_edicts();
         let mut entities = 0_usize;
@@ -1142,11 +1142,20 @@ impl SimCall<'_, '_, '_> {
         self.datagram_write(msg, bytes)
     }
 
-    /// `SV_WritePlayersToClient` (QW-13.6): each spawned client's `svc_playerinfo`, the
-    /// client's own always, another's when it is a player touching a leaf of `pvs`; its time
-    /// and last command for another player, its velocity, model, skin and effects when they
-    /// are not the usual, and its own weapon frame; a spectator's velocity alone.
-    fn players_bytes(&self, clent: usize, pvs: &[u8], numbers: &ModelNumbers) -> usize {
+    /// `SV_WritePlayersToClient` (QW-13.6): each spawned client's `svc_playerinfo` to client
+    /// `id`, its own always, the one it tracks as a spectator always (QW-13.13), another's
+    /// when it is a player touching a leaf of `pvs`; its time and last command for another
+    /// player, its velocity, model, skin and effects when they are not the usual, and its own
+    /// or the tracked one's weapon frame; a spectator's velocity alone.
+    fn players_bytes(&self, id: ClientId, pvs: &[u8], numbers: &ModelNumbers) -> usize {
+        let clent = id.edict();
+        let tracked = self
+            .sim
+            .messages
+            .clients
+            .get(id)
+            .and_then(ClientSlot::quake_world)
+            .and_then(|state| state.spec_track);
         let mut bytes = 0_usize;
         for j in self.sim.messages.clients.max().ids() {
             let Some(cl) = self.sim.messages.clients.get(j) else {
@@ -1160,13 +1169,23 @@ impl SimCall<'_, '_, '_> {
             }
             let ent = j.edict();
             let spectator = state.role == Role::Spectator;
-            if ent != clent && (spectator || !self.touches(ent, pvs)) {
+            // "ZOID visibility tracking": `!(client->spec_track && client->spec_track - 1 ==
+            // j)`.
+            let is_tracked = tracked == Some(j);
+            if ent != clent && !is_tracked && (spectator || !self.touches(ent, pvs)) {
                 continue;
             }
             let velocity = self.vector(ent, "velocity");
             let moving = velocity.iter().filter(|&&v| v != 0.0).count();
             let mut len = PLAYERINFO_BYTES.saturating_add(moving.saturating_mul(SHORT));
+            // `if (client->spec_track && client->spec_track - 1 == j && ent->v.weaponframe)
+            // pflags |= PF_WEAPONFRAME;`, after a spectator's flags are cut to its velocity,
+            // and once with the client's own.
+            let tracked_frame = is_tracked && self.float(ent, "weaponframe") != 0.0;
             if spectator {
+                if tracked_frame {
+                    len = len.saturating_add(1);
+                }
                 bytes = bytes.saturating_add(len);
                 continue;
             }
@@ -1189,6 +1208,9 @@ impl SimCall<'_, '_, '_> {
                     len = len.saturating_add(1);
                 }
             } else {
+                if tracked_frame {
+                    len = len.saturating_add(1);
+                }
                 let mut cmd = state.lastcmd;
                 if self.float(ent, "health") <= 0.0 {
                     // "don't show the corpse looking around...", which sets `angles[0]`
@@ -1206,17 +1228,23 @@ impl SimCall<'_, '_, '_> {
         bytes
     }
 
-    /// `SV_UpdateClientStats` (QW-13.7): each stat of the client's edict that changed since it
-    /// was last sent, a byte for 0 to 255 and a long for any other.
+    /// `SV_UpdateClientStats` (QW-13.7): each stat of the client's edict, or for a spectator
+    /// tracking a client that client's (QW-13.13), that changed since it was last sent, a
+    /// byte for 0 to 255 and a long for any other.
     fn update_client_stats(&mut self, id: ClientId) -> Result<(), RunError> {
-        let ent = id.edict();
-        let spectator = self
+        let state = self
             .sim
             .messages
             .clients
             .get(id)
-            .and_then(ClientSlot::quake_world)
-            .is_some_and(|state| state.role == Role::Spectator);
+            .and_then(ClientSlot::quake_world);
+        let spectator = state.is_some_and(|state| state.role == Role::Spectator);
+        // `if (client->spectator && client->spec_track > 0) ent =
+        // svs.clients[client->spec_track - 1].edict;`
+        let ent = match state.and_then(|state| state.spec_track) {
+            Some(tracked) if spectator => tracked.edict(),
+            _ => id.edict(),
+        };
         let mut stats = [0_i32; MAX_CL_STATS];
         let weapon = self.model_index(&self.string_text(self.entity_raw(ent, "weaponmodel")))?;
         let serverflags = float_to_int(self.global("serverflags").as_f32());

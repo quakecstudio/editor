@@ -31,7 +31,7 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qc_vm::{Machine, NoObserver, Observer, RunError, ServerState};
 use qs_bsp::Bsp;
 use qs_vfs::Registration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
@@ -168,6 +168,8 @@ pub struct World {
     pub(crate) aliases: Vec<(String, String)>,
     /// The search path the host gave, for `path` (PHYS-13.7).
     pub(crate) search_path: Vec<String>,
+    /// [`LoadOptions::packed_files`].
+    pub(crate) packed_files: BTreeSet<String>,
     /// The spawn parms the level the clients left kept, each used in place of
     /// `SetNewParms`' (PHYS-10.4).
     carried: Option<SpawnParms>,
@@ -239,6 +241,10 @@ pub struct LoadOptions {
     pub room: Room,
     /// The client slots, `svs.maxclients` (NET-7.1); one by default, single player.
     pub maxplayers: MaxPlayers,
+    /// The game's files the search path finds first in a pack, lowercase, for which
+    /// QuakeWorld's `COM_FOpenFile` sets `file_from_pak` and `download` refuses a map
+    /// (QW-13.12); none by default.
+    pub packed_files: BTreeSet<String>,
     /// The engine whose builtins and limits the progs runs under: id's by default, or
     /// vkQuake's, whose table reaches `spawnclient` (BUILTIN-18.1, BUILTIN-18.45).
     pub profile: EngineProfile,
@@ -474,6 +480,10 @@ impl World {
     /// # Errors
     ///
     /// [`WorldError::Progs`] when the progs cannot back an edict store.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one load, in the order the engine's server spawn takes it, reads best whole"
+    )]
     pub fn prepare(
         progs: &Progs<'_>,
         map: &str,
@@ -551,6 +561,7 @@ impl World {
             client_commands: Vec::new(),
             aliases,
             search_path: options.search_path,
+            packed_files: options.packed_files,
             carried: options.carried.clone(),
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),

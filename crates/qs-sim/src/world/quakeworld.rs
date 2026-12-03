@@ -24,6 +24,7 @@ use crate::pmove::MoveCmd;
 use crate::settings::Setting;
 
 use self::move_message::MoveMessage;
+use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
@@ -32,6 +33,7 @@ mod move_message;
 mod run_cmd;
 #[cfg(test)]
 mod tests;
+mod ucmds;
 mod userinfo;
 
 /// Whether a signon command goes on past the checks it shares with the others (QW-13.8).
@@ -345,9 +347,21 @@ impl World {
             b"spawn" => self.spawn_quakeworld(progs, id, &words.argv)?,
             b"begin" => self.begin_quakeworld(progs, id, &words.argv)?,
             b"setinfo" => self.setinfo_quakeworld(progs, id, &words.argv)?,
-            // QW-8.4: the rest of `ucmds`, which the oracle's client never sends.
-            b"drop" | b"pings" | b"rate" | b"kill" | b"pause" | b"msg" | b"say" | b"say_team"
-            | b"serverinfo" | b"download" | b"nextdl" | b"ptrack" | b"snap" => {}
+            b"drop" => self.drop_command(progs, id)?,
+            b"pings" => self.pings_command(progs, id)?,
+            b"rate" => self.rate_command(progs, id, &words.argv)?,
+            b"kill" => self.kill_command(progs, id)?,
+            b"pause" => self.pause_command(progs, id)?,
+            b"msg" => self.msg_command(progs, id, &words.argv)?,
+            b"say" => self.say_command(progs, id, &words.argv, &words.args, SayTo::All)?,
+            b"say_team" => self.say_command(progs, id, &words.argv, &words.args, SayTo::Team)?,
+            b"serverinfo" => self.serverinfo_command(progs)?,
+            b"download" => self.download_command(progs, id, &words.argv)?,
+            b"nextdl" => self.next_download_command(progs, id)?,
+            b"ptrack" => self.ptrack_command(progs, id, &words.argv)?,
+            // QW-13.10: `SV_NoSnap_f` acts on an upload the server console's `snap` asked
+            // for, `if (*host_client->uploadfn)`, which the simulation has no console to ask.
+            b"snap" => {}
             _ => {
                 let mut print = b"Bad user command: ".to_vec();
                 print.extend_from_slice(first);

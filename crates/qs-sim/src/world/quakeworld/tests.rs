@@ -33,7 +33,7 @@ pub(super) const TIC: f64 = 1.0 / 72.0;
 pub(super) const REPLY_FRAMES: usize = 60;
 
 /// `svc_print`, its level and its NUL, around a print's text.
-const PRINT_EXTRA: usize = 3;
+pub(super) const PRINT_EXTRA: usize = 3;
 
 /// The progs of QuakeWorld's system definitions, a `worldspawn` that precaches the player's
 /// model and an empty function for every other entry point.
@@ -41,15 +41,17 @@ pub(super) fn quake_world_progs() -> Vec<u8> {
     quake_world_progs_with("", "")
 }
 
-/// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it.
-fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
+/// [`quake_world_progs`] with the source `rest` before `worldspawn` and `spawned` added to it;
+/// an entry point `rest` defines keeps its body.
+pub(super) fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
     let defs = SystemDefs::of(Game::QuakeWorld);
     let mut bodies = format!(
         "string(string s) precache_model = #20;\n{rest}\n\
          void() worldspawn = {{ precache_model(\"progs/player.mdl\"); {spawned} }};\n",
     );
     for var in defs.globals() {
-        if var.etype == Etype::Function && var.name != "worldspawn" {
+        let defined = rest.contains(&format!("void() {} =", var.name));
+        if var.etype == Etype::Function && var.name != "worldspawn" && !defined {
             writeln!(bodies, "void() {} = {{}};", var.name).unwrap();
         }
     }
@@ -67,7 +69,7 @@ fn quake_world_progs_with(spawned: &str, rest: &str) -> Vec<u8> {
 
 /// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
 /// checks (QW-13.8), and nothing else.
-fn checked_models() -> crate::ModelFiles {
+pub(super) fn checked_models() -> crate::ModelFiles {
     Rc::new(|name: &str| {
         ["progs/player.mdl", "progs/eyes.mdl"]
             .contains(&name)
@@ -77,16 +79,26 @@ fn checked_models() -> crate::ModelFiles {
 
 /// A settled QuakeWorld world of the fixture map with `players` client slots.
 pub(super) fn settled(progs: &Progs<'_>, players: i32) -> World {
+    settled_with(progs, players, checked_models(), LoadOptions::default())
+}
+
+/// [`settled`] reading the game's files from `files`, with `options` besides the slots.
+pub(super) fn settled_with(
+    progs: &Progs<'_>,
+    players: i32,
+    files: crate::ModelFiles,
+    options: LoadOptions,
+) -> World {
     let mut map = bsp(&MapSpec::default());
     map.entity_lump = b"{\n\"classname\" \"worldspawn\"\n}\n";
     let mut world = World::load(
         progs,
         "room",
         &map,
-        checked_models(),
+        files,
         LoadOptions {
             maxplayers: MaxPlayers::new(players),
-            ..LoadOptions::default()
+            ..options
         },
     )
     .unwrap();
@@ -127,7 +139,7 @@ pub(super) fn frames(world: &mut World, progs: &Progs<'_>, n: usize) {
 }
 
 /// Client `id`'s link.
-fn link(world: &World, id: ClientId) -> &Link {
+pub(super) fn link(world: &World, id: ClientId) -> &Link {
     world
         .builtins
         .messages
@@ -139,15 +151,15 @@ fn link(world: &World, id: ClientId) -> &Link {
 }
 
 /// How many bytes client `id`'s reliable message holds.
-fn reliable(world: &World, id: ClientId) -> usize {
+pub(super) fn reliable(world: &World, id: ClientId) -> usize {
     link(world, id).netchan.message.len()
 }
 
-fn first() -> ClientId {
+pub(super) fn first() -> ClientId {
     ClientId::new(0).unwrap()
 }
 
-fn second() -> ClientId {
+pub(super) fn second() -> ClientId {
     ClientId::new(1).unwrap()
 }
 
@@ -248,7 +260,7 @@ fn a_zombie_is_read_and_not_run() {
 
 // spec QW-13.2: a command not in `ucmds` prints "Bad user command", and what a command prints
 // is sent after it, three bytes even for nothing
-// spec QW-8.4: there is no `god`, and the rest of `ucmds` do nothing here
+// spec QW-8.4: there is no `god`
 #[test]
 fn a_bad_user_command_prints_into_the_reply() {
     let bytes = quake_world_progs();
@@ -260,10 +272,6 @@ fn a_bad_user_command_prints_into_the_reply() {
     world.execute_user_command(&progs, id, b"god").unwrap();
     let printed = b"Bad user command: god\n".len() + PRINT_EXTRA;
     assert_eq!(reliable(&world, id), before + printed);
-    world
-        .execute_user_command(&progs, id, b"say hello")
-        .unwrap();
-    assert_eq!(reliable(&world, id), before + printed + PRINT_EXTRA);
 }
 
 // spec QW-13.3: a print goes to a client whose `msg` level is not above it, and a broadcast
@@ -324,7 +332,7 @@ fn a_new_client_sends_its_details_without_underscore_keys() {
 }
 
 /// Client `id`'s next datagram: its unreliable bytes and its reliable message's.
-fn datagram(world: &mut World, progs: &Progs<'_>, id: ClientId) -> (usize, usize) {
+pub(super) fn datagram(world: &mut World, progs: &Progs<'_>, id: ClientId) -> (usize, usize) {
     let realtime = world.builtins.quakeworld.realtime;
     let packet = SimCall::frame(&mut world.machine, progs, &mut world.builtins)
         .send_client_datagram(id, realtime)

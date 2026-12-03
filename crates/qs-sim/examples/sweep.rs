@@ -132,6 +132,7 @@ fn run(
         registration,
         host: None,
         search_path: Vec::new(),
+        packed_files: std::collections::BTreeSet::new(),
         seed: None,
         settings: Vec::new(),
         protocol: ProtocolVersion::default(),

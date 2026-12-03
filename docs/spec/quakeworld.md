@@ -379,8 +379,7 @@ starts, and one in a solid zeroes a velocity that is already zero.
   client's edict.
 - **QW-8.4** The other signon commands send the client what it asks for (QW-13.8) and run no
   QuakeC. There is no `god` in `ucmds`; a command not in the table prints `"Bad user command:
-  %s\n"` (QW-13.2). The simulation models the signon commands and `setinfo`, and the rest of
-  `ucmds` do nothing.
+  %s\n"` (QW-13.2). `setinfo` is QW-9.5, and the rest of `ucmds` are QW-13.10 to QW-13.13.
 - **QW-8.5** Not id's: a QuakeWorld route's clients send their commands in the server frames
   qwsv read them, from the oracle's schedule of `<frame> <client> <command>` lines, so qs-sim's
   frames meet the same commands. Its clients are named `player`, `player2` and so on, as the
@@ -928,3 +927,58 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   (&c->netchan))` and `c->chokecount++;`, and else sends a spawned
   client its datagram (QW-13.6) and any other its reliable message alone, `Netchan_Transmit
   (&c->netchan, 0, NULL);`.
+- **QW-13.10** The rest of `ucmds`, `QW/server/sv_user.c`, each run as QW-13.2 says. `drop`,
+  `SV_Drop_f`: the redirect ended, `SV_EndRedirect ();`, so the command's own prints go to the
+  console; for a player `"%s dropped\n"` to everyone; then `SV_DropClient` (QW-9.7). `pings`,
+  `SV_Pings_f`: for each spawned client, `svc_updateping` and `svc_updatepl` to the client, each
+  `ClientReliableWrite_Begin (host_client, ..., 4)`. `rate`, `SV_Rate_f`: with other than one
+  word after it, `"Current rate is %i\n"`, `(int)(1.0/host_client->netchan.rate + 0.5)`; else
+  `rate = atoi(Cmd_Argv(1));` kept to 500 to 10000, `"Net rate set to %i\n"`, and
+  `host_client->netchan.rate = 1.0/rate;`. `kill`, `SV_Kill_f`: `"Can't suicide -- allready
+  dead!\n"` for `if (sv_player->v.health <= 0)`, else `ClientKill` with `time` the server's
+  and `self` the player. `pause`, `SV_Pause_f`: `"Pause not allowed.\n"` with `pausable` 0,
+  `"Spectators can not pause.\n"` for a spectator, else `SV_TogglePause` (QW-9.7) of the message
+  chosen before the toggle, `if (sv.paused) sprintf (st, "%s paused the game\n", ...); else
+  sprintf (st, "%s unpaused the game\n", ...);`, so pausing says "unpaused". `msg`, `SV_Msg_f`:
+  with other than one word after it, `"Current msg level is %i\n"`; else `messagelevel =
+  atoi(Cmd_Argv(1));` and `"Msg level set to %i\n"` at `PRINT_HIGH`, which a level above 2 no
+  longer sends. Each of these prints is `SV_ClientPrintf`, not the redirect. `serverinfo`,
+  `SV_ShowServerinfo_f`: `Info_Print (svs.info);` (QW-13.2). `snap`, `SV_NoSnap_f`: only
+  `if (*host_client->uploadfn)`, a file the server console's `snap` asked the client to upload;
+  the simulation has no such console, so `snap` does nothing.
+- **QW-13.11** `say` and `say_team`, `SV_Say (team)`: nothing with no word after the command;
+  the text is `"[SPEC] %s: "` for a spectator with `sv_spectalk` 0 or saying to its team,
+  `"(%s): "` to a team and `"%s: "` else, then `Cmd_Args()`, without its first byte and its
+  last when it starts with `"`, and `"\n"`. With `fp_messages`, 4 unless the server console's
+  `floodprot` changes it, and unless the server is paused, a client whose `lockedtill` is
+  later than `realtime` is told `"You can't talk for %d more seconds\n"`, `(int)
+  (host_client->lockedtill - realtime)`, and one whose message four back, `tmp =
+  host_client->whensaidhead - fp_messages + 1; if (tmp < 0) tmp = 10+tmp;`, was said less than
+  `fp_persecond`, 4, seconds ago is locked for `fp_secondsdead`, 10, and told `"FloodProt: You
+  can't talk for %d seconds.\n"`, each at `PRINT_CHAT`, 3; else its time goes in `whensaid`,
+  ten entries round. The text goes at `PRINT_CHAT` to each spawned client, but from a spectator
+  with `sv_spectalk` 0 only to spectators, and to a team, from a spectator to the spectators,
+  else to the players whose userinfo `team` is the speaker's cut to 31 bytes, `if (strcmp(t1,
+  t2) || client->spectator) continue;`, each `Info_ValueForKey` moving its buffers on (QW-9.2).
+- **QW-13.12** `download`, `SV_BeginDownload_f`: a name with `..`, `allow_download` 0, a name
+  starting `.` or `/`, `strncmp(name, "skins/", 6)`, `"progs/"` or `"sound/"` with its
+  `allow_download_skins`, `_models` or `_sounds` 0, `strncmp(name, "maps/", 6)` with
+  `allow_download_maps` 0, which reaches the string's NUL and so refuses only the name
+  `maps/`, or a name without `/`, is refused, `svc_download` with `-1` and 0, 4 bytes, the file
+  being sent kept open. Else that file is closed, the name lowercased after the checks, and the
+  file opened, `host_client->downloadsize = COM_FOpenFile (name, &host_client->download);`; one
+  missing, or a map, `strncmp(name, "maps/", 5) == 0`, found in a pack, `file_from_pak`, is
+  refused the same; else `SV_NextDownload_f`. `nextdl`, `SV_NextDownload_f`, for a client being
+  sent a file: `r` the rest of it up to 768 bytes, `ClientReliableWrite_Begin (host_client,
+  svc_download, 6+r);`, a short of `r`, the percent byte and the `r` bytes; the file is closed
+  once `downloadcount` reaches `downloadsize`. The pack files are what the host gives,
+  `LoadOptions::packed_files`.
+- **QW-13.13** `ptrack`, `SV_PTrack_f`, only for a spectator: with other than one word after
+  it, `spec_track = 0` and the spectator's `goalentity` the world; for `i = atoi(Cmd_Argv(1))`
+  below 0, from `MAX_CLIENTS`, 32, on, or a client not spawned or a spectator,
+  `"Invalid client to track\n"` and the same; else `spec_track = i + 1` and its `goalentity`
+  client `i`'s edict. A spectator tracking a client is sent that client's `svc_playerinfo`
+  whatever its PVS, `!(client->spec_track && client->spec_track - 1 == j)`, with its weapon
+  frame when not 0, `pflags |= PF_WEAPONFRAME;` after a spectator's flags are cut to its
+  velocity, and that client's stats, `ent = svs.clients[client->spec_track - 1].edict;`
+  (QW-13.6, QW-13.7).

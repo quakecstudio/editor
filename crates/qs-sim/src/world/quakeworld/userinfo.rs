@@ -53,8 +53,8 @@ const TWO_DIGIT_CLOSE: usize = 3;
 const ONE_DIGIT_SKIP: usize = ONE_DIGIT_CLOSE + 1;
 const TWO_DIGIT_SKIP: usize = TWO_DIGIT_CLOSE + 1;
 /// The least and most `rate` the userinfo may ask for.
-const MIN_RATE: i32 = 500;
-const MAX_RATE: i32 = 10000;
+pub(super) const MIN_RATE: i32 = 500;
+pub(super) const MAX_RATE: i32 = 10000;
 /// `SV_SpawnSpectator`'s `sv_player->v.view_ofs[2] = 22;`.
 const SPECTATOR_VIEW_HEIGHT: f32 = 22.0;
 /// `setinfo <key> <value>`'s words.
@@ -96,7 +96,7 @@ enum Case {
 impl World {
     /// Runs `op` on the server's info strings with `sv_highchars`, then gives each string
     /// QuakeC holds from an info buffer that buffer's text (QW-9.2).
-    fn info_op<T>(&mut self, op: impl FnOnce(&mut QuakeWorldInfo, HighChars) -> T) -> T {
+    pub(super) fn info_op<T>(&mut self, op: impl FnOnce(&mut QuakeWorldInfo, HighChars) -> T) -> T {
         let engine = self.builtins.mock.engine_mut();
         let high = engine.cvars.high_chars();
         let result = op(engine.cvars.info_mut(), high);
@@ -130,7 +130,7 @@ impl World {
             .to_owned()
     }
 
-    fn setting_value(&self, name: &str) -> f32 {
+    pub(super) fn setting_value(&self, name: &str) -> f32 {
         self.builtins.mock.engine().cvars.value(name).unwrap_or(0.0)
     }
 
@@ -450,7 +450,10 @@ impl World {
         argv: &[Vec<u8>],
     ) -> Result<(), WorldError> {
         if argv.len() == 1 {
-            return self.print_userinfo(progs, id);
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .con_printf(b"User info settings:\n")
+                .map_err(WorldError::Frame)?;
+            return self.info_print(progs, InfoTable::User(id.info_slot()));
         }
         if argv.len() != SETINFO_WORDS {
             return SimCall::frame(&mut self.machine, progs, &mut self.builtins)
@@ -485,22 +488,25 @@ impl World {
             .map_err(WorldError::Frame)
     }
 
-    /// `SV_SetInfo_f` with no words (QW-13.2): `"User info settings:\n"`, then `Info_Print`
-    /// of the userinfo, each key padded to 20 bytes and its value on the same line, or
-    /// `"MISSING VALUE\n"` for a key the text ends after.
-    fn print_userinfo(&mut self, progs: &Progs<'_>, id: ClientId) -> Result<(), WorldError> {
+    /// `Info_Print (s)` of `table` (QW-13.2): each key padded to 20 bytes and its value on the
+    /// same line, or `"MISSING VALUE\n"` for a key the text ends after; `setinfo` with no words
+    /// prints the userinfo after `"User info settings:\n"`, and `serverinfo` the serverinfo
+    /// (QW-13.10).
+    pub(super) fn info_print(
+        &mut self,
+        progs: &Progs<'_>,
+        table: InfoTable,
+    ) -> Result<(), WorldError> {
         let text = self
             .builtins
             .mock
             .engine()
             .cvars
             .info()
-            .table(InfoTable::User(id.info_slot()))
+            .table(table)
             .as_bytes()
             .to_vec();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
-        call.con_printf(b"User info settings:\n")
-            .map_err(WorldError::Frame)?;
         let mut rest = text.strip_prefix(b"\\").unwrap_or(&text);
         while !rest.is_empty() {
             let key_end = rest.iter().position(|&b| b == b'\\').unwrap_or(rest.len());

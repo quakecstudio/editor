@@ -246,6 +246,33 @@ pub(crate) struct QuakeWorldClient {
     pub(crate) movemessages: Option<u32>,
     /// `lastcmd`, its last move with no buttons, which the other clients are sent (QW-13.6).
     pub(crate) lastcmd: MoveCmd,
+    /// `spec_track`, the client a spectator follows, `None` for 0 (QW-13.13).
+    pub(crate) spec_track: Option<ClientId>,
+    /// `download`, `downloadsize` and `downloadcount`: the file being sent to it (QW-13.12).
+    pub(crate) download: Option<Download>,
+    /// `lockedtill`, `whensaid` and `whensaidhead`, its chat's flood check (QW-13.11).
+    pub(crate) flood: Flood,
+}
+
+/// A file `download` sends a client (QW-13.12): `downloadsize` and `downloadcount`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Download {
+    pub(crate) size: usize,
+    pub(crate) count: usize,
+}
+
+/// `whensaid`'s entries, `double whensaid[10];`.
+pub(crate) const WHENSAID: usize = 10;
+
+/// A client's chat flood check (QW-13.11).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Flood {
+    /// `lockedtill`, the `realtime` it may talk again from.
+    pub(crate) locked_till: f64,
+    /// `whensaid`, the `realtime` of its last messages, 0 for none.
+    pub(crate) when_said: [f64; WHENSAID],
+    /// `whensaidhead`, the entry of its last message.
+    pub(crate) head: usize,
 }
 
 impl Default for QuakeWorldClient {
@@ -261,6 +288,9 @@ impl Default for QuakeWorldClient {
             maxspeed: 0.0,
             movemessages: None,
             lastcmd: MoveCmd::default(),
+            spec_track: None,
+            download: None,
+            flood: Flood::default(),
         }
     }
 }

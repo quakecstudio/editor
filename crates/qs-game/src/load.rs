@@ -552,6 +552,9 @@ impl Args {
                     Element::Directory(directory) => directory.name().to_owned(),
                 })
                 .collect(),
+            // QW-13.12: only QuakeWorld's `download` reads them, and the game reads its progs
+            // as Quake's, `Progs::read`.
+            packed_files: std::collections::BTreeSet::new(),
             seed: None,
             settings,
             // NET-6.11: QuakeSpasm's `-protocol`, which a later level's kept host overrides.
