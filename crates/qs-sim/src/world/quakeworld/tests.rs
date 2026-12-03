@@ -21,6 +21,7 @@ use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
+use crate::world::quakeworld::move_message::ClientMove;
 use crate::world::{LoadOptions, MaxPlayers, World, WorldError};
 
 /// QuakeWorld's frame of 1/72 second, as its clients send their moves.
@@ -641,5 +642,35 @@ fn a_print_to_an_unused_client_says_nothing() {
     assert_eq!(
         printed("nobody"),
         b"tried to sprint to a non-client\n".len()
+    );
+}
+
+// spec QW-11.5: a failed command checksum is a `Con_DPrintf`, printed only with `developer`
+// set, here into a user command's redirect
+#[test]
+fn a_failed_checksum_prints_only_for_a_developer() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let id = first();
+    sign_on(&mut world, &progs, id, "\\name\\a");
+    let read = ClientMove {
+        checksum: 7,
+        cmds: [MoveCmd::default(); 3],
+        calculated: 9,
+    };
+    let printed = |world: &mut World| {
+        world.link_mut(id).unwrap().netchan.clear_message();
+        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        call.begin_redirect(id);
+        call.failed_command_checksum(id, 12, read).unwrap();
+        call.end_redirect().unwrap();
+        reliable(world, id) - PRINT_EXTRA
+    };
+    assert_eq!(printed(&mut world), 0);
+    assert!(world.cvar_set(&progs, "developer", "1").unwrap());
+    assert_eq!(
+        printed(&mut world),
+        b"Failed command checksum for a(12) (7 != 9)\n".len()
     );
 }

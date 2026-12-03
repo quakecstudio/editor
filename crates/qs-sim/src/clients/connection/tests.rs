@@ -7,6 +7,7 @@
 )]
 
 use super::{Connection, Link, MAX_MSGLEN, NO_PING, Phase};
+use crate::pmove::MoveCmd;
 
 fn link() -> Link {
     Link::setup()
@@ -160,4 +161,35 @@ fn slipped_sequences_send_nothing() {
     link.read_packet(1.0, 1.0);
     assert!(!link.send_message);
     assert_eq!(link.netchan.outgoing_sequence, 5);
+}
+
+// spec QW-11.5: the client keeps each command at its sequence and sends it with those of the
+// two sequences before, the first commands of a link from the zeroed frames, and keeps
+// UPDATE_BACKUP of them
+#[test]
+fn a_move_sends_the_two_commands_before_it() {
+    let mut link = link();
+    let cmd = |msec| MoveCmd {
+        msec,
+        ..MoveCmd::default()
+    };
+    assert_eq!(
+        link.send_cmd(cmd(1)),
+        ([MoveCmd::default(), MoveCmd::default(), cmd(1)], 0)
+    );
+    link.client.outgoing_sequence = 1;
+    assert_eq!(
+        link.send_cmd(cmd(2)),
+        ([MoveCmd::default(), cmd(1), cmd(2)], 1)
+    );
+    link.client.outgoing_sequence = 2;
+    assert_eq!(link.send_cmd(cmd(3)), ([cmd(1), cmd(2), cmd(3)], 2));
+    // Sequence 65 is kept where sequence 1 was, and 64 reads sequence 0's.
+    link.client.outgoing_sequence = 65;
+    assert_eq!(
+        link.send_cmd(cmd(4)),
+        ([MoveCmd::default(), cmd(1), cmd(4)], 65)
+    );
+    link.client.outgoing_sequence = 66;
+    assert_eq!(link.send_cmd(cmd(5)), ([cmd(1), cmd(4), cmd(5)], 66));
 }

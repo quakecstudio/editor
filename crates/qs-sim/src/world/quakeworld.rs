@@ -23,9 +23,12 @@ use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
 use crate::settings::Setting;
 
+use self::move_message::MoveMessage;
+
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
 const PRESPAWN_CHECK_ARG: usize = 3;
 
+mod move_message;
 mod run_cmd;
 #[cfg(test)]
 mod tests;
@@ -254,15 +257,24 @@ impl World {
                 moves = Some(0);
             }
         }
-        let Some(packet) = link.client.transmit(0, realtime) else {
+        let moves = moves.map(|m| m.saturating_add(1));
+        // QW-11.5: the client's command, empty before its moves count, `memset(cmd, 0,
+        // sizeof(*cmd));`, sent with the two before it.
+        let cmd = moves.map_or_default(|moves| MoveCmd::sent(&mut slot.cmd, frametime, moves));
+        let Some(link) = slot.link_mut() else {
+            return Ok(());
+        };
+        let (cmds, sequence) = link.send_cmd(cmd);
+        let message = MoveMessage::write(cmds, sequence);
+        let Some(packet) = link.client.transmit(message.len(), realtime) else {
             return Ok(());
         };
         let read = link.netchan.process(&packet);
+        // `seq_hash = cl->netchan.incoming_sequence;`
+        let seq_hash = link.netchan.incoming_sequence;
         if read {
             link.send_message = true;
         }
-        let moves = moves.map(|m| m.saturating_add(1));
-        let cmd = moves.map(|moves| MoveCmd::sent(&mut slot.cmd, frametime, moves));
         let zombie = matches!(
             slot.quake_world().and_then(|s| s.connection.phase()),
             Some(Phase::Zombie { .. })
@@ -281,15 +293,25 @@ impl World {
         for text in commands {
             self.execute_user_command(progs, id, &text)?;
         }
-        let Some(cmd) = cmd else {
+        // The move, when it fitted in the packet.
+        if packet.unreliable == 0 {
+            return Ok(());
+        }
+        let Some(read) = message.read(seq_hash) else {
             return Ok(());
         };
         if !self.is_spawned(id) {
             return Ok(());
         }
-        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
-            .client_move(id, cmd)
-            .map_err(WorldError::Frame)?;
+        let [_, _, cmd] = read.cmds;
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
+        // "if the checksum fails, ignore the rest of the packet"
+        if read.calculated != read.checksum {
+            return call
+                .failed_command_checksum(id, seq_hash, read)
+                .map_err(WorldError::Frame);
+        }
+        call.client_move(id, cmd).map_err(WorldError::Frame)?;
         // `cl->lastcmd = newcmd; cl->lastcmd.buttons = 0;`
         if let Some(state) = self
             .builtins

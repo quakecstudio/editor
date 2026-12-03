@@ -639,8 +639,9 @@ starts, and one in a solid zeroes a velocity that is already zero.
   `CL_FinishMove`): from its first `soundlist` of a level, empty for its first two moves, `if
   (++cl->movemessages > 2)`, then its frame in whole milliseconds with the frame cut to 0.2
   seconds, `int ms = (int)(host_frametime * 1000);`, its angles kept to 16 bits, `((int)(a *
-  65536.0 / 360) & 65535) * (360.0 / 65536.0)`, and sent so, `MSG_WriteAngle16`, and its moves
-  to `MakeChar`'s steps, `i &= ~3;` within 127 times 4 either way.
+  65536.0 / 360) & 65535) * (360.0 / 65536.0)`, and its moves to `MakeChar`'s steps, `i &=
+  ~3;` within 127 times 4 either way; before its first `soundlist` the command is empty,
+  `memset(cmd, 0, sizeof(*cmd));`. It goes to the server as QW-11.5 says.
 - **QW-11.2** `SV_RunCmd` runs a command of more than 50 milliseconds as two halves, `if
   (cmd.msec > 50) { oldmsec = ucmd->msec; cmd.msec = oldmsec/2;`, the second with no impulse,
   `cmd.impulse = 0;`. Otherwise the player takes the command's view unless `fixangle` is set, its
@@ -684,6 +685,30 @@ starts, and one in a solid zeroes a velocity that is already zero.
   spawns, and as the frame's messages are sent each spawned client takes them from its edict's
   `gravity` and `maxspeed` when the progs has those fields, `val = GetEdictFieldValue(ent,
   "gravity"); if (val && host_client->entgravity != val->_float)`, for its next command.
+- **QW-11.5** The move is the unreliable part of the client's packet, `CL_SendCmd`:
+  `clc_move`, a check byte, the loss, `MSG_WriteByte (&buf, (byte)lost);`, which the oracle's
+  client sends as 0, and the commands of its sequences two and one before and its own, kept by
+  sequence `& UPDATE_MASK` and 0 before any is kept, each with `MSG_WriteDeltaUsercmd`: a byte
+  of the bits of what differs from the one before, `nullcmd` for the first, `CM_ANGLE1` 1,
+  `CM_ANGLE3` 2, `CM_FORWARD` 4, `CM_SIDE` 8, `CM_UP` 16, `CM_BUTTONS` 32, `CM_IMPULSE` 64 and
+  `CM_ANGLE2` 128, an angle compared exactly, `if (cmd->angles[0] != from->angles[0])`; then
+  each such angle, `MSG_WriteShort (sb, (int)(f*65536/360) & 65535);` in float, each move a
+  short, the buttons and the impulse a byte, and `msec`. The check byte is
+  `COM_BlockSequenceCRCByte` of the bytes after it with the client's `outgoing_sequence`: the
+  low byte of `CRC_Block` of at most 60 of them, `if (length > 60) length = 60;`, followed by
+  four bytes of `chktbl` from `p = chktbl + (sequence % (sizeof(chktbl) - 8));`, `(sequence &
+  0xff) ^ p[0]`, `p[1]`, `((sequence>>8) & 0xff) ^ p[2]` and `p[3]`. `chktbl` is declared
+  `static byte chktbl[1024 + 4]`, but its initializer gives 512 bytes and the four zeros of
+  `// map checksum goes here`, so every byte from 512 on is 0. The server reads the check byte,
+  the loss into `cl->lossage`, and the three commands with `MSG_ReadDeltaUsercmd`, each over the
+  one before, an angle as `MSG_ReadShort() * (360.0/65536)` from a signed short; for a spawned
+  client it takes the check byte of the bytes it read after the sent one with its
+  `incoming_sequence`, and when the two differ prints `Con_DPrintf ("Failed command checksum
+  for %s(%d) (%d != %d)\n", cl->name, cl->netchan.incoming_sequence, checksum,
+  calculatedChecksum);` and reads no more of the packet, `return;`: the move does not run and
+  `lastcmd` is kept. `Con_DPrintf` prints only with `developer` set, `if (!developer.value)
+  return;`. The modelled client and server take the byte over the same bytes and sequence, so
+  the check passes for every packet it sends.
 
 ## QW-12 Connections and the netchan
 

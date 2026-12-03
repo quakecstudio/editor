@@ -4,7 +4,7 @@
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_ExecuteClientMessage, SV_PreRunCmd, SV_RunCmd, SV_PostRunCmd, AddLinksToPmove, V_CalcRoll
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, SV_UpdateToReliableMessages
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, MSG_WriteAngle16, MSG_ReadAngle16
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_input.c, CL_FinishMove, MakeChar
 
 //! A QuakeWorld client's move (`docs/spec/quakeworld.md`, QW-11): the command its packet
 //! carries, run on its player at once with the player's thinks around it, `PlayerMove` between.
@@ -23,6 +23,8 @@ use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };
 use crate::settings::Setting;
+
+use super::move_message::ClientMove;
 
 /// `if (cmd.msec > 50)`: a longer command runs as two halves (QW-11.2).
 const MSEC_CHOP: u8 = 50;
@@ -48,9 +50,6 @@ const MS_PER_SECOND: f64 = 1000.0;
 /// The units of a 16-bit angle and of a byte's, `65536` and `360` (QW-11.1).
 const ANGLE16_STEPS: f64 = 65536.0;
 const DEGREES: f64 = 360.0;
-/// The same in float, as `MSG_WriteAngle16`'s `f*65536/360` works in it.
-const ANGLE16_STEPS_F32: f32 = 65536.0;
-const DEGREES_F32: f32 = 360.0;
 /// `& 65535`: an angle's 16 bits.
 const ANGLE16_MASK: i32 = 0xffff;
 /// `MakeChar`: a move kept to 4-unit steps of at most 127 (QW-11.1).
@@ -58,10 +57,10 @@ const MOVE_STEP_MASK: i32 = !3;
 const MOVE_LIMIT: i32 = 127 * 4;
 
 impl MoveCmd {
-    /// `CL_SendCmd` and the server's `MSG_ReadDeltaUsercmd` (QW-11.1): the command the oracle's
-    /// client sends for `cmd`, as the server reads it. Its angles go through 16 bits twice, as
-    /// `CL_FinishMove` keeps them and `MSG_WriteAngle16` sends them; its moves to `MakeChar`'s
-    /// steps; `msec` the client's frame in whole milliseconds. An empty command until the
+    /// `CL_FinishMove` (QW-11.1): the command the oracle's client sends for `cmd`. Its angles
+    /// are kept to 16-bit steps, `cmd->angles[i] = ((int)(cmd->angles[i]*65536.0/360)&65535) *
+    /// (360.0/65536.0);`, and `MSG_WriteAngle16` sends them again (QW-11.5); its moves go to
+    /// `MakeChar`'s steps; `msec` the client's frame in whole milliseconds. An empty command until the
     /// client's third move of the level; from then on the impulse is sent once, `cl->move.impulse
     /// = 0;`.
     pub(crate) fn sent(cmd: &mut UserCmd, frametime: f64, moves: u32) -> Self {
@@ -75,12 +74,7 @@ impl MoveCmd {
             msec,
             angles: cmd.angles.map(|a| {
                 let steps = double_to_int(f64::from(a) * ANGLE16_STEPS / DEGREES) & ANGLE16_MASK;
-                let kept = double_to_float(f64::from(steps) * (DEGREES / ANGLE16_STEPS));
-                // MSG_WriteAngle16 in float, MSG_ReadAngle16's short times 360.0/65536.
-                let sent = float_to_int(kept * ANGLE16_STEPS_F32 / DEGREES_F32) & ANGLE16_MASK;
-                let [low, high, ..] = sent.to_le_bytes();
-                let short = i16::from_le_bytes([low, high]);
-                double_to_float(f64::from(short) * (DEGREES / ANGLE16_STEPS))
+                double_to_float(f64::from(steps) * (DEGREES / ANGLE16_STEPS))
             }),
             moves: [cmd.forward, cmd.side, cmd.up].map(|m| {
                 let m = (float_to_int(m) & MOVE_STEP_MASK).clamp(-MOVE_LIMIT, MOVE_LIMIT);
@@ -111,6 +105,28 @@ impl SimCall<'_, '_, '_> {
         let mut touched = BTreeSet::new();
         self.run_cmd(id, role, cmd, &mut touched)?;
         self.post_run_cmd(id, role)
+    }
+
+    /// `SV_ExecuteClientMessage`'s check byte that differs (QW-11.5): `Con_DPrintf ("Failed
+    /// command checksum for %s(%d) (%d != %d)\n", cl->name, cl->netchan.incoming_sequence,
+    /// checksum, calculatedChecksum);`, and the rest of the packet is not read.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn failed_command_checksum(
+        &mut self,
+        id: ClientId,
+        sequence: u32,
+        read: ClientMove,
+    ) -> Result<(), RunError> {
+        let mut text = b"Failed command checksum for ".to_vec();
+        if let Some(slot) = self.sim.messages.clients.get(id) {
+            text.extend_from_slice(&slot.name);
+        }
+        let numbers = format!("({sequence}) ({} != {})\n", read.checksum, read.calculated);
+        text.extend_from_slice(numbers.as_bytes());
+        self.con_dprintf(&text)
     }
 
     /// `SV_RunCmd` (QW-11.2): the command's view, buttons and impulse on the player, its lean,

@@ -52,9 +52,9 @@ fn a_move_carries_the_frame_and_the_steps() {
     assert_eq!(MoveCmd::sent(&mut back, TIC, 3).moves, [-204, 508, 0]);
 }
 
-// spec QW-11.1: the angles go to 16-bit steps and arrive as a signed short's
+// spec QW-11.1: the client keeps its angles to 16-bit steps, `& 65535` keeping 270 degrees
 #[test]
-fn angles_arrive_in_16_bit_steps() {
+fn angles_are_kept_to_16_bit_steps() {
     let mut cmd = UserCmd {
         angles: [10.0, 270.0, -0.001],
         ..UserCmd::default()
@@ -62,7 +62,6 @@ fn angles_arrive_in_16_bit_steps() {
     let sent = MoveCmd::sent(&mut cmd, TIC, 3);
     let step = 360.0 / 65536.0;
     assert_eq!(sent.angles[0], (f64::from(1820) * step) as f32);
-    // 270 degrees is past a short's top: it arrives as -90
-    assert_eq!(sent.angles[1], -90.0);
+    assert_eq!(sent.angles[1], 270.0);
     assert_eq!(sent.angles[2], 0.0);
 }

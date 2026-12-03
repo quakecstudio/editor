@@ -465,6 +465,26 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// `Con_DPrintf` of `text` (QW-11.5): [`Self::con_printf`] with `developer` set, else
+    /// nothing, `if (!developer.value) return;`.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn con_dprintf(&mut self, text: &[u8]) -> Result<(), RunError> {
+        let developer = self
+            .sim
+            .mock
+            .engine()
+            .cvars
+            .value("developer")
+            .unwrap_or(0.0);
+        if developer == 0.0 {
+            return Ok(());
+        }
+        self.con_printf(text)
+    }
+
     /// `SV_ClientPrintf (cl, level, ...)` (QW-13.3): `svc_print` to client `id` unless `level`
     /// is below its `msg`.
     ///

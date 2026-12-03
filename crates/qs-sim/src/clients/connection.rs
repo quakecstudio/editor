@@ -6,6 +6,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_main.c, SV_CalcPing
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, SV_SendClientMessages
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_ExecuteClientMessage
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_input.c, CL_SendCmd
 
 //! A QuakeWorld client slot's connection (`docs/spec/quakeworld.md`, QW-12): `client_t`'s
 //! `state` as a state machine, and what a slot in use keeps of its link with its client, the
@@ -13,6 +14,8 @@
 //! frames a ping is measured from.
 
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
+
+use crate::pmove::MoveCmd;
 
 pub(crate) use self::netchan::{MAX_MSGLEN, Netchan, OnOverflow, Packet, SizeBuf, SizeError};
 
@@ -190,6 +193,9 @@ pub(crate) struct Link {
     pub(crate) sendinfo: bool,
     /// `localtime`, `sv.time` when its last packet was read.
     pub(crate) localtime: f64,
+    /// The client's `cmds`, its command of each of its last sequences, indexed by sequence `&
+    /// UPDATE_MASK` (QW-11.5).
+    client_cmds: [MoveCmd; UPDATE_BACKUP],
 }
 
 impl Link {
@@ -207,7 +213,22 @@ impl Link {
             stats: [0; MAX_CL_STATS],
             sendinfo: true,
             localtime: 0.0,
+            client_cmds: [MoveCmd::default(); UPDATE_BACKUP],
         }
+    }
+
+    /// `CL_SendCmd`'s commands (QW-11.5): `cmd` kept as the client's command of its next
+    /// sequence, then the commands of the sequences two and one before it and its own, with that
+    /// sequence, `seq_hash = cls.netchan.outgoing_sequence;`.
+    pub(crate) fn send_cmd(&mut self, cmd: MoveCmd) -> ([MoveCmd; 3], u32) {
+        let sequence = self.client.outgoing_sequence;
+        let at =
+            |back: u32| usize::try_from(sequence.wrapping_sub(back) & UPDATE_MASK).unwrap_or(0);
+        if let Some(slot) = self.client_cmds.get_mut(at(0)) {
+            *slot = cmd;
+        }
+        let cmd = |back| self.client_cmds.get(at(back)).copied().unwrap_or_default();
+        ([cmd(2), cmd(1), cmd(0)], sequence)
     }
 
     /// `ClientReliableCheckBlock (cl, maxsize)` (QW-12.6): a write of up to `maxsize` bytes
