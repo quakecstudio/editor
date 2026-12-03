@@ -483,7 +483,10 @@ starts, and one in a solid zeroes a velocity that is already zero.
   (c->drop) { SV_DropClient(c); c->drop = false; continue; }`. Each frame `SV_CheckTimeouts`
   frees a zombie's slot once `zombietime` has passed since it was dropped, `realtime -
   cl->connection_started > zombietime.value`, and unpauses a paused server with no player
-  connected. A local client sends a packet every frame, so none times out.
+  connected, `SV_TogglePause("Pause released since no players are left.\n");`, which prints
+  the text to every slot not free, `SV_BroadcastPrintf (PRINT_HIGH, "%s", msg);`, and sends each
+  of them the pause, `ClientReliableWrite_Begin (cl, svc_setpause, 2);`. A local client sends a
+  packet every frame, so none times out.
 - **QW-9.8** A spectator's `begin` runs `SV_SpawnSpectator`, which puts its edict at the origin
   with `view_ofs` 22 up, `sv_player->v.view_ofs[2] = 22;`, then at the first `info_player_start`
   from edict `MAX_CLIENTS - 1` on, `for (i=MAX_CLIENTS-1 ; i<sv.num_edicts ; i++)`, and then

@@ -5,7 +5,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_send.c, Con_Printf, SV_FlushRedirect, SV_ClientPrintf, SV_BroadcastPrintf, SV_Multicast, SV_StartSound, SV_FindModelNumbers, SV_WriteClientdataToMessage, SV_UpdateClientStats, SV_SendClientDatagram, SV_UpdateToReliableMessages, SV_SendClientMessages
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_ents.c, SV_AddNailUpdate, SV_EmitNailUpdate, SV_WriteDelta, SV_EmitPacketEntities, SV_WritePlayersToClient, SV_WriteEntitiesToClient
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_main.c, SV_FullClientUpdate, SV_FullClientUpdateToClient
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_New_f, SV_Soundlist_f, SV_Modellist_f, SV_PreSpawn_f, SV_Spawn_f, SV_Begin_f
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_New_f, SV_Soundlist_f, SV_Modellist_f, SV_PreSpawn_f, SV_Spawn_f, SV_Begin_f, SV_TogglePause
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_init.c, SV_CalcPHS
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/pr_cmds.c, PF_bprint, PF_sprint, PF_centerprint, PF_stuffcmd, PF_lightstyle, PF_dprint, PF_WriteByte, PF_WriteChar, PF_WriteShort, PF_WriteLong, PF_WriteAngle, PF_WriteCoord, PF_WriteString, PF_WriteEntity, PF_multicast
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, MSG_WriteDeltaUsercmd
@@ -1419,6 +1419,23 @@ impl SimCall<'_, '_, '_> {
         if self.sim.paused {
             self.reliable_block(id, SETPAUSE_BYTES, SETPAUSE_BYTES)?;
             self.client_print(id, PRINT_HIGH, b"Server is paused.\n")?;
+        }
+        Ok(())
+    }
+
+    /// `SV_TogglePause (msg)` (QW-9.7): the server paused or unpaused, `msg` printed to every
+    /// slot not free, `SV_BroadcastPrintf (PRINT_HIGH, "%s", msg);`, and `svc_setpause` with
+    /// the new state to each, `ClientReliableWrite_Begin (cl, svc_setpause, 2);`.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error.
+    pub(crate) fn toggle_pause_quakeworld(&mut self, msg: &[u8]) -> Result<(), RunError> {
+        self.sim.paused = !self.sim.paused;
+        self.broadcast_print_quakeworld(PRINT_HIGH, msg)?;
+        let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
+        for id in ids {
+            self.reliable_block(id, SETPAUSE_BYTES, SETPAUSE_BYTES)?;
         }
         Ok(())
     }

@@ -517,3 +517,26 @@ fn a_serverinfo_setting_is_sent_once_the_level_spawns() {
     assert!(prepared.set_setting(&progs, "teamplay", 1.0).unwrap());
     assert_eq!(reliable(&prepared), 0, "before the level spawns");
 }
+
+// spec QW-9.7: a paused server whose last player has gone is unpaused by `SV_TogglePause`,
+// which prints why and sends `svc_setpause` to every slot in use, a spectator too
+#[test]
+fn a_released_pause_tells_the_spectators() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let id = first();
+    sign_on(&mut world, &progs, id, "\\name\\s\\spectator\\1");
+    world.builtins.paused = true;
+    world.link_mut(id).unwrap().netchan.clear_message();
+    world.check_timeouts(&progs).unwrap();
+    assert!(!world.builtins.paused);
+    let print = b"Pause released since no players are left.\n".len() + PRINT_EXTRA;
+    assert_eq!(reliable(&world, id), print + 2);
+    world.check_timeouts(&progs).unwrap();
+    assert_eq!(
+        reliable(&world, id),
+        print + 2,
+        "an unpaused server sends nothing"
+    );
+}

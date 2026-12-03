@@ -59,7 +59,7 @@ impl World {
             self.builtins.mock.engine_mut().clock += time;
         }
         // QW-9.7: `SV_CheckTimeouts ();`.
-        self.check_timeouts();
+        self.check_timeouts(progs)?;
         if !self.builtins.paused {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .physics_quakeworld()

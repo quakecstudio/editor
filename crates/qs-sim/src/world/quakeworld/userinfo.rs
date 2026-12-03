@@ -3,7 +3,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_main.c, SVC_DirectConnect, SV_ExtractFromUserinfo, SV_DropClient, SV_CheckTimeouts, SV_CheckVars
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_SetInfo_f, SV_TogglePause
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_user.c, SV_SetInfo_f
 
 //! QuakeWorld's clients and their info strings (QW-9.5, QW-9.7): what `SVC_DirectConnect` takes
 //! from a connecting client's userinfo, `SV_ExtractFromUserinfo`, `setinfo`, `SV_DropClient`,
@@ -610,9 +610,13 @@ impl World {
     }
 
     /// `SV_CheckTimeouts` (QW-9.7): a zombie's slot is free once `zombietime` has passed since
-    /// it was dropped, and a paused server with no player connected is unpaused. A local
-    /// client sends a packet every frame, so none times out.
-    pub(super) fn check_timeouts(&mut self) {
+    /// it was dropped, and a paused server with no player connected is unpaused, its slots
+    /// told. A local client sends a packet every frame, so none times out.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] with `SZ_GetSpace`'s fatal error.
+    pub(super) fn check_timeouts(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
         let realtime = self.builtins.quakeworld.realtime;
         let zombietime = f64::from(self.setting_value("zombietime"));
         let mut players = 0_usize;
@@ -632,9 +636,11 @@ impl World {
             state.connection.free_zombie(realtime, zombietime);
         }
         if self.builtins.paused && players == 0 {
-            // `SV_TogglePause ("Pause released since no players are left.\n");`
-            self.builtins.paused = false;
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .toggle_pause_quakeworld(b"Pause released since no players are left.\n")
+                .map_err(WorldError::Frame)?;
         }
+        Ok(())
     }
 
     /// `SV_CheckVars` (QW-9.4): when `password` or `spectator_password` has been set since the
