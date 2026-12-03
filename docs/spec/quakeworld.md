@@ -797,7 +797,9 @@ rate choke lets a packet go (QW-12.4), and so in which frame a datagram takes a 
   return;`. `SV_BroadcastPrintf` prints to every slot not free, zombies too, `if (!cl->state)
   continue;`. `bprint` broadcasts; `sprint` prints to its client and `centerprint` sends
   `svc_centerprint` and the text, `2 + strlen(s)` bytes, each to an edict 1 to 32 or else prints
-  `"tried to sprint to a non-client\n"`; `stuffcmd` sends `svc_stufftext` and the text, but
+  `"tried to sprint to a non-client\n"`, `if (entnum < 1 || entnum > MAX_CLIENTS)`. An edict in
+  that range is `svs.clients[entnum-1]` whether its slot is in use or not, so one past
+  `maxclients` prints nothing and its bytes go to a client nothing reads; `stuffcmd` sends `svc_stufftext` and the text, but
   for `disconnect` (QW-3.9). `lightstyle` sends `svc_lightstyle`, the style and the text,
   `strlen(val)+3` bytes, to every spawned client once the server is active, `if (sv.state !=
   ss_active) return;`. A `Write*` to `MSG_ONE` (QW-3.10) checks and writes its own bytes:

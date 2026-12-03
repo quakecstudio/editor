@@ -576,3 +576,38 @@ fn a_sound_takes_the_multicast_buffer_with_it() {
     assert!(quiet > 0, "the client hears the sound");
     assert_eq!(sent("noisy"), quiet + 2);
 }
+
+// spec QW-13.3: `sprint` and `centerprint` print "tried to sprint to a non-client" only for an
+// edict outside 1 to 32; one in range past the world's slots writes to a client nothing reads
+#[test]
+fn a_print_to_an_unused_client_says_nothing() {
+    let bytes = quake_world_progs_with(
+        "",
+        "entity(entity e) nextent = #47;\n\
+         void(entity client, float level, string s) sprint = #24;\n\
+         void(entity client, string s) centerprint = #73;\n\
+         void() unused = { local entity e; e = nextent(nextent(world));\n\
+             sprint(e, 2, \"hi\\n\"); centerprint(e, \"hi\"); };\n\
+         void() nobody = { sprint(world, 2, \"hi\\n\"); };",
+    );
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let id = first();
+    sign_on(&mut world, &progs, id, "\\name\\a");
+    // What the command printed, sent to its client when the redirect ends.
+    let mut printed = |name: &str| {
+        world.link_mut(id).unwrap().netchan.clear_message();
+        let target = progs.ed_find_function(name.as_bytes()).unwrap();
+        let function = progs.functions().iter().position(|f| f == target).unwrap();
+        let mut call = SimCall::frame(&mut world.machine, &progs, &mut world.builtins);
+        call.begin_redirect(id);
+        call.run(i32::try_from(function).unwrap()).unwrap();
+        call.end_redirect().unwrap();
+        reliable(&world, id) - PRINT_EXTRA
+    };
+    assert_eq!(printed("unused"), 0);
+    assert_eq!(
+        printed("nobody"),
+        b"tried to sprint to a non-client\n".len()
+    );
+}

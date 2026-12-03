@@ -137,6 +137,28 @@ const SERVERFLAGS_SHIFT: i32 = 28;
 /// The highest stat value sent as a byte.
 const STAT_BYTE_MAX: i32 = 255;
 
+/// What a builtin's edict names among the clients (QW-13.3): `&svs.clients[entnum-1]` for an
+/// edict 1 to `MAX_CLIENTS`, whether or not the slot is in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClientEdict {
+    /// Outside 1 to `MAX_CLIENTS`, `if (entnum < 1 || entnum > MAX_CLIENTS)`.
+    NotClient,
+    /// A `client_t` past the world's slots, written to and never read.
+    Unused,
+    /// The client in the world's slot.
+    Slot(ClientId),
+}
+
+impl ClientEdict {
+    /// The world's slot, `None` for an edict whose writes nothing reads.
+    const fn slot(self) -> Option<ClientId> {
+        match self {
+            Self::Slot(id) => Some(id),
+            Self::NotClient | Self::Unused => None,
+        }
+    }
+}
+
 /// `SV_Multicast`'s `to` (QW-13.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Multicast {
@@ -527,25 +549,27 @@ impl SimCall<'_, '_, '_> {
                 let level = float_to_int(self.context.parm_float(PARM1));
                 let text = self.joined_text(2);
                 match self.quake_world_client(n) {
-                    Some(id) => self.client_print(id, level, &text),
-                    None => self.con_printf(b"tried to sprint to a non-client\n"),
+                    ClientEdict::Slot(id) => self.client_print(id, level, &text),
+                    ClientEdict::Unused => Ok(()),
+                    ClientEdict::NotClient => self.con_printf(b"tried to sprint to a non-client\n"),
                 }
             }
             CENTERPRINT => {
                 let n = self.edict_of(self.context.parm_raw(PARM0));
                 let text = self.joined_text(1);
                 match self.quake_world_client(n) {
-                    Some(id) => {
+                    ClientEdict::Slot(id) => {
                         let len = c_len(&text).saturating_add(SVC).saturating_add(NUL);
                         self.reliable_block(id, len, len)
                     }
-                    None => self.con_printf(b"tried to sprint to a non-client\n"),
+                    ClientEdict::Unused => Ok(()),
+                    ClientEdict::NotClient => self.con_printf(b"tried to sprint to a non-client\n"),
                 }
             }
             STUFFCMD => {
                 let n = self.edict_of(self.context.parm_raw(PARM0));
                 let text = self.string_text(self.context.parm_raw(PARM1));
-                let Some(id) = self.quake_world_client(n) else {
+                let Some(id) = self.quake_world_client(n).slot() else {
                     return Ok(());
                 };
                 if text == DISCONNECT {
@@ -572,12 +596,15 @@ impl SimCall<'_, '_, '_> {
         }
     }
 
-    /// The client of edict `n`, 1 to `MAX_CLIENTS`, when the world has its slot.
-    fn quake_world_client(&self, n: usize) -> Option<ClientId> {
+    /// What edict `n` names among the clients: a client 1 to `MAX_CLIENTS`, in the world's
+    /// slot or past them.
+    fn quake_world_client(&self, n: usize) -> ClientEdict {
         if !(1..=MAX_CLIENTS).contains(&n) {
-            return None;
+            return ClientEdict::NotClient;
         }
-        ClientId::of_edict(n).filter(|&id| self.sim.messages.clients.get(id).is_some())
+        ClientId::of_edict(n)
+            .filter(|&id| self.sim.messages.clients.get(id).is_some())
+            .map_or(ClientEdict::Unused, ClientEdict::Slot)
     }
 
     /// `PF_Write*` to `MSG_ONE` (QW-3.10): `ClientReliableCheckBlock(cl, len)` and the write,
@@ -592,7 +619,7 @@ impl SimCall<'_, '_, '_> {
             return Ok(());
         }
         let n = self.edict_of(self.global("msg_entity").as_i32());
-        let Some(id) = self.quake_world_client(n) else {
+        let Some(id) = self.quake_world_client(n).slot() else {
             return Ok(());
         };
         if let Some(link) = self.client_link_mut(id) {
