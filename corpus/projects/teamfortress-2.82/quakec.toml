@@ -6,7 +6,7 @@
 # compiling, comment out the appropriate lines in the options.qc file to select the version you
 # want to compile to". OPTIONS.QC as shipped is the QuakeWorld build: `#define QUAKE_WORLD`, and
 # `#define NET_SERVER` inside each `#ifdef QUAKE_WORLD`. Each other build fixes the names its
-# commented lines would change (PRJ-5.18), so the files stay as shipped:
+# commented lines would change (PRJ-5.19), so the files stay as shipped:
 #
 # - LAN TF: `#define QUAKE_WORLD` commented out, so QUAKE_WORLD is never defined.
 # - Internet TF: that, and `//#define NET_SERVER` uncommented, so NET_SERVER is defined throughout.

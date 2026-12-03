@@ -276,10 +276,10 @@ impl MacroTable {
     /// (FTEF-14.73).
     /// A fixed name is kept, defined or not, with no warning (PRJ-5.19).
     fn remove(&mut self, name: &str) -> Undef {
-        let key = self.key(name).into_owned();
-        if self.fixed.contains(&key) {
+        if self.is_fixed(name) {
             return Undef::Kept;
         }
+        let key = self.key(name).into_owned();
         match self.entries.get(&key) {
             None => Undef::Absent,
             Some((spelling, _)) if spelling != name => Undef::Kept,

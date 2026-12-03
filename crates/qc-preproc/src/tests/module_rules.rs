@@ -66,9 +66,9 @@ fn a_fixed_name_keeps_its_value_under_fteqcc() {
 // once caseinsens is on, exactly otherwise
 #[test]
 fn a_fixed_name_is_matched_as_the_table_searches() {
-    let text = "#define n 2\nN n\n";
+    let text = "#define n 2\nN n\n#undef N\nN\n";
     let out = fixed(Dialect::Fteqcc, &["N=1"], &["N"], text);
-    assert_eq!(tokens(&out), "1 2");
+    assert_eq!(tokens(&out), "1 2 1");
     let mut loader = MemoryLoader::new();
     loader.insert("a.qc", text.as_bytes());
     let mut pp = Preprocessor::new(loader)
@@ -77,7 +77,7 @@ fn a_fixed_name_is_matched_as_the_table_searches() {
         .with_command_line(CommandLine::new(&["-Fcaseinsens"]))
         .with_defines(&[("N".to_owned(), "1".to_owned())]);
     let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
-    assert_eq!(tokens(&out), "1 1");
+    assert_eq!(tokens(&out), "1 1 1");
 }
 
 /// A preprocessor of `files` on a file system that matches case, under `rules` and `dialect`.

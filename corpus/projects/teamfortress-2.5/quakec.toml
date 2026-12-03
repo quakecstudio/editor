@@ -5,7 +5,7 @@
 # as 2.82 is (projects/teamfortress-2.82/quakec.toml). Its README.TXT names the same four builds,
 # chosen by commenting lines of OPTIONS.QC. As shipped OPTIONS.QC is the LAN QuakeWorld build:
 # `#define QUAKE_WORLD`, and both `#define NET_SERVER` lines inside `#ifdef QUAKE_WORLD`
-# commented out. Each other build fixes the names its lines would change (PRJ-5.18):
+# commented out. Each other build fixes the names its lines would change (PRJ-5.19):
 #
 # - LAN TF: `#define QUAKE_WORLD` commented out.
 # - Internet TF: that, and `//#define NET_SERVER` uncommented.
