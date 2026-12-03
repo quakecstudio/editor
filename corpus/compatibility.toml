@@ -52,6 +52,11 @@ behaviour = "Not compared: its build first generates `source/server/hash_table.q
 issues = []
 
 [[gap]]
+codebase = "quakeworld"
+behaviour = "Not compared call by call: it is not one of the nightly compiler differential's codebases. Its program, ours and id's `qwprogs.dat`, loads only under QuakeWorld's game definition (`cargo xtask codegen-corpus --game quakeworld`, QW-1.1), and qs-sim runs id's program frame by frame against id's QuakeWorld server, qwsv, on a recorded route (`cargo xtask sim-diff --game quakeworld`). The preview host plays it with `--quakeworld`: a deathmatch with local players and bots (QW-14)."
+issues = []
+
+[[gap]]
 codebase = "xonotic"
 behaviour = "Not compared: written for GMQCC and DarkPlaces. The language model reads and resolves GMQCC (#186); the compiler does not compile it."
 issues = []
