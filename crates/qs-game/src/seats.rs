@@ -61,6 +61,16 @@ impl Loopback {
         world.take_messages(self.0).packets
     }
 
+    /// Sends the string commands the client's messages asked for (QW-14.2): QuakeWorld's
+    /// signon answers, on the slot's reliable message for the next frame.
+    pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
+        for event in events {
+            if let Event::ServerCommand(text) = event {
+                world.client_command(self.0, &String::from_utf8_lossy(text));
+            }
+        }
+    }
+
     /// Drops what every slot was sent since the last call: a frame stopped part way never
     /// reaches a client, since it replays from before it (WORLD-9.2).
     pub(crate) fn discard_all(world: &mut World) {
@@ -113,11 +123,11 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// A client of `game` for `player`, which has read nothing yet.
-    pub(crate) fn new(player: LocalPlayer, game: qs_client::MissionPacks) -> Self {
+    /// A client for `player` of the server `first` plays on, which has read nothing yet.
+    pub(crate) fn new(player: LocalPlayer, first: &Client) -> Self {
         Self {
             player,
-            client: Client::new(game),
+            client: first.for_same_server(),
         }
     }
 
@@ -137,7 +147,9 @@ impl Seat {
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        self.client.frame(frametime, &packets, models, rand)
+        let events = self.client.frame(frametime, &packets, models, rand)?;
+        self.player.loopback.answer(world, &events);
+        Ok(events)
     }
 
     /// Its player.

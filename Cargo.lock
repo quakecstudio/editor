@@ -4081,6 +4081,7 @@ dependencies = [
  "qc-vm",
  "qs-bots",
  "qs-bsp",
+ "qs-client",
  "qs-commands",
  "qs-map",
  "qs-map-bsp",

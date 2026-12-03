@@ -39,6 +39,10 @@ pub enum HighChars {
     Filtered,
     /// `sv_highchars` not 0: every byte kept.
     Kept,
+    /// The client's build, `#ifndef SERVERONLY` (QW-14.4): every byte of a `name` kept; any
+    /// other key's masked and kept only from 32, as [`HighChars::Filtered`] keeps them, and a
+    /// `team`'s lowered.
+    Client,
 }
 
 /// Why a key was not set, each `Con_Printf` of `Info_SetValueForStarKey` and
@@ -285,12 +289,19 @@ impl InfoString {
         for byte in pair {
             let byte = match high {
                 HighChars::Kept => byte,
-                HighChars::Filtered => {
+                // "client only allows highbits on name"
+                HighChars::Client if key.eq_ignore_ascii_case(b"name") => byte,
+                HighChars::Filtered | HighChars::Client => {
                     let low = byte & ASCII_MASK;
                     if low < FIRST_PRINTABLE {
                         continue;
                     }
-                    low
+                    // "auto lowercase team"
+                    if high == HighChars::Client && key.eq_ignore_ascii_case(b"team") {
+                        low.to_ascii_lowercase()
+                    } else {
+                        low
+                    }
                 }
             };
             if byte > LAST_DROPPED {

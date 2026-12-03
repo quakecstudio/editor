@@ -246,7 +246,8 @@ enum Flow {
 
 /// `Cbuf_Execute`'s next line of `text` and the rest: up to a line feed, or a `;` outside a
 /// quoted string, counting quotes from the start of the line (PHYS-13.1).
-fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
+#[must_use]
+pub fn next_line(text: &[u8]) -> (&[u8], &[u8]) {
     let mut quotes = 0_u32;
     for (i, &c) in text.iter().enumerate() {
         if c == b'"' {

@@ -27,6 +27,9 @@ use qc_vm::convert::{double_to_float, double_to_int, int_to_float};
 use qc_edict::SoundEntity;
 
 mod demo;
+mod quakeworld;
+
+pub use self::quakeworld::{QW_MAX_EDICTS, QuakeWorld, Role, Stage};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -434,6 +437,8 @@ pub enum ParseError {
     Stat(i32),
     /// `CL_ParseTEnt: bad type`.
     TempEntity(i32),
+    /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.3).
+    PacketEntities,
 }
 
 impl core::fmt::Display for ParseError {
@@ -459,6 +464,9 @@ impl core::fmt::Display for ParseError {
             Self::Signon(n, at) => write!(f, "Received signon {n} when at {at}"),
             Self::Stat(n) => write!(f, "svc_updatestat: {n} is invalid"),
             Self::TempEntity(n) => write!(f, "CL_ParseTEnt: bad type ({n})"),
+            Self::PacketEntities => {
+                write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
+            }
         }
     }
 }
@@ -579,6 +587,9 @@ pub enum Event {
     Pause(bool),
     /// `svc_sellscreen`.
     SellScreen,
+    /// A string command the client sends its server, `clc_stringcmd` (QW-14.2): QuakeWorld's
+    /// signon answers and the `cmd` of stuffed text.
+    ServerCommand(Vec<u8>),
 }
 
 /// What is drawn over the view this frame (HUD-1 to HUD-6).
@@ -808,6 +819,8 @@ pub struct Client {
     teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
     protocol: Protocol,
+    /// A QuakeWorld client's own state (QW-14), `None` for Quake's.
+    quake_world: Option<Box<QuakeWorld>>,
 }
 
 impl Default for Client {
@@ -877,6 +890,7 @@ impl Client {
             showscores: Scores::Hidden,
             bar_lines: HUD_DEFAULT_LINES,
             teamplay: 0.0,
+            quake_world: None,
         }
     }
 
@@ -904,6 +918,16 @@ impl Client {
         self.bar_lines = bar_lines;
         self.teamplay = teamplay;
         self.particles.clear();
+    }
+
+    /// A new client of the server this one plays on, which has read nothing: of the same game,
+    /// and a QuakeWorld client for the same map when this one is one (QW-14).
+    #[must_use]
+    pub fn for_same_server(&self) -> Self {
+        match self.quake_world.as_deref() {
+            Some(qw) => Self::quake_world(self.game, qw.map_check()),
+            None => Self::new(self.game),
+        }
     }
 
     /// The game it plays (CLIENT-3.4), which a client made for the same server takes.
@@ -1222,7 +1246,11 @@ impl Client {
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
-            self.read_message(packet, models, rand, &mut events)?;
+            if self.quake_world.is_some() {
+                self.read_quakeworld(packet, models, rand, &mut events)?;
+            } else {
+                self.read_message(packet, models, rand, &mut events)?;
+            }
         }
         self.finish_frame(rand, &events);
         Ok(events)
@@ -1240,6 +1268,7 @@ impl Client {
     fn finish_frame(&mut self, rand: &mut dyn Random, events: &[Event]) {
         self.relink_entities(rand);
         self.update_temp_entities(rand);
+        self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
         self.particles.update(self.time, frametime, self.gravity);
@@ -2041,6 +2070,17 @@ impl Client {
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let kind = r.byte();
+        self.temp_entity(kind, r, rand, events)
+    }
+
+    /// The temporary entity `kind`, its type byte read, as `CL_ParseTEnt` reads the rest.
+    fn temp_entity(
+        &mut self,
+        kind: i32,
+        r: &mut Reader<'_>,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         let time = self.time;
         let sound = |name: &'static str, pos: [f32; 3]| {
             Event::Sound(SoundStart {
@@ -2192,6 +2232,13 @@ impl Client {
     /// `CL_LerpPoint` (CLIENT-5.2): the client interpolates even with a local server, a
     /// deliberate divergence.
     fn lerp_point(&mut self) -> f32 {
+        // QW-14.7: QuakeWorld's client draws each entity where its latest packet put it, and
+        // its clock is the host's, `cl.time = realtime - cls.latency -
+        // cl_pushlatency.value*0.001; if (cl.time > realtime) cl.time = realtime;` with
+        // `pushlatency` -999, never held to the messages' times.
+        if self.quake_world.is_some() {
+            return 1.0;
+        }
         let mut f = self.mtime[0] - self.mtime[1];
         // CLIENT-10.7: "`if (!f || cls.timedemo || sv.active)`", but for the local server.
         let timedemo = self

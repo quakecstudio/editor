@@ -53,8 +53,11 @@ pub enum ModelKind {
     },
     /// A `.bsp`, the world or a brush model.
     Brush,
-    /// A `.spr`.
-    Sprite,
+    /// A `.spr`: how many frame entries it has, `numframes`.
+    Sprite {
+        /// Its frame entries.
+        frames: usize,
+    },
 }
 
 /// What the client knows of one model.
@@ -119,7 +122,9 @@ impl ModelInfo {
     #[must_use]
     pub fn sprite(sprite: &Sprite<'_>) -> Self {
         Self {
-            kind: ModelKind::Sprite,
+            kind: ModelKind::Sprite {
+                frames: sprite.frames.len(),
+            },
             flags: 0,
             random_sync: sprite.header.sync_type == SYNCTYPE_RAND,
             nolerp: false,
@@ -132,7 +137,7 @@ impl ModelInfo {
     pub fn frame(&self, frame: usize) -> Option<FrameInfo> {
         match &self.kind {
             ModelKind::Alias { frames } => frames.get(frame).or_else(|| frames.first()).copied(),
-            ModelKind::Brush | ModelKind::Sprite => None,
+            ModelKind::Brush | ModelKind::Sprite { .. } => None,
         }
     }
 }

@@ -84,7 +84,7 @@ impl Models for TestModels {
             "progs/rocket.mdl" => Some(alias(flags::ROCKET, false)),
             "progs/gib.mdl" => Some(alias(flags::GIB, false)),
             "progs/s.spr" => Some(ModelInfo {
-                kind: ModelKind::Sprite,
+                kind: ModelKind::Sprite { frames: 1 },
                 flags: 0,
                 random_sync: false,
                 nolerp: false,

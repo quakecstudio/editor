@@ -60,6 +60,28 @@ pub const SVC_SETINFO: u8 = 51;
 pub const SVC_SERVERINFO: u8 = 52;
 pub const SVC_UPDATEPL: u8 = 53;
 
+/// The bits of a command's delta, `CM_*` (QW-11.5).
+/// `CM_ANGLE1`.
+pub const CM_ANGLE1: u8 = 1 << 0;
+/// `CM_ANGLE3`.
+pub const CM_ANGLE3: u8 = 1 << 1;
+/// `CM_FORWARD`.
+pub const CM_FORWARD: u8 = 1 << 2;
+/// `CM_SIDE`.
+pub const CM_SIDE: u8 = 1 << 3;
+/// `CM_UP`.
+pub const CM_UP: u8 = 1 << 4;
+/// `CM_BUTTONS`.
+pub const CM_BUTTONS: u8 = 1 << 5;
+/// `CM_IMPULSE`.
+pub const CM_IMPULSE: u8 = 1 << 6;
+/// `CM_ANGLE2`.
+pub const CM_ANGLE2: u8 = 1 << 7;
+/// The angle bits, `angles[0]` to `angles[2]`.
+pub const CM_ANGLES: [u8; 3] = [CM_ANGLE1, CM_ANGLE2, CM_ANGLE3];
+/// The move bits, `forwardmove`, `sidemove` and `upmove`.
+pub const CM_MOVES: [u8; 3] = [CM_FORWARD, CM_SIDE, CM_UP];
+
 /// The client's messages, `clc_*`.
 pub const CLC_BAD: u8 = 0;
 pub const CLC_NOP: u8 = 1;

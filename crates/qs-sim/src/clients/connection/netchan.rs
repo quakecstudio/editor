@@ -229,7 +229,7 @@ impl Msg {
     }
 
     /// QuakeWorld's `MSG_WriteAngle`, `MSG_WriteByte (sb, (int)(f*256/360) & 255);`: the
-    /// angle is scaled before it is made an int, unlike WinQuake's (QW-14.2).
+    /// angle is scaled before it is made an int, unlike WinQuake's (QW-12.8).
     #[must_use]
     pub(crate) fn angle(self, f: f32) -> Self {
         self.byte(float_to_int(f * ANGLE_STEPS / FULL_TURN) & BYTE_MASK)

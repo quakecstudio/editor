@@ -72,6 +72,11 @@ pub struct Args {
     /// `deathmatch` 1.
     #[arg(long, value_enum)]
     pub rules: Option<Rules>,
+    /// Play as QuakeWorld's server loads its game (QW-1.1): `qwprogs.dat` read before
+    /// `progs.dat`, the game the progs' CRC names (QW-1.2), and each local player a QuakeWorld
+    /// client that signs on over the frames.
+    #[arg(long)]
+    pub quakeworld: bool,
     /// The local players, 1 to 4 (L-86): the first in the window or the Game tab, each other
     /// one in a window of its own, joined after the first; it needs as many slots
     /// (`-listen`).
@@ -277,6 +282,17 @@ impl Args {
         }
         engine.extend(self.engine.iter().cloned());
         engine
+    }
+
+    /// The game whose progs the host runs (QW-1.2): QuakeWorld's with `--quakeworld`, which
+    /// refuses Quake's progs as QuakeWorld's server does, else Quake's.
+    #[must_use]
+    pub const fn progs_game(&self) -> qc_progs::Game {
+        if self.quakeworld {
+            qc_progs::Game::QuakeWorld
+        } else {
+            qc_progs::Game::Quake
+        }
     }
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use qc_lno::LnoFile;
-use qc_progs::Progs;
+use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, Lit};
 use qs_client::{Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, Random};
 use qs_mdl::mdl::Mdl;
@@ -489,12 +489,20 @@ impl Args {
         let bytes = read(&name)?;
         let bsp =
             Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(&name)))?;
-        let mut progs_bytes = read("progs.dat")?;
+        // QW-13.8: the map's `checksum2`, which a QuakeWorld client sends with `prespawn`.
+        let map_checksum2 = bsp.map_checksums().checksum2;
+        // QW-1.1: QuakeWorld's server reads `qwprogs.dat`, and `progs.dat` without one.
+        let progs_name = if self.quakeworld && vfs.find(b"qwprogs.dat").is_some() {
+            "qwprogs.dat"
+        } else {
+            "progs.dat"
+        };
+        let mut progs_bytes = read(progs_name)?;
         // RRE-4.1: QuakeSpasm gives the rerelease's named functions their builtins as it loads the
         // progs, and RRE-4.2 its table then runs to 92.
         let builtins = patch_builtins(&mut progs_bytes);
-        let progs =
-            Progs::read(&progs_bytes).map_err(|e| Error::Load(format!("progs.dat: {e}")))?;
+        let progs = Progs::read_with(&progs_bytes, ReadOptions::of(self.progs_game()))
+            .map_err(|e| Error::Load(format!("{progs_name}: {e}")))?;
         // The world reads the other models the progs precaches, such as the health boxes, from the
         // same search path; so do the client and the renderer.
         let reader = || -> Result<Reader, Error> {
@@ -618,8 +626,14 @@ impl Args {
             Some((spawn, level)) => game.hold_load(spawn, level),
             None => game.announce("progs.dat", &map),
         }
-        // The client reads the serverinfo and the spawn messages the connection wrote.
-        let mut client = Client::new(played);
+        // The client reads the serverinfo and the spawn messages the connection wrote; a
+        // QuakeWorld client signs on over the frames, sending `prespawn` with the map's
+        // `checksum2` (QW-14.2).
+        let mut client = if game.world().game() == qc_progs::Game::QuakeWorld {
+            Client::quake_world(played, map_checksum2)
+        } else {
+            Client::new(played)
+        };
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
         let mut describer = Describer { read: reader()? };
@@ -635,6 +649,7 @@ impl Args {
             None => client.frame(0.0, &packets, &mut describer, &mut rand),
         }
         .map_err(|e| Error::Load(format!("client: {e}")))?;
+        Loopback::FIRST.answer(game.world_mut(), &events);
         let sounds = reader()?;
         let output = if self.view_script.is_some() {
             Device::Capture

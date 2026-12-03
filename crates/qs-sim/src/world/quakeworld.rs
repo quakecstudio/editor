@@ -158,7 +158,10 @@ impl World {
                 // "just update reliable"
                 link.netchan.transmit(&[], realtime)
             };
-            let Some(link) = self.link_mut(id) else {
+            let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+                continue;
+            };
+            let Some(link) = slot.link_mut() else {
                 continue;
             };
             if let Some(packet) = packet {
@@ -166,11 +169,40 @@ impl World {
                 if paused {
                     link.netchan.cleartime = realtime;
                 }
-                // The client reads the packet after the frame (QW-13.9).
-                let _read = link.client.process(&packet);
+                // The client reads the packet after the frame (QW-13.9), and what it reads is
+                // its client's to parse (QW-14.1).
+                if let Some(read) = link.client.process(&packet).map(<[u8]>::to_vec) {
+                    slot.outbox.push(read);
+                }
             }
         }
         Ok(())
+    }
+
+    /// A local client of the preview host connects in slot `id` as id's client does (QW-14.1):
+    /// it asks for a challenge, sends its `connect` with the userinfo the oracle's client sends,
+    /// and once connected writes `new` on its reliable message; the signon goes on over the
+    /// frames as the server answers. False when the server refused it.
+    pub(super) fn connect_local_quakeworld(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+    ) -> Result<bool, WorldError> {
+        self.get_challenge();
+        let words = tokenize(id.connect_line().as_bytes());
+        let sent = words.argv.get(1).cloned().unwrap_or_default();
+        self.connect_quakeworld(progs, id, &sent)?;
+        self.sync_ping(id);
+        let connected = self
+            .builtins
+            .messages
+            .clients
+            .get(id)
+            .is_some_and(ClientSlot::is_in_use);
+        if connected {
+            self.client_command(id, "new");
+        }
+        Ok(connected)
     }
 
     /// `SVC_GetChallenge` (QW-8.6): a challenge for the client's address, `(rand() << 16) ^

@@ -1022,6 +1022,9 @@ impl World {
         let Some(id) = self.builtins.messages.clients.free() else {
             return Ok(None);
         };
+        if self.game() == Game::QuakeWorld {
+            return Ok(self.connect_local_quakeworld(progs, id)?.then_some(id));
+        }
         self.connect_stages(progs, id)?;
         Ok(Some(id))
     }
@@ -1041,10 +1044,14 @@ impl World {
             .clients
             .get(id)
             .is_some_and(|slot| !slot.is_active());
-        if free {
-            self.connect_stages(progs, id)?;
+        if !free {
+            return Ok(false);
         }
-        Ok(free)
+        if self.game() == Game::QuakeWorld {
+            return self.connect_local_quakeworld(progs, id);
+        }
+        self.connect_stages(progs, id)?;
+        Ok(true)
     }
 
     /// Every stage of [`Signon`] for a local client in slot `id`, at once.

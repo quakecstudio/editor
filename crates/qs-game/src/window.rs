@@ -424,6 +424,7 @@ impl Viewer {
             &mut self.game,
         ) {
             Ok(events) => {
+                Loopback::FIRST.answer(self.game.world_mut(), &events);
                 self.print_events(&events);
                 self.audio.handle(&events, &mut self.rand);
             }
@@ -1249,7 +1250,7 @@ impl Viewer {
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
         for player in self.game.local_players() {
-            let seat = Seat::new(*player, self.client.game());
+            let seat = Seat::new(*player, &self.client);
             match views
                 .iter()
                 .position(|view| view.seat().player().number == player.number)

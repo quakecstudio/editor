@@ -14,28 +14,8 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 
 use crate::pmove::MoveCmd;
-use crate::protocol::quakeworld::CLC_MOVE;
+use crate::protocol::quakeworld::{CLC_MOVE, CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES};
 
-/// `CM_ANGLE1`.
-const CM_ANGLE1: u8 = 1 << 0;
-/// `CM_ANGLE3`.
-const CM_ANGLE3: u8 = 1 << 1;
-/// `CM_FORWARD`.
-const CM_FORWARD: u8 = 1 << 2;
-/// `CM_SIDE`.
-const CM_SIDE: u8 = 1 << 3;
-/// `CM_UP`.
-const CM_UP: u8 = 1 << 4;
-/// `CM_BUTTONS`.
-const CM_BUTTONS: u8 = 1 << 5;
-/// `CM_IMPULSE`.
-const CM_IMPULSE: u8 = 1 << 6;
-/// `CM_ANGLE2`.
-const CM_ANGLE2: u8 = 1 << 7;
-/// The angle bits, `angles[0]` to `angles[2]`.
-const CM_ANGLES: [u8; 3] = [CM_ANGLE1, CM_ANGLE2, CM_ANGLE3];
-/// The move bits, `forwardmove`, `sidemove` and `upmove`.
-const CM_MOVES: [u8; 3] = [CM_FORWARD, CM_SIDE, CM_UP];
 /// `CL_CalcNet`'s loss, which the oracle's client sends as 0: no packet is lost on the
 /// loopback.
 const NO_LOSS: u8 = 0;

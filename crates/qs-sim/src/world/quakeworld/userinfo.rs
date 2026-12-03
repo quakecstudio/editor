@@ -164,7 +164,11 @@ impl World {
                     .filter(|byte| LOW_KEPT.contains(byte))
                     .take(SLOT_USERINFO)
                     .collect(),
-                HighChars::Kept => connecting.iter().copied().take(SLOT_USERINFO).collect(),
+                // The server's `sv_highchars` is never the client's build, which filters only
+                // as it sets a key.
+                HighChars::Kept | HighChars::Client => {
+                    connecting.iter().copied().take(SLOT_USERINFO).collect()
+                }
             };
             info.replace(
                 InfoTable::User(id.info_slot()),
