@@ -457,3 +457,29 @@ fn a_swapped_build_takes_its_checksums() {
         rebuilt.map_checksums()
     );
 }
+
+// spec QW-13.9: a spawned client whose reliable message overflowed is dropped and sent only
+// its reliable message, the disconnect, not a datagram
+#[test]
+fn an_overflowed_client_is_sent_only_its_disconnect() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    let id = first();
+    sign_on(&mut world, &progs, id, "\\name\\a");
+    let sending = world.link_mut(id).unwrap();
+    sending.netchan.message.mark_overflowed();
+    sending.send_message = true;
+    world.send_client_messages(&progs).unwrap();
+    let realtime = world.builtins.quakeworld.realtime;
+    let netchan = &link(&world, id).netchan;
+    // The header, the broadcast `a overflowed\n` it is still spawned to read, and the
+    // 1-byte svc_disconnect.
+    let sent = 8 + b"a overflowed\n".len() + PRINT_EXTRA + 1;
+    let took = f64::from(netchan.rate * f32::from(u8::try_from(sent).unwrap()));
+    assert!(
+        (netchan.cleartime - realtime - took).abs() < 1e-9,
+        "{sent} bytes, cleartime {} at {realtime}",
+        netchan.cleartime
+    );
+}

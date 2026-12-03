@@ -94,7 +94,6 @@ impl World {
             if !slot.is_in_use() {
                 continue;
             }
-            let spawned = slot.is_spawned();
             let name = slot.name.clone();
             // `if (c->drop) { SV_DropClient(c); c->drop = false; continue; }` (QW-3.9).
             if self.builtins.mock.engine_mut().drops.remove(&id.slot()) {
@@ -121,6 +120,14 @@ impl World {
                 }
             }
             let paused = self.builtins.paused;
+            // `if (c->state == cs_spawned)`, read after an overflow's `SV_DropClient`: a client
+            // dropped this frame is sent only its reliable message.
+            let spawned = self
+                .builtins
+                .messages
+                .clients
+                .get(id)
+                .is_some_and(ClientSlot::is_spawned);
             let Some(link) = self.link_mut(id) else {
                 continue;
             };
