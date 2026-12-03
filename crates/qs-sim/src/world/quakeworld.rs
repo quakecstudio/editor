@@ -36,6 +36,7 @@ const PRESPAWN_CHECK_ARG: usize = 3;
 const STOPUL_BYTES: usize = 8;
 
 mod move_message;
+pub(crate) mod operator;
 mod run_cmd;
 #[cfg(test)]
 mod tests;
@@ -80,8 +81,8 @@ impl World {
         for id in self.maxplayers().ids() {
             self.read_packet_quakeworld(progs, id, frametime)?;
         }
-        // SV_GetConsoleCommands and Cbuf_Execute.
-        self.execute_console(progs);
+        // SV_GetConsoleCommands and Cbuf_Execute, and each local client's console (NET-7.12).
+        self.execute_consoles(progs);
         // QW-9.4: `SV_CheckVars ();`.
         self.check_vars();
         // QW-13.9: SV_SendClientMessages.

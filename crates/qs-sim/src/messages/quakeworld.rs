@@ -694,6 +694,9 @@ impl SimCall<'_, '_, '_> {
                 if text == DISCONNECT {
                     return Ok(());
                 }
+                if let Some(slot) = self.sim.messages.clients.get_mut(id) {
+                    slot.stuff_bot(&text);
+                }
                 let msg = Msg::of(SVC_STUFFTEXT).string(&text);
                 self.reliable_block(id, c_len(&text).saturating_add(TEXT_EXTRA), msg.bytes())
             }

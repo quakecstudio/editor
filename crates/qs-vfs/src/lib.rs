@@ -12,7 +12,8 @@
 //! The game filesystem: the search path of game directories and PAK archives id's engine
 //! builds from a base directory and its command line, and file lookup on it.
 //!
-//! [`Vfs::new`] is id's `COM_InitFilesystem` followed by `COM_CheckRegistered`;
+//! [`Vfs::new`] is id's `COM_InitFilesystem` followed by `COM_CheckRegistered`, and
+//! [`Vfs::quake_world`] QuakeWorld's with its `COM_Gamedir` (QW-15);
 //! [`Vfs::find`] is `COM_FindFile` and [`Vfs::load`] is `COM_LoadFile`. [`Vfs::files`] lists
 //! every file of every element so that an install can be walked. The host filesystem is
 //! behind [`HostFs`]; [`StdFs`] is the real one.
@@ -21,6 +22,7 @@
 //! `qs-pak` (`docs/spec/pak.md`) and `gfx.wad` is checked with `qs-wad` (WAD-1.4).
 
 mod host;
+mod quakeworld;
 pub mod zip;
 
 #[cfg(test)]
@@ -38,6 +40,7 @@ use zip::Zip;
 
 pub use host::{DirEntry, EntryKind, HostFs, StdFs, find_entry};
 use host::{components, resolve};
+pub use quakeworld::{QW_GAMENAME, is_single_filename};
 
 /// The game directory every search path starts with, id's `GAMENAME` (FS-1.7).
 pub const FS_GAMENAME: &str = "id1";

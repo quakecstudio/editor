@@ -804,6 +804,7 @@ impl SimCall<'_, '_, '_> {
         if let Some(client) = self.sim.messages.clients.of_edict_mut(n) {
             client.message.write_byte(SVC_STUFFTEXT);
             client.message.write_string(&text);
+            client.stuff_bot(&text);
         }
     }
 
@@ -1223,6 +1224,28 @@ impl SimCall<'_, '_, '_> {
         let existed = set.map_err(|fatal| self.fatal(&fatal))?;
         self.serverinfo_change_quakeworld(name.as_bytes(), value.as_bytes(), before);
         Ok(existed)
+    }
+
+    /// `SV_SendServerInfoChange (key, value)` through
+    /// [`MockEngine::send_server_info_change`] (QW-15.5), failing as `SZ_GetSpace` does when the
+    /// change does not fit.
+    ///
+    /// [`MockEngine::send_server_info_change`]:
+    /// qc_builtins::mock::MockEngine::send_server_info_change
+    pub(crate) fn send_server_info_change(
+        &mut self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<(), RunError> {
+        let before = self.sim.mock.engine().buffers.reliable;
+        let sent = self
+            .sim
+            .mock
+            .engine_mut()
+            .send_server_info_change(key, value);
+        sent.map_err(|fatal| self.fatal(&fatal))?;
+        self.serverinfo_change_quakeworld(key, value, before);
+        Ok(())
     }
 
     /// The run error of the engine's fatal error `fatal`.

@@ -7,7 +7,7 @@
 //! one, by its number and slot, from level to level (NET-7.13), and the window gives each a
 //! seat: a client of its own that reads only what its slot was sent.
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qs_client::{Client, Event, Models, Random};
 use qs_sim::{ClientId, UserCmd, World, WorldError};
 
@@ -62,11 +62,16 @@ impl Loopback {
     }
 
     /// Sends the string commands the client's messages asked for (QW-14.2): QuakeWorld's
-    /// signon answers, on the slot's reliable message for the next frame.
+    /// signon answers, on the slot's reliable message for the next frame; and adds the text a
+    /// QuakeWorld server stuffed into the client to the client's console (QW-15.10).
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
         for event in events {
-            if let Event::ServerCommand(text) = event {
-                world.client_command(self.0, text);
+            match event {
+                Event::ServerCommand(text) => world.client_command(self.0, text),
+                Event::StuffText(text) if world.game() == Game::QuakeWorld => {
+                    world.stuff_text(self.0, text);
+                }
+                _ => {}
             }
         }
     }

@@ -248,6 +248,9 @@ pub struct LoadOptions {
     /// The engine whose builtins and limits the progs runs under: id's by default, or
     /// vkQuake's, whose table reaches `spawnclient` (BUILTIN-18.1, BUILTIN-18.45).
     pub profile: EngineProfile,
+    /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
+    /// game directory (QW-15.3); empty by default.
+    pub basedir: String,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -276,6 +279,15 @@ pub struct HostState {
     protocol: ProtocolVersion,
     /// QuakeWorld's server clocks and `svs.spawncount` (QW-7.1).
     quakeworld: QuakeWorldServer,
+}
+
+impl HostState {
+    /// The game directory QuakeWorld's `gamedir` last added, which the next level's search path
+    /// has after `id1` and `qw`; `None` for QuakeWorld's own (QW-15.2).
+    #[must_use]
+    pub fn quake_world_gamedir(&self) -> Option<&str> {
+        self.quakeworld.gamedir.added()
+    }
 }
 
 /// The stages of a client's entry, `CL_SignonReply`'s answers and the server's commands for
@@ -571,6 +583,9 @@ impl World {
             pending_spawn: None,
             protocol,
         };
+        // QW-15.2: the last level's game directory, under the host's base directory, which the
+        // startup text's `gamedir` may change.
+        world.builtins.quakeworld.gamedir = quakeworld.gamedir.clone().under(options.basedir);
         // INPUT-3.7: the startup text goes before the buffer's rest and runs before the map's
         // settings are read, as `Host_Init`'s `Cbuf_InsertText ("exec quake.rc\n")` does.
         if !options.startup.is_empty() {
@@ -644,9 +659,12 @@ impl World {
         world.set_global("coop", Slot::from_f32(coop));
         // QW-7.1: `svs.spawncount++`, from 0 on a new server, its clocks going on.
         if game == Game::QuakeWorld {
+            // QW-15.2: the game directory as the startup text left it.
+            let gamedir = core::mem::take(&mut world.builtins.quakeworld.gamedir);
             world.builtins.quakeworld = QuakeWorldServer {
                 model_checks,
                 map_checksums: bsp.map_checksums(),
+                gamedir,
                 ..quakeworld.next_level()
             };
             // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
@@ -818,9 +836,7 @@ impl World {
         // it meets waits for the host, and this frame does not run (PHYS-13.6). id runs the
         // command and then the server frame in one host frame with one `rand ()`, so the draw
         // is given back for the frame the host runs after it has acted.
-        self.execute_console(progs);
-        // NET-7.12: so does each other local player's, what a `wait` left in it.
-        self.execute_local_consoles(progs);
+        self.execute_consoles(progs);
         if self.pending_host.is_some() {
             self.builtins.mock.engine_mut().rng = before;
             return Ok(());
@@ -1762,7 +1778,7 @@ mod evaluate;
 mod fire;
 mod inspect;
 mod map_entities;
-mod quakeworld;
+pub(crate) mod quakeworld;
 mod reload;
 mod save;
 mod state;

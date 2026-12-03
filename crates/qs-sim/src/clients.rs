@@ -194,6 +194,9 @@ pub(crate) struct ClientSlot {
     /// The `svc_time` of the last datagram sent to it, which its next move carries back as
     /// `cl.mtime[0]` over the loopback connection.
     pub(crate) last_time: f32,
+    /// The text `stuffcmd` sent a bot the host drives since the last frame, which runs in the
+    /// bot's own console as a client runs its `svc_stufftext` (BOT-1.8).
+    pub(crate) stuffed: Vec<u8>,
 }
 
 /// Whether a client is in a slot, and what the game's server keeps of it there.
@@ -324,6 +327,7 @@ impl Default for ClientSlot {
             ping_times: [0.0; NUM_PING_TIMES],
             num_pings: 0,
             last_time: 0.0,
+            stuffed: Vec::new(),
         }
     }
 }
@@ -338,6 +342,14 @@ impl ClientSlot {
         Self {
             lifecycle,
             ..Self::default()
+        }
+    }
+
+    /// Keeps `text` a `stuffcmd` sent the slot for its console when a bot the host drives is
+    /// in it (BOT-1.8): no client reads what the slot is sent.
+    pub(crate) fn stuff_bot(&mut self, text: &[u8]) {
+        if self.kind == SlotKind::HostBot {
+            self.stuffed.extend_from_slice(text);
         }
     }
 
