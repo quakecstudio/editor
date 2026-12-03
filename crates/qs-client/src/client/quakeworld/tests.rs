@@ -12,9 +12,9 @@
 use qs_sim::protocol::quakeworld::{
     PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_WEAPONFRAME,
     PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_MODELLIST, SVC_NAILS,
-    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY,
-    SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNINGBLOOD,
-    U_COLORMAP, U_MOREBITS, U_ORIGIN1, U_REMOVE,
+    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
+    SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
+    TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_COLORMAP, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
 
 use super::{QuakeWorld, Role, Stage};
@@ -422,7 +422,11 @@ fn a_player_not_in_the_packet_is_not_drawn() {
     let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], 0);
     msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
     read(&mut client, 1.0, msg).unwrap();
-    assert_eq!(client.entities()[2].model, 0, "slot 1 is not in this packet");
+    assert_eq!(
+        client.entities()[2].model,
+        0,
+        "slot 1 is not in this packet"
+    );
     assert_eq!(client.entities()[1].model, 2);
 }
 
