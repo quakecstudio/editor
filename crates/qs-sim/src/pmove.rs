@@ -845,7 +845,11 @@ impl<'a> PlayerMove<'a> {
 
     /// `PM_PlayerMove` (QW-10.2): the player's box from `start` to `end` through every
     /// physent, the trace that went least far, its `ent` the physent's place in the list.
-    fn player_trace(&self, start: [f32; 3], end: [f32; 3]) -> Result<Trace, CollisionError> {
+    ///
+    /// # Errors
+    ///
+    /// [`CollisionError::BadNode`] at a clipnode outside a hull, with `PM_` in its name.
+    pub fn player_trace(&self, start: [f32; 3], end: [f32; 3]) -> Result<Trace, CollisionError> {
         let mut total = Trace {
             allsolid: false,
             startsolid: false,

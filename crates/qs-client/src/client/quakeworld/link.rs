@@ -135,6 +135,10 @@ impl Client {
             if state.modelindex == 0 {
                 continue;
             }
+            // QW-19.8: `if (!Cam_DrawPlayer(j)) continue;`.
+            if !self.qw_mut().cam_draw_player(j) {
+                continue;
+            }
             let pitch = -state.viewangles[0] / PITCH_SCALE;
             let yaw = state.viewangles[1];
             let angles = [

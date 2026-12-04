@@ -375,7 +375,7 @@ impl Client {
 }
 
 /// `cl.model_precache[1]`, the world, `cl.worldmodel`, as a model index of the collision.
-const WORLD_MODEL: f32 = 1.0;
+pub(super) const WORLD_MODEL: f32 = 1.0;
 
 /// A packet entity's model index as the collision's, `None` for none.
 fn model_index(modelindex: usize) -> Option<f32> {

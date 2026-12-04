@@ -8,10 +8,10 @@
 //! serverinfo's `teamplay`, `cl_sbar` and `cl_hudswap`, and which of `SCR_UpdateScreen`'s
 //! branches the keys and the intermission take.
 
-use super::{QuakeWorld, Role};
+use super::QuakeWorld;
 use crate::client::{Client, INTERMISSION_FINALE, INTERMISSION_LEVEL_END, Score};
 use crate::console::KeyDest;
-use crate::hud::{Autocam, BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
+use crate::hud::{BarPlayer, HudSwap, Placed, QuakeWorldBar, Sbar};
 use crate::view::ViewSize;
 
 impl QuakeWorld {
@@ -24,11 +24,6 @@ impl QuakeWorld {
             .zip(scores)
             .map(|(player, score)| {
                 let info = &player.userinfo;
-                let role = if info.value_for_key(b"*spectator").is_empty() {
-                    Role::Player
-                } else {
-                    Role::Spectator
-                };
                 BarPlayer {
                     name: score.name.clone(),
                     frags: score.frags,
@@ -37,7 +32,7 @@ impl QuakeWorld {
                     ping: player.ping,
                     pl: player.pl,
                     entertime: player.entertime,
-                    role,
+                    role: player.role(),
                     team: info.value_for_key(b"team"),
                 }
             })
@@ -74,7 +69,7 @@ impl Client {
             players: &players,
             playernum: qw.playernum,
             role: qw.role,
-            autocam: Autocam::Free,
+            autocam: qw.cam.bar(),
             teamplay: qs_sim::atoi(&qw.serverinfo.value_for_key(b"teamplay")),
             intermission: self.intermission,
             completed_time: qw.completed_time,

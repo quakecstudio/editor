@@ -16,11 +16,23 @@ use qs_sim::UserCmd;
 use qs_sim::protocol::quakeworld::CLC_STRINGCMD;
 use qs_sim::quakeworld_client::{Collision, MoveCmd, MoveMessage};
 
+use super::cam::Moves;
 use super::predict::PlayerPrediction;
 use super::{
     Client, Entities, Event, Models, NET_TIMINGS, ParseError, QuakeWorld, Random, Reply, Stage,
     UPDATE_BACKUP_LIMIT, too_old,
 };
+use crate::client::Score;
+
+/// The view `CL_SendCmd` makes its command from (QW-19.2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ViewCmd {
+    /// `cl.viewangles` as `CL_BaseMove` copied them, before `Cam_Track`.
+    pub(super) base: [f32; 3],
+    /// `cl.viewangles` as `CL_FinishMove` copies them, after it.
+    pub(super) viewangles: [f32; 3],
+    pub(super) moves: Moves,
+}
 
 /// `max(30.0, min(..., 72.0))`: the slowest and fastest the client's frames run (QW-14.9).
 const FPS_RANGE: (f64, f64) = (30.0, 72.0);
@@ -81,6 +93,10 @@ pub struct QuakeWorldSettings {
     pub hudswap: f32,
     /// `r_netgraph`, 0 (QW-17.1).
     pub netgraph: f32,
+    /// `cl_hightrack`, 0 (QW-19.1).
+    pub hightrack: f32,
+    /// `cl_chasecam`, 0 (QW-19.1).
+    pub chasecam: f32,
 }
 
 impl Default for QuakeWorldSettings {
@@ -98,6 +114,8 @@ impl Default for QuakeWorldSettings {
             sbar: 0.0,
             hudswap: 0.0,
             netgraph: 0.0,
+            hightrack: 0.0,
+            chasecam: 0.0,
         }
     }
 }
@@ -121,6 +139,8 @@ impl QuakeWorldSettings {
             sbar: read("cl_sbar", d.sbar),
             hudswap: read("cl_hudswap", d.hudswap),
             netgraph: read("r_netgraph", d.netgraph),
+            hightrack: read("cl_hightrack", d.hightrack),
+            chasecam: read("cl_chasecam", d.chasecam),
         }
     }
 
@@ -229,8 +249,19 @@ impl Client {
                 }
             }
         }
-        let viewangles = self.viewangles;
-        self.qw_mut().send_cmd(viewangles, frametime);
+        // `CL_BaseMove`'s `VectorCopy (cl.viewangles, cmd->angles);`, before `Cam_Track`.
+        let base = self.viewangles;
+        if let Some(qw) = self.quake_world.as_deref_mut() {
+            let moves = qw
+                .cam_track(&self.scores, &mut self.viewangles)
+                .map_err(|e| ParseError::Predict(e.to_string()))?;
+            let view = ViewCmd {
+                base,
+                viewangles: self.viewangles,
+                moves,
+            };
+            events.extend(qw.send_cmd(view, frametime, &self.scores));
+        }
         let life = self.life();
         self.qw_mut()
             .set_up_player_prediction(PlayerPrediction::Unmoved, life)
@@ -254,14 +285,16 @@ impl QuakeWorld {
         self.netchan.write_reliable(&msg);
     }
 
-    /// `CL_SendCmd` (QW-14.10): the command of the next sequence made and kept with when it
-    /// was sent and no reply yet, `clc_move` with it and the two before it and the loss, a
-    /// `validsequence` too old forgotten, `clc_delta` from it for an active client under
-    /// `cl_nodelta 0`, and the packet sent.
-    fn send_cmd(&mut self, viewangles: [f32; 3], frametime: f32) {
+    /// `CL_SendCmd` (QW-14.10): the command of the next sequence made, `Cam_FinishMove`
+    /// (QW-19.6) after it, and kept with when it was sent and no reply yet, `clc_move` with it
+    /// and the two before it and the loss, a `validsequence` too old forgotten, `clc_delta`
+    /// from it for an active client under `cl_nodelta 0`, and the packet sent. What the
+    /// camera printed.
+    fn send_cmd(&mut self, view: ViewCmd, frametime: f32, scores: &[Score]) -> Option<Event> {
         let sequence = self.netchan.outgoing();
         let realtime = self.realtime;
-        let cmd = self.finish_move(viewangles, frametime);
+        let mut cmd = self.finish_move(view, frametime);
+        let printed = self.cam_finish_move(&mut cmd, view.viewangles, scores);
         if let Some(frame) = self.frame_mut(sequence) {
             frame.senttime = realtime;
             // "we haven't gotten a reply yet"
@@ -291,20 +324,30 @@ impl QuakeWorld {
         if let Some(packet) = self.netchan.transmit(message.bytes(), realtime) {
             self.sent.push(packet);
         }
+        printed
     }
 
-    /// `CL_BaseMove` then `CL_FinishMove` (QW-14.10): the view's angles and the input's moves;
-    /// from the third command of the level on, the buttons, the frame in whole milliseconds,
-    /// the impulse once, the moves to `MakeChar`'s steps and the angles to 16 bits.
-    fn finish_move(&mut self, viewangles: [f32; 3], frametime: f32) -> MoveCmd {
-        let input = self.pending;
+    /// `CL_BaseMove` then `CL_FinishMove` (QW-14.10): the view's angles before `Cam_Track` and
+    /// the input's moves, or none when the camera stopped them (QW-19.2); from the third
+    /// command of the level on, the buttons, the frame in whole milliseconds, the impulse once,
+    /// the moves to `MakeChar`'s steps and the view's angles to 16 bits.
+    pub(super) fn finish_move(&mut self, view: ViewCmd, frametime: f32) -> MoveCmd {
+        let input = match view.moves {
+            Moves::Kept => self.pending,
+            Moves::Stopped => UserCmd {
+                forward: 0.0,
+                side: 0.0,
+                up: 0.0,
+                ..self.pending
+            },
+        };
         // `cmd->forwardmove += ...`: each move a short.
         let short = |m: f32| {
             let [low, high, ..] = float_to_int(m).to_le_bytes();
             i16::from_le_bytes([low, high])
         };
         let mut cmd = MoveCmd {
-            angles: viewangles,
+            angles: view.base,
             moves: [input.forward, input.side, input.up].map(short),
             ..MoveCmd::default()
         };
@@ -319,6 +362,7 @@ impl QuakeWorld {
             ms = UNREASONABLE_MS.1;
         }
         cmd.msec = u8::try_from(ms & i32::from(u8::MAX)).unwrap_or(0);
+        cmd.angles = view.viewangles;
         cmd.impulse = core::mem::take(&mut self.pending.impulse);
         // "chop down so no extra bits are kept that the server wouldn't get"
         cmd.moves = cmd.moves.map(|m| {

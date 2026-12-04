@@ -57,6 +57,7 @@ use crate::view::{AXES, Body, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
+mod cam;
 mod link;
 mod net_graph;
 mod predict;
@@ -380,6 +381,18 @@ struct PlayerInfo {
     entertime: f32,
 }
 
+impl PlayerInfo {
+    /// `player->spectator`: a spectator when its userinfo's `*spectator` is not empty
+    /// (`CL_ProcessUserInfo`, QW-14.4).
+    fn role(&self) -> Role {
+        if self.userinfo.value_for_key(b"*spectator").is_empty() {
+            Role::Player
+        } else {
+            Role::Spectator
+        }
+    }
+}
+
 impl Default for PlayerInfo {
     fn default() -> Self {
         Self {
@@ -487,6 +500,8 @@ pub struct QuakeWorld {
     board: Board,
     /// `upload_data` and `upload_pos`, the upload being sent, `None` for none (QW-18.6).
     upload: Option<upload::Upload>,
+    /// The spectator camera, `cl_cam.c`'s statics (QW-19.1).
+    cam: cam::Cam,
 }
 
 impl QuakeWorld {
@@ -533,13 +548,14 @@ impl QuakeWorld {
             completed_time: 0,
             board: Board::default(),
             upload: None,
+            cam: cam::Cam::default(),
         }
     }
 
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:
     /// the map's checksum, how far the signon is, the connection, its latency and clock
     /// (`cls`), the net timings, the move being made, the packets to send, what `pmove.c`'s
-    /// globals hold, the settings and the upload, `cl_parse.c`'s own.
+    /// globals hold, the settings, the upload, `cl_parse.c`'s own, and the camera, `cl_cam.c`'s.
     fn cleared(&mut self) -> Self {
         Self {
             stage: self.stage,
@@ -554,6 +570,7 @@ impl QuakeWorld {
             settings: self.settings,
             board: self.board.cleared(),
             upload: self.upload.take(),
+            cam: self.cam,
             ..Self::new(self.map_check)
         }
     }
@@ -763,8 +780,10 @@ impl Client {
                 // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
                     self.run_stuffed(&stuffed, events);
-                    // QW-18.6: `CL_Disconnect`'s `CL_StopUpload();`.
+                    // `CL_Disconnect`'s `CL_StopUpload();` (QW-18.6) and `Cam_Reset();`
+                    // (QW-19.7).
                     self.stop_upload();
+                    self.qw_mut().cam.reset();
                     events.push(Event::Disconnect);
                     return Ok(());
                 }

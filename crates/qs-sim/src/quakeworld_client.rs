@@ -7,7 +7,7 @@
 
 pub use crate::clients::Role;
 pub use crate::clients::connection::{LOCAL_QPORT, Netchan, Side};
-pub use crate::collision::{BrushModel, Collision, CollisionError};
+pub use crate::collision::{BrushModel, Collision, CollisionError, Trace};
 pub use crate::pmove::{
     Life, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };

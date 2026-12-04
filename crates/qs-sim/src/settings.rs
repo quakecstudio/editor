@@ -215,7 +215,7 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
 /// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
 /// `view.c` (`crosshaircolor`, `v_contentblend`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 15] = [
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 17] = [
     ("cl_nopred", "0"),
     // QW-15.11: `QW/client/cmd.c`'s "`{"cl_warncmd", "0"}`".
     ("cl_warncmd", "0"),
@@ -236,6 +236,9 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 15] = [
     ("r_netgraph", "0"),
     // QW-18.1: `QW/client/gl_screen.c`'s "`{"scr_allowsnap", "1"}`", which nothing reads.
     ("scr_allowsnap", "1"),
+    // QW-19.1: `QW/client/cl_cam.c`'s "`{"cl_hightrack", "0" }`" and "`{"cl_chasecam", "0"}`".
+    ("cl_hightrack", "0"),
+    ("cl_chasecam", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which

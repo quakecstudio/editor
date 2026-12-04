@@ -1686,8 +1686,13 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
-        // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11).
-        if self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
+        // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
+        // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
+        let watching = self
+            .quake_world
+            .as_deref()
+            .is_some_and(|qw| !qw.cam_draw_view_model());
+        if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
             refdef.weapon.model = ModelIndex::NONE;
         }
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {

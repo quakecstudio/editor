@@ -1631,3 +1631,107 @@ writes under its game directory.
   SV_BroadcastPrintf (PRINT_HIGH, "%s refused remote screenshot\n", host_client->name); }`",
   the upload's file left open; else nothing. `SV_DropClient` closes the client's `download`
   and `upload` and clears `uploadfn`.
+
+## QW-19 The spectator camera
+
+**Source:** `QW/client/cl_cam.c`, `cl_hightrack`, `cl_chasecam`, `vectoangles`, `vlen`,
+`Cam_DrawViewModel`, `Cam_DrawPlayer`, `Cam_Unlock`, `Cam_Lock`, `Cam_DoTrace`, `Cam_TryFlyby`,
+`Cam_IsVisible`, `InitFlyby`, `Cam_CheckHighTarget`, `Cam_Track`, `Cam_FinishMove`, `Cam_Reset`,
+`CL_InitCam`; `QW/client/cl_input.c`, `CL_SendCmd`, `CL_BaseMove`, `CL_FinishMove`;
+`QW/client/cl_main.c`, `CL_Disconnect`; `QW/client/cl_ents.c`, `CL_LinkPlayers`;
+`QW/client/gl_rmain.c`, `R_DrawViewModel`; `QW/client/cl_parse.c`, `CL_ParseServerMessage`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+A spectator's attack button turns on a camera that follows a player: it finds a place the
+player can be seen from and moves the spectator there, or under `cl_chasecam` looks from the
+player's own eyes. The server's half, `ptrack` and `clc_tmove`, is QW-13.13 and QW-11.6.
+
+### Behaviour
+
+- **QW-19.1** `CL_InitCam` registers "`cvar_t cl_hightrack = {"cl_hightrack", "0" };`" and
+  "`cvar_t cl_chasecam = {"cl_chasecam", "0"};`", not archived. The camera's state is
+  `cl_cam.c`'s statics, "`static vec3_t desired_position;`", "`static qboolean locked =
+  false;`", "`static int oldbuttons;`", `cam_lastviewtime`, "`int spec_track = 0;`" and "`int
+  autocam = CAM_NONE;`", which `CL_ClearState` does not clear, so they last from level to
+  level. `cam_forceview` and `cam_viewangles` are written, but read only in code under `#if
+  0`, so they change nothing.
+- **QW-19.2** `CL_SendCmd` runs "`CL_BaseMove (cmd);`", whose "`VectorCopy (cl.viewangles,
+  cmd->angles);`" takes the view before the camera moves it, then "`if (cl.spectator)
+  Cam_Track(cmd);`", "`CL_FinishMove(cmd);`", whose "`VectorCopy (cl.viewangles,
+  cmd->angles);`" after its first two commands of the level takes the view after, and
+  "`Cam_FinishMove(cmd);`". `Cam_Track`: nothing for a player; "`if (cl_hightrack.value &&
+  !locked) Cam_CheckHighTarget();`"; nothing more "`if (!autocam || cls.state !=
+  ca_active)`"; a placed camera whose player has no name or is a spectator is unplaced, "`if
+  (cl_hightrack.value) Cam_CheckHighTarget(); else Cam_Unlock();`", and nothing more. Else,
+  of the frame "`cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK]`", `player` is
+  `spec_track`'s state and `self` the client's own: "`if (!locked || !Cam_IsVisible(player,
+  desired_position)) { if (!locked || realtime - cam_lastviewtime > 0.1) { if
+  (!InitFlyby(self, player, true)) InitFlyby(self, player, false); cam_lastviewtime =
+  realtime; } } else cam_lastviewtime = realtime;`", and nothing more "`if (!locked ||
+  !autocam)`". Then the command's moves are 0, "`cmd->forwardmove = cmd->sidemove =
+  cmd->upmove = 0;`". Under `cl_chasecam` "`VectorCopy(player->viewangles,
+  cl.viewangles); VectorCopy(player->origin, desired_position);`", and when
+  "`memcmp(&desired_position, &self->origin, sizeof(desired_position)) != 0`", the
+  coordinates' bits, `clc_tmove` and
+  the three `MSG_WriteCoord`s of the position go on the reliable message and `self->origin`
+  becomes it, "`// move there locally immediately`"; "`self->weaponframe =
+  player->weaponframe;`". Otherwise `clc_tmove` goes "`if (len > 16) { // close enough?`",
+  `len` the `vlen` from `self->origin` to `desired_position`, `self->origin` becomes
+  `desired_position` whatever its distance, and `cl.viewangles` is `vectoangles` of
+  "`player->origin`" less `desired_position`, "`cl.viewangles[0] = -cl.viewangles[0];`".
+  `self` is the frame's own state, so the prediction (QW-14.14) moves from the new origin.
+- **QW-19.3** `Cam_Lock (playernum)` writes `clc_stringcmd` and "`sprintf(st, "ptrack %i",
+  playernum);`" on the reliable message, "`spec_track = playernum;`" and "`locked =
+  false;`". `Cam_Unlock` does nothing without `autocam`; else writes `clc_stringcmd` and
+  `"ptrack"`, "`autocam = CAM_NONE; locked = false;`". `Sbar_Changed` in both asks the bar
+  to be drawn again.
+- **QW-19.4** `InitFlyby (self, player, checkvis)` takes `AngleVectors` of
+  `player->viewangles` with its pitch 0 and tries, in order, `forward + up + right`,
+  `forward + up - right`, `forward + right`, `forward - right`, `forward + up`, `forward -
+  up`, `up + right - forward`, `up - right - forward`, "`// invert`" `-forward`, `forward`,
+  "`// invert`" `-right` and `right`, each sum left to right in floats, with "`max =
+  1000;`"; a try whose distance is below `max` makes it the new `max` and its place the
+  best. "`if (max >= 1000) { ... return false; }`"; else "`locked = true;
+  VectorCopy(vec, desired_position);`". `Cam_TryFlyby` normalizes the direction
+  (`VectorNormalize`, a vector of length 0 left as it is), traces "`VectorMA(player->origin,
+  800, vec, v);`" from the player, "`if (/*trace.inopen ||*/ trace.inwater) return 9999;`",
+  takes the trace's end as the place, and returns 9999 "`if (len < 32 || len > 800)`" of its
+  `vlen` from the player; with `checkvis`, the distance becomes the place's from `self`, and a
+  trace from `self->origin` to the place returns 9999 "`if (trace.fraction != 1 ||
+  trace.inwater)`"; else the distance. `Cam_IsVisible (player, vec)` is false "`if
+  (trace.fraction != 1 || /*trace.inopen ||*/ trace.inwater)`" of a trace from the player to
+  `vec`, or "`if (d < 16)`" of their `vlen`. Each trace is `Cam_DoTrace`, "`VectorCopy (vec1,
+  pmove.origin); return PM_PlayerMove(pmove.origin, vec2);`": the player's box (QW-10.2)
+  through `pmove.physents` as they are when `CL_SendCmd` runs, the world and the solid
+  entities `CL_SetSolidEntities` set when the last packet entities were read, since each
+  `CL_SetSolidPlayers` gives back "`pmove.numphysent = oldphysent;`". `vectoangles` is
+  `PF_vectoangles`' (BUILTIN-6.5) and `vlen` `sqrt` of the float sum of the squares, stored
+  in a float.
+- **QW-19.5** `Cam_CheckHighTarget` takes the first slot, "`for (i = 0, max = -9999; i <
+  MAX_CLIENTS; i++)`", "`if (s->name[0] && !s->spectator && s->frags > max)`"; with one,
+  "`if (!locked || cl.players[j].frags > cl.players[spec_track].frags) Cam_Lock(j);`", else
+  `Cam_Unlock`.
+- **QW-19.6** `Cam_FinishMove` does nothing "`if (cls.state != ca_active)`" or for a player.
+  With attack held: held last command too, nothing; else "`oldbuttons |= BUTTON_ATTACK;
+  autocam++;`", and past `CAM_TRACK` `Cam_Unlock` and "`VectorCopy(cl.viewangles,
+  cmd->angles);`", the angles not cut to 16 bits, and nothing more. With it not held,
+  "`oldbuttons &= ~BUTTON_ATTACK; if (!autocam) return;`". Then "`if (autocam &&
+  cl_hightrack.value) { Cam_CheckHighTarget(); return; }`". A placed camera returns while
+  jump is held from the last command, "`// don't pogo stick`", and when jump is not held,
+  "`oldbuttons &= ~BUTTON_JUMP;`"; a new press of jump is kept, "`oldbuttons |=
+  BUTTON_JUMP;`". Then the slots from "`end = (spec_track + 1) % MAX_CLIENTS;`" when placed
+  under `autocam`, else from `spec_track`, round to `end`, are searched for one with a name
+  that is not a spectator, which `Cam_Lock` follows; "`// stay on same guy?`" `spec_track`
+  again; with none "`Con_Printf("No target found ...\n"); autocam = locked = false;`". The
+  buttons are `CL_FinishMove`'s, none in the first two commands of a level (QW-14.10).
+- **QW-19.7** `CL_Disconnect` runs `Cam_Reset`, "`autocam = CAM_NONE; spec_track = 0;`",
+  leaving `locked`, `oldbuttons` and `desired_position`.
+- **QW-19.8** `Cam_DrawPlayer (playernum)` is false "`if (cl.spectator && autocam && locked
+  && cl_chasecam.value && spec_track == playernum)`", and `CL_LinkPlayers` passes over such a
+  player after its light, "`if (!Cam_DrawPlayer(j)) continue;`". `Cam_DrawViewModel` is true
+  for a player and for a spectator "`if (autocam && locked && cl_chasecam.value)`";
+  `R_DrawViewModel` draws no weapon "`if (!r_drawviewmodel.value || !Cam_DrawViewModel())`".
+  The bar reads `autocam` and `spec_track` (QW-16.1, QW-16.4).
+- **QW-19.9** The host gives the client its world's hulls once the model list is read
+  (QW-14.13); until it has, `Cam_Track` does nothing past QW-19.2's first checks, as id's
+  client, which loads the world before it is active, never meets.
