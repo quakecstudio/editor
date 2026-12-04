@@ -1069,8 +1069,19 @@ impl MapRenderer {
 
     /// Draws the frame into `pass` in `R_RenderView`'s order, each animated texture at its
     /// frame for `time` seconds (REND-2.1); `viewport` is the pass's viewport in pixels,
-    /// which the view model's depth range is set on.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, time: f32, viewport: Option<[f32; 4]>) {
+    /// which the view model's depth range is set on, and `rect` the view rectangle the 3D
+    /// view is drawn in within it, the 2D layer over the whole of it (VIEW-6.6).
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        time: f32,
+        viewport: Option<[f32; 4]>,
+        rect: Option<ViewRect>,
+    ) {
+        let world = viewport.map(|full| rect.map_or(full, |rect| rect.within(full)));
+        if let Some([x, y, w, h]) = world {
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        }
         pass.set_bind_group(0, &self.shared, &[]);
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Opaque));
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
@@ -1079,7 +1090,7 @@ impl MapRenderer {
         self.draw_particles(pass);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
-            if let Some([x, y, w, h]) = viewport {
+            if let Some([x, y, w, h]) = world {
                 pass.set_viewport(x, y, w, h, FULL_DEPTH.0, VIEW_MODEL_DEPTH);
                 self.draw_alias(pass, (&self.weapon, &self.weapon_draws), entity_pass);
                 pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
@@ -1092,6 +1103,10 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
+        // `GL_Set2D`: "`glViewport (glx, gly, glwidth, glheight);`".
+        if let Some([x, y, w, h]) = viewport {
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        }
         self.draw_flat(pass);
     }
 
@@ -1220,12 +1235,12 @@ impl MapRenderer {
         }
     }
 
-    /// Draws the map in `info`'s viewport, none when it has no area, at `time`.
+    /// Draws `view`'s map in `info`'s viewport, none when it has no area.
     fn draw_in(
         &self,
         info: &epaint::PaintCallbackInfo,
         pass: &mut wgpu::RenderPass<'static>,
-        time: f32,
+        view: &View,
     ) {
         let viewport = info.viewport_in_pixels();
         let viewport = [
@@ -1237,7 +1252,7 @@ impl MapRenderer {
         .map(|v| f32_of_i32(v.max(0)));
         let [_, _, width, height] = viewport;
         let viewport = (width > 0.0 && height > 0.0).then_some(viewport);
-        self.draw(pass, time, viewport);
+        self.draw(pass, view.time, viewport, view.rect);
     }
 }
 
@@ -1525,6 +1540,89 @@ pub struct View {
     pub gamma: f32,
     /// `r_litwater`: whether a liquid with a lightmap is drawn darkened by it (REND-2.7).
     pub water: LitWater,
+    /// The rectangle of the 2D layer the 3D view is drawn in (VIEW-6.4), `None` for the
+    /// whole viewport.
+    pub rect: Option<ViewRect>,
+}
+
+/// `r_refdef.vrect` on its 2D layer, which `R_SetupGL` turns into the 3D view's viewport
+/// (VIEW-6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewRect {
+    /// `x`, `y`, `width` and `height` in the 2D layer's units, `y` down from the top.
+    pub vrect: [i32; 4],
+    /// The 2D layer's `vid.width` and `vid.height`.
+    pub screen: [i32; 2],
+    /// Whose `R_SetupGL` places it.
+    pub setup: ViewSetup,
+}
+
+/// Whose `R_SetupGL` turns the view rectangle into a viewport (VIEW-6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewSetup {
+    /// GLQuake's, which scales it to the window and widens each side not at the window's
+    /// edge by a pixel, "`// fudge around because of frac screen scale`".
+    GlQuake,
+    /// QuakeSpasm's, "`glViewport (glx + r_refdef.vrect.x, gly + glheight - r_refdef.vrect.y -
+    /// r_refdef.vrect.height, r_refdef.vrect.width / scale, r_refdef.vrect.height / scale)`",
+    /// `r_scale` 1.
+    QuakeSpasm,
+}
+
+impl ViewRect {
+    /// The viewport, in pixels, the 3D view is drawn in within `viewport`, the pixels its 2D
+    /// layer covers (VIEW-6.6).
+    #[must_use]
+    pub fn within(&self, viewport: [f32; 4]) -> [f32; 4] {
+        let [left, top, glwidth, glheight] = viewport;
+        let [x, y, width, height] = self.vrect.map(i64::from);
+        let [vid_width, vid_height] = self.screen.map(i64::from);
+        let pixels = |extent: f32| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "spec VIEW-6.6: the window's size in C's int glwidth and glheight"
+            )]
+            let n = extent as i64;
+            n
+        };
+        let (glwidth_px, glheight_px) = (pixels(glwidth), pixels(glheight));
+        // C's `int` products and quotients, toward zero.
+        let scale = |n: i64, gl: i64, vid: i64| n.saturating_mul(gl).checked_div(vid).unwrap_or(0);
+        let across = |n: i64| scale(n, glwidth_px, vid_width);
+        let down = |n: i64| scale(n, glheight_px, vid_height);
+        let [x, y, w, h] = match self.setup {
+            ViewSetup::GlQuake => {
+                let mut x1 = across(x);
+                let mut x2 = across(x.saturating_add(width));
+                // GL's y up from the bottom.
+                let mut y1 = down(vid_height.saturating_sub(y));
+                let y2 = down(vid_height.saturating_sub(y.saturating_add(height)));
+                if x1 > 0 {
+                    x1 = x1.saturating_sub(1);
+                }
+                if x2 < glwidth_px {
+                    x2 = x2.saturating_add(1);
+                }
+                // "`if (y2 < 0) y2--;`" never holds.
+                if y1 < glheight_px {
+                    y1 = y1.saturating_add(1);
+                }
+                [
+                    x1,
+                    glheight_px.saturating_sub(y1),
+                    x2.saturating_sub(x1),
+                    y1.saturating_sub(y2),
+                ]
+            }
+            ViewSetup::QuakeSpasm => [across(x), down(y), across(width), down(height)],
+        };
+        [
+            left + f32_of_i64(x),
+            top + f32_of_i64(y),
+            f32_of_i64(w),
+            f32_of_i64(h),
+        ]
+    }
 }
 
 impl View {
@@ -1542,6 +1640,7 @@ impl View {
             screen: [CONWIDTH, CONWIDTH * CONSOLE_ASPECT],
             gamma: 1.0,
             water: LitWater::Lit,
+            rect: None,
         }
     }
 }
@@ -1600,7 +1699,7 @@ impl CallbackTrait for MapCallback {
         resources: &CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<MapRenderer>() {
-            renderer.draw_in(&info, pass, self.view.time);
+            renderer.draw_in(&info, pass, &self.view);
         }
     }
 }
@@ -1659,7 +1758,7 @@ impl CallbackTrait for GameCallback {
         resources: &CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<GameRenderer>() {
-            renderer.0.draw_in(&info, pass, self.0.view.time);
+            renderer.0.draw_in(&info, pass, &self.0.view);
         }
     }
 }
@@ -1698,7 +1797,7 @@ impl CallbackTrait for EditorCallback {
         resources: &CallbackResources,
     ) {
         if let Some(EditorRenderer(renderer)) = resources.get::<EditorRenderer>() {
-            renderer.draw_in(&info, pass, self.view.time);
+            renderer.draw_in(&info, pass, &self.view);
         }
     }
 }
@@ -1708,6 +1807,14 @@ impl CallbackTrait for EditorCallback {
     reason = "a viewport's pixels, far below f32's exact range"
 )]
 const fn f32_of_i32(value: i32) -> f32 {
+    value as f32
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a viewport's pixels, far below f32's exact range"
+)]
+const fn f32_of_i64(value: i64) -> f32 {
     value as f32
 }
 
@@ -1895,7 +2002,12 @@ mod tests {
             });
             let renderer = resources.get::<MapRenderer>().unwrap();
             let side = f32::from(u16::try_from(SIDE).unwrap());
-            renderer.draw(&mut pass, callback.view.time, Some([0.0, 0.0, side, side]));
+            renderer.draw(
+                &mut pass,
+                callback.view.time,
+                Some([0.0, 0.0, side, side]),
+                callback.view.rect,
+            );
         }
         let bytes = u64::from(SIDE) * u64::from(SIDE) * 4;
         let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {

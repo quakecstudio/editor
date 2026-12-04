@@ -18,6 +18,7 @@ use std::sync::Arc;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity,
+    ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -26,7 +27,7 @@ use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, SkinKey,
-    SpriteDraw, SpriteFrame, View,
+    SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
 };
 use crate::look::Look;
 use crate::md5::Md5Model;
@@ -65,6 +66,11 @@ const PIC_TRANSPARENT: u8 = 255;
 const CONCHARS: &str = "conchars";
 /// The console's background (CON-3.2).
 const CONBACK: &str = "gfx/conback.lmp";
+/// The picture `Draw_TileClear` repeats, `draw_backtile = Draw_PicFromWad ("backtile")`
+/// (VIEW-6.7).
+const BACKTILE: &str = "backtile";
+/// `Draw_TileClear`'s texture coordinates, "`x/64.0`": the tile's side on the 2D layer.
+const TILE_SIDE: i32 = 64;
 /// QuakeWorld's crosshair texture's name, `GL_LoadTexture ("crosshair", 8, 8, cs_data, ...)`
 /// (VIEW-6.3).
 const CROSSHAIR: &str = "crosshair";
@@ -689,14 +695,29 @@ impl Play {
             );
         }
         self.draw_hud(hud, &mut flat);
+        // VIEW-6.4, VIEW-6.6: the 3D view in its rectangle, `MYgluPerspective (r_refdef.fov_y,
+        // screenaspect, 4, 4096)` with "`screenaspect = (float)r_refdef.vrect.width /
+        // r_refdef.vrect.height`".
+        let vrect = self.look.view_rect(self.screen, hud.view_size);
+        let rect_aspect = {
+            let [_, _, w, h] = vrect.map(f32_of_i32);
+            let [screen_w, screen_h] = screen;
+            let across = w * screen_h;
+            let down = h * screen_w;
+            if down > 0.0 {
+                aspect * across / down
+            } else {
+                aspect
+            }
+        };
         let mut view = View::new(
             // REND-3.4, REND-13.6: `fov` across (VIEW-6.1), widened as QuakeSpasm's `fov_adapt`
-            // widens it.
+            // widens it for the screen, "`AdaptFovx(scr_fov.value, vid.width, vid.height)`".
             Camera::clip_from_view(
                 refdef.origin,
                 refdef.angles,
                 mesh.look.fov_x(refdef.fov_x, aspect),
-                aspect,
+                rect_aspect,
             ),
             refdef.origin,
             scene.time,
@@ -707,6 +728,14 @@ impl Play {
         view.screen = screen;
         view.gamma = self.look.frame_gamma(self.gamma);
         view.water = self.water;
+        view.rect = Some(ViewRect {
+            vrect,
+            screen: self.screen,
+            setup: match self.look {
+                Look::GlQuake => ViewSetup::GlQuake,
+                Look::QuakeSpasm => ViewSetup::QuakeSpasm,
+            },
+        });
         MapCallback {
             view,
             models,
@@ -749,9 +778,15 @@ impl Play {
     /// The status bar, the overlay and the centre print as quads (HUD-1 to HUD-3), after the
     /// crosshair, which `SCR_UpdateScreen` draws first (VIEW-6.3).
     fn draw_hud(&self, hud: &Hud, flat: &mut FlatFrame) {
+        self.tile_clear(hud, flat);
         self.draw_crosshair(hud, flat);
-        let items = hud
-            .bar
+        // QuakeSpasm's `Sbar_Draw`: "`if (cl.intermission) return; //johnfitz -- never draw
+        // sbar during intermission`" (VIEW-6.7).
+        let bar = match (self.look, hud.view_size) {
+            (Look::QuakeSpasm, ViewSize::Intermission(_)) => &[][..],
+            _ => hud.bar.as_slice(),
+        };
+        let items = bar
             .iter()
             .chain(&hud.overlay)
             .map(|placed| (placed.anchor, &placed.item))
@@ -775,6 +810,55 @@ impl Play {
             self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
+    }
+
+    /// The backtile around the view rectangle and behind the bar (VIEW-6.7): `SCR_TileClear`
+    /// left and right of a view narrower than the screen and above and below a lower one,
+    /// above `sb_lines`, as each look's source writes the rectangles; then GLQuake's
+    /// `Sbar_Draw`, "`if (sb_lines && vid.width > 320) Draw_TileClear (0, vid.height -
+    /// sb_lines, vid.width, sb_lines);`", under a status bar it draws.
+    fn tile_clear(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let Some((pic, _)) = self.pics.get(BACKTILE) else {
+            return;
+        };
+        let [width, height] = self.screen;
+        let [x, y, w, h] = self.look.view_rect(self.screen, hud.view_size);
+        let sb_lines = self.look.bar_lines(hud.view_size);
+        let above_bar = height.saturating_sub(sb_lines);
+        let mut rects = Vec::new();
+        if x > 0 {
+            rects.push([0, 0, x, above_bar]);
+            let right = x.saturating_add(w);
+            rects.push(match self.look {
+                // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`".
+                Look::GlQuake => [
+                    right,
+                    0,
+                    width.saturating_sub(x).saturating_add(w),
+                    above_bar,
+                ],
+                // "`also fixed the dimentions of right and top panels`".
+                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), above_bar],
+            });
+        }
+        if y > 0 {
+            rects.push(match self.look {
+                // "`r_refdef.vrect.x + r_refdef.vrect.width`" wide.
+                Look::GlQuake => [x, 0, x.saturating_add(w), y],
+                Look::QuakeSpasm => [x, 0, w, y],
+            });
+            let below = y.saturating_add(h);
+            rects.push([x, below, w, above_bar.saturating_sub(below)]);
+        }
+        if self.look == Look::GlQuake && sb_lines != 0 && width > BAR_WIDTH && !hud.bar.is_empty() {
+            rects.push([0, above_bar, width, sb_lines]);
+        }
+        let canvas = self.canvas(Anchor::Screen, BarWidth::Centred);
+        let first = flat.vertices.len();
+        for rect in rects {
+            flat.tile(pic, rect, self.screen);
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
     }
 
     /// The crosshair (VIEW-6.3) on the view rectangle (VIEW-6.4): GLQuake's look places it as
@@ -1074,6 +1158,39 @@ enum BarWidth {
 }
 
 impl FlatFrame {
+    /// `Draw_TileClear (x, y, w, h)` (VIEW-6.7): the picture `pic` repeated every [`TILE_SIDE`]
+    /// units from the layer's origin, "`glTexCoord2f (x/64.0, y/64.0)`", over `rect` clipped to
+    /// `screen`, one quad a tile.
+    fn tile(&mut self, pic: usize, [x, y, w, h]: [i32; 4], [width, height]: [i32; 2]) {
+        let (left, top) = (x.max(0), y.max(0));
+        let right = x.saturating_add(w).min(width);
+        let bottom = y.saturating_add(h).min(height);
+        let start = |n: i32| n.saturating_sub(n.rem_euclid(TILE_SIDE));
+        let side = f32_of_i32(TILE_SIDE);
+        let mut row = start(top);
+        while row < bottom {
+            let (y0, y1) = (row.max(top), row.saturating_add(TILE_SIDE).min(bottom));
+            let mut column = start(left);
+            while column < right {
+                let (x0, x1) = (
+                    column.max(left),
+                    column.saturating_add(TILE_SIDE).min(right),
+                );
+                let uv = |n: i32, cell: i32| f32_of_i32(n.saturating_sub(cell)) / side;
+                self.quad(
+                    Some(pic),
+                    FlatBlend::AlphaTest,
+                    [x0, y0].map(f32_of_i32),
+                    [x1.saturating_sub(x0), y1.saturating_sub(y0)].map(f32_of_i32),
+                    [[uv(x0, column), uv(y0, row)], [uv(x1, column), uv(y1, row)]],
+                    WHITE,
+                );
+                column = column.saturating_add(TILE_SIDE);
+            }
+            row = row.saturating_add(TILE_SIDE);
+        }
+    }
+
     /// A quad of the 2D layer at `at` of `size`, its texture from `texture[0]` to `texture[1]`,
     /// joined to the last draw when it uses the same picture and blending.
     fn quad(

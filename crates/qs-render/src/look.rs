@@ -12,7 +12,7 @@
 
 use crate::FULL_TURN;
 use crate::mesh::GAMMA;
-use qs_client::{ConsoleHold, ViewSize};
+use qs_client::{ConsoleHold, VIEWSIZE_NO_BAR, ViewSize};
 
 /// `Draw_FadeScreen`'s alpha: QuakeSpasm's "`glColor4f (0, 0, 0, 0.5)`" and GLQuake's 0.8
 /// (REND-13.7).
@@ -152,6 +152,16 @@ impl Look {
         }
     }
 
+    /// `SCR_CalcRefdef`'s `sb_lines` for `size` (VIEW-6.4): GLQuake's by the view size,
+    /// QuakeSpasm's 0, "`scr_sbaralpha.value < 1`" with its "0.75".
+    #[must_use]
+    pub fn bar_lines(self, size: ViewSize) -> i32 {
+        match self {
+            Self::GlQuake => size.bar_lines(),
+            Self::QuakeSpasm => 0,
+        }
+    }
+
     /// `SCR_CalcRefdef`'s view rectangle, `[x, y, width, height]` on a 2D layer of `screen`,
     /// for `size` (VIEW-6.4). GLQuake's takes an intermission as 120, "intermission is always
     /// full screen", leaves `sb_lines` for the bar below a full view and centres a smaller one
@@ -168,13 +178,7 @@ impl Look {
                     ViewSize::Playing(viewsize) => viewsize,
                     ViewSize::Intermission(_) => VIEWSIZE_NO_BAR,
                 };
-                let sb_lines = if viewsize >= VIEWSIZE_NO_BAR {
-                    0
-                } else if viewsize >= VIEWSIZE_NO_INVENTORY {
-                    BAR_LINES_SHORT
-                } else {
-                    BAR_LINES_FULL
-                };
+                let sb_lines = self.bar_lines(size);
                 // "`if (scr_viewsize.value >= 100.0) { full = true; size = 100.0; }`"
                 let full = viewsize >= FULL_VIEWSIZE;
                 let size = viewsize.min(FULL_VIEWSIZE) / FULL_VIEWSIZE;
@@ -245,14 +249,8 @@ fn adapt_fov_x(fov_x: f32, aspect: f32) -> f32 {
     a
 }
 
-/// `SCR_CalcRefdef`'s view sizes: from 120 no bar, from 110 no inventory, from 100 a full
-/// view (VIEW-6.4).
-const VIEWSIZE_NO_BAR: f32 = 120.0;
-const VIEWSIZE_NO_INVENTORY: f32 = 110.0;
+/// `SCR_CalcRefdef`'s view size from which a view is full (VIEW-6.4).
 const FULL_VIEWSIZE: f32 = 100.0;
-/// `sb_lines`: "`24; // no inventory`" and "`24+16+8`".
-const BAR_LINES_SHORT: i32 = 24;
-const BAR_LINES_FULL: i32 = 48;
 /// "`if (r_refdef.vrect.width < 96)`": "`min for icons`".
 const MIN_VIEW_WIDTH: i32 = 96;
 

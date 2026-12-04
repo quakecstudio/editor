@@ -272,8 +272,11 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 
 **Source:** `WinQuake/gl_screen.c` and `QW/client/gl_screen.c`, `SCR_CalcRefdef`,
 `SCR_UpdateScreen`; `WinQuake/view.c` and `QW/client/view.c`, `V_RenderView`, `V_Init`;
-`QW/client/gl_draw.c`, `Draw_Crosshair`; QuakeSpasm's `Quake/gl_screen.c` at
-`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `SCR_CalcRefdef`, `SCR_DrawCrosshair`.
+`QW/client/gl_draw.c`, `Draw_Crosshair`; `WinQuake/gl_screen.c`, `SCR_SizeUp_f`,
+`SCR_SizeDown_f`, `SCR_TileClear`; `WinQuake/gl_rmain.c`, `R_SetupGL`; `WinQuake/gl_draw.c`,
+`Draw_TileClear`; `WinQuake/sbar.c`, `Sbar_Draw`; QuakeSpasm's `Quake/gl_screen.c` at
+`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `SCR_CalcRefdef`, `SCR_DrawCrosshair`,
+`SCR_TileClear`, and its `Quake/gl_rmain.c`, `R_SetupGL`, and `Quake/sbar.c`, `Sbar_Draw`.
 
 ### Behaviour
 
@@ -303,7 +306,32 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   scaled by the same factor), centred above the bar. QuakeSpasm's leaves `sb_lines` 0 "`if
   (size >= 120 || cl.intermission || scr_sbaralpha.value < 1)`", which its default
   `scr_sbaralpha` "0.75" always makes, and centres a view of `min (viewsize, 100) / 100` of the
-  screen, at least 96 wide, on it, in an intermission too.
+  screen, at least 96 wide, on it, in an intermission too. The status bar's rows follow
+  GLQuake's `sb_lines` in both: QuakeSpasm's `Sbar_Draw` tests "`scr_viewsize.value < 110`"
+  and "`< 120`", "`check viewsize instead of sb_lines`".
+- **VIEW-6.5** `sizeup` and `sizedown` are "`Cvar_SetValue ("viewsize",scr_viewsize.value+10);`"
+  and `-10`: the setting is written as `%f` writes it and may pass the bounds, which the next
+  frame's VIEW-6.1 restores.
+- **VIEW-6.6** The 3D view is drawn in the view rectangle and the 2D layer over the whole
+  window. GLQuake's `R_SetupGL` scales the rectangle to the window in C's `int`, "`x =
+  r_refdef.vrect.x * glwidth/vid.width;`" and the like with `y` up from the bottom, then
+  "`// fudge around because of frac screen scale`": "`if (x > 0) x--; if (x2 < glwidth)
+  x2++; if (y2 < 0) y2--; if (y < glheight) y++;`", the third never holding, so each side
+  but the bottom that is not at the window's edge widens by a pixel. QuakeSpasm's is
+  "`glViewport (glx + r_refdef.vrect.x, gly + glheight - r_refdef.vrect.y -
+  r_refdef.vrect.height, r_refdef.vrect.width / scale, r_refdef.vrect.height / scale);`" with
+  `r_scale` 1. Both project with the rectangle's aspect, `fov_x` across it; QuakeSpasm adapts
+  `fov_x` to the screen first, "`AdaptFovx(scr_fov.value, vid.width, vid.height)`".
+- **VIEW-6.7** `SCR_TileClear`, after the 3D view and before anything else of the 2D layer,
+  draws `Draw_TileClear`, the `backtile` picture of `gfx.wad` repeated every 64 units from the
+  layer's origin ("`glTexCoord2f (x/64.0, y/64.0)`"), left and right of a view with `x > 0`
+  and above and below one with `y > 0`, down to `sb_lines` above the bottom. GLQuake's right
+  panel is "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`" wide and its top one
+  "`r_refdef.vrect.x + r_refdef.vrect.width`", both past the screen's edge; QuakeSpasm
+  "`also fixed the dimentions of right and top panels`". GLQuake's `Sbar_Draw` first draws
+  "`if (sb_lines && vid.width > 320) Draw_TileClear (0, vid.height - sb_lines, vid.width,
+  sb_lines);`"; QuakeSpasm's has no `sb_lines` with its `scr_sbaralpha`, and "`if
+  (cl.intermission) return; //johnfitz -- never draw sbar during intermission`".
 
 ### Constants
 
@@ -320,3 +348,5 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 | `BAR_LINES_SHORT` | 24 | `gl_screen.c`, `SCR_CalcRefdef` |
 | `BAR_LINES_FULL` | 48 | `gl_screen.c`, `SCR_CalcRefdef` (`24+16+8`) |
 | `MIN_VIEW_WIDTH` | 96 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `VIEWSIZE_STEP` | 10 | `gl_screen.c`, `SCR_SizeUp_f`, `SCR_SizeDown_f` |
+| `TILE_SIDE` | 64 | `gl_draw.c`, `Draw_TileClear` |

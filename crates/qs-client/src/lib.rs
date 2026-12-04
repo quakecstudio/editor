@@ -34,8 +34,8 @@ pub use client::{
     CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS, CLIENT_ROTATE_SPEED,
     CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Client, ClientLimits,
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
-    DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, HUD_DEFAULT_LINES, Hud,
-    LerpSettings, MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
+    DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, Hud, LerpSettings,
+    MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
     QuakeWorldSettings, Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
 };
 pub use console::{
@@ -67,6 +67,6 @@ pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
 pub use view::{
     Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
-    IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, ViewInput, ViewSettings,
-    ViewSize, ViewState, Weapon, angledelta, gamma_table,
+    IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewInput,
+    ViewSettings, ViewSize, ViewState, Weapon, angledelta, gamma_table,
 };

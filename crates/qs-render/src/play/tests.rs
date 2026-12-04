@@ -10,13 +10,14 @@
 use crate::look::Look;
 use qs_client::{
     Anchor, ConsoleHold, DynamicLight, EntAlpha, EntScale, EntitySlot, Hud, HudItem, ModelIndex,
-    Placed, Refdef, Scene, SceneEntity, SceneParticle, Weapon,
+    Placed, Refdef, Scene, SceneEntity, SceneParticle, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
 use super::{FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
 use crate::alias::tests::{MdlSpec, SkinSpec, mdl};
-use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth};
+use crate::camera::Camera;
+use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth, ViewRect, ViewSetup};
 use crate::md5::tests::{Md5Spec, md5mesh};
 use crate::mesh::tests::{MapSpec, bsp, palette, samples};
 use crate::mesh::{Image, MapMesh, MeshBuilder, Placement};
@@ -1041,4 +1042,191 @@ fn brush_entities_by_their_alpha_and_scale() {
         doubled.matrix[3], plain.matrix[3],
         "the origin is not scaled"
     );
+}
+
+/// The points of a `step` grid over `play`'s screen that a backtile quad of its 2D layer for
+/// `hud` covers, and the backtile quads.
+fn backtiled(play: &mut Play, hud: &Hud, step: i32) -> (Vec<[i32; 2]>, Vec<Quad>) {
+    play.pics.add(
+        "backtile",
+        Image {
+            width: 64,
+            height: 64,
+            rgba: vec![7; 64 * 64 * 4],
+        },
+    );
+    let backtile = play.pics.get("backtile").unwrap().0;
+    let quads: Vec<Quad> = layer(play, hud)
+        .into_iter()
+        .filter(|(draw, _)| draw.pic == Some(backtile))
+        .flat_map(|(_, quads)| quads)
+        .collect();
+    let [width, height] = play.screen;
+    let mut covered = Vec::new();
+    for y in (0..height).step_by(usize::try_from(step).unwrap()) {
+        for x in (0..width).step_by(usize::try_from(step).unwrap()) {
+            let (px, py) = (
+                f32::from(i16::try_from(x).unwrap()) + 0.5,
+                f32::from(i16::try_from(y).unwrap()) + 0.5,
+            );
+            if quads
+                .iter()
+                .any(|([qx, qy], [w, h])| px >= *qx && px < qx + w && py >= *qy && py < qy + h)
+            {
+                covered.push([x, y]);
+            }
+        }
+    }
+    (covered, quads)
+}
+
+// spec VIEW-6.7: GLQuake's look tiles the backtile around a view smaller than the screen and
+// across the bar's rows under a status bar, never over the view, in tiles of at most 64
+#[test]
+fn glquake_tiles_around_a_small_view_and_behind_the_bar() {
+    let mut play = play();
+    play.screen = [640, 480];
+    let sbar = HudItem::Pic {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    };
+    let mut small = hud(Anchor::Bar, vec![sbar]);
+    small.view_size = ViewSize::Playing(50.0);
+    let (covered, quads) = backtiled(&mut play, &small, 16);
+    // The view is [160, 96, 320, 240] (VIEW-6.4).
+    let inside = |[x, y]: [i32; 2]| (160..480).contains(&x) && (96..336).contains(&y);
+    assert!(covered.iter().all(|&p| !inside(p)));
+    assert_eq!(
+        covered.len(),
+        40 * 30 - 20 * 15,
+        "everything else, the bar's rows too"
+    );
+    assert!(quads.iter().all(|(_, [w, h])| *w <= 64.0 && *h <= 64.0));
+    // A full view at 100 leaves only the bar's rows; with no bar drawn, nothing.
+    let mut full = hud(
+        Anchor::Bar,
+        vec![HudItem::Pic {
+            name: "sbar".to_owned(),
+            x: 0,
+            y: 0,
+        }],
+    );
+    let (covered, _) = backtiled(&mut play, &full, 16);
+    assert_eq!(covered.len(), 40 * 3);
+    assert!(covered.iter().all(|&[_, y]| y >= 432));
+    full.bar.clear();
+    assert!(backtiled(&mut play, &full, 16).0.is_empty());
+    // A full screen at 120: nothing.
+    full.view_size = ViewSize::Playing(120.0);
+    assert!(backtiled(&mut play, &full, 16).0.is_empty());
+}
+
+// spec VIEW-6.7: QuakeSpasm's look leaves no bar rows and tiles only around the view; it draws
+// no status bar in an intermission
+#[test]
+fn quakespasm_tiles_around_the_view_alone() {
+    let mut play = play();
+    play.look = Look::QuakeSpasm;
+    play.screen = [640, 480];
+    let sbar = HudItem::Pic {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    };
+    let mut small = hud(Anchor::Bar, vec![sbar]);
+    small.view_size = ViewSize::Playing(50.0);
+    let (covered, _) = backtiled(&mut play, &small, 16);
+    // The view is [160, 120, 320, 240] (VIEW-6.4).
+    assert_eq!(covered.len(), 40 * 30 - 20 * 15);
+    assert!(
+        covered
+            .iter()
+            .all(|&[x, y]| !((160..480).contains(&x) && (120..360).contains(&y)))
+    );
+    small.view_size = ViewSize::Playing(100.0);
+    assert!(backtiled(&mut play, &small, 16).0.is_empty());
+    let sbar_drawn = |play: &mut Play, hud: &Hud| {
+        let sbar = play.pics.get("sbar").unwrap().0;
+        layer(play, hud)
+            .iter()
+            .any(|(draw, _)| draw.pic == Some(sbar))
+    };
+    assert!(sbar_drawn(&mut play, &small));
+    small.view_size = ViewSize::Intermission(100.0);
+    assert!(!sbar_drawn(&mut play, &small));
+    play.look = Look::GlQuake;
+    assert!(
+        sbar_drawn(&mut play, &small),
+        "GLQuake's look draws what the client gives it"
+    );
+}
+
+// spec VIEW-6.6: GLQuake's `R_SetupGL` scales the view rectangle to the window and widens each
+// side not at its edge by a pixel, but the bottom; QuakeSpasm's scales it alone
+#[test]
+fn the_view_rectangle_becomes_the_viewport() {
+    let rect = |vrect, setup| ViewRect {
+        vrect,
+        screen: [640, 480],
+        setup,
+    };
+    let viewport = [10.0, 20.0, 1280.0, 960.0];
+    assert_eq!(
+        rect([160, 96, 320, 240], ViewSetup::GlQuake).within(viewport),
+        [329.0, 211.0, 642.0, 481.0]
+    );
+    assert_eq!(
+        rect([0, 0, 640, 432], ViewSetup::GlQuake).within(viewport),
+        [10.0, 20.0, 1280.0, 864.0]
+    );
+    assert_eq!(
+        rect([160, 96, 320, 240], ViewSetup::QuakeSpasm).within(viewport),
+        [330.0, 212.0, 640.0, 480.0]
+    );
+    assert_eq!(
+        rect([0, 0, 640, 480], ViewSetup::QuakeSpasm).within(viewport),
+        viewport
+    );
+}
+
+// spec VIEW-6.6: a frame carries its view rectangle, drawn with the rectangle's aspect
+#[test]
+fn a_frame_is_drawn_in_its_view_rectangle() {
+    let mut play = play();
+    play.screen = [640, 480];
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let small = Hud {
+        view_size: ViewSize::Playing(50.0),
+        ..Hud::default()
+    };
+    let callback = play.frame(&Scene::default(), &small, &bsp, &mut mesh, 4.0 / 3.0);
+    assert_eq!(
+        callback.view.rect,
+        Some(ViewRect {
+            vrect: [160, 96, 320, 240],
+            screen: [640, 480],
+            setup: ViewSetup::GlQuake,
+        })
+    );
+    let full = play.frame(
+        &Scene::default(),
+        &Hud::default(),
+        &bsp,
+        &mut mesh,
+        4.0 / 3.0,
+    );
+    // 640 by 432 is wider than the 4:3 window, so the same field across shows less height;
+    // the small view is 4:3, as the window is.
+    assert_ne!(callback.view.clip_from_world, full.view.clip_from_world);
+    let refdef = Scene::default().view;
+    let window = Camera::clip_from_view(
+        refdef.origin,
+        refdef.angles,
+        Look::GlQuake.fov_x(refdef.fov_x, 4.0 / 3.0),
+        4.0 / 3.0,
+    );
+    assert_eq!(callback.view.clip_from_world, window);
 }

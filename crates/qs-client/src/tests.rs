@@ -21,7 +21,8 @@ use crate::{
     DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LerpSettings, MissionPacks,
     ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3,
     ParseError, ParticleType, Particles, Random, Reader, Scores, SoundEntity, SoundRef, Trail,
-    TrailSpacing, ViewInput, ViewSettings, ViewState, angledelta, flags, gamma_table, stat,
+    TrailSpacing, ViewInput, ViewSettings, ViewSize, ViewState, angledelta, flags, gamma_table,
+    stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -3423,7 +3424,11 @@ fn the_client_builds_its_hud() {
     m.write_string(b"Hi");
     frame(&mut client, 0.0, &[m.take()]);
     assert_eq!(client.hud([640, 480], KeyDest::Game).center.len(), 2);
-    client.set_bar_lines(0);
+    // VIEW-6.4: a view size of 120 leaves the bar no lines, and the scores still show.
+    let _bounded = client.set_view_settings(ViewSettings {
+        viewsize: 120.0,
+        ..ViewSettings::default()
+    });
     client.set_showscores(Scores::Shown);
     assert!(
         pics(&client.hud([640, 480], KeyDest::Game).bar)
@@ -4022,4 +4027,50 @@ fn the_crosshair_is_placed_on_the_view() {
         client.hud([640, 480], crate::KeyDest::Game).crosshair,
         Some((set(1.0).crosshair, Dialect::Quake))
     );
+}
+
+// spec VIEW-6.4: `sb_lines` follows the view size: 48 below 110, 24 from 110, 0 from 120 and
+// in an intermission
+#[test]
+fn the_bar_lines_follow_the_view_size() {
+    for (size, lines) in [
+        (30.0, 48),
+        (100.0, 48),
+        (109.9, 48),
+        (110.0, 24),
+        (119.0, 24),
+    ] {
+        assert_eq!(ViewSize::Playing(size).bar_lines(), lines, "{size}");
+    }
+    assert_eq!(ViewSize::Playing(120.0).bar_lines(), 0);
+    assert_eq!(ViewSize::Intermission(30.0).bar_lines(), 0);
+}
+
+// spec HUD-1.1, VIEW-6.4: the client's bar reads its rows from `viewsize`: the inventory
+// below 110, the bar alone from 110, nothing from 120
+#[test]
+fn the_client_draws_the_bar_its_view_size_leaves() {
+    let mut client = connected();
+    // `svc_updatestat`: alive, so the bar, not the scores.
+    let mut m = msg();
+    m.write_byte(3);
+    m.write_byte(0);
+    m.write_long(100);
+    frame(&mut client, 0.0, &[m.take()]);
+    for (size, ibar, sbar) in [
+        (100.0, true, true),
+        (110.0, false, true),
+        (120.0, false, false),
+    ] {
+        let _bounded = client.set_view_settings(ViewSettings {
+            viewsize: size,
+            ..ViewSettings::default()
+        });
+        let names: Vec<String> = pics(&client.hud([640, 480], KeyDest::Game).bar)
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .collect();
+        assert_eq!(names.iter().any(|n| n == "ibar"), ibar, "{size}: {names:?}");
+        assert_eq!(names.iter().any(|n| n == "sbar"), sbar, "{size}: {names:?}");
+    }
 }

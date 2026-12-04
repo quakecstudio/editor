@@ -141,8 +141,6 @@ impl Default for ClientLimits {
 
 /// `MAX_CL_STATS` (CLIENT-1.4).
 pub const CLIENT_MAX_STATS: usize = 32;
-/// `sb_lines` at the default view size of 100: the bar and the inventory (HUD-1.1).
-pub const HUD_DEFAULT_LINES: i32 = 48;
 /// The gap after which an update restarts the animation lerp (CLIENT-7.1).
 pub const CLIENT_LERP_RESET_GAP: f32 = 0.2;
 /// A single pose's lerp time (CLIENT-7.3).
@@ -836,8 +834,6 @@ pub struct Client {
     center: CenterPrint,
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
-    /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
-    bar_lines: i32,
     /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
     teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
@@ -912,7 +908,6 @@ impl Client {
             forwardmove: 0.0,
             center: CenterPrint::default(),
             showscores: Scores::Hidden,
-            bar_lines: HUD_DEFAULT_LINES,
             teamplay: 0.0,
             quake_world: None,
         }
@@ -927,7 +922,6 @@ impl Client {
         let view = self.view.cleared();
         let host_frametime = self.host_frametime;
         let gravity = self.gravity;
-        let bar_lines = self.bar_lines;
         let teamplay = self.teamplay;
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
@@ -943,7 +937,6 @@ impl Client {
         self.view = view;
         self.host_frametime = host_frametime;
         self.gravity = gravity;
-        self.bar_lines = bar_lines;
         self.teamplay = teamplay;
         self.particles.clear();
     }
@@ -1020,11 +1013,6 @@ impl Client {
         self.showscores = scores;
     }
 
-    /// `sb_lines`: 0 at a view size of 120, 24 at 110, else 48 (HUD-1.1).
-    pub const fn set_bar_lines(&mut self, lines: i32) {
-        self.bar_lines = lines;
-    }
-
     /// The server's `teamplay` setting, which id's status bar reads from the server's
     /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
     pub const fn set_teamplay(&mut self, teamplay: f32) {
@@ -1038,6 +1026,12 @@ impl Client {
     #[must_use]
     pub fn hud(&self, screen: [i32; 2], dest: KeyDest) -> Hud {
         let [width, height] = screen;
+        // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
+        let view_size = if self.intermission == 0 {
+            ViewSize::Playing(self.view_settings.viewsize)
+        } else {
+            ViewSize::Intermission(self.view_settings.viewsize)
+        };
         let input = HudInput {
             time: self.time,
             items: self.items,
@@ -1052,7 +1046,7 @@ impl Client {
             intermission: self.intermission,
             completed_time: self.completed_time,
             showscores: self.showscores,
-            lines: self.bar_lines,
+            lines: view_size.bar_lines(),
             game: self.game,
             teamplay: self.teamplay,
         };
@@ -1092,11 +1086,7 @@ impl Client {
             console: Vec::new(),
             menu: Vec::new(),
             crosshair,
-            view_size: if self.intermission == 0 {
-                ViewSize::Playing(self.view_settings.viewsize)
-            } else {
-                ViewSize::Intermission(self.view_settings.viewsize)
-            },
+            view_size,
         }
     }
 

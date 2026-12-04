@@ -49,6 +49,12 @@ const DEFAULT_IDLE_LEVELS: [f32; 3] = [0.3, 0.3, 0.1];
 const DEFAULT_CSHIFTPERCENT: f32 = 100.0;
 /// `viewsize`'s default, which lifts the weapon (VIEW-3.6).
 const DEFAULT_VIEWSIZE: f32 = 100.0;
+/// `SCR_CalcRefdef`'s view sizes: from 120 no bar, from 110 no inventory (VIEW-6.4).
+pub const VIEWSIZE_NO_BAR: f32 = 120.0;
+const VIEWSIZE_NO_INVENTORY: f32 = 110.0;
+/// `sb_lines`: "`24; // no inventory`" and "`24+16+8`" (VIEW-6.4).
+const BAR_LINES_SHORT: i32 = 24;
+const BAR_LINES_FULL: i32 = 48;
 /// `fov`'s default (VIEW-6.1).
 const DEFAULT_FOV: f32 = 90.0;
 /// QuakeWorld's `v_contentblend`'s default (VIEW-5.5).
@@ -492,6 +498,23 @@ pub enum ViewSize {
 impl Default for ViewSize {
     fn default() -> Self {
         Self::Playing(DEFAULT_VIEWSIZE)
+    }
+}
+
+impl ViewSize {
+    /// GLQuake's `sb_lines`, how many rows of the bar this view size leaves (VIEW-6.4):
+    /// "`if (size >= 120) sb_lines = 0; // no status bar at all`", "`else if (size >= 110)
+    /// sb_lines = 24; // no inventory`", "`else sb_lines = 24+16+8;`", and 0 in an
+    /// intermission. QuakeSpasm's `Sbar_Draw` draws by the same `scr_viewsize` steps, "`check
+    /// viewsize instead of sb_lines`" (HUD-1.1).
+    #[must_use]
+    pub fn bar_lines(self) -> i32 {
+        match self {
+            Self::Intermission(_) => 0,
+            Self::Playing(size) if size >= VIEWSIZE_NO_BAR => 0,
+            Self::Playing(size) if size >= VIEWSIZE_NO_INVENTORY => BAR_LINES_SHORT,
+            Self::Playing(_) => BAR_LINES_FULL,
+        }
     }
 }
 

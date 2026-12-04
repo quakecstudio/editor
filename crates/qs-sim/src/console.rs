@@ -11,6 +11,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Print, ED_PrintEdicts, ED_PrintEdict_f, ED_Count, PR_ValueString
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_exec.c, PR_Profile_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_Path_f
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_SizeUp_f, SCR_SizeDown_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cmd.c, Cmd_List_f, Cmd_AddCommand
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Protocol_f
 
@@ -47,6 +48,8 @@ pub(crate) enum ConsoleKind {
     /// A bot's, which has no screen: what it prints goes nowhere (BOT-1.8).
     Bot,
 }
+/// `SCR_SizeUp_f`'s and `SCR_SizeDown_f`'s step of `viewsize` (VIEW-6.5).
+const VIEWSIZE_STEP: f32 = 10.0;
 /// `MAX_ALIAS_NAME` (`WinQuake/cmd.c`).
 const MAX_ALIAS_NAME: usize = 32;
 
@@ -58,7 +61,7 @@ const FORWARDED: [&str; 11] = [
 
 /// Every command [`World::execute_console`] runs, its own and the forwarded ones, in name
 /// order, for completion (CON-4.3).
-const COMMANDS: [&str; 41] = [
+const COMMANDS: [&str; 43] = [
     "addbot",
     "alias",
     "begin",
@@ -93,6 +96,8 @@ const COMMANDS: [&str; 41] = [
     "save",
     "say",
     "say_team",
+    "sizedown",
+    "sizeup",
     "spawn",
     "status",
     "stuffcmds",
@@ -631,6 +636,9 @@ impl World {
             "profile" => self.profile(progs),
             "path" => self.path(),
             "sv_protocol" => self.sv_protocol(&words),
+            // VIEW-6.5: `SCR_SizeUp_f` and `SCR_SizeDown_f`.
+            "sizeup" => self.size_view(progs, VIEWSIZE_STEP),
+            "sizedown" => self.size_view(progs, -VIEWSIZE_STEP),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
             _ => self.alias_or_setting(progs, &words, &first),
         }
@@ -882,6 +890,22 @@ impl World {
             .set("_cl_color", &format!("{player_colour}.000000"));
         if self.builtins.messages.clients.is_active(ClientId::FIRST) {
             self.forward(words, Forward::Named);
+        }
+    }
+
+    /// `SCR_SizeUp_f` and `SCR_SizeDown_f` (VIEW-6.5): "`Cvar_SetValue ("viewsize",
+    /// scr_viewsize.value+10);`", or `-10`, which the client bounds when it next builds its
+    /// view (VIEW-6.1).
+    fn size_view(&mut self, progs: &Progs<'_>, step: f32) {
+        let size = self
+            .builtins
+            .mock
+            .engine()
+            .cvars
+            .value("viewsize")
+            .unwrap_or(0.0);
+        if let Err(WorldError::Frame(error)) = self.set_setting(progs, "viewsize", size + step) {
+            self.print(format!("{}\n", error.message()));
         }
     }
 

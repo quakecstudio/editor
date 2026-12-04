@@ -743,3 +743,18 @@ fn quakes_view_settings_are_registered() {
         assert_eq!(run.world.setting(name), None, "{name}");
     }
 }
+
+// spec VIEW-6.5: `sizeup` and `sizedown` set `viewsize` 10 up or down with `Cvar_SetValue`,
+// past the bounds the client keeps it to, and the value written as `%f` writes it
+#[test]
+fn sizeup_and_sizedown_step_the_view_size() {
+    let mut run = connected();
+    console(&mut run, "sizeup\n");
+    assert_eq!(run.world.setting("viewsize"), Some(110.0));
+    console(&mut run, "sizeup\nsizeup\n");
+    assert_eq!(run.world.setting("viewsize"), Some(130.0));
+    console(&mut run, "sizedown\n");
+    assert_eq!(run.world.setting("viewsize"), Some(120.0));
+    let printed = console(&mut run, "viewsize\n");
+    assert_eq!(printed, ["\"viewsize\" is \"120.000000\""]);
+}
