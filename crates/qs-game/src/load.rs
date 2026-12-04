@@ -462,6 +462,15 @@ impl Args {
         Some(game.clone())
     }
 
+    /// QuakeWorld's `Host_Init`'s "`Cbuf_AddText ("cl_warncmd 1\n");`" after a new host's
+    /// startup text, so its console warns of what it cannot run from then on (QW-15.11); a
+    /// kept host's setting stands, and Quake has none.
+    fn warn_after_startup(&self, host: Option<&HostState>, startup: &mut Vec<u8>) {
+        if host.is_none() && self.definition == GameDefinition::QuakeWorld {
+            startup.extend_from_slice(WARNCMD_ON);
+        }
+    }
+
     /// Whether the first level is read again through the game directory the startup text
     /// `left` (QW-15.8): under QuakeWorld, when it is not the one the level was read through,
     /// as qwsv runs a `+gamedir` before its `+map`.
@@ -565,6 +574,7 @@ impl Args {
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let (host, mut startup) = host.host_and_startup();
         let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
+        self.warn_after_startup(host.as_ref(), &mut startup);
         // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
             match self.definition {
@@ -1025,6 +1035,9 @@ impl Start {
         }
     }
 }
+
+/// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
+const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
 /// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

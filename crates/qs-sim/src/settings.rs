@@ -215,8 +215,10 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
 /// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
 /// `view.c` (`crosshaircolor`, `v_contentblend`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 10] = [
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 11] = [
     ("cl_nopred", "0"),
+    // QW-15.11: `QW/client/cmd.c`'s "`{"cl_warncmd", "0"}`".
+    ("cl_warncmd", "0"),
     ("pushlatency", "-999"),
     ("cl_maxfps", "0"),
     ("cl_predict_players", "1"),

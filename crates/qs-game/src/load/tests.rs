@@ -307,6 +307,18 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
     }
 }
 
+// spec QW-15.11: a new QuakeWorld host sets cl_warncmd 1 after its startup text; a Quake host
+// adds nothing
+#[test]
+fn a_quake_world_host_warns_after_its_startup() {
+    let mut startup = b"exec quake.rc".to_vec();
+    args(&["--definition", "quakeworld"]).warn_after_startup(None, &mut startup);
+    assert_eq!(startup, b"exec quake.rc\ncl_warncmd 1\n");
+    let mut startup = Vec::new();
+    args(&[]).warn_after_startup(None, &mut startup);
+    assert!(startup.is_empty());
+}
+
 // spec QW-15.8: a QuakeWorld host's first level is read again when the startup text leaves a
 // game directory other than the one it was read through, `id1` and `qw` adding none; never a
 // Quake host's

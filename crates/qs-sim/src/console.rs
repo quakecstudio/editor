@@ -726,8 +726,23 @@ impl World {
             self.print(format!("couldn't exec {file}\n"));
             return;
         };
-        self.print(format!("execing {file}\n"));
+        if self.warns() {
+            self.print(format!("execing {file}\n"));
+        }
         self.insert_text(&text);
+    }
+
+    /// Whether the console says what it runs and what it cannot: always in Quake; in
+    /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11).
+    fn warns(&self) -> bool {
+        match self.game() {
+            qc_progs::Game::Quake => true,
+            qc_progs::Game::QuakeWorld => {
+                let cvars = &self.builtins.mock.engine().cvars;
+                let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
+                on("cl_warncmd") || on("developer")
+            }
+        }
     }
 
     /// `Cbuf_InsertText`: `text` before the rest of the buffer.
@@ -753,7 +768,9 @@ impl World {
         }
         let cvars = &self.builtins.mock.engine().cvars;
         let Some(text) = cvars.text(&name).map(str::to_owned) else {
-            self.print(format!("Unknown command \"{name}\"\n"));
+            if self.warns() {
+                self.print(format!("Unknown command \"{name}\"\n"));
+            }
             return;
         };
         match words.argv.get(1) {

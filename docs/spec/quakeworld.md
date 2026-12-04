@@ -1276,7 +1276,8 @@ where this section is silent.
 **Source:** `QW/client/common.c`, `COM_InitFilesystem`, `COM_AddGameDirectory`, `COM_Gamedir`;
 `QW/server/sv_ccmds.c`, `SV_SetPlayer`, `SV_SendServerInfoChange`, `SV_Serverinfo_f`,
 `SV_Localinfo_f`, `SV_User_f`, `SV_Gamedir`, `SV_Gamedir_f`, `SV_InitOperatorCommands`;
-`QW/client/cvar.c`, `Cvar_Set`, `Cvar_Command`; `QW/client/cl_main.c`, `CL_Color_f`, the
+`QW/client/cvar.c`, `Cvar_Set`, `Cvar_Command`; `QW/client/cmd.c`, `Cmd_ExecuteString`,
+`Cmd_Exec_f`, `cl_warncmd`; `QW/client/cl_main.c`, `Host_Init`; `QW/client/cl_main.c`, `CL_Color_f`, the
 settings registered with `info` set; `QW/client/cl_parse.c`, `CL_ParseServerMessage`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
@@ -1365,3 +1366,14 @@ these as id's server and client do.
   at the start of the next frame. A packet's text stuffed before an `svc_disconnect` still
   runs, as `Host_EndGame` leaves the buffer `Cbuf_AddText` filled. Not id's, as a local client is not: what a bot the host drives is stuffed runs in its
   console (BOT-1.8).
+- **QW-15.11** QuakeWorld's client registers `cl_warncmd`, "`cvar_t cl_warncmd =
+  {"cl_warncmd", "0"};`" (`QW/client/cmd.c`), and `Host_Init` adds "`Cbuf_AddText
+  ("cl_warncmd 1\n");`" after "`Cbuf_InsertText ("exec quake.rc\n");`", so it is 1 once the
+  startup text has run. `Cmd_ExecuteString` prints a word that is no command, alias nor
+  setting only "`if (!Cvar_Command () && (cl_warncmd.value || developer.value))`", `Con_Printf
+  ("Unknown command \"%s\"\n", Cmd_Argv(0));`, and `Cmd_Exec_f` prints "`execing %s`" under
+  the same test; "`couldn't exec %s`" is printed whatever it is. Team Fortress stuffs
+  `is_aliased` into a client that joins (`TeamFortress_MOTD`: "`if (self.motd == 4)
+  stuffcmd(self,"is_aliased\n");`") before it stuffs the alias, so a client joining for the
+  first time prints `Unknown command "is_aliased"`, as id's does. Quake's console prints both
+  always (PHYS-13.3).

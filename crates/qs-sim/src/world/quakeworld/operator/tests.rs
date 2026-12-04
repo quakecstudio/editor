@@ -16,6 +16,7 @@ use crate::World;
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::SVC_SERVERINFO;
 use crate::world::{BotSkill, LoadOptions};
+use std::rc::Rc;
 
 /// The lines `text` prints run on the host's console, each without its line feed.
 fn run(world: &mut World, progs: &Progs<'_>, text: &str) -> Vec<String> {
@@ -341,6 +342,8 @@ fn stuffed_text_runs_no_server_command() {
     let mut world = settled(&progs, 2);
     sign_on(&mut world, &progs, first(), "\\name\\alice");
     sign_on(&mut world, &progs, second(), "\\name\\bob");
+    // QW-15.11: as the host's startup leaves it.
+    let _warns = run(&mut world, &progs, "cl_warncmd 1");
     drop(world.take_console_output());
     for id in [first(), second()] {
         world.stuff_text(
@@ -365,6 +368,42 @@ fn stuffed_text_runs_no_server_command() {
             "{printed:?}"
         );
     }
+}
+
+// spec QW-15.11: QuakeWorld's console prints an unknown command and exec's file only with
+// cl_warncmd or developer set, cl_warncmd 0 as it is registered; couldn't exec always
+#[test]
+fn cl_warncmd_says_what_the_console_cannot_run() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let files: crate::ModelFiles = Rc::new(|name: &str| {
+        let models = checked_models();
+        (name == "go.cfg")
+            .then(|| b"echo in\n".to_vec())
+            .or_else(|| models(name))
+    });
+    let mut world = settled_with(&progs, 1, files, LoadOptions::default());
+    assert_eq!(world.setting("cl_warncmd"), Some(0.0));
+    assert_eq!(run(&mut world, &progs, "is_aliased"), Vec::<String>::new());
+    assert_eq!(run(&mut world, &progs, "exec go.cfg"), ["in "]);
+    assert_eq!(
+        run(&mut world, &progs, "exec none.cfg"),
+        ["couldn't exec none.cfg"]
+    );
+    let _set = run(&mut world, &progs, "cl_warncmd 1");
+    assert_eq!(
+        run(&mut world, &progs, "is_aliased"),
+        ["Unknown command \"is_aliased\""]
+    );
+    assert_eq!(
+        run(&mut world, &progs, "exec go.cfg"),
+        ["execing go.cfg", "in "]
+    );
+    let _set = run(&mut world, &progs, "cl_warncmd 0; developer 1");
+    assert_eq!(
+        run(&mut world, &progs, "is_aliased"),
+        ["Unknown command \"is_aliased\""]
+    );
 }
 
 // spec QW-15.10: what a local client is stuffed joins its own console and runs in the next
