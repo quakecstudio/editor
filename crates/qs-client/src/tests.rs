@@ -20,11 +20,11 @@ mod devstats;
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
     CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, Contents,
-    Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LerpSettings,
-    MissionPacks, ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES,
-    PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles, Random, Reader, Scores, ScreenPic,
-    ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing, ViewInput, ViewSettings, ViewSize,
-    ViewState, angledelta, flags, gamma_table, stat,
+    Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LcdSettings,
+    LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
+    PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
+    Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
+    ViewInput, ViewSettings, ViewSize, ViewState, angledelta, flags, gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -2638,6 +2638,66 @@ fn the_eye_and_the_weapon() {
     assert!((r.angles[1] - (2.0 + (2.0_f32).sin() * 0.3)).abs() < 1e-5);
     let mut client = Client::new(MissionPacks::Standard);
     assert_eq!(client.scene().view.origin, [0.0; 3], "no map yet");
+}
+
+// spec VIEW-6.8: with lcd_x set the first view turns lcd_yaw left and moves lcd_x along the
+// last V_CalcRoll's `right`, the second twice that the other way from it; none at lcd_x 0, an
+// intermission keeps `right`, and QuakeWorld has no second view
+#[test]
+fn lcd_x_gives_two_views() {
+    let mut view = ViewState::default();
+    let settings = ViewSettings::default();
+    let input = ViewInput {
+        time: 1.0,
+        frametime: 0.1,
+        steptime: 0.1,
+        origin: [10.0, 20.0, 30.0],
+        entity_angles: [0.0; 3],
+        viewangles: [5.0, 90.0, 0.0],
+        velocity: [0.0; 3],
+        viewheight: 22.0,
+        punchangle: [0.0; 3],
+        onground: Footing::InAir,
+        health: 100,
+        intermission: false,
+        weapon: (0, 0),
+        quake_world: None,
+    };
+    let refdef = view.render(&input, &settings);
+    let lcd = LcdSettings { x: 2.0, yaw: 3.0 };
+    assert_eq!(view.stereo(&refdef, LcdSettings { x: 0.0, yaw: 3.0 }), None);
+    // At yaw 90, `right` is +x (and a rounding's worth of y).
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+    let both = view.stereo(&refdef, lcd).unwrap();
+    let [x, y, z] = refdef.origin;
+    assert!(near(both.even.origin, [x - 2.0, y, z]), "{both:?}");
+    assert!(near(both.odd.origin, [x + 2.0, y, z]), "{both:?}");
+    assert_eq!(both.even.angles[1], refdef.angles[1] - 3.0);
+    assert_eq!(both.odd.angles[1], refdef.angles[1] - 3.0 + 6.0);
+    assert_eq!(both.even.angles[0], refdef.angles[0]);
+    assert_eq!(both.odd.angles[2], refdef.angles[2]);
+    // The intermission looks at yaw 0, where `right` would be -y, but keeps the last one.
+    let inter = view.render(
+        &ViewInput {
+            intermission: true,
+            ..input
+        },
+        &settings,
+    );
+    let kept = view.stereo(&inter, lcd).unwrap();
+    let [x, y, z] = inter.origin;
+    assert!(near(kept.even.origin, [x - 2.0, y, z]), "{kept:?}");
+    // A fresh view has moved no eye yet: `right` is 0.
+    let fresh = ViewState::default().stereo(&refdef, lcd).unwrap();
+    assert_eq!(fresh.even.origin, refdef.origin);
+    // The client's scene: Quake's two views, QuakeWorld's one.
+    let lcd_settings = ViewSettings { lcd, ..settings };
+    let mut quake = Client::new(MissionPacks::Standard);
+    let _bounded = quake.set_view_settings(lcd_settings);
+    assert!(quake.scene().stereo.is_some());
+    let mut quake_world = Client::quake_world(MissionPacks::Standard, 0);
+    let _bounded = quake_world.set_view_settings(lcd_settings);
+    assert_eq!(quake_world.scene().stereo, None);
 }
 
 // spec VIEW-4.1: damage shifts the colour by the blood and armour, at least 10, up to 150

@@ -71,6 +71,6 @@ pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, ScenePa
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
     Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
-    IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewInput,
-    ViewSettings, ViewSize, ViewState, Weapon, angledelta, gamma_table,
+    IdleSettings, LcdSettings, QuakeWorldView, Refdef, Shift, Stereo, StereoEye, VIEW_NUM_CSHIFTS,
+    VIEWSIZE_NO_BAR, ViewInput, ViewSettings, ViewSize, ViewState, Weapon, angledelta, gamma_table,
 };

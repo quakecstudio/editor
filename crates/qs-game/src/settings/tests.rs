@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ViewSettings};
+use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ViewSettings};
 use qs_render::Look;
 
 use super::HostSettings;
@@ -116,6 +116,8 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
         ("cl_crossx", 27.0),
         ("cl_crossy", 28.0),
         ("crosshaircolor", 29.0),
+        ("lcd_x", 30.0),
+        ("lcd_yaw", 31.0),
     ]
     .into_iter()
     .collect();
@@ -150,6 +152,7 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
                 offset: [27.0, 28.0],
                 color: 29.0,
             },
+            lcd: LcdSettings { x: 30.0, yaw: 31.0 },
         }
     );
     let none = HostSettings::read(|_| None, Look::GlQuake);

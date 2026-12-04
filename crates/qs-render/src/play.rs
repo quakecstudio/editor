@@ -29,8 +29,8 @@ use crate::alias::{AliasEntity, AliasError, AliasKind, AliasModel, Shading, enti
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
-    ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, SkinKey,
-    SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
+    ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
+    SkinKey, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -593,15 +593,27 @@ impl Play {
         );
         let lightmap = mesh.relight_with(&styles, &scene.lights);
         let refdef = &scene.view;
-        let (forward, right, up) = angle_vectors(refdef.angles);
-        let eye = Eye {
-            origin: refdef.origin,
-            forward,
-            right,
-            up,
+        // VIEW-6.8, VIEW-6.9: GLQuake's look draws `lcd_x`'s two views on alternate rows;
+        // QuakeSpasm's has "`//johnfitz -- removed lcd code`".
+        let stereo = match self.look {
+            Look::GlQuake => scene.stereo,
+            Look::QuakeSpasm => None,
         };
+        let (origin, angles) = stereo.map_or((refdef.origin, refdef.angles), |both| {
+            (both.even.origin, both.even.angles)
+        });
+        let eye_at = |origin, angles| {
+            let (forward, right, up) = angle_vectors(angles);
+            Eye {
+                origin,
+                forward,
+                right,
+                up,
+            }
+        };
+        let eye = eye_at(origin, angles);
         let mut models = ModelFrame::default();
-        let mut sprites = SpriteFrame::default();
+        let mut sprite_list = Vec::new();
         let mut placements: Vec<Option<ModelPlacement>> = vec![None; mesh.models.len()];
         if let Some(world) = placements.first_mut() {
             *world = Some(ModelPlacement::WORLD);
@@ -665,17 +677,7 @@ impl Play {
                         syncbase: entity.syncbase,
                         scale: entity.scale,
                     };
-                    let start = sprites.vertices.len();
-                    if let Some(image) =
-                        model.draw(&sprite, scene.time, &eye, &mut sprites.vertices)
-                    {
-                        sprites.draws.push(SpriteDraw {
-                            image: first.saturating_add(image),
-                            first: u32_of(start),
-                            count: u32_of(sprites.vertices.len().saturating_sub(start)),
-                            oriented: model.is_oriented(),
-                        });
-                    }
+                    sprite_list.push((model, *first, sprite));
                 }
                 Some(Model::Submodel(n)) => {
                     self.place(&mut placements, *n, entity);
@@ -689,6 +691,22 @@ impl Play {
                 Some(Model::None) | None => {}
             }
         }
+        // The sprites, each facing `eye` (REND-11.2).
+        let sprites_for = |eye: &Eye| {
+            let mut sprites = SpriteFrame::default();
+            for (model, first, sprite) in &sprite_list {
+                let start = sprites.vertices.len();
+                if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
+                    sprites.draws.push(SpriteDraw {
+                        image: first.saturating_add(image),
+                        first: u32_of(start),
+                        count: u32_of(sprites.vertices.len().saturating_sub(start)),
+                        oriented: model.is_oriented(),
+                    });
+                }
+            }
+            sprites
+        };
         // R_DrawViewModel (REND-4.11).
         let mut weapon = ModelFrame::default();
         if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
@@ -745,43 +763,58 @@ impl Play {
                 aspect
             }
         };
-        let mut view = View::new(
-            // REND-3.4, REND-13.6: `fov` across (VIEW-6.1), widened as QuakeSpasm's `fov_adapt`
-            // widens it for the screen, "`AdaptFovx(scr_fov.value, vid.width, vid.height)`".
-            Camera::clip_from_view(
-                refdef.origin,
-                refdef.angles,
-                mesh.look
-                    .fov_x(refdef.fov_x, aspect, self.canvases.fov_adapt),
-                rect_aspect,
-            ),
-            refdef.origin,
-            scene.time,
-        );
-        view.fog = self.fog.at(scene.time);
-        view.water_alpha = self.water_alpha;
-        view.skyfog = self.skyfog;
-        view.screen = screen;
-        view.gamma = self.look.frame_gamma(self.gamma);
-        view.water = self.water;
-        view.rect = Some(ViewRect {
-            vrect,
-            screen: self.screen,
-            setup: match self.look {
-                Look::GlQuake => ViewSetup::GlQuake,
-                Look::QuakeSpasm => ViewSetup::QuakeSpasm,
-            },
+        let fov_x = mesh
+            .look
+            .fov_x(refdef.fov_x, aspect, self.canvases.fov_adapt);
+        let view_from = |origin, angles, rows| {
+            let mut view = View::new(
+                // REND-3.4, REND-13.6: `fov` across (VIEW-6.1), widened as QuakeSpasm's
+                // `fov_adapt` widens it for the screen, "`AdaptFovx(scr_fov.value, vid.width,
+                // vid.height)`". VIEW-6.9: each of two views keeps the projection.
+                Camera::clip_from_view(origin, angles, fov_x, rect_aspect),
+                origin,
+                scene.time,
+            );
+            view.fog = self.fog.at(scene.time);
+            view.water_alpha = self.water_alpha;
+            view.skyfog = self.skyfog;
+            view.screen = screen;
+            view.gamma = self.look.frame_gamma(self.gamma);
+            view.water = self.water;
+            view.rect = Some(ViewRect {
+                vrect,
+                screen: self.screen,
+                setup: match self.look {
+                    Look::GlQuake => ViewSetup::GlQuake,
+                    Look::QuakeSpasm => ViewSetup::QuakeSpasm,
+                },
+            });
+            view.rows = rows;
+            view
+        };
+        let first_rows = match stereo {
+            Some(_) => Rows::Even,
+            None => Rows::All,
+        };
+        let second = stereo.map(|both| {
+            let eye = eye_at(both.odd.origin, both.odd.angles);
+            SecondView {
+                view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
+                sprites: sprites_for(&eye),
+                particles: self.palette.particle_triangles(&scene.particles, &eye),
+            }
         });
         MapCallback {
-            view,
+            view: view_from(origin, angles, first_rows),
             models,
             weapon,
-            sprites,
+            sprites: sprites_for(&eye),
             particles: self.palette.particle_triangles(&scene.particles, &eye),
             flat,
             placements,
             lightmap,
             player_skins,
+            second,
         }
     }
 

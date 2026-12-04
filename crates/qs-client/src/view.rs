@@ -339,6 +339,36 @@ pub struct ViewSettings {
     pub gamma: f32,
     /// The crosshair (VIEW-6.3).
     pub crosshair: CrosshairSettings,
+    /// `lcd_x` and `lcd_yaw` (VIEW-6.8).
+    pub lcd: LcdSettings,
+}
+
+/// Quake's `lcd_x` and `lcd_yaw` (VIEW-6.8): how far apart, and how far turned from each
+/// other, the two interleaved views are.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LcdSettings {
+    /// `lcd_x`: each view's distance from the eye along `right`; 0 draws one view.
+    pub x: f32,
+    /// `lcd_yaw`: each view's turn from the eye's yaw.
+    pub yaw: f32,
+}
+
+/// One of the two views of VIEW-6.8: where it is drawn from and which way it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StereoEye {
+    /// Its `r_refdef.vieworg`.
+    pub origin: [f32; 3],
+    /// Its `r_refdef.viewangles`.
+    pub angles: [f32; 3],
+}
+
+/// The two views `V_RenderView` draws with `lcd_x` set (VIEW-6.8, VIEW-6.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stereo {
+    /// The first, drawn on the even rows.
+    pub even: StereoEye,
+    /// The second, drawn on the odd rows.
+    pub odd: StereoEye,
 }
 
 impl Default for ViewSettings {
@@ -371,6 +401,7 @@ impl Default for ViewSettings {
                 offset: [0.0; 2],
                 color: DEFAULT_CROSSHAIRCOLOR,
             },
+            lcd: LcdSettings::default(),
         }
     }
 }
@@ -556,6 +587,8 @@ pub struct ViewState {
     /// QuakeWorld's `V_CalcBob`'s statics `bobtime` and `bob` (VIEW-5.2).
     bobtime: f64,
     bob: f32,
+    /// The global `right` that `V_CalcRoll` last wrote (VIEW-6.8).
+    right: [f32; 3],
 }
 
 impl Default for ViewState {
@@ -576,6 +609,7 @@ impl Default for ViewState {
             empty: EMPTY_SHIFT,
             bobtime: 0.0,
             bob: 0.0,
+            right: [0.0; AXES],
         }
     }
 }
@@ -964,6 +998,30 @@ impl ViewState {
         }
     }
 
+    /// Quake's two interleaved views of `refdef` (VIEW-6.8), none at `lcd_x 0`: the first
+    /// turned `lcd_yaw` and moved `lcd_x` along `right` one way, the second, from the first,
+    /// turned and moved twice that the other way, in `float` as `V_RenderView` does.
+    #[must_use]
+    pub fn stereo(&self, refdef: &Refdef, lcd: LcdSettings) -> Option<Stereo> {
+        if lcd.x == 0.0 {
+            return None;
+        }
+        let mut even = StereoEye {
+            origin: refdef.origin,
+            angles: refdef.angles,
+        };
+        even.angles[1] -= lcd.yaw;
+        for (o, r) in even.origin.iter_mut().zip(self.right) {
+            *o -= r * lcd.x;
+        }
+        let mut odd = even;
+        odd.angles[1] += lcd.yaw * 2.0;
+        for (o, r) in odd.origin.iter_mut().zip(self.right) {
+            *o += 2.0 * r * lcd.x;
+        }
+        Some(Stereo { even, odd })
+    }
+
     /// `V_CalcIntermissionRefdef` (VIEW-3.8): "allways idle in intermission", `V_AddIdle`
     /// with `v_idlescale` 1 and the other idle settings as they are.
     fn intermission(input: &ViewInput, settings: &ViewSettings) -> Refdef {
@@ -994,8 +1052,9 @@ impl ViewState {
             oz + input.viewheight + bob + EYE_NUDGE,
         ];
         let mut viewangles = input.viewangles;
-        // V_CalcViewRoll (VIEW-3.2).
+        // V_CalcViewRoll (VIEW-3.2), whose `V_CalcRoll` leaves `right` (VIEW-6.8).
         viewangles[2] += settings.calc_roll(entity_angles, input.velocity);
+        (_, self.right, _) = makevectors(entity_angles);
         self.kick(&mut viewangles, input.frametime, settings);
         if input.health <= 0 {
             viewangles[2] = DEAD_ROLL;

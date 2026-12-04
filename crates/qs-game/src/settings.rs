@@ -3,7 +3,9 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ScreenSettings, ViewSettings};
+use qs_client::{
+    CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ScreenSettings, ViewSettings,
+};
 use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
@@ -122,6 +124,10 @@ impl HostSettings {
                     crosshair: setting("crosshair"),
                     offset: ["cl_crossx", "cl_crossy"].map(setting),
                     color: setting("crosshaircolor"),
+                },
+                lcd: LcdSettings {
+                    x: setting("lcd_x"),
+                    yaw: setting("lcd_yaw"),
                 },
             },
             // VIEW-7.1: `screen.c`'s and `console.c`'s.

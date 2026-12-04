@@ -5,7 +5,7 @@
 //! over the view.
 
 use crate::client::ModelIndex;
-use crate::view::Refdef;
+use crate::view::{Refdef, Stereo};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 /// How an alias model's poses blend this frame (CLIENT-7.3).
@@ -107,6 +107,8 @@ pub struct Scene {
     pub statics: Vec<SceneEntity>,
     /// The eye and the weapon (VIEW-3).
     pub view: Refdef,
+    /// Quake's two interleaved views with `lcd_x` set (VIEW-6.8), none for one view.
+    pub stereo: Option<Stereo>,
     /// The weapon's pose blend, when it has a model.
     pub weapon_poses: Option<PoseBlend>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).

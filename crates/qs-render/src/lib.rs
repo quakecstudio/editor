@@ -46,8 +46,8 @@ pub use flat::{FlatFace, Shade};
 pub use gpu::{
     AliasDraw, Assets, EditorCallback, EditorRenderer, EntityPass, FlatBlend, FlatDraw, FlatFrame,
     FlatVertex, Fog, GameCallback, GameRenderer, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-    ModelPlacement, PlayerSkin, PlayerSlot, SkinKey, SpriteDraw, SpriteFrame, View, ViewRect,
-    ViewSetup,
+    ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SpriteDraw, SpriteFrame,
+    View, ViewRect, ViewSetup,
 };
 pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;

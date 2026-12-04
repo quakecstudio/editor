@@ -11,17 +11,18 @@ use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
     Anchor, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha, EntScale,
     EntitySlot, Hud, HudItem, ModelIndex, Placed, Refdef, Row, Scene, SceneEntity, SceneParticle,
-    ScreenPic, ViewSize, Weapon,
+    ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
 use super::{FogState, Model, Pics, Play, PlayError, fog_parse_worldspawn};
 use crate::alias::tests::{MdlSpec, SkinSpec, mdl};
 use crate::camera::Camera;
-use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth, ViewRect, ViewSetup};
+use crate::gpu::{EntityPass, FlatBlend, FlatDraw, Fog, ModelDepth, Rows, ViewRect, ViewSetup};
 use crate::md5::tests::{Md5Spec, md5mesh};
 use crate::mesh::tests::{MapSpec, bsp, palette, samples};
 use crate::mesh::{Image, MapMesh, MeshBuilder, Placement};
+use crate::particles::ParticleVertex;
 use crate::picture::tests::solid;
 use crate::sprite::tests::{SprSpec, spr};
 
@@ -444,6 +445,57 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
     assert!(!again.lightmap.is_empty(), "the light left");
     let still = play.frame(&Scene::default(), &Hud::default(), &bsp, &mut mesh, 1.0);
     assert!(still.lightmap.is_empty());
+}
+
+// spec VIEW-6.9: GLQuake's look draws the scene's two views, the first on the even rows and
+// the second on the odd, each from its own eye with its own particles; QuakeSpasm's draws one
+#[test]
+fn the_id_look_draws_two_views() {
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let eye = |x: f32, yaw: f32| StereoEye {
+        origin: [x, 0.0, 10.0],
+        angles: [0.0, yaw, 0.0],
+    };
+    let scene = Scene {
+        view: Refdef {
+            origin: [2.0, 0.0, 10.0],
+            ..Refdef::default()
+        },
+        stereo: Some(Stereo {
+            even: eye(0.0, -3.0),
+            odd: eye(4.0, 3.0),
+        }),
+        particles: vec![SceneParticle {
+            origin: [50.0, 2.0, 3.0],
+            color: 4,
+        }],
+        ..Scene::default()
+    };
+    let mut play = play();
+    let callback = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(callback.view.rows, Rows::Even);
+    assert_eq!(callback.view.eye, [0.0, 0.0, 10.0]);
+    let second = callback.second.as_ref().unwrap();
+    assert_eq!(second.view.rows, Rows::Odd);
+    assert_eq!(second.view.eye, [4.0, 0.0, 10.0]);
+    assert_ne!(second.view.clip_from_world, callback.view.clip_from_world);
+    assert_eq!(second.particles.len(), 3);
+    let corners = |particles: &[ParticleVertex]| -> Vec<[f32; 3]> {
+        particles.iter().map(|p| p.position).collect()
+    };
+    assert_ne!(
+        corners(&second.particles),
+        corners(&callback.particles),
+        "each faces its eye"
+    );
+    assert_eq!(second.view.rect, callback.view.rect);
+    play.look = Look::QuakeSpasm;
+    let one = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(one.second.is_none());
+    assert_eq!(one.view.rows, Rows::All);
+    assert_eq!(one.view.eye, [2.0, 0.0, 10.0]);
 }
 
 // spec REND-10.1: no fog without the key; `fog` read as density then red, green, blue, a

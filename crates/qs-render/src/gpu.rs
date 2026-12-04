@@ -66,8 +66,12 @@ pub struct MapRenderer {
     lit_alpha_pipeline: RenderPipeline,
     vertices: Buffer,
     indices: Buffer,
-    view: Buffer,
-    shared: BindGroup,
+    /// The view drawn on every row, or on the even rows of two (VIEW-6.9).
+    first: EyeBuffers,
+    /// The second of two views, on the odd rows (VIEW-6.9).
+    second: EyeBuffers,
+    /// Whether this frame draws one view or two.
+    views: Views,
     textures: Vec<BindGroup>,
     batches: Vec<Batch>,
     animations: Vec<Option<Animation>>,
@@ -92,13 +96,9 @@ pub struct MapRenderer {
     sprite_pipelines: [RenderPipeline; 2],
     /// Each sprite frame image.
     frames: Vec<BindGroup>,
-    sprites: Grown,
-    sprite_draws: Vec<SpriteDraw>,
     /// The pipeline of particles and the particle texture (PART-3.2).
     particle_pipeline: RenderPipeline,
     particle_texture: BindGroup,
-    particles: Grown,
-    particle_count: u32,
     /// The 2D layer's pipelines: pictures with the alpha test, and blends (HUD-1, VIEW-4.6).
     flat_pipelines: [RenderPipeline; 2],
     /// Each picture, and the white texel for fills and blends.
@@ -118,6 +118,83 @@ pub struct MapRenderer {
     lightmap: wgpu::Texture,
     /// The skybox's face size, `None` for the scrolling layers (REND-8.2).
     skybox: Option<[u32; 2]>,
+}
+
+/// What one view's 3D part is drawn with (VIEW-6.9): its uniform and the bind group holding
+/// it, and the sprites (REND-11) and particles (PART-3.2), which face its eye.
+struct EyeBuffers {
+    view: Buffer,
+    shared: BindGroup,
+    sprites: Grown,
+    sprite_draws: Vec<SpriteDraw>,
+    particles: Grown,
+    particle_count: u32,
+}
+
+impl EyeBuffers {
+    /// Sets the sprites drawn next (REND-11).
+    fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
+        let bytes: Vec<u8> = sprites
+            .vertices
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [s, t] = v.texture;
+                [x, y, z, s, t]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.sprites.write(device, queue, &bytes);
+        self.sprite_draws.clone_from(&sprites.draws);
+    }
+
+    /// Sets the particles drawn next (PART-3.2).
+    fn set_particles(&mut self, device: &Device, queue: &Queue, particles: &[ParticleVertex]) {
+        let bytes: Vec<u8> = particles
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [s, t] = v.texture;
+                let [r, g, b, a] = v.color;
+                [x, y, z, s, t, r, g, b, a]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.particles.write(device, queue, &bytes);
+        self.particle_count = u32::try_from(particles.len()).unwrap_or(u32::MAX);
+    }
+}
+
+/// How many views a frame draws (VIEW-6.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Views {
+    /// One, on every row.
+    One,
+    /// Two, on the even and the odd rows.
+    Two,
+}
+
+/// The rows of the window a view is drawn on (VIEW-6.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rows {
+    /// Every row: one view.
+    #[default]
+    All,
+    /// The even rows, counted from the top: the first of `lcd_x`'s two views.
+    Even,
+    /// The odd rows: the second.
+    Odd,
+}
+
+impl Rows {
+    /// Its code in the shader's `view.look.w`: `ALL_ROWS` 0, then 1 and `ODD_ROWS` 2.
+    const fn code(self) -> f32 {
+        match self {
+            Self::All => 0.0,
+            Self::Even => 1.0,
+            Self::Odd => 2.0,
+        }
+    }
 }
 
 /// A vertex buffer that grows to what a frame needs.
@@ -678,12 +755,6 @@ impl MapRenderer {
             contents: &index_bytes,
             usage: wgpu::BufferUsages::INDEX,
         });
-        let view = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("qs-render view"),
-            size: VIEW_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         // Textures keep Quake's sharp texels; the lightmap is smoothed, as GLQuake draws it.
         let mipmapped = device.create_sampler(&mesh.look.world_sampler());
         let linear_repeat = sampler(device, wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat);
@@ -709,28 +780,46 @@ impl MapRenderer {
             .skybox
             .filter(|skybox| skybox.size().iter().all(|&side| side <= limit));
         let skybox = upload_skybox(device, queue, fitting);
-        let shared = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("qs-render view and lightmap"),
-            layout: &shared_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&lightmap),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&linear),
-                },
-                wgpu::BindGroupEntry {
-                    binding: SKYBOX_BINDING,
-                    resource: wgpu::BindingResource::TextureView(&skybox),
-                },
-            ],
-        });
+        let eye = || {
+            let view = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("qs-render view"),
+                size: VIEW_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let shared = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("qs-render view and lightmap"),
+                layout: &shared_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: view.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&lightmap),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: SKYBOX_BINDING,
+                        resource: wgpu::BindingResource::TextureView(&skybox),
+                    },
+                ],
+            });
+            EyeBuffers {
+                view,
+                shared,
+                sprites: Grown::new("qs-render sprite vertices", SPRITE_VERTEX_BYTES),
+                sprite_draws: Vec::new(),
+                particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
+                particle_count: 0,
+            }
+        };
+        let first = eye();
+        let second = eye();
         let bind =
             |texture: &wgpu::TextureView, filter: &wgpu::Sampler, second: &wgpu::TextureView| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -833,8 +922,9 @@ impl MapRenderer {
             pipelines,
             vertices,
             indices,
-            view,
-            shared,
+            first,
+            second,
+            views: Views::One,
             textures,
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
@@ -851,12 +941,8 @@ impl MapRenderer {
             weapon_draws: Vec::new(),
             sprite_pipelines,
             frames,
-            sprites: Grown::new("qs-render sprite vertices", SPRITE_VERTEX_BYTES),
-            sprite_draws: Vec::new(),
             particle_pipeline,
             particle_texture,
-            particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
-            particle_count: 0,
             flat_pipelines,
             pics,
             white,
@@ -946,43 +1032,6 @@ impl MapRenderer {
         self.weapon_draws.clone_from(&weapon.draws);
     }
 
-    /// Sets the sprites drawn next (REND-11).
-    pub(crate) fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
-        let bytes: Vec<u8> = sprites
-            .vertices
-            .iter()
-            .flat_map(|v| {
-                let [x, y, z] = v.position;
-                let [s, t] = v.texture;
-                [x, y, z, s, t]
-            })
-            .flat_map(f32::to_ne_bytes)
-            .collect();
-        self.sprites.write(device, queue, &bytes);
-        self.sprite_draws.clone_from(&sprites.draws);
-    }
-
-    /// Sets the particles drawn next (PART-3.2).
-    pub(crate) fn set_particles(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        particles: &[ParticleVertex],
-    ) {
-        let bytes: Vec<u8> = particles
-            .iter()
-            .flat_map(|v| {
-                let [x, y, z] = v.position;
-                let [s, t] = v.texture;
-                let [r, g, b, a] = v.color;
-                [x, y, z, s, t, r, g, b, a]
-            })
-            .flat_map(f32::to_ne_bytes)
-            .collect();
-        self.particles.write(device, queue, &bytes);
-        self.particle_count = u32::try_from(particles.len()).unwrap_or(u32::MAX);
-    }
-
     /// Sets the 2D layer drawn next (HUD-1 to HUD-3, VIEW-4.6).
     pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
@@ -1030,8 +1079,14 @@ impl MapRenderer {
 
     /// Sets the view for the next draw: the matrix from map coordinates to clip space, the
     /// eye's position (REND-2.3), the time in seconds (REND-2.2, REND-2.3), the fog
-    /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8) and the 2D layer's size.
+    /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8), the 2D layer's size and
+    /// the rows it is drawn on (VIEW-6.9), into the first view's uniform.
     pub(crate) fn set_view(&self, queue: &Queue, view: &View) {
+        self.write_view(queue, &self.first, view);
+    }
+
+    /// Writes `view` into `eye`'s uniform.
+    fn write_view(&self, queue: &Queue, eye: &EyeBuffers, view: &View) {
         let eye_time = [view.eye[0], view.eye[1], view.eye[2], view.time];
         let [r, g, b] = view.fog.color;
         let fog = [r, g, b, view.fog.density / REND_FOG_DENSITY_SCALE];
@@ -1052,7 +1107,7 @@ impl MapRenderer {
             LitWater::Lit => 1.0,
             LitWater::Unlit => 0.0,
         };
-        let look = [self.light_scale, view.gamma, lit_water, 0.0];
+        let look = [self.light_scale, view.gamma, lit_water, view.rows.code()];
         let bytes: Vec<u8> = view
             .clip_from_world
             .iter()
@@ -1064,7 +1119,7 @@ impl MapRenderer {
             .chain(&look)
             .flat_map(|v| v.to_ne_bytes())
             .collect();
-        queue.write_buffer(&self.view, 0, &bytes);
+        queue.write_buffer(&eye.view, 0, &bytes);
     }
 
     /// Draws the frame into `pass` in `R_RenderView`'s order, each animated texture at its
@@ -1079,15 +1134,35 @@ impl MapRenderer {
         rect: Option<ViewRect>,
     ) {
         let world = viewport.map(|full| rect.map_or(full, |rect| rect.within(full)));
+        self.draw_view(pass, time, world, &self.first);
+        // VIEW-6.8: the second view, on the rows the first left (VIEW-6.9).
+        if self.views == Views::Two {
+            self.draw_view(pass, time, world, &self.second);
+        }
+        // `GL_Set2D`: "`glViewport (glx, gly, glwidth, glheight);`".
+        if let Some([x, y, w, h]) = viewport {
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        }
+        self.draw_flat(pass);
+    }
+
+    /// `R_RenderView`'s 3D part from `eye` in the `world` viewport.
+    fn draw_view(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        time: f32,
+        world: Option<[f32; 4]>,
+        eye: &EyeBuffers,
+    ) {
         if let Some([x, y, w, h]) = world {
             pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
         }
-        pass.set_bind_group(0, &self.shared, &[]);
+        pass.set_bind_group(0, &eye.shared, &[]);
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Opaque));
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Opaque);
-        self.draw_sprites(pass);
-        self.draw_particles(pass);
+        self.draw_sprites(pass, eye);
+        self.draw_particles(pass, eye);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
             if let Some([x, y, w, h]) = world {
@@ -1103,11 +1178,6 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
-        // `GL_Set2D`: "`glViewport (glx, gly, glwidth, glheight);`".
-        if let Some([x, y, w, h]) = viewport {
-            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
-        }
-        self.draw_flat(pass);
     }
 
     /// The batches of `kind` whose model `entity_pass` draws (REND-1.11, REND-14.1): a
@@ -1185,13 +1255,13 @@ impl MapRenderer {
         }
     }
 
-    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(slice) = self.sprites.slice() else {
+    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.sprites.slice() else {
             return;
         };
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        for draw in &self.sprite_draws {
+        for draw in &eye.sprite_draws {
             let pipeline = self.sprite_pipelines.get(usize::from(draw.oriented));
             if let (Some(image), Some(pipeline)) = (self.frames.get(draw.image), pipeline) {
                 pass.set_pipeline(pipeline);
@@ -1201,18 +1271,18 @@ impl MapRenderer {
         }
     }
 
-    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(slice) = self.particles.slice() else {
+    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.particles.slice() else {
             return;
         };
-        if self.particle_count == 0 {
+        if eye.particle_count == 0 {
             return;
         }
         pass.set_pipeline(&self.particle_pipeline);
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(1, &self.particle_texture, &[]);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        pass.draw(0..self.particle_count, 0..1);
+        pass.draw(0..eye.particle_count, 0..1);
     }
 
     fn draw_flat(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -1543,6 +1613,8 @@ pub struct View {
     /// The rectangle of the 2D layer the 3D view is drawn in (VIEW-6.4), `None` for the
     /// whole viewport.
     pub rect: Option<ViewRect>,
+    /// The rows of the window it is drawn on (VIEW-6.9).
+    pub rows: Rows,
 }
 
 /// `r_refdef.vrect` on its 2D layer, which `R_SetupGL` turns into the 3D view's viewport
@@ -1641,6 +1713,7 @@ impl View {
             gamma: 1.0,
             water: LitWater::Lit,
             rect: None,
+            rows: Rows::All,
         }
     }
 }
@@ -1675,6 +1748,20 @@ pub struct MapCallback {
     pub lightmap: Vec<LightmapPatch>,
     /// The translated skin of each player drawn this frame (REND-4.13).
     pub player_skins: Vec<PlayerSkin>,
+    /// The second of `lcd_x`'s two views (VIEW-6.8), none for one view.
+    pub second: Option<SecondView>,
+}
+
+/// The second of two views (VIEW-6.8, VIEW-6.9): what it is drawn with, and the sprites and
+/// particles facing its eye.
+#[derive(Clone)]
+pub struct SecondView {
+    /// What it is drawn with, on the odd rows.
+    pub view: View,
+    /// The sprites (REND-11).
+    pub sprites: SpriteFrame,
+    /// The particles (PART-3.2).
+    pub particles: Vec<ParticleVertex>,
 }
 
 impl CallbackTrait for MapCallback {
@@ -1711,8 +1798,19 @@ impl MapCallback {
         renderer.set_view(queue, &self.view);
         renderer.set_models(device, queue, &self.models);
         renderer.set_weapon(device, queue, &self.weapon);
-        renderer.set_sprites(device, queue, &self.sprites);
-        renderer.set_particles(device, queue, &self.particles);
+        renderer.first.set_sprites(device, queue, &self.sprites);
+        renderer.first.set_particles(device, queue, &self.particles);
+        renderer.views = match &self.second {
+            Some(second) => {
+                renderer.write_view(queue, &renderer.second, &second.view);
+                renderer.second.set_sprites(device, queue, &second.sprites);
+                renderer
+                    .second
+                    .set_particles(device, queue, &second.particles);
+                Views::Two
+            }
+            None => Views::One,
+        };
         renderer.set_flat(device, queue, &self.flat);
         if !self.placements.is_empty() {
             renderer.set_placements(queue, &self.placements);
@@ -1845,8 +1943,8 @@ mod tests {
     use super::{
         ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, FlatBlend, FlatDraw,
         FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-        ModelPlacement, Pass, SpriteDraw, SpriteFrame, View, ZFIX_BIAS, alias_bytes, depth_stencil,
-        grown, model_bytes,
+        ModelPlacement, Pass, Rows, SecondView, SpriteDraw, SpriteFrame, View, ZFIX_BIAS,
+        alias_bytes, depth_stencil, grown, model_bytes,
     };
     use crate::alias::AliasVertex;
     use crate::camera::Camera;
@@ -1928,6 +2026,7 @@ mod tests {
             placements: Vec::new(),
             lightmap: Vec::new(),
             player_skins: Vec::new(),
+            second: None,
         }
     }
 
@@ -2066,6 +2165,85 @@ mod tests {
         // The view spans x -8 to 72 and y -24 to 56: the face's corner (0, 0) is 8 units from
         // the view's left edge and 24 from its top, 6 and 19 pixels; beyond it is the clear.
         assert_eq!(pixel(&image, 2, 2), [0, 0, 0, 255]);
+    }
+
+    // spec VIEW-6.9: with two views the first is drawn on the even rows and the second, with
+    // its own sprites and particles, on the odd rows
+    #[test]
+    fn two_views_take_alternate_rows() {
+        let eye = [32.0, 16.0, 40.0];
+        let looking_up = View::new(
+            Camera::clip_from_view(eye, [-90.0, 0.0, 0.0], 90.0, 1.0),
+            eye,
+            0.0,
+        );
+        let stereo = |first: View, second: View| {
+            let (state, renderer, _) = bright();
+            let mut callback = MapCallback {
+                view: View {
+                    rows: Rows::Even,
+                    ..first
+                },
+                ..frame()
+            };
+            callback.second = Some(SecondView {
+                view: View {
+                    rows: Rows::Odd,
+                    ..second
+                },
+                sprites: SpriteFrame::default(),
+                particles: Vec::new(),
+            });
+            render(&state, renderer, &callback, BLACK)
+        };
+        let clear = [0, 0, 0, 255];
+        let image = stereo(looking_down(), looking_up);
+        for y in 30..34 {
+            let expected = if y % 2 == 0 { FACE } else { clear };
+            assert_eq!(pixel(&image, 32, y), expected, "row {y}");
+        }
+        let image = stereo(looking_up, looking_down());
+        for y in 30..34 {
+            let expected = if y % 2 == 0 { clear } else { FACE };
+            assert_eq!(pixel(&image, 32, y), expected, "row {y}");
+        }
+        // The second view's particles are its own, on its rows.
+        let (state, renderer, _) = bright();
+        let mut callback = MapCallback {
+            view: View {
+                rows: Rows::Even,
+                ..looking_down()
+            },
+            ..frame()
+        };
+        let corner = |x: f32, y: f32| ParticleVertex {
+            position: [x, y, 20.0],
+            texture: [0.1875, 0.1875],
+            color: [0.0, 1.0, 0.0, 1.0],
+        };
+        callback.second = Some(SecondView {
+            view: View {
+                rows: Rows::Odd,
+                ..looking_down()
+            },
+            sprites: SpriteFrame::default(),
+            particles: vec![
+                corner(-50.0, -50.0),
+                corner(200.0, -50.0),
+                corner(-50.0, 200.0),
+            ],
+        });
+        let image = render(&state, renderer, &callback, BLACK);
+        assert_eq!(pixel(&image, 32, 32), FACE, "the first view's row");
+        assert_eq!(
+            pixel(&image, 32, 33),
+            [0, 255, 0, 255],
+            "the second's particle"
+        );
+        // One view draws every row.
+        let (state, renderer, _) = bright();
+        let image = render(&state, renderer, &frame(), BLACK);
+        assert_eq!(pixel(&image, 32, 33), FACE);
     }
 
     // spec REND-1.16: a model's uniform is its matrix and then its depth bias, 1/1024 behind
@@ -2676,6 +2854,7 @@ mod tests {
             placements: Vec::new(),
             lightmap,
             player_skins: Vec::new(),
+            second: None,
         };
         let mut encoder = state.device.create_command_encoder(&Default::default());
         let screen = egui_wgpu::ScreenDescriptor {

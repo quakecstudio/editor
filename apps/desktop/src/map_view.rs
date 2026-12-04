@@ -74,6 +74,7 @@ impl MapView {
                 placements: Vec::new(),
                 lightmap: Vec::new(),
                 player_skins: Vec::new(),
+                second: None,
             },
         ));
     }

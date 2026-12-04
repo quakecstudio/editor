@@ -1645,6 +1645,11 @@ impl Client {
             maxclients: self.maxclients,
             entities: self.visedicts.clone(),
             statics,
+            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view.
+            stereo: match self.quake_world {
+                None => self.view.stereo(&refdef, self.view_settings.lcd),
+                Some(_) => None,
+            },
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,

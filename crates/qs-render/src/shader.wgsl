@@ -69,6 +69,12 @@ const CLIP_SPAN: f32 = 2.0;
 const CLIP_START: f32 = -1.0;
 // A 2D vertex's clip depth: everything in the layer is at one depth, in front.
 const FLAT: f32 = 0.0;
+// VIEW-6.9: `view.look.w`, the rows of the window a view is drawn on: every row, or with
+// `lcd_x` the even rows for the first of two views and the odd rows for the second.
+const ALL_ROWS: f32 = 0.0;
+const ODD_ROWS: f32 = 2.0;
+const ROW_PAIR: f32 = 2.0;
+const ODD_ROW: f32 = 1.0;
 
 struct View {
     clip_from_world: mat4x4<f32>,
@@ -83,9 +89,18 @@ struct View {
     skybox: vec4<f32>,
     // What a lightmap texel is multiplied by: 2 with QuakeSpasm's overbright (REND-13.5), then
     // the gamma every fragment is raised to, 1 for none (REND-13.9), then 1 when lit water is
-    // drawn lit, `r_litwater` (REND-2.7).
+    // drawn lit, `r_litwater` (REND-2.7), then the rows the view is drawn on (VIEW-6.9).
     look: vec4<f32>,
 };
+
+// VIEW-6.9: whether the fragment at `clip` is on a row this view leaves to the other.
+fn off_rows(clip: vec4<f32>) -> bool {
+    if view.look.w == ALL_ROWS {
+        return false;
+    }
+    let odd = floor(clip.y) % ROW_PAIR == ODD_ROW;
+    return odd != (view.look.w == ODD_ROWS);
+}
 
 // REND-13.9: QuakeSpasm's `GLSLGamma_GammaCorrect`, "`gl_FragColor = vec4(pow(frag.rgb,
 // vec3(GammaValue)), 1.0);`", here on each fragment as it is written.
@@ -167,6 +182,9 @@ fn lit_vertex(input: In) -> Out {
 // REND-1.7: the texture's colour times the light, each channel by its own (REND-6).
 @fragment
 fn fragment(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
     // REND-13.4: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
@@ -181,6 +199,9 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
 // coordinates below 0; REND-9.1: blended over the scene with the water alpha.
 @fragment
 fn turbulent(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let time = view.eye_time.w;
     let st = input.texture;
     let s = (st.x + TURB_AMPLITUDE * sin(st.y * TURB_FREQUENCY + time)) / TURB_TILE;
@@ -204,6 +225,9 @@ fn turbulent(input: Out) -> @location(0) vec4<f32> {
 // its share of the sky.
 @fragment
 fn sky(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     if (view.skybox.x > NO_SKYBOX) {
         let colour = box_texel(input.world - view.eye_time.xyz);
         return vec4<f32>(corrected(mix(colour, view.fog.rgb, view.params.y)), OPAQUE);
@@ -294,6 +318,9 @@ fn alias_vertex(input: AliasIn) -> AliasOut {
 // REND-4.8: the skin's colour times the vertex's shade, `GL_MODULATE`.
 @fragment
 fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
     // REND-13.4: a skin's glow, black for one with none.
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
@@ -325,6 +352,9 @@ fn sprite_vertex(input: SpriteIn) -> SpriteOut {
 // REND-11.2: the frame's texel, its transparent texels cut by the alpha test.
 @fragment
 fn sprite_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
     if colour.a <= ALPHA_TEST {
         discard;
@@ -358,6 +388,9 @@ fn particle_vertex(input: ParticleIn) -> ParticleOut {
 // PART-3.2: the particle's colour through the particle texture, `GL_MODULATE`, blended.
 @fragment
 fn particle_fragment(input: ParticleOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let texel = textureSample(surface, surface_sampler, input.texture);
     return vec4<f32>(corrected(fogged(input.colour.rgb * texel.rgb, input.world)), input.colour.a * texel.a);
 }

@@ -274,7 +274,8 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 `SCR_UpdateScreen`; `WinQuake/view.c` and `QW/client/view.c`, `V_RenderView`, `V_Init`;
 `QW/client/gl_draw.c`, `Draw_Crosshair`; `WinQuake/gl_screen.c`, `SCR_SizeUp_f`,
 `SCR_SizeDown_f`, `SCR_TileClear`; `WinQuake/gl_rmain.c`, `R_SetupGL`; `WinQuake/gl_draw.c`,
-`Draw_TileClear`; `WinQuake/sbar.c`, `Sbar_Draw`; QuakeSpasm's `Quake/gl_screen.c` at
+`Draw_TileClear`; `WinQuake/sbar.c`, `Sbar_Draw`; `WinQuake/r_main.c`, `R_SetVrect`;
+`QW/client/view.c`, `lcd_x`; QuakeSpasm's `Quake/view.c`, `V_RenderView`; QuakeSpasm's `Quake/gl_screen.c` at
 `c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `SCR_CalcRefdef`, `SCR_DrawCrosshair`,
 `SCR_TileClear`, and its `Quake/gl_rmain.c`, `R_SetupGL`, and `Quake/sbar.c`, `Sbar_Draw`.
 
@@ -332,6 +333,25 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   "`if (sb_lines && vid.width > 320) Draw_TileClear (0, vid.height - sb_lines, vid.width,
   sb_lines);`"; QuakeSpasm's has no `sb_lines` with its `scr_sbaralpha`, and "`if
   (cl.intermission) return; //johnfitz -- never draw sbar during intermission`".
+- **VIEW-6.8** Quake's `V_RenderView`, "`if (lcd_x.value)`", "`// render two interleaved
+  views`": the first with "`r_refdef.viewangles[YAW] -= lcd_yaw.value;`" and "`r_refdef.vieworg[i]
+  -= right[i]*lcd_x.value;`", the second, after "`r_refdef.viewangles[YAW] +=
+  lcd_yaw.value*2;`" and "`r_refdef.vieworg[i] += 2*right[i]*lcd_x.value;`", each computed in
+  that order in `float`. `right` is the global `V_CalcRoll` last wrote, "`AngleVectors (angles,
+  forward, right, up);`" of the view entity's angles in `V_CalcViewRoll`, so it is kept from the
+  last `V_CalcRefdef` through an intermission. The view model is not moved. QuakeWorld's
+  `lcd_x` is registered with "`// FIXME: make this work sometime...`" and its `V_RenderView` has
+  no such code, and QuakeSpasm's has "`//johnfitz -- removed lcd code`": neither has a second
+  view.
+- **VIEW-6.9** WinQuake draws the first view on the even rows of the screen and the second on
+  the odd ones: "`vid.rowbytes <<= 1;`" and "`vid.aspect *= 0.5;`" with `R_SetVrect`'s "`if
+  (lcd_x.value) { pvrect->y >>= 1; pvrect->height >>= 1; }`" give each the view rectangle at
+  every second row, with the same projection, and "`vid.buffer += vid.rowbytes>>1;`" moves the
+  second down a row. GLQuake runs the same `V_RenderView`, so its second `R_RenderView` covers
+  the first and "`r_refdef.vrect.height <<= 1;`" doubles the rectangle every frame, which its
+  `SCR_UpdateScreen` never recomputes for `lcd_x`; the id look draws WinQuake's interleaved rows
+  instead, counted from the window's top row, a deliberate divergence from that defect. The
+  QuakeSpasm look draws one view (VIEW-6.8).
 
 ### Constants
 
