@@ -803,7 +803,11 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   nothing is corrected (`Quake/gl_rmain.c`: "`if (vid_gamma.value == 1 && vid_contrast.value ==
   1)`"). In QuakeSpasm's look the palette is used as it is. A gamma the caller gives still
   corrects the palette as REND-3.1 says, our choice, so `-gamma` keeps GLQuake's meaning.
-- **REND-13.3** QuakeSpasm's texture mode defaults to the last of its modes
+- **REND-13.3** **Withdrawn** 2026-12-04: it said QuakeSpasm filters a skin as a world
+  texture, where it loads one "`TEXPREF_PAD`", not mipmapped, and held the texture mode to
+  its default; replaced by REND-13.16 and REND-13.18.
+
+  It read: QuakeSpasm's texture mode defaults to the last of its modes
   (`Quake/gl_texmgr.c`: "`static int glmode_idx = NUM_GLMODES - 1; /* trilinear */`"),
   "`{GL_LINEAR, GL_LINEAR_MIPMAP_LINEAR, "GL_LINEAR_MIPMAP_LINEAR"}`": a world texture, and a
   skin filtered as one (REND-4.3), is linear within each of the two nearest mip levels and
@@ -930,6 +934,65 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   QuakeSpasm's `R_PolyBlend` draws the blend as it is. In GLQuake's look `gamma` only builds
   the blend table (VIEW-4.7), as GLQuake's `V_UpdatePalette` ramps reach no screen, and there
   is no `contrast`.
+- **REND-13.15** `gl_fullbrights` and `gl_overbright` are settings in QuakeSpasm's look,
+  "`{"gl_fullbrights", "1", CVAR_ARCHIVE}`" and "`{"gl_overbright", "1", CVAR_ARCHIVE}`"
+  (`Quake/gl_rmain.c`), with "`{"gl_overbright_models", "1", CVAR_ARCHIVE}`" registered
+  beside them; GLQuake's look has neither and lights as both at 0 do. A change to
+  `gl_fullbrights` reloads every texture loaded with the no-bright palette
+  (`GL_Fullbrights_f`: "`TexMgr_ReloadNobrightImages ();`"): at 0 the palette is the whole
+  one, "`if (!gl_fullbrights.value) numnobright = numcolors;`" (`TexMgr_LoadMiptexPalette`),
+  and no glow is drawn, "`if (gl_fullbrights.value && (fullbright = R_TextureAnimation(...)->fullbright))`"
+  (`Quake/r_world.c`) and "`if (!gl_fullbrights.value) fb = NULL;`" (`Quake/r_alias.c`), so a
+  texture and a skin are drawn whole, their fullbright texels lit (REND-13.4). A change to
+  `gl_overbright` makes every lightmap again (`GL_Overbright_f`: "`R_RebuildAllLightmaps
+  ();`"): at 0 `R_BuildLightMap` shifts each sum by 7, "`r = *bl++ >> 7;`", and the shader
+  does not double it (REND-13.5). Here the mesh keeps each texture whole and split, so a change
+  rebuilds the renderer from the one or the other, and the lightmap is made again for the
+  styles last applied, the dynamic lights marked again the next frame. A level loaded later is
+  lit as the settings stand.
+- **REND-13.16** `gl_texturemode` is a setting, "`{"gl_texturemode", "", CVAR_ARCHIVE}`" given
+  "`gl_texturemode.string = glmodes[glmode_idx].name;`" before it is registered, so
+  `GL_LINEAR_MIPMAP_LINEAR` (`Quake/gl_texmgr.c`). The six modes, in QuakeSpasm's order, are
+  "`{GL_NEAREST, GL_NEAREST, "GL_NEAREST"}`", "`{GL_NEAREST, GL_NEAREST_MIPMAP_NEAREST,
+  ...}`", "`{GL_NEAREST, GL_NEAREST_MIPMAP_LINEAR, ...}`", "`{GL_LINEAR, GL_LINEAR, ...}`",
+  "`{GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST, ...}`" and "`{GL_LINEAR, GL_LINEAR_MIPMAP_LINEAR,
+  ...}`", each its magnification and minification filter; GLQuake's `modes` (`gl_draw.c`) are
+  the same six with the same filters in another order. A mode with no `MIPMAP` takes the first
+  level alone. On a change QuakeSpasm's `TexMgr_TextureMode_f` takes a name equal to a mode's
+  ("`!Q_strcmp (glmodes[i].name, gl_texturemode.string)`"); else writes the setting as the
+  mode a name in another case names ("`q_strcasecmp`", "`Cvar_SetQuick (&gl_texturemode,
+  glmodes[i].name)`"), or as the mode "`i = atoi(gl_texturemode.string); if (i >= 1 && i <=
+  NUM_GLMODES)`" numbers; else prints "`"\"%s\" is not a valid texturemode\n"`" and writes
+  the mode in use back. GLQuake's `gl_texturemode` is a command, `Draw_TextureMode_f`, which
+  takes a name in any case ("`Q_strcasecmp (modes[i].name, Cmd_Argv(1) )`") and else prints
+  "`"bad filter name\n"`"; it starts at "`gl_filter_min = GL_LINEAR_MIPMAP_NEAREST`". Here one
+  setting serves both looks, read in each look's way on a change: in GLQuake's look the
+  registered text stands for `GL_LINEAR_MIPMAP_NEAREST` until it changes, a refused name
+  writes the mode in use back as QuakeSpasm's does, and `gl_texturemode` alone prints the
+  setting as any setting is printed, not GLQuake's mode name, our choice.
+- **REND-13.17** `gl_texture_anisotropy` is a setting in QuakeSpasm's look,
+  "`{"gl_texture_anisotropy", "1", CVAR_ARCHIVE}`"; on a change `TexMgr_Anisotropy_f` writes it
+  "1" when "`< 1`", the most when "`> gl_max_anisotropy`" (`Cvar_SetValueQuick`, a whole
+  number written "`%i`"), and else sets it on every mipmapped texture
+  ("`GL_TEXTURE_MAX_ANISOTROPY_EXT`"). The most is the driver's, here 16, the most wgpu takes
+  ("`desc.anisotropy_clamp.min(16)`", `wgpu-core` 30.0.2), which itself sets 1 on a device
+  without anisotropic filtering. The sampler's anisotropy is a whole number, the setting's
+  fraction dropped, and wgpu takes one only when every filter is linear, so the other modes
+  draw without it, our choice. GLQuake's look has none.
+- **REND-13.18** Each look filters each kind of texture as its texture manager does, in the
+  texture mode (REND-13.16). A mipmapped texture, the world's in both looks and a skin in
+  GLQuake's (REND-4.3), takes the mode's filters ("`TEXPREF_MIPMAP`" in
+  `TexMgr_SetFilterModes`; `Draw_TextureMode_f` changes "`if (glt->mipmap)`" textures). A
+  texture neither mipmapped nor fixed takes the mode's magnification filter for both and its
+  first level alone: in QuakeSpasm "`glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+  glmodes[glmode_idx].magfilter);`", for a skin ("`texflags = TEXPREF_PAD`",
+  `Mod_LoadAllSkins`), a picture, a sprite frame, the sky's layers (`Sky_LoadTexture`) and a
+  skybox (`Sky_LoadSkyBox`); in GLQuake `GL_Upload32`'s "`glTexParameterf(GL_TEXTURE_2D,
+  GL_TEXTURE_MIN_FILTER, gl_filter_max);`" for a picture and a sprite frame, a texture GLQuake
+  uploaded before the mode changed keeping its filter where here it takes the new one, our
+  choice. Fixed: QuakeSpasm's `conchars` "`TEXPREF_NEAREST`", its particles and lightmaps
+  "`TEXPREF_LINEAR`"; GLQuake's sky layers and lightmaps `GL_LINEAR` (REND-3.3) and its
+  particles linear.
 
 ## REND-14 Entity alpha and scale
 

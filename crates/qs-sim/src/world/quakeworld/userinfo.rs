@@ -116,16 +116,6 @@ impl World {
         }
     }
 
-    fn setting_text(&self, name: &str) -> String {
-        self.builtins
-            .mock
-            .engine()
-            .cvars
-            .text(name)
-            .unwrap_or_default()
-            .to_owned()
-    }
-
     pub(super) fn setting_value(&self, name: &str) -> f32 {
         self.builtins.mock.engine().cvars.value(name).unwrap_or(0.0)
     }
@@ -217,7 +207,10 @@ impl World {
             .text()
             .to_vec();
         if !spectator.is_empty() && spectator != b"0" {
-            let password = self.setting_text("spectator_password");
+            let password = self
+                .setting_text("spectator_password")
+                .unwrap_or_default()
+                .to_owned();
             if asks(&password, Case::Ignored) && password.as_bytes() != spectator {
                 // "requires a spectator password"
                 return None;
@@ -233,7 +226,7 @@ impl World {
             .info_op(|info, _| info.value_for_key(InfoTable::Connecting, b"password"))
             .text()
             .to_vec();
-        let password = self.setting_text("password");
+        let password = self.setting_text("password").unwrap_or_default().to_owned();
         if asks(&password, Case::Ignored) && password.as_bytes() != given {
             // "server requires a password"
             return None;
@@ -665,10 +658,16 @@ impl World {
         }
         self.builtins.quakeworld.checked_passwords = Some(sets);
         let mut needpass = 0;
-        if asks(&self.setting_text("password"), Case::Exact) {
+        if asks(
+            self.setting_text("password").unwrap_or_default(),
+            Case::Exact,
+        ) {
             needpass |= NEEDPASS_PLAYERS;
         }
-        if asks(&self.setting_text("spectator_password"), Case::Exact) {
+        if asks(
+            self.setting_text("spectator_password").unwrap_or_default(),
+            Case::Exact,
+        ) {
             needpass |= NEEDPASS_SPECTATORS;
         }
         let value = if needpass == 0 {

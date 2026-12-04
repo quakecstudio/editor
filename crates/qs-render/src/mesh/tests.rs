@@ -10,6 +10,7 @@
 )]
 
 use crate::look::Look;
+use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
     Model, Node, Plane, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo, Texture,
@@ -19,7 +20,7 @@ use qs_client::DynamicLight;
 
 use super::{
     Changes, Extras, Image, MapMesh, MeshBuilder, MeshError, NO_LIGHTMAP, Palette, Placement,
-    Surface,
+    Surface, TextureIndex,
 };
 use crate::styles::{LightStyles, StyleLerp};
 
@@ -904,8 +905,8 @@ fn fullbright_texels_glow_in_quakespasm_s_look() {
         Look::QuakeSpasm,
     )
     .unwrap();
-    let texture = &mesh.textures[0].rgba;
-    let glow = mesh.glows[0].as_ref().unwrap();
+    let (texture, glow) = mesh.texture(TextureIndex::new(0)).unwrap();
+    let (texture, glow) = (&texture.rgba, glow.unwrap());
     let colour = |i: u8| [i, i.wrapping_mul(2), i.wrapping_mul(3), 255];
     assert_eq!(
         texture[..12],
@@ -920,24 +921,47 @@ fn fullbright_texels_glow_in_quakespasm_s_look() {
 
 // spec REND-13.4: GLQuake's look, a texture with no fullbright index and a liquid have no
 // glow, and their texels are the palette's
+// spec REND-13.15: gl_fullbrights 0 draws the texture whole, its fullbright texels lit
 #[test]
 fn only_quakespasm_s_regular_textures_glow() {
     let lighting = samples(&[50]);
-    let glq = MapMesh::build(
+    let mut glq = MapMesh::build(
         &fullbright_bsp(&MapSpec::default(), &lighting),
         &palette(),
         Look::GlQuake,
     )
     .unwrap();
-    assert_eq!(glq.glows, [None, None]);
-    assert_eq!(glq.textures[0].rgba[4..8], [230, 204, 178, 255]);
+    let (whole, glow) = glq.texture(TextureIndex::new(0)).unwrap();
+    assert_eq!((&whole.rgba[4..8], glow), (&[230, 204, 178, 255][..], None));
+    // The split is kept, for a caller that sets the fullbrights to glow.
+    glq.set_surfaces(Surfaces {
+        fullbrights: Fullbrights::Glow,
+        ..glq.surfaces
+    });
+    assert!(glq.texture(TextureIndex::new(0)).unwrap().1.is_some());
+    let mut off = MapMesh::build(
+        &fullbright_bsp(&MapSpec::default(), &lighting),
+        &palette(),
+        Look::QuakeSpasm,
+    )
+    .unwrap();
+    off.set_surfaces(Surfaces {
+        fullbrights: Fullbrights::Lit,
+        ..off.surfaces
+    });
+    assert_eq!(off.texture(TextureIndex::new(0)).unwrap().1, None);
+    assert_eq!(
+        off.texture(TextureIndex::new(0)).unwrap().0.rgba[4..8],
+        [230, 204, 178, 255]
+    );
+    assert_eq!(off.texture(TextureIndex::new(5)), None);
     let plain = MapMesh::build(
         &bsp(&MapSpec::default(), &lighting),
         &palette(),
         Look::QuakeSpasm,
     )
     .unwrap();
-    assert_eq!(plain.glows, [None, None]);
+    assert_eq!(plain.splits, [None, None]);
     let water = MapSpec {
         flags: SURF_DRAWTURB,
         ..MapSpec::default()
@@ -948,7 +972,7 @@ fn only_quakespasm_s_regular_textures_glow() {
         Look::QuakeSpasm,
     )
     .unwrap();
-    assert_eq!(liquid.glows, [None, None]);
+    assert_eq!(liquid.splits, [None, None]);
 }
 
 // spec REND-13.5: with overbright a texel's sum is shifted by 8, so 50's sum of 12800 is 50,
@@ -973,6 +997,29 @@ fn overbright_shifts_the_light_by_eight() {
     )
     .unwrap();
     assert_eq!(texel_for(&capped, &style(0, b"z"))[0], 255);
+}
+
+// spec REND-13.15: gl_overbright 0 makes the whole lightmap again shifted by 7, as
+// R_RebuildAllLightmaps does, and 1 by 8 again; the shader's scale follows
+#[test]
+fn overbright_off_makes_the_lightmap_again() {
+    let lighting = samples(&[50]);
+    let mut mesh = MapMesh::build(
+        &bsp(&MapSpec::default(), &lighting),
+        &palette(),
+        Look::QuakeSpasm,
+    )
+    .unwrap();
+    let doubled = mesh.surfaces;
+    mesh.set_surfaces(Surfaces {
+        overbright: Overbright::Plain,
+        ..doubled
+    });
+    assert_eq!(texel(&mesh, 0, 0), [100, 100, 100, 255]);
+    assert_eq!(mesh.surfaces.overbright.light_scale(), 1.0);
+    mesh.set_surfaces(doubled);
+    assert_eq!(texel(&mesh, 0, 0), [50, 50, 50, 255]);
+    assert_eq!(mesh.surfaces.overbright.light_scale(), 2.0);
 }
 
 /// A `.lit` file for `lighting`: each byte's triple `(b, 2b, 3b)`, wrapped.

@@ -112,7 +112,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 68] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 73] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -191,6 +191,14 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 68] = [
     ("host_timescale", "0"),
     // REND-13.14: QuakeSpasm's `contrast` (`Quake/gl_vidsdl.c`).
     ("contrast", "1"),
+    // REND-13.15 to REND-13.17: QuakeSpasm's `gl_fullbrights`, `gl_overbright` and
+    // `gl_overbright_models` (`Quake/gl_rmain.c`), `gl_texturemode` and `gl_texture_anisotropy`
+    // (`Quake/gl_texmgr.c`).
+    ("gl_fullbrights", "1"),
+    ("gl_overbright", "1"),
+    ("gl_overbright_models", "1"),
+    ("gl_texturemode", "GL_LINEAR_MIPMAP_LINEAR"),
+    ("gl_texture_anisotropy", "1"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
@@ -223,7 +231,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 10] = [
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 30] = [
+pub(crate) const ARCHIVED: [&str; 35] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -259,6 +267,12 @@ pub(crate) const ARCHIVED: [&str; 30] = [
     "host_maxfps",
     // REND-13.14: "`{"contrast", "1", CVAR_ARCHIVE}`".
     "contrast",
+    // REND-13.15 to REND-13.17: each "`CVAR_ARCHIVE`".
+    "gl_fullbrights",
+    "gl_overbright",
+    "gl_overbright_models",
+    "gl_texturemode",
+    "gl_texture_anisotropy",
 ];
 
 /// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s

@@ -8,7 +8,7 @@ use qc_edict::EdictNumber;
 use qc_progs::{Progs, ReadOptions};
 use qc_vm::StackEntry;
 use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, RpcError};
-use qs_render::{Camera, Degrees};
+use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
     EdictChange, EditError, HostCommand, HostState, MapPlace, SpawnParms, World, WorldError,
@@ -680,6 +680,36 @@ impl Game {
         if let Err(error) = set {
             self.fail(None, &WorldError::Progs(error.message));
         }
+    }
+
+    /// A setting's text, `Cvar_Set`, as a texture manager's callback writes it back
+    /// (REND-13.16, REND-13.17); a failure stops the game as a frame's does (BRIDGE-3.3).
+    pub(crate) fn set_setting_text(&mut self, name: &str, text: &str) {
+        let set = self.with_progs(|game, progs| {
+            if let Err(error) = game.world.cvar_set(progs, name, text) {
+                game.fail(Some(progs), &error);
+            }
+        });
+        if let Err(error) = set {
+            self.fail(None, &WorldError::Progs(error.message));
+        }
+    }
+
+    /// The surfaces the settings give in `look`, `settings` holding the texture mode in use:
+    /// what the texture managers' callbacks print is printed, and what they write back is
+    /// set (REND-13.15 to REND-13.17).
+    pub(crate) fn surfaces(&mut self, settings: &mut SurfaceSettings, look: Look) -> Surfaces {
+        let world = &self.world;
+        let (surfaces, effects) = settings.read(look, world.setting_text(TEXTURE_MODE), |name| {
+            world.setting(name)
+        });
+        for effect in effects {
+            match effect {
+                SurfaceEffect::Print(line) => self.console_line(&line),
+                SurfaceEffect::Set { name, text } => self.set_setting_text(name, text),
+            }
+        }
+        surfaces
     }
 
     /// Runs the console's buffer alone, `Cbuf_Execute`, in a host frame whose server stands

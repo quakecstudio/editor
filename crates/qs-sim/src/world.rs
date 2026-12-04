@@ -1283,6 +1283,12 @@ impl World {
         self.builtins.mock.engine().cvars.value(name)
     }
 
+    /// A setting's text, `Cvar_VariableString`: `None` for a name no one registered.
+    #[must_use]
+    pub fn setting_text(&self, name: &str) -> Option<&str> {
+        self.builtins.mock.engine().cvars.text(name)
+    }
+
     /// `Cvar_WriteVariables` (INPUT-4.1): each archived setting as "`<name> "<value>"`" and a
     /// line feed.
     #[must_use]

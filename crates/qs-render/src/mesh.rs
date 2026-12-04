@@ -27,6 +27,7 @@ use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 use crate::alias::rotate_for_entity;
 use crate::look::Look;
 use crate::styles::LightStyles;
+use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::vector;
 use crate::{AXES, CHANNEL_MAX, RGBA_BYTES};
 
@@ -404,9 +405,10 @@ pub struct MapMesh {
     pub batches: Vec<Batch>,
     /// The BSP's textures through the palette, a missing one as a 1 by 1 black image.
     pub textures: Vec<Image>,
-    /// Each texture's fullbright texels, glowing over its lit ones, when the look lights them
-    /// and the texture has any (REND-13.4); its own texels then have them black.
-    pub glows: Vec<Option<Image>>,
+    /// Each regular texture with fullbright texels split in two, its texels with them black
+    /// and its glow of them alone, drawn instead of the texture when they glow (REND-13.4,
+    /// REND-13.15).
+    pub splits: Vec<Option<[Image; 2]>>,
     /// For each sky texture, its two layers, the solid one and the alpha one (REND-2.3).
     pub skies: Vec<Option<[Image; 2]>>,
     /// Each texture's frames, `None` for one that does not animate (REND-2.1).
@@ -424,6 +426,9 @@ pub struct MapMesh {
     pub models: Vec<Placement>,
     /// The look it was built in, which the renderer draws it in (REND-13).
     pub look: Look,
+    /// How its surfaces are textured and lit, the look's until set (REND-13.15 to
+    /// REND-13.17).
+    pub surfaces: Surfaces,
 }
 
 impl MapMesh {
@@ -471,13 +476,39 @@ impl MapMesh {
             if bits == 0 && before == 0 && !face.stale(styles, &self.lightmaps.applied) {
                 continue;
             }
-            let texels = face.texels(styles, lights, bits, self.lightmaps.look);
+            let texels = face.texels(styles, lights, bits, self.lightmaps.light());
             face.blit(&texels, &mut self.lightmap.rgba);
             changes.add(face.at, face.size);
         }
         self.lightmaps.applied = *styles;
         self.lightmaps.marks = marks;
         changes.patches(&self.lightmap)
+    }
+
+    /// Textures and lights the surfaces as `surfaces` say (REND-13.15): a change to
+    /// `gl_overbright` makes the whole lightmap again for the styles last applied, as
+    /// `R_RebuildAllLightmaps` does, the dynamic lights left for the next frame to mark.
+    pub fn set_surfaces(&mut self, surfaces: Surfaces) {
+        if surfaces.overbright != self.surfaces.overbright {
+            self.lightmaps.overbright = surfaces.overbright;
+            self.lightmaps.marks.clear();
+            self.lightmap = self.lightmaps.image(&self.lightmaps.applied.clone());
+        }
+        self.surfaces = surfaces;
+    }
+
+    /// Texture `slot`'s images as `surfaces` draw it: its split when its fullbrights glow and
+    /// it has one, else the texture whole and no glow (REND-13.4, REND-13.15).
+    #[must_use]
+    pub fn texture(&self, slot: TextureIndex) -> Option<(&Image, Option<&Image>)> {
+        let split = match self.surfaces.fullbrights {
+            Fullbrights::Glow => self.splits.get(slot.get()).and_then(Option::as_ref),
+            Fullbrights::Lit => None,
+        };
+        match split {
+            Some([lit, glow]) => Some((lit, Some(glow))),
+            None => self.textures.get(slot.get()).map(|texture| (texture, None)),
+        }
     }
 }
 
@@ -553,7 +584,7 @@ pub struct MeshBuilder<'p> {
     palette: &'p Palette,
     atlas: Lightmaps,
     textures: Vec<Image>,
-    glows: Vec<Option<Image>>,
+    splits: Vec<Option<[Image; 2]>>,
     look: Look,
     skies: Vec<Option<[Image; 2]>>,
     animations: Vec<Option<Animation>>,
@@ -574,7 +605,7 @@ impl<'p> MeshBuilder<'p> {
             palette,
             atlas: Lightmaps::new(look),
             look,
-            glows: Vec::new(),
+            splits: Vec::new(),
             textures: Vec::new(),
             skies: Vec::new(),
             animations: Vec::new(),
@@ -714,29 +745,22 @@ impl<'p> MeshBuilder<'p> {
         for (slot, texture) in bsp.textures.iter().enumerate() {
             let Some(texture) = texture.as_ref() else {
                 self.textures.push(black());
-                self.glows.push(None);
+                self.splits.push(None);
                 continue;
             };
             // REND-13.4: a regular texture read through the game's palette, not the sky or a
             // liquid, nor one with a palette of its own.
             let regular =
                 surfaces.get(slot) == Some(&Surface::Lit) && extras.palette(slot).is_none();
-            let split = (self.look.fullbrights() && regular)
-                .then(|| self.palette.texture_split(texture))
-                .flatten();
-            match split {
-                Some([lit, glow]) => {
-                    self.textures.push(lit);
-                    self.glows.push(Some(glow));
-                }
-                None => {
-                    self.textures.push((palette_of(slot)).image(texture));
-                    self.glows.push(None);
-                }
-            }
+            self.textures.push((palette_of(slot)).image(texture));
+            self.splits.push(
+                regular
+                    .then(|| self.palette.texture_split(texture))
+                    .flatten(),
+            );
         }
         self.textures.push(notexture_image());
-        self.glows.push(None);
+        self.splits.push(None);
         self.skies
             .extend(bsp.textures.iter().zip(&surfaces).enumerate().map(
                 |(slot, (texture, &surface))| {
@@ -771,7 +795,7 @@ impl<'p> MeshBuilder<'p> {
             indices: Vec::new(),
             batches: Vec::new(),
             textures: self.textures,
-            glows: self.glows,
+            splits: self.splits,
             skies: self.skies,
             animations: self.animations,
             lightmap: self.atlas.image(&LightStyles::unset()),
@@ -780,6 +804,7 @@ impl<'p> MeshBuilder<'p> {
             maxs,
             models: self.models.clone(),
             look: self.look,
+            surfaces: self.look.surfaces(),
         };
         // REND-2.7: "`cl.worldmodel->haslitwater`"; `r_litwater` is the frame's (`View::water`).
         let water = self.world_water.unwrap_or(LitWater::Unlit);
@@ -1111,8 +1136,10 @@ pub struct Lightmaps {
     trees: Vec<Tree>,
     /// Each face's light bits in the image last made (REND-7.1).
     marks: Vec<u64>,
-    /// How a texel's sum is shifted, the look's (REND-13.5).
+    /// The look, whose GLQuake reads a grey sum signed (REND-5.4).
     look: Look,
+    /// How far a texel's sum is shifted (REND-13.5, REND-13.15).
+    overbright: Overbright,
 }
 
 /// The tallest atlas, the height every GPU wgpu supports.
@@ -1122,6 +1149,7 @@ impl Lightmaps {
     pub(crate) fn new(look: Look) -> Self {
         Self {
             look,
+            overbright: look.surfaces().overbright,
             faces: Vec::new(),
             cursor: [1, 0, 1],
             height: 1,
@@ -1129,6 +1157,11 @@ impl Lightmaps {
             trees: Vec::new(),
             marks: Vec::new(),
         }
+    }
+
+    /// The look and the shift a texel's sum is made with.
+    const fn light(&self) -> (Look, Overbright) {
+        (self.look, self.overbright)
     }
 
     /// `R_PushDlights`: each live light (radius not 0) pushed through every model's nodes;
@@ -1221,7 +1254,7 @@ impl Lightmaps {
         }
         for (index, face) in self.faces.iter().enumerate() {
             let bits = marks.get(index).copied().unwrap_or(0);
-            face.blit(&face.texels(styles, lights, bits, self.look), &mut rgba);
+            face.blit(&face.texels(styles, lights, bits, self.light()), &mut rgba);
         }
         Image {
             width: u32_of(ATLAS_WIDTH),
@@ -1272,7 +1305,7 @@ impl PlacedLight {
         styles: &LightStyles,
         lights: &[DynamicLight],
         bits: u64,
-        look: Look,
+        light: (Look, Overbright),
     ) -> Vec<[u8; 3]> {
         let [smax, tmax] = self.size;
         let size = smax.saturating_mul(tmax);
@@ -1288,7 +1321,7 @@ impl PlacedLight {
             self.add_dynamic_light(light, &mut sums);
         }
         sums.iter()
-            .map(|sum| sum.map(|channel| colour.texel(channel, look)))
+            .map(|sum| sum.map(|channel| colour.texel(channel, light)))
             .collect()
     }
 
@@ -1425,8 +1458,8 @@ const fn f32_of_i32(value: i32) -> f32 {
 }
 
 impl Colour {
-    /// One channel's texel from its sum in `look`.
-    fn texel(self, sum: u32, look: Look) -> u8 {
+    /// One channel's texel from its sum in `look`, shifted as `overbright` says.
+    fn texel(self, sum: u32, (look, overbright): (Look, Overbright)) -> u8 {
         match (look, self) {
             // REND-5.4: GLQuake reads the sum into a signed `t`, shifts it and caps it at
             // 255; the GL texture keeps the low byte of what is left.
@@ -1437,7 +1470,7 @@ impl Colour {
             // REND-6.2: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.5: by
             // 8 with `gl_overbright`, grey or coloured.
             (Look::GlQuake, Self::Lit) | (Look::QuakeSpasm, _) => {
-                u8::try_from(sum >> look.light_shift()).unwrap_or(u8::MAX)
+                u8::try_from(sum >> overbright.light_shift()).unwrap_or(u8::MAX)
             }
         }
     }

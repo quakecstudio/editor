@@ -43,9 +43,6 @@ const CONWIDTH_ALIGN: i32 = !7;
 /// `1.2 * lines` over that (CON-3.2).
 const QUARTERS: i32 = 3;
 const CONSOLE_ALPHA_RISE: f32 = 1.2;
-/// `R_BuildLightMap`'s shift: 8 with `gl_overbright`, 7 in GLQuake (REND-13.5, REND-5.4).
-const OVERBRIGHT_SHIFT: u32 = 8;
-const GLQUAKE_SHIFT: u32 = 7;
 /// `GLSLGamma_GammaCorrect`'s contrast, "`q_min(2.0f, q_max(1.0f, vid_contrast.value))`"
 /// (REND-13.14).
 const CONTRAST_BOUNDS: (f32, f32) = (1.0, 2.0);
@@ -213,43 +210,6 @@ impl Look {
         match self {
             Self::QuakeSpasm => 1.0,
             Self::GlQuake => GAMMA,
-        }
-    }
-
-    /// How far `R_BuildLightMap` shifts a texel's sum: 8 with `gl_overbright`, 7 in GLQuake
-    /// (REND-13.5, REND-5.4).
-    pub(crate) const fn light_shift(self) -> u32 {
-        match self {
-            Self::QuakeSpasm => OVERBRIGHT_SHIFT,
-            Self::GlQuake => GLQUAKE_SHIFT,
-        }
-    }
-
-    /// What the world's shader multiplies a lightmap texel by: `result.rgb *= 2.0` with
-    /// `gl_overbright` (REND-13.5), 1 in GLQuake.
-    pub(crate) const fn light_scale(self) -> f32 {
-        match self {
-            Self::QuakeSpasm => 2.0,
-            Self::GlQuake => 1.0,
-        }
-    }
-
-    /// Whether a world texture's or skin's fullbright texels, indices 224 to 255, glow at full
-    /// brightness (REND-13.4).
-    pub(crate) const fn fullbrights(self) -> bool {
-        match self {
-            Self::QuakeSpasm => true,
-            Self::GlQuake => false,
-        }
-    }
-
-    /// Whether mipmapped textures blend between their two nearest levels: QuakeSpasm's
-    /// `GL_LINEAR_MIPMAP_LINEAR` (REND-13.3), not GLQuake's `GL_LINEAR_MIPMAP_NEAREST`
-    /// (REND-3.3).
-    pub(crate) const fn trilinear(self) -> bool {
-        match self {
-            Self::QuakeSpasm => true,
-            Self::GlQuake => false,
         }
     }
 

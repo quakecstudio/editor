@@ -18,7 +18,7 @@ use qs_client::{
     Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
     MenuSettings, ScreenSettings,
 };
-use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play};
+use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
 
@@ -437,6 +437,8 @@ struct Headless {
     /// The local players after the first (L-86), whose clients read their slots' messages
     /// each frame, with no window to draw them in.
     seats: Vec<Seat>,
+    /// The texture mode in use and the setting's text it was read from (REND-13.16).
+    surfaces: SurfaceSettings,
 }
 
 impl Headless {
@@ -456,6 +458,7 @@ impl Headless {
             printed,
             demos,
         } = loaded;
+        let look = mesh.look;
         game.set_screen(match drawer {
             Some(_) => Screen::Offscreen,
             None => Screen::Headless,
@@ -474,6 +477,7 @@ impl Headless {
             input: Input::new(),
             demos,
             seats: Vec::new(),
+            surfaces: SurfaceSettings::new(look),
         };
         if let Some(drawer) = drawer {
             headless.give_renderer(drawer);
@@ -597,7 +601,9 @@ impl Headless {
             return;
         };
         self.play.set_instances(instances);
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
         self.bsp = bsp;
         if let Some(drawer) = drawer {
             self.give_renderer(drawer);
@@ -686,6 +692,14 @@ impl Headless {
     /// The client's frame: it reads what the server wrote, and the eye `pick` looks from is
     /// the client's view.
     fn read_messages(&mut self, frametime: f64, realtime: f64, drawer: Option<&Drawer>) {
+        // REND-13.15 to REND-13.17: the surfaces as the settings left them.
+        let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
+        if surfaces != self.mesh.surfaces {
+            self.mesh.set_surfaces(surfaces);
+            if let Some(drawer) = drawer {
+                self.give_renderer(drawer);
+            }
+        }
         // The console on the screen is the window's; with none, what it would show goes.
         self.game.take_printed();
         let seconds = frametime_f32(frametime);

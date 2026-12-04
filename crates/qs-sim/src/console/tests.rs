@@ -681,7 +681,7 @@ fn the_archived_settings_are_written() {
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
     assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
-    assert_eq!(text.lines().count(), 29);
+    assert_eq!(text.lines().count(), 34);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -733,7 +733,9 @@ fn quakespasms_screen_settings_are_registered() {
         text.ends_with(
             "scr_menuscale \"1\"\nscr_sbarscale \"1\"\nscr_sbaralpha \"1\"\n\
              scr_conwidth \"0\"\nscr_conscale \"1\"\nscr_crosshairscale \"1\"\n\
-             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\ncontrast \"1\"\n"
+             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\ncontrast \"1\"\n\
+             gl_fullbrights \"1\"\ngl_overbright \"1\"\ngl_overbright_models \"1\"\n\
+             gl_texturemode \"GL_LINEAR_MIPMAP_LINEAR\"\ngl_texture_anisotropy \"1\"\n"
         ),
         "{text}"
     );
@@ -759,6 +761,33 @@ fn the_contrast_setting_is_registered() {
     assert_eq!(run.world.setting("contrast"), Some(1.0));
     console(&mut run, "contrast 1.5\n");
     assert!(run.world.archived_settings().contains("contrast \"1.5\"\n"));
+}
+
+// spec REND-13.15: QuakeSpasm's gl_fullbrights, gl_overbright and gl_overbright_models are
+// settings, 1 by default and archived
+// spec REND-13.16: gl_texturemode is GL_LINEAR_MIPMAP_LINEAR by default and archived
+// spec REND-13.17: gl_texture_anisotropy is 1 by default and archived
+#[test]
+fn quakespasms_surface_settings_are_registered() {
+    let mut run = connected();
+    for name in [
+        "gl_fullbrights",
+        "gl_overbright",
+        "gl_overbright_models",
+        "gl_texture_anisotropy",
+    ] {
+        assert_eq!(run.world.setting(name), Some(1.0), "{name}");
+    }
+    assert_eq!(
+        run.world.setting_text("gl_texturemode"),
+        Some("GL_LINEAR_MIPMAP_LINEAR")
+    );
+    assert_eq!(run.world.setting_text("no_such_setting"), None);
+    console(&mut run, "gl_texturemode gl_nearest; gl_overbright 0\n");
+    assert_eq!(run.world.setting_text("gl_texturemode"), Some("gl_nearest"));
+    let text = run.world.archived_settings();
+    assert!(text.contains("gl_texturemode \"gl_nearest\"\n"), "{text}");
+    assert!(text.contains("gl_overbright \"0\"\n"), "{text}");
 }
 
 // spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc

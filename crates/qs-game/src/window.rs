@@ -22,7 +22,7 @@ use qs_client::{
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
-    Play, View,
+    Play, SurfaceSettings, View,
 };
 use qs_sim::ClientCommand;
 use qs_sim::input::{Button, Input, MoveSettings};
@@ -223,6 +223,7 @@ impl Viewer {
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
         let camera_origin = camera.origin;
+        let look = mesh.look;
         shell.install(
             state,
             MapRenderer::new(
@@ -270,6 +271,7 @@ impl Viewer {
             eye: camera_origin,
             last_set: [f32::NAN; 2],
             clock: HostClock::default(),
+            surfaces: SurfaceSettings::new(look),
             started: Instant::now(),
             last: Instant::now(),
             benchmark,
@@ -697,24 +699,18 @@ impl Viewer {
         for text in &printed {
             self.console.print(text, realtime);
         }
-        self.shell.install(
-            &self.state,
-            MapRenderer::new(
-                &self.state.device,
-                &self.state.queue,
-                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &mesh,
-                &play.assets(),
-            ),
-        );
         self.triangles = mesh
             .indices
             .len()
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
         self.map = map;
+        // REND-13.15: the next level's surfaces are as the settings left them.
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
         self.play = play;
+        self.install_renderer();
         self.eye = camera.origin;
         self.camera = camera;
         let old = core::mem::replace(&mut self.game, game);
@@ -741,16 +737,7 @@ impl Viewer {
         {
             tracing::warn!(%error, "models");
         }
-        self.shell.install(
-            &self.state,
-            MapRenderer::new(
-                &self.state.device,
-                &self.state.queue,
-                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &self.mesh,
-                &self.play.assets(),
-            ),
-        );
+        self.install_renderer();
     }
 
     /// The swap waiting for its BSP to be drawn (BRIDGE-4.17): the mesh made from the new build,
@@ -782,22 +769,15 @@ impl Viewer {
             return;
         };
         self.play.set_instances(instances);
-        self.shell.install(
-            &self.state,
-            MapRenderer::new(
-                &self.state.device,
-                &self.state.queue,
-                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &mesh,
-                &self.play.assets(),
-            ),
-        );
         self.triangles = mesh
             .indices
             .len()
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
+        self.install_renderer();
         self.bsp = bsp;
     }
 
@@ -1221,6 +1201,27 @@ impl Viewer {
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);
+        // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
+        // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
+        let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
+        if surfaces != self.mesh.surfaces {
+            self.mesh.set_surfaces(surfaces);
+            self.install_renderer();
+        }
+    }
+
+    /// Gives the shell a renderer of the map's mesh and the play's models.
+    fn install_renderer(&self) {
+        self.shell.install(
+            &self.state,
+            MapRenderer::new(
+                &self.state.device,
+                &self.state.queue,
+                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
+                &self.mesh,
+                &self.play.assets(),
+            ),
+        );
     }
 
     /// Runs a demo command the console met (CLIENT-10); where the keys go after it: to the
@@ -1532,6 +1533,8 @@ struct Viewer {
     last_set: [f32; 2],
     /// The host's clock (CLIENT-11).
     clock: HostClock,
+    /// The texture mode in use and the setting's text it was read from (REND-13.16).
+    surfaces: SurfaceSettings,
     started: Instant,
     last: Instant,
     /// The seconds a benchmark runs, when it is one.

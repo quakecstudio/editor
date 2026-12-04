@@ -331,8 +331,9 @@ pub struct Play {
     /// Each precached model, by the client's index.
     models: Vec<Model>,
     skins: Vec<Image>,
-    /// Each skin's fullbright texels, when the look lights them and it has any (REND-13.4).
-    skin_glows: Vec<Option<Image>>,
+    /// Each skin with fullbright texels split in two, its texels with them black and its glow
+    /// of them alone (REND-13.4, REND-13.15).
+    skin_splits: Vec<Option<[Image; 2]>>,
     frames: Vec<Image>,
     /// Each external brush model instance: its entity number and the mesh's model index.
     instances: Vec<(EntitySlot, usize)>,
@@ -355,8 +356,7 @@ pub struct Play {
     /// Whether an `.mdl` is drawn as the rerelease's MD5 model where there is one
     /// (REND-12.1).
     pub md5_models: bool,
-    /// The look a skin's fullbright texels and the view's width are drawn in, the mesh's
-    /// (REND-13); set before [`Play::load_models`].
+    /// The look the view's width and the 2D layer are drawn in, the mesh's (REND-13).
     pub look: Look,
     /// The `contrast` setting, which QuakeSpasm's look multiplies every fragment by
     /// (REND-13.14).
@@ -411,7 +411,7 @@ impl Play {
             pics,
             models: Vec::new(),
             skins: Vec::new(),
-            skin_glows: Vec::new(),
+            skin_splits: Vec::new(),
             frames: Vec::new(),
             instances: Vec::new(),
             fog: FogState::new(fog_parse_worldspawn(entities)),
@@ -451,7 +451,7 @@ impl Play {
     ) -> Result<(), PlayError> {
         self.models.clear();
         self.skins.clear();
-        self.skin_glows.clear();
+        self.skin_splits.clear();
         self.frames.clear();
         for name in names {
             let shading = Shading::of(name.as_str());
@@ -472,7 +472,7 @@ impl Play {
             } else if let Some(model) = replacement {
                 let first = self.skins.len();
                 self.skins.extend_from_slice(model.images());
-                self.skin_glows.resize(self.skins.len(), None);
+                self.skin_splits.resize(self.skins.len(), None);
                 Model::Md5(model, first)
             } else if name.ends_with(".mdl") {
                 let bytes =
@@ -480,25 +480,12 @@ impl Play {
                 let model = AliasModel::read(name, &bytes, &self.palette)?;
                 let first = self.skins.len();
                 for (image, texels) in model.images().iter().zip(model.texels()) {
-                    // REND-13.4: a skin with fullbright texels glows with them.
-                    let split = self
-                        .look
-                        .fullbrights()
-                        .then(|| {
-                            self.palette
-                                .fullbright_split(texels, (image.width, image.height))
-                        })
-                        .flatten();
-                    match split {
-                        Some([lit, glow]) => {
-                            self.skins.push(lit);
-                            self.skin_glows.push(Some(glow));
-                        }
-                        None => {
-                            self.skins.push(image.clone());
-                            self.skin_glows.push(None);
-                        }
-                    }
+                    // REND-13.4: a skin with fullbright texels glows with them when they glow.
+                    self.skins.push(image.clone());
+                    self.skin_splits.push(
+                        self.palette
+                            .fullbright_split(texels, (image.width, image.height)),
+                    );
                 }
                 Model::Alias(model, first)
             } else if name.ends_with(".spr") {
@@ -561,9 +548,10 @@ impl Play {
     pub fn assets(&self) -> Assets<'_> {
         Assets {
             skins: &self.skins,
-            skin_glows: &self.skin_glows,
+            skin_splits: &self.skin_splits,
             frames: &self.frames,
             pics: self.pics.images(),
+            conchars: self.pics.get(CONCHARS).map(|(index, _)| index),
             skybox: self.skybox.as_ref(),
         }
     }

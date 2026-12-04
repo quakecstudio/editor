@@ -703,7 +703,7 @@ fn a_model_list_read_again_replaces_the_one_before() {
     assert!(play.models.is_empty());
     play.load_models(&names, &read, &|_| None).unwrap();
     let once = play.assets();
-    let (skins, glows, frames) = (once.skins.len(), once.skin_glows.len(), once.frames.len());
+    let (skins, glows, frames) = (once.skins.len(), once.skin_splits.len(), once.frames.len());
     assert!(skins > 0 && frames > 0, "{skins} skins, {frames} frames");
     play.load_models(&names, &read, &|_| None).unwrap();
     let again = play.assets();
@@ -711,14 +711,14 @@ fn a_model_list_read_again_replaces_the_one_before() {
     assert_eq!(
         (
             again.skins.len(),
-            again.skin_glows.len(),
+            again.skin_splits.len(),
             again.frames.len()
         ),
         (skins, glows, frames)
     );
     play.load_models(&[], &read, &|_| None).unwrap();
     let none = play.assets();
-    assert!(none.skins.is_empty() && none.skin_glows.is_empty() && none.frames.is_empty());
+    assert!(none.skins.is_empty() && none.skin_splits.is_empty() && none.frames.is_empty());
 }
 
 // spec REND-12.1: with MD5 models on, an `.mdl` is drawn as `<stem>.md5mesh` when it is

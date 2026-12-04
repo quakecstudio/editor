@@ -16,16 +16,21 @@ use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use crate::alias::AliasVertex;
 use crate::look::Look;
 use crate::mesh::{
-    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, frame,
-    mip_levels,
+    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
+    frame, mip_levels,
 };
 use crate::particles::{ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
+use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
+/// The skybox's sampler, `@binding(4)`, filtered as the texture mode says (REND-13.18).
+const SKYBOX_SAMPLER_BINDING: u32 = 4;
+/// A sampler's most level of detail with no mip levels to take, the first alone.
+const FIRST_LEVEL_ONLY: f32 = 0.0;
 /// The sky uniform with no skybox: its flag, width and height 0, and its pad (REND-8.2).
 const NO_SKYBOX: [f32; 4] = [0.0; 4];
 /// The console's height over its width, 4:3, when no screen size is given.
@@ -83,7 +88,8 @@ pub struct MapRenderer {
     skins: Vec<BindGroup>,
     /// What the world's shader multiplies a lightmap texel by (REND-13.5).
     light_scale: f32,
-    /// The skins' layout and sampler, and the glow of a skin with none (REND-13.4).
+    /// The skins' layout and sampler, as the look filters a skin (REND-13.18), and the glow of
+    /// a skin with none (REND-13.4).
     skin_binding: (BindGroupLayout, Sampler, wgpu::TextureView),
     /// What each player skin slot holds, `None` while it is the white placeholder.
     player_keys: [Option<SkinKey>; PLAYER_SKINS],
@@ -475,14 +481,17 @@ pub struct FlatFrame {
 pub struct Assets<'a> {
     /// Every alias model's skin images (REND-4.3).
     pub skins: &'a [Image],
-    /// Each skin's glow, its fullbright texels, in the order of [`Assets::skins`]; a skin
-    /// past its end or with `None` has none (REND-13.4).
-    pub skin_glows: &'a [Option<Image>],
+    /// Each skin with fullbright texels split in two, its texels with them black and its glow
+    /// of them alone, in the order of [`Assets::skins`], drawn when they glow; a skin past its
+    /// end or with `None` has none (REND-13.4, REND-13.15).
+    pub skin_splits: &'a [Option<[Image; 2]>],
     /// Every sprite's frame images (REND-11.2).
     pub frames: &'a [Image],
     /// The 2D pictures: `gfx.wad`'s, the `gfx/*.lmp` files and the console characters
     /// (HUD-1 to HUD-3).
     pub pics: &'a [Image],
+    /// Which of [`Assets::pics`] is `conchars`, filtered as the look filters it (REND-13.18).
+    pub conchars: Option<usize>,
     /// The map's skybox, drawn where the sky faces are; `None` for the scrolling layers
     /// (REND-8.2).
     pub skybox: Option<&'a Skybox>,
@@ -578,6 +587,7 @@ impl MapRenderer {
                     },
                     count: None,
                 },
+                sampler_entry(SKYBOX_SAMPLER_BINDING),
             ],
         });
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -755,9 +765,17 @@ impl MapRenderer {
             contents: &index_bytes,
             usage: wgpu::BufferUsages::INDEX,
         });
-        // Textures keep Quake's sharp texels; the lightmap is smoothed, as GLQuake draws it.
-        let mipmapped = device.create_sampler(&mesh.look.world_sampler());
-        let linear_repeat = sampler(device, wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat);
+        // REND-13.18: each kind of texture filtered as the look's texture manager filters it,
+        // in the texture mode; the lightmap is smoothed, as both draw it.
+        let (look, surfaces) = (mesh.look, mesh.surfaces);
+        let filtered = |kind: Filtered, address: wgpu::AddressMode| {
+            device.create_sampler(&surfaces.sampler(look, kind, address))
+        };
+        let mipmapped = filtered(Filtered::Mipmapped, wgpu::AddressMode::Repeat);
+        let skin_sampler = filtered(Filtered::skin(look), wgpu::AddressMode::Repeat);
+        let sky_sampler = filtered(Filtered::Sky, wgpu::AddressMode::Repeat);
+        let plain_sampler = filtered(Filtered::Plain, wgpu::AddressMode::ClampToEdge);
+        let characters = filtered(Filtered::Characters, wgpu::AddressMode::ClampToEdge);
         let linear = sampler(
             device,
             wgpu::FilterMode::Linear,
@@ -807,6 +825,10 @@ impl MapRenderer {
                         binding: SKYBOX_BINDING,
                         resource: wgpu::BindingResource::TextureView(&skybox),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: SKYBOX_SAMPLER_BINDING,
+                        resource: wgpu::BindingResource::Sampler(&plain_sampler),
+                    },
                 ],
             });
             EyeBuffers {
@@ -848,22 +870,27 @@ impl MapRenderer {
             rgba: vec![0, 0, 0, 255],
         })
         .upload(device, queue);
-        // REND-4.3: a skin is mipmapped and filtered as a world texture is.
+        // REND-4.3: a skin is mipmapped, and filtered as the look filters one (REND-13.18);
+        // REND-13.4: its split drawn when its fullbrights glow.
         let mut skins: Vec<BindGroup> = assets
             .skins
             .iter()
             .enumerate()
             .map(|(n, image)| {
+                let split = match surfaces.fullbrights {
+                    Fullbrights::Glow => assets.skin_splits.get(n).and_then(Option::as_ref),
+                    Fullbrights::Lit => None,
+                };
+                let (image, glow) = match split {
+                    Some([lit, glow]) => (lit, Some(glow)),
+                    None => (image, None),
+                };
                 let texture = upload_levels(device, queue, &mip_levels(image));
-                let glow = assets
-                    .skin_glows
-                    .get(n)
-                    .and_then(Option::as_ref)
-                    .map_or_else(
-                        || black.clone(),
-                        |glow| upload_levels(device, queue, &mip_levels(glow)),
-                    );
-                bind(&texture, &mipmapped, &glow)
+                let glow = glow.map_or_else(
+                    || black.clone(),
+                    |glow| upload_levels(device, queue, &mip_levels(glow)),
+                );
+                bind(&texture, &skin_sampler, &glow)
             })
             .collect();
         // REND-4.13: each player skin starts white, until its slot's colours set it.
@@ -874,17 +901,31 @@ impl MapRenderer {
         };
         for _ in 0..PLAYER_SKINS {
             let texture = upload_levels(device, queue, &mip_levels(&blank));
-            skins.push(bind(&texture, &mipmapped, &black));
+            skins.push(bind(&texture, &skin_sampler, &black));
         }
-        // A sprite frame and a picture keep their transparent texels: no mipmaps, filtered
-        // linearly as `GL_LoadTexture (..., alpha)` filters them.
-        let plain = |image: &Image| {
+        // A sprite frame and a picture keep their transparent texels: no mipmaps, filtered as
+        // the texture mode magnifies (REND-13.18); `conchars` as the look filters it.
+        let unmipped = |image: &Image, filter: &wgpu::Sampler| {
             let texture = image.upload(device, queue);
-            bind(&texture, &linear, &texture)
+            bind(&texture, filter, &texture)
         };
+        let plain = |image: &Image| unmipped(image, &plain_sampler);
         let frames = assets.frames.iter().map(plain).collect();
-        let pics = assets.pics.iter().map(plain).collect();
-        let particle_texture = plain(&particle_texture());
+        let pics = assets
+            .pics
+            .iter()
+            .enumerate()
+            .map(|(index, image)| {
+                let filter = if assets.conchars == Some(index) {
+                    &characters
+                } else {
+                    &plain_sampler
+                };
+                unmipped(image, filter)
+            })
+            .collect();
+        // The particles' texture is `TEXPREF_LINEAR` in QuakeSpasm, linear in GLQuake.
+        let particle_texture = unmipped(&particle_texture(), &linear);
         let white = plain(&Image {
             width: 1,
             height: 1,
@@ -896,19 +937,20 @@ impl MapRenderer {
             .enumerate()
             .map(|(slot, image)| {
                 let sky = mesh.skies.get(slot).and_then(Option::as_ref);
-                // A sky's two layers, each repeating on its own, filtered linearly as GLQuake
-                // filters them (`R_InitSky`); any other texture is its own second binding.
-                let (texture, second, filter) = match sky {
-                    Some([solid, alpha]) => (
+                // A sky's two layers, each repeating on its own, filtered as the look filters
+                // them (REND-13.18); any other texture is its own second binding.
+                let (texture, second, filter) = match (sky, mesh.texture(TextureIndex::new(slot))) {
+                    (Some([solid, alpha]), _) => (
                         solid.upload(device, queue),
                         alpha.upload(device, queue),
-                        &linear_repeat,
+                        &sky_sampler,
                     ),
                     // REND-13.4: a texture's glow is its second binding, black when it has
                     // none, filtered and mipmapped as the texture is.
-                    None => {
+                    (None, drawn) => {
+                        let (image, glow) = drawn.unwrap_or((image, None));
                         let texture = upload_levels(device, queue, &mip_levels(image));
-                        let glow = mesh.glows.get(slot).and_then(Option::as_ref).map_or_else(
+                        let glow = glow.map_or_else(
                             || black.clone(),
                             |glow| upload_levels(device, queue, &mip_levels(glow)),
                         );
@@ -932,8 +974,8 @@ impl MapRenderer {
             alias_alpha_pipeline,
             lit_alpha_pipeline,
             skins,
-            light_scale: mesh.look.light_scale(),
-            skin_binding: (texture_layout.clone(), mipmapped, black),
+            light_scale: surfaces.overbright.light_scale(),
+            skin_binding: (texture_layout.clone(), skin_sampler, black),
             player_keys: [None; PLAYER_SKINS],
             alias: Grown::new("qs-render alias vertices", ALIAS_VERTEX_BYTES),
             alias_draws: Vec::new(),
@@ -1460,23 +1502,77 @@ impl Pass {
     }
 }
 
-impl Look {
-    /// REND-3.3: world textures are filtered `GL_LINEAR_MIPMAP_NEAREST` when smaller and
-    /// `GL_LINEAR` when larger, and repeat.
-    fn world_sampler(self) -> wgpu::SamplerDescriptor<'static> {
+/// Which of the texture managers' kinds a texture is, which says how each look filters it
+/// (REND-13.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filtered {
+    /// `TEXPREF_MIPMAP`, a mipmapped texture: the world's, and GLQuake's skins (REND-4.3).
+    Mipmapped,
+    /// Neither mipmapped nor fixed: QuakeSpasm's skins, pictures, sprites and skybox, and
+    /// GLQuake's pictures and sprites.
+    Plain,
+    /// The sky's two layers: QuakeSpasm's flagless, GLQuake's "`GL_LINEAR`" (`R_InitSky`).
+    Sky,
+    /// `conchars`: QuakeSpasm's "`TEXPREF_NEAREST`", GLQuake's as any picture.
+    Characters,
+}
+
+impl Filtered {
+    /// How `look` filters an alias model's skin: QuakeSpasm loads it "`TEXPREF_PAD`", not
+    /// mipmapped; GLQuake mipmaps it (REND-4.3, REND-13.18).
+    const fn skin(look: Look) -> Self {
+        match look {
+            Look::QuakeSpasm => Self::Plain,
+            Look::GlQuake => Self::Mipmapped,
+        }
+    }
+}
+
+impl Surfaces {
+    /// The sampler of a `kind` texture in `look`, its coordinates addressed by `address`
+    /// (REND-13.16 to REND-13.18): a mipmapped one in the texture mode, with the anisotropy
+    /// when every filter is linear; a plain one magnified and minified by the mode's
+    /// magnification filter, as `TexMgr_SetFilterModes` and `GL_Upload32` set it; the sky's
+    /// and the characters' as the look fixes them.
+    fn sampler(
+        self,
+        look: Look,
+        kind: Filtered,
+        address: wgpu::AddressMode,
+    ) -> wgpu::SamplerDescriptor<'static> {
+        use wgpu::{FilterMode, MipmapFilterMode};
+        let mag = self.mode.magnify();
+        let (mag, min, mip) = match (look, kind) {
+            (_, Filtered::Mipmapped) => {
+                let (min, mip) = self.mode.minify();
+                (mag, min, mip)
+            }
+            (_, Filtered::Plain)
+            | (Look::QuakeSpasm, Filtered::Sky)
+            | (Look::GlQuake, Filtered::Characters) => (mag, mag, None),
+            (Look::GlQuake, Filtered::Sky) => (FilterMode::Linear, FilterMode::Linear, None),
+            (Look::QuakeSpasm, Filtered::Characters) => {
+                (FilterMode::Nearest, FilterMode::Nearest, None)
+            }
+        };
+        // wgpu takes an anisotropy only with every filter linear; GL takes it with any.
+        let anisotropy = match (mag, min, mip) {
+            (FilterMode::Linear, FilterMode::Linear, Some(MipmapFilterMode::Linear)) => {
+                self.anisotropy.clamp()
+            }
+            _ => 1,
+        };
+        let defaults = wgpu::SamplerDescriptor::default();
         wgpu::SamplerDescriptor {
-            label: Some("qs-render world texture"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            // REND-3.3: GLQuake's nearest level; REND-13.3: QuakeSpasm's blend of the two nearest.
-            mipmap_filter: if self.trilinear() {
-                wgpu::MipmapFilterMode::Linear
-            } else {
-                wgpu::MipmapFilterMode::Nearest
-            },
-            ..wgpu::SamplerDescriptor::default()
+            label: Some("qs-render texture"),
+            address_mode_u: address,
+            address_mode_v: address,
+            mag_filter: mag,
+            min_filter: min,
+            mipmap_filter: mip.unwrap_or(MipmapFilterMode::Nearest),
+            lod_max_clamp: mip.map_or(FIRST_LEVEL_ONLY, |_| defaults.lod_max_clamp),
+            anisotropy_clamp: anisotropy,
+            ..defaults
         }
     }
 }
@@ -1948,8 +2044,8 @@ mod tests {
     use qs_bsp::{SURF_DRAWSKY, SURF_DRAWTURB};
 
     use super::{
-        ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, FlatBlend, FlatDraw,
-        FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
+        ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, Filtered, FlatBlend,
+        FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
         ModelPlacement, Pass, Rows, SecondView, SpriteDraw, SpriteFrame, View, ZFIX_BIAS,
         alias_bytes, depth_stencil, grown, model_bytes,
     };
@@ -1962,6 +2058,7 @@ mod tests {
     use crate::picture::tests::{TgaSpec, solid, tga};
     use crate::skybox::Skybox;
     use crate::sprite::SpriteVertex;
+    use crate::surfaces::{Anisotropy, AnisotropyChange, Surfaces, TextureMode};
     use crate::{LightStyles, MapMesh, StyleLerp};
     use egui_wgpu::CallbackTrait as _;
 
@@ -2693,7 +2790,8 @@ mod tests {
         }];
         let assets = Assets {
             skins: &skin,
-            skin_glows: &[],
+            skin_splits: &[],
+            conchars: None,
             ..Assets::default()
         };
         // A triangle 10 below the face, behind it from the eye.
@@ -3047,38 +3145,151 @@ mod tests {
         ));
     }
 
-    // spec REND-13.3: in QuakeSpasm's look world textures blend their two nearest mip levels
-    #[test]
-    fn quakespasm_s_world_textures_filter_trilinearly() {
-        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
-        let world = Look::QuakeSpasm.world_sampler();
-        assert_eq!(
-            (world.min_filter, world.mag_filter, world.mipmap_filter),
-            (
-                FilterMode::Linear,
-                FilterMode::Linear,
-                MipmapFilterMode::Linear
-            )
-        );
+    /// The anisotropy `value` gives, 1 when it is written back instead, which the filters'
+    /// tests then see.
+    fn taken(value: f32) -> Anisotropy {
+        match Anisotropy::change(value) {
+            AnisotropyChange::Take(anisotropy) => anisotropy,
+            AnisotropyChange::Write(_) => Anisotropy::default(),
+        }
     }
 
-    // spec REND-3.3: world textures are linear within the nearest mip level, repeating
+    /// The (mag, min, mip) filters, the most level and the anisotropy of `kind` in `look` with
+    /// `surfaces`.
+    fn filters(
+        surfaces: Surfaces,
+        look: Look,
+        kind: Filtered,
+    ) -> (
+        (wgpu::FilterMode, wgpu::FilterMode, wgpu::MipmapFilterMode),
+        f32,
+        u16,
+    ) {
+        let d = surfaces.sampler(look, kind, wgpu::AddressMode::Repeat);
+        (
+            (d.mag_filter, d.min_filter, d.mipmap_filter),
+            d.lod_max_clamp,
+            d.anisotropy_clamp,
+        )
+    }
+
+    // spec REND-13.16: QuakeSpasm's world textures blend their two nearest mip levels, linear in
+    // each, and take the anisotropy
+    // spec REND-3.3: GLQuake's are linear within the nearest mip level, repeating
     #[test]
-    fn world_textures_filter_as_gl_linear_mipmap_nearest() {
+    fn world_textures_filter_in_the_looks_mode() {
         use egui_wgpu::wgpu::{AddressMode, FilterMode, MipmapFilterMode};
-        let world = Look::GlQuake.world_sampler();
+        let four = taken(4.0);
+        let quakespasm = Surfaces {
+            anisotropy: four,
+            ..Look::QuakeSpasm.surfaces()
+        };
         assert_eq!(
-            (world.min_filter, world.mag_filter, world.mipmap_filter),
+            filters(quakespasm, Look::QuakeSpasm, Filtered::Mipmapped),
             (
-                FilterMode::Linear,
-                FilterMode::Linear,
-                MipmapFilterMode::Nearest
+                (
+                    FilterMode::Linear,
+                    FilterMode::Linear,
+                    MipmapFilterMode::Linear
+                ),
+                32.0,
+                4
             )
         );
+        let glquake = Look::GlQuake.surfaces();
+        assert_eq!(
+            filters(glquake, Look::GlQuake, Filtered::Mipmapped),
+            (
+                (
+                    FilterMode::Linear,
+                    FilterMode::Linear,
+                    MipmapFilterMode::Nearest
+                ),
+                32.0,
+                1
+            )
+        );
+        let world = glquake.sampler(Look::GlQuake, Filtered::Mipmapped, AddressMode::Repeat);
         assert_eq!(
             (world.address_mode_u, world.address_mode_v),
             (AddressMode::Repeat, AddressMode::Repeat)
         );
+    }
+
+    // spec REND-13.16: each mode's filters: GL_NEAREST takes the first level alone, nearest;
+    // GL_NEAREST_MIPMAP_LINEAR magnifies nearest and blends the levels; the anisotropy is
+    // dropped unless every filter is linear
+    #[test]
+    fn each_texture_mode_sets_its_filters() {
+        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
+        let at = |mode| Surfaces {
+            mode,
+            anisotropy: taken(8.0),
+            ..Surfaces::default()
+        };
+        let world = |mode| filters(at(mode), Look::QuakeSpasm, Filtered::Mipmapped);
+        let (n, l) = (FilterMode::Nearest, FilterMode::Linear);
+        let (mn, ml) = (MipmapFilterMode::Nearest, MipmapFilterMode::Linear);
+        assert_eq!(world(TextureMode::Nearest), ((n, n, mn), 0.0, 1));
+        assert_eq!(
+            world(TextureMode::NearestMipmapNearest),
+            ((n, n, mn), 32.0, 1)
+        );
+        assert_eq!(
+            world(TextureMode::NearestMipmapLinear),
+            ((n, n, ml), 32.0, 1)
+        );
+        assert_eq!(world(TextureMode::Linear), ((l, l, mn), 0.0, 1));
+        assert_eq!(
+            world(TextureMode::LinearMipmapNearest),
+            ((l, l, mn), 32.0, 1)
+        );
+        assert_eq!(
+            world(TextureMode::LinearMipmapLinear),
+            ((l, l, ml), 32.0, 8)
+        );
+    }
+
+    // spec REND-13.18: a plain texture is magnified and minified by the mode's magnification
+    // filter with no mip levels in both looks; QuakeSpasm's skins are plain and its sky
+    // follows the mode, where GLQuake mipmaps its skins and keeps its sky linear; QuakeSpasm's
+    // characters are nearest, GLQuake's plain
+    #[test]
+    fn each_kind_of_texture_filters_as_its_look_says() {
+        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
+        let (n, l, mn) = (
+            FilterMode::Nearest,
+            FilterMode::Linear,
+            MipmapFilterMode::Nearest,
+        );
+        let nearest = Surfaces {
+            mode: TextureMode::NearestMipmapLinear,
+            ..Surfaces::default()
+        };
+        for look in [Look::QuakeSpasm, Look::GlQuake] {
+            assert_eq!(
+                filters(nearest, look, Filtered::Plain),
+                ((n, n, mn), 0.0, 1)
+            );
+        }
+        assert_eq!(
+            filters(nearest, Look::QuakeSpasm, Filtered::Sky),
+            ((n, n, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(nearest, Look::GlQuake, Filtered::Sky),
+            ((l, l, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(Surfaces::default(), Look::QuakeSpasm, Filtered::Characters),
+            ((n, n, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(Surfaces::default(), Look::GlQuake, Filtered::Characters),
+            ((l, l, mn), 0.0, 1)
+        );
+        assert_eq!(Filtered::skin(Look::QuakeSpasm), Filtered::Plain);
+        assert_eq!(Filtered::skin(Look::GlQuake), Filtered::Mipmapped);
     }
 
     // Every number in the shader's code is a named constant: none is written after the

@@ -132,6 +132,8 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(2) var lightmap_sampler: sampler;
 // The skybox's faces in `suf`'s order: rt, bk, lf, ft, up, dn (REND-8.2).
 @group(0) @binding(3) var skybox: texture_2d_array<f32>;
+// The skybox's filter, the texture mode's magnification (REND-13.18).
+@group(0) @binding(4) var skybox_sampler: sampler;
 @group(1) @binding(0) var surface: texture_2d<f32>;
 @group(1) @binding(1) var surface_sampler: sampler;
 // The sky's alpha layer; for any other surface or skin, its glow, black when it has none
@@ -285,7 +287,7 @@ fn box_texel(v: vec3<f32>) -> vec3<f32> {
     let unit = (st + SKY_ST_OFFSET) * SKY_ST_SCALE;
     let inset = unit * (size - SKY_TEXEL) / size + SKY_TEXEL_CENTRE / size;
     let uv = vec2<f32>(inset.x, SKY_T_FLIP - inset.y);
-    return textureSampleLevel(skybox, lightmap_sampler, uv, layer, SKY_LEVEL).rgb;
+    return textureSampleLevel(skybox, skybox_sampler, uv, layer, SKY_LEVEL).rgb;
 }
 
 // One sky layer's coordinates, `(speedscale + dir) / 128`, the scroll kept within 128 texels.

@@ -38,6 +38,7 @@ mod play;
 mod skybox;
 mod sprite;
 mod styles;
+mod surfaces;
 mod vector;
 
 pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading};
@@ -63,3 +64,7 @@ pub use play::{FogState, Pics, Play, PlayError};
 pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 pub use styles::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};
+pub use surfaces::{
+    ANISOTROPY, Anisotropy, AnisotropyChange, Fullbrights, ModeChange, Overbright, SurfaceEffect,
+    SurfaceSettings, Surfaces, TEXTURE_MODE, TEXTURE_MODE_DEFAULT, TextureMode,
+};

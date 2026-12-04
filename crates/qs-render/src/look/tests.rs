@@ -24,26 +24,47 @@ fn each_look_has_its_gamma() {
 }
 
 // spec REND-13.5: overbright shifts by 8 and doubles the light; GLQuake shifts by 7
+// spec REND-13.4, REND-13.16: QuakeSpasm filters between mip levels and lights fullbrights
 #[test]
-fn overbright_halves_the_lightmap_and_doubles_it_back() {
+fn each_look_ships_its_surfaces() {
+    use crate::surfaces::{Fullbrights, Overbright, Surfaces, TextureMode};
+    let quakespasm = Look::QuakeSpasm.surfaces();
+    assert_eq!(quakespasm, Surfaces::default());
     assert_eq!(
         (
-            Look::QuakeSpasm.light_shift(),
-            Look::QuakeSpasm.light_scale()
+            quakespasm.fullbrights,
+            quakespasm.overbright,
+            quakespasm.mode
+        ),
+        (
+            Fullbrights::Glow,
+            Overbright::Doubled,
+            TextureMode::LinearMipmapLinear
+        )
+    );
+    assert_eq!(
+        (
+            quakespasm.overbright.light_shift(),
+            quakespasm.overbright.light_scale()
         ),
         (8, 2.0)
     );
+    let glquake = Look::GlQuake.surfaces();
     assert_eq!(
-        (Look::GlQuake.light_shift(), Look::GlQuake.light_scale()),
+        (glquake.fullbrights, glquake.overbright, glquake.mode),
+        (
+            Fullbrights::Lit,
+            Overbright::Plain,
+            TextureMode::LinearMipmapNearest
+        )
+    );
+    assert_eq!(
+        (
+            glquake.overbright.light_shift(),
+            glquake.overbright.light_scale()
+        ),
         (7, 1.0)
     );
-}
-
-// spec REND-13.3, REND-13.4: QuakeSpasm filters between mip levels and lights fullbrights
-#[test]
-fn quakespasm_filters_trilinearly_and_glows() {
-    assert!(Look::QuakeSpasm.trilinear() && Look::QuakeSpasm.fullbrights());
-    assert!(!Look::GlQuake.trilinear() && !Look::GlQuake.fullbrights());
 }
 
 // spec REND-13.6: AdaptFovx keeps a 4:3 image's height: 90 across at 4:3, about 100.39 at
