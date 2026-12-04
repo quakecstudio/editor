@@ -36,6 +36,7 @@ use crate::seats::{Loopback, Seat};
 use crate::settings::{DrawingSettings, HostSettings};
 use crate::view_script::{Step, ViewScript};
 use crate::window::{CONWIDTH, FRAME, frametime_f32, screen_height};
+use qs_client::DemoFrameError;
 
 /// The bytes of an RGBA pixel.
 const RGBA_BYTES: usize = 4;
@@ -477,6 +478,7 @@ impl Headless {
         if drift.start {
             self.client.start_pitch_drift();
         }
+        self.client.set_move(cmd);
         Loopback::FIRST.send(self.game.world_mut(), cmd);
     }
 
@@ -650,16 +652,29 @@ impl Headless {
     fn read_messages(&mut self, frametime: f64, realtime: f64, drawer: Option<&Drawer>) {
         // The console on the screen is the window's; with none, what it would show goes.
         self.game.take_printed();
-        let packets = Loopback::FIRST.receive(self.game.world_mut());
         let seconds = frametime_f32(frametime);
-        // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
-        // played is read in their place.
-        match self.demos.frame(
-            &mut self.client,
-            (seconds, realtime, &packets),
-            (&mut self.describer, &mut self.rand),
-            &mut self.game,
-        ) {
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        let read = if self.client.quake_world_state().is_some() {
+            Loopback::FIRST
+                .exchange(
+                    self.game.world_mut(),
+                    &mut self.client,
+                    frametime,
+                    (&mut self.describer, &mut self.rand),
+                )
+                .map_err(DemoFrameError::Parse)
+        } else {
+            let packets = Loopback::FIRST.receive(self.game.world_mut());
+            // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
+            // played is read in their place.
+            self.demos.frame(
+                &mut self.client,
+                (seconds, realtime, &packets),
+                (&mut self.describer, &mut self.rand),
+                &mut self.game,
+            )
+        };
+        match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
                 // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
@@ -667,7 +682,10 @@ impl Headless {
                     .iter()
                     .any(|event| matches!(event, Event::NewMap { .. }))
                 {
-                    if let Err(error) = self.describer.load_models(&mut self.play, &self.client) {
+                    if let Err(error) =
+                        self.describer
+                            .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
+                    {
                         tracing::warn!(%error, "models");
                     }
                     if let Some(drawer) = drawer {
@@ -684,7 +702,7 @@ impl Headless {
         for seat in &mut self.seats {
             if let Err(error) = seat.read(
                 self.game.world_mut(),
-                seconds,
+                (seconds, frametime),
                 (&mut self.describer, &mut self.rand),
             ) {
                 tracing::warn!(%error, player = seat.player().number, "client");

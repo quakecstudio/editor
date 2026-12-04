@@ -8,7 +8,7 @@
     reason = "test code: a failed read or index is a failed test; the bytes are 0 to 255"
 )]
 
-use super::{ClientMove, ClientReader, MoveMessage, block_sequence_crc_byte};
+use super::{ClientMove, ClientReader, MoveMessage, NO_LOSS, block_sequence_crc_byte};
 use crate::pmove::MoveCmd;
 
 /// `b[i] = (byte)(i*7+1)`, the bytes the vectors were taken over.
@@ -58,7 +58,7 @@ fn a_command_writes_what_differs_from_the_one_before() {
         msec: 13,
         ..MoveCmd::default()
     };
-    let message = MoveMessage::write([MoveCmd::default(), still, walking()], 7);
+    let message = MoveMessage::write([MoveCmd::default(), still, walking()], 7, NO_LOSS);
     let bytes = &message.0;
     assert_eq!(bytes[0], 3, "clc_move");
     assert_eq!(bytes[2], 0, "no loss");
@@ -86,7 +86,7 @@ fn the_server_reads_the_commands_and_the_same_check() {
         moves: [100, 0, 0],
         ..MoveCmd::default()
     };
-    let message = MoveMessage::write([first, first, walking()], 41);
+    let message = MoveMessage::write([first, first, walking()], 41, NO_LOSS);
     let read = message.read(41).unwrap();
     // 270 degrees arrives as -90, past a short's top.
     let arrived = MoveCmd {
@@ -108,7 +108,11 @@ fn the_server_reads_the_commands_and_the_same_check() {
 // differs from the one sent
 #[test]
 fn a_changed_message_or_sequence_fails_the_check() {
-    let message = MoveMessage::write([MoveCmd::default(), MoveCmd::default(), walking()], 41);
+    let message = MoveMessage::write(
+        [MoveCmd::default(), MoveCmd::default(), walking()],
+        41,
+        NO_LOSS,
+    );
     let read = message.read(42).unwrap();
     assert_ne!(read.calculated, read.checksum);
     let mut changed = message;
@@ -122,7 +126,11 @@ fn a_changed_message_or_sequence_fails_the_check() {
 // so every bit of a command is set, and its check byte covers only the bytes there were
 #[test]
 fn a_message_cut_short_reads_minus_one_past_its_end() {
-    let message = MoveMessage::write([MoveCmd::default(), MoveCmd::default(), walking()], 1);
+    let message = MoveMessage::write(
+        [MoveCmd::default(), MoveCmd::default(), walking()],
+        1,
+        NO_LOSS,
+    );
     let cut = MoveMessage(message.0[..3].to_vec());
     let read = cut.read(1).unwrap();
     let minus_one = MoveCmd {

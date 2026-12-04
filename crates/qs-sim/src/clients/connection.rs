@@ -18,12 +18,14 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
-pub(crate) use self::netchan::{MAX_MSGLEN, Msg, Netchan, OnOverflow, Side, SizeBuf, SizeError};
+pub(crate) use self::netchan::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
+pub use self::netchan::{Netchan, Side};
 
 mod netchan;
 
-/// The modelled client's `cls.qport`, which the server reads and keeps no use of (QW-12.3).
-const MODELLED_QPORT: i32 = 0;
+/// A local client's `cls.qport`, the modelled one's and the preview host's, which the server
+/// reads and keeps no use of (QW-12.3).
+pub const LOCAL_QPORT: i32 = 0;
 /// `UPDATE_BACKUP`, the frames a client keeps, indexed by sequence `& UPDATE_MASK`.
 pub(crate) const UPDATE_BACKUP: usize = 64;
 /// `UPDATE_MASK`.
@@ -76,7 +78,7 @@ impl Connection {
     pub(crate) fn connect() -> Self {
         Self::InUse {
             phase: Phase::Connected,
-            link: Box::new(Link::setup(MODELLED_QPORT)),
+            link: Box::new(Link::setup(LOCAL_QPORT)),
         }
     }
 
@@ -204,6 +206,22 @@ pub(crate) struct Link {
     /// The client's `cmds`, its command of each of its last sequences, indexed by sequence `&
     /// UPDATE_MASK` (QW-11.5).
     client_cmds: [MoveCmd; UPDATE_BACKUP],
+    /// Whose packets the link carries.
+    pub(crate) driver: Driver,
+}
+
+/// Who sends a link's client packets (QW-14.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Driver {
+    /// The world's own client, [`Link::client`], which plays the oracle's (QW-11.1, QW-13.1):
+    /// the differential's routes and the bots the host drives.
+    Modelled,
+    /// A client outside the world, the preview host's own: the packets it sent, which the next
+    /// frame reads, oldest first; the packets it is sent go to it as they are.
+    Outside {
+        /// The packets not yet read.
+        packets: Vec<Vec<u8>>,
+    },
 }
 
 impl Link {
@@ -223,6 +241,7 @@ impl Link {
             localtime: 0.0,
             delta_sequence: None,
             client_cmds: [MoveCmd::default(); UPDATE_BACKUP],
+            driver: Driver::Modelled,
         }
     }
 

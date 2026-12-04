@@ -197,7 +197,7 @@ fn the_local_players_are_one_to_four() {
     assert!(room.check_players(room.maxplayers()).is_ok());
 }
 
-// spec QW-14.1: with `--definition quakeworld` and no `-listen` the server has QuakeWorld's 8
+// spec QW-14.9: with `--definition quakeworld` and no `-listen` the server has QuakeWorld's 8
 // slots, and `-listen` still chooses them
 // spec QW-1.1: `--definition quakeworld` plays QuakeWorld's game definition
 #[test]

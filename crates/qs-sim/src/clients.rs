@@ -18,7 +18,7 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
-pub(crate) use self::connection::{Connection, Link, NO_PING, Phase};
+pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::{PARM0, SimCall};
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
@@ -219,7 +219,7 @@ pub(crate) struct QuakeFlags {
 /// Whether a QuakeWorld client plays or watches, `client_t`'s `spectator`, fixed when it
 /// connects (QW-9.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     /// A player.
     #[default]
     Player,

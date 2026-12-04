@@ -562,7 +562,7 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
-        // QW-14.1: a QuakeWorld client records no Quake demo.
+        // QW-14.9: a QuakeWorld client records no Quake demo.
         if self.quake_world.is_some() {
             return self.frame(frametime, packets, models, rand);
         }

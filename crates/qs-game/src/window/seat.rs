@@ -87,16 +87,17 @@ impl SeatView {
         &self.seat
     }
 
-    /// Its client's frame of `frametime` seconds, what the server printed to it put on its
-    /// notify lines at `realtime`.
+    /// Its client's frame of `frametime` seconds, or for a QuakeWorld client of the host's
+    /// `seconds` (QW-14.9), what the server printed to it put on its notify lines at
+    /// `realtime`.
     pub(super) fn read(
         &mut self,
         game: &mut Game,
-        frametime: f32,
+        times: (f32, f64),
         readers: (&mut dyn Models, &mut dyn Random),
         realtime: f64,
     ) {
-        match self.seat.read(game.world_mut(), frametime, readers) {
+        match self.seat.read(game.world_mut(), times, readers) {
             Ok(events) => {
                 for event in events {
                     if let Event::Print(text) = event {
@@ -299,6 +300,7 @@ impl SeatView {
         if drift.start {
             client.start_pitch_drift();
         }
+        self.seat.client_mut().set_move(cmd);
         self.seat.player().loopback.send(game.world_mut(), cmd);
     }
 

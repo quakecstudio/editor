@@ -140,10 +140,24 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("scr_usekfont", "0"),
 ];
 
+/// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15), with
+/// the default each is declared with: `QW/client/cl_pred.c` (`cl_nopred`, `pushlatency`),
+/// `cl_main.c` (`cl_maxfps`, `cl_predict_players`, `cl_predict_players2`,
+/// `cl_solid_players`) and `cl_input.c` (`cl_nodelta`).
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 7] = [
+    ("cl_nopred", "0"),
+    ("pushlatency", "-999"),
+    ("cl_maxfps", "0"),
+    ("cl_predict_players", "1"),
+    ("cl_predict_players2", "1"),
+    ("cl_solid_players", "1"),
+    ("cl_nodelta", "0"),
+];
+
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 17] = [
+pub(crate) const ARCHIVED: [&str; 18] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -162,6 +176,8 @@ pub(crate) const ARCHIVED: [&str; 17] = [
     // CON-7.6: the two Ironwail declares `CVAR_ARCHIVE`.
     "r_lerplightstyles",
     "gl_zfix",
+    // QuakeWorld's `cl_maxfps`, `{"cl_maxfps", "0", true}` (`QW/client/cl_main.c`).
+    "cl_maxfps",
 ];
 
 /// A setting the server's own code reads.

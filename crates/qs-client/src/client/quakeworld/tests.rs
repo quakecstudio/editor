@@ -9,18 +9,21 @@
               its twelve bits' share"
 )]
 
+use qc_builtins::math::anglemod;
 use qs_sim::protocol::quakeworld::{
-    PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_WEAPONFRAME,
-    PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_DELTAPACKETENTITIES, SVC_DISCONNECT,
-    SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO,
-    SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO,
-    TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_COLORMAP, U_MOREBITS, U_ORIGIN1,
+    CLC_DELTA, CLC_MOVE, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1,
+    PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
+    SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES,
+    SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT,
+    SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT,
+    TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1,
     U_REMOVE,
 };
+use qs_sim::quakeworld_client::MoveCmd;
 
-use super::{QuakeWorld, Role, Stage};
+use super::{Entities, QuakeWorld, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{Client, Event, MissionPacks, ParseError, stat};
-use crate::models::{ModelInfo, ModelKind, Models, Random};
+use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 
 /// The map's `checksum2` the tests' clients play.
 const MAP_CHECK: u32 = 0xdead_beef;
@@ -33,7 +36,8 @@ const PLAYER_CRC: u16 = 0x1234;
 const EYES_CRC: u16 = 0x5678;
 
 /// Models that are all there: the explosion a sprite of three frames, every other a brush;
-/// player.mdl and eyes.mdl with CRCs of their own.
+/// player.mdl and eyes.mdl with CRCs of their own, missile.mdl leaving a rocket's trail and
+/// armor.mdl rotating.
 struct AnyModel;
 
 impl Models for AnyModel {
@@ -48,9 +52,15 @@ impl Models for AnyModel {
             "progs/eyes.mdl" => EYES_CRC,
             _ => 0,
         };
+        let flags = match name {
+            "progs/missile.mdl" => flags::ROCKET,
+            "progs/armor.mdl" => flags::ROTATE,
+            _ => 0,
+        };
         Some(ModelInfo {
             kind,
             crc,
+            flags,
             ..ModelInfo::brush()
         })
     }
@@ -146,9 +156,32 @@ fn commands(events: &[Event]) -> Vec<String> {
         .collect()
 }
 
+/// `msg` in the next packet the server sends, carried unreliable: its sequence one past the
+/// last the client read, acknowledging the client's packet of that sequence, or the last the
+/// client sent when it has sent fewer.
+fn packet(client: &Client, msg: Msg) -> Vec<u8> {
+    let netchan = &qw(client).netchan;
+    let sequence = netchan.incoming().wrapping_add(1);
+    let acknowledged = netchan.outgoing().saturating_sub(1).min(sequence);
+    let mut bytes = sequence.to_le_bytes().to_vec();
+    bytes.extend(acknowledged.to_le_bytes());
+    bytes.extend(msg.0);
+    bytes
+}
+
+/// Runs `frames` frames that read no packet, each sending the client's command.
+fn idle(client: &mut Client, frames: usize) {
+    for _ in 0..frames {
+        client.frame(0.0, &[], &mut AnyModel, &mut NoRand).unwrap();
+    }
+}
+
 /// Reads `msg` as one packet in a frame of `frametime`.
 fn read(client: &mut Client, frametime: f32, msg: Msg) -> Result<Vec<Event>, ParseError> {
-    client.frame(frametime, &[msg.0], &mut AnyModel, &mut NoRand)
+    let packet = packet(client, msg);
+    // `Host_Frame`'s clock, with no frame held back for the rate.
+    client.qw_mut().realtime += f64::from(frametime);
+    client.frame(frametime, &[packet], &mut AnyModel, &mut NoRand)
 }
 
 /// A client given the serverdata for slot 0 and both lists, player.mdl and spike.mdl the
@@ -168,11 +201,19 @@ fn signed_on() -> Client {
         list(
             SVC_MODELLIST,
             0,
-            &["maps/room.bsp", "progs/player.mdl", "progs/spike.mdl"],
+            &[
+                "maps/room.bsp",
+                "progs/player.mdl",
+                "progs/spike.mdl",
+                "progs/missile.mdl",
+                "progs/armor.mdl",
+            ],
             0,
         ),
     )
     .unwrap();
+    // The client's packets run ahead of the server's answers, as they do in play.
+    idle(&mut client, 2);
     client
 }
 
@@ -378,10 +419,11 @@ fn angle16(degrees: f32) -> i16 {
     i16::try_from(steps).unwrap()
 }
 
-// spec QW-14.3: each player in the frame is put in its slot at its origin, its body's pitch a
+// spec QW-14.16: each player in the frame is put in its slot at its origin, its body's pitch a
 // third of its view's, and each packet entity from its baseline, keeping a colormap only for a
-// player's model; a frame with a removal in its full update is dropped
-// spec QW-14.7: the first frame after the signon makes the client active; its own player is the
+// player's model
+// spec QW-14.12: a frame with a removal in its full update is flushed
+// spec QW-14.14: the first frame after the signon makes the client active; its own player is the
 // view's, its velocity and weapon frame, the view 22 units up, -16 dead and 8 gibbed
 #[test]
 fn a_frame_places_the_players_and_entities() {
@@ -409,12 +451,7 @@ fn a_frame_places_the_players_and_entities() {
     assert_eq!(qw(&client).stage(), Stage::Active);
     let me = &client.entities()[1];
     assert_eq!(me.msg_origins[0], [8.0, 16.0, 24.0]);
-    assert!(
-        (me.msg_angles[0][0] + 10.0).abs() < 0.01,
-        "{:?}",
-        me.msg_angles
-    );
-    assert!((me.msg_angles[0][1] - 90.0).abs() < 0.01);
+    assert_eq!(me.msg_angles[0], client.viewangles, "the view's own angles");
     assert_eq!(me.model, 2, "player.mdl when the flags name none");
     assert_eq!(me.colormap, 1);
     assert_eq!(client.viewheight, 22.0);
@@ -422,6 +459,11 @@ fn a_frame_places_the_players_and_entities() {
     assert_eq!(client.stats[stat::WEAPONFRAME], 5);
     let other = &client.entities()[2];
     assert_eq!(other.msg_origins[0], [-8.0, 0.0, 24.0]);
+    assert!(
+        (other.msg_angles[0][0] - 5.0).abs() < 0.01,
+        "a third of the view's pitch: {:?}",
+        other.msg_angles
+    );
     assert_eq!(other.colormap, 2);
     assert_eq!(client.entities()[40].colormap, 2);
     assert_eq!(client.entities()[40].msg_origins[0][0], 64.0);
@@ -431,11 +473,22 @@ fn a_frame_places_the_players_and_entities() {
         .short(40 | i16::try_from(U_REMOVE).unwrap())
         .short(41)
         .short(0);
-    let kept = qw(&client).entities.clone();
+    let valid = qw(&client).validsequence;
+    assert_ne!(valid, 0);
+    let kept = qw(&client).frame(valid).unwrap().packet_entities.clone();
+    assert_eq!(kept.len(), 2);
     read(&mut client, 1.0, removed).unwrap();
-    assert_eq!(qw(&client).entities.len(), 2);
-    assert_eq!(qw(&client).entities, kept, "the last valid frame's");
-    assert!(!qw(&client).valid);
+    let incoming = qw(&client).netchan.incoming();
+    assert_eq!(qw(&client).validsequence, 0, "no frame to draw");
+    assert_eq!(
+        qw(&client).frame(incoming).unwrap().entities,
+        Entities::Flushed
+    );
+    assert_eq!(
+        qw(&client).frame(valid).unwrap().packet_entities,
+        kept,
+        "the last valid frame's"
+    );
     for (flags, height) in [(PF_DEAD, -16.0), (PF_GIB | PF_DEAD, 8.0)] {
         let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], flags);
         msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
@@ -444,7 +497,7 @@ fn a_frame_places_the_players_and_entities() {
     }
 }
 
-// spec QW-14.3: a player is drawn only from the packet that names it, with its own skin
+// spec QW-14.16: a player is drawn only from the packet that names it, with its own skin
 // whatever its model
 #[test]
 fn a_player_not_in_the_packet_is_not_drawn() {
@@ -488,21 +541,139 @@ fn the_server_cannot_set_a_star_key_in_the_serverinfo() {
     assert_eq!(qw(&client).serverinfo(), b"\\maxfps\\72");
 }
 
-// spec QW-14.3: the client asks for no delta, so a delta packet ends the connection
-#[test]
-fn a_delta_packet_is_refused() {
-    let mut client = signed_on();
-    let delta = Msg::default()
-        .byte(SVC_DELTAPACKETENTITIES)
-        .byte(0)
-        .short(0);
-    assert!(matches!(
-        read(&mut client, 0.0, delta),
-        Err(ParseError::Illegible(_))
-    ));
+/// The last packet the client sent ends `clc_delta` from `sequence`.
+fn asks_delta_from(client: &mut Client, sequence: u32) -> bool {
+    let sent = client.take_sent_packets();
+    let last = sent.last().unwrap();
+    last.ends_with(&[CLC_DELTA, u8::try_from(sequence & 0xff).unwrap()])
 }
 
-// spec QW-14.3: each nail is six bytes, twelve bits of two units from -4096 per axis, a pitch
+// spec QW-14.12: a full packet is the frame to delta from; an active client asks for the delta
+// from it, and the delta packet copies the old entities it does not name, removes and changes
+// those it does; a delta whose old frame is too old is flushed and the frame dropped
+// spec QW-14.10: `clc_delta` follows the move only for an active client with a valid frame
+// and `cl_nodelta 0`
+#[test]
+fn delta_packets_change_the_frame_they_delta_from() {
+    let mut client = signed_on();
+    let entity = |m: Msg, number: i16, model: u8, x: f32| {
+        m.short(number | u16::try_from(U_MOREBITS | U_ORIGIN1).unwrap().cast_signed())
+            .byte(u8::try_from(U_MODEL).unwrap())
+            .byte(model)
+            .coord(x)
+    };
+    let full = entity(
+        entity(Msg::default().byte(SVC_PACKETENTITIES), 40, 2, 64.0),
+        41,
+        3,
+        64.0,
+    )
+    .short(0);
+    client.take_sent_packets();
+    read(&mut client, 0.0, full).unwrap();
+    let valid = qw(&client).validsequence;
+    assert_eq!(valid, qw(&client).netchan.incoming());
+    assert!(
+        !asks_delta_from(&mut client, valid),
+        "not active when the move was sent"
+    );
+    read(&mut client, 0.0, Msg::default()).unwrap();
+    assert!(asks_delta_from(&mut client, valid));
+    // 41 removed and 40 not named: 40 is copied over unchanged.
+    let delta = Msg::default()
+        .byte(SVC_DELTAPACKETENTITIES)
+        .byte(u8::try_from(valid & 0xff).unwrap())
+        .short(41 | i16::try_from(U_REMOVE).unwrap())
+        .short(0);
+    read(&mut client, 0.0, delta).unwrap();
+    let incoming = qw(&client).netchan.incoming();
+    assert_eq!(qw(&client).validsequence, incoming);
+    let frame = qw(&client).frame(incoming).unwrap();
+    assert_eq!(frame.entities, Entities::Read);
+    assert_eq!(frame.packet_entities.len(), 1);
+    assert_eq!(frame.packet_entities[0].number, 40);
+    assert_eq!(frame.packet_entities[0].origin[0], 64.0);
+    let drawn = |client: &Client, model: usize| {
+        client
+            .visedicts
+            .iter()
+            .filter(|e| e.model.0 == model)
+            .count()
+    };
+    assert_eq!(drawn(&client, 3), 0, "41 is gone");
+    // The next delta is from the frame just read, and moves 40.
+    read(&mut client, 0.0, Msg::default()).unwrap();
+    assert!(asks_delta_from(&mut client, incoming));
+    let moved = Msg::default()
+        .byte(SVC_DELTAPACKETENTITIES)
+        .byte(u8::try_from(incoming & 0xff).unwrap())
+        .short(40 | i16::try_from(U_ORIGIN1).unwrap())
+        .coord(32.0)
+        .short(0);
+    read(&mut client, 0.0, moved).unwrap();
+    let incoming = qw(&client).netchan.incoming();
+    let frame = qw(&client).frame(incoming).unwrap();
+    assert_eq!(frame.packet_entities[0].origin[0], 32.0);
+    assert_eq!(
+        frame.packet_entities[0].modelindex, 2,
+        "kept from the old frame"
+    );
+    // `cl_nodelta 1`: no delta asked.
+    client.qw_mut().settings.nodelta = 1.0;
+    read(&mut client, 0.0, Msg::default()).unwrap();
+    let valid = qw(&client).validsequence;
+    assert_ne!(valid, 0);
+    assert!(!asks_delta_from(&mut client, valid));
+}
+
+// spec QW-14.12: a delta from a frame 63 or more of the client's sequences old flushes the
+// packet: no frame to draw, and its entities passed over
+// spec QW-14.10: a valid frame 63 sequences behind the move is forgotten, and no delta asked
+#[test]
+fn a_delta_from_a_frame_too_old_is_flushed() {
+    let mut client = signed_on();
+    read(
+        &mut client,
+        0.0,
+        Msg::default().byte(SVC_PACKETENTITIES).short(0),
+    )
+    .unwrap();
+    let valid = qw(&client).validsequence;
+    assert_ne!(valid, 0);
+    // The client sends on with no answer until its valid frame is 63 behind.
+    let gap = usize::try_from(UPDATE_BACKUP_LIMIT).unwrap();
+    let outgoing = usize::try_from(qw(&client).netchan.outgoing()).unwrap();
+    let valid_at = usize::try_from(valid).unwrap();
+    idle(&mut client, valid_at + gap - outgoing);
+    assert_eq!(qw(&client).validsequence, valid, "62 behind is kept");
+    client.take_sent_packets();
+    idle(&mut client, 1);
+    assert_eq!(qw(&client).validsequence, 0, "63 behind is forgotten");
+    let sent = client.take_sent_packets();
+    assert!(!sent.last().unwrap().contains(&CLC_DELTA));
+    // The server answers a move that asked for a delta from that old frame.
+    let next = qw(&client).netchan.incoming().wrapping_add(1);
+    client.qw_mut().frame_mut(next).unwrap().delta_sequence = Some(valid);
+    let delta = Msg::default()
+        .byte(SVC_DELTAPACKETENTITIES)
+        .byte(u8::try_from(valid & 0xff).unwrap())
+        .short(40 | i16::try_from(U_ORIGIN1).unwrap())
+        .coord(32.0)
+        .short(0)
+        .byte(SVC_SERVERINFO)
+        .string("after")
+        .string("1");
+    read(&mut client, 0.0, delta).unwrap();
+    assert_eq!(qw(&client).validsequence, 0);
+    assert_eq!(qw(&client).frame(next).unwrap().entities, Entities::Flushed);
+    assert_eq!(
+        qw(&client).serverinfo(),
+        b"\\after\\1",
+        "read on past the entities"
+    );
+}
+
+// spec QW-14.12: each nail is six bytes, twelve bits of two units from -4096 per axis, a pitch
 // in sixteenths of a turn and a yaw in 256ths, drawn on spike.mdl for the frame it came in
 #[test]
 fn nails_are_unpacked_and_drawn_for_their_frame() {
@@ -636,11 +807,279 @@ fn stats_time_new_items() {
     ));
 }
 
-// spec QW-14.7: `DropPunchAngle` runs before the view reads the punch, so a kick is dropped to
+// spec QW-14.14: `DropPunchAngle` runs before the view reads the punch, so a kick is dropped to
 // 0 before it is drawn
 #[test]
 fn a_kick_is_dropped_before_it_is_drawn() {
     let mut client = signed_on();
     read(&mut client, 0.01, Msg::default().byte(SVC_BIGKICK)).unwrap();
     assert_eq!(client.punchangle, [0.0; 3]);
+}
+
+/// The command sent with sequence `sequence`.
+fn sent_cmd(client: &Client, sequence: u32) -> MoveCmd {
+    qw(client).frame(sequence).unwrap().cmd
+}
+
+/// The client's frame at `frametime` with no packet, the move `cmd` made for it.
+fn moved(client: &mut Client, frametime: f32, cmd: qs_sim::UserCmd) {
+    client.set_move(cmd);
+    client.qw_mut().realtime += f64::from(frametime);
+    client
+        .frame(frametime, &[], &mut AnyModel, &mut NoRand)
+        .unwrap();
+}
+
+// spec QW-14.10: the first two moves of a level carry the view and the moves only; from the
+// third, the buttons, the frame in whole milliseconds, an impulse once, and the moves and angles
+// cut to what the server reads
+#[test]
+fn the_first_two_moves_of_a_level_carry_no_time() {
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let cmd = qs_sim::UserCmd {
+        forward: 201.0,
+        buttons: 1,
+        impulse: 5,
+        ..qs_sim::UserCmd::default()
+    };
+    client.set_move(cmd);
+    // The serverdata's frame sends the level's first move.
+    let first = qw(&client).netchan.outgoing();
+    read(&mut client, 0.05, serverdata(0)).unwrap();
+    client.viewangles = [10.0, 20.001, 0.0];
+    for _ in 0..3 {
+        moved(&mut client, 0.05, cmd);
+    }
+    for sequence in [first, first + 1] {
+        let sent = sent_cmd(&client, sequence);
+        assert_eq!(sent.msec, 0);
+        assert_eq!(sent.buttons, 0);
+        assert_eq!(sent.impulse, 0);
+        assert_eq!(sent.moves, [201, 0, 0], "not yet cut to MakeChar's steps");
+    }
+    assert_eq!(
+        sent_cmd(&client, first).angles,
+        [0.0; 3],
+        "the serverdata cleared the view"
+    );
+    assert_eq!(
+        sent_cmd(&client, first + 1).angles,
+        [10.0, 20.001, 0.0],
+        "not cut"
+    );
+    let third = sent_cmd(&client, first + 2);
+    assert_eq!(third.msec, 50);
+    assert_eq!(third.buttons, 1);
+    assert_eq!(third.impulse, 5);
+    assert_eq!(third.moves, [200, 0, 0]);
+    assert!((third.angles[1] - 20.001).abs() < 0.01);
+    assert_ne!(third.angles[1], 20.001, "kept to 16 bits");
+    assert_eq!(sent_cmd(&client, first + 3).impulse, 5, "the move keeps it");
+    moved(&mut client, 0.3, qs_sim::UserCmd::default());
+    assert_eq!(sent_cmd(&client, first + 4).impulse, 0, "sent once");
+    assert_eq!(
+        sent_cmd(&client, first + 4).msec,
+        100,
+        "past 250 ms, \"time was unreasonable\""
+    );
+}
+
+// spec QW-14.10: a frame's command is sent after `clc_move`'s check byte and the loss, the
+// percent of the last 256 sequences that had no reply
+#[test]
+fn the_loss_counts_the_moves_with_no_reply() {
+    let mut client = signed_on();
+    client.take_sent_packets();
+    for _ in 0..10 {
+        idle(&mut client, 1);
+    }
+    let sent = client.take_sent_packets();
+    // The header, the qport, then `clc_move`, the check byte and the loss.
+    let last = sent.last().unwrap();
+    assert_eq!(last[10], CLC_MOVE);
+    // The signon's last move, its two idle frames' and these ten wait on a reply.
+    let waiting = qw(&client)
+        .packet_latency
+        .iter()
+        .filter(|&&l| l == 9999)
+        .count();
+    assert_eq!(waiting, 13);
+    // 13 of 256 is 5 percent, truncated.
+    assert_eq!(last[12], 5);
+}
+
+// spec QW-14.11: the reply to a sequence sets when it was read; the latency falls to the
+// quickest reply and otherwise drifts up a millisecond a reply
+#[test]
+fn the_latency_is_the_quickest_reply() {
+    let mut client = signed_on();
+    read(&mut client, 0.5, Msg::default()).unwrap();
+    let first = qw(&client).latency;
+    assert!(first > 0.0 && first <= 1.0, "{first}");
+    // Answered at once: the latency drops to 0.
+    let acked = qw(&client).netchan.outgoing() - 1;
+    client.qw_mut().frame_mut(acked).unwrap().senttime = qw(&client).realtime;
+    read(&mut client, 0.0, Msg::default()).unwrap();
+    assert_eq!(qw(&client).latency, 0.0);
+    // A slower one drifts it up.
+    read(&mut client, 0.25, Msg::default()).unwrap();
+    assert!((qw(&client).latency - 0.001).abs() < 1e-9);
+    // A reply more than a second late is not counted.
+    let before = qw(&client).latency;
+    read(&mut client, 2.0, Msg::default()).unwrap();
+    assert_eq!(qw(&client).latency, before);
+}
+
+// spec QW-14.11: `svc_chokecount` marks the frames before the one acknowledged choked
+#[test]
+fn a_chokecount_marks_the_frames_before() {
+    let mut client = signed_on();
+    idle(&mut client, 4);
+    let msg = Msg::default().byte(SVC_CHOKECOUNT).byte(2);
+    read(&mut client, 0.0, msg).unwrap();
+    let acked = qw(&client).netchan.acknowledged();
+    for back in 1..=2 {
+        assert_eq!(
+            qw(&client).frame(acked - back).unwrap().reply,
+            super::Reply::Choked
+        );
+    }
+    assert_ne!(
+        qw(&client).frame(acked - 3).unwrap().reply,
+        super::Reply::Choked
+    );
+}
+
+// spec QW-14.14: under `cl_nopred` the view is the last frame's own player
+#[test]
+fn no_prediction_puts_the_view_where_the_server_last_had_it() {
+    let mut client = signed_on();
+    client.qw_mut().settings.nopred = 1.0;
+    let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], 0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    assert_eq!(qw(&client).simorg, [8.0, 16.0, 24.0]);
+    assert_eq!(qw(&client).simvel, [100.0, 0.0, 0.0]);
+}
+
+// spec QW-14.9: a frame runs once a frame of the rate's has passed, `rate/80` frames a second
+// within 30 and 72, or `cl_maxfps`'s; its length at most 0.2 seconds
+#[test]
+fn a_frame_runs_at_the_rate() {
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let rate = super::QuakeWorldSettings::default();
+    // 2500/80 is 31.25 frames a second, 0.032 seconds each.
+    assert_eq!(client.quakeworld_frame_due(0.02, rate), None);
+    let frame = client.quakeworld_frame_due(0.02, rate).unwrap();
+    assert!((frame - 0.04).abs() < 1e-6, "{frame}");
+    let fast = super::QuakeWorldSettings {
+        rate: 100_000.0,
+        ..rate
+    };
+    // 72 at most.
+    assert_eq!(client.quakeworld_frame_due(0.0135, fast), None);
+    assert!(client.quakeworld_frame_due(0.001, fast).is_some());
+    let slow = super::QuakeWorldSettings { rate: 0.0, ..rate };
+    // 30 at least.
+    assert!(client.quakeworld_frame_due(1.0 / 30.0, slow).is_some());
+    let capped = super::QuakeWorldSettings {
+        maxfps: 40.0,
+        ..rate
+    };
+    assert_eq!(client.quakeworld_frame_due(0.02, capped), None);
+    assert!(client.quakeworld_frame_due(0.0051, capped).is_some());
+    let low = super::QuakeWorldSettings {
+        maxfps: 10.0,
+        ..rate
+    };
+    assert!(
+        client.quakeworld_frame_due(0.034, low).is_some(),
+        "30 at least"
+    );
+    let long = client.quakeworld_frame_due(5.0, capped).unwrap();
+    assert!((long - 0.2).abs() < 1e-6, "{long}");
+}
+
+// spec QW-14.15: another player's command is predicted for half the time since its move, at
+// most 255 milliseconds, and not at all with neither `cl_predict_players` setting
+#[test]
+fn other_players_are_predicted_half_their_time() {
+    let mut client = signed_on();
+    client.qw_mut().realtime = 10.0;
+    client.qw_mut().latency = 0.0;
+    let state = super::PlayerState {
+        state_time: 9.98,
+        ..super::PlayerState::default()
+    };
+    let playertime = qw(&client).player_time();
+    assert!((playertime - 10.0).abs() < 1e-9, "no later than realtime");
+    client.qw_mut().latency = 0.05;
+    let playertime = qw(&client).player_time();
+    // 500 * (9.97 - 9.98) is negative: not predicted.
+    assert_eq!(qw(&client).half_move(&state, playertime), None);
+    let state = super::PlayerState {
+        state_time: 9.0,
+        ..state
+    };
+    // 500 * 0.97 truncates to 485, kept to 255.
+    assert_eq!(qw(&client).half_move(&state, playertime).unwrap().msec, 255);
+    let state = super::PlayerState {
+        state_time: 9.9,
+        ..state
+    };
+    // 500 * (9.97 - 9.9) is 34.99..., truncated.
+    assert_eq!(qw(&client).half_move(&state, playertime).unwrap().msec, 34);
+    client.qw_mut().settings.predict_players = 0.0;
+    assert!(qw(&client).half_move(&state, playertime).is_some());
+    client.qw_mut().settings.predict_players2 = 0.0;
+    assert_eq!(qw(&client).half_move(&state, playertime), None);
+}
+
+/// `svc_packetentities` with entity `number` on model `model` at `x`, its angles `angles`.
+fn one_entity(number: i16, model: u8, x: f32, angles: [f32; 3]) -> Msg {
+    let bits = U_MOREBITS | U_ORIGIN1 | U_ANGLE2;
+    let more = U_MODEL | U_ANGLE1 | U_ANGLE3;
+    Msg::default()
+        .byte(SVC_PACKETENTITIES)
+        .short(number | u16::try_from(bits).unwrap().cast_signed())
+        .byte(u8::try_from(more).unwrap())
+        .byte(model)
+        .coord(x)
+        .byte(angle8(angles[0]))
+        .byte(angle8(angles[1]))
+        .byte(angle8(angles[2]))
+        .short(0)
+}
+
+/// An angle in 256ths of a turn.
+fn angle8(degrees: f32) -> u8 {
+    let steps = (degrees * 256.0 / 360.0) as i32;
+    u8::try_from(steps & 0xff).unwrap()
+}
+
+// spec QW-14.16: a rotating model turns at `anglemod(100*cl.time)` with no pitch or roll; a
+// model's trail runs from where the last frame drew it, none when it moved more than 128 units
+// on an axis as a truncated `int`, and a rocket lights itself
+#[test]
+fn packet_entities_rotate_and_leave_trails() {
+    let mut client = signed_on();
+    read(&mut client, 1.0, one_entity(51, 5, 0.0, [45.0, 90.0, 45.0])).unwrap();
+    let armor = &client.entities()[51];
+    let expected = anglemod(100.0 * client.time);
+    assert_eq!(armor.msg_angles[0], [0.0, expected, 0.0]);
+    read(&mut client, 1.0, one_entity(50, 4, 0.0, [0.0; 3])).unwrap();
+    let before = client.particles.active().len();
+    // 128.5 units: `abs()` of 128 is not past 128, so the trail is drawn.
+    read(&mut client, 1.0, one_entity(50, 4, 128.5, [0.0; 3])).unwrap();
+    let after = client.particles.active().len();
+    assert!(after > before, "{before} then {after}");
+    assert!(
+        client
+            .dlights
+            .iter()
+            .any(|d| d.key == 50 && (d.radius - 200.0).abs() < f32::EPSILON)
+    );
+    // 129.5 more: 129, too far, so none.
+    read(&mut client, 1.0, one_entity(50, 4, 258.0, [0.0; 3])).unwrap();
+    assert_eq!(client.particles.active().len(), after);
 }

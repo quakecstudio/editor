@@ -22,6 +22,7 @@ mod offsets;
 mod physics;
 mod pmove;
 pub mod protocol;
+pub mod quakeworld_client;
 pub mod rerelease;
 pub mod scenario;
 mod settings;

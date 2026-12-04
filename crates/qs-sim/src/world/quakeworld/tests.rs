@@ -23,7 +23,7 @@ use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
-use crate::world::quakeworld::move_message::{ClientMove, MoveMessage};
+use crate::world::quakeworld::move_message::{ClientMove, MoveMessage, NO_LOSS};
 use crate::world::{LoadOptions, MaxPlayers, World, WorldError};
 
 /// QuakeWorld's frame of 1/72 second, as its clients send their moves.
@@ -760,7 +760,7 @@ fn only_one_move_is_read_from_a_packet() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = one_client(&progs, false);
-    let mut message = MoveMessage::write([MoveCmd::default(); 3], 1)
+    let mut message = MoveMessage::write([MoveCmd::default(); 3], 1, NO_LOSS)
         .bytes()
         .to_vec();
     message[2] = 30;

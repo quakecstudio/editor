@@ -318,7 +318,7 @@ impl Args {
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or
     /// fewer than 1, else one; with `--definition quakeworld` and no `-listen`, QuakeWorld's
-    /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.1).
+    /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.9).
     pub fn maxplayers(&self) -> MaxPlayers {
         let unset = match self.definition {
             GameDefinition::Quake => MaxPlayers::SINGLE,

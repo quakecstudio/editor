@@ -18,6 +18,7 @@ use qs_render::{
 };
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
+use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
 use qs_sim::{HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
@@ -151,14 +152,37 @@ impl Describer {
         (self.read)(name)
     }
 
-    /// Reads into `play` every model `client` precached, by index, from the search path.
+    /// Reads into `play` every model `client` precached, by index, from the search path, and
+    /// gives a QuakeWorld client the hulls of the level's brush models, those of `map` and of
+    /// each other BSP it precached (QW-14.13).
     ///
     /// # Errors
     ///
     /// [`Error::Load`] for a model that cannot be read.
-    pub(crate) fn load_models(&self, play: &mut Play, client: &Client) -> Result<(), Error> {
+    pub(crate) fn load_models(
+        &self,
+        play: &mut Play,
+        client: &mut Client,
+        map: &Bsp<'_>,
+    ) -> Result<(), Error> {
         play.load_models(client.model_names(), &*self.read, &*self.rank)
-            .map_err(|e| Error::Load(e.to_string()))
+            .map_err(|e| Error::Load(e.to_string()))?;
+        // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own
+        // and each other `.bsp` read as its own model 0, by the model list's index.
+        let mut collision = Collision::new(map);
+        for (index, name) in client.model_names().iter().enumerate() {
+            if index == WORLD_MODEL || name.starts_with('*') || !name.ends_with(".bsp") {
+                continue;
+            }
+            let Some(bytes) = (self.read)(name) else {
+                continue;
+            };
+            if let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) {
+                collision.add_brush(index, &bsp);
+            }
+        }
+        client.set_collision(collision);
+        Ok(())
     }
 }
 
@@ -177,6 +201,9 @@ impl Models for Describer {
         Some(info)
     }
 }
+
+/// The world's model index, 1, `cl.model_precache[1]`: the map, already read.
+const WORLD_MODEL: usize = 1;
 
 /// `rand ()` for the client: a linear congruential generator over C's `RAND_MAX`.
 pub(crate) struct Rand(u32);
@@ -686,7 +713,12 @@ impl Args {
                     .restore(&progs, save)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
-            world.connect(&progs).map_err(failed)?;
+            if let Some(id) = world.connect(&progs).map_err(failed)? {
+                // QW-14.9: the host's client drives a QuakeWorld slot's link itself.
+                if world.game() == qc_progs::Game::QuakeWorld {
+                    world.drive_from_outside(id);
+                }
+            }
         }
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
@@ -721,15 +753,25 @@ impl Args {
             rank: ranker()?,
         };
         let mut rand = Rand::new();
-        let packets = Loopback::FIRST.receive(game.world_mut());
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
+        // QW-14.9: a QuakeWorld client's first frame waits for the host's clock.
         let events = match recorder {
+            _ if client.quake_world_state().is_some() => Loopback::FIRST.exchange(
+                game.world_mut(),
+                &mut client,
+                0.0,
+                (&mut describer, &mut rand),
+            ),
             Some(recorder) => {
+                let packets = Loopback::FIRST.receive(game.world_mut());
                 // The messages kept for a recording started later are this connection's.
                 recorder.clear_signons();
                 client.frame_recorded(0.0, &packets, recorder, &mut describer, &mut rand)
             }
-            None => client.frame(0.0, &packets, &mut describer, &mut rand),
+            None => {
+                let packets = Loopback::FIRST.receive(game.world_mut());
+                client.frame(0.0, &packets, &mut describer, &mut rand)
+            }
         }
         .map_err(|e| Error::Load(format!("client: {e}")))?;
         Loopback::FIRST.answer(game.world_mut(), &events);
@@ -783,7 +825,7 @@ impl Args {
         }
         let mut play = Play::new(palette.clone(), pics, bsp.entities());
         play.look = look;
-        describer.load_models(&mut play, &client)?;
+        describer.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*reader()?);
         let (mesh, instances) = map_mesh((&map, &bsp), game.world(), &read, (&palette, look))?;
         play.set_instances(instances);

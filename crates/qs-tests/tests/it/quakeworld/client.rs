@@ -10,8 +10,12 @@
 )]
 
 use qs_bsp::{Bsp, BspLoader};
-use qs_client::{Client, Event, MissionPacks, ModelInfo, Models, Random, Stage};
-use qs_sim::{ClientId, QcValue, World};
+use qs_client::{
+    Client, Event, MissionPacks, ModelInfo, Models, QuakeWorldSettings, Random, Stage,
+};
+use qs_map::{Brush, Item, MapFile, Surface, TexDef};
+use qs_sim::quakeworld_client::Collision;
+use qs_sim::{ClientId, QcValue, UserCmd, World};
 
 use super::server::{TIC, compiled, quake_world, read, settled, source, two_players};
 use crate::play_from_here::map;
@@ -34,28 +38,43 @@ impl Random for NoRand {
     }
 }
 
-/// One frame of the server and then of the client, whose commands the next server frame runs.
-fn frame(world: &mut World, progs: &qc_progs::Progs<'_>, id: ClientId, client: &mut Client) {
+/// One frame of the server and then, when its clock lets one run, of the client (QW-14.9):
+/// the commands the server wrote for the client go on its reliable message, it reads the
+/// packets it was sent and sends its own; the events its messages raised.
+fn frame(
+    world: &mut World,
+    progs: &qc_progs::Progs<'_>,
+    id: ClientId,
+    client: &mut Client,
+) -> Vec<Event> {
     world.frame(progs, TIC).unwrap();
+    let Some(frametime) = client.quakeworld_frame_due(TIC, QuakeWorldSettings::default()) else {
+        return Vec::new();
+    };
+    for text in world.take_client_text(id) {
+        client.forward_to_server(&text);
+    }
     let packets = world.take_messages(id).packets;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: TIC is a float widened, so narrowing it back is exact"
-    )]
-    let frametime = TIC as f32;
     let events = client
         .frame(frametime, &packets, &mut AnyModel, &mut NoRand)
         .unwrap();
-    for event in events {
-        if let Event::ServerCommand(text) = event {
-            world.client_command(id, text);
-        }
+    for packet in client.take_sent_packets() {
+        world.send_packet(id, packet);
     }
+    events
 }
 
-// spec QW-14.1: a local client connects with the oracle's userinfo, asks for the serverdata
+/// A local client connected to `world` over its own netchan.
+fn connected(world: &mut World, progs: &qc_progs::Progs<'_>, checksum: u32) -> (ClientId, Client) {
+    let client = Client::quake_world(MissionPacks::Standard, checksum);
+    let id = world.connect(progs).unwrap().unwrap();
+    world.drive_from_outside(id);
+    (id, client)
+}
+
+// spec QW-14.9: a local client connects with the oracle's userinfo, asks for the serverdata
 // with `new`, and each answer's request goes back to the server until `begin`
-// spec QW-14.7: the first frame after the signon makes the client active, and the player it
+// spec QW-14.14: the first frame after the signon makes the client active, and the player it
 // plays is placed at its edict's origin
 #[test]
 fn a_client_signs_on_and_is_placed() {
@@ -71,8 +90,7 @@ fn a_client_signs_on_and_is_placed() {
     ));
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
-    let mut client = Client::quake_world(MissionPacks::Standard, bsp.map_checksums().checksum2);
-    let id = world.connect(&progs).unwrap().unwrap();
+    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
         if client
@@ -106,7 +124,7 @@ fn a_client_signs_on_and_is_placed() {
     }
 }
 
-// spec QW-14.1: a bot the host drives connects as a local client does, with its name and
+// spec QW-14.9: a bot the host drives connects as a local client does, with its name and
 // colours and the server's own model CRCs, so no one is warned of its models, and its signon
 // commands bring it into the game over the next frame
 #[test]
@@ -121,21 +139,13 @@ fn a_bot_signs_on_as_a_local_client() {
     ));
     let progs = read(&bytes);
     let mut world = two_players(&progs, &bsp);
-    let mut client = Client::quake_world(MissionPacks::Standard, bsp.map_checksums().checksum2);
-    let id = world.connect(&progs).unwrap().unwrap();
+    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
     let mut printed = Vec::new();
     let mut play = |world: &mut World, frames: usize| {
         for _ in 0..frames {
-            world.frame(&progs, TIC).unwrap();
-            let packets = world.take_messages(id).packets;
-            for event in client
-                .frame(0.0, &packets, &mut AnyModel, &mut NoRand)
-                .unwrap()
-            {
-                match event {
-                    Event::ServerCommand(text) => world.client_command(id, text),
-                    Event::Print(text) => printed.extend(text),
-                    _ => {}
+            for event in frame(world, &progs, id, &mut client) {
+                if let Event::Print(text) = event {
+                    printed.extend(text);
                 }
             }
         }
@@ -163,5 +173,125 @@ fn a_bot_signs_on_as_a_local_client() {
     assert!(
         !printed.contains("Ash WARNING: non standard player/eyes model detected"),
         "{printed}"
+    );
+}
+
+/// The origin of edict `n` in `world`.
+fn edict_origin(world: &World, progs: &qc_progs::Progs<'_>, n: usize) -> [f32; 3] {
+    let origin = world
+        .edict_fields(progs, n)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == "origin")
+        .unwrap()
+        .value;
+    let QcValue::Vector(origin) = origin else {
+        unreachable!("origin is a vector")
+    };
+    origin
+}
+
+/// The QuakeC of a player that stands and walks, and of a solid wall entity.
+const WALKER: &str = ".float gravity, maxspeed, health;\n\
+     void() info_player_start = {};\n\
+     void() func_wall = { self.solid = 4; self.movetype = 7; setmodel(self, self.model); };\n\
+     void() PutClientInServer = { self.solid = 3; self.movetype = 3;\n\
+     self.maxspeed = 320; self.gravity = 1; self.health = 100;\n\
+     setmodel(self, \"progs/player.mdl\"); setsize(self, '-16 -16 -24', '16 16 32');\n\
+     setorigin(self, '-200 0 40'); };";
+
+/// The room with a wall entity across the west room at x = -104 to -88.
+fn walled() -> Vec<u8> {
+    let mut wall = MapFile::parse(b"{\n\"classname\" \"func_wall\"\n}\n").unwrap();
+    let surface = Surface {
+        texture: b"wall".to_vec(),
+        texdef: TexDef::Standard {
+            shift: [0.0; 2],
+            rotate: 0.0,
+            scale: [1.0; 2],
+        },
+    };
+    wall.entities[0].items.push(Item::Brush(
+        Brush::cuboid([-104.0, -128.0, 0.0], [-88.0, 128.0, 128.0], &surface).unwrap(),
+    ));
+    let mut text = map();
+    text.push(b'\n');
+    text.extend(wall.to_bytes());
+    text
+}
+
+/// The x of the client's own player each frame while it walks east for `frames` frames, after
+/// it signed on to `map` and settled; and the server's player's origin at the end.
+fn walk_east(map: &[u8], frames: usize) -> (Vec<f32>, [f32; 3], Client, World) {
+    let bsp_bytes = compiled(map);
+    let bytes: &'static [u8] = Box::leak(bsp_bytes.into_boxed_slice());
+    let bsp = Bsp::read(bytes, BspLoader::default()).unwrap();
+    let progs_bytes: &'static [u8] = Box::leak(quake_world(&source("", WALKER)).into_boxed_slice());
+    let progs = read(progs_bytes);
+    let mut world = settled(&progs, &bsp);
+    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    for _ in 0..200 {
+        frame(&mut world, &progs, id, &mut client);
+        if client
+            .quake_world_state()
+            .is_some_and(|qw| qw.stage() == Stage::Active)
+        {
+            break;
+        }
+    }
+    client.set_collision(Collision::new(&bsp));
+    for _ in 0..72 {
+        frame(&mut world, &progs, id, &mut client);
+    }
+    let walk = UserCmd {
+        forward: 200.0,
+        ..UserCmd::default()
+    };
+    let mut seen = vec![client.entities().get(1).unwrap().origin[0]];
+    for _ in 0..frames {
+        client.set_move(walk);
+        frame(&mut world, &progs, id, &mut client);
+        seen.push(client.entities().get(1).unwrap().origin[0]);
+    }
+    let server = edict_origin(&world, &progs, 1);
+    (seen, server, client, world)
+}
+
+// spec QW-14.14: the client's own player is moved ahead of the server by its commands not yet
+// answered, through the level's hulls, so the view moves on every frame and agrees with the
+// server once it stops
+// spec QW-14.10: each frame's packet carries the move the server runs
+#[test]
+fn the_view_is_predicted_ahead_of_the_server() {
+    let (seen, server, _, _) = walk_east(&map(), 72);
+    let (start, view) = (seen[0], *seen.last().unwrap());
+    assert!(
+        seen.windows(2).all(|w| w[1] >= w[0]),
+        "the view never steps back: {seen:?}"
+    );
+    assert!(view > start + 64.0, "{start} to {view}");
+    assert!(
+        view >= server[0],
+        "the view is ahead of the server: {view} {server:?}"
+    );
+}
+
+// spec QW-14.13: a packet entity with a brush model is solid to the prediction, so the view
+// stops at a wall entity as the server's player does, never walking into it and back
+// spec QW-14.14: stopped, the prediction and the server agree
+#[test]
+fn the_prediction_stops_at_a_wall_entity() {
+    let (seen, server, _, _) = walk_east(&walled(), 144);
+    // The player's box is 16 units either side of its origin.
+    let stop = -104.0 - 16.0;
+    assert!(
+        seen.iter().all(|&x| x <= stop + 0.125),
+        "never into the wall: {seen:?}"
+    );
+    let view = *seen.last().unwrap();
+    assert!((view - stop).abs() < 1.0, "at the wall: {view}");
+    assert!(
+        (view - server[0]).abs() < 0.125,
+        "{view} against {server:?}"
     );
 }

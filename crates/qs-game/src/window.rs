@@ -45,6 +45,7 @@ use crate::map_bsp::MapBsp;
 use crate::screenshot::Drawer;
 use crate::seats::{Loopback, Seat};
 use crate::settings::HostSettings;
+use qs_client::DemoFrameError;
 
 mod seat;
 
@@ -410,19 +411,32 @@ impl Viewer {
         self.serve_bridge(ui);
         // The client reads what the server wrote and advances its clock by the server's
         // frame, as the host does when both run in one process.
-        let packets = Loopback::FIRST.receive(self.game.world_mut());
-        // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
-        // played is read in their place.
-        match self.demos.frame(
-            &mut self.client,
-            (
-                frametime_f32(frametime),
-                self.started.elapsed().as_secs_f64(),
-                &packets,
-            ),
-            (&mut self.describer, &mut self.rand),
-            &mut self.game,
-        ) {
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        let read = if self.client.quake_world_state().is_some() {
+            Loopback::FIRST
+                .exchange(
+                    self.game.world_mut(),
+                    &mut self.client,
+                    f64::from(seconds),
+                    (&mut self.describer, &mut self.rand),
+                )
+                .map_err(DemoFrameError::Parse)
+        } else {
+            let packets = Loopback::FIRST.receive(self.game.world_mut());
+            // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
+            // played is read in their place.
+            self.demos.frame(
+                &mut self.client,
+                (
+                    frametime_f32(frametime),
+                    self.started.elapsed().as_secs_f64(),
+                    &packets,
+                ),
+                (&mut self.describer, &mut self.rand),
+                &mut self.game,
+            )
+        };
+        match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
                 // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
@@ -442,7 +456,7 @@ impl Viewer {
         for view in &mut self.seats {
             view.read(
                 &mut self.game,
-                frametime_f32(frametime),
+                (frametime_f32(frametime), f64::from(seconds)),
                 (&mut self.describer, &mut self.rand),
                 realtime,
             );
@@ -671,7 +685,10 @@ impl Viewer {
     /// QuakeWorld client's list arrives over the signon's frames (QW-14.2); the models read
     /// before one that does not are drawn, and it is warned of.
     fn load_models(&mut self) {
-        if let Err(error) = self.describer.load_models(&mut self.play, &self.client) {
+        if let Err(error) =
+            self.describer
+                .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
+        {
             tracing::warn!(%error, "models");
         }
         self.shell.install(
@@ -926,6 +943,7 @@ impl Viewer {
         self.camera.pitch = Degrees::new(angles[0]);
         self.camera.yaw = Degrees::new(angles[1]);
         self.client.set_viewangles(angles);
+        self.client.set_move(cmd);
         self.last_set = [self.camera.pitch.get(), self.camera.yaw.get()];
         if drift.stop {
             self.client.stop_pitch_drift();

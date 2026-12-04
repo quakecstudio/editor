@@ -276,7 +276,7 @@ impl Parity {
 
 /// Which end of the link a channel is, which decides whether its packets carry the qport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
+pub enum Side {
     /// The server's end, built `SERVERONLY`: it reads a qport after the header.
     Server,
     /// A client's end: it writes `cls.qport` after the header, `MSG_WriteShort (&send,
@@ -299,7 +299,7 @@ impl Side {
 
 /// `netchan_t` (QW-12.1).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Netchan {
+pub struct Netchan {
     side: Side,
     /// `incoming_sequence`, the last sequence read.
     pub(crate) incoming_sequence: u32,
@@ -327,7 +327,7 @@ pub(crate) struct Netchan {
 impl Netchan {
     /// `Netchan_Setup` for `side`: every sequence 0, an empty message that may overflow, the
     /// rate `1.0/2500`.
-    pub(crate) const fn setup(side: Side) -> Self {
+    pub const fn setup(side: Side) -> Self {
         Self {
             side,
             incoming_sequence: 0,
@@ -343,6 +343,32 @@ impl Netchan {
             cleartime: 0.0,
             rate: SETUP_RATE,
         }
+    }
+
+    /// `incoming_sequence`, the last sequence read.
+    #[must_use]
+    pub const fn incoming(&self) -> u32 {
+        self.incoming_sequence
+    }
+
+    /// `incoming_acknowledged`, the last of this end's sequences the other end read.
+    #[must_use]
+    pub const fn acknowledged(&self) -> u32 {
+        self.incoming_acknowledged
+    }
+
+    /// `outgoing_sequence`, the sequence the next packet is sent with.
+    #[must_use]
+    pub const fn outgoing(&self) -> u32 {
+        self.outgoing_sequence
+    }
+
+    /// Writes `bytes` on the reliable message, as `MSG_WriteByte (&cls.netchan.message, ...)`
+    /// does; a write that does not fit empties the message and marks it overflowed, and the
+    /// next transmit sends nothing, `fatal_error`. A write longer than the whole message, which
+    /// is `SZ_GetSpace`'s `Sys_Error`, writes nothing.
+    pub fn write_reliable(&mut self, bytes: &[u8]) {
+        let _written = self.message.write(bytes);
     }
 
     /// `Netchan_CanPacket`: the choke lets a packet go, `chan->cleartime < realtime +
@@ -367,7 +393,7 @@ impl Netchan {
     /// `Netchan_Transmit (chan, length, data)` at `realtime`: the packet, its header, the
     /// reliable message again when the other side missed it or the message written since when
     /// none waits, and `data` when it fits; `None` with an overflowed message, `fatal_error`.
-    pub(crate) fn transmit(&mut self, data: &[u8], realtime: f64) -> Option<Vec<u8>> {
+    pub fn transmit(&mut self, data: &[u8], realtime: f64) -> Option<Vec<u8>> {
         if self.message.overflowed() {
             return None;
         }
@@ -419,7 +445,7 @@ impl Netchan {
     /// sequence than any before; then the reliable message acknowledged frees the buffer, and a
     /// reliable message in it flips the sequence the other side is told. `None` for a packet
     /// discarded, stale, a duplicate or shorter than its header.
-    pub(crate) fn process<'a>(&mut self, packet: &'a [u8]) -> Option<&'a [u8]> {
+    pub fn process<'a>(&mut self, packet: &'a [u8]) -> Option<&'a [u8]> {
         let word = |at: usize| -> Option<u32> {
             let end = at.checked_add(LONG)?;
             let bytes: [u8; LONG] = packet.get(at..end)?.try_into().ok()?;

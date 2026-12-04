@@ -49,8 +49,8 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, QUAKEWORLD_SERVERINFO,
-    QUAKEWORLD_VERSION, SERVER_SETTINGS,
+    ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS,
+    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, SERVER_SETTINGS,
 };
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
@@ -547,7 +547,11 @@ impl World {
                     // QW-9.4: each set looks the key up in one of the info buffers.
                     engine.sync_info_buffers();
                 }
-                for (name, value) in server.iter().chain(&CLIENT_SETTINGS) {
+                let client: &[(&str, &str)] = match game {
+                    Game::Quake => &[],
+                    Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
+                };
+                for (name, value) in server.iter().chain(&CLIENT_SETTINGS).chain(client) {
                     engine.cvars.create(name, value);
                 }
             }

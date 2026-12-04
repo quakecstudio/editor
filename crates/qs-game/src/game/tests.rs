@@ -2238,7 +2238,7 @@ fn two_local_players_each_read_their_own_messages() {
         player,
         &qs_client::Client::new(qs_client::MissionPacks::Standard),
     );
-    seat.read(game.world_mut(), 0.0, (&mut describer, &mut rand))
+    seat.read(game.world_mut(), (0.0, 0.0), (&mut describer, &mut rand))
         .unwrap();
     assert_eq!(first.viewentity(), 1);
     assert_eq!(seat.client().viewentity(), 2, "its own slot's edict");
@@ -2249,7 +2249,7 @@ fn two_local_players_each_read_their_own_messages() {
         &mut first,
         (&mut describer, &mut rand),
     );
-    seat.read(game.world_mut(), 0.0, (&mut describer, &mut rand))
+    seat.read(game.world_mut(), (0.0, 0.0), (&mut describer, &mut rand))
         .unwrap();
     assert_eq!(
         game.world().client_name(player.loopback.id()),

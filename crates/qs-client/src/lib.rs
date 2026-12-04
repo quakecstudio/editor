@@ -36,7 +36,7 @@ pub use client::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, HUD_DEFAULT_LINES, Hud,
     LerpSettings, MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
-    Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
+    QuakeWorldSettings, Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NOTIFY_TIME, CON_NUM_TIMES, CON_SPEED,

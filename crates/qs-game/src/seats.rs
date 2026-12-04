@@ -7,8 +7,10 @@
 //! one, by its number and slot, from level to level (NET-7.13), and the window gives each a
 //! seat: a client of its own that reads only what its slot was sent.
 
+use qc_builtins::math::q_atof;
+use qc_progs::Game as GameKind;
 use qc_progs::Progs;
-use qs_client::{Client, Event, Models, Random};
+use qs_client::{Client, Event, Models, ParseError, QuakeWorldSettings, Random};
 use qs_sim::{ClientId, UserCmd, World, WorldError};
 
 use crate::settings::HostSettings;
@@ -29,7 +31,19 @@ impl Loopback {
     ///
     /// [`WorldError::Frame`] when `ClientConnect` or `PutClientInServer` fails.
     pub(crate) fn join(world: &mut World, progs: &Progs<'_>) -> Result<Option<Self>, WorldError> {
-        Ok(world.connect(progs)?.map(Self))
+        let joined = world.connect(progs)?.map(Self);
+        if let Some(loopback) = joined {
+            loopback.drive(world);
+        }
+        Ok(joined)
+    }
+
+    /// QW-14.9: a QuakeWorld slot's link is driven by the host's own client, which sends its
+    /// packets and reads the server's as they are.
+    pub(crate) fn drive(self, world: &mut World) {
+        if world.game() == GameKind::QuakeWorld {
+            world.drive_from_outside(self.0);
+        }
     }
 
     /// The local client of this slot again, on a new level (NET-7.13); `None` when the slot
@@ -43,7 +57,11 @@ impl Loopback {
         world: &mut World,
         progs: &Progs<'_>,
     ) -> Result<Option<Self>, WorldError> {
-        Ok(world.connect_in(progs, self.0)?.then_some(self))
+        let joined = world.connect_in(progs, self.0)?.then_some(self);
+        if let Some(loopback) = joined {
+            loopback.drive(world);
+        }
+        Ok(joined)
     }
 
     /// The slot it joins.
@@ -54,6 +72,39 @@ impl Loopback {
     /// The move for the slot's next frame (PHYS-9.6).
     pub(crate) fn send(self, world: &mut World, cmd: UserCmd) {
         world.set_command(self.0, cmd);
+    }
+
+    /// `Host_Frame` of the slot's QuakeWorld client for `time` seconds of the host's (QW-14.9):
+    /// when its clock lets a frame run, the commands written for it go on its reliable
+    /// message, it reads the packets its slot was sent and sends its own; the events the
+    /// messages raised, none when no frame ran.
+    ///
+    /// # Errors
+    ///
+    /// A message the client could not read, or its prediction's `Sys_Error`.
+    pub(crate) fn exchange(
+        self,
+        world: &mut World,
+        client: &mut Client,
+        time: f64,
+        (models, rand): (&mut dyn Models, &mut dyn Random),
+    ) -> Result<Vec<Event>, ParseError> {
+        let rate = q_atof(&String::from_utf8_lossy(
+            &world.local_userinfo_value(self.0, b"rate"),
+        ));
+        let settings = QuakeWorldSettings::read(&|name| world.setting(name), rate);
+        let Some(frametime) = client.quakeworld_frame_due(time, settings) else {
+            return Ok(Vec::new());
+        };
+        for text in world.take_client_text(self.0) {
+            client.forward_to_server(&text);
+        }
+        let packets = self.receive(world);
+        let events = client.frame(frametime, &packets, models, rand)?;
+        for packet in client.take_sent_packets() {
+            world.send_packet(self.0, packet);
+        }
+        Ok(events)
     }
 
     /// The packets the slot was sent since the last call, oldest first (NET-1.6).
@@ -68,6 +119,8 @@ impl Loopback {
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
         for event in events {
             match event {
+                // QW-14.10: a QuakeWorld client sends its answers itself.
+                Event::ServerCommand(_) if world.game() == GameKind::QuakeWorld => {}
                 Event::ServerCommand(text) => world.client_command(self.0, text),
                 Event::StuffText(text) => world.stuff_text(self.0, text),
                 _ => {}
@@ -144,14 +197,20 @@ impl Seat {
     pub(crate) fn read(
         &mut self,
         world: &mut World,
-        frametime: f32,
+        (frametime, seconds): (f32, f64),
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, qs_client::ParseError> {
-        let packets = self.player.loopback.receive(world);
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        let events = self.client.frame(frametime, &packets, models, rand)?;
+        let events = if self.client.quake_world_state().is_some() {
+            self.player
+                .loopback
+                .exchange(world, &mut self.client, seconds, (models, rand))?
+        } else {
+            let packets = self.player.loopback.receive(world);
+            self.client.frame(frametime, &packets, models, rand)?
+        };
         self.player.loopback.answer(world, &events);
         Ok(events)
     }

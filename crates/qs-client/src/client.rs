@@ -29,7 +29,7 @@ use qc_edict::SoundEntity;
 mod demo;
 mod quakeworld;
 
-pub use self::quakeworld::{QW_MAX_EDICTS, QuakeWorld, Role, Stage};
+pub use self::quakeworld::{QW_MAX_EDICTS, QuakeWorld, QuakeWorldSettings, Role, Stage};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -440,8 +440,11 @@ pub enum ParseError {
     Stat(i32),
     /// `CL_ParseTEnt: bad type`.
     TempEntity(i32),
-    /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.3).
+    /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.12).
     PacketEntities,
+    /// The prediction's player move reached a clipnode outside its hull, `Sys_Error`
+    /// (QW-14.14).
+    Predict(String),
 }
 
 impl core::fmt::Display for ParseError {
@@ -470,6 +473,7 @@ impl core::fmt::Display for ParseError {
             Self::PacketEntities => {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
             }
+            Self::Predict(why) => write!(f, "{why}"),
         }
     }
 }
@@ -1246,14 +1250,13 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
+        if self.quake_world.is_some() {
+            return self.frame_quakeworld(frametime, packets, models, rand);
+        }
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
-            if self.quake_world.is_some() {
-                self.read_quakeworld(packet, models, rand, &mut events)?;
-            } else {
-                self.read_message(packet, models, rand, &mut events)?;
-            }
+            self.read_message(packet, models, rand, &mut events)?;
         }
         self.finish_frame(rand, &events);
         Ok(events)
@@ -2267,8 +2270,8 @@ impl Client {
     /// `CL_LerpPoint` (CLIENT-5.2): the client interpolates even with a local server, a
     /// deliberate divergence.
     fn lerp_point(&mut self) -> f32 {
-        // QW-14.7: QuakeWorld's client draws each entity where its latest packet put it, and
-        // its clock is the host's, `cl.time = realtime - cls.latency -
+        // QW-14.16: QuakeWorld's client draws each entity where its latest packet put it, "no
+        // interpolation right now", and its clock (QW-14.14) is the host's, `cl.time = realtime - cls.latency -
         // cl_pushlatency.value*0.001; if (cl.time > realtime) cl.time = realtime;` with
         // `pushlatency` -999, never held to the messages' times.
         if self.quake_world.is_some() {
@@ -2452,7 +2455,8 @@ impl Client {
                 dl.radius = radius;
                 dl.die = time + ONE_FRAME;
             }
-            // The first of the model's trail flags, in `CL_RelinkEntities`' order.
+            // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
+            // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
             let trail = [
                 (flags::GIB, Trail::Blood),
                 (flags::ZOMGIB, Trail::SlightBlood),
@@ -2463,6 +2467,7 @@ impl Client {
                 (flags::TRACER3, Trail::Voor),
             ]
             .into_iter()
+            .filter(|_| self.quake_world.is_none())
             .find(|&(flag, _)| model_flags & flag != 0);
             if let Some((_, trail)) = trail {
                 self.particles.rocket_trail(
