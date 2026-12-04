@@ -1241,6 +1241,12 @@ impl CenterPrint {
             .saturating_add(1);
     }
 
+    /// `SCR_BeginLoadingPlaque`'s "`scr_centertime_off = 0;`": the text's time is up
+    /// (VIEW-7.7).
+    pub const fn time_up(&mut self) {
+        self.time_off = 0.0;
+    }
+
     /// The lines the text has.
     #[must_use]
     pub const fn lines(&self) -> usize {

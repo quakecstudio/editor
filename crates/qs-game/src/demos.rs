@@ -65,6 +65,18 @@ pub(crate) enum Connection {
     Restarted,
 }
 
+impl Connection {
+    /// Whether the client goes on to the level through `Host_Reconnect_f`, whose
+    /// "`SCR_BeginLoadingPlaque ();`" draws the loading plaque (VIEW-7.7); `map` disconnects it
+    /// first, so a new game has none.
+    pub(crate) const fn reconnects(self) -> bool {
+        match self {
+            Self::New => false,
+            Self::Changed | Self::Restarted => true,
+        }
+    }
+}
+
 /// A recording that starts with the map `record` named. It is written beside its name
 /// from the map's first message and takes the name once the map has loaded, so a map that
 /// does not load costs no demo already there.

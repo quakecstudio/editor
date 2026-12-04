@@ -354,11 +354,13 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 ## VIEW-7 The screen's settings and pictures
 
 **Source:** `WinQuake/gl_screen.c`, the settings `SCR_Init` registers, `SCR_DrawRam`,
-`SCR_DrawTurtle`, `SCR_DrawNet`, `SCR_DrawPause`, `SCR_UpdateScreen`; `WinQuake/console.c`,
+`SCR_DrawTurtle`, `SCR_DrawNet`, `SCR_DrawPause`, `SCR_DrawLoading`, `SCR_BeginLoadingPlaque`,
+`SCR_EndLoadingPlaque`, `SCR_UpdateScreen`; `WinQuake/host_cmd.c`, `Host_Map_f`,
+`Host_Reconnect_f`, `Host_Loadgame_f`; `WinQuake/cl_main.c`, `CL_SignonReply`, `CL_NextDemo`; `WinQuake/console.c`,
 `con_notifytime`; `WinQuake/cl_main.c`, `CL_ReadFromServer`; `QW/client/gl_screen.c`,
 `SCR_DrawNet`, `SCR_DrawFPS`, `SCR_UpdateScreen`, and `QW/client/cl_main.c`, `show_fps`,
 `Host_Frame`; QuakeSpasm's `Quake/gl_screen.c` at `c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
-`SCR_DrawPause`.
+`SCR_DrawPause`, `SCR_DrawLoading`.
 
 ### Behaviour
 
@@ -390,6 +392,24 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   `SCR_UpdateScreen` draws the pictures of VIEW-7.2 to VIEW-7.6 in the ordinary branch only,
   after the crosshair and before the centre print and the status bar: Quake's in the order
   ram, net, turtle, pause, QuakeWorld's with the rate between the net and the turtle.
+- **VIEW-7.7** `Host_Reconnect_f`, which the server sends as it changes level (`changelevel`,
+  `restart`), calls `SCR_BeginLoadingPlaque`. It stops every sound and, only "`if
+  (cls.state != ca_connected)`" and "`if (cls.signon != SIGNONS)`" do not return, clears the
+  notify lines (`Con_ClearNotify`), puts the centre print's time up ("`scr_centertime_off =
+  0;`"), puts the console away ("`scr_con_current = 0;`") and draws one screen with
+  "`scr_drawloading = true;`": `SCR_UpdateScreen`'s "`else if (scr_drawloading) {
+  SCR_DrawLoading (); Sbar_Draw (); }`", "`never a console with loading plaque`", with
+  `gfx/loading.lmp` where VIEW-7.6 draws the pause: GLQuake's "`(vid.width - pic->width)/2,
+  (vid.height - 48 - pic->height)/2`", QuakeSpasm's "`(320 - pic->width)/2, (240 - 48 -
+  pic->height)/2`" on its menu canvas. Then "`scr_disabled_for_loading = true;
+  scr_disabled_time = realtime;`": the screen is not drawn again, the plaque staying on the
+  display, until `SCR_EndLoadingPlaque` at the new level's last signon stage clears the
+  notify lines again, or "`if (realtime - scr_disabled_time > 60)`" prints "`load
+  failed.`". `map` calls `CL_Disconnect` first and `loadgame` has the call commented out, so
+  neither draws it; nor does a demo the loop moves to, its client disconnected by
+  `CL_StopPlayback` or `Host_Demos_f`. QuakeWorld's client never sets `scr_drawloading`.
+  QuakeC Studio's host draws the plaque's screen as it is asked for, loads the level at its
+  next frame, and holds the drawn screen in the window until the new client is signed on.
 
 ### Constants
 
@@ -406,3 +426,4 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 | `FPS_PERIOD` | 1 | `QW/client/gl_screen.c`, `SCR_DrawFPS` |
 | `NET_X` | 64 | `gl_screen.c`, `SCR_DrawNet` |
 | `PAUSE_RAISE` | 48 | `gl_screen.c`, `SCR_DrawPause` |
+| `LOADING_TIMEOUT` | 60 | `gl_screen.c`, `SCR_UpdateScreen` |

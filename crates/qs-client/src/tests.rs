@@ -4150,3 +4150,32 @@ fn the_hud_carries_the_screens_pictures() {
     frame(&mut client, 0.0, &[m.take()]);
     assert!(client.hud([640, 480], KeyDest::Game).screen.is_empty());
 }
+
+// spec VIEW-7.7: the plaque is drawn only with the client signed on; it puts the centre
+// print's time up, and the one screen it asks for has the bar and loading.lmp alone
+#[test]
+fn the_loading_plaque_is_one_screen_once_signed_on() {
+    let mut client = connected();
+    assert!(
+        !client.begin_loading_plaque(),
+        "signon 3 is not yet signed on"
+    );
+    let player = update(1, None, None, Some(PLAYER as i32), None, None, false);
+    frame(&mut client, 0.0, &[datagram(1.0, &[player])]);
+    assert_eq!(client.signon(), CLIENT_SIGNONS);
+    let mut m = msg();
+    m.write_byte(26);
+    m.write_string(b"Hi");
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(!client.hud([640, 480], KeyDest::Game).center.is_empty());
+    assert!(client.begin_loading_plaque());
+    let plaque = client.hud([640, 480], KeyDest::Console);
+    assert_eq!(plaque.screen, [ScreenPic::Loading]);
+    assert!(plaque.center.is_empty());
+    assert!(plaque.crosshair.is_none());
+    assert!(plaque.overlay.is_empty());
+    assert!(!plaque.bar.is_empty());
+    let after = client.hud([640, 480], KeyDest::Game);
+    assert!(after.screen.is_empty(), "the plaque is one screen");
+    assert!(after.center.is_empty(), "scr_centertime_off = 0");
+}

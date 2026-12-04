@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_DrawRam, SCR_DrawTurtle, SCR_DrawNet, SCR_DrawPause
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_DrawRam, SCR_DrawTurtle, SCR_DrawNet, SCR_DrawPause, SCR_DrawLoading, SCR_BeginLoadingPlaque
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/gl_screen.c, SCR_DrawNet, SCR_DrawFPS
 
 //! The screen's settings and its small pictures (`docs/spec/engine/view.md`, VIEW-7): the
@@ -94,6 +94,18 @@ pub enum ScreenPic {
     Turtle,
     /// `SCR_DrawPause`'s `gfx/pause.lmp`, centred above the bar.
     Pause,
+    /// `SCR_DrawLoading`'s `gfx/loading.lmp`, where the pause is drawn (VIEW-7.7).
+    Loading,
+}
+
+/// `scr_drawloading`: whether the next screen is the loading plaque's (VIEW-7.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Plaque {
+    /// The ordinary screen.
+    #[default]
+    Hidden,
+    /// `SCR_BeginLoadingPlaque` asked for one screen with the plaque.
+    Shown,
 }
 
 /// How the client tells the connection is behind, for `SCR_DrawNet` (VIEW-7.4).

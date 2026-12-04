@@ -338,6 +338,17 @@ impl Console {
         self.current
     }
 
+    /// `Con_ClearNotify`: no line is timed for the notify area (VIEW-7.7).
+    pub const fn clear_notify(&mut self) {
+        self.times = [0.0; CON_NUM_TIMES];
+    }
+
+    /// `SCR_BeginLoadingPlaque`'s "`scr_con_current = 0;`": the console drawn at no height,
+    /// to slide again from the top (VIEW-7.7).
+    pub const fn put_away(&mut self) {
+        self.height = 0.0;
+    }
+
     /// `Con_Clear_f` (CON-1.5).
     pub fn clear(&mut self) {
         self.text.fill(b' ');

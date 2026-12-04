@@ -45,7 +45,9 @@ use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
-use crate::screen::{Link, Pause, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source};
+use crate::screen::{
+    Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
+};
 use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
@@ -820,6 +822,8 @@ pub struct Client {
     screen_settings: ScreenSettings,
     /// The screen's clock and counts (VIEW-7).
     screen: ScreenState,
+    /// `scr_drawloading` (VIEW-7.7).
+    plaque: Plaque,
     signon: i32,
     /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
     playback: Option<demo::Playback>,
@@ -903,6 +907,7 @@ impl Client {
             view_settings: ViewSettings::default(),
             screen_settings: ScreenSettings::default(),
             screen: ScreenState::default(),
+            plaque: Plaque::Hidden,
             signon: 0,
             playback: None,
             intermission: 0,
@@ -1039,6 +1044,7 @@ impl Client {
     #[must_use]
     pub fn hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Hud {
         let [_, height] = screen;
+        let plaque = core::mem::take(&mut self.plaque);
         // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
         let view_size = if self.intermission == 0 {
             ViewSize::Playing(self.view_settings.viewsize)
@@ -1095,6 +1101,21 @@ impl Client {
                 (input.status_bar(height), Vec::new(), Vec::new())
             }
         };
+        // VIEW-7.7: "`else if (scr_drawloading) { SCR_DrawLoading (); Sbar_Draw (); }`", a
+        // screen drawn within the command, before the host's frame counts.
+        if plaque == Plaque::Shown {
+            return Hud {
+                bar: input.status_bar(height),
+                overlay: Vec::new(),
+                center: Vec::new(),
+                deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
+                console: Vec::new(),
+                menu: Vec::new(),
+                crosshair: None,
+                view_size,
+                screen: vec![ScreenPic::Loading],
+            };
+        }
         // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
         // screen.
         let pics = match (dest, self.intermission) {
@@ -1134,6 +1155,21 @@ impl Client {
             view_size,
             screen: pics,
         }
+    }
+
+    /// `SCR_BeginLoadingPlaque` (VIEW-7.7): with the client connected and signed on, the
+    /// centre print's time is up and the next screen is the loading plaque's; whether it is.
+    /// The host stops the sounds, clears the notify lines, puts the console away and holds
+    /// that screen until the new level's signon ends. Quake's `Host_Reconnect_f` asks for it
+    /// as the server changes level; QuakeWorld's client, whose connection has no such
+    /// signon, never does.
+    pub fn begin_loading_plaque(&mut self) -> bool {
+        if self.signon != CLIENT_SIGNONS {
+            return false;
+        }
+        self.center.time_up();
+        self.plaque = Plaque::Shown;
+        true
     }
 
     /// The `screen.c` and `console.c` settings as the host reads them each frame (VIEW-7.1).

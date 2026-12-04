@@ -1084,3 +1084,10 @@ fn packet_entities_rotate_and_leave_trails() {
     read(&mut client, 1.0, one_entity(50, 4, 258.0, [0.0; 3])).unwrap();
     assert_eq!(client.particles.active().len(), after);
 }
+
+// spec VIEW-7.7: QuakeWorld's client draws no loading plaque, signed on or not
+#[test]
+fn quakeworld_draws_no_loading_plaque() {
+    let mut client = signed_on();
+    assert!(!client.begin_loading_plaque());
+}

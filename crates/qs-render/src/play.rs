@@ -74,6 +74,8 @@ const TURTLE: &str = "turtle";
 const NET_X: i32 = 64;
 /// `SCR_DrawPause`'s picture (VIEW-7.6).
 const PAUSE: &str = "gfx/pause.lmp";
+/// `SCR_DrawLoading`'s picture (VIEW-7.7).
+const LOADING: &str = "gfx/loading.lmp";
 /// `SCR_DrawPause`'s "`- 48`", the bar's rows it is raised above.
 const PAUSE_RAISE: i32 = 48;
 /// QuakeSpasm's `SCR_DrawPause`'s "`(240 - 48 - pic->height)/2`".
@@ -834,7 +836,7 @@ impl Play {
     /// "`x = vid.width - strlen(st) * 8 - 8; y = vid.height - sb_lines - 8;`"; and
     /// `gfx/pause.lmp`, GLQuake's "`(vid.width - pic->width)/2, (vid.height - 48 -
     /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
-    /// - pic->height)/2`".
+    /// - pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
     fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
         let [vx, vy, _, _] = self.look.view_rect(self.screen, hud.view_size);
         let [width, height] = self.screen;
@@ -872,8 +874,15 @@ impl Play {
                         .collect();
                     (Anchor::Screen, chars)
                 }
-                ScreenPic::Pause => {
-                    let Some((_, image)) = self.pics.get(PAUSE) else {
+                ScreenPic::Pause | ScreenPic::Loading => {
+                    let path = match *pic {
+                        ScreenPic::Loading => LOADING,
+                        ScreenPic::Net
+                        | ScreenPic::Turtle
+                        | ScreenPic::Fps(_)
+                        | ScreenPic::Pause => PAUSE,
+                    };
+                    let Some((_, image)) = self.pics.get(path) else {
                         continue;
                     };
                     let [w, h] = [image.width, image.height].map(|n| i32::try_from(n).unwrap_or(0));
@@ -890,7 +899,7 @@ impl Play {
                     (
                         anchor,
                         vec![HudItem::Lmp {
-                            path: PAUSE.to_owned(),
+                            path: path.to_owned(),
                             x: Some(x),
                             y,
                         }],

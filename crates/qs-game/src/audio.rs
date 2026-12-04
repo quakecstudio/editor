@@ -249,6 +249,11 @@ impl Audio {
         }
     }
 
+    /// `S_StopAllSounds`, as `SCR_BeginLoadingPlaque` calls it (VIEW-7.7).
+    pub(crate) fn stop_all(&mut self) {
+        self.mixer.stop_all();
+    }
+
     /// Starts and stops what the client's `events` ask for (CLIENT-4, SND-2, SND-4.1).
     pub(crate) fn handle(&mut self, events: &[Event], rand: &mut dyn Random) {
         for event in events {

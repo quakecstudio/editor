@@ -1004,3 +1004,12 @@ fn a_forced_track_is_the_one_played() {
     host.demos.forcetrack = 5;
     assert_eq!(track(&host.frame(0.0).unwrap()), own);
 }
+
+// spec VIEW-7.7: changelevel and restart reconnect the client, which draws the plaque; map
+// disconnects it first
+#[test]
+fn a_reconnecting_level_draws_the_plaque() {
+    assert!(Connection::Changed.reconnects());
+    assert!(Connection::Restarted.reconnects());
+    assert!(!Connection::New.reconnects());
+}

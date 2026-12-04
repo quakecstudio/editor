@@ -16,9 +16,9 @@ use std::time::Instant;
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
-    CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console, ConsoleHold, ConsoleKey,
-    Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent, MenuFrame, MenuGame, MenuKey,
-    MenuSettings, Random as _, Typed,
+    CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
+    ConsoleHold, ConsoleKey, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent, MenuFrame,
+    MenuGame, MenuKey, MenuSettings, Random as _, Typed,
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
@@ -35,7 +35,7 @@ use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{Eye, Game, PendingSwap, Placement, Screen};
+use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
     MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
     runs_binding, wheel_key,
@@ -286,6 +286,7 @@ impl Viewer {
             modifiers: egui::Modifiers::NONE,
             config_file: config_path(),
             seats: Vec::new(),
+            loading: Loading::Idle,
         };
         viewer.seat_players();
         viewer
@@ -392,20 +393,45 @@ impl Viewer {
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
         self.client_commands();
         self.apply_settings();
-        // PHYS-13.6: a level with what the player carries, a save, a load or quit.
-        if let Some(action) = self.game.host_action() {
-            match self
-                .args
-                .act(&mut self.game, action, (&mut self.demos, &mut self.client))
-            {
-                Acted::Load(loaded) => {
-                    self.change_level(*loaded);
-                    // The other players' windows are shown each frame, or they close.
-                    self.show_seats(ui.ctx(), seconds);
-                    return;
+        // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
+        // level the client reconnects to loads after a frame with the loading plaque.
+        let pending = match core::mem::replace(&mut self.loading, Loading::Idle) {
+            Loading::Drawn {
+                action,
+                plaque,
+                since,
+            } => {
+                self.loading = Loading::Held { plaque, since };
+                Some(*action)
+            }
+            held @ Loading::Held { .. } => {
+                self.loading = held;
+                None
+            }
+            Loading::Idle => None,
+        };
+        if let Some(action) = pending.or_else(|| self.game.host_action()) {
+            if matches!(self.loading, Loading::Idle) && self.begins_loading_plaque(&action) {
+                self.loading = Loading::Drawn {
+                    action: Box::new(action),
+                    plaque: None,
+                    since: self.started.elapsed().as_secs_f64(),
+                };
+            } else {
+                match self
+                    .args
+                    .act(&mut self.game, action, (&mut self.demos, &mut self.client))
+                {
+                    Acted::Load(loaded) => {
+                        self.change_level(*loaded);
+                        self.paint_plaque(ui, rect);
+                        // The other players' windows are shown each frame, or they close.
+                        self.show_seats(ui.ctx(), seconds);
+                        return;
+                    }
+                    Acted::Quit => self.closed = true,
+                    Acted::Stay => self.loading = Loading::Idle,
                 }
-                Acted::Quit => self.closed = true,
-                Acted::Stay => {}
             }
         }
         self.serve_bridge(ui);
@@ -513,7 +539,11 @@ impl Viewer {
         // its 640 wide console, as tall as the window's shape.
         self.play.screen = layer_size(self.mesh.look, rect);
         let mut hud = self.client.hud(self.play.screen, self.dest);
-        hud.console = self.console_items(seconds);
+        // VIEW-7.7: "`never a console with loading plaque`", nor a menu.
+        let plaque = matches!(self.loading, Loading::Drawn { .. });
+        if !plaque {
+            hud.console = self.console_items(seconds);
+        }
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
         let world = self.game.world();
         let realtime = self.started.elapsed().as_secs_f64();
@@ -529,7 +559,9 @@ impl Viewer {
                 .bindings
                 .names_for(&MENU_BINDINGS.map(|(command, _)| command)),
         });
-        hud.menu = menu;
+        if !plaque {
+            hud.menu = menu;
+        }
         if let Some(sound) = sound {
             self.audio.local(sound, &mut self.rand);
         }
@@ -555,13 +587,7 @@ impl Viewer {
         if self.game.wants_screenshot() {
             // BRIDGE-4.9: the frame drawn again offscreen at the window's size, from the same
             // callback, on the window's device.
-            let pixels = ui.ctx().pixels_per_point();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a window's size in pixels, rounded, a few thousand at most"
-            )]
-            let size = [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32);
+            let size = pixel_size(ui, rect);
             let shell = self.shell;
             let drawn = self.drawer.as_mut().map(|drawer| match shell {
                 Shell::Window => drawer.draw(callback.clone(), size),
@@ -574,16 +600,36 @@ impl Viewer {
             }
         }
         if self.shell == Shell::Panel {
-            let pixels = ui.ctx().pixels_per_point();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a panel's size in pixels, rounded, a few thousand at most"
-            )]
-            let size = [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32);
+            let size = pixel_size(ui, rect);
             self.shown = Some((callback.clone(), size));
         }
-        ui.painter().add(self.shell.paint(rect, callback));
+        if let Loading::Drawn { plaque, .. } = &mut self.loading {
+            // The screen is held while the level loads and signs on, as id's stays on the
+            // display while `scr_disabled_for_loading` draws nothing.
+            let size = pixel_size(ui, rect);
+            let drawn = self.drawer.as_mut().map(|drawer| match self.shell {
+                Shell::Window => drawer.draw(callback.clone(), size),
+                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
+            });
+            *plaque = match drawn {
+                Some(Ok(frame)) => Some(ui.ctx().load_texture(
+                    PLAQUE_TEXTURE,
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [frame.width, frame.height].map(|n| usize::try_from(n).unwrap_or(0)),
+                        &frame.rgba,
+                    ),
+                    egui::TextureOptions::LINEAR,
+                )),
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "loading plaque");
+                    None
+                }
+                None => None,
+            };
+        }
+        if !self.paint_plaque(ui, rect) {
+            ui.painter().add(self.shell.paint(rect, callback));
+        }
         self.show_seats(ui.ctx(), seconds);
         // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats
         // go in the title bar.
@@ -1277,6 +1323,53 @@ impl Viewer {
         });
     }
 
+    /// `SCR_BeginLoadingPlaque` for `action` (VIEW-7.7): a level the client reconnects to,
+    /// unless a demo plays and refuses it, with the client signed on, stops the sounds, clears
+    /// the notify lines and puts the console away; whether the plaque is drawn.
+    fn begins_loading_plaque(&mut self, action: &HostAction) -> bool {
+        let HostAction::Level(next) = action else {
+            return false;
+        };
+        if !next.connection.reconnects()
+            || self.demos.playing()
+            || !self.client.begin_loading_plaque()
+        {
+            return false;
+        }
+        self.audio.stop_all();
+        self.console.clear_notify();
+        self.console.put_away();
+        true
+    }
+
+    /// `SCR_UpdateScreen` while `scr_disabled_for_loading` (VIEW-7.7): the plaque's screen
+    /// held in `rect` until the client is signed on, which `SCR_EndLoadingPlaque` follows
+    /// with `Con_ClearNotify`, or for 60 seconds, after which "`load failed.`" is printed;
+    /// whether it is held.
+    fn paint_plaque(&mut self, ui: &egui::Ui, rect: egui::Rect) -> bool {
+        let Loading::Held { plaque, since } = &self.loading else {
+            return false;
+        };
+        let realtime = self.started.elapsed().as_secs_f64();
+        if self.client.signon() == CLIENT_SIGNONS {
+            self.console.clear_notify();
+        } else if realtime - since > LOADING_TIMEOUT {
+            self.console.print(b"load failed.\n", realtime);
+        } else {
+            if let Some(plaque) = plaque {
+                ui.painter().image(
+                    plaque.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            return true;
+        }
+        self.loading = Loading::Idle;
+        false
+    }
+
     /// Each other local player's window for a frame of `seconds` (L-86); a player whose
     /// window closed leaves the game (NET-7.9), and is not brought into the next level.
     fn show_seats(&mut self, ctx: &egui::Context, seconds: f32) {
@@ -1434,6 +1527,28 @@ struct Viewer {
     config_file: Option<std::path::PathBuf>,
     /// The local players after the first, each in a window of its own (L-86).
     seats: Vec<SeatView>,
+    /// The loading plaque's screen while a level loads (VIEW-7.7).
+    loading: Loading,
+}
+
+/// `scr_drawloading` and `scr_disabled_for_loading` (VIEW-7.7): the plaque's screen, drawn
+/// before the level loads and held until the client is signed on to it.
+enum Loading {
+    /// The ordinary screen.
+    Idle,
+    /// The plaque is drawn this frame, and kept as `plaque`; `action` loads the level at the
+    /// next.
+    Drawn {
+        action: Box<HostAction>,
+        plaque: Option<egui::TextureHandle>,
+        /// `scr_disabled_time`.
+        since: f64,
+    },
+    /// The level loaded; `plaque`, the screen drawn, stays until the client is signed on.
+    Held {
+        plaque: Option<egui::TextureHandle>,
+        since: f64,
+    },
 }
 
 impl eframe::App for Viewer {
@@ -1447,6 +1562,23 @@ impl eframe::App for Viewer {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// The seconds `SCR_UpdateScreen` holds the loading plaque before "`load failed.`":
+/// "`if (realtime - scr_disabled_time > 60)`" (VIEW-7.7).
+const LOADING_TIMEOUT: f64 = 60.0;
+/// The name egui knows the held plaque's texture by.
+const PLAQUE_TEXTURE: &str = "loading plaque";
+
+/// `rect`'s size in pixels, rounded, at least one.
+fn pixel_size(ui: &egui::Ui, rect: egui::Rect) -> [u32; 2] {
+    let pixels = ui.ctx().pixels_per_point();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a window's size in pixels, rounded, a few thousand at most"
+    )]
+    [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32)
 }
 
 /// The console's text size for `look` (CON-5.6): QuakeSpasm's, whose console is as wide as the

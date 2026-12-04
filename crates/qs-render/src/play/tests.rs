@@ -1233,6 +1233,7 @@ fn a_frame_is_drawn_in_its_view_rectangle() {
 
 // spec VIEW-7.4, VIEW-7.5, VIEW-7.6: the net 64 right of the view's corner, QuakeWorld's rate
 // at the right above the bar, the pause centred above the bar, or on QuakeSpasm's menu canvas
+// spec VIEW-7.7: the loading plaque where the pause is
 #[test]
 fn the_screens_pictures_are_placed_by_the_look() {
     let mut play = play();
@@ -1243,6 +1244,7 @@ fn the_screens_pictures_are_placed_by_the_look() {
         rgba: vec![7; usize::try_from(side * side * 5 * 4).unwrap()],
     };
     play.pics.add("gfx/pause.lmp", image(20));
+    play.pics.add("gfx/loading.lmp", image(10));
     play.pics.add("net", image(4));
     play.pics.add("turtle", image(6));
     let screen = |pics: Vec<ScreenPic>| Hud {
@@ -1282,6 +1284,12 @@ fn the_screens_pictures_are_placed_by_the_look() {
     // "  7 FPS": the spaces are not drawn; x = 640 - 7 * 8 - 8, y = 480 - 48 - 8.
     assert_eq!(chars.len(), 4);
     assert_eq!(chars[0].0, [592.0, 424.0]);
+    let loading = screen(vec![ScreenPic::Loading]);
+    assert_eq!(
+        quads_of(&mut play, &loading, "gfx/loading.lmp"),
+        [([295.0, 211.0], [50.0, 10.0])]
+    );
+    assert!(quads_of(&mut play, &loading, "gfx/pause.lmp").is_empty());
     play.look = Look::QuakeSpasm;
     play.screen = [1280, 800];
     assert_eq!(
