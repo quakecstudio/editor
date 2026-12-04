@@ -45,6 +45,7 @@ use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
+use crate::screen::{Link, Pause, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source};
 use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
@@ -626,6 +627,8 @@ pub struct Hud {
     pub crosshair: Option<(CrosshairSettings, Dialect)>,
     /// The view size the view rectangle is made for (VIEW-6.4).
     pub view_size: ViewSize,
+    /// The pictures `SCR_UpdateScreen` draws over the view, in its order (VIEW-7).
+    pub screen: Vec<ScreenPic>,
 }
 
 /// One scoreboard entry, `scoreboard_t` (CLIENT-1.4).
@@ -813,6 +816,10 @@ pub struct Client {
     particles: Particles,
     view: ViewState,
     view_settings: ViewSettings,
+    /// The `screen.c` and `console.c` settings (VIEW-7.1).
+    screen_settings: ScreenSettings,
+    /// The screen's clock and counts (VIEW-7).
+    screen: ScreenState,
     signon: i32,
     /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
     playback: Option<demo::Playback>,
@@ -894,6 +901,8 @@ impl Client {
             particles: Particles::default(),
             view: ViewState::default(),
             view_settings: ViewSettings::default(),
+            screen_settings: ScreenSettings::default(),
+            screen: ScreenState::default(),
             signon: 0,
             playback: None,
             intermission: 0,
@@ -919,6 +928,8 @@ impl Client {
         let game = self.game;
         let lerp = self.lerp;
         let view_settings = self.view_settings;
+        let screen_settings = self.screen_settings;
+        let screen = self.screen;
         let view = self.view.cleared();
         let host_frametime = self.host_frametime;
         let gravity = self.gravity;
@@ -934,6 +945,8 @@ impl Client {
         self.playback = playback;
         self.lerp = lerp;
         self.view_settings = view_settings;
+        self.screen_settings = screen_settings;
+        self.screen = screen;
         self.view = view;
         self.host_frametime = host_frametime;
         self.gravity = gravity;
@@ -1024,8 +1037,8 @@ impl Client {
     /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
     /// go, is the game (HUD-6.1).
     #[must_use]
-    pub fn hud(&self, screen: [i32; 2], dest: KeyDest) -> Hud {
-        let [width, height] = screen;
+    pub fn hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Hud {
+        let [_, height] = screen;
         // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
         let view_size = if self.intermission == 0 {
             ViewSize::Playing(self.view_settings.viewsize)
@@ -1051,8 +1064,12 @@ impl Client {
             teamplay: self.teamplay,
         };
         let center = || {
-            self.center
-                .draw(self.time, self.center_mode(), width, height)
+            self.center.draw(
+                self.time,
+                self.center_mode(),
+                screen,
+                self.screen_settings.printspeed,
+            )
         };
         let dialect = if self.quake_world.is_some() {
             Dialect::QuakeWorld
@@ -1078,6 +1095,34 @@ impl Client {
                 (input.status_bar(height), Vec::new(), Vec::new())
             }
         };
+        // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
+        // screen.
+        let pics = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => Vec::new(),
+            _ => {
+                let frame = ScreenFrame {
+                    frametime: self.host_frametime,
+                    link: self
+                        .quake_world
+                        .as_ref()
+                        .map_or(Link::Quake, |qw| Link::QuakeWorld {
+                            unacknowledged: qw.unacknowledged(),
+                        }),
+                    source: if self.playback.is_some() {
+                        Source::Demo
+                    } else {
+                        Source::Server
+                    },
+                    pause: if self.paused {
+                        Pause::Paused
+                    } else {
+                        Pause::Running
+                    },
+                };
+                self.screen.pics(&self.screen_settings, frame)
+            }
+        };
+        self.screen.count_frame();
         Hud {
             bar,
             overlay,
@@ -1087,7 +1132,19 @@ impl Client {
             menu: Vec::new(),
             crosshair,
             view_size,
+            screen: pics,
         }
+    }
+
+    /// The `screen.c` and `console.c` settings as the host reads them each frame (VIEW-7.1).
+    pub const fn set_screen_settings(&mut self, settings: ScreenSettings) {
+        self.screen_settings = settings;
+    }
+
+    /// The `screen.c` and `console.c` settings the client last read (VIEW-7.1).
+    #[must_use]
+    pub const fn screen_settings(&self) -> ScreenSettings {
+        self.screen_settings
     }
 
     /// `cl.viewangles`.
@@ -1312,6 +1369,8 @@ impl Client {
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
+            // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
+            self.screen.received();
             self.read_message(packet, models, rand, &mut events)?;
         }
         self.finish_frame(rand, &events);
@@ -1323,6 +1382,7 @@ impl Client {
         self.oldtime = self.time;
         self.time += frametime;
         self.host_frametime = frametime;
+        self.screen.advance(frametime);
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
@@ -1338,10 +1398,12 @@ impl Client {
         self.update_palette();
         for event in events {
             if let Event::CenterPrint(text) = event {
-                self.center.set(text, self.time);
+                self.center
+                    .set(text, self.time, self.screen_settings.centertime);
             }
         }
-        self.center.advance(frametime);
+        // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
+        self.center.advance(self.host_frametime);
     }
 
     /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for

@@ -1093,9 +1093,13 @@ impl Viewer {
         let realtime = self.started.elapsed().as_secs_f64();
         let [width, height] = self.play.screen;
         self.console.resize(width);
-        let lines = self
-            .console
-            .slide(height, ConsoleHold::Sliding, self.dest, seconds);
+        let lines = self.console.slide(
+            height,
+            ConsoleHold::Sliding,
+            self.dest,
+            seconds,
+            self.client.screen_settings().conspeed,
+        );
         let typing = self.dest.input_line();
         if lines > 0 && self.mesh.look.native_2d() {
             // CON-5: QuakeSpasm's layout, with this host's name for the version.
@@ -1105,7 +1109,8 @@ impl Viewer {
         } else if lines > 0 {
             self.console.draw(lines, height, realtime, typing)
         } else if self.dest == KeyDest::Game {
-            self.console.notify(realtime)
+            self.console
+                .notify(realtime, self.client.screen_settings().notifytime)
         } else {
             Vec::new()
         }
@@ -1132,6 +1137,7 @@ impl Viewer {
             self.game.set_setting(name, value);
         }
         self.client.set_teamplay(read.teamplay);
+        self.client.set_screen_settings(read.screen);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);

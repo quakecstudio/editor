@@ -145,7 +145,7 @@ fn notify_lines_show_for_three_seconds() {
     let mut console = wide();
     console.print(b"old\n", 1.0);
     console.print(b"a\nb\nc\nd\n", 5.0);
-    let shown = console.notify(6.0);
+    let shown = console.notify(6.0, 3.0);
     assert_eq!(row_at(&shown, 0), "a");
     assert_eq!(row_at(&shown, 24), "d");
     assert!(shown.iter().all(|p| match p.item {
@@ -153,7 +153,7 @@ fn notify_lines_show_for_three_seconds() {
         _ => false,
     }));
     assert!(
-        console.notify(8.5).is_empty(),
+        console.notify(8.5, 3.0).is_empty(),
         "more than three seconds later"
     );
 }
@@ -169,7 +169,7 @@ fn toggling_the_console() {
         console.toggle(KeyDest::Game, Connection::Connected),
         KeyDest::Console
     );
-    assert!(console.notify(1.5).is_empty());
+    assert!(console.notify(1.5, 3.0).is_empty());
     console.key(ConsoleKey::Char(b'x'), 480, 1.0, &none);
     assert_eq!(
         console.toggle(KeyDest::Console, Connection::Connected),
@@ -192,27 +192,27 @@ fn toggling_the_console() {
 fn the_console_slides() {
     let mut console = wide();
     assert_eq!(
-        console.slide(480, ConsoleHold::Forced, KeyDest::Game, 0.1),
+        console.slide(480, ConsoleHold::Forced, KeyDest::Game, 0.1, 300.0),
         480
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 0.1),
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 0.1, 300.0),
         450
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 2.0),
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 2.0, 300.0),
         0
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 0.5),
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 0.5, 300.0),
         150
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 1.0),
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 1.0, 300.0),
         240
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Menu, 0.0),
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Menu, 0.0, 300.0),
         240
     );
 }

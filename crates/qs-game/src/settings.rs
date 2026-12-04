@@ -3,7 +3,7 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ViewSettings};
+use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ScreenSettings, ViewSettings};
 use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
@@ -15,6 +15,8 @@ pub(crate) struct HostSettings {
     /// The view's settings: `viewsize` (VIEW-3.6), and `gamma` for the blend table in
     /// GLQuake's look (VIEW-4.7, REND-13.9).
     pub(crate) view: ViewSettings,
+    /// The `screen.c` and `console.c` settings (VIEW-7.1).
+    pub(crate) screen: ScreenSettings,
     /// The `gamma` setting for the frame: `Play` raises the whole frame by it in QuakeSpasm's
     /// look and leaves the frame alone in GLQuake's (`Look::frame_gamma`, REND-13.9).
     pub(crate) frame_gamma: f32,
@@ -118,6 +120,8 @@ impl HostSettings {
                     color: setting("crosshaircolor"),
                 },
             },
+            // VIEW-7.1: `screen.c`'s and `console.c`'s.
+            screen: ScreenSettings::read(setting),
             frame_gamma: gamma,
             volume: setting("volume"),
             music: setting("bgmvolume"),

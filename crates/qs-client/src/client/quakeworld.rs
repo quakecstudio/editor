@@ -577,6 +577,14 @@ impl QuakeWorld {
         Event::ServerCommand(format!("{list} {} {n}", self.servercount).into_bytes())
     }
 
+    /// `cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged`, the sequences
+    /// sent the server has not answered (VIEW-7.4).
+    pub(in crate::client) const fn unacknowledged(&self) -> u32 {
+        self.netchan
+            .outgoing()
+            .wrapping_sub(self.netchan.acknowledged())
+    }
+
     /// The frame of sequence `sequence`, `cl.frames[sequence & UPDATE_MASK]`.
     fn frame(&self, sequence: u32) -> Option<&Frame> {
         self.frames.get(frame_index(sequence))

@@ -112,7 +112,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 46] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 53] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -155,6 +155,15 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 46] = [
     ("v_centerspeed", "500"),
     ("bgmvolume", "1"),
     ("volume", "0.7"),
+    // VIEW-7.1: `gl_screen.c`'s `scr_conspeed`, `scr_centertime`, `showram`, `showturtle`,
+    // `showpause` and `scr_printspeed`, and `console.c`'s `con_notifytime`.
+    ("scr_conspeed", "300"),
+    ("scr_centertime", "2"),
+    ("showram", "1"),
+    ("showturtle", "0"),
+    ("showpause", "1"),
+    ("scr_printspeed", "8"),
+    ("con_notifytime", "3"),
     // CON-7.6: Ironwail's `r_lerplightstyles` and `gl_zfix`, "`1`" (`Quake/gl_rmain.c`), and
     // QuakeSpasm's `r_litwater`, "`1`".
     ("r_lerplightstyles", "1"),
@@ -177,9 +186,9 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 /// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
 /// VIEW-5.5, VIEW-6.3), with the default each is declared with: `QW/client/cl_pred.c`
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
-/// `cl_predict_players2`, `cl_solid_players`), `cl_input.c` (`cl_nodelta`) and `view.c`
-/// (`crosshaircolor`, `v_contentblend`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 9] = [
+/// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
+/// `view.c` (`crosshaircolor`, `v_contentblend`).
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 10] = [
     ("cl_nopred", "0"),
     ("pushlatency", "-999"),
     ("cl_maxfps", "0"),
@@ -189,6 +198,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 9] = [
     ("cl_nodelta", "0"),
     ("crosshaircolor", "79"),
     ("v_contentblend", "1"),
+    ("show_fps", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which

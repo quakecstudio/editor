@@ -29,10 +29,6 @@ pub const HUD_LOW_HEALTH: i32 = 25;
 pub const HUD_LOW_AMMO: i32 = 10;
 /// The frames a picked-up weapon flashes for (HUD-1.4).
 pub const HUD_FLASH_FRAMES: i32 = 10;
-/// `scr_centertime` (HUD-3.1).
-pub const HUD_CENTERTIME: f32 = 2.0;
-/// `scr_printspeed` (HUD-3.3).
-pub const HUD_PRINTSPEED: f32 = 8.0;
 /// The most characters of a centre print line (HUD-3.2).
 pub const HUD_CENTER_LINE_LENGTH: usize = 40;
 /// `sizeof(scr_centerstring)`, the bytes a centre print is kept in with its ending zero, so
@@ -250,7 +246,7 @@ impl NumberColor {
 pub enum CenterMode {
     /// Shown until its time is up.
     Timed,
-    /// The intermission's: typed out at `HUD_PRINTSPEED` and never taken down.
+    /// The intermission's: typed out at `scr_printspeed` and never taken down.
     Intermission,
 }
 
@@ -1232,9 +1228,10 @@ impl CenterPrint {
 
     /// `SCR_CenterPrint (str)` (HUD-3.1), keeping `str` through QuakeSpasm's `COM_WordWrap`
     /// (RRE-5.2): at most 1023 bytes, wrapped while `scr_usekfont` is set.
-    pub fn set(&mut self, text: &[u8], time: f32) {
+    /// It shows for `centertime` seconds, `scr_centertime` (VIEW-7.1).
+    pub fn set(&mut self, text: &[u8], time: f32, centertime: f32) {
         self.text = com_word_wrap(text, RRE_CENTER_SIZE, self.wrap.columns());
-        self.time_off = HUD_CENTERTIME;
+        self.time_off = centertime;
         self.start = time;
         self.lines = self
             .text
@@ -1259,14 +1256,21 @@ impl CenterPrint {
     /// The rest of `SCR_CheckDrawCenterString`, then `SCR_DrawCenterString` (HUD-3.2,
     /// HUD-3.3): the characters to draw at `time` on a screen `width` by `height` in `mode`,
     /// none once the time is up outside an intermission. The screen is the one drawn on, not
-    /// the one the text was printed on (HUD-6.2).
+    /// the one the text was printed on (HUD-6.2). The finale types `printspeed` characters a
+    /// second, `scr_printspeed` (VIEW-7.1).
     #[must_use]
-    pub fn draw(&self, time: f32, mode: CenterMode, width: i32, height: i32) -> Vec<HudItem> {
+    pub fn draw(
+        &self,
+        time: f32,
+        mode: CenterMode,
+        [width, height]: [i32; 2],
+        printspeed: f32,
+    ) -> Vec<HudItem> {
         if self.time_off <= 0.0 && mode == CenterMode::Timed {
             return Vec::new();
         }
         let mut remaining = match mode {
-            CenterMode::Intermission => float_to_int(HUD_PRINTSPEED * (time - self.start)),
+            CenterMode::Intermission => float_to_int(printspeed * (time - self.start)),
             CenterMode::Timed => CENTER_UNLIMITED,
         };
         let mut out = Vec::new();

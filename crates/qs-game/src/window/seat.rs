@@ -318,6 +318,7 @@ impl SeatView {
             shared.game.set_setting(name, value);
         }
         client.set_teamplay(read.teamplay);
+        client.set_screen_settings(read.screen);
         // `V_SetContentsColor`: the leaf the eye was in last frame tints this one (VIEW-4.3).
         client.set_contents(contents_at(shared.bsp.bsp(), self.eye));
         let scene = client.scene();
@@ -328,7 +329,7 @@ impl SeatView {
         // A seat's window has no console or menu: its keys are always its game's.
         let mut hud = client.hud(screen, KeyDest::Game);
         self.console.resize(screen[0]);
-        hud.console = self.console.notify(realtime);
+        hud.console = self.console.notify(realtime, read.screen.notifytime);
         let callback = shared
             .play
             .frame(&scene, &hud, shared.bsp.bsp(), shared.mesh, aspect);

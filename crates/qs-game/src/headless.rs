@@ -16,6 +16,7 @@ use std::path::Path;
 
 use qs_client::{
     Client, Connection, Console, ConsoleHold, Event, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
+    ScreenSettings,
 };
 use qs_render::{Look, MapMesh, MapRenderer, Offscreen, Play};
 use qs_sim::ClientCommand;
@@ -260,7 +261,10 @@ impl Loaded {
                         }
                         // No demo is played here, so the clock a `timedemo` reads stands.
                         world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
-                        overlay.frame(screen);
+                        let game = world.game.world();
+                        let settings =
+                            ScreenSettings::read(|name| game.setting(name).unwrap_or(0.0));
+                        overlay.frame(screen, settings);
                     }
                 }
                 Step::Place { origin, angles } => {
@@ -314,11 +318,14 @@ struct Overlay {
     dest: KeyDest,
     realtime: f64,
     lines: i32,
+    /// The `screen.c` and `console.c` settings of the last frame (VIEW-7.1).
+    settings: ScreenSettings,
 }
 
 impl Overlay {
-    /// One frame of 1/72 of a second: the console slides (CON-3.1).
-    fn frame(&mut self, screen: [i32; 2]) {
+    /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1).
+    fn frame(&mut self, screen: [i32; 2], settings: ScreenSettings) {
+        self.settings = settings;
         self.realtime += FRAME;
         self.console.resize(screen[0]);
         self.lines = self.console.slide(
@@ -326,6 +333,7 @@ impl Overlay {
             ConsoleHold::Sliding,
             self.dest,
             frametime_f32(FRAME),
+            self.settings.conspeed,
         );
     }
 
@@ -348,7 +356,7 @@ impl Overlay {
             let typing = self.dest.input_line();
             self.console.draw(self.lines, height, self.realtime, typing)
         } else {
-            self.console.notify(self.realtime)
+            self.console.notify(self.realtime, self.settings.notifytime)
         };
         let down = self.lines > 0 && self.dest != KeyDest::Game;
         let (menu, _) = self.menu.draw(&MenuFrame {
@@ -621,6 +629,7 @@ impl Headless {
             self.game.set_setting(name, value);
         }
         self.client.set_teamplay(read.teamplay);
+        self.client.set_screen_settings(read.screen);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
     }

@@ -350,3 +350,59 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 | `MIN_VIEW_WIDTH` | 96 | `gl_screen.c`, `SCR_CalcRefdef` |
 | `VIEWSIZE_STEP` | 10 | `gl_screen.c`, `SCR_SizeUp_f`, `SCR_SizeDown_f` |
 | `TILE_SIDE` | 64 | `gl_draw.c`, `Draw_TileClear` |
+
+## VIEW-7 The screen's settings and pictures
+
+**Source:** `WinQuake/gl_screen.c`, the settings `SCR_Init` registers, `SCR_DrawRam`,
+`SCR_DrawTurtle`, `SCR_DrawNet`, `SCR_DrawPause`, `SCR_UpdateScreen`; `WinQuake/console.c`,
+`con_notifytime`; `WinQuake/cl_main.c`, `CL_ReadFromServer`; `QW/client/gl_screen.c`,
+`SCR_DrawNet`, `SCR_DrawFPS`, `SCR_UpdateScreen`, and `QW/client/cl_main.c`, `show_fps`,
+`Host_Frame`; QuakeSpasm's `Quake/gl_screen.c` at `c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
+`SCR_DrawPause`.
+
+### Behaviour
+
+- **VIEW-7.1** The client reads `screen.c`'s and `console.c`'s settings by name each frame
+  (VIEW-6.2), with id's defaults in Quake and QuakeWorld alike: "`{"scr_conspeed","300"}`" the
+  console's slide in lines a second (CON-3.1), "`{"scr_centertime","2"}`" how long a centre
+  print shows, read when it is printed (`scr_centertime_off = scr_centertime.value;`,
+  HUD-3.1), "`{"scr_printspeed","8"}`" the finale's characters a second (HUD-3.3),
+  "`{"con_notifytime","3"}`" a notify line's seconds (CON-2.2), and "`{"showram","1"}`",
+  "`{"showturtle","0"}`" and "`{"showpause","1"}`". QuakeWorld's client also registers
+  "`{"show_fps","0"}`".
+- **VIEW-7.2** `SCR_DrawRam` draws nothing in GLQuake: it returns "`if (!r_cache_thrash)`",
+  which `gl_rmain.c` declares "`// compatability`" and only sets false.
+- **VIEW-7.3** `SCR_DrawTurtle`, with `showturtle` set, resets its count "`if (host_frametime
+  < 0.1)`", else counts the frame and from the third such frame in a row draws the `turtle`
+  picture at the view rectangle's corner. With `showturtle` 0 the count stays as it was.
+- **VIEW-7.4** `SCR_DrawNet` draws `net` at "`scr_vrect.x+64, scr_vrect.y`", never while a
+  demo plays. Quake's draws it once "`realtime - cl.last_received_message`" is 0.3 seconds or
+  more, the time `CL_ReadFromServer` set for the last message read; QuakeWorld's when
+  "`cls.netchan.outgoing_sequence - cls.netchan.incoming_acknowledged`" reaches
+  `UPDATE_BACKUP-1`.
+- **VIEW-7.5** QuakeWorld's `SCR_DrawFPS`, with `show_fps` set, takes the frames counted
+  since it last did once a second has passed ("`if ((t - lastframetime) >= 1.0)`"), and
+  draws "`%3d FPS`" at "`x = vid.width - strlen(st) * 8 - 8; y = vid.height - sb_lines -
+  8;`". `Host_Frame` counts a frame after drawing the screen, "`fps_count++;`".
+- **VIEW-7.6** `SCR_DrawPause`, with `showpause` set and `cl.paused`, draws `gfx/pause.lmp`:
+  GLQuake's at "`(vid.width - pic->width)/2, (vid.height - 48 - pic->height)/2`",
+  QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48 - pic->height)/2`".
+  `SCR_UpdateScreen` draws the pictures of VIEW-7.2 to VIEW-7.6 in the ordinary branch only,
+  after the crosshair and before the centre print and the status bar: Quake's in the order
+  ram, net, turtle, pause, QuakeWorld's with the rate between the net and the turtle.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `DEFAULT_CONSPEED` | 300 | `gl_screen.c`, `scr_conspeed` |
+| `DEFAULT_CENTERTIME` | 2 | `gl_screen.c`, `scr_centertime` |
+| `DEFAULT_PRINTSPEED` | 8 | `gl_screen.c`, `scr_printspeed` |
+| `DEFAULT_NOTIFYTIME` | 3 | `console.c`, `con_notifytime` |
+| `TURTLE_FRAMETIME` | 0.1 | `gl_screen.c`, `SCR_DrawTurtle` |
+| `TURTLE_FRAMES` | 3 | `gl_screen.c`, `SCR_DrawTurtle` |
+| `NET_SILENCE` | 0.3 | `gl_screen.c`, `SCR_DrawNet` |
+| `NET_BACKLOG` | 63 | `QW/client/gl_screen.c`, `SCR_DrawNet` (`UPDATE_BACKUP-1`) |
+| `FPS_PERIOD` | 1 | `QW/client/gl_screen.c`, `SCR_DrawFPS` |
+| `NET_X` | 64 | `gl_screen.c`, `SCR_DrawNet` |
+| `PAUSE_RAISE` | 48 | `gl_screen.c`, `SCR_DrawPause` |

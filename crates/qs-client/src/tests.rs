@@ -17,12 +17,12 @@ use qs_sim::Message;
 
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Contents, Dialect, Drift,
-    DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LerpSettings, MissionPacks,
-    ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3,
-    ParseError, ParticleType, Particles, Random, Reader, Scores, SoundEntity, SoundRef, Trail,
-    TrailSpacing, ViewInput, ViewSettings, ViewSize, ViewState, angledelta, flags, gamma_table,
-    stat,
+    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, Contents,
+    Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LerpSettings,
+    MissionPacks, ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES,
+    PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles, Random, Reader, Scores, ScreenPic,
+    ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing, ViewInput, ViewSettings, ViewSize,
+    ViewState, angledelta, flags, gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -3270,14 +3270,14 @@ fn the_intermission_overlay() {
 fn a_centre_print_wraps_while_the_font_setting_is_set() {
     let text = b"The Machine stirs. Gather the four runes of the old ones and bring them here.";
     let mut center = CenterPrint::default();
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 1);
     let unwrapped = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(unwrapped.len(), HUD_CENTER_LINE_LENGTH, "one line, cut");
 
     center.set_wrap(CenterWrap::Kfont);
     assert_eq!(center.lines(), 1, "the text kept is not wrapped again");
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 2);
     let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     // "The Machine stirs. Gather the four runes" is 40 columns; the space after it is used up.
@@ -3296,11 +3296,11 @@ fn a_centre_print_wraps_while_the_font_setting_is_set() {
 
     // The 1024 bytes hold the wrapped text: 1023 bytes at most.
     // Eight words and their spaces fill a line: 40 bytes and a newline, 24 times, then 39.
-    center.set(&b"word ".repeat(400), 1.0);
+    center.set(&b"word ".repeat(400), 1.0, 2.0);
     assert_eq!(center.lines(), 25);
     let mut long = CenterPrint::default();
     long.set_wrap(CenterWrap::Kfont);
-    long.set(&[b'x'; 2000], 1.0);
+    long.set(&[b'x'; 2000], 1.0, 2.0);
     assert_eq!(
         long.lines(),
         25,
@@ -3308,7 +3308,7 @@ fn a_centre_print_wraps_while_the_font_setting_is_set() {
     );
 
     center.set_wrap(CenterWrap::Off);
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 1);
 }
 
@@ -3332,7 +3332,7 @@ fn shown(
     height: i32,
 ) -> Vec<HudItem> {
     center.advance(frametime);
-    center.draw(time, mode, width, height)
+    center.draw(time, mode, [width, height], 8.0)
 }
 
 // spec HUD-3.1: a centre print keeps at most 1023 bytes, resets its time and counts lines
@@ -3346,7 +3346,7 @@ fn the_centre_print() {
         shown(&mut center, 0.1, 1.0, CenterMode::Timed, 640, 480).is_empty(),
         "nothing set"
     );
-    center.set(b"hello\nworld", 1.0);
+    center.set(b"hello\nworld", 1.0, 2.0);
     assert_eq!(center.lines(), 2);
     let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(items.len(), 10);
@@ -3371,7 +3371,7 @@ fn the_centre_print() {
         shown(&mut center, 1.0, 3.1, CenterMode::Timed, 640, 480).is_empty(),
         "two seconds are up"
     );
-    center.set(b"a\nb\nc\nd\ne", 3.1);
+    center.set(b"a\nb\nc\nd\ne", 3.1, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 3.1, CenterMode::Timed, 640, 480)[0],
         HudItem::Char {
@@ -3382,19 +3382,19 @@ fn the_centre_print() {
         "five lines start at 48"
     );
     let long = [b'x'; 50];
-    center.set(&long, 4.0);
+    center.set(&long, 4.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 4.0, CenterMode::Timed, 640, 480).len(),
         40,
         "cut at 40"
     );
     let huge = vec![b'y'; 2000];
-    center.set(&huge, 5.0);
+    center.set(&huge, 5.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 5.0, CenterMode::Timed, 640, 480).len(),
         40
     );
-    center.set(b"the end", 10.0);
+    center.set(b"the end", 10.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 10.0, CenterMode::Intermission, 320, 200).len(),
         1,
@@ -3444,7 +3444,7 @@ fn the_client_builds_its_hud() {
 
 /// What a client's hud draws on 640 by 480 with the keys at `dest`: whether it has a status bar,
 /// its overlay's pictures by path and how many centre print characters it has.
-fn drawn(client: &Client, dest: KeyDest) -> (bool, Vec<String>, usize) {
+fn drawn(client: &mut Client, dest: KeyDest) -> (bool, Vec<String>, usize) {
     let hud = client.hud([640, 480], dest);
     let lmps = hud
         .overlay
@@ -3476,13 +3476,20 @@ fn the_screen_draws_what_the_intermission_and_the_keys_pick() {
         client
     };
     let all_keys =
-        |client: &Client| [KeyDest::Console, KeyDest::Menu].map(|dest| drawn(client, dest));
+        |client: &mut Client| [KeyDest::Console, KeyDest::Menu].map(|dest| drawn(client, dest));
     let bar_alone = (true, Vec::new(), 0);
-    let client = play(&[(26, b"Hi")]);
-    assert_eq!(drawn(&client, KeyDest::Game), (true, Vec::new(), 2), "play");
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(26, b"Hi"), (30, b"")]);
-    let (bar, overlay, center) = drawn(&client, KeyDest::Game);
+    let mut client = play(&[(26, b"Hi")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
+        (true, Vec::new(), 2),
+        "play"
+    );
+    assert_eq!(
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(26, b"Hi"), (30, b"")]);
+    let (bar, overlay, center) = drawn(&mut client, KeyDest::Game);
     assert_eq!(
         (bar, center),
         (false, 0),
@@ -3492,21 +3499,27 @@ fn the_screen_draws_what_the_intermission_and_the_keys_pick() {
         overlay.iter().any(|p| p == "gfx/complete.lmp"),
         "{overlay:?}"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(31, b"The end")]);
     assert_eq!(
-        drawn(&client, KeyDest::Game),
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(31, b"The end")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
         (false, vec!["gfx/finale.lmp".to_owned()], 1),
         "the finale: its picture and the first character typed out"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(34, b"Meanwhile")]);
     assert_eq!(
-        drawn(&client, KeyDest::Game),
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(34, b"Meanwhile")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
         (false, Vec::new(), 1),
         "a cutscene: the centre print alone"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone]);
+    assert_eq!(all_keys(&mut client), [bar_alone.clone(), bar_alone]);
 }
 
 // spec HUD-6.2: each line is centred on the screen the frame is drawn on, whatever screen the
@@ -4073,4 +4086,67 @@ fn the_client_draws_the_bar_its_view_size_leaves() {
         assert_eq!(names.iter().any(|n| n == "ibar"), ibar, "{size}: {names:?}");
         assert_eq!(names.iter().any(|n| n == "sbar"), sbar, "{size}: {names:?}");
     }
+}
+
+// spec VIEW-7.1: the centre print shows for `scr_centertime` as it was when printed, the
+// finale types `scr_printspeed` characters a second, and the console slides `scr_conspeed`
+// lines a second and keeps notify lines `con_notifytime` seconds
+#[test]
+fn the_screen_settings_time_the_text() {
+    let mut client = connected();
+    client.set_screen_settings(ScreenSettings {
+        centertime: 0.5,
+        ..ScreenSettings::default()
+    });
+    let mut m = msg();
+    m.write_byte(26);
+    m.write_string(b"Hi");
+    frame(&mut client, 0.0, &[m.take()]);
+    client.set_screen_settings(ScreenSettings::default());
+    frame(&mut client, 0.4, &[]);
+    assert_eq!(client.hud([640, 480], KeyDest::Game).center.len(), 2);
+    frame(&mut client, 0.2, &[]);
+    assert!(client.hud([640, 480], KeyDest::Game).center.is_empty());
+    let mut center = CenterPrint::default();
+    center.set(b"abcdefgh", 0.0, 2.0);
+    assert_eq!(
+        center
+            .draw(1.0, CenterMode::Intermission, [640, 480], 4.0)
+            .len(),
+        5,
+        "four characters a second, and the one the count reaches 0 on"
+    );
+    let mut console = Console::new();
+    console.resize(640);
+    assert_eq!(
+        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 0.1, 1000.0),
+        100
+    );
+    console.print(b"line\n", 1.0);
+    assert!(!console.notify(2.0, 1.0).is_empty());
+    assert!(console.notify(2.1, 1.0).is_empty());
+}
+
+// spec VIEW-7.6: the client's hud carries the pause picture in the ordinary branch, not over
+// the intermission's overlay
+#[test]
+fn the_hud_carries_the_screens_pictures() {
+    let mut client = connected();
+    let mut m = msg();
+    m.write_byte(24); // svc_setpause
+    m.write_byte(1);
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(client.paused());
+    assert_eq!(
+        client.hud([640, 480], KeyDest::Game).screen,
+        [ScreenPic::Pause]
+    );
+    assert_eq!(
+        client.hud([640, 480], KeyDest::Console).screen,
+        [ScreenPic::Pause]
+    );
+    let mut m = msg();
+    m.write_byte(30);
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(client.hud([640, 480], KeyDest::Game).screen.is_empty());
 }

@@ -758,3 +758,22 @@ fn sizeup_and_sizedown_step_the_view_size() {
     let printed = console(&mut run, "viewsize\n");
     assert_eq!(printed, ["\"viewsize\" is \"120.000000\""]);
 }
+
+// spec VIEW-7.1: Quake registers `screen.c`'s and `console.c`'s settings with id's defaults,
+// and not QuakeWorld's `show_fps`
+#[test]
+fn quakes_screen_settings_are_registered() {
+    let run = connected();
+    for (name, value) in [
+        ("scr_conspeed", 300.0),
+        ("scr_centertime", 2.0),
+        ("scr_printspeed", 8.0),
+        ("con_notifytime", 3.0),
+        ("showram", 1.0),
+        ("showturtle", 0.0),
+        ("showpause", 1.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    assert_eq!(run.world.setting("show_fps"), None);
+}

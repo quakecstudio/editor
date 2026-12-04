@@ -964,3 +964,24 @@ fn quakeworlds_view_settings_are_registered() {
         assert!(text.lines().any(|l| l == line), "{line} in {text}");
     }
 }
+
+// spec VIEW-7.1: QuakeWorld's client registers `screen.c`'s and `console.c`'s settings with
+// id's defaults, and `show_fps`
+#[test]
+fn quakeworlds_screen_settings_are_registered() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 2);
+    for (name, value) in [
+        ("scr_conspeed", 300.0),
+        ("scr_centertime", 2.0),
+        ("scr_printspeed", 8.0),
+        ("con_notifytime", 3.0),
+        ("showram", 1.0),
+        ("showturtle", 0.0),
+        ("showpause", 1.0),
+        ("show_fps", 0.0),
+    ] {
+        assert_eq!(world.setting(name), Some(value), "{name}");
+    }
+}

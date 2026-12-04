@@ -21,12 +21,8 @@ pub const CON_TEXTSIZE: usize = 16384;
 pub const CON_TEXTSIZE_QUAKESPASM: usize = 1024 * 1024;
 /// `NUM_CON_TIMES`: the lines a notify time is kept for (CON-2.1).
 pub const CON_NUM_TIMES: usize = 4;
-/// `con_notifytime`'s default: how long a notify line shows, in seconds (CON-2.2).
-pub const CON_NOTIFY_TIME: f64 = 3.0;
 /// `con_cursorspeed`: the cursor's blinks a second, twice over (CON-3.4).
 pub const CON_CURSOR_SPEED: f64 = 4.0;
-/// `scr_conspeed`'s default: how fast the console slides, in pixels a second (CON-3.1).
-pub const CON_SPEED: f32 = 300.0;
 /// `MAXCMDLINE`: the bytes of a typed line, its prompt included (CON-4.1).
 pub const CON_MAX_LINE: usize = 256;
 /// `key_lines[32]`: the lines of history (CON-4.1).
@@ -374,13 +370,15 @@ impl Console {
 
     /// `SCR_SetUpToDrawConsole`'s height: the console forced up, else half the screen with the
     /// console the destination, else none, the drawn height moving toward it by
-    /// [`CON_SPEED`] a second over `frametime` (CON-3.1); the height to draw.
+    /// `conspeed` a second over `frametime`, `scr_conspeed` (CON-3.1, VIEW-7.1); the height to
+    /// draw.
     pub fn slide(
         &mut self,
         screen_height: i32,
         hold: ConsoleHold,
         dest: KeyDest,
         frametime: f32,
+        conspeed: f32,
     ) -> i32 {
         let screen = f32_of(screen_height);
         self.forced = hold;
@@ -392,7 +390,7 @@ impl Console {
             KeyDest::Console => f32_of(screen_height >> 1),
             KeyDest::Game | KeyDest::Menu => 0.0,
         };
-        let step = CON_SPEED * frametime;
+        let step = conspeed * frametime;
         if target < self.height {
             self.height = (self.height - step).max(target);
         } else if target > self.height {
@@ -401,9 +399,10 @@ impl Console {
         int_of(self.height)
     }
 
-    /// `Con_DrawNotify`: the notify lines at `realtime` (CON-2.2).
+    /// `Con_DrawNotify`: the notify lines at `realtime`, each shown `notifytime` seconds,
+    /// `con_notifytime` (CON-2.2, VIEW-7.1).
     #[must_use]
-    pub fn notify(&self, realtime: f64) -> Vec<Placed> {
+    pub fn notify(&self, realtime: f64, notifytime: f32) -> Vec<Placed> {
         let mut out = Vec::new();
         let mut v = 0;
         let first = self
@@ -421,7 +420,7 @@ impl Console {
                 .unwrap_or(0.0);
             // `if (time == 0) continue;`: a line never timed.
             let unset = time <= 0.0;
-            if unset || realtime - time > CON_NOTIFY_TIME {
+            if unset || realtime - time > f64::from(notifytime) {
                 continue;
             }
             chars(&mut out, self.line(i), v);

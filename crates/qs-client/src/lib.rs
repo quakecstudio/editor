@@ -21,6 +21,7 @@ mod message;
 mod models;
 mod particles;
 mod scene;
+mod screen;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -39,16 +40,16 @@ pub use client::{
     QuakeWorldSettings, Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
 };
 pub use console::{
-    CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NOTIFY_TIME, CON_NUM_TIMES, CON_SPEED,
-    CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, InputLine,
-    KeyDest, Typed,
+    CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
+    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, InputLine, KeyDest,
+    Typed,
 };
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
-    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_CENTERTIME,
-    HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH,
-    HUD_NUM_WIDTH, HUD_PRINTSPEED, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Placed,
-    RRE_CENTER_WRAP_COLUMNS, color_for_map, sort_frags,
+    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES,
+    HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH,
+    HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Placed, RRE_CENTER_WRAP_COLUMNS,
+    color_for_map, sort_frags,
 };
 pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{
@@ -65,6 +66,7 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
+pub use screen::{ScreenPic, ScreenSettings};
 pub use view::{
     Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
     IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewInput,

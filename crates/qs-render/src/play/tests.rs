@@ -10,7 +10,7 @@
 use crate::look::Look;
 use qs_client::{
     Anchor, ConsoleHold, DynamicLight, EntAlpha, EntScale, EntitySlot, Hud, HudItem, ModelIndex,
-    Placed, Refdef, Scene, SceneEntity, SceneParticle, ViewSize, Weapon,
+    Placed, Refdef, Scene, SceneEntity, SceneParticle, ScreenPic, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -1229,4 +1229,63 @@ fn a_frame_is_drawn_in_its_view_rectangle() {
         4.0 / 3.0,
     );
     assert_eq!(callback.view.clip_from_world, window);
+}
+
+// spec VIEW-7.4, VIEW-7.5, VIEW-7.6: the net 64 right of the view's corner, QuakeWorld's rate
+// at the right above the bar, the pause centred above the bar, or on QuakeSpasm's menu canvas
+#[test]
+fn the_screens_pictures_are_placed_by_the_look() {
+    let mut play = play();
+    play.screen = [640, 480];
+    let image = |side: u32| Image {
+        width: side * 5,
+        height: side,
+        rgba: vec![7; usize::try_from(side * side * 5 * 4).unwrap()],
+    };
+    play.pics.add("gfx/pause.lmp", image(20));
+    play.pics.add("net", image(4));
+    play.pics.add("turtle", image(6));
+    let screen = |pics: Vec<ScreenPic>| Hud {
+        screen: pics,
+        view_size: ViewSize::Playing(50.0),
+        ..Hud::default()
+    };
+    let quads_of = |play: &mut Play, hud: &Hud, name: &str| {
+        let index = play.pics.get(name).unwrap().0;
+        layer(play, hud)
+            .into_iter()
+            .filter(|(draw, _)| draw.pic == Some(index))
+            .flat_map(|(_, quads)| quads)
+            .collect::<Vec<_>>()
+    };
+    // The view at 50 is [160, 96, 320, 240] (VIEW-6.4).
+    let hud = screen(vec![ScreenPic::Net, ScreenPic::Turtle, ScreenPic::Pause]);
+    assert_eq!(
+        quads_of(&mut play, &hud, "net"),
+        [([224.0, 96.0], [20.0, 4.0])]
+    );
+    assert_eq!(
+        quads_of(&mut play, &hud, "turtle"),
+        [([160.0, 96.0], [30.0, 6.0])]
+    );
+    assert_eq!(
+        quads_of(&mut play, &hud, "gfx/pause.lmp"),
+        [([270.0, 206.0], [100.0, 20.0])]
+    );
+    let conchars = play.pics.get("conchars").unwrap().0;
+    let fps = layer(&mut play, &screen(vec![ScreenPic::Fps(7)]));
+    let chars: Vec<_> = fps
+        .into_iter()
+        .filter(|(draw, _)| draw.pic == Some(conchars))
+        .flat_map(|(_, quads)| quads)
+        .collect();
+    // "  7 FPS": the spaces are not drawn; x = 640 - 7 * 8 - 8, y = 480 - 48 - 8.
+    assert_eq!(chars.len(), 4);
+    assert_eq!(chars[0].0, [592.0, 424.0]);
+    play.look = Look::QuakeSpasm;
+    play.screen = [1280, 800];
+    assert_eq!(
+        quads_of(&mut play, &hud, "gfx/pause.lmp"),
+        [([590.0, 386.0], [100.0, 20.0])]
+    );
 }

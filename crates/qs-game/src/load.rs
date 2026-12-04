@@ -68,12 +68,15 @@ const NOLERP: [&str; 9] = [
 ];
 /// The 2D pictures the HUD and the console read from files rather than `gfx.wad` (HUD-2,
 /// CON-3.2).
-const LMPS: [&str; 40] = [
+const LMPS: [&str; 42] = [
     "gfx/ranking.lmp",
     "gfx/complete.lmp",
     "gfx/inter.lmp",
     "gfx/finale.lmp",
     "gfx/conback.lmp",
+    // `SCR_DrawPause`'s and `SCR_DrawLoading`'s (VIEW-7.6, VIEW-7.7).
+    "gfx/pause.lmp",
+    "gfx/loading.lmp",
     // The menus' (MENU).
     "gfx/qplaque.lmp",
     "gfx/ttl_main.lmp",

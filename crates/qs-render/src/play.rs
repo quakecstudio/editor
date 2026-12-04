@@ -18,7 +18,7 @@ use std::sync::Arc;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity,
-    ViewSize,
+    ScreenPic, ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -66,6 +66,20 @@ const PIC_TRANSPARENT: u8 = 255;
 const CONCHARS: &str = "conchars";
 /// The console's background (CON-3.2).
 const CONBACK: &str = "gfx/conback.lmp";
+/// `SCR_Init`'s `scr_net = Draw_PicFromWad ("net");` and `scr_turtle = Draw_PicFromWad
+/// ("turtle");` (VIEW-7.3, VIEW-7.4).
+const NET: &str = "net";
+const TURTLE: &str = "turtle";
+/// `SCR_DrawNet`'s "`scr_vrect.x+64`".
+const NET_X: i32 = 64;
+/// `SCR_DrawPause`'s picture (VIEW-7.6).
+const PAUSE: &str = "gfx/pause.lmp";
+/// `SCR_DrawPause`'s "`- 48`", the bar's rows it is raised above.
+const PAUSE_RAISE: i32 = 48;
+/// QuakeSpasm's `SCR_DrawPause`'s "`(240 - 48 - pic->height)/2`".
+const PAUSE_MENU_HEIGHT: i32 = 240;
+/// A character's side in the 2D layer's units, 8 (HUD-1.7).
+const CHAR_COLUMN: i32 = 8;
 /// The picture `Draw_TileClear` repeats, `draw_backtile = Draw_PicFromWad ("backtile")`
 /// (VIEW-6.7).
 const BACKTILE: &str = "backtile";
@@ -786,11 +800,14 @@ impl Play {
             (Look::QuakeSpasm, ViewSize::Intermission(_)) => &[][..],
             _ => hud.bar.as_slice(),
         };
-        let items = bar
+        self.draw_screen_pics(hud, flat);
+        // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`.
+        let items = hud
+            .overlay
             .iter()
-            .chain(&hud.overlay)
             .map(|placed| (placed.anchor, &placed.item))
             .chain(hud.center.iter().map(|item| (Anchor::Screen, item)))
+            .chain(bar.iter().map(|placed| (placed.anchor, &placed.item)))
             // `SCR_DrawConsole` after `Sbar_Draw`, then `M_Draw` (CON-3).
             .chain(
                 hud.console
@@ -808,6 +825,83 @@ impl Play {
             let canvas = self.canvas(anchor, bar);
             let first = flat.vertices.len();
             self.draw_item(item, canvas, flat);
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+    }
+
+    /// The pictures `SCR_UpdateScreen` draws after the crosshair (VIEW-7.3 to VIEW-7.6):
+    /// `net` 64 right of the view rectangle's corner and `turtle` at it; QuakeWorld's rate
+    /// "`x = vid.width - strlen(st) * 8 - 8; y = vid.height - sb_lines - 8;`"; and
+    /// `gfx/pause.lmp`, GLQuake's "`(vid.width - pic->width)/2, (vid.height - 48 -
+    /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
+    /// - pic->height)/2`".
+    fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let [vx, vy, _, _] = self.look.view_rect(self.screen, hud.view_size);
+        let [width, height] = self.screen;
+        for pic in &hud.screen {
+            let (anchor, items) = match *pic {
+                ScreenPic::Net => (
+                    Anchor::Screen,
+                    vec![HudItem::Pic {
+                        name: NET.to_owned(),
+                        x: vx.saturating_add(NET_X),
+                        y: vy,
+                    }],
+                ),
+                ScreenPic::Turtle => (
+                    Anchor::Screen,
+                    vec![HudItem::Pic {
+                        name: TURTLE.to_owned(),
+                        x: vx,
+                        y: vy,
+                    }],
+                ),
+                ScreenPic::Fps(fps) => {
+                    let text = format!("{fps:3} FPS");
+                    let columns = i32::try_from(text.len()).unwrap_or(0);
+                    let x = width
+                        .saturating_sub(columns.saturating_mul(CHAR_COLUMN))
+                        .saturating_sub(CHAR_COLUMN);
+                    let y = height
+                        .saturating_sub(self.look.bar_lines(hud.view_size))
+                        .saturating_sub(CHAR_COLUMN);
+                    let chars = text
+                        .bytes()
+                        .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
+                        .map(|(ch, x)| HudItem::Char { x, y, ch })
+                        .collect();
+                    (Anchor::Screen, chars)
+                }
+                ScreenPic::Pause => {
+                    let Some((_, image)) = self.pics.get(PAUSE) else {
+                        continue;
+                    };
+                    let [w, h] = [image.width, image.height].map(|n| i32::try_from(n).unwrap_or(0));
+                    let (anchor, [area_w, area_h]) = match self.look {
+                        Look::GlQuake => (Anchor::Screen, [width, height]),
+                        Look::QuakeSpasm => (Anchor::Centered, [BAR_WIDTH, PAUSE_MENU_HEIGHT]),
+                    };
+                    let x = area_w.saturating_sub(w).checked_div(2).unwrap_or(0);
+                    let y = area_h
+                        .saturating_sub(PAUSE_RAISE)
+                        .saturating_sub(h)
+                        .checked_div(2)
+                        .unwrap_or(0);
+                    (
+                        anchor,
+                        vec![HudItem::Lmp {
+                            path: PAUSE.to_owned(),
+                            x: Some(x),
+                            y,
+                        }],
+                    )
+                }
+            };
+            let canvas = self.canvas(anchor, BarWidth::Centred);
+            let first = flat.vertices.len();
+            for item in &items {
+                self.draw_item(item, canvas, flat);
+            }
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
     }
