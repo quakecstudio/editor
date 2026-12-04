@@ -425,6 +425,13 @@ impl Viewer {
         ) {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::NewMap { .. }))
+                {
+                    self.load_models();
+                }
                 self.print_events(&events);
                 self.audio.handle(&events, &mut self.rand);
             }
@@ -658,6 +665,25 @@ impl Viewer {
         self.rand = rand;
         self.last_set = [f32::NAN; 2];
         self.behind = 0.0;
+    }
+
+    /// Reads the models the client precached into the play and gives the renderer them, as a
+    /// QuakeWorld client's list arrives over the signon's frames (QW-14.2); the models read
+    /// before one that does not are drawn, and it is warned of.
+    fn load_models(&mut self) {
+        if let Err(error) = self.describer.load_models(&mut self.play, &self.client) {
+            tracing::warn!(%error, "models");
+        }
+        self.shell.install(
+            &self.state,
+            MapRenderer::new(
+                &self.state.device,
+                &self.state.queue,
+                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
+                &self.mesh,
+                &self.play.assets(),
+            ),
+        );
     }
 
     /// The swap waiting for its BSP to be drawn (BRIDGE-4.17): the mesh made from the new build,

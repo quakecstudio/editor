@@ -15,7 +15,7 @@ use eframe::egui_wgpu::wgpu;
 use std::path::Path;
 
 use qs_client::{
-    Client, Connection, Console, ConsoleHold, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
+    Client, Connection, Console, ConsoleHold, Event, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
 };
 use qs_render::{Look, MapMesh, MapRenderer, Offscreen, Play};
 use qs_sim::ClientCommand;
@@ -109,6 +109,7 @@ impl Args {
             world.read_messages(
                 if ran { FRAME } else { 0.0 },
                 started.elapsed().as_secs_f64(),
+                offscreen.as_ref(),
             );
             if world.game.wants_screenshot() {
                 match offscreen.as_mut().map(|drawer| world.draw(drawer)) {
@@ -179,7 +180,7 @@ impl Loaded {
                 ));
             }
             // No demo is played here, so the clock a `timedemo` reads stands.
-            world.read_messages(if ran { FRAME } else { 0.0 }, 0.0);
+            world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
         }
         let map = world.game.world().map().to_owned();
         let yaw = |i: u16| f32::from(i) / f32::from(TIMEREFRESH_FRAMES) * FULL_TURN;
@@ -257,7 +258,7 @@ impl Loaded {
                             ));
                         }
                         // No demo is played here, so the clock a `timedemo` reads stands.
-                        world.read_messages(if ran { FRAME } else { 0.0 }, 0.0);
+                        world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
                         overlay.frame(screen);
                     }
                 }
@@ -423,22 +424,11 @@ impl Headless {
             printed,
             demos,
         } = loaded;
-        match drawer {
-            Some(drawer) => {
-                let state = drawer.offscreen().state();
-                let renderer = MapRenderer::new(
-                    &state.device,
-                    &state.queue,
-                    (state.target_format, DEPTH),
-                    &mesh,
-                    &play.assets(),
-                );
-                state.renderer.write().callback_resources.insert(renderer);
-                game.set_screen(Screen::Offscreen);
-            }
-            None => game.set_screen(Screen::Headless),
-        }
-        Self {
+        game.set_screen(match drawer {
+            Some(_) => Screen::Offscreen,
+            None => Screen::Headless,
+        });
+        let headless = Self {
             game,
             map,
             client,
@@ -453,7 +443,11 @@ impl Headless {
             input: Input::new(),
             demos,
             seats: Vec::new(),
+        };
+        if let Some(drawer) = drawer {
+            headless.give_renderer(drawer);
         }
+        headless
     }
 
     /// A seat for each local player after the first the game has (NET-7.13), each a new client
@@ -567,19 +561,24 @@ impl Headless {
             return;
         };
         self.play.set_instances(instances);
-        if let Some(drawer) = drawer {
-            let state = drawer.offscreen().state();
-            let renderer = MapRenderer::new(
-                &state.device,
-                &state.queue,
-                (state.target_format, DEPTH),
-                &mesh,
-                &self.play.assets(),
-            );
-            state.renderer.write().callback_resources.insert(renderer);
-        }
         self.mesh = mesh;
         self.bsp = bsp;
+        if let Some(drawer) = drawer {
+            self.give_renderer(drawer);
+        }
+    }
+
+    /// The map's renderer, made from its mesh and the play's models, given to `drawer`'s device.
+    fn give_renderer(&self, drawer: &Drawer) {
+        let state = drawer.offscreen().state();
+        let renderer = MapRenderer::new(
+            &state.device,
+            &state.queue,
+            (state.target_format, DEPTH),
+            &self.mesh,
+            &self.play.assets(),
+        );
+        state.renderer.write().callback_resources.insert(renderer);
     }
 
     fn draw(&mut self, drawer: &mut Drawer) -> Result<Frame, Error> {
@@ -648,7 +647,7 @@ impl Headless {
 
     /// The client's frame: it reads what the server wrote, and the eye `pick` looks from is
     /// the client's view.
-    fn read_messages(&mut self, frametime: f64, realtime: f64) {
+    fn read_messages(&mut self, frametime: f64, realtime: f64, drawer: Option<&Drawer>) {
         // The console on the screen is the window's; with none, what it would show goes.
         self.game.take_printed();
         let packets = Loopback::FIRST.receive(self.game.world_mut());
@@ -663,6 +662,18 @@ impl Headless {
         ) {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::NewMap { .. }))
+                {
+                    if let Err(error) = self.describer.load_models(&mut self.play, &self.client) {
+                        tracing::warn!(%error, "models");
+                    }
+                    if let Some(drawer) = drawer {
+                        self.give_renderer(drawer);
+                    }
+                }
                 // The sound is mixed only when it is kept, for `--view-script`.
                 if self.audio.captures() {
                     self.audio.handle(&events, &mut self.rand);

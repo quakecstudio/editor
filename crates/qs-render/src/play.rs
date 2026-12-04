@@ -360,7 +360,8 @@ impl Play {
     /// other `.bsp` as an external brush model whose instances [`Play::set_instances`] places.
     /// With [`Play::md5_models`], an `.mdl` is its MD5 model where `rank`, the search-path
     /// element a file is found in, the first 0, does not put the `.mdl` before it
-    /// (REND-12.1).
+    /// (REND-12.1). The models, skins and sprite frames read before are replaced, so a list
+    /// read again, as a QuakeWorld client's arrives after its level loads, leaves no others.
     ///
     /// # Errors
     ///
@@ -372,6 +373,9 @@ impl Play {
         rank: &dyn Fn(&str) -> Option<usize>,
     ) -> Result<(), PlayError> {
         self.models.clear();
+        self.skins.clear();
+        self.skin_glows.clear();
+        self.frames.clear();
         for name in names {
             let shading = Shading::of(name.as_str());
             let replacement = match self.md5_replacement(name, read, rank) {

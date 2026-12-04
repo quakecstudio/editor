@@ -141,12 +141,24 @@ type Ranker = Box<dyn Fn(&str) -> Option<usize>>;
 /// The models the client asks about, read from the install.
 pub(crate) struct Describer {
     read: Reader,
+    /// The search-path element each file is found in (REND-12.1).
+    rank: Ranker,
 }
 
 impl Describer {
     /// The file `name` of the game's search path, `None` when it is not on it.
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         (self.read)(name)
+    }
+
+    /// Reads into `play` every model `client` precached, by index, from the search path.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Load`] for a model that cannot be read.
+    pub(crate) fn load_models(&self, play: &mut Play, client: &Client) -> Result<(), Error> {
+        play.load_models(client.model_names(), &*self.read, &*self.rank)
+            .map_err(|e| Error::Load(e.to_string()))
     }
 }
 
@@ -401,8 +413,9 @@ impl Args {
     }
 
     /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
-    /// last `-game`, run as the server's `gamedir` after the startup text, as a QuakeWorld server's
-    /// configuration runs it; a kept host's, as its console last set it. `None` for Quake.
+    /// last `-game`, run as the server's `gamedir` before the startup text, so a `wait` there
+    /// cannot hold it past the first level's spawn and a configuration's own `gamedir` still
+    /// follows it; a kept host's, as its console last set it. `None` for Quake.
     fn quake_world_gamedir(
         &self,
         host: Option<&HostState>,
@@ -415,7 +428,7 @@ impl Args {
             return host.quake_world_gamedir().map(str::to_owned);
         }
         let game = self.game.last()?;
-        startup.extend_from_slice(format!("gamedir \"{game}\"\n").as_bytes());
+        startup.splice(0..0, format!("gamedir \"{game}\"\n").into_bytes());
         Some(game.clone())
     }
 
@@ -703,7 +716,10 @@ impl Args {
         };
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
-        let mut describer = Describer { read: reader()? };
+        let mut describer = Describer {
+            read: reader()?,
+            rank: ranker()?,
+        };
         let mut rand = Rand::new();
         let packets = Loopback::FIRST.receive(game.world_mut());
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
@@ -767,8 +783,7 @@ impl Args {
         }
         let mut play = Play::new(palette.clone(), pics, bsp.entities());
         play.look = look;
-        play.load_models(client.model_names(), &*reader()?, &ranker()?)
-            .map_err(|e| Error::Load(e.to_string()))?;
+        describer.load_models(&mut play, &client)?;
         play.load_sky(&*reader()?);
         let (mesh, instances) = map_mesh((&map, &bsp), game.world(), &read, (&palette, look))?;
         play.set_instances(instances);

@@ -282,10 +282,11 @@ fn each_mission_pack_plays_its_own_cd() {
 }
 
 // spec QW-15.8: a new QuakeWorld host started with `-game` runs `gamedir` with the last one
-// before the first level; a Quake host, or one with no `-game`, runs nothing
+// before the first level, ahead of the startup text, whose `wait` would hold it past the spawn;
+// a Quake host, or one with no `-game`, runs nothing
 #[test]
 fn a_quake_world_host_runs_gamedir_for_its_game() {
-    let mut startup = b"exec x.cfg\n".to_vec();
+    let mut startup = b"exec x.cfg\nwait\n".to_vec();
     let world = args(&[
         "--definition",
         "quakeworld",
@@ -298,7 +299,7 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
         world.quake_world_gamedir(None, &mut startup).as_deref(),
         Some("fortress")
     );
-    assert_eq!(startup, b"exec x.cfg\ngamedir \"fortress\"\n");
+    assert_eq!(startup, b"gamedir \"fortress\"\nexec x.cfg\nwait\n");
     for words in [&["-game", "fortress"][..], &["--definition", "quakeworld"]] {
         let mut startup = Vec::new();
         assert_eq!(args(words).quake_world_gamedir(None, &mut startup), None);

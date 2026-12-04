@@ -1169,6 +1169,11 @@ where this section is silent.
   dead and 8 gibbed, `V_CalcRefdef`. `V_RenderView` runs `DropPunchAngle` before
   `V_CalcRefdef` reads the punch, `cl.punchangle -= 10*host_frametime; if (cl.punchangle < 0)
   cl.punchangle = 0;`, so a kick, -2 or -4, is dropped to 0 before it is drawn.
+- **QW-14.8** Not id's: the preview host loads a level before its QuakeWorld client has signed
+  on, so the client's model list, which `Model_NextDownload` loads as it arrives (QW-14.2),
+  comes over the signon's frames after the level's drawing was made with none; the host reads
+  that list's models then and gives the renderer them, the list replacing the models, skins and
+  sprite frames read before.
 
 ## QW-15 The game directory, the info commands and stuffed text
 
@@ -1235,8 +1240,9 @@ these as id's server and client do.
   the server, `Cmd_AddCommand ("serverinfo", NULL);`, which prints the serverinfo to it, and
   the others are unknown to it.
 - **QW-15.8** Not id's: the preview host started with `-game <dir>` under the QuakeWorld
-  definition runs `gamedir "<dir>"` before the first level loads, as a QuakeWorld server is
-  started with `+gamedir`, so a mod that reads `*gamedir` sees its own directory and its files
+  definition runs `gamedir "<dir>"` before the first level loads, ahead of its startup text, whose
+  `wait` would hold it past the level's spawn, as a QuakeWorld server is started with `+gamedir`,
+  so a mod that reads `*gamedir` sees its own directory and its files
   are found. When the startup text leaves a game directory other than the one the first level
   was read through, as a `gamedir` in a configuration with no `-game` does, that level is read
   again through it, its host kept, as qwsv runs a `+gamedir` before its `+map`.

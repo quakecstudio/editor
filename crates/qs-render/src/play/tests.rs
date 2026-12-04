@@ -21,6 +21,7 @@ use crate::md5::tests::{Md5Spec, md5mesh};
 use crate::mesh::tests::{MapSpec, bsp, palette, samples};
 use crate::mesh::{Image, MapMesh, MeshBuilder, Placement};
 use crate::picture::tests::solid;
+use crate::sprite::tests::{SprSpec, spr};
 
 /// A WAD2 of picture lumps: each a name, a size and one palette index for every pixel.
 fn wad(lumps: &[(&str, [i32; 2], u8)]) -> Vec<u8> {
@@ -623,6 +624,45 @@ fn the_worldspawn_sets_the_sky() {
     assert_eq!(plain.skyfog, 0.5);
     plain.load_sky(&read);
     assert!(plain.assets().skybox.is_none());
+}
+
+// spec QW-14.8: a model list read again replaces the models, skins and sprite frames read
+// before, as a QuakeWorld client's list arrives after its level was loaded with none
+#[test]
+fn a_model_list_read_again_replaces_the_one_before() {
+    let alias = mdl(&MdlSpec::default());
+    let sprite = spr(&SprSpec::default());
+    let names = [
+        String::new(),
+        "progs/ogre.mdl".to_owned(),
+        "progs/s_explod.spr".to_owned(),
+    ];
+    let read = |name: &str| match name {
+        "progs/ogre.mdl" => Some(alias.clone()),
+        "progs/s_explod.spr" => Some(sprite.clone()),
+        _ => None,
+    };
+    let mut play = play();
+    play.load_models(&[], &read, &|_| None).unwrap();
+    assert!(play.models.is_empty());
+    play.load_models(&names, &read, &|_| None).unwrap();
+    let once = play.assets();
+    let (skins, glows, frames) = (once.skins.len(), once.skin_glows.len(), once.frames.len());
+    assert!(skins > 0 && frames > 0, "{skins} skins, {frames} frames");
+    play.load_models(&names, &read, &|_| None).unwrap();
+    let again = play.assets();
+    assert_eq!(play.models.len(), names.len());
+    assert_eq!(
+        (
+            again.skins.len(),
+            again.skin_glows.len(),
+            again.frames.len()
+        ),
+        (skins, glows, frames)
+    );
+    play.load_models(&[], &read, &|_| None).unwrap();
+    let none = play.assets();
+    assert!(none.skins.is_empty() && none.skin_glows.is_empty() && none.frames.is_empty());
 }
 
 // spec REND-12.1: with MD5 models on, an `.mdl` is drawn as `<stem>.md5mesh` when it is
