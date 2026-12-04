@@ -681,7 +681,7 @@ fn the_archived_settings_are_written() {
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
     assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
-    assert_eq!(text.lines().count(), 27);
+    assert_eq!(text.lines().count(), 29);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -733,7 +733,7 @@ fn quakespasms_screen_settings_are_registered() {
         text.ends_with(
             "scr_menuscale \"1\"\nscr_sbarscale \"1\"\nscr_sbaralpha \"1\"\n\
              scr_conwidth \"0\"\nscr_conscale \"1\"\nscr_crosshairscale \"1\"\n\
-             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\n"
+             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\ncontrast \"1\"\n"
         ),
         "{text}"
     );
@@ -750,6 +750,15 @@ fn quakespasms_clock_settings_are_registered() {
     let text = run.world.archived_settings();
     assert!(text.contains("host_maxfps \"72\"\n"), "{text}");
     assert!(!text.contains("host_timescale"), "{text}");
+}
+
+// spec REND-13.14: QuakeSpasm's contrast is a setting, 1 by default and archived
+#[test]
+fn the_contrast_setting_is_registered() {
+    let mut run = connected();
+    assert_eq!(run.world.setting("contrast"), Some(1.0));
+    console(&mut run, "contrast 1.5\n");
+    assert!(run.world.archived_settings().contains("contrast \"1.5\"\n"));
 }
 
 // spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc

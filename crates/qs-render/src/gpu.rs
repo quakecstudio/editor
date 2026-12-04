@@ -42,7 +42,7 @@ const PARTICLE_VERTEX_BYTES: u64 = 9 * 4;
 const FLAT_VERTEX_BYTES: u64 = 8 * 4;
 /// The bytes of the view's uniform: a 4 by 4 matrix, the eye's position and the time, the
 /// fog, the parameters and the skybox's.
-const VIEW_BYTES: u64 = 36 * 4;
+const VIEW_BYTES: u64 = 40 * 4;
 /// A skybox's faces, one texture layer each (REND-8.2).
 const SKY_FACES: u32 = 6;
 /// `glDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin))`: the view model is
@@ -1102,12 +1102,14 @@ impl MapRenderer {
             .skybox
             .map_or(NO_SKYBOX, |[w, h]| [1.0, f32_of_u32(w), f32_of_u32(h), 0.0]);
         // REND-13.5: what a lightmap texel is multiplied by, the mesh's look's.
-        // REND-13.9: the gamma every fragment is raised to.
+        // REND-13.14: the gamma every fragment is raised to.
         let lit_water = match view.water {
             LitWater::Lit => 1.0,
             LitWater::Unlit => 0.0,
         };
         let look = [self.light_scale, view.gamma, lit_water, view.rows.code()];
+        // REND-13.14: the contrast every fragment is multiplied by.
+        let tone = [view.contrast, 0.0, 0.0, 0.0];
         let bytes: Vec<u8> = view
             .clip_from_world
             .iter()
@@ -1117,6 +1119,7 @@ impl MapRenderer {
             .chain(&params)
             .chain(&sky)
             .chain(&look)
+            .chain(&tone)
             .flat_map(|v| v.to_ne_bytes())
             .collect();
         queue.write_buffer(&eye.view, 0, &bytes);
@@ -1606,8 +1609,11 @@ pub struct View {
     pub skyfog: f32,
     /// The 2D layer's width and height in its units, `vid.width` and `vid.height` (HUD-1).
     pub screen: [f32; 2],
-    /// QuakeSpasm's `gamma` over every fragment, 1 for none (REND-13.9).
+    /// QuakeSpasm's `gamma` over every fragment, 1 for none (REND-13.14).
     pub gamma: f32,
+    /// QuakeSpasm's `contrast` every fragment is multiplied by first, 1 for none
+    /// (REND-13.14).
+    pub contrast: f32,
     /// `r_litwater`: whether a liquid with a lightmap is drawn darkened by it (REND-2.7).
     pub water: LitWater,
     /// The rectangle of the 2D layer the 3D view is drawn in (VIEW-6.4), `None` for the
@@ -1711,6 +1717,7 @@ impl View {
             skyfog: REND_SKYFOG,
             screen: [CONWIDTH, CONWIDTH * CONSOLE_ASPECT],
             gamma: 1.0,
+            contrast: 1.0,
             water: LitWater::Lit,
             rect: None,
             rows: Rows::All,
@@ -2244,6 +2251,26 @@ mod tests {
         let (state, renderer, _) = bright();
         let image = render(&state, renderer, &frame(), BLACK);
         assert_eq!(pixel(&image, 32, 33), FACE);
+    }
+
+    // spec REND-13.14: each fragment is multiplied by the contrast, held to the frame's 0 to 1
+    // first, then raised to the gamma; at 1 and 1 it is left as it is
+    #[test]
+    fn contrast_and_gamma_correct_each_fragment() {
+        let corrected = |contrast: f32, gamma: f32| {
+            let (state, renderer, _) = bright();
+            let mut callback = frame();
+            callback.view.contrast = contrast;
+            callback.view.gamma = gamma;
+            pixel(&render(&state, renderer, &callback, BLACK), 32, 32)
+        };
+        assert_eq!(corrected(1.0, 1.0), FACE);
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        let doubled = corrected(2.0, 1.0);
+        assert!(near(doubled, [14, 28, 42, 255]), "{doubled:?}");
+        // Gamma 0.5 of 21/255 is sqrt(21/255) of 255, 73.
+        let raised = corrected(1.0, 0.5);
+        assert!(near(raised, [42, 60, 73, 255]), "{raised:?}");
     }
 
     // spec REND-1.16: a model's uniform is its matrix and then its depth bias, 1/1024 behind

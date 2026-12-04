@@ -6,8 +6,11 @@
 // scoreboards and the centre print (HUD-1 to HUD-3).
 
 // REND-2.2: the peak of `turbsin`, 8 sin(2πi/256), in `WinQuake/gl_warp_sin.h`.
-// REND-13.9: the gamma that leaves the frame as it is.
+// REND-13.14: the gamma and the contrast that leave the frame as it is, and an 8-bit frame's
+// channels, 0 to 1.
 const NO_GAMMA: f32 = 1.0;
+const NO_CONTRAST: f32 = 1.0;
+const CHANNEL_MAX: f32 = 1.0;
 const TURB_AMPLITUDE: f32 = 8.0;
 // REND-2.2: `ot*0.125` and `os*0.125` in `EmitWaterPolys`: the coordinate's share of the
 // ripple's angle, in radians per texel.
@@ -91,6 +94,8 @@ struct View {
     // the gamma every fragment is raised to, 1 for none (REND-13.9), then 1 when lit water is
     // drawn lit, `r_litwater` (REND-2.7), then the rows the view is drawn on (VIEW-6.9).
     look: vec4<f32>,
+    // The contrast every fragment is multiplied by before the gamma, 1 for none (REND-13.14).
+    tone: vec4<f32>,
 };
 
 // VIEW-6.9: whether the fragment at `clip` is on a row this view leaves to the other.
@@ -102,13 +107,15 @@ fn off_rows(clip: vec4<f32>) -> bool {
     return odd != (view.look.w == ODD_ROWS);
 }
 
-// REND-13.9: QuakeSpasm's `GLSLGamma_GammaCorrect`, "`gl_FragColor = vec4(pow(frag.rgb,
-// vec3(GammaValue)), 1.0);`", here on each fragment as it is written.
+// REND-13.14: QuakeSpasm's `GLSLGamma_GammaCorrect`, "`frag.rgb = frag.rgb * ContrastValue;`"
+// then "`gl_FragColor = vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`" of the frame's 8-bit
+// texel, here on each fragment as it is written.
 fn corrected(colour: vec3<f32>) -> vec3<f32> {
-    if view.look.y == NO_GAMMA {
+    if view.look.y == NO_GAMMA && view.tone.x == NO_CONTRAST {
         return colour;
     }
-    return pow(max(colour, vec3<f32>()), vec3<f32>(view.look.y));
+    let frag = clamp(colour, vec3<f32>(), vec3<f32>(CHANNEL_MAX)) * view.tone.x;
+    return pow(frag, vec3<f32>(view.look.y));
 }
 
 // REND-10.4: `GL_EXP2`, `1 - exp (-((density / 64) * z)^2)` of the fragment's distance from

@@ -1217,6 +1217,7 @@ impl Viewer {
         self.client.set_screen_settings(read.screen);
         self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
+        self.play.contrast = read.contrast;
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);

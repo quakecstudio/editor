@@ -891,7 +891,7 @@ fn quakespasm_draws_its_canvases() {
     );
 }
 
-// spec REND-13.9: QuakeSpasm's look raises the whole frame to gamma and leaves the blend table
+// spec REND-13.14: QuakeSpasm's look raises the whole frame to gamma and leaves the blend table
 // at 1; GLQuake's leaves the frame and builds the blend table with it
 #[test]
 fn gamma_goes_to_the_frame_or_the_blend_by_look() {
@@ -908,6 +908,30 @@ fn gamma_goes_to_the_frame_or_the_blend_by_look() {
         let mut mesh = MapMesh::build(&bsp, &palette(), look).unwrap();
         let callback = play.frame(&Scene::default(), &Hud::default(), &bsp, &mut mesh, 1.0);
         assert_eq!(callback.view.gamma, framed, "{look:?}");
+    }
+}
+
+// spec REND-13.14: QuakeSpasm's look multiplies the frame by contrast held to 1 to 2;
+// GLQuake's has none
+#[test]
+fn contrast_goes_to_the_frame_in_quakespasms_look() {
+    for (contrast, held) in [(0.5, 1.0), (1.5, 1.5), (3.0, 2.0)] {
+        assert_eq!(
+            Look::QuakeSpasm.frame_contrast(contrast),
+            held,
+            "{contrast}"
+        );
+        assert_eq!(Look::GlQuake.frame_contrast(contrast), 1.0);
+    }
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    for (look, framed) in [(Look::QuakeSpasm, 1.5), (Look::GlQuake, 1.0)] {
+        let mut play = play();
+        play.look = look;
+        play.contrast = 1.5;
+        let mut mesh = MapMesh::build(&bsp, &palette(), look).unwrap();
+        let callback = play.frame(&Scene::default(), &Hud::default(), &bsp, &mut mesh, 1.0);
+        assert_eq!(callback.view.contrast, framed, "{look:?}");
     }
 }
 

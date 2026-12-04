@@ -46,6 +46,9 @@ const CONSOLE_ALPHA_RISE: f32 = 1.2;
 /// `R_BuildLightMap`'s shift: 8 with `gl_overbright`, 7 in GLQuake (REND-13.5, REND-5.4).
 const OVERBRIGHT_SHIFT: u32 = 8;
 const GLQUAKE_SHIFT: u32 = 7;
+/// `GLSLGamma_GammaCorrect`'s contrast, "`q_min(2.0f, q_max(1.0f, vid_contrast.value))`"
+/// (REND-13.14).
+const CONTRAST_BOUNDS: (f32, f32) = (1.0, 2.0);
 /// `AdaptFovx`'s 4:3 screen, `height / width == 0.75` (REND-13.6).
 const FOUR_BY_THREE: f32 = 0.75;
 
@@ -286,7 +289,18 @@ impl Look {
         }
     }
 
-    /// The gamma the whole frame is raised to for the `gamma` setting `gamma` (REND-13.9):
+    /// The contrast the whole frame is multiplied by for the `contrast` setting `contrast`
+    /// (REND-13.14): QuakeSpasm's "`q_min(2.0f, q_max(1.0f, vid_contrast.value))`"; GLQuake
+    /// has none, so 1 there.
+    #[must_use]
+    pub const fn frame_contrast(self, contrast: f32) -> f32 {
+        match self {
+            Self::QuakeSpasm => CONTRAST_BOUNDS.1.min(CONTRAST_BOUNDS.0.max(contrast)),
+            Self::GlQuake => 1.0,
+        }
+    }
+
+    /// The gamma the whole frame is raised to for the `gamma` setting `gamma` (REND-13.14):
     /// QuakeSpasm's `GLSLGamma_GammaCorrect` applies it, GLQuake's palette ramps reach no
     /// screen, so 1 there.
     #[must_use]
@@ -297,7 +311,7 @@ impl Look {
         }
     }
 
-    /// The gamma the client's blend table is built with for `gamma` (REND-13.9, VIEW-4.7):
+    /// The gamma the client's blend table is built with for `gamma` (REND-13.14, VIEW-4.7):
     /// GLQuake's `V_UpdatePalette` runs the blend through it; QuakeSpasm's `R_PolyBlend` draws
     /// the blend as it is and corrects the whole frame instead, so 1 there.
     #[must_use]

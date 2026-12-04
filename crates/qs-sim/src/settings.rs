@@ -112,7 +112,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 67] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 68] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -189,6 +189,8 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 67] = [
     // CLIENT-11.2: QuakeSpasm's `host_maxfps` and `host_timescale` (`Quake/host.c`).
     ("host_maxfps", "72"),
     ("host_timescale", "0"),
+    // REND-13.14: QuakeSpasm's `contrast` (`Quake/gl_vidsdl.c`).
+    ("contrast", "1"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
@@ -221,7 +223,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 10] = [
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 29] = [
+pub(crate) const ARCHIVED: [&str; 30] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -255,6 +257,8 @@ pub(crate) const ARCHIVED: [&str; 29] = [
     "cl_gun_fovscale",
     // CLIENT-11.2: "`{"host_maxfps", "72", CVAR_ARCHIVE}`".
     "host_maxfps",
+    // REND-13.14: "`{"contrast", "1", CVAR_ARCHIVE}`".
+    "contrast",
 ];
 
 /// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s

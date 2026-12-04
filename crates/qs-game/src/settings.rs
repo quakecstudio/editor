@@ -15,13 +15,16 @@ const ALWAYS_LERP: f32 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HostSettings {
     /// The view's settings: `viewsize` (VIEW-3.6), and `gamma` for the blend table in
-    /// GLQuake's look (VIEW-4.7, REND-13.9).
+    /// GLQuake's look (VIEW-4.7, REND-13.14).
     pub(crate) view: ViewSettings,
     /// The `screen.c` and `console.c` settings (VIEW-7.1).
     pub(crate) screen: ScreenSettings,
     /// The `gamma` setting for the frame: `Play` raises the whole frame by it in QuakeSpasm's
-    /// look and leaves the frame alone in GLQuake's (`Look::frame_gamma`, REND-13.9).
+    /// look and leaves the frame alone in GLQuake's (`Look::frame_gamma`, REND-13.14).
     pub(crate) frame_gamma: f32,
+    /// The `contrast` setting, which `Play` multiplies the whole frame by in QuakeSpasm's look
+    /// (`Look::frame_contrast`, REND-13.14).
+    pub(crate) contrast: f32,
     /// The mixer's master volume, `volume` (SND-5.4).
     pub(crate) volume: f32,
     /// The CD music's volume, `bgmvolume` (SND-6.2).
@@ -133,6 +136,7 @@ impl HostSettings {
             // VIEW-7.1: `screen.c`'s and `console.c`'s.
             screen: ScreenSettings::read(setting),
             frame_gamma: gamma,
+            contrast: setting("contrast"),
             volume: setting("volume"),
             music: setting("bgmvolume"),
             teamplay: setting("teamplay"),

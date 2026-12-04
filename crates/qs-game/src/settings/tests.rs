@@ -26,7 +26,7 @@ fn read(changed: &[(&str, f32)], look: Look) -> HostSettings {
 
 // spec CON-7.4: each setting the options menu changes and the host reads in the frame changes
 // what the host does with it, and only that: `viewsize` the view (VIEW-3.6), `gamma` the whole
-// frame in QuakeSpasm's look (REND-13.9), `volume` the mixer (SND-5.4), `bgmvolume` the music
+// frame in QuakeSpasm's look (REND-13.14), `volume` the mixer (SND-5.4), `bgmvolume` the music
 // (SND-6.2)
 #[test]
 fn each_option_reaches_what_the_host_does() {
@@ -161,6 +161,8 @@ fn gamma_goes_to_the_blend_table_in_glquakes_look() {
         (0.0, 0.0, 0.0)
     );
     assert_eq!((none.volume, none.music), (0.0, 0.0));
+    let contrast = HostSettings::read(|name| (name == "contrast").then_some(1.5), Look::QuakeSpasm);
+    assert_eq!(contrast.contrast, 1.5);
 }
 
 // spec RRE-5.2: scr_usekfont at any value but 0 wraps the centre prints a client is about to

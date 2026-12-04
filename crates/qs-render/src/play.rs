@@ -358,7 +358,10 @@ pub struct Play {
     /// The look a skin's fullbright texels and the view's width are drawn in, the mesh's
     /// (REND-13); set before [`Play::load_models`].
     pub look: Look,
-    /// The `gamma` setting, which QuakeSpasm's look raises every fragment to (REND-13.9).
+    /// The `contrast` setting, which QuakeSpasm's look multiplies every fragment by
+    /// (REND-13.14).
+    pub contrast: f32,
+    /// The `gamma` setting, which QuakeSpasm's look raises every fragment to (REND-13.14).
     pub gamma: f32,
     /// QuakeSpasm's screen settings, which its look reads (REND-13.10).
     pub canvases: Canvases,
@@ -421,6 +424,7 @@ impl Play {
             md5_models: true,
             look: Look::default(),
             gamma: 1.0,
+            contrast: 1.0,
             canvases: Canvases::default(),
             player_skins: PlayerSkins::default(),
             sky,
@@ -780,6 +784,7 @@ impl Play {
             view.skyfog = self.skyfog;
             view.screen = screen;
             view.gamma = self.look.frame_gamma(self.gamma);
+            view.contrast = self.look.frame_contrast(self.contrast);
             view.water = self.water;
             view.rect = Some(ViewRect {
                 vrect,
