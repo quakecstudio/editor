@@ -13,7 +13,12 @@
 //! The client's console (CON): the text printed into it, the notify lines, the console drawn
 //! over the view and the line typed into it.
 
-use crate::hud::{Anchor, CHAR_SIZE, HudItem, Placed};
+use crate::hud::{Anchor, CHAR_SIZE, HudItem, Layout, Placed};
+
+/// QuakeSpasm's console speed for a `scr_conspeed` not above 0, "`1e6f`" (REND-13.12).
+const QUAKESPASM_INSTANT_CONSPEED: f32 = 1e6;
+/// QuakeSpasm's "`(glheight/600.0)`", "`using 800x600 as a baseline`" (REND-13.12).
+const QUAKESPASM_CONSPEED_HEIGHT: f64 = 600.0;
 
 /// `CON_TEXTSIZE`: the bytes of the console's text (CON-1.1).
 pub const CON_TEXTSIZE: usize = 16384;
@@ -382,14 +387,17 @@ impl Console {
     /// `SCR_SetUpToDrawConsole`'s height: the console forced up, else half the screen with the
     /// console the destination, else none, the drawn height moving toward it by
     /// `conspeed` a second over `frametime`, `scr_conspeed` (CON-3.1, VIEW-7.1); the height to
-    /// draw.
+    /// draw. QuakeSpasm's `layout` moves it "`conspeed*(glheight/600.0)*host_frametime`", "`//
+    /// ericw -- (glheight/600.0) factor makes conspeed resolution independent`", and a speed
+    /// not above 0 at once, "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value :
+    /// 1e6f;`" (REND-13.12).
     pub fn slide(
         &mut self,
         screen_height: i32,
-        hold: ConsoleHold,
-        dest: KeyDest,
+        (hold, dest): (ConsoleHold, KeyDest),
         frametime: f32,
         conspeed: f32,
+        layout: Layout,
     ) -> i32 {
         let screen = f32_of(screen_height);
         self.forced = hold;
@@ -401,11 +409,26 @@ impl Console {
             KeyDest::Console => f32_of(screen_height >> 1),
             KeyDest::Game | KeyDest::Menu => 0.0,
         };
-        let step = conspeed * frametime;
+        // QuakeSpasm's sum is in double, the float promoted by `600.0`, and stored back in the
+        // float `scr_con_current`.
+        let step = match layout {
+            Layout::GlQuake => f64::from(conspeed * frametime),
+            Layout::QuakeSpasm => {
+                let conspeed = if conspeed > 0.0 {
+                    conspeed
+                } else {
+                    QUAKESPASM_INSTANT_CONSPEED
+                };
+                f64::from(conspeed)
+                    * (f64::from(screen) / QUAKESPASM_CONSPEED_HEIGHT)
+                    * f64::from(frametime)
+            }
+        };
+        let height = f64::from(self.height);
         if target < self.height {
-            self.height = (self.height - step).max(target);
+            self.height = f64_to_f32(height - step).max(target);
         } else if target > self.height {
-            self.height = (self.height + step).min(target);
+            self.height = f64_to_f32(height + step).min(target);
         }
         int_of(self.height)
     }
@@ -800,6 +823,15 @@ fn chars(out: &mut Vec<Placed>, line: &[u8], y: i32) {
 /// A count as a line number.
 fn i64_of(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// A double stored in a float, C's conversion to the nearest.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.12: the double sum stored in the float scr_con_current"
+)]
+const fn f64_to_f32(value: f64) -> f32 {
+    value as f32
 }
 
 /// A pixel count as a float, exactly for any screen.

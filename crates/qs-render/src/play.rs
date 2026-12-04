@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity,
-    ScreenPic, ViewSize,
+    Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Row, Scene,
+    SceneEntity, ScreenPic, ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -29,7 +29,7 @@ use crate::gpu::{
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, SkinKey,
     SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
 };
-use crate::look::Look;
+use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
@@ -42,6 +42,9 @@ use crate::{AXES, CHANNEL_MAX};
 const BAR_WIDTH: i32 = 320;
 /// The menus' canvas's height, `CANVAS_MENU`'s 200 (REND-13.7).
 const MENU_HEIGHT: i32 = 200;
+/// `CANVAS_MENU`'s width, "`glOrtho (0, 640, 200, 0, ...)`", "`doubled width to 640 to
+/// accommodate long keybindings`" (REND-13.10).
+const MENU_CANVAS_WIDTH: i32 = 640;
 /// A console character's side on the screen, `Draw_Character`'s 8 (HUD-3).
 const CHAR_SIDE: f32 = 8.0;
 /// `conchars`' 16 by 16 grid of glyphs, each 8 pixels a side: a character's row is its high
@@ -82,6 +85,8 @@ const PAUSE_RAISE: i32 = 48;
 const PAUSE_MENU_HEIGHT: i32 = 240;
 /// A character's side in the 2D layer's units, 8 (HUD-1.7).
 const CHAR_COLUMN: i32 = 8;
+/// `SCR_DrawClock`'s "`seconds/10, seconds%10`".
+const DECIMAL: i32 = 10;
 /// The picture `Draw_TileClear` repeats, `draw_backtile = Draw_PicFromWad ("backtile")`
 /// (VIEW-6.7).
 const BACKTILE: &str = "backtile";
@@ -344,6 +349,8 @@ pub struct Play {
     pub look: Look,
     /// The `gamma` setting, which QuakeSpasm's look raises every fragment to (REND-13.9).
     pub gamma: f32,
+    /// QuakeSpasm's screen settings, which its look reads (REND-13.10).
+    pub canvases: Canvases,
     /// Each player slot's translated skin (REND-4.13).
     player_skins: PlayerSkins,
     /// The skybox the worldspawn names (REND-8.2), and the box once read.
@@ -403,6 +410,7 @@ impl Play {
             md5_models: true,
             look: Look::default(),
             gamma: 1.0,
+            canvases: Canvases::default(),
             player_skins: PlayerSkins::default(),
             sky,
             skybox: None,
@@ -714,7 +722,7 @@ impl Play {
         // VIEW-6.4, VIEW-6.6: the 3D view in its rectangle, `MYgluPerspective (r_refdef.fov_y,
         // screenaspect, 4, 4096)` with "`screenaspect = (float)r_refdef.vrect.width /
         // r_refdef.vrect.height`".
-        let vrect = self.look.view_rect(self.screen, hud.view_size);
+        let vrect = self.view_rect(hud.view_size);
         let rect_aspect = {
             let [_, _, w, h] = vrect.map(f32_of_i32);
             let [screen_w, screen_h] = screen;
@@ -732,7 +740,8 @@ impl Play {
             Camera::clip_from_view(
                 refdef.origin,
                 refdef.angles,
-                mesh.look.fov_x(refdef.fov_x, aspect),
+                mesh.look
+                    .fov_x(refdef.fov_x, aspect, self.canvases.fov_adapt),
                 rect_aspect,
             ),
             refdef.origin,
@@ -803,28 +812,35 @@ impl Play {
             _ => hud.bar.as_slice(),
         };
         self.draw_screen_pics(hud, flat);
-        // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`.
-        let items = hud
-            .overlay
-            .iter()
-            .map(|placed| (placed.anchor, &placed.item))
-            .chain(hud.center.iter().map(|item| (Anchor::Screen, item)))
-            .chain(bar.iter().map(|placed| (placed.anchor, &placed.item)))
-            // `SCR_DrawConsole` after `Sbar_Draw`, then `M_Draw` (CON-3).
-            .chain(
-                hud.console
-                    .iter()
-                    .chain(&hud.menu)
-                    .map(|placed| (placed.anchor, &placed.item)),
-            );
         // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch.
-        let bar = if hud.deathmatch {
+        let width = if hud.deathmatch {
             BarWidth::Screen
         } else {
             BarWidth::Centred
         };
-        for (anchor, item) in items {
-            let canvas = self.canvas(anchor, bar);
+        // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`; then
+        // `SCR_DrawConsole`, on QuakeSpasm's console canvas (REND-13.10), and `M_Draw` (CON-3).
+        let items = hud
+            .overlay
+            .iter()
+            .chain(&hud.center)
+            .chain(bar)
+            .map(|placed| (self.canvas(placed.anchor, width), &placed.item));
+        for (canvas, item) in items {
+            let first = flat.vertices.len();
+            self.draw_item(item, canvas, flat);
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+        self.draw_corner(hud, flat);
+        let console = hud.console.iter().map(|placed| match placed.anchor {
+            Anchor::Screen => (self.console_canvas(), &placed.item),
+            Anchor::Bar | Anchor::Centered => (self.canvas(placed.anchor, width), &placed.item),
+        });
+        let menu = hud
+            .menu
+            .iter()
+            .map(|placed| (self.canvas(placed.anchor, width), &placed.item));
+        for (canvas, item) in console.chain(menu) {
             let first = flat.vertices.len();
             self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
@@ -838,7 +854,7 @@ impl Play {
     /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
     /// - pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
     fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
-        let [vx, vy, _, _] = self.look.view_rect(self.screen, hud.view_size);
+        let [vx, vy, _, _] = self.view_rect(hud.view_size);
         let [width, height] = self.screen;
         for pic in &hud.screen {
             let (anchor, items) = match *pic {
@@ -865,7 +881,7 @@ impl Play {
                         .saturating_sub(columns.saturating_mul(CHAR_COLUMN))
                         .saturating_sub(CHAR_COLUMN);
                     let y = height
-                        .saturating_sub(self.look.bar_lines(hud.view_size))
+                        .saturating_sub(self.bar_lines(hud.view_size))
                         .saturating_sub(CHAR_COLUMN);
                     let chars = text
                         .bytes()
@@ -874,13 +890,17 @@ impl Play {
                         .collect();
                     (Anchor::Screen, chars)
                 }
+                // Drawn after the bar, on their own canvas (`Play::draw_corner`).
+                ScreenPic::FrameRate(..) | ScreenPic::Clock(..) => continue,
                 ScreenPic::Pause | ScreenPic::Loading => {
                     let path = match *pic {
                         ScreenPic::Loading => LOADING,
                         ScreenPic::Net
                         | ScreenPic::Turtle
                         | ScreenPic::Fps(_)
-                        | ScreenPic::Pause => PAUSE,
+                        | ScreenPic::Pause
+                        | ScreenPic::FrameRate(..)
+                        | ScreenPic::Clock(..) => PAUSE,
                     };
                     let Some((_, image)) = self.pics.get(path) else {
                         continue;
@@ -915,6 +935,76 @@ impl Play {
         }
     }
 
+    /// `SCR_CalcRefdef`'s view rectangle for `size` on the 2D layer, in the look (VIEW-6.4).
+    fn view_rect(&self, size: ViewSize) -> [i32; 4] {
+        self.look.view_rect(self.screen, size, &self.canvases)
+    }
+
+    /// `SCR_CalcRefdef`'s `sb_lines` for `size`, in the look (VIEW-6.4, REND-13.10).
+    fn bar_lines(&self, size: ViewSize) -> i32 {
+        self.look.bar_lines(size, self.screen[0], &self.canvases)
+    }
+
+    /// QuakeSpasm's `SCR_DrawFPS` and `SCR_DrawClock` after `Sbar_Draw` (VIEW-7.8), each a
+    /// `Draw_String` on "`CANVAS_BOTTOMRIGHT`": "`s = (float)glwidth/vid.conwidth; //use
+    /// console scale`", "`glOrtho (0, 320, 200, 0, ...); glViewport (glx+glwidth-320*s, gly,
+    /// 320*s, 200*s);`". The rate "`%4.0f fps`" at "`x = 320 - (strlen(st)<<3); y = 200 -
+    /// 8;`", a line higher with a clock; the clock "`%i:%i%i`" at "`320 - (strlen(str)<<3),
+    /// 200 - 8`".
+    fn draw_corner(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let [width, height] = self.screen;
+        let [con_width, _] = self.canvases.console(self.screen);
+        let s = f32_of_i32(width) / f32_of_i32(con_width.max(1));
+        let [across, down] = [BAR_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
+        let canvas = Canvas {
+            origin: [
+                truncate(f32_of_i32(width) - f32_of_i32(BAR_WIDTH) * s),
+                height.saturating_sub(down),
+            ]
+            .map(f32_of_i32),
+            scale: [
+                f32_of_i32(across) / f32_of_i32(BAR_WIDTH),
+                f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
+            ],
+            width: BAR_WIDTH,
+            char_top: 0,
+        };
+        for pic in &hud.screen {
+            let (text, y) = match *pic {
+                ScreenPic::FrameRate(rate, row) => (
+                    format!("{rate:4.0} fps"),
+                    match row {
+                        Row::Bottom => MENU_HEIGHT.saturating_sub(CHAR_COLUMN),
+                        Row::AboveClock => MENU_HEIGHT.saturating_sub(CHAR_COLUMN << 1),
+                    },
+                ),
+                ScreenPic::Clock(minutes, seconds) => (
+                    format!(
+                        "{minutes}:{}{}",
+                        seconds.wrapping_div(DECIMAL),
+                        seconds.wrapping_rem(DECIMAL)
+                    ),
+                    MENU_HEIGHT.saturating_sub(CHAR_COLUMN),
+                ),
+                ScreenPic::Net
+                | ScreenPic::Fps(_)
+                | ScreenPic::Turtle
+                | ScreenPic::Pause
+                | ScreenPic::Loading => continue,
+            };
+            let columns = i32::try_from(text.len()).unwrap_or(0);
+            let x = BAR_WIDTH.saturating_sub(columns.saturating_mul(CHAR_COLUMN));
+            let first = flat.vertices.len();
+            for (ch, x) in text
+                .bytes()
+                .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
+            {
+                self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
+            }
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+    }
+
     /// The backtile around the view rectangle and behind the bar (VIEW-6.7): `SCR_TileClear`
     /// left and right of a view narrower than the screen and above and below a lower one,
     /// above `sb_lines`, as each look's source writes the rectangles; then GLQuake's
@@ -925,8 +1015,8 @@ impl Play {
             return;
         };
         let [width, height] = self.screen;
-        let [x, y, w, h] = self.look.view_rect(self.screen, hud.view_size);
-        let sb_lines = self.look.bar_lines(hud.view_size);
+        let [x, y, w, h] = self.view_rect(hud.view_size);
+        let sb_lines = self.bar_lines(hud.view_size);
         let above_bar = height.saturating_sub(sb_lines);
         let mut rects = Vec::new();
         if x > 0 {
@@ -953,8 +1043,33 @@ impl Play {
             let below = y.saturating_add(h);
             rects.push([x, below, w, above_bar.saturating_sub(below)]);
         }
-        if self.look == Look::GlQuake && sb_lines != 0 && width > BAR_WIDTH && !hud.bar.is_empty() {
-            rects.push([0, above_bar, width, sb_lines]);
+        if sb_lines != 0 && !hud.bar.is_empty() {
+            match self.look {
+                Look::GlQuake if width > BAR_WIDTH => rects.push([0, above_bar, width, sb_lines]),
+                Look::GlQuake => {}
+                Look::QuakeSpasm => {
+                    // REND-13.10: "`w = CLAMP (320.0f, scr_sbarscale.value * 320.0f,
+                    // (float)glwidth); if (sb_lines && glwidth > w)`", beside the bar alone:
+                    // its "`if (scr_sbaralpha.value < 1)`" row is never reached, `sb_lines`
+                    // being 0 then.
+                    let screen_width = f32_of_i32(width);
+                    let w = self.canvases.bar_width(width);
+                    if screen_width > w {
+                        let side = (screen_width - w) / 2.0;
+                        if hud.deathmatch {
+                            rects.push([
+                                truncate(w),
+                                above_bar,
+                                truncate(screen_width - w),
+                                sb_lines,
+                            ]);
+                        } else {
+                            rects.push([0, above_bar, truncate(side), sb_lines]);
+                            rects.push([truncate(side + w), above_bar, truncate(side), sb_lines]);
+                        }
+                    }
+                }
+            }
         }
         let canvas = self.canvas(Anchor::Screen, BarWidth::Centred);
         let first = flat.vertices.len();
@@ -971,24 +1086,39 @@ impl Play {
         let Some((settings, dialect)) = hud.crosshair else {
             return;
         };
-        let vrect = self.look.view_rect(self.screen, hud.view_size);
+        let vrect = self.view_rect(hud.view_size);
         let Some(crosshair) = settings.place(vrect, dialect) else {
             return;
         };
-        let crosshair = match (self.look, crosshair) {
+        let (crosshair, canvas) = match (self.look, crosshair) {
             (Look::QuakeSpasm, Crosshair::Char { .. } | Crosshair::Cross { .. }) => {
+                // "`glOrtho (scr_vrect.width/-2/s, scr_vrect.width/2/s, scr_vrect.height/2/s,
+                // scr_vrect.height/-2/s, ...); glViewport (scr_vrect.x, glheight - scr_vrect.y -
+                // scr_vrect.height, scr_vrect.width & ~1, scr_vrect.height & ~1);`": 0,0 at the
+                // view's centre, an odd height's spare row above the viewport.
                 let [x, y, w, h] = vrect;
-                Crosshair::Char {
-                    x: x.saturating_add(w.checked_div(2).unwrap_or(0))
-                        .saturating_sub(CROSSHAIR_BACK),
-                    y: y.saturating_add(h.checked_div(2).unwrap_or(0))
-                        .saturating_sub(CROSSHAIR_BACK),
+                let s = self.canvases.crosshair();
+                let canvas = Canvas {
+                    origin: [
+                        x.saturating_add(w >> 1),
+                        y.saturating_add(h & 1).saturating_add(h >> 1),
+                    ]
+                    .map(f32_of_i32),
+                    scale: [s; 2],
+                    width: w,
+                    char_top: 0,
+                };
+                let ch = Crosshair::Char {
+                    x: -CROSSHAIR_BACK,
+                    y: -CROSSHAIR_BACK,
                     ch: CROSSHAIR_CHAR,
-                }
+                };
+                (ch, canvas)
             }
-            (Look::GlQuake, crosshair) => crosshair,
+            (Look::GlQuake, crosshair) => {
+                (crosshair, self.canvas(Anchor::Screen, BarWidth::Centred))
+            }
         };
-        let canvas = self.canvas(Anchor::Screen, BarWidth::Centred);
         let first = flat.vertices.len();
         match crosshair {
             Crosshair::Char { x, y, ch } => {
@@ -1017,36 +1147,116 @@ impl Play {
 
     /// The canvas an item of `anchor` is drawn on (REND-13.7): GLQuake's one 640 wide layer,
     /// with the bar at its bottom, centred unless deathmatch (HUD-1), and the menus' 320 wide
-    /// area centred across it; or QuakeSpasm's `GL_SetCanvas`, the window's own size, with the
-    /// bar's canvas at its bottom centre and the menus' 320 by 200 centred both ways, each at
-    /// scale 1. `Draw_Character` tests its y in the coordinates of the layer it draws on
-    /// (HUD-1.7): GLQuake's one layer, where the canvas's y 0 is at its origin, or QuakeSpasm's
-    /// canvas, where it is 0, or 24 on the bar's, whose `Sbar_DrawCharacter` draws at
-    /// `y + 24` on a canvas 48 high.
+    /// area centred across it; or QuakeSpasm's `GL_SetCanvas` on the window's own size
+    /// (REND-13.10): the bar's 320 by 48 at the bottom centre, or across the screen in
+    /// deathmatch, at its scale, and the menus' 320 by 200 centred both ways at theirs, each
+    /// viewport's size truncated to whole pixels as `glViewport` takes it. `Draw_Character`
+    /// tests its y in the coordinates of the layer it draws on (HUD-1.7): GLQuake's one layer,
+    /// where the canvas's y 0 is at its origin, or QuakeSpasm's canvas, where it is 0, or 24 on
+    /// the bar's, whose `Sbar_DrawCharacter` draws at `y + 24` on a canvas 48 high.
     fn canvas(&self, anchor: Anchor, bar: BarWidth) -> Canvas {
         let [width, height] = self.screen;
         let centring = width.saturating_sub(BAR_WIDTH) >> 1;
-        let look = self.look;
+        let char_top = match (self.look, anchor) {
+            (Look::GlQuake, _) => 0,
+            (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
+            (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+        };
         let at = |x: i32, y: i32, w: i32| Canvas {
             origin: [f32_of_i32(x), f32_of_i32(y)],
-            scale: 1.0,
+            scale: [1.0; 2],
             width: w,
-            char_top: match (look, anchor) {
-                (Look::GlQuake, _) => y,
-                (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
-                (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+            char_top: match self.look {
+                Look::GlQuake => y,
+                Look::QuakeSpasm => char_top,
             },
         };
+        let (w, h) = (f32_of_i32(width), f32_of_i32(height));
         match (anchor, self.look) {
-            (Anchor::Bar, _) if bar == BarWidth::Screen => {
+            (Anchor::Bar, Look::GlQuake) if bar == BarWidth::Screen => {
                 at(0, height.saturating_sub(HUD_SBAR_HEIGHT), width)
             }
-            (Anchor::Bar, _) => at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH),
-            (Anchor::Centered, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
-            (Anchor::Centered, Look::QuakeSpasm) => {
-                at(centring, height.saturating_sub(MENU_HEIGHT) >> 1, BAR_WIDTH)
+            (Anchor::Bar, Look::GlQuake) => {
+                at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH)
             }
+            (Anchor::Centered, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
             (Anchor::Screen, _) => at(0, 0, width),
+            (Anchor::Bar, Look::QuakeSpasm) => {
+                // The canvas is 48 high; the client's bar items have their y 0 at its row 24,
+                // where `Sbar_DrawPic` draws "`y + 24`".
+                let s = self.canvases.bar(width);
+                let canvas_height = HUD_SBAR_HEIGHT << 1;
+                let bar_height = truncate(f32_of_i32(canvas_height) * s);
+                let scale_y = f32_of_i32(bar_height) / f32_of_i32(canvas_height);
+                let top = f32_of_i32(height.saturating_sub(bar_height))
+                    + f32_of_i32(HUD_SBAR_HEIGHT) * scale_y;
+                if bar == BarWidth::Screen {
+                    // "`glOrtho (0, glwidth / s, 48, 0, ...); glViewport (glx, gly, glwidth,
+                    // 48*s);`"
+                    Canvas {
+                        origin: [0.0, top],
+                        scale: [s, scale_y],
+                        width: truncate(w / s),
+                        char_top,
+                    }
+                } else {
+                    // "`glOrtho (0, 320, 48, 0, ...); glViewport (glx + (glwidth - 320*s) / 2,
+                    // gly, 320*s, 48*s);`"
+                    let across = truncate(f32_of_i32(BAR_WIDTH) * s);
+                    Canvas {
+                        origin: [
+                            f32_of_i32(truncate((w - f32_of_i32(BAR_WIDTH) * s) / 2.0)),
+                            top,
+                        ],
+                        scale: [f32_of_i32(across) / f32_of_i32(BAR_WIDTH), scale_y],
+                        width: BAR_WIDTH,
+                        char_top,
+                    }
+                }
+            }
+            (Anchor::Centered, Look::QuakeSpasm) => {
+                // "`glOrtho (0, 640, 200, 0, ...); glViewport (glx + (glwidth - 320*s) / 2, gly
+                // + (glheight - 200*s) / 2, 640*s, 200*s);`", y counted up from the bottom.
+                let s = self.canvases.menu(self.screen);
+                let menu = [BAR_WIDTH, MENU_HEIGHT].map(f32_of_i32);
+                let left = truncate((w - menu[0] * s) / 2.0);
+                let bottom = truncate((h - menu[1] * s) / 2.0);
+                let [across, down] =
+                    [MENU_CANVAS_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
+                Canvas {
+                    origin: [left, height.saturating_sub(bottom).saturating_sub(down)]
+                        .map(f32_of_i32),
+                    scale: [
+                        f32_of_i32(across) / f32_of_i32(MENU_CANVAS_WIDTH),
+                        f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
+                    ],
+                    width: BAR_WIDTH,
+                    char_top,
+                }
+            }
+        }
+    }
+
+    /// QuakeSpasm's `CANVAS_CONSOLE` for the console and its notify lines (REND-13.10): the
+    /// layer of `SCR_Conwidth_f`'s `vid.conwidth` by `vid.conheight` stretched over the screen,
+    /// "`glOrtho (0, vid.conwidth, ...); glViewport (glx, gly, glwidth, glheight);`"; GLQuake's
+    /// one layer.
+    fn console_canvas(&self) -> Canvas {
+        match self.look {
+            Look::GlQuake => self.canvas(Anchor::Screen, BarWidth::Centred),
+            Look::QuakeSpasm => {
+                let [con_width, con_height] = self.canvases.console(self.screen);
+                let [width, height] = self.screen;
+                Canvas {
+                    origin: [0.0; 2],
+                    scale: [
+                        f32_of_i32(width) / f32_of_i32(con_width.max(1)),
+                        f32_of_i32(height) / f32_of_i32(con_height.max(1)),
+                    ],
+                    width: con_width,
+                    char_top: 0,
+                }
+            }
         }
     }
 
@@ -1054,17 +1264,25 @@ impl Play {
     fn draw_item(&self, item: &HudItem, canvas: Canvas, flat: &mut FlatFrame) {
         let width = canvas.width;
         match item {
-            HudItem::Pic { name, x, y } => {
+            HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => {
+                // REND-13.10: QuakeSpasm draws the bar's backgrounds with `Sbar_DrawPicAlpha`,
+                // "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND); glColor4f(1,1,1,alpha);`".
+                let (blend, alpha) = match (item, self.look) {
+                    (HudItem::BarBack { .. }, Look::QuakeSpasm) => {
+                        (FlatBlend::Blended, self.canvases.bar_alpha)
+                    }
+                    _ => (FlatBlend::AlphaTest, 1.0),
+                };
                 if let Some((pic, image)) = self.pics.get(name) {
                     let at = [*x, *y].map(f32_of_i32);
                     let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
                     flat.quad(
                         Some(pic),
-                        FlatBlend::AlphaTest,
+                        blend,
                         at,
                         size,
                         [[0.0, 0.0], [1.0, 1.0]],
-                        WHITE,
+                        [1.0, 1.0, 1.0, alpha],
                     );
                 }
             }
@@ -1115,7 +1333,9 @@ impl Play {
                 // `Draw_ConsoleBackground`: opaque below three quarters, else `Draw_AlphaPic`
                 // at `1.2 * lines / y` (CON-3.2).
                 if let Some((pic, _)) = self.pics.get(CONBACK) {
-                    let alpha = self.look.console_alpha(*lines, *height, *forced);
+                    let alpha = self
+                        .look
+                        .console_alpha(*lines, *height, *forced, &self.canvases);
                     let at = [0.0, f32_of_i32(lines.saturating_sub(*height))];
                     let size = [f32_of_i32(width), f32_of_i32(*height)];
                     // `Draw_AlphaPic` blends with the alpha test off; `Draw_Pic` tests it.
@@ -1217,7 +1437,8 @@ impl AliasModel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Canvas {
     origin: [f32; 2],
-    scale: f32,
+    /// Its units' size on the screen, across and down.
+    scale: [f32; 2],
     width: i32,
     /// Where the canvas's y 0 is in the coordinates `Draw_Character` tests (HUD-1.7).
     char_top: i32,
@@ -1229,8 +1450,8 @@ impl Canvas {
         for vertex in vertices {
             let [x, y] = vertex.position;
             vertex.position = [
-                self.origin[0] + x * self.scale,
-                self.origin[1] + y * self.scale,
+                self.origin[0] + x * self.scale[0],
+                self.origin[1] + y * self.scale[1],
             ];
         }
     }
@@ -1464,6 +1685,15 @@ fn index_of(value: i32) -> usize {
 
 fn u32_of(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// C's float to `GLint` conversion, toward zero, of a canvas's viewport (REND-13.10).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.10: glViewport takes the float sizes as GLint, toward zero"
+)]
+fn truncate(value: f32) -> i32 {
+    value as i32
 }
 
 #[expect(

@@ -48,7 +48,7 @@ pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
     Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES,
     HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH,
-    HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Placed, RRE_CENTER_WRAP_COLUMNS,
+    HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Layout, Placed, RRE_CENTER_WRAP_COLUMNS,
     color_for_map, sort_frags,
 };
 pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
@@ -66,7 +66,7 @@ pub use particles::{
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
-pub use screen::{ScreenPic, ScreenSettings};
+pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
     Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
     IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, VIEWSIZE_NO_BAR, ViewInput,

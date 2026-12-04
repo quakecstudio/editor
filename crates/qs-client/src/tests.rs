@@ -2768,7 +2768,9 @@ fn pics(items: &[Placed]) -> Vec<(String, i32, i32)> {
     items
         .iter()
         .filter_map(|p| match &p.item {
-            HudItem::Pic { name, x, y } => Some((name.clone(), *x, *y)),
+            HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => {
+                Some((name.clone(), *x, *y))
+            }
             _ => None,
         })
         .collect()
@@ -3535,7 +3537,7 @@ fn a_centre_print_is_centred_on_the_screen_it_is_drawn_on() {
     let hud = client.hud([1280, 960], KeyDest::Game);
     // (1280 - 8 * 26) / 2 across, 0.35 of 960 down.
     assert_eq!(
-        hud.center[0],
+        hud.center[0].item,
         HudItem::Char {
             x: 536,
             y: 336,
@@ -3721,7 +3723,7 @@ fn an_entity_slot_names_its_client() {
 }
 
 use crate::client::Role;
-use crate::{Body, Crosshair, CrosshairSettings, QuakeWorldView};
+use crate::{Body, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
 
 /// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
 /// `[5, 90, 0]`, with a punch.
@@ -4119,7 +4121,13 @@ fn the_screen_settings_time_the_text() {
     let mut console = Console::new();
     console.resize(640);
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 0.1, 1000.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Console),
+            0.1,
+            1000.0,
+            Layout::GlQuake
+        ),
         100
     );
     console.print(b"line\n", 1.0);

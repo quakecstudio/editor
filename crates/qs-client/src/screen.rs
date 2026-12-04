@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_DrawRam, SCR_DrawTurtle, SCR_DrawNet, SCR_DrawPause, SCR_DrawLoading, SCR_BeginLoadingPlaque
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/gl_screen.c, SCR_DrawNet, SCR_DrawFPS
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_DrawFPS, SCR_DrawClock
 
 //! The screen's settings and its small pictures (`docs/spec/engine/view.md`, VIEW-7): the
 //! `screen.c` and `console.c` settings the client reads each frame, and the turtle, the net,
 //! the pause and QuakeWorld's frame rate `SCR_UpdateScreen` draws over the view.
 //!
 //! Implements VIEW-7.
+
+use crate::hud::Layout;
 
 /// `scr_conspeed`'s default, "300" (VIEW-7.1).
 const DEFAULT_CONSPEED: f32 = 300.0;
@@ -29,6 +34,11 @@ const NET_SILENCE: f64 = 0.3;
 const NET_BACKLOG: u32 = 63;
 /// QuakeWorld's `SCR_DrawFPS`: "`if ((t - lastframetime) >= 1.0)`" (VIEW-7.5).
 const FPS_PERIOD: f64 = 1.0;
+/// QuakeSpasm's `SCR_DrawFPS`: "`// update value every 3/4 second`", "`if (elapsed_time >
+/// 0.75)`" (VIEW-7.8).
+const RATE_PERIOD: f64 = 0.75;
+/// QuakeSpasm's `SCR_DrawClock`: "`minutes = cl.time / 60;`" (VIEW-7.8).
+const SECONDS_A_MINUTE: i32 = 60;
 
 /// The `screen.c` and `console.c` settings the client reads each frame (VIEW-7.1), each a
 /// cvar's value.
@@ -50,6 +60,10 @@ pub struct ScreenSettings {
     pub showpause: f32,
     /// QuakeWorld's `show_fps` (VIEW-7.5).
     pub show_fps: f32,
+    /// QuakeSpasm's `scr_showfps` (VIEW-7.8).
+    pub showfps: f32,
+    /// QuakeSpasm's `scr_clock` (VIEW-7.8).
+    pub clock: f32,
 }
 
 impl ScreenSettings {
@@ -64,6 +78,8 @@ impl ScreenSettings {
             showturtle: setting("showturtle"),
             showpause: setting("showpause"),
             show_fps: setting("show_fps"),
+            showfps: setting("scr_showfps"),
+            clock: setting("scr_clock"),
         }
     }
 }
@@ -79,12 +95,14 @@ impl Default for ScreenSettings {
             showturtle: 0.0,
             showpause: 1.0,
             show_fps: 0.0,
+            showfps: 0.0,
+            clock: 0.0,
         }
     }
 }
 
 /// A picture `SCR_UpdateScreen` draws over the view (VIEW-7), in its order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScreenPic {
     /// `SCR_DrawNet`'s `net` at `(scr_vrect.x+64, scr_vrect.y)`.
     Net,
@@ -96,6 +114,21 @@ pub enum ScreenPic {
     Pause,
     /// `SCR_DrawLoading`'s `gfx/loading.lmp`, where the pause is drawn (VIEW-7.7).
     Loading,
+    /// QuakeSpasm's `SCR_DrawFPS`, after the bar: "`%4.0f fps`" at the bottom right of its
+    /// corner canvas, a line up from a clock (VIEW-7.8).
+    FrameRate(f64, Row),
+    /// QuakeSpasm's `SCR_DrawClock`, after the rate: "`%i:%i%i`", the minutes and the
+    /// seconds of `cl.time` (VIEW-7.8).
+    Clock(i32, i32),
+}
+
+/// The line QuakeSpasm's frame rate is drawn on (VIEW-7.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// The corner canvas's last, "`y = 200 - 8;`".
+    Bottom,
+    /// The one above it, "`if (scr_clock.value) y -= 8; //make room for clock`".
+    AboveClock,
 }
 
 /// `scr_drawloading`: whether the next screen is the loading plaque's (VIEW-7.7).
@@ -131,6 +164,10 @@ pub(crate) struct ScreenFrame {
     pub(crate) source: Source,
     /// `cl.paused`.
     pub(crate) pause: Pause,
+    /// The host's 2D layout: QuakeSpasm's draws its rate and clock.
+    pub(crate) layout: Layout,
+    /// `cl.time`.
+    pub(crate) time: f64,
 }
 
 /// Where the client's messages come from, `cls.demoplayback`.
@@ -167,6 +204,14 @@ pub(crate) struct ScreenState {
     fps_time: f64,
     /// `SCR_DrawFPS`'s `static lastfps`.
     last_fps: i32,
+    /// QuakeSpasm's `r_framecount`, each view drawn.
+    frames: i64,
+    /// QuakeSpasm's `SCR_DrawFPS`'s `static double oldtime`.
+    rate_time: f64,
+    /// Its `static int oldframecount`.
+    rate_frames: i64,
+    /// Its `static double lastfps`.
+    rate: f64,
 }
 
 impl ScreenState {
@@ -216,7 +261,58 @@ impl ScreenState {
         if settings.showpause != 0.0 && frame.pause == Pause::Paused {
             out.push(ScreenPic::Pause);
         }
+        if frame.layout == Layout::QuakeSpasm {
+            self.quakespasm_corner(settings, frame.time, &mut out);
+        }
         out
+    }
+
+    /// QuakeSpasm's `SCR_DrawFPS` and `SCR_DrawClock` (VIEW-7.8): the rate taken over the
+    /// views drawn once more than 0.75 seconds have passed, its statics reset when the clock
+    /// or the count went back, then drawn with `scr_showfps`; the clock with `scr_clock` 1.
+    fn quakespasm_corner(
+        &mut self,
+        settings: &ScreenSettings,
+        time: f64,
+        out: &mut Vec<ScreenPic>,
+    ) {
+        let elapsed = self.realtime - self.rate_time;
+        let frames = self.frames.saturating_sub(self.rate_frames);
+        // "`if (elapsed_time < 0 || frames < 0) { ... return; }`" leaves `SCR_DrawFPS` alone.
+        let went_back = elapsed < 0.0 || frames < 0;
+        if went_back {
+            self.rate_time = self.realtime;
+            self.rate_frames = self.frames;
+        } else if elapsed > RATE_PERIOD {
+            self.rate = i64_to_f64(frames) / elapsed;
+            self.rate_time = self.realtime;
+            self.rate_frames = self.frames;
+        }
+        if settings.showfps != 0.0 && !went_back {
+            let row = if settings.clock == 0.0 {
+                Row::Bottom
+            } else {
+                Row::AboveClock
+            };
+            out.push(ScreenPic::FrameRate(self.rate, row));
+        }
+        #[expect(
+            clippy::float_cmp,
+            reason = "spec VIEW-7.8: SCR_DrawClock's `scr_clock.value == 1`, exactly"
+        )]
+        let clock = settings.clock == 1.0;
+        if clock {
+            let whole = double_to_int(time);
+            out.push(ScreenPic::Clock(
+                double_to_int(time / f64::from(SECONDS_A_MINUTE)),
+                whole.wrapping_rem(SECONDS_A_MINUTE),
+            ));
+        }
+    }
+
+    /// `R_SetupFrame`'s "`r_framecount++;`": a view drawn, in any branch of the screen.
+    pub(crate) const fn render(&mut self) {
+        self.frames = self.frames.saturating_add(1);
     }
 
     /// QuakeWorld's `Host_Frame`'s "`fps_count++;`", after the screen is drawn.
@@ -225,9 +321,29 @@ impl ScreenState {
     }
 }
 
+/// A count of views as a double, as C converts `frames` in "`frames / elapsed_time`".
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "spec VIEW-7.8: C's int to double conversion of a frame count"
+)]
+const fn i64_to_f64(n: i64) -> f64 {
+    n as f64
+}
+
+/// C's double to int conversion, toward zero, of `cl.time` (VIEW-7.8).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec VIEW-7.8: `(int)cl.time` and `minutes = cl.time / 60` convert toward zero"
+)]
+const fn double_to_int(value: f64) -> i32 {
+    value as i32
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Link, Pause, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source};
+    use super::{
+        Layout, Link, Pause, Row, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
+    };
 
     fn frame(frametime: f32, link: Link) -> ScreenFrame {
         ScreenFrame {
@@ -235,6 +351,8 @@ mod tests {
             link,
             source: Source::Server,
             pause: Pause::Running,
+            layout: Layout::GlQuake,
+            time: 0.0,
         }
     }
 
@@ -252,8 +370,10 @@ mod tests {
                 defaults.showturtle,
                 defaults.showpause,
                 defaults.show_fps,
+                defaults.showfps,
+                defaults.clock,
             ],
-            [300.0, 2.0, 8.0, 3.0, 1.0, 0.0, 1.0, 0.0]
+            [300.0, 2.0, 8.0, 3.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]
         );
         let read = ScreenSettings::read(|name| match name {
             "scr_conspeed" => 1.0,
@@ -264,6 +384,8 @@ mod tests {
             "showturtle" => 6.0,
             "showpause" => 7.0,
             "show_fps" => 8.0,
+            "scr_showfps" => 9.0,
+            "scr_clock" => 10.0,
             _ => 0.0,
         });
         assert_eq!(
@@ -276,8 +398,10 @@ mod tests {
                 read.showturtle,
                 read.showpause,
                 read.show_fps,
+                read.showfps,
+                read.clock,
             ],
-            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
         );
     }
 
@@ -390,5 +514,121 @@ mod tests {
                 .pics(&ScreenSettings::default(), frame(0.0, Link::Quake))
                 .is_empty()
         );
+    }
+
+    /// A QuakeSpasm frame at `cl.time` `time`.
+    fn quakespasm(time: f64) -> ScreenFrame {
+        ScreenFrame {
+            layout: Layout::QuakeSpasm,
+            time,
+            ..frame(0.0, Link::Quake)
+        }
+    }
+
+    // spec VIEW-7.8: QuakeSpasm's rate is the views drawn over more than 0.75 seconds, kept
+    // until the next, drawn with scr_showfps; GLQuake's layout has none
+    #[test]
+    fn quakespasms_rate_is_taken_over_three_quarters_of_a_second() {
+        let settings = ScreenSettings {
+            showfps: 1.0,
+            ..ScreenSettings::default()
+        };
+        let mut state = ScreenState::default();
+        let step = |state: &mut ScreenState, views: i32, seconds: f32| {
+            for _ in 0..views {
+                state.render();
+            }
+            state.advance(seconds);
+            state.received();
+            state.pics(&settings, quakespasm(0.0))
+        };
+        assert_eq!(
+            step(&mut state, 1, 0.5),
+            [ScreenPic::FrameRate(0.0, Row::Bottom)]
+        );
+        assert_eq!(
+            step(&mut state, 2, 0.25),
+            [ScreenPic::FrameRate(0.0, Row::Bottom)]
+        );
+        // 0.75 seconds is not past 0.75; a second is, 4 views over it.
+        assert_eq!(
+            step(&mut state, 1, 0.25),
+            [ScreenPic::FrameRate(4.0, Row::Bottom)]
+        );
+        assert_eq!(
+            step(&mut state, 3, 0.5),
+            [ScreenPic::FrameRate(4.0, Row::Bottom)]
+        );
+        assert_eq!(
+            step(&mut state, 3, 0.5),
+            [ScreenPic::FrameRate(6.0, Row::Bottom)]
+        );
+        let off = state.pics(&ScreenSettings::default(), quakespasm(0.0));
+        assert!(off.is_empty());
+        assert!(state.pics(&settings, frame(0.0, Link::Quake)).is_empty());
+        let clocked = ScreenSettings {
+            clock: 2.0,
+            ..settings
+        };
+        assert_eq!(
+            state.pics(&clocked, quakespasm(0.0)),
+            [ScreenPic::FrameRate(6.0, Row::AboveClock)]
+        );
+    }
+
+    // spec VIEW-7.8: a clock or count that went back resets the rate's statics, drawing no
+    // rate that frame, the clock still drawn
+    #[test]
+    fn quakespasms_rate_starts_again_when_its_clock_goes_back() {
+        let settings = ScreenSettings {
+            showfps: 1.0,
+            clock: 1.0,
+            ..ScreenSettings::default()
+        };
+        let mut state = ScreenState {
+            rate_time: 5.0,
+            rate: 9.0,
+            ..ScreenState::default()
+        };
+        assert_eq!(
+            state.pics(&settings, quakespasm(0.0)),
+            [ScreenPic::Clock(0, 0)]
+        );
+        assert_eq!(state.rate_time, 0.0);
+        let mut counted = ScreenState {
+            rate_frames: 3,
+            rate: 9.0,
+            ..ScreenState::default()
+        };
+        assert_eq!(
+            counted.pics(&settings, quakespasm(0.0)),
+            [ScreenPic::Clock(0, 0)]
+        );
+        assert_eq!(counted.rate_frames, 0);
+        assert_eq!(
+            counted.pics(&settings, quakespasm(0.0)),
+            [
+                ScreenPic::FrameRate(9.0, Row::AboveClock),
+                ScreenPic::Clock(0, 0)
+            ]
+        );
+    }
+
+    // spec VIEW-7.8: QuakeSpasm's clock with scr_clock 1 alone, the minutes and seconds of
+    // cl.time, each toward zero
+    #[test]
+    fn quakespasms_clock_reads_the_client_time() {
+        let clock = |value: f32, time: f64| {
+            let settings = ScreenSettings {
+                clock: value,
+                ..ScreenSettings::default()
+            };
+            ScreenState::default().pics(&settings, quakespasm(time))
+        };
+        assert_eq!(clock(1.0, 125.9), [ScreenPic::Clock(2, 5)]);
+        assert_eq!(clock(1.0, 59.99), [ScreenPic::Clock(0, 59)]);
+        assert_eq!(clock(1.0, 3600.0), [ScreenPic::Clock(60, 0)]);
+        assert!(clock(2.0, 125.9).is_empty());
+        assert!(clock(0.0, 125.9).is_empty());
     }
 }

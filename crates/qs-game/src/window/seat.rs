@@ -319,6 +319,7 @@ impl SeatView {
         }
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
+        client.set_layout(shared.mesh.look.layout());
         // `V_SetContentsColor`: the leaf the eye was in last frame tints this one (VIEW-4.3).
         client.set_contents(contents_at(shared.bsp.bsp(), self.eye));
         let scene = client.scene();

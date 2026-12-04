@@ -5,9 +5,9 @@
     reason = "test code: exact inputs give exact floats"
 )]
 
-use qs_client::ViewSize;
+use qs_client::{ConsoleHold, Layout, ViewSize};
 
-use super::Look;
+use super::{Canvases, FovAdapt, Look};
 use crate::mesh::GAMMA;
 
 // spec REND-13.1: QuakeSpasm's look is the default
@@ -50,32 +50,35 @@ fn quakespasm_filters_trilinearly_and_glows() {
 // 16:10 and 106.26 at 16:9; GLQuake keeps 90; an aspect that is not positive keeps it too
 #[test]
 fn the_view_widens_with_the_image() {
-    assert_eq!(Look::QuakeSpasm.fov_x(90.0, 4.0 / 3.0), 90.0);
-    let wide = Look::QuakeSpasm.fov_x(90.0, 1.6);
+    assert_eq!(
+        Look::QuakeSpasm.fov_x(90.0, 4.0 / 3.0, FovAdapt::Adapted),
+        90.0
+    );
+    let wide = Look::QuakeSpasm.fov_x(90.0, 1.6, FovAdapt::Adapted);
     assert!((wide - 100.388_6).abs() < 1e-3, "{wide}");
-    let wider = Look::QuakeSpasm.fov_x(90.0, 16.0 / 9.0);
+    let wider = Look::QuakeSpasm.fov_x(90.0, 16.0 / 9.0, FovAdapt::Adapted);
     assert!((wider - 106.260_2).abs() < 1e-3, "{wider}");
     assert!(
-        Look::QuakeSpasm.fov_x(90.0, 0.75) < 90.0,
+        Look::QuakeSpasm.fov_x(90.0, 0.75, FovAdapt::Adapted) < 90.0,
         "a tall image narrows"
     );
-    assert_eq!(Look::GlQuake.fov_x(90.0, 1.6), 90.0);
-    assert_eq!(Look::QuakeSpasm.fov_x(90.0, 0.0), 90.0);
-    assert_eq!(Look::QuakeSpasm.fov_x(90.0, -1.0), 90.0);
+    assert_eq!(Look::GlQuake.fov_x(90.0, 1.6, FovAdapt::Adapted), 90.0);
+    assert_eq!(Look::QuakeSpasm.fov_x(90.0, 0.0, FovAdapt::Adapted), 90.0);
+    assert_eq!(Look::QuakeSpasm.fov_x(90.0, -1.0, FovAdapt::Adapted), 90.0);
 }
 
 // spec VIEW-6.4: GLQuake's view rectangle leaves the bar's lines below a full view, centres a
 // smaller one above them, widens one under 96 to 96 and takes an intermission as 120
 #[test]
 fn glquakes_view_leaves_room_for_the_bar() {
-    let rect = |size| Look::GlQuake.view_rect([640, 480], size);
+    let rect = |size| Look::GlQuake.view_rect([640, 480], size, &Canvases::default());
     assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(110.0)), [0, 0, 640, 456]);
     assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 432]);
     assert_eq!(rect(ViewSize::Playing(50.0)), [160, 96, 320, 240]);
     assert_eq!(rect(ViewSize::Intermission(50.0)), [0, 0, 640, 480]);
     assert_eq!(
-        Look::GlQuake.view_rect([200, 150], ViewSize::Playing(30.0)),
+        Look::GlQuake.view_rect([200, 150], ViewSize::Playing(30.0), &Canvases::default()),
         [52, 0, 96, 102]
     );
 }
@@ -84,13 +87,192 @@ fn glquakes_view_leaves_room_for_the_bar() {
 // intermission too, and is at least 96 wide
 #[test]
 fn quakespasms_view_is_centred_on_the_screen() {
-    let rect = |size| Look::QuakeSpasm.view_rect([640, 480], size);
+    let rect = |size| Look::QuakeSpasm.view_rect([640, 480], size, &Canvases::default());
     assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(50.0)), [160, 120, 320, 240]);
     assert_eq!(rect(ViewSize::Intermission(50.0)), [160, 120, 320, 240]);
     assert_eq!(
-        Look::QuakeSpasm.view_rect([200, 150], ViewSize::Playing(30.0)),
+        Look::QuakeSpasm.view_rect([200, 150], ViewSize::Playing(30.0), &Canvases::default()),
         [52, 52, 96, 45]
     );
+}
+
+// spec REND-13.10: QuakeSpasm's screen settings have its defaults and are read by name
+#[test]
+fn quakespasms_screen_settings_read_by_name() {
+    let defaults = Canvases::default();
+    assert_eq!(
+        [
+            defaults.menu_scale,
+            defaults.bar_scale,
+            defaults.bar_alpha,
+            defaults.con_width,
+            defaults.con_scale,
+            defaults.crosshair_scale,
+            defaults.con_alpha,
+        ],
+        [1.0, 1.0, 0.75, 0.0, 1.0, 1.0, 0.5]
+    );
+    assert_eq!(defaults.fov_adapt, FovAdapt::Adapted);
+    let read = Canvases::read(|name| match name {
+        "scr_menuscale" => 2.0,
+        "scr_sbarscale" => 3.0,
+        "scr_sbaralpha" => 0.5,
+        "scr_conwidth" => 640.0,
+        "scr_conscale" => 4.0,
+        "scr_crosshairscale" => 5.0,
+        "scr_conalpha" => 0.25,
+        _ => 0.0,
+    });
+    assert_eq!(
+        [
+            read.menu_scale,
+            read.bar_scale,
+            read.bar_alpha,
+            read.con_width,
+            read.con_scale,
+            read.crosshair_scale,
+            read.con_alpha,
+        ],
+        [2.0, 3.0, 0.5, 640.0, 4.0, 5.0, 0.25]
+    );
+    assert_eq!(read.fov_adapt, FovAdapt::Kept);
+    assert_eq!(
+        Canvases::read(|name| if name == "fov_adapt" { 2.0 } else { 0.0 }).fov_adapt,
+        FovAdapt::Adapted
+    );
+}
+
+// spec REND-13.10: SCR_Conwidth_f's console width: scr_conwidth above 0, else the width over
+// scr_conscale above 0, else the screen's; held to 320 and the screen, rounded down to 8; the
+// height keeps the screen's shape
+#[test]
+fn quakespasms_console_width_follows_its_settings() {
+    let console = |con_width, con_scale, screen| {
+        Canvases {
+            con_width,
+            con_scale,
+            ..Canvases::default()
+        }
+        .console(screen)
+    };
+    assert_eq!(console(0.0, 1.0, [1280, 800]), [1280, 800]);
+    assert_eq!(console(0.0, 2.0, [1280, 800]), [640, 400]);
+    assert_eq!(console(0.0, 3.0, [1280, 800]), [424, 265]);
+    assert_eq!(console(0.0, 10.0, [1280, 800]), [320, 200]);
+    assert_eq!(console(0.0, 0.5, [1280, 800]), [1280, 800]);
+    assert_eq!(console(0.0, 0.0, [1280, 800]), [1280, 800]);
+    assert_eq!(console(0.0, -1.0, [1280, 800]), [1280, 800]);
+    assert_eq!(console(700.0, 2.0, [1280, 800]), [696, 435]);
+    assert_eq!(console(-5.0, 2.0, [1280, 800]), [640, 400]);
+    // A screen narrower than 320: the width, under CLAMP's minimum, takes it.
+    assert_eq!(console(0.0, 1.0, [300, 200]), [320, 213]);
+    assert_eq!(
+        Look::GlQuake.console_size([640, 480], &Canvases::default()),
+        [640, 480]
+    );
+    assert_eq!(
+        Look::QuakeSpasm.console_size(
+            [1280, 800],
+            &Canvases {
+                con_scale: 2.0,
+                ..Canvases::default()
+            }
+        ),
+        [640, 400]
+    );
+}
+
+// spec REND-13.10: the canvases' scales, each CLAMP (minval, value, maxval), the maximum
+// winning above it even below the minimum
+#[test]
+fn quakespasms_scales_are_clamped() {
+    let canvases = |menu_scale, bar_scale, crosshair_scale| Canvases {
+        menu_scale,
+        bar_scale,
+        crosshair_scale,
+        ..Canvases::default()
+    };
+    assert_eq!(canvases(2.0, 2.0, 2.0).bar(1280), 2.0);
+    assert_eq!(canvases(2.0, 9.0, 2.0).bar(1280), 4.0);
+    assert_eq!(canvases(2.0, 0.5, 2.0).bar(1280), 1.0);
+    assert_eq!(canvases(2.0, 1.0, 2.0).bar(160), 0.5);
+    assert_eq!(canvases(2.0, 0.5, 2.0).bar(160), 1.0);
+    assert_eq!(canvases(2.0, 1.0, 1.0).menu([1280, 800]), 2.0);
+    assert_eq!(canvases(9.0, 1.0, 1.0).menu([1280, 600]), 3.0);
+    assert_eq!(canvases(0.0, 1.0, 1.0).menu([1280, 800]), 1.0);
+    assert_eq!(canvases(1.0, 1.0, 1.0).menu([160, 800]), 0.5);
+    assert_eq!(canvases(1.0, 1.0, 3.0).crosshair(), 3.0);
+    assert_eq!(canvases(1.0, 1.0, 30.0).crosshair(), 10.0);
+    assert_eq!(canvases(1.0, 1.0, 0.0).crosshair(), 1.0);
+    assert_eq!(canvases(1.0, 1.0, 1.0).bar_width(1280), 320.0);
+    assert_eq!(canvases(1.0, 2.5, 1.0).bar_width(1280), 800.0);
+    assert_eq!(canvases(1.0, 9.0, 1.0).bar_width(1280), 1280.0);
+    // 320 is not under the minimum, so above the maximum it takes the screen's width.
+    assert_eq!(canvases(1.0, 1.0, 1.0).bar_width(200), 200.0);
+}
+
+// spec REND-13.10: QuakeSpasm's sb_lines is 0 in an intermission, with scr_sbaralpha under 1
+// or from viewsize 120, else 24 or 48 at the bar's scale; its view is centred above them
+#[test]
+fn quakespasms_bar_lines_follow_the_bars_alpha_and_scale() {
+    let opaque = Canvases {
+        bar_alpha: 1.0,
+        ..Canvases::default()
+    };
+    let lines = |size, canvases: &Canvases| Look::QuakeSpasm.bar_lines(size, 640, canvases);
+    assert_eq!(lines(ViewSize::Playing(100.0), &Canvases::default()), 0);
+    assert_eq!(lines(ViewSize::Playing(100.0), &opaque), 48);
+    assert_eq!(lines(ViewSize::Playing(110.0), &opaque), 24);
+    assert_eq!(lines(ViewSize::Playing(120.0), &opaque), 0);
+    assert_eq!(lines(ViewSize::Intermission(100.0), &opaque), 0);
+    let doubled = Canvases {
+        bar_scale: 2.0,
+        ..opaque
+    };
+    assert_eq!(lines(ViewSize::Playing(100.0), &doubled), 96);
+    let scaled = Canvases {
+        bar_scale: 1.5,
+        ..opaque
+    };
+    assert_eq!(lines(ViewSize::Playing(110.0), &scaled), 36);
+    assert_eq!(
+        Look::QuakeSpasm.view_rect([640, 480], ViewSize::Playing(50.0), &opaque),
+        [160, 96, 320, 240]
+    );
+    assert_eq!(
+        Look::QuakeSpasm.view_rect([640, 480], ViewSize::Playing(100.0), &opaque),
+        [0, 0, 640, 432]
+    );
+    assert_eq!(
+        Look::GlQuake.bar_lines(ViewSize::Playing(100.0), 640, &Canvases::default()),
+        48
+    );
+}
+
+// spec REND-13.6: with fov_adapt 0 QuakeSpasm keeps fov_x
+#[test]
+fn fov_adapt_zero_keeps_the_view() {
+    assert_eq!(Look::QuakeSpasm.fov_x(90.0, 1.6, FovAdapt::Kept), 90.0);
+    assert_eq!(Look::GlQuake.fov_x(90.0, 1.6, FovAdapt::Adapted), 90.0);
+}
+
+// spec REND-13.10: QuakeSpasm's console background is scr_conalpha unless forced up
+#[test]
+fn quakespasms_console_alpha_is_its_setting() {
+    let canvases = Canvases {
+        con_alpha: 0.8,
+        ..Canvases::default()
+    };
+    assert_eq!(
+        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Sliding, &canvases),
+        0.8
+    );
+    assert_eq!(
+        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Forced, &canvases),
+        1.0
+    );
+    assert_eq!(Look::QuakeSpasm.layout(), Layout::QuakeSpasm);
+    assert_eq!(Look::GlQuake.layout(), Layout::GlQuake);
 }

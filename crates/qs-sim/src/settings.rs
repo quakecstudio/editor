@@ -112,7 +112,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 53] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 64] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -172,6 +172,19 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 53] = [
     // RRE-5.1: QuakeSpasm's `scr_usekfont`, "`0`" (`Quake/gl_screen.c`), which the
     // rerelease's `quake.rc` sets.
     ("scr_usekfont", "0"),
+    // REND-13.10: QuakeSpasm's screen settings (`Quake/gl_screen.c`, `Quake/gl_draw.c`), which
+    // its look reads; `cl_gun_fovscale` is registered and read nowhere at its commit.
+    ("scr_menuscale", "1"),
+    ("scr_sbarscale", "1"),
+    ("scr_sbaralpha", "0.75"),
+    ("scr_conwidth", "0"),
+    ("scr_conscale", "1"),
+    ("scr_crosshairscale", "1"),
+    ("scr_showfps", "0"),
+    ("scr_clock", "0"),
+    ("scr_conalpha", "0.5"),
+    ("fov_adapt", "1"),
+    ("cl_gun_fovscale", "1"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
@@ -204,7 +217,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 10] = [
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 19] = [
+pub(crate) const ARCHIVED: [&str; 28] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -226,6 +239,16 @@ pub(crate) const ARCHIVED: [&str; 19] = [
     "gl_zfix",
     // QuakeWorld's `cl_maxfps`, `{"cl_maxfps", "0", true}` (`QW/client/cl_main.c`).
     "cl_maxfps",
+    // REND-13.10: QuakeSpasm's screen settings it declares `CVAR_ARCHIVE`.
+    "scr_menuscale",
+    "scr_sbarscale",
+    "scr_sbaralpha",
+    "scr_conwidth",
+    "scr_conscale",
+    "scr_crosshairscale",
+    "scr_conalpha",
+    "fov_adapt",
+    "cl_gun_fovscale",
 ];
 
 /// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s

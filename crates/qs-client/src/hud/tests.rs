@@ -5,7 +5,7 @@
     reason = "test code: a failed index is a failed test; the numbers are the spec's"
 )]
 
-use super::{Anchor, HudInput, HudItem, Placed};
+use super::{Anchor, CenterMode, CenterPrint, HudInput, HudItem, Layout, Placed};
 use crate::client::{MissionPack, MissionPacks, Score, Scores, stat};
 
 /// What a status bar is drawn from: the ordinary case is a player at full health on a
@@ -68,7 +68,7 @@ impl Bar {
         self.draw()
             .into_iter()
             .filter_map(|p| match p.item {
-                HudItem::Pic { name, x, y } => Some((name, x, y)),
+                HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => Some((name, x, y)),
                 HudItem::Lmp { .. }
                 | HudItem::Char { .. }
                 | HudItem::ConsoleBack { .. }
@@ -84,6 +84,7 @@ impl Bar {
             .filter_map(|p| match p.item {
                 HudItem::Char { x, y, ch } => Some((x, y, ch)),
                 HudItem::Pic { .. }
+                | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::Fade
@@ -100,6 +101,7 @@ impl Bar {
             .filter_map(|p| match p.item {
                 HudItem::Fill { x, y, w, h, color } => Some((x, y, w, h, color)),
                 HudItem::Pic { .. }
+                | HudItem::BarBack { .. }
                 | HudItem::Lmp { .. }
                 | HudItem::Char { .. }
                 | HudItem::ConsoleBack { .. }
@@ -517,4 +519,36 @@ fn the_game_holds_each_pack_flag() {
             !hipnotic && !rogue
         );
     }
+}
+
+// spec REND-13.11: QuakeSpasm's centre print is laid out on its 320 by 200 menu canvas, a line
+// higher with the crosshair set; GLQuake's on the screen
+#[test]
+fn quakespasms_centre_print_is_on_the_menu_canvas() {
+    let mut center = CenterPrint::default();
+    center.set(b"Hi", 0.0, 2.0);
+    let at = |layout, crosshair| {
+        center.place(
+            (0.0, CenterMode::Timed),
+            layout,
+            [1280, 800],
+            8.0,
+            crosshair,
+        )
+    };
+    let first = |placed: Vec<Placed>| (placed[0].anchor, placed[0].item.clone());
+    let ch = |x, y| HudItem::Char { x, y, ch: b'H' };
+    assert_eq!(
+        first(at(Layout::GlQuake, 1.0)),
+        (Anchor::Screen, ch(632, 280))
+    );
+    assert_eq!(
+        first(at(Layout::QuakeSpasm, 0.0)),
+        (Anchor::Centered, ch(152, 70))
+    );
+    assert_eq!(
+        first(at(Layout::QuakeSpasm, 2.0)),
+        (Anchor::Centered, ch(152, 62))
+    );
+    assert_eq!(at(Layout::QuakeSpasm, 1.0).len(), 2);
 }

@@ -681,7 +681,7 @@ fn the_archived_settings_are_written() {
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
     assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
-    assert_eq!(text.lines().count(), 18);
+    assert_eq!(text.lines().count(), 27);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -699,11 +699,44 @@ fn the_later_engines_settings_are_registered() {
     console(&mut run, "gl_zfix 0; r_litwater 0\n");
     let text = run.world.archived_settings();
     assert!(
-        text.ends_with("r_lerplightstyles \"1\"\ngl_zfix \"0\"\n"),
+        text.contains("\nr_lerplightstyles \"1\"\ngl_zfix \"0\"\nscr_menuscale"),
         "{text}"
     );
     assert!(!text.contains("r_litwater"));
     assert_eq!(run.world.complete("gl_z").as_deref(), Some("gl_zfix"));
+}
+
+// spec REND-13.10: QuakeSpasm's screen settings exist with its defaults, the ones it declares
+// CVAR_ARCHIVE written in its order, scr_showfps and scr_clock not
+#[test]
+fn quakespasms_screen_settings_are_registered() {
+    let mut run = connected();
+    for (name, value) in [
+        ("scr_menuscale", 1.0),
+        ("scr_sbarscale", 1.0),
+        ("scr_sbaralpha", 0.75),
+        ("scr_conwidth", 0.0),
+        ("scr_conscale", 1.0),
+        ("scr_crosshairscale", 1.0),
+        ("scr_showfps", 0.0),
+        ("scr_clock", 0.0),
+        ("scr_conalpha", 0.5),
+        ("fov_adapt", 1.0),
+        ("cl_gun_fovscale", 1.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    console(&mut run, "scr_sbaralpha 1; scr_clock 1\n");
+    let text = run.world.archived_settings();
+    assert!(
+        text.ends_with(
+            "scr_menuscale \"1\"\nscr_sbarscale \"1\"\nscr_sbaralpha \"1\"\n\
+             scr_conwidth \"0\"\nscr_conscale \"1\"\nscr_crosshairscale \"1\"\n\
+             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("scr_clock") && !text.contains("scr_showfps"));
 }
 
 // spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc

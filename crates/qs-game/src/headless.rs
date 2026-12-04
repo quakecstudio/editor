@@ -18,7 +18,7 @@ use qs_client::{
     Client, Connection, Console, ConsoleHold, Event, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
     ScreenSettings,
 };
-use qs_render::{Look, MapMesh, MapRenderer, Offscreen, Play};
+use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
 
@@ -264,7 +264,7 @@ impl Loaded {
                         let game = world.game.world();
                         let settings =
                             ScreenSettings::read(|name| game.setting(name).unwrap_or(0.0));
-                        overlay.frame(screen, settings);
+                        overlay.frame(screen, settings, (world.mesh.look, &world.play.canvases));
                     }
                 }
                 Step::Place { origin, angles } => {
@@ -291,7 +291,8 @@ impl Loaded {
                     world.play.screen = screen;
                     let game = world.game.world();
                     let settings = MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0));
-                    let hud = overlay.hud(screen, world.mesh.look, settings);
+                    let hud =
+                        overlay.hud(screen, (world.mesh.look, &world.play.canvases), settings);
                     let callback = world.view_callback(aspect, &hud);
                     let frame = drawer.draw(callback, size)?;
                     std::fs::write(path, frame.ppm())
@@ -324,30 +325,48 @@ struct Overlay {
 
 impl Overlay {
     /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1).
-    fn frame(&mut self, screen: [i32; 2], settings: ScreenSettings) {
+    fn frame(
+        &mut self,
+        screen: [i32; 2],
+        settings: ScreenSettings,
+        (look, canvases): (Look, &Canvases),
+    ) {
         self.settings = settings;
         self.realtime += FRAME;
-        self.console.resize(screen[0]);
+        let [con_width, _] = look.console_size(screen, canvases);
+        let [_, height] = screen;
+        self.console.resize(con_width);
         self.lines = self.console.slide(
-            screen[1],
-            ConsoleHold::Sliding,
-            self.dest,
+            height,
+            (ConsoleHold::Sliding, self.dest),
             frametime_f32(FRAME),
             self.settings.conspeed,
+            look.layout(),
         );
     }
 
     /// The console and the menu as the window draws them on `screen`, in QuakeSpasm's layout
     /// under `look`'s native 2D layer (CON-5), the options showing `settings`.
-    fn hud(&mut self, screen: [i32; 2], look: Look, settings: MenuSettings) -> Hud {
+    fn hud(
+        &mut self,
+        screen: [i32; 2],
+        (look, canvases): (Look, &Canvases),
+        settings: MenuSettings,
+    ) -> Hud {
         let native = look.native_2d();
         let [_, height] = screen;
         let console = if self.lines > 0 && native {
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
             let typing = self.dest.input_line();
+            // REND-13.10: on `vid.conwidth` by `vid.conheight`, "`con_vislines = lines *
+            // vid.conheight / glheight;`".
+            let [_, con_height] = look.console_size(screen, canvases);
             self.console.draw_quakespasm(
-                self.lines,
-                height,
+                self.lines
+                    .saturating_mul(con_height)
+                    .checked_div(height)
+                    .unwrap_or(self.lines),
+                con_height,
                 self.realtime,
                 typing,
                 version.as_bytes(),
@@ -630,6 +649,7 @@ impl Headless {
         }
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
+        self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
     }
@@ -728,7 +748,10 @@ impl Headless {
             origin: view.origin,
             angles: view.angles,
             // The view's width as it is drawn, widened by the look (REND-13.6).
-            fov_x: self.mesh.look.fov_x(view.fov_x, ASPECT),
+            fov_x: self
+                .mesh
+                .look
+                .fov_x(view.fov_x, ASPECT, self.play.canvases.fov_adapt),
             aspect: ASPECT,
         });
     }

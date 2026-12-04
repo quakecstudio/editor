@@ -39,7 +39,7 @@ pub use demo::{
 use crate::console::KeyDest;
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
-    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed,
+    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, Layout, Placed,
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
@@ -615,8 +615,8 @@ pub struct Hud {
     pub bar: Vec<Placed>,
     /// The intermission, deathmatch or finale overlay (HUD-2.2, HUD-2.3).
     pub overlay: Vec<Placed>,
-    /// The centre print's characters, on the screen (HUD-3).
-    pub center: Vec<HudItem>,
+    /// The centre print's characters, placed in the host's layout (HUD-3, REND-13.11).
+    pub center: Vec<Placed>,
     /// Whether the game is deathmatch, which draws the bar from the screen's left instead of
     /// centred (HUD-1).
     pub deathmatch: bool,
@@ -843,6 +843,8 @@ pub struct Client {
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
+    /// The 2D layout the host draws in (REND-13.10).
+    layout: Layout,
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
     /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
@@ -921,6 +923,7 @@ impl Client {
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
+            layout: Layout::GlQuake,
             showscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
@@ -934,6 +937,7 @@ impl Client {
         let lerp = self.lerp;
         let view_settings = self.view_settings;
         let screen_settings = self.screen_settings;
+        let layout = self.layout;
         let screen = self.screen;
         let view = self.view.cleared();
         let host_frametime = self.host_frametime;
@@ -951,6 +955,7 @@ impl Client {
         self.lerp = lerp;
         self.view_settings = view_settings;
         self.screen_settings = screen_settings;
+        self.layout = layout;
         self.screen = screen;
         self.view = view;
         self.host_frametime = host_frametime;
@@ -1045,6 +1050,8 @@ impl Client {
     pub fn hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Hud {
         let [_, height] = screen;
         let plaque = core::mem::take(&mut self.plaque);
+        // VIEW-7.8: the view is drawn before every branch of the screen.
+        self.screen.render();
         // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
         let view_size = if self.intermission == 0 {
             ViewSize::Playing(self.view_settings.viewsize)
@@ -1070,11 +1077,12 @@ impl Client {
             teamplay: self.teamplay,
         };
         let center = || {
-            self.center.draw(
-                self.time,
-                self.center_mode(),
+            self.center.place(
+                (self.time, self.center_mode()),
+                self.layout,
                 screen,
                 self.screen_settings.printspeed,
+                self.view_settings.crosshair.crosshair,
             )
         };
         let dialect = if self.quake_world.is_some() {
@@ -1139,6 +1147,8 @@ impl Client {
                     } else {
                         Pause::Running
                     },
+                    layout: self.layout,
+                    time: f64::from(self.time),
                 };
                 self.screen.pics(&self.screen_settings, frame)
             }
@@ -1170,6 +1180,11 @@ impl Client {
         self.center.time_up();
         self.plaque = Plaque::Shown;
         true
+    }
+
+    /// The 2D layout the host draws the screen in, its look's (REND-13.10).
+    pub const fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
     }
 
     /// The `screen.c` and `console.c` settings as the host reads them each frame (VIEW-7.1).

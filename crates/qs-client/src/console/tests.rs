@@ -11,7 +11,7 @@ use super::{
     CON_HISTORY, CON_TEXTSIZE, Connection, Console, ConsoleHold, ConsoleKey, InputLine, KeyDest,
     Typed,
 };
-use crate::hud::{HudItem, Placed};
+use crate::hud::{HudItem, Layout, Placed};
 
 /// A console for a 640-wide screen: lines of 78 characters (CON-1.1).
 fn wide() -> Console {
@@ -192,27 +192,63 @@ fn toggling_the_console() {
 fn the_console_slides() {
     let mut console = wide();
     assert_eq!(
-        console.slide(480, ConsoleHold::Forced, KeyDest::Game, 0.1, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Forced, KeyDest::Game),
+            0.1,
+            300.0,
+            Layout::GlQuake
+        ),
         480
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 0.1, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Game),
+            0.1,
+            300.0,
+            Layout::GlQuake
+        ),
         450
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Game, 2.0, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Game),
+            2.0,
+            300.0,
+            Layout::GlQuake
+        ),
         0
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 0.5, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Console),
+            0.5,
+            300.0,
+            Layout::GlQuake
+        ),
         150
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Console, 1.0, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Console),
+            1.0,
+            300.0,
+            Layout::GlQuake
+        ),
         240
     );
     assert_eq!(
-        console.slide(480, ConsoleHold::Sliding, KeyDest::Menu, 0.0, 300.0),
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Menu),
+            0.0,
+            300.0,
+            Layout::GlQuake
+        ),
         240
     );
 }
@@ -588,4 +624,25 @@ fn quakespasm_keeps_more_text_and_scrolls_back_from_zero() {
     large.key(ConsoleKey::PageUp, 1440, 1.0, &none);
     let back = large.draw(720, 1440, 1.0, InputLine::Hidden);
     assert_eq!(row_at(&back, 720 - 16 - 8), "line 297");
+}
+
+// spec REND-13.12: QuakeSpasm's console slides conspeed * (glheight / 600) a second, and at
+// once with a speed not above 0
+#[test]
+fn quakespasms_console_slides_by_the_screens_height() {
+    let mut console = wide();
+    let slide = |console: &mut Console, dest, frametime, conspeed| {
+        console.slide(
+            1200,
+            (ConsoleHold::Sliding, dest),
+            frametime,
+            conspeed,
+            Layout::QuakeSpasm,
+        )
+    };
+    assert_eq!(slide(&mut console, KeyDest::Console, 0.25, 300.0), 150);
+    assert_eq!(slide(&mut console, KeyDest::Console, 1.0, 300.0), 600);
+    assert_eq!(slide(&mut console, KeyDest::Game, 0.125, 300.0), 525);
+    assert_eq!(slide(&mut console, KeyDest::Game, 0.001, 0.0), 0);
+    assert_eq!(slide(&mut console, KeyDest::Console, 0.001, -5.0), 600);
 }

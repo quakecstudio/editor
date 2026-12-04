@@ -217,6 +217,9 @@ const CENTER_UNLIMITED: i32 = 9999;
 const CENTER_SHORT_LINES: usize = 4;
 const CENTER_HEIGHT_SHARE: f32 = 0.35;
 const CENTER_TALL_Y: i32 = 48;
+/// QuakeSpasm's `SCR_DrawCenterString` area, its menu canvas: "`y = 200*0.35;
+/// //johnfitz -- 320x200 coordinate system`" (REND-13.11).
+const CENTER_MENU_AREA: [i32; 2] = [320, 200];
 /// `%3i`'s columns.
 const THREE_COLUMNS: usize = 3;
 
@@ -270,6 +273,16 @@ pub enum HudItem {
     /// A `gfx.wad` picture by name at a position, drawn with its transparent pixels cut.
     Pic {
         /// Its name in the WAD, such as `sbar` or `num_3`.
+        name: String,
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+    },
+    /// A background of the status bar, a `gfx.wad` picture by name at a position: id's
+    /// `Sbar_DrawPic`, QuakeSpasm's `Sbar_DrawPicAlpha` at `scr_sbaralpha` (REND-13.10).
+    BarBack {
+        /// Its name in the WAD: `sbar`, `ibar`, `scorebar`, `r_invbar1` or `r_invbar2`.
         name: String,
         /// Its left edge.
         x: i32,
@@ -426,6 +439,18 @@ impl Anchor {
         }
     }
 
+    /// A background of the bar by name at a position (REND-13.10).
+    fn back(self, out: &mut Vec<Placed>, name: &str, x: i32, y: i32) {
+        out.push(Placed {
+            anchor: self,
+            item: HudItem::BarBack {
+                name: name.to_owned(),
+                x,
+                y,
+            },
+        });
+    }
+
     /// A picture by name at a position.
     fn pic(self, out: &mut Vec<Placed>, name: &str, x: i32, y: i32) {
         out.push(Placed {
@@ -529,10 +554,10 @@ impl HudInput<'_> {
             }
         }
         if self.showscores == Scores::Shown || stats[stat::HEALTH] <= 0 {
-            Anchor::Bar.pic(&mut out, "scorebar", 0, 0);
+            Anchor::Bar.back(&mut out, "scorebar", 0, 0);
             self.scoreboard(&mut out);
         } else if self.lines != 0 {
-            Anchor::Bar.pic(&mut out, "sbar", 0, 0);
+            Anchor::Bar.back(&mut out, "sbar", 0, 0);
             // HUD-4.1: Hipnotic's keys, on the bar.
             if self.game.has(MissionPack::Hipnotic) {
                 if self.items & IT_KEY1 != 0 {
@@ -738,7 +763,7 @@ impl HudInput<'_> {
             (true, true) => "r_invbar1",
             (true, false) => "r_invbar2",
         };
-        Anchor::Bar.pic(out, bar, 0, INVENTORY_Y);
+        Anchor::Bar.back(out, bar, 0, INVENTORY_Y);
         for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
             let bit = u32::try_from(i).unwrap_or(u32::MAX);
             if self.items & IT_SHOTGUN.wrapping_shl(bit) == 0 {
@@ -1219,6 +1244,17 @@ pub struct CenterPrint {
     lines: usize,
 }
 
+/// Which engine's 2D layout the host draws the client's screen in (REND-13.10): GLQuake's one
+/// layer, or QuakeSpasm's canvases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// GLQuake's: everything on one layer the screen's size.
+    #[default]
+    GlQuake,
+    /// QuakeSpasm's `GL_SetCanvas` canvases.
+    QuakeSpasm,
+}
+
 impl CenterPrint {
     /// Changes how the next text is kept, as `scr_usekfont` says when it is printed
     /// (RRE-5.2); the text already kept stays as it is.
@@ -1257,6 +1293,41 @@ impl CenterPrint {
     /// frame's time taken off the time the text is shown.
     pub fn advance(&mut self, frametime: f32) {
         self.time_off -= frametime;
+    }
+
+    /// [`CenterPrint::draw`] placed in `layout` (REND-13.11): GLQuake's on the screen;
+    /// QuakeSpasm's "`GL_SetCanvas (CANVAS_MENU);`", laid out on its 320 by 200 and raised a
+    /// line when the `crosshair` setting is set, "`if (crosshair.value) y -= 8;`".
+    #[must_use]
+    pub fn place(
+        &self,
+        (time, mode): (f32, CenterMode),
+        layout: Layout,
+        screen: [i32; 2],
+        printspeed: f32,
+        crosshair: f32,
+    ) -> Vec<Placed> {
+        let (anchor, area, raise) = match layout {
+            Layout::GlQuake => (Anchor::Screen, screen, 0),
+            Layout::QuakeSpasm if crosshair != 0.0 => {
+                (Anchor::Centered, CENTER_MENU_AREA, CHAR_SIZE)
+            }
+            Layout::QuakeSpasm => (Anchor::Centered, CENTER_MENU_AREA, 0),
+        };
+        self.draw(time, mode, area, printspeed)
+            .into_iter()
+            .map(|item| Placed {
+                anchor,
+                item: match item {
+                    HudItem::Char { x, y, ch } => HudItem::Char {
+                        x,
+                        y: y.saturating_sub(raise),
+                        ch,
+                    },
+                    other => other,
+                },
+            })
+            .collect()
     }
 
     /// The rest of `SCR_CheckDrawCenterString`, then `SCR_DrawCenterString` (HUD-3.2,

@@ -4,7 +4,7 @@
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
 use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ScreenSettings, ViewSettings};
-use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
+use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
 const ALWAYS_LERP: f32 = 2.0;
@@ -33,11 +33,13 @@ pub(crate) struct HostSettings {
 
 /// The later engines' drawing settings as the host reads them each frame (CON-7.6): Ironwail's
 /// `r_lerplightstyles` (REND-5.8) and `gl_zfix` (REND-1.16), and `r_litwater` (REND-2.7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DrawingSettings {
     pub(crate) style_lerp: StyleLerp,
     pub(crate) zfix: ModelDepth,
     pub(crate) water: LitWater,
+    /// QuakeSpasm's screen settings (REND-13.10).
+    pub(crate) canvases: Canvases,
 }
 
 impl DrawingSettings {
@@ -45,6 +47,7 @@ impl DrawingSettings {
     pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>) -> Self {
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         Self {
+            canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
             style_lerp: match setting("r_lerplightstyles") {
@@ -72,6 +75,7 @@ impl DrawingSettings {
         play.style_lerp = self.style_lerp;
         play.zfix = self.zfix;
         play.water = self.water;
+        play.canvases = self.canvases;
     }
 }
 

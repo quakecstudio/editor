@@ -360,7 +360,7 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 `con_notifytime`; `WinQuake/cl_main.c`, `CL_ReadFromServer`; `QW/client/gl_screen.c`,
 `SCR_DrawNet`, `SCR_DrawFPS`, `SCR_UpdateScreen`, and `QW/client/cl_main.c`, `show_fps`,
 `Host_Frame`; QuakeSpasm's `Quake/gl_screen.c` at `c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`,
-`SCR_DrawPause`, `SCR_DrawLoading`.
+`SCR_DrawPause`, `SCR_DrawLoading`, `SCR_DrawFPS`, `SCR_DrawClock`.
 
 ### Behaviour
 
@@ -410,6 +410,17 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   `CL_StopPlayback` or `Host_Demos_f`. QuakeWorld's client never sets `scr_drawloading`.
   QuakeC Studio's host draws the plaque's screen as it is asked for, loads the level at its
   next frame, and holds the drawn screen in the window until the new client is signed on.
+- **VIEW-7.8** QuakeSpasm's `SCR_UpdateScreen` draws `SCR_DrawFPS` and `SCR_DrawClock` after
+  `Sbar_Draw` in its ordinary branch, on "`CANVAS_BOTTOMRIGHT`": "`s =
+  (float)glwidth/vid.conwidth; //use console scale`", a 320 by 200 canvas at the screen's
+  bottom right. `SCR_DrawFPS` takes "`elapsed_time = realtime - oldtime; frames = r_framecount -
+  oldframecount;`", resets its statics and draws nothing "`if (elapsed_time < 0 || frames <
+  0)`", "`// update value every 3/4 second`" sets "`lastfps = frames / elapsed_time`" "`if
+  (elapsed_time > 0.75)`", and with `scr_showfps` set draws "`%4.0f fps`" at "`x = 320 -
+  (strlen(st)<<3); y = 200 - 8;`", "`if (scr_clock.value) y -= 8; //make room for clock`".
+  `r_framecount` counts the views drawn, one each screen in every branch here. `SCR_DrawClock`
+  draws "`if (scr_clock.value == 1)`" "`%i:%i%i`" of "`minutes = cl.time / 60; seconds =
+  ((int)cl.time)%60;`" at "`320 - (strlen(str)<<3), 200 - 8`". GLQuake's layout has neither.
 
 ### Constants
 
@@ -427,3 +438,4 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 | `NET_X` | 64 | `gl_screen.c`, `SCR_DrawNet` |
 | `PAUSE_RAISE` | 48 | `gl_screen.c`, `SCR_DrawPause` |
 | `LOADING_TIMEOUT` | 60 | `gl_screen.c`, `SCR_UpdateScreen` |
+| `RATE_PERIOD` | 0.75 | QuakeSpasm's `gl_screen.c`, `SCR_DrawFPS` |

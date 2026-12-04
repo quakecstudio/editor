@@ -779,8 +779,12 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
 `gl_overbright` and `GLSLGamma_GammaCorrect`; `Quake/gl_texmgr.c`, `glmodes`, `glmode_idx`
 and `TexMgr_LoadPalette`; `Quake/gl_model.c`, `Mod_LoadTextures` and `Mod_CheckFullbrights`;
 `Quake/r_brush.c`, `R_BuildLightMap`; `Quake/r_world.c` and `Quake/r_alias.c`, their GLSL;
-`Quake/gl_screen.c`, `scr_fov_adapt` and `AdaptFovx`
-(sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+`Quake/gl_screen.c`, `scr_fov_adapt`, `AdaptFovx`, the screen settings `SCR_Init` registers,
+`SCR_Conwidth_f`, `SCR_CalcRefdef`, `SCR_DrawCenterString`, `SCR_SetUpToDrawConsole` and
+`SCR_DrawCrosshair`; `Quake/gl_draw.c`, `scr_conalpha`, `GL_SetCanvas` and
+`Draw_ConsoleBackground`; `Quake/sbar.c`, `Sbar_DrawPicAlpha`, `Sbar_Draw` and
+`Sbar_DrawInventory`; `Quake/console.c`, `Con_DrawNotify` and `Con_DrawConsole`;
+`Quake/common.h`, `CLAMP` (sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 The engines players run exported mods on draw a frame brighter, sharper and wider than GLQuake:
 QuakeSpasm keeps the palette as it is, filters between mip levels, lets fullbright texels glow,
@@ -824,12 +828,18 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   `AdaptFovx (scr_fov.value, vid.width, vid.height)`: "`if ((x = height / width) == 0.75) return
   fov_x; a = atan(0.75 / x * tan(fov_x / 360 * M_PI)); a = a * 360 / M_PI; return a;`", the
   width that keeps a 4:3 image's height, so 90 is about 100.39 at 16:10. The view's height is
-  then REND-3.4's `CalcFov` of it. The eye a click picks from uses the same width.
+  then REND-3.4's `CalcFov` of it. The eye a click picks from uses the same width. With
+  `fov_adapt` 0, "`if (!scr_fov_adapt.value) return fov_x;`".
 
 - **REND-13.7** **Withdrawn** 2026-11-06: it made the console's background opaque when it
   fills the screen, where QuakeSpasm's code it quotes makes it opaque when forced up;
   replaced by REND-13.8.
-- **REND-13.8** QuakeSpasm draws its 2D layer on canvases (`GL_SetCanvas` in
+- **REND-13.8** **Withdrawn** 2026-12-04: it put the centre print on the console's canvas at
+  scale 1, where QuakeSpasm's `SCR_DrawCenterString` sets "`GL_SetCanvas (CANVAS_MENU);`", and
+  held every canvas at scale 1, which only the settings' defaults give; replaced by REND-13.10
+  and REND-13.11.
+
+  It read: QuakeSpasm draws its 2D layer on canvases (`GL_SetCanvas` in
   `Quake/gl_draw.c`) at the window's own size, not GLQuake's 640 wide layer: the console, the
   notify lines and the centre print at scale 1 (`scr_conscale` "1"); the menus' 320 by 200
   canvas centred both ways ("`glViewport (glx + (glwidth - 320*s) / 2, gly + (glheight -
@@ -849,6 +859,47 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   client's blend table is built at gamma 1 in this look, since QuakeSpasm's `R_PolyBlend`
   draws the blend as it is. In GLQuake's look `gamma` only builds the blend table (VIEW-4.7),
   as GLQuake's `V_UpdatePalette` ramps reach no screen.
+- **REND-13.10** QuakeSpasm's screen settings, each read every frame in its look and none in
+  GLQuake's, with its defaults: "`{"scr_menuscale", "1", CVAR_ARCHIVE}`", `scr_sbarscale` "1",
+  `scr_sbaralpha` "0.75", `scr_conwidth` "0", `scr_conscale` "1", `scr_crosshairscale` "1" and
+  `cl_gun_fovscale` "1", archived; `scr_showfps` "0" and `scr_clock` "0", not (VIEW-7.8); and
+  `gl_draw.c`'s `scr_conalpha` "0.5", archived. `cl_gun_fovscale` is registered and read
+  nowhere at the pinned commit. `GL_SetCanvas` draws the 2D layer on canvases of the window's
+  size, each viewport's float size truncated as `glViewport` takes it, `CLAMP (minval, val,
+  maxval)` being "`(val < minval) ? minval : ((val > maxval) ? maxval : val)`": the bar's 320 by
+  48 at the bottom centre at "`s = CLAMP (1.0f, scr_sbarscale.value, (float)glwidth /
+  320.0f)`", across the screen "`glOrtho (0, glwidth / s, 48, 0, ...)`" in deathmatch; the
+  menus' 640 by 200, its 320 centred both ways, at "`s = q_min((float)glwidth / 320.0f,
+  (float)glheight / 200.0f); s = CLAMP (1.0f, scr_menuscale.value, s);`"; the crosshair's
+  centred on the view rectangle at "`s = CLAMP (1.0f, scr_crosshairscale.value, 10.0f)`", its
+  viewport "`scr_vrect.width & ~1, scr_vrect.height & ~1`" high from the bottom, `'+'` at
+  "`(-4, -4)`"; and the console and its notify lines on `vid.conwidth` by `vid.conheight`
+  stretched over the screen, `SCR_Conwidth_f`'s "`(scr_conwidth.value > 0) ?
+  (int)scr_conwidth.value : (scr_conscale.value > 0) ? (int)(vid.width/scr_conscale.value) :
+  vid.width`", "`CLAMP (320, vid.conwidth, vid.width)`", "`&= 0xFFFFFFF8`", "`vid.conheight =
+  vid.conwidth * vid.height / vid.width`", the console drawn "`con_vislines = lines *
+  vid.conheight / glheight`" high. `SCR_CalcRefdef`'s `sb_lines` is 0 "`if (size >= 120 ||
+  cl.intermission || scr_sbaralpha.value < 1)`", else "`24 * scale`" from 110 and "`48 *
+  scale`" below at the bar's scale, and the view is "`q_min((int)(glheight * size), glheight -
+  sb_lines)`" high, centred above them. `Sbar_DrawPicAlpha` draws the bar's backgrounds,
+  `sbar`, `scorebar`, `ibar` and Rogue's two, "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND);
+  glColor4f(1,1,1,alpha);`" at `scr_sbaralpha`. `Sbar_Draw` tiles beside a bar narrower than
+  the screen, "`w = CLAMP (320.0f, scr_sbarscale.value * 320.0f, (float)glwidth); if (sb_lines &&
+  glwidth > w)`", left and right of it, or right of it in deathmatch; its "`if
+  (scr_sbaralpha.value < 1)`" row is never reached, `sb_lines` being 0 then. The console's
+  background is `scr_conalpha`, opaque only when the console is forced up
+  (`Draw_ConsoleBackground`: "`alpha = (con_forcedup) ? 1.0f : scr_conalpha.value;`"), and
+  the fade behind a menu "`glColor4f (0, 0, 0, 0.5)`" (`Draw_FadeScreen`). In GLQuake's look
+  the fade is 0.8, the background as CON-3.2 says, and the bar's backgrounds opaque.
+- **REND-13.11** QuakeSpasm's `SCR_DrawCenterString` draws on the menu canvas ("`GL_SetCanvas
+  (CANVAS_MENU);`"), laid out as HUD-3.3 lays it out on a 320 by 200 screen ("`y = 200*0.35;
+  //johnfitz -- 320x200 coordinate system`", "`x = (320 - l*8)/2;`") and a line higher with
+  the crosshair set: "`if (crosshair.value) y -= 8;`". GLQuake's is on its layer.
+- **REND-13.12** QuakeSpasm's `SCR_SetUpToDrawConsole` moves the console "`conspeed *
+  (glheight/600.0) * host_frametime / timescale`", "`// ericw -- (glheight/600.0) factor makes
+  conspeed resolution independent, using 800x600 as a baseline`", the sum in double stored in
+  the float, with "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value : 1e6f;`". The
+  host has no `host_timescale`, so `timescale` is 1.
 
 ## REND-14 Entity alpha and scale
 

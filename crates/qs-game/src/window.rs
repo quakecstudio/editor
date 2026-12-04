@@ -524,7 +524,9 @@ impl Viewer {
             fov_x: if self.fly {
                 self.camera.fov_x.get()
             } else {
-                self.mesh.look.fov_x(scene.view.fov_x, aspect)
+                self.mesh
+                    .look
+                    .fov_x(scene.view.fov_x, aspect, self.play.canvases.fov_adapt)
             },
             aspect,
         });
@@ -1137,21 +1139,29 @@ impl Viewer {
     /// as high as it has slid, else the notify lines in the game (CON-2, CON-3).
     fn console_items(&mut self, seconds: f32) -> Vec<qs_client::Placed> {
         let realtime = self.started.elapsed().as_secs_f64();
-        let [width, height] = self.play.screen;
-        self.console.resize(width);
+        let [_, height] = self.play.screen;
+        let look = self.mesh.look;
+        // REND-13.10: QuakeSpasm's console is laid out on `vid.conwidth` by `vid.conheight`.
+        let [con_width, con_height] = look.console_size(self.play.screen, &self.play.canvases);
+        self.console.resize(con_width);
         let lines = self.console.slide(
             height,
-            ConsoleHold::Sliding,
-            self.dest,
+            (ConsoleHold::Sliding, self.dest),
             seconds,
             self.client.screen_settings().conspeed,
+            look.layout(),
         );
         let typing = self.dest.input_line();
-        if lines > 0 && self.mesh.look.native_2d() {
-            // CON-5: QuakeSpasm's layout, with this host's name for the version.
+        if lines > 0 && look.native_2d() {
+            // CON-5: QuakeSpasm's layout, with this host's name for the version, "`con_vislines
+            // = lines * vid.conheight / glheight;`".
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
+            let visible = lines
+                .saturating_mul(con_height)
+                .checked_div(height)
+                .unwrap_or(lines);
             self.console
-                .draw_quakespasm(lines, height, realtime, typing, version.as_bytes())
+                .draw_quakespasm(visible, con_height, realtime, typing, version.as_bytes())
         } else if lines > 0 {
             self.console.draw(lines, height, realtime, typing)
         } else if self.dest == KeyDest::Game {
@@ -1184,6 +1194,7 @@ impl Viewer {
         }
         self.client.set_teamplay(read.teamplay);
         self.client.set_screen_settings(read.screen);
+        self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);

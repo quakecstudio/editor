@@ -7,10 +7,11 @@
     reason = "test code: a failed unwrap or index is a failed test; the WAD's offsets are small"
 )]
 
-use crate::look::Look;
+use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
-    Anchor, ConsoleHold, DynamicLight, EntAlpha, EntScale, EntitySlot, Hud, HudItem, ModelIndex,
-    Placed, Refdef, Scene, SceneEntity, SceneParticle, ScreenPic, ViewSize, Weapon,
+    Anchor, ConsoleHold, CrosshairSettings, Dialect, DynamicLight, EntAlpha, EntScale, EntitySlot,
+    Hud, HudItem, ModelIndex, Placed, Refdef, Row, Scene, SceneEntity, SceneParticle, ScreenPic,
+    ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -799,7 +800,7 @@ fn the_console_background_shows_while_it_slides() {
     );
 }
 
-// spec REND-13.8: in QuakeSpasm's look the menus' 320 by 200 canvas is centred both ways and
+// spec REND-13.10: in QuakeSpasm's look the menus' 320 by 200 canvas is centred both ways and
 // the bar's at the bottom centre, each at scale 1, the fade is 0.5 and the console background
 // 0.5 unless it is forced up
 #[test]
@@ -819,19 +820,23 @@ fn quakespasm_draws_its_canvases() {
     assert_eq!(Look::QuakeSpasm.fade_alpha(), 0.5);
     assert_eq!(Look::GlQuake.fade_alpha(), 0.8);
     assert_eq!(
-        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Sliding),
+        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Sliding, &Canvases::default()),
         0.5
     );
     assert_eq!(
-        Look::QuakeSpasm.console_alpha(800, 800, ConsoleHold::Sliding),
+        Look::QuakeSpasm.console_alpha(800, 800, ConsoleHold::Sliding, &Canvases::default()),
         0.5,
         "full height, not forced"
     );
     assert_eq!(
-        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Forced),
+        Look::QuakeSpasm.console_alpha(400, 800, ConsoleHold::Forced, &Canvases::default()),
         1.0
     );
-    assert!((Look::GlQuake.console_alpha(240, 480, ConsoleHold::Sliding) - 0.8).abs() < 1e-6);
+    assert!(
+        (Look::GlQuake.console_alpha(240, 480, ConsoleHold::Sliding, &Canvases::default()) - 0.8)
+            .abs()
+            < 1e-6
+    );
 }
 
 // spec REND-13.9: QuakeSpasm's look raises the whole frame to gamma and leaves the blend table
@@ -1225,7 +1230,7 @@ fn a_frame_is_drawn_in_its_view_rectangle() {
     let window = Camera::clip_from_view(
         refdef.origin,
         refdef.angles,
-        Look::GlQuake.fov_x(refdef.fov_x, 4.0 / 3.0),
+        Look::GlQuake.fov_x(refdef.fov_x, 4.0 / 3.0, FovAdapt::Adapted),
         4.0 / 3.0,
     );
     assert_eq!(callback.view.clip_from_world, window);
@@ -1295,5 +1300,264 @@ fn the_screens_pictures_are_placed_by_the_look() {
     assert_eq!(
         quads_of(&mut play, &hud, "gfx/pause.lmp"),
         [([590.0, 386.0], [100.0, 20.0])]
+    );
+}
+
+/// `play` in QuakeSpasm's look on `screen`, with `canvases`.
+fn quakespasm(screen: [i32; 2], canvases: Canvases) -> Play {
+    let mut play = play();
+    play.look = Look::QuakeSpasm;
+    play.screen = screen;
+    play.canvases = canvases;
+    play
+}
+
+fn sbar_item() -> HudItem {
+    HudItem::Pic {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    }
+}
+
+// spec REND-13.10: the bar's canvas takes CLAMP (1, scr_sbarscale, glwidth / 320) at the bottom
+// centre, or across the screen in deathmatch; the menus' CLAMP (1, scr_menuscale, the fit),
+// centred both ways; a viewport's size truncated as glViewport takes it
+#[test]
+fn quakespasms_canvases_take_their_scales() {
+    let doubled = Canvases {
+        bar_scale: 2.0,
+        menu_scale: 2.0,
+        ..Canvases::default()
+    };
+    let mut play = quakespasm([1280, 800], doubled);
+    let bar = layer(&mut play, &hud(Anchor::Bar, vec![sbar_item()]));
+    assert_eq!(bar[0].1, [([320.0, 752.0], [640.0, 48.0])]);
+    let deathmatch = Hud {
+        deathmatch: true,
+        ..hud(Anchor::Bar, vec![sbar_item()])
+    };
+    assert_eq!(
+        layer(&mut play, &deathmatch)[0].1,
+        [([0.0, 752.0], [640.0, 48.0])]
+    );
+    let menu = layer(&mut play, &hud(Anchor::Centered, vec![sbar_item()]));
+    assert_eq!(menu[0].1, [([320.0, 200.0], [640.0, 48.0])]);
+    // The menu's scale stops where the canvas fills the screen, 4 here.
+    play.canvases.menu_scale = 10.0;
+    let menu = layer(&mut play, &hud(Anchor::Centered, vec![sbar_item()]));
+    assert_eq!(menu[0].1, [([0.0, 0.0], [1280.0, 96.0])]);
+    // On a screen narrower than the bar CLAMP's maximum wins: the bar shrinks to 300 / 320.
+    let mut narrow = quakespasm([300, 200], Canvases::default());
+    let bar = layer(&mut narrow, &hud(Anchor::Bar, vec![sbar_item()]));
+    assert_eq!(bar[0].1, [([0.0, 177.5], [300.0, 22.5])]);
+    // A menu canvas on an odd height: "`gly + (glheight - 200*s) / 2`" from the bottom.
+    let mut odd = quakespasm([640, 481], Canvases::default());
+    let menu = layer(&mut odd, &hud(Anchor::Centered, vec![sbar_item()]));
+    assert_eq!(menu[0].1, [([160.0, 141.0], [320.0, 24.0])]);
+}
+
+// spec REND-13.10: QuakeSpasm's crosshair is '+' at (-4, -4) of a canvas whose 0,0 is the
+// view's centre, at CLAMP (1, scr_crosshairscale, 10)
+#[test]
+fn quakespasms_crosshair_takes_its_scale() {
+    let conchars = |play: &mut Play, screen: [i32; 2]| {
+        play.screen = screen;
+        let hud = Hud {
+            crosshair: Some((
+                CrosshairSettings {
+                    crosshair: 1.0,
+                    offset: [0.0; 2],
+                    color: 0.0,
+                },
+                Dialect::Quake,
+            )),
+            view_size: ViewSize::Playing(100.0),
+            ..Hud::default()
+        };
+        let index = play.pics.get("conchars").unwrap().0;
+        layer(play, &hud)
+            .into_iter()
+            .filter(|(draw, _)| draw.pic == Some(index))
+            .flat_map(|(_, quads)| quads)
+            .collect::<Vec<_>>()
+    };
+    let mut play = quakespasm([640, 480], Canvases::default());
+    assert_eq!(
+        conchars(&mut play, [640, 480]),
+        [([316.0, 236.0], [8.0, 8.0])]
+    );
+    // An odd height's spare row is above the viewport, so the centre is a row lower.
+    assert_eq!(
+        conchars(&mut play, [640, 481]),
+        [([316.0, 237.0], [8.0, 8.0])]
+    );
+    play.canvases.crosshair_scale = 2.0;
+    assert_eq!(
+        conchars(&mut play, [640, 480]),
+        [([312.0, 232.0], [16.0, 16.0])]
+    );
+    play.canvases.crosshair_scale = 20.0;
+    assert_eq!(
+        conchars(&mut play, [640, 480]),
+        [([280.0, 200.0], [80.0, 80.0])]
+    );
+    play.canvases.crosshair_scale = 0.5;
+    assert_eq!(
+        conchars(&mut play, [640, 480]),
+        [([316.0, 236.0], [8.0, 8.0])]
+    );
+}
+
+// spec REND-13.10: the bar's backgrounds are Sbar_DrawPicAlpha in QuakeSpasm's look, blended at
+// scr_sbaralpha; GLQuake's and any other picture are drawn opaque, alpha tested
+#[test]
+fn quakespasm_blends_the_bars_backgrounds() {
+    let back = HudItem::BarBack {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    };
+    let mut play = quakespasm([640, 480], Canvases::default());
+    let drawn = layer(&mut play, &hud(Anchor::Bar, vec![back.clone()]));
+    assert_eq!(drawn[0].0.blend, FlatBlend::Blended);
+    let callback_alpha = |play: &mut Play, item: HudItem| {
+        let lighting = samples(&[50]);
+        let bsp = bsp(&MapSpec::default(), &lighting);
+        let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+        let callback = play.frame(
+            &Scene::default(),
+            &hud(Anchor::Bar, vec![item]),
+            &bsp,
+            &mut mesh,
+            1.0,
+        );
+        callback.flat.vertices[0].color[3]
+    };
+    assert_eq!(callback_alpha(&mut play, back.clone()), 0.75);
+    play.canvases.bar_alpha = 0.25;
+    assert_eq!(callback_alpha(&mut play, back.clone()), 0.25);
+    assert_eq!(callback_alpha(&mut play, sbar_item()), 1.0);
+    let opaque = layer(&mut play, &hud(Anchor::Bar, vec![sbar_item()]));
+    assert_eq!(opaque[0].0.blend, FlatBlend::AlphaTest);
+    play.look = Look::GlQuake;
+    let glquake = layer(&mut play, &hud(Anchor::Bar, vec![back.clone()]));
+    assert_eq!(glquake[0].0.blend, FlatBlend::AlphaTest);
+    assert_eq!(callback_alpha(&mut play, back), 1.0);
+}
+
+// spec REND-13.10: with scr_sbaralpha 1 QuakeSpasm leaves sb_lines for the bar, at its scale,
+// and Sbar_Draw tiles beside a bar narrower than the screen, beside its right in deathmatch
+#[test]
+fn quakespasm_tiles_beside_an_opaque_bar() {
+    let opaque = Canvases {
+        bar_alpha: 1.0,
+        ..Canvases::default()
+    };
+    let mut play = quakespasm([640, 480], opaque);
+    let mut bar = hud(Anchor::Bar, vec![sbar_item()]);
+    bar.view_size = ViewSize::Playing(100.0);
+    let (covered, _) = backtiled(&mut play, &bar, 16);
+    // 48 rows under a view of 640 by 432, a bar 320 wide in the middle.
+    assert!(!covered.is_empty());
+    assert!(
+        covered
+            .iter()
+            .all(|&[x, y]| y >= 432 && !(160..480).contains(&x))
+    );
+    assert_eq!(covered.len(), 20 * 3);
+    let deathmatch = Hud {
+        deathmatch: true,
+        ..bar.clone()
+    };
+    let (covered, _) = backtiled(&mut play, &deathmatch, 16);
+    assert!(covered.iter().all(|&[x, y]| y >= 432 && x >= 320));
+    assert_eq!(covered.len(), 20 * 3);
+    play.canvases.bar_scale = 2.0;
+    // Twice as tall and as wide: nothing beside a bar the screen's width.
+    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 384]);
+    assert!(backtiled(&mut play, &bar, 16).0.is_empty());
+    bar.view_size = ViewSize::Playing(110.0);
+    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 432]);
+    play.canvases.bar_alpha = 0.99;
+    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 480]);
+}
+
+// spec VIEW-7.8: QuakeSpasm's rate and clock on the bottom right canvas at the console's
+// scale, the rate a line up from a clock
+#[test]
+fn quakespasms_rate_and_clock_sit_in_the_corner() {
+    let chars = |play: &mut Play, pics: Vec<ScreenPic>| {
+        let index = play.pics.get("conchars").unwrap().0;
+        let hud = Hud {
+            screen: pics,
+            ..Hud::default()
+        };
+        layer(play, &hud)
+            .into_iter()
+            .filter(|(draw, _)| draw.pic == Some(index))
+            .flat_map(|(_, quads)| quads)
+            .collect::<Vec<_>>()
+    };
+    let mut play = quakespasm([640, 480], Canvases::default());
+    // "  60 fps": five characters drawn, the first two columns after 320 - 8 * 8, on a canvas
+    // at 640 - 320, 280 down.
+    let rate = chars(&mut play, vec![ScreenPic::FrameRate(59.6, Row::Bottom)]);
+    assert_eq!(rate.len(), 5);
+    assert_eq!(rate[0], ([592.0, 472.0], [8.0, 8.0]));
+    let raised = chars(&mut play, vec![ScreenPic::FrameRate(60.0, Row::AboveClock)]);
+    assert_eq!(raised[0], ([592.0, 464.0], [8.0, 8.0]));
+    // "2:05" from 320 - 4 * 8.
+    let clock = chars(&mut play, vec![ScreenPic::Clock(2, 5)]);
+    assert_eq!(clock.len(), 4);
+    assert_eq!(clock[0], ([608.0, 472.0], [8.0, 8.0]));
+    // At scr_conscale 2 the canvas is twice the size.
+    play.canvases.con_scale = 2.0;
+    let clock = chars(&mut play, vec![ScreenPic::Clock(2, 5)]);
+    assert_eq!(clock[0], ([576.0, 464.0], [16.0, 16.0]));
+}
+
+// spec REND-13.10: QuakeSpasm's console is laid out on vid.conwidth by vid.conheight and
+// stretched over the screen; a menu or bar item among the console's keeps its own canvas
+#[test]
+fn quakespasms_console_is_stretched_from_its_width() {
+    let index = |play: &Play| play.pics.get("conchars").unwrap().0;
+    let console = |play: &mut Play, anchor| {
+        let hud = Hud {
+            console: vec![Placed {
+                anchor,
+                item: HudItem::Char {
+                    x: 8,
+                    y: 8,
+                    ch: b'A',
+                },
+            }],
+            ..Hud::default()
+        };
+        let conchars = index(play);
+        layer(play, &hud)
+            .into_iter()
+            .filter(|(draw, _)| draw.pic == Some(conchars))
+            .flat_map(|(_, quads)| quads)
+            .collect::<Vec<_>>()
+    };
+    let mut play = quakespasm([1280, 800], Canvases::default());
+    assert_eq!(
+        console(&mut play, Anchor::Screen),
+        [([8.0, 8.0], [8.0, 8.0])]
+    );
+    play.canvases.con_scale = 2.0;
+    assert_eq!(
+        console(&mut play, Anchor::Screen),
+        [([16.0, 16.0], [16.0, 16.0])]
+    );
+    assert_eq!(
+        console(&mut play, Anchor::Centered),
+        [([488.0, 308.0], [8.0, 8.0])]
+    );
+    play.look = Look::GlQuake;
+    assert_eq!(
+        console(&mut play, Anchor::Screen),
+        [([8.0, 8.0], [8.0, 8.0])]
     );
 }

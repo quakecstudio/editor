@@ -49,7 +49,7 @@ pub use gpu::{
     ModelPlacement, PlayerSkin, PlayerSlot, SkinKey, SpriteDraw, SpriteFrame, View, ViewRect,
     ViewSetup,
 };
-pub use look::Look;
+pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
 pub use mesh::{
     Animation, Batch, Extras, GAMMA, Image, LightmapPatch, Lightmaps, LitWater, MapMesh,
