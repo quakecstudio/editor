@@ -5,8 +5,9 @@
     clippy::indexing_slicing,
     clippy::panic,
     clippy::cast_possible_truncation,
-    reason = "test code: a failed unwrap, index or match is a failed test, and each nail byte is \
-              its twelve bits' share"
+    clippy::integer_division,
+    reason = "test code: a failed unwrap, index or match is a failed test, each nail byte is \
+              its twelve bits' share, and the net graph's numbers are small"
 )]
 
 use qc_builtins::math::anglemod;
@@ -24,7 +25,7 @@ use qs_sim::quakeworld_client::MoveCmd;
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
 use crate::console::KeyDest;
-use crate::hud::{Anchor, HudItem, LmpX, Sbar};
+use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 use crate::view::Body;
 
@@ -1207,4 +1208,62 @@ fn the_scores_ask_for_the_pings() {
     client.qw_mut().realtime = 12.5;
     drop(client.hud([640, 480], KeyDest::Game));
     assert!(asked(&mut client));
+}
+
+// spec QW-17.1: nothing is drawn with r_netgraph 0, as it is registered
+// spec QW-17.3: with it set, the box from the layer's left 57 above the bar's rows, the loss
+// 8 below and the graph 8 below that; spec QW-17.2: the newest packet's column at the right
+#[test]
+fn the_net_graph_sits_above_the_bar() {
+    let mut client = signed_on();
+    idle(&mut client, 3);
+    assert!(client.hud([640, 480], KeyDest::Game).net_graph.is_empty());
+    let settings = QuakeWorldSettings {
+        netgraph: 1.0,
+        ..QuakeWorldSettings::default()
+    };
+    let _ = client.quakeworld_frame_due(1.0, settings);
+    let graph = client.hud([640, 480], KeyDest::Game).net_graph;
+    // `y = vid.height - sb_lines - 24 - NET_GRAPHHEIGHT - 1`, 48 rows at a view size of 100.
+    let y = 480 - 48 - 24 - 32 - 1;
+    assert_eq!(
+        graph[0],
+        Placed {
+            anchor: Anchor::Centered,
+            item: HudItem::Lmp {
+                path: "gfx/box_tl.lmp".to_owned(),
+                x: LmpX::At(-160),
+                y,
+            },
+        }
+    );
+    let qw = qw(&client);
+    let lost = qw.packet_latency.iter().filter(|&&l| l == 9999).count() * 100 / 256;
+    let text: String = graph
+        .iter()
+        .filter_map(|p| match p.item {
+            HudItem::Char { y: cy, ch, .. } if cy == y + 8 => Some(char::from(ch)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, format!("{lost:3}% packet loss"));
+    assert!(graph.iter().any(|p| matches!(
+        p.item,
+        HudItem::Char { x: 8, ch, .. } if ch == format!("{lost:3}").as_bytes()[0]
+    )));
+    let Some(HudItem::NetGraph { x, y: gy, texels }) = graph.last().map(|p| &p.item) else {
+        panic!("{graph:?}");
+    };
+    assert_eq!((*x, *gy), (8, y + 16));
+    assert_eq!(texels.len(), 256 * 32);
+    let newest = qw.packet_latency[usize::try_from(qw.netchan.outgoing()).unwrap() % 256];
+    let bottom_right = texels[31 * 256 + 255];
+    let expected = match newest {
+        10000 => 0x6f,
+        9999 => 0x4f,
+        9998 => 0xd0,
+        h if h <= 0 => 0xff,
+        _ => 0xfe,
+    };
+    assert_eq!(bottom_right, expected, "{newest}");
 }

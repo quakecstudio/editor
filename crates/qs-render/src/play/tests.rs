@@ -144,8 +144,12 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
     let (_, ranking) = pics.get("gfx/ranking.lmp").unwrap();
     assert_eq!((ranking.width, ranking.height), (100, 20));
     assert_eq!(pics.get("missing"), None);
-    // The wad's pictures, the lmp files and QuakeWorld's crosshair image.
-    assert_eq!(pics.images().len(), 7);
+    let (_, graph) = pics.get("netgraph").unwrap();
+    assert_eq!((graph.width, graph.height), (256, 32));
+    assert!(graph.rgba.chunks(4).all(|texel| texel[3] == 0));
+    // The wad's pictures, the lmp files, QuakeWorld's crosshair image and the net graph's
+    // texture.
+    assert_eq!(pics.images().len(), 8);
     // A replaced picture keeps its index.
     let mut pics = pics;
     pics.add(
@@ -157,8 +161,9 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
         },
     );
     assert_eq!(pics.get("sbar").unwrap().0, 0);
-    // The wad's pictures, the lmp files and QuakeWorld's crosshair image.
-    assert_eq!(pics.images().len(), 7);
+    // The wad's pictures, the lmp files, QuakeWorld's crosshair image and the net graph's
+    // texture.
+    assert_eq!(pics.images().len(), 8);
     let mut bad = Pics::new();
     assert!(matches!(
         bad.add_wad(b"WAD3", &palette()),
@@ -1771,4 +1776,63 @@ fn quakeworlds_bar_places_its_own_pieces() {
     let corners: Vec<[f32; 2]> = callback.vertices.iter().map(|v| v.texture).collect();
     assert!(corners.contains(&[0.1, 0.25]), "{corners:?}");
     assert!(corners.contains(&[0.3, 0.75]), "{corners:?}");
+}
+
+// spec QW-17.2: the net graph's texels become the frame's texture, 255 keeping its colour
+// with no alpha, drawn at 256 by 32 with the netgraph picture
+// spec QW-17.1: the graph is drawn before the bar
+#[test]
+fn the_net_graph_is_its_own_texture() {
+    let mut play = play();
+    play.screen = [640, 480];
+    let net_graph = play.pics.get("netgraph").unwrap().0;
+    assert_eq!(play.assets().net_graph, Some(net_graph));
+    let mut texels = vec![255_u8; 256 * 32];
+    texels[0] = 0xfe;
+    let graph = Hud {
+        net_graph: vec![Placed {
+            anchor: Anchor::Screen,
+            item: HudItem::NetGraph {
+                x: 8,
+                y: 391,
+                texels: texels.clone(),
+            },
+        }],
+        bar_layout: BarLayout::QuakeWorld(Sbar::HeadsUp),
+        ..hud(
+            Anchor::Screen,
+            vec![HudItem::Pic {
+                name: "sbar".to_owned(),
+                x: 0,
+                y: 456,
+            }],
+        )
+    };
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let flat = play
+        .frame(&Scene::default(), &graph, &bsp, &mut mesh, 1.0)
+        .flat;
+    let image = flat.net_graph.unwrap();
+    assert_eq!((image.width, image.height), (256, 32));
+    let [r, g, b, _] = palette().rgba(0xfe);
+    assert_eq!(image.rgba[..4], [r, g, b, 255]);
+    let [r, g, b, _] = palette().rgba(0xff);
+    assert_eq!(image.rgba[4..8], [r, g, b, 0]);
+    let draws: Vec<_> = layer(&mut play, &graph)
+        .into_iter()
+        .map(|(draw, quads)| (draw.pic, quads))
+        .collect();
+    assert_eq!(
+        draws[0],
+        (Some(net_graph), vec![([8.0, 391.0], [256.0, 32.0])])
+    );
+    let sbar = play.pics.get("sbar").unwrap().0;
+    assert_eq!(draws[1].0, Some(sbar));
+    // A frame with no graph writes no texels.
+    let none = play
+        .frame(&Scene::default(), &Hud::default(), &bsp, &mut mesh, 1.0)
+        .flat;
+    assert_eq!(none.net_graph, None);
 }

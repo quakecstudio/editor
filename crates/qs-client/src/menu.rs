@@ -1227,7 +1227,7 @@ impl Ink {
 
 /// `M_DrawTextBox`: the box of `gfx/box_*.lmp` around `width` by `lines` characters at `x`,
 /// `y` (MENU-5.1).
-fn text_box(out: &mut Vec<Placed>, x: i32, y: i32, width: i32, lines: i32) {
+pub(crate) fn text_box(out: &mut Vec<Placed>, x: i32, y: i32, width: i32, lines: i32) {
     let column = |out: &mut Vec<Placed>,
                   cx: i32,
                   top: &str,

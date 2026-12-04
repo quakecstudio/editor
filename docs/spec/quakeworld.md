@@ -1495,3 +1495,33 @@ layer's, `sb_lines` the view size's rows of the bar (VIEW-6.4).
   SCR_CheckDrawCenterString (); }`", `gfx/finale.lmp` at "`(vid.width-pic->width)/2, 16`";
   else the crosshair, the centre print and `Sbar_Draw`. It has no cutscene's branch.
   `svc_intermission` and `svc_finale` set "`cl.completed_time = realtime;`" in an int.
+
+## QW-17 The net graph
+
+**Source:** `QW/client/gl_ngraph.c`, `R_LineGraph`, `R_NetGraph`; `QW/client/gl_rmain.c`,
+`r_netgraph`; `QW/client/gl_rmisc.c`, `R_Init`; `QW/client/gl_screen.c`, `SCR_UpdateScreen`; `QW/client/cl_parse.c`,
+`CL_CalcNet`; `QW/client/menu.c`, `M_DrawTextBox`; `QW/client/gl_vidnt.c`, `VID_SetPalette`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+GLQuakeWorld can draw the latency of the last 256 packets as a graph above the status bar,
+with the packet loss above it.
+
+### Behaviour
+
+- **QW-17.1** `r_netgraph` is registered "`{"r_netgraph","0"}`", not archived.
+  `SCR_UpdateScreen` draws the graph after `SCR_TileClear` and before any of its branches
+  (QW-16.10), "`if (r_netgraph.value) R_NetGraph ();`".
+- **QW-17.2** `R_NetGraph` takes "`lost = CL_CalcNet();`" (QW-14.10) and draws column
+  "`NET_TIMINGS-1-a`" of a texture 256 wide and "`NET_GRAPHHEIGHT`" 32 high from
+  "`packet_latency[(cls.netchan.outgoing_sequence-a) & NET_TIMINGSMASK]`", the newest at the
+  right. `R_LineGraph` colours a column "`0x6f; // yellow`" for 10000, a choked packet,
+  "`0x4f; // red`" for 9999, a dropped one, "`0xd0; // blue`" for 9998, an invalid delta, and
+  "`0xfe; // white`" for a latency; "`if (h>s) h = s;`" holds it to 32 rows, and from the
+  bottom each of its `h` rows is "`if (i & 1) ... = 0xff; else ... = (byte)color;`", every
+  other row, and the rows above it 0xff. The texels become "`d_8to24table[ngraph_texels[y][x]]`",
+  "`d_8to24table[255] &= 0xffffff; // 255 is transparent`", linearly filtered.
+- **QW-17.3** It is placed at "`y = vid.height - sb_lines - 24 - NET_GRAPHHEIGHT - 1;`":
+  "`M_DrawTextBox (x, y, NET_TIMINGS/8, NET_GRAPHHEIGHT/8 + 1);`" with "`x = -((vid.width -
+  320)>>1);`", which `M_DrawTransPic` moves back to the layer's left edge, "`sprintf(st, "%3i%%
+  packet loss", lost); Draw_String(8, y, st);`" 8 below, and the texture 256 by 32 at x 8, 8
+  below that, alpha tested as the 2D layer is.

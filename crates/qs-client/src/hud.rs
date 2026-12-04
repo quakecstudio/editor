@@ -19,6 +19,8 @@ use crate::word_wrap::com_word_wrap;
 
 /// `SBAR_HEIGHT` (HUD-1).
 pub const HUD_SBAR_HEIGHT: i32 = 24;
+/// `R_NetGraph`'s texture, "`NET_TIMINGS`" wide and "`NET_GRAPHHEIGHT`" high (QW-17.2).
+pub const NET_GRAPH_SIZE: [usize; 2] = [256, 32];
 /// A number picture's width (HUD-1.6).
 pub const HUD_NUM_WIDTH: i32 = 24;
 /// Armour at or below this is red (HUD-1.2).
@@ -331,6 +333,16 @@ pub enum HudItem {
         y: i32,
         /// The part drawn: its left, top, width and height.
         src: [i32; 4],
+    },
+    /// `R_NetGraph`'s texture (QW-17.2): [`NET_GRAPH_SIZE`] palette indices, row by row from
+    /// the top, 255 transparent, linearly filtered, drawn at its size.
+    NetGraph {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The palette index of each texel.
+        texels: Vec<u8>,
     },
     /// `Draw_TileClear`: the backtile over a rectangle (QW-16.1).
     TileClear {

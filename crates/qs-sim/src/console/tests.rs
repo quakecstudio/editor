@@ -829,10 +829,11 @@ fn quakes_view_settings_are_registered() {
 }
 
 // spec QW-16.1: Quake has no cl_sbar or cl_hudswap, and QW-16.8: no +showteamscores
+// spec QW-17.1: nor r_netgraph
 #[test]
 fn quake_has_none_of_quakeworlds_bar() {
     let mut run = connected();
-    for name in ["cl_sbar", "cl_hudswap"] {
+    for name in ["cl_sbar", "cl_hudswap", "r_netgraph"] {
         assert_eq!(run.world.setting(name), None, "{name}");
     }
     assert_eq!(

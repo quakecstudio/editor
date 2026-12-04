@@ -51,8 +51,8 @@ pub use hud::{
     Anchor, Autocam, BarPlayer, Board, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH,
     HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH,
     HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, HudSwap, Layout, LmpX,
-    PingRequest, Placed, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar, color_for_map,
-    sort_frags,
+    NET_GRAPH_SIZE, PingRequest, Placed, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar,
+    color_for_map, sort_frags,
 };
 pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{

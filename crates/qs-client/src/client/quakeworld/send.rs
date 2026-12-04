@@ -43,9 +43,9 @@ const ANGLE16_STEPS: f64 = 65536.0;
 const DEGREES: f64 = 360.0;
 const ANGLE16_MASK: i32 = 65535;
 /// `packet_latency`'s marks: dropped, choked and an invalid delta.
-const DROPPED: i32 = 9999;
-const CHOKED: i32 = 10000;
-const INVALID_DELTA: i32 = 9998;
+pub(super) const DROPPED: i32 = 9999;
+pub(super) const CHOKED: i32 = 10000;
+pub(super) const INVALID_DELTA: i32 = 9998;
 /// `(frame->receivedtime - frame->senttime)*20`.
 const LATENCY_SCALE: f64 = 20.0;
 /// `lost * 100 / NET_TIMINGS`.
@@ -79,6 +79,8 @@ pub struct QuakeWorldSettings {
     pub sbar: f32,
     /// `cl_hudswap`, 0 (QW-16.3).
     pub hudswap: f32,
+    /// `r_netgraph`, 0 (QW-17.1).
+    pub netgraph: f32,
 }
 
 impl Default for QuakeWorldSettings {
@@ -95,6 +97,7 @@ impl Default for QuakeWorldSettings {
             rate: DEFAULT_RATE,
             sbar: 0.0,
             hudswap: 0.0,
+            netgraph: 0.0,
         }
     }
 }
@@ -117,6 +120,7 @@ impl QuakeWorldSettings {
             rate,
             sbar: read("cl_sbar", d.sbar),
             hudswap: read("cl_hudswap", d.hudswap),
+            netgraph: read("r_netgraph", d.netgraph),
         }
     }
 
@@ -331,7 +335,7 @@ impl QuakeWorld {
     /// `CL_CalcNet` (QW-14.10): each of the last 64 sequences' latency recorded, dropped,
     /// choked, an invalid delta, or the time its reply took times 20; the loss, in percent of
     /// the last 256, those dropped.
-    fn calc_net(&mut self) -> u8 {
+    pub(super) fn calc_net(&mut self) -> u8 {
         let outgoing = self.netchan.outgoing();
         for back in 0..=UPDATE_BACKUP_LIMIT {
             let i = outgoing.wrapping_sub(back);
@@ -362,6 +366,6 @@ impl QuakeWorld {
 }
 
 /// `i&NET_TIMINGSMASK`.
-fn timing_index(sequence: u32) -> usize {
+pub(super) fn timing_index(sequence: u32) -> usize {
     usize::try_from(sequence).unwrap_or(0) % NET_TIMINGS
 }

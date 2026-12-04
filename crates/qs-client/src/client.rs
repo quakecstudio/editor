@@ -645,6 +645,8 @@ pub struct Hud {
     pub view_size: ViewSize,
     /// The pictures `SCR_UpdateScreen` draws over the view, in its order (VIEW-7).
     pub screen: Vec<ScreenPic>,
+    /// QuakeWorld's net graph, drawn after the backtile (QW-17).
+    pub net_graph: Vec<Placed>,
 }
 
 impl Hud {
@@ -1142,6 +1144,8 @@ impl Client {
         };
         // QW-16: QuakeWorld's `sbar.c` in place of Quake's, for the branch of `SCR_UpdateScreen`
         // the keys and the intermission take.
+        // QW-17.1: the net graph after `SCR_TileClear`, before every branch.
+        let net_graph = self.quakeworld_net_graph(screen, view_size.bar_lines());
         let quake_world = self.quakeworld_bar(screen, dest);
         let bar_layout = match &quake_world {
             Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
@@ -1220,6 +1224,7 @@ impl Client {
                 crosshair: None,
                 view_size,
                 screen: vec![ScreenPic::Loading],
+                net_graph,
             };
         }
         // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
@@ -1263,6 +1268,7 @@ impl Client {
             crosshair,
             view_size,
             screen: pics,
+            net_graph,
         }
     }
 

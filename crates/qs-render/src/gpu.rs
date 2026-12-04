@@ -110,6 +110,8 @@ pub struct MapRenderer {
     /// Each picture, and the white texel for fills and blends.
     pics: Vec<BindGroup>,
     white: BindGroup,
+    /// The net graph's texture among `pics`, which each frame drawing it writes (QW-17.2).
+    net_graph: Option<wgpu::Texture>,
     flat: Grown,
     flat_draws: Vec<FlatDraw>,
     /// Each model's matrix, one every [`MODEL_STRIDE`] bytes, the world's first (REND-1.9).
@@ -474,6 +476,9 @@ pub struct FlatFrame {
     pub vertices: Vec<FlatVertex>,
     /// The runs of `vertices`.
     pub draws: Vec<FlatDraw>,
+    /// The net graph's texels this frame, `glTexImage2D` of `ngraph_pixels` (QW-17.2), when
+    /// it is drawn.
+    pub net_graph: Option<Image>,
 }
 
 /// The images the renderer is made with besides the mesh's.
@@ -492,6 +497,9 @@ pub struct Assets<'a> {
     pub pics: &'a [Image],
     /// Which of [`Assets::pics`] is `conchars`, filtered as the look filters it (REND-13.18).
     pub conchars: Option<usize>,
+    /// Which of [`Assets::pics`] is the net graph's texture, linearly filtered and written
+    /// again each frame that draws it (QW-17.2).
+    pub net_graph: Option<usize>,
     /// The map's skybox, drawn where the sky faces are; `None` for the scrolling layers
     /// (REND-8.2).
     pub skybox: Option<&'a Skybox>,
@@ -911,11 +919,24 @@ impl MapRenderer {
         };
         let plain = |image: &Image| unmipped(image, &plain_sampler);
         let frames = assets.frames.iter().map(plain).collect();
+        // QW-17.2: the net graph's texture "`GL_LINEAR`" both ways, written each frame.
+        let mut net_graph = None;
         let pics = assets
             .pics
             .iter()
             .enumerate()
             .map(|(index, image)| {
+                if assets.net_graph == Some(index) {
+                    let texture = upload_texture(
+                        device,
+                        queue,
+                        core::slice::from_ref(image),
+                        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    );
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    net_graph = Some(texture);
+                    return bind(&view, &linear, &view);
+                }
                 let filter = if assets.conchars == Some(index) {
                     &characters
                 } else {
@@ -988,6 +1009,7 @@ impl MapRenderer {
             flat_pipelines,
             pics,
             white,
+            net_graph,
             flat: Grown::new("qs-render 2D vertices", FLAT_VERTEX_BYTES),
             flat_draws: Vec::new(),
             models,
@@ -1078,6 +1100,9 @@ impl MapRenderer {
     pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
         self.flat_draws.clone_from(&flat.draws);
+        if let (Some(texture), Some(image)) = (&self.net_graph, &flat.net_graph) {
+            image.write(queue, texture, [0, 0]);
+        }
     }
 
     /// Writes `patch`, one face's lightmap a relight made again
@@ -1085,38 +1110,7 @@ impl MapRenderer {
     /// reaching past the lightmap's edge, or whose texels are not its width by its height, is
     /// not written.
     pub(crate) fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
-        let size = self.lightmap.size();
-        let image = &patch.image;
-        let [x, y] = patch.at;
-        let texels = u64::from(image.width)
-            .checked_mul(u64::from(image.height))
-            .and_then(|n| n.checked_mul(u64::try_from(RGBA_BYTES).ok()?))
-            .and_then(|n| usize::try_from(n).ok());
-        if x.saturating_add(image.width) > size.width
-            || y.saturating_add(image.height) > size.height
-            || texels != Some(image.rgba.len())
-        {
-            return;
-        }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                ..self.lightmap.as_image_copy()
-            },
-            &image.rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: u32::try_from(RGBA_BYTES)
-                    .ok()
-                    .map(|bytes| image.width.saturating_mul(bytes)),
-                rows_per_image: Some(image.height),
-            },
-            wgpu::Extent3d {
-                width: image.width,
-                height: image.height,
-                depth_or_array_layers: 1,
-            },
-        );
+        patch.image.write(queue, &self.lightmap, patch.at);
     }
 
     /// Sets the view for the next draw: the matrix from map coordinates to clip space, the
@@ -1627,6 +1621,41 @@ impl Image {
     /// This image as a texture's view, with no mipmaps.
     fn upload(&self, device: &Device, queue: &Queue) -> wgpu::TextureView {
         upload_levels(device, queue, core::slice::from_ref(self))
+    }
+
+    /// Writes this image over `texture`'s texels from `at`; nothing when it reaches past the
+    /// texture's edge or its texels are not its width by its height.
+    fn write(&self, queue: &Queue, texture: &wgpu::Texture, [x, y]: [u32; 2]) {
+        let size = texture.size();
+        let texels = u64::from(self.width)
+            .checked_mul(u64::from(self.height))
+            .and_then(|n| n.checked_mul(u64::try_from(RGBA_BYTES).ok()?))
+            .and_then(|n| usize::try_from(n).ok());
+        if x.saturating_add(self.width) > size.width
+            || y.saturating_add(self.height) > size.height
+            || texels != Some(self.rgba.len())
+        {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                ..texture.as_image_copy()
+            },
+            &self.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: u32::try_from(RGBA_BYTES)
+                    .ok()
+                    .map(|bytes| self.width.saturating_mul(bytes)),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
@@ -2874,6 +2903,7 @@ mod tests {
                     count: 6,
                 },
             ],
+            net_graph: None,
         };
         let out = render(&state, renderer, &callback, BLACK);
         // Top left: red, then half blue over it.
@@ -2885,6 +2915,64 @@ mod tests {
         // Over the face: the face, then half blue.
         let over = pixel(&out, 40, 40);
         assert!(near(over, [4, 7, 138, 255], 2), "{over:?}");
+    }
+
+    // spec QW-17.2: the net graph's texture is the texels the frame gives it, written over the
+    // picture before the layer is drawn; a frame with none, or with more texels than it
+    // holds, leaves it as it was
+    #[test]
+    fn the_net_graph_texture_is_written_each_frame() {
+        let solid = |rgba: [u8; 4]| Image {
+            width: 2,
+            height: 2,
+            rgba: rgba.repeat(4),
+        };
+        let blue = [solid([0, 0, 255, 255])];
+        let assets = Assets {
+            pics: &blue,
+            net_graph: Some(0),
+            ..Assets::default()
+        };
+        let corner = |x: f32, y: f32| FlatVertex {
+            position: [x, y],
+            texture: [x / 640.0, y / 480.0],
+            color: [1.0; 4],
+        };
+        let flat = |net_graph| FlatFrame {
+            vertices: vec![
+                corner(0.0, 0.0),
+                corner(640.0, 0.0),
+                corner(640.0, 480.0),
+                corner(0.0, 0.0),
+                corner(640.0, 480.0),
+                corner(0.0, 480.0),
+            ],
+            draws: vec![FlatDraw {
+                pic: Some(0),
+                blend: FlatBlend::AlphaTest,
+                first: 0,
+                count: 6,
+            }],
+            net_graph,
+        };
+        for (net_graph, expected) in [
+            (Some(solid([255, 0, 0, 255])), [255, 0, 0, 255]),
+            (None, [0, 0, 255, 255]),
+            (
+                Some(Image {
+                    width: 3,
+                    height: 3,
+                    rgba: [255, 0, 0, 255].repeat(9),
+                }),
+                [0, 0, 255, 255],
+            ),
+        ] {
+            let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
+            let mut callback = frame();
+            callback.flat = flat(net_graph.clone());
+            let out = render(&state, renderer, &callback, BLACK);
+            assert_eq!(pixel(&out, 32, 32), expected, "{net_graph:?}");
+        }
     }
 
     /// The renderer's lightmap texels, read back from the GPU, first row.

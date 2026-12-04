@@ -22,7 +22,7 @@ use std::sync::Arc;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
-    HudItem, LmpX, Row, Scene, SceneEntity, ScreenPic, ViewSize,
+    HudItem, LmpX, NET_GRAPH_SIZE, Row, Scene, SceneEntity, ScreenPic, ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -71,6 +71,10 @@ const CHAR_OFF_TOP: i32 = -8;
 const PIC_TRANSPARENT: u8 = 255;
 /// The name the console characters are kept under among the pictures.
 const CONCHARS: &str = "conchars";
+/// The net graph's texture, `netgraphtexture` (QW-17.2).
+const NET_GRAPH: &str = "netgraph";
+/// Its texels, "`ngraph_texels[NET_GRAPHHEIGHT][NET_TIMINGS]`".
+const NET_GRAPH_TEXELS: usize = NET_GRAPH_SIZE[0] * NET_GRAPH_SIZE[1];
 /// The console's background (CON-3.2).
 const CONBACK: &str = "gfx/conback.lmp";
 /// `SCR_Init`'s `scr_net = Draw_PicFromWad ("net");` and `scr_turtle = Draw_PicFromWad
@@ -210,6 +214,12 @@ impl Pics {
                 pixels: &CROSSHAIR_DATA,
             }),
         );
+        // QW-17.2: `R_Init`'s "`netgraphtexture = texture_extension_number;`", which each
+        // frame drawing the graph loads again.
+        self.add(
+            NET_GRAPH,
+            palette.net_graph_image(&[PIC_TRANSPARENT; NET_GRAPH_TEXELS]),
+        );
         Ok(())
     }
 
@@ -260,6 +270,23 @@ impl Pics {
 
 impl Palette {
     /// A picture's pixels through this palette, index 255 transparent.
+    /// `R_NetGraph`'s "`d_8to24table[ngraph_texels[y][x]]`" (QW-17.2): each texel's colour,
+    /// 255 keeping its colour with no alpha, "`d_8to24table[255] &= 0xffffff;`".
+    fn net_graph_image(&self, texels: &[u8]) -> Image {
+        let [width, height] = NET_GRAPH_SIZE.map(|n| u32::try_from(n).unwrap_or(0));
+        Image {
+            width,
+            height,
+            rgba: texels
+                .iter()
+                .flat_map(|&p| {
+                    let [r, g, b, a] = self.rgba(p);
+                    [r, g, b, if p == PIC_TRANSPARENT { 0 } else { a }]
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
         Image {
             width: u32::try_from(pic.width).unwrap_or(0).max(1),
@@ -553,6 +580,7 @@ impl Play {
             frames: &self.frames,
             pics: self.pics.images(),
             conchars: self.pics.get(CONCHARS).map(|(index, _)| index),
+            net_graph: self.pics.get(NET_GRAPH).map(|(index, _)| index),
             skybox: self.skybox.as_ref(),
         }
     }
@@ -842,6 +870,19 @@ impl Play {
     /// crosshair, which `SCR_UpdateScreen` draws first (VIEW-6.3).
     fn draw_hud(&self, hud: &Hud, flat: &mut FlatFrame) {
         self.tile_clear(hud, flat);
+        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch;
+        // QuakeWorld's is placed on the screen itself (QW-16.1).
+        let width = match hud.bar_layout {
+            BarLayout::Centred => BarWidth::Centred,
+            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
+        };
+        // QW-17.1: "`if (r_netgraph.value) R_NetGraph ();`" after `SCR_TileClear`.
+        for placed in &hud.net_graph {
+            let canvas = self.canvas(placed.anchor, width);
+            let first = flat.vertices.len();
+            self.draw_item(&placed.item, canvas, flat);
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
         self.draw_crosshair(hud, flat);
         // QuakeSpasm's `Sbar_Draw`: "`if (cl.intermission) return; //johnfitz -- never draw
         // sbar during intermission`" (VIEW-6.7).
@@ -854,12 +895,6 @@ impl Play {
             _ => hud.bar.as_slice(),
         };
         self.draw_screen_pics(hud, flat);
-        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch;
-        // QuakeWorld's is placed on the screen itself (QW-16.1).
-        let width = match hud.bar_layout {
-            BarLayout::Centred => BarWidth::Centred,
-            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
-        };
         // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`; then
         // `SCR_DrawConsole`, on QuakeSpasm's console canvas (REND-13.10), and `M_Draw` (CON-3).
         let items = hud
@@ -1367,6 +1402,10 @@ impl Play {
     }
 
     /// One item in its canvas's own coordinates, before [`Canvas::place`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of item, each the `Draw_*` function it draws as"
+    )]
     fn draw_item(&self, item: &HudItem, canvas: Canvas, flat: &mut FlatFrame) {
         let width = canvas.width;
         match item {
@@ -1491,6 +1530,21 @@ impl Play {
                         [*x, *y].map(f32_of_i32),
                         [sw, sh],
                         [[sx / iw, sy / ih], [(sx + sw) / iw, (sy + sh) / ih]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::NetGraph { x, y, texels } => {
+                // QW-17.2: "`glTexImage2D (GL_TEXTURE_2D, 0, gl_alpha_format, NET_TIMINGS,
+                // NET_GRAPHHEIGHT, ...)`", then the quad at its size.
+                if let Some((pic, image)) = self.pics.get(NET_GRAPH) {
+                    flat.net_graph = Some(self.palette.net_graph_image(texels));
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [*x, *y].map(f32_of_i32),
+                        [image.width, image.height].map(f32_of_u32),
+                        [[0.0, 0.0], [1.0, 1.0]],
                         WHITE,
                     );
                 }

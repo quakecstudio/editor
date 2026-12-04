@@ -49,7 +49,7 @@ use super::{
     SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, Score, SoundRef, SoundStart, stat,
 };
 use crate::entity::Baseline;
-use crate::hud::Board;
+use crate::hud::{Board, NET_GRAPH_SIZE};
 use crate::message::Reader;
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
@@ -58,6 +58,7 @@ use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
 mod link;
+mod net_graph;
 mod predict;
 mod send;
 #[cfg(test)]
@@ -79,8 +80,9 @@ const SPECTATOR_BIT: i32 = 128;
 const PRINT_CHAT: i32 = 3;
 /// What `Con_Print` reads as a chat line's mark, standing for `con_ormask = 128`.
 const CHAT_MARK: u8 = 1;
-/// `NET_TIMINGS`, the sequences `CL_CalcNet` keeps a latency for.
-const NET_TIMINGS: usize = 256;
+/// `NET_TIMINGS`, the sequences `CL_CalcNet` keeps a latency for, which the net graph's
+/// columns are (QW-17.2).
+const NET_TIMINGS: usize = NET_GRAPH_SIZE[0];
 /// The models the client loads itself, `Mod_ForName (..., true)`: the beams' and the explosion
 /// sprite, after the server's (QW-14.6).
 const EXPLOSION_SPRITE: &str = "progs/s_explod.spr";
