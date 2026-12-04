@@ -215,7 +215,7 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
 /// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
 /// `view.c` (`crosshaircolor`, `v_contentblend`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 11] = [
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 13] = [
     ("cl_nopred", "0"),
     // QW-15.11: `QW/client/cmd.c`'s "`{"cl_warncmd", "0"}`".
     ("cl_warncmd", "0"),
@@ -228,6 +228,10 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 11] = [
     ("crosshaircolor", "79"),
     ("v_contentblend", "1"),
     ("show_fps", "0"),
+    // QW-16.1, QW-16.3: `QW/client/cl_main.c`'s "`{"cl_sbar", "0", true}`" and
+    // "`{"cl_hudswap", "0", true}`".
+    ("cl_sbar", "0"),
+    ("cl_hudswap", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
@@ -279,8 +283,15 @@ pub(crate) const ARCHIVED: [&str; 35] = [
 
 /// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s
 /// `{"crosshaircolor", "79", true}`, `{"cl_crossx", "0", true}` and `{"cl_crossy", "0",
-/// true}`, which Quake's does not archive.
-pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 3] = ["crosshaircolor", "cl_crossx", "cl_crossy"];
+/// true}`, which Quake's does not archive, and `QW/client/cl_main.c`'s `cl_sbar` and
+/// `cl_hudswap`.
+pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
+    "crosshaircolor",
+    "cl_crossx",
+    "cl_crossy",
+    "cl_sbar",
+    "cl_hudswap",
+];
 
 /// A setting the server's own code reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

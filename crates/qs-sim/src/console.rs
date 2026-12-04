@@ -553,6 +553,10 @@ impl World {
                 }
                 ConsoleKind::Client | ConsoleKind::Bot => {}
             }
+            if let Some((_, command)) = ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name) {
+                self.client_commands.push(command.clone());
+                return Flow::Next;
+            }
         }
         if let Some(command) = words.client_command(&name) {
             self.client_commands.push(command);

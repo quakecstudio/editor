@@ -29,7 +29,7 @@ mod view;
 mod word_wrap;
 
 pub use client::{
-    CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP, CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT,
+    BarLayout, CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP, CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT,
     CLIENT_LERP_MAX_GAP, CLIENT_LERP_MOVE_TIME, CLIENT_LERP_RESET_GAP, CLIENT_LERP_SINGLE_POSE,
     CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_LIGHTSTYLES,
     CLIENT_MAX_MODELS, CLIENT_MAX_SCOREBOARD, CLIENT_MAX_SOUNDS, CLIENT_MAX_STATIC_ENTITIES,
@@ -48,10 +48,11 @@ pub use console::{
 pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
-    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES,
-    HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH, HUD_NUM_WIDTH,
-    HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Layout, Placed, RRE_CENTER_WRAP_COLUMNS,
-    color_for_map, sort_frags,
+    Anchor, Autocam, BarPlayer, Board, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH,
+    HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH,
+    HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, HudSwap, Layout, LmpX,
+    PingRequest, Placed, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar, color_for_map,
+    sort_frags,
 };
 pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{

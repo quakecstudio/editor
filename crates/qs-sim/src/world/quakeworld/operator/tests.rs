@@ -450,3 +450,38 @@ fn a_bot_runs_what_it_is_stuffed() {
         "{printed:?}"
     );
 }
+
+// spec QW-16.1: QuakeWorld's client registers cl_sbar and cl_hudswap at 0 and archives them
+// spec QW-16.8: +showteamscores and -showteamscores are its client's commands, beside Quake's
+// +showscores and -showscores
+#[test]
+fn the_status_bars_settings_and_commands_are_quakeworlds() {
+    use crate::world::ClientCommand;
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    for name in ["cl_sbar", "cl_hudswap"] {
+        assert_eq!(world.setting(name), Some(0.0), "{name}");
+    }
+    let _set = run(&mut world, &progs, "cl_sbar 1; cl_hudswap 1");
+    let text = world.archived_settings();
+    for line in ["cl_sbar \"1\"", "cl_hudswap \"1\""] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+    drop(world.take_client_commands());
+    let printed = run(
+        &mut world,
+        &progs,
+        "+showscores; -showscores; +showteamscores; -showteamscores",
+    );
+    assert!(printed.is_empty(), "{printed:?}");
+    assert_eq!(
+        world.take_client_commands(),
+        [
+            ClientCommand::ShowScores,
+            ClientCommand::HideScores,
+            ClientCommand::ShowTeamScores,
+            ClientCommand::HideTeamScores
+        ]
+    );
+}

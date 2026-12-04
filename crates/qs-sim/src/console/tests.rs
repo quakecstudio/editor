@@ -828,6 +828,20 @@ fn quakes_view_settings_are_registered() {
     }
 }
 
+// spec QW-16.1: Quake has no cl_sbar or cl_hudswap, and QW-16.8: no +showteamscores
+#[test]
+fn quake_has_none_of_quakeworlds_bar() {
+    let mut run = connected();
+    for name in ["cl_sbar", "cl_hudswap"] {
+        assert_eq!(run.world.setting(name), None, "{name}");
+    }
+    assert_eq!(
+        console(&mut run, "+showteamscores\n"),
+        ["Unknown command \"+showteamscores\""]
+    );
+    assert!(run.world.take_client_commands().is_empty());
+}
+
 // spec VIEW-6.5: `sizeup` and `sizedown` set `viewsize` 10 up or down with `Cvar_SetValue`,
 // past the bounds the client keeps it to, and the value written as `%f` writes it
 #[test]

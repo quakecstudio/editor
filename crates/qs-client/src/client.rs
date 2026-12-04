@@ -42,7 +42,8 @@ use crate::console::KeyDest;
 use crate::devstats::{DevStat, DevStats};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
-    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, Layout, Placed,
+    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed,
+    Sbar,
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
@@ -630,9 +631,9 @@ pub struct Hud {
     pub overlay: Vec<Placed>,
     /// The centre print's characters, placed in the host's layout (HUD-3, REND-13.11).
     pub center: Vec<Placed>,
-    /// Whether the game is deathmatch, which draws the bar from the screen's left instead of
-    /// centred (HUD-1).
-    pub deathmatch: bool,
+    /// Where the bar is drawn: centred, across the screen in deathmatch (HUD-1), or
+    /// QuakeWorld's in the layer's own coordinates (QW-16.1).
+    pub bar_layout: BarLayout,
     /// The console or its notify lines, drawn after the bar (CON-2, CON-3).
     pub console: Vec<Placed>,
     /// The menu, drawn last.
@@ -644,6 +645,46 @@ pub struct Hud {
     pub view_size: ViewSize,
     /// The pictures `SCR_UpdateScreen` draws over the view, in its order (VIEW-7).
     pub screen: Vec<ScreenPic>,
+}
+
+impl Hud {
+    /// The console or its notify lines drawn over this frame; a console filling the screen
+    /// leaves no bar, `Sbar_Draw`'s "`if (scr_con_current == vid.height) return; // console is
+    /// full screen`" (HUD-1.1, QW-16.1).
+    pub fn set_console(&mut self, console: Vec<Placed>) {
+        let full = console.iter().any(|placed| {
+            matches!(placed.item, HudItem::ConsoleBack { lines, height, .. } if lines == height)
+        });
+        if full {
+            self.bar.clear();
+        }
+        self.console = console;
+    }
+}
+
+/// Where the status bar is drawn and how much of the screen it leaves the view (HUD-1,
+/// QW-16.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarLayout {
+    /// Quake's, centred on a screen wider than 320.
+    #[default]
+    Centred,
+    /// Quake's in deathmatch, from the screen's left.
+    Across,
+    /// QuakeWorld's `sbar.c`, its items placed on the 2D layer itself, solid or heads-up.
+    QuakeWorld(Sbar),
+}
+
+impl BarLayout {
+    /// Whether the view fills the screen with the bar's pieces over it, QuakeWorld's
+    /// `SCR_CalcRefdef` "`if (!cl_sbar.value && full) h = vid.height;`" (QW-16.1).
+    #[must_use]
+    pub const fn heads_up(self) -> bool {
+        match self {
+            Self::QuakeWorld(Sbar::HeadsUp) => true,
+            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) => false,
+        }
+    }
 }
 
 /// One scoreboard entry, `scoreboard_t` (CLIENT-1.4).
@@ -860,6 +901,8 @@ pub struct Client {
     layout: Layout,
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
+    /// QuakeWorld's `+showteamscores` (QW-16.8).
+    showteamscores: Scores,
     /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
     teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
@@ -948,6 +991,7 @@ impl Client {
             center: CenterPrint::default(),
             layout: Layout::GlQuake,
             showscores: Scores::Hidden,
+            showteamscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
             dev: DevStats::default(),
@@ -970,6 +1014,8 @@ impl Client {
         let host_frametime = self.host_frametime;
         let gravity = self.gravity;
         let teamplay = self.teamplay;
+        // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
+        let scores = (self.showscores, self.showteamscores);
         let dev_warnings = core::mem::take(&mut self.dev_warnings);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
@@ -989,6 +1035,7 @@ impl Client {
         self.host_frametime = host_frametime;
         self.gravity = gravity;
         self.teamplay = teamplay;
+        (self.showscores, self.showteamscores) = scores;
         self.dev_warnings = dev_warnings;
         self.particles.clear();
     }
@@ -1065,6 +1112,12 @@ impl Client {
         self.showscores = scores;
     }
 
+    /// QuakeWorld's `+showteamscores` and `-showteamscores`, `Sbar_ShowTeamScores` and
+    /// `Sbar_DontShowTeamScores` (QW-16.8).
+    pub const fn set_showteamscores(&mut self, scores: Scores) {
+        self.showteamscores = scores;
+    }
+
     /// The server's `teamplay` setting, which id's status bar reads from the server's
     /// variable: Rogue draws its team colours in teams 4 to 6 (HUD-5.4).
     pub const fn set_teamplay(&mut self, teamplay: f32) {
@@ -1086,6 +1139,14 @@ impl Client {
             ViewSize::Playing(self.view_settings.viewsize)
         } else {
             ViewSize::Intermission(self.view_settings.viewsize)
+        };
+        // QW-16: QuakeWorld's `sbar.c` in place of Quake's, for the branch of `SCR_UpdateScreen`
+        // the keys and the intermission take.
+        let quake_world = self.quakeworld_bar(screen, dest);
+        let bar_layout = match &quake_world {
+            Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
+            None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
+            None => BarLayout::Centred,
         };
         let input = HudInput {
             time: self.time,
@@ -1125,16 +1186,24 @@ impl Client {
             (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
             _ => Some((self.view_settings.crosshair, dialect)),
         };
-        let (bar, overlay, center) = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END) => {
+        let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
+            // QW-16.10: QuakeWorld's screen has no cutscene's branch.
+            (KeyDest::Game, INTERMISSION_LEVEL_END, Some((_, bar, overlay))) => {
+                (bar, overlay, Vec::new())
+            }
+            (KeyDest::Game, _, Some((_, bar, overlay))) => (bar, overlay, center()),
+            (KeyDest::Console | KeyDest::Menu, _, Some((_, bar, overlay))) => {
+                (bar, overlay, Vec::new())
+            }
+            (KeyDest::Game, INTERMISSION_LEVEL_END, None) => {
                 (Vec::new(), input.intermission_overlay(), Vec::new())
             }
-            (KeyDest::Game, INTERMISSION_FINALE) => {
+            (KeyDest::Game, INTERMISSION_FINALE, None) => {
                 (Vec::new(), input.intermission_overlay(), center())
             }
-            (KeyDest::Game, INTERMISSION_CUTSCENE) => (Vec::new(), Vec::new(), center()),
-            (KeyDest::Game, _) => (input.status_bar(height), Vec::new(), center()),
-            (KeyDest::Console | KeyDest::Menu, _) => {
+            (KeyDest::Game, INTERMISSION_CUTSCENE, None) => (Vec::new(), Vec::new(), center()),
+            (KeyDest::Game, _, None) => (input.status_bar(height), Vec::new(), center()),
+            (KeyDest::Console | KeyDest::Menu, _, None) => {
                 (input.status_bar(height), Vec::new(), Vec::new())
             }
         };
@@ -1145,7 +1214,7 @@ impl Client {
                 bar: input.status_bar(height),
                 overlay: Vec::new(),
                 center: Vec::new(),
-                deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
+                bar_layout,
                 console: Vec::new(),
                 menu: Vec::new(),
                 crosshair: None,
@@ -1188,7 +1257,7 @@ impl Client {
             bar,
             overlay,
             center,
-            deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
+            bar_layout,
             console: Vec::new(),
             menu: Vec::new(),
             crosshair,

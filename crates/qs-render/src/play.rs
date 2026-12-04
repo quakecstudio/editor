@@ -8,6 +8,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_draw.c, Draw_Init, Draw_Character, Draw_Pic, Draw_Fill, GL_Set2D
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rmain.c, R_DrawViewModel, R_PolyBlend, R_DrawEntitiesOnList
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sbar.c, Sbar_DrawPic, Sbar_DeathmatchOverlay
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/gl_draw.c, Draw_SubPic, Draw_TileClear
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_fog.c, Fog_ParseWorldspawn, Fog_Update, Fog_GetColor, Fog_GetDensity, Fog_FogCommand_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_Fill
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_TileClear, SCR_DrawFPS, SCR_DrawClock, SCR_DrawDevStats
@@ -20,8 +21,8 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Row,
-    Scene, SceneEntity, ScreenPic, ViewSize,
+    Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
+    HudItem, LmpX, Row, Scene, SceneEntity, ScreenPic, ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -743,7 +744,7 @@ impl Play {
         // VIEW-6.4, VIEW-6.6: the 3D view in its rectangle, `MYgluPerspective (r_refdef.fov_y,
         // screenaspect, 4, 4096)` with "`screenaspect = (float)r_refdef.vrect.width /
         // r_refdef.vrect.height`".
-        let vrect = self.view_rect(hud.view_size);
+        let vrect = self.view_rect(hud);
         let rect_aspect = {
             let [_, _, w, h] = vrect.map(f32_of_i32);
             let [screen_w, screen_h] = screen;
@@ -844,16 +845,20 @@ impl Play {
         self.draw_crosshair(hud, flat);
         // QuakeSpasm's `Sbar_Draw`: "`if (cl.intermission) return; //johnfitz -- never draw
         // sbar during intermission`" (VIEW-6.7).
-        let bar = match (self.look, hud.view_size) {
-            (Look::QuakeSpasm, ViewSize::Intermission(_)) => &[][..],
+        let bar = match (self.look, hud.view_size, hud.bar_layout) {
+            (
+                Look::QuakeSpasm,
+                ViewSize::Intermission(_),
+                BarLayout::Centred | BarLayout::Across,
+            ) => &[][..],
             _ => hud.bar.as_slice(),
         };
         self.draw_screen_pics(hud, flat);
-        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch.
-        let width = if hud.deathmatch {
-            BarWidth::Screen
-        } else {
-            BarWidth::Centred
+        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch;
+        // QuakeWorld's is placed on the screen itself (QW-16.1).
+        let width = match hud.bar_layout {
+            BarLayout::Centred => BarWidth::Centred,
+            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
         };
         // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`; then
         // `SCR_DrawConsole`, on QuakeSpasm's console canvas (REND-13.10), and `M_Draw` (CON-3).
@@ -891,7 +896,7 @@ impl Play {
     /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
     /// - pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
     fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
-        let [vx, vy, _, _] = self.view_rect(hud.view_size);
+        let [vx, vy, _, _] = self.view_rect(hud);
         let [width, height] = self.screen;
         for pic in &hud.screen {
             let (anchor, items) = match *pic {
@@ -918,7 +923,7 @@ impl Play {
                         .saturating_sub(columns.saturating_mul(CHAR_COLUMN))
                         .saturating_sub(CHAR_COLUMN);
                     let y = height
-                        .saturating_sub(self.bar_lines(hud.view_size))
+                        .saturating_sub(self.bar_lines(hud))
                         .saturating_sub(CHAR_COLUMN);
                     let chars = text
                         .bytes()
@@ -960,7 +965,7 @@ impl Play {
                         anchor,
                         vec![HudItem::Lmp {
                             path: path.to_owned(),
-                            x: Some(x),
+                            x: LmpX::At(x),
                             y,
                         }],
                     )
@@ -976,13 +981,18 @@ impl Play {
     }
 
     /// `SCR_CalcRefdef`'s view rectangle for `size` on the 2D layer, in the look (VIEW-6.4).
-    fn view_rect(&self, size: ViewSize) -> [i32; 4] {
-        self.look.view_rect(self.screen, size, &self.canvases)
+    fn view_rect(&self, hud: &Hud) -> [i32; 4] {
+        self.look
+            .view_rect(self.screen, (hud.view_size, hud.bar_layout), &self.canvases)
     }
 
     /// `SCR_CalcRefdef`'s `sb_lines` for `size`, in the look (VIEW-6.4, REND-13.10).
-    fn bar_lines(&self, size: ViewSize) -> i32 {
-        self.look.bar_lines(size, self.screen[0], &self.canvases)
+    fn bar_lines(&self, hud: &Hud) -> i32 {
+        self.look.bar_lines(
+            (hud.view_size, hud.bar_layout),
+            self.screen[0],
+            &self.canvases,
+        )
     }
 
     /// QuakeSpasm's `SCR_DrawDevStats`, `SCR_DrawFPS` and `SCR_DrawClock` after `Sbar_Draw`
@@ -1106,8 +1116,8 @@ impl Play {
             return;
         };
         let [width, height] = self.screen;
-        let [x, y, w, h] = self.view_rect(hud.view_size);
-        let sb_lines = self.bar_lines(hud.view_size);
+        let [x, y, w, h] = self.view_rect(hud);
+        let sb_lines = self.bar_lines(hud);
         let above_bar = height.saturating_sub(sb_lines);
         let mut rects = Vec::new();
         if x > 0 {
@@ -1134,7 +1144,12 @@ impl Play {
             let below = y.saturating_add(h);
             rects.push([x, below, w, above_bar.saturating_sub(below)]);
         }
-        if sb_lines != 0 && !hud.bar.is_empty() {
+        // QW-16.1: QuakeWorld's `Sbar_Draw` clears right of its bar itself, in its order.
+        let quake_bar = match hud.bar_layout {
+            BarLayout::Centred | BarLayout::Across => !hud.bar.is_empty(),
+            BarLayout::QuakeWorld(_) => false,
+        };
+        if sb_lines != 0 && quake_bar {
             match self.look {
                 Look::GlQuake if width > BAR_WIDTH => rects.push([0, above_bar, width, sb_lines]),
                 Look::GlQuake => {}
@@ -1147,7 +1162,7 @@ impl Play {
                     let w = self.canvases.bar_width(width);
                     if screen_width > w {
                         let side = (screen_width - w) / 2.0;
-                        if hud.deathmatch {
+                        if hud.bar_layout == BarLayout::Across {
                             rects.push([
                                 truncate(w),
                                 above_bar,
@@ -1177,7 +1192,7 @@ impl Play {
         let Some((settings, dialect)) = hud.crosshair else {
             return;
         };
-        let vrect = self.view_rect(hud.view_size);
+        let vrect = self.view_rect(hud);
         let Some(crosshair) = settings.place(vrect, dialect) else {
             return;
         };
@@ -1380,7 +1395,14 @@ impl Play {
             HudItem::Lmp { path, x, y } => {
                 if let Some((pic, image)) = self.pics.get(path) {
                     // `Draw_Pic ((vid.width - pic->width)/2, ...)` when centred.
-                    let x = x.unwrap_or_else(|| centred(width, image.width));
+                    let x = match *x {
+                        LmpX::At(x) => x,
+                        LmpX::Centred => centred(width, image.width),
+                        // QW-16.6: "`160-pic->width/2`".
+                        LmpX::Around(centre) => {
+                            centre.saturating_sub(i32::try_from(image.width >> 1).unwrap_or(0))
+                        }
+                    };
                     let at = [x, *y].map(f32_of_i32);
                     let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
                     flat.quad(
@@ -1456,6 +1478,28 @@ impl Play {
                     [[0.0, 0.0], [1.0, 1.0]],
                     [0.0, 0.0, 0.0, self.look.fade_alpha()],
                 );
+            }
+            HudItem::SubPic { name, x, y, src } => {
+                // QW-16.3: `Draw_SubPic`, the part's texture coordinates "`gl->sl +
+                // (srcx*oldglwidth)/pic->width`" and on, drawn `width` by `height`.
+                if let Some((pic, image)) = self.pics.get(name) {
+                    let [sx, sy, sw, sh] = src.map(f32_of_i32);
+                    let [iw, ih] = [image.width, image.height].map(f32_of_u32);
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [*x, *y].map(f32_of_i32),
+                        [sw, sh],
+                        [[sx / iw, sy / ih], [(sx + sw) / iw, (sy + sh) / ih]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::TileClear { x, y, w, h } => {
+                // QW-16.1: `Draw_TileClear`, the backtile from the layer's origin.
+                if let Some((pic, _)) = self.pics.get(BACKTILE) {
+                    flat.tile(pic, [*x, *y, *w, *h], self.screen);
+                }
             }
             HudItem::Fill { x, y, w, h, color } => {
                 // `Draw_Fill`: `host_basepal[c*3]/255.0`, the colour before the gamma.

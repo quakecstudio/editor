@@ -13,7 +13,7 @@
 
 use crate::FULL_TURN;
 use crate::mesh::GAMMA;
-use qs_client::{ConsoleHold, Layout, VIEWSIZE_NO_BAR, ViewSize};
+use qs_client::{BarLayout, ConsoleHold, Layout, VIEWSIZE_NO_BAR, ViewSize};
 
 /// `Draw_FadeScreen`'s alpha: QuakeSpasm's "`glColor4f (0, 0, 0, 0.5)`" and GLQuake's 0.8
 /// (REND-13.7).
@@ -312,30 +312,56 @@ impl Look {
         }
     }
 
-    /// `SCR_CalcRefdef`'s `sb_lines` for `size` on a screen `width` wide (VIEW-6.4):
-    /// GLQuake's by the view size; QuakeSpasm's 0 "`if (size >= 120 || cl.intermission ||
-    /// scr_sbaralpha.value < 1)`", else "`24 * scale`" from 110 and "`48 * scale`" below, by
-    /// the bar canvas's scale (REND-13.10).
+    /// `SCR_CalcRefdef`'s `sb_lines` for `size` and the bar's layout on a screen `width` wide
+    /// (VIEW-6.4): GLQuake's and QuakeWorld's by the view size (QW-16.1); QuakeSpasm's 0 "`if
+    /// (size >= 120 || cl.intermission || scr_sbaralpha.value < 1)`", else "`24 * scale`" from
+    /// 110 and "`48 * scale`" below, by the bar canvas's scale (REND-13.10).
     #[must_use]
-    pub fn bar_lines(self, size: ViewSize, width: i32, canvases: &Canvases) -> i32 {
-        match (self, size) {
-            (Self::GlQuake, _) => size.bar_lines(),
-            (Self::QuakeSpasm, ViewSize::Intermission(_)) => 0,
-            (Self::QuakeSpasm, ViewSize::Playing(_)) if canvases.bar_alpha < 1.0 => 0,
-            (Self::QuakeSpasm, ViewSize::Playing(_)) => {
+    pub fn bar_lines(
+        self,
+        (size, bar): (ViewSize, BarLayout),
+        width: i32,
+        canvases: &Canvases,
+    ) -> i32 {
+        match (self, bar, size) {
+            (Self::GlQuake, _, _) | (Self::QuakeSpasm, BarLayout::QuakeWorld(_), _) => {
+                size.bar_lines()
+            }
+            (
+                Self::QuakeSpasm,
+                BarLayout::Centred | BarLayout::Across,
+                ViewSize::Intermission(_),
+            ) => 0,
+            (Self::QuakeSpasm, BarLayout::Centred | BarLayout::Across, ViewSize::Playing(_))
+                if canvases.bar_alpha < 1.0 =>
+            {
+                0
+            }
+            (Self::QuakeSpasm, BarLayout::Centred | BarLayout::Across, ViewSize::Playing(_)) => {
                 float_to_int(f32_of(size.bar_lines()) * canvases.bar(width))
             }
         }
     }
 
     /// `SCR_CalcRefdef`'s view rectangle, `[x, y, width, height]` on a 2D layer of `screen`,
-    /// for `size` (VIEW-6.4). GLQuake's takes an intermission as 120, "intermission is always
+    /// for `size` and the bar's layout (VIEW-6.4); QuakeWorld's heads-up bar leaves the view
+    /// the whole screen, "`if (!cl_sbar.value && full) h = vid.height;`" (QW-16.1). GLQuake's takes an intermission as 120, "intermission is always
     /// full screen", leaves `sb_lines` for the bar below a full view and centres a smaller one
     /// above it; QuakeSpasm's centres the view above its `sb_lines`, none with its default
     /// `scr_sbaralpha` "0.75" (REND-13.10), an intermission or not.
     #[must_use]
-    pub fn view_rect(self, screen: [i32; 2], size: ViewSize, canvases: &Canvases) -> [i32; 4] {
+    pub fn view_rect(
+        self,
+        screen: [i32; 2],
+        (size, bar): (ViewSize, BarLayout),
+        canvases: &Canvases,
+    ) -> [i32; 4] {
         let [width, height] = screen;
+        let sb_lines = if bar.heads_up() {
+            0
+        } else {
+            self.bar_lines((size, bar), width, canvases)
+        };
         let (w, h) = (f32_of(width), f32_of(height));
         match self {
             Self::GlQuake => {
@@ -344,7 +370,6 @@ impl Look {
                     ViewSize::Playing(viewsize) => viewsize,
                     ViewSize::Intermission(_) => VIEWSIZE_NO_BAR,
                 };
-                let sb_lines = self.bar_lines(size, width, canvases);
                 // "`if (scr_viewsize.value >= 100.0) { full = true; size = 100.0; }`"
                 let full = viewsize >= FULL_VIEWSIZE;
                 let size = viewsize.min(FULL_VIEWSIZE) / FULL_VIEWSIZE;
@@ -365,7 +390,6 @@ impl Look {
                 [x, y, vw, vh]
             }
             Self::QuakeSpasm => {
-                let sb_lines = self.bar_lines(size, width, canvases);
                 let (ViewSize::Playing(viewsize) | ViewSize::Intermission(viewsize)) = size;
                 let size = viewsize.min(FULL_VIEWSIZE) / FULL_VIEWSIZE;
                 // "`q_max(glwidth * size, 96.0f)`" and "`q_min((int)(glheight * size),

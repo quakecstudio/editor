@@ -16,7 +16,7 @@ use std::path::Path;
 
 use qs_client::{
     Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
-    MenuSettings, ScreenSettings,
+    MenuSettings, Scores, ScreenSettings,
 };
 use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
@@ -543,6 +543,11 @@ impl Headless {
                 ClientCommand::CenterView => self.client.start_pitch_drift(),
                 ClientCommand::BonusFlash => self.client.bonus_flash(),
                 ClientCommand::ColorShift(words) => self.client.color_shift(&words),
+                // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
+                ClientCommand::ShowScores => self.client.set_showscores(Scores::Shown),
+                ClientCommand::HideScores => self.client.set_showscores(Scores::Hidden),
+                ClientCommand::ShowTeamScores => self.client.set_showteamscores(Scores::Shown),
+                ClientCommand::HideTeamScores => self.client.set_showteamscores(Scores::Hidden),
                 ClientCommand::Press(button, key) => {
                     // What `KeyDown` prints goes to the console on the screen, which is the
                     // window's.

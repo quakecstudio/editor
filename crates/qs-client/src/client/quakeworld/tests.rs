@@ -13,16 +13,18 @@ use qc_builtins::math::anglemod;
 use qs_sim::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1,
     PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
-    SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES,
-    SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST, SVC_STUFFTEXT,
-    SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION, TE_GUNSHOT,
-    TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_MODEL, U_MOREBITS, U_ORIGIN1,
-    U_REMOVE,
+    SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_INTERMISSION, SVC_MODELLIST, SVC_NAILS,
+    SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
+    SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
+    TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_MODEL, U_MOREBITS,
+    U_ORIGIN1, U_REMOVE,
 };
 use qs_sim::quakeworld_client::MoveCmd;
 
-use super::{Entities, QuakeWorld, Role, Stage, UPDATE_BACKUP_LIMIT};
-use crate::client::{Client, Event, MissionPacks, ParseError, stat};
+use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
+use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
+use crate::console::KeyDest;
+use crate::hud::{Anchor, HudItem, LmpX, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 use crate::view::Body;
 
@@ -168,6 +170,31 @@ fn packet(client: &Client, msg: Msg) -> Vec<u8> {
     bytes.extend(acknowledged.to_le_bytes());
     bytes.extend(msg.0);
     bytes
+}
+
+/// Reads empty packets whose acknowledgements carry each reliable parity in turn, twice, so
+/// the reliable message waiting and the one the signon's answers then make are acknowledged
+/// whichever parity each had (`Netchan_Process`).
+fn acknowledge_reliable(client: &mut Client) {
+    for parity in [0, 1u32 << 31, 0, 1 << 31] {
+        let netchan = &qw(client).netchan;
+        let sequence = netchan.incoming().wrapping_add(1);
+        let acknowledged = netchan.outgoing().saturating_sub(1) | parity;
+        let mut bytes = sequence.to_le_bytes().to_vec();
+        bytes.extend(acknowledged.to_le_bytes());
+        client
+            .frame(0.0, &[bytes], &mut AnyModel, &mut NoRand)
+            .unwrap();
+    }
+}
+
+/// Gives the player 100 health, or `Sbar_Draw` holds the scoreboard (QW-16.4).
+fn alive(client: &mut Client) {
+    let health = Msg::default()
+        .byte(SVC_UPDATESTAT)
+        .byte(u8::try_from(stat::HEALTH).unwrap())
+        .byte(100);
+    read(client, 0.0, health).unwrap();
 }
 
 /// Runs `frames` frames that read no packet, each sending the client's command.
@@ -1090,4 +1117,94 @@ fn packet_entities_rotate_and_leave_trails() {
 fn quakeworld_draws_no_loading_plaque() {
     let mut client = signed_on();
     assert!(!client.begin_loading_plaque());
+}
+
+// spec QW-16.5: a player's name is kept to its first 15 characters
+#[test]
+fn a_name_keeps_fifteen_characters() {
+    let mut client = signed_on();
+    let msg = Msg::default()
+        .byte(SVC_UPDATEUSERINFO)
+        .byte(1)
+        .long(3)
+        .string("\\name\\abcdefghijklmnopqrstu");
+    read(&mut client, 0.0, msg).unwrap();
+    assert_eq!(client.scores()[1].name, b"abcdefghijklmno");
+}
+
+// spec QW-16.10: an intermission keeps realtime in an int as the completed time, and with the
+// game's keys the screen draws its overlay, not the bar; with the console's the bar
+#[test]
+fn the_intermission_draws_quakeworlds_overlay() {
+    let mut client = signed_on();
+    let msg = Msg::default()
+        .byte(SVC_INTERMISSION)
+        .coords([0.0; 3])
+        .byte(0)
+        .byte(0)
+        .byte(0);
+    read(&mut client, 2.75, msg).unwrap();
+    let realtime = qw(&client).realtime;
+    assert_eq!(qw(&client).completed_time, realtime as i32);
+    let hud = client.hud([640, 480], KeyDest::Game);
+    assert!(hud.bar.is_empty());
+    assert!(hud.overlay.iter().any(|p| matches!(
+        &p.item,
+        HudItem::Lmp { path, x: LmpX::Around(160), y: 0 } if path == "gfx/ranking.lmp"
+    )));
+    assert_eq!(hud.bar_layout, BarLayout::QuakeWorld(Sbar::HeadsUp));
+    let hud = client.hud([640, 480], KeyDest::Console);
+    assert!(hud.overlay.is_empty());
+    assert!(hud.crosshair.is_some());
+}
+
+// spec QW-16.1: the client's bar is QuakeWorld's, heads-up by default and solid with cl_sbar
+// 1, the hudswap read from cl_hudswap
+#[test]
+fn the_client_draws_quakeworlds_bar() {
+    let mut client = signed_on();
+    alive(&mut client);
+    let hud = client.hud([640, 480], KeyDest::Game);
+    assert_eq!(hud.bar_layout, BarLayout::QuakeWorld(Sbar::HeadsUp));
+    assert!(hud.bar.iter().all(|p| p.anchor == Anchor::Screen));
+    let settings = QuakeWorldSettings {
+        sbar: 1.0,
+        ..QuakeWorldSettings::default()
+    };
+    let _ = client.quakeworld_frame_due(1.0, settings);
+    let hud = client.hud([640, 480], KeyDest::Game);
+    assert_eq!(hud.bar_layout, BarLayout::QuakeWorld(Sbar::Solid));
+    assert!(hud.bar.iter().any(|p| matches!(
+        &p.item,
+        HudItem::Pic { name, x: 0, y: 456 } if name == "sbar"
+    )));
+}
+
+// spec QW-16.7: the scores held ask the server for the pings on the next packet, every two
+// seconds of realtime
+#[test]
+fn the_scores_ask_for_the_pings() {
+    let mut client = signed_on();
+    let asked = |client: &mut Client| {
+        idle(client, 1);
+        client
+            .take_sent_packets()
+            .iter()
+            .any(|packet| packet.windows(6).any(|w| w == b"pings\0"))
+    };
+    alive(&mut client);
+    acknowledge_reliable(&mut client);
+    let _ = client.take_sent_packets();
+    client.qw_mut().realtime = 10.0;
+    drop(client.hud([640, 480], KeyDest::Game));
+    assert!(!asked(&mut client));
+    client.set_showscores(Scores::Shown);
+    drop(client.hud([640, 480], KeyDest::Game));
+    assert!(asked(&mut client));
+    drop(client.hud([640, 480], KeyDest::Game));
+    assert!(!asked(&mut client));
+    acknowledge_reliable(&mut client);
+    client.qw_mut().realtime = 12.5;
+    drop(client.hud([640, 480], KeyDest::Game));
+    assert!(asked(&mut client));
 }

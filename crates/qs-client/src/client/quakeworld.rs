@@ -20,7 +20,7 @@
 use qc_builtins::info::{HighChars, InfoString, MAX_INFO_STRING, MAX_SERVERINFO_STRING};
 use qc_builtins::math::makevectors;
 use qc_edict::SoundEntity;
-use qc_vm::convert::{double_to_float, float_to_int};
+use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
 use qs_sim::protocol::quakeworld::{
     CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES, DEFAULT_SOUND_PACKET_ATTENUATION,
     DEFAULT_SOUND_PACKET_VOLUME, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, PF_COMMAND,
@@ -49,12 +49,14 @@ use super::{
     SOUND_CHANNEL_MASK, SOUND_CHANNEL_SHIFT, SOUND_VOLUME_FULL, Score, SoundRef, SoundStart, stat,
 };
 use crate::entity::Baseline;
+use crate::hud::Board;
 use crate::message::Reader;
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
 use crate::view::{AXES, Body, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
+mod bar;
 mod link;
 mod predict;
 mod send;
@@ -476,6 +478,10 @@ pub struct QuakeWorld {
     movevars: MoveVars,
     /// `cl.punchangle`.
     punch: f32,
+    /// `cl.completed_time`, the int `realtime` the intermission or finale began (QW-16.6).
+    completed_time: i32,
+    /// What the scoreboard keeps between frames (QW-16.7).
+    board: Board,
 }
 
 impl QuakeWorld {
@@ -519,6 +525,8 @@ impl QuakeWorld {
             serverinfo: InfoString::new(MAX_SERVERINFO_STRING),
             movevars: MoveVars::default(),
             punch: 0.0,
+            completed_time: 0,
+            board: Board::default(),
         }
     }
 
@@ -538,6 +546,7 @@ impl QuakeWorld {
             sent: core::mem::take(&mut self.sent),
             pmove: self.pmove,
             settings: self.settings,
+            board: self.board.cleared(),
             ..Self::new(self.map_check)
         }
     }
@@ -858,7 +867,9 @@ impl Client {
                 }
                 SVC_INTERMISSION => {
                     self.intermission = INTERMISSION_LEVEL_END;
-                    self.completed_time = self.time;
+                    // "`cl.completed_time = realtime;`", stored in an int.
+                    let qw = self.qw_mut();
+                    qw.completed_time = double_to_int(qw.realtime);
                     let origin = [r.coord(), r.coord(), r.coord()];
                     let angles = [r.angle(), r.angle(), r.angle()];
                     self.mvelocity = [[0.0; AXES]; 2];
@@ -874,7 +885,8 @@ impl Client {
                 }
                 SVC_FINALE => {
                     self.intermission = INTERMISSION_FINALE;
-                    self.completed_time = self.time;
+                    let qw = self.qw_mut();
+                    qw.completed_time = double_to_int(qw.realtime);
                     events.push(Event::CenterPrint(r.string()));
                 }
                 SVC_SELLSCREEN => events.push(Event::SellScreen),
@@ -1261,7 +1273,8 @@ impl Client {
             }
         });
         let score = self.score_quakeworld(slot)?;
-        score.name = name;
+        // "`strncpy (player->name, ..., sizeof(player->name)-1);`", `MAX_SCOREBOARDNAME` 16.
+        score.name = name.get(..SCOREBOARD_NAME).unwrap_or(&name).to_vec();
         score.colors = (top.wrapping_shl(COLOR_SHIFT) & TOP_BITS) | (bottom & BOTTOM_BITS);
         Ok(())
     }
@@ -1832,6 +1845,8 @@ impl Reader<'_> {
 const ENTITY_BITS: i32 = 1023;
 /// `topcolor`'s place in a score's colours byte, shirt high.
 const COLOR_SHIFT: u32 = 4;
+/// `MAX_SCOREBOARDNAME - 1`, the characters of a player's name the client keeps.
+const SCOREBOARD_NAME: usize = 15;
 /// The colours byte's shirt and trousers bits.
 const TOP_BITS: i32 = 0xf0;
 /// See [`TOP_BITS`].

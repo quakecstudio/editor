@@ -401,11 +401,19 @@ pub enum ClientCommand {
     BonusFlash,
     /// `v_cshift <r> <g> <b> <percent>`, `V_cshift_f`, with the command's words (VIEW-4.9).
     ColorShift(Vec<Vec<u8>>),
+    /// `+showscores`, `Sbar_ShowScores` (HUD-1.1).
+    ShowScores,
+    /// `-showscores`, `Sbar_DontShowScores`.
+    HideScores,
+    /// QuakeWorld's `+showteamscores`, `Sbar_ShowTeamScores` (QW-16.8).
+    ShowTeamScores,
+    /// QuakeWorld's `-showteamscores`, `Sbar_DontShowTeamScores`.
+    HideTeamScores,
 }
 
 impl ClientCommand {
     /// Every client command with its name, as the client registers it.
-    pub const ALL: [(&'static str, Self); 12] = [
+    pub const ALL: [(&'static str, Self); 14] = [
         ("toggleconsole", Self::ToggleConsole),
         ("clear", Self::Clear),
         ("togglemenu", Self::ToggleMenu),
@@ -418,6 +426,14 @@ impl ClientCommand {
         ("menu_quit", Self::MenuQuit),
         ("centerview", Self::CenterView),
         ("bf", Self::BonusFlash),
+        ("+showscores", Self::ShowScores),
+        ("-showscores", Self::HideScores),
+    ];
+
+    /// The client commands QuakeWorld's `Sbar_Init` adds to Quake's (QW-16.8).
+    pub const QUAKEWORLD: [(&'static str, Self); 2] = [
+        ("+showteamscores", Self::ShowTeamScores),
+        ("-showteamscores", Self::HideTeamScores),
     ];
 }
 

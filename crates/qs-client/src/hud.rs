@@ -289,12 +289,12 @@ pub enum HudItem {
         /// Its top edge.
         y: i32,
     },
-    /// A `gfx/*.lmp` picture by path, centred when `x` is `None`.
+    /// A `gfx/*.lmp` picture by path.
     Lmp {
         /// Its path, such as `gfx/ranking.lmp`.
         path: String,
-        /// Its left edge, or centred on the screen.
-        x: Option<i32>,
+        /// Where its left edge is.
+        x: LmpX,
         /// Its top edge.
         y: i32,
     },
@@ -320,6 +320,29 @@ pub enum HudItem {
     },
     /// `Draw_FadeScreen`: the screen darkened, black at alpha 0.8 over it (MENU-1.3).
     Fade,
+    /// `Draw_SubPic`: the part `src` of a `gfx.wad` picture, `srcx, srcy, width, height` in
+    /// its pixels, drawn with its top-left corner at a position (QW-16.3).
+    SubPic {
+        /// Its name in the WAD.
+        name: String,
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The part drawn: its left, top, width and height.
+        src: [i32; 4],
+    },
+    /// `Draw_TileClear`: the backtile over a rectangle (QW-16.1).
+    TileClear {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// Its width.
+        w: i32,
+        /// Its height.
+        h: i32,
+    },
     /// A rectangle of a palette colour.
     Fill {
         /// Its left edge.
@@ -333,6 +356,17 @@ pub enum HudItem {
         /// Its palette colour.
         color: i32,
     },
+}
+
+/// Where an `lmp` picture's left edge is, which may depend on its width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LmpX {
+    /// At this x.
+    At(i32),
+    /// Centred on the canvas, `(vid.width - pic->width)/2`.
+    Centred,
+    /// Centred on this x, `x - pic->width/2` (QW-16.6).
+    Around(i32),
 }
 
 /// Where a bar item is placed: on the bar at the bottom, centred on screens wider than 320
@@ -659,7 +693,7 @@ impl HudInput<'_> {
                 anchor: Anchor::Screen,
                 item: HudItem::Lmp {
                     path: "gfx/finale.lmp".to_owned(),
-                    x: None,
+                    x: LmpX::Centred,
                     y: FINALE_Y,
                 },
             });
@@ -673,7 +707,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/complete.lmp".to_owned(),
-                x: Some(COMPLETE_X),
+                x: LmpX::At(COMPLETE_X),
                 y: COMPLETE_Y,
             },
         });
@@ -681,7 +715,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/inter.lmp".to_owned(),
-                x: Some(0),
+                x: LmpX::At(0),
                 y: INTER_Y,
             },
         });
@@ -1065,7 +1099,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/ranking.lmp".to_owned(),
-                x: None,
+                x: LmpX::Centred,
                 y: RANKING_Y,
             },
         });
@@ -1380,6 +1414,12 @@ impl CenterPrint {
         out
     }
 }
+
+mod quakeworld;
+
+pub use self::quakeworld::{
+    Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, Sbar,
+};
 
 #[cfg(test)]
 mod tests;

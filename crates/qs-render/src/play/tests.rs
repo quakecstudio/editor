@@ -9,9 +9,9 @@
 
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
-    Anchor, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha, EntScale,
-    EntitySlot, Hud, HudItem, ModelIndex, Placed, Refdef, Row, Scene, SceneEntity, SceneParticle,
-    ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
+    Anchor, BarLayout, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha,
+    EntScale, EntitySlot, Hud, HudItem, LmpX, ModelIndex, Placed, Refdef, Row, Sbar, Scene,
+    SceneEntity, SceneParticle, ScreenPic, Stereo, StereoEye, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -203,7 +203,7 @@ fn bar_items_are_centred_at_the_bottom() {
     assert_eq!(bar[0].0.blend, FlatBlend::AlphaTest);
     assert_eq!(bar[1].1, [([184.0, 432.0], [24.0, 24.0])]);
     let deathmatch = Hud {
-        deathmatch: true,
+        bar_layout: BarLayout::Across,
         ..hud(Anchor::Bar, vec![sbar.clone()])
     };
     assert_eq!(
@@ -237,12 +237,12 @@ fn lmp_pictures_centre_when_asked() {
     let mut play = play();
     let centred = HudItem::Lmp {
         path: "gfx/ranking.lmp".to_owned(),
-        x: None,
+        x: LmpX::Centred,
         y: 8,
     };
     let placed = HudItem::Lmp {
         path: "gfx/ranking.lmp".to_owned(),
-        x: Some(64),
+        x: LmpX::At(64),
         y: 24,
     };
     let out = layer(&mut play, &hud(Anchor::Screen, vec![centred, placed]));
@@ -270,7 +270,7 @@ fn bar_characters_are_off_screen_by_the_screens_y() {
     );
     // The deathmatch bar is at the left, tested the same way.
     let deathmatch = Hud {
-        deathmatch: true,
+        bar_layout: BarLayout::Across,
         ..hud(Anchor::Bar, vec![ch(-24), ch(-464), ch(-463)])
     };
     assert_eq!(
@@ -1410,7 +1410,7 @@ fn quakespasms_canvases_take_their_scales() {
     let bar = layer(&mut play, &hud(Anchor::Bar, vec![sbar_item()]));
     assert_eq!(bar[0].1, [([320.0, 752.0], [640.0, 48.0])]);
     let deathmatch = Hud {
-        deathmatch: true,
+        bar_layout: BarLayout::Across,
         ..hud(Anchor::Bar, vec![sbar_item()])
     };
     assert_eq!(
@@ -1543,7 +1543,7 @@ fn quakespasm_tiles_beside_an_opaque_bar() {
     );
     assert_eq!(covered.len(), 20 * 3);
     let deathmatch = Hud {
-        deathmatch: true,
+        bar_layout: BarLayout::Across,
         ..bar.clone()
     };
     let (covered, _) = backtiled(&mut play, &deathmatch, 16);
@@ -1551,12 +1551,12 @@ fn quakespasm_tiles_beside_an_opaque_bar() {
     assert_eq!(covered.len(), 20 * 3);
     play.canvases.bar_scale = 2.0;
     // Twice as tall and as wide: nothing beside a bar the screen's width.
-    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 384]);
+    assert_eq!(play.view_rect(&bar), [0, 0, 640, 384]);
     assert!(backtiled(&mut play, &bar, 16).0.is_empty());
     bar.view_size = ViewSize::Playing(110.0);
-    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 432]);
+    assert_eq!(play.view_rect(&bar), [0, 0, 640, 432]);
     play.canvases.bar_alpha = 0.99;
-    assert_eq!(play.view_rect(bar.view_size), [0, 0, 640, 480]);
+    assert_eq!(play.view_rect(&bar), [0, 0, 640, 480]);
 }
 
 // spec VIEW-7.8: QuakeSpasm's rate and clock on the bottom right canvas at the console's
@@ -1679,4 +1679,96 @@ fn quakespasms_console_is_stretched_from_its_width() {
         console(&mut play, Anchor::Screen),
         [([8.0, 8.0], [8.0, 8.0])]
     );
+}
+
+// spec QW-16.1: QuakeWorld's heads-up bar leaves the view the whole screen and its solid bar
+// keeps its 48 rows at a view size of 100 in either look, tiled only where the bar's `Draw_TileClear` asks, not by
+// Quake's bar tile; spec QW-16.3: a sub-picture is the part of its picture it names;
+// spec QW-16.6: the ranking is drawn around x 160
+#[test]
+fn quakeworlds_bar_places_its_own_pieces() {
+    let mut play = play();
+    play.screen = [640, 480];
+    for look in [Look::GlQuake, Look::QuakeSpasm] {
+        play.look = look;
+        let sbar = HudItem::Pic {
+            name: "sbar".to_owned(),
+            x: 0,
+            y: 456,
+        };
+        let heads_up = Hud {
+            bar_layout: BarLayout::QuakeWorld(Sbar::HeadsUp),
+            ..hud(Anchor::Screen, vec![sbar.clone()])
+        };
+        assert_eq!(play.view_rect(&heads_up), [0, 0, 640, 480], "{look:?}");
+        assert!(backtiled(&mut play, &heads_up, 16).0.is_empty(), "{look:?}");
+        let solid = Hud {
+            bar_layout: BarLayout::QuakeWorld(Sbar::Solid),
+            ..heads_up.clone()
+        };
+        assert_eq!(play.view_rect(&solid), [0, 0, 640, 432], "{look:?}");
+        assert!(backtiled(&mut play, &solid, 16).0.is_empty(), "{look:?}");
+        let tiled = Hud {
+            bar: [
+                sbar,
+                HudItem::TileClear {
+                    x: 320,
+                    y: 432,
+                    w: 320,
+                    h: 48,
+                },
+            ]
+            .into_iter()
+            .map(|item| Placed {
+                anchor: Anchor::Screen,
+                item,
+            })
+            .collect(),
+            ..solid.clone()
+        };
+        let (covered, _) = backtiled(&mut play, &tiled, 16);
+        assert_eq!(covered.len(), 20 * 3, "{look:?}");
+        assert!(covered.iter().all(|&[x, y]| x >= 320 && y >= 432));
+    }
+    play.look = Look::GlQuake;
+    let part = HudItem::SubPic {
+        name: "sbar".to_owned(),
+        x: 598,
+        y: 380,
+        src: [3, 0, 42, 11],
+    };
+    let around = HudItem::Lmp {
+        path: "gfx/ranking.lmp".to_owned(),
+        x: LmpX::Around(160),
+        y: 0,
+    };
+    let quake_world = |items| Hud {
+        bar_layout: BarLayout::QuakeWorld(Sbar::HeadsUp),
+        ..hud(Anchor::Screen, items)
+    };
+    let out = layer(&mut play, &quake_world(vec![part, around]));
+    assert_eq!(out[0].1, [([598.0, 380.0], [42.0, 11.0])]);
+    assert_eq!(out[1].1, [([110.0, 0.0], [100.0, 20.0])]);
+    let callback = {
+        let lighting = samples(&[50]);
+        let bsp = bsp(&MapSpec::default(), &lighting);
+        let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+        let part = HudItem::SubPic {
+            name: "sbar".to_owned(),
+            x: 0,
+            y: 0,
+            src: [32, 6, 64, 12],
+        };
+        play.frame(
+            &Scene::default(),
+            &quake_world(vec![part]),
+            &bsp,
+            &mut mesh,
+            1.0,
+        )
+        .flat
+    };
+    let corners: Vec<[f32; 2]> = callback.vertices.iter().map(|v| v.texture).collect();
+    assert!(corners.contains(&[0.1, 0.25]), "{corners:?}");
+    assert!(corners.contains(&[0.3, 0.75]), "{corners:?}");
 }

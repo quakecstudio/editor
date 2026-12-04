@@ -10,10 +10,10 @@ use super::{
     MenuKey, MenuSettings, MenuState, save_comment,
 };
 use crate::console::{ConsoleHold, KeyDest};
-use crate::hud::{Anchor, HudItem, Placed};
+use crate::hud::{Anchor, HudItem, LmpX, Placed};
 
 /// The `.lmp` pictures `items` draw, with where.
-fn pictures(items: &[Placed]) -> Vec<(String, Option<i32>, i32)> {
+fn pictures(items: &[Placed]) -> Vec<(String, LmpX, i32)> {
     items
         .iter()
         .filter_map(|placed| match &placed.item {
@@ -143,11 +143,15 @@ fn the_quit_prompt_prints_its_message() {
     let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
     let found = pictures(&items);
     assert!(
-        found.contains(&("gfx/mainmenu.lmp".to_owned(), Some(72), 32)),
+        found.contains(&("gfx/mainmenu.lmp".to_owned(), LmpX::At(72), 32)),
         "over the main menu"
     );
-    assert!(found.contains(&("gfx/box_tl.lmp".to_owned(), Some(56), 76)));
-    assert!(found.contains(&("gfx/box_br.lmp".to_owned(), Some(56 + 8 + 12 * 16), 76 + 40)));
+    assert!(found.contains(&("gfx/box_tl.lmp".to_owned(), LmpX::At(56), 76)));
+    assert!(found.contains(&(
+        "gfx/box_br.lmp".to_owned(),
+        LmpX::At(56 + 8 + 12 * 16),
+        76 + 40
+    )));
     // 9 & 7 is 1: " Milord, methinks that  ".
     let first: Vec<u8> = items
         .iter()
@@ -173,10 +177,10 @@ fn the_main_menu_draws_its_pictures() {
     assert_eq!(
         pictures(&items),
         [
-            ("gfx/qplaque.lmp".to_owned(), Some(16), 4),
-            ("gfx/ttl_main.lmp".to_owned(), None, 4),
-            ("gfx/mainmenu.lmp".to_owned(), Some(72), 32),
-            ("gfx/menudot4.lmp".to_owned(), Some(54), 52),
+            ("gfx/qplaque.lmp".to_owned(), LmpX::At(16), 4),
+            ("gfx/ttl_main.lmp".to_owned(), LmpX::Centred, 4),
+            ("gfx/mainmenu.lmp".to_owned(), LmpX::At(72), 32),
+            ("gfx/menudot4.lmp".to_owned(), LmpX::At(54), 52),
         ]
     );
 }
@@ -188,7 +192,7 @@ fn the_main_menu_moves_and_wraps() {
     let mut menu = main_menu();
     menu.key(MenuKey::Up, &game(0));
     let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
-    assert!(pictures(&items).contains(&("gfx/menudot1.lmp".to_owned(), Some(54), 32 + 4 * 20)));
+    assert!(pictures(&items).contains(&("gfx/menudot1.lmp".to_owned(), LmpX::At(54), 32 + 4 * 20)));
     menu.key(MenuKey::Down, &game(0));
     menu.key(MenuKey::Down, &game(0));
     assert_eq!(menu.key(MenuKey::Enter, &game(0)).0, KeyDest::Menu);
@@ -214,8 +218,8 @@ fn single_player_asks_before_a_new_game() {
     menu.key(MenuKey::Enter, &game(0));
     let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
     let found = pictures(&items);
-    assert!(found.contains(&("gfx/ttl_sgl.lmp".to_owned(), None, 4)));
-    assert!(found.contains(&("gfx/sp_menu.lmp".to_owned(), Some(72), 32)));
+    assert!(found.contains(&("gfx/ttl_sgl.lmp".to_owned(), LmpX::Centred, 4)));
+    assert!(found.contains(&("gfx/sp_menu.lmp".to_owned(), LmpX::At(72), 32)));
     assert_eq!(
         menu.key(MenuKey::Enter, &game(0)),
         (KeyDest::Menu, Vec::new())
@@ -316,7 +320,10 @@ fn help_turns_its_pages() {
     menu.key(MenuKey::Enter, &game(0));
     assert_eq!(menu.state(), MenuState::Help);
     let page = |menu: &mut Menu| pictures(&menu.draw(&frame(KeyDest::Menu, 0.0, false)).0);
-    assert_eq!(page(&mut menu), [("gfx/help0.lmp".to_owned(), Some(0), 0)]);
+    assert_eq!(
+        page(&mut menu),
+        [("gfx/help0.lmp".to_owned(), LmpX::At(0), 0)]
+    );
     menu.key(MenuKey::Left, &game(0));
     assert_eq!(
         page(&mut menu)[0].0,
@@ -359,7 +366,10 @@ fn the_menu_commands_open_their_menus() {
     assert_eq!(menu.state(), MenuState::Main);
     menu.help();
     let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
-    assert_eq!(pictures(&items), [("gfx/help0.lmp".to_owned(), Some(0), 0)]);
+    assert_eq!(
+        pictures(&items),
+        [("gfx/help0.lmp".to_owned(), LmpX::At(0), 0)]
+    );
     assert_eq!(sound, Some("misc/menu2.wav"));
     assert_eq!(menu.single_player(), KeyDest::Menu);
     assert_eq!(menu.state(), MenuState::SinglePlayer);
@@ -431,7 +441,7 @@ fn the_load_menu_lists_its_slots() {
     let mut menu = load_menu();
     let (items, sound) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
     assert_eq!(sound, Some("misc/menu2.wav"));
-    assert!(pictures(&items).contains(&("gfx/p_load.lmp".to_owned(), None, 4)));
+    assert!(pictures(&items).contains(&("gfx/p_load.lmp".to_owned(), LmpX::Centred, 4)));
     assert_eq!(
         red_text(&items, 32, 640),
         "the Slipgate Complex   kills:  3/42"
@@ -486,7 +496,7 @@ fn the_save_menu_saves_to_a_slot() {
     let mut menu = Menu::new();
     assert_eq!(menu.save(KeyDest::Game, &game(0)), KeyDest::Menu);
     let (items, _) = menu.draw(&frame(KeyDest::Menu, 0.0, false));
-    assert!(pictures(&items).contains(&("gfx/p_save.lmp".to_owned(), None, 4)));
+    assert!(pictures(&items).contains(&("gfx/p_save.lmp".to_owned(), LmpX::Centred, 4)));
     menu.key(MenuKey::Left, &game(0));
     assert_eq!(
         menu.key(MenuKey::Enter, &game(0)),
@@ -610,8 +620,8 @@ fn the_options_draw_their_sliders() {
         ..frame(KeyDest::Menu, 0.0, false)
     };
     let (items, _) = menu.draw(&looks);
-    assert!(pictures(&items).contains(&("gfx/p_option.lmp".to_owned(), None, 4)));
-    assert!(pictures(&items).contains(&("gfx/qplaque.lmp".to_owned(), Some(16), 4)));
+    assert!(pictures(&items).contains(&("gfx/p_option.lmp".to_owned(), LmpX::Centred, 4)));
+    assert!(pictures(&items).contains(&("gfx/qplaque.lmp".to_owned(), LmpX::At(16), 4)));
     assert_eq!(red_text(&items, 56, 200), "           Screen size");
     let size = row(&items, 56);
     let bar: Vec<(i32, u8)> = size.iter().copied().filter(|(x, _)| *x >= 212).collect();
@@ -733,7 +743,7 @@ fn the_keys_menu_lists_the_commands_and_their_keys() {
     frame.bound[0] = [Some("MOUSE1".to_owned()), Some("CTRL".to_owned())];
     frame.bound[3] = [Some("w".to_owned()), None];
     let (items, _) = menu.draw(&frame);
-    assert!(pictures(&items).contains(&("gfx/ttl_cstm.lmp".to_owned(), None, 4)));
+    assert!(pictures(&items).contains(&("gfx/ttl_cstm.lmp".to_owned(), LmpX::Centred, 4)));
     assert_eq!(
         red_text(&items, 32, 640).trim(),
         "Enter to change, backspace to clear"

@@ -18,7 +18,7 @@ use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
     ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent,
-    MenuFrame, MenuGame, MenuKey, MenuSettings, Random as _, Typed,
+    MenuFrame, MenuGame, MenuKey, MenuSettings, Random as _, Scores, Typed,
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
@@ -548,7 +548,7 @@ impl Viewer {
         // VIEW-7.7: "`never a console with loading plaque`", nor a menu.
         let plaque = matches!(self.loading, Loading::Drawn { .. });
         if !plaque {
-            hud.console = self.console_items(frametime_f32(host_frame.unwrap_or(0.0)));
+            hud.set_console(self.console_items(frametime_f32(host_frame.unwrap_or(0.0))));
         }
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
         let world = self.game.world();
@@ -1295,6 +1295,23 @@ impl Viewer {
                 }
                 ClientCommand::ColorShift(words) => {
                     self.client.color_shift(&words);
+                    self.dest
+                }
+                // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
+                ClientCommand::ShowScores => {
+                    self.client.set_showscores(Scores::Shown);
+                    self.dest
+                }
+                ClientCommand::HideScores => {
+                    self.client.set_showscores(Scores::Hidden);
+                    self.dest
+                }
+                ClientCommand::ShowTeamScores => {
+                    self.client.set_showteamscores(Scores::Shown);
+                    self.dest
+                }
+                ClientCommand::HideTeamScores => {
+                    self.client.set_showteamscores(Scores::Hidden);
                     self.dest
                 }
                 ClientCommand::Impulse(n) => {

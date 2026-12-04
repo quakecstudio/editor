@@ -75,6 +75,10 @@ pub struct QuakeWorldSettings {
     pub maxfps: f32,
     /// `rate`, the client's userinfo rate, 2500.
     pub rate: f32,
+    /// `cl_sbar`, 0 (QW-16.1).
+    pub sbar: f32,
+    /// `cl_hudswap`, 0 (QW-16.3).
+    pub hudswap: f32,
 }
 
 impl Default for QuakeWorldSettings {
@@ -89,6 +93,8 @@ impl Default for QuakeWorldSettings {
             nodelta: 0.0,
             maxfps: 0.0,
             rate: DEFAULT_RATE,
+            sbar: 0.0,
+            hudswap: 0.0,
         }
     }
 }
@@ -109,6 +115,8 @@ impl QuakeWorldSettings {
             nodelta: read("cl_nodelta", d.nodelta),
             maxfps: read("cl_maxfps", d.maxfps),
             rate,
+            sbar: read("cl_sbar", d.sbar),
+            hudswap: read("cl_hudswap", d.hudswap),
         }
     }
 
@@ -235,7 +243,7 @@ impl Client {
 
 impl QuakeWorld {
     /// `clc_stringcmd` and `text` on the reliable message, `MSG_WriteString`'s NUL after it.
-    fn forward(&mut self, text: &[u8]) {
+    pub(super) fn forward(&mut self, text: &[u8]) {
         let mut msg = vec![CLC_STRINGCMD];
         msg.extend_from_slice(text);
         msg.push(0);

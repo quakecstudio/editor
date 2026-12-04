@@ -274,7 +274,11 @@ impl Demos {
             | ClientCommand::Release(..)
             | ClientCommand::CenterView
             | ClientCommand::BonusFlash
-            | ClientCommand::ColorShift(_) => {}
+            | ClientCommand::ColorShift(_)
+            | ClientCommand::ShowScores
+            | ClientCommand::HideScores
+            | ClientCommand::ShowTeamScores
+            | ClientCommand::HideTeamScores => {}
         }
         Started::Nothing
     }

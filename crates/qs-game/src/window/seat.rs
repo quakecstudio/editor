@@ -6,7 +6,7 @@
 //! first player's; a key here runs its binding as this player's console line (NET-7.12).
 
 use eframe::egui;
-use qs_client::{Console, Event, KeyDest, Models, Random};
+use qs_client::{Console, Event, KeyDest, Models, Random, Scores};
 use qs_render::{MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
@@ -255,6 +255,15 @@ impl SeatView {
             ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),
             ClientCommand::BonusFlash => self.seat.client_mut().bonus_flash(),
             ClientCommand::ColorShift(words) => self.seat.client_mut().color_shift(words),
+            // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys, this player's.
+            ClientCommand::ShowScores => self.seat.client_mut().set_showscores(Scores::Shown),
+            ClientCommand::HideScores => self.seat.client_mut().set_showscores(Scores::Hidden),
+            ClientCommand::ShowTeamScores => {
+                self.seat.client_mut().set_showteamscores(Scores::Shown);
+            }
+            ClientCommand::HideTeamScores => {
+                self.seat.client_mut().set_showteamscores(Scores::Hidden);
+            }
             ClientCommand::Press(button, key) => {
                 let _printed = self.input.press(*button, *key);
             }
@@ -330,7 +339,7 @@ impl SeatView {
         // A seat's window has no console or menu: its keys are always its game's.
         let mut hud = client.hud(screen, KeyDest::Game);
         self.console.resize(screen[0]);
-        hud.console = self.console.notify(realtime, read.screen.notifytime);
+        hud.set_console(self.console.notify(realtime, read.screen.notifytime));
         let callback = shared
             .play
             .frame(&scene, &hud, shared.bsp.bsp(), shared.mesh, aspect);

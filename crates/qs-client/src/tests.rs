@@ -2800,7 +2800,7 @@ fn colour_shifts_and_the_blend() {
 
 use crate::{
     Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem,
-    KeyDest, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
+    KeyDest, LmpX, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
 };
 
 fn hud_input<'a>(
@@ -3191,7 +3191,7 @@ fn the_scoreboards() {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/ranking.lmp".to_owned(),
-                x: None,
+                x: LmpX::Centred,
                 y: 8
             }
         }
@@ -3292,8 +3292,8 @@ fn the_intermission_overlay() {
     assert_eq!(
         lmps,
         [
-            ("gfx/complete.lmp".to_owned(), Some(64), 24),
-            ("gfx/inter.lmp".to_owned(), Some(0), 56)
+            ("gfx/complete.lmp".to_owned(), LmpX::At(64), 24),
+            ("gfx/inter.lmp".to_owned(), LmpX::At(0), 56)
         ]
     );
     let p = pics(&overlay);
@@ -3324,7 +3324,7 @@ fn the_intermission_overlay() {
     let overlay = input.intermission_overlay();
     assert_eq!(overlay.len(), 1);
     assert!(
-        matches!(&overlay[0].item, HudItem::Lmp { path, x: None, y: 16 } if path == "gfx/finale.lmp")
+        matches!(&overlay[0].item, HudItem::Lmp { path, x: LmpX::Centred, y: 16 } if path == "gfx/finale.lmp")
     );
     assert_eq!(crate::color_for_map(0x90), 0x98);
 }
@@ -4253,4 +4253,39 @@ fn the_loading_plaque_is_one_screen_once_signed_on() {
     let after = client.hud([640, 480], KeyDest::Game);
     assert!(after.screen.is_empty(), "the plaque is one screen");
     assert!(after.center.is_empty(), "scr_centertime_off = 0");
+}
+
+// spec HUD-1.1: a console filling the screen leaves no bar, one part way down leaves it, and
+// the console is drawn either way
+#[test]
+fn a_full_console_leaves_no_bar() {
+    use crate::{Anchor, Hud, HudItem, Placed};
+    let placed = |item| Placed {
+        anchor: Anchor::Screen,
+        item,
+    };
+    let back = |lines| {
+        placed(HudItem::ConsoleBack {
+            lines,
+            height: 480,
+            forced: ConsoleHold::Sliding,
+        })
+    };
+    let sbar = placed(HudItem::Pic {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    });
+    let mut hud = Hud {
+        bar: vec![sbar.clone()],
+        ..Hud::default()
+    };
+    hud.set_console(vec![back(240)]);
+    assert_eq!(hud.bar, std::slice::from_ref(&sbar));
+    assert_eq!(hud.console, [back(240)]);
+    hud.set_console(Vec::new());
+    assert_eq!(hud.bar, [sbar]);
+    hud.set_console(vec![back(480)]);
+    assert!(hud.bar.is_empty());
+    assert_eq!(hud.console, [back(480)]);
 }

@@ -5,7 +5,7 @@
     reason = "test code: exact inputs give exact floats"
 )]
 
-use qs_client::{ConsoleHold, Layout, ViewSize};
+use qs_client::{BarLayout, ConsoleHold, Layout, ViewSize};
 
 use super::{Canvases, FovAdapt, Look};
 use crate::mesh::GAMMA;
@@ -92,14 +92,20 @@ fn the_view_widens_with_the_image() {
 // smaller one above them, widens one under 96 to 96 and takes an intermission as 120
 #[test]
 fn glquakes_view_leaves_room_for_the_bar() {
-    let rect = |size| Look::GlQuake.view_rect([640, 480], size, &Canvases::default());
+    let rect = |size| {
+        Look::GlQuake.view_rect([640, 480], (size, BarLayout::Centred), &Canvases::default())
+    };
     assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(110.0)), [0, 0, 640, 456]);
     assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 432]);
     assert_eq!(rect(ViewSize::Playing(50.0)), [160, 96, 320, 240]);
     assert_eq!(rect(ViewSize::Intermission(50.0)), [0, 0, 640, 480]);
     assert_eq!(
-        Look::GlQuake.view_rect([200, 150], ViewSize::Playing(30.0), &Canvases::default()),
+        Look::GlQuake.view_rect(
+            [200, 150],
+            (ViewSize::Playing(30.0), BarLayout::Centred),
+            &Canvases::default()
+        ),
         [52, 0, 96, 102]
     );
 }
@@ -108,13 +114,19 @@ fn glquakes_view_leaves_room_for_the_bar() {
 // intermission too, and is at least 96 wide
 #[test]
 fn quakespasms_view_is_centred_on_the_screen() {
-    let rect = |size| Look::QuakeSpasm.view_rect([640, 480], size, &Canvases::default());
+    let rect = |size| {
+        Look::QuakeSpasm.view_rect([640, 480], (size, BarLayout::Centred), &Canvases::default())
+    };
     assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 480]);
     assert_eq!(rect(ViewSize::Playing(50.0)), [160, 120, 320, 240]);
     assert_eq!(rect(ViewSize::Intermission(50.0)), [160, 120, 320, 240]);
     assert_eq!(
-        Look::QuakeSpasm.view_rect([200, 150], ViewSize::Playing(30.0), &Canvases::default()),
+        Look::QuakeSpasm.view_rect(
+            [200, 150],
+            (ViewSize::Playing(30.0), BarLayout::Centred),
+            &Canvases::default()
+        ),
         [52, 52, 96, 45]
     );
 }
@@ -242,7 +254,9 @@ fn quakespasms_bar_lines_follow_the_bars_alpha_and_scale() {
         bar_alpha: 1.0,
         ..Canvases::default()
     };
-    let lines = |size, canvases: &Canvases| Look::QuakeSpasm.bar_lines(size, 640, canvases);
+    let lines = |size, canvases: &Canvases| {
+        Look::QuakeSpasm.bar_lines((size, BarLayout::Centred), 640, canvases)
+    };
     assert_eq!(lines(ViewSize::Playing(100.0), &Canvases::default()), 0);
     assert_eq!(lines(ViewSize::Playing(100.0), &opaque), 48);
     assert_eq!(lines(ViewSize::Playing(110.0), &opaque), 24);
@@ -259,15 +273,27 @@ fn quakespasms_bar_lines_follow_the_bars_alpha_and_scale() {
     };
     assert_eq!(lines(ViewSize::Playing(110.0), &scaled), 36);
     assert_eq!(
-        Look::QuakeSpasm.view_rect([640, 480], ViewSize::Playing(50.0), &opaque),
+        Look::QuakeSpasm.view_rect(
+            [640, 480],
+            (ViewSize::Playing(50.0), BarLayout::Centred),
+            &opaque
+        ),
         [160, 96, 320, 240]
     );
     assert_eq!(
-        Look::QuakeSpasm.view_rect([640, 480], ViewSize::Playing(100.0), &opaque),
+        Look::QuakeSpasm.view_rect(
+            [640, 480],
+            (ViewSize::Playing(100.0), BarLayout::Centred),
+            &opaque
+        ),
         [0, 0, 640, 432]
     );
     assert_eq!(
-        Look::GlQuake.bar_lines(ViewSize::Playing(100.0), 640, &Canvases::default()),
+        Look::GlQuake.bar_lines(
+            (ViewSize::Playing(100.0), BarLayout::Centred),
+            640,
+            &Canvases::default()
+        ),
         48
     );
 }

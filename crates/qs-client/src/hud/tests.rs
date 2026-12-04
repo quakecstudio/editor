@@ -73,6 +73,8 @@ impl Bar {
                 | HudItem::Char { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::Fade
+                | HudItem::SubPic { .. }
+                | HudItem::TileClear { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -88,6 +90,8 @@ impl Bar {
                 | HudItem::Lmp { .. }
                 | HudItem::ConsoleBack { .. }
                 | HudItem::Fade
+                | HudItem::SubPic { .. }
+                | HudItem::TileClear { .. }
                 | HudItem::Fill { .. } => None,
             })
             .collect()
@@ -105,6 +109,8 @@ impl Bar {
                 | HudItem::Lmp { .. }
                 | HudItem::Char { .. }
                 | HudItem::ConsoleBack { .. }
+                | HudItem::SubPic { .. }
+                | HudItem::TileClear { .. }
                 | HudItem::Fade => None,
             })
             .collect()
