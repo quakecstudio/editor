@@ -17,8 +17,8 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
     CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
-    ConsoleHold, ConsoleKey, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent, MenuFrame,
-    MenuGame, MenuKey, MenuSettings, Random as _, Typed,
+    ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent,
+    MenuFrame, MenuGame, MenuKey, MenuSettings, Random as _, Typed,
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
@@ -33,6 +33,7 @@ use crate::Error;
 use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
+use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
@@ -64,10 +65,9 @@ enum Pointer {
     Captured,
 }
 
-/// `Host_FilterTime`: no frame comes sooner than 1/72 of a second after the last.
+/// `Host_FilterTime`: no frame comes sooner than 1/72 of a second after the last, the
+/// headless runs' fixed frame (CLIENT-11.1).
 pub(crate) const FRAME: f64 = 1.0 / 72.0;
-/// `Host_FilterTime`'s longest frame.
-const LONGEST: f64 = 0.1;
 /// Whether a click in the game view captures the pointer for mouse look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
@@ -83,7 +83,7 @@ const DEFAULT_SIZE: [f32; 2] = [1280.0, 800.0];
 const DEPTH_BITS: u8 = 32;
 /// A triangle's corners, the indices a mesh gives each.
 const TRIANGLE_CORNERS: usize = 3;
-/// The longest frame the view steps by, in seconds, as [`LONGEST`].
+/// The longest frame the view steps by, in seconds, as `Host_FilterTime`'s longest (CLIENT-11.1).
 const LONGEST_VIEW_FRAME: f32 = 0.1;
 /// The benchmark's turn, in degrees a second.
 const BENCHMARK_TURN: f32 = 30.0;
@@ -269,7 +269,7 @@ impl Viewer {
             placed: None,
             eye: camera_origin,
             last_set: [f32::NAN; 2],
-            behind: 0.0,
+            clock: HostClock::default(),
             started: Instant::now(),
             last: Instant::now(),
             benchmark,
@@ -382,13 +382,15 @@ impl Viewer {
         } else {
             self.steer(seconds);
         }
+        // CLIENT-11: the host's frame, none while it is too soon for one.
+        let host_frame = self.filter_time(seconds);
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
         // the host's.
         let frametime = if self.demos.playing() {
             Demos::console_frame(&mut self.game, &mut self.client);
-            f64::from(seconds)
+            host_frame.unwrap_or(0.0)
         } else {
-            self.advance(f64::from(seconds))
+            host_frame.map_or(0.0, |frametime| self.advance(frametime))
         };
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
         self.client_commands();
@@ -544,7 +546,7 @@ impl Viewer {
         // VIEW-7.7: "`never a console with loading plaque`", nor a menu.
         let plaque = matches!(self.loading, Loading::Drawn { .. });
         if !plaque {
-            hud.console = self.console_items(seconds);
+            hud.console = self.console_items(frametime_f32(host_frame.unwrap_or(0.0)));
         }
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
         let world = self.game.world();
@@ -726,7 +728,7 @@ impl Viewer {
         self.describer = describer;
         self.rand = rand;
         self.last_set = [f32::NAN; 2];
-        self.behind = 0.0;
+        self.clock.restart();
     }
 
     /// Reads the models the client precached into the play and gives the renderer them, as a
@@ -799,15 +801,28 @@ impl Viewer {
         self.bsp = bsp;
     }
 
-    /// `Host_FilterTime`: when 1/72 of a second has passed since the last frame, one server
-    /// frame of the time that passed, at most 0.1; the frame's length, 0 when none ran.
-    fn advance(&mut self, seconds: f64) -> f64 {
-        self.behind += seconds;
-        if self.behind < FRAME {
-            return 0.0;
+    /// `Host_FilterTime` after `seconds` of the window in the look (CLIENT-11.1,
+    /// CLIENT-11.2): the host's frame time, none when it is too soon for a frame; and
+    /// `Max_Fps_f`'s warning when `host_maxfps` changed past 72.
+    fn filter_time(&mut self, seconds: f32) -> Option<f64> {
+        let look = self.mesh.look;
+        let world = self.game.world();
+        let settings = ClockSettings::read(|name| world.setting(name));
+        if let Some(warning) = self.clock.maxfps_warning(look, settings.maxfps) {
+            self.game.console_line(warning);
         }
-        let frametime = self.behind.min(LONGEST);
-        self.behind = 0.0;
+        // CLIENT-11.3: "`if (!cls.timedemo && ...)`".
+        let pace = if self.demos.timedemo() {
+            FramePace::Unlimited
+        } else {
+            FramePace::Limited
+        };
+        self.clock.filter(seconds, look, settings, pace)
+    }
+
+    /// One server frame of `frametime`, the host's (CLIENT-11); the frame's length, 0 when the
+    /// game is paused and none ran.
+    fn advance(&mut self, frametime: f64) -> f64 {
         // PHYS-11.9: the menu or the console up pauses the game.
         self.game.world_mut().set_focus(focus(self.dest));
         if self.game.frame(frametime) {
@@ -1135,8 +1150,9 @@ impl Viewer {
         }
     }
 
-    /// `SCR_SetUpToDrawConsole` and `SCR_DrawConsole` for a frame of `seconds`: the console
-    /// as high as it has slid, else the notify lines in the game (CON-2, CON-3).
+    /// `SCR_SetUpToDrawConsole` and `SCR_DrawConsole` for a host frame of `seconds`, 0 when
+    /// none ran: the console as high as it has slid, else the notify lines in the game (CON-2,
+    /// CON-3, REND-13.13).
     fn console_items(&mut self, seconds: f32) -> Vec<qs_client::Placed> {
         let realtime = self.started.elapsed().as_secs_f64();
         let [_, height] = self.play.screen;
@@ -1144,11 +1160,16 @@ impl Viewer {
         // REND-13.10: QuakeSpasm's console is laid out on `vid.conwidth` by `vid.conheight`.
         let [con_width, con_height] = look.console_size(self.play.screen, &self.play.canvases);
         self.console.resize(con_width);
+        let world = self.game.world();
+        let speed = ConsoleSpeed {
+            conspeed: self.client.screen_settings().conspeed,
+            timescale: ClockSettings::read(|name| world.setting(name)).console_timescale(look),
+        };
         let lines = self.console.slide(
             height,
             (ConsoleHold::Sliding, self.dest),
             seconds,
-            self.client.screen_settings().conspeed,
+            speed,
             look.layout(),
         );
         let typing = self.dest.input_line();
@@ -1508,7 +1529,8 @@ struct Viewer {
     eye: [f32; 3],
     /// The view angles last given to the client, to tell a `svc_setangle` from them.
     last_set: [f32; 2],
-    behind: f64,
+    /// The host's clock (CLIENT-11).
+    clock: HostClock,
     started: Instant,
     last: Instant,
     /// The seconds a benchmark runs, when it is one.
@@ -1699,10 +1721,11 @@ pub(crate) fn screen_height(aspect: f32) -> i32 {
     (int_to_float(CONWIDTH) / aspect.max(MIN_ASPECT)).round() as i32
 }
 
-/// The server's frame as the client's `host_frametime`, in seconds.
+/// The host's double `host_frametime` as the float the client and the console take, in
+/// seconds.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "a frame of at most 0.1 seconds, exact enough in f32"
+    reason = "spec CLIENT-11.1: host_frametime is a double; a frame's seconds are exact enough in f32"
 )]
 pub(crate) fn frametime_f32(frametime: f64) -> f32 {
     frametime as f32

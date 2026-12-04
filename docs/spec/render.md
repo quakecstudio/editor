@@ -895,11 +895,23 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   (CANVAS_MENU);`"), laid out as HUD-3.3 lays it out on a 320 by 200 screen ("`y = 200*0.35;
   //johnfitz -- 320x200 coordinate system`", "`x = (320 - l*8)/2;`") and a line higher with
   the crosshair set: "`if (crosshair.value) y -= 8;`". GLQuake's is on its layer.
-- **REND-13.12** QuakeSpasm's `SCR_SetUpToDrawConsole` moves the console "`conspeed *
+- **REND-13.12** **Withdrawn** 2026-12-04: it said the host has no `host_timescale`, so
+  `timescale` is 1; the host now has it (CLIENT-11.2); replaced by REND-13.13.
+
+  It read: QuakeSpasm's `SCR_SetUpToDrawConsole` moves the console "`conspeed *
   (glheight/600.0) * host_frametime / timescale`", "`// ericw -- (glheight/600.0) factor makes
   conspeed resolution independent, using 800x600 as a baseline`", the sum in double stored in
   the float, with "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value : 1e6f;`". The
   host has no `host_timescale`, so `timescale` is 1.
+- **REND-13.13** QuakeSpasm's `SCR_SetUpToDrawConsole` moves the console "`conspeed *
+  (glheight/600.0) * host_frametime / timescale`", "`// ericw -- (glheight/600.0) factor makes
+  conspeed resolution independent, using 800x600 as a baseline`", the sum in double stored in
+  the float, with "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value : 1e6f;`" and
+  "`timescale = (host_timescale.value > 0) ? host_timescale.value : 1; //johnfitz --
+  timescale`", so the console slides by the time that passed whatever `host_timescale` is
+  (CLIENT-11.2). `host_frametime` is the host's frame's (CLIENT-11), none on a frame of the
+  window too soon to run one. GLQuake's slides `scr_conspeed` lines a second of the same frame
+  time (CON-3.1).
 
 ## REND-14 Entity alpha and scale
 

@@ -733,11 +733,23 @@ fn quakespasms_screen_settings_are_registered() {
         text.ends_with(
             "scr_menuscale \"1\"\nscr_sbarscale \"1\"\nscr_sbaralpha \"1\"\n\
              scr_conwidth \"0\"\nscr_conscale \"1\"\nscr_crosshairscale \"1\"\n\
-             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\n"
+             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\n"
         ),
         "{text}"
     );
     assert!(!text.contains("scr_clock") && !text.contains("scr_showfps"));
+}
+
+// spec CLIENT-11.2: QuakeSpasm's host_maxfps, 72 and archived, and host_timescale, 0 and not
+#[test]
+fn quakespasms_clock_settings_are_registered() {
+    let mut run = connected();
+    assert_eq!(run.world.setting("host_maxfps"), Some(72.0));
+    assert_eq!(run.world.setting("host_timescale"), Some(0.0));
+    console(&mut run, "host_timescale 0.5\n");
+    let text = run.world.archived_settings();
+    assert!(text.contains("host_maxfps \"72\"\n"), "{text}");
+    assert!(!text.contains("host_timescale"), "{text}");
 }
 
 // spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc

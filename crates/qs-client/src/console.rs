@@ -15,9 +15,9 @@
 
 use crate::hud::{Anchor, CHAR_SIZE, HudItem, Layout, Placed};
 
-/// QuakeSpasm's console speed for a `scr_conspeed` not above 0, "`1e6f`" (REND-13.12).
+/// QuakeSpasm's console speed for a `scr_conspeed` not above 0, "`1e6f`" (REND-13.13).
 const QUAKESPASM_INSTANT_CONSPEED: f32 = 1e6;
-/// QuakeSpasm's "`(glheight/600.0)`", "`using 800x600 as a baseline`" (REND-13.12).
+/// QuakeSpasm's "`(glheight/600.0)`", "`using 800x600 as a baseline`" (REND-13.13).
 const QUAKESPASM_CONSPEED_HEIGHT: f64 = 600.0;
 
 /// `CON_TEXTSIZE`: the bytes of the console's text (CON-1.1).
@@ -140,6 +140,17 @@ pub enum Typed {
 }
 
 /// The console: its text, notify times, slide and input line (CON-1 to CON-4).
+/// How fast the console slides (CON-3.1, REND-13.13): `scr_conspeed`, and QuakeSpasm's
+/// `host_timescale` as `SCR_SetUpToDrawConsole` takes it, 1 when not above 0, which the host's
+/// frame is divided by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConsoleSpeed {
+    /// `scr_conspeed`, lines a second.
+    pub conspeed: f32,
+    /// "`timescale = (host_timescale.value > 0) ? host_timescale.value : 1;`"
+    pub timescale: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Console {
     text: Vec<u8>,
@@ -386,19 +397,23 @@ impl Console {
 
     /// `SCR_SetUpToDrawConsole`'s height: the console forced up, else half the screen with the
     /// console the destination, else none, the drawn height moving toward it by
-    /// `conspeed` a second over `frametime`, `scr_conspeed` (CON-3.1, VIEW-7.1); the height to
-    /// draw. QuakeSpasm's `layout` moves it "`conspeed*(glheight/600.0)*host_frametime`", "`//
-    /// ericw -- (glheight/600.0) factor makes conspeed resolution independent`", and a speed
-    /// not above 0 at once, "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value :
-    /// 1e6f;`" (REND-13.12).
+    /// `speed`'s `conspeed` a second over the host's `frametime`, `scr_conspeed` (CON-3.1,
+    /// VIEW-7.1); the height to draw. QuakeSpasm's `layout` moves it
+    /// "`conspeed*(glheight/600.0)*host_frametime/timescale`", "`// ericw -- (glheight/600.0)
+    /// factor makes conspeed resolution independent`", and a speed not above 0 at once,
+    /// "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value : 1e6f;`" (REND-13.13).
     pub fn slide(
         &mut self,
         screen_height: i32,
         (hold, dest): (ConsoleHold, KeyDest),
         frametime: f32,
-        conspeed: f32,
+        speed: ConsoleSpeed,
         layout: Layout,
     ) -> i32 {
+        let ConsoleSpeed {
+            conspeed,
+            timescale,
+        } = speed;
         let screen = f32_of(screen_height);
         self.forced = hold;
         if hold == ConsoleHold::Forced {
@@ -422,6 +437,7 @@ impl Console {
                 f64::from(conspeed)
                     * (f64::from(screen) / QUAKESPASM_CONSPEED_HEIGHT)
                     * f64::from(frametime)
+                    / f64::from(timescale)
             }
         };
         let height = f64::from(self.height);
@@ -828,7 +844,7 @@ fn i64_of(n: usize) -> i64 {
 /// A double stored in a float, C's conversion to the nearest.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "spec REND-13.12: the double sum stored in the float scr_con_current"
+    reason = "spec REND-13.13: the double sum stored in the float scr_con_current"
 )]
 const fn f64_to_f32(value: f64) -> f32 {
     value as f32

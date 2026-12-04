@@ -614,3 +614,41 @@ statement below says "the preview host" the behaviour is ours, with its reason.
 
 The console's completion of demo names (`DemoList_Rebuild`, `Quake/host_cmd.c`) is the
 console's (CON), and is not part of this section.
+
+## CLIENT-11 The host's frame
+
+**Source:** `WinQuake/host.c` at `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`,
+`Host_FilterTime`, `host_framerate`; QuakeSpasm's `Quake/host.c` at
+`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Host_FilterTime`, `Max_Fps_f`,
+`host_maxfps`, `host_timescale`. QuakeWorld's client paces itself (QW-14.9).
+
+### Behaviour
+
+- **CLIENT-11.1** id's `Host_FilterTime`, in GLQuake's look: "`realtime += time;`", then no
+  frame "`if (!cls.timedemo && realtime - oldrealtime < 1.0/72.0)`"; else "`host_frametime =
+  realtime - oldrealtime; oldrealtime = realtime;`", and "`if (host_framerate.value > 0)
+  host_frametime = host_framerate.value;`" or, "`// don't allow really long or short
+  frames`", the time held to 0.001 to 0.1. `realtime` and `host_frametime` are doubles, the
+  settings floats.
+- **CLIENT-11.2** QuakeSpasm's, in its look: "`maxfps = CLAMP (10.f, host_maxfps.value,
+  1000.f);`" and no frame "`if (!cls.timedemo && realtime - oldrealtime < 1.0/maxfps)`"; then
+  "`//johnfitz -- host_timescale is more intuitive than host_framerate`": "`if
+  (host_timescale.value > 0) host_frametime *= host_timescale.value;`", unbounded, "`else if
+  (host_framerate.value > 0) host_frametime = host_framerate.value;`", else "`host_frametime =
+  CLAMP (0.001, host_frametime, 0.1);`". It registers "`{"host_maxfps", "72",
+  CVAR_ARCHIVE}`" and "`{"host_timescale", "0", CVAR_NONE}`"; setting `host_maxfps` above 72
+  warns, "`Con_Warning ("host_maxfps above 72 breaks physics.\n");`", once each time it changes
+  to such a value.
+- **CLIENT-11.3** The frame's time is the server's frame and the client's, a demo's playback
+  included; while a demo plays as a `timedemo` every frame runs. Between two such frames the
+  preview host's client reads with no time passed, where id's host runs nothing: its client is
+  drawn every frame of the window.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `ID_MAXFPS` | 72 | `WinQuake/host.c`, `Host_FilterTime`: "`1.0/72.0`" |
+| `FRAMETIME_BOUNDS` | 0.001 to 0.1 | `WinQuake/host.c`, `Host_FilterTime` |
+| `MAXFPS_BOUNDS` | 10 to 1000 | `Quake/host.c`, `Host_FilterTime`: "`CLAMP (10.f, host_maxfps.value, 1000.f)`" |
+| `MAXFPS_PHYSICS` | 72 | `Quake/host.c`, `Max_Fps_f`: "`if (var->value > 72)`" |

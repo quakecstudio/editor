@@ -213,6 +213,14 @@ impl Demos {
             .is_some_and(|playing| playing.stage == Stage::Playing)
     }
 
+    /// Whether a demo plays as a `timedemo`, `cls.timedemo`, whose frames run as fast as they
+    /// come (CLIENT-11.3).
+    pub(crate) fn timedemo(&self) -> bool {
+        self.playing.as_ref().is_some_and(|playing| {
+            playing.stage == Stage::Playing && playing.pace == DemoPace::EveryFrame
+        })
+    }
+
     /// The host's frame while a demo plays, in the server's place: the console's buffer
     /// runs, and of what it forwards to the server `pause` holds the demo or lets it go and
     /// the rest is dropped, "`if (cls.demoplayback) return; // not really connected`".

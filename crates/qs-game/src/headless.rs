@@ -15,8 +15,8 @@ use eframe::egui_wgpu::wgpu;
 use std::path::Path;
 
 use qs_client::{
-    Client, Connection, Console, ConsoleHold, Event, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
-    ScreenSettings,
+    Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
+    MenuSettings, ScreenSettings,
 };
 use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play};
 use qs_sim::ClientCommand;
@@ -340,7 +340,12 @@ impl Overlay {
             height,
             (ConsoleHold::Sliding, self.dest),
             frametime_f32(FRAME),
-            self.settings.conspeed,
+            // REND-13.13: the run's frame is the time passed, which `host_timescale` would
+            // scale and the console divide back out.
+            ConsoleSpeed {
+                conspeed: self.settings.conspeed,
+                timescale: 1.0,
+            },
             look.layout(),
         );
     }

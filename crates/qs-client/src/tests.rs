@@ -19,9 +19,9 @@ mod devstats;
 
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, Contents,
-    Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LcdSettings,
-    LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
+    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, ConsoleSpeed,
+    Contents, Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings,
+    LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
     Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
     ViewInput, ViewSettings, ViewSize, ViewState, angledelta, flags, gamma_table, stat,
@@ -4189,7 +4189,10 @@ fn the_screen_settings_time_the_text() {
             480,
             (ConsoleHold::Sliding, KeyDest::Console),
             0.1,
-            1000.0,
+            ConsoleSpeed {
+                conspeed: 1000.0,
+                timescale: 1.0
+            },
             Layout::GlQuake
         ),
         100
