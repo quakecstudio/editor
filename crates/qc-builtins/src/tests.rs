@@ -220,6 +220,13 @@ fn vectoangles_values() {
     ));
 }
 
+// spec BUILTIN-6.5: the root is rounded to f32 before `atan2`; unrounded, this pitch is 9
+#[test]
+fn vectoangles_rounds_the_root_to_a_float() {
+    let [pitch, _, _] = math::vectoangles([255.813_95, 495.939_67, 88.383_194]);
+    assert_eq!(pitch.to_bits(), 8.0_f32.to_bits());
+}
+
 // spec BUILTIN-6.1: makevectors of zero angles gives forward '1 0 -0'.
 #[test]
 fn makevectors_zero_angles() {

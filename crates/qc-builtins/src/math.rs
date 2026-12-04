@@ -109,8 +109,9 @@ pub fn vectoangles(v: [f32; 3]) -> [f32; 3] {
         pitch = if v[2] > 0.0 { 90 } else { 270 };
     } else {
         yaw = whole_degrees(f64::from(v[1]), f64::from(v[0]));
-        let fwd = f64::from((v[0] * v[0]) + (v[1] * v[1])).sqrt();
-        pitch = whole_degrees(f64::from(v[2]), fwd);
+        // `float forward;`: the root is stored in a float before `atan2`.
+        let fwd = double_to_float(f64::from((v[0] * v[0]) + (v[1] * v[1])).sqrt());
+        pitch = whole_degrees(f64::from(v[2]), f64::from(fwd));
     }
     [int_to_float(pitch), int_to_float(yaw), 0.0]
 }
