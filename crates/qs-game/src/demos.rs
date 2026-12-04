@@ -278,7 +278,10 @@ impl Demos {
             | ClientCommand::ShowScores
             | ClientCommand::HideScores
             | ClientCommand::ShowTeamScores
-            | ClientCommand::HideTeamScores => {}
+            | ClientCommand::HideTeamScores
+            | ClientCommand::RemoteScreenshot
+            | ClientCommand::NextUpload
+            | ClientCommand::StopUpload => {}
         }
         Started::Nothing
     }

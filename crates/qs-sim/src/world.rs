@@ -173,6 +173,8 @@ pub struct World {
     pub(crate) search_path: Vec<String>,
     /// [`LoadOptions::packed_files`].
     pub(crate) packed_files: BTreeSet<String>,
+    /// [`LoadOptions::snaps`].
+    pub(crate) snaps: Snaps,
     /// The spawn parms the level the clients left kept, each used in place of
     /// `SetNewParms`' (PHYS-10.4).
     carried: Option<SpawnParms>,
@@ -259,6 +261,9 @@ pub struct LoadOptions {
     /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
     /// game directory (QW-15.3); empty by default.
     pub basedir: String,
+    /// The files QuakeWorld's `snap` writes a client's screenshot to (QW-18.2); kept in memory
+    /// by default.
+    pub snaps: Snaps,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -409,6 +414,13 @@ pub enum ClientCommand {
     ShowTeamScores,
     /// QuakeWorld's `-showteamscores`, `Sbar_DontShowTeamScores`.
     HideTeamScores,
+    /// QuakeWorld's `snap`, `SCR_RSShot_f`: a picture of the screen uploaded to the server
+    /// (QW-18.4).
+    RemoteScreenshot,
+    /// QuakeWorld's `nextul`, `CL_NextUpload` (QW-18.6).
+    NextUpload,
+    /// QuakeWorld's `stopul`, `CL_StopUpload` (QW-18.6).
+    StopUpload,
 }
 
 impl ClientCommand {
@@ -430,10 +442,14 @@ impl ClientCommand {
         ("-showscores", Self::HideScores),
     ];
 
-    /// The client commands QuakeWorld's `Sbar_Init` adds to Quake's (QW-16.8).
-    pub const QUAKEWORLD: [(&'static str, Self); 2] = [
+    /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's
+    /// (QW-16.8, QW-18.1).
+    pub const QUAKEWORLD: [(&'static str, Self); 5] = [
         ("+showteamscores", Self::ShowTeamScores),
         ("-showteamscores", Self::HideTeamScores),
+        ("snap", Self::RemoteScreenshot),
+        ("nextul", Self::NextUpload),
+        ("stopul", Self::StopUpload),
     ];
 }
 
@@ -615,6 +631,7 @@ impl World {
             aliases,
             search_path: options.search_path,
             packed_files: options.packed_files,
+            snaps: options.snaps,
             carried: options.carried.clone(),
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),
@@ -1838,6 +1855,8 @@ mod fire;
 mod inspect;
 mod map_entities;
 pub(crate) mod quakeworld;
+
+pub use self::quakeworld::{MemorySnaps, SnapFiles, Snaps};
 mod reload;
 mod save;
 mod state;

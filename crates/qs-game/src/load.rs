@@ -33,6 +33,7 @@ use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::{STARTUP, config_path, host_files};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::DiskSnaps;
 use crate::seats::Loopback;
 use crate::settings::HostSettings;
 
@@ -692,6 +693,8 @@ impl Args {
                 .basedir
                 .as_ref()
                 .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string()),
+            // QW-18.2: `snap`'s uploads, on the disk under the working directory.
+            snaps: qs_sim::Snaps::new(Rc::new(DiskSnaps)),
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).

@@ -9,7 +9,7 @@
 
 //! QuakeWorld's operator commands for its info strings and its game directory
 //! (`docs/spec/quakeworld.md`, QW-15): `serverinfo`, `localinfo`, `user`, `gamedir` and
-//! `sv_gamedir`, which the server's console runs before Quake's commands of the same names;
+//! `sv_gamedir`, and QW-18's `snap` and `snapall`, which the server's console runs before Quake's commands of the same names;
 //! and the client's `color` and userinfo settings, which a local player's console runs as
 //! QuakeWorld's client does.
 
@@ -84,6 +84,11 @@ impl GameDir {
         format!("{}/{}", self.basedir, self.shown)
     }
 
+    /// `gamedirfile`, the name `COM_Gamedir` last took, under which `snap` writes (QW-18.2).
+    pub(crate) fn file(&self) -> &str {
+        &self.file
+    }
+
     /// The game directory the host adds to the next level's search path after `id1` and `qw`;
     /// `None` when there is none (QW-15.2).
     pub(crate) fn added(&self) -> Option<&str> {
@@ -129,6 +134,8 @@ impl World {
             "user" => self.user_operator(progs, words)?,
             "gamedir" => self.gamedir_operator(words),
             "sv_gamedir" => self.sv_gamedir_operator(words),
+            "snap" => self.snap_operator(progs, words)?,
+            "snapall" => self.snapall_operator(progs)?,
             _ => return Ok(false),
         }
         Ok(true)

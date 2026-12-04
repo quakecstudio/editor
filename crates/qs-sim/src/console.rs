@@ -585,7 +585,7 @@ impl World {
                 self.print("stuffcmds : execute command line parameters\n");
             }
             "stuffcmds" => {}
-            "cmd" => self.forward(&words, Forward::Args),
+            "cmd" => self.cmd(&words),
             "name" => self.name(&words),
             "color" if self.game() == qc_progs::Game::QuakeWorld => {
                 self.color_quake_world(self.console_client, &words);
@@ -794,6 +794,28 @@ impl World {
     fn forward(&mut self, words: &Words, form: Forward) {
         let args = (words.argv.len() > 1).then_some(words.args.as_slice());
         self.forward_args(words, form, args);
+    }
+
+    /// `cmd`, `Cmd_ForwardToServer_f` (PHYS-13.4): the arguments forwarded; for QuakeWorld,
+    /// once connected, a first argument `snap` in any case runs the client's own `snap`
+    /// instead, `Cbuf_InsertText ("snap\n");` (QW-18.1).
+    fn cmd(&mut self, words: &Words) {
+        let snap = words
+            .argv
+            .get(1)
+            .is_some_and(|word| word.eq_ignore_ascii_case(b"snap"));
+        if snap
+            && self.game() == qc_progs::Game::QuakeWorld
+            && self
+                .builtins
+                .messages
+                .clients
+                .is_active(self.console_client)
+        {
+            self.client_commands.push(ClientCommand::RemoteScreenshot);
+            return;
+        }
+        self.forward(words, Forward::Args);
     }
 
     /// [`World::forward`] with `args` as `Cmd_Args`, `None` for a command alone.

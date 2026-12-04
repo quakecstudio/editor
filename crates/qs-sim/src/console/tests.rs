@@ -830,12 +830,18 @@ fn quakes_view_settings_are_registered() {
 
 // spec QW-16.1: Quake has no cl_sbar or cl_hudswap, and QW-16.8: no +showteamscores
 // spec QW-17.1: nor r_netgraph
+// spec QW-18.1: nor scr_allowsnap, nextul or stopul
 #[test]
 fn quake_has_none_of_quakeworlds_bar() {
     let mut run = connected();
-    for name in ["cl_sbar", "cl_hudswap", "r_netgraph"] {
+    for name in ["cl_sbar", "cl_hudswap", "r_netgraph", "scr_allowsnap"] {
         assert_eq!(run.world.setting(name), None, "{name}");
     }
+    // QW-18.1: nor its upload's commands.
+    assert_eq!(
+        console(&mut run, "nextul\n"),
+        ["Unknown command \"nextul\""]
+    );
     assert_eq!(
         console(&mut run, "+showteamscores\n"),
         ["Unknown command \"+showteamscores\""]

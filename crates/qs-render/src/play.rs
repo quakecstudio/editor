@@ -170,6 +170,9 @@ impl From<SpriteError> for PlayError {
 pub struct Pics {
     names: Vec<String>,
     images: Vec<Image>,
+    /// `draw_chars`, the `conchars` lump's palette indices, which the remote screenshot's
+    /// text reads (QW-18.4).
+    draw_chars: Vec<u8>,
 }
 
 impl Pics {
@@ -179,7 +182,13 @@ impl Pics {
         Self {
             names: Vec::new(),
             images: Vec::new(),
+            draw_chars: Vec::new(),
         }
+    }
+
+    /// `draw_chars`: the `conchars` lump as `gfx.wad` holds it, empty before one is read.
+    pub(crate) fn draw_chars(&self) -> &[u8] {
+        &self.draw_chars
     }
 
     /// Adds every picture lump of `gfx.wad` (`wad`) by its name, and `conchars` with its
@@ -198,6 +207,7 @@ impl Pics {
             };
             if name == CONCHARS {
                 if let Ok(chars) = Conchars::parse(data) {
+                    data.clone_into(&mut self.draw_chars);
                     self.add(&name, palette.conchars_image(&chars));
                 }
             } else if let Ok(pic) = QPic::parse(data) {
@@ -1900,6 +1910,10 @@ const fn f32_of_i32(value: i32) -> f32 {
 const fn f32_of_u32(value: u32) -> f32 {
     value as f32
 }
+
+mod rsshot;
+
+pub use self::rsshot::{ReadPixels, Stamps};
 
 #[cfg(test)]
 mod tests;

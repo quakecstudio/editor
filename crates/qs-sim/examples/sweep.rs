@@ -141,6 +141,7 @@ fn run(
         maxplayers: qs_sim::MaxPlayers::SINGLE,
         profile: qs_sim::EngineProfile::Id,
         basedir: String::new(),
+        snaps: qs_sim::Snaps::default(),
     };
     let mut world =
         World::load(progs, map, &bsp, models()?, options.clone()).map_err(|e| e.to_string())?;

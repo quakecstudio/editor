@@ -719,8 +719,8 @@ starts, and one in a solid zeroes a velocity that is already zero.
   (move_issued) return;`; `clc_stringcmd` runs `SV_ExecuteUserCommand` of its string (QW-13.2);
   `clc_tmove`'s three coordinates become a spectator's origin, linked, `if
   (host_client->spectator)`, and are passed over for a player; `clc_upload`, `SV_NextUpload`,
-  with no upload asked for, `if (!*host_client->uploadfn)`, which only the server console's
-  `snap` asks and the simulation has none, prints `"Upload denied\n"` to the client, stuffs
+  with no upload asked for, `if (!*host_client->uploadfn)`, which only the operator's `snap`
+  asks (QW-18.2, QW-18.3), prints `"Upload denied\n"` to the client, stuffs
   `stopul`, `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);`, and passes over the
   rest, `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount += size;`; a negative size
   passes over nothing.
@@ -981,9 +981,8 @@ player's `fixangle` and damage (QW-13.6), and a client reads them to play.
   with other than one word after it, `"Current msg level is %i\n"`; else `messagelevel =
   atoi(Cmd_Argv(1));` and `"Msg level set to %i\n"` at `PRINT_HIGH`, which a level above 2 no
   longer sends. Each of these prints is `SV_ClientPrintf`, not the redirect. `serverinfo`,
-  `SV_ShowServerinfo_f`: `Info_Print (svs.info);` (QW-13.2). `snap`, `SV_NoSnap_f`: only
-  `if (*host_client->uploadfn)`, a file the server console's `snap` asked the client to upload;
-  the simulation has no such console, so `snap` does nothing.
+  `SV_ShowServerinfo_f`: `Info_Print (svs.info);` (QW-13.2). `snap`, `SV_NoSnap_f`, is
+  QW-18.8.
 - **QW-13.11** `say` and `say_team`, `SV_Say (team)`: nothing with no word after the command;
   the text is `"[SPEC] %s: "` for a spectator with `sv_spectalk` 0 or saying to its team,
   `"(%s): "` to a team and `"%s: "` else, then `Cmd_Args()`, without its first byte and its
@@ -1525,3 +1524,110 @@ with the packet loss above it.
   320)>>1);`", which `M_DrawTransPic` moves back to the layer's left edge, "`sprintf(st, "%3i%%
   packet loss", lost); Draw_String(8, y, st);`" 8 below, and the texture 256 by 32 at x 8, 8
   below that, alpha tested as the 2D layer is.
+
+## QW-18 Remote screenshots
+
+**Source:** `QW/server/sv_ccmds.c`, `SV_Snap`, `SV_Snap_f`, `SV_SnapAll_f`, `SV_InitOperatorCommands`;
+`QW/server/sv_user.c`, `SV_NextUpload`, `SV_NoSnap_f`; `QW/server/sv_main.c`, `SV_DropClient`;
+`QW/client/gl_screen.c`, `scr_allowsnap`, `SCR_Init`, `SCR_RSShot_f`, `MipColor`,
+`SCR_DrawCharToSnap`, `SCR_DrawStringToSnap`, `WritePCXfile`; `QW/client/gl_draw.c`, `Draw_Init`;
+`QW/client/cl_parse.c`, `CL_NextUpload`, `CL_StartUpload`, `CL_IsUploading`, `CL_StopUpload`;
+`QW/client/cl_main.c`, `CL_Init`, `CL_Disconnect`; `QW/client/cmd.c`, `Cmd_ForwardToServer_f`
+(id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
+
+The server's operator asks a client for a picture of its screen: the client draws it small,
+stamps it with the date, the server and its name, and uploads it as a PCX, which the server
+writes under its game directory.
+
+### Behaviour
+
+- **QW-18.1** The client registers "`{"scr_allowsnap", "1"}`", not archived, and the commands
+  "`Cmd_AddCommand ("snap",SCR_RSShot_f);`", "`Cmd_AddCommand ("nextul", CL_NextUpload);`" and
+  "`Cmd_AddCommand ("stopul", CL_StopUpload);`". GLQuakeWorld's `SCR_RSShot_f` never reads
+  `scr_allowsnap`; only the software client's does, so a GL client always answers. Its
+  `Cmd_ForwardToServer_f`, `cmd`, after "`Can't \"%s\", not connected\n`" for a disconnected
+  client, runs `snap` itself when its first word is `snap` in any case, "`if
+  (Q_strcasecmp(Cmd_Argv(1), "snap") == 0) { Cbuf_InsertText ("snap\n"); return; }`", whether
+  the server stuffed the `cmd` or the player typed it. The server's operator has `snap` and
+  `snapall`, "`Cmd_AddCommand ("snap", SV_Snap_f);`"; a host console that is both runs the
+  operator's `snap` first, as QW-15.7 runs the operator's commands, and the client's `snap`
+  from `cmd snap`.
+- **QW-18.2** `SV_Snap_f`: with other than one word after it, "`Usage:  snap <userid>\n`";
+  else `SV_Snap(atoi(Cmd_Argv(1)))`. `SV_SnapAll_f` runs `SV_Snap` of each client "`if
+  (cl->state < cs_connected || cl->spectator) continue;`" passes. `SV_Snap (uid)` finds the
+  first slot in use, zombies included, "`if (!cl->state) continue;`", whose `userid` is `uid`,
+  else prints "`userid not found\n`"; makes the directories `gamedirfile` and
+  "`%s/snap`", `Sys_mkdir`, which may already exist; and takes the first of
+  "`%s/snap/%d-00.pcx`" to "`%d-99.pcx`" with `gamedirfile` (QW-15.2) and the `uid`, the two
+  digits "`i/10 + '0'`" and "`i%10 + '0'`", for which "`Sys_FileTime(checkname) == -1`", no
+  such file, the path relative to the working directory. When all 100 exist it prints
+  "`Snap: Couldn't create a file, clean some out.\n`" and asks nothing. Else the path becomes
+  the client's `uploadfn`, replacing any, the upload's file left as it was; `remote_snap` is
+  "`sv_redirected != RD_NONE`"; the client is stuffed "`cmd snap`",
+  "`ClientReliableWrite_Begin (cl, svc_stufftext, 24);`"; and the console prints
+  "`Requesting snap from user %d...\n`". `uploadfn` is "`char uploadfn[MAX_QPATH];`" and
+  `strcpy` overflows it for a path of 64 bytes or more, undefined; the simulation keeps the
+  whole path.
+- **QW-18.3** `SV_NextUpload` with an upload asked for reads "`size = MSG_ReadShort (); percent
+  = MSG_ReadByte ();`". On the first chunk, "`if (!host_client->upload)`", it creates the file,
+  "`fopen(host_client->uploadfn, "wb")`"; when that fails, "`Sys_Printf("Can't create %s\n",
+  ...)`", `stopul` stuffed and `uploadfn` cleared, the chunk's bytes left unread; else
+  "`Sys_Printf("Receiving %s from %d...\n", host_client->uploadfn, host_client->userid);`"
+  and, for a `remote_snap`, the same out of band to the address that asked. The `size` bytes
+  are written, "`fwrite (net_message.data + msg_readcount, 1, size, ...)`", those past the
+  end of the message not there to write, and "`Con_DPrintf ("UPLOAD: %d received\n",
+  size);`". A negative size, which `fwrite` takes as a count past any buffer, undefined, and
+  which moves `msg_readcount` back, writes and passes over nothing, as QW-11.6 passes over it. "`if (percent !=
+  100)`" stuffs "`nextul\n`", `ClientReliableWrite_Begin (host_client, svc_stufftext, 8)`;
+  else the file is closed and "`Sys_Printf("%s upload completed.\n", host_client->uploadfn);`",
+  with, for a `remote_snap`, "`%s upload completed.\nTo download, enter:\ndownload %s\n`" out
+  of band. `uploadfn` stays set after a completed upload, so a later `clc_upload` opens the
+  same file again. `Sys_Printf` goes to the server's console, not to a client's redirect.
+- **QW-18.4** `SCR_RSShot_f`: nothing "`if (CL_IsUploading())`" or "`if (cls.state <
+  ca_onserver)`"; else "`Remote screen shot requested.\n`". It reads the whole frame,
+  "`glReadPixels (glx, gly, glwidth, glheight, GL_RGB, GL_UNSIGNED_BYTE, newbuf );`", rows from
+  the bottom, and shrinks it in place to "`w = (vid.width < RSSHOT_WIDTH) ? glwidth :
+  RSSHOT_WIDTH;`" by "`h = (vid.height < RSSHOT_HEIGHT) ? glheight : RSSHOT_HEIGHT;`",
+  320 by 200: pixel `x, y` averages, in ints, the frame's from "`dx = x * fracw;`" to "`dex =
+  (x + 1) * fracw;`" and likewise in y, "`if (dex == dx) dex++; // at least one`", with
+  "`fracw = (float)glwidth / (float)w;`", and is stored "`*dest++ = r; *dest++ = b; *dest++ =
+  g;`", blue before green, over the buffer it is reading. Each pixel then becomes
+  "`MipColor(src[0], src[1], src[2])`", the first palette index of the least sum of squared
+  differences, so its blue is matched against the palette's green. The date,
+  "`ctime(&now)`" without its newline, the server's name, "`cls.servername`", and the
+  client's `name`, each cut at 79 bytes, are drawn right-aligned, "`w - strlen(st)*8`", their
+  tops at rows "`h - 1`", "`h - 11`" and "`h - 21`" of the bottom-up image, the top of the
+  picture: `SCR_DrawCharToSnap` writes each byte of the character's 8 by 8 cell of
+  `draw_chars`, whose 0 `Draw_Init` made 255, "`if (data[x]==0) data[x] = 255;`", going one
+  row of the picture back for each row of the character. The picture then goes to
+  `WritePCXfile (pcxname, newbuf, w, h, w, host_basepal, true)`, which uploads it, and
+  "`Wrote %s\n`" is printed with `pcxname`, an array never set, undefined; the simulation
+  prints it empty, "`Wrote \n`".
+- **QW-18.5** `WritePCXfile`: a 128-byte header, "`manufacturer = 0x0a; version = 5; encoding
+  = 1; bits_per_pixel = 8;`", `xmin` and `ymin` 0, "`xmax = ...(width-1)`", "`ymax =
+  ...(height-1)`", "`hres = ...width`", "`vres = ...height`", a zeroed 48-byte palette, "`color_planes
+  = 1`", "`bytes_per_line = ...width`", "`palette_type = ...2`" and zeroed filler; then the
+  rows from the last of the bottom-up buffer, "`data += rowbytes * (height - 1);`", each
+  byte as it is unless "`(*data & 0xc0) == 0xc0`", which is written after "`0xc1`"; then
+  "`0x0c; // palette ID byte`" and the 768 bytes of `host_basepal`. "`if (upload)
+  CL_StartUpload((void *)pcx, length);`".
+- **QW-18.6** `CL_StartUpload`: nothing "`if (cls.state < ca_onserver)`"; else an upload in
+  progress is replaced, "`Con_DPrintf("Upload starting of %d...\n", size);`", and
+  `CL_NextUpload`. `CL_NextUpload`, the `nextul` command, does nothing with no upload; else
+  writes on the reliable message `clc_upload`, "`MSG_WriteShort (&cls.netchan.message, r);`"
+  for the next at most 768 bytes, "`percent = upload_pos*100/size;`" after them with "`if
+  (!size) size = 1;`", and the bytes; "`Con_DPrintf ("UPLOAD: %6d: %d written\n", upload_pos
+  - r, r);`"; and once all are written "`Upload completed\n`" and no upload. `CL_IsUploading`
+  is "`if (upload_data) return true;`". `CL_StopUpload`, the `stopul` command, forgets the
+  upload; `CL_Disconnect` runs it.
+- **QW-18.7** The simulation's host is the server and its local clients in one process: the
+  date is the host's local time as `ctime` gives it, "`%a %b %e %H:%M:%S %Y`"; a local client's
+  `cls.servername` is `local`, the name Quake's `Host_Map_f` connects to, "`CL_EstablishConnection
+  ("local");`"; the frame `SCR_RSShot_f` reads is the next one drawn; and the operator's
+  commands run on the host's console unredirected, "`sv_redirected`" `RD_NONE`, so
+  `remote_snap` is false and the out-of-band prints are never sent.
+- **QW-18.8** `SV_NoSnap_f`, a client's `snap` reaching the server, which id's client never
+  forwards (QW-18.1): "`if (*host_client->uploadfn) { *host_client->uploadfn = 0;
+  SV_BroadcastPrintf (PRINT_HIGH, "%s refused remote screenshot\n", host_client->name); }`",
+  the upload's file left open; else nothing. `SV_DropClient` closes the client's `download`
+  and `upload` and clears `uploadfn`.

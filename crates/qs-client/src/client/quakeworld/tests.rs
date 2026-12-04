@@ -12,8 +12,8 @@
 
 use qc_builtins::math::anglemod;
 use qs_sim::protocol::quakeworld::{
-    CLC_DELTA, CLC_MOVE, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1,
-    PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
+    CLC_DELTA, CLC_MOVE, CLC_UPLOAD, PF_COMMAND, PF_DEAD, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM,
+    PF_VELOCITY1, PF_WEAPONFRAME, PROTOCOL_VERSION, STAT_ITEMS, SVC_BIGKICK, SVC_CHOKECOUNT,
     SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_INTERMISSION, SVC_MODELLIST, SVC_NAILS,
     SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
     SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
@@ -27,6 +27,7 @@ use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, 
 use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
+use crate::screen::ScreenSettings;
 use crate::view::Body;
 
 /// The map's `checksum2` the tests' clients play.
@@ -1266,4 +1267,134 @@ fn the_net_graph_sits_above_the_bar() {
         _ => 0xfe,
     };
     assert_eq!(bottom_right, expected, "{newest}");
+}
+
+/// Whether a packet the client sent since the last call carries `clc_upload` with `size`,
+/// `percent` and `data`.
+fn sent_upload(client: &mut Client, percent: u8, data: &[u8]) -> bool {
+    let mut chunk = vec![CLC_UPLOAD];
+    chunk.extend_from_slice(&u16::try_from(data.len()).unwrap().to_le_bytes());
+    chunk.push(percent);
+    chunk.extend_from_slice(data);
+    client
+        .take_sent_packets()
+        .iter()
+        .any(|packet| packet.windows(chunk.len()).any(|w| w == chunk.as_slice()))
+}
+
+/// The text the events print.
+fn printed(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Print(text) => Some(String::from_utf8(text.clone()).unwrap()),
+            _ => None,
+        })
+        .collect()
+}
+
+// spec QW-18.6: an upload goes 768 bytes at a time, each with the percent sent after it, the
+// next when the server stuffs `nextul`, and "Upload completed" once all went; none before
+// `ca_onserver`; `stopul` and a disconnect forget it
+// spec QW-18.4: no remote screenshot while one uploads or before `ca_onserver`
+#[test]
+fn an_upload_goes_a_chunk_at_a_time() {
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    assert!(!client.remote_screenshot_wanted(), "not on the server");
+    assert!(client.start_upload(vec![1; 10]).is_empty());
+    assert_eq!(qw(&client).upload, None);
+
+    let mut client = signed_on();
+    acknowledge_reliable(&mut client);
+    drop(client.take_sent_packets());
+    assert!(client.remote_screenshot_wanted());
+    let data: Vec<u8> = (0..1000_u32).map(|n| n.to_le_bytes()[0]).collect();
+    assert!(client.start_upload(data.clone()).is_empty(), "no developer");
+    assert!(!client.remote_screenshot_wanted(), "uploading");
+    idle(&mut client, 1);
+    assert!(sent_upload(&mut client, 76, &data[..768]));
+
+    acknowledge_reliable(&mut client);
+    drop(client.take_sent_packets());
+    let stuffed = Msg::default().byte(SVC_STUFFTEXT).string("nextul\n");
+    let events = read(&mut client, 0.0, stuffed).unwrap();
+    assert_eq!(printed(&events), ["Upload completed\n"]);
+    assert!(sent_upload(&mut client, 100, &data[768..]));
+    assert!(client.remote_screenshot_wanted());
+    let events = read(
+        &mut client,
+        0.0,
+        Msg::default().byte(SVC_STUFFTEXT).string("nextul\n"),
+    );
+    assert!(printed(&events.unwrap()).is_empty(), "nothing to send");
+
+    client.start_upload(data.clone());
+    read(
+        &mut client,
+        0.0,
+        Msg::default().byte(SVC_STUFFTEXT).string("STOPUL\n"),
+    )
+    .unwrap();
+    assert_eq!(qw(&client).upload, None);
+    client.start_upload(data.clone());
+    client.stop_upload();
+    assert_eq!(qw(&client).upload, None);
+    client.start_upload(data);
+    read(&mut client, 0.0, Msg::default().byte(SVC_DISCONNECT)).unwrap();
+    assert_eq!(qw(&client).upload, None);
+}
+
+// spec QW-18.6: `developer` prints the upload's start and each chunk; an empty upload is
+// completed at once, its percent of a size taken as 1
+#[test]
+fn a_developer_sees_each_chunk() {
+    let mut client = signed_on();
+    acknowledge_reliable(&mut client);
+    drop(client.take_sent_packets());
+    client.set_screen_settings(ScreenSettings {
+        developer: 1.0,
+        ..ScreenSettings::default()
+    });
+    let events = client.start_upload(vec![5; 800]);
+    assert_eq!(
+        printed(&events),
+        [
+            "Upload starting of 800...\n",
+            "UPLOAD:      0: 768 written\n"
+        ]
+    );
+    acknowledge_reliable(&mut client);
+    assert_eq!(
+        printed(&client.next_upload()),
+        ["UPLOAD:    768: 32 written\n", "Upload completed\n"]
+    );
+    acknowledge_reliable(&mut client);
+    drop(client.take_sent_packets());
+    let events = client.start_upload(Vec::new());
+    assert_eq!(
+        printed(&events),
+        [
+            "Upload starting of 0...\n",
+            "UPLOAD:      0: 0 written\n",
+            "Upload completed\n"
+        ]
+    );
+    idle(&mut client, 1);
+    assert!(sent_upload(&mut client, 0, &[]));
+}
+
+// spec QW-18.1: `cmd snap`, in any case, runs the client's own `snap` instead of forwarding
+// it, as `snap` does; other commands are named in any case too
+#[test]
+fn cmd_snap_runs_the_clients_snap() {
+    let mut client = signed_on();
+    let stuffed = |text: &str| Msg::default().byte(SVC_STUFFTEXT).string(text);
+    for text in ["cmd snap\n", "CMD Snap\n", "snap\n"] {
+        let events = read(&mut client, 0.0, stuffed(text)).unwrap();
+        assert!(events.contains(&Event::RemoteScreenshot), "{text}");
+        assert!(commands(&events).is_empty(), "{text}");
+    }
+    let events = read(&mut client, 0.0, stuffed("Cmd snapshot\n")).unwrap();
+    assert_eq!(commands(&events), ["snapshot"]);
+    assert!(!events.contains(&Event::RemoteScreenshot));
 }

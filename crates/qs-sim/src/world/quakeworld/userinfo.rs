@@ -593,6 +593,11 @@ impl World {
             if let Some(state) = client.quake_world_mut() {
                 state.connection.drop_at(realtime);
                 state.connection_started = realtime;
+                // QW-18.8: `fclose (drop->download)`, `fclose (drop->upload)`, `*drop->uploadfn
+                // = 0;`.
+                state.download = None;
+                state.upload = None;
+                state.uploadfn = None;
             }
         }
         self.sync_client_name(id);

@@ -253,6 +253,12 @@ pub(crate) struct QuakeWorldClient {
     pub(crate) spec_track: Option<ClientId>,
     /// `download`, `downloadsize` and `downloadcount`: the file being sent to it (QW-13.12).
     pub(crate) download: Option<Download>,
+    /// `uploadfn`, the file the operator's `snap` asked it to upload, `None` for none
+    /// (QW-18.2).
+    pub(crate) uploadfn: Option<String>,
+    /// `upload`, the file being written from its upload, by its path, `None` before the first
+    /// chunk (QW-18.3).
+    pub(crate) upload: Option<String>,
     /// `lockedtill`, `whensaid` and `whensaidhead`, its chat's flood check (QW-13.11).
     pub(crate) flood: Flood,
     /// `userid`, the server's count of connects when it connected (QW-13.5).
@@ -300,6 +306,8 @@ impl Default for QuakeWorldClient {
             lastcmd: MoveCmd::default(),
             spec_track: None,
             download: None,
+            uploadfn: None,
+            upload: None,
             flood: Flood::default(),
             userid: 0,
             connection_started: 0.0,

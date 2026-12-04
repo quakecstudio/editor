@@ -63,6 +63,7 @@ mod predict;
 mod send;
 #[cfg(test)]
 mod tests;
+mod upload;
 
 pub use self::send::QuakeWorldSettings;
 
@@ -484,6 +485,8 @@ pub struct QuakeWorld {
     completed_time: i32,
     /// What the scoreboard keeps between frames (QW-16.7).
     board: Board,
+    /// `upload_data` and `upload_pos`, the upload being sent, `None` for none (QW-18.6).
+    upload: Option<upload::Upload>,
 }
 
 impl QuakeWorld {
@@ -529,13 +532,14 @@ impl QuakeWorld {
             punch: 0.0,
             completed_time: 0,
             board: Board::default(),
+            upload: None,
         }
     }
 
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:
     /// the map's checksum, how far the signon is, the connection, its latency and clock
     /// (`cls`), the net timings, the move being made, the packets to send, what `pmove.c`'s
-    /// globals hold and the settings.
+    /// globals hold, the settings and the upload, `cl_parse.c`'s own.
     fn cleared(&mut self) -> Self {
         Self {
             stage: self.stage,
@@ -549,6 +553,7 @@ impl QuakeWorld {
             pmove: self.pmove,
             settings: self.settings,
             board: self.board.cleared(),
+            upload: self.upload.take(),
             ..Self::new(self.map_check)
         }
     }
@@ -758,6 +763,8 @@ impl Client {
                 // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
                     self.run_stuffed(&stuffed, events);
+                    // QW-18.6: `CL_Disconnect`'s `CL_StopUpload();`.
+                    self.stop_upload();
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
@@ -1635,9 +1642,9 @@ impl Client {
     }
 
     /// The client commands of text the server stuffed, `Cbuf_AddText` and `Cbuf_Execute`
-    /// (QW-14.2): each line's command run when it is one of the client's own (`cmd`, `skins`,
-    /// `fullserverinfo`, `changing`, `reconnect`, `bf`), else given to the host as Quake's
-    /// stuffed text is.
+    /// (QW-14.2): each line's command, named in any case, run when it is one of the client's
+    /// own (`cmd`, `skins`, `fullserverinfo`, `changing`, `reconnect`, and QW-18's `snap`,
+    /// `nextul` and `stopul`), else given to the host as Quake's stuffed text is.
     fn run_stuffed(&mut self, text: &[u8], events: &mut Vec<Event>) {
         let mut rest = text;
         while !rest.is_empty() {
@@ -1647,13 +1654,23 @@ impl Client {
             let Some(name) = words.argv.first() else {
                 continue;
             };
-            match name.as_slice() {
-                // `Cmd_ForwardToServer_f`: the rest of the line, after its first word.
-                b"cmd" => {
-                    if words.argv.len() > 1 {
-                        events.push(Event::ServerCommand(words.args.clone()));
+            // `Cmd_ExecuteString`: "`if (!Q_strcasecmp (cmd_argv[0],cmd->name))`".
+            match name.to_ascii_lowercase().as_slice() {
+                // `Cmd_ForwardToServer_f`: `cmd snap` runs the client's own `snap` (QW-18.1);
+                // else the rest of the line, after its first word.
+                b"cmd" => match words.argv.get(1) {
+                    Some(word) if word.eq_ignore_ascii_case(b"snap") => {
+                        events.push(Event::RemoteScreenshot);
                     }
+                    Some(_) => events.push(Event::ServerCommand(words.args.clone())),
+                    None => {}
+                },
+                b"snap" => events.push(Event::RemoteScreenshot),
+                b"nextul" => {
+                    let printed = self.next_upload();
+                    events.extend(printed);
                 }
+                b"stopul" => self.stop_upload(),
                 // `Skin_Skins_f`, then `Skin_NextDownload`: a client not yet active asks to
                 // begin (QW-14.5).
                 b"skins" => {

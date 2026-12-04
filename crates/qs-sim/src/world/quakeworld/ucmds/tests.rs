@@ -297,7 +297,7 @@ fn serverinfo_prints_the_serverinfo() {
     );
 }
 
-// spec QW-13.10: `snap` does nothing with no upload asked for
+// spec QW-18.8: `snap` does nothing with no upload asked for
 #[test]
 fn snap_does_nothing_without_an_upload() {
     let bytes = progs_bytes();

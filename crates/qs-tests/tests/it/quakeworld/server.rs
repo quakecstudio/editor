@@ -86,7 +86,7 @@ fn room_with_pushers() -> Vec<u8> {
 
 /// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
 /// checks (QW-13.8), and nothing else.
-fn checked_models() -> qs_sim::ModelFiles {
+pub(super) fn checked_models() -> qs_sim::ModelFiles {
     Rc::new(|name: &str| {
         ["progs/player.mdl", "progs/eyes.mdl"]
             .contains(&name)

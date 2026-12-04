@@ -32,6 +32,7 @@ use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
 use crate::load::{Acted, Describer, Loaded, Rand, map_mesh};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::RemoteShot;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::{Loopback, Seat};
 use crate::settings::{DrawingSettings, HostSettings};
@@ -113,6 +114,10 @@ impl Args {
                 started.elapsed().as_secs_f64(),
                 offscreen.as_ref(),
             );
+            // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
+            if world.remote_shot.is_asked() {
+                world.remote_screenshot(offscreen.as_mut());
+            }
             if world.game.wants_screenshot() {
                 match offscreen.as_mut().map(|drawer| world.draw(drawer)) {
                     Some(Ok(frame)) => world.game.screenshot_taken(&frame),
@@ -439,6 +444,8 @@ struct Headless {
     seats: Vec<Seat>,
     /// The texture mode in use and the setting's text it was read from (REND-13.16).
     surfaces: SurfaceSettings,
+    /// A `snap` waiting for the next frame drawn (QW-18.7).
+    remote_shot: RemoteShot,
 }
 
 impl Headless {
@@ -478,6 +485,7 @@ impl Headless {
             demos,
             seats: Vec::new(),
             surfaces: SurfaceSettings::new(look),
+            remote_shot: RemoteShot::Idle,
         };
         if let Some(drawer) = drawer {
             headless.give_renderer(drawer);
@@ -559,6 +567,16 @@ impl Headless {
                         self.client.start_pitch_drift();
                     }
                 }
+                // QW-18.1: the client's `snap`, `nextul` and `stopul`.
+                ClientCommand::RemoteScreenshot => self.remote_shot.ask(),
+                ClientCommand::NextUpload => {
+                    for event in self.client.next_upload() {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::StopUpload => self.client.stop_upload(),
                 ClientCommand::ToggleConsole
                 | ClientCommand::Clear
                 | ClientCommand::ToggleMenu
@@ -631,6 +649,31 @@ impl Headless {
     fn draw(&mut self, drawer: &mut Drawer) -> Result<Frame, Error> {
         let callback = self.callback(None);
         drawer.draw(callback, SIZE)
+    }
+
+    /// `SCR_RSShot_f` of the client's view drawn on `drawer`, as `screenshot` draws it (QW-18.4),
+    /// what it prints given to the game's console.
+    fn remote_screenshot(&mut self, drawer: Option<&mut Drawer>) {
+        let name = self
+            .game
+            .world()
+            .local_userinfo_value(qs_sim::ClientId::FIRST, b"name");
+        let callback = self.callback(None);
+        let events = self
+            .remote_shot
+            .take(&mut self.client, &self.play, &name, || {
+                drawer.and_then(|drawer| {
+                    drawer
+                        .draw(callback, SIZE)
+                        .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
+                        .ok()
+                })
+            });
+        for event in events {
+            if let Event::Print(text) = event {
+                self.game.console_line(&String::from_utf8_lossy(&text));
+            }
+        }
     }
 
     /// The paint callback of the client's view, from `eye` at its yaw when one is given, as
@@ -732,6 +775,8 @@ impl Headless {
         match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // QW-18.1: the server's `cmd snap`.
+                self.remote_shot.ask_for(&events);
                 // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
                 if events
                     .iter()

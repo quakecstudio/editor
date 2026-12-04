@@ -613,6 +613,10 @@ pub enum Event {
     /// A string command the client sends its server, `clc_stringcmd` (QW-14.2): QuakeWorld's
     /// signon answers and the `cmd` of stuffed text.
     ServerCommand(Vec<u8>),
+    /// QuakeWorld's `snap` in stuffed text, which the server's `snap` stuffs as `cmd snap`:
+    /// the host takes a picture of the screen for `SCR_RSShot_f` when
+    /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
+    RemoteScreenshot,
 }
 
 /// The eye's offsets, which V_RenderView zeroes in multiplayer (VIEW-6.1).

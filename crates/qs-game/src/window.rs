@@ -43,6 +43,7 @@ use crate::keys::{
 };
 use crate::load::{Acted, Describer, Loaded, Rand, Startup, map_mesh};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
 use crate::seats::{Loopback, Seat};
 use crate::settings::HostSettings;
@@ -251,6 +252,7 @@ impl Viewer {
             closed: false,
             shown: None,
             drawer,
+            remote_shot: RemoteShot::Idle,
             args,
             map,
             mesh,
@@ -477,6 +479,8 @@ impl Viewer {
                     self.load_models();
                 }
                 self.print_events(&events);
+                // QW-18.1: the server's `cmd snap`.
+                self.remote_shot.ask_for(&events);
                 self.audio.handle(&events, &mut self.rand);
             }
             Err(error) => tracing::warn!(%error, "client"),
@@ -590,6 +594,30 @@ impl Viewer {
             .draws
             .len()
             .saturating_add(callback.sprites.draws.len());
+        if self.remote_shot.is_asked() {
+            // QW-18.4, QW-18.7: `snap` reads this frame, drawn again offscreen as `screenshot`
+            // draws it.
+            let size = pixel_size(ui, rect);
+            let shell = self.shell;
+            let drawer = self.drawer.as_mut();
+            let shown = callback.clone();
+            let name = self
+                .game
+                .world()
+                .local_userinfo_value(qs_sim::ClientId::FIRST, b"name");
+            let events = self
+                .remote_shot
+                .take(&mut self.client, &self.play, &name, || {
+                    let drawn = drawer.map(|drawer| match shell {
+                        Shell::Window => drawer.draw(shown, size),
+                        Shell::Panel => drawer.draw(GameCallback(shown), size),
+                    })?;
+                    drawn
+                        .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
+                        .ok()
+                });
+            self.print_events(&events);
+        }
         if self.game.wants_screenshot() {
             // BRIDGE-4.9: the frame drawn again offscreen at the window's size, from the same
             // callback, on the window's device.
@@ -1318,6 +1346,20 @@ impl Viewer {
                     self.input.set_impulse(n);
                     self.dest
                 }
+                // QW-18.1: the client's `snap`, `nextul` and `stopul`.
+                ClientCommand::RemoteScreenshot => {
+                    self.remote_shot.ask();
+                    self.dest
+                }
+                ClientCommand::NextUpload => {
+                    let events = self.client.next_upload();
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::StopUpload => {
+                    self.client.stop_upload();
+                    self.dest
+                }
                 ClientCommand::Record(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::StartDemos(_)
@@ -1432,6 +1474,7 @@ impl Viewer {
             bsp: &self.bsp,
             bindings: &self.bindings,
             shell: self.shell,
+            drawer: self.drawer.as_mut(),
         };
         let mut left = Vec::new();
         self.seats.retain_mut(
@@ -1538,8 +1581,10 @@ struct Viewer {
     describer: Describer,
     rand: Rand,
     fly: bool,
-    /// Draws `screenshot`'s frames on the window's device.
+    /// Draws `screenshot`'s frames, and `snap`'s (QW-18.4), on the window's device.
     drawer: Option<Drawer>,
+    /// A `snap` waiting for the next frame drawn (QW-18.7).
+    remote_shot: RemoteShot,
     /// Whether the window holds the mouse.
     pointer: Pointer,
     /// The placement applied last frame, whose result is logged this one.

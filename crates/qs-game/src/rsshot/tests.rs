@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "test code: a failed unwrap is a failed test"
+)]
+
+use std::path::PathBuf;
+
+use qs_client::{Client, Event, MissionPacks};
+use qs_render::{Palette, Pics, Play};
+use qs_sim::SnapFiles;
+
+use super::{DiskSnaps, RemoteShot};
+
+/// A directory removed when the test ends.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("quakec-rsshot-{name}-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&dir));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+// spec QW-18.2: `Sys_mkdir` leaves a directory already there, and `Sys_FileTime` finds a file
+// that opens; spec QW-18.3: `fopen (..., "wb")` empties the file, each chunk is added to its end,
+// and a file in no directory cannot be created
+#[test]
+fn snaps_are_written_on_the_disk() {
+    let dir = Dir::new("disk");
+    let snap = dir.path("snap");
+    DiskSnaps.make_dir(&snap);
+    DiskSnaps.make_dir(&snap);
+    let file = dir.path("snap/1-00.pcx");
+    assert!(!DiskSnaps.exists(&file));
+    assert!(DiskSnaps.create(&file));
+    assert!(DiskSnaps.exists(&file));
+    DiskSnaps.append(&file, b"ab");
+    DiskSnaps.append(&file, b"c");
+    assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+    assert!(DiskSnaps.create(&file));
+    assert_eq!(std::fs::read(&file).unwrap(), b"");
+    let nowhere = dir.path("missing/1-00.pcx");
+    assert!(!DiskSnaps.create(&nowhere));
+    DiskSnaps.append(&nowhere, b"x");
+    assert!(!DiskSnaps.exists(&nowhere));
+}
+
+// spec QW-18.4: `snap` takes nothing when the client may not answer, here a Quake client,
+// which has no `ca_onserver`; the request is spent either way
+// spec QW-18.7: a `snap` waits for the next frame drawn
+#[test]
+fn a_snap_waits_for_a_client_that_can_answer() {
+    let mut client = Client::new(MissionPacks::Standard);
+    let play = Play::new(Palette::read(&[0; 768]).unwrap(), Pics::new(), b"");
+    let mut shot = RemoteShot::Idle;
+    let mut drawn = false;
+    assert!(
+        shot.take(&mut client, &play, b"player", || {
+            drawn = true;
+            None
+        })
+        .is_empty()
+    );
+    shot.ask_for(&[Event::Print(b"x".to_vec())]);
+    assert!(!shot.is_asked());
+    shot.ask_for(&[Event::RemoteScreenshot]);
+    assert!(shot.is_asked());
+    assert!(
+        shot.take(&mut client, &play, b"player", || {
+            drawn = true;
+            None
+        })
+        .is_empty()
+    );
+    assert!(!drawn, "no frame read");
+    assert_eq!(shot, RemoteShot::Idle);
+}

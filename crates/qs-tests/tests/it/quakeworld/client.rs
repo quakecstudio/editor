@@ -9,15 +9,19 @@
     reason = "test code: a field of the wrong type is a failed test"
 )]
 
+use std::rc::Rc;
+
 use qs_bsp::{Bsp, BspLoader};
 use qs_client::{
     Client, Event, MissionPacks, ModelInfo, Models, QuakeWorldSettings, Random, Stage,
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::quakeworld_client::Collision;
-use qs_sim::{ClientId, QcValue, UserCmd, World};
+use qs_sim::{ClientId, LoadOptions, MemorySnaps, QcValue, Snaps, UserCmd, World};
 
-use super::server::{TIC, compiled, quake_world, read, settled, source, two_players};
+use super::server::{
+    TIC, checked_models, compiled, quake_world, read, settled, source, two_players,
+};
 use crate::play_from_here::map;
 
 /// Models that are all there, each a brush model: the test reads no install.
@@ -294,4 +298,61 @@ fn the_prediction_stops_at_a_wall_entity() {
         (view - server[0]).abs() < 0.125,
         "{view} against {server:?}"
     );
+}
+
+// spec QW-18.2: the operator's `snap` stuffs the client `cmd snap`, which runs the client's own
+// `snap`; spec QW-18.6: the client's upload goes a chunk a packet as the server asks for each
+// spec QW-18.3: the server writes each chunk to the file it named, and says when it is done
+#[test]
+fn a_snap_is_uploaded_to_the_servers_file() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "",
+        "void() info_player_start = {};\n\
+         void() PutClientInServer = { setorigin(self, '-200 0 24'); };",
+    ));
+    let progs = read(&bytes);
+    let files = Rc::new(MemorySnaps::default());
+    let options = LoadOptions {
+        snaps: Snaps::new(files.clone()),
+        ..LoadOptions::default()
+    };
+    let mut world = World::load(&progs, "room", &bsp, checked_models(), options).unwrap();
+    world.settle(&progs).unwrap();
+    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    for _ in 0..200 {
+        frame(&mut world, &progs, id, &mut client);
+    }
+    assert!(client.remote_screenshot_wanted());
+    drop(world.take_console_output());
+    world.console("snapall\n");
+    world.execute_console(&progs);
+    let asked = String::from_utf8(world.take_console_output().concat()).unwrap();
+    let uid = asked
+        .strip_prefix("Requesting snap from user ")
+        .and_then(|rest| rest.strip_suffix("..."))
+        .unwrap();
+    let mut snapped = false;
+    for _ in 0..50 {
+        snapped |= frame(&mut world, &progs, id, &mut client).contains(&Event::RemoteScreenshot);
+    }
+    assert!(snapped, "the client was asked");
+    let pcx: Vec<u8> = (0..2000_u32).map(|n| n.to_le_bytes()[0]).collect();
+    drop(client.start_upload(pcx.clone()));
+    let mut printed = Vec::new();
+    for _ in 0..200 {
+        frame(&mut world, &progs, id, &mut client);
+        printed.extend(world.take_console_output());
+    }
+    let path = format!("qw/snap/{uid}-00.pcx");
+    assert_eq!(files.file(&path).unwrap(), pcx);
+    let printed: Vec<String> = printed
+        .into_iter()
+        .map(|line| String::from_utf8(line).unwrap())
+        .collect();
+    let receiving = format!("Receiving {path} from {uid}...");
+    let completed = format!("{path} upload completed.");
+    assert_eq!(printed, [receiving, completed]);
+    assert!(client.remote_screenshot_wanted(), "the upload is done");
 }

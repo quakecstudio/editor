@@ -26,7 +26,7 @@ use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
-    CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD, SVC_STUFFTEXT,
+    CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
 };
 use crate::settings::Setting;
 
@@ -41,9 +41,12 @@ const STOPUL_BYTES: usize = 8;
 pub(crate) mod move_message;
 pub(crate) mod operator;
 pub(crate) mod run_cmd;
+mod snap;
 #[cfg(test)]
 mod tests;
 mod ucmds;
+
+pub use self::snap::{MemorySnaps, SnapFiles, Snaps};
 mod userinfo;
 
 /// Whether a signon command goes on past the checks it shares with the others (QW-13.8).
@@ -586,28 +589,6 @@ impl World {
         self.drop_quakeworld(progs, id)
     }
 
-    /// `SV_NextUpload` (QW-13.10) with no upload asked for, `if (!*host_client->uploadfn)`,
-    /// which only the server console's `snap` asks and the simulation has none:
-    /// `"Upload denied\n"`, `stopul` stuffed, and the rest of the upload passed over.
-    fn next_upload(
-        &mut self,
-        progs: &Progs<'_>,
-        id: ClientId,
-        reader: &mut ClientReader<'_>,
-    ) -> Result<(), WorldError> {
-        self.signon_reply(progs, |call| {
-            call.client_print(id, PRINT_HIGH, b"Upload denied\n")?;
-            let msg = Msg::of(SVC_STUFFTEXT).string(b"stopul");
-            call.reliable_block(id, STOPUL_BYTES, msg.bytes())
-        })?;
-        // "suck out rest of packet": `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount
-        // += size;`
-        let size = reader.short();
-        let _percent = reader.byte();
-        reader.skip(usize::try_from(size).unwrap_or(0));
-        Ok(())
-    }
-
     /// `SV_ExecuteUserCommand` (QW-13.2, QW-8.4): the command of `ucmds` the first word
     /// names, with what it prints gathered and sent to the client after it; any other is
     /// "Bad user command".
@@ -640,9 +621,7 @@ impl World {
             b"download" => self.download_command(progs, id, &words.argv)?,
             b"nextdl" => self.next_download_command(progs, id)?,
             b"ptrack" => self.ptrack_command(progs, id, &words.argv)?,
-            // QW-13.10: `SV_NoSnap_f` acts on an upload the server console's `snap` asked
-            // for, `if (*host_client->uploadfn)`, which the simulation has no console to ask.
-            b"snap" => {}
+            b"snap" => self.no_snap_command(progs, id)?,
             _ => {
                 let mut print = b"Bad user command: ".to_vec();
                 print.extend_from_slice(first);

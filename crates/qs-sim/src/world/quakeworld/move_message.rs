@@ -342,6 +342,13 @@ impl<'a> ClientReader<'a> {
         self.count = self.count.saturating_add(size);
     }
 
+    /// `net_message.data + msg_readcount`: the next `size` bytes, as many as there are, not
+    /// read.
+    pub(crate) fn ahead(&self, size: usize) -> &'a [u8] {
+        let end = self.count.saturating_add(size).min(self.data.len());
+        self.data.get(self.count..end).unwrap_or_default()
+    }
+
     /// The bytes read from `start` to the count.
     fn read_since(&self, start: usize) -> &'a [u8] {
         self.data.get(start..self.count).unwrap_or_default()

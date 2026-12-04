@@ -3796,6 +3796,7 @@ dependencies = [
 name = "qs-game"
 version = "2026.11.5"
 dependencies = [
+ "chrono",
  "clap",
  "cpal",
  "eframe",

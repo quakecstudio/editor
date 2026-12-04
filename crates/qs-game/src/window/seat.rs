@@ -7,17 +7,19 @@
 
 use eframe::egui;
 use qs_client::{Console, Event, KeyDest, Models, Random, Scores};
-use qs_render::{MapMesh, Play};
+use qs_render::{GameCallback, MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
 use qs_sim::keys::Bindings;
 
-use super::{Click, Pointer, Shell, layer_size};
+use super::{Click, Pointer, Shell, layer_size, pixel_size};
 use crate::AXES;
 use crate::contents::contents_at;
 use crate::game::Game;
 use crate::keys::{keynum, modifier_keys, mouse_key, runs_binding, wheel_key};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::RemoteShot;
+use crate::screenshot::Drawer;
 use crate::seats::Seat;
 use crate::settings::HostSettings;
 
@@ -42,6 +44,8 @@ pub(super) struct Shared<'a> {
     pub(super) bsp: &'a MapBsp,
     pub(super) bindings: &'a Bindings,
     pub(super) shell: Shell,
+    /// Draws a `snap`'s frame offscreen on the window's device (QW-18.4).
+    pub(super) drawer: Option<&'a mut Drawer>,
 }
 
 /// A local player after the first, and its window.
@@ -59,6 +63,8 @@ pub(super) struct SeatView {
     console: Console,
     /// Where its eye was last frame, for the contents shift (VIEW-4.3).
     eye: [f32; 3],
+    /// A `snap` waiting for its next frame drawn (QW-18.7).
+    remote_shot: RemoteShot,
 }
 
 impl SeatView {
@@ -73,6 +79,7 @@ impl SeatView {
             modifiers: egui::Modifiers::NONE,
             console: Console::with_text_size(text_size),
             eye: [0.0; AXES],
+            remote_shot: RemoteShot::Idle,
         }
     }
 
@@ -99,11 +106,9 @@ impl SeatView {
     ) {
         match self.seat.read(game.world_mut(), times, readers) {
             Ok(events) => {
-                for event in events {
-                    if let Event::Print(text) = event {
-                        self.console.print(&text, realtime);
-                    }
-                }
+                // QW-18.1: the server's `cmd snap`.
+                self.remote_shot.ask_for(&events);
+                self.print(&events, realtime);
             }
             Err(error) => tracing::warn!(%error, player = self.seat.player().number, "client"),
         }
@@ -135,7 +140,7 @@ impl SeatView {
                 Click::None
             };
             self.hold_pointer(ui, click);
-            self.bind_keys(ui, shared);
+            self.bind_keys(ui, shared, realtime);
             self.steer(shared.game, seconds);
             self.draw(ui, rect, shared, realtime);
             SeatWindow::Open
@@ -182,7 +187,7 @@ impl SeatView {
     /// game: each key going down runs its binding, each going up its `+` binding's `-`
     /// command, as this player's console line (NET-7.12); the buttons and the impulse it holds
     /// are this player's.
-    fn bind_keys(&mut self, ui: &egui::Ui, shared: &mut Shared<'_>) {
+    fn bind_keys(&mut self, ui: &egui::Ui, shared: &mut Shared<'_>, realtime: f64) {
         let (events, modifiers) = ui.input(|input| (input.events.clone(), input.modifiers));
         let mut keys: Vec<(u8, bool)> = Vec::new();
         let before = modifier_keys(self.modifiers);
@@ -241,15 +246,31 @@ impl SeatView {
         // NET-7.12: what its console met, these keys' lines and what a `wait` left of them.
         let loopback = self.seat.player().loopback;
         for command in shared.game.take_client_commands_of(loopback) {
-            self.client_command(shared.game, &command);
+            self.client_command(shared.game, &command, realtime);
+        }
+    }
+
+    /// What the client printed, on its notify lines at `realtime`.
+    fn print(&mut self, events: &[Event], realtime: f64) {
+        for event in events {
+            if let Event::Print(text) = event {
+                self.console.print(text, realtime);
+            }
         }
     }
 
     /// A client's command its line met: the buttons and the impulse are this player's
     /// (INPUT-2.1); the console's, the menus', the bindings' and the demos' are the first
     /// player's, whose window has them.
-    fn client_command(&mut self, game: &Game, command: &ClientCommand) {
+    fn client_command(&mut self, game: &Game, command: &ClientCommand, realtime: f64) {
         match command {
+            // QW-18.1: the client's `snap`, `nextul` and `stopul`, this player's.
+            ClientCommand::RemoteScreenshot => self.remote_shot.ask(),
+            ClientCommand::NextUpload => {
+                let events = self.seat.client_mut().next_upload();
+                self.print(&events, realtime);
+            }
+            ClientCommand::StopUpload => self.seat.client_mut().stop_upload(),
             ClientCommand::Impulse(n) => self.input.set_impulse(*n),
             // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands, this player's.
             ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),
@@ -343,6 +364,29 @@ impl SeatView {
         let callback = shared
             .play
             .frame(&scene, &hud, shared.bsp.bsp(), shared.mesh, aspect);
+        if self.remote_shot.is_asked() {
+            // QW-18.4, QW-18.7: `snap` reads this frame, drawn again offscreen, with this
+            // window's 2D layer.
+            let size = pixel_size(ui, rect);
+            let shell = shared.shell;
+            let drawer = shared.drawer.as_deref_mut();
+            let shown = callback.clone();
+            let name = shared
+                .game
+                .world()
+                .local_userinfo_value(self.seat.player().loopback.id(), b"name");
+            let client = self.seat.client_mut();
+            let events = self.remote_shot.take(client, shared.play, &name, || {
+                let drawn = drawer.map(|drawer| match shell {
+                    Shell::Window => drawer.draw(shown, size),
+                    Shell::Panel => drawer.draw(GameCallback(shown), size),
+                })?;
+                drawn
+                    .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
+                    .ok()
+            });
+            self.print(&events, realtime);
+        }
         shared.play.screen = first_screen;
         ui.painter().add(shared.shell.paint(rect, callback));
     }

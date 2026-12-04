@@ -60,7 +60,7 @@ pub use offscreen::{Offscreen, OffscreenError, Pixels};
 pub use particles::ParticleVertex;
 pub use pick::Hit;
 pub use picture::PictureFormat;
-pub use play::{FogState, Pics, Play, PlayError};
+pub use play::{FogState, Pics, Play, PlayError, ReadPixels, Stamps};
 pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 pub use styles::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};
