@@ -251,6 +251,10 @@ impl SeatView {
     fn client_command(&mut self, game: &Game, command: &ClientCommand) {
         match command {
             ClientCommand::Impulse(n) => self.input.set_impulse(*n),
+            // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands, this player's.
+            ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),
+            ClientCommand::BonusFlash => self.seat.client_mut().bonus_flash(),
+            ClientCommand::ColorShift(words) => self.seat.client_mut().color_shift(words),
             ClientCommand::Press(button, key) => {
                 let _printed = self.input.press(*button, *key);
             }
@@ -307,14 +311,12 @@ impl SeatView {
     /// Its client's view in `rect`, with its status bar and its notify lines at `realtime`.
     fn draw(&mut self, ui: &egui::Ui, rect: egui::Rect, shared: &mut Shared<'_>, realtime: f64) {
         let aspect = rect.width() / rect.height().max(1.0);
-        let world = shared.game.world();
+        let read = HostSettings::read(|name| shared.game.world().setting(name), shared.mesh.look);
         let client = self.seat.client_mut();
-        let read = HostSettings::read(
-            |name| world.setting(name),
-            *client.view_settings(),
-            shared.mesh.look,
-        );
-        client.set_view_settings(read.view);
+        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
+        for (name, value) in client.set_view_settings(read.view) {
+            shared.game.set_setting(name, value);
+        }
         client.set_teamplay(read.teamplay);
         // `V_SetContentsColor`: the leaf the eye was in last frame tints this one (VIEW-4.3).
         client.set_contents(contents_at(shared.bsp.bsp(), self.eye));

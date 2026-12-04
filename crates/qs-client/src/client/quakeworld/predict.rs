@@ -256,6 +256,7 @@ impl Client {
     pub(super) fn predict_move(&mut self) -> Result<(), ParseError> {
         let life = self.life();
         let (paused, intermission) = (self.paused, self.intermission);
+        let viewangles = self.viewangles;
         let Some(qw) = self.quake_world.as_deref_mut() else {
             return Ok(());
         };
@@ -272,6 +273,8 @@ impl Client {
         {
             return Ok(());
         }
+        // "`VectorCopy (cl.viewangles, cl.simangles);`"
+        qw.simangles = viewangles;
         let incoming = qw.netchan.incoming();
         let playernum = qw.playernum;
         let state_of = |qw: &QuakeWorld, sequence: u32| {

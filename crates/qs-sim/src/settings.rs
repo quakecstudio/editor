@@ -108,9 +108,11 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 
 /// The client's settings the preview host reads, with id's defaults (CON-7.1):
 /// `WinQuake/cl_input.c` (the speeds), `cl_main.c` (the mouse and look settings),
-/// `gl_screen.c` (`viewsize`), `view.c` (`gamma`) and `snd_dma.c` (the volumes). One
-/// table, as id's one executable has one, so the console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
+/// `gl_screen.c` (`viewsize`, `fov`), `view.c` (the view's, VIEW-6.2, but those of
+/// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
+/// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
+/// console and the progs' `cvar` reach them.
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 46] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -127,7 +129,30 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("m_forward", "1"),
     ("m_side", "0.8"),
     ("viewsize", "100"),
+    ("fov", "90"),
     ("gamma", "1"),
+    ("lcd_x", "0"),
+    ("cl_rollspeed", "200"),
+    ("cl_rollangle", "2.0"),
+    ("cl_bob", "0.02"),
+    ("cl_bobcycle", "0.6"),
+    ("cl_bobup", "0.5"),
+    ("v_kicktime", "0.5"),
+    ("v_kickroll", "0.6"),
+    ("v_kickpitch", "0.6"),
+    ("v_iyaw_cycle", "2"),
+    ("v_iroll_cycle", "0.5"),
+    ("v_ipitch_cycle", "1"),
+    ("v_iyaw_level", "0.3"),
+    ("v_iroll_level", "0.1"),
+    ("v_ipitch_level", "0.3"),
+    ("v_idlescale", "0"),
+    ("crosshair", "0"),
+    ("cl_crossx", "0"),
+    ("cl_crossy", "0"),
+    ("gl_cshiftpercent", "100"),
+    ("v_centermove", "0.15"),
+    ("v_centerspeed", "500"),
     ("bgmvolume", "1"),
     ("volume", "0.7"),
     // CON-7.6: Ironwail's `r_lerplightstyles` and `gl_zfix`, "`1`" (`Quake/gl_rmain.c`), and
@@ -140,11 +165,21 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("scr_usekfont", "0"),
 ];
 
-/// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15), with
-/// the default each is declared with: `QW/client/cl_pred.c` (`cl_nopred`, `pushlatency`),
-/// `cl_main.c` (`cl_maxfps`, `cl_predict_players`, `cl_predict_players2`,
-/// `cl_solid_players`) and `cl_input.c` (`cl_nodelta`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 7] = [
+/// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
+/// offsets, with id's defaults.
+pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
+    ("lcd_yaw", "0"),
+    ("scr_ofsx", "0"),
+    ("scr_ofsy", "0"),
+    ("scr_ofsz", "0"),
+];
+
+/// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
+/// VIEW-5.5, VIEW-6.3), with the default each is declared with: `QW/client/cl_pred.c`
+/// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
+/// `cl_predict_players2`, `cl_solid_players`), `cl_input.c` (`cl_nodelta`) and `view.c`
+/// (`crosshaircolor`, `v_contentblend`).
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 9] = [
     ("cl_nopred", "0"),
     ("pushlatency", "-999"),
     ("cl_maxfps", "0"),
@@ -152,12 +187,14 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 7] = [
     ("cl_predict_players2", "1"),
     ("cl_solid_players", "1"),
     ("cl_nodelta", "0"),
+    ("crosshaircolor", "79"),
+    ("v_contentblend", "1"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 18] = [
+pub(crate) const ARCHIVED: [&str; 19] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -170,6 +207,7 @@ pub(crate) const ARCHIVED: [&str; 18] = [
     "cl_forwardspeed",
     "cl_backspeed",
     "gamma",
+    "crosshair",
     "viewsize",
     "bgmvolume",
     "volume",
@@ -179,6 +217,11 @@ pub(crate) const ARCHIVED: [&str; 18] = [
     // QuakeWorld's `cl_maxfps`, `{"cl_maxfps", "0", true}` (`QW/client/cl_main.c`).
     "cl_maxfps",
 ];
+
+/// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s
+/// `{"crosshaircolor", "79", true}`, `{"cl_crossx", "0", true}` and `{"cl_crossy", "0",
+/// true}`, which Quake's does not archive.
+pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 3] = ["crosshaircolor", "cl_crossx", "cl_crossy"];
 
 /// A setting the server's own code reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

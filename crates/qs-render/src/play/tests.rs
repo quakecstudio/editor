@@ -141,7 +141,8 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
     let (_, ranking) = pics.get("gfx/ranking.lmp").unwrap();
     assert_eq!((ranking.width, ranking.height), (100, 20));
     assert_eq!(pics.get("missing"), None);
-    assert_eq!(pics.images().len(), 6);
+    // The wad's pictures, the lmp files and QuakeWorld's crosshair image.
+    assert_eq!(pics.images().len(), 7);
     // A replaced picture keeps its index.
     let mut pics = pics;
     pics.add(
@@ -153,7 +154,8 @@ fn pictures_come_from_the_wad_and_the_lmp_files() {
         },
     );
     assert_eq!(pics.get("sbar").unwrap().0, 0);
-    assert_eq!(pics.images().len(), 6);
+    // The wad's pictures, the lmp files and QuakeWorld's crosshair image.
+    assert_eq!(pics.images().len(), 7);
     let mut bad = Pics::new();
     assert!(matches!(
         bad.add_wad(b"WAD3", &palette()),

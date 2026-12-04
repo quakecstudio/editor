@@ -22,10 +22,6 @@ use crate::settings::Setting;
 
 /// The air speed an airborne player may add toward, `wishspd > 30` (PHYS-9.4).
 const AIR_SPEED: f32 = 30.0;
-/// `cl_rollangle` (PHYS-9.1).
-const ROLL_ANGLE: f32 = 2.0;
-/// `cl_rollspeed` (PHYS-9.1).
-const ROLL_SPEED: f32 = 200.0;
 /// `STEPSIZE` in `SV_WalkMove` (PHYS-8.3).
 const STEPSIZE: f32 = 18.0;
 /// `FL_WATERJUMP` (PHYS-8.2).
@@ -101,16 +97,17 @@ fn length(v: [f32; 3]) -> f32 {
     double_to_float(f64::from(dot(v, v)).sqrt())
 }
 
-/// `V_CalcRoll`: the roll a sideways velocity leans the view by.
-fn calc_roll(angles: [f32; 3], velocity: [f32; 3]) -> f32 {
+/// `V_CalcRoll`: the lean of a sideways `velocity` across `angles`, up to `rollangle` at
+/// `rollspeed`, toward the side moved (PHYS-9.1).
+fn calc_roll(angles: [f32; 3], velocity: [f32; 3], (rollangle, rollspeed): (f32, f32)) -> f32 {
     let (_, right, _) = angle_vectors(angles);
     let side = dot(velocity, right);
     let sign = if side < 0.0 { -1.0 } else { 1.0 };
     let side = side.abs();
-    let lean = if side < ROLL_SPEED {
-        side * ROLL_ANGLE / ROLL_SPEED
+    let lean = if side < rollspeed {
+        side * rollangle / rollspeed
     } else {
-        ROLL_ANGLE
+        rollangle
     };
     lean * sign
 }
@@ -130,6 +127,16 @@ enum Ground {
 }
 
 impl SimCall<'_, '_, '_> {
+    /// `V_CalcRoll`, which either game's server runs (PHYS-9.1, QW-11.2), with the settings
+    /// `cl_rollangle` and `cl_rollspeed` as they are.
+    pub(crate) fn calc_roll(&self, angles: [f32; 3], velocity: [f32; 3]) -> f32 {
+        let roll = (
+            self.setting(Setting::RollAngle),
+            self.setting(Setting::RollSpeed),
+        );
+        calc_roll(angles, velocity, roll)
+    }
+
     /// `SV_ReadClientMove`: the command as it arrives, its angles through `MSG_WriteAngle`
     /// and its moves through `MSG_WriteShort`, then `v_angle`, the buttons and the impulse
     /// (PHYS-9.6).
@@ -175,7 +182,7 @@ impl SimCall<'_, '_, '_> {
         }
         let v_angle = add(self.vector(ent, "v_angle"), self.vector(ent, "punchangle"));
         let mut angles = self.vector(ent, "angles");
-        angles[2] = calc_roll(angles, self.vector(ent, "velocity")) * 4.0;
+        angles[2] = self.calc_roll(angles, self.vector(ent, "velocity")) * 4.0;
         if self.float(ent, "fixangle") == 0.0 {
             angles[0] = -v_angle[0] / 3.0;
             angles[1] = v_angle[1];
@@ -671,10 +678,14 @@ mod tests {
     // its sign kept
     #[test]
     fn the_roll_leans_with_the_sideways_speed() {
-        assert_eq!(calc_roll([0.0; 3], [0.0, -100.0, 0.0]), 1.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, 100.0, 0.0]), -1.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -200.0, 0.0]), 2.0);
-        assert_eq!(calc_roll([0.0; 3], [0.0, -900.0, 0.0]), 2.0);
-        assert_eq!(calc_roll([0.0; 3], [500.0, 0.0, 0.0]), 0.0);
+        let roll = (2.0, 200.0);
+        assert_eq!(calc_roll([0.0; 3], [0.0, -100.0, 0.0], roll), 1.0);
+        assert_eq!(calc_roll([0.0; 3], [0.0, 100.0, 0.0], roll), -1.0);
+        assert_eq!(calc_roll([0.0; 3], [0.0, -200.0, 0.0], roll), 2.0);
+        assert_eq!(calc_roll([0.0; 3], [0.0, -900.0, 0.0], roll), 2.0);
+        assert_eq!(calc_roll([0.0; 3], [500.0, 0.0, 0.0], roll), 0.0);
+        // `cl_rollangle` and `cl_rollspeed` as they are set: 4 degrees at 100.
+        assert_eq!(calc_roll([0.0; 3], [0.0, -50.0, 0.0], (4.0, 100.0)), 2.0);
+        assert_eq!(calc_roll([0.0; 3], [0.0, -150.0, 0.0], (4.0, 100.0)), 4.0);
     }
 }

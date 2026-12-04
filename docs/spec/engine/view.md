@@ -16,8 +16,9 @@ implemented by the preview host's client (P3-26, #240).
 `cl.time` is the client's clock, `frametime` is `host_frametime`, and `cl.viewangles` are the
 player's input angles in degrees (`PITCH` 0, `YAW` 1, `ROLL` 2). The view entity is
 `cl_entities[cl.viewentity]`, the player's own entity as the server last sent it; the weapon is
-`cl.viewent`. A setting named below is a cvar read by name; the value given is its default,
-which the preview host uses unless a scenario sets it (DIFF-2.4).
+`cl.viewent`. A setting named below is a cvar read by name each frame (VIEW-6.2); the value
+given is its default. QuakeWorld's view (`QW/client/view.c` at the same commit), where it
+differs, is VIEW-5; the screen's part, `SCR_CalcRefdef` and the crosshair, is VIEW-6.
 
 ## VIEW-1 Roll and bob
 
@@ -73,6 +74,9 @@ data (CLIENT-3), when the player runs forward without looking up or down.
   Else `move = frametime * pitchvel`, `pitchvel += frametime * v_centerspeed`, and the pitch
   moves toward `idealpitch` by `move`, by `|delta|` with `pitchvel = 0` when `move` would
   overshoot.
+- **VIEW-2.4** `CL_ClearState`'s `memset (&cl, 0, sizeof(cl))` leaves `cl.nodrift` false, so a
+  new client drifts from its first frame, before any `centerview`; only `V_StopPitchDrift`
+  (looking with the keys or the mouse) sets it.
 
 ### Constants
 
@@ -191,6 +195,14 @@ The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONT
   the int.
 - **VIEW-4.7** The gamma table maps `i` to `(int) (255 * pow ((i + 0.5) / 255.5, gamma) +
   0.5)` clamped to 0 to 255, the identity at gamma 1 (the default).
+- **VIEW-4.9** `V_cshift_f`, the `v_cshift` command: "`cshift_empty.destcolor[0] =
+  atoi(Cmd_Argv(1));`" and the same for words 2 and 3, then "`cshift_empty.percent =
+  atoi(Cmd_Argv(4));`"; a word not given is `""`, so 0. `cshift_empty` is the shift VIEW-4.3
+  copies for empty and solid contents, so the change shows from the next frame's contents
+  shift. It and `view.c`'s other globals and statics (`v_dmg_time`, `v_dmg_roll`,
+  `v_dmg_pitch`, `V_CalcRefdef`'s `oldz`, `CalcGunAngle`'s `oldyaw` and `oldpitch`, and
+  QuakeWorld's `V_CalcBob`'s `bobtime` and `bob`) are not in `cl`, so they survive
+  `CL_ClearState`.
 
 ### Constants
 
@@ -203,3 +215,108 @@ The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONT
 | `VIEW_BONUS_FADE` | 100 | `view.c`, `V_UpdatePalette` (per second) |
 | `VIEW_CSHIFTPERCENT` | 100 | `view.c`, `gl_cshiftpercent` default |
 | `VIEW_FACE_ANIM_TIME` | 0.2 | `view.c`, `V_ParseDamage` |
+
+## VIEW-5 QuakeWorld's view
+
+**Source:** `QW/client/view.c`, `V_CalcRefdef`, `V_CalcBob`, `V_DriftPitch`,
+`V_SetContentsColor`, `V_ParseDamage`, `V_RenderView`; `QW/client/cl_pred.c`, `CL_PredictMove`.
+
+QuakeWorld's client builds its view from the predicted player (QW-14.14), `cl.simorg`,
+`cl.simvel` and `cl.simangles`, and from `view_message`, its own player's state in the frame read
+last, "`view_frame = &cl.frames[cls.netchan.incoming_sequence & UPDATE_MASK]`". What this section
+does not name is Quake's (VIEW-1 to VIEW-4).
+
+### Behaviour
+
+- **VIEW-5.1** `V_CalcRefdef`: the eye is `cl.simorg` plus the bob (VIEW-5.2) on z, plus
+  `1.0/16` on each axis ("the server protocol only specifies to 1/8 pixel, so add 1/16 in each
+  axis"); the angles are `cl.simangles`, which `CL_PredictMove` copies from `cl.viewangles`
+  once past its returns for a pause, an intermission, no valid sequence and a full backlog,
+  and `svc_intermission` sets, with `V_RenderView`'s "`cl.simangles[ROLL]
+  = 0;`"; VIEW-3.2's roll (of `cl.simangles` and `cl.simvel`) and kick and VIEW-3.3's idle are
+  added. Then "`if (view_message->flags & PF_GIB) r_refdef.vieworg[2] += 8; // gib view
+  height`", else with `PF_DEAD` "`-= 16; // corpse view height`", else "`+= 22; // view
+  height`", and with `PF_DEAD` (which `PF_GIB` sets too) the roll is 80. There is no
+  `scr_ofs` offset and no `V_BoundOffsets`.
+- **VIEW-5.2** `V_CalcBob`: 0 for a spectator; "`if (onground == -1) return bob; // just use
+  old value`", `onground` being the last player move's (QW-10); otherwise its static double
+  `bobtime += host_frametime` and the bob is VIEW-1.2's with `bobtime` for `cl.time` and
+  `cl.simvel` for `cl.velocity`, kept in its static `bob`.
+- **VIEW-5.3** `V_DriftPitch` is VIEW-2.2 and VIEW-2.3 with these differences: it stops while
+  `view_message->onground == -1` or a demo plays (noclip is not checked); `nodrift`'s test is
+  "`fabs(cl.frames[(cls.netchan.outgoing_sequence-1)&UPDATE_MASK].cmd.forwardmove) < 200`",
+  the last command sent against the number 200; and the pitch drifts toward 0, "`delta = 0 -
+  cl.viewangles[PITCH];`", not `cl.idealpitch`.
+- **VIEW-5.4** The weapon is VIEW-3.5 and VIEW-3.6 of `cl.simangles` and `cl.simorg` with
+  "`view->origin[2] += 22;`", and has no model while `view_message->flags & (PF_GIB|PF_DEAD)`;
+  its frame is `view_message->weaponframe`. The punch is added to the pitch alone,
+  "`r_refdef.viewangles[PITCH] += cl.punchangle;`". VIEW-3.7's step smoothing runs while
+  `view_message->onground != -1`, of `cl.simorg`, with "`steptime = host_frametime;`".
+  `V_ParseDamage` kicks from `cl.simorg` along `cl.simangles`' vectors.
+- **VIEW-5.5** `V_SetContentsColor`: "`if (!v_contentblend.value) { cl.cshifts[CSHIFT_CONTENTS]
+  = cshift_empty; return; }`"; otherwise empty contents give `cshift_empty`, lava lava's,
+  "`case CONTENTS_SOLID: case CONTENTS_SLIME:`" slime's, and any other water's.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `QUAKEWORLD_EYE_NUDGE` | 1/16 | `QW/client/view.c`, `V_CalcRefdef` |
+| `QUAKEWORLD_VIEW_HEIGHT` | 22 | `QW/client/view.c`, `V_CalcRefdef` |
+| `QUAKEWORLD_CORPSE_HEIGHT` | -16 | `QW/client/view.c`, `V_CalcRefdef` |
+| `QUAKEWORLD_GIB_HEIGHT` | 8 | `QW/client/view.c`, `V_CalcRefdef` |
+| `QUAKEWORLD_DRIFT_SPEED` | 200 | `QW/client/view.c`, `V_DriftPitch` |
+| `DEFAULT_CONTENTBLEND` | 1 | `QW/client/view.c`, `v_contentblend` default |
+
+## VIEW-6 The view on the screen
+
+**Source:** `WinQuake/gl_screen.c` and `QW/client/gl_screen.c`, `SCR_CalcRefdef`,
+`SCR_UpdateScreen`; `WinQuake/view.c` and `QW/client/view.c`, `V_RenderView`, `V_Init`;
+`QW/client/gl_draw.c`, `Draw_Crosshair`; QuakeSpasm's `Quake/gl_screen.c` at
+`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `SCR_CalcRefdef`, `SCR_DrawCrosshair`.
+
+### Behaviour
+
+- **VIEW-6.1** `SCR_CalcRefdef` bounds `viewsize` to 30 to 120 and `fov` to 10 to 170 by
+  setting them, "`if (scr_viewsize.value < 30) Cvar_Set ("viewsize","30");`" and the like, and
+  the view is drawn with "`r_refdef.fov_x = scr_fov.value;`" (`fov` 90 by default). Quake's
+  `V_RenderView` sets `scr_ofsx`, `scr_ofsy` and `scr_ofsz` to 0 "`if (cl.maxclients > 1)`",
+  "`// don't allow cheats in multiplayer`".
+- **VIEW-6.2** Every setting of VIEW-1 to VIEW-6 is a cvar the client reads by name when it
+  builds the frame, so a change from the console, a config or the server shows in the next
+  frame. Quake registers `lcd_yaw` and the `scr_ofs` offsets, which QuakeWorld's `view.c`
+  does not; QuakeWorld registers `v_contentblend` and `crosshaircolor`, and archives
+  `crosshaircolor`, `cl_crossx` and `cl_crossy` with `crosshair`.
+- **VIEW-6.3** The crosshair is drawn when `crosshair` is not 0, except over the intermission's
+  or the finale's overlay (`cl.intermission` 1 or 2 with the game's keys). Quake's GLQuake
+  draws "`Draw_Character (scr_vrect.x + scr_vrect.width/2, scr_vrect.y + scr_vrect.height/2,
+  '+');`". QuakeWorld's `Draw_Crosshair`, at `crosshair 2`, draws its 8 by 8 cross image as a
+  16 by 16 quad from `(x - 4, y - 4)` with "`x = scr_vrect.x + scr_vrect.width/2 - 3 +
+  cl_crossx.value;`" (and `y` the same with `cl_crossy`), tinted with the palette's
+  `crosshaircolor` (79 by default); at any other value but 0 it draws `'+'` at
+  "`scr_vrect.x + scr_vrect.width/2-4 + cl_crossx.value`" and the same for `y`. QuakeSpasm
+  draws `'+'` 4 back from the view rectangle's centre at `scr_crosshairscale` 1.
+- **VIEW-6.4** `SCR_CalcRefdef`'s view rectangle: GLQuake's takes "`if (cl.intermission) size
+  = 120;`", gives `sb_lines` 0 from size 120, 24 from 110 and 48 below, makes a view of
+  `viewsize` 100 or more full (`y` 0) at the whole width and `vid.height - sb_lines` high, and
+  a smaller one `viewsize / 100` of the screen, at least 96 wide ("min for icons", the height
+  scaled by the same factor), centred above the bar. QuakeSpasm's leaves `sb_lines` 0 "`if
+  (size >= 120 || cl.intermission || scr_sbaralpha.value < 1)`", which its default
+  `scr_sbaralpha` "0.75" always makes, and centres a view of `min (viewsize, 100) / 100` of the
+  screen, at least 96 wide, on it, in an intermission too.
+
+### Constants
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `VIEWSIZE_BOUNDS` | 30 to 120 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `FOV_BOUNDS` | 10 to 170 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `DEFAULT_FOV` | 90 | `gl_screen.c`, `fov` default |
+| `DEFAULT_CROSSHAIRCOLOR` | 79 | `QW/client/view.c`, `crosshaircolor` default |
+| `CROSSHAIR_CHAR_OFFSET` | 4 | `QW/client/gl_draw.c`, `Draw_Crosshair` |
+| `CROSSHAIR_CROSS_OFFSET` | 3 | `QW/client/gl_draw.c`, `Draw_Crosshair` |
+| `VIEWSIZE_NO_BAR` | 120 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `VIEWSIZE_NO_INVENTORY` | 110 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `BAR_LINES_SHORT` | 24 | `gl_screen.c`, `SCR_CalcRefdef` |
+| `BAR_LINES_FULL` | 48 | `gl_screen.c`, `SCR_CalcRefdef` (`24+16+8`) |
+| `MIN_VIEW_WIDTH` | 96 | `gl_screen.c`, `SCR_CalcRefdef` |

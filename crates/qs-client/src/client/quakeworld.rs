@@ -52,7 +52,7 @@ use crate::entity::Baseline;
 use crate::message::Reader;
 use crate::models::{ModelInfo, ModelKind, Models, Random};
 use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
-use crate::view::{AXES, Footing};
+use crate::view::{AXES, Body, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod link;
@@ -90,12 +90,6 @@ const PLAYER_MODEL: &str = "progs/player.mdl";
 const CHECKED_MODELS: [(&str, &str); 2] = [(PLAYER_MODEL, "pmodel"), ("progs/eyes.mdl", "emodel")];
 /// `progs/spike.mdl`, `cl_spikeindex`: what a nail is drawn with.
 const SPIKE_MODEL: &str = "progs/spike.mdl";
-/// The view heights of `V_CalcRefdef`: `+= 8` gibbed, `-= 16` dead, `+= 22` otherwise.
-const GIB_VIEWHEIGHT: f32 = 8.0;
-/// See [`GIB_VIEWHEIGHT`].
-const DEAD_VIEWHEIGHT: f32 = -16.0;
-/// See [`GIB_VIEWHEIGHT`].
-const VIEWHEIGHT: f32 = 22.0;
 /// `ent->angles[PITCH] = -state->viewangles[PITCH]/3;`.
 const PITCH_SCALE: f32 = 3.0;
 /// `ent->angles[ROLL] = V_CalcRoll (ent->angles, state->velocity)*4;`.
@@ -452,6 +446,8 @@ pub struct QuakeWorld {
     simorg: [f32; 3],
     /// `cl.simvel`.
     simvel: [f32; 3],
+    /// `cl.simangles`: `cl.viewangles` as the prediction found them, or the intermission's.
+    simangles: [f32; 3],
     /// What `pmove.c`'s globals keep from one move to the next.
     pmove: PmoveGlobals,
     /// `pmove.physents` as `CL_SetSolidEntities` left them, the world first.
@@ -508,6 +504,7 @@ impl QuakeWorld {
             sent: Vec::new(),
             simorg: [0.0; AXES],
             simvel: [0.0; AXES],
+            simangles: [0.0; AXES],
             pmove: PmoveGlobals::default(),
             physents: Vec::new(),
             predicted: vec![PredictedPlayer::default(); MAX_CLIENTS],
@@ -865,6 +862,7 @@ impl Client {
                         ent.angles = angles;
                     }
                     self.viewangles = angles;
+                    self.qw_mut().simangles = angles;
                 }
                 SVC_FINALE => {
                     self.intermission = INTERMISSION_FINALE;
@@ -1161,13 +1159,53 @@ impl Client {
         let armor = r.byte();
         let blood = r.byte();
         let from = [r.coord(), r.coord(), r.coord()];
-        let entity = self
-            .entities
-            .get(self.viewentity)
-            .copied()
-            .unwrap_or_default();
-        self.view
-            .damage(self.time, armor, blood, from, entity.origin, entity.angles);
+        // "`VectorSubtract (from, cl.simorg, from);`", "`AngleVectors (cl.simangles, ...)`".
+        let (origin, angles) = self
+            .quake_world
+            .as_deref()
+            .map_or_default(|qw| (qw.simorg, qw.simangles));
+        let hit = Hit {
+            armor,
+            blood,
+            from,
+            origin,
+            angles,
+        };
+        self.view.damage(self.time, &hit, &self.view_settings);
+    }
+
+    /// What QuakeWorld's `V_RenderView` reads (VIEW-5.1 to VIEW-5.3): the own player's body in
+    /// the frame read last, `view_message`, whether it watches, the ground the last player
+    /// move left, `cl.simangles` with its roll zeroed, "`cl.simangles[ROLL] = 0; // FIXME @@@`",
+    /// and the last command sent's `forwardmove`, which the drift reads.
+    pub(super) fn quakeworld_view(&mut self) -> Option<(QuakeWorldView, [f32; 3], f32)> {
+        let qw = self.quake_world.as_deref_mut()?;
+        qw.simangles[2] = 0.0;
+        let flags = qw
+            .frame(qw.netchan.incoming())
+            .and_then(|f| f.playerstate.get(qw.playernum))
+            .map_or(0, |state| state.flags);
+        let body = if flags & PF_GIB != 0 {
+            Body::Gibbed
+        } else if flags & PF_DEAD != 0 {
+            Body::Dead
+        } else {
+            Body::Alive
+        };
+        let moved = match qw.pmove.onground() {
+            Some(_) => Footing::OnGround,
+            None => Footing::InAir,
+        };
+        let forwardmove = qw
+            .frame(qw.netchan.outgoing().wrapping_sub(1))
+            .and_then(|f| f.cmd.moves.first().copied())
+            .map_or(0.0, f32::from);
+        let view = QuakeWorldView {
+            body,
+            role: qw.role,
+            moved,
+        };
+        Some((view, qw.simangles, forwardmove))
     }
 
     /// `CL_SetStat` (QW-14.4): a stat past `MAX_CL_STATS` ends the connection; a new item bit
@@ -1628,17 +1666,10 @@ impl Client {
         }
     }
 
-    /// The view from the client's own player (QW-14.14): `cl.simvel`, the view height
-    /// `V_CalcRefdef` gives a living, dead or gibbed player by `view_message`'s flags, its
-    /// weapon frame, and its footing, `view_message->onground`.
+    /// The view from the client's own player (QW-14.14): `cl.simvel`, `view_message`'s weapon
+    /// frame, and its footing, `view_message->onground`; its flags give the view's height
+    /// (VIEW-5.1).
     fn place_view(&mut self, state: &PlayerState) {
-        self.viewheight = if state.flags & PF_GIB != 0 {
-            GIB_VIEWHEIGHT
-        } else if state.flags & PF_DEAD != 0 {
-            DEAD_VIEWHEIGHT
-        } else {
-            VIEWHEIGHT
-        };
         let simvel = self
             .quake_world
             .as_deref()

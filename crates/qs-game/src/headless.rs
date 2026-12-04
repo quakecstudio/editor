@@ -388,7 +388,6 @@ struct Headless {
     client: Client,
     describer: Describer,
     rand: Rand,
-    fov_x: f32,
     /// What a frame is drawn from: the map's mesh, its renderer's assets and the BSP.
     mesh: MapMesh,
     play: Play,
@@ -417,7 +416,7 @@ impl Headless {
             client,
             describer,
             rand,
-            camera,
+            camera: _,
             mesh,
             play,
             bsp,
@@ -435,7 +434,6 @@ impl Headless {
             client,
             describer,
             rand,
-            fov_x: camera.fov_x.get(),
             mesh,
             play,
             bsp,
@@ -505,6 +503,10 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
+                // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
+                ClientCommand::CenterView => self.client.start_pitch_drift(),
+                ClientCommand::BonusFlash => self.client.bonus_flash(),
+                ClientCommand::ColorShift(words) => self.client.color_shift(&words),
                 ClientCommand::Press(button, key) => {
                     // What `KeyDown` prints goes to the console on the screen, which is the
                     // window's.
@@ -613,12 +615,11 @@ impl Headless {
     /// volumes are left.
     fn apply_settings(&mut self) {
         let world = self.game.world();
-        let read = HostSettings::read(
-            |name| world.setting(name),
-            *self.client.view_settings(),
-            self.mesh.look,
-        );
-        self.client.set_view_settings(read.view);
+        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
+        for (name, value) in self.client.set_view_settings(read.view) {
+            self.game.set_setting(name, value);
+        }
         self.client.set_teamplay(read.teamplay);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
@@ -718,7 +719,7 @@ impl Headless {
             origin: view.origin,
             angles: view.angles,
             // The view's width as it is drawn, widened by the look (REND-13.6).
-            fov_x: self.mesh.look.fov_x(self.fov_x, ASPECT),
+            fov_x: self.mesh.look.fov_x(view.fov_x, ASPECT),
             aspect: ASPECT,
         });
     }

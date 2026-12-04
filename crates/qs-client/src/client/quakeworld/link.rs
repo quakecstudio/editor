@@ -18,7 +18,7 @@ use super::{Client, EntityState, PITCH_SCALE, ParseError, ROLL_SCALE, Stage, sce
 use crate::models::{Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::SceneEntity;
-use crate::view::{AXES, calc_roll};
+use crate::view::AXES;
 
 /// QuakeWorld's entity effects (`QW/client/model.h`).
 const EF_BRIGHTLIGHT: i32 = 4;
@@ -103,6 +103,7 @@ impl Client {
     fn link_players(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
         let life = self.life();
         let intermission = self.intermission;
+        let view_settings = self.view_settings;
         let Some(qw) = self.quake_world.as_deref_mut() else {
             return Ok(());
         };
@@ -139,7 +140,7 @@ impl Client {
             let angles = [
                 pitch,
                 yaw,
-                calc_roll([pitch, yaw, 0.0], state.velocity) * ROLL_SCALE,
+                view_settings.calc_roll([pitch, yaw, 0.0], state.velocity) * ROLL_SCALE,
             ];
             let qw = self.qw_mut();
             let origin = match qw.half_move(state, playertime) {

@@ -5,6 +5,8 @@
     reason = "test code: exact inputs give exact floats"
 )]
 
+use qs_client::ViewSize;
+
 use super::Look;
 use crate::mesh::GAMMA;
 
@@ -60,4 +62,35 @@ fn the_view_widens_with_the_image() {
     assert_eq!(Look::GlQuake.fov_x(90.0, 1.6), 90.0);
     assert_eq!(Look::QuakeSpasm.fov_x(90.0, 0.0), 90.0);
     assert_eq!(Look::QuakeSpasm.fov_x(90.0, -1.0), 90.0);
+}
+
+// spec VIEW-6.4: GLQuake's view rectangle leaves the bar's lines below a full view, centres a
+// smaller one above them, widens one under 96 to 96 and takes an intermission as 120
+#[test]
+fn glquakes_view_leaves_room_for_the_bar() {
+    let rect = |size| Look::GlQuake.view_rect([640, 480], size);
+    assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
+    assert_eq!(rect(ViewSize::Playing(110.0)), [0, 0, 640, 456]);
+    assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 432]);
+    assert_eq!(rect(ViewSize::Playing(50.0)), [160, 96, 320, 240]);
+    assert_eq!(rect(ViewSize::Intermission(50.0)), [0, 0, 640, 480]);
+    assert_eq!(
+        Look::GlQuake.view_rect([200, 150], ViewSize::Playing(30.0)),
+        [52, 0, 96, 102]
+    );
+}
+
+// spec VIEW-6.4: QuakeSpasm's view rectangle leaves no bar and is centred on the screen, in an
+// intermission too, and is at least 96 wide
+#[test]
+fn quakespasms_view_is_centred_on_the_screen() {
+    let rect = |size| Look::QuakeSpasm.view_rect([640, 480], size);
+    assert_eq!(rect(ViewSize::Playing(120.0)), [0, 0, 640, 480]);
+    assert_eq!(rect(ViewSize::Playing(100.0)), [0, 0, 640, 480]);
+    assert_eq!(rect(ViewSize::Playing(50.0)), [160, 120, 320, 240]);
+    assert_eq!(rect(ViewSize::Intermission(50.0)), [160, 120, 320, 240]);
+    assert_eq!(
+        Look::QuakeSpasm.view_rect([200, 150], ViewSize::Playing(30.0)),
+        [52, 52, 96, 45]
+    );
 }

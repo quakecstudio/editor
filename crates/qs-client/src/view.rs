@@ -10,42 +10,62 @@
 //!
 //! Implements VIEW-1 to VIEW-4.
 
-use crate::client::ModelIndex;
+use crate::client::{ModelIndex, Role};
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
-/// `cl_rollspeed` (VIEW-1.1).
-pub const VIEW_ROLLSPEED: f32 = 200.0;
-/// `cl_rollangle` (VIEW-1.1).
-pub const VIEW_ROLLANGLE: f32 = 2.0;
-/// `cl_bob` (VIEW-1.2).
-pub const VIEW_BOB: f32 = 0.02;
-/// `cl_bobcycle` (VIEW-1.2).
-pub const VIEW_BOBCYCLE: f32 = 0.6;
-/// `cl_bobup` (VIEW-1.2).
-pub const VIEW_BOBUP: f32 = 0.5;
-/// `v_centermove` (VIEW-2.2).
-pub const VIEW_CENTERMOVE: f32 = 0.15;
-/// `v_centerspeed` (VIEW-2.1).
-pub const VIEW_CENTERSPEED: f32 = 500.0;
-/// `cl_forwardspeed` (VIEW-2.2).
-pub const VIEW_FORWARDSPEED: f32 = 200.0;
-/// `v_kicktime` (VIEW-3.2).
-pub const VIEW_KICKTIME: f32 = 0.5;
-/// `v_kickroll` (VIEW-4.1).
-pub const VIEW_KICKROLL: f32 = 0.6;
-/// `v_kickpitch` (VIEW-4.1).
-pub const VIEW_KICKPITCH: f32 = 0.6;
-/// `v_idlescale` (VIEW-3.3).
-pub const VIEW_IDLESCALE: f32 = 0.0;
-/// `v_iyaw_cycle`, `v_iroll_cycle`, `v_ipitch_cycle` (VIEW-3.3).
-pub const VIEW_IDLE_CYCLES: [f32; 3] = [1.0, 2.0, 0.5];
-/// `v_ipitch_level`, `v_iyaw_level`, `v_iroll_level` (VIEW-3.3), in pitch, yaw, roll order.
-pub const VIEW_IDLE_LEVELS: [f32; 3] = [0.3, 0.3, 0.1];
-/// `gl_cshiftpercent` (VIEW-4.6).
-pub const VIEW_CSHIFTPERCENT: f32 = 100.0;
-/// `scr_viewsize`'s default, which lifts the weapon (VIEW-3.6).
-pub const VIEW_VIEWSIZE: f32 = 100.0;
+/// `cl_rollspeed`'s default (VIEW-1.1).
+const DEFAULT_ROLLSPEED: f32 = 200.0;
+/// `cl_rollangle`'s default (VIEW-1.1).
+const DEFAULT_ROLLANGLE: f32 = 2.0;
+/// `cl_bob`'s default (VIEW-1.2).
+const DEFAULT_BOB: f32 = 0.02;
+/// `cl_bobcycle`'s default (VIEW-1.2).
+const DEFAULT_BOBCYCLE: f32 = 0.6;
+/// `cl_bobup`'s default (VIEW-1.2).
+const DEFAULT_BOBUP: f32 = 0.5;
+/// `v_centermove`'s default (VIEW-2.2).
+const DEFAULT_CENTERMOVE: f32 = 0.15;
+/// `v_centerspeed`'s default (VIEW-2.1).
+const DEFAULT_CENTERSPEED: f32 = 500.0;
+/// `cl_forwardspeed`'s default (VIEW-2.2).
+const DEFAULT_FORWARDSPEED: f32 = 200.0;
+/// QuakeWorld's `V_DriftPitch`: "`fabs(cl.frames[...].cmd.forwardmove) < 200`", a number,
+/// not `cl_forwardspeed` (VIEW-5.3).
+const QUAKEWORLD_DRIFT_SPEED: f32 = 200.0;
+/// `v_kicktime`'s default (VIEW-3.2).
+const DEFAULT_KICKTIME: f32 = 0.5;
+/// `v_kickroll`'s default (VIEW-4.1).
+const DEFAULT_KICKROLL: f32 = 0.6;
+/// `v_kickpitch`'s default (VIEW-4.1).
+const DEFAULT_KICKPITCH: f32 = 0.6;
+/// `v_ipitch_cycle`, `v_iyaw_cycle`, `v_iroll_cycle`'s defaults (VIEW-3.3), in pitch, yaw,
+/// roll order.
+const DEFAULT_IDLE_CYCLES: [f32; 3] = [1.0, 2.0, 0.5];
+/// `v_ipitch_level`, `v_iyaw_level`, `v_iroll_level`'s defaults (VIEW-3.3), in pitch, yaw,
+/// roll order.
+const DEFAULT_IDLE_LEVELS: [f32; 3] = [0.3, 0.3, 0.1];
+/// `gl_cshiftpercent`'s default (VIEW-4.6).
+const DEFAULT_CSHIFTPERCENT: f32 = 100.0;
+/// `viewsize`'s default, which lifts the weapon (VIEW-3.6).
+const DEFAULT_VIEWSIZE: f32 = 100.0;
+/// `fov`'s default (VIEW-6.1).
+const DEFAULT_FOV: f32 = 90.0;
+/// QuakeWorld's `v_contentblend`'s default (VIEW-5.5).
+const DEFAULT_CONTENTBLEND: f32 = 1.0;
+/// QuakeWorld's `crosshaircolor`'s default (VIEW-6.3).
+const DEFAULT_CROSSHAIRCOLOR: f32 = 79.0;
+/// `SCR_CalcRefdef`'s bounds of `viewsize` and `fov` (VIEW-6.1).
+const VIEWSIZE_BOUNDS: (f32, f32) = (30.0, 120.0);
+const FOV_BOUNDS: (f32, f32) = (10.0, 170.0);
+/// `crosshair 2`, QuakeWorld's drawn cross (VIEW-6.3).
+const CROSSHAIR_CROSS: f32 = 2.0;
+/// `Draw_Crosshair`: the character's offset back to its centre, `-4`, and the cross's, `- 3`
+/// (VIEW-6.3).
+const CROSSHAIR_CHAR_OFFSET: i32 = 4;
+const CROSSHAIR_CROSS_OFFSET: i32 = 3;
+/// The character `Draw_Character` draws for the crosshair, `'+'`.
+const CROSSHAIR_CHAR: u8 = b'+';
 
 /// `CSHIFT_CONTENTS` to `CSHIFT_POWERUP` (VIEW-4).
 pub const VIEW_NUM_CSHIFTS: usize = 4;
@@ -112,6 +132,13 @@ const PERCENT: f32 = 100.0;
 const CHANNEL_MAX: f32 = 255.0;
 /// `V_CalcRefdef`'s nudge off the plane of a wall, `1.0/32` (VIEW-3.1).
 const EYE_NUDGE: f32 = 1.0 / 32.0;
+/// QuakeWorld's `V_CalcRefdef`'s nudge, "`add 1/16 in each axis`" (VIEW-5.1).
+const QUAKEWORLD_EYE_NUDGE: f32 = 1.0 / 16.0;
+/// QuakeWorld's view heights: "`+= 8; // gib view height`", "`-= 16; // corpse view height`"
+/// and "`+= 22; // view height`" (VIEW-5.1).
+const QUAKEWORLD_GIB_HEIGHT: f32 = 8.0;
+const QUAKEWORLD_CORPSE_HEIGHT: f32 = -16.0;
+const QUAKEWORLD_VIEW_HEIGHT: f32 = 22.0;
 /// The roll of a dead player's view (VIEW-3.2).
 const DEAD_ROLL: f32 = 80.0;
 /// `V_BoundOffsets`: how far the eye may move from the entity, sideways, down and up
@@ -160,8 +187,10 @@ pub enum Footing {
 /// The contents the eye is in, for the contents shift (VIEW-4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contents {
-    /// `CONTENTS_EMPTY` or `CONTENTS_SOLID`.
+    /// `CONTENTS_EMPTY`.
     Empty,
+    /// `CONTENTS_SOLID`: Quake's empty shift, QuakeWorld's slime (VIEW-5.5).
+    Solid,
     /// `CONTENTS_LAVA`.
     Lava,
     /// `CONTENTS_SLIME`.
@@ -170,39 +199,321 @@ pub enum Contents {
     Water,
 }
 
-/// The view's settings, each a cvar with its default.
+/// The idle sway's settings (VIEW-3.3): `v_idlescale`, and each angle's cycle and level in
+/// pitch, yaw, roll order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IdleSettings {
+    /// `v_idlescale`.
+    pub scale: f32,
+    /// `v_ipitch_cycle`, `v_iyaw_cycle`, `v_iroll_cycle`.
+    pub cycles: [f32; 3],
+    /// `v_ipitch_level`, `v_iyaw_level`, `v_iroll_level`.
+    pub levels: [f32; 3],
+}
+
+impl IdleSettings {
+    /// `V_AddIdle`'s term for each angle at `time`, in pitch, yaw, roll order:
+    /// `v_idlescale * sin (cl.time * cycle) * level` (VIEW-3.3).
+    fn sway(&self, time: f32) -> [f32; 3] {
+        let mut sway = [0.0; AXES];
+        for ((s, cycle), level) in sway.iter_mut().zip(self.cycles).zip(self.levels) {
+            *s = self.scale * double_to_float(f64::from(time * cycle).sin()) * level;
+        }
+        sway
+    }
+
+    /// `V_AddIdle` (VIEW-3.3): the idle sway added to `angles`' roll, then pitch, then yaw.
+    fn add(&self, angles: &mut [f32; 3], time: f32) {
+        let [sp, sy, sr] = self.sway(time);
+        angles[2] += sr;
+        angles[0] += sp;
+        angles[1] += sy;
+    }
+}
+
+/// The crosshair's settings (VIEW-6.3): `crosshair`, `cl_crossx`, `cl_crossy`, and
+/// QuakeWorld's `crosshaircolor`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrosshairSettings {
+    /// `crosshair`.
+    pub crosshair: f32,
+    /// `cl_crossx`, `cl_crossy`.
+    pub offset: [f32; 2],
+    /// `crosshaircolor`, a palette index.
+    pub color: f32,
+}
+
+impl CrosshairSettings {
+    /// The crosshair on a screen of `vrect`'s `[x, y, width, height]` (VIEW-6.3), under
+    /// `rules`: none at `crosshair 0`. Quake's GLQuake draws `'+'` at the centre, "`if
+    /// (crosshair.value) Draw_Character (scr_vrect.x + scr_vrect.width/2, scr_vrect.y +
+    /// scr_vrect.height/2, '+');`"; QuakeWorld's `Draw_Crosshair` draws its cross at `crosshair
+    /// 2` and otherwise the character centred, each moved by `cl_crossx` and `cl_crossy`.
+    #[must_use]
+    pub fn place(&self, vrect: [i32; 4], rules: Dialect) -> Option<Crosshair> {
+        let settings = self;
+        if settings.crosshair == 0.0 {
+            return None;
+        }
+        let [x, y, width, height] = vrect;
+        let cx = x.saturating_add(width.checked_div(2).unwrap_or(0));
+        let cy = y.saturating_add(height.checked_div(2).unwrap_or(0));
+        // `x + cl_crossx.value`: the int and the float added as floats, truncated back into
+        // the int `Draw_Character` takes.
+        let moved = |at: i32, by: f32| float_to_int(int_to_float(at) + by);
+        let [dx, dy] = settings.offset;
+        match rules {
+            Dialect::Quake => Some(Crosshair::Char {
+                x: cx,
+                y: cy,
+                ch: CROSSHAIR_CHAR,
+            }),
+            #[expect(
+                clippy::float_cmp_const,
+                reason = "spec VIEW-6.3: `if (crosshair.value == 2)` compares exactly"
+            )]
+            Dialect::QuakeWorld if settings.crosshair == CROSSHAIR_CROSS => {
+                Some(Crosshair::Cross {
+                    x: moved(cx.saturating_sub(CROSSHAIR_CROSS_OFFSET), dx),
+                    y: moved(cy.saturating_sub(CROSSHAIR_CROSS_OFFSET), dy),
+                    // `d_8to24table[(byte) crosshaircolor.value]`: the float converted to the
+                    // byte, as C's conversion through an int wraps it.
+                    color: u8::try_from(float_to_int(settings.color) & i32::from(u8::MAX))
+                        .unwrap_or(0),
+                })
+            }
+            Dialect::QuakeWorld => Some(Crosshair::Char {
+                x: moved(cx.saturating_sub(CROSSHAIR_CHAR_OFFSET), dx),
+                y: moved(cy.saturating_sub(CROSSHAIR_CHAR_OFFSET), dy),
+                ch: CROSSHAIR_CHAR,
+            }),
+        }
+    }
+}
+
+/// The view's settings (VIEW-6.2): each a cvar of `view.c` or `screen.c`, read each frame,
+/// with id's default.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewSettings {
-    /// `v_idlescale` (VIEW-3.3).
-    pub idlescale: f32,
+    /// `cl_rollspeed` (VIEW-1.1).
+    pub rollspeed: f32,
+    /// `cl_rollangle` (VIEW-1.1).
+    pub rollangle: f32,
+    /// `cl_bob` (VIEW-1.2).
+    pub bob: f32,
+    /// `cl_bobcycle` (VIEW-1.2).
+    pub bobcycle: f32,
+    /// `cl_bobup` (VIEW-1.2).
+    pub bobup: f32,
+    /// `v_centermove` (VIEW-2.2).
+    pub centermove: f32,
+    /// `v_centerspeed` (VIEW-2.1).
+    pub centerspeed: f32,
+    /// `cl_forwardspeed`, which Quake's pitch drift reads (VIEW-2.2).
+    pub forwardspeed: f32,
+    /// `v_kicktime` (VIEW-3.2).
+    pub kicktime: f32,
+    /// `v_kickroll` (VIEW-4.1).
+    pub kickroll: f32,
+    /// `v_kickpitch` (VIEW-4.1).
+    pub kickpitch: f32,
+    /// The idle sway (VIEW-3.3).
+    pub idle: IdleSettings,
     /// `scr_ofsx`, `scr_ofsy`, `scr_ofsz` (VIEW-3.4).
     pub offsets: [f32; 3],
-    /// `scr_viewsize` (VIEW-3.6).
+    /// `viewsize` (VIEW-3.6), bounded (VIEW-6.1).
     pub viewsize: f32,
+    /// `fov` (VIEW-6.1), bounded.
+    pub fov: f32,
     /// `gl_cshiftpercent` (VIEW-4.6).
     pub cshiftpercent: f32,
-    /// `v_gamma` (VIEW-4.7).
+    /// QuakeWorld's `v_contentblend` (VIEW-5.5).
+    pub contentblend: f32,
+    /// `gamma` (VIEW-4.7).
     pub gamma: f32,
+    /// The crosshair (VIEW-6.3).
+    pub crosshair: CrosshairSettings,
 }
 
 impl Default for ViewSettings {
     fn default() -> Self {
         Self {
-            idlescale: VIEW_IDLESCALE,
+            rollspeed: DEFAULT_ROLLSPEED,
+            rollangle: DEFAULT_ROLLANGLE,
+            bob: DEFAULT_BOB,
+            bobcycle: DEFAULT_BOBCYCLE,
+            bobup: DEFAULT_BOBUP,
+            centermove: DEFAULT_CENTERMOVE,
+            centerspeed: DEFAULT_CENTERSPEED,
+            forwardspeed: DEFAULT_FORWARDSPEED,
+            kicktime: DEFAULT_KICKTIME,
+            kickroll: DEFAULT_KICKROLL,
+            kickpitch: DEFAULT_KICKPITCH,
+            idle: IdleSettings {
+                scale: 0.0,
+                cycles: DEFAULT_IDLE_CYCLES,
+                levels: DEFAULT_IDLE_LEVELS,
+            },
             offsets: [0.0; AXES],
-            viewsize: VIEW_VIEWSIZE,
-            cshiftpercent: VIEW_CSHIFTPERCENT,
+            viewsize: DEFAULT_VIEWSIZE,
+            fov: DEFAULT_FOV,
+            cshiftpercent: DEFAULT_CSHIFTPERCENT,
+            contentblend: DEFAULT_CONTENTBLEND,
             gamma: 1.0,
+            crosshair: CrosshairSettings {
+                crosshair: 0.0,
+                offset: [0.0; 2],
+                color: DEFAULT_CROSSHAIRCOLOR,
+            },
         }
     }
 }
 
-/// The view state the client keeps between frames (VIEW-2, VIEW-3, VIEW-4).
+impl ViewSettings {
+    /// `SCR_CalcRefdef`'s bounds (VIEW-6.1): "`if (scr_viewsize.value < 30) Cvar_Set
+    /// ("viewsize","30");`" and up to 120, and `fov` from 10 to 170; each setting moved, with
+    /// its new value, for the host to set as `Cvar_Set` does.
+    #[must_use]
+    pub fn bound(&mut self) -> Vec<(&'static str, f32)> {
+        let mut moved = Vec::new();
+        for (name, value, (low, high)) in [
+            ("viewsize", &mut self.viewsize, VIEWSIZE_BOUNDS),
+            ("fov", &mut self.fov, FOV_BOUNDS),
+        ] {
+            let bounded = if *value < low {
+                low
+            } else if *value > high {
+                high
+            } else {
+                continue;
+            };
+            *value = bounded;
+            moved.push((name, bounded));
+        }
+        moved
+    }
+
+    /// `V_CalcRoll (angles, velocity)` with `cl_rollangle` and `cl_rollspeed` (VIEW-1.1).
+    #[must_use]
+    pub fn calc_roll(&self, angles: [f32; 3], velocity: [f32; 3]) -> f32 {
+        let (_, right, _) = makevectors(angles);
+        let side = velocity[0] * right[0] + velocity[1] * right[1] + velocity[2] * right[2];
+        let sign = if side < 0.0 { -1.0 } else { 1.0 };
+        let side = side.abs();
+        let value = if side < self.rollspeed {
+            side * self.rollangle / self.rollspeed
+        } else {
+            self.rollangle
+        };
+        value * sign
+    }
+
+    /// `V_CalcBob` (VIEW-1.2), of the float `cl.time`.
+    #[must_use]
+    pub fn calc_bob(&self, time: f32, velocity: [f32; 3]) -> f32 {
+        let whole = float_to_int(time / self.bobcycle);
+        let cycle = time - int_to_float(whole) * self.bobcycle;
+        self.bob_of_cycle(cycle, velocity)
+    }
+
+    /// `V_CalcBob`'s bob from `cycle`, `t - (int)(t/cl_bobcycle.value)*cl_bobcycle.value` of
+    /// its clock `t`, for `velocity` (VIEW-1.2, VIEW-5.2).
+    fn bob_of_cycle(&self, cycle: f32, velocity: [f32; 3]) -> f32 {
+        let mut cycle = cycle / self.bobcycle;
+        let pi = double_to_float(core::f64::consts::PI);
+        cycle = if cycle < self.bobup {
+            pi * cycle / self.bobup
+        } else {
+            pi + pi * (cycle - self.bobup) / (1.0 - self.bobup)
+        };
+        let [vx, vy, _] = velocity;
+        let speed = double_to_float(f64::from(vx * vx + vy * vy).sqrt());
+        let bob = speed * self.bob;
+        let bob = bob * BOB_STEADY + bob * BOB_SWING * double_to_float(f64::from(cycle).sin());
+        bob.clamp(BOB_MIN, BOB_MAX)
+    }
+}
+
+/// What the crosshair draws (VIEW-6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crosshair {
+    /// `Draw_Character (x, y, ch)`.
+    Char {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The character, `'+'`.
+        ch: u8,
+    },
+    /// QuakeWorld's GL cross: the 8 by 8 `crosshair` texture drawn 16 by 16 from `(x - 4, y -
+    /// 4)`, its texels times palette colour `color`.
+    Cross {
+        /// `x` of `glVertex2f (x - 4, y - 4)`.
+        x: i32,
+        /// `y` of it.
+        y: i32,
+        /// `crosshaircolor` as a palette index.
+        color: u8,
+    },
+}
+
+/// Which `view.c` builds the view (VIEW-5): Quake's or QuakeWorld's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialect {
+    /// `WinQuake/view.c`.
+    Quake,
+    /// `QW/client/view.c`.
+    QuakeWorld,
+}
+
+/// What QuakeWorld's view reads of its client besides Quake's input (VIEW-5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuakeWorldView {
+    /// `view_message->flags`' `PF_DEAD` and `PF_GIB`.
+    pub body: Body,
+    /// `cl.spectator`.
+    pub role: Role,
+    /// `onground` as the last player move left it, which `V_CalcBob` reads (VIEW-5.2).
+    pub moved: Footing,
+}
+
+/// The `viewsize` the view rectangle is made for, and whether an intermission shows (VIEW-6.4):
+/// GLQuake's `SCR_CalcRefdef` makes an intermission "always full screen", QuakeSpasm's only
+/// leaves it no status bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ViewSize {
+    /// Not an intermission: the bounded `viewsize`.
+    Playing(f32),
+    /// `cl.intermission` set, with the bounded `viewsize`.
+    Intermission(f32),
+}
+
+impl Default for ViewSize {
+    fn default() -> Self {
+        Self::Playing(DEFAULT_VIEWSIZE)
+    }
+}
+
+/// The own player's body in the frame read last, by `PF_DEAD` and `PF_GIB` (VIEW-5.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Body {
+    /// Neither flag.
+    #[default]
+    Alive,
+    /// `PF_DEAD`.
+    Dead,
+    /// `PF_GIB`, "PF_GIB will also set PF_DEAD".
+    Gibbed,
+}
+
+/// The view state the client keeps between frames (VIEW-2, VIEW-3, VIEW-4): `cl`'s, which a
+/// new level clears, and `view.c`'s globals and statics, which last the whole run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewState {
     /// `cl.cshifts`.
     pub shifts: [Shift; VIEW_NUM_CSHIFTS],
-    /// `v_dmg_time`, `v_dmg_roll`, `v_dmg_pitch` (VIEW-3.2).
+    /// `v_dmg_time`, `v_dmg_roll`, `v_dmg_pitch` (VIEW-3.2), globals.
     pub dmg_time: f32,
     dmg_roll: f32,
     dmg_pitch: f32,
@@ -213,10 +524,15 @@ pub struct ViewState {
     pitchvel: f32,
     driftmove: f32,
     laststop: f32,
-    /// `CalcGunAngle`'s `oldyaw` and `oldpitch` (VIEW-3.5).
+    /// `CalcGunAngle`'s statics `oldyaw` and `oldpitch` (VIEW-3.5).
     gun_lag: (f32, f32),
-    /// `V_CalcRefdef`'s `oldz` (VIEW-3.7).
+    /// `V_CalcRefdef`'s static `oldz` (VIEW-3.7).
     oldz: f32,
+    /// `cshift_empty`, which `v_cshift` changes (VIEW-4.9).
+    empty: Shift,
+    /// QuakeWorld's `V_CalcBob`'s statics `bobtime` and `bob` (VIEW-5.2).
+    bobtime: f64,
+    bob: f32,
 }
 
 impl Default for ViewState {
@@ -227,14 +543,61 @@ impl Default for ViewState {
             dmg_roll: 0.0,
             dmg_pitch: 0.0,
             faceanimtime: 0.0,
-            nodrift: true,
+            // `memset (&cl, 0, sizeof(cl))`: the drift is on from the start (VIEW-2.4).
+            nodrift: false,
             pitchvel: 0.0,
             driftmove: 0.0,
             laststop: 0.0,
             gun_lag: (0.0, 0.0),
             oldz: 0.0,
+            empty: EMPTY_SHIFT,
+            bobtime: 0.0,
+            bob: 0.0,
         }
     }
+}
+
+/// What `V_DriftPitch` reads of the client and the frame (VIEW-2.2, VIEW-5.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drift {
+    /// `cl.time`.
+    pub time: f32,
+    /// `host_frametime`.
+    pub frametime: f32,
+    /// `cl.onground`, or QuakeWorld's `view_message->onground`; in the air while a demo plays.
+    pub footing: Footing,
+    /// The move's `forwardmove`: Quake's `cl.cmd`, QuakeWorld's last command sent.
+    pub forwardmove: f32,
+    /// Whose `view.c`, and the pitch it drifts toward.
+    pub rules: DriftRules,
+}
+
+/// Whose `V_DriftPitch` (VIEW-2.2, VIEW-5.3), with what it drifts toward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DriftRules {
+    /// Quake's, toward `cl.idealpitch`, counting a move from `cl_forwardspeed`.
+    Quake {
+        /// `cl.idealpitch`.
+        idealpitch: f32,
+    },
+    /// QuakeWorld's, toward 0, "`delta = 0 - cl.viewangles[PITCH];`", counting a move from 200.
+    QuakeWorld,
+}
+
+/// What `V_ParseDamage` reads (VIEW-4.1): the message's bytes and point, and the view entity's
+/// origin and angles, QuakeWorld's `cl.simorg` and `cl.simangles`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// The armor byte.
+    pub armor: i32,
+    /// The blood byte.
+    pub blood: i32,
+    /// Where the damage came from.
+    pub from: [f32; 3],
+    /// The view entity's origin.
+    pub origin: [f32; 3],
+    /// The view entity's angles.
+    pub angles: [f32; 3],
 }
 
 /// What a frame's view is built from (VIEW-3.1): the view entity and the client's data.
@@ -242,21 +605,23 @@ impl Default for ViewState {
 pub struct ViewInput {
     /// The client's clock, `cl.time`.
     pub time: f32,
-    /// `cl.time - cl.oldtime`.
+    /// The host's frame, `host_frametime`.
     pub frametime: f32,
-    /// The view entity's origin.
+    /// `cl.time - cl.oldtime`, Quake's `steptime` (VIEW-3.7).
+    pub steptime: f32,
+    /// The view entity's origin; QuakeWorld's `cl.simorg`.
     pub origin: [f32; 3],
     /// The view entity's angles, which VIEW-3.1 turns to the view.
     pub entity_angles: [f32; 3],
-    /// `cl.viewangles`.
+    /// `cl.viewangles`; QuakeWorld's `cl.simangles`.
     pub viewangles: [f32; 3],
-    /// `cl.velocity` (CLIENT-5.3).
+    /// `cl.velocity` (CLIENT-5.3); QuakeWorld's `cl.simvel`.
     pub velocity: [f32; 3],
     /// `cl.viewheight`.
     pub viewheight: f32,
     /// `cl.punchangle`.
     pub punchangle: [f32; 3],
-    /// `cl.onground`.
+    /// `cl.onground`; QuakeWorld's `view_message->onground`.
     pub onground: Footing,
     /// `STAT_HEALTH`.
     pub health: i32,
@@ -264,10 +629,12 @@ pub struct ViewInput {
     pub intermission: bool,
     /// The model index of `STAT_WEAPON` and `STAT_WEAPONFRAME`.
     pub weapon: (usize, i32),
+    /// QuakeWorld's view, or Quake's when `None` (VIEW-5).
+    pub quake_world: Option<QuakeWorldView>,
 }
 
 /// Where the eye is and what the weapon shows (VIEW-3).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Refdef {
     /// `r_refdef.vieworg`.
     pub origin: [f32; 3],
@@ -277,6 +644,20 @@ pub struct Refdef {
     pub entity_angles: [f32; 3],
     /// The weapon: its model index (0 for none), origin, angles and frame.
     pub weapon: Weapon,
+    /// `r_refdef.fov_x`, "`r_refdef.fov_x = scr_fov.value;`" (VIEW-6.1).
+    pub fov_x: f32,
+}
+
+impl Default for Refdef {
+    fn default() -> Self {
+        Self {
+            origin: [0.0; AXES],
+            angles: [0.0; AXES],
+            entity_angles: [0.0; AXES],
+            weapon: Weapon::default(),
+            fov_x: DEFAULT_FOV,
+        }
+    }
 }
 
 /// `cl.viewent`: the weapon in the player's hands (VIEW-3.5, VIEW-3.6).
@@ -290,40 +671,6 @@ pub struct Weapon {
     pub angles: [f32; 3],
     /// Its frame.
     pub frame: i32,
-}
-
-/// `V_CalcRoll (angles, velocity)` (VIEW-1.1).
-#[must_use]
-pub fn calc_roll(angles: [f32; 3], velocity: [f32; 3]) -> f32 {
-    let (_, right, _) = makevectors(angles);
-    let side = velocity[0] * right[0] + velocity[1] * right[1] + velocity[2] * right[2];
-    let sign = if side < 0.0 { -1.0 } else { 1.0 };
-    let side = side.abs();
-    let value = if side < VIEW_ROLLSPEED {
-        side * VIEW_ROLLANGLE / VIEW_ROLLSPEED
-    } else {
-        VIEW_ROLLANGLE
-    };
-    value * sign
-}
-
-/// `V_CalcBob` (VIEW-1.2).
-#[must_use]
-pub fn calc_bob(time: f32, velocity: [f32; 3]) -> f32 {
-    let whole = float_to_int(time / VIEW_BOBCYCLE);
-    let mut cycle = time - int_to_float(whole) * VIEW_BOBCYCLE;
-    cycle /= VIEW_BOBCYCLE;
-    let pi = double_to_float(core::f64::consts::PI);
-    cycle = if cycle < VIEW_BOBUP {
-        pi * cycle / VIEW_BOBUP
-    } else {
-        pi + pi * (cycle - VIEW_BOBUP) / (1.0 - VIEW_BOBUP)
-    };
-    let [vx, vy, _] = velocity;
-    let speed = double_to_float(f64::from(vx * vx + vy * vy).sqrt());
-    let bob = speed * VIEW_BOB;
-    let bob = bob * BOB_STEADY + bob * BOB_SWING * double_to_float(f64::from(cycle).sin());
-    bob.clamp(BOB_MIN, BOB_MAX)
 }
 
 /// `angledelta (a)`: `a` wrapped into -180 to 180 (VIEW-3.5).
@@ -356,8 +703,31 @@ pub fn gamma_table(gamma: f32) -> [u8; GAMMA_ENTRIES] {
 }
 
 impl ViewState {
-    /// `V_StartPitchDrift` (VIEW-2.1).
-    pub fn start_pitch_drift(&mut self, time: f32) {
+    /// The state a new level starts with, `CL_ClearState`'s `memset (&cl, 0, sizeof(cl))`:
+    /// `cl`'s fields cleared, `view.c`'s globals and statics kept (VIEW-4.9).
+    #[must_use]
+    pub fn cleared(&self) -> Self {
+        Self {
+            dmg_time: self.dmg_time,
+            dmg_roll: self.dmg_roll,
+            dmg_pitch: self.dmg_pitch,
+            gun_lag: self.gun_lag,
+            oldz: self.oldz,
+            empty: self.empty,
+            bobtime: self.bobtime,
+            bob: self.bob,
+            ..Self::default()
+        }
+    }
+
+    /// `V_cshift_f` (VIEW-4.9): `v_cshift`'s words, each `atoi`'d, the colour and the percent
+    /// of `cshift_empty`.
+    pub fn set_empty_shift(&mut self, color: [i32; 3], percent: i32) {
+        self.empty = Shift::new(color, percent);
+    }
+
+    /// `V_StartPitchDrift` (VIEW-2.1), with `v_centerspeed`.
+    pub fn start_pitch_drift(&mut self, time: f32, settings: &ViewSettings) {
         #[expect(
             clippy::float_cmp,
             reason = "spec VIEW-2.1: nothing happens when laststop is exactly the current time"
@@ -366,7 +736,7 @@ impl ViewState {
             return;
         }
         if self.nodrift || self.pitchvel == 0.0 {
-            self.pitchvel = VIEW_CENTERSPEED;
+            self.pitchvel = settings.centerspeed;
             self.nodrift = false;
             self.driftmove = 0.0;
         }
@@ -379,40 +749,53 @@ impl ViewState {
         self.pitchvel = 0.0;
     }
 
-    /// `V_DriftPitch` (VIEW-2.2, VIEW-2.3): moves `viewangles[PITCH]` toward `idealpitch`;
-    /// `forwardmove` is the command's, `footing` the client's.
+    /// `V_DriftPitch` (VIEW-2.2, VIEW-2.3, VIEW-5.3): moves `viewangles[PITCH]` toward
+    /// the ideal pitch as `drift` says.
     pub fn drift_pitch(
         &mut self,
-        time: f32,
-        frametime: f32,
-        footing: Footing,
-        forwardmove: f32,
-        idealpitch: f32,
+        drift: &Drift,
         viewangles: &mut [f32; 3],
+        settings: &ViewSettings,
     ) {
+        let Drift {
+            time,
+            frametime,
+            footing,
+            forwardmove,
+            rules,
+        } = *drift;
         if footing == Footing::InAir {
             self.driftmove = 0.0;
             self.pitchvel = 0.0;
             return;
         }
         if self.nodrift {
-            if forwardmove.abs() < VIEW_FORWARDSPEED {
+            // Quake's `cl_forwardspeed.value`, QuakeWorld's `200`.
+            let speed = match rules {
+                DriftRules::Quake { .. } => settings.forwardspeed,
+                DriftRules::QuakeWorld => QUAKEWORLD_DRIFT_SPEED,
+            };
+            if forwardmove.abs() < speed {
                 self.driftmove = 0.0;
             } else {
                 self.driftmove += frametime;
             }
-            if self.driftmove > VIEW_CENTERMOVE {
-                self.start_pitch_drift(time);
+            if self.driftmove > settings.centermove {
+                self.start_pitch_drift(time, settings);
             }
             return;
         }
+        let idealpitch = match rules {
+            DriftRules::Quake { idealpitch } => idealpitch,
+            DriftRules::QuakeWorld => 0.0,
+        };
         let delta = idealpitch - viewangles[0];
         if delta == 0.0 {
             self.pitchvel = 0.0;
             return;
         }
         let mut mv = frametime * self.pitchvel;
-        self.pitchvel += frametime * VIEW_CENTERSPEED;
+        self.pitchvel += frametime * settings.centerspeed;
         if delta > 0.0 {
             if mv > delta {
                 self.pitchvel = 0.0;
@@ -429,16 +812,16 @@ impl ViewState {
     }
 
     /// `V_ParseDamage`'s effect (VIEW-4.1): `armor` and `blood` bytes and the `from` point,
-    /// against the view entity's origin and angles.
-    pub fn damage(
-        &mut self,
-        time: f32,
-        armor: i32,
-        blood: i32,
-        from: [f32; 3],
-        origin: [f32; 3],
-        angles: [f32; 3],
-    ) {
+    /// against the view entity's origin and angles (QuakeWorld's `cl.simorg` and
+    /// `cl.simangles`).
+    pub fn damage(&mut self, time: f32, hit: &Hit, settings: &ViewSettings) {
+        let Hit {
+            armor,
+            blood,
+            from,
+            origin,
+            angles,
+        } = *hit;
         let count = int_to_float(blood) * DAMAGE_SHARE + int_to_float(armor) * DAMAGE_SHARE;
         let count = count.max(DAMAGE_MIN_COUNT);
         self.faceanimtime = time + DAMAGE_FACE_TIME;
@@ -459,10 +842,10 @@ impl ViewState {
         let (dir, _) = vector_normalize([fx - ox, fy - oy, fz - oz]);
         let (forward, right, _) = makevectors(angles);
         let side = dir[0] * right[0] + dir[1] * right[1] + dir[2] * right[2];
-        self.dmg_roll = count * side * VIEW_KICKROLL;
+        self.dmg_roll = count * side * settings.kickroll;
         let side = dir[0] * forward[0] + dir[1] * forward[1] + dir[2] * forward[2];
-        self.dmg_pitch = count * side * VIEW_KICKPITCH;
-        self.dmg_time = VIEW_KICKTIME;
+        self.dmg_pitch = count * side * settings.kickpitch;
+        self.dmg_time = settings.kicktime;
     }
 
     /// `V_BonusFlash_f` (VIEW-4.2).
@@ -470,13 +853,21 @@ impl ViewState {
         self.shifts[CSHIFT_BONUS] = BONUS_SHIFT;
     }
 
-    /// `V_SetContentsColor` (VIEW-4.3).
-    pub fn set_contents(&mut self, contents: Contents) {
-        self.shifts[CSHIFT_CONTENTS] = match contents {
-            Contents::Empty => EMPTY_SHIFT,
-            Contents::Lava => LAVA_SHIFT,
-            Contents::Slime => SLIME_SHIFT,
-            Contents::Water => WATER_SHIFT,
+    /// `V_SetContentsColor` (VIEW-4.3, VIEW-5.5): Quake's, or QuakeWorld's, which gives
+    /// `cshift_empty` for any contents under `v_contentblend 0` and slime's for solid.
+    pub fn set_contents(&mut self, contents: Contents, dialect: Dialect, settings: &ViewSettings) {
+        let quake_world = dialect == Dialect::QuakeWorld;
+        self.shifts[CSHIFT_CONTENTS] = if quake_world && settings.contentblend == 0.0 {
+            self.empty
+        } else {
+            match contents {
+                Contents::Empty => self.empty,
+                Contents::Solid if quake_world => SLIME_SHIFT,
+                Contents::Solid => self.empty,
+                Contents::Lava => LAVA_SHIFT,
+                Contents::Slime => SLIME_SHIFT,
+                Contents::Water => WATER_SHIFT,
+            }
         };
     }
 
@@ -537,25 +928,34 @@ impl ViewState {
         ]
     }
 
-    /// `V_RenderView` (VIEW-3): the eye and the weapon for a frame, either the intermission's
-    /// (VIEW-3.8) or `V_CalcRefdef`'s (VIEW-3.1 to VIEW-3.7).
+    /// `V_RenderView` (VIEW-3, VIEW-5): the eye and the weapon for a frame, either the
+    /// intermission's (VIEW-3.8) or `V_CalcRefdef`'s, Quake's (VIEW-3.1 to VIEW-3.7) or
+    /// QuakeWorld's (VIEW-5.1).
     pub fn render(&mut self, input: &ViewInput, settings: &ViewSettings) -> Refdef {
         if input.intermission {
-            return self.intermission(input, settings);
+            return Self::intermission(input, settings);
         }
-        self.calc_refdef(input, settings)
+        match input.quake_world {
+            None => self.calc_refdef(input, settings),
+            Some(qw) => self.calc_refdef_quakeworld(input, qw, settings),
+        }
     }
 
-    /// `V_CalcIntermissionRefdef` (VIEW-3.8).
-    fn intermission(&self, input: &ViewInput, settings: &ViewSettings) -> Refdef {
+    /// `V_CalcIntermissionRefdef` (VIEW-3.8): "allways idle in intermission", `V_AddIdle`
+    /// with `v_idlescale` 1 and the other idle settings as they are.
+    fn intermission(input: &ViewInput, settings: &ViewSettings) -> Refdef {
         let mut angles = input.entity_angles;
-        add_idle(&mut angles, input.time, 1.0);
-        let _ = settings;
+        let idle = IdleSettings {
+            scale: 1.0,
+            ..settings.idle
+        };
+        idle.add(&mut angles, input.time);
         Refdef {
             origin: input.origin,
             angles,
             entity_angles: input.entity_angles,
             weapon: Weapon::default(),
+            fov_x: settings.fov,
         }
     }
 
@@ -563,7 +963,7 @@ impl ViewState {
     fn calc_refdef(&mut self, input: &ViewInput, settings: &ViewSettings) -> Refdef {
         let [pitch, yaw, _] = input.viewangles;
         let entity_angles = [-pitch, yaw, input.entity_angles[2]];
-        let bob = calc_bob(input.time, input.velocity);
+        let bob = settings.calc_bob(input.time, input.velocity);
         let [ox, oy, oz] = input.origin;
         let mut vieworg = [
             ox + EYE_NUDGE,
@@ -572,16 +972,12 @@ impl ViewState {
         ];
         let mut viewangles = input.viewangles;
         // V_CalcViewRoll (VIEW-3.2).
-        viewangles[2] += calc_roll(entity_angles, input.velocity);
-        if self.dmg_time > 0.0 {
-            viewangles[2] += self.dmg_time / VIEW_KICKTIME * self.dmg_roll;
-            viewangles[0] += self.dmg_time / VIEW_KICKTIME * self.dmg_pitch;
-            self.dmg_time -= input.frametime;
-        }
+        viewangles[2] += settings.calc_roll(entity_angles, input.velocity);
+        self.kick(&mut viewangles, input.frametime, settings);
         if input.health <= 0 {
             viewangles[2] = DEAD_ROLL;
         }
-        add_idle(&mut viewangles, input.time, settings.idlescale);
+        settings.idle.add(&mut viewangles, input.time);
         // VIEW-3.4: the offsets along the entity's axes with its pitch negated.
         let angles = [-entity_angles[0], entity_angles[1], entity_angles[2]];
         let (forward, right, up) = makevectors(angles);
@@ -596,7 +992,7 @@ impl ViewState {
         // VIEW-3.5: the weapon's angles, from `r_refdef.viewangles` as the roll, the kick
         // and the idle have left them.
         let mut weapon_angles = input.viewangles;
-        self.gun_angle(input, viewangles, &mut weapon_angles, settings.idlescale);
+        self.gun_angle(input, viewangles, &mut weapon_angles, &settings.idle);
         // VIEW-3.6: the weapon's origin.
         let mut weapon_origin = [ox, oy, oz + input.viewheight];
         for (o, f) in weapon_origin.iter_mut().zip(forward) {
@@ -608,21 +1004,9 @@ impl ViewState {
         for (v, p) in viewangles.iter_mut().zip(input.punchangle) {
             *v += p;
         }
-        // VIEW-3.7: smoothed stepping.
-        if input.onground == Footing::OnGround && oz - self.oldz > 0.0 {
-            let steptime = input.frametime.max(0.0);
-            self.oldz += steptime * STEP_SPEED;
-            if self.oldz > oz {
-                self.oldz = oz;
-            }
-            if oz - self.oldz > STEP_MAX_LAG {
-                self.oldz = oz - STEP_MAX_LAG;
-            }
-            vieworg[2] += self.oldz - oz;
-            weapon_origin[2] += self.oldz - oz;
-        } else {
-            self.oldz = oz;
-        }
+        // VIEW-3.7: smoothed stepping, `steptime = cl.time - cl.oldtime`, at least 0.
+        let steptime = input.steptime.max(0.0);
+        self.smooth_step(input, steptime, [&mut vieworg, &mut weapon_origin]);
         Refdef {
             origin: vieworg,
             angles: viewangles,
@@ -633,6 +1017,126 @@ impl ViewState {
                 angles: weapon_angles,
                 frame: weapon_frame,
             },
+            fov_x: settings.fov,
+        }
+    }
+
+    /// QuakeWorld's `V_CalcRefdef` (VIEW-5.1, VIEW-5.2, VIEW-5.4): from `cl.simorg` and
+    /// `cl.simangles`, its own bob, `1.0/16` off the node lines, the view height by
+    /// `view_message`'s flags, no `scr_ofs` and no bound, the punch on the pitch alone, and no
+    /// weapon on a dead or gibbed player.
+    fn calc_refdef_quakeworld(
+        &mut self,
+        input: &ViewInput,
+        qw: QuakeWorldView,
+        settings: &ViewSettings,
+    ) -> Refdef {
+        let bob = self.quakeworld_bob(input.frametime, input.velocity, qw, settings);
+        let mut vieworg = input.origin;
+        vieworg[2] += bob;
+        for v in &mut vieworg {
+            *v += QUAKEWORLD_EYE_NUDGE;
+        }
+        let simangles = input.viewangles;
+        let mut viewangles = simangles;
+        // V_CalcViewRoll: "`side = V_CalcRoll (cl.simangles, cl.simvel);`", then the kick.
+        viewangles[2] += settings.calc_roll(simangles, input.velocity);
+        self.kick(&mut viewangles, input.frametime, settings);
+        settings.idle.add(&mut viewangles, input.time);
+        vieworg[2] += match qw.body {
+            Body::Gibbed => QUAKEWORLD_GIB_HEIGHT,
+            Body::Dead => QUAKEWORLD_CORPSE_HEIGHT,
+            Body::Alive => QUAKEWORLD_VIEW_HEIGHT,
+        };
+        // "`PF_GIB will also set PF_DEAD`".
+        if qw.body != Body::Alive {
+            viewangles[2] = DEAD_ROLL;
+        }
+        let (forward, _, _) = makevectors(simangles);
+        let mut weapon_angles = simangles;
+        self.gun_angle(input, viewangles, &mut weapon_angles, &settings.idle);
+        let mut weapon_origin = input.origin;
+        weapon_origin[2] += QUAKEWORLD_VIEW_HEIGHT;
+        for (o, f) in weapon_origin.iter_mut().zip(forward) {
+            *o += f * bob * WEAPON_BOB;
+        }
+        weapon_origin[2] += bob;
+        weapon_origin[2] += viewsize_lift(settings.viewsize);
+        let (weapon_model, weapon_frame) = input.weapon;
+        let weapon_model = match qw.body {
+            Body::Alive => weapon_model,
+            Body::Dead | Body::Gibbed => 0,
+        };
+        // "`r_refdef.viewangles[PITCH] += cl.punchangle;`"
+        viewangles[0] += input.punchangle[0];
+        // "`steptime = host_frametime;`"
+        self.smooth_step(input, input.frametime, [&mut vieworg, &mut weapon_origin]);
+        Refdef {
+            origin: vieworg,
+            angles: viewangles,
+            entity_angles: input.entity_angles,
+            weapon: Weapon {
+                model: ModelIndex::new(weapon_model),
+                origin: weapon_origin,
+                angles: weapon_angles,
+                frame: weapon_frame,
+            },
+            fov_x: settings.fov,
+        }
+    }
+
+    /// QuakeWorld's `V_CalcBob` (VIEW-5.2): 0 for a spectator; the last bob again when the
+    /// last player move left the player off the ground; else `bobtime` gains `host_frametime`
+    /// and the bob is VIEW-1.2's at it, of `cl.simvel`.
+    fn quakeworld_bob(
+        &mut self,
+        frametime: f32,
+        simvel: [f32; 3],
+        qw: QuakeWorldView,
+        settings: &ViewSettings,
+    ) -> f32 {
+        if qw.role == Role::Spectator {
+            return 0.0;
+        }
+        if qw.moved == Footing::InAir {
+            return self.bob;
+        }
+        self.bobtime += f64::from(frametime);
+        // The double `bobtime`, so the cycle is the double's, stored in the float.
+        let bobcycle = f64::from(settings.bobcycle);
+        let whole = double_to_int(self.bobtime / bobcycle);
+        let cycle = double_to_float(self.bobtime - f64::from(whole) * bobcycle);
+        self.bob = settings.bob_of_cycle(cycle, simvel);
+        self.bob
+    }
+
+    /// `V_CalcViewRoll`'s kick (VIEW-3.2): while `v_dmg_time` is above 0, roll and pitch gain
+    /// their share of the kick and `v_dmg_time` loses `host_frametime`.
+    fn kick(&mut self, viewangles: &mut [f32; 3], frametime: f32, settings: &ViewSettings) {
+        if self.dmg_time > 0.0 {
+            viewangles[2] += self.dmg_time / settings.kicktime * self.dmg_roll;
+            viewangles[0] += self.dmg_time / settings.kicktime * self.dmg_pitch;
+            self.dmg_time -= frametime;
+        }
+    }
+
+    /// The smoothed step (VIEW-3.7): on the ground and risen above `oldz`, `oldz` climbs by
+    /// `steptime * 80`, no higher than the origin nor more than 12 below it, and the eye and
+    /// the weapon drop to it; otherwise `oldz` is the origin's z.
+    fn smooth_step(&mut self, input: &ViewInput, steptime: f32, [eye, weapon]: [&mut [f32; 3]; 2]) {
+        let oz = input.origin[2];
+        if input.onground == Footing::OnGround && oz - self.oldz > 0.0 {
+            self.oldz += steptime * STEP_SPEED;
+            if self.oldz > oz {
+                self.oldz = oz;
+            }
+            if oz - self.oldz > STEP_MAX_LAG {
+                self.oldz = oz - STEP_MAX_LAG;
+            }
+            eye[2] += self.oldz - oz;
+            weapon[2] += self.oldz - oz;
+        } else {
+            self.oldz = oz;
         }
     }
 
@@ -643,7 +1147,7 @@ impl ViewState {
         input: &ViewInput,
         refdef_angles: [f32; 3],
         angles: &mut [f32; 3],
-        idlescale: f32,
+        idle: &IdleSettings,
     ) {
         let [view_pitch, view_yaw, _] = refdef_angles;
         let yaw = view_yaw;
@@ -670,23 +1174,12 @@ impl ViewState {
         self.gun_lag = (yaw, pitch);
         angles[1] = view_yaw + yaw;
         angles[0] = -(view_pitch + pitch);
-        let [cy, cr, cp] = VIEW_IDLE_CYCLES;
-        let [lp, ly, lr] = VIEW_IDLE_LEVELS;
-        let sin = |cycle: f32| double_to_float(f64::from(input.time * cycle).sin());
-        angles[2] -= idlescale * sin(cr) * lr;
-        angles[0] -= idlescale * sin(cp) * lp;
-        angles[1] -= idlescale * sin(cy) * ly;
+        // Roll, then pitch, then yaw, as `CalcGunAngle` subtracts them.
+        let [sp, sy, sr] = idle.sway(input.time);
+        angles[2] -= sr;
+        angles[0] -= sp;
+        angles[1] -= sy;
     }
-}
-
-/// `V_AddIdle` (VIEW-3.3): the idle sway added to roll, pitch and yaw.
-fn add_idle(angles: &mut [f32; 3], time: f32, idlescale: f32) {
-    let [cy, cr, cp] = VIEW_IDLE_CYCLES;
-    let [lp, ly, lr] = VIEW_IDLE_LEVELS;
-    let sin = |cycle: f32| double_to_float(f64::from(time * cycle).sin());
-    angles[2] += idlescale * sin(cr) * lr;
-    angles[0] += idlescale * sin(cp) * lp;
-    angles[1] += idlescale * sin(cy) * ly;
 }
 
 /// How much `scr_viewsize` lifts the weapon (VIEW-3.6).

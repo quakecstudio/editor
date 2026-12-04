@@ -169,6 +169,12 @@ impl Default for PmoveGlobals {
 }
 
 impl PmoveGlobals {
+    /// `onground` as the last move left it: the physent stood on, `None` for `-1`.
+    #[must_use]
+    pub const fn onground(&self) -> Option<usize> {
+        self.onground
+    }
+
     /// The box the next physent after `physents` holds: its `mins` and `maxs`.
     pub(crate) fn next_box(&self, physents: &[PhysEnt]) -> Shape {
         let (mins, maxs) = self.boxes.get(physents.len()).copied().unwrap_or_default();

@@ -12,7 +12,7 @@
 
 use crate::FULL_TURN;
 use crate::mesh::GAMMA;
-use qs_client::ConsoleHold;
+use qs_client::{ConsoleHold, ViewSize};
 
 /// `Draw_FadeScreen`'s alpha: QuakeSpasm's "`glColor4f (0, 0, 0, 0.5)`" and GLQuake's 0.8
 /// (REND-13.7).
@@ -152,6 +152,62 @@ impl Look {
         }
     }
 
+    /// `SCR_CalcRefdef`'s view rectangle, `[x, y, width, height]` on a 2D layer of `screen`,
+    /// for `size` (VIEW-6.4). GLQuake's takes an intermission as 120, "intermission is always
+    /// full screen", leaves `sb_lines` for the bar below a full view and centres a smaller one
+    /// above it; QuakeSpasm's leaves no bar, `scr_sbaralpha` "0.75" being under 1, and centres
+    /// the view on the screen, an intermission or not.
+    #[must_use]
+    pub fn view_rect(self, screen: [i32; 2], size: ViewSize) -> [i32; 4] {
+        let [width, height] = screen;
+        let (w, h) = (f32_of(width), f32_of(height));
+        match self {
+            Self::GlQuake => {
+                // "`if (cl.intermission) size = 120;`"
+                let viewsize = match size {
+                    ViewSize::Playing(viewsize) => viewsize,
+                    ViewSize::Intermission(_) => VIEWSIZE_NO_BAR,
+                };
+                let sb_lines = if viewsize >= VIEWSIZE_NO_BAR {
+                    0
+                } else if viewsize >= VIEWSIZE_NO_INVENTORY {
+                    BAR_LINES_SHORT
+                } else {
+                    BAR_LINES_FULL
+                };
+                // "`if (scr_viewsize.value >= 100.0) { full = true; size = 100.0; }`"
+                let full = viewsize >= FULL_VIEWSIZE;
+                let size = viewsize.min(FULL_VIEWSIZE) / FULL_VIEWSIZE;
+                let rest = height.saturating_sub(sb_lines);
+                let mut vw = float_to_int(w * size);
+                let mut size = size;
+                if vw < MIN_VIEW_WIDTH {
+                    size = f32_of(MIN_VIEW_WIDTH) / f32_of(vw);
+                    vw = MIN_VIEW_WIDTH;
+                }
+                let vh = float_to_int(h * size).min(rest).min(height);
+                let x = width.saturating_sub(vw).checked_div(2).unwrap_or(0);
+                let y = if full {
+                    0
+                } else {
+                    rest.saturating_sub(vh).checked_div(2).unwrap_or(0)
+                };
+                [x, y, vw, vh]
+            }
+            Self::QuakeSpasm => {
+                // "`if (size >= 120 || cl.intermission || scr_sbaralpha.value < 1) sb_lines =
+                // 0;`": the look's `scr_sbaralpha` is "0.75".
+                let (ViewSize::Playing(viewsize) | ViewSize::Intermission(viewsize)) = size;
+                let size = viewsize.min(FULL_VIEWSIZE) / FULL_VIEWSIZE;
+                let vw = float_to_int((w * size).max(f32_of(MIN_VIEW_WIDTH)));
+                let vh = float_to_int(h * size).min(height);
+                let x = width.saturating_sub(vw).checked_div(2).unwrap_or(0);
+                let y = height.saturating_sub(vh).checked_div(2).unwrap_or(0);
+                [x, y, vw, vh]
+            }
+        }
+    }
+
     /// The field of view across for `fov_x` on an image `aspect` wide per unit of height:
     /// QuakeSpasm's `AdaptFovx`, which keeps the height a 4:3 image of `fov_x` would have
     /// (REND-13.6); GLQuake's is `fov_x` (REND-3.4).
@@ -187,6 +243,27 @@ fn adapt_fov_x(fov_x: f32, aspect: f32) -> f32 {
     )]
     let a = (a * f64::from(FULL_TURN) / core::f64::consts::PI) as f32;
     a
+}
+
+/// `SCR_CalcRefdef`'s view sizes: from 120 no bar, from 110 no inventory, from 100 a full
+/// view (VIEW-6.4).
+const VIEWSIZE_NO_BAR: f32 = 120.0;
+const VIEWSIZE_NO_INVENTORY: f32 = 110.0;
+const FULL_VIEWSIZE: f32 = 100.0;
+/// `sb_lines`: "`24; // no inventory`" and "`24+16+8`".
+const BAR_LINES_SHORT: i32 = 24;
+const BAR_LINES_FULL: i32 = 48;
+/// "`if (r_refdef.vrect.width < 96)`": "`min for icons`".
+const MIN_VIEW_WIDTH: i32 = 96;
+
+/// C's conversion of a float to an int, toward zero, for a size on a screen.
+fn float_to_int(value: f32) -> i32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spec VIEW-6.4: a screen size truncated into the int vrect_t holds"
+    )]
+    let n = value as i32;
+    n
 }
 
 /// A pixel count as a float, exactly for any screen.

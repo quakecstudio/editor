@@ -16,7 +16,9 @@
 use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
-use qs_client::{Anchor, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity};
+use qs_client::{
+    Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity,
+};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
 use crate::alias::{AliasEntity, AliasError, AliasKind, AliasModel, Shading, entity_light};
@@ -63,8 +65,28 @@ const PIC_TRANSPARENT: u8 = 255;
 const CONCHARS: &str = "conchars";
 /// The console's background (CON-3.2).
 const CONBACK: &str = "gfx/conback.lmp";
-/// `fov`, the field of view across: `scr_fov` (REND-3.4).
-const FOV_X: f32 = 90.0;
+/// QuakeWorld's crosshair texture's name, `GL_LoadTexture ("crosshair", 8, 8, cs_data, ...)`
+/// (VIEW-6.3).
+const CROSSHAIR: &str = "crosshair";
+/// `cs_data`, QuakeWorld's 8 by 8 cross (`QW/client/gl_draw.c`): 0xff transparent, 0xfe
+/// palette colour 254.
+const CROSSHAIR_DATA: [u8; 64] = [
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+];
+/// The cross's side as `cs_data` holds it and as `Draw_Crosshair` draws it: `glVertex2f (x -
+/// 4, y - 4)` to `(x+12, y+12)` (VIEW-6.3).
+const CROSSHAIR_SIDE: usize = 8;
+const CROSSHAIR_DRAWN: f32 = 16.0;
+const CROSSHAIR_BACK: i32 = 4;
+/// The character QuakeSpasm's crosshair draws, `'+'`.
+const CROSSHAIR_CHAR: u8 = b'+';
 /// A colour that leaves a texel as it is.
 const WHITE: [f32; 4] = [1.0; 4];
 
@@ -139,6 +161,16 @@ impl Pics {
                 self.add(&name, palette.pic_image(&pic));
             }
         }
+        // QuakeWorld's `Draw_Init`: "`cs_texture = GL_LoadTexture ("crosshair", 8, 8,
+        // cs_data, false, true);`" (VIEW-6.3).
+        self.add(
+            CROSSHAIR,
+            palette.pic_image(&QPic {
+                width: CROSSHAIR_SIDE,
+                height: CROSSHAIR_SIDE,
+                pixels: &CROSSHAIR_DATA,
+            }),
+        );
         Ok(())
     }
 
@@ -658,11 +690,12 @@ impl Play {
         }
         self.draw_hud(hud, &mut flat);
         let mut view = View::new(
-            // REND-3.4, REND-13.6: `fov` across, widened as QuakeSpasm's `fov_adapt` widens it.
+            // REND-3.4, REND-13.6: `fov` across (VIEW-6.1), widened as QuakeSpasm's `fov_adapt`
+            // widens it.
             Camera::clip_from_view(
                 refdef.origin,
                 refdef.angles,
-                mesh.look.fov_x(FOV_X, aspect),
+                mesh.look.fov_x(refdef.fov_x, aspect),
                 aspect,
             ),
             refdef.origin,
@@ -713,8 +746,10 @@ impl Play {
         });
     }
 
-    /// The status bar, the overlay and the centre print as quads (HUD-1 to HUD-3).
+    /// The status bar, the overlay and the centre print as quads (HUD-1 to HUD-3), after the
+    /// crosshair, which `SCR_UpdateScreen` draws first (VIEW-6.3).
     fn draw_hud(&self, hud: &Hud, flat: &mut FlatFrame) {
+        self.draw_crosshair(hud, flat);
         let items = hud
             .bar
             .iter()
@@ -740,6 +775,57 @@ impl Play {
             self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
+    }
+
+    /// The crosshair (VIEW-6.3) on the view rectangle (VIEW-6.4): GLQuake's look places it as
+    /// the client's `view.c` says; QuakeSpasm's `SCR_DrawCrosshair` draws `'+'` at "`(-4, -4)`"
+    /// of its canvas, "`0,0 is center of viewport`", at `scr_crosshairscale` "1".
+    fn draw_crosshair(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let Some((settings, dialect)) = hud.crosshair else {
+            return;
+        };
+        let vrect = self.look.view_rect(self.screen, hud.view_size);
+        let Some(crosshair) = settings.place(vrect, dialect) else {
+            return;
+        };
+        let crosshair = match (self.look, crosshair) {
+            (Look::QuakeSpasm, Crosshair::Char { .. } | Crosshair::Cross { .. }) => {
+                let [x, y, w, h] = vrect;
+                Crosshair::Char {
+                    x: x.saturating_add(w.checked_div(2).unwrap_or(0))
+                        .saturating_sub(CROSSHAIR_BACK),
+                    y: y.saturating_add(h.checked_div(2).unwrap_or(0))
+                        .saturating_sub(CROSSHAIR_BACK),
+                    ch: CROSSHAIR_CHAR,
+                }
+            }
+            (Look::GlQuake, crosshair) => crosshair,
+        };
+        let canvas = self.canvas(Anchor::Screen, BarWidth::Centred);
+        let first = flat.vertices.len();
+        match crosshair {
+            Crosshair::Char { x, y, ch } => {
+                self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
+            }
+            Crosshair::Cross { x, y, color } => {
+                // `glColor4ubv (d_8to24table[(byte) crosshaircolor.value])` over the texture,
+                // `GL_MODULATE`.
+                if let Some((pic, _)) = self.pics.get(CROSSHAIR) {
+                    let [r, g, b, _] = self.palette.rgba(color);
+                    let channel = |c: u8| f32::from(c) / f32::from(CHANNEL_MAX);
+                    let at = [x, y].map(|n| f32_of_i32(n.saturating_sub(CROSSHAIR_BACK)));
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        at,
+                        [CROSSHAIR_DRAWN; 2],
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        [channel(r), channel(g), channel(b), 1.0],
+                    );
+                }
+            }
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
     }
 
     /// The canvas an item of `anchor` is drawn on (REND-13.7): GLQuake's one 640 wide layer,

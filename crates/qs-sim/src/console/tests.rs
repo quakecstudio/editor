@@ -680,7 +680,8 @@ fn the_archived_settings_are_written() {
     );
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
-    assert_eq!(text.lines().count(), 17);
+    assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
+    assert_eq!(text.lines().count(), 18);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -718,4 +719,27 @@ fn the_font_setting_is_registered_and_not_archived() {
     assert_eq!(run.world.setting("scr_usekfont"), Some(1.0));
     assert!(!run.world.archived_settings().contains("scr_usekfont"));
     assert_eq!(run.world.complete("scr_u").as_deref(), Some("scr_usekfont"));
+}
+
+// spec VIEW-6.2: Quake registers every view setting, `lcd_yaw` and the eye's offsets among
+// them, with id's defaults, and not QuakeWorld's own; the view's commands are the client's
+#[test]
+fn quakes_view_settings_are_registered() {
+    let run = connected();
+    for (name, value) in [
+        ("fov", 90.0),
+        ("v_idlescale", 0.0),
+        ("v_iyaw_cycle", 2.0),
+        ("cl_bob", 0.02),
+        ("crosshair", 0.0),
+        ("gl_cshiftpercent", 100.0),
+        ("lcd_yaw", 0.0),
+        ("scr_ofsx", 0.0),
+        ("scr_ofsz", 0.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    for name in ["v_contentblend", "crosshaircolor"] {
+        assert_eq!(run.world.setting(name), None, "{name}");
+    }
 }

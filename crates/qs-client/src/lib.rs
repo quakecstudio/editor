@@ -66,9 +66,7 @@ pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
 pub use view::{
-    Contents, Footing, Refdef, Shift, VIEW_BOB, VIEW_BOBCYCLE, VIEW_BOBUP, VIEW_CENTERMOVE,
-    VIEW_CENTERSPEED, VIEW_CSHIFTPERCENT, VIEW_FORWARDSPEED, VIEW_IDLE_CYCLES, VIEW_IDLE_LEVELS,
-    VIEW_IDLESCALE, VIEW_KICKPITCH, VIEW_KICKROLL, VIEW_KICKTIME, VIEW_NUM_CSHIFTS, VIEW_ROLLANGLE,
-    VIEW_ROLLSPEED, VIEW_VIEWSIZE, ViewInput, ViewSettings, ViewState, Weapon, angledelta,
-    calc_bob, calc_roll, gamma_table,
+    Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
+    IdleSettings, QuakeWorldView, Refdef, Shift, VIEW_NUM_CSHIFTS, ViewInput, ViewSettings,
+    ViewSize, ViewState, Weapon, angledelta, gamma_table,
 };

@@ -46,7 +46,8 @@ use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
 use crate::view::{
-    AXES, Contents, FULL_TURN, Footing, HALF_TURN, Refdef, ViewInput, ViewSettings, ViewState,
+    AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
+    Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
@@ -599,8 +600,15 @@ pub enum Event {
     ServerCommand(Vec<u8>),
 }
 
+/// The eye's offsets, which V_RenderView zeroes in multiplayer (VIEW-6.1).
+const OFFSET_SETTINGS: [&str; 3] = ["scr_ofsx", "scr_ofsy", "scr_ofsz"];
+/// `v_cshift`'s word that is the percent, `Cmd_Argv(4)` (VIEW-4.9).
+const SHIFT_PERCENT_WORD: usize = 4;
+/// `v_cshift`'s words that are the colour, `Cmd_Argv(1)` to `Cmd_Argv(3)` (VIEW-4.9).
+const SHIFT_COLOR_WORDS: [usize; 3] = [1, 2, 3];
+
 /// What is drawn over the view this frame (HUD-1 to HUD-6).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
     pub bar: Vec<Placed>,
@@ -615,6 +623,11 @@ pub struct Hud {
     pub console: Vec<Placed>,
     /// The menu, drawn last.
     pub menu: Vec<Placed>,
+    /// The crosshair's settings and whose `view.c` places it, when the screen draws it: not
+    /// over the intermission's or the finale's overlay (VIEW-6.3).
+    pub crosshair: Option<(CrosshairSettings, Dialect)>,
+    /// The view size the view rectangle is made for (VIEW-6.4).
+    pub view_size: ViewSize,
 }
 
 /// One scoreboard entry, `scoreboard_t` (CLIENT-1.4).
@@ -764,6 +777,9 @@ pub struct Client {
     /// `cl.time` and `cl.oldtime` (CLIENT-5.1).
     time: f32,
     oldtime: f32,
+    /// `host_frametime`, the host's frame, which the view's kicks, drift, lag and fades
+    /// count (VIEW-3.2, VIEW-2.2, VIEW-3.5, VIEW-4.5).
+    host_frametime: f32,
     /// `cl.mtime` (CLIENT-1.4).
     mtime: [f32; 2],
     /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
@@ -852,6 +868,7 @@ impl Client {
             lerp: LerpSettings::default(),
             time: 0.0,
             oldtime: 0.0,
+            host_frametime: 0.0,
             mtime: [0.0; 2],
             mvelocity: [[0.0; AXES]; 2],
             velocity: [0.0; AXES],
@@ -907,6 +924,8 @@ impl Client {
         let game = self.game;
         let lerp = self.lerp;
         let view_settings = self.view_settings;
+        let view = self.view.cleared();
+        let host_frametime = self.host_frametime;
         let gravity = self.gravity;
         let bar_lines = self.bar_lines;
         let teamplay = self.teamplay;
@@ -921,6 +940,8 @@ impl Client {
         self.playback = playback;
         self.lerp = lerp;
         self.view_settings = view_settings;
+        self.view = view;
+        self.host_frametime = host_frametime;
         self.gravity = gravity;
         self.bar_lines = bar_lines;
         self.teamplay = teamplay;
@@ -953,9 +974,23 @@ impl Client {
         self.center.set_wrap(wrap);
     }
 
-    /// Changes the view settings.
-    pub const fn set_view_settings(&mut self, settings: ViewSettings) {
+    /// Changes the view settings (VIEW-6.2): bounded as `SCR_CalcRefdef` bounds them, and in
+    /// Quake with more than one client the eye's offsets zeroed, "`// don't allow cheats in
+    /// multiplayer`" (VIEW-6.1). Each setting moved is returned with its value, for the host to
+    /// set as `Cvar_Set` does.
+    #[must_use]
+    pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
+        let mut moved = settings.bound();
+        if self.quake_world.is_none() && self.maxclients > 1 {
+            for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
+                if *offset != 0.0 {
+                    *offset = 0.0;
+                    moved.push((name, 0.0));
+                }
+            }
+        }
         self.view_settings = settings;
+        moved
     }
 
     /// The view settings.
@@ -1025,6 +1060,17 @@ impl Client {
             self.center
                 .draw(self.time, self.center_mode(), width, height)
         };
+        let dialect = if self.quake_world.is_some() {
+            Dialect::QuakeWorld
+        } else {
+            Dialect::Quake
+        };
+        // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
+        // finale's, each only while the keys are the game's.
+        let crosshair = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
+            _ => Some((self.view_settings.crosshair, dialect)),
+        };
         let (bar, overlay, center) = match (dest, self.intermission) {
             (KeyDest::Game, INTERMISSION_LEVEL_END) => {
                 (Vec::new(), input.intermission_overlay(), Vec::new())
@@ -1045,6 +1091,12 @@ impl Client {
             deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
             console: Vec::new(),
             menu: Vec::new(),
+            crosshair,
+            view_size: if self.intermission == 0 {
+                ViewSize::Playing(self.view_settings.viewsize)
+            } else {
+                ViewSize::Intermission(self.view_settings.viewsize)
+            },
         }
     }
 
@@ -1059,9 +1111,23 @@ impl Client {
         self.viewangles = angles;
     }
 
+    /// `V_cshift_f` (VIEW-4.9), the `v_cshift` command of `words`: "`cshift_empty.destcolor[0]
+    /// = atoi(Cmd_Argv(1));`" and the next two, then "`cshift_empty.percent =
+    /// atoi(Cmd_Argv(4));`", a word not given `""`, so 0.
+    pub fn color_shift(&mut self, words: &[Vec<u8>]) {
+        let arg = |n: usize| words.get(n).map_or(0, |word| qs_sim::atoi(word));
+        self.view
+            .set_empty_shift(SHIFT_COLOR_WORDS.map(arg), arg(SHIFT_PERCENT_WORD));
+    }
+
+    /// `V_BonusFlash_f` (VIEW-4.2), the `bf` command.
+    pub fn bonus_flash(&mut self) {
+        self.view.bonus_flash();
+    }
+
     /// `V_StartPitchDrift` (VIEW-2.1), the `centerview` command.
     pub fn start_pitch_drift(&mut self) {
-        self.view.start_pitch_drift(self.time);
+        self.view.start_pitch_drift(self.time, &self.view_settings);
     }
 
     /// `V_StopPitchDrift` (VIEW-2.1): the player looked for themselves.
@@ -1266,6 +1332,7 @@ impl Client {
     fn advance(&mut self, frametime: f32) {
         self.oldtime = self.time;
         self.time += frametime;
+        self.host_frametime = frametime;
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
@@ -1278,7 +1345,7 @@ impl Client {
         self.decay_lights();
         let frametime = self.time - self.oldtime;
         self.particles.update(self.time, frametime, self.gravity);
-        self.update_palette(frametime);
+        self.update_palette();
         for event in events {
             if let Event::CenterPrint(text) = event {
                 self.center.set(text, self.time);
@@ -1379,20 +1446,37 @@ impl Client {
         } else {
             self.onground
         };
-        self.view.drift_pitch(
-            self.time,
-            self.time - self.oldtime,
-            footing,
-            self.forwardmove,
-            self.idealpitch,
-            &mut self.viewangles,
-        );
+        let quake_world = self.quakeworld_view();
+        let drift = match quake_world {
+            // VIEW-5.3: toward 0, by the last command sent's `forwardmove`.
+            Some((_, _, forwardmove)) => Drift {
+                time: self.time,
+                frametime: self.host_frametime,
+                footing,
+                forwardmove,
+                rules: DriftRules::QuakeWorld,
+            },
+            None => Drift {
+                time: self.time,
+                frametime: self.host_frametime,
+                footing,
+                forwardmove: self.forwardmove,
+                rules: DriftRules::Quake {
+                    idealpitch: self.idealpitch,
+                },
+            },
+        };
+        self.view
+            .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
         let input = ViewInput {
             time: self.time,
-            frametime: self.time - self.oldtime,
+            frametime: self.host_frametime,
+            steptime: self.time - self.oldtime,
             origin: entity.origin,
             entity_angles: entity.angles,
-            viewangles: self.viewangles,
+            // VIEW-5.1: QuakeWorld's view turns by `cl.simangles`, which the prediction copied
+            // from `cl.viewangles` before the drift.
+            viewangles: quake_world.map_or(self.viewangles, |(_, simangles, _)| simangles),
             velocity: self.velocity,
             viewheight: self.viewheight,
             punchangle: self.punchangle,
@@ -1403,6 +1487,7 @@ impl Client {
                 usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
                 self.stats[stat::WEAPONFRAME],
             ),
+            quake_world: quake_world.map(|(view, _, _)| view),
         };
         let refdef = self.view.render(&input, &self.view_settings);
         if let Some(entity) = self.entities.get_mut(self.viewentity) {
@@ -1412,10 +1497,16 @@ impl Client {
     }
 
     /// `V_UpdatePalette`'s state each frame (VIEW-4.3 to VIEW-4.5).
-    fn update_palette(&mut self, frametime: f32) {
-        self.view.set_contents(self.contents);
+    fn update_palette(&mut self) {
+        let dialect = if self.quake_world.is_some() {
+            Dialect::QuakeWorld
+        } else {
+            Dialect::Quake
+        };
+        self.view
+            .set_contents(self.contents, dialect, &self.view_settings);
         self.view.powerup_shift(self.items);
-        self.view.fade(frametime);
+        self.view.fade(self.host_frametime);
     }
 
     // ---- reading a message (CLIENT-1.4) ----
@@ -1490,8 +1581,14 @@ impl Client {
                         .get(self.viewentity)
                         .copied()
                         .unwrap_or_default();
-                    self.view
-                        .damage(self.time, armor, blood, from, entity.origin, entity.angles);
+                    let hit = Hit {
+                        armor,
+                        blood,
+                        from,
+                        origin: entity.origin,
+                        angles: entity.angles,
+                    };
+                    self.view.damage(self.time, &hit, &self.view_settings);
                 }
                 SVC_SERVERINFO => {
                     self.parse_serverinfo(&mut r, models, events)?;

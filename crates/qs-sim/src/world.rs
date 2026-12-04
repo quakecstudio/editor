@@ -49,8 +49,9 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS,
-    QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, SERVER_SETTINGS,
+    ARCHIVED, CLIENT_SETTINGS, QUAKE_VIEW_SETTINGS, QUAKEWORLD_ARCHIVED,
+    QUAKEWORLD_CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, QUAKEWORLD_SERVERINFO,
+    QUAKEWORLD_VERSION, SERVER_SETTINGS,
 };
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
@@ -393,11 +394,17 @@ pub enum ClientCommand {
     DemoLoop,
     /// `stopdemo`, `Host_Stopdemo_f` (CLIENT-10.13).
     StopPlayback,
+    /// `centerview`, `V_StartPitchDrift` (VIEW-2.1).
+    CenterView,
+    /// `bf`, `V_BonusFlash_f` (VIEW-4.2).
+    BonusFlash,
+    /// `v_cshift <r> <g> <b> <percent>`, `V_cshift_f`, with the command's words (VIEW-4.9).
+    ColorShift(Vec<Vec<u8>>),
 }
 
 impl ClientCommand {
     /// Every client command with its name, as the client registers it.
-    pub const ALL: [(&'static str, Self); 10] = [
+    pub const ALL: [(&'static str, Self); 12] = [
         ("toggleconsole", Self::ToggleConsole),
         ("clear", Self::Clear),
         ("togglemenu", Self::ToggleMenu),
@@ -408,6 +415,8 @@ impl ClientCommand {
         ("menu_options", Self::MenuOptions),
         ("help", Self::Help),
         ("menu_quit", Self::MenuQuit),
+        ("centerview", Self::CenterView),
+        ("bf", Self::BonusFlash),
     ];
 }
 
@@ -548,7 +557,7 @@ impl World {
                     engine.sync_info_buffers();
                 }
                 let client: &[(&str, &str)] = match game {
-                    Game::Quake => &[],
+                    Game::Quake => &QUAKE_VIEW_SETTINGS,
                     Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
                 };
                 for (name, value) in server.iter().chain(&CLIENT_SETTINGS).chain(client) {
@@ -1268,8 +1277,13 @@ impl World {
     #[must_use]
     pub fn archived_settings(&self) -> String {
         let cvars = &self.builtins.mock.engine().cvars;
+        let own: &[&str] = match self.game() {
+            Game::Quake => &[],
+            Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
+        };
         ARCHIVED
             .iter()
+            .chain(own)
             .filter_map(|name| cvars.text(name).map(|text| format!("{name} \"{text}\"\n")))
             .collect()
     }

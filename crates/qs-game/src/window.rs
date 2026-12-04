@@ -498,7 +498,7 @@ impl Viewer {
             fov_x: if self.fly {
                 self.camera.fov_x.get()
             } else {
-                self.mesh.look.fov_x(self.camera.fov_x.get(), aspect)
+                self.mesh.look.fov_x(scene.view.fov_x, aspect)
             },
             aspect,
         });
@@ -1126,12 +1126,11 @@ impl Viewer {
     /// and gamma for the view and the frame, the volumes for the mixer and the music.
     fn apply_settings(&mut self) {
         let world = self.game.world();
-        let read = HostSettings::read(
-            |name| world.setting(name),
-            *self.client.view_settings(),
-            self.mesh.look,
-        );
-        self.client.set_view_settings(read.view);
+        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
+        for (name, value) in self.client.set_view_settings(read.view) {
+            self.game.set_setting(name, value);
+        }
         self.client.set_teamplay(read.teamplay);
         self.play.gamma = read.frame_gamma;
         read.drawing.apply(&mut self.play);
@@ -1197,6 +1196,19 @@ impl Viewer {
                 }
                 ClientCommand::UnbindAll => {
                     self.bindings.unbind_all();
+                    self.dest
+                }
+                // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
+                ClientCommand::CenterView => {
+                    self.client.start_pitch_drift();
+                    self.dest
+                }
+                ClientCommand::BonusFlash => {
+                    self.client.bonus_flash();
+                    self.dest
+                }
+                ClientCommand::ColorShift(words) => {
+                    self.client.color_shift(&words);
                     self.dest
                 }
                 ClientCommand::Impulse(n) => {

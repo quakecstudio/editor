@@ -251,7 +251,10 @@ impl Demos {
             | ClientCommand::UnbindAll
             | ClientCommand::Impulse(_)
             | ClientCommand::Press(..)
-            | ClientCommand::Release(..) => {}
+            | ClientCommand::Release(..)
+            | ClientCommand::CenterView
+            | ClientCommand::BonusFlash
+            | ClientCommand::ColorShift(_) => {}
         }
         Started::Nothing
     }

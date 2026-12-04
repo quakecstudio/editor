@@ -935,3 +935,32 @@ fn a_baseline_is_written_to_the_signon_buffer() {
     assert_eq!(signon[16..23], [22, 1, 0, 2, 0, 1, 0]);
     assert_eq!(signon.len(), 16 * (1 + 32));
 }
+
+// spec VIEW-6.2: QuakeWorld registers `v_contentblend` and `crosshaircolor` and not Quake's
+// `lcd_yaw` or eye offsets, and archives the crosshair's settings
+#[test]
+fn quakeworlds_view_settings_are_registered() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 2);
+    for (name, value) in [
+        ("v_contentblend", 1.0),
+        ("crosshaircolor", 79.0),
+        ("fov", 90.0),
+        ("v_idlescale", 0.0),
+    ] {
+        assert_eq!(world.setting(name), Some(value), "{name}");
+    }
+    for name in ["lcd_yaw", "scr_ofsx", "scr_ofsy", "scr_ofsz"] {
+        assert_eq!(world.setting(name), None, "{name}");
+    }
+    let text = world.archived_settings();
+    for line in [
+        "crosshair \"0\"",
+        "crosshaircolor \"79\"",
+        "cl_crossx \"0\"",
+        "cl_crossy \"0\"",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+}

@@ -13,7 +13,8 @@ pub(crate) fn contents_at(bsp: &Bsp<'_>, eye: [f32; 3]) -> Contents {
         .and_then(|leaf| bsp.leafs.get(leaf))
         .map_or(BSP_CONTENTS_EMPTY, |leaf| leaf.contents);
     match contents {
-        BSP_CONTENTS_EMPTY | BSP_CONTENTS_SOLID => Contents::Empty,
+        BSP_CONTENTS_EMPTY => Contents::Empty,
+        BSP_CONTENTS_SOLID => Contents::Solid,
         BSP_CONTENTS_LAVA => Contents::Lava,
         BSP_CONTENTS_SLIME => Contents::Slime,
         _ => Contents::Water,

@@ -17,11 +17,11 @@ use qs_sim::Message;
 
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Contents, Event, Footing,
-    FrameInfo, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
-    PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
-    Random, Reader, Scores, SoundEntity, SoundRef, Trail, TrailSpacing, ViewInput, ViewSettings,
-    ViewState, angledelta, calc_bob, calc_roll, flags, gamma_table, stat,
+    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Contents, Dialect, Drift,
+    DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings, LerpSettings, MissionPacks,
+    ModelIndex, ModelInfo, ModelKind, Models, PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3,
+    ParseError, ParticleType, Particles, Random, Reader, Scores, SoundEntity, SoundRef, Trail,
+    TrailSpacing, ViewInput, ViewSettings, ViewState, angledelta, flags, gamma_table, stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -2271,92 +2271,197 @@ fn particles_move_by_their_type() {
     assert!(pool.active().is_empty(), "everything died by 10 seconds");
 }
 
+/// Quake's drift at `time` for a frame of `frametime`, with the command's `forwardmove`.
+fn quake_drift(
+    time: f32,
+    frametime: f32,
+    footing: Footing,
+    forwardmove: f32,
+    idealpitch: f32,
+) -> Drift {
+    Drift {
+        time,
+        frametime,
+        footing,
+        forwardmove,
+        rules: DriftRules::Quake { idealpitch },
+    }
+}
+
+/// `svc_damage`'s bytes and point against the view entity at `origin` turned to `angles`.
+fn hit(armor: i32, blood: i32, from: [f32; 3], origin: [f32; 3], angles: [f32; 3]) -> Hit {
+    Hit {
+        armor,
+        blood,
+        from,
+        origin,
+        angles,
+    }
+}
+
 // spec VIEW-1.1: the roll is the sideways speed over 200 times 2 degrees, capped at 2
 // spec VIEW-1.2: the bob follows the cycle and the speed, between -7 and 4
 #[test]
 fn roll_and_bob() {
     assert_eq!(
-        calc_roll([0.0; 3], [0.0, -100.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], [0.0, -100.0, 0.0]),
         1.0,
         "half the roll speed to the right"
     );
     assert_eq!(
-        calc_roll([0.0; 3], [0.0, 400.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], [0.0, 400.0, 0.0]),
         -2.0,
         "capped, to the left"
     );
-    assert_eq!(calc_roll([0.0; 3], [0.0; 3]), 0.0);
-    assert_eq!(calc_bob(0.0, [0.0; 3]), 0.0);
+    assert_eq!(ViewSettings::default().calc_roll([0.0; 3], [0.0; 3]), 0.0);
+    assert_eq!(ViewSettings::default().calc_bob(0.0, [0.0; 3]), 0.0);
     // At speed 320 the bob is 6.4 * 0.3 + 6.4 * 0.7 * sin (cycle): at cycle 0 that is 1.92.
-    assert!((calc_bob(0.0, [320.0, 0.0, 0.0]) - 1.92).abs() < 1e-3);
+    assert!((ViewSettings::default().calc_bob(0.0, [320.0, 0.0, 0.0]) - 1.92).abs() < 1e-3);
     // A quarter into the cycle, sin (pi / 2) = 1: 6.4, capped at 4.
-    assert_eq!(calc_bob(0.15, [320.0, 0.0, 0.0]), 4.0);
+    assert_eq!(
+        ViewSettings::default().calc_bob(0.15, [320.0, 0.0, 0.0]),
+        4.0
+    );
     // Three quarters in: sin (3 pi / 2) = -1: 1.92 - 4.48 = -2.56.
-    assert!((calc_bob(0.45, [320.0, 0.0, 0.0]) + 2.56).abs() < 1e-3);
-    assert!(calc_bob(0.45, [2000.0, 0.0, 0.0]) == -7.0, "floored at -7");
+    assert!((ViewSettings::default().calc_bob(0.45, [320.0, 0.0, 0.0]) + 2.56).abs() < 1e-3);
+    assert!(
+        ViewSettings::default().calc_bob(0.45, [2000.0, 0.0, 0.0]) == -7.0,
+        "floored at -7"
+    );
 }
 
 // spec VIEW-2.1: the drift starts with the centre speed unless the drift was stopped this
 // very time; stopping records the time
 // spec VIEW-2.2: not on the ground nothing drifts; with nodrift, running forward long
 // enough starts the drift
+// spec VIEW-2.4: a new client drifts from the start, `cl` cleared to 0
 // spec VIEW-2.3: the pitch moves toward the ideal, faster each frame, landing exactly
 #[test]
 fn pitch_drift() {
     let mut view = ViewState::default();
     let mut angles = [20.0, 0.0, 0.0];
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 0.0, 0.0, &mut angles);
-    assert_eq!(angles[0], 20.0, "nodrift by default");
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert_eq!(angles[0], 20.0, "the velocity starts at 0");
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert!(
+        (angles[0] - 19.5).abs() < 1e-4,
+        "drifting from the start, 0.01 * 50: {}",
+        angles[0]
+    );
+    view.stop_pitch_drift(0.5);
+    let mut angles = [20.0, 0.0, 0.0];
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert_eq!(angles[0], 20.0, "nodrift once stopped");
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(view.nodrift, "0.1 of running is short of 0.15");
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         !view.nodrift,
         "0.2 of running is past 0.15: the drift starts"
     );
     assert_eq!(angles[0], 20.0, "nothing moves the frame it starts");
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         (angles[0] - 15.0).abs() < 1e-3,
         "move 0.01 * 500: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         (angles[0] - 9.95).abs() < 1e-3,
         "the velocity grew by 5 to 505: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!((angles[0] - 4.85).abs() < 1e-3, "{}", angles[0]);
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(
         angles[0], 0.0,
         "5.15 would overshoot: it lands on the ideal"
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], 0.0);
     let mut angles = [-10.0, 0.0, 0.0];
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], -10.0, "the velocity starts from 0 again");
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         angles[0] > -10.0 && angles[0] <= 0.0,
         "upward too: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.1, Footing::InAir, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::InAir, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     let held = angles[0];
-    view.drift_pitch(1.0, 0.1, Footing::InAir, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::InAir, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], held, "not on the ground");
     view.stop_pitch_drift(5.0);
     assert!(view.nodrift);
-    view.start_pitch_drift(5.0);
+    view.start_pitch_drift(5.0, &ViewSettings::default());
     assert!(view.nodrift, "stopped at this very time");
-    view.start_pitch_drift(5.1);
+    view.start_pitch_drift(5.1, &ViewSettings::default());
     assert!(!view.nodrift);
     let mut angles = [0.0; 3];
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], 0.0, "no delta");
 }
 
@@ -2377,6 +2482,7 @@ fn the_eye_and_the_weapon() {
     let still = ViewInput {
         time: 1.0,
         frametime: 0.1,
+        steptime: 0.1,
         origin: [10.0, 20.0, 30.0],
         entity_angles: [0.0, 0.0, 0.0],
         viewangles: [5.0, 90.0, 0.0],
@@ -2387,6 +2493,7 @@ fn the_eye_and_the_weapon() {
         health: 100,
         intermission: false,
         weapon: (3, 2),
+        quake_world: None,
     };
     // The first frame on the ground starts the step smoothing from oldz 0, as id's static
     // does: prime it in the air.
@@ -2431,17 +2538,17 @@ fn the_eye_and_the_weapon() {
     // A damage kick from straight ahead pitches the view by 0.6 * 10 at its start.
     view.damage(
         1.0,
-        0,
-        5,
-        [100.0, 20.0, 30.0],
-        still.origin,
-        [0.0, 0.0, 0.0],
+        &hit(0, 5, [100.0, 20.0, 30.0], still.origin, [0.0, 0.0, 0.0]),
+        &ViewSettings::default(),
     );
     let r = view.render(&still, &settings);
     assert!((r.angles[0] - (5.0 + 6.0)).abs() < 1e-3, "{}", r.angles[0]);
     assert!((view.dmg_time - 0.4).abs() < 1e-6);
     let swayed = ViewSettings {
-        idlescale: 1.0,
+        idle: IdleSettings {
+            scale: 1.0,
+            ..settings.idle
+        },
         ..settings
     };
     let mut fresh = ViewState::default();
@@ -2453,10 +2560,23 @@ fn the_eye_and_the_weapon() {
         &settings,
     );
     let r = fresh.render(&still, &swayed);
+    // `v_iroll_cycle` 0.5 and `v_iroll_level` 0.1 on the roll, `v_ipitch_cycle` 1 and
+    // `v_ipitch_level` 0.3 on the pitch, `v_iyaw_cycle` 2 and `v_iyaw_level` 0.3 on the yaw.
+    let sway = |cycle: f32, level: f32| cycle.sin() * level;
     assert!(
-        (r.angles[2] - (1.0 + (2.0_f32).sin() * 0.1)).abs() < 1e-3,
+        (r.angles[2] - (1.0 + sway(0.5, 0.1))).abs() < 1e-5,
         "{}",
         r.angles[2]
+    );
+    assert!(
+        (r.angles[0] - (5.0 + sway(1.0, 0.3))).abs() < 1e-5,
+        "{}",
+        r.angles[0]
+    );
+    assert!(
+        (r.angles[1] - (90.0 + sway(2.0, 0.3))).abs() < 1e-4,
+        "{}",
+        r.angles[1]
     );
     let offset = ViewSettings {
         offsets: [100.0, 0.0, 0.0],
@@ -2509,7 +2629,8 @@ fn the_eye_and_the_weapon() {
     let r = view.render(&inter, &settings);
     assert_eq!(r.origin, still.origin);
     assert_eq!(r.weapon.model.get(), 0);
-    assert!((r.angles[1] - (2.0 + (1.0_f32).sin() * 0.3)).abs() < 1e-3);
+    // `v_iyaw_cycle` 2 and `v_iyaw_level` 0.3 at `v_idlescale` 1.
+    assert!((r.angles[1] - (2.0 + (2.0_f32).sin() * 0.3)).abs() < 1e-5);
     let mut client = Client::new(MissionPacks::Standard);
     assert_eq!(client.scene().view.origin, [0.0; 3], "no map yet");
 }
@@ -2524,17 +2645,29 @@ fn the_eye_and_the_weapon() {
 #[test]
 fn colour_shifts_and_the_blend() {
     let mut view = ViewState::default();
-    view.damage(1.0, 10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].color, [200, 100, 100]);
     assert_eq!(view.shifts[1].percent, 30, "count 6 raised to 10, times 3");
     assert_eq!(view.faceanimtime, 1.2);
-    view.damage(1.0, 2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(
         view.shifts[1].color,
         [220, 50, 50],
         "some armour, less than the blood"
     );
-    view.damage(1.0, 0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].color, [255, 0, 0]);
     assert_eq!(view.shifts[1].percent, 150, "capped");
     view.bonus_flash();
@@ -2542,13 +2675,13 @@ fn colour_shifts_and_the_blend() {
         (view.shifts[2].color, view.shifts[2].percent),
         ([215, 186, 69], 50)
     );
-    view.set_contents(Contents::Lava);
+    view.set_contents(Contents::Lava, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 150);
-    view.set_contents(Contents::Slime);
+    view.set_contents(Contents::Slime, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].color, [0, 25, 5]);
-    view.set_contents(Contents::Water);
+    view.set_contents(Contents::Water, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 128);
-    view.set_contents(Contents::Empty);
+    view.set_contents(Contents::Empty, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 0);
     view.powerup_shift(4_194_304 | 2_097_152);
     assert_eq!(
@@ -2578,7 +2711,7 @@ fn colour_shifts_and_the_blend() {
             && (g - 186.0 / 255.0).abs() < 1e-6
             && (b - 69.0 / 255.0).abs() < 1e-6
     );
-    only.set_contents(Contents::Lava);
+    only.set_contents(Contents::Lava, Dialect::Quake, &ViewSettings::default());
     let [r, _, _, a] = only.blend(100.0);
     // a = 150/255; then the bonus: a = a + 50/255 * (1 - a).
     let a1 = 150.0 / 255.0;
@@ -3459,6 +3592,7 @@ fn the_weapon_follows_the_kicked_view() {
     let input = ViewInput {
         time: 1.0,
         frametime: 0.01,
+        steptime: 0.01,
         origin: [0.0; 3],
         entity_angles: [0.0; 3],
         viewangles: [5.0, 90.0, 0.0],
@@ -3469,9 +3603,14 @@ fn the_weapon_follows_the_kicked_view() {
         health: 100,
         intermission: false,
         weapon: (3, 2),
+        quake_world: None,
     };
     // Hit from behind: a pitch kick.
-    view.damage(1.0, 0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]);
+    view.damage(
+        1.0,
+        &hit(0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]),
+        &ViewSettings::default(),
+    );
     let r = view.render(&input, &settings);
     assert_ne!(r.angles[0], 5.0, "the kick moved the view's pitch");
     assert_eq!(r.weapon.angles[0], -r.angles[0]);
@@ -3484,9 +3623,17 @@ fn the_weapon_follows_the_kicked_view() {
 fn shift_percents_are_ints() {
     let mut view = ViewState::default();
     // blood 25: count 12.5, times 3 is 37.5, stored as 37.
-    view.damage(1.0, 0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].percent, 37);
-    view.damage(1.0, 0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].percent, 150);
     // At 72 Hz: 150 - 2.083 is 147.9, stored as 147.
     view.fade(1.0 / 72.0);
@@ -3503,9 +3650,17 @@ fn the_drift_waits_for_a_frame_after_a_stop() {
     let mut view = ViewState::default();
     let mut angles = [20.0, 0.0, 0.0];
     view.stop_pitch_drift(5.0);
-    view.drift_pitch(5.0, 0.2, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(5.0, 0.2, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(view.nodrift, "stopped at this very time");
-    view.drift_pitch(5.1, 0.2, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(5.1, 0.2, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(!view.nodrift);
 }
 
@@ -3545,4 +3700,326 @@ fn an_entity_slot_names_its_client() {
     assert_eq!(EntitySlot::new(1).player(0), None);
     assert_eq!(EntitySlot::new(7).get(), 7);
     assert_eq!(EntitySlot::default(), EntitySlot::NONE);
+}
+
+use crate::client::Role;
+use crate::{Body, Crosshair, CrosshairSettings, QuakeWorldView};
+
+/// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
+/// `[5, 90, 0]`, with a punch.
+fn quakeworld_still() -> ViewInput {
+    ViewInput {
+        time: 1.0,
+        frametime: 0.1,
+        steptime: 0.1,
+        origin: [10.0, 20.0, 30.0],
+        entity_angles: [0.0; 3],
+        viewangles: [5.0, 90.0, 0.0],
+        velocity: [0.0; 3],
+        viewheight: 0.0,
+        punchangle: [3.0, 0.0, 1.0],
+        onground: Footing::OnGround,
+        health: 100,
+        intermission: false,
+        weapon: (3, 2),
+        quake_world: Some(QuakeWorldView {
+            body: Body::Alive,
+            role: Role::Player,
+            moved: Footing::OnGround,
+        }),
+    }
+}
+
+/// `input` with QuakeWorld's own fields changed.
+fn with_quakeworld(input: ViewInput, body: Body, role: Role, moved: Footing) -> ViewInput {
+    ViewInput {
+        quake_world: Some(QuakeWorldView { body, role, moved }),
+        ..input
+    }
+}
+
+/// A view whose step smoothing has caught up with `input`'s origin: one frame in the air.
+fn primed(input: &ViewInput, settings: &ViewSettings) -> ViewState {
+    let mut view = ViewState::default();
+    let air = ViewInput {
+        onground: Footing::InAir,
+        ..*input
+    };
+    view.render(
+        &with_quakeworld(air, Body::Alive, Role::Player, Footing::InAir),
+        settings,
+    );
+    view
+}
+
+// spec VIEW-5.1: QuakeWorld's eye is the predicted origin nudged by 1/16 with 22 for the view
+// height, -16 for a corpse and 8 for a gib, the dead roll 80, no offsets
+// spec VIEW-5.4: the weapon at 22 with no model on a dead player, the punch on the pitch alone
+#[test]
+fn quakeworlds_eye_and_weapon() {
+    let settings = ViewSettings {
+        offsets: [100.0, 0.0, 0.0],
+        ..ViewSettings::default()
+    };
+    let still = quakeworld_still();
+    let mut view = primed(&still, &settings);
+    let r = view.render(&still, &settings);
+    let nudge = 1.0 / 16.0;
+    assert_eq!(
+        r.origin,
+        [10.0 + nudge, 20.0 + nudge, 52.0 + nudge],
+        "no scr_ofs offset"
+    );
+    assert_eq!(r.angles, [8.0, 90.0, 0.0], "the punch on the pitch alone");
+    assert_eq!(r.weapon.model.get(), 3);
+    assert_eq!(r.weapon.frame, 2);
+    assert_eq!(r.weapon.origin, [10.0, 20.0, 54.0], "lifted 2 at size 100");
+    assert_eq!(r.weapon.angles, [-5.0, 90.0, 0.0]);
+    assert_eq!(r.fov_x, 90.0);
+    for (body, height) in [(Body::Dead, -16.0), (Body::Gibbed, 8.0)] {
+        let input = with_quakeworld(still, body, Role::Player, Footing::OnGround);
+        let r = view.render(&input, &settings);
+        assert_eq!(r.origin[2], 30.0 + height + nudge, "{body:?}");
+        assert_eq!(r.angles[2], 80.0, "{body:?}");
+        assert_eq!(r.weapon.model.get(), 0, "{body:?}");
+    }
+}
+
+// spec VIEW-5.2: QuakeWorld's bob runs on its own clock of host frames, keeps its last value
+// while the last move left the player off the ground, and is 0 for a spectator
+#[test]
+fn quakeworlds_bob_keeps_its_own_clock() {
+    let settings = ViewSettings::default();
+    let running = ViewInput {
+        velocity: [100.0, 0.0, 0.0],
+        ..quakeworld_still()
+    };
+    let mut view = primed(&running, &settings);
+    let eye = |view: &mut ViewState, input: &ViewInput| {
+        view.render(input, &settings).origin[2] - (52.0 + 1.0 / 16.0)
+    };
+    // bobtime 0.1: a sixth of the 0.6 cycle, under `cl_bobup` 0.5 of it.
+    let speed_bob = 100.0 * 0.02;
+    let first = speed_bob * 0.3 + speed_bob * 0.7 * (std::f32::consts::PI / 3.0).sin();
+    assert!((eye(&mut view, &running) - first).abs() < 1e-5);
+    let air = with_quakeworld(running, Body::Alive, Role::Player, Footing::InAir);
+    assert!((eye(&mut view, &air) - first).abs() < 1e-5, "the old value");
+    // bobtime 0.3, not 0.4: the frame in the air did not count. Half the cycle is pi.
+    let later = ViewInput {
+        frametime: 0.2,
+        ..running
+    };
+    assert!((eye(&mut view, &later) - speed_bob * 0.3).abs() < 1e-5);
+    let watching = with_quakeworld(running, Body::Alive, Role::Spectator, Footing::OnGround);
+    assert_eq!(eye(&mut view, &watching), 0.0, "a spectator");
+}
+
+// spec VIEW-5.3: QuakeWorld's drift goes toward 0, not the ideal pitch, and counts a forward
+// move of 200 or more, not `cl_forwardspeed`
+#[test]
+fn quakeworlds_pitch_drifts_to_level() {
+    let settings = ViewSettings {
+        forwardspeed: 400.0,
+        ..ViewSettings::default()
+    };
+    let quake = DriftRules::Quake { idealpitch: 30.0 };
+    let drift = |forwardmove: f32, rules: DriftRules| Drift {
+        time: 1.0,
+        frametime: 0.1,
+        footing: Footing::OnGround,
+        forwardmove,
+        rules,
+    };
+    let mut view = ViewState::default();
+    let mut angles = [10.0, 0.0, 0.0];
+    view.drift_pitch(&drift(0.0, DriftRules::QuakeWorld), &mut angles, &settings);
+    view.drift_pitch(&drift(0.0, DriftRules::QuakeWorld), &mut angles, &settings);
+    assert_eq!(angles[0], 5.0, "toward 0 by 0.1 * 50");
+    let mut quakes = ViewState::default();
+    let mut toward = [10.0, 0.0, 0.0];
+    quakes.drift_pitch(&drift(0.0, quake), &mut toward, &settings);
+    quakes.drift_pitch(&drift(0.0, quake), &mut toward, &settings);
+    assert_eq!(toward[0], 15.0, "Quake's toward the ideal pitch");
+    for rules in [DriftRules::QuakeWorld, quake] {
+        let mut view = ViewState::default();
+        view.stop_pitch_drift(0.0);
+        for _ in 0..2 {
+            view.drift_pitch(&drift(300.0, rules), &mut angles, &settings);
+        }
+        assert_eq!(
+            view.nodrift,
+            rules == quake,
+            "300 is past QuakeWorld's 200, under this cl_forwardspeed: {rules:?}"
+        );
+    }
+}
+
+// spec VIEW-5.5: QuakeWorld's solid contents give slime's shift, and `v_contentblend 0` the
+// empty shift for any contents
+// spec VIEW-4.9: v_cshift sets the empty shift's colour and percent, which Quake's empty and
+// solid contents and QuakeWorld's v_contentblend 0 copy, and a new level keeps it
+#[test]
+fn the_empty_shift_and_quakeworlds_contents() {
+    let blend = ViewSettings::default();
+    let mut view = ViewState::default();
+    view.set_contents(Contents::Solid, Dialect::QuakeWorld, &blend);
+    assert_eq!(
+        (view.shifts[0].color, view.shifts[0].percent),
+        ([0, 25, 5], 150)
+    );
+    view.set_contents(Contents::Solid, Dialect::Quake, &blend);
+    assert_eq!(view.shifts[0].percent, 0);
+    view.set_empty_shift([1, 2, 3], 40);
+    let view = view.cleared();
+    let mut view = view;
+    for (contents, dialect, settings) in [
+        (Contents::Empty, Dialect::Quake, blend),
+        (Contents::Solid, Dialect::Quake, blend),
+        (Contents::Empty, Dialect::QuakeWorld, blend),
+        (
+            Contents::Lava,
+            Dialect::QuakeWorld,
+            ViewSettings {
+                contentblend: 0.0,
+                ..blend
+            },
+        ),
+    ] {
+        view.set_contents(contents, dialect, &settings);
+        assert_eq!(
+            (view.shifts[0].color, view.shifts[0].percent),
+            ([1, 2, 3], 40),
+            "{contents:?} {dialect:?}"
+        );
+    }
+    let mut client = connected();
+    let words: Vec<Vec<u8>> = ["v_cshift", "10", "20", "30", "50"]
+        .iter()
+        .map(|w| w.as_bytes().to_vec())
+        .collect();
+    client.color_shift(&words);
+    client.set_contents(Contents::Empty);
+    frame(&mut client, 0.1, &[]);
+    assert_eq!(
+        (
+            client.view().shifts[0].color,
+            client.view().shifts[0].percent
+        ),
+        ([10, 20, 30], 50)
+    );
+    client.color_shift(&words[..2]);
+    frame(&mut client, 0.1, &[]);
+    assert_eq!(
+        (
+            client.view().shifts[0].color,
+            client.view().shifts[0].percent
+        ),
+        ([10, 0, 0], 0),
+        "a word not given is 0"
+    );
+}
+
+// spec VIEW-6.1: viewsize is bounded to 30 to 120 and fov to 10 to 170, each moved setting
+// returned to be set; the view is drawn at fov; Quake with more than one client zeroes the
+// eye's offsets
+#[test]
+fn the_view_settings_are_bounded() {
+    let mut client = connected();
+    let wide = ViewSettings {
+        viewsize: 10.0,
+        fov: 200.0,
+        offsets: [1.0, 0.0, 2.0],
+        ..ViewSettings::default()
+    };
+    assert_eq!(
+        client.set_view_settings(wide),
+        [("viewsize", 30.0), ("fov", 170.0)]
+    );
+    assert_eq!(
+        client.view_settings().offsets,
+        [1.0, 0.0, 2.0],
+        "one client"
+    );
+    let narrow = ViewSettings {
+        viewsize: 130.0,
+        fov: 5.0,
+        ..ViewSettings::default()
+    };
+    assert_eq!(
+        client.set_view_settings(narrow),
+        [("viewsize", 120.0), ("fov", 10.0)]
+    );
+    assert_eq!(
+        client.set_view_settings(ViewSettings::default()),
+        [],
+        "in bounds"
+    );
+    let still = ViewInput {
+        quake_world: None,
+        ..quakeworld_still()
+    };
+    let zoomed = ViewSettings {
+        fov: 40.0,
+        ..ViewSettings::default()
+    };
+    assert_eq!(ViewState::default().render(&still, &zoomed).fov_x, 40.0);
+    let mut info = serverinfo(&MODELS, &[]);
+    info[5] = 4;
+    let mut many = Client::new(MissionPacks::Standard);
+    frame(&mut many, 0.0, &[info]);
+    assert_eq!(many.maxclients(), 4);
+    assert_eq!(
+        many.set_view_settings(wide),
+        [
+            ("viewsize", 30.0),
+            ("fov", 170.0),
+            ("scr_ofsx", 0.0),
+            ("scr_ofsz", 0.0)
+        ]
+    );
+    assert_eq!(many.view_settings().offsets, [0.0; 3]);
+}
+
+// spec VIEW-6.3: no crosshair at 0; Quake's '+' at the view's centre; QuakeWorld's '+' 4 back
+// and its cross 3 back at crosshair 2, each moved by cl_crossx and cl_crossy, the cross in
+// crosshaircolor
+#[test]
+fn the_crosshair_is_placed_on_the_view() {
+    let vrect = [10, 20, 640, 432];
+    let at = |crosshair: f32, offset: [f32; 2], dialect: Dialect| {
+        CrosshairSettings {
+            crosshair,
+            offset,
+            color: 79.0,
+        }
+        .place(vrect, dialect)
+    };
+    assert_eq!(at(0.0, [0.0; 2], Dialect::Quake), None);
+    assert_eq!(at(0.0, [0.0; 2], Dialect::QuakeWorld), None);
+    let char_at = |x, y| Some(Crosshair::Char { x, y, ch: b'+' });
+    assert_eq!(at(1.0, [5.0, 5.0], Dialect::Quake), char_at(330, 236));
+    assert_eq!(at(2.0, [0.0; 2], Dialect::Quake), char_at(330, 236));
+    assert_eq!(at(1.0, [0.0; 2], Dialect::QuakeWorld), char_at(326, 232));
+    assert_eq!(at(3.0, [2.5, -1.0], Dialect::QuakeWorld), char_at(328, 231));
+    assert_eq!(
+        at(2.0, [1.0, 2.0], Dialect::QuakeWorld),
+        Some(Crosshair::Cross {
+            x: 328,
+            y: 235,
+            color: 79
+        })
+    );
+    let mut client = connected();
+    let set = |crosshair| ViewSettings {
+        crosshair: CrosshairSettings {
+            crosshair,
+            ..ViewSettings::default().crosshair
+        },
+        ..ViewSettings::default()
+    };
+    assert!(client.set_view_settings(set(1.0)).is_empty());
+    assert_eq!(
+        client.hud([640, 480], crate::KeyDest::Game).crosshair,
+        Some((set(1.0).crosshair, Dialect::Quake))
+    );
 }

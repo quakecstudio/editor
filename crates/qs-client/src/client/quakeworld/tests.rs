@@ -24,6 +24,7 @@ use qs_sim::quakeworld_client::MoveCmd;
 use super::{Entities, QuakeWorld, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{Client, Event, MissionPacks, ParseError, stat};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
+use crate::view::Body;
 
 /// The map's `checksum2` the tests' clients play.
 const MAP_CHECK: u32 = 0xdead_beef;
@@ -489,11 +490,11 @@ fn a_frame_places_the_players_and_entities() {
         kept,
         "the last valid frame's"
     );
-    for (flags, height) in [(PF_DEAD, -16.0), (PF_GIB | PF_DEAD, 8.0)] {
+    for (flags, body) in [(PF_DEAD, Body::Dead), (PF_GIB | PF_DEAD, Body::Gibbed)] {
         let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], flags);
         msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
         read(&mut client, 1.0, msg).unwrap();
-        assert_eq!(client.viewheight, height);
+        assert_eq!(client.quakeworld_view().unwrap().0.body, body);
     }
 }
 

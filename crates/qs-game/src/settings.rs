@@ -3,7 +3,7 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::{CenterWrap, ViewSettings};
+use qs_client::{CenterWrap, CrosshairSettings, IdleSettings, ViewSettings};
 use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
@@ -82,21 +82,41 @@ impl HostSettings {
         CenterWrap::from_setting(setting("scr_usekfont").unwrap_or(0.0))
     }
 
-    /// The settings `setting` gives by name, one it lacks 0 (CON-7.4), over the client's
-    /// current `view` in the look `look`.
-    pub(crate) fn read(
-        setting: impl Fn(&str) -> Option<f32>,
-        view: ViewSettings,
-        look: Look,
-    ) -> Self {
+    /// The settings `setting` gives by name, one it lacks 0 (CON-7.4), in the look `look`.
+    pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>, look: Look) -> Self {
         let drawing = DrawingSettings::read(&setting);
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         let gamma = setting("gamma");
         Self {
+            // VIEW-6.2: every setting of the view, as `view.c` and `screen.c` read them.
             view: ViewSettings {
+                rollspeed: setting("cl_rollspeed"),
+                rollangle: setting("cl_rollangle"),
+                bob: setting("cl_bob"),
+                bobcycle: setting("cl_bobcycle"),
+                bobup: setting("cl_bobup"),
+                centermove: setting("v_centermove"),
+                centerspeed: setting("v_centerspeed"),
+                forwardspeed: setting("cl_forwardspeed"),
+                kicktime: setting("v_kicktime"),
+                kickroll: setting("v_kickroll"),
+                kickpitch: setting("v_kickpitch"),
+                idle: IdleSettings {
+                    scale: setting("v_idlescale"),
+                    cycles: ["v_ipitch_cycle", "v_iyaw_cycle", "v_iroll_cycle"].map(setting),
+                    levels: ["v_ipitch_level", "v_iyaw_level", "v_iroll_level"].map(setting),
+                },
+                offsets: ["scr_ofsx", "scr_ofsy", "scr_ofsz"].map(setting),
                 viewsize: setting("viewsize"),
+                fov: setting("fov"),
+                cshiftpercent: setting("gl_cshiftpercent"),
+                contentblend: setting("v_contentblend"),
                 gamma: look.blend_gamma(gamma),
-                ..view
+                crosshair: CrosshairSettings {
+                    crosshair: setting("crosshair"),
+                    offset: ["cl_crossx", "cl_crossy"].map(setting),
+                    color: setting("crosshaircolor"),
+                },
             },
             frame_gamma: gamma,
             volume: setting("volume"),
