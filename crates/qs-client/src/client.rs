@@ -13,6 +13,8 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_ReadFromServer
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_AddEfrags
 
 //! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
 //! server's messages read into the entity slots, the client data and the sounds; the
@@ -37,6 +39,7 @@ pub use demo::{
 };
 
 use crate::console::KeyDest;
+use crate::devstats::{DevStat, DevStats};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
     CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, Layout, Placed,
@@ -52,6 +55,7 @@ use crate::view::{
     AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
     Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
 };
+use qs_sim::collision::Collision;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -59,7 +63,16 @@ use qs_sim::protocol::{
     SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
     U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
-use qs_sim::{GameKind, Words, next_line, tokenize};
+use qs_sim::{GameKind, ServerCounts, Words, next_line, tokenize};
+
+/// `R_CheckEfrags`: "`if (cls.signon < 2) return; //don't spam when still parsing signon
+/// packet full of static ents`" (VIEW-7.12).
+const EFRAG_SIGNON: i32 = 2;
+
+/// A count as C's `int` holds it, the largest for one past it (VIEW-7.10).
+fn count_of(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
 
 /// `IT_INVISIBILITY`, which hides the view model (REND-4.11).
 const IT_INVISIBILITY: i32 = 524_288;
@@ -853,6 +866,16 @@ pub struct Client {
     protocol: Protocol,
     /// A QuakeWorld client's own state (QW-14), `None` for Quake's.
     quake_world: Option<Box<QuakeWorld>>,
+    /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
+    dev: DevStats,
+    /// The warnings the counts gave since the last frame's events (VIEW-7.13).
+    dev_warnings: Vec<Vec<u8>>,
+    /// The world's tree and brush models, which a Quake client's static entities take their
+    /// efrags in (VIEW-7.12); a QuakeWorld client's are its own.
+    world: Option<Collision>,
+    /// The efrags the static entities take, `cl.num_efrags`, found again once a static entity
+    /// or the world changes (VIEW-7.12).
+    efrags: Option<i32>,
 }
 
 impl Default for Client {
@@ -927,6 +950,10 @@ impl Client {
             showscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
+            dev: DevStats::default(),
+            dev_warnings: Vec::new(),
+            world: None,
+            efrags: None,
         }
     }
 
@@ -943,6 +970,7 @@ impl Client {
         let host_frametime = self.host_frametime;
         let gravity = self.gravity;
         let teamplay = self.teamplay;
+        let dev_warnings = core::mem::take(&mut self.dev_warnings);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -961,6 +989,7 @@ impl Client {
         self.host_frametime = host_frametime;
         self.gravity = gravity;
         self.teamplay = teamplay;
+        self.dev_warnings = dev_warnings;
         self.particles.clear();
     }
 
@@ -1149,6 +1178,7 @@ impl Client {
                     },
                     layout: self.layout,
                     time: f64::from(self.time),
+                    dev: self.dev,
                 };
                 self.screen.pics(&self.screen_settings, frame)
             }
@@ -1424,7 +1454,7 @@ impl Client {
             self.screen.received();
             self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         Ok(events)
     }
 
@@ -1439,15 +1469,18 @@ impl Client {
     /// The frame's work once its messages are read: the relink, the temporary entities, the
     /// lights, the particles, the palette and the centre print, for the `events` they
     /// raised.
-    fn finish_frame(&mut self, rand: &mut dyn Random, events: &[Event]) {
+    fn finish_frame(&mut self, rand: &mut dyn Random, events: &mut Vec<Event>) {
         self.relink_entities(rand);
-        self.update_temp_entities(rand);
+        let tempents = self.update_temp_entities(rand);
+        if self.quake_world.is_none() {
+            self.count_frame(tempents);
+        }
         self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
         self.particles.update(self.time, frametime, self.gravity);
         self.update_palette();
-        for event in events {
+        for event in events.iter() {
             if let Event::CenterPrint(text) = event {
                 self.center
                     .set(text, self.time, self.screen_settings.centertime);
@@ -1455,6 +1488,109 @@ impl Client {
         }
         // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
         self.center.advance(self.host_frametime);
+        // VIEW-7.13: `Con_DWarning`, "`if (!developer.value) return;`".
+        let warnings = core::mem::take(&mut self.dev_warnings);
+        if self.screen_settings.developer != 0.0 {
+            events.extend(warnings.into_iter().map(Event::Print));
+        }
+    }
+
+    /// `CL_ReadFromServer`'s devstats once the temporary entities are built (VIEW-7.10): the
+    /// visible entities, the `tempents` temporary ones, the beams alive and the lights alive,
+    /// in its order; then, once the signon has reached 2, the static entities' efrags, as
+    /// `R_CheckEfrags` takes them (VIEW-7.12).
+    fn count_frame(&mut self, tempents: usize) {
+        let time = self.time;
+        let beams = self
+            .beams
+            .iter()
+            .filter(|b| b.model != 0 && b.endtime >= time)
+            .count();
+        let dlights = self
+            .dlights
+            .iter()
+            .filter(|l| l.die >= time && l.radius != 0.0)
+            .count();
+        let limits = self.limits;
+        for (stat, value, max) in [
+            (DevStat::Visedicts, self.visedicts.len(), limits.visedicts),
+            (DevStat::Tempents, tempents, limits.temp_entities),
+            (DevStat::Beams, beams, limits.beams),
+            (DevStat::Dlights, dlights, limits.dlights),
+        ] {
+            self.record(stat, count_of(value), count_of(max));
+        }
+        if self.signon >= EFRAG_SIGNON {
+            let efrags = self.efrags();
+            self.record(DevStat::Efrags, efrags, 0);
+        }
+    }
+
+    /// Takes count `stat`, keeping the warning it gives (VIEW-7.10, VIEW-7.13).
+    fn record(&mut self, stat: DevStat, value: i32, max: i32) {
+        self.dev_warnings.extend(self.dev.record(stat, value, max));
+    }
+
+    /// The efrags the static entities take, found when not yet known (VIEW-7.12).
+    fn efrags(&mut self) -> i32 {
+        if let Some(efrags) = self.efrags {
+            return efrags;
+        }
+        let Some(world) = self.world.as_ref() else {
+            return 0;
+        };
+        let mut total: usize = 0;
+        for ent in &self.statics {
+            // `R_AddEfrags`: "`if (!ent->model) return;`".
+            let Some(info) = self.models.get(ent.model).and_then(Option::as_ref) else {
+                continue;
+            };
+            let (mins, maxs) = match info.kind {
+                ModelKind::Brush => {
+                    let Some(brush) = u16::try_from(ent.model)
+                        .ok()
+                        .and_then(|m| world.model(f32::from(m)))
+                    else {
+                        continue;
+                    };
+                    (brush.mins, brush.maxs)
+                }
+                ModelKind::Alias { .. } | ModelKind::Sprite { .. } => info.bounds,
+            };
+            // "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`", the same
+            // sums as `VectorAdd` when the scale is 1.
+            let scale = ent.scale.decode();
+            let corner = |bound: [f32; 3]| {
+                let mut out = ent.origin;
+                for (o, b) in out.iter_mut().zip(bound) {
+                    *o += scale * b;
+                }
+                out
+            };
+            total = total.saturating_add(world.efrags(corner(mins), corner(maxs)));
+        }
+        let efrags = count_of(total);
+        self.efrags = Some(efrags);
+        efrags
+    }
+
+    /// The server's counts of its last frame (VIEW-7.11): its edicts in use, which
+    /// QuakeSpasm takes "`if (cls.signon == SIGNONS)`", then each datagram's size.
+    pub fn record_server(&mut self, counts: &ServerCounts) {
+        if let Some(edicts) = counts.edicts
+            && self.signon == CLIENT_SIGNONS
+        {
+            self.record(DevStat::Edicts, edicts, counts.max_edicts);
+        }
+        for packet in &counts.packets {
+            self.record(DevStat::Packet, packet.size, packet.max);
+        }
+    }
+
+    /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
+    #[must_use]
+    pub const fn dev_stats(&self) -> DevStats {
+        self.dev
     }
 
     /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for
@@ -2253,6 +2389,7 @@ impl Client {
         ent.alpha = baseline.alpha;
         ent.scale = baseline.scale;
         self.statics.push(ent);
+        self.efrags = None;
         Ok(())
     }
 
@@ -2738,7 +2875,7 @@ impl Client {
 
     /// `CL_UpdateTEnts` (CLIENT-6.4): a temporary entity every 30 units along each live
     /// beam, walked with its own index (a deliberate divergence from id's undefined read).
-    fn update_temp_entities(&mut self, rand: &mut dyn Random) {
+    fn update_temp_entities(&mut self, rand: &mut dyn Random) -> usize {
         let time = self.time;
         let mut count = 0;
         let viewentity_origin = self
@@ -2788,7 +2925,7 @@ impl Client {
                 if self.visedicts.len() >= self.limits.visedicts
                     || count >= self.limits.temp_entities
                 {
-                    return;
+                    return count;
                 }
                 count = count.saturating_add(1);
                 let roll = int_to_float(rand.rand().checked_rem(BEAM_ROLLS).unwrap_or(0));
@@ -2815,6 +2952,7 @@ impl Client {
                 d -= CLIENT_BEAM_STEP;
             }
         }
+        count
     }
 
     /// The precache index a beam's model has, found by name among the server's models;

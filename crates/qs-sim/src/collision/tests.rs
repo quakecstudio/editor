@@ -696,6 +696,28 @@ fn entities_record_their_leaves() {
     assert_eq!(host.collision.leafs_of(1), [0, 20]);
 }
 
+// spec VIEW-7.12: a static entity takes an efrag in each open leaf its box is in, with no
+// limit of 16, and none in a solid leaf
+#[test]
+fn efrags_are_every_open_leaf_with_no_limit() {
+    let collision = Collision::new(&bsp(&row()));
+    let wide = |x: f32, half: f32| collision.efrags([x - half, -half, -half], [x + half; 3]);
+    assert_eq!(wide(95.0, 100.0), 21, "past MAX_ENT_LEAFS");
+    assert_eq!(wide(25.0, 3.0), 1);
+    assert_eq!(wide(0.0, 3.0), 2);
+    let floor = Collision::new(&bsp(&MapSpec::default()));
+    assert_eq!(
+        floor.efrags([-1.0, -1.0, -51.0], [1.0, 1.0, -49.0]),
+        0,
+        "solid"
+    );
+    assert_eq!(
+        floor.efrags([-1.0, -1.0, -1.0], [1.0; 3]),
+        1,
+        "the solid side adds none"
+    );
+}
+
 // spec WORLD-6.4: an axial plane compares the distance with the box; a general plane the
 // corners its sign bits pick
 #[test]

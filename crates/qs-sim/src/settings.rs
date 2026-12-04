@@ -112,7 +112,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 64] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 65] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -185,6 +185,7 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 64] = [
     ("scr_conalpha", "0.5"),
     ("fov_adapt", "1"),
     ("cl_gun_fovscale", "1"),
+    ("devstats", "0"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's

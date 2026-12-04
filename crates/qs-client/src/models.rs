@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_model.c, Mod_CalcAliasBounds, Mod_LoadSpriteModel
 
 //! What the client needs to know of each model the server names (CLIENT-1.1): its kind, its
 //! flags, whether its animation is synchronised or random (CLIENT-2.4) and, for an alias
 //! model, each frame's poses and interval (CLIENT-7.3). The host reads the files; the client
 //! asks it through [`Models`].
 
+use qc_vm::convert::int_to_float;
+
+use crate::view::AXES;
 use qs_mdl::mdl::{Mdl, MdlFrameEntry};
 use qs_mdl::spr::Sprite;
 
@@ -75,6 +84,10 @@ pub struct ModelInfo {
     /// The CRC of its file, `CRC_Block`'s, which QuakeWorld's client sends the server for
     /// `progs/player.mdl` and `progs/eyes.mdl` (QW-14.2); 0 where the host does not read it.
     pub crc: u16,
+    /// QuakeSpasm's `mod->mins` and `mod->maxs` for an alias model or a sprite, which a static
+    /// entity's efrags are found from (VIEW-7.12); a brush model's are its BSP's, which the
+    /// client takes from the world, so 0 here.
+    pub bounds: ([f32; AXES], [f32; AXES]),
 }
 
 impl ModelInfo {
@@ -87,6 +100,7 @@ impl ModelInfo {
             random_sync: false,
             nolerp: false,
             crc: 0,
+            bounds: ([0.0; AXES], [0.0; AXES]),
         }
     }
 
@@ -120,7 +134,38 @@ impl ModelInfo {
             random_sync: mdl.header.synctype == SYNCTYPE_RAND,
             nolerp: false,
             crc: 0,
+            bounds: Self::alias_bounds(mdl),
         }
+    }
+
+    /// QuakeSpasm's `Mod_CalcAliasBounds`' `mins` and `maxs` (VIEW-7.12): each vertex of every
+    /// pose, "`poseverts[i][j].v[k] * pheader->scale[k] + pheader->scale_origin[k]`", the box
+    /// starting at "`FLT_MAX`" and "`-FLT_MAX`", so a model with no pose keeps them.
+    fn alias_bounds(mdl: &Mdl<'_>) -> ([f32; AXES], [f32; AXES]) {
+        let mut mins = [f32::MAX; AXES];
+        let mut maxs = [-f32::MAX; AXES];
+        let numverts = usize::try_from(mdl.header.numverts).unwrap_or(0);
+        for entry in &mdl.frames {
+            let poses = match entry {
+                MdlFrameEntry::Single(frame) => core::slice::from_ref(frame),
+                MdlFrameEntry::Group { frames, .. } => frames.as_slice(),
+            };
+            for pose in poses {
+                for vertex in (0..numverts).filter_map(|j| pose.vertex(j)) {
+                    let v = mdl.position(vertex);
+                    for ((min, max), value) in mins.iter_mut().zip(&mut maxs).zip(v) {
+                        // `q_min` and `q_max`: "`(a) < (b) ? (a) : (b)`" and its mirror.
+                        if value < *min {
+                            *min = value;
+                        }
+                        if value > *max {
+                            *max = value;
+                        }
+                    }
+                }
+            }
+        }
+        (mins, maxs)
     }
 
     /// A sprite's info from its file.
@@ -134,7 +179,25 @@ impl ModelInfo {
             random_sync: sprite.header.sync_type == SYNCTYPE_RAND,
             nolerp: false,
             crc: 0,
+            bounds: Self::sprite_bounds(sprite),
         }
+    }
+
+    /// QuakeSpasm's `Mod_LoadSpriteModel`'s box (VIEW-7.12): "`mod->mins[0] = mod->mins[1] =
+    /// -psprite->maxwidth/2;`", "`mod->mins[2] = -psprite->maxheight/2;`" and the positive
+    /// halves for `maxs`, each an int divided toward zero before it is a float.
+    fn sprite_bounds(sprite: &Sprite<'_>) -> ([f32; AXES], [f32; AXES]) {
+        let half = |n: i32| {
+            let low = int_to_float(n.wrapping_neg().checked_div(2).unwrap_or(0));
+            let high = int_to_float(n.checked_div(2).unwrap_or(0));
+            (low, high)
+        };
+        let (wide_low, wide_high) = half(sprite.header.width);
+        let (tall_low, tall_high) = half(sprite.header.height);
+        (
+            [wide_low, wide_low, tall_low],
+            [wide_high, wide_high, tall_high],
+        )
     }
 
     /// Frame `frame`'s info for an alias model, frame 0 for one the model does not have

@@ -580,7 +580,7 @@ impl Client {
             }
             self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         Ok(events)
     }
 
@@ -660,7 +660,7 @@ impl Client {
                 break;
             }
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         if state == DemoState::Ended {
             self.stop_playback();
         }

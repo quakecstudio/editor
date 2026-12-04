@@ -44,6 +44,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
+                bounds: ([0.0; 3], [0.0; 3]),
             }),
             _ => None,
         }

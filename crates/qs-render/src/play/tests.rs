@@ -9,9 +9,9 @@
 
 use crate::look::{Canvases, FovAdapt, Look};
 use qs_client::{
-    Anchor, ConsoleHold, CrosshairSettings, Dialect, DynamicLight, EntAlpha, EntScale, EntitySlot,
-    Hud, HudItem, ModelIndex, Placed, Refdef, Row, Scene, SceneEntity, SceneParticle, ScreenPic,
-    ViewSize, Weapon,
+    Anchor, ConsoleHold, CrosshairSettings, DevStats, Dialect, DynamicLight, EntAlpha, EntScale,
+    EntitySlot, Hud, HudItem, ModelIndex, Placed, Refdef, Row, Scene, SceneEntity, SceneParticle,
+    ScreenPic, ViewSize, Weapon,
 };
 use qs_wad::{WAD_MAGIC, WAD_TYP_QPIC};
 
@@ -1515,6 +1515,49 @@ fn quakespasms_rate_and_clock_sit_in_the_corner() {
     play.canvases.con_scale = 2.0;
     let clock = chars(&mut play, vec![ScreenPic::Clock(2, 5)]);
     assert_eq!(clock[0], ([576.0, 464.0], [16.0, 16.0]));
+}
+
+// spec VIEW-7.9: QuakeSpasm's counts on the bottom left canvas at the console's scale: a half
+// dark box of 19 by 9 characters from line 16, then the heading, the rule and each count and
+// its peak
+#[test]
+fn quakespasms_counts_sit_at_the_bottom_left() {
+    let stats = DevStats::default();
+    let mut play = quakespasm([640, 480], Canvases::default());
+    let hud = Hud {
+        screen: vec![ScreenPic::DevStats(stats)],
+        ..Hud::default()
+    };
+    let conchars = play.pics.get("conchars").unwrap().0;
+    let drawn = layer(&mut play, &hud);
+    let fill: Vec<_> = drawn
+        .iter()
+        .filter(|(draw, _)| draw.pic.is_none() && draw.blend == FlatBlend::Blended)
+        .flat_map(|(_, quads)| quads.clone())
+        .collect();
+    // The canvas is 320 by 200 at the bottom left, 280 down.
+    assert_eq!(fill, [([0.0, 408.0], [152.0, 72.0])]);
+    let chars: Vec<_> = drawn
+        .iter()
+        .filter(|(draw, _)| draw.pic == Some(conchars))
+        .flat_map(|(_, quads)| quads.clone())
+        .collect();
+    // "devstats |Curr Peak" from (0, 128), "---------+---------" from (0, 136); each count's
+    // line "Edicts   |   0    0" has its label, the bar and two zeros.
+    assert_eq!(chars[0], ([0.0, 408.0], [8.0, 8.0]));
+    // Each count's line draws its label's letters, the bar and two zeros.
+    let labels = 6 + 6 + 9 + 6 + 7 + 5 + 8;
+    assert_eq!(chars.len(), 17 + 19 + labels + 3 * 7);
+    let rule = chars
+        .iter()
+        .filter(|(at, _)| at[1].to_bits() == 416.0_f32.to_bits())
+        .count();
+    assert_eq!(rule, 19);
+    let last = chars
+        .iter()
+        .filter(|(at, _)| at[1].to_bits() == 472.0_f32.to_bits())
+        .count();
+    assert_eq!(last, 8 + 1 + 2, "Tempents|, then 0 and 0");
 }
 
 // spec REND-13.10: QuakeSpasm's console is laid out on vid.conwidth by vid.conheight and

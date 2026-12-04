@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
@@ -8,6 +9,8 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rmain.c, R_DrawViewModel, R_PolyBlend, R_DrawEntitiesOnList
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sbar.c, Sbar_DrawPic, Sbar_DeathmatchOverlay
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_fog.c, Fog_ParseWorldspawn, Fog_Update, Fog_GetColor, Fog_GetDensity, Fog_FogCommand_f
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_Fill
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_TileClear, SCR_DrawFPS, SCR_DrawClock, SCR_DrawDevStats
 
 //! A frame of play: the client's [`Scene`] and [`Hud`] turned into what the renderer draws,
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
@@ -17,8 +20,8 @@ use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
-    Anchor, Crosshair, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Row, Scene,
-    SceneEntity, ScreenPic, ViewSize,
+    Anchor, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Row,
+    Scene, SceneEntity, ScreenPic, ViewSize,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -87,6 +90,14 @@ const PAUSE_MENU_HEIGHT: i32 = 240;
 const CHAR_COLUMN: i32 = 8;
 /// `SCR_DrawClock`'s "`seconds/10, seconds%10`".
 const DECIMAL: i32 = 10;
+/// `SCR_DrawDevStats`' "`int y = 25-9;`": the canvas's 25 lines.
+const DEV_STATS_LINES: i32 = 25;
+/// Its "`//9=number of lines to print`".
+const DEV_STATS_ROWS: i32 = 9;
+/// Its box's "`19*8`": the 19 columns of a line.
+const DEV_STATS_COLUMNS: i32 = 19;
+/// Its box's alpha, "`Draw_Fill (..., 0, 0.5)`".
+const DEV_STATS_ALPHA: f32 = 0.5;
 /// The picture `Draw_TileClear` repeats, `draw_backtile = Draw_PicFromWad ("backtile")`
 /// (VIEW-6.7).
 const BACKTILE: &str = "backtile";
@@ -891,7 +902,9 @@ impl Play {
                     (Anchor::Screen, chars)
                 }
                 // Drawn after the bar, on their own canvas (`Play::draw_corner`).
-                ScreenPic::FrameRate(..) | ScreenPic::Clock(..) => continue,
+                ScreenPic::FrameRate(..) | ScreenPic::Clock(..) | ScreenPic::DevStats(_) => {
+                    continue;
+                }
                 ScreenPic::Pause | ScreenPic::Loading => {
                     let path = match *pic {
                         ScreenPic::Loading => LOADING,
@@ -900,7 +913,8 @@ impl Play {
                         | ScreenPic::Fps(_)
                         | ScreenPic::Pause
                         | ScreenPic::FrameRate(..)
-                        | ScreenPic::Clock(..) => PAUSE,
+                        | ScreenPic::Clock(..)
+                        | ScreenPic::DevStats(_) => PAUSE,
                     };
                     let Some((_, image)) = self.pics.get(path) else {
                         continue;
@@ -945,23 +959,20 @@ impl Play {
         self.look.bar_lines(size, self.screen[0], &self.canvases)
     }
 
-    /// QuakeSpasm's `SCR_DrawFPS` and `SCR_DrawClock` after `Sbar_Draw` (VIEW-7.8), each a
-    /// `Draw_String` on "`CANVAS_BOTTOMRIGHT`": "`s = (float)glwidth/vid.conwidth; //use
-    /// console scale`", "`glOrtho (0, 320, 200, 0, ...); glViewport (glx+glwidth-320*s, gly,
-    /// 320*s, 200*s);`". The rate "`%4.0f fps`" at "`x = 320 - (strlen(st)<<3); y = 200 -
-    /// 8;`", a line higher with a clock; the clock "`%i:%i%i`" at "`320 - (strlen(str)<<3),
-    /// 200 - 8`".
+    /// QuakeSpasm's `SCR_DrawDevStats`, `SCR_DrawFPS` and `SCR_DrawClock` after `Sbar_Draw`
+    /// (VIEW-7.8, VIEW-7.9), each on a 320 by 200 canvas of the console's scale, "`s =
+    /// (float)glwidth/vid.conwidth; //use console scale`": the counts on "`CANVAS_BOTTOMLEFT`",
+    /// "`glViewport (glx, gly, 320*s, 200*s);`", the rate and the clock on
+    /// "`CANVAS_BOTTOMRIGHT`", "`glViewport (glx+glwidth-320*s, gly, 320*s, 200*s);`". The
+    /// rate "`%4.0f fps`" at "`x = 320 - (strlen(st)<<3); y = 200 - 8;`", a line higher with a
+    /// clock; the clock "`%i:%i%i`" at "`320 - (strlen(str)<<3), 200 - 8`".
     fn draw_corner(&self, hud: &Hud, flat: &mut FlatFrame) {
         let [width, height] = self.screen;
         let [con_width, _] = self.canvases.console(self.screen);
         let s = f32_of_i32(width) / f32_of_i32(con_width.max(1));
         let [across, down] = [BAR_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
-        let canvas = Canvas {
-            origin: [
-                truncate(f32_of_i32(width) - f32_of_i32(BAR_WIDTH) * s),
-                height.saturating_sub(down),
-            ]
-            .map(f32_of_i32),
+        let corner = |left: f32| Canvas {
+            origin: [left, f32_of_i32(height.saturating_sub(down))],
             scale: [
                 f32_of_i32(across) / f32_of_i32(BAR_WIDTH),
                 f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
@@ -969,8 +980,15 @@ impl Play {
             width: BAR_WIDTH,
             char_top: 0,
         };
+        let right = corner(f32_of_i32(truncate(
+            f32_of_i32(width) - f32_of_i32(BAR_WIDTH) * s,
+        )));
         for pic in &hud.screen {
             let (text, y) = match *pic {
+                ScreenPic::DevStats(stats) => {
+                    self.draw_dev_stats(&stats, corner(0.0), flat);
+                    continue;
+                }
                 ScreenPic::FrameRate(rate, row) => (
                     format!("{rate:4.0} fps"),
                     match row {
@@ -994,15 +1012,62 @@ impl Play {
             };
             let columns = i32::try_from(text.len()).unwrap_or(0);
             let x = BAR_WIDTH.saturating_sub(columns.saturating_mul(CHAR_COLUMN));
-            let first = flat.vertices.len();
-            for (ch, x) in text
-                .bytes()
-                .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
-            {
-                self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
-            }
-            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+            self.draw_text(&text, [x, y], right, flat);
         }
+    }
+
+    /// `SCR_DrawDevStats` on its canvas (VIEW-7.9): "`Draw_Fill (x, y*8, 19*8, 9*8, 0, 0.5);
+    /// //dark rectangle`" from line "`y = 25-9`", then a line of text each, the heading, the
+    /// rule and "`%4i %4i`" of each count and its peak.
+    fn draw_dev_stats(&self, stats: &DevStats, canvas: Canvas, flat: &mut FlatFrame) {
+        let top = DEV_STATS_LINES.saturating_sub(DEV_STATS_ROWS);
+        let first = flat.vertices.len();
+        let [r, g, b, _] = self.palette.rgba(0);
+        flat.quad(
+            None,
+            FlatBlend::Blended,
+            [0.0, f32_of_i32(top.saturating_mul(CHAR_COLUMN))],
+            [
+                DEV_STATS_COLUMNS.saturating_mul(CHAR_COLUMN),
+                DEV_STATS_ROWS.saturating_mul(CHAR_COLUMN),
+            ]
+            .map(f32_of_i32),
+            [[0.0, 0.0], [1.0, 1.0]],
+            [
+                f32::from(r) / f32::from(CHANNEL_MAX),
+                f32::from(g) / f32::from(CHANNEL_MAX),
+                f32::from(b) / f32::from(CHANNEL_MAX),
+                DEV_STATS_ALPHA,
+            ],
+        );
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        let mut lines = vec![
+            "devstats |Curr Peak".to_owned(),
+            "---------+---------".to_owned(),
+        ];
+        for stat in DevStat::ALL {
+            lines.push(format!(
+                "{}|{:4} {:4}",
+                stat.label(),
+                stats.current.get(stat),
+                stats.peak.get(stat)
+            ));
+        }
+        for (line, row) in lines.iter().zip(top..) {
+            self.draw_text(line, [0, row.saturating_mul(CHAR_COLUMN)], canvas, flat);
+        }
+    }
+
+    /// `Draw_String`'s characters of `text` from `[x, y]` on `canvas`.
+    fn draw_text(&self, text: &str, [x, y]: [i32; 2], canvas: Canvas, flat: &mut FlatFrame) {
+        let first = flat.vertices.len();
+        for (ch, x) in text
+            .bytes()
+            .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
+        {
+            self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
     }
 
     /// The backtile around the view rectangle and behind the bar (VIEW-6.7): `SCR_TileClear`

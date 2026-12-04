@@ -2909,3 +2909,29 @@ fn spawn_unlinks_the_edict_it_takes() {
     );
     assert!(!run.world.linked(2));
 }
+
+// spec VIEW-7.11: a server frame gives the edicts in use and each datagram's size where its
+// entities end, with their maxima; a frame that does not run gives none
+#[test]
+fn a_frame_gives_the_developer_counts() {
+    let mut run = player(&ledge(), "", "", "");
+    run.connect();
+    drop(run.world.take_messages(crate::ClientId::FIRST));
+    run.frames(1, 0.1).unwrap();
+    let counts = run.world.server_counts().clone();
+    let in_use = (0..run.world.num_edicts())
+        .filter(|&n| run.world.in_use(n))
+        .count();
+    assert_eq!(counts.edicts, Some(i32::try_from(in_use).unwrap()));
+    assert_eq!(counts.max_edicts, 600);
+    assert_eq!(counts.packets.len(), 1, "one local client, one datagram");
+    let packet = counts.packets[0];
+    // The message's own largest size, as its protocol has it.
+    assert!(packet.max >= i32::try_from(crate::NET_MAX_DATAGRAM).unwrap());
+    let sent = run.world.take_messages(crate::ClientId::FIRST).packets;
+    let datagram = sent.iter().map(Vec::len).max().unwrap();
+    assert!(packet.size > 0 && usize::try_from(packet.size).unwrap() <= datagram);
+    run.world.pending_host = Some(crate::HostCommand::Quit);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.server_counts(), &crate::ServerCounts::default());
+}

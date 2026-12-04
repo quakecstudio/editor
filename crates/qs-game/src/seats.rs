@@ -208,6 +208,8 @@ impl Seat {
                 .loopback
                 .exchange(world, &mut self.client, seconds, (models, rand))?
         } else {
+            // VIEW-7.11: `Host_ServerFrame` takes its counts before `CL_ReadFromServer`.
+            self.client.record_server(world.server_counts());
             let packets = self.player.loopback.receive(world);
             self.client.frame(frametime, &packets, models, rand)?
         };

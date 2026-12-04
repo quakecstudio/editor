@@ -15,6 +15,8 @@
 use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_sim::Message;
 
+mod devstats;
+
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
     CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, Contents,
@@ -73,6 +75,7 @@ fn alias(flags: i32, random_sync: bool) -> ModelInfo {
         random_sync,
         nolerp: false,
         crc: 0,
+        bounds: ([0.0; 3], [0.0; 3]),
     }
 }
 
@@ -91,6 +94,7 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
+                bounds: ([0.0; 3], [0.0; 3]),
             }),
             _ => None,
         }

@@ -11,6 +11,7 @@
 
 mod client;
 mod console;
+mod devstats;
 mod entity;
 #[cfg(test)]
 mod fitz_tests;
@@ -44,6 +45,7 @@ pub use console::{
     CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, InputLine, KeyDest,
     Typed,
 };
+pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
     Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_FLASH_FRAMES,

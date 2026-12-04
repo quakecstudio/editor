@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_DrawRam, SCR_DrawTurtle, SCR_DrawNet, SCR_DrawPause, SCR_DrawLoading, SCR_BeginLoadingPlaque
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/gl_screen.c, SCR_DrawNet, SCR_DrawFPS
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_DrawFPS, SCR_DrawClock
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_DrawFPS, SCR_DrawClock, SCR_DrawDevStats
 
 //! The screen's settings and its small pictures (`docs/spec/engine/view.md`, VIEW-7): the
 //! `screen.c` and `console.c` settings the client reads each frame, and the turtle, the net,
@@ -14,6 +16,7 @@
 //!
 //! Implements VIEW-7.
 
+use crate::devstats::DevStats;
 use crate::hud::Layout;
 
 /// `scr_conspeed`'s default, "300" (VIEW-7.1).
@@ -64,6 +67,10 @@ pub struct ScreenSettings {
     pub showfps: f32,
     /// QuakeSpasm's `scr_clock` (VIEW-7.8).
     pub clock: f32,
+    /// QuakeSpasm's `devstats` (VIEW-7.9).
+    pub devstats: f32,
+    /// `developer`, which lets QuakeSpasm's `Con_DWarning` print (VIEW-7.13).
+    pub developer: f32,
 }
 
 impl ScreenSettings {
@@ -80,6 +87,8 @@ impl ScreenSettings {
             show_fps: setting("show_fps"),
             showfps: setting("scr_showfps"),
             clock: setting("scr_clock"),
+            devstats: setting("devstats"),
+            developer: setting("developer"),
         }
     }
 }
@@ -97,6 +106,8 @@ impl Default for ScreenSettings {
             show_fps: 0.0,
             showfps: 0.0,
             clock: 0.0,
+            devstats: 0.0,
+            developer: 0.0,
         }
     }
 }
@@ -120,6 +131,9 @@ pub enum ScreenPic {
     /// QuakeSpasm's `SCR_DrawClock`, after the rate: "`%i:%i%i`", the minutes and the
     /// seconds of `cl.time` (VIEW-7.8).
     Clock(i32, i32),
+    /// QuakeSpasm's `SCR_DrawDevStats`, after the bar and before the rate: each count and its
+    /// peak on a dark box at the bottom left (VIEW-7.9).
+    DevStats(DevStats),
 }
 
 /// The line QuakeSpasm's frame rate is drawn on (VIEW-7.8).
@@ -168,6 +182,8 @@ pub(crate) struct ScreenFrame {
     pub(crate) layout: Layout,
     /// `cl.time`.
     pub(crate) time: f64,
+    /// `dev_stats` and `dev_peakstats` (VIEW-7.10).
+    pub(crate) dev: DevStats,
 }
 
 /// Where the client's messages come from, `cls.demoplayback`.
@@ -262,6 +278,10 @@ impl ScreenState {
             out.push(ScreenPic::Pause);
         }
         if frame.layout == Layout::QuakeSpasm {
+            // VIEW-7.9: "`if (!devstats.value) return;`".
+            if settings.devstats != 0.0 {
+                out.push(ScreenPic::DevStats(frame.dev));
+            }
             self.quakespasm_corner(settings, frame.time, &mut out);
         }
         out
@@ -342,7 +362,8 @@ const fn double_to_int(value: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        Layout, Link, Pause, Row, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
+        DevStats, Layout, Link, Pause, Row, ScreenFrame, ScreenPic, ScreenSettings, ScreenState,
+        Source,
     };
 
     fn frame(frametime: f32, link: Link) -> ScreenFrame {
@@ -353,6 +374,7 @@ mod tests {
             pause: Pause::Running,
             layout: Layout::GlQuake,
             time: 0.0,
+            dev: DevStats::default(),
         }
     }
 

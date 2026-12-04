@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
@@ -9,7 +10,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host_cmd.c, Host_Changelevel_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cmd.c, Cbuf_Execute
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Alloc, ED_Free, ED_FindField, ED_FindFunction
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init, Host_ServerFrame
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Init, SV_SpawnServer
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_SignonReply
 
@@ -41,7 +42,7 @@ use crate::console::ConsoleKind;
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-use crate::messages::{ClientMessages, GameKind, ServerMessages};
+use crate::messages::{ClientMessages, GameKind, ServerCounts, ServerMessages};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
@@ -848,6 +849,7 @@ impl World {
             return self.frame_quakeworld(progs, frametime);
         }
         // MOVE-6.2: `_Host_Frame`'s `rand ();`, "keep the random time dependent".
+        self.builtins.messages.counts = ServerCounts::default();
         let before = self.builtins.mock.engine().rng;
         let _discarded = self.builtins.mock.engine_mut().rng.next_rand();
         if let Some(debugger) = &mut self.builtins.debugger {
@@ -902,11 +904,20 @@ impl World {
         }
         let clients = self.builtins.messages.clients.active();
         let paused = self.builtins.paused || held == ConsoleHold::Held;
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         if !paused {
-            call.physics(frametime, &clients)
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .physics(frametime, &clients)
                 .map_err(WorldError::Frame)?;
         }
+        // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
+        let edicts = self.machine.edicts();
+        let active = (0..edicts.num_edicts())
+            .filter(|&n| edicts.is_free(EdictNumber::new(n)) == Some(false))
+            .count();
+        self.builtins.messages.counts.edicts = Some(i32::try_from(active).unwrap_or(i32::MAX));
+        self.builtins.messages.counts.max_edicts =
+            i32::try_from(edicts.capacity().get()).unwrap_or(i32::MAX);
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).
         call.sim.mock.engine_mut().buffers.reliable = 0;

@@ -168,11 +168,16 @@ impl Client {
     }
 
     /// The hulls of the level's brush models, by model index, which the prediction clips
-    /// against (QW-14.13): the host's to give once the model list is read.
+    /// against (QW-14.13), or a Quake client's static entities take their efrags in
+    /// (VIEW-7.12): the host's to give once the model list is read.
     pub fn set_collision(&mut self, collision: Collision) {
         if let Some(qw) = self.quake_world.as_deref_mut() {
             qw.collision = Some(collision);
             qw.set_solid_entities();
+        } else {
+            // VIEW-7.12: a Quake client's static entities take their efrags in it.
+            self.world = Some(collision);
+            self.efrags = None;
         }
     }
 
@@ -223,7 +228,7 @@ impl Client {
             .set_up_player_prediction(PlayerPrediction::Moved, life)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
         self.emit_entities(rand)?;
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         Ok(events)
     }
 }

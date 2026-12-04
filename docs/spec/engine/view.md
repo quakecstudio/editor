@@ -421,6 +421,61 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   `r_framecount` counts the views drawn, one each screen in every branch here. `SCR_DrawClock`
   draws "`if (scr_clock.value == 1)`" "`%i:%i%i`" of "`minutes = cl.time / 60; seconds =
   ((int)cl.time)%60;`" at "`320 - (strlen(str)<<3), 200 - 8`". GLQuake's layout has neither.
+- **VIEW-7.9** QuakeSpasm's `SCR_UpdateScreen` draws `SCR_DrawDevStats` after `Sbar_Draw` and
+  before `SCR_DrawFPS` in its ordinary branch, "`if (!devstats.value) return;`", `devstats`
+  being `host.c`'s "`cvar_t devstats = {"devstats","0",CVAR_NONE};`". It draws on
+  "`CANVAS_BOTTOMLEFT: //used by devstats`", "`s = (float)glwidth/vid.conwidth; //use console
+  scale`", "`glOrtho (0, 320, 200, 0, -99999, 99999); glViewport (glx, gly, 320*s, 200*s);`":
+  from "`int y = 25-9; //9=number of lines to print`" and "`int x = 0; //margin`", "`Draw_Fill
+  (x, y*8, 19*8, 9*8, 0, 0.5); //dark rectangle`", palette colour 0 at half alpha, then a
+  `Draw_String` at "`(x, (y++)*8-x, str)`" for each of "`devstats |Curr Peak`",
+  "`---------+---------`" and the seven counts in this order, each "`%4i %4i`" of the count
+  and its peak after its label: "`Edicts   |`", "`Packet   |`", "`Visedicts|`", "`Efrags   |`",
+  "`Dlights  |`", "`Beams    |`" and "`Tempents |`". GLQuake's layout has none.
+- **VIEW-7.10** The counts are `devstats_t dev_stats, dev_peakstats;`, each taken as "`if (n >
+  limit && dev_peakstats.n <= limit) Con_DWarning (...);`", "`dev_stats.n = n;`",
+  "`dev_peakstats.n = q_max(n, dev_peakstats.n);`", and all zeroed at the end of
+  `CL_ParseServerInfo`, "`//johnfitz -- reset developer stats`". `CL_ReadFromServer` takes four
+  after `CL_RelinkEntities` and `CL_UpdateTEnts`, in this order: `cl_numvisedicts`, the visible
+  entities with the temporary ones `CL_NewTempEntity` added; `num_temp_entities`; the beams
+  "`if (b->model && b->endtime >= cl.time)`"; and the lights "`if (l->die >= cl.time &&
+  l->radius)`", before `CL_DecayLights`, which `_Host_Frame` calls after the screen. A demo's
+  frames read through it too. QuakeWorld's client is not QuakeSpasm's and takes none, so its
+  counts stay 0.
+- **VIEW-7.11** The server takes two. `Host_ServerFrame`, after the physics and before
+  `SV_SendClientMessages`, counts the edicts below `sv.num_edicts` that are not free and takes
+  them "`if (cls.signon == SIGNONS)`", the local client fully connected; its maximum is
+  `sv.max_edicts`. `SV_WriteEntitiesToClient` takes the datagram's "`msg->cursize`" at its
+  "`stats:`" label, where its entities end or an overflow jumped to, its maximum
+  "`msg->maxsize`", for each client `SV_SendClientDatagram` writes, the last one written
+  staying. QuakeC Studio's server gives the host both after each frame, which gives them to
+  the client before it reads its messages, as one host frame runs `Host_ServerFrame` before
+  `CL_ReadFromServer`. A QuakeWorld server takes none.
+- **VIEW-7.12** `cl.num_efrags` counts the efrags the static entities take. `CL_ParseStatic`
+  calls `R_AddEfrags`, which skips an entity "`if (!ent->model)`", takes its box as
+  "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`" and the same for `maxs`,
+  and walks the world's nodes in `R_SplitEntityOnNode`: a node whose box is on both sides of
+  its plane (`BOX_ON_PLANE_SIDE`) goes down both, a leaf "`if (node->contents ==
+  CONTENTS_SOLID) return;`" takes none, and any other leaf one, with no limit, so the walk is
+  `SV_FindTouchedLeafs`' (WORLD-6.3) without its `MAX_ENT_LEAFS`. The model's box is
+  `Mod_CalcAliasBounds`' for an alias model, each vertex of every pose "`poseverts[i][j].v[k] *
+  pheader->scale[k] + pheader->scale_origin[k]`" from "`FLT_MAX`" and "`-FLT_MAX`";
+  `Mod_LoadSpriteModel`'s "`mod->mins[0] = mod->mins[1] = -psprite->maxwidth/2;`" and
+  "`mod->mins[2] = -psprite->maxheight/2;`" with the positive halves for `maxs`, divided as
+  ints; and a brush model's `Mod_LoadSubmodels` box, "`// spread the mins / maxs by a pixel`".
+  `R_CheckEfrags` takes the count "`if (cls.signon < 2) return; //don't spam when still parsing
+  signon packet full of static ents`", after each static entity and when the signon reaches 2.
+  QuakeC Studio's client finds the count when the world is given or a static entity is added,
+  and takes it each frame once the signon has reached 2: the same count, taken more often.
+- **VIEW-7.13** `Con_DWarning` prints "`if (!developer.value) return;`" otherwise
+  "`Con_SafePrintf ("\x02Warning: ");`" and the message, the 2 colouring the line (CON-1). The
+  messages and their standard limits: "`%i edicts exceeds standard limit of 600 (max =
+  %d).\n`", "`%i byte packet exceeds standard limit of 1024 (max = %d).\n`", "`%i visedicts
+  exceeds standard limit of 256 (max = %d).\n`", "`%i efrags exceeds standard limit of
+  640.\n`", "`%i dlights exceeded standard limit of 32 (max = %d).\n`", "`%i beams exceeded
+  standard limit of 24 (max = %d).\n`" and "`%i tempentities exceeds standard limit of 64 (max
+  = %d).\n`". So each warns once, the first time it passes its limit, until the counts are
+  zeroed.
 
 ### Constants
 
@@ -439,3 +494,5 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 | `PAUSE_RAISE` | 48 | `gl_screen.c`, `SCR_DrawPause` |
 | `LOADING_TIMEOUT` | 60 | `gl_screen.c`, `SCR_UpdateScreen` |
 | `RATE_PERIOD` | 0.75 | QuakeSpasm's `gl_screen.c`, `SCR_DrawFPS` |
+| `DEV_STATS_LINES`, `DEV_STATS_ROWS`, `DEV_STATS_COLUMNS` | 25, 9, 19 | QuakeSpasm's `gl_screen.c`, `SCR_DrawDevStats` |
+| `EFRAG_SIGNON` | 2 | QuakeSpasm's `gl_refrag.c`, `R_CheckEfrags` |

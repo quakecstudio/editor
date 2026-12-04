@@ -265,6 +265,13 @@ impl Collision {
         &self.area
     }
 
+    /// The efrags a static entity whose box is `absmin` to `absmax` takes in the world,
+    /// QuakeSpasm's `R_SplitEntityOnNode` (VIEW-7.12).
+    #[must_use]
+    pub fn efrags(&self, absmin: [f32; 3], absmax: [f32; 3]) -> usize {
+        self.leafs.efrags(absmin, absmax)
+    }
+
     /// The leaves entity `n` is in (WORLD-6.3).
     #[must_use]
     pub fn leafs_of(&self, n: usize) -> &[i32] {

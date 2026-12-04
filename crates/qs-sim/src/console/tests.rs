@@ -723,6 +723,7 @@ fn quakespasms_screen_settings_are_registered() {
         ("scr_conalpha", 0.5),
         ("fov_adapt", 1.0),
         ("cl_gun_fovscale", 1.0),
+        ("devstats", 0.0),
     ] {
         assert_eq!(run.world.setting(name), Some(value), "{name}");
     }
