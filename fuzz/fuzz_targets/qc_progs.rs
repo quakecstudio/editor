@@ -26,7 +26,10 @@ fuzz_target!(|data: &[u8]| {
             Err(error) => panic!("an accepted file could not be written: {error}"),
         };
         if file.layout.is_some() {
-            assert_eq!(written, data, "a file with a layout must write back unchanged");
+            assert_eq!(
+                written, data,
+                "a file with a layout must write back unchanged"
+            );
         }
         let reread = match Progs::read_with(&written, options) {
             Ok(reread) => reread.to_file(),

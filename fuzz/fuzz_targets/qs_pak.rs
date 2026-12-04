@@ -40,7 +40,12 @@ fuzz_target!(|data: &[u8]| {
         let read: Vec<(Vec<u8>, Vec<u8>)> = again
             .entries()
             .iter()
-            .map(|e| (e.name().to_vec(), again.entry_data(&written, e).expect("in bounds").to_vec()))
+            .map(|e| {
+                (
+                    e.name().to_vec(),
+                    again.entry_data(&written, e).expect("in bounds").to_vec(),
+                )
+            })
             .collect();
         assert_eq!(read, sorted);
     }
