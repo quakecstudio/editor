@@ -57,7 +57,7 @@ mod global;
 mod init;
 mod merge;
 
-pub use merge::{MergedDef, MergedPlace, MergedProgs, MergedType};
+pub use merge::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 mod profile;
 mod report;
 mod scope;
@@ -161,7 +161,7 @@ pub struct ModuleIndex {
     /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
     pub(crate) merged: Option<Rc<MergedProgs>>,
     /// Each definition a declaration made of a merged one, and that one's place in
-    /// [`Self::merged`]'s definitions (FTEF-14.95).
+    /// [`Self::merged_rc`]'s definitions (FTEF-14.95).
     pub(crate) merge_claims: HashMap<DefId, usize>,
 }
 
@@ -426,17 +426,11 @@ impl ModuleIndex {
 
     /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
     #[must_use]
-    pub fn merged(&self) -> Option<&MergedProgs> {
-        self.merged.as_deref()
-    }
-
-    /// [`Self::merged`], shared.
-    #[must_use]
     pub fn merged_rc(&self) -> Option<Rc<MergedProgs>> {
         self.merged.clone()
     }
 
-    /// The merged definition `def` claims, by its place in [`Self::merged`]'s definitions
+    /// The merged definition `def` claims, by its place in [`Self::merged_rc`]'s definitions
     /// (FTEF-14.95); `None` for a definition the program made.
     #[must_use]
     pub fn merge_claim(&self, def: DefId) -> Option<usize> {
@@ -991,7 +985,7 @@ struct Resolver<'a> {
     /// second pass runs none again.
     merges_run: HashSet<(FileId, usize)>,
     /// Each merged definition no declaration has claimed yet, by its name: its place in
-    /// [`ModuleIndex::merged`]'s definitions (FTEF-14.95).
+    /// [`ModuleIndex::merged_rc`]'s definitions (FTEF-14.95).
     assumed: HashMap<String, usize>,
     /// Where the `#merge` the merged definitions came from stands.
     merge_location: Option<Location>,

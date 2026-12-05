@@ -11,7 +11,9 @@
 use std::rc::Rc;
 
 use qc_progs::Statement;
-use qc_sema::{DefId, MergedPlace, MergedProgs, MergedType, ModuleIndex, SimpleType, Type};
+use qc_sema::{
+    DefId, MergedPart, MergedPlace, MergedProgs, MergedType, ModuleIndex, SimpleType, Type,
+};
 use qc_types::{DefType, Etype};
 
 use super::{Def, Program, ValueType};
@@ -29,6 +31,8 @@ pub(crate) struct Assumed {
     pub(crate) ty: MergedType,
     /// Whether the progs saves it.
     pub(crate) saved: bool,
+    /// Whether it is a definition of the progs or a merged vector's component.
+    pub(crate) part: MergedPart,
 }
 
 impl Program {
@@ -71,6 +75,7 @@ impl Program {
                 Assumed {
                     ty: def.ty,
                     saved: def.saved,
+                    part: def.part,
                 },
             );
         }
@@ -123,6 +128,12 @@ impl Program {
 }
 
 impl Assumed {
+    /// Whether it is written with a record: all but a global vector's components, which
+    /// `QCC_PR_DummyDef` makes with `GDF_STRIP` (FTEF-14.95).
+    pub(crate) fn recorded(self) -> bool {
+        self.part == MergedPart::Whole || matches!(self.ty, MergedType::FieldOf(_))
+    }
+
     /// The type number its record is written with: a field's holds the field's.
     pub(crate) fn record_type(self) -> u16 {
         match self.ty {

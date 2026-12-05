@@ -298,3 +298,81 @@ fn data_files_are_a_zip_after_the_progs() {
         ["failed to find file none"]
     );
 }
+
+/// A progs whose definitions take every kind of record: a vector global, a vector field and its
+/// components, and an integer.
+const WIDE: &str = "entity self;\nvoid() foo = #1;\nfloat x;\n.float health;\nvector v;\n\
+                    .vector org;\nint i;\nvoid() bar = { x = 3; foo(); v = self.org; i = 2; };\n";
+
+/// `top.qc` built over `wide.dat`, [`WIDE`]'s progs.
+fn over_wide(top: &str) -> Result<Compiled, CompileError> {
+    let wide = fte_files(&[("wide.qc", WIDE)]);
+    build(top, &[("wide.dat", bytes(&wide))])
+}
+
+// spec FTEF-14.95: a merged vector makes its components, at its offsets in turn, which a
+// declaration claims; the progs's own component records are passed over, and a global
+// vector's components are written with no record
+#[test]
+fn merged_vectors_make_their_components() {
+    let wide = fte_files(&[("wide.qc", WIDE)]);
+    let out = progs(over_wide("#merge \"wide.dat\"\n"));
+    let names: Vec<String> = out
+        .global_defs
+        .iter()
+        .map(|d| string(&out, d.s_name))
+        .collect();
+    assert!(!names.iter().any(|n| n == "v_x"), "{names:?}");
+    let field = |p: &ProgsFile, name: &str| {
+        p.global_defs
+            .iter()
+            .filter(|d| string(p, d.s_name) == name)
+            .map(|d| i32::try_from(d.ofs).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let org = global(&wide, "org");
+    assert_eq!(field(&out, "org_y"), [org + 1, global(&wide, "org_y")]);
+    let claimed = progs(over_wide(
+        "#merge \"wide.dat\"\nfloat v_y;\nvoid() g = { v_y = 2; };\n",
+    ));
+    let store = super::body(&claimed, "g")[0];
+    assert_eq!(store.b, global(&wide, "v") + 1);
+}
+
+// spec FTEF-14.95: a merged integer is claimed by an integer, not a float
+#[test]
+fn a_merged_integer_keeps_its_type() {
+    progs(over_wide(
+        "#merge \"wide.dat\"\nint i;\nvoid() g = { i = 3; };\n",
+    ));
+    assert_eq!(
+        messages(over_wide("#merge \"wide.dat\"\nfloat i;\n")),
+        ["Type mismatch on redeclaration of i. Basic types are different."]
+    );
+}
+
+// spec FTEF-14.95: a global claimed with a value is a constant, which a body assigns to with a
+// warning
+#[test]
+fn a_claimed_initialised_global_is_constant() {
+    let compiled =
+        over_wide("#merge \"wide.dat\"\nfloat x = 0;\nvoid() g = { x = 2; };\n").unwrap();
+    let warnings: Vec<String> = compiled
+        .warnings
+        .iter()
+        .map(|w| w.diagnostic.message.clone())
+        .collect();
+    assert!(
+        warnings.iter().any(|w| w == "Assignment to constant x"),
+        "{warnings:?}"
+    );
+}
+
+// spec FTEF-14.94: the embedded files' error says what does not fit
+#[test]
+fn the_embed_error_says_what_does_not_fit() {
+    assert_eq!(
+        crate::EmbedError::TooLarge.to_string(),
+        "the embedded files do not fit a zip"
+    );
+}

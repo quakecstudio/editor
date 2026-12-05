@@ -2905,9 +2905,14 @@ profile the preprocessor reads them as FTEQCC does.
   initialiser other than its value "incompatible redeclaration" (`E0363`), and `__wrap` and
   `__weak` take it as an initialised function. A merged function with no global
   (`QCC_MergeUnstrip`) is declared `void()` and takes a global only when a declaration claims it.
-  An unclaimed definition keeps its record and its assumed type in the output. Source:
-  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`; `engine/qclib/qccmain.c`,
-  `QCC_MergeGlobalDefs16`, `QCC_MergeUnstrip`.
+  An unclaimed definition keeps its record and its assumed type in the output. A merged vector,
+  global or field, makes its components as `QCC_PR_DummyDef` makes any vector's: `NAME_x`,
+  `NAME_y` and `NAME_z`, floats or float fields at its offsets in turn, assumed and claimed as
+  the others, a global vector's written with no record (`GDF_STRIP`) and a field's with one; the
+  progs's own component records that follow the vector at those offsets are passed over. Run on
+  the pinned FTEQCC (2026-12-05): over a progs of `vector v;`, `float v_y; void() g = { v_y = 2;
+  };` stores to `v`'s second word. Source: `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`,
+  `QCC_PR_DummyDef`; `engine/qclib/qccmain.c`, `QCC_MergeGlobalDefs16`, `QCC_MergeUnstrip`.
 - **FTEF-14.96** Deliberate divergences of this profile's directives: an `#include` met among a
   use's arguments, in a macro's expansion, in an `#includelist` or in the text
   `DONT_COMPILE_THIS_FILE` passes over is refused, as "#include where this profile does not

@@ -172,6 +172,8 @@ mod tests {
             MergeRefusal::ThirtyTwoBit.message("m.dat"),
             "32bit versions not supported: m.dat"
         );
+        assert_eq!(MergeRefusal::Unsupported.to_string(), "unsupported version");
+        assert_eq!(MergeRefusal::ThirtyTwoBit.to_string(), "32-bit layout");
     }
 
     // spec FTEF-14.93: a progs of a merged version whose tables do not lie within the file is
@@ -193,6 +195,10 @@ mod tests {
             refusal
                 .message("m.dat")
                 .starts_with("Corrupt progs: m.dat: ")
+        );
+        assert_eq!(
+            refusal.message("m.dat"),
+            format!("Corrupt progs: m.dat: {refusal}")
         );
     }
 }

@@ -90,7 +90,7 @@ pub use resolve::{
     FileBuild, FileDiagnostic, MemberShape, ModuleIndex, RecordShape, ResolveOptions, Scalar,
     StructShape, resolve_module, resolve_module_at_targets,
 };
-pub use resolve::{MergedDef, MergedPlace, MergedProgs, MergedType};
+pub use resolve::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 pub use symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 pub use ty::{FunctionType, SimpleType, Type};
 

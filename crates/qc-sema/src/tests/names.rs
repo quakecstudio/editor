@@ -195,3 +195,17 @@ fn a_backslash_name_is_kept_and_joined_after() {
     };
     assert_eq!(bound_name(&spec, Given::Graph), named("sub\tab.qh"));
 }
+
+// spec FTEF-14.94: the files a project's graph read for its build are the module's, so a
+// `#datafile` of one is found
+#[test]
+fn the_graph_gives_its_build_files() {
+    let spec = ProjectSpec {
+        files: &[
+            ("t.qc", "#datafile \"d.txt\" x\nvoid() f = :__FILE__;\n"),
+            ("d.txt", "data\n"),
+        ],
+        ..ProjectSpec::default()
+    };
+    assert_eq!(bound_name(&spec, Given::Graph), named("t.qc"));
+}

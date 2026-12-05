@@ -28,6 +28,8 @@ const EV_VARIANT: u16 = 13;
 /// The components a vector's definition is followed by, which `QCC_MergeGlobalDefs16` passes
 /// over.
 const COMPONENTS: u32 = 3;
+/// The suffixes of a vector's components' names, `QCC_PR_DummyDef`'s `"%s_x"` and so on.
+const COMPONENT_NAMES: [&str; 3] = ["_x", "_y", "_z"];
 
 /// The progs a `#merge` read, which the code generator starts from (FTEF-14.93).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +51,18 @@ pub struct MergedDef {
     pub place: MergedPlace,
     /// Whether the progs saves it, `DEF_SAVEGLOBAL`.
     pub saved: bool,
+    /// Whether it is a definition of the progs or a merged vector's component.
+    pub part: MergedPart,
+}
+
+/// What a merged definition stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergedPart {
+    /// A definition the progs records.
+    Whole,
+    /// A component of a merged vector, which `QCC_PR_DummyDef` makes with the vector: a global
+    /// vector's is written with no record (`GDF_STRIP`), a vector field's with one.
+    Component,
 }
 
 /// The type `QCC_MergeGlobalDefs16` assumes for a merged definition: `void`, `vector`,
@@ -97,9 +111,36 @@ impl MergedProgs {
                 u16::try_from(number).unwrap_or(EV_VARIANT)
             };
             let assumed = assumed(held);
+            let of = |ty: DefType| {
+                if field {
+                    MergedType::FieldOf(ty)
+                } else {
+                    MergedType::Of(ty)
+                }
+            };
+            // `QCC_PR_DummyDef(type, name, ...)`: a vector's definition makes its components',
+            // `NAME_x`, `NAME_y` and `NAME_z` at its offsets in turn, floats or float fields.
+            let vector = assumed == Etype::Vector.number();
+            let parts = if vector { COMPONENT_NAMES.len() } else { 0 };
+            defs.push(MergedDef {
+                name: name.clone(),
+                ty: of(DefType::from_number(assumed)),
+                place: MergedPlace::At(record.ofs),
+                saved,
+                part: MergedPart::Whole,
+            });
+            for (word, suffix) in (0..).zip(COMPONENT_NAMES.iter().take(parts)) {
+                defs.push(MergedDef {
+                    name: format!("{name}{suffix}"),
+                    ty: of(DefType::Known(Etype::Float)),
+                    place: MergedPlace::At(record.ofs.wrapping_add(word)),
+                    saved: false,
+                    part: MergedPart::Component,
+                });
+            }
             // `if (evt == ev_vector)`: the components after it, at its offsets in turn and of
             // a float or a float field's type, are passed over.
-            if assumed == Etype::Vector.number() {
+            if vector {
                 for word in 0..COMPONENTS {
                     let component = records.next_if(|next| {
                         let at = next.ofs == record.ofs.wrapping_add(word);
@@ -121,17 +162,6 @@ impl MergedProgs {
                     }
                 }
             }
-            let held = DefType::from_number(assumed);
-            defs.push(MergedDef {
-                name,
-                ty: if field {
-                    MergedType::FieldOf(held)
-                } else {
-                    MergedType::Of(held)
-                },
-                place: MergedPlace::At(record.ofs),
-                saved,
-            });
         }
         // `QCC_MergeUnstrip`: a function whose name no definition has gets a `void()` holding it.
         let mut unstripped = Vec::new();
@@ -152,6 +182,7 @@ impl MergedProgs {
                 ty: MergedType::Of(DefType::Known(Etype::Function)),
                 place: MergedPlace::Function(number),
                 saved: false,
+                part: MergedPart::Whole,
             });
         }
         defs.append(&mut unstripped);

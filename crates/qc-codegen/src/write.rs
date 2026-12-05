@@ -343,6 +343,9 @@ pub(crate) fn progs(
     for (place, def) in defs.iter().enumerate() {
         // FTEF-14.95: a merged definition no declaration claimed keeps its merged record.
         if let Some(merged) = assumed.get(&place) {
+            if !merged.recorded() {
+                continue;
+            }
             if let Some(held) = merged.field_type() {
                 field_defs.push(DefRecord {
                     type_bits: u32::from(held),
