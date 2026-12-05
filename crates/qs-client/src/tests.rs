@@ -24,7 +24,8 @@ use crate::{
     LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
     Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
-    ViewInput, ViewSettings, ViewSize, ViewState, angledelta, flags, gamma_table, stat,
+    ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags, gamma_table,
+    stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -1272,6 +1273,50 @@ fn relinking_interpolates_and_drops() {
     );
     assert_eq!(client.entities()[2].model, 0, "not in the latest message");
     assert!(client.scene().entities.is_empty());
+}
+
+// spec CLIENT-5.8: the rerelease's quad and pentagram lights are dim lights in blue and red,
+// allocated after the dim light, which every other light is white
+#[test]
+fn the_rerelease_power_up_lights_are_coloured() {
+    let mut client = connected();
+    let lit = |slot, effects| {
+        update(
+            slot,
+            Some([0.0; 3]),
+            None,
+            Some(THING as i32),
+            None,
+            Some(effects),
+            false,
+        )
+    };
+    let packets = [datagram(
+        1.0,
+        &[lit(2, 16), lit(3, 32), lit(4, 8), lit(5, 8 | 16 | 32)],
+    )];
+    client
+        .frame(1.0, &packets, &mut TestModels, &mut Counting(0))
+        .unwrap();
+    let mut colors: Vec<[f32; 3]> = client.scene().lights.iter().map(|l| l.color).collect();
+    colors.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // Slot 5's three share its key, so its pentagram light, last, remains.
+    assert_eq!(
+        colors,
+        [
+            [0.25, 0.25, 1.0],
+            [1.0, 0.25, 0.25],
+            [1.0, 0.25, 0.25],
+            WHITE_LIGHT
+        ]
+    );
+    assert!(
+        client
+            .scene()
+            .lights
+            .iter()
+            .all(|l| l.radius >= 200.0 && l.radius < 232.0 && l.minlight == 0.0)
+    );
 }
 
 // spec CLIENT-5.5: EF_ROTATE takes the rotation yaw; EF_BRIGHTFIELD makes the field;

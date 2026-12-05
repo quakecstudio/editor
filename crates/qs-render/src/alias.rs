@@ -570,8 +570,10 @@ impl Shading {
             ];
             let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
             if add > 0.0 {
-                // `VectorMA (lightcolor, add, cl_dlights[i].color, lightcolor)`, each white.
-                rgb = rgb.map(|c| c + add * 1.0);
+                // `VectorMA (lightcolor, add, cl_dlights[i].color, lightcolor)`.
+                for (c, color) in rgb.iter_mut().zip(dlight.color) {
+                    *c += add * color;
+                }
             }
         }
         let floor = match kind {

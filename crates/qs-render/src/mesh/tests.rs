@@ -1089,6 +1089,7 @@ fn light(origin: [f32; 3], radius: f32, minlight: f32) -> DynamicLight {
         origin,
         radius,
         minlight,
+        ..DynamicLight::default()
     }
 }
 
@@ -1097,6 +1098,20 @@ fn texel(mesh: &MapMesh, s: usize, t: usize) -> [u8; 4] {
     let width = usize::try_from(mesh.lightmap.width).unwrap();
     let at = (t * width + 1 + s) * 4;
     mesh.lightmap.rgba[at..at + 4].try_into().unwrap()
+}
+
+// spec REND-7.8: a light's colour scales each channel's addition, `color * 256`
+#[test]
+fn a_coloured_light_adds_by_channel() {
+    let mut mesh = build(&MapSpec::default(), &samples(&[50]));
+    let quad = DynamicLight {
+        color: [0.25, 0.25, 1.0],
+        ..light([0.0, 0.0, 10.0], 20.0, 0.0)
+    };
+    assert!(!mesh.relight_with(&LightStyles::unset(), &[quad]).is_empty());
+    // Red and green: 50 * 256 + 10 * 64 = 13440, >> 7 is 105; blue as white, 120.
+    assert_eq!(texel(&mesh, 0, 0), [105, 105, 120, 255]);
+    assert_eq!(texel(&mesh, 1, 0), [100, 100, 100, 255]);
 }
 
 // spec REND-7.2: a marked face adds `(rad - dist) * 256` to the texels within `rad -

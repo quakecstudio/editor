@@ -13,7 +13,7 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_ReadFromServer
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_ReadFromServer, CL_AllocDlight, CL_RelinkEntities
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_AddEfrags
 
 //! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
@@ -52,7 +52,7 @@ use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
 use crate::scene::{
-    DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, Wearing,
+    DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, WHITE_LIGHT, Wearing,
 };
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
@@ -387,6 +387,12 @@ const EF_BRIGHTFIELD: i32 = 1;
 const EF_MUZZLEFLASH: i32 = 2;
 const EF_BRIGHTLIGHT: i32 = 4;
 const EF_DIMLIGHT: i32 = 8;
+/// The 2021 rerelease's quad damage and pentagram lights, QuakeSpasm's `EF_QEX_QUADLIGHT` and
+/// `EF_QEX_PENTALIGHT` (`Quake/gl_model.h`), and their colours (CLIENT-5.8).
+const EF_QEX_QUADLIGHT: i32 = 16;
+const EF_QEX_PENTALIGHT: i32 = 32;
+const QUAD_COLOR: [f32; 3] = [0.25, 0.25, 1.0];
+const PENTA_COLOR: [f32; 3] = [1.0, 0.25, 0.25];
 
 const TE_SPIKE: i32 = 0;
 const TE_SUPERSPIKE: i32 = 1;
@@ -727,6 +733,7 @@ struct DLight {
     decay: f32,
     minlight: f32,
     key: i32,
+    color: [f32; 3],
 }
 
 /// A beam, `beam_t` (CLIENT-6.2).
@@ -1767,6 +1774,7 @@ impl Client {
                     origin: l.origin,
                     radius: l.radius,
                     minlight: l.minlight,
+                    color: l.color,
                 })
                 .collect(),
             particles: self
@@ -2703,6 +2711,7 @@ impl Client {
         let dl = self.dlights.get_mut(index).unwrap_or(fallback);
         *dl = DLight {
             key,
+            color: WHITE_LIGHT,
             ..DLight::default()
         };
         dl
@@ -2902,12 +2911,20 @@ impl Client {
                 dl.radius = radius;
                 dl.die = time + ONE_FRAME;
             }
-            if effects & EF_DIMLIGHT != 0 {
-                let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = origin;
-                dl.radius = radius;
-                dl.die = time + ONE_FRAME;
+            // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
+            for (effect, color) in [
+                (EF_DIMLIGHT, WHITE_LIGHT),
+                (EF_QEX_QUADLIGHT, QUAD_COLOR),
+                (EF_QEX_PENTALIGHT, PENTA_COLOR),
+            ] {
+                if effects & effect != 0 {
+                    let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+                    let dl = self.alloc_dlight(n);
+                    dl.origin = origin;
+                    dl.radius = radius;
+                    dl.die = time + ONE_FRAME;
+                    dl.color = color;
+                }
             }
             // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
             // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).

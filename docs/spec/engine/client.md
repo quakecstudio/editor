@@ -250,6 +250,16 @@ bits.
   cleared and keyed. `CL_DecayLights`, each frame: a live light with a radius loses
   `(cl.time - cl.oldtime) * decay` of radius, not below 0. There are `CLIENT_MAX_DLIGHTS`
   lights; how they light the world is REND-7.
+- **CLIENT-5.8** QuakeSpasm's lights have a colour (`Quake/cl_main.c` at
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`): `CL_AllocDlight` makes each
+  white, "`dl->color[0] = dl->color[1] = dl->color[2] = 1; //johnfitz -- lit support via
+  lordhavoc`", and `CL_RelinkEntities`, after `EF_DIMLIGHT`, gives the 2021 rerelease's
+  `EF_QEX_QUADLIGHT` (16) and `EF_QEX_PENTALIGHT` (32) (`Quake/gl_model.h`) each a dim light,
+  `dl->radius = 200 + (rand()&31)` at `origin`, dying at `cl.time + 0.001`, coloured "`0.25f`,
+  `0.25f`, `1.0f`" and "`1.0f`, `0.25f`, `0.25f`". They are keyed by the slot as the others
+  are (CLIENT-5.7), so the last of a slot's lights remains. id's client has neither bit nor
+  colour; the client here makes them in both looks, and GLQuake's look draws a light's
+  colour as REND-7.8 says, our choice.
 
 ### Constants
 

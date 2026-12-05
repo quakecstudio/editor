@@ -77,7 +77,7 @@ pub struct SceneEntity {
 }
 
 /// A dynamic light, `dlight_t` (CLIENT-5.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicLight {
     /// Its origin.
     pub origin: [f32; 3],
@@ -85,7 +85,24 @@ pub struct DynamicLight {
     pub radius: f32,
     /// `minlight`: the light below which it adds nothing (REND-7.2).
     pub minlight: f32,
+    /// QuakeSpasm's `color`, white but for the rerelease's power-up lights (CLIENT-5.8).
+    pub color: [f32; 3],
 }
+
+impl Default for DynamicLight {
+    fn default() -> Self {
+        Self {
+            origin: [0.0, 0.0, 0.0],
+            radius: 0.0,
+            minlight: 0.0,
+            color: WHITE_LIGHT,
+        }
+    }
+}
+
+/// "`dl->color[0] = dl->color[1] = dl->color[2] = 1; //johnfitz -- lit support via
+/// lordhavoc`": the colour `CL_AllocDlight` gives every light (CLIENT-5.8).
+pub const WHITE_LIGHT: [f32; 3] = [1.0; 3];
 
 /// A particle to draw (PART-3.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

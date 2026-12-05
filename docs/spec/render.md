@@ -544,6 +544,11 @@ The client's dynamic lights (CLIENT-5.5, CLIENT-5.7) light the faces near them f
   "`#define MAX_DLIGHTS 64 //johnfitz -- was 32`"), each face keeping a bit for each
   (Quake/gl_model.h: "`unsigned int dlightbits[(MAX_DLIGHTS + 31) >> 5];`"), where id's keeps 32
   in one `int`. A client with id's limits (CLIENT-8.2) gives it at most 32.
+- **REND-7.8** A light's colour (CLIENT-5.8) scales what it adds to each channel, as
+  QuakeSpasm's `R_AddDynamicLights` (`Quake/r_brush.c`) does: "`cred =
+  cl_dlights[lnum].color[0] * 256.0f;`" and "`bl[0] += (int) (brightness * cred);`", green and
+  blue the same, `brightness` REND-7.2's `rad - dist`; a white light adds REND-7.2's `(rad -
+  dist) * 256` to each. Both looks draw it so, as both draw a `.lit` (REND-6.2), our choice.
 
 ### Constants
 
@@ -1044,7 +1049,7 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   origin, and "`if the initial trace is completely black, try again from above`", at `origin[2]
   + maxs[2] * 0.5f`, `maxs[2]` `Mod_CalcAliasBounds`' highest vertex of every pose (an MD5
   model's of every frame, our choice); then every live dynamic light's `add = radius -
-  VectorLength(dist)` when above 0 to each channel, `VectorMA` of its colour, white; then the
+  VectorLength(dist)` when above 0 to each channel, `VectorMA` of its colour (CLIENT-5.8); then the
   view model's "`add = 72.0f - (lightcolor[0] + lightcolor[1] + lightcolor[2])`" and a
   player's `24.0f - ...`, each a third to every channel when above 0; with
   `gl_overbright_models` "1" (`Quake/gl_rmain.c`) "`add = 288.0f / (...)`" scales the colour

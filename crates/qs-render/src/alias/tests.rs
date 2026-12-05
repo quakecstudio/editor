@@ -497,6 +497,7 @@ fn entity_light_adds_the_floors_and_the_lights() {
         origin,
         radius,
         minlight: 0.0,
+        ..DynamicLight::default()
     };
     assert_eq!(entity_light(10, AliasKind::ViewModel, [0.0; 3], &[]), 24.0);
     assert_eq!(entity_light(30, AliasKind::ViewModel, [0.0; 3], &[]), 30.0);
@@ -716,6 +717,7 @@ fn quakespasm_floors_the_sum_after_the_lights() {
         origin,
         radius,
         minlight: 0.0,
+        ..DynamicLight::default()
     };
     // 100 - 40 to each channel, then the view model's sum of 180 is above 72.
     let near = [
@@ -723,6 +725,12 @@ fn quakespasm_floors_the_sum_after_the_lights() {
         light([0.0, 0.0, 200.0], 100.0),
     ];
     assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &near), [60.0; 3]);
+    // A coloured light (CLIENT-5.8) adds its colour times its reach to each channel.
+    let quad = [DynamicLight {
+        color: [0.25, 0.25, 1.0],
+        ..light([0.0, 0.0, 40.0], 100.0)
+    }];
+    assert_eq!(lit([0.0; 3], AliasKind::Other, &quad), [15.0, 15.0, 60.0]);
     // A light 10 short of the model adds nothing, and the floor follows.
     let far = [light([0.0, 0.0, 110.0], 100.0)];
     assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &far), [24.0; 3]);

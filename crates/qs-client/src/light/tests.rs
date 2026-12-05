@@ -429,7 +429,10 @@ fn a_black_model_looks_again_from_above() {
 fn the_color_reads_the_lit_file() {
     let lighting = numbered();
     let map = bsp(&MapSpec::default(), &lighting);
-    let rgb: Vec<u8> = numbered().into_iter().flat_map(|v| [v, v >> 1, 7]).collect();
+    let rgb: Vec<u8> = numbered()
+        .into_iter()
+        .flat_map(|v| [v, v >> 1, 7])
+        .collect();
     let lit = Lit { rgb: &rgb };
     let at = |point| LightColor::at(&map, Some(lit), UNSET, point).rgb();
     assert_eq!(at([32.0, 16.0, 10.0]), [70.0, 35.0, 7.0]);

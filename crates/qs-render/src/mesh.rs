@@ -8,7 +8,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rlight.c, R_PushDlights, R_MarkLights
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rsurf.c, BuildSurfaceDisplayList, GL_CreateSurfaceLightmap, R_BuildLightMap
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_rlight.c, R_MarkLights
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_brush.c, R_BuildLightMap, R_UploadLightmap
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_brush.c, R_BuildLightMap, R_UploadLightmap, R_AddDynamicLights
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_texmgr.c, TexMgr_LoadPalette
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_model.c, Mod_CheckFullbrights, Mod_LoadTextures
 
@@ -1397,8 +1397,10 @@ impl PlacedLight {
                     && let Some(sum) = sums.get_mut(t.saturating_mul(smax).saturating_add(s))
                 {
                     // `blocklights` is unsigned: the float product is converted toward zero.
-                    let add = truncate_u32((rad - dist) * DLIGHT_SCALE);
-                    for channel in sum {
+                    // REND-7.8: each channel by the light's colour, "`cred =
+                    // cl_dlights[lnum].color[0] * 256.0f;`", 256 for white as GLQuake's.
+                    for (channel, color) in sum.iter_mut().zip(light.color) {
+                        let add = truncate_u32((rad - dist) * (color * DLIGHT_SCALE));
                         *channel = channel.wrapping_add(add);
                     }
                 }

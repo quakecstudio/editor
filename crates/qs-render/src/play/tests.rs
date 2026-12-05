@@ -426,6 +426,7 @@ fn a_frame_carries_the_lights_the_particles_and_the_world() {
             origin: [0.0, 0.0, 3.0],
             radius: 5.0,
             minlight: 0.0,
+            ..DynamicLight::default()
         }],
         particles: vec![SceneParticle {
             origin: [1.0, 2.0, 3.0],

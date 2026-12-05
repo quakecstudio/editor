@@ -71,7 +71,7 @@ pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
 pub use scene::{
     DynamicLight, EntitySlot, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle,
-    SkinSource, TextureUpload, Wearing,
+    SkinSource, TextureUpload, WHITE_LIGHT, Wearing,
 };
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
