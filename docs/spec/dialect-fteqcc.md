@@ -509,13 +509,9 @@ inheritance, bitfields and nested members.
   is "initializer for 'x' is not constant", and `S::b` of an instance member is "Unknown value
   \"S::b\"". An array's only member is `length` (FTE-13), its elements' struct's members none, so
   `x.length` of an array of structs is its length and `x.a` "expected length, found a".
-- **FTEF-6.17** A struct member's array sizes are each `QCC_PR_IntConstExpr()` (`QCC_PR_ParseArrayType`),
-  an integer constant, and a 0 is the fatal error `E0356` "cannot cope with 0-sized arrays":
-  `float a[0]`, `a[0x0]` and `a[2][0]` are refused, `a[2.0]` and `a[-1]` are not, `a[1.5]` is
-  `E0262` "Value is not an integer constant", and a name the module does not define, there or
-  as a bitfield's width (FTEF-6.9), is "Unknown value \"A\"." and then that error. A defined
-  name is taken as a constant; an expression of more than a literal or a name is not folded
-  (FTEF-19.63).
+- **FTEF-6.17** **Withdrawn** 2026-12-05 (L-107): it said a member's size that is an
+  expression of more than a literal or a name is not folded, which it now is. Replaced by
+  FTEF-6.36.
 - **FTEF-6.18** A store through a pointer (`QCC_StoreToPointer`, the type the source's when the
   pointer points at a `variant`): to an 8- or 16-bit integer or a bitfield by `OP_STOREP_I8` or
   `OP_STOREP_I16`, any other width the fatal error `E0353` "ptr-to-bitfld has unsupported bit
@@ -709,6 +705,22 @@ inheritance, bitfields and nested members.
   `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`; checked against the pinned FTEQCC's
   output on an FTE target (2026-11-19).
 
+- **FTEF-6.36** A struct member's array sizes are each `QCC_PR_IntConstExpr()`
+  (`QCC_PR_ParseArrayType`), and a 0 is the fatal error `E0356` "cannot cope with 0-sized
+  arrays": `float a[0]`, `a[0x0]` and `a[2][0]` are refused, `a[2.0]` and `a[-1]` are not,
+  `a[1.5]` is `E0262` "Value is not an integer constant", and a name the module does not define,
+  there or as a bitfield's width (FTEF-6.9), is "Unknown value \"A\"." and then that error. Any
+  other size, a constant's name, an expression or a `sizeof`, is folded at global scope,
+  `QCC_SRef_EvalConst` of `QCC_PR_Expression`, and taken when it is an integer, or a float or
+  double equal to its integer (`int i = ev->_float; if ((float)i == ev->_float) return i;`), else
+  it is that error, after any statement the expression would generate at global scope (FTEF-19.62):
+  `float m[N]` with `const float N = 12`, `float m[3*4]` and `float m[sizeof(vector)]` are 12
+  floats, the struct's `sizeof` 48 and `s.m[11]` its twelfth word, `float m[5/2]` and `float
+  m["a"]` are refused, and `float m[n*2]` of a variable `n` is "Unable to generate statements at
+  global scope (MUL_F)." and the error. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseArrayType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_IntConstExpr`; checked against
+  the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -4450,6 +4462,21 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   reads the others), and a definition of a struct type not yet defined ("redeclared with
   different storage type"), the compiler's (QC-21); and FTEQCC's hexenc syntax (a field `alias`), which `-Tid` does
   not enable. Reacc's syntax is FTEF-35's.
+- **FTEF-19.87** Each dimension of a definition's array after the first is read as the first
+  (FTEF-19.62), in `QCC_PR_ParseDefArray`'s loop: `QCC_Eval_Int` of the constant, a fraction
+  truncated, else "Array length is not a constant"; a constant `QCC_Eval_Int` cannot read, a
+  string or a vector, in any dimension is `E0360` "Unable to evaluate to numeric constant"
+  (`default: QCC_PR_ParseWarning(ERR_BADIMMEDIATETYPE, ...)`, QCD-4.82). So with `const float N =
+  3`, `float g[2][N]` is two rows of three floats, `g[1][2]` its sixth, `float h[N][2*2]` and
+  `float k[2][2.5]` (two rows of two) likewise, and `float g[2][n]` of a variable `n` is the
+  error. The array type of the later sizes (FTEF-5.2) is made where the first definition that
+  needs it is written, a local's where its function is, after the constants before it. A
+  `sizeof` in a size counts the type it names (FTEF-30.11). Deliberate divergences: the array
+  type of a size written as an expression is named by the size as written (`float[N]`), where
+  FTEQCC names it by the number; and a local's later sizes are read at global scope, as the type
+  is made before the function's body is read, so a name there is a global's. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefArray`, `QCC_Eval_Int`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and
@@ -5070,7 +5097,9 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   b, c; with no a, c alone. The lines come before FTEF-21.46's. Deliberate divergence: a
   temporary is numbered from the lowest one the function's statements use in this compiler's
   layout (FTE-21.8), where FTEQCC numbers its own, and an address constant's `&(NAME+N)` is
-  printed by its value. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  printed by its value, and a word a named constant shares with the immediate of its value is
+  printed by the constant's name, where FTEQCC names the symbol the statement was given. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_FinaliseFunction`, `QCC_WriteGUIAsmFunction`,
   `QCC_VarAtOffset`; checked against the pinned FTEQCC (2026-12-05).
 - **FTEF-21.21** With `qcfuncs` off a C function a body declares (FTEF-21.10) is defined by a

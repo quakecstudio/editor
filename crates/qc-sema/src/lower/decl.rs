@@ -19,7 +19,9 @@ use crate::ty::{Passing, SimpleType, Type};
 
 use super::body::{RawBody, RawParam, next_think_of, omitted_type};
 use super::expr::{RawUse, lower_expr};
-use super::types::{EnumItem, IntConst, RawClass, TypeKind, lower_enum};
+use crate::check::SizeReader;
+
+use super::types::{EnumItem, InnerDim, RawClass, TypeKind, lower_enum};
 use super::{Cx, first_word, token_text};
 
 /// A name a file declares, before cross-file resolution.
@@ -74,10 +76,12 @@ pub struct RawDecl {
     pub array_dims: usize,
     /// The sizes of the dimensions after the first ([`inner_dims`]), which make its type an
     /// array type (FTEF-5.2).
-    pub(crate) inner_dims: Vec<u32>,
+    pub(crate) inner_dims: Vec<InnerDim>,
     /// The first dimension's size when it is an expression the lowering does not read, which
     /// the check stage folds (FTEF-19.62).
     pub size_expr: Option<ast::Expr>,
+    /// The types the size expression's casts and `sizeof`s write, by where each starts.
+    pub size_types: Vec<(usize, Type)>,
     /// For an aggregate initialiser, the first token inside its braces and its span: a
     /// two-dimensional array needs a `{` there (FTEF-19.8).
     pub aggregate_first: Option<(String, Span)>,
@@ -349,6 +353,7 @@ impl RawDecl {
             array_dims: 0,
             inner_dims: Vec::new(),
             size_expr: None,
+            size_types: Vec::new(),
             aggregate_first: None,
             aggregate: None,
             params: Vec::new(),
@@ -801,16 +806,15 @@ pub(super) fn array_dim(
 }
 
 /// The sizes of a declarator's array dimensions after its first, when it has two or more and
-/// each is an integer `QCC_PR_IntConstExpr` reads, as a struct member's are (FTEF-6.17):
+/// each is an integer `QCC_PR_IntConstExpr` reads, as a struct member's are (FTEF-6.36):
 /// `QCC_PR_ParseArrayType` makes the element type an array type of each, the last innermost
 /// (`QCC_GenArrayType`, FTEF-5.2). Empty otherwise.
-pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<u32> {
-    let sizes: Option<Vec<u32>> = declarator
+pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<InnerDim> {
+    declarator
         .array_suffixes()
         .skip(1)
-        .map(|suffix| IntConst::of(&suffix.children().find_map(ast::Expr::cast)?, cx).size())
-        .collect();
-    sizes.unwrap_or_default()
+        .map(|suffix| InnerDim::of(&suffix, SizeReader::DefArray, cx))
+        .collect()
 }
 
 /// The qualifiers of the `Qualifier` children of `node` (FTEF-15.1), and of its attribute lists
@@ -1302,6 +1306,9 @@ impl Type {
             raw.array_dims = declarator.array_suffixes().count();
             raw.inner_dims = inner_dims(&declarator, cx);
             raw.size_expr = size_expr(&declarator);
+            raw.size_types = raw.size_expr.as_ref().map_or_else(Vec::new, |expr| {
+                super::body::written_types(expr.syntax(), cx)
+            });
             raw.aggregate = raw_aggregate(&declarator, init.as_ref(), cx);
             if let Some(ast::Initializer::Aggregate(agg)) = &init {
                 raw.aggregate_first =

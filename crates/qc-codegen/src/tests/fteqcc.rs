@@ -8768,3 +8768,61 @@ fn a_literal_value_is_read_with_its_flags() {
     let ofs = usize::try_from(super::global(&progs, "f")).unwrap();
     assert_eq!(progs.globals[ofs].bits(), 0x3f80_0000);
 }
+
+/// Where each `STORE_F` of a float constant stores it, by the constant: the oracle's annotation
+/// of the same programs names each target `NAME+N`.
+fn float_stores(progs: &ProgsFile) -> Vec<(f32, i32)> {
+    let store = u32::try_from(qc_progs::Op::StoreF.number()).unwrap();
+    progs
+        .statements
+        .iter()
+        .filter(|s| s.op == store)
+        .map(|s| {
+            let value = f32::from_bits(progs.globals[usize::try_from(s.a).unwrap()].bits());
+            (value, s.b)
+        })
+        .collect()
+}
+
+// spec FTEF-6.36: a struct member's size that is a constant's name, another expression or a
+// `sizeof` is folded, and the struct's layout counts it
+#[test]
+fn a_member_array_sized_by_an_expression_is_folded() {
+    for size in ["N", "3*4", "sizeof(vector)"] {
+        let compiled = compile_fteqcc(&format!(
+            "#pragma target fte\nconst float N = 12;\nstruct S {{ float m[{size}]; }};\nS s;\n\
+             float after;\nvoid() t = {{ s.m[11] = 2; after = sizeof(S); }};\n"
+        ))
+        .unwrap();
+        let p = &compiled.progs;
+        let stores = float_stores(p);
+        assert!(
+            stores.contains(&(2.0, global(p, "s") + 11)),
+            "{size}: {stores:?}"
+        );
+        assert!(
+            stores.contains(&(48.0, global(p, "after"))),
+            "{size}: {stores:?}"
+        );
+    }
+}
+
+// spec FTEF-19.87: each later dimension of a definition's array, a global's or a local's, is
+// folded as its first, a constant's name, an expression or a fraction
+#[test]
+fn a_later_dimension_written_as_an_expression_is_folded() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nconst float N = 3;\nfloat g[2][N];\nfloat h[N][2*2];\n\
+         float k[2][2.5];\nvoid() t = { g[1][2] = 4; h[2][3] = 5; k[1][1] = 6; \
+         float l[2][N]; l[1][2] = 7; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let stores = float_stores(p);
+    for (value, name, at) in [(4.0, "g", 5), (5.0, "h", 11), (6.0, "k", 3), (7.0, "l", 5)] {
+        assert!(
+            stores.contains(&(value, global(p, name) + at)),
+            "{name}: {stores:?}"
+        );
+    }
+}

@@ -378,8 +378,8 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   integer read (FTEF-2.12); a fatal error.
 - **QCD-4.60** `E0359` "Unable to evaluate to numeric constant": a store to a field of an 8- or
   16-bit integer (FTEF-2.12); not a fatal error.
-- **QCD-4.61** `E0360` "Unable to evaluate to numeric constant": a vector or string constant read
-  as an index (FTEF-31.8); not a fatal error.
+- **QCD-4.61** **Withdrawn** 2026-12-05 (L-107): it gave `E0360` to an index alone, which an
+  array's size also is. Replaced by QCD-4.82.
 - **QCD-4.62** `E0361` "Cannot use addressof operator ('&') on a global. Please use the FTE
   target.": the address of a string's character (FTEF-31.11); a fatal error.
 - **QCD-4.63** `E0362` "NAME was not defined yet": a member of a struct or union of size 0
@@ -423,6 +423,9 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   profile, the first `goto` generated whose label is not among those read since the last
   function's end, at the function's closing `}`, a fatal error that ends the function's checks
   (`dialect-fteqcc.md`, FTEF-34.12).
+- **QCD-4.82** `E0360` "Unable to evaluate to numeric constant": a vector or string constant
+  `QCC_Eval_Int` cannot read, read as an index (FTEF-31.8) or as any dimension of a definition's
+  array size (FTEF-19.87); not a fatal error.
 
 ## QCD-5 Project, limit and fatal errors
 

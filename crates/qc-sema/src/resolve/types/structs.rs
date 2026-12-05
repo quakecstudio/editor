@@ -6,7 +6,9 @@
 
 //! Structs and unions: their definitions, redeclaration and members (FTEF-6).
 
+use crate::check::SizeReader;
 use crate::resolve::Init;
+use crate::resolve::body::SizeRead;
 use qc_diag::Code;
 
 use crate::check::StructMemberFacts;
@@ -41,20 +43,23 @@ impl<'a> Resolver<'a> {
     }
 
     /// FTEF-5.2: the array type `QCC_GenArrayType` makes, a union of one unnamed member, made
-    /// once, the first time a declaration needs it.
-    fn declare_array_type(&mut self, st: &RawStruct) {
+    /// once, the first time a declaration needs it, its size folded (FTEF-6.36).
+    fn declare_array_type(&mut self, file: FileId, st: &RawStruct) {
         if let Some(name) = &st.name {
             self.type_names.insert(name.clone());
-            self.struct_defs
-                .entry(self.type_key(name))
-                .or_insert_with(|| StructDef {
-                    name: name.clone(),
-                    members: st.members.clone(),
-                    parent: None,
-                    defined: true,
-                    union: true,
-                    origin: StructOrigin::ArrayType,
-                });
+            let key = self.type_key(name);
+            if self.struct_defs.contains_key(&key) {
+                return;
+            }
+            let members = self.fold_member_sizes(file, &st.members);
+            self.struct_defs.entry(key).or_insert_with(|| StructDef {
+                name: name.clone(),
+                members,
+                parent: None,
+                defined: true,
+                union: true,
+                origin: StructOrigin::ArrayType,
+            });
         }
     }
 
@@ -70,7 +75,7 @@ impl<'a> Resolver<'a> {
             return;
         }
         if st.origin == StructOrigin::ArrayType {
-            self.declare_array_type(st);
+            self.declare_array_type(file, st);
             return;
         }
         let location = self.at(file, st.span);
@@ -185,7 +190,7 @@ impl<'a> Resolver<'a> {
             self.report(Code::E0243, location, message);
             return;
         }
-        let owned: Vec<StructMember> = st.members.clone();
+        let owned = self.fold_member_sizes(file, &st.members);
         // `if (STRCMP(a->name, b->name)) return 1;`: the tags are compared exactly, so under
         // `-Fcaseinsens` a body given again under another spelling of the tag differs.
         // A `static` member is a global, among the members compared no more than counted.
@@ -234,6 +239,44 @@ impl<'a> Resolver<'a> {
                 },
             );
         }
+    }
+
+    /// FTEF-6.36: `members` with each array size that is a name or another expression folded
+    /// as `QCC_PR_IntConstExpr` folds it, at global scope (FTEF-19.62); one that folds to no
+    /// constant is left as it is written.
+    fn fold_member_sizes(&mut self, file: FileId, members: &[StructMember]) -> Vec<StructMember> {
+        let mut folded = Vec::with_capacity(members.len());
+        for member in members {
+            let mut member = member.clone();
+            for (size, source) in member.sizes.iter_mut().zip(&member.size_sources) {
+                let Some(source) = source else {
+                    continue;
+                };
+                // A member's name that is no constant, and its literal that is no integer, are
+                // refused already (`check_member_sizes`); a definition's are read here.
+                let definition = source.reader == SizeReader::DefArray;
+                let folds = match &*size {
+                    IntConst::Name(name) => definition || self.names_constant(name),
+                    IntConst::NotInteger => definition,
+                    IntConst::Unfolded => true,
+                    IntConst::Integer(_) => false,
+                };
+                if !folds {
+                    continue;
+                }
+                let read = SizeRead {
+                    reader: source.reader,
+                    flags: source.flags,
+                    written: &source.written,
+                };
+                if let Some(n) = self.fold_size(file, &source.expr, &source.uses, &read) {
+                    *size = IntConst::Integer(i64::from(n));
+                }
+            }
+            member.nested = self.fold_member_sizes(file, &member.nested);
+            folded.push(member);
+        }
+        folded
     }
 
     /// Whether the struct of `parent_key`, or one of its parents, has a member named and typed
@@ -351,7 +394,7 @@ impl<'a> Resolver<'a> {
             .is_some_and(|def| self.facts.get(def.index()).is_some_and(|f| f.constant))
     }
 
-    /// FTEF-6.17: each array size of a struct member, `QCC_PR_IntConstExpr()`, is an integer
+    /// FTEF-6.36: each array size of a struct member, `QCC_PR_IntConstExpr()`, is an integer
     /// constant, a name the module defines among them, and no 0. Returns whether one was
     /// reported, a fatal error.
     fn check_member_sizes(&mut self, location: Location, sizes: &[IntConst]) -> bool {

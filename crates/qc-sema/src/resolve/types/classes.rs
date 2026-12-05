@@ -8,6 +8,7 @@
 //! member lookup of an access (FTEF-9, FTEF-10, FTEF-17.1 to FTEF-17.3).
 
 use crate::resolve::Init;
+use crate::resolve::body::SizeRead;
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
 use std::collections::HashMap;
@@ -127,8 +128,14 @@ impl<'a> Resolver<'a> {
             }
             IntConst::NotInteger | IntConst::Name(_) | IntConst::Unfolded => member.size.as_ref(),
         };
-        let folded =
-            unfolded.and_then(|size| self.fold_size(file, &size.expr, &size.uses, size.flags));
+        let folded = unfolded.and_then(|size| {
+            let read = SizeRead {
+                reader: size.reader,
+                flags: size.flags,
+                written: &size.written,
+            };
+            self.fold_size(file, &size.expr, &size.uses, &read)
+        });
         Some(folded.map_or(ArrayDim::Unknown, ArrayDim::Sized))
     }
 

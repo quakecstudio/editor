@@ -126,7 +126,7 @@ pub(crate) struct RawLocal {
     pub array: Option<ArrayDim>,
     /// The sizes of the dimensions after the first, which make its type an array type
     /// (FTEF-5.2).
-    pub inner_dims: Vec<u32>,
+    pub inner_dims: Vec<super::types::InnerDim>,
     /// A braced initialiser, read against the type (FTEF-19.47).
     pub aggregate: Option<RawAggregate>,
     /// The byte offset where the innermost `for` statement it is defined in ends, after which

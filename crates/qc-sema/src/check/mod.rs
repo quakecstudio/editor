@@ -1045,12 +1045,59 @@ pub(crate) fn converts(from: etype::Etype, to: etype::Etype) -> bool {
     !emulate::conversion_opcodes(from, to).is_empty()
 }
 
-/// FTEF-19.62: the size `expr` of a global array, read at global scope and folded; one that is
-/// no constant is "Array length is not a constant". The size, when it is one.
-pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr) -> Option<u32> {
+/// Which of FTEQCC's readers takes an array's size, which decides what it refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeReader {
+    /// A definition's, `QCC_PR_ParseDefArray`: `QCC_Eval_Int` of any constant number, else
+    /// "Array length is not a constant" (FTEF-19.62).
+    DefArray,
+    /// A struct's or class's member's and a later dimension's, `QCC_PR_IntConstExpr`: an
+    /// integer, or a float or double with no fraction, else "Value is not an integer constant"
+    /// (FTEF-6.36).
+    IntConstExpr,
+}
+
+impl SizeReader {
+    /// The size the constant `c` gives, or the error this reader refuses it with: a vector or
+    /// string `QCC_Eval_Int` cannot read is "Unable to evaluate to numeric constant" (QCD-4.82).
+    #[expect(
+        clippy::float_cmp,
+        reason = "spec FTEF-6.36: QCC_PR_IntConstExpr's exact (float)i == ev->_float"
+    )]
+    fn size(self, c: Constant) -> Result<i32, (Code, &'static str)> {
+        let size = match self {
+            Self::DefArray => {
+                return reference::eval_int(c)
+                    .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
+            }
+            Self::IntConstExpr => match c.ty {
+                ConstType::Integer | ConstType::Uint => Some(c.i()),
+                ConstType::Int64 | ConstType::Uint64 => i32::try_from(c.i64()).ok(),
+                ConstType::Float => {
+                    reference::eval_int(c).filter(|&i| f64::from(i) == f64::from(c.f()))
+                }
+                ConstType::Double => reference::eval_int(c).filter(|&i| f64::from(i) == c.d()),
+                ConstType::Vector | ConstType::String => None,
+            },
+        };
+        size.ok_or_else(|| self.refusal())
+    }
+
+    /// The error a size this reader refuses is when it is no constant.
+    fn refusal(self) -> (Code, &'static str) {
+        match self {
+            Self::DefArray => (Code::E0366, "Array length is not a constant"),
+            Self::IntConstExpr => (Code::E0262, "Value is not an integer constant"),
+        }
+    }
+}
+
+/// FTEF-19.62, FTEF-6.36: the size `expr` of a global array or a member's, read at global
+/// scope by `reader` and folded. The size, when it is one.
+pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr, reader: SizeReader) -> Option<u32> {
     let mut checker = expr::Checker::new(env);
     checker.global = true;
-    checker.array_length(expr).ok().flatten()
+    checker.array_length(expr, reader).ok().flatten()
 }
 
 /// Checks `body`, reporting through `env`, and returns its types.

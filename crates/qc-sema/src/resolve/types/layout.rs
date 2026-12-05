@@ -498,10 +498,8 @@ impl Resolver<'_> {
 /// The elements of a member, `arraysize`, 1 for no array: the product of its sizes, each a
 /// number.
 fn array_count(member: &StructMember) -> Option<u32> {
-    member.array.iter().try_fold(1_u32, |count, size| {
-        let size = size.trim();
-        let size = size.strip_prefix('[').unwrap_or(size);
-        let size = size.strip_suffix(']').unwrap_or(size);
-        count.checked_mul(size.trim().parse::<u32>().ok()?)
-    })
+    member
+        .sizes
+        .iter()
+        .try_fold(1_u32, |count, size| count.checked_mul(size.size()?))
 }

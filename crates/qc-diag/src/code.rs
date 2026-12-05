@@ -324,7 +324,7 @@ pub enum Code {
     /// A union initialised with more than one member, each starting where the first does
     /// (FTEF-19.47).
     E0355,
-    /// A struct member array of size 0 (FTEF-6.17).
+    /// A struct member array of size 0 (FTEF-6.36).
     E0356,
     /// "left operand (NAME) has a bit offset": a store through a pointer to a bitfield that does
     /// not start its word (QCD-4.58).
@@ -335,8 +335,8 @@ pub enum Code {
     /// "Unable to evaluate to numeric constant": a store to a field of an 8- or 16-bit integer
     /// (QCD-4.60).
     E0359,
-    /// "Unable to evaluate to numeric constant": a vector or string constant read as an index
-    /// (QCD-4.61).
+    /// "Unable to evaluate to numeric constant": a vector or string constant read as an index or
+    /// as a definition's array size (QCD-4.82).
     E0360,
     /// "Cannot use addressof operator ('&') on a global. Please use the FTE target.": the
     /// address of a string's character (QCD-4.62).

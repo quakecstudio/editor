@@ -20,9 +20,8 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::flow::{Finding, Mark, PendingReturn, Returns, Step};
 use crate::check::member;
-use crate::check::reference::eval_int;
 use crate::check::truth::{Jump, Test, is_truth};
-use crate::check::{Constness, Reference, Value};
+use crate::check::{Constness, Reference, SizeReader, Value};
 use crate::ir;
 use crate::ty::{SimpleType, Type};
 
@@ -1217,16 +1216,25 @@ impl Checker<'_> {
         checked.ok().flatten()
     }
 
-    /// FTEF-19.62: `QCC_PR_ParseDefArray`'s size: `QCC_SRef_EvalConst` of the expression, an
-    /// integer by `QCC_Eval_Int`, else "Array length is not a constant".
-    pub(super) fn array_length(&mut self, expr: &ast::Expr) -> Result<Option<u32>, Fatal> {
+    /// FTEF-19.62, FTEF-6.36: an array's size as `reader` reads it, `QCC_SRef_EvalConst` of
+    /// the expression made an integer, else the reader's error.
+    pub(super) fn array_length(
+        &mut self,
+        expr: &ast::Expr,
+        reader: SizeReader,
+    ) -> Result<Option<u32>, Fatal> {
         let value = self.value(Some(expr.clone()))?;
-        let size = value.known().and_then(eval_int);
-        if size.is_none() {
-            let message = "Array length is not a constant".to_owned();
-            self.env.report(Code::E0366, expr.syntax().span(), message);
+        let size = value
+            .known()
+            .map_or_else(|| Err(reader.refusal()), |c| reader.size(c));
+        match size {
+            Ok(n) => Ok(u32::try_from(n).ok()),
+            Err((code, message)) => {
+                self.env
+                    .report(code, expr.syntax().span(), message.to_owned());
+                Ok(None)
+            }
         }
-        Ok(size.and_then(|n| u32::try_from(n).ok()))
     }
 
     /// FTEF-19.62: a local array's size that is an expression, folded where the local is
@@ -1253,7 +1261,7 @@ impl Checker<'_> {
         if dynamic {
             return Ok(());
         }
-        if let Some(size) = self.array_length(&expr)? {
+        if let Some(size) = self.array_length(&expr, SizeReader::DefArray)? {
             self.env.size_local(at, size);
         }
         Ok(())

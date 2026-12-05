@@ -200,7 +200,7 @@ read as a keyword in one program and as a name in another; the unit tests in
 | `keyword_static` | on | `QCC_PR_ParseDefs`, `QCC_PR_ParseStatement` (`STRCMP`) | `qc_syntax` `Parser::decl_qualifier`, `Parser::fte_looks_like_local` | FTEF-20.7, FTEF-20.14 | `KEYWORD_PROGRAMS` | ported |
 | `keyword_nonstatic` | on | `QCC_PR_ParseDefs` (outside a function) | `qc_syntax` `Parser::decl_qualifier` | FTEF-20.7 | `KEYWORD_PROGRAMS` | ported |
 | `keyword_ignore` | off | `QCC_PR_ParseDefs` | `qc_syntax` `Parser::decl_qualifier` | FTEF-20.7 | `KEYWORD_PROGRAMS` | ported |
-| `keyword_auto` | off | `QCC_PR_ParseDefs`, `QCC_PR_ParseStatement` (`STRCMP`) | `qc_syntax` `Parser::decl_qualifier`, `Parser::fte_looks_like_local` | FTEF-20.7, FTEF-20.14 | none: a definition `auto` makes needs `memalloc` or `OP_PUSH`, code generation's (FTEF-19.63); the unit tests read it | ported |
+| `keyword_auto` | off | `QCC_PR_ParseDefs`, `QCC_PR_ParseStatement` (`STRCMP`) | `qc_syntax` `Parser::decl_qualifier`, `Parser::fte_looks_like_local` | FTEF-20.7, FTEF-20.14 | none: a definition `auto` makes needs `memalloc` or `OP_PUSH`, code generation's; the unit tests read it | ported |
 | `keyword_nosave` | on | `QCC_PR_ParseDefs` | `qc_syntax` `Parser::decl_qualifier` | FTEF-20.7 | `KEYWORD_PROGRAMS` | ported |
 | `keyword_inline` | on | `QCC_PR_ParseDefs` | `qc_syntax` `Parser::decl_qualifier` | FTEF-20.7 | `KEYWORD_PROGRAMS` | ported |
 | `keyword_strip` | on | `QCC_PR_ParseDefs` | `qc_syntax` `Parser::decl_qualifier` | FTEF-20.7 | `KEYWORD_PROGRAMS` | ported |

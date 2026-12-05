@@ -194,7 +194,7 @@ fn a_struct_static_member_is_a_global() {
     );
 }
 
-// spec FTEF-6.17: a struct member's array size is an integer constant and no 0
+// spec FTEF-6.36: a struct member's array size is an integer constant and no 0
 // spec QCD-3.61: E0356 "cannot cope with 0-sized arrays"
 #[test]
 fn a_member_array_size_is_a_nonzero_integer() {
@@ -218,6 +218,59 @@ fn a_member_array_size_is_a_nonzero_integer() {
         "float A = 2; struct S { float a[A]; };",
         "struct S { float a[2.0]; };",
         "struct S { float a[-1]; };",
+    ] {
+        assert_eq!(messages(source), [], "{source}");
+    }
+}
+
+// spec FTEF-6.36: a member's size that is no constant, or folds to no integer, is "Value is not
+// an integer constant", once, after any statement it would generate at global scope
+#[test]
+fn a_member_size_that_folds_to_no_integer_is_refused() {
+    let not_integer = [d(Code::E0262, "Value is not an integer constant")];
+    assert_eq!(
+        messages("float n; struct S { float m[n*2]; };"),
+        [
+            d(
+                Code::E0345,
+                "Unable to generate statements at global scope (MUL_F)."
+            ),
+            not_integer[0].clone(),
+        ]
+    );
+    for source in [
+        "float n; struct S { float m[n]; };",
+        "struct S { float m[5/2]; };",
+        "struct S { float m[\"a\"]; };",
+        "struct S { float k[2][5/2]; };",
+    ] {
+        assert_eq!(messages(source), not_integer, "{source}");
+    }
+    for source in [
+        "const float N = 6; struct S { float m[N*2]; };",
+        "struct S { float m[6/2]; float k[2][sizeof(float)]; };",
+    ] {
+        assert_eq!(messages(source), [], "{source}");
+    }
+}
+
+// spec FTEF-19.87: a definition's later dimension is read as its first, "Array length is not a
+// constant" for no constant
+// spec QCD-4.82: E0360 "Unable to evaluate to numeric constant" for a string or vector size
+#[test]
+fn a_definitions_sizes_are_read_by_qcc_eval_int() {
+    assert_eq!(
+        messages("float n; float g[2][n];"),
+        [d(Code::E0366, "Array length is not a constant")]
+    );
+    let unable = [d(Code::E0360, "Unable to evaluate to numeric constant")];
+    for source in ["float g[\"a\"];", "float g[2][\"a\"];", "float g['1 2 3'];"] {
+        assert_eq!(messages(source), unable, "{source}");
+    }
+    for source in [
+        "float g[2][2.5];",
+        "float g[sizeof(vector)];",
+        "float g[2][sizeof(float)];",
     ] {
         assert_eq!(messages(source), [], "{source}");
     }

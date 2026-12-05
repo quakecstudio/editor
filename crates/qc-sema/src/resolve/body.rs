@@ -18,7 +18,7 @@ use qc_syntax::ast::{self, AstNode as _};
 
 use crate::InitialValue;
 use crate::cast::{Kind, Source, Supply};
-use crate::check::{array_length, check_body};
+use crate::check::{SizeReader, array_length, check_body};
 use crate::lower::{
     ArrayDim, Qualifier, RawAlias, RawBody, RawDecl, RawLocal, RawUse, RawValue, StatePart,
     UseKind, ValueKind,
@@ -31,6 +31,17 @@ use crate::resolve::{
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
+
+/// How an array's size is read: by which of FTEQCC's readers, under the compiler flags in force
+/// at it, with the types its casts and `sizeof`s write by where each starts.
+pub(in crate::resolve) struct SizeRead<'a> {
+    /// The reader.
+    pub reader: SizeReader,
+    /// The flags at the size.
+    pub flags: CompilerFlags,
+    /// The written types.
+    pub written: &'a [(usize, Type)],
+}
 
 impl<'a> Resolver<'a> {
     /// Declares, or checks, the next-think name of a state header (QC-13.6).
@@ -411,21 +422,27 @@ impl<'a> Resolver<'a> {
             .iter()
             .partition(|u| u.span.start >= within.start && u.span.end <= within.end);
         let size_uses: Vec<RawUse> = size_uses.into_iter().cloned().collect();
-        (self.fold_size(file, &expr, &size_uses, decl.flags), rest)
+        let read = SizeRead {
+            reader: SizeReader::DefArray,
+            flags: decl.flags,
+            written: &decl.size_types,
+        };
+        let size = self.fold_size(file, &expr, &size_uses, &read);
+        (size, rest)
     }
 
-    /// FTEF-19.62: the integer the size expression `expr` folds to, `QCC_PR_IntConstExpr`, its
-    /// names `uses` resolved at global scope under the compiler flags `flags`.
+    /// FTEF-19.62, FTEF-6.36: the integer the size expression `expr` folds to, its names
+    /// `uses` resolved at global scope, read as `read` says.
     pub(in crate::resolve) fn fold_size(
         &mut self,
         file: FileId,
         expr: &ast::Expr,
         uses: &[RawUse],
-        flags: CompilerFlags,
+        read: &SizeRead<'_>,
     ) -> Option<u32> {
         self.resolve_uses(file, None, uses);
         let uses = self.use_defs.clone();
-        let flags = [(0, flags)];
+        let flags = [(0, read.flags)];
         let reported = self.index.diagnostics.len();
         let mut env = BodyEnv {
             resolver: self,
@@ -437,12 +454,12 @@ impl<'a> Resolver<'a> {
             uses: &uses,
             flags: &flags,
             lex: &[],
-            written: &[],
+            written: read.written,
             locals: &[],
             params: &[],
             naming: FunctionName::Named,
         };
-        array_length(&mut env, expr)
+        array_length(&mut env, expr, read.reader)
     }
 
     /// FTEF-34.9: an initialiser of a global that is an expression, read at global scope,
