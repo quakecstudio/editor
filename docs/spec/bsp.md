@@ -1597,6 +1597,11 @@ layouts are BSP-1 to BSP-15's.
 **Source:** ericwa/ericw-tools@`36eec1da2a194467e6baac2f444c2dd04b57d266`, `common/bspfile.cc`,
 `LoadBSPFile`, `write_bspx`; `include/common/bspxfile.hh`, `bspx_header_t`, `bspx_lump_t`. id's
 tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader reads as it is.
+Nor do the preview host's reference engines at their pinned commits (`docs/porting.md`):
+QuakeSpasm (`c9c8ee98`), Ironwail (`08d57813`) and vkQuake (`27789d73`) have no `BSPX` in their
+source, and read light only from the BSP's lighting lump and a `.lit` beside it (BSP-18.4), so
+the game reads no BSPX lighting lump (`LMSHIFT`, `DECOUPLED_LM`, `RGBLIGHTING`, `LIGHTINGDIR`,
+`LIGHTGRID_OCTREE`, `LIGHTGRIDS`) either; checked 2026-12-05.
 
 ### Behaviour
 
