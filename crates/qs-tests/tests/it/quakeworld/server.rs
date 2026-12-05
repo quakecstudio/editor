@@ -86,7 +86,7 @@ fn room_with_pushers() -> Vec<u8> {
 
 /// The game's files a QuakeWorld server reads as it starts: the two models `SV_CheckModel`
 /// checks (QW-13.8), and nothing else.
-fn checked_models() -> qs_sim::ModelFiles {
+pub(super) fn checked_models() -> qs_sim::ModelFiles {
     Rc::new(|name: &str| {
         ["progs/player.mdl", "progs/eyes.mdl"]
             .contains(&name)
@@ -563,7 +563,7 @@ fn the_baselines_need_the_players_model() {
     );
 }
 
-// spec QW-7.4: the server's settings are QuakeWorld's with its defaults, and Quake's own are not
+// spec QW-7.6: the server's settings are QuakeWorld's with its defaults, and Quake's own are not
 // there
 #[test]
 fn the_settings_are_quake_worlds() {

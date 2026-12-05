@@ -14,11 +14,15 @@ use qc_vm::convert::{double_to_float, float_to_int};
 use qs_bytes::crc::crc_block;
 
 use crate::pmove::MoveCmd;
-use crate::protocol::quakeworld::{CLC_MOVE, CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES};
+use crate::protocol::quakeworld::{
+    CLC_DELTA, CLC_MOVE, CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES,
+};
 
 /// `CL_CalcNet`'s loss, which the oracle's client sends as 0: no packet is lost on the
 /// loopback.
-const NO_LOSS: u8 = 0;
+pub(crate) const NO_LOSS: u8 = 0;
+/// `cl.validsequence&255`, the byte of the sequence `clc_delta` names (QW-14.10).
+const DELTA_BYTE: u32 = 255;
 /// Where the check byte goes, `checksumIndex`, after `clc_move`.
 const CHECKSUM_INDEX: usize = 1;
 /// `if (length > 60) length = 60;`: the most of the commands the check byte covers.
@@ -166,7 +170,7 @@ impl MoveCmd {
 
 /// A client's `clc_move`, the unreliable part of its packet (QW-11.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MoveMessage(Vec<u8>);
+pub struct MoveMessage(Vec<u8>);
 
 /// A `clc_move` as `SV_ExecuteClientMessage` reads it (QW-11.5).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,12 +186,12 @@ pub(crate) struct ClientMove {
 }
 
 impl MoveMessage {
-    /// `CL_SendCmd` (QW-11.5): `clc_move`, the check byte, the loss, and `cmds`, the commands
-    /// of the client's sequences `sequence - 2` to `sequence`, the first from `nullcmd` and each
-    /// other from the one before; the check byte is over the bytes after it, with `seq_hash =
-    /// cls.netchan.outgoing_sequence;`.
-    pub(crate) fn write(cmds: [MoveCmd; 3], sequence: u32) -> Self {
-        let mut buf = vec![CLC_MOVE, 0, NO_LOSS];
+    /// `CL_SendCmd` (QW-11.5): `clc_move`, the check byte, `lost`, `CL_CalcNet`'s loss in
+    /// percent, and `cmds`, the commands of the client's sequences `sequence - 2` to
+    /// `sequence`, the first from `nullcmd` and each other from the one before; the check byte
+    /// is over the bytes after it, with `seq_hash = cls.netchan.outgoing_sequence;`.
+    pub fn write(cmds: [MoveCmd; 3], sequence: u32, lost: u8) -> Self {
+        let mut buf = vec![CLC_MOVE, 0, lost];
         let mut from = MoveCmd::default();
         for cmd in cmds {
             cmd.write_delta(&from, &mut buf);
@@ -204,8 +208,16 @@ impl MoveMessage {
         Self(buf)
     }
 
+    /// `clc_delta` after the move (QW-14.10), asking for the packet entities as differences
+    /// from the frame of sequence `validsequence`: `MSG_WriteByte (&buf,
+    /// cl.validsequence&255);`.
+    pub fn ask_delta(&mut self, validsequence: u32) {
+        let low = u8::try_from(validsequence & DELTA_BYTE).unwrap_or(0);
+        self.0.extend([CLC_DELTA, low]);
+    }
+
     /// The message's bytes, `buf.data` up to `buf.cursize`.
-    pub(crate) fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         &self.0
     }
 
@@ -328,6 +340,13 @@ impl<'a> ClientReader<'a> {
     /// `msg_readcount += size;`: the count moved on, past the end if it goes there.
     pub(crate) fn skip(&mut self, size: usize) {
         self.count = self.count.saturating_add(size);
+    }
+
+    /// `net_message.data + msg_readcount`: the next `size` bytes, as many as there are, not
+    /// read.
+    pub(crate) fn ahead(&self, size: usize) -> &'a [u8] {
+        let end = self.count.saturating_add(size).min(self.data.len());
+        self.data.get(self.count..end).unwrap_or_default()
     }
 
     /// The bytes read from `start` to the count.

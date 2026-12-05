@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_draw.c, Draw_Init, Draw_Character, Draw_Pic, Draw_Fill, GL_Set2D
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rmain.c, R_DrawViewModel, R_PolyBlend, R_DrawEntitiesOnList
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sbar.c, Sbar_DrawPic, Sbar_DeathmatchOverlay
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/gl_draw.c, Draw_SubPic, Draw_TileClear
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_fog.c, Fog_ParseWorldspawn, Fog_Update, Fog_GetColor, Fog_GetDensity, Fog_FogCommand_f
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_Fill
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, SCR_TileClear, SCR_DrawFPS, SCR_DrawClock, SCR_DrawDevStats
 
 //! A frame of play: the client's [`Scene`] and [`Hud`] turned into what the renderer draws,
 //! `R_RenderView` and the 2D layer over it (REND-4.11, REND-7, REND-10, REND-11, PART-3.2,
@@ -16,17 +20,23 @@
 use std::sync::Arc;
 
 use qs_bsp::{Bsp, Submodel};
-use qs_client::{Anchor, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud, HudItem, Scene, SceneEntity};
+use qs_client::{
+    Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
+    HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic,
+    ViewSize, Wearing,
+};
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
-use crate::alias::{AliasEntity, AliasError, AliasKind, AliasModel, Shading, entity_light};
+use crate::alias::{
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, Shading, entity_light,
+};
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
-    ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, SkinKey,
-    SpriteDraw, SpriteFrame, View,
+    ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
+    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
 };
-use crate::look::Look;
+use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
 use crate::mesh::{Image, LitWater, MapMesh, Palette, Placement};
 use crate::skybox::{SkyKeys, Skybox, sky_parse_worldspawn};
@@ -39,6 +49,9 @@ use crate::{AXES, CHANNEL_MAX};
 const BAR_WIDTH: i32 = 320;
 /// The menus' canvas's height, `CANVAS_MENU`'s 200 (REND-13.7).
 const MENU_HEIGHT: i32 = 200;
+/// `CANVAS_MENU`'s width, "`glOrtho (0, 640, 200, 0, ...)`", "`doubled width to 640 to
+/// accommodate long keybindings`" (REND-13.10).
+const MENU_CANVAS_WIDTH: i32 = 640;
 /// A console character's side on the screen, `Draw_Character`'s 8 (HUD-3).
 const CHAR_SIDE: f32 = 8.0;
 /// `conchars`' 16 by 16 grid of glyphs, each 8 pixels a side: a character's row is its high
@@ -61,10 +74,65 @@ const CHAR_OFF_TOP: i32 = -8;
 const PIC_TRANSPARENT: u8 = 255;
 /// The name the console characters are kept under among the pictures.
 const CONCHARS: &str = "conchars";
+/// The net graph's texture, `netgraphtexture` (QW-17.2).
+const NET_GRAPH: &str = "netgraph";
+/// Its texels, "`ngraph_texels[NET_GRAPHHEIGHT][NET_TIMINGS]`".
+const NET_GRAPH_TEXELS: usize = NET_GRAPH_SIZE[0] * NET_GRAPH_SIZE[1];
 /// The console's background (CON-3.2).
 const CONBACK: &str = "gfx/conback.lmp";
-/// `fov`, the field of view across: `scr_fov` (REND-3.4).
-const FOV_X: f32 = 90.0;
+/// `SCR_Init`'s `scr_net = Draw_PicFromWad ("net");` and `scr_turtle = Draw_PicFromWad
+/// ("turtle");` (VIEW-7.3, VIEW-7.4).
+const NET: &str = "net";
+const TURTLE: &str = "turtle";
+/// `SCR_DrawNet`'s "`scr_vrect.x+64`".
+const NET_X: i32 = 64;
+/// `SCR_DrawPause`'s picture (VIEW-7.6).
+const PAUSE: &str = "gfx/pause.lmp";
+/// `SCR_DrawLoading`'s picture (VIEW-7.7).
+const LOADING: &str = "gfx/loading.lmp";
+/// `SCR_DrawPause`'s "`- 48`", the bar's rows it is raised above.
+const PAUSE_RAISE: i32 = 48;
+/// QuakeSpasm's `SCR_DrawPause`'s "`(240 - 48 - pic->height)/2`".
+const PAUSE_MENU_HEIGHT: i32 = 240;
+/// A character's side in the 2D layer's units, 8 (HUD-1.7).
+const CHAR_COLUMN: i32 = 8;
+/// `SCR_DrawClock`'s "`seconds/10, seconds%10`".
+const DECIMAL: i32 = 10;
+/// `SCR_DrawDevStats`' "`int y = 25-9;`": the canvas's 25 lines.
+const DEV_STATS_LINES: i32 = 25;
+/// Its "`//9=number of lines to print`".
+const DEV_STATS_ROWS: i32 = 9;
+/// Its box's "`19*8`": the 19 columns of a line.
+const DEV_STATS_COLUMNS: i32 = 19;
+/// Its box's alpha, "`Draw_Fill (..., 0, 0.5)`".
+const DEV_STATS_ALPHA: f32 = 0.5;
+/// The picture `Draw_TileClear` repeats, `draw_backtile = Draw_PicFromWad ("backtile")`
+/// (VIEW-6.7).
+const BACKTILE: &str = "backtile";
+/// `Draw_TileClear`'s texture coordinates, "`x/64.0`": the tile's side on the 2D layer.
+const TILE_SIDE: i32 = 64;
+/// QuakeWorld's crosshair texture's name, `GL_LoadTexture ("crosshair", 8, 8, cs_data, ...)`
+/// (VIEW-6.3).
+const CROSSHAIR: &str = "crosshair";
+/// `cs_data`, QuakeWorld's 8 by 8 cross (`QW/client/gl_draw.c`): 0xff transparent, 0xfe
+/// palette colour 254.
+const CROSSHAIR_DATA: [u8; 64] = [
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, //
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, //
+];
+/// The cross's side as `cs_data` holds it and as `Draw_Crosshair` draws it: `glVertex2f (x -
+/// 4, y - 4)` to `(x+12, y+12)` (VIEW-6.3).
+const CROSSHAIR_SIDE: usize = 8;
+const CROSSHAIR_DRAWN: f32 = 16.0;
+const CROSSHAIR_BACK: i32 = 4;
+/// The character QuakeSpasm's crosshair draws, `'+'`.
+const CROSSHAIR_CHAR: u8 = b'+';
 /// A colour that leaves a texel as it is.
 const WHITE: [f32; 4] = [1.0; 4];
 
@@ -105,6 +173,9 @@ impl From<SpriteError> for PlayError {
 pub struct Pics {
     names: Vec<String>,
     images: Vec<Image>,
+    /// `draw_chars`, the `conchars` lump's palette indices, which the remote screenshot's
+    /// text reads (QW-18.4).
+    draw_chars: Vec<u8>,
 }
 
 impl Pics {
@@ -114,7 +185,13 @@ impl Pics {
         Self {
             names: Vec::new(),
             images: Vec::new(),
+            draw_chars: Vec::new(),
         }
+    }
+
+    /// `draw_chars`: the `conchars` lump as `gfx.wad` holds it, empty before one is read.
+    pub(crate) fn draw_chars(&self) -> &[u8] {
+        &self.draw_chars
     }
 
     /// Adds every picture lump of `gfx.wad` (`wad`) by its name, and `conchars` with its
@@ -133,12 +210,29 @@ impl Pics {
             };
             if name == CONCHARS {
                 if let Ok(chars) = Conchars::parse(data) {
+                    data.clone_into(&mut self.draw_chars);
                     self.add(&name, palette.conchars_image(&chars));
                 }
             } else if let Ok(pic) = QPic::parse(data) {
                 self.add(&name, palette.pic_image(&pic));
             }
         }
+        // QuakeWorld's `Draw_Init`: "`cs_texture = GL_LoadTexture ("crosshair", 8, 8,
+        // cs_data, false, true);`" (VIEW-6.3).
+        self.add(
+            CROSSHAIR,
+            palette.pic_image(&QPic {
+                width: CROSSHAIR_SIDE,
+                height: CROSSHAIR_SIDE,
+                pixels: &CROSSHAIR_DATA,
+            }),
+        );
+        // QW-17.2: `R_Init`'s "`netgraphtexture = texture_extension_number;`", which each
+        // frame drawing the graph loads again.
+        self.add(
+            NET_GRAPH,
+            palette.net_graph_image(&[PIC_TRANSPARENT; NET_GRAPH_TEXELS]),
+        );
         Ok(())
     }
 
@@ -189,6 +283,23 @@ impl Pics {
 
 impl Palette {
     /// A picture's pixels through this palette, index 255 transparent.
+    /// `R_NetGraph`'s "`d_8to24table[ngraph_texels[y][x]]`" (QW-17.2): each texel's colour,
+    /// 255 keeping its colour with no alpha, "`d_8to24table[255] &= 0xffffff;`".
+    fn net_graph_image(&self, texels: &[u8]) -> Image {
+        let [width, height] = NET_GRAPH_SIZE.map(|n| u32::try_from(n).unwrap_or(0));
+        Image {
+            width,
+            height,
+            rgba: texels
+                .iter()
+                .flat_map(|&p| {
+                    let [r, g, b, a] = self.rgba(p);
+                    [r, g, b, if p == PIC_TRANSPARENT { 0 } else { a }]
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn pic_image(&self, pic: &QPic<'_>) -> Image {
         Image {
             width: u32::try_from(pic.width).unwrap_or(0).max(1),
@@ -261,8 +372,9 @@ pub struct Play {
     /// Each precached model, by the client's index.
     models: Vec<Model>,
     skins: Vec<Image>,
-    /// Each skin's fullbright texels, when the look lights them and it has any (REND-13.4).
-    skin_glows: Vec<Option<Image>>,
+    /// Each skin with fullbright texels split in two, its texels with them black and its glow
+    /// of them alone (REND-13.24, REND-13.15).
+    skin_splits: Vec<Option<[Image; 2]>>,
     frames: Vec<Image>,
     /// Each external brush model instance: its entity number and the mesh's model index.
     instances: Vec<(EntitySlot, usize)>,
@@ -282,14 +394,20 @@ pub struct Play {
     pub style_lerp: StyleLerp,
     /// Whether lit water is drawn lit, `r_litwater` (REND-2.7).
     pub water: LitWater,
+    /// Whether players wear their colours, `gl_nocolors` (REND-4.14).
+    pub colors: PlayerColors,
     /// Whether an `.mdl` is drawn as the rerelease's MD5 model where there is one
     /// (REND-12.1).
     pub md5_models: bool,
-    /// The look a skin's fullbright texels and the view's width are drawn in, the mesh's
-    /// (REND-13); set before [`Play::load_models`].
+    /// The look the view's width and the 2D layer are drawn in, the mesh's (REND-13).
     pub look: Look,
-    /// The `gamma` setting, which QuakeSpasm's look raises every fragment to (REND-13.9).
+    /// The `contrast` setting, which QuakeSpasm's look multiplies every fragment by
+    /// (REND-13.14).
+    pub contrast: f32,
+    /// The `gamma` setting, which QuakeSpasm's look raises every fragment to (REND-13.14).
     pub gamma: f32,
+    /// QuakeSpasm's screen settings, which its look reads (REND-13.10).
+    pub canvases: Canvases,
     /// Each player slot's translated skin (REND-4.13).
     player_skins: PlayerSkins,
     /// The skybox the worldspawn names (REND-8.2), and the box once read.
@@ -297,7 +415,20 @@ pub struct Play {
     skybox: Option<Skybox>,
 }
 
-/// Each player slot's translated skin and what it was made from (REND-4.13).
+/// Whether players wear their colours: `gl_nocolors` 0 or not (REND-4.14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayerColors {
+    /// `gl_nocolors 0`: each player is drawn in its colours.
+    #[default]
+    Worn,
+    /// `gl_nocolors` set: each player is drawn in its model's own skin.
+    Off,
+}
+
+/// Quake's `MAX_SCOREBOARD`: the player slots whose skins Quake translates (REND-4.13).
+const QUAKE_PLAYER_SKINS: usize = 16;
+
+/// Each player slot's translated skin and what it was made from (REND-4.13, QW-25.7).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct PlayerSkins([Option<PlayerSkin>; PLAYER_SKINS]);
 
@@ -319,6 +450,37 @@ impl PlayerSkins {
                 slot: PlayerSlot::new(slot),
                 key,
                 image: Arc::new(image),
+                levels: SkinLevels::Mipmapped,
+            });
+        }
+        held.clone()
+    }
+
+    /// Slot `slot`'s QuakeWorld texture (QW-25.6), made again only when `texture` is a new
+    /// upload; `None` when it makes no texel.
+    fn wear_texture(
+        &mut self,
+        slot: usize,
+        model_index: usize,
+        texture: &PlayerTexture,
+        model: &AliasModel,
+        palette: &Palette,
+    ) -> Option<PlayerSkin> {
+        let held = self.0.get_mut(slot)?;
+        let key = SkinKey {
+            model: model_index,
+            skin: 0,
+            colors: texture.colors,
+            upload: Some(texture.upload),
+            // REND-13.15: GLQuakeWorld's look draws no glow.
+            glow: None,
+        };
+        if held.as_ref().is_none_or(|skin| skin.key != key) {
+            *held = Some(PlayerSkin {
+                slot: PlayerSlot::new(slot),
+                key,
+                image: Arc::new(model.player_texture(texture, palette)?),
+                levels: SkinLevels::Single,
             });
         }
         held.clone()
@@ -336,7 +498,7 @@ impl Play {
             pics,
             models: Vec::new(),
             skins: Vec::new(),
-            skin_glows: Vec::new(),
+            skin_splits: Vec::new(),
             frames: Vec::new(),
             instances: Vec::new(),
             fog: FogState::new(fog_parse_worldspawn(entities)),
@@ -349,7 +511,10 @@ impl Play {
             md5_models: true,
             look: Look::default(),
             gamma: 1.0,
+            contrast: 1.0,
+            canvases: Canvases::default(),
             player_skins: PlayerSkins::default(),
+            colors: PlayerColors::Worn,
             sky,
             skybox: None,
         }
@@ -360,7 +525,8 @@ impl Play {
     /// other `.bsp` as an external brush model whose instances [`Play::set_instances`] places.
     /// With [`Play::md5_models`], an `.mdl` is its MD5 model where `rank`, the search-path
     /// element a file is found in, the first 0, does not put the `.mdl` before it
-    /// (REND-12.1).
+    /// (REND-12.1). The models, skins and sprite frames read before are replaced, so a list
+    /// read again, as a QuakeWorld client's arrives after its level loads, leaves no others.
     ///
     /// # Errors
     ///
@@ -372,6 +538,9 @@ impl Play {
         rank: &dyn Fn(&str) -> Option<usize>,
     ) -> Result<(), PlayError> {
         self.models.clear();
+        self.skins.clear();
+        self.skin_splits.clear();
+        self.frames.clear();
         for name in names {
             let shading = Shading::of(name.as_str());
             let replacement = match self.md5_replacement(name, read, rank) {
@@ -391,7 +560,7 @@ impl Play {
             } else if let Some(model) = replacement {
                 let first = self.skins.len();
                 self.skins.extend_from_slice(model.images());
-                self.skin_glows.resize(self.skins.len(), None);
+                self.skin_splits.resize(self.skins.len(), None);
                 Model::Md5(model, first)
             } else if name.ends_with(".mdl") {
                 let bytes =
@@ -399,25 +568,12 @@ impl Play {
                 let model = AliasModel::read(name, &bytes, &self.palette)?;
                 let first = self.skins.len();
                 for (image, texels) in model.images().iter().zip(model.texels()) {
-                    // REND-13.4: a skin with fullbright texels glows with them.
-                    let split = self
-                        .look
-                        .fullbrights()
-                        .then(|| {
-                            self.palette
-                                .fullbright_split(texels, (image.width, image.height))
-                        })
-                        .flatten();
-                    match split {
-                        Some([lit, glow]) => {
-                            self.skins.push(lit);
-                            self.skin_glows.push(Some(glow));
-                        }
-                        None => {
-                            self.skins.push(image.clone());
-                            self.skin_glows.push(None);
-                        }
-                    }
+                    // REND-13.24: a skin with fullbright texels glows with them when they glow.
+                    self.skins.push(image.clone());
+                    self.skin_splits.push(
+                        self.palette
+                            .fullbright_split(texels, (image.width, image.height)),
+                    );
                 }
                 Model::Alias(model, first)
             } else if name.ends_with(".spr") {
@@ -480,9 +636,11 @@ impl Play {
     pub fn assets(&self) -> Assets<'_> {
         Assets {
             skins: &self.skins,
-            skin_glows: &self.skin_glows,
+            skin_splits: &self.skin_splits,
             frames: &self.frames,
             pics: self.pics.images(),
+            conchars: self.pics.get(CONCHARS).map(|(index, _)| index),
+            net_graph: self.pics.get(NET_GRAPH).map(|(index, _)| index),
             skybox: self.skybox.as_ref(),
         }
     }
@@ -516,21 +674,49 @@ impl Play {
         );
         let lightmap = mesh.relight_with(&styles, &scene.lights);
         let refdef = &scene.view;
-        let (forward, right, up) = angle_vectors(refdef.angles);
-        let eye = Eye {
-            origin: refdef.origin,
-            forward,
-            right,
-            up,
+        // VIEW-6.8, VIEW-6.9: GLQuake's look draws `lcd_x`'s two views on alternate rows;
+        // QuakeSpasm's has "`//johnfitz -- removed lcd code`".
+        let stereo = match self.look {
+            Look::GlQuake => scene.stereo,
+            Look::QuakeSpasm => None,
         };
+        let (origin, angles) = stereo.map_or((refdef.origin, refdef.angles), |both| {
+            (both.even.origin, both.even.angles)
+        });
+        let eye_at = |origin, angles| {
+            let (forward, right, up) = angle_vectors(angles);
+            Eye {
+                origin,
+                forward,
+                right,
+                up,
+            }
+        };
+        let eye = eye_at(origin, angles);
         let mut models = ModelFrame::default();
-        let mut sprites = SpriteFrame::default();
+        let mut sprite_list = Vec::new();
         let mut placements: Vec<Option<ModelPlacement>> = vec![None; mesh.models.len()];
         if let Some(world) = placements.first_mut() {
             *world = Some(ModelPlacement::WORLD);
         }
         let mut player_skins = Vec::new();
-        let light = |origin| qs_client::light_point(bsp, &|style| styles.scale(style), origin);
+        let scale = |style| styles.scale(style);
+        let (look, surfaces) = (self.look, mesh.surfaces);
+        // The light an alias or MD5 model is drawn in at `origin`: GLQuake's (REND-4.10,
+        // REND-4.11) or QuakeSpasm's (REND-13.20, REND-13.21).
+        let light = |drawn: &Model, origin: [f32; 3], kind| match look {
+            Look::GlQuake => AliasLight::Ambient(entity_light(
+                qs_client::light_point(bsp, &scale, origin),
+                kind,
+                origin,
+                &scene.lights,
+            )),
+            Look::QuakeSpasm => {
+                let (top, shading) = drawn.lit_as();
+                let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
+                shading.color(color, kind, origin, &scene.lights, surfaces)
+            }
+        };
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
@@ -546,14 +732,12 @@ impl Play {
                     } else {
                         AliasKind::Other
                     };
-                    let lit =
-                        entity_light(light(entity.origin), kind, entity.origin, &scene.lights);
                     let alias = AliasEntity {
                         origin: entity.origin,
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
-                        light: lit,
+                        light: light(drawn, entity.origin, kind),
                         blend: entity.poses,
                         kind,
                         alpha,
@@ -563,21 +747,45 @@ impl Play {
                     let Model::Alias(model, _) = drawn else {
                         continue;
                     };
-                    // REND-4.13: a player wearing colours is drawn with its slot's skin.
-                    let slot = player.filter(|&s| entity.colormap != 0 && s < PLAYER_SKINS);
-                    if let (Some(slot), Some(draw)) = (slot, models.draws.last_mut()) {
-                        let key = SkinKey {
-                            model: entity.model.get(),
-                            skin: alias.skin,
-                            colors: scene.colors.get(slot).copied().unwrap_or(0),
-                        };
-                        player_skins.extend(self.player_skins.wear(
-                            slot,
-                            key,
-                            model,
-                            &self.palette,
-                        ));
-                        draw.skin = self.skins.len().saturating_add(slot);
+                    // REND-4.14: "`&& !gl_nocolors.value`".
+                    let worn = match &scene.wearing {
+                        _ if self.colors == PlayerColors::Off => None,
+                        // REND-4.13: a player wearing colours is drawn with its slot's skin.
+                        Wearing::Colors => player
+                            .filter(|&s| entity.colormap != 0 && s < QUAKE_PLAYER_SKINS)
+                            .and_then(|slot| {
+                                // REND-13.23: `fb = paliashdr->fbtextures[skinnum][anim]`
+                                // stays when `tx` becomes the player's texture.
+                                let glow = models.draws.last().map(|draw| draw.skin).filter(|&n| {
+                                    self.skin_splits.get(n).is_some_and(Option::is_some)
+                                });
+                                let key = SkinKey {
+                                    model: entity.model.get(),
+                                    skin: alias.skin,
+                                    colors: scene.colors.get(slot).copied().unwrap_or(0),
+                                    upload: None,
+                                    glow,
+                                };
+                                self.player_skins.wear(slot, key, model, &self.palette)
+                            }),
+                        // QW-25.7: the entity of a player's colormap wears its texture.
+                        Wearing::Textures(textures) => usize::try_from(entity.colormap)
+                            .ok()
+                            .and_then(|c| c.checked_sub(1))
+                            .and_then(|slot| {
+                                let texture = textures.get(slot)?.as_ref()?;
+                                self.player_skins.wear_texture(
+                                    slot,
+                                    entity.model.get(),
+                                    texture,
+                                    model,
+                                    &self.palette,
+                                )
+                            }),
+                    };
+                    if let (Some(skin), Some(draw)) = (worn, models.draws.last_mut()) {
+                        draw.skin = self.skins.len().saturating_add(skin.slot.get());
+                        player_skins.push(skin);
                     }
                 }
                 Some(Model::Sprite(model, first)) => {
@@ -588,17 +796,7 @@ impl Play {
                         syncbase: entity.syncbase,
                         scale: entity.scale,
                     };
-                    let start = sprites.vertices.len();
-                    if let Some(image) =
-                        model.draw(&sprite, scene.time, &eye, &mut sprites.vertices)
-                    {
-                        sprites.draws.push(SpriteDraw {
-                            image: first.saturating_add(image),
-                            first: u32_of(start),
-                            count: u32_of(sprites.vertices.len().saturating_sub(start)),
-                            oriented: model.is_oriented(),
-                        });
-                    }
+                    sprite_list.push((model, *first, sprite));
                 }
                 Some(Model::Submodel(n)) => {
                     self.place(&mut placements, *n, entity);
@@ -612,23 +810,33 @@ impl Play {
                 Some(Model::None) | None => {}
             }
         }
+        // The sprites, each facing `eye` (REND-11.2).
+        let sprites_for = |eye: &Eye| {
+            let mut sprites = SpriteFrame::default();
+            for (model, first, sprite) in &sprite_list {
+                let start = sprites.vertices.len();
+                if let Some(image) = model.draw(sprite, scene.time, eye, &mut sprites.vertices) {
+                    sprites.draws.push(SpriteDraw {
+                        image: first.saturating_add(image),
+                        first: u32_of(start),
+                        count: u32_of(sprites.vertices.len().saturating_sub(start)),
+                        oriented: model.is_oriented(),
+                    });
+                }
+            }
+            sprites
+        };
         // R_DrawViewModel (REND-4.11).
         let mut weapon = ModelFrame::default();
         if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
             self.models.get(refdef.weapon.model.get())
         {
-            let lit = entity_light(
-                light(refdef.weapon.origin),
-                AliasKind::ViewModel,
-                refdef.weapon.origin,
-                &scene.lights,
-            );
             let alias = AliasEntity {
                 origin: refdef.weapon.origin,
                 angles: refdef.weapon.angles,
                 frame: index_of(refdef.weapon.frame),
                 skin: 0,
-                light: lit,
+                light: light(drawn, refdef.weapon.origin, AliasKind::ViewModel),
                 blend: scene.weapon_poses,
                 kind: AliasKind::ViewModel,
                 alpha: scene.weapon_alpha.decode(),
@@ -653,33 +861,74 @@ impl Play {
             );
         }
         self.draw_hud(hud, &mut flat);
-        let mut view = View::new(
-            // REND-3.4, REND-13.6: `fov` across, widened as QuakeSpasm's `fov_adapt` widens it.
-            Camera::clip_from_view(
-                refdef.origin,
-                refdef.angles,
-                mesh.look.fov_x(FOV_X, aspect),
-                aspect,
-            ),
-            refdef.origin,
-            scene.time,
-        );
-        view.fog = self.fog.at(scene.time);
-        view.water_alpha = self.water_alpha;
-        view.skyfog = self.skyfog;
-        view.screen = screen;
-        view.gamma = self.look.frame_gamma(self.gamma);
-        view.water = self.water;
+        // VIEW-6.4, VIEW-6.6: the 3D view in its rectangle, `MYgluPerspective (r_refdef.fov_y,
+        // screenaspect, 4, 4096)` with "`screenaspect = (float)r_refdef.vrect.width /
+        // r_refdef.vrect.height`".
+        let vrect = self.view_rect(hud);
+        let rect_aspect = {
+            let [_, _, w, h] = vrect.map(f32_of_i32);
+            let [screen_w, screen_h] = screen;
+            let across = w * screen_h;
+            let down = h * screen_w;
+            if down > 0.0 {
+                aspect * across / down
+            } else {
+                aspect
+            }
+        };
+        let fov_x = mesh
+            .look
+            .fov_x(refdef.fov_x, aspect, self.canvases.fov_adapt);
+        let view_from = |origin, angles, rows| {
+            let mut view = View::new(
+                // REND-3.4, REND-13.6: `fov` across (VIEW-6.1), widened as QuakeSpasm's
+                // `fov_adapt` widens it for the screen, "`AdaptFovx(scr_fov.value, vid.width,
+                // vid.height)`". VIEW-6.9: each of two views keeps the projection.
+                Camera::clip_from_view(origin, angles, fov_x, rect_aspect),
+                origin,
+                scene.time,
+            );
+            view.fog = self.fog.at(scene.time);
+            view.water_alpha = self.water_alpha;
+            view.skyfog = self.skyfog;
+            view.screen = screen;
+            view.gamma = self.look.frame_gamma(self.gamma);
+            view.contrast = self.look.frame_contrast(self.contrast);
+            view.water = self.water;
+            view.rect = Some(ViewRect {
+                vrect,
+                screen: self.screen,
+                setup: match self.look {
+                    Look::GlQuake => ViewSetup::GlQuake,
+                    Look::QuakeSpasm => ViewSetup::QuakeSpasm,
+                },
+            });
+            view.rows = rows;
+            view
+        };
+        let first_rows = match stereo {
+            Some(_) => Rows::Even,
+            None => Rows::All,
+        };
+        let second = stereo.map(|both| {
+            let eye = eye_at(both.odd.origin, both.odd.angles);
+            SecondView {
+                view: view_from(both.odd.origin, both.odd.angles, Rows::Odd),
+                sprites: sprites_for(&eye),
+                particles: self.palette.particle_triangles(&scene.particles, &eye),
+            }
+        });
         MapCallback {
-            view,
+            view: view_from(origin, angles, first_rows),
             models,
             weapon,
-            sprites,
+            sprites: sprites_for(&eye),
             particles: self.palette.particle_triangles(&scene.particles, &eye),
             flat,
             placements,
             lightmap,
             player_skins,
+            second,
         }
     }
 
@@ -709,92 +958,582 @@ impl Play {
         });
     }
 
-    /// The status bar, the overlay and the centre print as quads (HUD-1 to HUD-3).
+    /// The status bar, the overlay and the centre print as quads (HUD-1 to HUD-3), after the
+    /// crosshair, which `SCR_UpdateScreen` draws first (VIEW-6.3).
     fn draw_hud(&self, hud: &Hud, flat: &mut FlatFrame) {
-        let items = hud
-            .bar
-            .iter()
-            .chain(&hud.overlay)
-            .map(|placed| (placed.anchor, &placed.item))
-            .chain(hud.center.iter().map(|item| (Anchor::Screen, item)))
-            // `SCR_DrawConsole` after `Sbar_Draw`, then `M_Draw` (CON-3).
-            .chain(
-                hud.console
-                    .iter()
-                    .chain(&hud.menu)
-                    .map(|placed| (placed.anchor, &placed.item)),
-            );
-        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch.
-        let bar = if hud.deathmatch {
-            BarWidth::Screen
-        } else {
-            BarWidth::Centred
+        self.tile_clear(hud, flat);
+        // HUD-1: the bar is centred on a screen wider than it, but across it in deathmatch;
+        // QuakeWorld's is placed on the screen itself (QW-16.1).
+        let width = match hud.bar_layout {
+            BarLayout::Centred => BarWidth::Centred,
+            BarLayout::Across | BarLayout::QuakeWorld(_) => BarWidth::Screen,
         };
-        for (anchor, item) in items {
-            let canvas = self.canvas(anchor, bar);
+        // QW-17.1: "`if (r_netgraph.value) R_NetGraph ();`" after `SCR_TileClear`.
+        for placed in &hud.net_graph {
+            let canvas = self.canvas(placed.anchor, width);
+            let first = flat.vertices.len();
+            self.draw_item(&placed.item, canvas, flat);
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+        self.draw_crosshair(hud, flat);
+        // QuakeSpasm's `Sbar_Draw`: "`if (cl.intermission) return; //johnfitz -- never draw
+        // sbar during intermission`" (VIEW-6.7).
+        let bar = match (self.look, hud.view_size, hud.bar_layout) {
+            (
+                Look::QuakeSpasm,
+                ViewSize::Intermission(_),
+                BarLayout::Centred | BarLayout::Across,
+            ) => &[][..],
+            _ => hud.bar.as_slice(),
+        };
+        self.draw_screen_pics(hud, flat);
+        // `SCR_CheckDrawCenterString` after the finale's overlay and before `Sbar_Draw`; then
+        // `SCR_DrawConsole`, on QuakeSpasm's console canvas (REND-13.10), and `M_Draw` (CON-3).
+        let items = hud
+            .overlay
+            .iter()
+            .chain(&hud.center)
+            .chain(bar)
+            .map(|placed| (self.canvas(placed.anchor, width), &placed.item));
+        for (canvas, item) in items {
+            let first = flat.vertices.len();
+            self.draw_item(item, canvas, flat);
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+        self.draw_corner(hud, flat);
+        let console = hud.console.iter().map(|placed| match placed.anchor {
+            Anchor::Screen => (self.console_canvas(), &placed.item),
+            Anchor::Bar | Anchor::Centered => (self.canvas(placed.anchor, width), &placed.item),
+        });
+        let menu = hud
+            .menu
+            .iter()
+            .map(|placed| (self.canvas(placed.anchor, width), &placed.item));
+        for (canvas, item) in console.chain(menu) {
             let first = flat.vertices.len();
             self.draw_item(item, canvas, flat);
             canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
         }
     }
 
+    /// The pictures `SCR_UpdateScreen` draws after the crosshair (VIEW-7.3 to VIEW-7.6):
+    /// `net` 64 right of the view rectangle's corner and `turtle` at it; QuakeWorld's rate
+    /// "`x = vid.width - strlen(st) * 8 - 8; y = vid.height - sb_lines - 8;`"; and
+    /// `gfx/pause.lmp`, GLQuake's "`(vid.width - pic->width)/2, (vid.height - 48 -
+    /// pic->height)/2`", QuakeSpasm's on its menu canvas at "`(320 - pic->width)/2, (240 - 48
+    /// - pic->height)/2`"; `gfx/loading.lmp` where the pause is (VIEW-7.7).
+    fn draw_screen_pics(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let [vx, vy, _, _] = self.view_rect(hud);
+        let [width, height] = self.screen;
+        for pic in &hud.screen {
+            let (anchor, items) = match *pic {
+                ScreenPic::Net => (
+                    Anchor::Screen,
+                    vec![HudItem::Pic {
+                        name: NET.to_owned(),
+                        x: vx.saturating_add(NET_X),
+                        y: vy,
+                    }],
+                ),
+                ScreenPic::Turtle => (
+                    Anchor::Screen,
+                    vec![HudItem::Pic {
+                        name: TURTLE.to_owned(),
+                        x: vx,
+                        y: vy,
+                    }],
+                ),
+                ScreenPic::Fps(fps) => {
+                    let text = format!("{fps:3} FPS");
+                    let columns = i32::try_from(text.len()).unwrap_or(0);
+                    let x = width
+                        .saturating_sub(columns.saturating_mul(CHAR_COLUMN))
+                        .saturating_sub(CHAR_COLUMN);
+                    let y = height
+                        .saturating_sub(self.bar_lines(hud))
+                        .saturating_sub(CHAR_COLUMN);
+                    let chars = text
+                        .bytes()
+                        .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
+                        .map(|(ch, x)| HudItem::Char { x, y, ch })
+                        .collect();
+                    (Anchor::Screen, chars)
+                }
+                // Drawn after the bar, on their own canvas (`Play::draw_corner`).
+                ScreenPic::FrameRate(..) | ScreenPic::Clock(..) | ScreenPic::DevStats(_) => {
+                    continue;
+                }
+                ScreenPic::Pause | ScreenPic::Loading => {
+                    let path = match *pic {
+                        ScreenPic::Loading => LOADING,
+                        ScreenPic::Net
+                        | ScreenPic::Turtle
+                        | ScreenPic::Fps(_)
+                        | ScreenPic::Pause
+                        | ScreenPic::FrameRate(..)
+                        | ScreenPic::Clock(..)
+                        | ScreenPic::DevStats(_) => PAUSE,
+                    };
+                    let Some((_, image)) = self.pics.get(path) else {
+                        continue;
+                    };
+                    let [w, h] = [image.width, image.height].map(|n| i32::try_from(n).unwrap_or(0));
+                    let (anchor, [area_w, area_h]) = match self.look {
+                        Look::GlQuake => (Anchor::Screen, [width, height]),
+                        Look::QuakeSpasm => (Anchor::Centered, [BAR_WIDTH, PAUSE_MENU_HEIGHT]),
+                    };
+                    let x = area_w.saturating_sub(w).checked_div(2).unwrap_or(0);
+                    let y = area_h
+                        .saturating_sub(PAUSE_RAISE)
+                        .saturating_sub(h)
+                        .checked_div(2)
+                        .unwrap_or(0);
+                    (
+                        anchor,
+                        vec![HudItem::Lmp {
+                            path: path.to_owned(),
+                            x: LmpX::At(x),
+                            y,
+                        }],
+                    )
+                }
+            };
+            let canvas = self.canvas(anchor, BarWidth::Centred);
+            let first = flat.vertices.len();
+            for item in &items {
+                self.draw_item(item, canvas, flat);
+            }
+            canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        }
+    }
+
+    /// `SCR_CalcRefdef`'s view rectangle for `size` on the 2D layer, in the look (VIEW-6.4).
+    fn view_rect(&self, hud: &Hud) -> [i32; 4] {
+        self.look
+            .view_rect(self.screen, (hud.view_size, hud.bar_layout), &self.canvases)
+    }
+
+    /// `SCR_CalcRefdef`'s `sb_lines` for `size`, in the look (VIEW-6.4, REND-13.10).
+    fn bar_lines(&self, hud: &Hud) -> i32 {
+        self.look.bar_lines(
+            (hud.view_size, hud.bar_layout),
+            self.screen[0],
+            &self.canvases,
+        )
+    }
+
+    /// QuakeSpasm's `SCR_DrawDevStats`, `SCR_DrawFPS` and `SCR_DrawClock` after `Sbar_Draw`
+    /// (VIEW-7.8, VIEW-7.9), each on a 320 by 200 canvas of the console's scale, "`s =
+    /// (float)glwidth/vid.conwidth; //use console scale`": the counts on "`CANVAS_BOTTOMLEFT`",
+    /// "`glViewport (glx, gly, 320*s, 200*s);`", the rate and the clock on
+    /// "`CANVAS_BOTTOMRIGHT`", "`glViewport (glx+glwidth-320*s, gly, 320*s, 200*s);`". The
+    /// rate "`%4.0f fps`" at "`x = 320 - (strlen(st)<<3); y = 200 - 8;`", a line higher with a
+    /// clock; the clock "`%i:%i%i`" at "`320 - (strlen(str)<<3), 200 - 8`".
+    fn draw_corner(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let [width, height] = self.screen;
+        let [con_width, _] = self.canvases.console(self.screen);
+        let s = f32_of_i32(width) / f32_of_i32(con_width.max(1));
+        let [across, down] = [BAR_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
+        let corner = |left: f32| Canvas {
+            origin: [left, f32_of_i32(height.saturating_sub(down))],
+            scale: [
+                f32_of_i32(across) / f32_of_i32(BAR_WIDTH),
+                f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
+            ],
+            width: BAR_WIDTH,
+            char_top: 0,
+        };
+        let right = corner(f32_of_i32(truncate(
+            f32_of_i32(width) - f32_of_i32(BAR_WIDTH) * s,
+        )));
+        for pic in &hud.screen {
+            let (text, y) = match *pic {
+                ScreenPic::DevStats(stats) => {
+                    self.draw_dev_stats(&stats, corner(0.0), flat);
+                    continue;
+                }
+                ScreenPic::FrameRate(rate, row) => (
+                    format!("{rate:4.0} fps"),
+                    match row {
+                        Row::Bottom => MENU_HEIGHT.saturating_sub(CHAR_COLUMN),
+                        Row::AboveClock => MENU_HEIGHT.saturating_sub(CHAR_COLUMN << 1),
+                    },
+                ),
+                ScreenPic::Clock(minutes, seconds) => (
+                    format!(
+                        "{minutes}:{}{}",
+                        seconds.wrapping_div(DECIMAL),
+                        seconds.wrapping_rem(DECIMAL)
+                    ),
+                    MENU_HEIGHT.saturating_sub(CHAR_COLUMN),
+                ),
+                ScreenPic::Net
+                | ScreenPic::Fps(_)
+                | ScreenPic::Turtle
+                | ScreenPic::Pause
+                | ScreenPic::Loading => continue,
+            };
+            let columns = i32::try_from(text.len()).unwrap_or(0);
+            let x = BAR_WIDTH.saturating_sub(columns.saturating_mul(CHAR_COLUMN));
+            self.draw_text(&text, [x, y], right, flat);
+        }
+    }
+
+    /// `SCR_DrawDevStats` on its canvas (VIEW-7.9): "`Draw_Fill (x, y*8, 19*8, 9*8, 0, 0.5);
+    /// //dark rectangle`" from line "`y = 25-9`", then a line of text each, the heading, the
+    /// rule and "`%4i %4i`" of each count and its peak.
+    fn draw_dev_stats(&self, stats: &DevStats, canvas: Canvas, flat: &mut FlatFrame) {
+        let top = DEV_STATS_LINES.saturating_sub(DEV_STATS_ROWS);
+        let first = flat.vertices.len();
+        let [r, g, b, _] = self.palette.rgba(0);
+        flat.quad(
+            None,
+            FlatBlend::Blended,
+            [0.0, f32_of_i32(top.saturating_mul(CHAR_COLUMN))],
+            [
+                DEV_STATS_COLUMNS.saturating_mul(CHAR_COLUMN),
+                DEV_STATS_ROWS.saturating_mul(CHAR_COLUMN),
+            ]
+            .map(f32_of_i32),
+            [[0.0, 0.0], [1.0, 1.0]],
+            [
+                f32::from(r) / f32::from(CHANNEL_MAX),
+                f32::from(g) / f32::from(CHANNEL_MAX),
+                f32::from(b) / f32::from(CHANNEL_MAX),
+                DEV_STATS_ALPHA,
+            ],
+        );
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+        let mut lines = vec![
+            "devstats |Curr Peak".to_owned(),
+            "---------+---------".to_owned(),
+        ];
+        for stat in DevStat::ALL {
+            lines.push(format!(
+                "{}|{:4} {:4}",
+                stat.label(),
+                stats.current.get(stat),
+                stats.peak.get(stat)
+            ));
+        }
+        for (line, row) in lines.iter().zip(top..) {
+            self.draw_text(line, [0, row.saturating_mul(CHAR_COLUMN)], canvas, flat);
+        }
+    }
+
+    /// `Draw_String`'s characters of `text` from `[x, y]` on `canvas`.
+    fn draw_text(&self, text: &str, [x, y]: [i32; 2], canvas: Canvas, flat: &mut FlatFrame) {
+        let first = flat.vertices.len();
+        for (ch, x) in text
+            .bytes()
+            .zip((0..).map(|n: i32| x.saturating_add(n.saturating_mul(CHAR_COLUMN))))
+        {
+            self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+    }
+
+    /// The backtile around the view rectangle and behind the bar (VIEW-6.7): `SCR_TileClear`
+    /// left and right of a view narrower than the screen and above and below a lower one,
+    /// above `sb_lines`, as each look's source writes the rectangles; then GLQuake's
+    /// `Sbar_Draw`, "`if (sb_lines && vid.width > 320) Draw_TileClear (0, vid.height -
+    /// sb_lines, vid.width, sb_lines);`", under a status bar it draws.
+    fn tile_clear(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let Some((pic, _)) = self.pics.get(BACKTILE) else {
+            return;
+        };
+        let [width, height] = self.screen;
+        let [x, y, w, h] = self.view_rect(hud);
+        let sb_lines = self.bar_lines(hud);
+        let above_bar = height.saturating_sub(sb_lines);
+        let mut rects = Vec::new();
+        if x > 0 {
+            rects.push([0, 0, x, above_bar]);
+            let right = x.saturating_add(w);
+            rects.push(match self.look {
+                // "`vid.width - r_refdef.vrect.x + r_refdef.vrect.width`".
+                Look::GlQuake => [
+                    right,
+                    0,
+                    width.saturating_sub(x).saturating_add(w),
+                    above_bar,
+                ],
+                // "`also fixed the dimentions of right and top panels`".
+                Look::QuakeSpasm => [right, 0, width.saturating_sub(right), above_bar],
+            });
+        }
+        if y > 0 {
+            rects.push(match self.look {
+                // "`r_refdef.vrect.x + r_refdef.vrect.width`" wide.
+                Look::GlQuake => [x, 0, x.saturating_add(w), y],
+                Look::QuakeSpasm => [x, 0, w, y],
+            });
+            let below = y.saturating_add(h);
+            rects.push([x, below, w, above_bar.saturating_sub(below)]);
+        }
+        // QW-16.1: QuakeWorld's `Sbar_Draw` clears right of its bar itself, in its order.
+        let quake_bar = match hud.bar_layout {
+            BarLayout::Centred | BarLayout::Across => !hud.bar.is_empty(),
+            BarLayout::QuakeWorld(_) => false,
+        };
+        if sb_lines != 0 && quake_bar {
+            match self.look {
+                Look::GlQuake if width > BAR_WIDTH => rects.push([0, above_bar, width, sb_lines]),
+                Look::GlQuake => {}
+                Look::QuakeSpasm => {
+                    // REND-13.10: "`w = CLAMP (320.0f, scr_sbarscale.value * 320.0f,
+                    // (float)glwidth); if (sb_lines && glwidth > w)`", beside the bar alone:
+                    // its "`if (scr_sbaralpha.value < 1)`" row is never reached, `sb_lines`
+                    // being 0 then.
+                    let screen_width = f32_of_i32(width);
+                    let w = self.canvases.bar_width(width);
+                    if screen_width > w {
+                        let side = (screen_width - w) / 2.0;
+                        if hud.bar_layout == BarLayout::Across {
+                            rects.push([
+                                truncate(w),
+                                above_bar,
+                                truncate(screen_width - w),
+                                sb_lines,
+                            ]);
+                        } else {
+                            rects.push([0, above_bar, truncate(side), sb_lines]);
+                            rects.push([truncate(side + w), above_bar, truncate(side), sb_lines]);
+                        }
+                    }
+                }
+            }
+        }
+        let canvas = self.canvas(Anchor::Screen, BarWidth::Centred);
+        let first = flat.vertices.len();
+        for rect in rects {
+            flat.tile(pic, rect, self.screen);
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+    }
+
+    /// The crosshair (VIEW-6.3) on the view rectangle (VIEW-6.4): GLQuake's look places it as
+    /// the client's `view.c` says; QuakeSpasm's `SCR_DrawCrosshair` draws `'+'` at "`(-4, -4)`"
+    /// of its canvas, "`0,0 is center of viewport`", at `scr_crosshairscale` "1".
+    fn draw_crosshair(&self, hud: &Hud, flat: &mut FlatFrame) {
+        let Some((settings, dialect)) = hud.crosshair else {
+            return;
+        };
+        let vrect = self.view_rect(hud);
+        let Some(crosshair) = settings.place(vrect, dialect) else {
+            return;
+        };
+        let (crosshair, canvas) = match (self.look, crosshair) {
+            (Look::QuakeSpasm, Crosshair::Char { .. } | Crosshair::Cross { .. }) => {
+                // "`glOrtho (scr_vrect.width/-2/s, scr_vrect.width/2/s, scr_vrect.height/2/s,
+                // scr_vrect.height/-2/s, ...); glViewport (scr_vrect.x, glheight - scr_vrect.y -
+                // scr_vrect.height, scr_vrect.width & ~1, scr_vrect.height & ~1);`": 0,0 at the
+                // view's centre, an odd height's spare row above the viewport.
+                let [x, y, w, h] = vrect;
+                let s = self.canvases.crosshair();
+                let canvas = Canvas {
+                    origin: [
+                        x.saturating_add(w >> 1),
+                        y.saturating_add(h & 1).saturating_add(h >> 1),
+                    ]
+                    .map(f32_of_i32),
+                    scale: [s; 2],
+                    width: w,
+                    char_top: 0,
+                };
+                let ch = Crosshair::Char {
+                    x: -CROSSHAIR_BACK,
+                    y: -CROSSHAIR_BACK,
+                    ch: CROSSHAIR_CHAR,
+                };
+                (ch, canvas)
+            }
+            (Look::GlQuake, crosshair) => {
+                (crosshair, self.canvas(Anchor::Screen, BarWidth::Centred))
+            }
+        };
+        let first = flat.vertices.len();
+        match crosshair {
+            Crosshair::Char { x, y, ch } => {
+                self.draw_item(&HudItem::Char { x, y, ch }, canvas, flat);
+            }
+            Crosshair::Cross { x, y, color } => {
+                // `glColor4ubv (d_8to24table[(byte) crosshaircolor.value])` over the texture,
+                // `GL_MODULATE`.
+                if let Some((pic, _)) = self.pics.get(CROSSHAIR) {
+                    let [r, g, b, _] = self.palette.rgba(color);
+                    let channel = |c: u8| f32::from(c) / f32::from(CHANNEL_MAX);
+                    let at = [x, y].map(|n| f32_of_i32(n.saturating_sub(CROSSHAIR_BACK)));
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        at,
+                        [CROSSHAIR_DRAWN; 2],
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        [channel(r), channel(g), channel(b), 1.0],
+                    );
+                }
+            }
+        }
+        canvas.place(flat.vertices.get_mut(first..).unwrap_or_default());
+    }
+
     /// The canvas an item of `anchor` is drawn on (REND-13.7): GLQuake's one 640 wide layer,
     /// with the bar at its bottom, centred unless deathmatch (HUD-1), and the menus' 320 wide
-    /// area centred across it; or QuakeSpasm's `GL_SetCanvas`, the window's own size, with the
-    /// bar's canvas at its bottom centre and the menus' 320 by 200 centred both ways, each at
-    /// scale 1. `Draw_Character` tests its y in the coordinates of the layer it draws on
-    /// (HUD-1.7): GLQuake's one layer, where the canvas's y 0 is at its origin, or QuakeSpasm's
-    /// canvas, where it is 0, or 24 on the bar's, whose `Sbar_DrawCharacter` draws at
-    /// `y + 24` on a canvas 48 high.
+    /// area centred across it; or QuakeSpasm's `GL_SetCanvas` on the window's own size
+    /// (REND-13.10): the bar's 320 by 48 at the bottom centre, or across the screen in
+    /// deathmatch, at its scale, and the menus' 320 by 200 centred both ways at theirs, each
+    /// viewport's size truncated to whole pixels as `glViewport` takes it. `Draw_Character`
+    /// tests its y in the coordinates of the layer it draws on (HUD-1.7): GLQuake's one layer,
+    /// where the canvas's y 0 is at its origin, or QuakeSpasm's canvas, where it is 0, or 24 on
+    /// the bar's, whose `Sbar_DrawCharacter` draws at `y + 24` on a canvas 48 high.
     fn canvas(&self, anchor: Anchor, bar: BarWidth) -> Canvas {
         let [width, height] = self.screen;
         let centring = width.saturating_sub(BAR_WIDTH) >> 1;
-        let look = self.look;
+        let char_top = match (self.look, anchor) {
+            (Look::GlQuake, _) => 0,
+            (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
+            (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+        };
         let at = |x: i32, y: i32, w: i32| Canvas {
             origin: [f32_of_i32(x), f32_of_i32(y)],
-            scale: 1.0,
+            scale: [1.0; 2],
             width: w,
-            char_top: match (look, anchor) {
-                (Look::GlQuake, _) => y,
-                (Look::QuakeSpasm, Anchor::Bar) => HUD_SBAR_HEIGHT,
-                (Look::QuakeSpasm, Anchor::Centered | Anchor::Screen) => 0,
+            char_top: match self.look {
+                Look::GlQuake => y,
+                Look::QuakeSpasm => char_top,
             },
         };
+        let (w, h) = (f32_of_i32(width), f32_of_i32(height));
         match (anchor, self.look) {
-            (Anchor::Bar, _) if bar == BarWidth::Screen => {
+            (Anchor::Bar, Look::GlQuake) if bar == BarWidth::Screen => {
                 at(0, height.saturating_sub(HUD_SBAR_HEIGHT), width)
             }
-            (Anchor::Bar, _) => at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH),
-            (Anchor::Centered, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
-            (Anchor::Centered, Look::QuakeSpasm) => {
-                at(centring, height.saturating_sub(MENU_HEIGHT) >> 1, BAR_WIDTH)
+            (Anchor::Bar, Look::GlQuake) => {
+                at(centring, height.saturating_sub(HUD_SBAR_HEIGHT), BAR_WIDTH)
             }
+            (Anchor::Centered, Look::GlQuake) => at(centring, 0, BAR_WIDTH),
             (Anchor::Screen, _) => at(0, 0, width),
+            (Anchor::Bar, Look::QuakeSpasm) => {
+                // The canvas is 48 high; the client's bar items have their y 0 at its row 24,
+                // where `Sbar_DrawPic` draws "`y + 24`".
+                let s = self.canvases.bar(width);
+                let canvas_height = HUD_SBAR_HEIGHT << 1;
+                let bar_height = truncate(f32_of_i32(canvas_height) * s);
+                let scale_y = f32_of_i32(bar_height) / f32_of_i32(canvas_height);
+                let top = f32_of_i32(height.saturating_sub(bar_height))
+                    + f32_of_i32(HUD_SBAR_HEIGHT) * scale_y;
+                if bar == BarWidth::Screen {
+                    // "`glOrtho (0, glwidth / s, 48, 0, ...); glViewport (glx, gly, glwidth,
+                    // 48*s);`"
+                    Canvas {
+                        origin: [0.0, top],
+                        scale: [s, scale_y],
+                        width: truncate(w / s),
+                        char_top,
+                    }
+                } else {
+                    // "`glOrtho (0, 320, 48, 0, ...); glViewport (glx + (glwidth - 320*s) / 2,
+                    // gly, 320*s, 48*s);`"
+                    let across = truncate(f32_of_i32(BAR_WIDTH) * s);
+                    Canvas {
+                        origin: [
+                            f32_of_i32(truncate((w - f32_of_i32(BAR_WIDTH) * s) / 2.0)),
+                            top,
+                        ],
+                        scale: [f32_of_i32(across) / f32_of_i32(BAR_WIDTH), scale_y],
+                        width: BAR_WIDTH,
+                        char_top,
+                    }
+                }
+            }
+            (Anchor::Centered, Look::QuakeSpasm) => {
+                // "`glOrtho (0, 640, 200, 0, ...); glViewport (glx + (glwidth - 320*s) / 2, gly
+                // + (glheight - 200*s) / 2, 640*s, 200*s);`", y counted up from the bottom.
+                let s = self.canvases.menu(self.screen);
+                let menu = [BAR_WIDTH, MENU_HEIGHT].map(f32_of_i32);
+                let left = truncate((w - menu[0] * s) / 2.0);
+                let bottom = truncate((h - menu[1] * s) / 2.0);
+                let [across, down] =
+                    [MENU_CANVAS_WIDTH, MENU_HEIGHT].map(|n| truncate(f32_of_i32(n) * s));
+                Canvas {
+                    origin: [left, height.saturating_sub(bottom).saturating_sub(down)]
+                        .map(f32_of_i32),
+                    scale: [
+                        f32_of_i32(across) / f32_of_i32(MENU_CANVAS_WIDTH),
+                        f32_of_i32(down) / f32_of_i32(MENU_HEIGHT),
+                    ],
+                    width: BAR_WIDTH,
+                    char_top,
+                }
+            }
+        }
+    }
+
+    /// QuakeSpasm's `CANVAS_CONSOLE` for the console and its notify lines (REND-13.10): the
+    /// layer of `SCR_Conwidth_f`'s `vid.conwidth` by `vid.conheight` stretched over the screen,
+    /// "`glOrtho (0, vid.conwidth, ...); glViewport (glx, gly, glwidth, glheight);`"; GLQuake's
+    /// one layer.
+    fn console_canvas(&self) -> Canvas {
+        match self.look {
+            Look::GlQuake => self.canvas(Anchor::Screen, BarWidth::Centred),
+            Look::QuakeSpasm => {
+                let [con_width, con_height] = self.canvases.console(self.screen);
+                let [width, height] = self.screen;
+                Canvas {
+                    origin: [0.0; 2],
+                    scale: [
+                        f32_of_i32(width) / f32_of_i32(con_width.max(1)),
+                        f32_of_i32(height) / f32_of_i32(con_height.max(1)),
+                    ],
+                    width: con_width,
+                    char_top: 0,
+                }
+            }
         }
     }
 
     /// One item in its canvas's own coordinates, before [`Canvas::place`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of item, each the `Draw_*` function it draws as"
+    )]
     fn draw_item(&self, item: &HudItem, canvas: Canvas, flat: &mut FlatFrame) {
         let width = canvas.width;
         match item {
-            HudItem::Pic { name, x, y } => {
+            HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => {
+                // REND-13.10: QuakeSpasm draws the bar's backgrounds with `Sbar_DrawPicAlpha`,
+                // "`glDisable (GL_ALPHA_TEST); glEnable (GL_BLEND); glColor4f(1,1,1,alpha);`".
+                let (blend, alpha) = match (item, self.look) {
+                    (HudItem::BarBack { .. }, Look::QuakeSpasm) => {
+                        (FlatBlend::Blended, self.canvases.bar_alpha)
+                    }
+                    _ => (FlatBlend::AlphaTest, 1.0),
+                };
                 if let Some((pic, image)) = self.pics.get(name) {
                     let at = [*x, *y].map(f32_of_i32);
                     let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
                     flat.quad(
                         Some(pic),
-                        FlatBlend::AlphaTest,
+                        blend,
                         at,
                         size,
                         [[0.0, 0.0], [1.0, 1.0]],
-                        WHITE,
+                        [1.0, 1.0, 1.0, alpha],
                     );
                 }
             }
             HudItem::Lmp { path, x, y } => {
                 if let Some((pic, image)) = self.pics.get(path) {
                     // `Draw_Pic ((vid.width - pic->width)/2, ...)` when centred.
-                    let x = x.unwrap_or_else(|| centred(width, image.width));
+                    let x = match *x {
+                        LmpX::At(x) => x,
+                        LmpX::Centred => centred(width, image.width),
+                        // QW-16.6: "`160-pic->width/2`".
+                        LmpX::Around(centre) => {
+                            centre.saturating_sub(i32::try_from(image.width >> 1).unwrap_or(0))
+                        }
+                    };
                     let at = [x, *y].map(f32_of_i32);
                     let size = [f32_of_u32(image.width), f32_of_u32(image.height)];
                     flat.quad(
@@ -838,7 +1577,9 @@ impl Play {
                 // `Draw_ConsoleBackground`: opaque below three quarters, else `Draw_AlphaPic`
                 // at `1.2 * lines / y` (CON-3.2).
                 if let Some((pic, _)) = self.pics.get(CONBACK) {
-                    let alpha = self.look.console_alpha(*lines, *height, *forced);
+                    let alpha = self
+                        .look
+                        .console_alpha(*lines, *height, *forced, &self.canvases);
                     let at = [0.0, f32_of_i32(lines.saturating_sub(*height))];
                     let size = [f32_of_i32(width), f32_of_i32(*height)];
                     // `Draw_AlphaPic` blends with the alpha test off; `Draw_Pic` tests it.
@@ -869,6 +1610,43 @@ impl Play {
                     [0.0, 0.0, 0.0, self.look.fade_alpha()],
                 );
             }
+            HudItem::SubPic { name, x, y, src } => {
+                // QW-16.3: `Draw_SubPic`, the part's texture coordinates "`gl->sl +
+                // (srcx*oldglwidth)/pic->width`" and on, drawn `width` by `height`.
+                if let Some((pic, image)) = self.pics.get(name) {
+                    let [sx, sy, sw, sh] = src.map(f32_of_i32);
+                    let [iw, ih] = [image.width, image.height].map(f32_of_u32);
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [*x, *y].map(f32_of_i32),
+                        [sw, sh],
+                        [[sx / iw, sy / ih], [(sx + sw) / iw, (sy + sh) / ih]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::NetGraph { x, y, texels } => {
+                // QW-17.2: "`glTexImage2D (GL_TEXTURE_2D, 0, gl_alpha_format, NET_TIMINGS,
+                // NET_GRAPHHEIGHT, ...)`", then the quad at its size.
+                if let Some((pic, image)) = self.pics.get(NET_GRAPH) {
+                    flat.net_graph = Some(self.palette.net_graph_image(texels));
+                    flat.quad(
+                        Some(pic),
+                        FlatBlend::AlphaTest,
+                        [*x, *y].map(f32_of_i32),
+                        [image.width, image.height].map(f32_of_u32),
+                        [[0.0, 0.0], [1.0, 1.0]],
+                        WHITE,
+                    );
+                }
+            }
+            HudItem::TileClear { x, y, w, h } => {
+                // QW-16.1: `Draw_TileClear`, the backtile from the layer's origin.
+                if let Some((pic, _)) = self.pics.get(BACKTILE) {
+                    flat.tile(pic, [*x, *y, *w, *h], self.screen);
+                }
+            }
             HudItem::Fill { x, y, w, h, color } => {
                 // `Draw_Fill`: `host_basepal[c*3]/255.0`, the colour before the gamma.
                 let [r, g, b, _] = self.palette.rgba(u8::try_from(*color).unwrap_or(0));
@@ -893,6 +1671,18 @@ impl Play {
 }
 
 impl Model {
+    /// An alias or an MD5 model's `maxs[2]` and shading, which QuakeSpasm lights it by
+    /// (REND-13.21); another is never lit.
+    fn lit_as(&self) -> (f32, Shading) {
+        match self {
+            Self::Alias(model, _) => (model.top(), model.shading()),
+            Self::Md5(model, _) => (model.top(), model.shading()),
+            Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                (0.0, Shading::Lit)
+            }
+        }
+    }
+
     /// An alias or an MD5 model's triangles for `entity` into `out`, a run for each skin
     /// (REND-4, REND-13); nothing for another model.
     fn draw_alias(&self, entity: &AliasEntity, time: f32, out: &mut ModelFrame) {
@@ -940,7 +1730,8 @@ impl AliasModel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Canvas {
     origin: [f32; 2],
-    scale: f32,
+    /// Its units' size on the screen, across and down.
+    scale: [f32; 2],
     width: i32,
     /// Where the canvas's y 0 is in the coordinates `Draw_Character` tests (HUD-1.7).
     char_top: i32,
@@ -952,8 +1743,8 @@ impl Canvas {
         for vertex in vertices {
             let [x, y] = vertex.position;
             vertex.position = [
-                self.origin[0] + x * self.scale,
-                self.origin[1] + y * self.scale,
+                self.origin[0] + x * self.scale[0],
+                self.origin[1] + y * self.scale[1],
             ];
         }
     }
@@ -984,6 +1775,39 @@ enum BarWidth {
 }
 
 impl FlatFrame {
+    /// `Draw_TileClear (x, y, w, h)` (VIEW-6.7): the picture `pic` repeated every [`TILE_SIDE`]
+    /// units from the layer's origin, "`glTexCoord2f (x/64.0, y/64.0)`", over `rect` clipped to
+    /// `screen`, one quad a tile.
+    fn tile(&mut self, pic: usize, [x, y, w, h]: [i32; 4], [width, height]: [i32; 2]) {
+        let (left, top) = (x.max(0), y.max(0));
+        let right = x.saturating_add(w).min(width);
+        let bottom = y.saturating_add(h).min(height);
+        let start = |n: i32| n.saturating_sub(n.rem_euclid(TILE_SIDE));
+        let side = f32_of_i32(TILE_SIDE);
+        let mut row = start(top);
+        while row < bottom {
+            let (y0, y1) = (row.max(top), row.saturating_add(TILE_SIDE).min(bottom));
+            let mut column = start(left);
+            while column < right {
+                let (x0, x1) = (
+                    column.max(left),
+                    column.saturating_add(TILE_SIDE).min(right),
+                );
+                let uv = |n: i32, cell: i32| f32_of_i32(n.saturating_sub(cell)) / side;
+                self.quad(
+                    Some(pic),
+                    FlatBlend::AlphaTest,
+                    [x0, y0].map(f32_of_i32),
+                    [x1.saturating_sub(x0), y1.saturating_sub(y0)].map(f32_of_i32),
+                    [[uv(x0, column), uv(y0, row)], [uv(x1, column), uv(y1, row)]],
+                    WHITE,
+                );
+                column = column.saturating_add(TILE_SIDE);
+            }
+            row = row.saturating_add(TILE_SIDE);
+        }
+    }
+
     /// A quad of the 2D layer at `at` of `size`, its texture from `texture[0]` to `texture[1]`,
     /// joined to the last draw when it uses the same picture and blending.
     fn quad(
@@ -1156,6 +1980,15 @@ fn u32_of(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+/// C's float to `GLint` conversion, toward zero, of a canvas's viewport (REND-13.10).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.10: glViewport takes the float sizes as GLint, toward zero"
+)]
+fn truncate(value: f32) -> i32 {
+    value as i32
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "a screen position in pixels, exact in f32"
@@ -1171,6 +2004,10 @@ const fn f32_of_i32(value: i32) -> f32 {
 const fn f32_of_u32(value: u32) -> f32 {
     value as f32
 }
+
+mod rsshot;
+
+pub use self::rsshot::{ReadPixels, Stamps};
 
 #[cfg(test)]
 mod tests;

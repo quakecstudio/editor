@@ -19,6 +19,8 @@ use crate::word_wrap::com_word_wrap;
 
 /// `SBAR_HEIGHT` (HUD-1).
 pub const HUD_SBAR_HEIGHT: i32 = 24;
+/// `R_NetGraph`'s texture, "`NET_TIMINGS`" wide and "`NET_GRAPHHEIGHT`" high (QW-17.2).
+pub const NET_GRAPH_SIZE: [usize; 2] = [256, 32];
 /// A number picture's width (HUD-1.6).
 pub const HUD_NUM_WIDTH: i32 = 24;
 /// Armour at or below this is red (HUD-1.2).
@@ -29,10 +31,6 @@ pub const HUD_LOW_HEALTH: i32 = 25;
 pub const HUD_LOW_AMMO: i32 = 10;
 /// The frames a picked-up weapon flashes for (HUD-1.4).
 pub const HUD_FLASH_FRAMES: i32 = 10;
-/// `scr_centertime` (HUD-3.1).
-pub const HUD_CENTERTIME: f32 = 2.0;
-/// `scr_printspeed` (HUD-3.3).
-pub const HUD_PRINTSPEED: f32 = 8.0;
 /// The most characters of a centre print line (HUD-3.2).
 pub const HUD_CENTER_LINE_LENGTH: usize = 40;
 /// `sizeof(scr_centerstring)`, the bytes a centre print is kept in with its ending zero, so
@@ -221,6 +219,9 @@ const CENTER_UNLIMITED: i32 = 9999;
 const CENTER_SHORT_LINES: usize = 4;
 const CENTER_HEIGHT_SHARE: f32 = 0.35;
 const CENTER_TALL_Y: i32 = 48;
+/// QuakeSpasm's `SCR_DrawCenterString` area, its menu canvas: "`y = 200*0.35;
+/// //johnfitz -- 320x200 coordinate system`" (REND-13.11).
+const CENTER_MENU_AREA: [i32; 2] = [320, 200];
 /// `%3i`'s columns.
 const THREE_COLUMNS: usize = 3;
 
@@ -250,7 +251,7 @@ impl NumberColor {
 pub enum CenterMode {
     /// Shown until its time is up.
     Timed,
-    /// The intermission's: typed out at `HUD_PRINTSPEED` and never taken down.
+    /// The intermission's: typed out at `scr_printspeed` and never taken down.
     Intermission,
 }
 
@@ -280,12 +281,22 @@ pub enum HudItem {
         /// Its top edge.
         y: i32,
     },
-    /// A `gfx/*.lmp` picture by path, centred when `x` is `None`.
+    /// A background of the status bar, a `gfx.wad` picture by name at a position: id's
+    /// `Sbar_DrawPic`, QuakeSpasm's `Sbar_DrawPicAlpha` at `scr_sbaralpha` (REND-13.10).
+    BarBack {
+        /// Its name in the WAD: `sbar`, `ibar`, `scorebar`, `r_invbar1` or `r_invbar2`.
+        name: String,
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+    },
+    /// A `gfx/*.lmp` picture by path.
     Lmp {
         /// Its path, such as `gfx/ranking.lmp`.
         path: String,
-        /// Its left edge, or centred on the screen.
-        x: Option<i32>,
+        /// Where its left edge is.
+        x: LmpX,
         /// Its top edge.
         y: i32,
     },
@@ -311,6 +322,39 @@ pub enum HudItem {
     },
     /// `Draw_FadeScreen`: the screen darkened, black at alpha 0.8 over it (MENU-1.3).
     Fade,
+    /// `Draw_SubPic`: the part `src` of a `gfx.wad` picture, `srcx, srcy, width, height` in
+    /// its pixels, drawn with its top-left corner at a position (QW-16.3).
+    SubPic {
+        /// Its name in the WAD.
+        name: String,
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The part drawn: its left, top, width and height.
+        src: [i32; 4],
+    },
+    /// `R_NetGraph`'s texture (QW-17.2): [`NET_GRAPH_SIZE`] palette indices, row by row from
+    /// the top, 255 transparent, linearly filtered, drawn at its size.
+    NetGraph {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// The palette index of each texel.
+        texels: Vec<u8>,
+    },
+    /// `Draw_TileClear`: the backtile over a rectangle (QW-16.1).
+    TileClear {
+        /// Its left edge.
+        x: i32,
+        /// Its top edge.
+        y: i32,
+        /// Its width.
+        w: i32,
+        /// Its height.
+        h: i32,
+    },
     /// A rectangle of a palette colour.
     Fill {
         /// Its left edge.
@@ -324,6 +368,17 @@ pub enum HudItem {
         /// Its palette colour.
         color: i32,
     },
+}
+
+/// Where an `lmp` picture's left edge is, which may depend on its width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LmpX {
+    /// At this x.
+    At(i32),
+    /// Centred on the canvas, `(vid.width - pic->width)/2`.
+    Centred,
+    /// Centred on this x, `x - pic->width/2` (QW-16.6).
+    Around(i32),
 }
 
 /// Where a bar item is placed: on the bar at the bottom, centred on screens wider than 320
@@ -430,6 +485,18 @@ impl Anchor {
         }
     }
 
+    /// A background of the bar by name at a position (REND-13.10).
+    fn back(self, out: &mut Vec<Placed>, name: &str, x: i32, y: i32) {
+        out.push(Placed {
+            anchor: self,
+            item: HudItem::BarBack {
+                name: name.to_owned(),
+                x,
+                y,
+            },
+        });
+    }
+
     /// A picture by name at a position.
     fn pic(self, out: &mut Vec<Placed>, name: &str, x: i32, y: i32) {
         out.push(Placed {
@@ -533,10 +600,10 @@ impl HudInput<'_> {
             }
         }
         if self.showscores == Scores::Shown || stats[stat::HEALTH] <= 0 {
-            Anchor::Bar.pic(&mut out, "scorebar", 0, 0);
+            Anchor::Bar.back(&mut out, "scorebar", 0, 0);
             self.scoreboard(&mut out);
         } else if self.lines != 0 {
-            Anchor::Bar.pic(&mut out, "sbar", 0, 0);
+            Anchor::Bar.back(&mut out, "sbar", 0, 0);
             // HUD-4.1: Hipnotic's keys, on the bar.
             if self.game.has(MissionPack::Hipnotic) {
                 if self.items & IT_KEY1 != 0 {
@@ -638,7 +705,7 @@ impl HudInput<'_> {
                 anchor: Anchor::Screen,
                 item: HudItem::Lmp {
                     path: "gfx/finale.lmp".to_owned(),
-                    x: None,
+                    x: LmpX::Centred,
                     y: FINALE_Y,
                 },
             });
@@ -652,7 +719,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/complete.lmp".to_owned(),
-                x: Some(COMPLETE_X),
+                x: LmpX::At(COMPLETE_X),
                 y: COMPLETE_Y,
             },
         });
@@ -660,7 +727,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/inter.lmp".to_owned(),
-                x: Some(0),
+                x: LmpX::At(0),
                 y: INTER_Y,
             },
         });
@@ -742,7 +809,7 @@ impl HudInput<'_> {
             (true, true) => "r_invbar1",
             (true, false) => "r_invbar2",
         };
-        Anchor::Bar.pic(out, bar, 0, INVENTORY_Y);
+        Anchor::Bar.back(out, bar, 0, INVENTORY_Y);
         for (i, weapon) in HUD_WEAPONS.iter().enumerate() {
             let bit = u32::try_from(i).unwrap_or(u32::MAX);
             if self.items & IT_SHOTGUN.wrapping_shl(bit) == 0 {
@@ -1044,7 +1111,7 @@ impl HudInput<'_> {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/ranking.lmp".to_owned(),
-                x: None,
+                x: LmpX::Centred,
                 y: RANKING_Y,
             },
         });
@@ -1223,6 +1290,17 @@ pub struct CenterPrint {
     lines: usize,
 }
 
+/// Which engine's 2D layout the host draws the client's screen in (REND-13.10): GLQuake's one
+/// layer, or QuakeSpasm's canvases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// GLQuake's: everything on one layer the screen's size.
+    #[default]
+    GlQuake,
+    /// QuakeSpasm's `GL_SetCanvas` canvases.
+    QuakeSpasm,
+}
+
 impl CenterPrint {
     /// Changes how the next text is kept, as `scr_usekfont` says when it is printed
     /// (RRE-5.2); the text already kept stays as it is.
@@ -1232,9 +1310,10 @@ impl CenterPrint {
 
     /// `SCR_CenterPrint (str)` (HUD-3.1), keeping `str` through QuakeSpasm's `COM_WordWrap`
     /// (RRE-5.2): at most 1023 bytes, wrapped while `scr_usekfont` is set.
-    pub fn set(&mut self, text: &[u8], time: f32) {
+    /// It shows for `centertime` seconds, `scr_centertime` (VIEW-7.1).
+    pub fn set(&mut self, text: &[u8], time: f32, centertime: f32) {
         self.text = com_word_wrap(text, RRE_CENTER_SIZE, self.wrap.columns());
-        self.time_off = HUD_CENTERTIME;
+        self.time_off = centertime;
         self.start = time;
         self.lines = self
             .text
@@ -1242,6 +1321,12 @@ impl CenterPrint {
             .map(|&b| usize::from(b == b'\n'))
             .sum::<usize>()
             .saturating_add(1);
+    }
+
+    /// `SCR_BeginLoadingPlaque`'s "`scr_centertime_off = 0;`": the text's time is up
+    /// (VIEW-7.7).
+    pub const fn time_up(&mut self) {
+        self.time_off = 0.0;
     }
 
     /// The lines the text has.
@@ -1256,17 +1341,59 @@ impl CenterPrint {
         self.time_off -= frametime;
     }
 
+    /// [`CenterPrint::draw`] placed in `layout` (REND-13.11): GLQuake's on the screen;
+    /// QuakeSpasm's "`GL_SetCanvas (CANVAS_MENU);`", laid out on its 320 by 200 and raised a
+    /// line when the `crosshair` setting is set, "`if (crosshair.value) y -= 8;`".
+    #[must_use]
+    pub fn place(
+        &self,
+        (time, mode): (f32, CenterMode),
+        layout: Layout,
+        screen: [i32; 2],
+        printspeed: f32,
+        crosshair: f32,
+    ) -> Vec<Placed> {
+        let (anchor, area, raise) = match layout {
+            Layout::GlQuake => (Anchor::Screen, screen, 0),
+            Layout::QuakeSpasm if crosshair != 0.0 => {
+                (Anchor::Centered, CENTER_MENU_AREA, CHAR_SIZE)
+            }
+            Layout::QuakeSpasm => (Anchor::Centered, CENTER_MENU_AREA, 0),
+        };
+        self.draw(time, mode, area, printspeed)
+            .into_iter()
+            .map(|item| Placed {
+                anchor,
+                item: match item {
+                    HudItem::Char { x, y, ch } => HudItem::Char {
+                        x,
+                        y: y.saturating_sub(raise),
+                        ch,
+                    },
+                    other => other,
+                },
+            })
+            .collect()
+    }
+
     /// The rest of `SCR_CheckDrawCenterString`, then `SCR_DrawCenterString` (HUD-3.2,
     /// HUD-3.3): the characters to draw at `time` on a screen `width` by `height` in `mode`,
     /// none once the time is up outside an intermission. The screen is the one drawn on, not
-    /// the one the text was printed on (HUD-6.2).
+    /// the one the text was printed on (HUD-6.2). The finale types `printspeed` characters a
+    /// second, `scr_printspeed` (VIEW-7.1).
     #[must_use]
-    pub fn draw(&self, time: f32, mode: CenterMode, width: i32, height: i32) -> Vec<HudItem> {
+    pub fn draw(
+        &self,
+        time: f32,
+        mode: CenterMode,
+        [width, height]: [i32; 2],
+        printspeed: f32,
+    ) -> Vec<HudItem> {
         if self.time_off <= 0.0 && mode == CenterMode::Timed {
             return Vec::new();
         }
         let mut remaining = match mode {
-            CenterMode::Intermission => float_to_int(HUD_PRINTSPEED * (time - self.start)),
+            CenterMode::Intermission => float_to_int(printspeed * (time - self.start)),
             CenterMode::Timed => CENTER_UNLIMITED,
         };
         let mut out = Vec::new();
@@ -1299,6 +1426,12 @@ impl CenterPrint {
         out
     }
 }
+
+mod quakeworld;
+
+pub use self::quakeworld::{
+    Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, Sbar,
+};
 
 #[cfg(test)]
 mod tests;

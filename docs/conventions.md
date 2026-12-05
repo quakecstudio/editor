@@ -280,6 +280,12 @@ are latency-bound, so this project uses `opt-level = 3`. The P0-11 benchmarks co
 because the command guard (PRIN-7) must catch a panic in one command and keep the session
 alive. Panics remain denied by lint; unwinding is the last line of defence, not a pattern.
 
+Tests build dependencies at `opt-level = 1` (`[profile.test.package."*"]`): unoptimized, the
+desktop app's library test binary has more than 16 MB of unwind tables, past what Apple's linker
+encodes in its compact unwind table, and its warning is denied like any other. The workspace's
+own crates stay unoptimized, so their tests keep debug assertions, overflow checks and
+step-through debugging.
+
 ## CI (CONV-7)
 
 As in vouch:

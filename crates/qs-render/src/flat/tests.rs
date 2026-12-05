@@ -63,7 +63,7 @@ fn faces_become_batches_of_triangles_by_texture() {
     assert_eq!(mesh.mins, [0.0, 0.0, 0.0]);
     assert_eq!(mesh.maxs, [64.0, 64.0, 64.0]);
     assert_eq!(mesh.textures.len(), 2);
-    assert_eq!(mesh.glows.len(), 2);
+    assert_eq!(mesh.splits.len(), 2);
 }
 
 // No spec statement: P7-13: the lightmap holds one texel per shade, each the shade over the
@@ -73,7 +73,7 @@ fn each_shade_is_one_lightmap_texel() {
     let faces = [square(0.0, 0, Shade::FULL), square(8.0, 0, Shade::new(128))];
     let spasm = MapMesh::flat(&faces, vec![image(1)], Look::QuakeSpasm);
     assert_eq!((spasm.lightmap.width, spasm.lightmap.height), (2, 1));
-    // QuakeSpasm doubles a texel (REND-13.5): 128 / 2 and 255 / 2, rounded.
+    // QuakeSpasm doubles a texel (REND-13.19): 128 / 2 and 255 / 2, rounded.
     assert_eq!(spasm.lightmap.rgba, [64, 64, 64, 255, 128, 128, 128, 255]);
     let full = spasm.vertices[0].light;
     let half = spasm.vertices[4].light;

@@ -19,11 +19,12 @@ use qc_vm::convert::double_to_float;
 
 use crate::builtins::SimCall;
 use crate::clients::Phase;
+use crate::clients::connection::NetAdr;
 use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
 use crate::pmove::MoveCmd;
-use crate::world::quakeworld::move_message::{ClientMove, MoveMessage};
+use crate::world::quakeworld::move_message::{ClientMove, MoveMessage, NO_LOSS};
 use crate::world::{LoadOptions, MaxPlayers, World, WorldError};
 
 /// QuakeWorld's frame of 1/72 second, as its clients send their moves.
@@ -157,6 +158,19 @@ pub(super) fn reliable(world: &World, id: ClientId) -> usize {
     link(world, id).netchan.message.len()
 }
 
+/// The lines `text` prints run on the host's console, each without its line feed.
+pub(super) fn console_lines(world: &mut World, progs: &Progs<'_>, text: &str) -> Vec<String> {
+    drop(world.take_console_output());
+    world.console(text);
+    world.console("\n");
+    world.execute_console(progs);
+    world
+        .take_console_output()
+        .into_iter()
+        .map(|line| String::from_utf8_lossy(&line).into_owned())
+        .collect()
+}
+
 pub(super) fn first() -> ClientId {
     ClientId::new(0).unwrap()
 }
@@ -197,15 +211,27 @@ fn only_the_first_challenge_draws() {
     let mut expected = world.builtins.mock.engine().rng;
     let _high = expected.next_rand();
     let _low = expected.next_rand();
-    world.get_challenge();
+    let (a, _) = NetAdr::local_client(0);
+    let (b, _) = NetAdr::local_client(1);
+    world.svc_get_challenge(a);
     assert_eq!(world.builtins.mock.engine().rng, expected);
-    world.get_challenge();
+    world.svc_get_challenge(b);
     assert_eq!(world.builtins.mock.engine().rng, expected);
-    // Through a packet: a client's `getchallenge` before it connects.
+    // Through a packet: a client's `getchallenge` before it connects, answered with the
+    // challenge, which the client keeps.
     let mut world = settled(&progs, 2);
     world.client_command(first(), "getchallenge");
     world.frame(&progs, TIC).unwrap();
-    assert!(world.builtins.quakeworld.challenge_issued);
+    assert!(
+        world
+            .builtins
+            .messages
+            .clients
+            .get(first())
+            .unwrap()
+            .challenge
+            .is_some()
+    );
 }
 
 // spec QW-13.1: a zombie's packets are read but not run, and a spawned client's move is kept
@@ -760,7 +786,7 @@ fn only_one_move_is_read_from_a_packet() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let mut world = one_client(&progs, false);
-    let mut message = MoveMessage::write([MoveCmd::default(); 3], 1)
+    let mut message = MoveMessage::write([MoveCmd::default(); 3], 1, NO_LOSS)
         .bytes()
         .to_vec();
     message[2] = 30;
@@ -934,4 +960,87 @@ fn a_baseline_is_written_to_the_signon_buffer() {
     // Then every client slot's, from the player's model, its colormap its edict.
     assert_eq!(signon[16..23], [22, 1, 0, 2, 0, 1, 0]);
     assert_eq!(signon.len(), 16 * (1 + 32));
+}
+
+// spec VIEW-6.2: QuakeWorld registers `v_contentblend` and `crosshaircolor` and not Quake's
+// `lcd_yaw` or eye offsets, and archives the crosshair's settings
+#[test]
+fn quakeworlds_view_settings_are_registered() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 2);
+    for (name, value) in [
+        ("v_contentblend", 1.0),
+        ("crosshaircolor", 79.0),
+        ("fov", 90.0),
+        ("v_idlescale", 0.0),
+    ] {
+        assert_eq!(world.setting(name), Some(value), "{name}");
+    }
+    for name in ["lcd_yaw", "scr_ofsx", "scr_ofsy", "scr_ofsz"] {
+        assert_eq!(world.setting(name), None, "{name}");
+    }
+    let text = world.archived_settings();
+    for line in [
+        "crosshair \"0\"",
+        "crosshaircolor \"79\"",
+        "cl_crossx \"0\"",
+        "cl_crossy \"0\"",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+}
+
+// spec VIEW-7.1: QuakeWorld's client registers `screen.c`'s and `console.c`'s settings with
+// id's defaults, and `show_fps`
+#[test]
+fn quakeworlds_screen_settings_are_registered() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let world = settled(&progs, 2);
+    for (name, value) in [
+        ("scr_conspeed", 300.0),
+        ("scr_centertime", 2.0),
+        ("scr_printspeed", 8.0),
+        ("con_notifytime", 3.0),
+        ("showram", 1.0),
+        ("showturtle", 0.0),
+        ("showpause", 1.0),
+        ("show_fps", 0.0),
+    ] {
+        assert_eq!(world.setting(name), Some(value), "{name}");
+    }
+}
+
+// spec QW-9.10: a client connected or spawned that has sent nothing for `timeout` seconds is
+// told to everyone as timed out, dropped and its slot freed at once, no zombie
+// spec QW-13.17: the broadcast is printed on the server's console
+#[test]
+fn a_silent_client_times_out() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    sign_on(&mut world, &progs, second(), "\\name\\b");
+    assert!(world.cvar_set(&progs, "timeout", "1").unwrap());
+    world.drive_from_outside(first());
+    drop(world.take_console_output());
+    frames(&mut world, &progs, 72 + 2);
+    let printed = world.take_console_output();
+    assert!(
+        printed.iter().any(|line| line == b"a timed out"),
+        "{printed:?}"
+    );
+    assert!(!connected(&world, first()));
+    assert!(
+        world
+            .builtins
+            .messages
+            .clients
+            .get(first())
+            .and_then(ClientSlot::quake_world)
+            .is_some_and(|state| !state.connection.is_in_use()),
+        "freed, not a zombie"
+    );
+    assert!(connected(&world, second()), "b keeps sending");
 }

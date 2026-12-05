@@ -25,7 +25,8 @@ eighth of a unit and angles to 1.40625 degrees.
 
 ## CLIENT-1 Entities and messages
 
-**Source:** `WinQuake/cl_main.c`, `CL_ClearState`; `WinQuake/cl_parse.c`, `CL_EntityNum`,
+**Source:** `WinQuake/common.c`, `MSG_ReadString`; `WinQuake/cl_main.c`, `CL_ClearState`;
+`WinQuake/cl_parse.c`, `CL_EntityNum`,
 `CL_ParseServerInfo`, `CL_ParseBaseline`, `CL_ParseStatic`, `CL_ParseServerMessage`;
 `WinQuake/protocol.h`.
 
@@ -95,6 +96,14 @@ eighth of a unit and angles to 1.40625 degrees.
   start of the next frame, as QuakeWorld's do (QW-15.10); a command the console does not know
   prints `Unknown command`, as id's `Cmd_ExecuteString` does. Team Fortress 2.82 sets a player's
   colours with `color` this way and kicks a player whose `team` does not follow.
+- **CLIENT-1.9** `MSG_ReadString` (`WinQuake/common.c`, and `QW/client/common.c` alike) reads
+  bytes with `MSG_ReadChar` up to a NUL or its -1, `if (c == -1 || c == 0) break;`, so a byte
+  255 ends a string as the end of the message does, and the NUL or the 255 is read; at most
+  2047 bytes, `while (l < sizeof(string)-1);`, after which the next byte is left for the next
+  read.
+- **CLIENT-1.10** `svc_disconnect` ends the game, `Host_EndGame ("Server disconnected\n");`,
+  whose `CL_Disconnect` (`WinQuake/cl_main.c`) first stops every sound, "`// stop sounds
+  (especially looping!)`" `S_StopAllSounds (true);`.
 
 ### Constants
 
@@ -241,6 +250,16 @@ bits.
   cleared and keyed. `CL_DecayLights`, each frame: a live light with a radius loses
   `(cl.time - cl.oldtime) * decay` of radius, not below 0. There are `CLIENT_MAX_DLIGHTS`
   lights; how they light the world is REND-7.
+- **CLIENT-5.8** QuakeSpasm's lights have a colour (`Quake/cl_main.c` at
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`): `CL_AllocDlight` makes each
+  white, "`dl->color[0] = dl->color[1] = dl->color[2] = 1; //johnfitz -- lit support via
+  lordhavoc`", and `CL_RelinkEntities`, after `EF_DIMLIGHT`, gives the 2021 rerelease's
+  `EF_QEX_QUADLIGHT` (16) and `EF_QEX_PENTALIGHT` (32) (`Quake/gl_model.h`) each a dim light,
+  `dl->radius = 200 + (rand()&31)` at `origin`, dying at `cl.time + 0.001`, coloured "`0.25f`,
+  `0.25f`, `1.0f`" and "`1.0f`, `0.25f`, `0.25f`". They are keyed by the slot as the others
+  are (CLIENT-5.7), so the last of a slot's lights remains. id's client has neither bit nor
+  colour; the client here makes them in both looks, and GLQuake's look draws a light's
+  colour as REND-7.8 says, our choice.
 
 ### Constants
 
@@ -614,3 +633,41 @@ statement below says "the preview host" the behaviour is ours, with its reason.
 
 The console's completion of demo names (`DemoList_Rebuild`, `Quake/host_cmd.c`) is the
 console's (CON), and is not part of this section.
+
+## CLIENT-11 The host's frame
+
+**Source:** `WinQuake/host.c` at `id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d`,
+`Host_FilterTime`, `host_framerate`; QuakeSpasm's `Quake/host.c` at
+`sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`, `Host_FilterTime`, `Max_Fps_f`,
+`host_maxfps`, `host_timescale`. QuakeWorld's client paces itself (QW-14.9).
+
+### Behaviour
+
+- **CLIENT-11.1** id's `Host_FilterTime`, in GLQuake's look: "`realtime += time;`", then no
+  frame "`if (!cls.timedemo && realtime - oldrealtime < 1.0/72.0)`"; else "`host_frametime =
+  realtime - oldrealtime; oldrealtime = realtime;`", and "`if (host_framerate.value > 0)
+  host_frametime = host_framerate.value;`" or, "`// don't allow really long or short
+  frames`", the time held to 0.001 to 0.1. `realtime` and `host_frametime` are doubles, the
+  settings floats.
+- **CLIENT-11.2** QuakeSpasm's, in its look: "`maxfps = CLAMP (10.f, host_maxfps.value,
+  1000.f);`" and no frame "`if (!cls.timedemo && realtime - oldrealtime < 1.0/maxfps)`"; then
+  "`//johnfitz -- host_timescale is more intuitive than host_framerate`": "`if
+  (host_timescale.value > 0) host_frametime *= host_timescale.value;`", unbounded, "`else if
+  (host_framerate.value > 0) host_frametime = host_framerate.value;`", else "`host_frametime =
+  CLAMP (0.001, host_frametime, 0.1);`". It registers "`{"host_maxfps", "72",
+  CVAR_ARCHIVE}`" and "`{"host_timescale", "0", CVAR_NONE}`"; setting `host_maxfps` above 72
+  warns, "`Con_Warning ("host_maxfps above 72 breaks physics.\n");`", once each time it changes
+  to such a value.
+- **CLIENT-11.3** The frame's time is the server's frame and the client's, a demo's playback
+  included; while a demo plays as a `timedemo` every frame runs. Between two such frames the
+  preview host's client reads with no time passed, where id's host runs nothing: its client is
+  drawn every frame of the window.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `ID_MAXFPS` | 72 | `WinQuake/host.c`, `Host_FilterTime`: "`1.0/72.0`" |
+| `FRAMETIME_BOUNDS` | 0.001 to 0.1 | `WinQuake/host.c`, `Host_FilterTime` |
+| `MAXFPS_BOUNDS` | 10 to 1000 | `Quake/host.c`, `Host_FilterTime`: "`CLAMP (10.f, host_maxfps.value, 1000.f)`" |
+| `MAXFPS_PHYSICS` | 72 | `Quake/host.c`, `Max_Fps_f`: "`if (var->value > 72)`" |

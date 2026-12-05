@@ -6,8 +6,11 @@
 // scoreboards and the centre print (HUD-1 to HUD-3).
 
 // REND-2.2: the peak of `turbsin`, 8 sin(2πi/256), in `WinQuake/gl_warp_sin.h`.
-// REND-13.9: the gamma that leaves the frame as it is.
+// REND-13.14: the gamma and the contrast that leave the frame as it is, and an 8-bit frame's
+// channels, 0 to 1.
 const NO_GAMMA: f32 = 1.0;
+const NO_CONTRAST: f32 = 1.0;
+const CHANNEL_MAX: f32 = 1.0;
 const TURB_AMPLITUDE: f32 = 8.0;
 // REND-2.2: `ot*0.125` and `os*0.125` in `EmitWaterPolys`: the coordinate's share of the
 // ripple's angle, in radians per texel.
@@ -64,11 +67,20 @@ const POINT: f32 = 1.0;
 // `glAlphaFunc(GL_GREATER, 0.666)` in `GL_Init`: a sprite's or a picture's texel is drawn
 // only when its alpha is above this (REND-11.2).
 const ALPHA_TEST: f32 = 0.666;
+// REND-13.26: the world shader's "`if (UseAlphaTest && (result.a < 0.666)) discard;`"; only a
+// fence texture has texels below 1.
+const FENCE_ALPHA_TEST: f32 = 0.666;
 // The 2D layer's clip space runs from -1 to 1 across the screen (`glOrtho`, HUD-1).
 const CLIP_SPAN: f32 = 2.0;
 const CLIP_START: f32 = -1.0;
 // A 2D vertex's clip depth: everything in the layer is at one depth, in front.
 const FLAT: f32 = 0.0;
+// VIEW-6.9: `view.look.w`, the rows of the window a view is drawn on: every row, or with
+// `lcd_x` the even rows for the first of two views and the odd rows for the second.
+const ALL_ROWS: f32 = 0.0;
+const ODD_ROWS: f32 = 2.0;
+const ROW_PAIR: f32 = 2.0;
+const ODD_ROW: f32 = 1.0;
 
 struct View {
     clip_from_world: mat4x4<f32>,
@@ -81,19 +93,32 @@ struct View {
     params: vec4<f32>,
     // 1 when the sky is a skybox, then its faces' width and height (REND-8.2).
     skybox: vec4<f32>,
-    // What a lightmap texel is multiplied by: 2 with QuakeSpasm's overbright (REND-13.5), then
+    // What a lightmap texel is multiplied by: 2 with QuakeSpasm's overbright (REND-13.19), then
     // the gamma every fragment is raised to, 1 for none (REND-13.9), then 1 when lit water is
-    // drawn lit, `r_litwater` (REND-2.7).
+    // drawn lit, `r_litwater` (REND-2.7), then the rows the view is drawn on (VIEW-6.9).
     look: vec4<f32>,
+    // The contrast every fragment is multiplied by before the gamma, 1 for none (REND-13.14).
+    tone: vec4<f32>,
 };
 
-// REND-13.9: QuakeSpasm's `GLSLGamma_GammaCorrect`, "`gl_FragColor = vec4(pow(frag.rgb,
-// vec3(GammaValue)), 1.0);`", here on each fragment as it is written.
+// VIEW-6.9: whether the fragment at `clip` is on a row this view leaves to the other.
+fn off_rows(clip: vec4<f32>) -> bool {
+    if view.look.w == ALL_ROWS {
+        return false;
+    }
+    let odd = floor(clip.y) % ROW_PAIR == ODD_ROW;
+    return odd != (view.look.w == ODD_ROWS);
+}
+
+// REND-13.14: QuakeSpasm's `GLSLGamma_GammaCorrect`, "`frag.rgb = frag.rgb * ContrastValue;`"
+// then "`gl_FragColor = vec4(pow(frag.rgb, vec3(GammaValue)), 1.0);`" of the frame's 8-bit
+// texel, here on each fragment as it is written.
 fn corrected(colour: vec3<f32>) -> vec3<f32> {
-    if view.look.y == NO_GAMMA {
+    if view.look.y == NO_GAMMA && view.tone.x == NO_CONTRAST {
         return colour;
     }
-    return pow(max(colour, vec3<f32>()), vec3<f32>(view.look.y));
+    let frag = clamp(colour, vec3<f32>(), vec3<f32>(CHANNEL_MAX)) * view.tone.x;
+    return pow(frag, vec3<f32>(view.look.y));
 }
 
 // REND-10.4: `GL_EXP2`, `1 - exp (-((density / 64) * z)^2)` of the fragment's distance from
@@ -110,10 +135,12 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(2) var lightmap_sampler: sampler;
 // The skybox's faces in `suf`'s order: rt, bk, lf, ft, up, dn (REND-8.2).
 @group(0) @binding(3) var skybox: texture_2d_array<f32>;
+// The skybox's filter, the texture mode's magnification (REND-13.18).
+@group(0) @binding(4) var skybox_sampler: sampler;
 @group(1) @binding(0) var surface: texture_2d<f32>;
 @group(1) @binding(1) var surface_sampler: sampler;
 // The sky's alpha layer; for any other surface or skin, its glow, black when it has none
-// (REND-13.4).
+// (REND-13.24).
 @group(1) @binding(2) var second: texture_2d<f32>;
 // The model's matrix: where a brush entity stands now (REND-1.9); the world's moves nothing.
 // Then its depth bias in `depth.x`: Ironwail's `gl_Position.z += ZBIAS` for a brush entity
@@ -167,9 +194,15 @@ fn lit_vertex(input: In) -> Out {
 // REND-1.7: the texture's colour times the light, each channel by its own (REND-6).
 @fragment
 fn fragment(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
+    if colour.a < FENCE_ALPHA_TEST {
+        discard;
+    }
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
-    // REND-13.4: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
+    // REND-13.24: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * light + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     // REND-14.2: a brush entity's alpha, blended in the alpha pass; 1 for any other model.
@@ -177,10 +210,13 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
 }
 
 // REND-2.2: `(s + 8 sin(t*0.125 + realtime)) / 64`, and t the same way round; REND-2.7: lit
-// water darkened by its lightmap as a lit face is (REND-1.7, REND-13.5), unlit water's light
+// water darkened by its lightmap as a lit face is (REND-1.7, REND-13.19), unlit water's light
 // coordinates below 0; REND-9.1: blended over the scene with the water alpha.
 @fragment
 fn turbulent(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let time = view.eye_time.w;
     let st = input.texture;
     let s = (st.x + TURB_AMPLITUDE * sin(st.y * TURB_FREQUENCY + time)) / TURB_TILE;
@@ -204,6 +240,9 @@ fn turbulent(input: Out) -> @location(0) vec4<f32> {
 // its share of the sky.
 @fragment
 fn sky(input: Out) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     if (view.skybox.x > NO_SKYBOX) {
         let colour = box_texel(input.world - view.eye_time.xyz);
         return vec4<f32>(corrected(mix(colour, view.fog.rgb, view.params.y)), OPAQUE);
@@ -254,7 +293,7 @@ fn box_texel(v: vec3<f32>) -> vec3<f32> {
     let unit = (st + SKY_ST_OFFSET) * SKY_ST_SCALE;
     let inset = unit * (size - SKY_TEXEL) / size + SKY_TEXEL_CENTRE / size;
     let uv = vec2<f32>(inset.x, SKY_T_FLIP - inset.y);
-    return textureSampleLevel(skybox, lightmap_sampler, uv, layer, SKY_LEVEL).rgb;
+    return textureSampleLevel(skybox, skybox_sampler, uv, layer, SKY_LEVEL).rgb;
 }
 
 // One sky layer's coordinates, `(speedscale + dir) / 128`, the scroll kept within 128 texels.
@@ -266,7 +305,7 @@ fn sky_st(flat: vec2<f32>, scroll: f32) -> vec2<f32> {
 struct AliasIn {
     @location(0) position: vec3<f32>,
     @location(1) texture: vec2<f32>,
-    @location(2) shade: f32,
+    @location(2) shade: vec3<f32>,
     // REND-14.2: the entity's alpha, 1 for opaque.
     @location(3) alpha: f32,
 };
@@ -275,7 +314,7 @@ struct AliasOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) texture: vec2<f32>,
     // Interpolated across the triangle, `glShadeModel (GL_SMOOTH)` (REND-4.8).
-    @location(1) shade: f32,
+    @location(1) shade: vec3<f32>,
     @location(2) world: vec3<f32>,
     @location(3) alpha: f32,
 };
@@ -291,11 +330,15 @@ fn alias_vertex(input: AliasIn) -> AliasOut {
     return out;
 }
 
-// REND-4.8: the skin's colour times the vertex's shade, `GL_MODULATE`.
+// REND-4.8: the skin's colour times the vertex's shade, `GL_MODULATE`; REND-13.21: in
+// QuakeSpasm's look the shade is coloured and already doubled by `gl_overbright_models`.
 @fragment
 fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
-    // REND-13.4: a skin's glow, black for one with none.
+    // REND-13.24: a skin's glow, black for one with none.
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * input.shade + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     // REND-14.2: "glColor4f(1,1,1,entalpha)", blended in the alpha pass.
@@ -325,6 +368,9 @@ fn sprite_vertex(input: SpriteIn) -> SpriteOut {
 // REND-11.2: the frame's texel, its transparent texels cut by the alpha test.
 @fragment
 fn sprite_fragment(input: SpriteOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let colour = textureSample(surface, surface_sampler, input.texture);
     if colour.a <= ALPHA_TEST {
         discard;
@@ -358,6 +404,9 @@ fn particle_vertex(input: ParticleIn) -> ParticleOut {
 // PART-3.2: the particle's colour through the particle texture, `GL_MODULATE`, blended.
 @fragment
 fn particle_fragment(input: ParticleOut) -> @location(0) vec4<f32> {
+    if off_rows(input.clip) {
+        discard;
+    }
     let texel = textureSample(surface, surface_sampler, input.texture);
     return vec4<f32>(corrected(fogged(input.colour.rgb * texel.rgb, input.world)), input.colour.a * texel.a);
 }

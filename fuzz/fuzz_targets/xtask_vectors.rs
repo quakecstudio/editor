@@ -18,7 +18,10 @@ mod vectors;
 
 /// What `vectors.rs` names as `super::Oracles`: where the oracle runner finds the VM oracle,
 /// and what runs it.
-#[expect(dead_code, reason = "only the runner, which the fuzz target leaves out, reads it")]
+#[expect(
+    dead_code,
+    reason = "only the runner, which the fuzz target leaves out, reads it"
+)]
 pub(crate) struct Oracles {
     pub(crate) vm: PathBuf,
     pub(crate) work: PathBuf,
@@ -29,7 +32,10 @@ pub(crate) struct Oracles {
 pub(crate) struct NoExec;
 
 impl NoExec {
-    #[expect(dead_code, reason = "only the runner, which the fuzz target leaves out, calls it")]
+    #[expect(
+        dead_code,
+        reason = "only the runner, which the fuzz target leaves out, calls it"
+    )]
     pub(crate) fn output(
         &self,
         _command: &mut std::process::Command,

@@ -11,6 +11,7 @@
 
 mod client;
 mod console;
+mod devstats;
 mod entity;
 #[cfg(test)]
 mod fitz_tests;
@@ -21,36 +22,40 @@ mod message;
 mod models;
 mod particles;
 mod scene;
+mod screen;
 #[cfg(test)]
 mod tests;
 mod view;
 mod word_wrap;
 
 pub use client::{
-    CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP, CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT,
+    BarLayout, CLIENT_BEAM_MODELS, CLIENT_BEAM_STEP, CLIENT_BEAM_TIME, CLIENT_DEFAULT_VIEWHEIGHT,
     CLIENT_LERP_MAX_GAP, CLIENT_LERP_MOVE_TIME, CLIENT_LERP_RESET_GAP, CLIENT_LERP_SINGLE_POSE,
     CLIENT_MAX_BEAMS, CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_LIGHTSTYLES,
     CLIENT_MAX_MODELS, CLIENT_MAX_SCOREBOARD, CLIENT_MAX_SOUNDS, CLIENT_MAX_STATIC_ENTITIES,
     CLIENT_MAX_STATS, CLIENT_MAX_TEMP_ENTITIES, CLIENT_MAX_VISEDICTS, CLIENT_ROTATE_SPEED,
     CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Client, ClientLimits,
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
-    DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, HUD_DEFAULT_LINES, Hud,
-    LerpSettings, MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
-    Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
+    DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, Hud, LerpSettings,
+    MissionPack, MissionPacks, ModelIndex, ParseError, PlayerNum, QW_MAX_EDICTS, QuakeWorld,
+    QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault,
+    SkinPic, SoundRef, SoundStart, Stage, stat,
 };
 pub use console::{
-    CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NOTIFY_TIME, CON_NUM_TIMES, CON_SPEED,
-    CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, InputLine,
+    CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
+    CON_TEXTSIZE_QUAKESPASM, Connection, Console, ConsoleHold, ConsoleKey, ConsoleSpeed, InputLine,
     KeyDest, Typed,
 };
+pub use devstats::{DevCounts, DevStat, DevStats};
 pub use entity::{Baseline, Entity, Lerp, LerpFlags};
 pub use hud::{
-    Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HUD_CENTERTIME,
+    Anchor, Autocam, BarPlayer, Board, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH,
     HUD_FLASH_FRAMES, HUD_GAME_DEATHMATCH, HUD_ITEMS, HUD_LOW_AMMO, HUD_LOW_ARMOR, HUD_LOW_HEALTH,
-    HUD_NUM_WIDTH, HUD_PRINTSPEED, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, Placed,
-    RRE_CENTER_WRAP_COLUMNS, color_for_map, sort_frags,
+    HUD_NUM_WIDTH, HUD_SBAR_HEIGHT, HUD_WEAPONS, HudInput, HudItem, HudSwap, Layout, LmpX,
+    NET_GRAPH_SIZE, PingRequest, Placed, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar,
+    color_for_map, sort_frags,
 };
-pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
+pub use light::{LightColor, StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{
     Grabbed, MENU_BINDINGS, MENU_HELP_PAGES, MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame,
     MenuKey, MenuSettings, MenuState, save_comment,
@@ -64,11 +69,13 @@ pub use particles::{
 };
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
-pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
+pub use scene::{
+    DynamicLight, EntitySlot, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle,
+    SkinSource, TextureUpload, WHITE_LIGHT, Wearing,
+};
+pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
-    Contents, Footing, Refdef, Shift, VIEW_BOB, VIEW_BOBCYCLE, VIEW_BOBUP, VIEW_CENTERMOVE,
-    VIEW_CENTERSPEED, VIEW_CSHIFTPERCENT, VIEW_FORWARDSPEED, VIEW_IDLE_CYCLES, VIEW_IDLE_LEVELS,
-    VIEW_IDLESCALE, VIEW_KICKPITCH, VIEW_KICKROLL, VIEW_KICKTIME, VIEW_NUM_CSHIFTS, VIEW_ROLLANGLE,
-    VIEW_ROLLSPEED, VIEW_VIEWSIZE, ViewInput, ViewSettings, ViewState, Weapon, angledelta,
-    calc_bob, calc_roll, gamma_table,
+    Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,
+    IdleSettings, LcdSettings, QuakeWorldView, Refdef, Shift, Stereo, StereoEye, VIEW_NUM_CSHIFTS,
+    VIEWSIZE_NO_BAR, ViewInput, ViewSettings, ViewSize, ViewState, Weapon, angledelta, gamma_table,
 };

@@ -6,8 +6,8 @@ use qs_client::Contents;
 use super::contents_at;
 use crate::game::tests::floor;
 
-// spec VIEW-4.3: the shift follows the eye's leaf: empty and solid none, lava and slime
-// their own, water and any other water's
+// spec VIEW-4.3: the shift follows the eye's leaf: empty and solid their own (the dialect
+// decides their shift), lava and slime their own, water and any other water's
 #[test]
 fn the_eye_is_in_its_leafs_contents() {
     // The floor's leaf 1 is above z = 0, leaf 0 the solid below.
@@ -16,7 +16,7 @@ fn the_eye_is_in_its_leafs_contents() {
     assert_eq!(contents_at(&bsp, above), Contents::Empty);
     assert_eq!(
         contents_at(&bsp, [0.0, 0.0, -10.0]),
-        Contents::Empty,
+        Contents::Solid,
         "solid"
     );
     for (contents, seen) in [

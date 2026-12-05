@@ -14,26 +14,15 @@ use qs_client::PoseBlend;
 use qs_mdl::md5::{Md5Anim, Md5Error, Md5Mesh, Md5Pose, Md5Surface, md5_anim_path, md5_skin_path};
 
 use crate::alias::{
-    AliasEntity, AliasError, AliasVertex, SKIN_RATE, SKIN_SLOTS, Shading, rotate_for_entity, whole,
+    AliasEntity, AliasError, AliasVertex, SKIN_RATE, SKIN_SLOTS, Shading, normal_dot, normalize,
+    rotate_for_entity, shade_vector, whole,
 };
-use crate::anorm_dots::SHADEDOT_QUANT;
 use crate::mesh::{Image, Palette};
 use crate::vector::{add, cross, sub};
-use crate::{AXES, CHANNEL_MAX, FULL_TURN, RGBA_BYTES};
+use crate::{AXES, CHANNEL_MAX, RGBA_BYTES};
 
 /// `MAX_SKINS` in QuakeSpasm-Spiked's `gl_model.h`: the most skins a surface looks for.
 const MAX_SKINS: u32 = 32;
-/// `r_avertexnormal_dot`'s slope for a normal facing away from the light, "reproduces
-/// anorm_dots within as reasonable a degree of tolerance" (REND-12.5).
-const SHADE_AWAY: f32 = 13.0 / 44.0;
-/// `radiansangle = (quantizedangle / 16.0) * 2.0 * 3.14159` (REND-12.5).
-#[expect(
-    clippy::approx_constant,
-    reason = "spec REND-12.5: QuakeSpasm's literal 3.14159, not pi"
-)]
-const SHADE_PI: f32 = 3.14159;
-const SHADE_STEPS: f32 = 16.0;
-
 /// A joint's place in one frame: its position and its orientation quaternion, x, y, z, w.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Joint {
@@ -91,6 +80,9 @@ pub struct Md5Model {
     frames: Vec<Vec<Vec<Vertex>>>,
     images: Vec<Image>,
     shading: Shading,
+    /// The highest of its frames' vertices, as `Mod_CalcAliasBounds` takes an `.mdl`'s
+    /// (REND-13.21).
+    top: f32,
 }
 
 impl Md5Model {
@@ -145,7 +137,7 @@ impl Md5Model {
                 .collect();
             parts.push(Part { corners, skins });
         }
-        let frames = poses
+        let frames: Vec<Vec<Vec<Vertex>>> = poses
             .iter()
             .map(|joints| {
                 mesh.meshes
@@ -154,12 +146,33 @@ impl Md5Model {
                     .collect()
             })
             .collect();
+        let top = frames
+            .iter()
+            .flatten()
+            .flatten()
+            .fold(f32::MIN, |top: f32, vertex: &Vertex| {
+                let [_, _, z] = vertex.position;
+                if top > z { top } else { z }
+            });
         Ok(Self {
             parts,
             frames,
             images,
             shading,
+            top,
         })
+    }
+
+    /// The highest of its frames' vertices, `-FLT_MAX` with none (REND-13.21).
+    #[must_use]
+    pub const fn top(&self) -> f32 {
+        self.top
+    }
+
+    /// Whether it is lit by the light at it or is a torch.
+    #[must_use]
+    pub const fn shading(&self) -> Shading {
+        self.shading
     }
 
     /// Every skin image, each a texture to upload as an alias skin is.
@@ -176,14 +189,13 @@ impl Md5Model {
 
     /// Appends `entity`'s triangles at `time` seconds to `out`, part by part, and returns
     /// each part's vertices and the index into [`Self::images`] it is drawn with (REND-12.3
-    /// to REND-12.5).
+    /// to REND-12.6).
     pub fn draw(
         &self,
         entity: &AliasEntity,
         time: f64,
         out: &mut Vec<AliasVertex>,
     ) -> Vec<(usize, usize)> {
-        let shadelight = self.shading.light(entity.light);
         let light = shade_vector(entity.angles[1]);
         let (from, to, blend) = match entity.blend {
             Some(PoseBlend {
@@ -219,7 +231,7 @@ impl Md5Model {
                 Some(AliasVertex {
                     position: rotate_for_entity(entity.origin, turn, position),
                     texture,
-                    shade: (shade * shadelight).clamp(0.0, 1.0),
+                    shade: entity.light.shade(self.shading, shade),
                     alpha: entity.alpha,
                 })
             }));
@@ -366,47 +378,6 @@ impl Palette {
             });
         }
         skins
-    }
-}
-
-/// QuakeSpasm's `shadevector`: the yaw quantised to 16 steps as `shadedots` are, then
-/// `(cos(-a), sin(-a), 1)` normalised (REND-12.5).
-fn shade_vector(yaw: f32) -> [f32; 3] {
-    let radians = (quantise(yaw) / SHADE_STEPS) * 2.0 * SHADE_PI;
-    normalize([(-radians).cos(), (-radians).sin(), 1.0])
-}
-
-/// `((int)(yaw * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)`, in double as C
-/// promotes it, then as the float `radiansangle` is made from.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "spec REND-12.5: C's (int) cast of the yaw's steps, then 0 to 15 as a float"
-)]
-fn quantise(yaw: f32) -> f32 {
-    let steps = f64::from(yaw) * (f64::from(SHADE_STEPS) / f64::from(FULL_TURN));
-    let mask = i64::try_from(SHADEDOT_QUANT.saturating_sub(1)).unwrap_or(0);
-    ((steps as i64) & mask) as f32
-}
-
-/// `r_avertexnormal_dot`: `1 + dot * 13/44` for a normal facing away from the light, else
-/// `1 + dot` (REND-12.5).
-fn normal_dot(normal: [f32; 3], light: [f32; 3]) -> f32 {
-    let dot = normal.iter().zip(light).map(|(a, b)| a * b).sum::<f32>();
-    if dot < 0.0 {
-        1.0 + dot * SHADE_AWAY
-    } else {
-        1.0 + dot
-    }
-}
-
-/// `VectorNormalize`: `v` over its length, a zero vector left zero.
-fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let length = v.iter().map(|c| c * c).sum::<f32>().sqrt();
-    if length > 0.0 {
-        v.map(|c| c / length)
-    } else {
-        v
     }
 }
 

@@ -6,7 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 
 use crate::world::tests::{Running, ledge, player, player_progs, running_from};
 use crate::world::{HostCommand, LoadOptions};
@@ -502,7 +502,7 @@ fn the_console_completes_commands_then_settings() {
 // name, each setting with the default it is declared with
 #[test]
 fn the_console_lists_its_commands_then_its_settings() {
-    let names = super::ConsoleName::all();
+    let names = super::ConsoleName::of(Game::Quake);
     let commands: Vec<&str> = names
         .iter()
         .take_while(|name| matches!(name, super::ConsoleName::Command(_)))
@@ -680,7 +680,8 @@ fn the_archived_settings_are_written() {
     );
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
-    assert_eq!(text.lines().count(), 17);
+    assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
+    assert_eq!(text.lines().count(), 37);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -698,11 +699,96 @@ fn the_later_engines_settings_are_registered() {
     console(&mut run, "gl_zfix 0; r_litwater 0\n");
     let text = run.world.archived_settings();
     assert!(
-        text.ends_with("r_lerplightstyles \"1\"\ngl_zfix \"0\"\n"),
+        text.contains("\nr_lerplightstyles \"1\"\ngl_zfix \"0\"\nscr_menuscale"),
         "{text}"
     );
     assert!(!text.contains("r_litwater"));
     assert_eq!(run.world.complete("gl_z").as_deref(), Some("gl_zfix"));
+}
+
+// spec REND-13.10: QuakeSpasm's screen settings exist with its defaults, the ones it declares
+// CVAR_ARCHIVE written in its order, scr_showfps and scr_clock not
+#[test]
+fn quakespasms_screen_settings_are_registered() {
+    let mut run = connected();
+    for (name, value) in [
+        ("scr_menuscale", 1.0),
+        ("scr_sbarscale", 1.0),
+        ("scr_sbaralpha", 0.75),
+        ("scr_conwidth", 0.0),
+        ("scr_conscale", 1.0),
+        ("scr_crosshairscale", 1.0),
+        ("scr_showfps", 0.0),
+        ("scr_clock", 0.0),
+        ("scr_conalpha", 0.5),
+        ("fov_adapt", 1.0),
+        ("cl_gun_fovscale", 1.0),
+        ("devstats", 0.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    console(&mut run, "scr_sbaralpha 1; scr_clock 1\n");
+    let text = run.world.archived_settings();
+    assert!(
+        text.ends_with(
+            "scr_menuscale \"1\"\nscr_sbarscale \"1\"\nscr_sbaralpha \"1\"\n\
+             scr_conwidth \"0\"\nscr_conscale \"1\"\nscr_crosshairscale \"1\"\n\
+             scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\ncontrast \"1\"\n\
+             gl_fullbrights \"1\"\ngl_overbright \"1\"\ngl_overbright_models \"1\"\n\
+             gl_texturemode \"GL_LINEAR_MIPMAP_LINEAR\"\ngl_texture_anisotropy \"1\"\n\
+             external_ents \"1\"\nexternal_textures \"1\"\nexternal_vis \"1\"\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("scr_clock") && !text.contains("scr_showfps"));
+}
+
+// spec CLIENT-11.2: QuakeSpasm's host_maxfps, 72 and archived, and host_timescale, 0 and not
+#[test]
+fn quakespasms_clock_settings_are_registered() {
+    let mut run = connected();
+    assert_eq!(run.world.setting("host_maxfps"), Some(72.0));
+    assert_eq!(run.world.setting("host_timescale"), Some(0.0));
+    console(&mut run, "host_timescale 0.5\n");
+    let text = run.world.archived_settings();
+    assert!(text.contains("host_maxfps \"72\"\n"), "{text}");
+    assert!(!text.contains("host_timescale"), "{text}");
+}
+
+// spec REND-13.14: QuakeSpasm's contrast is a setting, 1 by default and archived
+#[test]
+fn the_contrast_setting_is_registered() {
+    let mut run = connected();
+    assert_eq!(run.world.setting("contrast"), Some(1.0));
+    console(&mut run, "contrast 1.5\n");
+    assert!(run.world.archived_settings().contains("contrast \"1.5\"\n"));
+}
+
+// spec REND-13.15: QuakeSpasm's gl_fullbrights, gl_overbright and gl_overbright_models are
+// settings, 1 by default and archived
+// spec REND-13.16: gl_texturemode is GL_LINEAR_MIPMAP_LINEAR by default and archived
+// spec REND-13.17: gl_texture_anisotropy is 1 by default and archived
+#[test]
+fn quakespasms_surface_settings_are_registered() {
+    let mut run = connected();
+    for name in [
+        "gl_fullbrights",
+        "gl_overbright",
+        "gl_overbright_models",
+        "gl_texture_anisotropy",
+    ] {
+        assert_eq!(run.world.setting(name), Some(1.0), "{name}");
+    }
+    assert_eq!(
+        run.world.setting_text("gl_texturemode"),
+        Some("GL_LINEAR_MIPMAP_LINEAR")
+    );
+    assert_eq!(run.world.setting_text("no_such_setting"), None);
+    console(&mut run, "gl_texturemode gl_nearest; gl_overbright 0\n");
+    assert_eq!(run.world.setting_text("gl_texturemode"), Some("gl_nearest"));
+    let text = run.world.archived_settings();
+    assert!(text.contains("gl_texturemode \"gl_nearest\"\n"), "{text}");
+    assert!(text.contains("gl_overbright \"0\"\n"), "{text}");
 }
 
 // spec RRE-5.1: scr_usekfont is a setting, 0 by default, set as the rerelease's quake.rc
@@ -718,4 +804,82 @@ fn the_font_setting_is_registered_and_not_archived() {
     assert_eq!(run.world.setting("scr_usekfont"), Some(1.0));
     assert!(!run.world.archived_settings().contains("scr_usekfont"));
     assert_eq!(run.world.complete("scr_u").as_deref(), Some("scr_usekfont"));
+}
+
+// spec VIEW-6.2: Quake registers every view setting, `lcd_yaw` and the eye's offsets among
+// them, with id's defaults, and not QuakeWorld's own; the view's commands are the client's
+#[test]
+fn quakes_view_settings_are_registered() {
+    let run = connected();
+    for (name, value) in [
+        ("fov", 90.0),
+        ("v_idlescale", 0.0),
+        ("v_iyaw_cycle", 2.0),
+        ("cl_bob", 0.02),
+        ("crosshair", 0.0),
+        ("gl_cshiftpercent", 100.0),
+        ("lcd_yaw", 0.0),
+        ("scr_ofsx", 0.0),
+        ("scr_ofsz", 0.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    for name in ["v_contentblend", "crosshaircolor"] {
+        assert_eq!(run.world.setting(name), None, "{name}");
+    }
+}
+
+// spec QW-16.1: Quake has no cl_sbar or cl_hudswap, and QW-16.8: no +showteamscores
+// spec QW-17.1: nor r_netgraph
+// spec QW-18.1: nor scr_allowsnap, nextul or stopul
+#[test]
+fn quake_has_none_of_quakeworlds_bar() {
+    let mut run = connected();
+    for name in ["cl_sbar", "cl_hudswap", "r_netgraph", "scr_allowsnap"] {
+        assert_eq!(run.world.setting(name), None, "{name}");
+    }
+    // QW-18.1: nor its upload's commands.
+    assert_eq!(
+        console(&mut run, "nextul\n"),
+        ["Unknown command \"nextul\""]
+    );
+    assert_eq!(
+        console(&mut run, "+showteamscores\n"),
+        ["Unknown command \"+showteamscores\""]
+    );
+    assert!(run.world.take_client_commands().is_empty());
+}
+
+// spec VIEW-6.5: `sizeup` and `sizedown` set `viewsize` 10 up or down with `Cvar_SetValue`,
+// past the bounds the client keeps it to, and the value written as `%f` writes it
+#[test]
+fn sizeup_and_sizedown_step_the_view_size() {
+    let mut run = connected();
+    console(&mut run, "sizeup\n");
+    assert_eq!(run.world.setting("viewsize"), Some(110.0));
+    console(&mut run, "sizeup\nsizeup\n");
+    assert_eq!(run.world.setting("viewsize"), Some(130.0));
+    console(&mut run, "sizedown\n");
+    assert_eq!(run.world.setting("viewsize"), Some(120.0));
+    let printed = console(&mut run, "viewsize\n");
+    assert_eq!(printed, ["\"viewsize\" is \"120.000000\""]);
+}
+
+// spec VIEW-7.1: Quake registers `screen.c`'s and `console.c`'s settings with id's defaults,
+// and not QuakeWorld's `show_fps`
+#[test]
+fn quakes_screen_settings_are_registered() {
+    let run = connected();
+    for (name, value) in [
+        ("scr_conspeed", 300.0),
+        ("scr_centertime", 2.0),
+        ("scr_printspeed", 8.0),
+        ("con_notifytime", 3.0),
+        ("showram", 1.0),
+        ("showturtle", 0.0),
+        ("showpause", 1.0),
+    ] {
+        assert_eq!(run.world.setting(name), Some(value), "{name}");
+    }
+    assert_eq!(run.world.setting("show_fps"), None);
 }

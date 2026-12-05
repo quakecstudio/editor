@@ -18,12 +18,14 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
-pub(crate) use self::netchan::{MAX_MSGLEN, Msg, Netchan, OnOverflow, Side, SizeBuf, SizeError};
+pub(crate) use self::address::Datagram;
+pub use self::address::NetAdr;
+pub(crate) use self::netchan::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
+pub use self::netchan::{Netchan, Show, Shown, Side};
 
+mod address;
 mod netchan;
 
-/// The modelled client's `cls.qport`, which the server reads and keeps no use of (QW-12.3).
-const MODELLED_QPORT: i32 = 0;
 /// `UPDATE_BACKUP`, the frames a client keeps, indexed by sequence `& UPDATE_MASK`.
 pub(crate) const UPDATE_BACKUP: usize = 64;
 /// `UPDATE_MASK`.
@@ -71,12 +73,13 @@ pub(crate) enum Phase {
 }
 
 impl Connection {
-    /// `SVC_DirectConnect` (QW-12.1): `cs_connected` with a new link, both ends of its channel
-    /// set up, as the client sets up its own on the server's answer.
-    pub(crate) fn connect() -> Self {
+    /// `SVC_DirectConnect` (QW-12.1): `cs_connected` at `realtime` with a new link to the
+    /// client at `address` with `qport`, both ends of its channel set up, as the client sets up
+    /// its own on the server's answer.
+    pub(crate) fn connect(address: NetAdr, qport: u16, realtime: f64) -> Self {
         Self::InUse {
             phase: Phase::Connected,
-            link: Box::new(Link::setup(MODELLED_QPORT)),
+            link: Box::new(Link::setup(address, qport, realtime)),
         }
     }
 
@@ -86,6 +89,16 @@ impl Connection {
             && *phase == Phase::Connected
         {
             *phase = Phase::Spawned;
+        }
+    }
+
+    /// `SV_SaveSpawnparms`' "needs to reconnect", `host_client->state = cs_connected;`: a
+    /// spawned slot signs on again on the next level, its link kept (QW-22.3).
+    pub(crate) fn reconnect(&mut self) {
+        if let Self::InUse { phase, .. } = self
+            && *phase == Phase::Spawned
+        {
+            *phase = Phase::Connected;
         }
     }
 
@@ -204,15 +217,39 @@ pub(crate) struct Link {
     /// The client's `cmds`, its command of each of its last sequences, indexed by sequence `&
     /// UPDATE_MASK` (QW-11.5).
     client_cmds: [MoveCmd; UPDATE_BACKUP],
+    /// Whose packets the link carries.
+    pub(crate) driver: Driver,
+    /// `netchan.qport`, the qport the client connected with (QW-21.4).
+    pub(crate) qport: u16,
+}
+
+/// Who sends a link's client packets (QW-14.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Driver {
+    /// The world's own client, [`Link::client`], which plays the oracle's (QW-11.1, QW-13.1):
+    /// the differential's routes and the bots the host drives.
+    Modelled,
+    /// A client outside the world, the preview host's own: the packets it sent, which the next
+    /// frame reads, oldest first; the packets it is sent go to it as they are.
+    Outside {
+        /// The packets not yet read.
+        packets: Vec<Vec<u8>>,
+    },
 }
 
 impl Link {
     /// The link `SVC_DirectConnect` makes: `memset (newcl, 0, sizeof(client_t));`, each end's
     /// `Netchan_Setup`, a datagram that may overflow and `sendinfo` set.
-    fn setup(qport: i32) -> Self {
+    fn setup(remote_address: NetAdr, qport: u16, realtime: f64) -> Self {
         Self {
-            netchan: Netchan::setup(Side::Server),
-            client: Netchan::setup(Side::Client { qport }),
+            netchan: Netchan::setup(Side::Server, remote_address, realtime),
+            client: Netchan::setup(
+                Side::Client {
+                    qport: i32::from(qport),
+                },
+                NetAdr::SERVER,
+                realtime,
+            ),
             backbufs: Vec::new(),
             datagram: SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear),
             frames: core::array::from_fn(|_| Frame::default()),
@@ -223,6 +260,8 @@ impl Link {
             localtime: 0.0,
             delta_sequence: None,
             client_cmds: [MoveCmd::default(); UPDATE_BACKUP],
+            driver: Driver::Modelled,
+            qport,
         }
     }
 

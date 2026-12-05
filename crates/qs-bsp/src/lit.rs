@@ -113,13 +113,6 @@ impl<'a> Lit<'a> {
     }
 }
 
-/// The colour of each lighting byte when there is no usable `.lit`: a grey triple of its
-/// value (BSP-18.5).
-#[must_use]
-pub fn grey(lighting: &[u8]) -> Vec<[u8; 3]> {
-    lighting.iter().map(|&value| [value; 3]).collect()
-}
-
 /// The name of a file beside a BSP: its name without its extension, then `extension`, as
 /// QuakeSpasm builds the `.lit` and `.ent` names with `COM_StripExtension`: the last `.`
 /// after the last `/` or `\` and not at the start ends the stem (BSP-18, BSP-19.1).
@@ -193,38 +186,55 @@ pub enum LitChoice<'a> {
 }
 
 impl LitChoice<'_> {
-    /// The colour of each lighting byte: the `.lit`'s samples when it is used, else the grey
-    /// triples of the lighting lump (BSP-18.5, BSP-18.8).
+    /// The `.lit` used, if one is (BSP-18.8).
     #[must_use]
-    pub fn rgb(&self, lighting: &[u8]) -> Vec<[u8; 3]> {
+    pub const fn lit(&self) -> Option<&Lit<'_>> {
         match self {
-            Self::Used(lit) => lit.rgb.as_chunks::<3>().0.to_vec(),
-            Self::NotRead | Self::Missing | Self::LowerPriority | Self::Ignored(_) => {
-                grey(lighting)
-            }
+            Self::Used(lit) => Some(lit),
+            Self::NotRead | Self::Missing | Self::LowerPriority | Self::Ignored(_) => None,
         }
     }
 
-    /// The line QuakeSpasm prints with `Con_Printf` for the `.lit` named `name`: only for a
-    /// `.lit` it ignores for what it holds (BSP-18.7). Its line for a lower-priority one is
-    /// [`Self::developer_message`].
+    /// The line QuakeSpasm's `Mod_LoadLighting` prints for the `.lit` named `name`, with the
+    /// console print it goes through (BSP-18.7, BSP-18.9): `Con_Printf` for one ignored for
+    /// what it holds, `Con_DPrintf` for one of lower priority and `Con_DPrintf2` for one used.
     #[must_use]
-    pub fn message(&self, name: &str) -> Option<String> {
+    pub fn printed(&self, name: &str) -> Option<(ConsolePrint, String)> {
         match self {
-            Self::Ignored(error) => Some(error.message(name)),
-            Self::NotRead | Self::Missing | Self::LowerPriority | Self::Used(_) => None,
+            Self::Ignored(error) => Some((ConsolePrint::Always, error.message(name))),
+            Self::LowerPriority => Some((
+                ConsolePrint::Developer,
+                format!("ignored {name} from a gamedir with lower priority"),
+            )),
+            Self::Used(_) => Some((ConsolePrint::Verbose, format!("{name} loaded"))),
+            Self::NotRead | Self::Missing => None,
         }
     }
+}
 
-    /// The line QuakeSpasm prints with `Con_DPrintf`, only when its `developer` cvar is set,
-    /// for a `.lit` from a game directory of lower priority (BSP-18.4, BSP-18.7).
+/// The console print QuakeSpasm sends a line through, by the `developer` cvar it needs: the
+/// `.lit` lines (BSP-18.9) and the `.ent` ones (BSP-19.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsolePrint {
+    /// `Con_Printf`: always printed.
+    Always,
+    /// `Con_DPrintf`: printed when `developer` is not 0, `if (!developer.value) return;`.
+    Developer,
+    /// `Con_DPrintf2`: printed when `developer` is 2 or more, `if (developer.value >= 2)`.
+    Verbose,
+}
+
+impl ConsolePrint {
+    /// The `developer` value `Con_DPrintf2` needs.
+    const VERBOSE_DEVELOPER: f32 = 2.0;
+
+    /// Whether the line is printed with the `developer` cvar at `developer` (BSP-18.9).
     #[must_use]
-    pub fn developer_message(&self, name: &str) -> Option<String> {
+    pub fn shown(self, developer: f32) -> bool {
         match self {
-            Self::LowerPriority => {
-                Some(format!("ignored {name} from a gamedir with lower priority"))
-            }
-            Self::NotRead | Self::Missing | Self::Ignored(_) | Self::Used(_) => None,
+            Self::Always => true,
+            Self::Developer => developer != 0.0,
+            Self::Verbose => developer >= Self::VERBOSE_DEVELOPER,
         }
     }
 }

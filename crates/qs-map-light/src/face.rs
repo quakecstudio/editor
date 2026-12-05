@@ -417,7 +417,8 @@ impl Info {
                 float_of(tmin.saturating_mul(LUXEL_TEXELS)),
                 LUXEL,
             ),
-            Sampling::Extra => (
+            // `-extra4` does not reach the id dialect: `Light::run` refuses it.
+            Sampling::Extra | Sampling::Extra4 => (
                 w.saturating_mul(EXTRA),
                 h.saturating_mul(EXTRA),
                 half_before(smin),
@@ -563,7 +564,7 @@ impl Info {
                                 colour.get(c).copied().unwrap_or_default(),
                             )
                         }
-                        Sampling::Extra => {
+                        Sampling::Extra | Sampling::Extra4 => {
                             let row = w.saturating_mul(EXTRA);
                             let at = |dt: usize, ds: usize| {
                                 t.saturating_mul(EXTRA)

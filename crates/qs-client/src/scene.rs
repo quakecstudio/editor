@@ -4,8 +4,10 @@
 //! interpolation, the dynamic lights, the particles, the eye and the weapon, and the blend
 //! over the view.
 
-use crate::client::ModelIndex;
-use crate::view::Refdef;
+use std::sync::Arc;
+
+use crate::client::{ModelIndex, SkinPic};
+use crate::view::{Refdef, Stereo};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 /// How an alias model's poses blend this frame (CLIENT-7.3).
@@ -75,7 +77,7 @@ pub struct SceneEntity {
 }
 
 /// A dynamic light, `dlight_t` (CLIENT-5.7).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DynamicLight {
     /// Its origin.
     pub origin: [f32; 3],
@@ -83,7 +85,24 @@ pub struct DynamicLight {
     pub radius: f32,
     /// `minlight`: the light below which it adds nothing (REND-7.2).
     pub minlight: f32,
+    /// QuakeSpasm's `color`, white but for the rerelease's power-up lights (CLIENT-5.8).
+    pub color: [f32; 3],
 }
+
+impl Default for DynamicLight {
+    fn default() -> Self {
+        Self {
+            origin: [0.0, 0.0, 0.0],
+            radius: 0.0,
+            minlight: 0.0,
+            color: WHITE_LIGHT,
+        }
+    }
+}
+
+/// "`dl->color[0] = dl->color[1] = dl->color[2] = 1; //johnfitz -- lit support via
+/// lordhavoc`": the colour `CL_AllocDlight` gives every light (CLIENT-5.8).
+pub const WHITE_LIGHT: [f32; 3] = [1.0; 3];
 
 /// A particle to draw (PART-3.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -107,6 +126,8 @@ pub struct Scene {
     pub statics: Vec<SceneEntity>,
     /// The eye and the weapon (VIEW-3).
     pub view: Refdef,
+    /// Quake's two interleaved views with `lcd_x` set (VIEW-6.8), none for one view.
+    pub stereo: Option<Stereo>,
     /// The weapon's pose blend, when it has a model.
     pub weapon_poses: Option<PoseBlend>,
     /// The weapon's alpha, `cl.viewent.alpha` (CLIENT-9.6).
@@ -122,4 +143,57 @@ pub struct Scene {
     /// Each client slot's colours, shirt high and trousers low, `cl.scores[i].colors`
     /// (CLIENT-1.6), which its player's skin is drawn in (REND-4.13).
     pub colors: Vec<i32>,
+    /// How the players wear their colours.
+    pub wearing: Wearing,
+}
+
+/// How the drawn players wear their colours.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Wearing {
+    /// Quake's (REND-4.13): a player's entity, 1 to `maxclients`, with a colormap draws its own
+    /// skin in its slot's [`Scene::colors`].
+    #[default]
+    Colors,
+    /// GLQuakeWorld's (QW-25.7): an entity whose colormap is `n`, 1 to 32, draws slot `n - 1`'s
+    /// texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it; the model's own
+    /// skin while it has made none.
+    Textures(Vec<Option<PlayerTexture>>),
+}
+
+/// Which of `R_TranslatePlayerSkin`'s uploads a texture is, a new one each time it runs
+/// (QW-25.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextureUpload(u32);
+
+impl TextureUpload {
+    /// Upload `n`.
+    #[must_use]
+    pub const fn new(n: u32) -> Self {
+        Self(n)
+    }
+}
+
+/// What a player's texture is made from (QW-25.6).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SkinSource {
+    /// `player_8bit_texels`: `progs/player.mdl`'s last single skin, read 296 wide.
+    Base,
+    /// The player's skin, `Skin_Cache`'s 320 by 200 pixels.
+    Pic(Arc<SkinPic>),
+}
+
+/// A QuakeWorld player's texture as GLQuakeWorld's `R_TranslatePlayerSkin` made it (QW-25.6):
+/// the top-left 296 by 194 of its source, in its colours, scaled to 512 by 256 and shrunk by
+/// `gl_playermip`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerTexture {
+    /// What it is made from.
+    pub source: SkinSource,
+    /// Its colours, the shirt's row in the high four bits and the trousers' in the low, each
+    /// 0 to 13.
+    pub colors: i32,
+    /// `(int)gl_playermip.value` when it was made.
+    pub mip: i32,
+    /// Which upload it is.
+    pub upload: TextureUpload,
 }

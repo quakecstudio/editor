@@ -29,7 +29,7 @@ enum EntrySpec {
     Group(i32, Vec<f32>, Vec<FrameSpec>),
 }
 
-struct SprSpec {
+pub(crate) struct SprSpec {
     sprite_type: i32,
     entries: Vec<EntrySpec>,
 }
@@ -61,7 +61,7 @@ fn frame_bytes(frame: &FrameSpec, out: &mut Vec<u8>) {
     out.extend(core::iter::repeat_n(frame.pixel, len));
 }
 
-fn spr(spec: &SprSpec) -> Vec<u8> {
+pub(crate) fn spr(spec: &SprSpec) -> Vec<u8> {
     let mut out = SPR_MAGIC.to_vec();
     out.extend(SPR_VERSION.to_le_bytes());
     out.extend(spec.sprite_type.to_le_bytes());

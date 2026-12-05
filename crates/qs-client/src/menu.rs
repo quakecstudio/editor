@@ -14,7 +14,7 @@
 //! the quit prompt, drawn over a faded view and driven by keys.
 
 use crate::console::{ConsoleHold, KeyDest};
-use crate::hud::{Anchor, CHAR_SIZE, HudItem, Placed};
+use crate::hud::{Anchor, CHAR_SIZE, HudItem, LmpX, Placed};
 
 /// `MAIN_ITEMS` (MENU-2.1).
 const MAIN_ITEMS: usize = 5;
@@ -381,8 +381,8 @@ impl MenuSettings {
     /// `M_Options_Draw` (MENU-7.3): the plaque and title, the labels, the five sliders and the
     /// four checkboxes at x 220, and the blinking cursor at x 200.
     fn draw_options(&self, out: &mut Vec<Placed>, at: usize, frame: &MenuFrame) {
-        pic(out, "gfx/qplaque.lmp", Some(PLAQUE_X), TITLE_Y);
-        pic(out, "gfx/p_option.lmp", None, TITLE_Y);
+        pic(out, "gfx/qplaque.lmp", LmpX::At(PLAQUE_X), TITLE_Y);
+        pic(out, "gfx/p_option.lmp", LmpX::Centred, TITLE_Y);
         let mut y = MENU_TOP;
         for label in OPTIONS_LABELS {
             Ink::Red.print(out, OPTIONS_LABEL_X, y, label.as_bytes());
@@ -867,7 +867,7 @@ impl Menu {
 
     /// `M_Keys_Draw` (MENU-8.1).
     fn draw_keys(&self, out: &mut Vec<Placed>, frame: &MenuFrame) {
-        pic(out, "gfx/ttl_cstm.lmp", None, TITLE_Y);
+        pic(out, "gfx/ttl_cstm.lmp", LmpX::Centred, TITLE_Y);
         if self.grab {
             let prompt = b"Press a key or button for this action";
             Ink::Red.print(out, KEYS_GRAB_X, MENU_TOP, prompt);
@@ -998,7 +998,7 @@ impl Menu {
                 } else {
                     "gfx/p_save.lmp"
                 };
-                pic(out, title, None, TITLE_Y);
+                pic(out, title, LmpX::Centred, TITLE_Y);
                 let mut y = MENU_TOP;
                 for n in 0..MENU_SAVEGAMES {
                     let name = match self.slots.get(n) {
@@ -1014,7 +1014,7 @@ impl Menu {
             MenuState::Keys => self.draw_keys(out, frame),
             MenuState::Help => {
                 if let Some(page) = HELP.get(self.help_page) {
-                    pic(out, page, Some(0), 0);
+                    pic(out, page, LmpX::At(0), 0);
                 }
             }
             MenuState::Quit => {
@@ -1163,9 +1163,9 @@ fn previous(cursor: usize, items: usize) -> usize {
         .unwrap_or_else(|| items.saturating_sub(1))
 }
 
-/// `M_DrawPic` or `M_DrawTransPic` of the `.lmp` at `path`, `x` from the 320 wide menu's left,
-/// centred when `None`.
-fn pic(out: &mut Vec<Placed>, path: &str, x: Option<i32>, y: i32) {
+/// `M_DrawPic` or `M_DrawTransPic` of the `.lmp` at `path`, `x` from the 320 wide menu's left
+/// or centred.
+fn pic(out: &mut Vec<Placed>, path: &str, x: LmpX, y: i32) {
     out.push(Placed {
         anchor: Anchor::Centered,
         item: HudItem::Lmp {
@@ -1179,9 +1179,9 @@ fn pic(out: &mut Vec<Placed>, path: &str, x: Option<i32>, y: i32) {
 /// The plaque, the title centred and the menu's items, as the main and single player menus
 /// draw them (MENU-2.1, MENU-3.1).
 fn plaque(out: &mut Vec<Placed>, title: &str, items: &str) {
-    pic(out, "gfx/qplaque.lmp", Some(PLAQUE_X), TITLE_Y);
-    pic(out, title, None, TITLE_Y);
-    pic(out, items, Some(ITEMS_X), MENU_TOP);
+    pic(out, "gfx/qplaque.lmp", LmpX::At(PLAQUE_X), TITLE_Y);
+    pic(out, title, LmpX::Centred, TITLE_Y);
+    pic(out, items, LmpX::At(ITEMS_X), MENU_TOP);
 }
 
 /// The spinning cursor at item `cursor`: `menudot` `(int)(host_time * 10) % 6 + 1`, at
@@ -1200,7 +1200,7 @@ fn cursor(out: &mut Vec<Placed>, cursor: usize, host_time: f64) {
         .saturating_mul(DOT_SPACING)
         .saturating_add(MENU_TOP);
     if let Some(dot) = DOTS.get(frame) {
-        pic(out, dot, Some(DOT_X), y);
+        pic(out, dot, LmpX::At(DOT_X), y);
     }
 }
 
@@ -1227,19 +1227,19 @@ impl Ink {
 
 /// `M_DrawTextBox`: the box of `gfx/box_*.lmp` around `width` by `lines` characters at `x`,
 /// `y` (MENU-5.1).
-fn text_box(out: &mut Vec<Placed>, x: i32, y: i32, width: i32, lines: i32) {
+pub(crate) fn text_box(out: &mut Vec<Placed>, x: i32, y: i32, width: i32, lines: i32) {
     let column = |out: &mut Vec<Placed>,
                   cx: i32,
                   top: &str,
                   middle: &dyn Fn(i32) -> &'static str,
                   bottom: &str| {
-        pic(out, top, Some(cx), y);
+        pic(out, top, LmpX::At(cx), y);
         let mut cy = y;
         for n in 0..lines {
             cy = cy.saturating_add(CHAR_SIZE);
-            pic(out, middle(n), Some(cx), cy);
+            pic(out, middle(n), LmpX::At(cx), cy);
         }
-        pic(out, bottom, Some(cx), cy.saturating_add(CHAR_SIZE));
+        pic(out, bottom, LmpX::At(cx), cy.saturating_add(CHAR_SIZE));
     };
     column(
         out,

@@ -6,7 +6,7 @@
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/bsputils.cc, DecompressVis, DecompressAllVis, DecompressedVisSize, Pvs_LeafVisible
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/trace.cc, Light_PointInLeaf
 
-//! Culling by the BSP's visibility (LIGHT-10.10): when a BSP has been through vis, a light
+//! Culling by the BSP's visibility (LIGHT-10.14): when a BSP has been through vis, a light
 //! lights only the faces whose leaves can see its leaf.
 
 use std::collections::HashMap;
@@ -182,7 +182,7 @@ pub(crate) fn is_unseen(bsp: &Bsp<'_>, seen: &[u8], leaf: Option<usize>) -> bool
 mod tests {
     use super::*;
 
-    // spec LIGHT-10.10: a row of visibility is run-length packed: a 0 and a count stand for
+    // spec LIGHT-10.14: a row of visibility is run-length packed: a 0 and a count stand for
     // that many bytes of 0.
     #[test]
     fn a_row_is_unpacked_from_its_runs() {

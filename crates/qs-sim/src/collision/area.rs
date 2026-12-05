@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/world.c, SV_CreateAreaNode, SV_ClearWorld, SV_UnlinkEdict, SV_TouchLinks, SV_FindTouchedLeafs, SV_LinkEdict, SV_ClipToLinks, SV_MoveBounds, SV_Move, SV_TestEntityPosition
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, ClearLink, RemoveLink, InsertLinkBefore
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, BoxOnPlaneSide
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_SplitEntityOnNode
 
 //! Area nodes (WORLD-5), linking entities into them and touching triggers (WORLD-6), and
 //! moving a box past the entities linked in them (WORLD-7).
@@ -225,11 +229,39 @@ impl LeafTree {
     #[must_use]
     pub fn touched(&self, absmin: [f32; 3], absmax: [f32; 3]) -> Vec<i32> {
         let mut leafs = Vec::new();
-        self.find(0, (absmin, absmax), &mut leafs, self.nodes.len());
+        self.find(
+            0,
+            (absmin, absmax),
+            (&mut leafs, MAX_ENT_LEAFS),
+            self.nodes.len(),
+        );
         leafs
     }
 
-    fn find(&self, child: i32, bounds: ([f32; 3], [f32; 3]), out: &mut Vec<i32>, depth: usize) {
+    /// QuakeSpasm's `R_SplitEntityOnNode` from the world's node 0: how many efrags a static
+    /// entity whose box is `absmin` to `absmax` takes, one for each leaf it is in but a solid
+    /// one, with no limit (VIEW-7.12). Its walk is `SV_FindTouchedLeafs`'s.
+    #[must_use]
+    pub fn efrags(&self, absmin: [f32; 3], absmax: [f32; 3]) -> usize {
+        let mut leafs = Vec::new();
+        self.find(
+            0,
+            (absmin, absmax),
+            (&mut leafs, usize::MAX),
+            self.nodes.len(),
+        );
+        leafs.len()
+    }
+
+    /// The walk from `child`, each leaf but a solid one added to `out` while it holds fewer
+    /// than `cap`.
+    fn find(
+        &self,
+        child: i32,
+        bounds: ([f32; 3], [f32; 3]),
+        (out, cap): (&mut Vec<i32>, usize),
+        depth: usize,
+    ) {
         let Ok(node) = usize::try_from(child) else {
             // A leaf, `-1 - child`.
             let leaf = child
@@ -241,7 +273,7 @@ impl LeafTree {
                 .and_then(|l| self.leaf_contents.get(l))
                 .copied()
                 .unwrap_or(CONTENTS_SOLID);
-            if contents != CONTENTS_SOLID && out.len() < MAX_ENT_LEAFS {
+            if contents != CONTENTS_SOLID && out.len() < cap {
                 out.push(leaf.saturating_sub(1));
             }
             return;
@@ -257,10 +289,10 @@ impl LeafTree {
         };
         let sides = box_on_plane_side(bounds, plane);
         if sides & 1 != 0 {
-            self.find(front, bounds, out, depth);
+            self.find(front, bounds, (&mut *out, cap), depth);
         }
         if sides & 2 != 0 {
-            self.find(back, bounds, out, depth);
+            self.find(back, bounds, (&mut *out, cap), depth);
         }
     }
 }

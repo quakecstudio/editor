@@ -6,19 +6,19 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::{Connection, Link, MAX_MSGLEN, NO_PING, Phase};
+use super::{Connection, Link, MAX_MSGLEN, NO_PING, NetAdr, Phase};
 use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
 fn link() -> Link {
-    Link::setup(0)
+    Link::setup(NetAdr::default(), 0, 0.0)
 }
 
 // spec QW-12.1: a connection is connected, then spawned; a drop makes a zombie, which is free
 // once more than `zombietime` has passed
 #[test]
 fn a_connection_moves_through_its_states() {
-    let mut connection = Connection::connect();
+    let mut connection = Connection::connect(NetAdr::default(), 0, 0.0);
     assert!(connection.is_active() && !connection.is_spawned());
     connection.begin();
     assert!(connection.is_spawned());
@@ -35,7 +35,7 @@ fn a_connection_moves_through_its_states() {
 // spec QW-12.1: a zombie does not begin, and a free slot neither begins nor drops
 #[test]
 fn only_a_connected_slot_begins() {
-    let mut connection = Connection::connect();
+    let mut connection = Connection::connect(NetAdr::default(), 0, 0.0);
     connection.drop_at(1.0);
     connection.begin();
     assert_eq!(connection.phase(), Some(Phase::Zombie { since: 1.0 }));

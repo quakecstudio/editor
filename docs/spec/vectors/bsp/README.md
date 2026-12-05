@@ -181,8 +181,8 @@ evaluations give extents 32 16 (single precision gives 16 16).
 
 | Name | Change | Result with the FitzQuake lineage's loader | GLQuake and WinQuake | Statements |
 | --- | --- | --- | --- | --- |
-| `base` | None | Loads as the base, with level 0's 256 pixels of `wall` kept | Loads | BSP-20.21, BSP-20.5 |
-| `version-30` | As above | Loads as Half-Life's format; `qs-bsp` agrees ("Half-Life's version 30" below) | Error | BSP-20.20 |
+| `base` | None | Loads as the base, with level 0's 256 pixels of `wall` kept | Loads | BSP-20.23, BSP-20.5 |
+| `version-30` | As above | Loads as Half-Life's format; `qs-bsp` agrees ("Half-Life's version 30" below) | Error | BSP-20.22 |
 | `texture-zero` | Texture `wall` 0 by 16 | Loads; slot 0 empty; texinfo 0 flags 2 (`TEX_MISSING`), the checkerboard; face flags 0x100 | Load; the texture has no pixels; face flags 0 | BSP-20.3, BSP-20.7, BSP-20.11 |
 | `not-aligned` | As above | Loads; `wall` 24 by 16, its 384 bytes kept | Error `Texture wall is not 16 aligned` | BSP-20.4, BSP-20.5 |
 | `texture-8x8` | Texture `wall` 8 by 8 | Loads; `wall` 8 by 8, its 64 bytes kept | Error `Texture wall is not 16 aligned` | BSP-20.4, BSP-20.5 |
@@ -224,7 +224,7 @@ the base's 16 by 16 `wall` of index 7, and the palettes are a few bytes written 
 
 | Name | Change from `version-30` | QuakeSpasm and `qs-bsp` | Statements |
 | --- | --- | --- | --- |
-| `version-30` | None (`version` 30, lighting 75 bytes) | Loads as the base; `wall` has 256 pixels and a palette of 0 bytes, its lump ending at its mip levels | BSP-20.20, BSP-22.1, BSP-22.2 |
+| `version-30` | None (`version` 30, lighting 75 bytes) | Loads as the base; `wall` has 256 pixels and a palette of 0 bytes, its lump ending at its mip levels | BSP-20.22, BSP-22.1, BSP-22.2 |
 | `valve-palette` | After `wall`'s mip levels, `02 00 01 02 03 04 05 06`: two colours | The palette is those 8 bytes | BSP-22.2 |
 | `valve-palette-past` | After the mip levels, `00 01 09 09 09`: 256 colours, 3 bytes of them | The palette is cut at the lump's end: those 5 bytes | BSP-22.2 |
 | `valve-palette-half` | After the mip levels, `03`: half a count | The palette is that 1 byte | BSP-22.2 |

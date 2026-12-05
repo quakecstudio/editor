@@ -13,7 +13,12 @@
 //! The client's console (CON): the text printed into it, the notify lines, the console drawn
 //! over the view and the line typed into it.
 
-use crate::hud::{Anchor, CHAR_SIZE, HudItem, Placed};
+use crate::hud::{Anchor, CHAR_SIZE, HudItem, Layout, Placed};
+
+/// QuakeSpasm's console speed for a `scr_conspeed` not above 0, "`1e6f`" (REND-13.13).
+const QUAKESPASM_INSTANT_CONSPEED: f32 = 1e6;
+/// QuakeSpasm's "`(glheight/600.0)`", "`using 800x600 as a baseline`" (REND-13.13).
+const QUAKESPASM_CONSPEED_HEIGHT: f64 = 600.0;
 
 /// `CON_TEXTSIZE`: the bytes of the console's text (CON-1.1).
 pub const CON_TEXTSIZE: usize = 16384;
@@ -21,12 +26,8 @@ pub const CON_TEXTSIZE: usize = 16384;
 pub const CON_TEXTSIZE_QUAKESPASM: usize = 1024 * 1024;
 /// `NUM_CON_TIMES`: the lines a notify time is kept for (CON-2.1).
 pub const CON_NUM_TIMES: usize = 4;
-/// `con_notifytime`'s default: how long a notify line shows, in seconds (CON-2.2).
-pub const CON_NOTIFY_TIME: f64 = 3.0;
 /// `con_cursorspeed`: the cursor's blinks a second, twice over (CON-3.4).
 pub const CON_CURSOR_SPEED: f64 = 4.0;
-/// `scr_conspeed`'s default: how fast the console slides, in pixels a second (CON-3.1).
-pub const CON_SPEED: f32 = 300.0;
 /// `MAXCMDLINE`: the bytes of a typed line, its prompt included (CON-4.1).
 pub const CON_MAX_LINE: usize = 256;
 /// `key_lines[32]`: the lines of history (CON-4.1).
@@ -48,6 +49,26 @@ const CURSOR_ON: u8 = 10;
 const CURSOR_OFF: u8 = 11;
 /// Every `^` of QuakeSpasm's scrolled-back row is this many columns apart (CON-5).
 const ARROW_SPACING: usize = 4;
+/// QuakeWorld's download bar: "`x = con_linewidth - ((con_linewidth * 7) / 40);`".
+const BAR_SHARE: (i32, i32) = (7, 40);
+/// "`i = con_linewidth/3;`": the most of the name shown.
+const BAR_NAME_SHARE: usize = 3;
+/// "`y = x - strlen(text) - 8;`" and, with the name cut, "`y = x - i - 11;`".
+const BAR_ROOM: i32 = 8;
+/// See [`BAR_ROOM`].
+const BAR_CLIPPED_ROOM: i32 = 11;
+/// "`n = y * cls.downloadpercent / 100;`".
+const BAR_PERCENT: i32 = 100;
+/// The bar's characters: its left end, its middle, its right end and the dot.
+const BAR_LEFT: u8 = 0x80;
+/// See [`BAR_LEFT`].
+const BAR_MIDDLE: u8 = 0x81;
+/// See [`BAR_LEFT`].
+const BAR_RIGHT: u8 = 0x82;
+/// See [`BAR_LEFT`].
+const BAR_DOT: u8 = 0x83;
+/// "`y = con_vislines-22 + 8;`": the bar's height above the console's bottom.
+const BAR_ABOVE: i32 = 14;
 /// The lowest and highest key a typed line takes (CON-4.7).
 const TYPED_KEYS: core::ops::RangeInclusive<u8> = 32..=127;
 /// What a completion leaves of the line: the prompt, the space after it and the end
@@ -136,6 +157,17 @@ pub enum Typed {
     Nothing,
     /// A line to run as a console command, without its prompt (CON-4.2).
     Run(Vec<u8>),
+}
+
+/// How fast the console slides (CON-3.1, REND-13.13): `scr_conspeed`, and QuakeSpasm's
+/// `host_timescale` as `SCR_SetUpToDrawConsole` takes it, 1 when not above 0, which the host's
+/// frame is divided by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConsoleSpeed {
+    /// `scr_conspeed`, lines a second.
+    pub conspeed: f32,
+    /// "`timescale = (host_timescale.value > 0) ? host_timescale.value : 1;`"
+    pub timescale: f32,
 }
 
 /// The console: its text, notify times, slide and input line (CON-1 to CON-4).
@@ -342,6 +374,17 @@ impl Console {
         self.current
     }
 
+    /// `Con_ClearNotify`: no line is timed for the notify area (VIEW-7.7).
+    pub const fn clear_notify(&mut self) {
+        self.times = [0.0; CON_NUM_TIMES];
+    }
+
+    /// `SCR_BeginLoadingPlaque`'s "`scr_con_current = 0;`": the console drawn at no height,
+    /// to slide again from the top (VIEW-7.7).
+    pub const fn put_away(&mut self) {
+        self.height = 0.0;
+    }
+
     /// `Con_Clear_f` (CON-1.5).
     pub fn clear(&mut self) {
         self.text.fill(b' ');
@@ -374,14 +417,23 @@ impl Console {
 
     /// `SCR_SetUpToDrawConsole`'s height: the console forced up, else half the screen with the
     /// console the destination, else none, the drawn height moving toward it by
-    /// [`CON_SPEED`] a second over `frametime` (CON-3.1); the height to draw.
+    /// `speed`'s `conspeed` a second over the host's `frametime`, `scr_conspeed` (CON-3.1,
+    /// VIEW-7.1); the height to draw. QuakeSpasm's `layout` moves it
+    /// "`conspeed*(glheight/600.0)*host_frametime/timescale`", "`// ericw -- (glheight/600.0)
+    /// factor makes conspeed resolution independent`", and a speed not above 0 at once,
+    /// "`conspeed = (scr_conspeed.value > 0) ? scr_conspeed.value : 1e6f;`" (REND-13.13).
     pub fn slide(
         &mut self,
         screen_height: i32,
-        hold: ConsoleHold,
-        dest: KeyDest,
+        (hold, dest): (ConsoleHold, KeyDest),
         frametime: f32,
+        speed: ConsoleSpeed,
+        layout: Layout,
     ) -> i32 {
+        let ConsoleSpeed {
+            conspeed,
+            timescale,
+        } = speed;
         let screen = f32_of(screen_height);
         self.forced = hold;
         if hold == ConsoleHold::Forced {
@@ -392,18 +444,35 @@ impl Console {
             KeyDest::Console => f32_of(screen_height >> 1),
             KeyDest::Game | KeyDest::Menu => 0.0,
         };
-        let step = CON_SPEED * frametime;
+        // QuakeSpasm's sum is in double, the float promoted by `600.0`, and stored back in the
+        // float `scr_con_current`.
+        let step = match layout {
+            Layout::GlQuake => f64::from(conspeed * frametime),
+            Layout::QuakeSpasm => {
+                let conspeed = if conspeed > 0.0 {
+                    conspeed
+                } else {
+                    QUAKESPASM_INSTANT_CONSPEED
+                };
+                f64::from(conspeed)
+                    * (f64::from(screen) / QUAKESPASM_CONSPEED_HEIGHT)
+                    * f64::from(frametime)
+                    / f64::from(timescale)
+            }
+        };
+        let height = f64::from(self.height);
         if target < self.height {
-            self.height = (self.height - step).max(target);
+            self.height = f64_to_f32(height - step).max(target);
         } else if target > self.height {
-            self.height = (self.height + step).min(target);
+            self.height = f64_to_f32(height + step).min(target);
         }
         int_of(self.height)
     }
 
-    /// `Con_DrawNotify`: the notify lines at `realtime` (CON-2.2).
+    /// `Con_DrawNotify`: the notify lines at `realtime`, each shown `notifytime` seconds,
+    /// `con_notifytime` (CON-2.2, VIEW-7.1).
     #[must_use]
-    pub fn notify(&self, realtime: f64) -> Vec<Placed> {
+    pub fn notify(&self, realtime: f64, notifytime: f32) -> Vec<Placed> {
         let mut out = Vec::new();
         let mut v = 0;
         let first = self
@@ -421,7 +490,7 @@ impl Console {
                 .unwrap_or(0.0);
             // `if (time == 0) continue;`: a line never timed.
             let unset = time <= 0.0;
-            if unset || realtime - time > CON_NOTIFY_TIME {
+            if unset || realtime - time > f64::from(notifytime) {
                 continue;
             }
             chars(&mut out, self.line(i), v);
@@ -467,6 +536,53 @@ impl Console {
         if input == InputLine::Shown {
             self.draw_input(&mut out, lines, realtime);
         }
+        out
+    }
+
+    /// QuakeWorld's download bar under the console `lines` pixels high, "`if
+    /// (cls.download)`" (QW-24.5): the file's name after its last `/`, at most a third of the
+    /// line with `...` after it, `: `, a bar of `\x80`, `\x81` with `\x83` at the percent's
+    /// place and `\x82`, then the percent, ` %02d%%`, 14 pixels above the bottom.
+    #[must_use]
+    pub fn download_bar(&self, lines: i32, name: &str, percent: i32) -> Vec<Placed> {
+        let text = name.rsplit('/').next().unwrap_or(name).as_bytes();
+        let width = i32::try_from(self.linewidth).unwrap_or(0);
+        let x = width.saturating_sub(
+            width
+                .saturating_mul(BAR_SHARE.0)
+                .checked_div(BAR_SHARE.1)
+                .unwrap_or(0),
+        );
+        let third = self.linewidth.checked_div(BAR_NAME_SHARE).unwrap_or(0);
+        let mut dlbar = Vec::new();
+        let length = if text.len() > third {
+            dlbar.extend_from_slice(text.get(..third).unwrap_or(text));
+            dlbar.extend_from_slice(b"...");
+            x.saturating_sub(i32::try_from(third).unwrap_or(0))
+                .saturating_sub(BAR_CLIPPED_ROOM)
+        } else {
+            dlbar.extend_from_slice(text);
+            x.saturating_sub(i32::try_from(text.len()).unwrap_or(0))
+                .saturating_sub(BAR_ROOM)
+        };
+        dlbar.extend_from_slice(b": ");
+        dlbar.push(BAR_LEFT);
+        // "where's the dot go?"
+        let dot = if percent == 0 {
+            0
+        } else {
+            length
+                .saturating_mul(percent)
+                .checked_div(BAR_PERCENT)
+                .unwrap_or(0)
+        };
+        for j in 0..length {
+            dlbar.push(if j == dot { BAR_DOT } else { BAR_MIDDLE });
+        }
+        dlbar.push(BAR_RIGHT);
+        dlbar.extend_from_slice(format!(" {percent:02}%").as_bytes());
+        let mut out = Vec::new();
+        chars(&mut out, &dlbar, lines.saturating_sub(BAR_ABOVE));
         out
     }
 
@@ -790,6 +906,15 @@ fn chars(out: &mut Vec<Placed>, line: &[u8], y: i32) {
 /// A count as a line number.
 fn i64_of(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// A double stored in a float, C's conversion to the nearest.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.13: the double sum stored in the float scr_con_current"
+)]
+const fn f64_to_f32(value: f64) -> f32 {
+    value as f32
 }
 
 /// A pixel count as a float, exactly for any screen.

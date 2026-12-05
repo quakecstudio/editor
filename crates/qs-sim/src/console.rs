@@ -11,6 +11,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Print, ED_PrintEdicts, ED_PrintEdict_f, ED_Count, PR_ValueString
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_exec.c, PR_Profile_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/common.c, COM_Path_f
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_screen.c, SCR_SizeUp_f, SCR_SizeDown_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cmd.c, Cmd_List_f, Cmd_AddCommand
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Protocol_f
 
@@ -18,7 +19,7 @@
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
 //! a client's console forwards to the server, the host's, and the debug prints.
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
 
@@ -28,7 +29,8 @@ use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
-use crate::settings::{CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
+use crate::settings::{QUAKEWORLD_SERVER_SETTINGS, registered_settings};
+use crate::spawn::ParseRules;
 use crate::world::LocalConsole;
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, World, WorldError};
@@ -47,6 +49,8 @@ pub(crate) enum ConsoleKind {
     /// A bot's, which has no screen: what it prints goes nowhere (BOT-1.8).
     Bot,
 }
+/// `SCR_SizeUp_f`'s and `SCR_SizeDown_f`'s step of `viewsize` (VIEW-6.5).
+const VIEWSIZE_STEP: f32 = 10.0;
 /// `MAX_ALIAS_NAME` (`WinQuake/cmd.c`).
 const MAX_ALIAS_NAME: usize = 32;
 
@@ -58,7 +62,7 @@ const FORWARDED: [&str; 11] = [
 
 /// Every command [`World::execute_console`] runs, its own and the forwarded ones, in name
 /// order, for completion (CON-4.3).
-const COMMANDS: [&str; 41] = [
+const COMMANDS: [&str; 43] = [
     "addbot",
     "alias",
     "begin",
@@ -93,6 +97,8 @@ const COMMANDS: [&str; 41] = [
     "save",
     "say",
     "say_team",
+    "sizedown",
+    "sizeup",
     "spawn",
     "status",
     "stuffcmds",
@@ -107,14 +113,64 @@ const fn add_one(count: usize) -> usize {
     count.saturating_add(1)
 }
 
-/// Every command's name, the server's and the client's (CON-6.1), in `strcmp` order, as
-/// QuakeSpasm's `Cmd_AddCommand` keeps its list.
-fn command_names() -> Vec<String> {
+/// A client command made from the words it was given.
+type WordCommand = fn(Vec<Vec<u8>>) -> ClientCommand;
+
+/// QuakeWorld's client commands that take their words: `allskins` (QW-25.4), `download`
+/// (QW-24.5) and `rerecord` (QW-26.4).
+const QUAKEWORLD_WORD_COMMANDS: [(&str, WordCommand); 3] = [
+    ("allskins", ClientCommand::AllSkins),
+    ("download", ClientCommand::Download),
+    ("rerecord", ClientCommand::ReRecord),
+];
+
+/// The commands QuakeWorld's console runs besides [`COMMANDS`]: the server's
+/// `SV_InitOperatorCommands` and `SV_InitLocal`'s IP filters (QW-15.7, QW-20, QW-22, QW-23),
+/// and the client's `rcon` and `packet` (QW-21.14), `allskins` (QW-25.4), `download`
+/// (QW-24.5) and `rerecord` (QW-26.4).
+const QUAKEWORLD_COMMANDS: [&str; 22] = [
+    "addip",
+    "allskins",
+    "download",
+    "floodprot",
+    "floodprotmsg",
+    "fraglogfile",
+    "gamedir",
+    "heartbeat",
+    "listip",
+    "localinfo",
+    "logfile",
+    "packet",
+    "rcon",
+    "removeip",
+    "rerecord",
+    "serverinfo",
+    "setmaster",
+    "snap",
+    "snapall",
+    "sv_gamedir",
+    "user",
+    "writeip",
+];
+
+/// Every command's name `game`'s console runs, the server's and the client's (CON-6.1), in
+/// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
+fn command_names(game: Game) -> Vec<String> {
+    let quake_world: &[&str] = match game {
+        Game::Quake => &[],
+        Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
+    };
+    let client_world = match game {
+        Game::Quake => &[][..],
+        Game::QuakeWorld => &ClientCommand::QUAKEWORLD[..],
+    };
     let mut names: Vec<String> = COMMANDS
         .iter()
         .chain(ClientCommand::ALL.iter().map(|(name, _)| name))
+        .chain(client_world.iter().map(|(name, _)| name))
         .chain(&KEY_COMMANDS)
         .chain(&DEMO_COMMANDS)
+        .chain(quake_world)
         .map(|name| (*name).to_owned())
         .collect();
     for (button, _) in Button::ALL {
@@ -122,6 +178,7 @@ fn command_names() -> Vec<String> {
         names.push(format!("-{button}"));
     }
     names.sort_unstable();
+    names.dedup();
     names
 }
 
@@ -145,17 +202,20 @@ impl ConsoleName {
     /// `Host_Changelevel_f`).
     pub const LEVEL_COMMANDS: [&'static str; 2] = ["map", "changelevel"];
 
-    /// Every command in name order, then every setting in name order: the order Tab
-    /// completes in (CON-4.3).
+    /// Every command `game`'s console runs in name order, then every setting its host
+    /// registers in name order: the order Tab completes in (CON-4.3). QuakeWorld's settings
+    /// are its server's, the client's, its own client's and its userinfo's (QW-15.9).
     #[must_use]
-    pub fn all() -> Vec<Self> {
-        let mut settings: Vec<(&'static str, &'static str)> = SERVER_SETTINGS
-            .iter()
-            .chain(&CLIENT_SETTINGS)
-            .copied()
-            .collect();
+    pub fn of(game: Game) -> Vec<Self> {
+        let userinfo: &[(&str, &str)] = match game {
+            Game::Quake => &[],
+            Game::QuakeWorld => &USERINFO_SETTINGS,
+        };
+        let mut settings: Vec<(&'static str, &'static str)> =
+            registered_settings(game).chain(userinfo).copied().collect();
         settings.sort_unstable();
-        command_names()
+        settings.dedup_by_key(|(name, _)| *name);
+        command_names(game)
             .into_iter()
             .map(Self::Command)
             .chain(
@@ -176,8 +236,9 @@ impl ConsoleName {
     }
 }
 
-/// The client's commands of `keys.c` and `cl_input.c` that take words (INPUT-1.2, INPUT-2.1).
-const KEY_COMMANDS: [&str; 4] = ["bind", "unbind", "unbindall", "impulse"];
+/// The client's commands that take words: `keys.c`'s and `cl_input.c`'s (INPUT-1.2, INPUT-2.1), and
+/// `view.c`'s `v_cshift` (VIEW-4.9).
+const KEY_COMMANDS: [&str; 5] = ["bind", "unbind", "unbindall", "impulse", "v_cshift"];
 
 /// The client's commands of `cl_demo.c`, and the demo loop's of `host_cmd.c` (CLIENT-10).
 const DEMO_COMMANDS: [&str; 7] = [
@@ -221,6 +282,7 @@ impl Words {
             "startdemos" => Some(ClientCommand::StartDemos(self.argv.clone())),
             "demos" => Some(ClientCommand::DemoLoop),
             "stopdemo" => Some(ClientCommand::StopPlayback),
+            "v_cshift" => Some(ClientCommand::ColorShift(self.argv.clone())),
             "impulse" => {
                 let n = self.argv.get(1).map_or(0, |word| atoi(word));
                 Some(ClientCommand::Impulse(n.to_le_bytes()[0]))
@@ -248,7 +310,7 @@ enum Forward {
 }
 
 /// What a line of the buffer leaves the rest of the buffer to do.
-enum Flow {
+pub(crate) enum Flow {
     /// Go on with the next line.
     Next,
     /// `wait`: the rest waits for the next frame (PHYS-13.2).
@@ -302,7 +364,7 @@ impl World {
         if partial.is_empty() {
             return None;
         }
-        ConsoleName::all()
+        ConsoleName::of(self.game())
             .into_iter()
             .find(|name| name.name().starts_with(partial))
             .map(|name| name.name().to_owned())
@@ -483,7 +545,7 @@ impl World {
             .get(1)
             .map(|w| String::from_utf8_lossy(w).into_owned());
         let mut count = 0_usize;
-        for name in command_names() {
+        for name in command_names(self.game()) {
             if partial
                 .as_ref()
                 .is_some_and(|p| !name.starts_with(p.as_str()))
@@ -502,7 +564,17 @@ impl World {
     /// `Con_Printf`.
     pub(crate) fn print(&mut self, text: impl AsRef<[u8]>) {
         match self.console_kind {
-            ConsoleKind::Host | ConsoleKind::Client => {
+            ConsoleKind::Host => {
+                // QW-21.3: an `rcon`'s prints go back to the address it came from.
+                if self.builtins.quakeworld.print_to_packet(text.as_ref()) {
+                    return;
+                }
+                self.builtins.console_out.extend_from_slice(text.as_ref());
+                // QW-20.5: the server's `Con_Printf` echoed to `qconsole.log` while it is open.
+                let qw = &self.builtins.quakeworld;
+                qw.log.echo(&qw.files, text.as_ref());
+            }
+            ConsoleKind::Client => {
                 self.builtins.console_out.extend_from_slice(text.as_ref());
             }
             // BOT-1.8: only what the console itself prints; the server's prints are kept.
@@ -512,8 +584,8 @@ impl World {
 
     /// `Cmd_ExecuteString (text, src_command)` (PHYS-13.1): the first word, ASCII
     /// case-insensitively, a command, else an alias, else a setting, else unknown.
-    fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
-        let words = tokenize(line);
+    pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
+        let words = tokenize(line, ParseRules::of(self.game()));
         let Some(first) = words.argv.first().cloned() else {
             return Flow::Next;
         };
@@ -529,6 +601,15 @@ impl World {
         // `Cmd_AddCommand ("serverinfo", NULL);`.
         if self.game() == qc_progs::Game::QuakeWorld {
             match self.console_kind {
+                // QW-22.1: `SV_Map_f`, which keeps the clients over the level change.
+                ConsoleKind::Host if name == "map" => return self.map_quake_world(progs, &words),
+                // QW-23.7: `SV_Quit_f`'s final message and shutdown, then `Sys_Quit`.
+                ConsoleKind::Host if name == "quit" => {
+                    if let Err(WorldError::Frame(error)) = self.quit_quake_world(progs) {
+                        self.print(format!("{}\n", error.message()));
+                    }
+                    return Flow::Host(HostCommand::Quit);
+                }
                 ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
                     Ok(true) => return Flow::Next,
                     Ok(false) => {}
@@ -546,6 +627,28 @@ impl World {
                 }
                 ConsoleKind::Client | ConsoleKind::Bot => {}
             }
+            // QW-21.14: the client's own out-of-band commands, from its address.
+            match name.as_str() {
+                "rcon" => {
+                    self.rcon_quakeworld(&words);
+                    return Flow::Next;
+                }
+                "packet" => {
+                    self.packet_quakeworld(&words);
+                    return Flow::Next;
+                }
+                _ => {}
+            }
+            // QW-24.5, QW-25.4, QW-26.4: the client's commands that take words.
+            let taking = QUAKEWORLD_WORD_COMMANDS.iter().find(|(n, _)| *n == name);
+            if let Some((_, command)) = taking {
+                self.client_commands.push(command(words.argv.clone()));
+                return Flow::Next;
+            }
+            if let Some((_, command)) = ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name) {
+                self.client_commands.push(command.clone());
+                return Flow::Next;
+            }
         }
         if let Some(command) = words.client_command(&name) {
             self.client_commands.push(command);
@@ -556,7 +659,7 @@ impl World {
             // name the server registers too, `password`, is the server's.
             setting
                 if self.game() == qc_progs::Game::QuakeWorld
-                    && USERINFO_SETTINGS.contains(&setting)
+                    && USERINFO_SETTINGS.iter().any(|(name, _)| *name == setting)
                     && !(self.console_kind == ConsoleKind::Host
                         && QUAKEWORLD_SERVER_SETTINGS
                             .iter()
@@ -574,7 +677,7 @@ impl World {
                 self.print("stuffcmds : execute command line parameters\n");
             }
             "stuffcmds" => {}
-            "cmd" => self.forward(&words, Forward::Args),
+            "cmd" => self.cmd(&words),
             "name" => self.name(&words),
             "color" if self.game() == qc_progs::Game::QuakeWorld => {
                 self.color_quake_world(self.console_client, &words);
@@ -629,6 +732,9 @@ impl World {
             "profile" => self.profile(progs),
             "path" => self.path(),
             "sv_protocol" => self.sv_protocol(&words),
+            // VIEW-6.5: `SCR_SizeUp_f` and `SCR_SizeDown_f`.
+            "sizeup" => self.size_view(progs, VIEWSIZE_STEP),
+            "sizedown" => self.size_view(progs, -VIEWSIZE_STEP),
             forwarded if FORWARDED.contains(&forwarded) => self.forward(&words, Forward::Named),
             _ => self.alias_or_setting(progs, &words, &first),
         }
@@ -716,8 +822,23 @@ impl World {
             self.print(format!("couldn't exec {file}\n"));
             return;
         };
-        self.print(format!("execing {file}\n"));
+        if self.warns() {
+            self.print(format!("execing {file}\n"));
+        }
         self.insert_text(&text);
+    }
+
+    /// Whether the console says what it runs and what it cannot: always in Quake; in
+    /// QuakeWorld "`cl_warncmd.value || developer.value`" (QW-15.11).
+    fn warns(&self) -> bool {
+        match self.game() {
+            qc_progs::Game::Quake => true,
+            qc_progs::Game::QuakeWorld => {
+                let cvars = &self.builtins.mock.engine().cvars;
+                let on = |name| cvars.value(name).is_some_and(|value| value != 0.0);
+                on("cl_warncmd") || on("developer")
+            }
+        }
     }
 
     /// `Cbuf_InsertText`: `text` before the rest of the buffer.
@@ -743,7 +864,9 @@ impl World {
         }
         let cvars = &self.builtins.mock.engine().cvars;
         let Some(text) = cvars.text(&name).map(str::to_owned) else {
-            self.print(format!("Unknown command \"{name}\"\n"));
+            if self.warns() {
+                self.print(format!("Unknown command \"{name}\"\n"));
+            }
             return;
         };
         match words.argv.get(1) {
@@ -763,6 +886,28 @@ impl World {
     fn forward(&mut self, words: &Words, form: Forward) {
         let args = (words.argv.len() > 1).then_some(words.args.as_slice());
         self.forward_args(words, form, args);
+    }
+
+    /// `cmd`, `Cmd_ForwardToServer_f` (PHYS-13.4): the arguments forwarded; for QuakeWorld,
+    /// once connected, a first argument `snap` in any case runs the client's own `snap`
+    /// instead, `Cbuf_InsertText ("snap\n");` (QW-18.1).
+    fn cmd(&mut self, words: &Words) {
+        let snap = words
+            .argv
+            .get(1)
+            .is_some_and(|word| word.eq_ignore_ascii_case(b"snap"));
+        if snap
+            && self.game() == qc_progs::Game::QuakeWorld
+            && self
+                .builtins
+                .messages
+                .clients
+                .is_active(self.console_client)
+        {
+            self.client_commands.push(ClientCommand::RemoteScreenshot);
+            return;
+        }
+        self.forward(words, Forward::Args);
     }
 
     /// [`World::forward`] with `args` as `Cmd_Args`, `None` for a command alone.
@@ -880,6 +1025,22 @@ impl World {
             .set("_cl_color", &format!("{player_colour}.000000"));
         if self.builtins.messages.clients.is_active(ClientId::FIRST) {
             self.forward(words, Forward::Named);
+        }
+    }
+
+    /// `SCR_SizeUp_f` and `SCR_SizeDown_f` (VIEW-6.5): "`Cvar_SetValue ("viewsize",
+    /// scr_viewsize.value+10);`", or `-10`, which the client bounds when it next builds its
+    /// view (VIEW-6.1).
+    fn size_view(&mut self, progs: &Progs<'_>, step: f32) {
+        let size = self
+            .builtins
+            .mock
+            .engine()
+            .cvars
+            .value("viewsize")
+            .unwrap_or(0.0);
+        if let Err(WorldError::Frame(error)) = self.set_setting(progs, "viewsize", size + step) {
+            self.print(format!("{}\n", error.message()));
         }
     }
 

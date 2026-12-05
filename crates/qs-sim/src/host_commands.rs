@@ -21,10 +21,28 @@ use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
 use crate::physics::MoveType;
 use crate::settings::Setting;
-use crate::spawn::{Parser, Token, c_atof};
+use crate::spawn::{ParseRules, Parser, Token, c_atof};
 
 /// `FL_GODMODE` (`WinQuake/server.h`), which `god` toggles (PHYS-11.3).
-const FL_GODMODE: i32 = 64;
+pub(crate) const FL_GODMODE: i32 = 64;
+/// Whether a toggled cheat is now on: `"<what> ON"` or `"<what> OFF"` (PHYS-11.3, QW-23.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Switched {
+    On,
+    Off,
+}
+
+impl Switched {
+    /// `"<what> ON\n"` or `"<what> OFF\n"`.
+    pub(crate) fn line(self, what: &str) -> Vec<u8> {
+        let state = match self {
+            Self::On => "ON",
+            Self::Off => "OFF",
+        };
+        format!("{what} {state}\n").into_bytes()
+    }
+}
+
 /// `IT_SHOTGUN` (`WinQuake/quakedef.h`), the item `give 2` gives; `give n` gives the item
 /// `n - 2` places up (PHYS-11.6).
 const IT_SHOTGUN: i32 = 1;
@@ -89,10 +107,10 @@ pub struct Words {
     pub args: Vec<u8>,
 }
 
-/// `Cmd_TokenizeString (text)`: the words of the text's first line, each read by `COM_Parse`;
-/// a `;` separates nothing.
+/// `Cmd_TokenizeString (text)`: the words of the text's first line, each read by the
+/// `COM_Parse` of `rules` (QW-15.12); a `;` separates nothing.
 #[must_use]
-pub fn tokenize(text: &[u8]) -> Words {
+pub fn tokenize(text: &[u8], rules: ParseRules) -> Words {
     let mut words = Words::default();
     let mut at = 0_usize;
     loop {
@@ -117,7 +135,7 @@ pub fn tokenize(text: &[u8]) -> Words {
                 .to_vec();
         }
         let rest = text.get(at..).unwrap_or_default();
-        let mut parser = Parser::new(rest);
+        let mut parser = Parser::new(rest, rules);
         let Token::Word(word) = parser.next_token() else {
             return words;
         };
@@ -199,18 +217,30 @@ impl SimCall<'_, '_, '_> {
         if !allowed {
             return Ok(None);
         }
-        let words = tokenize(text);
+        let words = tokenize(text, ParseRules::Quake);
         let Some(name) = words.argv.first().map(|w| w.to_ascii_lowercase()) else {
             return Ok(None);
         };
         // PHYS-11.2: in deathmatch, no client is privileged.
         let cheat = self.global("deathmatch").as_f32() == 0.0;
         match name.as_slice() {
-            b"god" if cheat => self.toggle_flag(ent, FL_GODMODE, "godmode"),
-            b"notarget" if cheat => self.toggle_flag(ent, BUILTIN_FL_NOTARGET, "notarget"),
-            b"noclip" if cheat => self.toggle_movetype(ent, MoveType::Noclip, "noclip"),
-            b"fly" if cheat => self.toggle_movetype(ent, MoveType::Fly, "flymode"),
-            b"give" if cheat => self.give(ent, &words),
+            b"god" if cheat => {
+                let state = self.toggle_flag(ent, FL_GODMODE);
+                self.client_printf(ent, &state.line("godmode"));
+            }
+            b"notarget" if cheat => {
+                let state = self.toggle_flag(ent, BUILTIN_FL_NOTARGET);
+                self.client_printf(ent, &state.line("notarget"));
+            }
+            b"noclip" if cheat => {
+                let state = self.toggle_movetype(ent, MoveType::Noclip);
+                self.client_printf(ent, &state.line("noclip"));
+            }
+            b"fly" if cheat => {
+                let state = self.toggle_movetype(ent, MoveType::Fly);
+                self.client_printf(ent, &state.line("flymode"));
+            }
+            b"give" if cheat => self.give(ent, &words.argv, 1),
             b"kill" => self.kill(ent)?,
             b"name" => self.name(ent, &words),
             b"color" => self.color(ent, &words),
@@ -249,33 +279,38 @@ impl SimCall<'_, '_, '_> {
         self.run(function)
     }
 
-    /// PHYS-11.3: `Host_God_f` and `Host_Notarget_f`: the flag toggled, then
-    /// `"<what> ON"` or `"<what> OFF"` printed to the client.
-    fn toggle_flag(&mut self, ent: usize, flag: i32, what: &str) {
+    /// PHYS-11.3, QW-23.4: `Host_God_f` and `Host_Notarget_f`, and QuakeWorld's
+    /// `SV_God_f`: the flag toggled; whether it is now set.
+    pub(crate) fn toggle_flag(&mut self, ent: usize, flag: i32) -> Switched {
         let flags = self.flags(ent) ^ flag;
         self.set_flags(ent, flags);
-        let state = if flags & flag == 0 { "OFF" } else { "ON" };
-        self.client_printf(ent, format!("{what} {state}\n").as_bytes());
+        if flags & flag == 0 {
+            Switched::Off
+        } else {
+            Switched::On
+        }
     }
 
-    /// PHYS-11.3: `Host_Noclip_f` and `Host_Fly_f`: `movetype` becomes `to`, or `MOVETYPE_WALK`
-    /// when it is already `to`, then `"<what> ON"` or `"<what> OFF"` printed to the client.
-    fn toggle_movetype(&mut self, ent: usize, to: MoveType, what: &str) {
+    /// PHYS-11.3, QW-23.4: `Host_Noclip_f` and `Host_Fly_f`, and QuakeWorld's
+    /// `SV_Noclip_f`: `movetype` becomes `to`, or `MOVETYPE_WALK` when it is already `to`;
+    /// whether it is now `to`.
+    pub(crate) fn toggle_movetype(&mut self, ent: usize, to: MoveType) -> Switched {
         let (next, state) = if self.movetype(ent) == to {
-            (MoveType::Walk, "OFF")
+            (MoveType::Walk, Switched::Off)
         } else {
-            (to, "ON")
+            (to, Switched::On)
         };
         self.set_float(ent, "movetype", next.to_float());
-        self.client_printf(ent, format!("{what} {state}\n").as_bytes());
+        state
     }
 
-    /// PHYS-11.6: `Host_Give_f`, the original game's: `give <n>` for a digit 2 to 9 adds the
-    /// weapon `IT_SHOTGUN << (n - 2)`, and `give s`, `n`, `r`, `h` and `c` set the shells,
-    /// nails, rockets, health or cells to `atoi` of the second word.
-    fn give(&mut self, ent: usize, words: &Words) {
-        let t = words.argv.get(1).cloned().unwrap_or_default();
-        let v = words.argv.get(2).map_or(0, |w| atoi(w));
+    /// PHYS-11.6, QW-23.4: `Host_Give_f`, the original game's, and QuakeWorld's `SV_Give_f`,
+    /// with the item the word `argv[item]` and the value `atoi` of the word after it: a digit
+    /// 2 to 9 adds the weapon `IT_SHOTGUN << (n - 2)`, and `s`, `n`, `r`, `h` and `c` set the
+    /// shells, nails, rockets, health or cells to the value.
+    pub(crate) fn give(&mut self, ent: usize, argv: &[Vec<u8>], item: usize) {
+        let t = argv.get(item).cloned().unwrap_or_default();
+        let v = argv.get(item.saturating_add(1)).map_or(0, |w| atoi(w));
         #[expect(
             clippy::cast_precision_loss,
             reason = "spec PHYS-11.6: id assigns the int to a float field"
@@ -653,7 +688,7 @@ impl Words {
         if self.argv.len() <= 2 {
             return None;
         }
-        let mut parser = Parser::new(&self.args);
+        let mut parser = Parser::new(&self.args, ParseRules::Quake);
         let _first = parser.next_token();
         let mut rest = self.args.get(parser.position()..).unwrap_or_default();
         if named == KickNamed::ByNumber {

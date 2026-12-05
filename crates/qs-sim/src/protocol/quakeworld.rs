@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/protocol.h, PROTOCOL_VERSION, svc_bad, svc_nop, svc_disconnect, svc_updatestat, svc_setview, svc_sound, svc_print, svc_stufftext, svc_setangle, svc_serverdata, svc_lightstyle, svc_updatefrags, svc_stopsound, svc_damage, svc_spawnstatic, svc_spawnbaseline, svc_temp_entity, svc_setpause, svc_centerprint, svc_killedmonster, svc_foundsecret, svc_spawnstaticsound, svc_intermission, svc_finale, svc_cdtrack, svc_sellscreen, svc_smallkick, svc_bigkick, svc_updateping, svc_updateentertime, svc_updatestatlong, svc_muzzleflash, svc_updateuserinfo, svc_download, svc_playerinfo, svc_nails, svc_chokecount, svc_modellist, svc_soundlist, svc_packetentities, svc_deltapacketentities, svc_maxspeed, svc_entgravity, svc_setinfo, svc_serverinfo, svc_updatepl, CM_ANGLE1, CM_ANGLE3, CM_FORWARD, CM_SIDE, CM_UP, CM_BUTTONS, CM_IMPULSE, CM_ANGLE2, clc_bad, clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_upload, PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3, PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD, PF_GIB, PF_NOGRAV, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_ANGLE2, U_FRAME, U_REMOVE, U_MOREBITS, U_ANGLE1, U_ANGLE3, U_MODEL, U_COLORMAP, U_SKIN, U_EFFECTS, U_SOLID, SND_VOLUME, SND_ATTENUATION, DEFAULT_SOUND_PACKET_VOLUME, DEFAULT_SOUND_PACKET_ATTENUATION, TE_SPIKE, TE_SUPERSPIKE, TE_GUNSHOT, TE_EXPLOSION, TE_TAREXPLOSION, TE_LIGHTNING1, TE_LIGHTNING2, TE_WIZSPIKE, TE_KNIGHTSPIKE, TE_LIGHTNING3, TE_LAVASPLASH, TE_TELEPORT, TE_BLOOD, TE_LIGHTNINGBLOOD, UPDATE_BACKUP, UPDATE_MASK, MAX_PACKET_ENTITIES, MAX_CLIENTS
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/protocol.h, PROTOCOL_VERSION, svc_bad, svc_nop, svc_disconnect, svc_updatestat, svc_setview, svc_sound, svc_print, svc_stufftext, svc_setangle, svc_serverdata, svc_lightstyle, svc_updatefrags, svc_stopsound, svc_damage, svc_spawnstatic, svc_spawnbaseline, svc_temp_entity, svc_setpause, svc_centerprint, svc_killedmonster, svc_foundsecret, svc_spawnstaticsound, svc_intermission, svc_finale, svc_cdtrack, svc_sellscreen, svc_smallkick, svc_bigkick, svc_updateping, svc_updateentertime, svc_updatestatlong, svc_muzzleflash, svc_updateuserinfo, svc_download, svc_playerinfo, svc_nails, svc_chokecount, svc_modellist, svc_soundlist, svc_packetentities, svc_deltapacketentities, svc_maxspeed, svc_entgravity, svc_setinfo, svc_serverinfo, svc_updatepl, CM_ANGLE1, CM_ANGLE3, CM_FORWARD, CM_SIDE, CM_UP, CM_BUTTONS, CM_IMPULSE, CM_ANGLE2, clc_bad, clc_nop, clc_move, clc_stringcmd, clc_delta, clc_tmove, clc_upload, PF_MSEC, PF_COMMAND, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3, PF_MODEL, PF_SKINNUM, PF_EFFECTS, PF_WEAPONFRAME, PF_DEAD, PF_GIB, PF_NOGRAV, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_ANGLE2, U_FRAME, U_REMOVE, U_MOREBITS, U_ANGLE1, U_ANGLE3, U_MODEL, U_COLORMAP, U_SKIN, U_EFFECTS, U_SOLID, SND_VOLUME, SND_ATTENUATION, DEFAULT_SOUND_PACKET_VOLUME, DEFAULT_SOUND_PACKET_ATTENUATION, TE_SPIKE, TE_SUPERSPIKE, TE_GUNSHOT, TE_EXPLOSION, TE_TAREXPLOSION, TE_LIGHTNING1, TE_LIGHTNING2, TE_WIZSPIKE, TE_KNIGHTSPIKE, TE_LIGHTNING3, TE_LAVASPLASH, TE_TELEPORT, TE_BLOOD, TE_LIGHTNINGBLOOD, UPDATE_BACKUP, UPDATE_MASK, MAX_PACKET_ENTITIES, MAX_CLIENTS, S2C_CHALLENGE, S2C_CONNECTION, A2A_PING, A2A_ACK, A2A_NACK, A2C_PRINT, A2C_CLIENT_COMMAND
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/bothdefs.h, MAX_MSGLEN, STAT_HEALTH, STAT_WEAPON, STAT_AMMO, STAT_ARMOR, STAT_SHELLS, STAT_NAILS, STAT_ROCKETS, STAT_CELLS, STAT_ACTIVEWEAPON, STAT_TOTALSECRETS, STAT_TOTALMONSTERS, STAT_SECRETS, STAT_MONSTERS, STAT_ITEMS, MAX_CL_STATS
 
 //! QuakeWorld's protocol 28 (`docs/spec/quakeworld.md`, QW-12.8): the numbers of the messages
@@ -11,6 +11,17 @@
 
 /// `PROTOCOL_VERSION`.
 pub const PROTOCOL_VERSION: i32 = 28;
+
+/// The first word of an out-of-band packet, `-1`, the sequence no link has (QW-21.2).
+pub const OUT_OF_BAND: [u8; 4] = [0xff; 4];
+/// The out-of-band messages (QW-21), each the byte after the header.
+pub const S2C_CHALLENGE: u8 = b'c';
+pub const S2C_CONNECTION: u8 = b'j';
+pub const A2A_PING: u8 = b'k';
+pub const A2A_ACK: u8 = b'l';
+pub const A2A_NACK: u8 = b'm';
+pub const A2C_PRINT: u8 = b'n';
+pub const A2C_CLIENT_COMMAND: u8 = b'B';
 
 /// The server's messages, `svc_*`.
 pub const SVC_BAD: u8 = 0;

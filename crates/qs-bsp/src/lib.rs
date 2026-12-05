@@ -24,6 +24,7 @@ pub mod bspx;
 pub mod ent;
 pub mod lit;
 mod md4;
+pub mod vis_file;
 pub mod wads;
 pub mod write;
 
@@ -31,6 +32,8 @@ pub mod write;
 mod fitz_tests;
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod quake64_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -43,9 +46,10 @@ use qs_bytes::read_array;
 pub use bspx::Bspx;
 pub use ent::{BSP_ENT_EXTENSION, ent_file_names};
 pub use lit::{
-    BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, FoundLit, Lit, LitChoice, LitError,
-    PathId, mod_load_lighting,
+    BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, FoundLit, Lit, LitChoice,
+    LitError, PathId, mod_load_lighting,
 };
+pub use vis_file::{ExternalVis, VIS_EXTENSION, VISPATCH_HEADER_LEN, VisFile, VisMiss, VisRead};
 
 /// The version of a BSP29 file, id's `BSPVERSION` (BSP-1.2).
 pub const BSP_VERSION: i32 = 29;
@@ -65,6 +69,24 @@ pub const BSP_VALVE_SAMPLE_BYTES: usize = 3;
 pub const BSP_VALVE_COLOR_BYTES: usize = 3;
 /// The version of a Half-Life BSP, QuakeSpasm's `BSPVERSION_VALVE` (BSP-22.1).
 pub const BSP_VALVE_VERSION: i32 = 30;
+/// The version of a Quake 64 BSP, QuakeSpasm's `BSPVERSION_QUAKE64`,
+/// `(('Q' << 24) | ('6' << 16) | ('4' << 8) | ' ')` read little-endian (BSP-25.1).
+pub const BSP_QUAKE64_VERSION: i32 = i32::from_le_bytes(*b" 46Q");
+/// The bytes of one light sample of a Quake 64 BSP, its red, green and blue packed in 16 bits
+/// (BSP-25.5).
+pub const BSP_QUAKE64_SAMPLE_BYTES: usize = 2;
+/// Bytes in a Quake 64 texture's header, QuakeSpasm's `miptex64_t`: [`BSP_MIPTEX_HEADER_SIZE`]
+/// and the `shift` before the offsets (BSP-25.2).
+pub const BSP_QUAKE64_MIPTEX_HEADER_SIZE: usize = 44;
+/// Where a Quake 64 texture's `shift` lies in its header, where `miptex_t` has `offsets[0]`
+/// (BSP-25.2).
+const QUAKE64_SHIFT_AT: usize = 24;
+
+/// The bits a texture's width and height must leave clear to be "16 aligned": `(mt->width & 15)`
+/// (BSP-4.4, BSP-20.4).
+const TEXTURE_ALIGN_MASK: u32 = 15;
+/// The bytes of one colour of QuakeSpasm's `lightdata`: red, green and blue (BSP-25.5).
+pub const BSP_LIGHTDATA_BYTES: usize = 3;
 
 /// The number of lumps, id's `HEADER_LUMPS` (BSP-1.1).
 pub const BSP_HEADER_LUMPS: usize = 15;
@@ -396,15 +418,89 @@ pub enum BspVersion {
     /// Version 30, Half-Life's: BSP29's layout, textures with their own palettes and RGB
     /// lighting (BSP-22); only [`BspLoader::FitzQuake`] reads it.
     Valve,
+    /// `Q64 `, Quake 64's: BSP29's layout, textures with a `shift`, and RGB lighting packed in
+    /// 16 bits (BSP-25); only [`BspLoader::FitzQuake`] reads it.
+    Quake64,
 }
 
 impl BspVersion {
-    /// The bytes of one light sample: 1, or 3 for a Half-Life BSP's RGB (BSP-22.3).
+    /// The bytes of one light sample: 1, 3 for a Half-Life BSP's RGB (BSP-22.3), or 2 for
+    /// Quake 64's packed RGB (BSP-25.5).
     #[must_use]
     pub const fn sample_bytes(self) -> usize {
         match self {
             Self::Bsp29 | Self::Bsp2Psb | Self::Bsp2 => 1,
             Self::Valve => BSP_VALVE_SAMPLE_BYTES,
+            Self::Quake64 => BSP_QUAKE64_SAMPLE_BYTES,
+        }
+    }
+
+    /// QuakeSpasm's `loadmodel->lightdata` for a lighting lump `lighting` with no `.lit`
+    /// used: each byte a grey triple, "`// LordHavoc: no .lit found, expand the white lighting
+    /// data to color`" (BSP-18.5); a Half-Life BSP's bytes as they are (BSP-22.3); and each
+    /// 16-bit Quake 64 sample unpacked, an odd last byte left out (BSP-25.5).
+    #[must_use]
+    pub fn lightdata(self, lighting: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Bsp29 | Self::Bsp2Psb | Self::Bsp2 => lighting
+                .iter()
+                .flat_map(|&value| [value; BSP_LIGHTDATA_BYTES])
+                .collect(),
+            Self::Valve => lighting.to_vec(),
+            Self::Quake64 => lighting
+                .as_chunks::<BSP_QUAKE64_SAMPLE_BYTES>()
+                .0
+                .iter()
+                .flat_map(|&[b0, b1]| quake64_rgb(b0, b1))
+                .collect(),
+        }
+    }
+
+    /// QuakeSpasm's `lofs` as `Mod_LoadFaces` keeps a face's `lightofs`: halved in a Quake 64
+    /// BSP, `lofs /= 2;` with C's division toward zero, so -1 becomes 0, before -1 is taken for
+    /// no samples (BSP-25.6); else as stored.
+    #[must_use]
+    pub const fn lofs(self, lightofs: i32) -> i32 {
+        match self {
+            Self::Bsp29 | Self::Bsp2Psb | Self::Bsp2 | Self::Valve => lightofs,
+            Self::Quake64 => match lightofs.checked_div(2) {
+                Some(half) => half,
+                None => lightofs,
+            },
+        }
+    }
+
+    /// Where a face whose stored `lightofs` is `lightofs` has its first sample in the lighting
+    /// lump, in bytes: `None` for no samples (BSP-10.1, BSP-25.6); `lofs` sample bytes in.
+    #[must_use]
+    pub fn lump_start(self, lightofs: i32) -> Option<usize> {
+        let lofs = self.lofs(lightofs);
+        if lofs == -1 {
+            return None;
+        }
+        let lofs = usize::try_from(lofs).ok()?;
+        match self {
+            // BSP-22.3: a byte offset already.
+            Self::Bsp29 | Self::Bsp2Psb | Self::Bsp2 | Self::Valve => Some(lofs),
+            Self::Quake64 => lofs.checked_mul(BSP_QUAKE64_SAMPLE_BYTES),
+        }
+    }
+
+    /// Where a face's first sample is in QuakeSpasm's `lightdata`, [`Bsp::light_data`]:
+    /// `loadmodel->lightdata + (lofs * 3)`, or `+ lofs` in a Half-Life BSP (BSP-22.3,
+    /// BSP-25.6); `None` for no samples.
+    #[must_use]
+    pub fn lightdata_start(self, lightofs: i32) -> Option<usize> {
+        let lofs = self.lofs(lightofs);
+        if lofs == -1 {
+            return None;
+        }
+        let lofs = usize::try_from(lofs).ok()?;
+        match self {
+            Self::Valve => Some(lofs),
+            Self::Bsp29 | Self::Bsp2Psb | Self::Bsp2 | Self::Quake64 => {
+                lofs.checked_mul(BSP_LIGHTDATA_BYTES)
+            }
         }
     }
 }
@@ -425,7 +521,7 @@ const LUXEL_TEXELS: f32 = 16.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[expect(
     clippy::enum_variant_names,
-    reason = "spec BSP-20.21: each variant is the engine's own name"
+    reason = "spec BSP-20.23: each variant is the engine's own name"
 )]
 pub enum BspLoader {
     /// WinQuake's `WinQuake/model.c`: an extent over 256 fails (BSP-9.4), and no face has
@@ -749,19 +845,39 @@ pub struct Texture<'a> {
     pub palette: Option<&'a [u8]>,
     /// Its animation, for a `+` texture in a cycle (BSP-4.8 to BSP-4.10).
     pub animation: Option<Animation>,
+    /// A Quake 64 texture's `shift`, which divides its texture coordinates (BSP-25.2); 0 for
+    /// every other version's and for one a WAD gives.
+    pub shift: u32,
+    /// Which mip levels [`Texture::pixels`] holds.
+    pub levels: MipLevels,
+}
+
+/// The mip levels a loader keeps of a texture (BSP-4.5, BSP-20.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MipLevels {
+    /// id's four, each at its offset.
+    Four,
+    /// The FitzQuake lineage's level 0, the pixels from the start whatever the offsets say.
+    First,
 }
 
 impl Texture<'_> {
-    /// Mip level `level`'s pixels, `(width >> level) * (height >> level)` bytes at
-    /// `offsets[level]`, when they lie in [`Texture::pixels`]. A texture the FitzQuake lineage
-    /// read has only level 0 (BSP-20.5); an external one's (offset 0) starts its pixels, which
-    /// QuakeSpasm reads from right after the header when no WAD has it (BSP-22.5).
+    /// Mip level `level`'s pixels, `(width >> level) * (height >> level)` bytes, when they lie
+    /// in [`Texture::pixels`]: at `offsets[level]` for id's loaders; a texture the FitzQuake
+    /// lineage read has only level 0, its pixels from the start, as QuakeSpasm reads no offset
+    /// but to see whether the first is 0 (BSP-20.5, BSP-22.5).
     #[must_use]
     pub fn mip(&self, level: usize) -> Option<&[u8]> {
-        let offset = usize::try_from(*self.offsets.get(level)?).ok()?;
-        let start = match (level, offset) {
-            (0, 0) => 0,
-            _ => offset.checked_sub(BSP_MIPTEX_HEADER_SIZE)?,
+        let start = match self.levels {
+            MipLevels::Four => {
+                let offset = usize::try_from(*self.offsets.get(level)?).ok()?;
+                match (level, offset) {
+                    (0, 0) => 0,
+                    _ => offset.checked_sub(BSP_MIPTEX_HEADER_SIZE)?,
+                }
+            }
+            MipLevels::First if level == 0 => 0,
+            MipLevels::First => return None,
         };
         let size = mip_size(self.width, self.height, level)?;
         self.pixels.get(start..start.checked_add(size)?)
@@ -1053,6 +1169,7 @@ impl<'a> Bsp<'a> {
             BSP_2PSB_VERSION => BspVersion::Bsp2Psb,
             BSP_BSP2_VERSION => BspVersion::Bsp2,
             BSP_VALVE_VERSION if loader.fitz() => BspVersion::Valve,
+            BSP_QUAKE64_VERSION if loader.fitz() => BspVersion::Quake64,
             version => return Err(BspError::WrongVersion { version }),
         };
         let mut lumps = [Lump::default(); BSP_HEADER_LUMPS];
@@ -1109,12 +1226,39 @@ impl<'a> Bsp<'a> {
         bsp.mod_load_faces(&reader, loader)?;
         bsp.mod_load_marksurfaces(&reader)?;
         bsp.visibility = reader.lump(LumpId::Visibility);
-        bsp.mod_load_leafs(&reader, loader)?;
+        bsp.mod_load_leafs(&reader, reader.lump(LumpId::Leafs), loader)?;
         bsp.mod_load_nodes(&reader, loader)?;
         bsp.mod_load_clipnodes(&reader, loader)?;
         bsp.entity_lump = reader.lump(LumpId::Entities);
         bsp.mod_load_submodels(&reader)?;
         Ok(bsp)
+    }
+
+    /// The map with `vis`'s visibility and leaves in place of its own, as QuakeSpasm's
+    /// `Mod_LoadBrushModel` takes an external `.vis` file's: the leaves read as
+    /// `Mod_ProcessLeafs_S` reads them, then the nodes again, which name them. `loader` is the
+    /// one the map was read with.
+    ///
+    /// # Errors
+    ///
+    /// As [`Bsp::read`] for the leaves and the nodes: `Mod_ProcessLeafs_S`'s `Sys_Error` for a
+    /// leaf lump of the wrong size and `Host_Error` for too many leaves.
+    ///
+    /// Implements BSP-26.5.
+    pub fn with_external_vis(
+        mut self,
+        vis: ExternalVis<'a>,
+        loader: BspLoader,
+    ) -> Result<Self, BspError> {
+        let reader = Reader {
+            bytes: self.bytes,
+            lumps: self.lumps,
+            version: self.version,
+        };
+        self.visibility = vis.visibility;
+        self.mod_load_leafs(&reader, vis.leafs, loader)?;
+        self.mod_load_nodes(&reader, loader)?;
+        Ok(self)
     }
 
     /// id's `Mod_LoadVertexes` (BSP-5.1).
@@ -1183,10 +1327,11 @@ impl<'a> Bsp<'a> {
                 loader,
                 version: reader.version,
                 wads,
+                tail: reader.lump_to_end(LumpId::Textures),
             };
             textures.push(load_texture(lump, offset, index, source)?);
         }
-        sequence_animations(&mut textures)?;
+        sequence_animations(&mut textures, reader.version)?;
         self.textures = textures;
         Ok(())
     }
@@ -1342,7 +1487,9 @@ impl<'a> Bsp<'a> {
                 .and_then(Option::as_ref)
                 .map_or_default(|texture| texture.name.as_slice());
             if loader.fitz() {
-                face.flags |= fitz_face_flags(name, info.map_or(0, |info| info.flags), lightofs);
+                // BSP-25.6: the flags see Quake 64's halved `lofs`.
+                let lofs = self.version.lofs(lightofs);
+                face.flags |= fitz_face_flags(name, info.map_or(0, |info| info.flags), lofs);
             } else if name.starts_with(b"sky") {
                 face.flags |= SURF_DRAWSKY | SURF_DRAWTILED;
             } else if name.starts_with(b"*") {
@@ -1425,14 +1572,17 @@ impl<'a> Bsp<'a> {
 
     /// Checks that a face's light samples lie in the lighting lump (BSP-10.2).
     fn check_light(&self, face: &Face, element: usize) -> Result<(), BspError> {
-        if face.lightofs == -1 {
+        if self.version.lofs(face.lightofs) == -1 {
             return Ok(());
         }
         let bad = BspError::BadIndex {
             lump: LumpId::Faces,
             element,
         };
-        let start = usize::try_from(face.lightofs).map_err(|_| bad.clone())?;
+        let start = self
+            .version
+            .lump_start(face.lightofs)
+            .ok_or_else(|| bad.clone())?;
         let [width, height] = face.lightmap_size;
         let size = width
             .checked_mul(height)
@@ -1451,16 +1601,28 @@ impl<'a> Bsp<'a> {
     /// The light samples of `face`: `smax * tmax` for each style, or `None` when it has
     /// none (BSP-9.6, BSP-9.7, BSP-10.1); empty for a face with a negative stored extent
     /// (BSP-9.16). In a Half-Life BSP each sample is three bytes, red, green and blue, and
-    /// `lightofs` counts bytes (BSP-22.3).
+    /// `lightofs` counts bytes (BSP-22.3); in a Quake 64 BSP two, from twice the halved
+    /// `lightofs` (BSP-25.6).
     #[must_use]
     pub fn face_samples(&self, face: &Face) -> Option<&'a [u8]> {
-        let start = usize::try_from(face.lightofs).ok()?;
+        let start = self.version.lump_start(face.lightofs)?;
         let [width, height] = face.lightmap_size;
         let size = width
             .checked_mul(height)?
             .checked_mul(face.style_count())?
             .checked_mul(self.version.sample_bytes())?;
         self.lighting.get(start..start.checked_add(size)?)
+    }
+
+    /// QuakeSpasm's `loadmodel->lightdata`: the `.lit`'s samples when one is used (BSP-18.8),
+    /// else [`BspVersion::lightdata`] of the lighting lump; a face's samples start at
+    /// [`BspVersion::lightdata_start`].
+    #[must_use]
+    pub fn light_data(&self, lit: Option<&Lit<'_>>) -> Vec<u8> {
+        lit.map_or_else(
+            || self.version.lightdata(self.lighting),
+            |lit| lit.rgb.to_vec(),
+        )
     }
 
     /// id's `Mod_LoadMarksurfaces` (BSP-13, BSP-17.3).
@@ -1490,13 +1652,19 @@ impl<'a> Bsp<'a> {
 
     /// id's `Mod_LoadLeafs` (BSP-12, BSP-17.4), GLQuake's flag on the faces of a leaf that is
     /// not empty (BSP-12.6), and the FitzQuake lineage's limit on leaves (BSP-20.13).
-    fn mod_load_leafs(&mut self, reader: &Reader<'a>, loader: BspLoader) -> Result<(), BspError> {
+    /// `lump` is the leaf lump: the BSP's, or an external `.vis` file's (BSP-26.5).
+    fn mod_load_leafs(
+        &mut self,
+        reader: &Reader<'a>,
+        lump: &[u8],
+        loader: BspLoader,
+    ) -> Result<(), BspError> {
         let size = match reader.version {
-            BspVersion::Bsp29 | BspVersion::Valve => BSP_LEAF_SIZE,
+            BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => BSP_LEAF_SIZE,
             BspVersion::Bsp2Psb => BSP_2PSB_LEAF_SIZE,
             BspVersion::Bsp2 => BSP_BSP2_LEAF_SIZE,
         };
-        let chunks = reader.elements(LumpId::Leafs, size)?;
+        let chunks = Reader::chunks(lump, LumpId::Leafs, size)?;
         let count = chunks.len();
         if loader.fitz() && !reader.bsp2() && count > BSP_FITZ_MAX_LEAFS {
             return Err(BspError::TooManyLeafs { count });
@@ -1504,9 +1672,10 @@ impl<'a> Bsp<'a> {
         let mut leafs = Vec::with_capacity(count);
         for (element, chunk) in chunks.enumerate() {
             let (mins, maxs, marks_at) = match reader.version {
-                BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Bsp2Psb => {
-                    (short3_at(chunk, 8), short3_at(chunk, 14), 20)
-                }
+                BspVersion::Bsp29
+                | BspVersion::Valve
+                | BspVersion::Quake64
+                | BspVersion::Bsp2Psb => (short3_at(chunk, 8), short3_at(chunk, 14), 20),
                 BspVersion::Bsp2 => (vec3_at(chunk, 8), vec3_at(chunk, 20), 32),
             };
             let (first, count, ambient_at) = if reader.bsp2() {
@@ -1593,7 +1762,7 @@ impl<'a> Bsp<'a> {
     /// (BSP-12.7, BSP-20.19).
     fn mod_load_nodes(&mut self, reader: &Reader<'a>, loader: BspLoader) -> Result<(), BspError> {
         let size = match reader.version {
-            BspVersion::Bsp29 | BspVersion::Valve => BSP_NODE_SIZE,
+            BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => BSP_NODE_SIZE,
             BspVersion::Bsp2Psb => BSP_2PSB_NODE_SIZE,
             BspVersion::Bsp2 => BSP_BSP2_NODE_SIZE,
         };
@@ -1602,7 +1771,7 @@ impl<'a> Bsp<'a> {
         let mut nodes = Vec::with_capacity(count);
         for (element, chunk) in chunks.enumerate() {
             let (children, mins, maxs, faces_at) = match reader.version {
-                BspVersion::Bsp29 | BspVersion::Valve => (
+                BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => (
                     [i32::from(i16_at(chunk, 4)), i32::from(i16_at(chunk, 6))],
                     short3_at(chunk, 8),
                     short3_at(chunk, 14),
@@ -1956,7 +2125,7 @@ fn child_ok(child: i32, nodes: usize, leaves: Option<usize>) -> bool {
 /// (BSP-20.15, BSP-20.16).
 fn fitz_node_child(child: i32, version: BspVersion, nodes: usize, leaves: usize) -> i32 {
     let leaf = match version {
-        BspVersion::Bsp29 | BspVersion::Valve => {
+        BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => {
             // `p = (unsigned short)LittleShort(in->children[j])`, then `p = 65535 - p`.
             let stored = u16::from_le_bytes(low_16(child).to_le_bytes());
             if usize::from(stored) < nodes {
@@ -2069,6 +2238,16 @@ impl<'a> Reader<'a> {
             .unwrap_or_default()
     }
 
+    /// The file from the lump's start to its end, for a read QuakeSpasm lets run past the
+    /// lump (BSP-25.2).
+    fn lump_to_end(&self, id: LumpId) -> &'a [u8] {
+        let lump = self.lumps.get(id.index()).copied().unwrap_or_default();
+        usize::try_from(lump.fileofs)
+            .ok()
+            .and_then(|start| self.bytes.get(start..))
+            .unwrap_or_default()
+    }
+
     /// The lump's elements of `size` bytes, failing on a length that is not a multiple
     /// (BSP-1.4).
     fn elements(
@@ -2076,7 +2255,15 @@ impl<'a> Reader<'a> {
         id: LumpId,
         size: usize,
     ) -> Result<core::slice::ChunksExact<'a, u8>, BspError> {
-        let lump = self.lump(id);
+        Self::chunks(self.lump(id), id, size)
+    }
+
+    /// The elements of `size` bytes `lump`, the lump `id` or one in its place, holds.
+    fn chunks(
+        lump: &[u8],
+        id: LumpId,
+        size: usize,
+    ) -> Result<core::slice::ChunksExact<'_, u8>, BspError> {
         if size == 0 || lump.len().checked_rem(size) != Some(0) {
             return Err(BspError::FunnyLumpSize { lump: id });
         }
@@ -2085,7 +2272,7 @@ impl<'a> Reader<'a> {
 
     const fn bsp2(&self) -> bool {
         match self.version {
-            BspVersion::Bsp29 | BspVersion::Valve => false,
+            BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => false,
             BspVersion::Bsp2Psb | BspVersion::Bsp2 => true,
         }
     }
@@ -2130,13 +2317,14 @@ fn length<const N: usize>(vector: [f32; N]) -> f32 {
     f64::from(sum).sqrt() as f32
 }
 
-/// Where [`load_texture`] reads a texture from: the loader, the BSP's version and the WADs
-/// its external textures come from.
+/// Where [`load_texture`] reads a texture from: the loader, the BSP's version, the WADs
+/// its external textures come from, and the file from the textures lump on.
 #[derive(Clone, Copy)]
 struct TextureSource<'w, 'a> {
     loader: BspLoader,
     version: BspVersion,
     wads: &'w [qs_wad::MapWad<'a>],
+    tail: &'a [u8],
 }
 
 /// Loads the texture at `offset` in the textures lump (BSP-4.3 to BSP-4.5), or leaves its slot
@@ -2151,6 +2339,7 @@ fn load_texture<'a>(
         loader,
         version,
         wads,
+        tail,
     } = source;
     let bad = BspError::BadTexture { index };
     let start = usize::try_from(offset).map_err(|_| bad.clone())?;
@@ -2168,9 +2357,9 @@ fn load_texture<'a>(
     let (width, height, offsets) = (header.width, header.height, header.offsets);
     if loader.fitz() {
         let header = (name, width, height, offsets);
-        return fitz_texture(lump, start, header, index, (version, wads));
+        return fitz_texture((lump, tail), start, header, index, (version, wads));
     }
-    if width & 15 != 0 || height & 15 != 0 {
+    if width & TEXTURE_ALIGN_MASK != 0 || height & TEXTURE_ALIGN_MASK != 0 {
         return Err(BspError::NotAligned { name });
     }
     let pixels = width
@@ -2193,6 +2382,8 @@ fn load_texture<'a>(
         pixels: data,
         palette: None,
         animation: None,
+        shift: 0,
+        levels: MipLevels::Four,
     };
     for level in 0..BSP_MIPLEVELS {
         if texture.mip(level).is_none() {
@@ -2205,9 +2396,11 @@ fn load_texture<'a>(
 /// QuakeSpasm's `Mod_LoadTextures` for one texture whose header lies at `start`: a texture
 /// with no pixels leaves its slot empty, any size loads, and only level 0's
 /// `width * height` bytes are kept, cut short at the end of the lump (BSP-20.3 to BSP-20.6);
-/// in a Half-Life BSP its palette too, and the `sky` prefix makes no sky (BSP-22.2, BSP-22.4).
+/// in a Half-Life BSP its palette too, and the `sky` prefix makes no sky (BSP-22.2, BSP-22.4);
+/// in a Quake 64 BSP from after its longer header, with its `shift` (BSP-25.2). `tail` is the
+/// file from the lump's start on.
 fn fitz_texture<'a>(
-    lump: &'a [u8],
+    (lump, tail): (&'a [u8], &'a [u8]),
     start: usize,
     (name, width, height, offsets): (Vec<u8>, u32, u32, [u32; BSP_MIPLEVELS]),
     index: usize,
@@ -2218,6 +2411,15 @@ fn fitz_texture<'a>(
     let sky = |name: &[u8]| !valve && fitz_sky(name);
     if width == 0 || height == 0 {
         return Ok(None);
+    }
+    // BSP-20.4: the size need not be aligned, with a warning; BSP-25.3: none for Quake 64.
+    if (width & TEXTURE_ALIGN_MASK != 0 || height & TEXTURE_ALIGN_MASK != 0)
+        && version != BspVersion::Quake64
+    {
+        tracing::warn!(
+            "Texture {} ({width} x {height}) is not 16 aligned",
+            String::from_utf8_lossy(&name)
+        );
     }
     // WAD3-4.3: an external texture comes from the first WAD, last named first, whose
     // directory has its name (`W_GetLumpinfoList`), before the BSP's copy is measured; when
@@ -2239,6 +2441,9 @@ fn fitz_texture<'a>(
             pixels: found.pixels,
             palette: found.palette,
             animation: None,
+            // BSP-25.2: `Mod_LoadWadTexture`'s `tx->shift = 0;`.
+            shift: 0,
+            levels: MipLevels::First,
         }));
     }
     // BSP-20.5: `int pixels = mt->width*mt->height` multiplies as unsigned; a product that
@@ -2249,8 +2454,36 @@ fn fitz_texture<'a>(
         .ok_or(BspError::BadTexture { index })?;
     let data_start = start.saturating_add(BSP_MIPTEX_HEADER_SIZE);
     let available = lump.len().saturating_sub(data_start);
+    let count = pixels.min(available);
+    if version == BspVersion::Quake64 {
+        // BSP-25.2: `memcpy ( tx+1, mt64+1, pixels);` from after the 44-byte header, with
+        // `pixels` cut where the 40-byte header's pixels meet the end of the lump, so up to 4
+        // bytes past the lump, the file's next, are read; the file's end cuts them.
+        let shift = lump
+            .get(start.saturating_add(QUAKE64_SHIFT_AT)..)
+            .map_or(0, |at| u32_at(at, 0));
+        let quake64_start = start.saturating_add(BSP_QUAKE64_MIPTEX_HEADER_SIZE);
+        let end = quake64_start.saturating_add(count).min(tail.len());
+        let offsets = lump
+            .get(quake64_start.saturating_sub(BSP_MIPLEVELS.saturating_mul(size_of::<u32>()))..)
+            .map_or([0; BSP_MIPLEVELS], |at| {
+                core::array::from_fn(|level| u32_at(at, level.saturating_mul(size_of::<u32>())))
+            });
+        return Ok(Some(Texture {
+            sky: sky(&name),
+            name,
+            width,
+            height,
+            offsets,
+            pixels: tail.get(quake64_start..end).unwrap_or_default(),
+            palette: None,
+            animation: None,
+            shift,
+            levels: MipLevels::First,
+        }));
+    }
     let data = lump
-        .get(data_start..data_start.saturating_add(pixels.min(available)))
+        .get(data_start..data_start.saturating_add(count))
         .unwrap_or_default();
     let palette = valve.then(|| valve_palette(lump, data_start, pixels));
     Ok(Some(Texture {
@@ -2262,6 +2495,8 @@ fn fitz_texture<'a>(
         pixels: data,
         palette,
         animation: None,
+        shift: 0,
+        levels: MipLevels::First,
     }))
 }
 
@@ -2313,8 +2548,12 @@ fn frame_of(name: &[u8]) -> Option<(AnimationSet, usize)> {
     }
 }
 
-/// id's animation sequencing in `Mod_LoadTextures` (BSP-4.8 to BSP-4.10).
-fn sequence_animations(textures: &mut [Option<Texture<'_>>]) -> Result<(), BspError> {
+/// id's animation sequencing in `Mod_LoadTextures` (BSP-4.8 to BSP-4.10); in a Quake 64 BSP a
+/// primary animation with a gap is left unanimated (BSP-25.4).
+fn sequence_animations(
+    textures: &mut [Option<Texture<'_>>],
+    version: BspVersion,
+) -> Result<(), BspError> {
     for first in 0..textures.len() {
         let Some(texture) = textures.get(first).and_then(Option::as_ref) else {
             continue;
@@ -2362,6 +2601,14 @@ fn sequence_animations(textures: &mut [Option<Texture<'_>>]) -> Result<(), BspEr
                 *slot = Some(other);
             }
             *top = (*top).max(frame.saturating_add(1));
+        }
+        // BSP-25.4: "`// Just pretend this is a normal texture`", for the primary frames only.
+        if version == BspVersion::Quake64
+            && anims
+                .get(..max)
+                .is_some_and(|frames| frames.iter().any(Option::is_none))
+        {
+            continue;
         }
         link(
             textures,
@@ -2430,8 +2677,8 @@ fn fitz_sky(name: &[u8]) -> bool {
 }
 
 /// The flags QuakeSpasm's `Mod_LoadFaces` adds to a face from its texture's name, its
-/// texinfo's flags and its `lightofs` (BSP-20.6, BSP-20.11).
-fn fitz_face_flags(name: &[u8], texinfo_flags: i32, lightofs: i32) -> u32 {
+/// texinfo's flags and its `lofs` (BSP-20.6, BSP-20.11, BSP-25.6).
+fn fitz_face_flags(name: &[u8], texinfo_flags: i32, lofs: i32) -> u32 {
     if fitz_sky(name) {
         return SURF_DRAWSKY | SURF_DRAWTILED;
     }
@@ -2455,7 +2702,7 @@ fn fitz_face_flags(name: &[u8], texinfo_flags: i32, lightofs: i32) -> u32 {
         }
         Some(b'{') => SURF_DRAWFENCE,
         _ if texinfo_flags & BSP_TEX_MISSING != 0 => {
-            if lightofs == -1 {
+            if lofs == -1 {
                 SURF_NOTEXTURE | SURF_DRAWTILED
             } else {
                 SURF_NOTEXTURE
@@ -2463,6 +2710,29 @@ fn fitz_face_flags(name: &[u8], texinfo_flags: i32, lightofs: i32) -> u32 {
         }
         _ => 0,
     }
+}
+
+/// Masks and shifts of a Quake 64 light sample, `RRRRR GGGGG BBBBBB` over its two bytes
+/// (BSP-25.5).
+const Q64_RED: u8 = 0xf8;
+const Q64_GREEN_HIGH: u8 = 0x07;
+const Q64_GREEN_LOW: u8 = 0xc0;
+const Q64_BLUE: u8 = 0x3f;
+const Q64_GREEN_HIGH_SHIFT: u32 = 5;
+const Q64_GREEN_LOW_SHIFT: u32 = 5;
+const Q64_BLUE_SHIFT: u32 = 2;
+
+/// One Quake 64 light sample, bytes `b0` and `b1`, as `Mod_LoadLighting` unpacks it:
+/// `q64_b0 & 0xf8`, `((q64_b0 & 0x07) << 5) + ((q64_b1 & 0xc0) >> 5)` and
+/// `(q64_b1 & 0x3f) << 2`, each stored in a byte (BSP-25.5).
+fn quake64_rgb(b0: u8, b1: u8) -> [u8; 3] {
+    let green = ((b0 & Q64_GREEN_HIGH).wrapping_shl(Q64_GREEN_HIGH_SHIFT))
+        .wrapping_add((b1 & Q64_GREEN_LOW).wrapping_shr(Q64_GREEN_LOW_SHIFT));
+    [
+        b0 & Q64_RED,
+        green,
+        (b1 & Q64_BLUE).wrapping_shl(Q64_BLUE_SHIFT),
+    ]
 }
 
 /// A face's lightmap size in samples: `(extent >> 4) + 1` on each axis (BSP-9.7), or 0 by 0

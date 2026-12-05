@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use serde::Serialize;
 
 pub use qs_units::{Degrees, Seconds};
@@ -713,13 +713,15 @@ pub struct HostWords {
 impl HostWords {
     /// The first `+` word that is not a setting's name followed by its value: one naming a
     /// console command, such as `+exec dm.cfg` or `+god`, or with no value after it, which id's
-    /// `stuffcmds` runs as a command and these words do not read (DIFF-16.8).
+    /// `stuffcmds` runs as a command and these words do not read (DIFF-16.8), of `game`'s
+    /// commands.
     #[must_use]
-    pub fn unread(words: &[String]) -> Option<&str> {
+    pub fn unread(words: &[String], game: Game) -> Option<&str> {
+        let names = ConsoleName::of(game);
         words.iter().enumerate().find_map(|(at, word)| {
             let name = word.strip_prefix('+')?;
             let value = words.get(at.saturating_add(1));
-            let command = ConsoleName::all()
+            let command = names
                 .iter()
                 .any(|known| matches!(known, ConsoleName::Command(c) if c == name));
             let setting = !name.is_empty()

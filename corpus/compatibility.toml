@@ -63,12 +63,12 @@ issues = []
 
 [[gap]]
 codebase = "teamfortress-2.82"
-behaviour = "Read as PreQCC (PRJ-2.17, PRJ-7.4), one module per set of defines (PRJ-5.19). The fast compiler differential against the pinned FTEQCC found no divergence on any module (id's qcc cannot build it). The LAN and Internet programs play 2fort4 in the preview host: each team picks a class and captures the flag. Gaps: the client view settings it stuffs (`fov`, `v_cshift`, `v_idlescale`) print \"Unknown command\"; the zoom and tint they reset are not modelled."
+behaviour = "Read as PreQCC (PRJ-2.17, PRJ-7.4), one module per set of defines (PRJ-5.19). The fast compiler differential against the pinned FTEQCC found no divergence on any module (id's qcc cannot build it). The LAN and Internet programs play 2fort4 in the preview host: each team picks a class and captures the flag. The client view settings it stuffs (`fov`, `v_cshift`, `v_idlescale`) zoom, tint and sway the view as id's client does (VIEW-4.9, VIEW-6.1)."
 issues = []
 
 [[gap]]
 codebase = "teamfortress-2.9"
-behaviour = "Built under FTEQCC's rules from its QuakeWorld source; its program loads only under QuakeWorld's game definition. The fast compiler differential against the pinned FTEQCC found no divergence. The preview host plays 2fort4 with `--definition quakeworld`: each team picks a class and captures the flag, and the score changes. Gaps: `fov`, `v_cshift` and `v_idlescale` print \"Unknown command\", as under 2.82."
+behaviour = "Built under FTEQCC's rules from its QuakeWorld source; its program loads only under QuakeWorld's game definition. The fast compiler differential against the pinned FTEQCC found no divergence. The preview host plays 2fort4 with `--definition quakeworld`: each team picks a class and captures the flag, and the score changes. The client view settings it stuffs (`fov`, `v_cshift`, `v_idlescale`) zoom, tint and sway the view as under 2.82."
 issues = []
 
 [[gap]]

@@ -28,6 +28,7 @@ mod preview;
 mod trace;
 
 use core::fmt;
+use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspLoader, BspVersion};
 pub use qs_map_bsp::{Dialect, LeafKind, SurfaceFlags};
@@ -39,7 +40,14 @@ use crate::lump::Colour;
 use crate::trace::Tree;
 
 pub use crate::entities::EntityId;
-pub use crate::extended::{CONTENT_EXTENSION, Extras, SidecarFile, Sidecars, TEXINFO_EXTENSION};
+pub use crate::extended::options::{
+    DebugMode, EmissiveQuality, FilePriority, LightOptions, LightgridFormat, LitOutput, LuxOutput,
+    OptionError, Switch, VisApprox,
+};
+pub use crate::extended::{
+    CONTENT_EXTENSION, Extras, LIGHTS_RAD, RAD_EXTENSION, RadFile, RadFiles, SidecarFile, Sidecars,
+    TEXINFO_EXTENSION,
+};
 #[cfg(test)]
 pub(crate) use crate::lump::LIGHT_MAX_MAP_LIGHTING;
 pub use crate::preview::{Cone, LightPreview};
@@ -61,6 +69,8 @@ pub enum Sampling {
     Fast,
     /// Four, each two by two averaged: `light -extra`.
     Extra,
+    /// Sixteen, four by four: `light -extra4`, in the extended dialect (LIGHT-9.12).
+    Extra4,
 }
 
 /// Which C library's `rand` scatters a sun's penumbra and a light's `_deviance`
@@ -157,7 +167,7 @@ pub enum LightError {
         key: String,
     },
     /// `WorldEnt() failed to get worldspawn`: the first entity is not the worldspawn, in the
-    /// extended dialect (LIGHT-8.5).
+    /// extended dialect (LIGHT-8.10).
     NoWorldspawn,
     /// `Too many unique light targetnames (max=<n>)`, in the extended dialect (LIGHT-10.2).
     TooManyStyles {
@@ -169,6 +179,11 @@ pub enum LightError {
         /// The model.
         model: usize,
     },
+    /// `FindDebugFace: f == NULL`: `-debugface` with no face nearest it (LIGHT-22.2).
+    NoDebugFace,
+    /// `Q_assert(s_builtPhongCaches) failed.`: `-exportobj` with `-onlyents`, which works
+    /// out no corner's normal (LIGHT-22.5).
+    NoVertexNormals,
     /// A file beside the BSP, `<map>.texinfo.json` or `<map>.content.json`, is not what
     /// ericw-tools' qbsp writes (LIGHT-9.8, LIGHT-9.9).
     Sidecar(SidecarFile),
@@ -180,6 +195,28 @@ pub enum LightError {
     ProjectFov {
         /// The light's entity.
         entity: EntityId,
+    },
+    /// A setting of `light`'s that stops it: a second debug mode, or `-debugneighbours` with
+    /// no `-debugface`, from the command line or the worldspawn (LIGHT-9.12).
+    Option(OptionError),
+    /// `-extra4` asked of the id dialect, whose `light` samples once or four times
+    /// (LIGHT-1.3).
+    IdExtra4,
+    /// `no light data, but litonly was specified`: `-litonly` on a BSP with no lighting
+    /// (LIGHT-18.15).
+    LitOnlyUnlit,
+    /// `<file>: EOF inside quoted token`, in the extended dialect (LIGHT-8.10).
+    QuotedEof {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+    },
+    /// A line of a surface lights file whose colour is not three numbers: `std::stod` throws
+    /// and `light` stops (LIGHT-16.6).
+    RadColour {
+        /// The file.
+        of: EntityText,
     },
     /// The BSP cannot be read or is a format `light` does not write.
     Format,
@@ -212,6 +249,11 @@ impl fmt::Display for LightError {
                 write!(f, "Bad surface extents (face {})", face.index())
             }
             Self::Overrun => f.write_str("GetFileSpace: overrun"),
+            Self::LitOnlyUnlit => f.write_str("no light data, but litonly was specified"),
+            Self::QuotedEof { of, line } => write!(f, "{of}:{line}: EOF inside quoted token"),
+            Self::RadColour { of } => {
+                write!(f, "{of}: a surface light's colour is not three numbers")
+            }
             Self::EntityTextTooLong => f.write_str("Entity text too long"),
             Self::PairTooLong { key } => {
                 write!(f, "the pair of key {key} is too long for id's light")
@@ -222,6 +264,10 @@ impl fmt::Display for LightError {
             }
             Self::NoEntityForModel { model } => {
                 write!(f, "Couldn't find entity for model *{model}.")
+            }
+            Self::NoDebugFace => f.write_str("FindDebugFace: f == NULL"),
+            Self::NoVertexNormals => {
+                f.write_str("light/phong.cc:277: Q_assert(s_builtPhongCaches) failed.")
             }
             Self::Sidecar(SidecarFile::Texinfo) => {
                 f.write_str("the .texinfo.json beside the BSP cannot be read")
@@ -236,6 +282,8 @@ impl fmt::Display for LightError {
                  range.",
                 entity.index()
             ),
+            Self::Option(error) => error.fmt(f),
+            Self::IdExtra4 => f.write_str("id's light has no -extra4"),
             Self::Format => f.write_str("the BSP cannot be lit"),
             Self::Thread => f.write_str("a light thread could not be run"),
         }
@@ -243,6 +291,49 @@ impl fmt::Display for LightError {
 }
 
 impl std::error::Error for LightError {}
+
+/// Which bound a setting's value passed (LIGHT-9.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// Its least.
+    Minimum,
+    /// Its most.
+    Maximum,
+}
+
+/// How a face's lightmaps that do not fit are told of: a warning, or a note when BSPX lumps
+/// are written to hold them (`IsOutputtingSupplementaryData`, LIGHT-18.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// `WARNING:`.
+    Warning,
+    /// `INFO:`.
+    Info,
+}
+
+/// A text ericw-tools' `light` reads entities from, as its messages name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityText {
+    /// The BSP's entity lump.
+    EntityLump,
+    /// `lights.rad`, the surface lights file for every map (LIGHT-16.6).
+    LightsRad,
+    /// `<map>.rad`, the map's own (LIGHT-16.6).
+    MapRad,
+    /// The file `-radlights` or the worldspawn's `_radlights` names (LIGHT-16.6).
+    Radlights,
+}
+
+impl fmt::Display for EntityText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EntityLump => "the BSP's entities",
+            Self::LightsRad => "lights.rad",
+            Self::MapRad => "the map's .rad",
+            Self::Radlights => "the radlights file",
+        })
+    }
+}
 
 /// What `light` warns of and carries on past.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,11 +347,50 @@ pub enum LightWarning {
     },
     /// `WARNING: Too many light styles on a face` (LIGHT-4.5).
     TooManyStyles,
-    /// `WARNING: worldspawn key <key> has invalid value`, in the extended dialect
-    /// (LIGHT-9.4).
+    /// `WARNING: a face has exceeded max light style id (<max>). ...`, or its `INFO:` when
+    /// BSPX lumps are written: a style past 255 is not kept, in the extended dialect
+    /// (LIGHT-18.13).
+    StyleIdOverflow {
+        /// The highest style the face could have.
+        max: u16,
+        notice: Notice,
+    },
+    /// `WARNING: a face has exceeded max light styles (<max>). ...`, or its `INFO:` when
+    /// BSPX lumps are written, in the extended dialect (LIGHT-18.13).
+    StylesOverflow {
+        /// The most styles the face holds.
+        max: usize,
+        notice: Notice,
+    },
+    /// `WARNING: styles per face <used> exceeds compiler-set max styles <max>; use
+    /// `-facestyles` if you need more.` (LIGHT-18.9).
+    StylesPerFace {
+        /// The most styles a face's BSPX entry has.
+        used: usize,
+        /// `-facestyles`.
+        max: i32,
+    },
+    /// `WARNING: '<name>': <value> is less than minimum value <bound>.`, or `greater than
+    /// maximum`: a setting held to its bounds, in the extended dialect (LIGHT-9.13).
+    OutOfRange {
+        /// The setting's first name.
+        name: String,
+        /// The value given.
+        value: String,
+        /// Which bound it passed.
+        limit: Limit,
+        /// The bound, the value it is given.
+        bound: String,
+    },
+    /// `WARNING: -gate value greater than 1 may cause artifacts` (LIGHT-9.12).
+    GateAboveOne,
+    /// `WARNING: worldspawn key <key> has invalid value of "<value>"`, in the extended dialect
+    /// (LIGHT-9.14).
     InvalidWorldKey {
         /// The key.
         key: String,
+        /// Its value.
+        value: String,
     },
     /// `WARNING: light has "_project_texture" "<name>", but this texture was not found`, in
     /// the extended dialect (LIGHT-10.11).
@@ -269,7 +399,7 @@ pub enum LightWarning {
         texture: String,
     },
     /// `WARNING: <entity> has empty key/value "<key>" "<value>"`, in the extended dialect
-    /// (LIGHT-9.10).
+    /// (LIGHT-9.15).
     EmptyKeyValue {
         /// The entity's classname.
         classname: String,
@@ -278,42 +408,98 @@ pub enum LightWarning {
         /// Its value.
         value: String,
     },
-    /// `WARNING: lightmap_scale should be _lightmap_scale` (LIGHT-9.10).
+    /// `WARNING: lightmap_scale should be _lightmap_scale` (LIGHT-9.15).
     LightmapScaleKey,
     /// `WARNING: _falloff is currently only supported on linear (delay 0) lights`
-    /// (LIGHT-9.10).
+    /// (LIGHT-9.15).
     FalloffNotLinear {
         /// The light's classname.
         classname: String,
         /// Its origin.
         at: String,
     },
-    /// `WARNING: unknown delay <n> on <class> at [<origin>]` (LIGHT-9.10).
+    /// `WARNING: unknown delay <n> on <class> at [<origin>]` (LIGHT-9.15).
     UnknownDelay {
         /// The light's classname.
         classname: String,
         /// Its origin.
         at: String,
     },
-    /// `WARNING: sun missing target, entity origin used.` (LIGHT-9.10).
+    /// `WARNING: sun missing target, entity origin used.` (LIGHT-9.15).
     SunMissingTarget,
-    /// `WARNING: couldn't nudge light out of solid at <origin>` (LIGHT-9.10).
+    /// `WARNING: couldn't nudge light out of solid at <origin>` (LIGHT-9.15).
     LightInSolid {
         /// The light's origin.
         at: String,
     },
     /// `WARNING: no faces found with texture <name> (qbsp may have been run with .wad's
-    /// missing?)` (LIGHT-9.10).
+    /// missing?)` (LIGHT-9.15).
     SurfaceTextureMissing {
         /// The `_surface` texture's name.
         texture: String,
     },
+    /// `FindDebugFace: dumping face <n> (texture '<name>' model <m>)` (LIGHT-22.2).
+    DebugFace {
+        /// The face nearest `-debugface`.
+        face: usize,
+        /// Its texture's name.
+        texture: String,
+        /// Its model, none for a face of none.
+        model: Option<usize>,
+    },
+    /// `FindDebugVert: dumping vert <n> at <point>` (LIGHT-22.2).
+    DebugVert {
+        /// The vertex nearest `-debugvert`.
+        vertex: usize,
+        /// Where it is, as `{fmt}` writes it.
+        at: String,
+    },
+    /// `wrote face <n>'s sample points (<w>x<h>) to calcpoints.map` (LIGHT-22.3).
+    CalcPointsWritten {
+        /// The face.
+        face: usize,
+        /// Its samples across.
+        width: usize,
+        /// Its samples down.
+        height: usize,
+    },
+    /// `PrintFaceInfo`'s lines: the face's texture, axes, corners and normals (LIGHT-22.3).
+    FaceInfo {
+        /// The lines.
+        text: String,
+    },
     /// `WARNING: Extended texinfo flags in <file> does not match bsp, ignoring`, or the leaf
     /// contents' file (LIGHT-9.11).
     SidecarMismatch(SidecarFile),
+    /// `WARNING: <file>: escaped double-quote at end of string` (LIGHT-8.10).
+    EscapedQuoteAtEnd {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+    },
+    /// `WARNING: <file>: Unrecognised string escape - \<c>` (LIGHT-8.10).
+    UnknownEscape {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+        /// The byte after the backslash.
+        escape: u8,
+    },
+    /// `Unable to read surface lights file <name>`: the file `-radlights` names is not there
+    /// (LIGHT-16.6).
+    RadlightsUnreadable {
+        /// The name it was given.
+        name: String,
+    },
 }
 
 impl fmt::Display for LightWarning {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm a message, each as light writes it, read as one table"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnmatchedTarget {
@@ -324,8 +510,48 @@ impl fmt::Display for LightWarning {
                 "WARNING: entity at ({x},{y},{z}) ({classname}) has unmatched target"
             ),
             Self::TooManyStyles => f.write_str("WARNING: Too many light styles on a face"),
-            Self::InvalidWorldKey { key } => {
-                write!(f, "WARNING: worldspawn key {key} has invalid value")
+            Self::StyleIdOverflow {
+                max,
+                notice: Notice::Info,
+            } => write!(
+                f,
+                "INFO: a face has exceeded max light style id ({max});\n LMSTYLE16 will be \
+                 output to hold the non-truncated data.\n Use -verbose to find which faces."
+            ),
+            Self::StyleIdOverflow {
+                max,
+                notice: Notice::Warning,
+            } => write!(
+                f,
+                "WARNING: a face has exceeded max light style id ({max}). Use -verbose to find \
+                 which faces."
+            ),
+            Self::StylesOverflow {
+                max,
+                notice: Notice::Info,
+            } => write!(
+                f,
+                "INFO: a face has exceeded max light styles ({max});\n LMSTYLE/LMSTYLE16 will \
+                 be output to hold the non-truncated data.\n Use -verbose to find which faces."
+            ),
+            Self::StylesOverflow {
+                max,
+                notice: Notice::Warning,
+            } => write!(
+                f,
+                "WARNING: a face has exceeded max light styles ({max}). Use -verbose to find \
+                 which faces."
+            ),
+            Self::StylesPerFace { used, max } => write!(
+                f,
+                "WARNING: styles per face {used} exceeds compiler-set max styles {max}; use \
+                 `-facestyles` if you need more."
+            ),
+            Self::InvalidWorldKey { key, value } => {
+                write!(
+                    f,
+                    "WARNING: worldspawn key {key} has invalid value of \"{value}\""
+                )
             }
             Self::ProjectTextureMissing { texture } => write!(
                 f,
@@ -340,6 +566,27 @@ impl fmt::Display for LightWarning {
                 f,
                 "WARNING: {classname} has empty key/value \"{key}\" \"{value}\""
             ),
+            Self::OutOfRange {
+                name,
+                value,
+                limit: Limit::Minimum,
+                bound,
+            } => write!(
+                f,
+                "WARNING: '{name}': {value} is less than minimum value {bound}."
+            ),
+            Self::OutOfRange {
+                name,
+                value,
+                limit: Limit::Maximum,
+                bound,
+            } => write!(
+                f,
+                "WARNING: '{name}': {value} is greater than maximum value {bound}."
+            ),
+            Self::GateAboveOne => {
+                f.write_str("WARNING: -gate value greater than 1 may cause artifacts")
+            }
             Self::LightmapScaleKey => {
                 f.write_str("WARNING: lightmap_scale should be _lightmap_scale")
             }
@@ -362,12 +609,49 @@ impl fmt::Display for LightWarning {
                 "WARNING: no faces found with texture {texture} (qbsp may have been run with \
                  .wad's missing?)"
             ),
+            Self::DebugFace {
+                face,
+                texture,
+                model,
+            } => {
+                let model = model.map_or_else(|| "-1".to_owned(), |m| m.to_string());
+                write!(
+                    f,
+                    "FindDebugFace: dumping face {face} (texture '{texture}' model {model})"
+                )
+            }
+            Self::DebugVert { vertex, at } => {
+                write!(f, "FindDebugVert: dumping vert {vertex} at {at}")
+            }
+            Self::CalcPointsWritten {
+                face,
+                width,
+                height,
+            } => write!(
+                f,
+                "wrote face {face}'s sample points ({width}x{height}) to calcpoints.map"
+            ),
+            Self::FaceInfo { text } => f.write_str(text.trim_end_matches('\n')),
             Self::SidecarMismatch(SidecarFile::Texinfo) => f.write_str(
                 "WARNING: Extended texinfo flags in the .texinfo.json do not match the bsp, \
                  ignoring",
             ),
             Self::SidecarMismatch(SidecarFile::Content) => {
                 f.write_str("WARNING: the .content.json does not match the bsp's leaves, ignoring")
+            }
+            Self::EscapedQuoteAtEnd { of, line } => {
+                write!(
+                    f,
+                    "WARNING: {of}:{line}: escaped double-quote at end of string"
+                )
+            }
+            Self::UnknownEscape { of, line, escape } => write!(
+                f,
+                "WARNING: {of}:{line}: Unrecognised string escape - \\{}",
+                char::from(*escape)
+            ),
+            Self::RadlightsUnreadable { name } => {
+                write!(f, "Unable to read surface lights file {name}")
             }
         }
     }
@@ -378,22 +662,72 @@ impl fmt::Display for LightWarning {
 pub struct Lighted {
     /// The BSP with its lighting, styles and entities.
     pub bsp: Vec<u8>,
-    /// The `.lit` file's bytes, when any light is not white (LIGHT-6.5).
+    /// The `.lit` file's bytes, when any light is not white (LIGHT-6.5). With `-onlyents`
+    /// none, and a `.lit` already beside the BSP is kept (LIGHT-18.16).
     pub lit: Option<Vec<u8>>,
+    /// The `.lux` file's bytes, the direction of each luxel's light, when `-lux` asks for it
+    /// (LIGHT-18.14).
+    pub lux: Option<Vec<u8>>,
     /// What `light` warned of, in the order it prints them.
     pub warnings: Vec<LightWarning>,
     /// How many names were given switchable styles (`<n> switchable light styles`).
     pub switchable: usize,
+    /// The files a debug option writes beside the BSP.
+    pub debug_files: Vec<DebugFile>,
+}
+
+/// A file a debug option writes beside the BSP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DebugFile {
+    /// Which file it is, which names it.
+    pub kind: DebugFileKind,
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// The files the debug options write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugFileKind {
+    /// `-debug_lightgrid_octree`: the light grid's octree leaves as boxes in a portal file
+    /// (LIGHT-21.4).
+    OctreePortals,
+    /// `-surflight_dump`: the lights put over surface lights' faces, as a `.map`
+    /// (LIGHT-22.4).
+    SurfaceLights,
+    /// `-exportobj` and `-phongdebug_obj`: the world's faces with their normals, as an `.obj`
+    /// (LIGHT-22.5).
+    Obj,
+    /// `-debugface`: the face's sample points as lights in a `.map` (LIGHT-22.3).
+    CalcPoints,
+}
+
+impl DebugFileKind {
+    /// The file's path for the BSP at `bsp`: the BSP's with its extension replaced, its stem
+    /// and `-surflights.map`, or `calcpoints.map` beside it.
+    #[must_use]
+    pub fn path_beside(self, bsp: &Path) -> PathBuf {
+        match self {
+            Self::OctreePortals => bsp.with_extension("octree.prt"),
+            Self::Obj => bsp.with_extension("obj"),
+            Self::SurfaceLights => {
+                let mut name = bsp.file_stem().unwrap_or_default().to_os_string();
+                name.push("-surflights.map");
+                bsp.with_file_name(name)
+            }
+            Self::CalcPoints => bsp.with_file_name("calcpoints.map"),
+        }
+    }
 }
 
 /// The light compiler.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Light {
     sampling: Sampling,
     scale: Scale,
     dialect: Dialect,
     jitter: Jitter,
     finish: Finish,
+    options: LightOptions,
 }
 
 impl Light {
@@ -406,31 +740,39 @@ impl Light {
             dialect: Dialect::default(),
             jitter: Jitter::default(),
             finish: Finish::default(),
+            options: LightOptions::default(),
         }
+    }
+
+    /// The compiler with `light`'s command line, `options`, read into each lighting's
+    /// settings before the worldspawn's keys, in the extended dialect (LIGHT-9.12).
+    #[must_use]
+    pub fn with_options(self, options: LightOptions) -> Self {
+        Self { options, ..self }
     }
 
     /// The compiler doing as much of the extended dialect's lighting as `finish` says
     /// (LIGHT-8.8).
     #[must_use]
-    pub const fn with_finish(self, finish: Finish) -> Self {
+    pub fn with_finish(self, finish: Finish) -> Self {
         Self { finish, ..self }
     }
 
     /// The compiler scattering by `jitter`'s sequence (LIGHT-14.5).
     #[must_use]
-    pub const fn with_jitter(self, jitter: Jitter) -> Self {
+    pub fn with_jitter(self, jitter: Jitter) -> Self {
         Self { jitter, ..self }
     }
 
     /// The compiler with `scale` instead of the defaults.
     #[must_use]
-    pub const fn with_scale(self, scale: Scale) -> Self {
+    pub fn with_scale(self, scale: Scale) -> Self {
         Self { scale, ..self }
     }
 
     /// The compiler in `dialect`: id's fixed tables, or only the format's limits (LIGHT-1.11).
     #[must_use]
-    pub const fn with_dialect(self, dialect: Dialect) -> Self {
+    pub fn with_dialect(self, dialect: Dialect) -> Self {
         Self { dialect, ..self }
     }
 
@@ -460,6 +802,9 @@ impl Light {
         if self.dialect == Dialect::Extended {
             return self.run_extended(bsp, &read, extras);
         }
+        if self.sampling == Sampling::Extra4 {
+            return Err(LightError::IdExtra4);
+        }
         let mut warnings = Vec::new();
         let entities = Entities::read(read.entity_lump, self.dialect, &mut warnings)?;
         let colour = if entities.all.iter().any(|e| e.is_light() && e.is_coloured()) {
@@ -487,8 +832,10 @@ impl Light {
         Ok(Lighted {
             bsp: out.bsp,
             lit: out.lit,
+            lux: None,
             warnings,
             switchable: entities.switched(),
+            debug_files: Vec::new(),
         })
     }
 }

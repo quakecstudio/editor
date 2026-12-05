@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_chan.c, Netchan_Setup, Netchan_CanPacket, Netchan_CanReliable, Netchan_Transmit, Netchan_Process
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_chan.c, Netchan_Init, Netchan_Setup, Netchan_CanPacket, Netchan_CanReliable, Netchan_Transmit, Netchan_Process
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, SZ_Clear, SZ_GetSpace, SZ_Write, MSG_WriteChar, MSG_WriteByte, MSG_WriteShort, MSG_WriteLong, MSG_WriteFloat, MSG_WriteString, MSG_WriteCoord, MSG_WriteAngle
 
 //! QuakeWorld's network channel (`docs/spec/quakeworld.md`, QW-12): the sequenced packets
@@ -10,7 +10,9 @@
 //! acknowledged, and the rate choke that decides when the server may send; and `sizebuf_t`
 //! with QuakeWorld's `MSG_Write*`, which every message is written with.
 
-use qc_vm::convert::float_to_int;
+use qc_vm::convert::{double_to_float, float_to_int};
+
+use super::address::NetAdr;
 
 /// `MAX_MSGLEN` and `MAX_DATAGRAM`, the size of a message buffer (QW-3.10).
 pub(crate) const MAX_MSGLEN: usize = 1450;
@@ -34,6 +36,9 @@ const ANGLE_STEPS: f32 = 256.0;
 const FULL_TURN: f32 = 360.0;
 /// `& 255`.
 const BYTE_MASK: i32 = 0xff;
+/// `OLD_AVG`, the weight of a rolling average's old total: "`total = oldtotal*OLD_AVG +
+/// new*(1-OLD_AVG)`".
+const OLD_AVG: f64 = 0.99;
 
 /// Why a write to a [`SizeBuf`] failed, as `SZ_GetSpace` fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +261,14 @@ impl Parity {
         }
     }
 
+    /// The bit, 0 or 1, as `%i` prints it.
+    const fn bit(self) -> u8 {
+        match self {
+            Self::Even => 0,
+            Self::Odd => 1,
+        }
+    }
+
     /// The bit as a sequence word's top bit.
     const fn top_bit(self) -> u32 {
         match self {
@@ -276,7 +289,7 @@ impl Parity {
 
 /// Which end of the link a channel is, which decides whether its packets carry the qport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
+pub enum Side {
     /// The server's end, built `SERVERONLY`: it reads a qport after the header.
     Server,
     /// A client's end: it writes `cls.qport` after the header, `MSG_WriteShort (&send,
@@ -299,7 +312,7 @@ impl Side {
 
 /// `netchan_t` (QW-12.1).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Netchan {
+pub struct Netchan {
     side: Side,
     /// `incoming_sequence`, the last sequence read.
     pub(crate) incoming_sequence: u32,
@@ -322,12 +335,69 @@ pub(crate) struct Netchan {
     pub(crate) cleartime: f64,
     /// `rate`, the seconds a byte takes.
     pub(crate) rate: f32,
+    /// `remote_address`, where its packets go and come from.
+    pub(crate) remote_address: NetAdr,
+    /// `last_received`, the `realtime` it was set up or last read a packet, a float (QW-12.9).
+    pub(crate) last_received: f32,
+    /// `frame_latency`, the rolling average of the packets sent and not yet acknowledged.
+    frame_latency: f32,
+    /// `frame_rate`, the rolling average of the seconds between packets read.
+    pub(crate) frame_rate: f32,
+    /// `drop_count`, the packets read after a gap.
+    pub(crate) drop_count: i32,
+    /// `good_count`, the packets read.
+    good_count: i32,
+    /// What `showpackets`, `showdrop` and an overflow printed since [`Netchan::take_printed`],
+    /// the program's `Con_Printf`s.
+    printed: Vec<u8>,
+}
+
+/// Whether a channel prints a kind of its packets: a setting's value other than 0, as `if
+/// (showpackets.value)` reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Show {
+    /// 0.
+    #[default]
+    Off,
+    /// Any other value.
+    On,
+}
+
+impl Show {
+    /// `if (cvar.value)` of a setting's `value`.
+    #[must_use]
+    pub fn of(value: f32) -> Self {
+        if value == 0.0 { Self::Off } else { Self::On }
+    }
+}
+
+/// `showpackets` and `showdrop`, `Netchan_Init`'s settings, as a channel reads them (QW-12.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// `showpackets`: each packet sent and read.
+    pub packets: Show,
+    /// `showdrop`: each packet discarded or read after a gap.
+    pub drops: Show,
+}
+
+impl Shown {
+    /// The two settings as `setting` reads each, 0 for one there is none of.
+    #[must_use]
+    pub fn read(setting: &dyn Fn(&str) -> Option<f32>) -> Self {
+        let show = |name: &str| Show::of(setting(name).unwrap_or(0.0));
+        Self {
+            packets: show("showpackets"),
+            drops: show("showdrop"),
+        }
+    }
 }
 
 impl Netchan {
-    /// `Netchan_Setup` for `side`: every sequence 0, an empty message that may overflow, the
-    /// rate `1.0/2500`.
-    pub(crate) const fn setup(side: Side) -> Self {
+    /// `Netchan_Setup` for `side` with `remote_address` at `realtime`: every sequence 0, an
+    /// empty message that may overflow, the rate `1.0/2500` and `chan->last_received =
+    /// realtime;`.
+    #[must_use]
+    pub fn setup(side: Side, remote_address: NetAdr, realtime: f64) -> Self {
         Self {
             side,
             incoming_sequence: 0,
@@ -342,7 +412,60 @@ impl Netchan {
             reliable: Vec::new(),
             cleartime: 0.0,
             rate: SETUP_RATE,
+            remote_address,
+            last_received: double_to_float(realtime),
+            frame_latency: 0.0,
+            frame_rate: 0.0,
+            drop_count: 0,
+            good_count: 0,
+            printed: Vec::new(),
         }
+    }
+
+    /// What the channel printed since the last call: `showpackets`' and `showdrop`'s lines and
+    /// an overflow's, for its program's console (QW-12.9).
+    pub fn take_printed(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.printed)
+    }
+
+    /// `incoming_sequence`, the last sequence read.
+    #[must_use]
+    pub const fn incoming(&self) -> u32 {
+        self.incoming_sequence
+    }
+
+    /// `incoming_acknowledged`, the last of this end's sequences the other end read.
+    #[must_use]
+    pub const fn acknowledged(&self) -> u32 {
+        self.incoming_acknowledged
+    }
+
+    /// `outgoing_sequence`, the sequence the next packet is sent with.
+    #[must_use]
+    pub const fn outgoing(&self) -> u32 {
+        self.outgoing_sequence
+    }
+
+    /// A QuakeWorld demo's `dem_cmd` and `dem_set` (QW-26.5): `cls.netchan.outgoing_sequence`
+    /// and `incoming_sequence` as the demo says.
+    pub const fn set_sequences(&mut self, outgoing: u32, incoming: u32) {
+        self.outgoing_sequence = outgoing;
+        self.incoming_sequence = incoming;
+    }
+
+    /// `last_received`, the `realtime` the channel was set up or last read a packet, a float
+    /// (QW-12.9).
+    #[must_use]
+    pub const fn last_received(&self) -> f32 {
+        self.last_received
+    }
+
+    /// Writes `bytes` on the reliable message, as `MSG_WriteByte (&cls.netchan.message, ...)`
+    /// does; a write that does not fit empties the message and marks it overflowed, and the
+    /// next transmit sends nothing, `fatal_error`. A write longer than the whole message, which
+    /// is `SZ_GetSpace`'s `Sys_Error`, writes nothing.
+    pub fn write_reliable(&mut self, bytes: &[u8]) {
+        let _written = self.message.write(bytes);
     }
 
     /// `Netchan_CanPacket`: the choke lets a packet go, `chan->cleartime < realtime +
@@ -366,9 +489,13 @@ impl Netchan {
 
     /// `Netchan_Transmit (chan, length, data)` at `realtime`: the packet, its header, the
     /// reliable message again when the other side missed it or the message written since when
-    /// none waits, and `data` when it fits; `None` with an overflowed message, `fatal_error`.
-    pub(crate) fn transmit(&mut self, data: &[u8], realtime: f64) -> Option<Vec<u8>> {
+    /// none waits, and `data` when it fits, with `showpackets`' line; `None` with an
+    /// overflowed message, `fatal_error`, printed (QW-12.9).
+    pub fn transmit(&mut self, data: &[u8], realtime: f64, shown: Shown) -> Option<Vec<u8>> {
         if self.message.overflowed() {
+            self.printed.extend_from_slice(
+                format!("{}:Outgoing message overflow\n", self.remote_address).as_bytes(),
+            );
             return None;
         }
         // "if the remote side dropped the last reliable message, resend it"
@@ -412,6 +539,19 @@ impl Netchan {
         } else {
             self.cleartime += took;
         }
+        if shown.packets == Show::On {
+            self.printed.extend_from_slice(
+                format!(
+                    "--> s={}({}) a={}({}) {}\n",
+                    self.outgoing_sequence,
+                    u8::from(send_reliable),
+                    self.incoming_sequence,
+                    self.incoming_reliable_sequence.bit(),
+                    send.len()
+                )
+                .as_bytes(),
+            );
+        }
         Some(send.into_bytes())
     }
 
@@ -419,7 +559,17 @@ impl Netchan {
     /// sequence than any before; then the reliable message acknowledged frees the buffer, and a
     /// reliable message in it flips the sequence the other side is told. `None` for a packet
     /// discarded, stale, a duplicate or shorter than its header.
-    pub(crate) fn process<'a>(&mut self, packet: &'a [u8]) -> Option<&'a [u8]> {
+    ///
+    /// A packet read is counted, `good_count`, and one after a gap too, `drop_count`; the
+    /// rolling averages of the packets not acknowledged and of the time between packets move
+    /// on, and `last_received` is `realtime`. `showpackets` prints each packet and `showdrop`
+    /// each discarded or after a gap (QW-12.9).
+    pub fn process<'a>(
+        &mut self,
+        packet: &'a [u8],
+        realtime: f64,
+        shown: Shown,
+    ) -> Option<&'a [u8]> {
         let word = |at: usize| -> Option<u32> {
             let end = at.checked_add(LONG)?;
             let bytes: [u8; LONG] = packet.get(at..end)?.try_into().ok()?;
@@ -432,12 +582,45 @@ impl Netchan {
         let reliable_ack = Parity::of_word(sequence_ack);
         let sequence = sequence & !RELIABLE_BIT;
         let sequence_ack = sequence_ack & !RELIABLE_BIT;
+        if shown.packets == Show::On {
+            self.printed.extend_from_slice(
+                format!(
+                    "<-- s={sequence}({}) a={sequence_ack}({}) {}\n",
+                    u8::from(reliable_message),
+                    reliable_ack.bit(),
+                    packet.len()
+                )
+                .as_bytes(),
+            );
+        }
         // "discard stale or duplicated packets"
         if sequence <= self.incoming_sequence {
+            if shown.drops == Show::On {
+                self.printed.extend_from_slice(
+                    format!(
+                        "{}:Out of order packet {sequence} at {}\n",
+                        self.remote_address, self.incoming_sequence
+                    )
+                    .as_bytes(),
+                );
+            }
             return None;
         }
         // `net_drop = sequence - (chan->incoming_sequence+1);`
         self.drop = sequence.wrapping_sub(self.incoming_sequence.wrapping_add(1));
+        // "dropped packets don't keep the message from being used"
+        if self.drop > 0 {
+            self.drop_count = self.drop_count.wrapping_add(1);
+            if shown.drops == Show::On {
+                self.printed.extend_from_slice(
+                    format!(
+                        "{}:Dropped {} packets at {sequence}\n",
+                        self.remote_address, self.drop
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
         // "if the current outgoing reliable message has been acknowledged clear the buffer to
         // make way for the next"
         if reliable_ack == self.reliable_sequence {
@@ -449,6 +632,15 @@ impl Netchan {
         if reliable_message {
             self.incoming_reliable_sequence = self.incoming_reliable_sequence.flipped();
         }
+        // "update statistics counters": each a float, its new total worked in double.
+        let latency = f64::from(self.outgoing_sequence.wrapping_sub(sequence_ack));
+        self.frame_latency =
+            double_to_float(f64::from(self.frame_latency) * OLD_AVG + latency * (1.0 - OLD_AVG));
+        let between = realtime - f64::from(self.last_received);
+        self.frame_rate =
+            double_to_float(f64::from(self.frame_rate) * OLD_AVG + between * (1.0 - OLD_AVG));
+        self.good_count = self.good_count.wrapping_add(1);
+        self.last_received = double_to_float(realtime);
         Some(messages)
     }
 }

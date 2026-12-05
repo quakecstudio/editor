@@ -14,11 +14,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use qs_mdl::spr::{SpriteFrame, SpriteFrameEntry};
 use qs_mdl::mdl::{IdLimits, MdlFrameEntry};
 use qs_mdl::mesh::obj::Up;
 use qs_mdl::mesh::smd::Smd;
 use qs_mdl::mesh::{fbx, iqe, obj};
+use qs_mdl::spr::{SpriteFrame, SpriteFrameEntry};
 use qs_mdl::{Md5Anim, Md5Mesh, Mdl, Sprite};
 
 /// The `base` vector of `docs/spec/vectors/mdl/`, an `xxd` dump.
@@ -191,7 +191,10 @@ fn meshes(data: &[u8]) {
     let _iqe = iqe::read(&text, Up::Z);
     let _iqe = iqe::read(&format!("{}\n{text}", iqe::IQE_HEADER), Up::Z);
     let _fbx = fbx::read(&text, Up::Y);
-    let _fbx = fbx::read(&format!("; {} project file\n{text}", fbx::FBX_VERSION), Up::Y);
+    let _fbx = fbx::read(
+        &format!("; {} project file\n{text}", fbx::FBX_VERSION),
+        Up::Y,
+    );
     let _fbx = fbx::read_bytes(data, Up::Y);
     for version in [7400_u32, 7500] {
         let mut binary = b"Kaydara FBX Binary  \0\x1a\0".to_vec();
@@ -199,7 +202,10 @@ fn meshes(data: &[u8]) {
         binary.extend_from_slice(data);
         let _fbx = fbx::read_bytes(&binary, Up::Y);
     }
-    for smd in [text.to_string(), format!("version 1\nnodes\n0 \"a\" -1\nend\n{text}")] {
+    for smd in [
+        text.to_string(),
+        format!("version 1\nnodes\n0 \"a\" -1\nend\n{text}"),
+    ] {
         if let Ok(file) = Smd::read(&smd) {
             let _made = file.mesh(&[("a".to_owned(), file.clone())], Up::Z);
         }

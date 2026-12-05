@@ -22,6 +22,7 @@ mod offsets;
 mod physics;
 mod pmove;
 pub mod protocol;
+pub mod quakeworld_client;
 pub mod rerelease;
 pub mod scenario;
 mod settings;
@@ -37,6 +38,7 @@ const HALF: f32 = 0.5;
 
 pub use builtins::{ModelFiles, SimBuiltins};
 pub use client::UserCmd;
+pub use clients::connection::NetAdr;
 pub use clients::{
     ClientId, LISTEN_SLOTS, MAX_LOCAL_PLAYERS, MAX_SCOREBOARD, MaxPlayers, SlotKind,
 };
@@ -45,7 +47,7 @@ pub use host_commands::{Words, atoi, tokenize};
 pub use messages::{
     ClientMessages, DEFAULT_VIEWHEIGHT, GameKind, Message, NET_FAT_PVS_DISTANCE, NET_GAME_COOP,
     NET_GAME_DEATHMATCH, NET_MAX_DATAGRAM, NET_MAX_FORWARD, NET_MAX_MSGLEN, NET_PACKET_SLACK,
-    NET_SIGNON_SIZE, NET_VERSION, Overflow,
+    NET_SIGNON_SIZE, NET_VERSION, Overflow, PacketSize, ServerCounts,
 };
 pub use offsets::{FieldOffset, GlobalOffset};
 pub use physics::Sound;
@@ -53,11 +55,12 @@ pub use protocol::NET_PROTOCOL_VERSION;
 pub use qc_builtins::localization;
 pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
+pub use spawn::ParseRules;
 pub use world::{
-    BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind,
+    BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind, Cheats,
     ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS, FIRE_SECONDS,
-    FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState, KeyFocus, LineHit,
-    LoadOptions, MapPlace, Migration, NamedValue, QcValue, RawState, Reason, Room,
-    SAVEGAME_VERSION, SaveError, SaveGame, Signon, SpawnParms, State, SwapError, TraceEnd,
-    TraceEvent, Tracking, World, WorldError, command_words, read_state,
+    FileRefused, Files, FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState,
+    KeyFocus, LineHit, LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, QcValue,
+    RawState, Reason, Room, SAVEGAME_VERSION, SaveError, SaveGame, ServerFiles, Signon, SpawnParms,
+    State, SwapError, TraceEnd, TraceEvent, Tracking, World, WorldError, command_words, read_state,
 };

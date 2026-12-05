@@ -8,6 +8,7 @@
 mod args;
 mod audio;
 mod bridge;
+mod clock;
 mod contents;
 mod demos;
 mod error;
@@ -16,6 +17,7 @@ mod headless;
 mod keys;
 mod load;
 mod map_bsp;
+mod rsshot;
 mod screenshot;
 mod seats;
 mod settings;

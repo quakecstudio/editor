@@ -57,7 +57,7 @@ impl MapMesh {
         shades.sort_unstable();
         shades.dedup();
         let width = shades.len().max(1);
-        let scale = look.light_scale();
+        let scale = look.surfaces().overbright.light_scale();
         let mut lightmap = Vec::with_capacity(width.saturating_mul(RGBA_BYTES));
         for shade in &shades {
             // The shader multiplies a texel by the look's scale, so the texel is the shade
@@ -72,7 +72,7 @@ impl MapMesh {
             vertices: Vec::new(),
             indices: Vec::new(),
             batches: Vec::new(),
-            glows: vec![None; textures.len()],
+            splits: vec![None; textures.len()],
             skies: vec![None; textures.len()],
             animations: vec![None; textures.len()],
             lightmap: Image {
@@ -85,6 +85,8 @@ impl MapMesh {
             maxs: [0.0, 0.0, 0.0],
             models: vec![Placement::WORLD],
             look,
+            surfaces: look.surfaces(),
+            lightdata: Vec::new(),
             textures,
         };
         let mut bounds: Option<([f32; 3], [f32; 3])> = None;

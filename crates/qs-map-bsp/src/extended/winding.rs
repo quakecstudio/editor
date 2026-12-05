@@ -4,7 +4,8 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/qbsp/brushbsp.hh, WindingIsTiny
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/polylib.hh, area, flip, center, bounds, plane, from_plane, calc_sides, clip
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/polylib.hh, area, flip, center, bounds, plane, from_plane, calc_sides, clip, clip_back, aabb_windings
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/aabb.hh, aabb_planes
 
 //! Convex polygons in double precision, ericw-tools' `winding_t`
 //! (`winding_base_t<winding_storage_heap_t<double>>`, QBSP-15.5 to QBSP-15.8).
@@ -45,11 +46,57 @@ pub(crate) enum KeepOn {
     Front,
 }
 
+/// The faces of a box.
+const BOX_FACES: usize = 6;
+
 /// A convex polygon, its points in order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Winding(Vec<Vec3>);
 
 impl Winding {
+    /// The six faces of the box from `mins` to `maxs`, as ericw-tools draws one in a debug
+    /// portal file (`aabb_windings`, LIGHT-21.4): each a square on one of the box's planes,
+    /// `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, reaching one past the furthest coordinate from
+    /// 0, cut by the other five in that order, each cut keeping what is behind the plane.
+    pub(crate) fn box_faces(mins: Vec3, maxs: Vec3) -> [Self; BOX_FACES] {
+        let mut extent = 0.0_f64;
+        for (low, high) in mins.iter().zip(&maxs) {
+            extent = extent.max(high.abs()).max(low.abs());
+        }
+        extent += 1.0;
+        let mut planes = Vec::with_capacity(BOX_FACES);
+        for axis in 0..AXES {
+            let mut normal = [0.0; AXES];
+            if let Some(slot) = normal.get_mut(axis) {
+                *slot = 1.0;
+            }
+            let high = maxs.get(axis).copied().unwrap_or_default();
+            let low = mins.get(axis).copied().unwrap_or_default();
+            planes.push(Plane { normal, dist: high });
+            planes.push(Plane {
+                normal: scale(normal, -1.0),
+                dist: -low,
+            });
+        }
+        std::array::from_fn(|i| {
+            let Some(&plane) = planes.get(i) else {
+                return Self::default();
+            };
+            let mut face = Winding::from_plane(plane, extent).unwrap_or_default();
+            for (j, &other) in planes.iter().enumerate() {
+                if j == i {
+                    continue;
+                }
+                // `clip_back`: what is behind the plane, a face wholly on it kept.
+                face = face
+                    .clip(other, ON_EPSILON, KeepOn::No)
+                    .1
+                    .unwrap_or_default();
+            }
+            face
+        })
+    }
+
     /// The winding of `points`.
     pub(crate) const fn new(points: Vec<Vec3>) -> Self {
         Self(points)

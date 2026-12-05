@@ -11,7 +11,7 @@
     reason = "test code: a failed unwrap, index or overflow is a failed test"
 )]
 
-use crate::{BSP_HEADER_LUMPS, BSP_HEADER_SIZE, BspVersion};
+use crate::{BSP_HEADER_LUMPS, BSP_HEADER_SIZE, BSP_QUAKE64_VERSION, BspVersion};
 
 /// A texture: name, width, height and the value of every pixel.
 #[derive(Clone, Debug)]
@@ -24,6 +24,8 @@ pub(crate) struct TextureSpec {
     pub(crate) trailer: &'static [u8],
     /// An external texture: every offset 0 and no pixels after the header (BSP-22.5).
     pub(crate) external: bool,
+    /// A Quake 64 texture's `shift`, written after the size in its 44-byte header (BSP-25.2).
+    pub(crate) shift: u32,
 }
 
 pub(crate) fn texture(name: &'static [u8]) -> Option<TextureSpec> {
@@ -34,6 +36,7 @@ pub(crate) fn texture(name: &'static [u8]) -> Option<TextureSpec> {
         pixel: 7,
         trailer: &[],
         external: false,
+        shift: 0,
     })
 }
 
@@ -239,8 +242,12 @@ impl BspSpec {
             data.extend_from_slice(&name);
             put_i32(&mut data, i32::try_from(texture.width).unwrap());
             put_i32(&mut data, i32::try_from(texture.height).unwrap());
-            let area = texture.width * texture.height;
             let mut offset = 40;
+            if self.version == BspVersion::Quake64 {
+                data.extend_from_slice(&texture.shift.to_le_bytes());
+                offset = 44;
+            }
+            let area = texture.width * texture.height;
             for level in 0..4 {
                 let at = if texture.external { 0 } else { offset };
                 put_i32(&mut data, i32::try_from(at).unwrap());
@@ -257,7 +264,10 @@ impl BspSpec {
     }
 
     fn lumps(&self) -> [Vec<u8>; BSP_HEADER_LUMPS] {
-        let wide = !matches!(self.version, BspVersion::Bsp29 | BspVersion::Valve);
+        let wide = !matches!(
+            self.version,
+            BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64
+        );
         let mut lumps: [Vec<u8>; BSP_HEADER_LUMPS] = Default::default();
         lumps[0].clone_from(&self.entities);
         for (normal, dist, kind) in &self.planes {
@@ -403,6 +413,7 @@ impl BspSpec {
             BspVersion::Bsp2Psb => i32::from_le_bytes(*b"2PSB"),
             BspVersion::Bsp2 => i32::from_le_bytes(*b"BSP2"),
             BspVersion::Valve => 30,
+            BspVersion::Quake64 => BSP_QUAKE64_VERSION,
         });
         let mut out = vec![0; BSP_HEADER_SIZE];
         out[..4].copy_from_slice(&version.to_le_bytes());

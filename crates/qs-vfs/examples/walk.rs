@@ -31,7 +31,7 @@
 use std::env;
 
 use qs_bsp::lit::companion_name;
-use qs_bsp::{Bsp, BspLoader, FoundLit, LitChoice, PathId, mod_load_lighting};
+use qs_bsp::{Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, mod_load_lighting};
 use qs_map::MapFile;
 use qs_mdl::md5::md5_anim_path;
 use qs_mdl::{Md5Anim, Md5Mesh, Mdl, Sprite};
@@ -60,23 +60,6 @@ struct Decoded {
     lits: u64,
     lower_priority_lits: u64,
     not_sounds: u64,
-}
-
-/// The path id QuakeSpasm gives each element's game directory, as its
-/// `COM_AddGameDirectory` does: each game directory added doubles it, so a later, higher
-/// priority one has a larger id, and its archives share its directory's id (BSP-18.4).
-fn path_ids(vfs: &Vfs<StdFs>) -> Vec<PathId> {
-    let mut ids = Vec::new();
-    let mut id: Option<PathId> = None;
-    for element in vfs.elements().iter().rev() {
-        if let Element::Directory(_) = element {
-            id = Some(id.map_or(PathId::FIRST, PathId::next));
-        }
-        // An archive is added after its game directory, so one always comes first.
-        ids.push(id.unwrap_or(PathId::FIRST));
-    }
-    ids.reverse();
-    ids
 }
 
 /// Loads a BSP and checks that its entity text reads and writes back unchanged; when a lookup
@@ -126,7 +109,7 @@ fn decode_bsp(
         }
         LitChoice::Ignored(_) | LitChoice::NotRead | LitChoice::Missing => {}
     }
-    if let Some(message) = choice.message(&lit_name) {
+    if let Some((ConsolePrint::Always, message)) = choice.printed(&lit_name) {
         println!("warning: {}: {message}", name.escape_ascii());
     }
     Ok(())
@@ -213,7 +196,7 @@ fn main() -> Result<(), String> {
     let mut failed = 0_u64;
     let mut digest = 0xCBF2_9CE4_8422_2325_u64;
     let mut decoded = Decoded::default();
-    let path_ids = path_ids(&vfs);
+    let path_ids = vfs.path_ids();
     for file in vfs.files() {
         match vfs.read(&file) {
             Ok(data) => {

@@ -16,7 +16,8 @@ use std::time::Instant;
 use qs_commands::{Command, NoParams, Outcome};
 use qs_map_edit::textures::light_palette;
 use qs_map_light::{
-    CONTENT_EXTENSION, Extras, Finish, Light, LightError, Sampling, Sidecars, TEXINFO_EXTENSION,
+    CONTENT_EXTENSION, Extras, Finish, LIGHTS_RAD, Light, LightError, RAD_EXTENSION, RadFile,
+    RadFiles, Sampling, Sidecars, TEXINFO_EXTENSION,
 };
 use qs_map_vis::{Mode, Tool, Vis, VisError};
 use schemars::JsonSchema;
@@ -763,15 +764,41 @@ fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Resul
     // The game's palette colours what glass and a projected texture give (LIGHT-11.6).
     let (workbench, preview) = context.workbench_and_preview();
     let palette = light_palette(workbench.root(), preview.game_base_path().as_deref());
+    // The surface lights files (LIGHT-16.6): `lights.rad` from the map's directory, which
+    // stands for the directory ericw-tools' light runs in, unless the map's own is that name,
+    // then the map's own, then the file `-radlights` or the worldspawn names, from the map's
+    // directory when its name is not absolute.
+    let light = Light::new(sampling).with_finish(finish);
+    let bytes = read(bsp)?;
+    let own = bsp.with_extension(RAD_EXTENSION);
+    let directory = bsp.parent().unwrap_or_else(|| Path::new(""));
+    let shared = directory.join(LIGHTS_RAD);
+    let lights = (own != shared)
+        .then(|| std::fs::read(&shared).ok())
+        .flatten();
+    let map = std::fs::read(&own).ok();
+    let name = light.radlights(&bytes).map_err(TaskError::Light)?;
+    let named = name
+        .as_deref()
+        .map(|name| (name, std::fs::read(directory.join(name)).ok()));
     let extras = Extras {
         palette: palette.as_deref(),
+        rad: RadFiles {
+            lights: lights.as_deref(),
+            map: map.as_deref(),
+            named: named.as_ref().map(|(name, text)| RadFile {
+                name,
+                text: text.as_deref(),
+            }),
+        },
         ..sidecars.extras()
     };
-    let lit = Light::new(sampling)
-        .with_finish(finish)
-        .run_with(&read(bsp)?, extras)
-        .map_err(TaskError::Light)?;
+    let lit = light.run_with(&bytes, extras).map_err(TaskError::Light)?;
     write(bsp, &lit.bsp)?;
+    // What a debug option writes, beside the BSP (LIGHT-21.4, LIGHT-22).
+    for file in &lit.debug_files {
+        write(&file.kind.path_beside(bsp), &file.bytes)?;
+    }
     let colour = bsp.with_extension("lit");
     match &lit.lit {
         Some(bytes) => write(&colour, bytes)?,

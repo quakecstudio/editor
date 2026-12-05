@@ -484,8 +484,12 @@ impl Client {
     }
 
     /// `CL_StopPlayback`'s part in the client: no demo is playing.
-    pub const fn stop_playback(&mut self) {
+    pub fn stop_playback(&mut self) {
         self.playback = None;
+        // QW-26.5: QuakeWorld's `CL_StopPlayback`.
+        if let Some(qw) = self.quake_world.as_deref_mut() {
+            qw.stop_playback();
+        }
     }
 
     /// `Host_Pause_f` while a demo plays: "`cls.demopaused = !cls.demopaused; cl.paused =
@@ -562,7 +566,7 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
-        // QW-14.1: a QuakeWorld client records no Quake demo.
+        // QW-14.9: a QuakeWorld client records no Quake demo.
         if self.quake_world.is_some() {
             return self.frame(frametime, packets, models, rand);
         }
@@ -580,7 +584,7 @@ impl Client {
             }
             self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         Ok(events)
     }
 
@@ -660,7 +664,7 @@ impl Client {
                 break;
             }
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         if state == DemoState::Ended {
             self.stop_playback();
         }

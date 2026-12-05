@@ -93,6 +93,19 @@ impl Palette {
     }
 }
 
+/// QuakeSpasm's `Image_LoadImage (name, ...)`: `name.tga` through `read`, else `name.pcx`.
+/// The first file found decides: one that does not read gives no image, as QuakeSpasm returns
+/// its loader's result (REND-8.2, REND-13.28).
+pub(crate) fn quakespasm_image(
+    name: &str,
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Option<Image> {
+    match read(&format!("{name}.tga")) {
+        Some(bytes) => read_tga(&bytes),
+        None => read(&format!("{name}.pcx")).and_then(|bytes| read_pcx(&bytes)),
+    }
+}
+
 /// A picture `image` decodes from `bytes` as `format`, rows from the top.
 fn decode(bytes: &[u8], format: image::ImageFormat) -> Option<Image> {
     let picture = image::load_from_memory_with_format(bytes, format).ok()?;

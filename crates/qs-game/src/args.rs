@@ -51,6 +51,10 @@ pub struct Args {
     /// The mission pack `rogue`, the engine's `-rogue`.
     #[arg(long)]
     pub rogue: bool,
+    /// QuakeWorld's server's `-cheats`: the console's `god`, `give` and `noclip` allowed and
+    /// the serverinfo's `*cheats` `ON` (QW-23.4).
+    #[arg(long)]
+    pub cheats: bool,
     /// The mission pack `hipnotic`, the engine's `-hipnotic`.
     #[arg(long)]
     pub hipnotic: bool,
@@ -318,7 +322,7 @@ impl Args {
 
     /// The server's slots (NET-7.1): `-listen`'s count, `Host_FindMaxClients`' 8 for none or
     /// fewer than 1, else one; with `--definition quakeworld` and no `-listen`, QuakeWorld's
-    /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.1).
+    /// server's `maxclients`, `cvar_t maxclients = {"maxclients","8", false, true};` (QW-14.9).
     pub fn maxplayers(&self) -> MaxPlayers {
         let unset = match self.definition {
             GameDefinition::Quake => MaxPlayers::SINGLE,

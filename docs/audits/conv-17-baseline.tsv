@@ -745,7 +745,6 @@ magic-number	crates/qs-bsp/src/lib.rs	hull_for_size:3.0
 magic-number	crates/qs-bsp/src/lib.rs	hull_for_size:32.0
 magic-number	crates/qs-bsp/src/lib.rs	length:3
 magic-number	crates/qs-bsp/src/lib.rs	lightmap_size:4
-magic-number	crates/qs-bsp/src/lib.rs	load_texture:15
 magic-number	crates/qs-bsp/src/lib.rs	replace_entities:4
 magic-number	crates/qs-bsp/src/lib.rs	sequence_animations:10
 magic-number	crates/qs-bsp/src/lib.rs	short3_at:4
@@ -754,8 +753,6 @@ magic-number	crates/qs-bsp/src/lib.rs	vec3_at:8
 magic-number	crates/qs-bsp/src/lit.rs	Lit::read:3
 magic-number	crates/qs-bsp/src/lit.rs	Lit::read:4
 magic-number	crates/qs-bsp/src/lit.rs	Lit::sample:3
-magic-number	crates/qs-bsp/src/lit.rs	LitChoice::rgb:3
-magic-number	crates/qs-bsp/src/lit.rs	grey:3
 magic-number	crates/qs-editor-view/src/view.rs	ViewStyle::default:105
 magic-number	crates/qs-editor-view/src/view.rs	ViewStyle::default:108
 magic-number	crates/qs-editor-view/src/view.rs	ViewStyle::default:122
@@ -896,7 +893,6 @@ magic-number	crates/qs-render/src/mesh.rs	Placement::matrix:3
 magic-number	crates/qs-render/src/mesh.rs	Polygon::emit:0.5
 magic-number	crates/qs-render/src/mesh.rs	Polygon::emit:3
 magic-number	crates/qs-render/src/mesh.rs	dot:3
-magic-number	crates/qs-render/src/mesh.rs	face_light:3
 magic-number	crates/qs-render/src/mesh.rs	frame:10.0
 magic-number	crates/qs-render/src/mesh.rs	frame:100
 magic-number	crates/qs-render/src/mesh.rs	mip_levels:4
@@ -910,7 +906,6 @@ magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:128
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
-magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:3
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3

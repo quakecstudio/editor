@@ -18,7 +18,7 @@ pub const WAD_TEXTURE_NAME_MAX: usize = 15;
 pub const WAD_TEXTURE_ALIGN: u32 = 16;
 /// The bytes of a palette: 256 colours of red, green and blue (WAD-7.2, REND-1.8).
 pub const WAD_PALETTE_SIZE: usize = 768;
-/// The first fullbright index (WAD-7.4, REND-13.4).
+/// The first fullbright index (WAD-7.4, REND-13.24).
 pub const WAD_FULLBRIGHT_FIRST: u8 = 224;
 /// The index a fence texture draws transparent (WAD-6.4).
 pub const WAD_TRANSPARENT: u8 = 255;

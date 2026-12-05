@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 miniz_oxide = { workspace = true, features = ["with-alloc"] }
+# QuakeSpasm's path ids, which decide whether a map's companion files are taken (BSP-18.4).
+qs-bsp = { workspace = true }
 # The shared fixed-size reads of id's little-endian formats.
 qs-bytes = { workspace = true }
 qs-pak = { workspace = true }
@@ -17,7 +19,6 @@ qs-wad = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
-qs-bsp = { workspace = true }
 qs-map = { workspace = true }
 qs-mdl = { workspace = true }
 qs-wav = { workspace = true }

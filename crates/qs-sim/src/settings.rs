@@ -4,6 +4,8 @@
 //! world loads, so the progs read and set them with `cvar` and `cvar_set` as they do in the
 //! engine, and read by the physics where id's code reads `<setting>.value`.
 
+use qc_progs::Game;
+
 /// Every setting `SV_Init` and `Host_InitLocal` register that the server reads, and the
 /// default each is declared with (`WinQuake/sv_main.c`, `sv_phys.c`, `sv_user.c`,
 /// `pr_cmds.c`, `host.c`, `net_main.c`, `cl_main.c`); `skill`, `deathmatch`, `coop` and
@@ -35,7 +37,7 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("temp1", "0"),
 ];
 
-/// Every setting QuakeWorld's server registers (QW-7.4), with the default each is declared
+/// Every setting QuakeWorld's server registers (QW-7.6), with the default each is declared
 /// with (`QW/server/sv_main.c`, `sv_phys.c`, `sv_user.c`, `pr_cmds.c`; `QW/client/net_chan.c`),
 /// but `qport`, which `Netchan_Init` sets to a random number, and the system file's own; and
 /// `registered`, which the world creates for either game (FS-4.5).
@@ -108,9 +110,11 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 
 /// The client's settings the preview host reads, with id's defaults (CON-7.1):
 /// `WinQuake/cl_input.c` (the speeds), `cl_main.c` (the mouse and look settings),
-/// `gl_screen.c` (`viewsize`), `view.c` (`gamma`) and `snd_dma.c` (the volumes). One
-/// table, as id's one executable has one, so the console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
+/// `gl_screen.c` (`viewsize`, `fov`), `view.c` (the view's, VIEW-6.2, but those of
+/// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
+/// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
+/// console and the progs' `cvar` reach them.
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 77] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -127,9 +131,41 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("m_forward", "1"),
     ("m_side", "0.8"),
     ("viewsize", "100"),
+    ("fov", "90"),
     ("gamma", "1"),
+    ("lcd_x", "0"),
+    ("cl_rollspeed", "200"),
+    ("cl_rollangle", "2.0"),
+    ("cl_bob", "0.02"),
+    ("cl_bobcycle", "0.6"),
+    ("cl_bobup", "0.5"),
+    ("v_kicktime", "0.5"),
+    ("v_kickroll", "0.6"),
+    ("v_kickpitch", "0.6"),
+    ("v_iyaw_cycle", "2"),
+    ("v_iroll_cycle", "0.5"),
+    ("v_ipitch_cycle", "1"),
+    ("v_iyaw_level", "0.3"),
+    ("v_iroll_level", "0.1"),
+    ("v_ipitch_level", "0.3"),
+    ("v_idlescale", "0"),
+    ("crosshair", "0"),
+    ("cl_crossx", "0"),
+    ("cl_crossy", "0"),
+    ("gl_cshiftpercent", "100"),
+    ("v_centermove", "0.15"),
+    ("v_centerspeed", "500"),
     ("bgmvolume", "1"),
     ("volume", "0.7"),
+    // VIEW-7.1: `gl_screen.c`'s `scr_conspeed`, `scr_centertime`, `showram`, `showturtle`,
+    // `showpause` and `scr_printspeed`, and `console.c`'s `con_notifytime`.
+    ("scr_conspeed", "300"),
+    ("scr_centertime", "2"),
+    ("showram", "1"),
+    ("showturtle", "0"),
+    ("showpause", "1"),
+    ("scr_printspeed", "8"),
+    ("con_notifytime", "3"),
     // CON-7.6: Ironwail's `r_lerplightstyles` and `gl_zfix`, "`1`" (`Quake/gl_rmain.c`), and
     // QuakeSpasm's `r_litwater`, "`1`".
     ("r_lerplightstyles", "1"),
@@ -138,12 +174,98 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 23] = [
     // RRE-5.1: QuakeSpasm's `scr_usekfont`, "`0`" (`Quake/gl_screen.c`), which the
     // rerelease's `quake.rc` sets.
     ("scr_usekfont", "0"),
+    // REND-13.10: QuakeSpasm's screen settings (`Quake/gl_screen.c`, `Quake/gl_draw.c`), which
+    // its look reads; `cl_gun_fovscale` is registered and read nowhere at its commit.
+    ("scr_menuscale", "1"),
+    ("scr_sbarscale", "1"),
+    ("scr_sbaralpha", "0.75"),
+    ("scr_conwidth", "0"),
+    ("scr_conscale", "1"),
+    ("scr_crosshairscale", "1"),
+    ("scr_showfps", "0"),
+    ("scr_clock", "0"),
+    ("scr_conalpha", "0.5"),
+    ("fov_adapt", "1"),
+    ("cl_gun_fovscale", "1"),
+    ("devstats", "0"),
+    // CLIENT-11.2: QuakeSpasm's `host_maxfps` and `host_timescale` (`Quake/host.c`).
+    ("host_maxfps", "72"),
+    ("host_timescale", "0"),
+    // REND-13.14: QuakeSpasm's `contrast` (`Quake/gl_vidsdl.c`).
+    ("contrast", "1"),
+    // REND-13.15 to REND-13.17: QuakeSpasm's `gl_fullbrights`, `gl_overbright` and
+    // `gl_overbright_models` (`Quake/gl_rmain.c`), `gl_texturemode` and `gl_texture_anisotropy`
+    // (`Quake/gl_texmgr.c`).
+    ("gl_fullbrights", "1"),
+    ("gl_overbright", "1"),
+    ("gl_overbright_models", "1"),
+    ("gl_texturemode", "GL_LINEAR_MIPMAP_LINEAR"),
+    ("gl_texture_anisotropy", "1"),
+    // REND-4.14: `WinQuake/gl_rmain.c`'s and `QW/client/gl_rmain.c`'s "`{"gl_nocolors","0"}`".
+    ("gl_nocolors", "0"),
+    // BSP-19.1: QuakeSpasm's `external_ents` (`Quake/gl_model.c`).
+    ("external_ents", "1"),
+    // WAD3-4.1: QuakeSpasm's `external_textures` (`Quake/gl_model.c`).
+    ("external_textures", "1"),
+    // BSP-26.1: QuakeSpasm's `external_vis` (`Quake/gl_model.c`).
+    ("external_vis", "1"),
+];
+
+/// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
+/// offsets, with id's defaults.
+pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
+    ("lcd_yaw", "0"),
+    ("scr_ofsx", "0"),
+    ("scr_ofsy", "0"),
+    ("scr_ofsz", "0"),
+];
+
+/// The settings QuakeWorld's client registers that its frame reads (QW-14.9 to QW-14.15,
+/// VIEW-5.5, VIEW-6.3), with the default each is declared with: `QW/client/cl_pred.c`
+/// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
+/// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
+/// `view.c` (`crosshaircolor`, `v_contentblend`).
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 23] = [
+    ("cl_nopred", "0"),
+    // QW-21.10 to QW-21.12, QW-21.14: `QW/client/cl_main.c`'s "`{"cl_timeout", "60"}`",
+    // "`{"rcon_address", ""}`" and "`{"localid", ""}`"; `rcon_password` is the server's too.
+    ("cl_timeout", "60"),
+    ("rcon_address", ""),
+    ("localid", ""),
+    // QW-15.11: `QW/client/cmd.c`'s "`{"cl_warncmd", "0"}`".
+    ("cl_warncmd", "0"),
+    ("pushlatency", "-999"),
+    ("cl_maxfps", "0"),
+    ("cl_predict_players", "1"),
+    ("cl_predict_players2", "1"),
+    ("cl_solid_players", "1"),
+    ("cl_nodelta", "0"),
+    ("crosshaircolor", "79"),
+    ("v_contentblend", "1"),
+    ("show_fps", "0"),
+    // QW-16.1, QW-16.3: `QW/client/cl_main.c`'s "`{"cl_sbar", "0", true}`" and
+    // "`{"cl_hudswap", "0", true}`".
+    ("cl_sbar", "0"),
+    ("cl_hudswap", "0"),
+    // QW-17.1: `QW/client/gl_rmain.c`'s "`{"r_netgraph","0"}`".
+    ("r_netgraph", "0"),
+    // QW-18.1: `QW/client/gl_screen.c`'s "`{"scr_allowsnap", "1"}`", which nothing reads.
+    ("scr_allowsnap", "1"),
+    // QW-19.1: `QW/client/cl_cam.c`'s "`{"cl_hightrack", "0" }`" and "`{"cl_chasecam", "0"}`".
+    ("cl_hightrack", "0"),
+    ("cl_chasecam", "0"),
+    // QW-25.2, QW-25.3: `QW/client/skin.c`'s "`{"baseskin", "base"}`" and "`{"noskins",
+    // "0"}`".
+    ("baseskin", "base"),
+    ("noskins", "0"),
+    // QW-25.6: `QW/client/gl_rmain.c`'s "`{"gl_playermip","0"}`".
+    ("gl_playermip", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 17] = [
+pub(crate) const ARCHIVED: [&str; 38] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -156,12 +278,53 @@ pub(crate) const ARCHIVED: [&str; 17] = [
     "cl_forwardspeed",
     "cl_backspeed",
     "gamma",
+    "crosshair",
     "viewsize",
     "bgmvolume",
     "volume",
     // CON-7.6: the two Ironwail declares `CVAR_ARCHIVE`.
     "r_lerplightstyles",
     "gl_zfix",
+    // QuakeWorld's `cl_maxfps`, `{"cl_maxfps", "0", true}` (`QW/client/cl_main.c`).
+    "cl_maxfps",
+    // REND-13.10: QuakeSpasm's screen settings it declares `CVAR_ARCHIVE`.
+    "scr_menuscale",
+    "scr_sbarscale",
+    "scr_sbaralpha",
+    "scr_conwidth",
+    "scr_conscale",
+    "scr_crosshairscale",
+    "scr_conalpha",
+    "fov_adapt",
+    "cl_gun_fovscale",
+    // CLIENT-11.2: "`{"host_maxfps", "72", CVAR_ARCHIVE}`".
+    "host_maxfps",
+    // REND-13.14: "`{"contrast", "1", CVAR_ARCHIVE}`".
+    "contrast",
+    // REND-13.15 to REND-13.17: each "`CVAR_ARCHIVE`".
+    "gl_fullbrights",
+    "gl_overbright",
+    "gl_overbright_models",
+    "gl_texturemode",
+    "gl_texture_anisotropy",
+    // BSP-19.1: "`{"external_ents", "1", CVAR_ARCHIVE}`".
+    "external_ents",
+    // WAD3-4.1: "`{"external_textures", "1", CVAR_ARCHIVE}`".
+    "external_textures",
+    // BSP-26.1: "`{"external_vis", "1", CVAR_ARCHIVE}`".
+    "external_vis",
+];
+
+/// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s
+/// `{"crosshaircolor", "79", true}`, `{"cl_crossx", "0", true}` and `{"cl_crossy", "0",
+/// true}`, which Quake's does not archive, and `QW/client/cl_main.c`'s `cl_sbar` and
+/// `cl_hudswap`.
+pub(crate) const QUAKEWORLD_ARCHIVED: [&str; 5] = [
+    "crosshaircolor",
+    "cl_crossx",
+    "cl_crossy",
+    "cl_sbar",
+    "cl_hudswap",
 ];
 
 /// A setting the server's own code reads.
@@ -238,6 +401,29 @@ impl Setting {
             Self::MapCheck => "sv_mapcheck",
         }
     }
+}
+
+/// The settings `game`'s server registers (PHYS-12.1, QW-7.6).
+pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
+    match game {
+        Game::Quake => &SERVER_SETTINGS,
+        Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
+    }
+}
+
+/// Every setting `game`'s host registers, with the default each is declared with: its
+/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9).
+pub(crate) fn registered_settings(
+    game: Game,
+) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    let client: &[(&str, &str)] = match game {
+        Game::Quake => &QUAKE_VIEW_SETTINGS,
+        Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
+    };
+    server_settings(game)
+        .iter()
+        .chain(&CLIENT_SETTINGS)
+        .chain(client)
 }
 
 #[cfg(test)]

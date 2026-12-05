@@ -16,6 +16,7 @@ use crate::World;
 use crate::clients::ClientId;
 use crate::protocol::quakeworld::SVC_SERVERINFO;
 use crate::world::{BotSkill, LoadOptions};
+use std::rc::Rc;
 
 /// The lines `text` prints run on the host's console, each without its line feed.
 fn run(world: &mut World, progs: &Progs<'_>, text: &str) -> Vec<String> {
@@ -341,6 +342,8 @@ fn stuffed_text_runs_no_server_command() {
     let mut world = settled(&progs, 2);
     sign_on(&mut world, &progs, first(), "\\name\\alice");
     sign_on(&mut world, &progs, second(), "\\name\\bob");
+    // QW-15.11: as the host's startup leaves it.
+    let _warns = run(&mut world, &progs, "cl_warncmd 1");
     drop(world.take_console_output());
     for id in [first(), second()] {
         world.stuff_text(
@@ -365,6 +368,42 @@ fn stuffed_text_runs_no_server_command() {
             "{printed:?}"
         );
     }
+}
+
+// spec QW-15.11: QuakeWorld's console prints an unknown command and exec's file only with
+// cl_warncmd or developer set, cl_warncmd 0 as it is registered; couldn't exec always
+#[test]
+fn cl_warncmd_says_what_the_console_cannot_run() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let files: crate::ModelFiles = Rc::new(|name: &str| {
+        let models = checked_models();
+        (name == "go.cfg")
+            .then(|| b"echo in\n".to_vec())
+            .or_else(|| models(name))
+    });
+    let mut world = settled_with(&progs, 1, files, LoadOptions::default());
+    assert_eq!(world.setting("cl_warncmd"), Some(0.0));
+    assert_eq!(run(&mut world, &progs, "is_aliased"), Vec::<String>::new());
+    assert_eq!(run(&mut world, &progs, "exec go.cfg"), ["in "]);
+    assert_eq!(
+        run(&mut world, &progs, "exec none.cfg"),
+        ["couldn't exec none.cfg"]
+    );
+    let _set = run(&mut world, &progs, "cl_warncmd 1");
+    assert_eq!(
+        run(&mut world, &progs, "is_aliased"),
+        ["Unknown command \"is_aliased\""]
+    );
+    assert_eq!(
+        run(&mut world, &progs, "exec go.cfg"),
+        ["execing go.cfg", "in "]
+    );
+    let _set = run(&mut world, &progs, "cl_warncmd 0; developer 1");
+    assert_eq!(
+        run(&mut world, &progs, "is_aliased"),
+        ["Unknown command \"is_aliased\""]
+    );
 }
 
 // spec QW-15.10: what a local client is stuffed joins its own console and runs in the next
@@ -409,5 +448,75 @@ fn a_bot_runs_what_it_is_stuffed() {
             .iter()
             .any(|line| line.starts_with(b"Unknown command")),
         "{printed:?}"
+    );
+}
+
+// spec QW-16.1: QuakeWorld's client registers cl_sbar and cl_hudswap at 0 and archives them
+// spec QW-17.1: and r_netgraph at 0, which it does not archive
+// spec QW-16.8: +showteamscores and -showteamscores are its client's commands, beside Quake's
+// +showscores and -showscores
+#[test]
+fn the_status_bars_settings_and_commands_are_quakeworlds() {
+    use crate::world::ClientCommand;
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    for name in ["cl_sbar", "cl_hudswap"] {
+        assert_eq!(world.setting(name), Some(0.0), "{name}");
+    }
+    // QW-17.1: `r_netgraph` 0, not archived.
+    assert_eq!(world.setting("r_netgraph"), Some(0.0));
+    let _set = run(&mut world, &progs, "cl_sbar 1; cl_hudswap 1; r_netgraph 1");
+    let text = world.archived_settings();
+    for line in ["cl_sbar \"1\"", "cl_hudswap \"1\""] {
+        assert!(text.lines().any(|l| l == line), "{line} in {text}");
+    }
+    assert!(!text.contains("r_netgraph"), "{text}");
+    drop(world.take_client_commands());
+    let printed = run(
+        &mut world,
+        &progs,
+        "+showscores; -showscores; +showteamscores; -showteamscores",
+    );
+    assert!(printed.is_empty(), "{printed:?}");
+    assert_eq!(
+        world.take_client_commands(),
+        [
+            ClientCommand::ShowScores,
+            ClientCommand::HideScores,
+            ClientCommand::ShowTeamScores,
+            ClientCommand::HideTeamScores
+        ]
+    );
+}
+
+// spec CON-4.3: QuakeWorld's console completes the commands it runs, its operator commands
+// among them, and the settings its host registers, its userinfo's with id's defaults; Quake's
+// has none of them
+// spec CON-6.2: QuakeWorld's `cmdlist` lists them, each once
+#[test]
+fn quakeworlds_console_completes_its_own_names() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    assert_eq!(world.complete("setm").as_deref(), Some("setmaster"));
+    assert_eq!(world.complete("filterb").as_deref(), Some("filterban"));
+    assert_eq!(world.complete("noai").as_deref(), Some("noaim"));
+    assert_eq!(world.complete("+showt").as_deref(), Some("+showteamscores"));
+    assert_eq!(world.complete("rco").as_deref(), Some("rcon"));
+    let names = crate::ConsoleName::of(Game::QuakeWorld);
+    assert!(names.contains(&crate::ConsoleName::Setting {
+        name: "rate",
+        default: "2500"
+    }));
+    let quake = crate::ConsoleName::of(Game::Quake);
+    assert!(!quake.iter().any(|name| name.name() == "setmaster"));
+    assert!(!quake.iter().any(|name| name.name() == "filterban"));
+    let listed = run(&mut world, &progs, "cmdlist addip");
+    assert_eq!(listed, ["   addip", "1 commands beginning with \"addip\""]);
+    assert_eq!(
+        run(&mut world, &progs, "cmdlist snap").len(),
+        3,
+        "snap and snapall, once"
     );
 }

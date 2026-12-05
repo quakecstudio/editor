@@ -13,6 +13,8 @@
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_parse.c, CL_ParseUpdate, CL_ParseLocalSound, CL_ParseServerMessage
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_SetupAliasFrame, R_SetupEntityTransform
 // Ported from andrei-drexler/ironwail@08d578136ff43d7d1ef38e636dfbfd3e844be7cd: Quake/common.c, COM_AddGameDirectory
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_ReadFromServer, CL_AllocDlight, CL_RelinkEntities
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_refrag.c, R_AddEfrags
 
 //! The client's state and frame (`docs/spec/engine/client.md`, CLIENT-1 to CLIENT-7): the
 //! server's messages read into the entity slots, the client data and the sounds; the
@@ -29,25 +31,38 @@ use qc_edict::SoundEntity;
 mod demo;
 mod quakeworld;
 
-pub use self::quakeworld::{QW_MAX_EDICTS, QuakeWorld, Role, Stage};
+pub use self::quakeworld::{
+    PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
+    SKIN_WIDTH, SkinFault, SkinPic, Stage,
+};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
 };
 
+use self::quakeworld::SimulatedView;
 use crate::console::KeyDest;
+use crate::devstats::{DevStat, DevStats};
 use crate::entity::{Baseline, Entity};
 use crate::hud::{
-    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Placed,
+    CenterMode, CenterPrint, CenterWrap, HUD_GAME_DEATHMATCH, HudInput, HudItem, Layout, Placed,
+    Sbar,
 };
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
-use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
-use crate::view::{
-    AXES, Contents, FULL_TURN, Footing, HALF_TURN, Refdef, ViewInput, ViewSettings, ViewState,
+use crate::scene::{
+    DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, WHITE_LIGHT, Wearing,
 };
+use crate::screen::{
+    Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
+};
+use crate::view::{
+    AXES, Contents, CrosshairSettings, Dialect, Drift, DriftRules, FULL_TURN, Footing, HALF_TURN,
+    Hit, Refdef, ViewInput, ViewSettings, ViewSize, ViewState,
+};
+use qs_sim::collision::Collision;
 use qs_sim::protocol::{
     B_ALPHA, B_LARGEFRAME, B_LARGEMODEL, B_SCALE, EntAlpha, EntScale, FOURTH_SHIFT, HIGH_SHIFT,
     Protocol, ProtocolFlags, ProtocolVersion, SND_LARGEENTITY, SU_AMMO2, SU_ARMOR2, SU_CELLS2,
@@ -55,7 +70,16 @@ use qs_sim::protocol::{
     SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
     U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
-use qs_sim::{GameKind, Words, next_line, tokenize};
+use qs_sim::{GameKind, ParseRules, ServerCounts, Words, next_line, tokenize};
+
+/// `R_CheckEfrags`: "`if (cls.signon < 2) return; //don't spam when still parsing signon
+/// packet full of static ents`" (VIEW-7.12).
+const EFRAG_SIGNON: i32 = 2;
+
+/// A count as C's `int` holds it, the largest for one past it (VIEW-7.10).
+fn count_of(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
 
 /// `IT_INVISIBILITY`, which hides the view model (REND-4.11).
 const IT_INVISIBILITY: i32 = 524_288;
@@ -140,8 +164,6 @@ impl Default for ClientLimits {
 
 /// `MAX_CL_STATS` (CLIENT-1.4).
 pub const CLIENT_MAX_STATS: usize = 32;
-/// `sb_lines` at the default view size of 100: the bar and the inventory (HUD-1.1).
-pub const HUD_DEFAULT_LINES: i32 = 48;
 /// The gap after which an update restarts the animation lerp (CLIENT-7.1).
 pub const CLIENT_LERP_RESET_GAP: f32 = 0.2;
 /// A single pose's lerp time (CLIENT-7.3).
@@ -366,6 +388,12 @@ const EF_BRIGHTFIELD: i32 = 1;
 const EF_MUZZLEFLASH: i32 = 2;
 const EF_BRIGHTLIGHT: i32 = 4;
 const EF_DIMLIGHT: i32 = 8;
+/// The 2021 rerelease's quad damage and pentagram lights, QuakeSpasm's `EF_QEX_QUADLIGHT` and
+/// `EF_QEX_PENTALIGHT` (`Quake/gl_model.h`), and their colours (CLIENT-5.8).
+const EF_QEX_QUADLIGHT: i32 = 16;
+const EF_QEX_PENTALIGHT: i32 = 32;
+const QUAD_COLOR: [f32; 3] = [0.25, 0.25, 1.0];
+const PENTA_COLOR: [f32; 3] = [1.0, 0.25, 0.25];
 
 const TE_SPIKE: i32 = 0;
 const TE_SUPERSPIKE: i32 = 1;
@@ -406,6 +434,8 @@ pub const CLIENT_BEAM_MODELS: [&str; 4] = [
 pub enum ParseError {
     /// `CL_ParseServerMessage: Bad server message`: a read ran past the end.
     BadMessage,
+    /// QuakeWorld's `Demo message > MAX_MSGLEN` (QW-26.5).
+    DemoTooLong,
     /// `CL_ParseServerMessage: Illegible server message`: an unknown command.
     Illegible(i32),
     /// `CL_ParseLocalSound: <n> > MAX_SOUNDS` (RRE-2.2).
@@ -440,8 +470,11 @@ pub enum ParseError {
     Stat(i32),
     /// `CL_ParseTEnt: bad type`.
     TempEntity(i32),
-    /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.3).
+    /// `CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES` (QW-14.12).
     PacketEntities,
+    /// The prediction's player move reached a clipnode outside its hull, `Sys_Error`
+    /// (QW-14.14).
+    Predict(String),
 }
 
 impl core::fmt::Display for ParseError {
@@ -461,6 +494,7 @@ impl core::fmt::Display for ParseError {
             Self::BadModel(n) => write!(f, "CL_ParseModel: bad modnum ({n})"),
             Self::BadColormap(n) => write!(f, "i >= cl.maxclients ({n})"),
             Self::TooManyStatics => write!(f, "Too many static entities"),
+            Self::DemoTooLong => write!(f, "Demo message > MAX_MSGLEN"),
             Self::SoundEntity(n) => write!(f, "CL_ParseStartSoundPacket: ent = {n}"),
             Self::LightStyle(n) => write!(f, "svc_lightstyle > MAX_LIGHTSTYLES ({n})"),
             Self::Scoreboard(n) => write!(f, "CL_ParseServerMessage: slot {n} > MAX_SCOREBOARD"),
@@ -470,6 +504,7 @@ impl core::fmt::Display for ParseError {
             Self::PacketEntities => {
                 write!(f, "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES")
             }
+            Self::Predict(why) => write!(f, "{why}"),
         }
     }
 }
@@ -579,6 +614,9 @@ pub enum Event {
     Signon(i32),
     /// `svc_disconnect`.
     Disconnect,
+    /// `S_StopAllSounds (true);`: the host stops every sound, as `CL_Disconnect` (CLIENT-1.10,
+    /// QW-21.13) and QuakeWorld's `changing` and `reconnect` (QW-22.6) ask.
+    StopAllSounds,
     /// `svc_cdtrack`: the track and the loop track (RRE-3).
     CdTrack {
         /// The track.
@@ -593,24 +631,87 @@ pub enum Event {
     /// A string command the client sends its server, `clc_stringcmd` (QW-14.2): QuakeWorld's
     /// signon answers and the `cmd` of stuffed text.
     ServerCommand(Vec<u8>),
+    /// `Host_WriteConfiguration`: the host writes its configuration, as QuakeWorld's
+    /// `CL_ParseServerData` asks before a new game directory (QW-24.6).
+    WriteConfiguration,
+    /// QuakeWorld's `snap` in stuffed text, which the server's `snap` stuffs as `cmd snap`:
+    /// the host takes a picture of the screen for `SCR_RSShot_f` when
+    /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
+    RemoteScreenshot,
 }
 
+/// The eye's offsets, which V_RenderView zeroes in multiplayer (VIEW-6.1).
+const OFFSET_SETTINGS: [&str; 3] = ["scr_ofsx", "scr_ofsy", "scr_ofsz"];
+/// `v_cshift`'s word that is the percent, `Cmd_Argv(4)` (VIEW-4.9).
+const SHIFT_PERCENT_WORD: usize = 4;
+/// `v_cshift`'s words that are the colour, `Cmd_Argv(1)` to `Cmd_Argv(3)` (VIEW-4.9).
+const SHIFT_COLOR_WORDS: [usize; 3] = [1, 2, 3];
+
 /// What is drawn over the view this frame (HUD-1 to HUD-6).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hud {
     /// The status bar, the inventory and the frag list, or the scoreboard (HUD-1, HUD-2.1).
     pub bar: Vec<Placed>,
     /// The intermission, deathmatch or finale overlay (HUD-2.2, HUD-2.3).
     pub overlay: Vec<Placed>,
-    /// The centre print's characters, on the screen (HUD-3).
-    pub center: Vec<HudItem>,
-    /// Whether the game is deathmatch, which draws the bar from the screen's left instead of
-    /// centred (HUD-1).
-    pub deathmatch: bool,
+    /// The centre print's characters, placed in the host's layout (HUD-3, REND-13.11).
+    pub center: Vec<Placed>,
+    /// Where the bar is drawn: centred, across the screen in deathmatch (HUD-1), or
+    /// QuakeWorld's in the layer's own coordinates (QW-16.1).
+    pub bar_layout: BarLayout,
     /// The console or its notify lines, drawn after the bar (CON-2, CON-3).
     pub console: Vec<Placed>,
     /// The menu, drawn last.
     pub menu: Vec<Placed>,
+    /// The crosshair's settings and whose `view.c` places it, when the screen draws it: not
+    /// over the intermission's or the finale's overlay (VIEW-6.3).
+    pub crosshair: Option<(CrosshairSettings, Dialect)>,
+    /// The view size the view rectangle is made for (VIEW-6.4).
+    pub view_size: ViewSize,
+    /// The pictures `SCR_UpdateScreen` draws over the view, in its order (VIEW-7).
+    pub screen: Vec<ScreenPic>,
+    /// QuakeWorld's net graph, drawn after the backtile (QW-17).
+    pub net_graph: Vec<Placed>,
+}
+
+impl Hud {
+    /// The console or its notify lines drawn over this frame; a console filling the screen
+    /// leaves no bar, `Sbar_Draw`'s "`if (scr_con_current == vid.height) return; // console is
+    /// full screen`" (HUD-1.1, QW-16.1).
+    pub fn set_console(&mut self, console: Vec<Placed>) {
+        let full = console.iter().any(|placed| {
+            matches!(placed.item, HudItem::ConsoleBack { lines, height, .. } if lines == height)
+        });
+        if full {
+            self.bar.clear();
+        }
+        self.console = console;
+    }
+}
+
+/// Where the status bar is drawn and how much of the screen it leaves the view (HUD-1,
+/// QW-16.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarLayout {
+    /// Quake's, centred on a screen wider than 320.
+    #[default]
+    Centred,
+    /// Quake's in deathmatch, from the screen's left.
+    Across,
+    /// QuakeWorld's `sbar.c`, its items placed on the 2D layer itself, solid or heads-up.
+    QuakeWorld(Sbar),
+}
+
+impl BarLayout {
+    /// Whether the view fills the screen with the bar's pieces over it, QuakeWorld's
+    /// `SCR_CalcRefdef` "`if (!cl_sbar.value && full) h = vid.height;`" (QW-16.1).
+    #[must_use]
+    pub const fn heads_up(self) -> bool {
+        match self {
+            Self::QuakeWorld(Sbar::HeadsUp) => true,
+            Self::Centred | Self::Across | Self::QuakeWorld(Sbar::Solid) => false,
+        }
+    }
 }
 
 /// One scoreboard entry, `scoreboard_t` (CLIENT-1.4).
@@ -633,6 +734,7 @@ struct DLight {
     decay: f32,
     minlight: f32,
     key: i32,
+    color: [f32; 3],
 }
 
 /// A beam, `beam_t` (CLIENT-6.2).
@@ -760,6 +862,9 @@ pub struct Client {
     /// `cl.time` and `cl.oldtime` (CLIENT-5.1).
     time: f32,
     oldtime: f32,
+    /// `host_frametime`, the host's frame, which the view's kicks, drift, lag and fades
+    /// count (VIEW-3.2, VIEW-2.2, VIEW-3.5, VIEW-4.5).
+    host_frametime: f32,
     /// `cl.mtime` (CLIENT-1.4).
     mtime: [f32; 2],
     /// `cl.mvelocity` and `cl.velocity` (CLIENT-3.1, CLIENT-5.3).
@@ -795,6 +900,12 @@ pub struct Client {
     particles: Particles,
     view: ViewState,
     view_settings: ViewSettings,
+    /// The `screen.c` and `console.c` settings (VIEW-7.1).
+    screen_settings: ScreenSettings,
+    /// The screen's clock and counts (VIEW-7).
+    screen: ScreenState,
+    /// `scr_drawloading` (VIEW-7.7).
+    plaque: Plaque,
     signon: i32,
     /// A playing demo's view angles and pace (CLIENT-10.6), none while none plays.
     playback: Option<demo::Playback>,
@@ -806,24 +917,34 @@ pub struct Client {
     visedicts: Vec<SceneEntity>,
     /// The weapon's lerp state (CLIENT-7.3).
     weapon: Entity,
-    /// The contents the eye is in, which the host tells from the world (VIEW-4.3).
-    contents: Contents,
     /// `sv_gravity` for the particles (PART-3.1).
     gravity: f32,
     /// The command's `forwardmove`, for the pitch drift (VIEW-2.2).
     forwardmove: f32,
     /// The centre print (HUD-3).
     center: CenterPrint,
+    /// The 2D layout the host draws in (REND-13.10).
+    layout: Layout,
     /// `+showscores` (HUD-1.1).
     showscores: Scores,
-    /// `sb_lines`: how many rows of the bar the view size leaves (HUD-1.1).
-    bar_lines: i32,
+    /// QuakeWorld's `+showteamscores` (QW-16.8).
+    showteamscores: Scores,
     /// The server's `teamplay`, which Rogue's face reads (HUD-5.4).
     teamplay: f32,
     /// `cl.protocol` and `cl.protocolflags`, from the serverinfo (CLIENT-9.1).
     protocol: Protocol,
     /// A QuakeWorld client's own state (QW-14), `None` for Quake's.
     quake_world: Option<Box<QuakeWorld>>,
+    /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
+    dev: DevStats,
+    /// The warnings the counts gave since the last frame's events (VIEW-7.13).
+    dev_warnings: Vec<Vec<u8>>,
+    /// The world's tree and brush models, which a Quake client's static entities take their
+    /// efrags in (VIEW-7.12); a QuakeWorld client's are its own.
+    world: Option<Collision>,
+    /// The efrags the static entities take, `cl.num_efrags`, found again once a static entity
+    /// or the world changes (VIEW-7.12).
+    efrags: Option<i32>,
 }
 
 impl Default for Client {
@@ -848,6 +969,7 @@ impl Client {
             lerp: LerpSettings::default(),
             time: 0.0,
             oldtime: 0.0,
+            host_frametime: 0.0,
             mtime: [0.0; 2],
             mvelocity: [[0.0; AXES]; 2],
             velocity: [0.0; AXES],
@@ -877,6 +999,9 @@ impl Client {
             particles: Particles::default(),
             view: ViewState::default(),
             view_settings: ViewSettings::default(),
+            screen_settings: ScreenSettings::default(),
+            screen: ScreenState::default(),
+            plaque: Plaque::Hidden,
             signon: 0,
             playback: None,
             intermission: 0,
@@ -886,14 +1011,18 @@ impl Client {
             visedicts: Vec::new(),
             weapon: Entity::new(),
             protocol: Protocol::NETQUAKE,
-            contents: Contents::Empty,
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
+            layout: Layout::GlQuake,
             showscores: Scores::Hidden,
-            bar_lines: HUD_DEFAULT_LINES,
+            showteamscores: Scores::Hidden,
             teamplay: 0.0,
             quake_world: None,
+            dev: DevStats::default(),
+            dev_warnings: Vec::new(),
+            world: None,
+            efrags: None,
         }
     }
 
@@ -903,9 +1032,16 @@ impl Client {
         let game = self.game;
         let lerp = self.lerp;
         let view_settings = self.view_settings;
+        let screen_settings = self.screen_settings;
+        let layout = self.layout;
+        let screen = self.screen;
+        let view = self.view.cleared();
+        let host_frametime = self.host_frametime;
         let gravity = self.gravity;
-        let bar_lines = self.bar_lines;
         let teamplay = self.teamplay;
+        // `sb_showscores` and `sb_showteamscores` are `sbar.c`'s, not `cl`'s.
+        let scores = (self.showscores, self.showteamscores);
+        let dev_warnings = core::mem::take(&mut self.dev_warnings);
         // CLIENT-10.6: that a demo plays is the client's whole run's, `cls.demoplayback`; the
         // angles of its messages are the cleared state's, `cl.mviewangles`.
         let playback = self.playback.map(|playback| demo::Playback {
@@ -917,9 +1053,15 @@ impl Client {
         self.playback = playback;
         self.lerp = lerp;
         self.view_settings = view_settings;
+        self.screen_settings = screen_settings;
+        self.layout = layout;
+        self.screen = screen;
+        self.view = view;
+        self.host_frametime = host_frametime;
         self.gravity = gravity;
-        self.bar_lines = bar_lines;
         self.teamplay = teamplay;
+        (self.showscores, self.showteamscores) = scores;
+        self.dev_warnings = dev_warnings;
         self.particles.clear();
     }
 
@@ -928,7 +1070,13 @@ impl Client {
     #[must_use]
     pub fn for_same_server(&self) -> Self {
         match self.quake_world.as_deref() {
-            Some(qw) => Self::quake_world(self.game, qw.map_check()),
+            Some(qw) => {
+                let mut client = Self::quake_world(self.game, qw.map_check(), qw.qport());
+                if let Some(new) = client.quake_world.as_deref_mut() {
+                    new.share_files(qw);
+                }
+                client
+            }
             None => Self::new(self.game),
         }
     }
@@ -949,9 +1097,23 @@ impl Client {
         self.center.set_wrap(wrap);
     }
 
-    /// Changes the view settings.
-    pub const fn set_view_settings(&mut self, settings: ViewSettings) {
+    /// Changes the view settings (VIEW-6.2): bounded as `SCR_CalcRefdef` bounds them, and in
+    /// Quake with more than one client the eye's offsets zeroed, "`// don't allow cheats in
+    /// multiplayer`" (VIEW-6.1). Each setting moved is returned with its value, for the host to
+    /// set as `Cvar_Set` does.
+    #[must_use]
+    pub fn set_view_settings(&mut self, mut settings: ViewSettings) -> Vec<(&'static str, f32)> {
+        let mut moved = settings.bound();
+        if self.quake_world.is_none() && self.maxclients > 1 {
+            for (name, offset) in OFFSET_SETTINGS.into_iter().zip(&mut settings.offsets) {
+                if *offset != 0.0 {
+                    *offset = 0.0;
+                    moved.push((name, 0.0));
+                }
+            }
+        }
         self.view_settings = settings;
+        moved
     }
 
     /// The view settings.
@@ -965,12 +1127,6 @@ impl Client {
         self.gravity = gravity;
     }
 
-    /// The contents of the leaf the eye is in, for the contents shift (VIEW-4.3); the host
-    /// tells it from the world each frame.
-    pub const fn set_contents(&mut self, contents: Contents) {
-        self.contents = contents;
-    }
-
     /// The command's forward move, for the pitch drift (VIEW-2.2).
     pub const fn set_forwardmove(&mut self, forwardmove: f32) {
         self.forwardmove = forwardmove;
@@ -981,9 +1137,10 @@ impl Client {
         self.showscores = scores;
     }
 
-    /// `sb_lines`: 0 at a view size of 120, 24 at 110, else 48 (HUD-1.1).
-    pub const fn set_bar_lines(&mut self, lines: i32) {
-        self.bar_lines = lines;
+    /// QuakeWorld's `+showteamscores` and `-showteamscores`, `Sbar_ShowTeamScores` and
+    /// `Sbar_DontShowTeamScores` (QW-16.8).
+    pub const fn set_showteamscores(&mut self, scores: Scores) {
+        self.showteamscores = scores;
     }
 
     /// The server's `teamplay` setting, which id's status bar reads from the server's
@@ -997,8 +1154,27 @@ impl Client {
     /// `SCR_UpdateScreen` picks them by the intermission and whether `dest`, where the keys
     /// go, is the game (HUD-6.1).
     #[must_use]
-    pub fn hud(&self, screen: [i32; 2], dest: KeyDest) -> Hud {
-        let [width, height] = screen;
+    pub fn hud(&mut self, screen: [i32; 2], dest: KeyDest) -> Hud {
+        let [_, height] = screen;
+        let plaque = core::mem::take(&mut self.plaque);
+        // VIEW-7.8: the view is drawn before every branch of the screen.
+        self.screen.render();
+        // VIEW-6.4: `SCR_CalcRefdef`'s view size, which the bar's rows follow.
+        let view_size = if self.intermission == 0 {
+            ViewSize::Playing(self.view_settings.viewsize)
+        } else {
+            ViewSize::Intermission(self.view_settings.viewsize)
+        };
+        // QW-16: QuakeWorld's `sbar.c` in place of Quake's, for the branch of `SCR_UpdateScreen`
+        // the keys and the intermission take.
+        // QW-17.1: the net graph after `SCR_TileClear`, before every branch.
+        let net_graph = self.quakeworld_net_graph(screen, view_size.bar_lines());
+        let quake_world = self.quakeworld_bar(screen, dest);
+        let bar_layout = match &quake_world {
+            Some((sbar, _, _)) => BarLayout::QuakeWorld(*sbar),
+            None if self.gametype == HUD_GAME_DEATHMATCH => BarLayout::Across,
+            None => BarLayout::Centred,
+        };
         let input = HudInput {
             time: self.time,
             items: self.items,
@@ -1013,35 +1189,142 @@ impl Client {
             intermission: self.intermission,
             completed_time: self.completed_time,
             showscores: self.showscores,
-            lines: self.bar_lines,
+            lines: view_size.bar_lines(),
             game: self.game,
             teamplay: self.teamplay,
         };
         let center = || {
-            self.center
-                .draw(self.time, self.center_mode(), width, height)
+            self.center.place(
+                (self.time, self.center_mode()),
+                self.layout,
+                screen,
+                self.screen_settings.printspeed,
+                self.view_settings.crosshair.crosshair,
+            )
         };
-        let (bar, overlay, center) = match (dest, self.intermission) {
-            (KeyDest::Game, INTERMISSION_LEVEL_END) => {
+        let dialect = if self.quake_world.is_some() {
+            Dialect::QuakeWorld
+        } else {
+            Dialect::Quake
+        };
+        // `SCR_UpdateScreen`: the crosshair in the branch after the intermission's and the
+        // finale's, each only while the keys are the game's.
+        let crosshair = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => None,
+            _ => Some((self.view_settings.crosshair, dialect)),
+        };
+        let (bar, overlay, center) = match (dest, self.intermission, quake_world) {
+            // QW-16.10: QuakeWorld's screen has no cutscene's branch.
+            (KeyDest::Game, INTERMISSION_LEVEL_END, Some((_, bar, overlay))) => {
+                (bar, overlay, Vec::new())
+            }
+            (KeyDest::Game, _, Some((_, bar, overlay))) => (bar, overlay, center()),
+            (KeyDest::Console | KeyDest::Menu, _, Some((_, bar, overlay))) => {
+                (bar, overlay, Vec::new())
+            }
+            (KeyDest::Game, INTERMISSION_LEVEL_END, None) => {
                 (Vec::new(), input.intermission_overlay(), Vec::new())
             }
-            (KeyDest::Game, INTERMISSION_FINALE) => {
+            (KeyDest::Game, INTERMISSION_FINALE, None) => {
                 (Vec::new(), input.intermission_overlay(), center())
             }
-            (KeyDest::Game, INTERMISSION_CUTSCENE) => (Vec::new(), Vec::new(), center()),
-            (KeyDest::Game, _) => (input.status_bar(height), Vec::new(), center()),
-            (KeyDest::Console | KeyDest::Menu, _) => {
+            (KeyDest::Game, INTERMISSION_CUTSCENE, None) => (Vec::new(), Vec::new(), center()),
+            (KeyDest::Game, _, None) => (input.status_bar(height), Vec::new(), center()),
+            (KeyDest::Console | KeyDest::Menu, _, None) => {
                 (input.status_bar(height), Vec::new(), Vec::new())
             }
         };
+        // VIEW-7.7: "`else if (scr_drawloading) { SCR_DrawLoading (); Sbar_Draw (); }`", a
+        // screen drawn within the command, before the host's frame counts.
+        if plaque == Plaque::Shown {
+            return Hud {
+                bar: input.status_bar(height),
+                overlay: Vec::new(),
+                center: Vec::new(),
+                bar_layout,
+                console: Vec::new(),
+                menu: Vec::new(),
+                crosshair: None,
+                view_size,
+                screen: vec![ScreenPic::Loading],
+                net_graph,
+            };
+        }
+        // VIEW-7: the ordinary branch's pictures, then QuakeWorld's `fps_count++` after the
+        // screen.
+        let pics = match (dest, self.intermission) {
+            (KeyDest::Game, INTERMISSION_LEVEL_END | INTERMISSION_FINALE) => Vec::new(),
+            _ => {
+                let frame = ScreenFrame {
+                    frametime: self.host_frametime,
+                    link: self
+                        .quake_world
+                        .as_ref()
+                        .map_or(Link::Quake, |qw| Link::QuakeWorld {
+                            unacknowledged: qw.unacknowledged(),
+                        }),
+                    // QW-26.5: QuakeWorld's "`if (cls.demoplayback) return;`".
+                    source: if self.playback.is_some() || self.quakeworld_demo_playing() {
+                        Source::Demo
+                    } else {
+                        Source::Server
+                    },
+                    pause: if self.paused {
+                        Pause::Paused
+                    } else {
+                        Pause::Running
+                    },
+                    layout: self.layout,
+                    time: f64::from(self.time),
+                    dev: self.dev,
+                };
+                self.screen.pics(&self.screen_settings, frame)
+            }
+        };
+        self.screen.count_frame();
         Hud {
             bar,
             overlay,
             center,
-            deathmatch: self.gametype == HUD_GAME_DEATHMATCH,
+            bar_layout,
             console: Vec::new(),
             menu: Vec::new(),
+            crosshair,
+            view_size,
+            screen: pics,
+            net_graph,
         }
+    }
+
+    /// `SCR_BeginLoadingPlaque` (VIEW-7.7): with the client connected and signed on, the
+    /// centre print's time is up and the next screen is the loading plaque's; whether it is.
+    /// The host stops the sounds, clears the notify lines, puts the console away and holds
+    /// that screen until the new level's signon ends. Quake's `Host_Reconnect_f` asks for it
+    /// as the server changes level; QuakeWorld's client, whose connection has no such
+    /// signon, never does.
+    pub fn begin_loading_plaque(&mut self) -> bool {
+        if self.signon != CLIENT_SIGNONS {
+            return false;
+        }
+        self.center.time_up();
+        self.plaque = Plaque::Shown;
+        true
+    }
+
+    /// The 2D layout the host draws the screen in, its look's (REND-13.10).
+    pub const fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+    }
+
+    /// The `screen.c` and `console.c` settings as the host reads them each frame (VIEW-7.1).
+    pub const fn set_screen_settings(&mut self, settings: ScreenSettings) {
+        self.screen_settings = settings;
+    }
+
+    /// The `screen.c` and `console.c` settings the client last read (VIEW-7.1).
+    #[must_use]
+    pub const fn screen_settings(&self) -> ScreenSettings {
+        self.screen_settings
     }
 
     /// `cl.viewangles`.
@@ -1055,9 +1338,23 @@ impl Client {
         self.viewangles = angles;
     }
 
+    /// `V_cshift_f` (VIEW-4.9), the `v_cshift` command of `words`: "`cshift_empty.destcolor[0]
+    /// = atoi(Cmd_Argv(1));`" and the next two, then "`cshift_empty.percent =
+    /// atoi(Cmd_Argv(4));`", a word not given `""`, so 0.
+    pub fn color_shift(&mut self, words: &[Vec<u8>]) {
+        let arg = |n: usize| words.get(n).map_or(0, |word| qs_sim::atoi(word));
+        self.view
+            .set_empty_shift(SHIFT_COLOR_WORDS.map(arg), arg(SHIFT_PERCENT_WORD));
+    }
+
+    /// `V_BonusFlash_f` (VIEW-4.2), the `bf` command.
+    pub fn bonus_flash(&mut self) {
+        self.view.bonus_flash();
+    }
+
     /// `V_StartPitchDrift` (VIEW-2.1), the `centerview` command.
     pub fn start_pitch_drift(&mut self) {
-        self.view.start_pitch_drift(self.time);
+        self.view.start_pitch_drift(self.time, &self.view_settings);
     }
 
     /// `V_StopPitchDrift` (VIEW-2.1): the player looked for themselves.
@@ -1246,16 +1543,17 @@ impl Client {
         models: &mut dyn Models,
         rand: &mut dyn Random,
     ) -> Result<Vec<Event>, ParseError> {
+        if self.quake_world.is_some() {
+            return self.frame_quakeworld(frametime, packets, models, rand);
+        }
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
-            if self.quake_world.is_some() {
-                self.read_quakeworld(packet, models, rand, &mut events)?;
-            } else {
-                self.read_message(packet, models, rand, &mut events)?;
-            }
+            // VIEW-7.4: "`cl.last_received_message = realtime;`" for each message read.
+            self.screen.received();
+            self.read_message(packet, models, rand, &mut events)?;
         }
-        self.finish_frame(rand, &events);
+        self.finish_frame(rand, &mut events);
         Ok(events)
     }
 
@@ -1263,25 +1561,135 @@ impl Client {
     fn advance(&mut self, frametime: f32) {
         self.oldtime = self.time;
         self.time += frametime;
+        self.host_frametime = frametime;
+        self.screen.advance(frametime);
     }
 
     /// The frame's work once its messages are read: the relink, the temporary entities, the
     /// lights, the particles, the palette and the centre print, for the `events` they
     /// raised.
-    fn finish_frame(&mut self, rand: &mut dyn Random, events: &[Event]) {
+    fn finish_frame(&mut self, rand: &mut dyn Random, events: &mut Vec<Event>) {
         self.relink_entities(rand);
-        self.update_temp_entities(rand);
+        let tempents = self.update_temp_entities(rand);
+        if self.quake_world.is_none() {
+            self.count_frame(tempents);
+        }
         self.finish_quakeworld();
         self.decay_lights();
         let frametime = self.time - self.oldtime;
         self.particles.update(self.time, frametime, self.gravity);
-        self.update_palette(frametime);
-        for event in events {
+        self.update_palette();
+        for event in events.iter() {
             if let Event::CenterPrint(text) = event {
-                self.center.set(text, self.time);
+                self.center
+                    .set(text, self.time, self.screen_settings.centertime);
             }
         }
-        self.center.advance(frametime);
+        // `SCR_CheckDrawCenterString`: "`scr_centertime_off -= host_frametime;`" (HUD-3.2).
+        self.center.advance(self.host_frametime);
+        // VIEW-7.13: `Con_DWarning`, "`if (!developer.value) return;`".
+        let warnings = core::mem::take(&mut self.dev_warnings);
+        if self.screen_settings.developer != 0.0 {
+            events.extend(warnings.into_iter().map(Event::Print));
+        }
+    }
+
+    /// `CL_ReadFromServer`'s devstats once the temporary entities are built (VIEW-7.10): the
+    /// visible entities, the `tempents` temporary ones, the beams alive and the lights alive,
+    /// in its order; then, once the signon has reached 2, the static entities' efrags, as
+    /// `R_CheckEfrags` takes them (VIEW-7.12).
+    fn count_frame(&mut self, tempents: usize) {
+        let time = self.time;
+        let beams = self
+            .beams
+            .iter()
+            .filter(|b| b.model != 0 && b.endtime >= time)
+            .count();
+        let dlights = self
+            .dlights
+            .iter()
+            .filter(|l| l.die >= time && l.radius != 0.0)
+            .count();
+        let limits = self.limits;
+        for (stat, value, max) in [
+            (DevStat::Visedicts, self.visedicts.len(), limits.visedicts),
+            (DevStat::Tempents, tempents, limits.temp_entities),
+            (DevStat::Beams, beams, limits.beams),
+            (DevStat::Dlights, dlights, limits.dlights),
+        ] {
+            self.record(stat, count_of(value), count_of(max));
+        }
+        if self.signon >= EFRAG_SIGNON {
+            let efrags = self.efrags();
+            self.record(DevStat::Efrags, efrags, 0);
+        }
+    }
+
+    /// Takes count `stat`, keeping the warning it gives (VIEW-7.10, VIEW-7.13).
+    fn record(&mut self, stat: DevStat, value: i32, max: i32) {
+        self.dev_warnings.extend(self.dev.record(stat, value, max));
+    }
+
+    /// The efrags the static entities take, found when not yet known (VIEW-7.12).
+    fn efrags(&mut self) -> i32 {
+        if let Some(efrags) = self.efrags {
+            return efrags;
+        }
+        let Some(world) = self.world.as_ref() else {
+            return 0;
+        };
+        let mut total: usize = 0;
+        for ent in &self.statics {
+            // `R_AddEfrags`: "`if (!ent->model) return;`".
+            let Some(info) = self.models.get(ent.model).and_then(Option::as_ref) else {
+                continue;
+            };
+            let (mins, maxs) = match info.kind {
+                ModelKind::Brush => {
+                    let Some(brush) = u16::try_from(ent.model)
+                        .ok()
+                        .and_then(|m| world.model(f32::from(m)))
+                    else {
+                        continue;
+                    };
+                    (brush.mins, brush.maxs)
+                }
+                ModelKind::Alias { .. } | ModelKind::Sprite { .. } => info.bounds,
+            };
+            // "`VectorMA (ent->origin, scalefactor, entmodel->mins, r_emins);`", the same
+            // sums as `VectorAdd` when the scale is 1.
+            let scale = ent.scale.decode();
+            let corner = |bound: [f32; 3]| {
+                let mut out = ent.origin;
+                for (o, b) in out.iter_mut().zip(bound) {
+                    *o += scale * b;
+                }
+                out
+            };
+            total = total.saturating_add(world.efrags(corner(mins), corner(maxs)));
+        }
+        let efrags = count_of(total);
+        self.efrags = Some(efrags);
+        efrags
+    }
+
+    /// The server's counts of its last frame (VIEW-7.11): its edicts in use, which
+    /// QuakeSpasm takes "`if (cls.signon == SIGNONS)`", then each datagram's size.
+    pub fn record_server(&mut self, counts: &ServerCounts) {
+        if let Some(edicts) = counts.edicts
+            && self.signon == CLIENT_SIGNONS
+        {
+            self.record(DevStat::Edicts, edicts, counts.max_edicts);
+        }
+        for packet in &counts.packets {
+            self.record(DevStat::Packet, packet.size, packet.max);
+        }
+    }
+
+    /// QuakeSpasm's `dev_stats` and `dev_peakstats` (VIEW-7.10).
+    #[must_use]
+    pub const fn dev_stats(&self) -> DevStats {
+        self.dev
     }
 
     /// How the centre print is shown: typed out through an intermission (HUD-3.3), else for
@@ -1298,8 +1706,13 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
-        // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11).
-        if self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
+        // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
+        // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
+        let watching = self
+            .quake_world
+            .as_deref()
+            .is_some_and(|qw| !qw.cam_draw_view_model());
+        if watching || self.items & IT_INVISIBILITY != 0 || self.stats[stat::HEALTH] <= 0 {
             refdef.weapon.model = ModelIndex::NONE;
         }
         let weapon_poses = if refdef.weapon.model == ModelIndex::NONE {
@@ -1336,6 +1749,11 @@ impl Client {
             maxclients: self.maxclients,
             entities: self.visedicts.clone(),
             statics,
+            // VIEW-6.8: QuakeWorld's `V_RenderView` has no second view.
+            stereo: match self.quake_world {
+                None => self.view.stereo(&refdef, self.view_settings.lcd),
+                Some(_) => None,
+            },
             view: refdef,
             weapon_poses,
             weapon_alpha: self.weapon.alpha,
@@ -1348,6 +1766,7 @@ impl Client {
                     origin: l.origin,
                     radius: l.radius,
                     minlight: l.minlight,
+                    color: l.color,
                 })
                 .collect(),
             particles: self
@@ -1361,7 +1780,43 @@ impl Client {
                 .collect(),
             lightstyles: self.lightstyles.clone(),
             colors: self.scores.iter().map(|score| score.colors).collect(),
+            wearing: self
+                .quake_world
+                .as_deref()
+                .map_or(Wearing::Colors, QuakeWorld::wearing),
         }
+    }
+
+    /// Whose view this is: Quake's or QuakeWorld's (VIEW-5).
+    const fn dialect(&self) -> Dialect {
+        match self.quake_world {
+            Some(_) => Dialect::QuakeWorld,
+            None => Dialect::Quake,
+        }
+    }
+
+    /// `R_SetupFrame`'s "`V_SetContentsColor (r_viewleaf->contents);`" and "`V_CalcBlend ();`"
+    /// (VIEW-4.10): `contents`, the drawn map's leaf at `scene`'s eye, tints the view and
+    /// `scene`'s blend is made again. A frame whose view is not rendered keeps the tint it had,
+    /// as id's `V_RenderView` returns before `R_SetupFrame`.
+    pub fn tint(&mut self, scene: &mut Scene, contents: Contents) {
+        if !self.renders_view() {
+            return;
+        }
+        let dialect = self.dialect();
+        self.view
+            .set_contents(contents, dialect, &self.view_settings);
+        scene.blend = self.view.blend(self.view_settings.cshiftpercent);
+    }
+
+    /// Whether a view is rendered this frame (VIEW-3.9): the view entity has arrived, and a
+    /// QuakeWorld client is active, "`if (cls.state != ca_active) return;`".
+    fn renders_view(&self) -> bool {
+        self.entities.get(self.viewentity).is_some()
+            && self
+                .quake_world
+                .as_deref()
+                .is_none_or(|qw| qw.stage() == Stage::Active)
     }
 
     /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive.
@@ -1371,26 +1826,46 @@ impl Client {
         };
         // CLIENT-10.7: "`if (noclip_anglehack || !cl.onground || cls.demoplayback )`": while a
         // demo plays the pitch drifts no more than in the air, and the drift is forgotten.
-        let footing = if self.playback.is_some() {
+        // QW-26.5: QuakeWorld's "`if (view_message->onground == -1 || cls.demoplayback )`".
+        let footing = if self.playback.is_some() || self.quakeworld_demo_playing() {
             Footing::InAir
         } else {
             self.onground
         };
-        self.view.drift_pitch(
-            self.time,
-            self.time - self.oldtime,
-            footing,
-            self.forwardmove,
-            self.idealpitch,
-            &mut self.viewangles,
-        );
+        let quake_world = self.quakeworld_view();
+        let drift = match quake_world {
+            // VIEW-5.3: toward 0, by the last command sent's `forwardmove`.
+            Some(SimulatedView { forwardmove, .. }) => Drift {
+                time: self.time,
+                frametime: self.host_frametime,
+                footing,
+                forwardmove,
+                rules: DriftRules::QuakeWorld,
+            },
+            None => Drift {
+                time: self.time,
+                frametime: self.host_frametime,
+                footing,
+                forwardmove: self.forwardmove,
+                rules: DriftRules::Quake {
+                    idealpitch: self.idealpitch,
+                },
+            },
+        };
+        self.view
+            .drift_pitch(&drift, &mut self.viewangles, &self.view_settings);
         let input = ViewInput {
             time: self.time,
-            frametime: self.time - self.oldtime,
-            origin: entity.origin,
+            frametime: self.host_frametime,
+            steptime: self.time - self.oldtime,
+            // VIEW-5.1: QuakeWorld's eye is `cl.simorg`, not the view entity, which a mod may
+            // leave without a model and so never relinked.
+            origin: quake_world.map_or(entity.origin, |sim| sim.origin),
             entity_angles: entity.angles,
-            viewangles: self.viewangles,
-            velocity: self.velocity,
+            // VIEW-5.1: QuakeWorld's view turns by `cl.simangles`, which the prediction copied
+            // from `cl.viewangles` before the drift.
+            viewangles: quake_world.map_or(self.viewangles, |sim| sim.angles),
+            velocity: quake_world.map_or(self.velocity, |sim| sim.velocity),
             viewheight: self.viewheight,
             punchangle: self.punchangle,
             onground: self.onground,
@@ -1400,6 +1875,7 @@ impl Client {
                 usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
                 self.stats[stat::WEAPONFRAME],
             ),
+            quake_world: quake_world.map(|sim| sim.view),
         };
         let refdef = self.view.render(&input, &self.view_settings);
         if let Some(entity) = self.entities.get_mut(self.viewentity) {
@@ -1408,11 +1884,10 @@ impl Client {
         refdef
     }
 
-    /// `V_UpdatePalette`'s state each frame (VIEW-4.3 to VIEW-4.5).
-    fn update_palette(&mut self, frametime: f32) {
-        self.view.set_contents(self.contents);
+    /// `V_UpdatePalette`'s state each frame (VIEW-4.4, VIEW-4.5).
+    fn update_palette(&mut self) {
         self.view.powerup_shift(self.items);
-        self.view.fade(frametime);
+        self.view.fade(self.host_frametime);
     }
 
     // ---- reading a message (CLIENT-1.4) ----
@@ -1470,6 +1945,8 @@ impl Client {
                 }
                 SVC_DISCONNECT => {
                     self.run_stuffed_text(&stuffed, events);
+                    // `Host_EndGame`'s `CL_Disconnect`: "stop sounds (especially looping!)".
+                    events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
@@ -1487,8 +1964,14 @@ impl Client {
                         .get(self.viewentity)
                         .copied()
                         .unwrap_or_default();
-                    self.view
-                        .damage(self.time, armor, blood, from, entity.origin, entity.angles);
+                    let hit = Hit {
+                        armor,
+                        blood,
+                        from,
+                        origin: entity.origin,
+                        angles: entity.angles,
+                    };
+                    self.view.damage(self.time, &hit, &self.view_settings);
                 }
                 SVC_SERVERINFO => {
                     self.parse_serverinfo(&mut r, models, events)?;
@@ -1653,7 +2136,7 @@ impl Client {
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;
-            self.run_stuffed_line(line, &tokenize(line), events);
+            self.run_stuffed_line(line, &tokenize(line, ParseRules::Quake), events);
         }
     }
 
@@ -2050,6 +2533,7 @@ impl Client {
         ent.alpha = baseline.alpha;
         ent.scale = baseline.scale;
         self.statics.push(ent);
+        self.efrags = None;
         Ok(())
     }
 
@@ -2246,6 +2730,7 @@ impl Client {
         let dl = self.dlights.get_mut(index).unwrap_or(fallback);
         *dl = DLight {
             key,
+            color: WHITE_LIGHT,
             ..DLight::default()
         };
         dl
@@ -2267,8 +2752,8 @@ impl Client {
     /// `CL_LerpPoint` (CLIENT-5.2): the client interpolates even with a local server, a
     /// deliberate divergence.
     fn lerp_point(&mut self) -> f32 {
-        // QW-14.7: QuakeWorld's client draws each entity where its latest packet put it, and
-        // its clock is the host's, `cl.time = realtime - cls.latency -
+        // QW-14.16: QuakeWorld's client draws each entity where its latest packet put it, "no
+        // interpolation right now", and its clock (QW-14.14) is the host's, `cl.time = realtime - cls.latency -
         // cl_pushlatency.value*0.001; if (cl.time > realtime) cl.time = realtime;` with
         // `pushlatency` -999, never held to the messages' times.
         if self.quake_world.is_some() {
@@ -2445,14 +2930,23 @@ impl Client {
                 dl.radius = radius;
                 dl.die = time + ONE_FRAME;
             }
-            if effects & EF_DIMLIGHT != 0 {
-                let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
-                let dl = self.alloc_dlight(n);
-                dl.origin = origin;
-                dl.radius = radius;
-                dl.die = time + ONE_FRAME;
+            // CLIENT-5.8: the rerelease's two coloured lights are dim lights.
+            for (effect, color) in [
+                (EF_DIMLIGHT, WHITE_LIGHT),
+                (EF_QEX_QUADLIGHT, QUAD_COLOR),
+                (EF_QEX_PENTALIGHT, PENTA_COLOR),
+            ] {
+                if effects & effect != 0 {
+                    let radius = DIM_RADIUS + int_to_float(rand.rand() & LIGHT_JITTER);
+                    let dl = self.alloc_dlight(n);
+                    dl.origin = origin;
+                    dl.radius = radius;
+                    dl.die = time + ONE_FRAME;
+                    dl.color = color;
+                }
             }
-            // The first of the model's trail flags, in `CL_RelinkEntities`' order.
+            // The first of the model's trail flags, in `CL_RelinkEntities`' order; a
+            // QuakeWorld client left its trails in `CL_LinkPacketEntities` (QW-14.16).
             let trail = [
                 (flags::GIB, Trail::Blood),
                 (flags::ZOMGIB, Trail::SlightBlood),
@@ -2463,6 +2957,7 @@ impl Client {
                 (flags::TRACER3, Trail::Voor),
             ]
             .into_iter()
+            .filter(|_| self.quake_world.is_none())
             .find(|&(flag, _)| model_flags & flag != 0);
             if let Some((_, trail)) = trail {
                 self.particles.rocket_trail(
@@ -2533,13 +3028,17 @@ impl Client {
 
     /// `CL_UpdateTEnts` (CLIENT-6.4): a temporary entity every 30 units along each live
     /// beam, walked with its own index (a deliberate divergence from id's undefined read).
-    fn update_temp_entities(&mut self, rand: &mut dyn Random) {
+    fn update_temp_entities(&mut self, rand: &mut dyn Random) -> usize {
         let time = self.time;
         let mut count = 0;
-        let viewentity_origin = self
-            .entities
-            .get(self.viewentity)
-            .map_or_default(|e| e.origin);
+        // QW-14.17: QuakeWorld's own beams start at `cl.simorg`.
+        let viewentity_origin = match self.quake_world.as_deref() {
+            Some(qw) => qw.simorg(),
+            None => self
+                .entities
+                .get(self.viewentity)
+                .map_or_default(|e| e.origin),
+        };
         let viewentity = i32::try_from(self.viewentity).unwrap_or(-1);
         let beam_models: Vec<usize> = (1..=CLIENT_BEAM_MODELS.len())
             .map(|m| self.beam_model_index(m))
@@ -2583,7 +3082,7 @@ impl Client {
                 if self.visedicts.len() >= self.limits.visedicts
                     || count >= self.limits.temp_entities
                 {
-                    return;
+                    return count;
                 }
                 count = count.saturating_add(1);
                 let roll = int_to_float(rand.rand().checked_rem(BEAM_ROLLS).unwrap_or(0));
@@ -2610,6 +3109,7 @@ impl Client {
                 d -= CLIENT_BEAM_STEP;
             }
         }
+        count
     }
 
     /// The precache index a beam's model has, found by name among the server's models;

@@ -10,7 +10,7 @@
 //! string commands first.
 
 use qc_builtins::info::{InfoString, MAX_INFO_STRING};
-use qc_builtins::mock::StaticBuffer;
+use qc_builtins::mock::{SetString, StaticBuffer};
 use qc_progs::{Progs, QW_LIMIT_MAX_CLIENTS};
 use qc_types::Slot;
 use qc_vm::RunError;
@@ -18,17 +18,20 @@ use qc_vm::convert::double_to_float;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::connection::Msg;
-use crate::clients::{ClientId, ClientSlot, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind};
+use crate::clients::connection::{Msg, NetAdr, Shown};
+use crate::clients::{
+    ClientId, ClientSlot, Driver, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
+};
 use crate::host_commands::{atoi, tokenize};
 use crate::messages::{PRINT_HIGH, PrecacheList};
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
-    CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD, SVC_STUFFTEXT,
+    CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
 };
 use crate::settings::Setting;
+use crate::spawn::ParseRules;
 
-use self::move_message::{ClientMove, ClientReader, MoveMessage};
+use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
 use self::ucmds::SayTo;
 
 /// `prespawn`'s map checksum word, `check = atoi(Cmd_Argv(3))` (QW-13.8).
@@ -36,12 +39,31 @@ const PRESPAWN_CHECK_ARG: usize = 3;
 /// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
 const STOPUL_BYTES: usize = 8;
 
-mod move_message;
+mod admin;
+mod connectionless;
+mod files;
+mod filter;
+mod level;
+mod log;
+mod master;
+pub(crate) mod move_message;
 pub(crate) mod operator;
-mod run_cmd;
+pub(crate) mod run_cmd;
+mod snap;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod ucmds;
+
+pub use self::admin::Cheats;
+pub(crate) use self::admin::FloodProt;
+pub(crate) use self::connectionless::Challenges;
+pub use self::files::{FileRefused, Files, MemoryFiles, ServerFiles};
+pub(crate) use self::filter::IpFilters;
+pub(crate) use self::level::{KeptClients, Reconnect};
+pub(crate) use self::log::ServerLog;
+pub(crate) use self::master::Masters;
+pub(crate) use self::stats::FrameStats;
 mod userinfo;
 
 /// Whether a signon command goes on past the checks it shares with the others (QW-13.8).
@@ -60,6 +82,7 @@ impl World {
         progs: &Progs<'_>,
         frametime: f64,
     ) -> Result<(), WorldError> {
+        let start = self.builtins.quakeworld.stats.begin_frame();
         // "keep the random time dependent"
         let _discarded = self.builtins.mock.engine_mut().rng.next_rand();
         if let Some(debugger) = &mut self.builtins.debugger {
@@ -73,12 +96,16 @@ impl World {
         }
         // QW-9.7: `SV_CheckTimeouts ();`.
         self.check_timeouts(progs)?;
+        // QW-20.3: `SV_CheckLog ();`, "toggle the log buffer if full".
+        self.check_log();
         if !self.builtins.paused {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .physics_quakeworld()
                 .map_err(WorldError::Frame)?;
         }
-        // SV_ReadPackets: each client's packet, as the clients send in slot order.
+        // SV_ReadPackets: the packets sent from outside the world's links, then each client's
+        // packet, as the clients send in slot order (QW-21.2).
+        self.read_connectionless(progs)?;
         for id in self.maxplayers().ids() {
             self.read_packet_quakeworld(progs, id, frametime)?;
         }
@@ -87,7 +114,12 @@ impl World {
         // QW-9.4: `SV_CheckVars ();`.
         self.check_vars();
         // QW-13.9: SV_SendClientMessages.
-        self.send_client_messages(progs)
+        self.send_client_messages(progs)?;
+        // QW-23.2: "send a heartbeat to the master if needed".
+        self.master_heartbeat(progs)?;
+        // QW-23.1: "collect timing statistics".
+        self.builtins.quakeworld.stats.end_frame(start);
+        Ok(())
     }
 
     /// `SV_SendClientMessages` (QW-13.9): the server's messages to the clients' reliable
@@ -158,7 +190,14 @@ impl World {
                     .map_err(WorldError::Frame)?
             } else {
                 // "just update reliable"
-                link.netchan.transmit(&[], realtime)
+                let shown = SimCall::frame(&mut self.machine, progs, &mut self.builtins).shown();
+                let packet = self
+                    .link_mut(id)
+                    .and_then(|link| link.netchan.transmit(&[], realtime, shown));
+                SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                    .print_netchan(id)
+                    .map_err(WorldError::Frame)?;
+                packet
             };
             let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
                 continue;
@@ -171,19 +210,38 @@ impl World {
                 if paused {
                     link.netchan.cleartime = realtime;
                 }
-                // The client reads the packet after the frame (QW-13.9), and what it reads is
-                // its client's to parse (QW-14.1).
-                let read = link.client.process(&packet).map(<[u8]>::to_vec);
-                // A bot the host drives has no client to read what it is sent.
-                if let Some(read) = read.filter(|_| slot.kind != SlotKind::HostBot) {
-                    slot.outbox.push(read);
-                }
+                self.deliver(id, packet);
             }
         }
         Ok(())
     }
 
-    /// A local client of the preview host connects in slot `id` as id's client does (QW-14.1):
+    /// The server's `packet` reaching client `id`: the client reads it after the frame
+    /// (QW-13.9), and what it reads is its modelled client's to parse; a client outside the
+    /// world reads the packet itself (QW-14.9).
+    pub(super) fn deliver(&mut self, id: ClientId, packet: Vec<u8>) {
+        let realtime = self.builtins.quakeworld.realtime;
+        let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+            return;
+        };
+        let Some(link) = slot.link_mut() else {
+            return;
+        };
+        let read = match link.driver {
+            // The oracle's client prints on its own console, with its settings' defaults.
+            Driver::Modelled => link
+                .client
+                .process(&packet, realtime, Shown::default())
+                .map(<[u8]>::to_vec),
+            Driver::Outside { .. } => Some(packet),
+        };
+        // A bot the host drives has no client to read what it is sent.
+        if let Some(read) = read.filter(|_| slot.kind != SlotKind::HostBot) {
+            slot.outbox.push(read);
+        }
+    }
+
+    /// A local client of the preview host connects in slot `id` as id's client does (QW-14.9):
     /// it asks for a challenge, sends its `connect` with its own userinfo, the oracle's
     /// client's unless its console set a key (QW-15.9), and once connected writes `new` on its
     /// reliable message; the signon goes on over the frames as the server answers. False when
@@ -197,7 +255,51 @@ impl World {
         self.connect_with_userinfo(progs, id, sent.as_bytes())
     }
 
-    /// A bot the host drives brought into slot `id` as a local client is (BOT-1.2, QW-14.1):
+    /// Hands the link of local client `id` to a client outside the world (QW-14.9): from now
+    /// on the packets the server sends it are given as they are, the commands written for it
+    /// are its client's to send, and the server reads the packets [`World::send_packet`]
+    /// gives it. Nothing for a slot with no link.
+    pub fn drive_from_outside(&mut self, id: ClientId) {
+        if let Some(link) = self.link_mut(id) {
+            link.driver = Driver::Outside {
+                packets: Vec::new(),
+            };
+        }
+    }
+
+    /// A packet the outside client of slot `id` sent, which the next frame reads (QW-14.9);
+    /// dropped for a slot whose link is not driven from outside, as a packet from no
+    /// connection is.
+    pub fn send_packet(&mut self, id: ClientId, packet: Vec<u8>) {
+        if let Some(Driver::Outside { packets }) = self.link_mut(id).map(|link| &mut link.driver) {
+            packets.push(packet);
+        }
+    }
+
+    /// The string commands written for the outside client of slot `id` since the last call,
+    /// which it sends as `clc_stringcmd` (QW-14.9): the server's `new` as it connects and the
+    /// commands its console forwards; none for a slot driven by the world's own client.
+    pub fn take_client_text(&mut self, id: ClientId) -> Vec<Vec<u8>> {
+        let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+            return Vec::new();
+        };
+        if !matches!(
+            slot.link_mut().map(|link| &link.driver),
+            Some(Driver::Outside { .. })
+        ) {
+            return Vec::new();
+        }
+        core::mem::take(&mut slot.commands)
+    }
+
+    /// The value of `key` in local client `id`'s own userinfo, `cls.userinfo` (QW-15.9),
+    /// such as its `rate`; empty for a key it has not.
+    #[must_use]
+    pub fn local_userinfo_value(&self, id: ClientId, key: &[u8]) -> Vec<u8> {
+        self.local_userinfo(id).value_for_key(key)
+    }
+
+    /// A bot the host drives brought into slot `id` as a local client is (BOT-1.2, QW-14.9):
     /// connected with its name and colours in the userinfo, and the server's own CRCs of
     /// `progs/player.mdl` and `progs/eyes.mdl` as `pmodel` and `emodel`, which a client sends
     /// once it loads them, then every signon command its client would send as the server
@@ -238,6 +340,21 @@ impl World {
         if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
             slot.kind = SlotKind::HostBot;
         }
+        self.bot_signon_quakeworld(id);
+        Ok(true)
+    }
+
+    /// A bot the last level kept in slot `id` signs on to this one (QW-22.8): it has no client
+    /// to read the server's `reconnect`, so it sends at once what id's client sends on it,
+    /// `new`, and then its signon commands.
+    pub(super) fn bot_reconnect_quakeworld(&mut self, id: ClientId) {
+        self.client_command(id, "new");
+        self.bot_signon_quakeworld(id);
+    }
+
+    /// The signon commands a bot's client would send as the server answers (BOT-1.2): the
+    /// lists, `prespawn` with the map's `checksum2`, `spawn` and `begin`, at once.
+    fn bot_signon_quakeworld(&mut self, id: ClientId) {
         let spawncount = self.builtins.quakeworld.spawncount;
         let check = self
             .builtins
@@ -254,43 +371,32 @@ impl World {
         ] {
             self.client_command(id, &text);
         }
-        Ok(true)
     }
 
-    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.1), and `new`
-    /// written once it is; false when the server refused it.
+    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.17): the
+    /// world's own client at the slot's address asks for a challenge and sends its `connect`
+    /// with it, and writes `new` once connected; false when the server refused it.
     fn connect_with_userinfo(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
         userinfo: &[u8],
     ) -> Result<bool, WorldError> {
-        self.get_challenge();
-        self.connect_quakeworld(progs, id, userinfo)?;
+        let local = self.local_address(id);
+        let connected = self.modelled_connect(progs, local, id, userinfo)? == Some(id);
         self.sync_ping(id);
-        let connected = self
-            .builtins
-            .messages
-            .clients
-            .get(id)
-            .is_some_and(ClientSlot::is_in_use);
         if connected {
+            // `CL_ConnectionlessPacket`'s `S2C_CONNECTION`: `"new"` on the new link. A client
+            // that sends its own steps, as the oracle's schedule does, sends its own `new`.
             self.client_command(id, "new");
         }
         Ok(connected)
     }
 
-    /// `SVC_GetChallenge` (QW-8.6): a challenge for the client's address, `(rand() << 16) ^
-    /// rand()`, made the first time; every client of the oracle has the same address, so only
-    /// the first `getchallenge` a server reads draws the two random numbers.
-    fn get_challenge(&mut self) {
-        if self.builtins.quakeworld.challenge_issued {
-            return;
-        }
-        let rng = &mut self.builtins.mock.engine_mut().rng;
-        let _high = rng.next_rand();
-        let _low = rng.next_rand();
-        self.builtins.quakeworld.challenge_issued = true;
+    /// The address and qport of the world's own client of slot `id` (QW-21.1).
+    #[must_use]
+    pub fn local_address(&self, id: ClientId) -> (NetAdr, u16) {
+        NetAdr::local_client(u16::try_from(id.slot()).unwrap_or(u16::MAX))
     }
 
     /// Client `id`'s link with the server, for a slot in use.
@@ -335,16 +441,31 @@ impl World {
         let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
             return Ok(());
         };
+        // QW-14.9: a client outside the world sent its own packets, read as they came.
+        if let Some(Driver::Outside { packets }) = slot.link_mut().map(|link| &mut link.driver) {
+            for packet in core::mem::take(packets) {
+                self.read_client_packet(progs, id, &packet)?;
+            }
+            return Ok(());
+        }
         let commands = core::mem::take(&mut slot.commands);
         if slot.link_mut().is_none() {
+            // QW-21.17: the world's own client before it connects, as the oracle's sends its
+            // out-of-band steps.
+            let local = self.local_address(id);
             for text in commands {
-                let words = tokenize(&text);
+                // QW-23.3: each of these is a packet from the client's address.
+                if self.filtered(local.0) {
+                    continue;
+                }
+                let words = tokenize(&text, ParseRules::QuakeWorld);
                 match words.argv.first().map_or(&b""[..], Vec::as_slice) {
-                    b"getchallenge" => self.get_challenge(),
+                    b"getchallenge" => self.modelled_get_challenge(progs, local.0, id)?,
                     b"connect" => {
                         let sent = words.argv.get(1).cloned().unwrap_or_default();
-                        self.connect_quakeworld(progs, id, &sent)?;
-                        self.sync_ping(id);
+                        if let Some(at) = self.modelled_connect(progs, local, id, &sent)? {
+                            self.sync_ping(at);
+                        }
                     }
                     _ => {}
                 }
@@ -352,7 +473,6 @@ impl World {
             return Ok(());
         }
         let realtime = self.builtins.quakeworld.realtime;
-        let sv_time = self.builtins.mock.engine().clock;
         let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
             return Ok(());
         };
@@ -370,7 +490,7 @@ impl World {
                 let _written = message.write(msg.bytes());
             }
             // QW-11.1: the oracle's client counts its moves from its first `soundlist`.
-            let words = tokenize(text);
+            let words = tokenize(text, ParseRules::QuakeWorld);
             if words.argv.first().map(Vec::as_slice) == Some(b"soundlist")
                 && words.argv.get(2).is_some_and(|n| atoi(n) == 0)
             {
@@ -385,27 +505,66 @@ impl World {
             return Ok(());
         };
         let (cmds, sequence) = link.send_cmd(cmd);
-        let message = MoveMessage::write(cmds, sequence);
-        let Some(packet) = link.client.transmit(message.bytes(), realtime) else {
+        let message = MoveMessage::write(cmds, sequence, NO_LOSS);
+        let Some(packet) = link
+            .client
+            .transmit(message.bytes(), realtime, Shown::default())
+        else {
             return Ok(());
         };
-        let payload = link.netchan.process(&packet).map(<[u8]>::to_vec);
-        if payload.is_some() {
-            link.send_message = true;
+        if let Some(state) = slot.quake_world_mut() {
+            state.movemessages = moves;
         }
+        self.read_client_packet(progs, id, &packet)
+    }
+
+    /// `SV_ReadPackets` for one packet of client `id` (QW-13.1): the server's end of its link
+    /// reads it, and one read marks the client to be sent a packet this frame and, for a client
+    /// that is not a zombie, times its ping and runs its messages.
+    fn read_client_packet(
+        &mut self,
+        progs: &Progs<'_>,
+        id: ClientId,
+        packet: &[u8],
+    ) -> Result<(), WorldError> {
+        // QW-23.3: `if (SV_FilterPacket ()) { SV_SendBan (); continue; }`.
+        let from = self.link_mut(id).map(|link| link.netchan.remote_address);
+        if from.is_some_and(|from| self.filtered(from)) {
+            return Ok(());
+        }
+        let realtime = self.builtins.quakeworld.realtime;
+        let sv_time = self.builtins.mock.engine().clock;
+        let shown = SimCall::frame(&mut self.machine, progs, &mut self.builtins).shown();
+        let Some(slot) = self.builtins.messages.clients.get_mut(id) else {
+            return Ok(());
+        };
         let zombie = matches!(
             slot.quake_world().and_then(|s| s.connection.phase()),
             Some(Phase::Zombie { .. })
         );
-        if let Some(state) = slot.quake_world_mut() {
-            state.movemessages = moves;
-        }
-        let Some(payload) = payload.filter(|_| !zombie) else {
+        let Some(link) = slot.link_mut() else {
             return Ok(());
         };
-        if let Some(link) = slot.link_mut() {
-            link.read_packet(realtime, sv_time);
+        let payload = link
+            .netchan
+            .process(packet, realtime, shown)
+            .map(<[u8]>::to_vec);
+        SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+            .print_netchan(id)
+            .map_err(WorldError::Frame)?;
+        let Some(payload) = payload else {
+            return Ok(());
+        };
+        // "this is a valid, sequenced packet, so process it"
+        self.builtins.quakeworld.stats.count_packet();
+        let Some(link) = self.link_mut(id) else {
+            return Ok(());
+        };
+        link.send_message = true;
+        if zombie {
+            return Ok(());
         }
+        link.read_packet(realtime, sv_time);
         self.sync_ping(id);
         self.execute_client_message(progs, id, &payload)
     }
@@ -512,28 +671,6 @@ impl World {
         self.drop_quakeworld(progs, id)
     }
 
-    /// `SV_NextUpload` (QW-13.10) with no upload asked for, `if (!*host_client->uploadfn)`,
-    /// which only the server console's `snap` asks and the simulation has none:
-    /// `"Upload denied\n"`, `stopul` stuffed, and the rest of the upload passed over.
-    fn next_upload(
-        &mut self,
-        progs: &Progs<'_>,
-        id: ClientId,
-        reader: &mut ClientReader<'_>,
-    ) -> Result<(), WorldError> {
-        self.signon_reply(progs, |call| {
-            call.client_print(id, PRINT_HIGH, b"Upload denied\n")?;
-            let msg = Msg::of(SVC_STUFFTEXT).string(b"stopul");
-            call.reliable_block(id, STOPUL_BYTES, msg.bytes())
-        })?;
-        // "suck out rest of packet": `size = MSG_ReadShort (); MSG_ReadByte (); msg_readcount
-        // += size;`
-        let size = reader.short();
-        let _percent = reader.byte();
-        reader.skip(usize::try_from(size).unwrap_or(0));
-        Ok(())
-    }
-
     /// `SV_ExecuteUserCommand` (QW-13.2, QW-8.4): the command of `ucmds` the first word
     /// names, with what it prints gathered and sent to the client after it; any other is
     /// "Bad user command".
@@ -543,7 +680,7 @@ impl World {
         id: ClientId,
         text: &[u8],
     ) -> Result<(), WorldError> {
-        let words = tokenize(text);
+        let words = tokenize(text, ParseRules::QuakeWorld);
         let first = words.argv.first().map_or(&b""[..], Vec::as_slice);
         SimCall::frame(&mut self.machine, progs, &mut self.builtins).begin_redirect(id);
         match first {
@@ -566,9 +703,7 @@ impl World {
             b"download" => self.download_command(progs, id, &words.argv)?,
             b"nextdl" => self.next_download_command(progs, id)?,
             b"ptrack" => self.ptrack_command(progs, id, &words.argv)?,
-            // QW-13.10: `SV_NoSnap_f` acts on an upload the server console's `snap` asked
-            // for, `if (*host_client->uploadfn)`, which the simulation has no console to ask.
-            b"snap" => {}
+            b"snap" => self.no_snap_command(progs, id)?,
             _ => {
                 let mut print = b"Bad user command: ".to_vec();
                 print.extend_from_slice(first);
@@ -750,6 +885,12 @@ impl World {
             .engine_mut()
             .strings
             .set_static(StaticBuffer::ClientName(id.info_slot()), name);
+        // QW-4.2: `ent->v.netname = PR_SetString(host_client->name);`.
+        self.builtins
+            .mock
+            .engine_mut()
+            .strings
+            .pr_set_string(SetString::Static(StaticBuffer::ClientName(id.info_slot())));
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         call.clear_client_edict(id, name, 0);
         let ent = id.edict();

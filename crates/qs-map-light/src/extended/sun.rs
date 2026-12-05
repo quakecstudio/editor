@@ -13,8 +13,6 @@ use crate::extended::keys::Dirt;
 use crate::extended::math::{normalize, scale};
 use crate::{Jitter, Vec3, to_f32};
 
-/// `sunsamples`: how many suns a sun with a penumbra, or a dome, is made of (LIGHT-14.4).
-const SUN_SAMPLES: u32 = 64;
 /// How far away a sun is put (`AddSun`).
 const SUN_DISTANCE: f32 = -16384.0;
 /// Degrees to a half turn, and the degrees of a quarter and a whole one.
@@ -154,6 +152,8 @@ pub(crate) struct Suns<'a> {
     pub(crate) all: Vec<Sun>,
     /// Whether the world has dirt on, which a sun with no word of its own follows.
     pub(crate) world_dirt: bool,
+    /// `-sunsamples`: the suns a penumbra or a dome is made of (LIGHT-9.12).
+    pub(crate) samples: u32,
     pub(crate) random: &'a mut Random,
 }
 
@@ -179,10 +179,10 @@ impl Suns<'_> {
     }
 
     /// `SetupSun`: a sun shining along `direction`; with a penumbra of `deviance` degrees,
-    /// 64 suns sharing its light, the first along the direction and the rest scattered
+    /// `-sunsamples` suns (64 by default) sharing its light, the first along the direction and the rest scattered
     /// within the penumbra (LIGHT-14.3, LIGHT-14.4).
     pub(crate) fn sun(&mut self, direction: Vec3, deviance: f32, mut sun: SunLight) {
-        let count = if deviance == 0.0 { 1 } else { SUN_SAMPLES };
+        let count = if deviance == 0.0 { 1 } else { self.samples };
         let radians = to_f32(f64::from(deviance) * core::f64::consts::PI / HALF_TURN);
         // The square of the penumbra in degrees, which the angles in radians are held under.
         let limit = deviance * deviance;
@@ -218,7 +218,8 @@ impl Suns<'_> {
         }
     }
 
-    /// `SetupSkyDome`: a dome of 65 suns over the upper hemisphere sharing `upper`'s light,
+    /// `SetupSkyDome`: a dome of 65 suns (at the default `-sunsamples`) over the upper
+    /// hemisphere sharing `upper`'s light,
     /// and one under the lower sharing `lower`'s: four rings of sixteen, each ring turned a
     /// little from the last, and one straight up or down (LIGHT-15).
     pub(crate) fn dome(&mut self, upper: Option<SunLight>, lower: Option<SunLight>) {
@@ -228,7 +229,11 @@ impl Suns<'_> {
         }
         // `iterations`: the square root of a quarter of the samples less one, in whole
         // numbers, and one more; at least 2.
-        let quarter = SUN_SAMPLES.saturating_sub(1).checked_div(RING).unwrap_or(0);
+        let quarter = self
+            .samples
+            .saturating_sub(1)
+            .checked_div(RING)
+            .unwrap_or(0);
         let iterations = whole(f64::from(quarter).sqrt().round_ties_even())
             .saturating_add(1)
             .max(2);
@@ -317,10 +322,14 @@ mod tests {
         sky_texture: None,
     };
 
+    /// `-sunsamples`' default.
+    const SUN_SAMPLES: u32 = 64;
+
     fn suns(random: &mut Random) -> Suns<'_> {
         Suns {
             all: Vec::new(),
             world_dirt: false,
+            samples: SUN_SAMPLES,
             random,
         }
     }
@@ -411,6 +420,24 @@ mod tests {
         }
         let distinct = suns.all.iter().filter(|sun| Some(sun.vec) != first).count();
         assert_eq!(distinct, 63);
+    }
+
+    // spec LIGHT-9.12: -sunsamples is the suns of a penumbra, and sets the dome's rings: the
+    // square root of a quarter of the samples less one, rounded, and one more.
+    #[test]
+    fn sunsamples_sets_the_penumbra_and_the_dome() {
+        for (samples, penumbra, dome) in [(8, 8, 5), (2048, 2048, 2117)] {
+            let mut random = Random::new(Jitter::Bsd);
+            let mut few = Suns {
+                samples,
+                ..suns(&mut random)
+            };
+            few.sun([0.0, 0.0, -1.0], 4.0, WHITE);
+            assert_eq!(few.all.len(), penumbra);
+            few.all.clear();
+            few.dome(Some(WHITE), None);
+            assert_eq!(few.all.len(), dome);
+        }
     }
 
     // spec LIGHT-15.1: a dome is 65 suns sharing the light: four rings of sixteen and one

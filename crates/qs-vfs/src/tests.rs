@@ -1032,3 +1032,27 @@ fn quake_world_gamedir_adds_one_directory() {
         assert!(!is_single_filename(dir), "{dir}");
     }
 }
+
+// spec BSP-18.4: each game directory added doubles the path id, the first 1, and its archives
+// share it, so a later, higher-priority directory has the larger id
+#[test]
+fn path_ids_double_per_game_directory() {
+    let vfs = spec_vfs(&["-game", "mod"]);
+    assert_eq!(
+        path_names(&vfs),
+        [
+            "./mod/pak0.pak",
+            "./mod",
+            "./id1/pak1.pak",
+            "./id1/pak0.pak",
+            "./id1"
+        ]
+    );
+    let first = qs_bsp::PathId::FIRST;
+    assert_eq!(
+        vfs.path_ids(),
+        [first.next(), first.next(), first, first, first]
+    );
+    assert!(first.admits_companion_from(first.next()));
+    assert!(!first.next().admits_companion_from(first));
+}

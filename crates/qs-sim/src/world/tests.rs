@@ -2909,3 +2909,60 @@ fn spawn_unlinks_the_edict_it_takes() {
     );
     assert!(!run.world.linked(2));
 }
+
+// spec VIEW-7.11: a server frame gives the edicts in use and each datagram's size where its
+// entities end, with their maxima; a frame that does not run gives none
+#[test]
+fn a_frame_gives_the_developer_counts() {
+    let mut run = player(&ledge(), "", "", "");
+    run.connect();
+    drop(run.world.take_messages(crate::ClientId::FIRST));
+    run.frames(1, 0.1).unwrap();
+    let counts = run.world.server_counts().clone();
+    let in_use = (0..run.world.num_edicts())
+        .filter(|&n| run.world.in_use(n))
+        .count();
+    assert_eq!(counts.edicts, Some(i32::try_from(in_use).unwrap()));
+    assert_eq!(counts.max_edicts, 600);
+    assert_eq!(counts.packets.len(), 1, "one local client, one datagram");
+    let packet = counts.packets[0];
+    // The message's own largest size, as its protocol has it.
+    assert!(packet.max >= i32::try_from(crate::NET_MAX_DATAGRAM).unwrap());
+    let sent = run.world.take_messages(crate::ClientId::FIRST).packets;
+    let datagram = sent.iter().map(Vec::len).max().unwrap();
+    assert!(packet.size > 0 && usize::try_from(packet.size).unwrap() <= datagram);
+    run.world.pending_host = Some(crate::HostCommand::Quit);
+    run.frames(1, 0.1).unwrap();
+    assert_eq!(run.world.server_counts(), &crate::ServerCounts::default());
+}
+
+// spec BSP-19.1: while `external_ents` is set, its default, Quake's server spawns the `.ent`
+// file's text, read as the C string `ED_LoadFromFile` parses, in place of the entity lump; with
+// it cleared, the lump
+#[test]
+fn an_external_entity_file_replaces_the_lump_while_external_ents_is_set() {
+    let source = "void() box = { self.health = 7; };\n";
+    let kept = format!(
+        "{{\n\"classname\" \"worldspawn\"\n}}\n{}",
+        entity("box", "0 0 0", "")
+    );
+    let text = format!("{kept}\0{}", entity("box", "8 0 0", ""));
+    let spawned = |settings: Vec<(String, String)>| {
+        let options = LoadOptions {
+            external_entities: Some(text.clone().into_bytes()),
+            settings,
+            ..LoadOptions::default()
+        };
+        running_with(&ledge(), source, "", Vec::new(), options)
+    };
+    let set = spawned(Vec::new());
+    assert_eq!(set.world.map_text(), kept.as_bytes());
+    assert_eq!(set.world.float(2, "health"), 7.0, "the file's box spawned");
+    assert_eq!(set.num_edicts(), 3, "the text past the NUL is not read");
+    let cleared = spawned(vec![("external_ents".to_owned(), "0".to_owned())]);
+    assert_eq!(
+        cleared.world.map_text(),
+        b"{\n\"classname\" \"worldspawn\"\n}\n"
+    );
+    assert_eq!(cleared.num_edicts(), 2, "the lump's world alone");
+}

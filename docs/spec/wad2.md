@@ -270,7 +270,7 @@ texture the engine refuses; a fault is reported, never repaired.
 ## WAD-7 Encoding a texture
 
 **Source:** our decision. The layout is BSP-4.5's, which qbsp copies from a WAD; the fullbright
-range is REND-13.4's (texels above 223); the palette is REND-1.8's. id's `qlumpy`
+range is REND-13.24's (texels above 223); the palette is REND-1.8's. id's `qlumpy`
 (`qutils/QLUMPY/QUAKEGRB.C`, `GrabMip`, `AveragePixels`, `BestColor`, read for description
 only) builds each smaller mip level from the mean colour of each block of the level above,
 matched by squared RGB distance; we keep its blocks and means and choose colours as WAD-7.3
@@ -311,7 +311,7 @@ does.
 | `WAD_TEXTURE_NAME_MAX` | 15 | `WinQuake/bspfile.h`, `char name[16]` in `miptex_t`, less its NUL |
 | `WAD_TEXTURE_ALIGN` | 16 | BSP-4.4 |
 | `WAD_PALETTE_SIZE` | 768 | REND-1.8 |
-| `WAD_FULLBRIGHT_FIRST` | 224 | REND-13.4, `Mod_CheckFullbrights` "`> 223`" |
+| `WAD_FULLBRIGHT_FIRST` | 224 | REND-13.24, `Mod_CheckFullbrights` "`> 223`" |
 | `WAD_TRANSPARENT` | 255 | QS `Quake/gl_texmgr.c`, `TexMgr_LoadPalette` |
 | `WAD_OPAQUE_ALPHA` | 128 | our decision: the middle of the alpha range |
 

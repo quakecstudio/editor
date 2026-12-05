@@ -23,6 +23,7 @@ absolute-paths-allowed-crates = [
     "epaint",
     "image",
     "interprocess",
+    "jiff",
     "jsonschema",
     "junction",
     "keyring",

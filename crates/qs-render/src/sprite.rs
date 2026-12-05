@@ -365,4 +365,4 @@ const fn f32_of_i32(value: i32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
