@@ -373,7 +373,7 @@ impl World {
         }
     }
 
-    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.8): the
+    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.17): the
     /// world's own client at the slot's address asks for a challenge and sends its `connect`
     /// with it, and writes `new` once connected; false when the server refused it.
     fn connect_with_userinfo(
@@ -383,9 +383,14 @@ impl World {
         userinfo: &[u8],
     ) -> Result<bool, WorldError> {
         let local = self.local_address(id);
-        let connected = self.modelled_connect(progs, local, id, userinfo)?;
+        let connected = self.modelled_connect(progs, local, id, userinfo)? == Some(id);
         self.sync_ping(id);
-        Ok(connected == Some(id))
+        if connected {
+            // `CL_ConnectionlessPacket`'s `S2C_CONNECTION`: `"new"` on the new link. A client
+            // that sends its own steps, as the oracle's schedule does, sends its own `new`.
+            self.client_command(id, "new");
+        }
+        Ok(connected)
     }
 
     /// The address and qport of the world's own client of slot `id` (QW-21.1).
@@ -445,7 +450,7 @@ impl World {
         }
         let commands = core::mem::take(&mut slot.commands);
         if slot.link_mut().is_none() {
-            // QW-21.8: the world's own client before it connects, as the oracle's sends its
+            // QW-21.17: the world's own client before it connects, as the oracle's sends its
             // out-of-band steps.
             let local = self.local_address(id);
             for text in commands {

@@ -198,7 +198,7 @@ pub(crate) struct ClientSlot {
     /// bot's own console as a client runs its `svc_stufftext` (BOT-1.8).
     pub(crate) stuffed: Vec<u8>,
     /// `cls.challenge` of the world's own client for the slot, from the server's last
-    /// `S2C_CHALLENGE` to it; `None` before one (QW-21.8).
+    /// `S2C_CHALLENGE` to it; `None` before one (QW-21.17).
     pub(crate) challenge: Option<i32>,
 }
 

@@ -1878,12 +1878,9 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   as a C string, `strcat`, and its 0 is sent with no header. A buffer 0 whose last byte an
   overflow of buffer 1 wrote (QW-20.2) runs on into buffer 1's text, past `data[MAX_DATAGRAM
   + 64]`, which is undefined; the simulation sends it all.
-- **QW-21.8** The world's own client of a slot, the oracle's in a route and the host's local
-  players and bots, sends its steps out of band from its address (QW-21.1): `getchallenge`,
-  keeping the `S2C_CHALLENGE` number it reads as `cls.challenge`, then `CL_SendConnectPacket`'s
-  "`connect %i %i %i \"%s\"\n`" of the protocol, its qport, the challenge and its userinfo;
-  told to connect with no challenge read, it asks for one first. On `S2C_CONNECTION` it writes
-  `new` on its link.
+- **QW-21.8** **Withdrawn** 2026-12-05: it said every world's own client writes `new` on
+  `S2C_CONNECTION`, but the oracle's client in a route sends its own `new` at the frame its
+  schedule records, so writing one for it sent two; replaced by QW-21.17.
 - **QW-21.9** `rcon <password> <command...>` prints "`Rcon from %s:\n%s\n`" with the packet's
   text after the header, `net_message.data+4`, when `rcon_password` is set and the first word
   is it, `Rcon_Validate`, else "`Bad rcon from %s:\n%s\n`"; then, redirected to the asker, a
@@ -1952,7 +1949,15 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   `CL_BeginServerConnect`, from its address (QW-21.1) while the level loads, the server reading
   each of its packets out of band as it is sent rather than at its next frame: `getchallenge`,
   then `connect`. A client that connected with a `connect` packet drives its own link, which
-  the server does not model. The other local players and the bots connect as QW-21.8 says.
+  the server does not model. The other local players and the bots connect as QW-21.17 says.
+- **QW-21.17** The world's own client of a slot, the oracle's in a route and the host's local
+  players and bots, sends its steps out of band from its address (QW-21.1): `getchallenge`,
+  keeping the `S2C_CHALLENGE` number it reads as `cls.challenge`, then `CL_SendConnectPacket`'s
+  "`connect %i %i %i \"%s\"\n`" of the protocol, its qport, the challenge and its userinfo;
+  told to connect with no challenge read, it asks for one first. On `S2C_CONNECTION`,
+  `CL_ConnectionlessPacket` writes "`new`" on its link: the host's local players and bots
+  write it then; the oracle's client in a route sends it as its schedule's own step, as the
+  oracle's trace recorded it, and so writes none on connecting.
 
 ## QW-22 The level change
 

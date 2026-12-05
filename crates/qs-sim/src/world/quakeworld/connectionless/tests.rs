@@ -501,9 +501,9 @@ fn a_packet_redirect_sends_what_fits() {
     assert_eq!(server.out_of_band[2].data, print_packet(""));
 }
 
-// spec QW-21.8: the world's own client of slot n connects from `127.0.0.1:27001 + n` with
-// qport `1000 + n`, asking for a challenge first, keeps the challenge, and writes `new` once
-// connected
+// spec QW-21.17: the world's own client of slot n connects from `127.0.0.1:27001 + n` with
+// qport `1000 + n`, asking for a challenge first, and keeps the challenge; told to by a route's
+// schedule it writes no `new`, which the schedule sends, and connected by the host it does
 // spec QW-21.6: the server puts it in the first free slot, whichever client it is
 #[test]
 fn the_worlds_own_client_connects_through_the_handshake() {
@@ -521,11 +521,19 @@ fn the_worlds_own_client_connects_through_the_handshake() {
         (link.netchan.remote_address, link.qport),
         NetAdr::local_client(1)
     );
-    assert_eq!(slot.commands, [b"new".to_vec()]);
+    assert!(slot.commands.is_empty(), "the schedule sends its own new");
     assert!(
         world
             .take_connectionless(NetAdr::local_client(1).0)
             .is_empty()
+    );
+    let mut world = settled(&progs, players);
+    let id = world.connect(&progs).unwrap().unwrap();
+    let slot = world.builtins.messages.clients.get(id).unwrap();
+    assert_eq!(
+        slot.commands,
+        [b"new".to_vec()],
+        "the host's client writes new"
     );
 }
 

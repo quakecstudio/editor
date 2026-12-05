@@ -561,7 +561,7 @@ impl World {
     }
 
     /// The world's own client at `from` sends `getchallenge`, then reads what the server sent
-    /// back to it (QW-21.8).
+    /// back to it (QW-21.17).
     pub(super) fn modelled_get_challenge(
         &mut self,
         progs: &Progs<'_>,
@@ -576,7 +576,7 @@ impl World {
     }
 
     /// `CL_SendConnectPacket` of the world's own client at `from` with `qport`, the challenge
-    /// slot `at` last read and `userinfo` (QW-21.8): `"connect %i %i %i \"%s\"\n"`, after a
+    /// slot `at` last read and `userinfo` (QW-21.17): `"connect %i %i %i \"%s\"\n"`, after a
     /// `getchallenge` when it has read none, as `connect` starts with one; then what the
     /// server sent back read. The slot the server put it in, if it did.
     pub(super) fn modelled_connect(
@@ -607,15 +607,11 @@ impl World {
         let words = tokenize(read_string_line(&packet), ParseRules::QuakeWorld);
         let connected = self.direct_connect(progs, from, &words)?;
         self.modelled_read(from, at);
-        if let Some(id) = connected {
-            // `CL_ConnectionlessPacket`'s `S2C_CONNECTION`: `"new"` on the new link.
-            self.client_command(id, "new");
-        }
         Ok(connected)
     }
 
     /// The world's own client at `from` reads the out-of-band packets the server sent it:
-    /// an `S2C_CHALLENGE`'s number kept as slot `at`'s `cls.challenge` (QW-21.8); the rest it
+    /// an `S2C_CHALLENGE`'s number kept as slot `at`'s `cls.challenge` (QW-21.17); the rest it
     /// has no use for.
     fn modelled_read(&mut self, from: NetAdr, at: ClientId) {
         for (_, packet) in self.take_connectionless(from) {
