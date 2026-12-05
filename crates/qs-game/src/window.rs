@@ -34,6 +34,7 @@ use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
+use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
@@ -525,7 +526,7 @@ impl Viewer {
         }
         let time = now.duration_since(self.started);
 
-        let scene = self.client.scene();
+        let mut scene = self.client.scene();
         let (origin, angles) = if self.fly {
             (
                 self.camera.origin,
@@ -535,6 +536,9 @@ impl Viewer {
             (scene.view.origin, scene.view.angles)
         };
         self.eye = origin;
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        self.client
+            .tint(&mut scene, contents_at(self.bsp.bsp(), origin));
         self.game.set_eye(Eye {
             origin,
             angles,

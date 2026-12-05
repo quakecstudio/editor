@@ -1297,6 +1297,9 @@ section is silent. Its status bar is QuakeWorld's own (QW-16).
   and none when it moved more than 128 units on an axis, `abs()` of the difference as an `int`,
   rocket, grenade, gib, zombie gib, tracer, tracer 2 and tracer 3 in that order, a rocket with
   `dl->radius = 200; dl->die = cl.time + 0.1;`.
+- **QW-14.17** `CL_UpdateBeams` starts a beam of the client's own player at the predicted
+  origin, not its entity's: "`if (b->entity == cl.playernum+1) // entity 0 is the world`",
+  "`VectorCopy (cl.simorg, b->start);`" (`QW/client/cl_tent.c`). The rest is CLIENT-6.4.
 
 ## QW-15 The game directory, the info commands and stuffed text
 

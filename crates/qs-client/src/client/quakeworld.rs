@@ -645,9 +645,9 @@ impl QuakeWorld {
         }
     }
 
-    /// `cl.worldmodel`'s hulls, once the model list has loaded them (QW-14.13).
-    pub(super) const fn world(&self) -> Option<&Collision> {
-        self.collision.as_ref()
+    /// `cl.simorg`, the predicted origin (QW-14.14).
+    pub(super) const fn simorg(&self) -> [f32; 3] {
+        self.simorg
     }
 
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:

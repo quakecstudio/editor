@@ -13,6 +13,7 @@ use qs_sim::input::{Input, MoveSettings};
 use qs_sim::keys::Bindings;
 
 use super::{Click, Pointer, Shell, layer_size, pixel_size};
+use crate::contents::contents_at;
 use crate::game::Game;
 use crate::keys::{keynum, modifier_keys, mouse_key, runs_binding, wheel_key};
 use crate::load::Describer;
@@ -371,7 +372,10 @@ impl SeatView {
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
         client.set_layout(shared.mesh.look.layout());
-        let scene = client.scene();
+        let mut scene = client.scene();
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        let contents = contents_at(shared.bsp.bsp(), scene.view.origin);
+        client.tint(&mut scene, contents);
         let screen = layer_size(shared.mesh.look, rect);
         // The 2D layer is this window's while it draws, and the first player's again after.
         let first_screen = core::mem::replace(&mut shared.play.screen, screen);

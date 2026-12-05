@@ -4050,7 +4050,8 @@ fn the_empty_shift_and_quakeworlds_contents() {
         .collect();
     client.color_shift(&words);
     frame(&mut client, 0.1, &[]);
-    let _drawn = client.scene();
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Empty);
     assert_eq!(
         (
             client.view().shifts[0].color,
@@ -4060,7 +4061,8 @@ fn the_empty_shift_and_quakeworlds_contents() {
     );
     client.color_shift(&words[..2]);
     frame(&mut client, 0.1, &[]);
-    let _drawn = client.scene();
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Empty);
     assert_eq!(
         (
             client.view().shifts[0].color,

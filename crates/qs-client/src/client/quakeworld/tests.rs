@@ -17,19 +17,18 @@ use qs_sim::protocol::quakeworld::{
     SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_INTERMISSION, SVC_MODELLIST, SVC_NAILS,
     SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETINFO, SVC_SOUNDLIST,
     SVC_STUFFTEXT, SVC_TEMP_ENTITY, SVC_UPDATESTAT, SVC_UPDATEUSERINFO, TE_BLOOD, TE_EXPLOSION,
-    TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_MODEL, U_MOREBITS,
-    U_ORIGIN1, U_REMOVE,
+    TE_GUNSHOT, TE_LIGHTNING2, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP,
+    U_MODEL, U_MOREBITS, U_ORIGIN1, U_REMOVE,
 };
 use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
 
-use super::cam::tests::room;
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
 use crate::console::KeyDest;
 use crate::hud::{Anchor, HudItem, LmpX, Placed, Sbar};
 use crate::models::{ModelInfo, ModelKind, Models, Random, flags};
 use crate::screen::ScreenSettings;
-use crate::view::Body;
+use crate::view::{Body, Contents};
 
 /// The map's `checksum2` the tests' clients play.
 pub(super) const MAP_CHECK: u32 = 0xdead_beef;
@@ -1050,22 +1049,55 @@ fn the_intermission_moves_the_predicted_player() {
     assert!((view.angles[1] - 90.0).abs() < 1.0, "{:?}", view.angles);
 }
 
-// spec VIEW-4.10: the contents shift is the leaf this frame's eye is in, in the world the
-// client holds, so an eye that moves into solid shows QuakeWorld's slime shift in that frame
+// spec VIEW-4.10: the leaf the host finds at this frame's eye tints the view and the scene's
+// blend, QuakeWorld's solid as slime; a client not yet active renders no view, and its tint is
+// left as it was
 #[test]
-fn the_shift_is_the_leaf_of_this_frames_eye() {
+fn the_leaf_of_this_frames_eye_tints_the_view() {
     let mut client = signed_on();
-    client.set_collision(room());
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Solid);
+    assert_eq!(scene.blend[3], 0.0, "no view while signing on");
+    let mut msg = playerinfo(0, [0.0, 0.0, 100.0], [0.0; 3], 0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Solid);
+    assert!(scene.blend[3] > 0.0, "slime's shift in solid");
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Empty);
+    assert_eq!(scene.blend[3], 0.0, "empty again");
+}
+
+// spec QW-14.17: a beam of the client's own player starts at the predicted origin, even when
+// its entity has no model and is never relinked
+#[test]
+fn the_own_beam_starts_at_the_predicted_origin() {
+    let mut client = signed_on();
     client.qw_mut().settings.nopred = 1.0;
-    let place = |client: &mut Client, z: f32| {
-        let mut msg = playerinfo(0, [0.0, 0.0, z], [0.0; 3], 0);
-        msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
-        read(client, 1.0, msg).unwrap();
-        client.scene().blend[3]
-    };
-    assert_eq!(place(&mut client, 100.0), 0.0, "empty above the floor");
-    assert!(place(&mut client, -100.0) > 0.0, "slime's shift in solid");
-    assert_eq!(place(&mut client, 100.0), 0.0, "empty again");
+    let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], PF_MODEL).byte(0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    msg.0.extend(
+        Msg::default()
+            .byte(SVC_TEMP_ENTITY)
+            .byte(TE_LIGHTNING2)
+            .short(1)
+            .coords([500.0, 500.0, 500.0])
+            .coords([800.0, 16.0, 24.0])
+            .0,
+    );
+    read(&mut client, 1.0, msg).unwrap();
+    let bolt = client
+        .model_names()
+        .iter()
+        .position(|n| n == "progs/bolt2.mdl")
+        .unwrap();
+    let first = client
+        .visedicts
+        .iter()
+        .find(|e| e.model.0 == bolt)
+        .map(|e| e.origin);
+    assert_eq!(first, Some([8.0, 16.0, 24.0]));
 }
 
 // spec QW-14.9: a frame runs once a frame of the rate's has passed, `rate/80` frames a second

@@ -1706,13 +1706,6 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
-        // VIEW-4.10: `R_SetupFrame`'s "`r_viewleaf = Mod_PointInLeaf (r_origin,
-        // cl.worldmodel);`" and "`V_SetContentsColor (r_viewleaf->contents);`" before
-        // `V_CalcBlend`: the leaf this frame's eye is in.
-        let contents = self.eye_contents(refdef.origin);
-        let dialect = self.dialect();
-        self.view
-            .set_contents(contents, dialect, &self.view_settings);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
         let watching = self
@@ -1802,17 +1795,28 @@ impl Client {
         }
     }
 
-    /// The contents of the world's leaf `eye` is in (VIEW-4.10), `Mod_PointInLeaf (r_origin,
-    /// cl.worldmodel)->contents`: empty with no world loaded, or a world whose tree does not
-    /// lead to a leaf.
-    fn eye_contents(&self, eye: [f32; 3]) -> Contents {
-        let world = match self.quake_world.as_deref() {
-            Some(qw) => qw.world(),
-            None => self.world.as_ref(),
-        };
-        world
-            .and_then(|world| world.true_point_contents(eye).ok())
-            .map_or(Contents::Empty, Contents::of_leaf)
+    /// `R_SetupFrame`'s "`V_SetContentsColor (r_viewleaf->contents);`" and "`V_CalcBlend ();`"
+    /// (VIEW-4.10): `contents`, the drawn map's leaf at `scene`'s eye, tints the view and
+    /// `scene`'s blend is made again. A frame whose view is not rendered keeps the tint it had,
+    /// as id's `V_RenderView` returns before `R_SetupFrame`.
+    pub fn tint(&mut self, scene: &mut Scene, contents: Contents) {
+        if !self.renders_view() {
+            return;
+        }
+        let dialect = self.dialect();
+        self.view
+            .set_contents(contents, dialect, &self.view_settings);
+        scene.blend = self.view.blend(self.view_settings.cshiftpercent);
+    }
+
+    /// Whether a view is rendered this frame (VIEW-3.9): the view entity has arrived, and a
+    /// QuakeWorld client is active, "`if (cls.state != ca_active) return;`".
+    fn renders_view(&self) -> bool {
+        self.entities.get(self.viewentity).is_some()
+            && self
+                .quake_world
+                .as_deref()
+                .is_none_or(|qw| qw.stage() == Stage::Active)
     }
 
     /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive.
@@ -3027,10 +3031,14 @@ impl Client {
     fn update_temp_entities(&mut self, rand: &mut dyn Random) -> usize {
         let time = self.time;
         let mut count = 0;
-        let viewentity_origin = self
-            .entities
-            .get(self.viewentity)
-            .map_or_default(|e| e.origin);
+        // QW-14.17: QuakeWorld's own beams start at `cl.simorg`.
+        let viewentity_origin = match self.quake_world.as_deref() {
+            Some(qw) => qw.simorg(),
+            None => self
+                .entities
+                .get(self.viewentity)
+                .map_or_default(|e| e.origin),
+        };
         let viewentity = i32::try_from(self.viewentity).unwrap_or(-1);
         let beam_models: Vec<usize> = (1..=CLIENT_BEAM_MODELS.len())
             .map(|m| self.beam_model_index(m))

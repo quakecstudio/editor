@@ -26,6 +26,7 @@ use crate::Error;
 use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
+use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
@@ -736,6 +737,9 @@ impl Headless {
             scene.view.origin = origin;
             scene.view.angles = [0.0, yaw, 0.0];
         }
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        self.client.tint(&mut scene, contents);
         self.play.screen = [CONWIDTH, screen_height(ASPECT)];
         // No console or menu is open over a headless frame: the keys are the game's.
         let hud = self.client.hud(self.play.screen, KeyDest::Game);
@@ -773,6 +777,9 @@ impl Headless {
     /// `r_drawviewmodel 0` (P3-28).
     fn view_callback(&mut self, aspect: f32, hud: &Hud) -> qs_render::MapCallback {
         let mut scene = self.client.scene();
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        self.client.tint(&mut scene, contents);
         scene.view.weapon.model = qs_client::ModelIndex::NONE;
         self.apply_drawing_settings();
         self.play

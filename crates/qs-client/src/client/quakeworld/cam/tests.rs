@@ -30,9 +30,8 @@ const PLAYER: [f32; 3] = [0.0, 0.0, 100.0];
 /// Where the spectator starts.
 const SPECTATOR: [f32; 3] = [0.0, 0.0, 200.0];
 
-/// A map whose player hull has a floor at z = 24 and water past x = 500, and whose hull 0 is
-/// empty above z = 0 and solid below.
-pub(in crate::client) fn room() -> Collision {
+/// A map whose player hull has a floor at z = 24 and water past x = 500.
+fn room() -> Collision {
     let plane = |normal, dist, plane_type| Plane {
         normal,
         dist,

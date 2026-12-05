@@ -208,8 +208,9 @@ The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONT
   and `QW/client/gl_rmain.c`) takes "`r_viewleaf = Mod_PointInLeaf (r_origin,
   cl.worldmodel);`" from this frame's `r_refdef.vieworg`, then "`V_SetContentsColor
   (r_viewleaf->contents);`" and "`V_CalcBlend ();`", so the blend drawn is the leaf the eye is
-  in as it is drawn, in the client's own world model. With no world loaded the eye is in
-  empty contents.
+  in as it is drawn, in the map that is drawn. QuakeWorld's `V_RenderView` returns first "`if
+  (cls.state != ca_active)`", and Quake's draws no view before its entities arrive (VIEW-3.9):
+  a frame with no view leaves the contents shift as it was.
 
 ### Constants
 
