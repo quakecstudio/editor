@@ -33,6 +33,7 @@ use super::rays::{Passed, Rays, Texels as _};
 use super::scene::{Given, Map, MapFault};
 use super::shade::{Answers, Shader};
 use crate::face::FaceId;
+use crate::lump;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
     Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, Notice,
@@ -125,9 +126,15 @@ fn floor(bytes: &[u8]) -> Vec<u8> {
 /// the face there is unlit.
 fn floor_at(bytes: &[u8], x: f32, y: f32) -> Option<u8> {
     let bsp = Bsp::read(bytes, BspLoader::FitzQuake).unwrap();
+    Some(bsp.lighting[floor_luxel(&bsp, x, y)?])
+}
+
+/// Where in the lighting the luxel of the world's face facing up that holds the floor point
+/// `x`, `y` is; none when the face there is unlit.
+fn floor_luxel(bsp: &Bsp<'_>, x: f32, y: f32) -> Option<usize> {
     let world = &bsp.models[0];
     for face in &bsp.faces[world.firstface..world.firstface + world.numfaces] {
-        if normal_of(&bsp, face) != UP {
+        if normal_of(bsp, face) != UP {
             continue;
         }
         let vecs = bsp.texinfo[face.texinfo].vecs;
@@ -142,7 +149,7 @@ fn floor_at(bytes: &[u8], x: f32, y: f32) -> Option<u8> {
             continue;
         }
         let start = usize::try_from(face.lightofs).ok()?;
-        return Some(bsp.lighting[start + (t as usize) * width + s as usize]);
+        return Some(start + (t as usize) * width + s as usize);
     }
     None
 }
@@ -834,6 +841,23 @@ fn phong_smooths_the_corners_of_a_model() {
         assert!(normal[0] < -0.3 && normal[0] > -0.95, "{normal:?}");
         assert!(normal[1].abs() > 0.3);
     }
+    // spec LIGHT-13.7: its corners' tangents are smoothed the same way: units, and leaning
+    // from the side's own texture axes toward its neighbours'.
+    let own = made
+        .map
+        .plane(&read.faces[side])
+        .texture_tangents(read.texinfo[texinfo].vecs)
+        .unwrap();
+    assert_eq!(shape.tangents.len(), shape.normals.len());
+    for pair in &shape.tangents {
+        for tangent in pair {
+            assert!(
+                (super::math::length(*tangent) - 1.0).abs() < 1e-5,
+                "{tangent:?}"
+            );
+        }
+    }
+    assert!(shape.tangents.iter().any(|pair| *pair != own), "{own:?}");
     let patch = Patch::new(
         &made.map,
         &smoothing,
@@ -871,6 +895,21 @@ fn phong_smooths_the_corners_of_a_model() {
     for face in model.firstface..model.firstface + model.numfaces {
         let normal = normal_of(&read, &read.faces[face]);
         assert!(smoothing.shapes[face].normals.iter().all(|n| *n == normal));
+        // spec LIGHT-13.7: unsmoothed, a corner's tangents are its face's own, made units.
+        let own = made
+            .map
+            .plane(&read.faces[face])
+            .texture_tangents(read.texinfo[read.faces[face].texinfo].vecs)
+            .unwrap()
+            .map(super::math::normalize);
+        for pair in &smoothing.shapes[face].tangents {
+            for (tangent, own) in pair.iter().zip(own) {
+                assert!(
+                    super::math::distance(*tangent, own) < 1e-6,
+                    "{tangent:?} {own:?}"
+                );
+            }
+        }
     }
 }
 
@@ -1860,6 +1899,131 @@ fn lit2_writes_its_lit_alone() {
     let samples = usize::try_from(head[1]).unwrap();
     assert!(samples > 0);
     assert_eq!(file.len(), 16 + faces * LIT2_ENTRY + samples * 6);
+    // spec LIGHT-18.14: with -lux the second .lit's directions are the .lux's, and no .lux
+    // is written: -lit2 stops before any file but its own.
+    let with_lux = lit_with(&bsp, "-lit2 -lux start.bsp");
+    assert!(with_lux.lux.is_none());
+    let file = with_lux.lit.unwrap();
+    assert!(
+        file[file.len() - samples * 3..]
+            .iter()
+            .any(|&byte| byte != 0)
+    );
+}
+
+/// The direction bytes in `lux`, the directions after a `.lux`'s header or a `LIGHTINGDIR`
+/// lump, of the floor's luxel that holds `x`, `y` in the BSP `bytes`; none when it is unlit.
+fn floor_direction(bytes: &[u8], lux: &[u8], x: f32, y: f32) -> Option<[u8; 3]> {
+    let bsp = Bsp::read(bytes, BspLoader::FitzQuake).unwrap();
+    let at = floor_luxel(&bsp, x, y)? * 3;
+    lux[at..at + 3].try_into().ok()
+}
+
+// spec LIGHT-18.14: -lux writes a .lux of version 1, three bytes a sample, each luxel's
+// direction to its light along the face's s and t and out of it; -bspxlux writes the same
+// directions as LIGHTINGDIR, and -bspxonly writes them with no .lux.
+#[test]
+fn lux_outputs_hold_each_luxels_direction() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    assert!(lit(&bsp).lux.is_none());
+    let lighted = lit_with(&bsp, "-lux start.bsp");
+    let file = lighted.lux.unwrap();
+    assert_eq!(&file[..8], b"QLIT\x01\0\0\0");
+    let read = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(file.len(), 8 + read.lighting.len() * 3);
+    let directions = &file[8..];
+    // Under the light, the light is straight out of the floor.
+    let [s, t, out] = floor_direction(&lighted.bsp, directions, 128.0, 128.0).unwrap();
+    assert!(out > 250, "{s} {t} {out}");
+    assert!(s.abs_diff(128) < 16 && t.abs_diff(128) < 16, "{s} {t}");
+    // Beside it, the light leans along s, the floor's x, toward the light.
+    let [west, _, _] = floor_direction(&lighted.bsp, directions, 64.0, 128.0).unwrap();
+    let [east, _, _] = floor_direction(&lighted.bsp, directions, 192.0, 128.0).unwrap();
+    assert!(west > 160 && east < 96, "{west} {east}");
+    let bspx = lit_with(&bsp, "-bspxlux start.bsp");
+    assert!(bspx.lux.is_none());
+    assert_eq!(
+        qs_bsp::Bspx::read(&bspx.bsp).get(b"LIGHTINGDIR"),
+        Some(directions)
+    );
+    let only = lit_with(&bsp, "-bspxonly start.bsp");
+    assert!(only.lux.is_none());
+    assert_eq!(
+        qs_bsp::Bspx::read(&only.bsp)
+            .get(b"LIGHTINGDIR")
+            .map(<[u8]>::len),
+        Some(directions.len())
+    );
+}
+
+// spec LIGHT-18.14: the sun's direction is written too: a sun shining down at 45 degrees
+// toward +x comes from -x and out of the floor alike.
+#[test]
+fn the_sun_gives_its_direction() {
+    let bsp = room(
+        "\"_sunlight\" \"300\"\n\"_sun_mangle\" \"0 -45 0\"\n",
+        "sky1",
+        "",
+        "",
+    );
+    let lighted = lit_with(&bsp, "-lux start.bsp");
+    let file = lighted.lux.unwrap();
+    // (1 - 0.7071) * 128 is 37 along s, (1 + 0.7071) * 128 is 218 out of the floor.
+    let [s, t, out] = floor_direction(&lighted.bsp, &file[8..], 192.0, 128.0).unwrap();
+    assert!(s.abs_diff(37) < 4, "{s} {t} {out}");
+    assert!(
+        t.abs_diff(128) < 4 && out.abs_diff(218) < 4,
+        "{s} {t} {out}"
+    );
+}
+
+// spec LIGHT-18.12: the second .lit is written only when it is the one output asked for; with
+// another, that one is written, and the BSP is left as it was either way.
+#[test]
+fn lit2_with_another_output_writes_the_other() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let lighted = lit_with(&bsp, "-lit -lit2 -lux start.bsp");
+    assert_eq!(lighted.bsp, bsp);
+    assert_eq!(&lighted.lit.unwrap()[..8], b"QLIT\x01\0\0\0");
+    assert!(lighted.lux.is_some());
+}
+
+// spec LIGHT-18.15: -litonly lights the map and writes its .lit, and .lux, to the places and
+// styles of the BSP's own lighting, leaving the BSP as it was; on a BSP with no lighting it
+// stops.
+#[test]
+fn litonly_writes_a_lit_for_the_bsps_own_lighting() {
+    let unlit = room("", "wall", "", &light_at("128 128 64", ""));
+    let options = |line: &str| {
+        let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        LightOptions::parse(&args).unwrap().0
+    };
+    let stopped = Light::default()
+        .with_options(options("-litonly start.bsp"))
+        .run(&unlit)
+        .unwrap_err();
+    assert_eq!(stopped, LightError::LitOnlyUnlit);
+    assert_eq!(
+        stopped.to_string(),
+        "no light data, but litonly was specified"
+    );
+    let bsp = lit(&unlit).bsp;
+    let only = lit_with(&bsp, "-litonly -lux start.bsp");
+    assert_eq!(only.bsp, bsp);
+    let relit = lit_with(&bsp, "-lit -lux start.bsp");
+    assert_eq!(only.lit, relit.lit);
+    assert_eq!(only.lux, relit.lux);
+    // A face's style the new lighting has no lightmap for is left as nothing: here the
+    // BSP's faces are given style 5, which no light has.
+    let mut restyled = bsp.clone();
+    let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let faces = 4 + qs_bsp::LumpId::Faces.index() * 8;
+    let start = usize::try_from(words(&bsp[faces..faces + 4])[0]).unwrap();
+    for face in 0..read.faces.len() {
+        restyled[start + face * 20 + 12] = 5;
+    }
+    let file = lit_with(&restyled, "-litonly start.bsp").lit.unwrap();
+    assert!(file[8..].iter().all(|&byte| byte == 0));
 }
 
 // spec LIGHT-9.11: texinfo flags for more texinfos than the BSP has, or leaf contents in
@@ -1927,6 +2091,92 @@ fn bspx_lumps_are_kept_but_an_earlier_lightings() {
     // A BSP with none has none written.
     let plain = lit(&room("\"light\" \"100\"\n", "wall", "", "")).bsp;
     assert!(qs_bsp::Bspx::read(&plain).is_empty());
+}
+
+// spec LIGHT-18.16: -onlyents rewrites the entities, a switchable light given its style, and
+// leaves the faces, the lighting and every BSPX lump as they were; no .lit is written.
+#[test]
+fn onlyents_rewrites_only_the_entities() {
+    let named = light_at(
+        "128 128 64",
+        "\"targetname\" \"lamp\"\n\"_color\" \"1 0 0\"\n",
+    );
+    let mut bsp = lit(&room("", "wall", "", &light_at("128 128 64", ""))).bsp;
+    let mut lumps = qs_bsp::Bspx::default();
+    lumps.set(b"RGBLIGHTING", vec![9; 8]);
+    lumps.append_to(&mut bsp).unwrap();
+    // The same BSP with the switchable light in place of the plain one.
+    let renamed = room("", "wall", "", &named);
+    let text = Bsp::read(&renamed, BspLoader::FitzQuake)
+        .unwrap()
+        .entity_lump
+        .to_vec();
+    let before = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let mut input = lump::with_lighting(
+        &bsp,
+        &before,
+        &lump::old_lighting(&bsp).unwrap().0,
+        before.lighting,
+        &text,
+    )
+    .unwrap();
+    lumps.append_to(&mut input).unwrap();
+    let only = lit_with(&input, "-onlyents start.bsp");
+    assert!(only.lit.is_none() && only.lux.is_none());
+    assert_eq!(only.switchable, 1);
+    let read = Bsp::read(&only.bsp, BspLoader::FitzQuake).unwrap();
+    let given = Bsp::read(&input, BspLoader::FitzQuake).unwrap();
+    assert_eq!(read.lighting, given.lighting);
+    assert_eq!(read.faces, given.faces);
+    let entities = String::from_utf8_lossy(read.entity_lump);
+    assert!(entities.contains("\"style\" \"32\""), "{entities}");
+    assert_eq!(
+        qs_bsp::Bspx::read(&only.bsp).get(b"RGBLIGHTING"),
+        Some(&[9; 8][..])
+    );
+}
+
+// spec LIGHT-18.17: -wrnormals writes FACENORMALS, every corner of every face three places in
+// a table of the distinct vectors: the floor's normal is up, its tangent the texture's s
+// along x and its bitangent the texture's t, down y; without it there is none.
+// spec LIGHT-13.7: a face's corner tangents are its texture's axes in the world, the t axis
+// made a unit.
+#[test]
+fn wrnormals_writes_each_corners_normal_and_tangents() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    assert!(
+        qs_bsp::Bspx::read(&lit(&bsp).bsp)
+            .get(b"FACENORMALS")
+            .is_none()
+    );
+    let lighted = lit_with(&bsp, "-wrnormals start.bsp");
+    let lump = qs_bsp::Bspx::read(&lighted.bsp)
+        .get(b"FACENORMALS")
+        .unwrap()
+        .to_vec();
+    let words = words(&lump);
+    let count = usize::try_from(words[0]).unwrap();
+    let table: Vec<[f32; 3]> = words[1..1 + count * 3]
+        .chunks(3)
+        .map(|v| [0, 1, 2].map(|i| f32::from_bits(v[i].cast_unsigned())))
+        .collect();
+    let read = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    let corners: usize = read.faces.iter().map(|face| face.numedges).sum();
+    assert_eq!(words.len(), 1 + count * 3 + corners * 3);
+    let places = &words[1 + count * 3..];
+    let mut at = 0;
+    let mut floors = 0;
+    for face in &read.faces {
+        for _ in 0..face.numedges {
+            let [n, t, b] = [0, 1, 2].map(|i| table[usize::try_from(places[at + i]).unwrap()]);
+            if normal_of(&read, face) == UP {
+                assert_eq!((n, t, b), (UP, [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]));
+                floors += 1;
+            }
+            at += 3;
+        }
+    }
+    assert!(floors > 0);
 }
 
 /// The room `bsp` lit with the command line `line`.

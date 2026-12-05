@@ -2,21 +2,25 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, WriteLitFile, GetFileSpace, WriteSingleLightmap, SaveLightmapSurface, SaveLightmapSurfaces
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, WriteLitFile, WriteLuxFile, GetFileSpace, WriteSingleLightmap, SaveLightmapSurface, SaveLightmapSurfaces
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/light.cc, LightWorld, SetLitNeeded, light_main
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/litfile.cc, HDR_PackE5BRG9
 
 //! Where each face's finished lightmaps go (LIGHT-18.8 to LIGHT-18.12): their place in the
 //! lighting lump, the BSPX lumps that give a face more styles or another scale than the BSP
-//! holds, the `.lit` file in its three versions, and the BSPX lumps of coloured and HDR light.
+//! holds, the `.lit` file in its three versions, the BSPX lumps of coloured and HDR light, and
+//! the directions of the light in a `.lux` file or the `LIGHTINGDIR` lump (LIGHT-18.14).
+
+use std::collections::BTreeSet;
 
 use qs_bsp::{BSP_MAXLIGHTMAPS, Bspx};
 
 use crate::extended::keys::World;
-use crate::extended::options::{LitOutput, Switch};
-use crate::extended::output::{Dim, Finished, Keep, bytes_of};
+use crate::extended::math::{dot, is_zero, normalize};
+use crate::extended::options::{LitOutput, LuxOutput, Switch};
+use crate::extended::output::{Dim, Finished, Keep, Styled, bytes_of};
 use crate::lump::{LIT_IDENT, LIT_VERSION, Placed};
-use crate::{AXES, LightError, LightWarning, NO_STYLE, Notice, Vec3};
+use crate::{AXES, LightError, LightWarning, NO_STYLE, Notice, Rgb, Vec3};
 
 /// `MAXLIGHTMAPSSUP`: the styles a face's BSPX entry holds.
 const MAX_STYLES_SUP: usize = 16;
@@ -53,6 +57,10 @@ const E5_BLUE: u32 = 18;
 const E5_EXPONENT: u32 = 27;
 /// What rounds to the nearest in `HDR_PackE5BRG9`.
 const ROUND: f64 = 0.5;
+/// A direction's component of -1 to 1 is written as a byte of `(c + 1) * 128` (LIGHT-18.14).
+const LUX_HALF: f32 = 128.0;
+/// The direction of a luxel no light reached: straight out of the face.
+const LUX_NONE: Vec3 = [0.0, 0.0, 1.0];
 /// The last shift of `int`'s 1.
 const MAX_SHIFT: u8 = 31;
 
@@ -216,8 +224,8 @@ impl Scales {
     }
 
     /// `SaveLightmapSurfaces` and the end of `LightWorld`: `faces` placed in the lighting,
-    /// each lit face's lightmaps written where its layout says, the `.lit` made and the BSPX
-    /// lumps set in `bspx` (LIGHT-18.8 to LIGHT-18.12).
+    /// each lit face's lightmaps written where its layout says, the `.lit` and `.lux` made
+    /// and the BSPX lumps set in `bspx` (LIGHT-18.8 to LIGHT-18.14).
     pub(crate) fn save(
         &self,
         world: &World,
@@ -259,12 +267,7 @@ impl Scales {
             };
             places.push((own, vanilla));
         }
-        let hdr = lit_out.contains(&LitOutput::LitHdr) || lit_out.contains(&LitOutput::BspxHdr);
-        let mut buffers = Buffers {
-            grey: vec![0; next],
-            rgb: (!lit_out.is_empty()).then(|| vec![0; next.saturating_mul(RGB_BYTES)]),
-            hdr: hdr.then(|| vec![0; next.saturating_mul(HDR_BYTES)]),
-        };
+        let mut buffers = Buffers::new(next, &lit_out, world);
         let mut placed = vec![Placed::UNLIT; faces.len()];
         let mut entries: Option<Vec<Entry>> = self.entries.as_ref().map(|scales| {
             scales
@@ -305,17 +308,96 @@ impl Scales {
             };
             buffers.write(own, face, size);
         }
-        let mut warnings = Vec::new();
-        if lit_out.contains(&LitOutput::Lit2) {
+        // `write_litfile == lightfile_t::lit2`: the second `.lit` is written only when it is
+        // the one output asked for (LIGHT-18.12).
+        if lit_out.len() == 1 && lit_out.contains(&LitOutput::Lit2) {
             let lit = Self::second_lit(entries.as_deref().unwrap_or_default(), &buffers);
             return Ok(Saved {
                 placed,
                 lighting: buffers.grey,
                 lit: Some(lit),
-                warnings,
-                files: Files::LitOnly,
+                lux: None,
+                warnings: Vec::new(),
+                files: Files::Unchanged,
             });
         }
+        let mut warnings = Vec::new();
+        if let Some(entries) = &entries {
+            Self::entry_lumps(
+                entries,
+                &placed,
+                light.facestyles.get(),
+                bspx,
+                &mut warnings,
+            );
+        }
+        let mut saved = self.outputs(world, &lit_out, buffers, bspx);
+        saved.placed = placed;
+        saved.warnings = warnings;
+        Ok(saved)
+    }
+
+    /// What `-litonly` keeps of each face: every lightmap it has, none warned of, as
+    /// `CalculateLightmapStyles` is not run (LIGHT-18.15).
+    pub(crate) const fn keep_all() -> Keep {
+        Keep {
+            styles: usize::MAX,
+            named: NO_STYLE_SUP,
+            notice: Notice::Info,
+            dim: Dim::Kept,
+        }
+    }
+
+    /// `SaveLitOnlyLightmapSurface` for each face and the end of `SaveLightmapSurfaces`:
+    /// `faces`' lightmaps written to the places and styles `old` gives each face in a
+    /// lighting of `samples` bytes, a style no lightmap has left as nothing, and the `.lit`
+    /// and `.lux` made; the BSP is left as it was (LIGHT-18.15).
+    pub(crate) fn save_lit_only(
+        &self,
+        world: &World,
+        faces: &[Option<Finished>],
+        (old, samples): (&[Placed], usize),
+    ) -> Result<Saved, LightError> {
+        if samples == 0 {
+            return Err(LightError::LitOnlyUnlit);
+        }
+        let lit_out = world.light.lit.clone();
+        let mut buffers = Buffers::new(samples, &lit_out, world);
+        for (face, place) in faces.iter().zip(old) {
+            let (Some(face), Ok(at)) = (face, usize::try_from(place.lightofs)) else {
+                continue;
+            };
+            let each = face.width.saturating_mul(face.height);
+            for (j, &style) in place.styles.iter().enumerate() {
+                if style == NO_STYLE {
+                    break;
+                }
+                if let Some(styled) = face
+                    .styles
+                    .iter()
+                    .find(|styled| styled.style == u16::from(style))
+                {
+                    let start = at.saturating_add(j.saturating_mul(each));
+                    buffers.write_style(start, face, styled, [face.width, face.height]);
+                }
+            }
+        }
+        let mut saved = self.outputs(world, &lit_out, buffers, &mut Bspx::default());
+        saved.files = Files::Unchanged;
+        Ok(saved)
+    }
+
+    /// The end of `SaveLightmapSurfaces` and `light_main`: the `.lit` and `.lux` files and
+    /// the BSPX lumps of `buffers` that `lit_out` and `-lux` ask for, and the files written:
+    /// the BSP is left as it was with `-lit2` (LIGHT-18.12, LIGHT-18.14).
+    fn outputs(
+        &self,
+        world: &World,
+        lit_out: &BTreeSet<LitOutput>,
+        mut buffers: Buffers,
+        bspx: &mut Bspx,
+    ) -> Saved {
+        let light = &world.light;
         let mut lit = None;
         if lit_out.contains(&LitOutput::LitHdr) {
             let hdr = buffers.hdr.as_deref().unwrap_or_default();
@@ -329,29 +411,32 @@ impl Scales {
         if lit_out.contains(&LitOutput::Bspx) {
             bspx.set(b"RGBLIGHTING", buffers.rgb.clone().unwrap_or_default());
         }
+        let lux = light
+            .lux
+            .contains(&LuxOutput::Lux)
+            .then(|| lit_file(LIT_VERSION, &[buffers.lux.as_deref().unwrap_or_default()]));
+        if light.lux.contains(&LuxOutput::Bspx) {
+            bspx.set(b"LIGHTINGDIR", buffers.lux.clone().unwrap_or_default());
+        }
         if lit_out.contains(&LitOutput::BspxHdr) {
             bspx.set(b"LIGHTING_E5BGR9", buffers.hdr.clone().unwrap_or_default());
-        }
-        if let Some(entries) = &entries {
-            Self::entry_lumps(
-                entries,
-                &placed,
-                light.facestyles.get(),
-                bspx,
-                &mut warnings,
-            );
         }
         // `-novanilla` with `RGBLIGHTING`: no grey lighting.
         if self.novanilla && lit_out.contains(&LitOutput::Bspx) {
             buffers.grey.clear();
         }
-        Ok(Saved {
-            placed,
+        Saved {
+            placed: Vec::new(),
             lighting: buffers.grey,
             lit,
-            warnings,
-            files: Files::Bsp,
-        })
+            lux,
+            warnings: Vec::new(),
+            files: if lit_out.contains(&LitOutput::Lit2) {
+                Files::Unchanged
+            } else {
+                Files::Bsp
+            },
+        }
     }
 
     /// The BSP face's styles: the first four of `styles`, each its low byte, no style written
@@ -392,7 +477,10 @@ impl Scales {
             .rgb
             .clone()
             .unwrap_or_else(|| vec![0; samples.saturating_mul(RGB_BYTES)]);
-        let directions = vec![0; samples.saturating_mul(RGB_BYTES)];
+        let directions = buffers
+            .lux
+            .clone()
+            .unwrap_or_else(|| vec![0; samples.saturating_mul(RGB_BYTES)]);
         lit_file(LIT_VERSION_2, &[&head, &colours, &directions])
     }
 
@@ -459,42 +547,71 @@ pub(crate) struct Saved {
     pub(crate) placed: Vec<Placed>,
     pub(crate) lighting: Vec<u8>,
     pub(crate) lit: Option<Vec<u8>>,
+    pub(crate) lux: Option<Vec<u8>>,
     pub(crate) warnings: Vec<LightWarning>,
     pub(crate) files: Files,
 }
 
-/// The files the lighting writes (LIGHT-18.12).
+/// The files the lighting writes (LIGHT-18.12, LIGHT-18.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Files {
-    /// The BSP, and the `.lit` if there is one.
+    /// The BSP, and the `.lit` and `.lux` if there are any.
     Bsp,
-    /// `-lit2`: the `.lit` alone, the BSP left as it was.
-    LitOnly,
+    /// `-lit2` or `-litonly`: the `.lit` and `.lux` alone, the BSP left as it was.
+    Unchanged,
 }
 
-/// The lighting lump, the `.lit`'s colours and the HDR colours as they are filled.
+/// The lighting lump, the `.lit`'s colours, the HDR colours and the directions as they are
+/// filled.
 struct Buffers {
     grey: Vec<u8>,
     rgb: Option<Vec<u8>>,
     hdr: Option<Vec<u8>>,
+    lux: Option<Vec<u8>>,
 }
 
 impl Buffers {
-    /// `WriteSingleLightmap`: each style of `face`, `size` luxels across and down, from
-    /// `at` on, each luxel the one of the face's lightmap at the same fraction of its size.
+    /// The buffers of a lighting of `samples` bytes: the colours when any colour output is
+    /// asked for in `lit_out`, the HDR colours for an HDR one, the directions for `-lux`.
+    fn new(samples: usize, lit_out: &BTreeSet<LitOutput>, world: &World) -> Self {
+        let hdr = lit_out.contains(&LitOutput::LitHdr) || lit_out.contains(&LitOutput::BspxHdr);
+        Self {
+            grey: vec![0; samples],
+            rgb: (!lit_out.is_empty()).then(|| vec![0; samples.saturating_mul(RGB_BYTES)]),
+            hdr: hdr.then(|| vec![0; samples.saturating_mul(HDR_BYTES)]),
+            lux: (!world.light.lux.is_empty()).then(|| vec![0; samples.saturating_mul(RGB_BYTES)]),
+        }
+    }
+
+    /// `WriteSingleLightmap` for each style of `face`, one after another from `at`.
     fn write(&mut self, at: usize, face: &Finished, size: [usize; 2]) {
         let [width, height] = size;
         let each = width.saturating_mul(height);
         for (index, styled) in face.styles.iter().enumerate() {
             let start = at.saturating_add(index.saturating_mul(each));
-            for t in 0..height {
-                for s in 0..width {
-                    let from = Self::nearest(t, height, face.height)
-                        .saturating_mul(face.width)
-                        .saturating_add(Self::nearest(s, width, face.width));
-                    let colour = styled.luxels.get(from).copied().unwrap_or([0.0; AXES]);
-                    let place = start.saturating_add(t.saturating_mul(width).saturating_add(s));
-                    self.put(place, colour);
+            self.write_style(start, face, styled, size);
+        }
+    }
+
+    /// `WriteSingleLightmap`: `styled`, a lightmap of `face`, `size` luxels across and down,
+    /// from `start` on, each luxel the one of the face's lightmap at the same fraction of
+    /// its size.
+    fn write_style(&mut self, start: usize, face: &Finished, styled: &Styled, size: [usize; 2]) {
+        let [width, height] = size;
+        for t in 0..height {
+            for s in 0..width {
+                let from = Self::nearest(t, height, face.height)
+                    .saturating_mul(face.width)
+                    .saturating_add(Self::nearest(s, width, face.width));
+                let colour = styled.luxels.get(from).copied().unwrap_or([0.0; AXES]);
+                let place = start.saturating_add(t.saturating_mul(width).saturating_add(s));
+                self.put(place, colour);
+                if let Some(lux) = &mut self.lux {
+                    let direction = styled.directions.get(from).copied().unwrap_or_default();
+                    let at = place.saturating_mul(RGB_BYTES);
+                    if let Some(slot) = lux.get_mut(at..at.saturating_add(RGB_BYTES)) {
+                        slot.copy_from_slice(&Self::lux_bytes(direction, face.lux_axes));
+                    }
                 }
             }
         }
@@ -510,6 +627,32 @@ impl Buffers {
     )]
     fn nearest(s: usize, output: usize, actual: usize) -> usize {
         ((s as f32 / output as f32) * actual as f32) as usize
+    }
+
+    /// A luxel's direction as `.lux` bytes: along `axes`, made a unit, each component from -1
+    /// to 1 as `(c + 1) * 128` cut to an `int` and held to 255; none is straight out of the
+    /// face (LIGHT-18.14).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spec LIGHT-18.14: ericw-tools casts each component to int and stores its \
+                  low byte"
+    )]
+    fn lux_bytes(direction: Vec3, axes: [Vec3; AXES]) -> Rgb {
+        let along = axes.map(|axis| dot(direction, axis));
+        let unit = if is_zero(along) {
+            LUX_NONE
+        } else {
+            normalize(along)
+        };
+        unit.map(|c| {
+            let v = ((c + 1.0) * LUX_HALF) as i32;
+            if v > i32::from(u8::MAX) {
+                u8::MAX
+            } else {
+                let [low, ..] = v.to_le_bytes();
+                low
+            }
+        })
     }
 
     /// Luxel `place` of every buffer: its HDR colour, then its colour and grey byte.

@@ -18,6 +18,7 @@ mod keys;
 mod lights;
 mod math;
 mod mottle;
+mod normals;
 pub(crate) mod options;
 mod output;
 mod phong;
@@ -43,6 +44,7 @@ use qs_map_bsp::{LeafKind, SurfaceFlags};
 use self::bounce::{Bouncer, Stage};
 use self::dirt::Dirt;
 use self::lights::Lights;
+use self::options::Switch;
 use self::output::Finished;
 use self::phong::Smoothing;
 use self::points::Patch;
@@ -106,6 +108,10 @@ impl Extras<'_> {
 impl Light {
     /// `light_main` and `LightWorld`: the BSP `bytes`, read as `read`, lit in the extended
     /// dialect (LIGHT-8).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "light_main's steps in order, read as one: set up, light, finish, save"
+    )]
     pub(crate) fn run_extended(
         &self,
         bytes: &[u8],
@@ -130,6 +136,22 @@ impl Light {
         let rays = Rays::new(map.casters());
         let unprojected = lights.project(&map)?;
         lights.set_up(&map, &rays, light.jitter);
+        // `-onlyents`: the entities rewritten after `SetupLights`, the lighting and the BSPX
+        // lumps left as they were (LIGHT-18.16).
+        if map.world.light.has(Switch::OnlyEnts) {
+            let (placed, lighting) = lump::old_lighting(bytes)?;
+            let mut bsp = lump::with_lighting(bytes, read, &placed, lighting, &lights.written())?;
+            Bspx::read(bytes)
+                .append_to(&mut bsp)
+                .map_err(|_| LightError::Overrun)?;
+            return Ok(Lighted {
+                bsp,
+                lit: None,
+                lux: None,
+                warnings: lights.warned(&unprojected, mismatched, &[]),
+                switchable: lights.switchable(),
+            });
+        }
         // The radiosity surface lights, before any face is lit (LIGHT-16.4).
         let (mut emitters, surface_lit) = lights.radiosity(&map, &rays)?;
         let smoothing = Smoothing::new(&map);
@@ -153,6 +175,19 @@ impl Light {
             bspx.remove(stale);
         }
         let scales = Scales::new(&map.world, &mut bspx, count);
+        // `-litonly` writes its `.lit` to the BSP's own lighting (LIGHT-18.15).
+        let old = if map.world.light.has(Switch::LitOnly) {
+            Some(lump::old_lighting(bytes)?)
+        } else {
+            None
+        };
+        let keep = |face: usize| {
+            if old.is_some() {
+                Scales::keep_all()
+            } else {
+                scales.keep(face, &map.world)
+            }
+        };
         // Each face's samples and lightmaps, between the passes: every face is lit directly
         // before any light bounces, and every bounce is over before the minimum light.
         let direct_emitters = &emitters;
@@ -235,7 +270,7 @@ impl Light {
                 .and_then(|mut slot| slot.take());
             taken.map(|(mut patch, mut lightmaps)| {
                 shader.post(&mut patch, &mut lightmaps, emitters, stack);
-                lightmaps.finish(&map.world, &patch, sampling, scales.keep(face, &map.world))
+                lightmaps.finish(&map.world, &patch, sampling, keep(face))
             })
         })?;
         // ericw-tools warns of each kind once, however many faces it is true of.
@@ -249,12 +284,22 @@ impl Light {
                 written.push(warning.clone());
             }
         }
-        let saved = scales.save(&map.world, &faces, &mut bspx)?;
+        let saved = match &old {
+            Some((placed, lighting)) => {
+                scales.save_lit_only(&map.world, &faces, (placed, lighting.len()))?
+            }
+            None => scales.save(&map.world, &faces, &mut bspx)?,
+        };
         written.extend(saved.warnings);
         let bsp = match saved.files {
-            // `-lit2` writes the `.lit` alone and leaves the BSP as it was (LIGHT-18.12).
-            Files::LitOnly => bytes.to_vec(),
+            // `-lit2` and `-litonly` write the `.lit` and leave the BSP as it was
+            // (LIGHT-18.12, LIGHT-18.15).
+            Files::Unchanged => bytes.to_vec(),
             Files::Bsp => {
+                // `-wrnormals`: the corners' normals, after the lighting (LIGHT-18.17).
+                if map.world.light.has(Switch::WriteNormals) {
+                    bspx.set(b"FACENORMALS", smoothing.face_normals(&read.faces));
+                }
                 let mut bsp = lump::with_lighting(
                     bytes,
                     read,
@@ -269,6 +314,7 @@ impl Light {
         Ok(Lighted {
             bsp,
             lit: saved.lit,
+            lux: saved.lux,
             warnings: lights.warned(&unprojected, mismatched, &written),
             switchable: lights.switchable(),
         })

@@ -470,6 +470,7 @@ mod tests {
         lightmaps.all.push(Lightmap {
             style,
             samples: vec![[0.0; 3]; 4],
+            directions: vec![[0.0; 3]; 4],
             bounce,
         });
         lightmaps

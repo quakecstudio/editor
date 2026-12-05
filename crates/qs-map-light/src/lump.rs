@@ -5,6 +5,8 @@
 //! `lightofs` (LIGHT-1.5, LIGHT-1.6, LIGHT-5); and the `.lit` file beside it (BSP-18.1,
 //! LIGHT-6.4).
 
+use std::ops::Range;
+
 use qs_bsp::{
     BSP_2PSB_VERSION, BSP_BSP2_FACE_SIZE, BSP_BSP2_VERSION, BSP_FACE_SIZE, BSP_HEADER_LUMPS,
     BSP_HEADER_SIZE, BSP_MAXLIGHTMAPS, BSP_VERSION, Bsp, BspVersion, LumpId,
@@ -245,29 +247,41 @@ fn stale(old: &[u8], at: usize) -> u8 {
     old.get(at).copied().unwrap_or(0)
 }
 
-/// `bytes` with every face's styles 255 and `lightofs` -1, so that reading it checks none of
-/// the old lighting `light` overwrites (LIGHT-1.1).
-pub(crate) fn without_lighting(bytes: &[u8]) -> Result<Vec<u8>, LightError> {
-    let word = |at: usize| -> Result<i32, LightError> {
-        let field = bytes
-            .get(at..at.saturating_add(ALIGN))
-            .ok_or(LightError::Format)?;
-        let [a, b, c, d] = <[u8; ALIGN]>::try_from(field).map_err(|_| LightError::Format)?;
-        Ok(i32::from_le_bytes([a, b, c, d]))
-    };
-    let (record, styles_at) = match word(0)? {
+/// The little-endian `int` of `bytes` at `at`.
+fn word_at(bytes: &[u8], at: usize) -> Result<i32, LightError> {
+    let field = bytes
+        .get(at..at.saturating_add(ALIGN))
+        .ok_or(LightError::Format)?;
+    let [a, b, c, d] = <[u8; ALIGN]>::try_from(field).map_err(|_| LightError::Format)?;
+    Ok(i32::from_le_bytes([a, b, c, d]))
+}
+
+/// Where lump `id` of `bytes` is.
+fn lump_range(bytes: &[u8], id: LumpId) -> Result<Range<usize>, LightError> {
+    let entry = VERSION_SIZE.saturating_add(id.index().saturating_mul(ENTRY_SIZE));
+    let start = usize::try_from(word_at(bytes, entry)?).map_err(|_| LightError::Format)?;
+    let len = usize::try_from(word_at(bytes, entry.saturating_add(ALIGN))?)
+        .map_err(|_| LightError::Format)?;
+    Ok(start..start.saturating_add(len))
+}
+
+/// Where the faces of `bytes` are, the size of one, and where in it its styles are, its
+/// `lightofs` after them.
+fn faces_of(bytes: &[u8]) -> Result<(Range<usize>, usize, usize), LightError> {
+    let (record, styles_at) = match word_at(bytes, 0)? {
         BSP_VERSION => (BSP_FACE_SIZE, STYLES_29),
         BSP_2PSB_VERSION | BSP_BSP2_VERSION => (BSP_BSP2_FACE_SIZE, STYLES_BSP2),
         _ => return Err(LightError::Format),
     };
-    let entry = VERSION_SIZE.saturating_add(LumpId::Faces.index().saturating_mul(ENTRY_SIZE));
-    let start = usize::try_from(word(entry)?).map_err(|_| LightError::Format)?;
-    let len =
-        usize::try_from(word(entry.saturating_add(ALIGN))?).map_err(|_| LightError::Format)?;
+    Ok((lump_range(bytes, LumpId::Faces)?, record, styles_at))
+}
+
+/// `bytes` with every face's styles 255 and `lightofs` -1, so that reading it checks none of
+/// the old lighting `light` overwrites (LIGHT-1.1).
+pub(crate) fn without_lighting(bytes: &[u8]) -> Result<Vec<u8>, LightError> {
+    let (faces, record, styles_at) = faces_of(bytes)?;
     let mut out = bytes.to_vec();
-    let faces = out
-        .get_mut(start..start.saturating_add(len))
-        .ok_or(LightError::Format)?;
+    let faces = out.get_mut(faces).ok_or(LightError::Format)?;
     for face in faces.chunks_exact_mut(record) {
         let [a, b, c, d] = UNLIT.to_le_bytes();
         let field = face
@@ -281,4 +295,27 @@ pub(crate) fn without_lighting(bytes: &[u8]) -> Result<Vec<u8>, LightError> {
         field.copy_from_slice(&[NO_STYLE, NO_STYLE, NO_STYLE, NO_STYLE, a, b, c, d]);
     }
     Ok(out)
+}
+
+/// The lighting `bytes` already has, which `-litonly` writes its `.lit` to fit and
+/// `-onlyents` keeps: each face's styles and place, and the lighting lump (LIGHT-18.15,
+/// LIGHT-18.16).
+pub(crate) fn old_lighting(bytes: &[u8]) -> Result<(Vec<Placed>, &[u8]), LightError> {
+    let (faces, record, styles_at) = faces_of(bytes)?;
+    let faces = bytes.get(faces).ok_or(LightError::Format)?;
+    let mut placed = Vec::with_capacity(faces.len().checked_div(record).unwrap_or(0));
+    for face in faces.chunks_exact(record) {
+        let styles = face
+            .get(styles_at..styles_at.saturating_add(BSP_MAXLIGHTMAPS))
+            .and_then(|styles| <[u8; BSP_MAXLIGHTMAPS]>::try_from(styles).ok())
+            .ok_or(LightError::Format)?;
+        placed.push(Placed {
+            styles,
+            lightofs: word_at(face, styles_at.saturating_add(BSP_MAXLIGHTMAPS))?,
+        });
+    }
+    let lighting = bytes
+        .get(lump_range(bytes, LumpId::Lighting)?)
+        .ok_or(LightError::Format)?;
+    Ok((placed, lighting))
 }

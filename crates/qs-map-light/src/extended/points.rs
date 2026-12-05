@@ -213,6 +213,14 @@ impl Extents {
             .map(|row| row[0] * texel[0] + row[1] * texel[1] + row[OFFSET])
     }
 
+    /// `snormal`, `tnormal` and the plane's normal: the texture's axes over the plane, s
+    /// along the texture's s and t against its t, that a luxel's direction is given in
+    /// (`CreateLightmapSurface`, LIGHT-18.14).
+    pub(crate) fn lux_axes(&self) -> [Vec3; AXES] {
+        let [s, t, n] = self.to_texture.map(|row| [row[0], row[1], row[2]]);
+        [normalize(s), scale(normalize(t), -1.0), n]
+    }
+
     /// `worldToLMCoord`: the lightmap coordinates of `point`.
     fn luxel_at(&self, point: Vec3) -> [f32; 2] {
         let texel =
@@ -269,6 +277,19 @@ fn inverse(rows: Rows) -> Option<Rows> {
         ];
     }
     Some(out)
+}
+
+impl Plane {
+    /// The first two columns of `TexSpaceToWorld`: the world's direction of a step along the
+    /// texture's s, and of one along its t made a unit, on the plane textured by `vecs`; none
+    /// when the texture's axes and the plane's normal do not span space (LIGHT-13.7).
+    pub(crate) fn texture_tangents(self, vecs: [[f32; 4]; 2]) -> Option<[Vec3; 2]> {
+        let [s, t] = vecs;
+        let n = self.normal;
+        let to_world = inverse([s, t, [n[0], n[1], n[2], -self.dist]])?;
+        let column = |at: usize| to_world.map(|row| row.get(at).copied().unwrap_or_default());
+        Some([column(0), normalize(column(1))])
+    }
 }
 
 /// A face readied for lighting (`lightsurf_t`).

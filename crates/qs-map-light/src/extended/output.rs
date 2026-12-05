@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, LightFace_ScaleAndClamp, Lightsurf_HasColor, Lightmap_AvgBrightness, Lightmap_MaxBrightness, CalculateLightmapStyles, HighlightSeams, BoxBlurImage, FloodFillTransparent, IntegerDownsampleImage, WriteSingleLightmap
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, LightFace_ScaleAndClamp, Lightsurf_HasColor, Lightmap_AvgBrightness, Lightmap_MaxBrightness, CalculateLightmapStyles, HighlightSeams, BoxBlurImage, FloodFillTransparent, IntegerDownsampleImage, LightmapColorsToGLMVector, LightmapNormalsToGLMVector, WriteSingleLightmap
 
 //! A face's lightmaps as bytes (LIGHT-18): each sample scaled and clamped, the styles kept
 //! and their order, hidden samples filled from those beside them, the samples of a luxel
@@ -217,6 +217,9 @@ pub(crate) struct Keep {
 pub(crate) struct Styled {
     pub(crate) style: u16,
     pub(crate) luxels: Vec<Vec3>,
+    /// Each luxel's direction to its light, the mean of its seen samples', neither filled
+    /// nor blurred (LIGHT-18.14).
+    pub(crate) directions: Vec<Vec3>,
 }
 
 /// A lit face: the lightmaps it keeps, its size, and whether any of its samples has a colour.
@@ -230,6 +233,8 @@ pub(crate) struct Finished {
     pub(crate) vanilla: [usize; 2],
     /// The size of a luxel in texels.
     pub(crate) luxel: f32,
+    /// The axes its directions are written along (LIGHT-18.14).
+    pub(crate) lux_axes: [Vec3; AXES],
     pub(crate) coloured: bool,
     /// What finishing the face warned of: a style or a number of styles past what it holds.
     pub(crate) warnings: Vec<LightWarning>,
@@ -316,9 +321,19 @@ impl Lightmaps {
             if radius > 0 {
                 texels = box_blur(&texels, patch.width, patch.height, radius);
             }
+            let directions: Vec<Texel> = lightmap
+                .directions
+                .iter()
+                .zip(&patch.samples)
+                .map(|(&colour, sample)| Texel {
+                    colour,
+                    seen: !sample.occluded,
+                })
+                .collect();
             styles.push(Styled {
                 style,
                 luxels: downsample(&texels, patch.width, patch.height, factor),
+                directions: downsample(&directions, patch.width, patch.height, factor),
             });
         }
         Finished {
@@ -327,6 +342,7 @@ impl Lightmaps {
             height: patch.extents.height(),
             vanilla: patch.vanilla,
             luxel: patch.luxel,
+            lux_axes: patch.extents.lux_axes(),
             coloured,
             warnings,
         }

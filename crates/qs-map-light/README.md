@@ -25,7 +25,8 @@ the BSP.
 - **Output** (LIGHT-18.8 to LIGHT-18.13): the extended module's `save` places each face's
   lightmaps and writes the BSPX lumps a face's own scale or more than four styles need
   (`LMSHIFT`, `LMSTYLE`, `LMSTYLE16`, `LMOFFSET`), the `.lit` in its three versions and the
-  `RGBLIGHTING` and `LIGHTING_E5BGR9` lumps, as the command line asks.
+  `RGBLIGHTING` and `LIGHTING_E5BGR9` lumps, and each luxel's direction to its light in a
+  `.lux` file or the `LIGHTINGDIR` lump (LIGHT-18.14), as the command line asks.
 - **Beside the BSP:** `Light::run_with` takes what ericw-tools' qbsp writes for its `light`,
   `<map>.texinfo.json` and `<map>.content.json`, read by `Sidecars` (LIGHT-9.8, LIGHT-9.9),
   and the game's palette for the colour of glass and of bounced light.

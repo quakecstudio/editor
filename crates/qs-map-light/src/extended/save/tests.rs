@@ -91,11 +91,13 @@ fn counting(size: [usize; 2]) -> Finished {
         styles: vec![Styled {
             style: 0,
             luxels: (0..width * height).map(|n| [n as f32; 3]).collect(),
+            directions: (0..width * height).map(|n| [n as f32, 0.0, 0.0]).collect(),
         }],
         width,
         height,
         vanilla: [2, 2],
         luxel: 8.0,
+        lux_axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         coloured: false,
         warnings: Vec::new(),
     }
@@ -111,6 +113,7 @@ fn a_lightmap_is_written_through_the_float_fraction() {
         grey: vec![0; 29],
         rgb: None,
         hdr: None,
+        lux: None,
     };
     buffers.write(0, &face, [29, 1]);
     assert_eq!(buffers.grey[14], 14);
@@ -121,6 +124,7 @@ fn a_lightmap_is_written_through_the_float_fraction() {
         grey: vec![0; 4],
         rgb: Some(vec![0; 12]),
         hdr: Some(vec![0; 16]),
+        lux: Some(vec![0; 12]),
     };
     buffers.write(0, &face, [2, 2]);
     assert_eq!(buffers.grey, [0, 2, 8, 10]);
@@ -130,12 +134,38 @@ fn a_lightmap_is_written_through_the_float_fraction() {
         u32::from_le_bytes(hdr[12..16].try_into().unwrap()),
         e5bgr9([10.0 / HDR_ONE; 3])
     );
+    // The directions are written through the same fraction: luxel 0's is none, straight out
+    // of the face, the others along s.
+    assert_eq!(
+        buffers.lux.unwrap(),
+        [128, 128, 255, 255, 128, 128, 255, 128, 128, 255, 128, 128]
+    );
     // A write past the buffers' end is cut off.
     let mut short = Buffers {
         grey: vec![0; 3],
         rgb: None,
         hdr: None,
+        lux: None,
     };
     short.write(0, &face, [2, 2]);
     assert_eq!(short.grey, [0, 2, 8]);
+}
+
+// spec LIGHT-18.14: a direction is written along the face's axes, made a unit, each
+// component (c + 1) * 128 cut to an int and held to 255; none is straight out of the face.
+#[test]
+fn a_direction_is_written_along_the_face_axes() {
+    let axes = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
+    assert_eq!(Buffers::lux_bytes([0.0; 3], axes), [128, 128, 255]);
+    assert_eq!(Buffers::lux_bytes([0.0, 0.0, 5.0], axes), [128, 128, 255]);
+    assert_eq!(Buffers::lux_bytes([3.0, 0.0, 0.0], axes), [255, 128, 128]);
+    assert_eq!(Buffers::lux_bytes([-3.0, 0.0, 0.0], axes), [0, 128, 128]);
+    assert_eq!(Buffers::lux_bytes([0.0, 2.0, 0.0], axes), [128, 0, 128]);
+    // 1 / sqrt 2 is 0.7071..., (1.7071...) * 128 is 218.5..., cut to 218.
+    assert_eq!(Buffers::lux_bytes([1.0, 0.0, 1.0], axes), [218, 128, 218]);
+    // A direction along none of the axes is none: an axis of nothing.
+    let flat = [[0.0; 3], [0.0; 3], [0.0; 3]];
+    assert_eq!(Buffers::lux_bytes([1.0, 1.0, 1.0], flat), [128, 128, 255]);
+    // A NaN is cut to 0, as x86 cuts it to INT_MIN and keeps its low byte.
+    assert_eq!(Buffers::lux_bytes([f32::NAN, 0.0, 0.0], axes)[0], 0);
 }

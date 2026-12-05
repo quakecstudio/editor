@@ -193,6 +193,9 @@ pub enum LightError {
     /// `-extra4` asked of the id dialect, whose `light` samples once or four times
     /// (LIGHT-1.3).
     IdExtra4,
+    /// `no light data, but litonly was specified`: `-litonly` on a BSP with no lighting
+    /// (LIGHT-18.15).
+    LitOnlyUnlit,
     /// The BSP cannot be read or is a format `light` does not write.
     Format,
     /// A thread could not be run.
@@ -224,6 +227,7 @@ impl fmt::Display for LightError {
                 write!(f, "Bad surface extents (face {})", face.index())
             }
             Self::Overrun => f.write_str("GetFileSpace: overrun"),
+            Self::LitOnlyUnlit => f.write_str("no light data, but litonly was specified"),
             Self::EntityTextTooLong => f.write_str("Entity text too long"),
             Self::PairTooLong { key } => {
                 write!(f, "the pair of key {key} is too long for id's light")
@@ -511,8 +515,12 @@ impl fmt::Display for LightWarning {
 pub struct Lighted {
     /// The BSP with its lighting, styles and entities.
     pub bsp: Vec<u8>,
-    /// The `.lit` file's bytes, when any light is not white (LIGHT-6.5).
+    /// The `.lit` file's bytes, when any light is not white (LIGHT-6.5). With `-onlyents`
+    /// none, and a `.lit` already beside the BSP is kept (LIGHT-18.16).
     pub lit: Option<Vec<u8>>,
+    /// The `.lux` file's bytes, the direction of each luxel's light, when `-lux` asks for it
+    /// (LIGHT-18.14).
+    pub lux: Option<Vec<u8>>,
     /// What `light` warned of, in the order it prints them.
     pub warnings: Vec<LightWarning>,
     /// How many names were given switchable styles (`<n> switchable light styles`).
@@ -632,6 +640,7 @@ impl Light {
         Ok(Lighted {
             bsp: out.bsp,
             lit: out.lit,
+            lux: None,
             warnings,
             switchable: entities.switched(),
         })

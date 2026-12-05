@@ -296,8 +296,7 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
   decision: `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality` `MEDIUM` and
-  `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility; the output options `-lux`,
-  `-bspxlux` (and the directions of `-lit2`), `-litonly`, `-onlyents` and `-wrnormals`;
+  `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility;
   `-lightgrid`; `-radlights`; `-surflight_dump`, `-exportobj` and the debug modes; and
   `-threads`.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
@@ -707,7 +706,7 @@ The world's settings, each with its default; a second name is another key for th
 ## LIGHT-13 Phong shading
 
 **Source:** ericw-tools `light/phong.cc`, `CalculateVertexNormals`, `MakeEdgeToFaceMap`,
-`Face_EdgeIndexSmoothed`; `light/light.cc`, `modelinfo_t::getResolvedPhongAngle`;
+`Face_EdgeIndexSmoothed`; `common/bsputils.cc`, `TexSpaceToWorld`; `light/light.cc`, `modelinfo_t::getResolvedPhongAngle`;
 `common/mathlib.cc`, `InterpolateNormal`.
 
 ### Behaviour
@@ -730,6 +729,14 @@ The world's settings, each with its default; a second name is another key for th
   coordinates.
 - **LIGHT-13.6** A face is curved when its `phong_angle` is not 0 or it has a `phong_group`.
   The worldspawn's `_phong` 0 turns phong off: no normal is interpolated.
+- **LIGHT-13.7** A face's texture tangents are the first two columns of the inverse of its
+  texture matrix (its s and t axes with their offsets, and its plane), the second made a
+  unit: the world's step along the texture's s and its direction along t. A corner's tangent
+  and bitangent are summed with its normal, each face's by the same weight (LIGHT-13.4), and
+  made units; when the normal's sum is nothing they are the face's own. A tangent that is NaN
+  (a texture matrix with no inverse among the faces summed) is the face's own, and nothing
+  when that is NaN too. Source: `light/phong.cc`, `CalculateVertexNormals`;
+  `common/bsputils.cc`, `WorldToTexSpace`, `TexSpaceToWorld`.
 
 ## LIGHT-14 Sunlight
 
@@ -904,8 +911,8 @@ The world's settings, each with its default; a second name is another key for th
 
 **Source:** ericw-tools `light/write.cc`, `LightFace_ScaleAndClamp`, `Lightsurf_HasColor`,
 `CalculateLightmapStyles`, `FloodFillTransparent`, `IntegerDownsampleImage`,
-`WriteSingleLightmap`, `SaveLightmapSurface`, `SaveLightmapSurfaces`, `WriteLitFile`,
-`GetFileSpace`; `light/light.cc`, `SetLitNeeded`, `LightWorld`, `light_main`;
+`LightmapNormalsToGLMVector`, `WriteSingleLightmap`, `SaveLightmapSurface`,
+`SaveLightmapSurfaces`, `WriteLitFile`, `WriteLuxFile`, `GetFileSpace`; `light/light.cc`, `SetLitNeeded`, `LightWorld`, `light_main`;
 `common/litfile.cc`, `HDR_PackE5BRG9`.
 
 ### Behaviour
@@ -985,7 +992,9 @@ The world's settings, each with its default; a second name is another key for th
   `LIGHTING_E5BGR9` lump; `-novanilla` with `RGBLIGHTING` an empty lighting lump. When
   nothing is asked and any sample of any lightmap, kept or not, has two channels more than
   0.001 apart once scaled, the light writes a `.lit`, or with `-novanilla` `RGBLIGHTING`
-  (`SetLitNeeded`). `-lit2` writes its `.lit` alone and leaves the BSP as it was: `QLIT`,
+  (`SetLitNeeded`). `-lit2` leaves the BSP as it was, and when it is the one output asked for
+  (`write_litfile == lightfile_t::lit2`) writes its `.lit` alone; with another, that other
+  is written and the second `.lit` is not. The second `.lit` is `QLIT`,
   version 2, the counts of faces and of samples, each face's entry (its place, four styles
   of two bytes, its size in luxels of two bytes each, and the least shift of 1, at most 31,
   that reaches its scale), then three bytes of colour and three of direction a sample. Where
@@ -1004,6 +1013,45 @@ The world's settings, each with its default; a second name is another key for th
   -verbose to find which faces.`; with BSPX entries each is an `INFO:` saying the BSPX lumps
   hold them, the first naming 65535 for a face written in its entry. Source:
   `light/write.cc`, `CalculateLightmapStyles`.
+- **LIGHT-18.14** `-lux` writes a `.lux` file, `QLIT` and version 1 then three bytes a
+  sample, `-bspxlux` (and `-bspxonly`) the same bytes as a `LIGHTINGDIR` lump, and `-lit2`
+  with `-lux` them as its directions; `-lit2` writes no `.lux`. Each sample's direction is the
+  sum, over the rays of point lights and suns that reach it, of the unit vector to the light
+  times the light's value: a point light's with its angle and before dirt
+  (`GetLightValueWithAngle`), a sun's after its angle and dirt. No other light gives a
+  direction. Each luxel's is the mean of its seen samples', or of all when none was seen,
+  neither filled nor blurred (`IntegerDownsampleImage`), read at the same place as its colour
+  (LIGHT-18.8). It is written along the face's axes: the texture's s axis made a unit, its t
+  axis made a unit and turned round, and the plane's normal; the three made a unit, or
+  `(0, 0, 1)` when all three are exactly 0; each component `c` the byte `int((c + 1) * 128)`,
+  255 when that is over 255, else its low byte. Source: `light/ltface.cc`,
+  `CreateLightmapSurface`, `LightFace_Entity`, `LightFace_Sky`; `light/write.cc`,
+  `LightmapNormalsToGLMVector`, `WriteSingleLightmap`, `WriteLuxFile`,
+  `SaveLightmapSurfaces`.
+- **LIGHT-18.15** `-litonly` (which asks for a `.lit`) lights the map and writes the `.lit`,
+  and with `-lux` the `.lux`, to fit the BSP's own lighting, and leaves the BSP as it was. A
+  BSP with no lighting stops it: `no light data, but litonly was specified`. The files are
+  the size of the BSP's lighting; each face whose `lightofs` is not -1 has, for each of its
+  styles up to the first 255, the lightmap of that style at its size written from its place
+  on, style after style, and nothing where the face has no lightmap of the style. Every
+  lightmap a face has may be written: none is dropped or warned of, as
+  `CalculateLightmapStyles` is not run. Source: `light/write.cc`,
+  `SaveLitOnlyLightmapSurface`, `SaveLightmapSurfaces`; `light/light.cc`,
+  `CreateLightmapSurfaces`, `light_main`.
+- **LIGHT-18.16** `-onlyents` sets the lights up (`SetupLights`), a switchable light given
+  its style and the lights' warnings given, and writes the BSP with its entities rewritten
+  and its faces, lighting and BSPX lumps as they were; no `.lit` or `.lux` is written, and a
+  `.lit` already beside the BSP is kept, where without it `light` deletes it first. `-lit2`
+  does not stop it writing the BSP. Source: `light/light.cc`, `light_main`.
+- **LIGHT-18.17** `-wrnormals` (and `-q2rtx` unless it is given) writes the `FACENORMALS`
+  lump after the lighting: each corner's normal, tangent and bitangent (LIGHT-13.4,
+  LIGHT-13.7), each snapped (`qv::Snap`: the first component within 0.000001 of 1 or -1 makes
+  the vector exactly that axis); the count of distinct vectors as four bytes, then each, in
+  order component by component with 0 and -0 the same, as three floats, the first of equal
+  vectors kept; then for each corner of each face in order the places of its three among
+  them, four bytes each. A face with fewer than three corners gives each corner nothing,
+  `(0, 0, 0)`. Any `FACENORMALS` the BSP had is taken out first. Source: `light/light.cc`,
+  `WriteNormals`, `light_main`; `include/common/qvec.hh`, `Snap`.
 
 ## LIGHT-19 Dirt
 

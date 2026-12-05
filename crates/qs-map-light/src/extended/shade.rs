@@ -55,6 +55,9 @@ pub(crate) struct Lightmap {
     /// Its style, none until a light has reached it.
     pub(crate) style: Option<i32>,
     pub(crate) samples: Vec<Vec3>,
+    /// The direction each sample's light came from, each light's direction times its value
+    /// (`lightsample_t::direction`, LIGHT-18.14).
+    pub(crate) directions: Vec<Vec3>,
     /// The light its samples took since the last bounce counted it (`bounce_color`).
     pub(crate) bounce: Vec3,
 }
@@ -121,6 +124,7 @@ impl Lightmaps {
         self.all.push(Lightmap {
             style: None,
             samples: vec![[0.0; AXES]; self.size],
+            directions: vec![[0.0; AXES]; self.size],
             bounce: [0.0; AXES],
         });
         self.all.len().saturating_sub(1)
@@ -136,6 +140,20 @@ impl Lightmaps {
         lightmap.bounce = add(lightmap.bounce, colour);
         if let Some(total) = lightmap.samples.get_mut(sample) {
             *total = add(*total, colour);
+        }
+    }
+
+    /// As [`Lightmaps::reach`], the light coming from `direction`, scaled by its value, which
+    /// is added to the sample's direction (`sample.direction += ray.normalcontrib`).
+    fn reach_from(&mut self, at: usize, style: i32, sample: usize, light: (Vec3, Vec3)) {
+        let (colour, direction) = light;
+        self.reach(at, style, sample, colour);
+        if let Some(total) = self
+            .all
+            .get_mut(at)
+            .and_then(|lightmap| lightmap.directions.get_mut(sample))
+        {
+            *total = add(*total, direction);
         }
     }
 }
@@ -224,6 +242,7 @@ impl Lamp {
         };
         Contribution {
             colour: scale(scale(colour, value), 1.0 / FULL),
+            value,
             dir,
             dist,
         }
@@ -242,6 +261,8 @@ struct Facing {
 /// What a light gives a sample, before anything is in the way (`GetLightContrib`).
 struct Contribution {
     colour: Vec3,
+    /// The light's value at the sample, before dirt (`add`).
+    value: f32,
     /// The unit direction from the sample to the light, and how far it is.
     dir: Vec3,
     dist: f32,
@@ -438,7 +459,14 @@ impl Shader<'_> {
             ) else {
                 continue;
             };
-            self.add(lightmaps, &mut slot, (own_style, passed), index, colour);
+            let direction = scale(given.dir, given.value);
+            self.add(
+                lightmaps,
+                &mut slot,
+                (own_style, passed),
+                index,
+                (colour, direction),
+            );
         }
     }
 
@@ -450,7 +478,7 @@ impl Shader<'_> {
         slot: &mut Option<(i32, usize)>,
         (own_style, passed): (i32, Passed),
         sample: usize,
-        colour: Vec3,
+        (colour, direction): (Vec3, Vec3),
     ) {
         let style = if own_style == 0 {
             passed.dynamic_style
@@ -465,7 +493,7 @@ impl Shader<'_> {
                 at
             }
         };
-        lightmaps.reach(at, style, sample, passed.tinted(colour));
+        lightmaps.reach_from(at, style, sample, (passed.tinted(colour), direction));
     }
 
     /// `LightFace_Sky`: what `sun` gives each sample of `patch` that sees the sky along it
@@ -505,7 +533,7 @@ impl Shader<'_> {
                 value *= self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
             }
             let colour = scale(sun.color, value / FULL);
-            (brightness(colour).abs() > self.gate()).then_some(colour)
+            (brightness(colour).abs() > self.gate()).then_some((colour, scale(incoming, value)))
         };
         // What a ray from `point` toward the sun passes on its way to sky; none when it
         // reaches none, or sky of another texture than the sun's (LIGHT-14.8).
@@ -519,10 +547,10 @@ impl Shader<'_> {
         if patch.middles.is_empty() {
             for (index, sample) in patch.samples.iter().enumerate() {
                 if !sample.occluded
-                    && let Some(colour) = colour_of(sample)
+                    && let Some(light) = colour_of(sample)
                     && let Some(passed) = to_sky(sample.point, stack)
                 {
-                    self.add(lightmaps, &mut slot, (sun.style, passed), index, colour);
+                    self.add(lightmaps, &mut slot, (sun.style, passed), index, light);
                 }
             }
             return;
@@ -533,7 +561,7 @@ impl Shader<'_> {
         // sample.
         let across = patch.width.checked_div(patch.per_luxel).unwrap_or(0);
         let down = patch.height.checked_div(patch.per_luxel).unwrap_or(0);
-        let lit_of = |luxel: usize| -> Vec<(usize, Vec3)> {
+        let lit_of = |luxel: usize| -> Vec<(usize, (Vec3, Vec3))> {
             patch
                 .samples_of(luxel)
                 .filter_map(|index| {
@@ -576,16 +604,16 @@ impl Shader<'_> {
                     .flatten()
                     .any(|other| other != own);
             if on_edge {
-                for (index, colour) in lit {
+                for (index, light) in lit {
                     if let Some(sample) = patch.samples.get(index)
                         && let Some(passed) = to_sky(sample.point, stack)
                     {
-                        self.add(lightmaps, &mut slot, (sun.style, passed), index, colour);
+                        self.add(lightmaps, &mut slot, (sun.style, passed), index, light);
                     }
                 }
             } else if let Some(Some(passed)) = answer {
-                for (index, colour) in lit {
-                    self.add(lightmaps, &mut slot, (sun.style, *passed), index, colour);
+                for (index, light) in lit {
+                    self.add(lightmaps, &mut slot, (sun.style, *passed), index, light);
                 }
             }
         }
