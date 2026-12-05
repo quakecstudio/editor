@@ -44,7 +44,7 @@ use qs_map_bsp::{LeafKind, SurfaceFlags};
 use self::bounce::{Bouncer, Stage};
 use self::dirt::Dirt;
 use self::lights::Lights;
-use self::options::Switch;
+use self::options::{Switch, VisApprox};
 use self::output::Finished;
 use self::phong::Smoothing;
 use self::points::Patch;
@@ -166,6 +166,7 @@ impl Light {
             surface_lit: &surface_lit,
         };
         let count = read.faces.len();
+        let workers = Workers::new(map.world.light.threads.get());
         // `-extra` and `-extra4` in the settings outweigh the compiler's own (LIGHT-9.12).
         let sampling = map.world.light.sampling(light.sampling);
         // LIGHT-18.7: the BSP's BSPX lumps are kept, but those that held a lighting this one
@@ -191,21 +192,22 @@ impl Light {
         // Each face's samples and lightmaps, between the passes: every face is lit directly
         // before any light bounces, and every bounce is over before the minimum light.
         let direct_emitters = &emitters;
-        let slots: Vec<Mutex<Option<(Patch, Lightmaps)>>> = on_threads(count, |face, stack| {
-            Mutex::new(
-                Patch::new(
-                    &map,
-                    &smoothing,
-                    FaceId::new(face),
-                    sampling,
-                    scales.luxel(face),
+        let slots: Vec<Mutex<Option<(Patch, Lightmaps)>>> =
+            workers.on_threads(count, |face, stack| {
+                Mutex::new(
+                    Patch::new(
+                        &map,
+                        &smoothing,
+                        FaceId::new(face),
+                        sampling,
+                        scales.luxel(face),
+                    )
+                    .map(|mut patch| {
+                        let lightmaps = shader.direct(&mut patch, direct_emitters, stack);
+                        (patch, lightmaps)
+                    }),
                 )
-                .map(|mut patch| {
-                    let lightmaps = shader.direct(&mut patch, direct_emitters, stack);
-                    (patch, lightmaps)
-                }),
-            )
-        })?;
+            })?;
         let bounces = if quick {
             0
         } else {
@@ -238,12 +240,12 @@ impl Light {
                     let had = emitter.is_some();
                     any |= bouncer.emit(face, lightmaps, emitter, depth);
                     // A new emitter is culled as a light is: by the leaves its face is in
-                    // when the BSP has visibility (LIGHT-10.10), else by what it can see
-                    // (LIGHT-10.8).
+                    // (LIGHT-10.14), or by what it can see (LIGHT-10.13), as `-visapprox`
+                    // says.
                     if !had && let Some(emitter) = emitter {
                         if map.visibility.is_some() {
                             emitter.leaves.clone_from(&patch.leaves);
-                        } else {
+                        } else if map.approx == VisApprox::Rays {
                             emitter.bounds =
                                 Some(rays.visible_bounds(&map, emitter.pos, &mut stack));
                         }
@@ -253,7 +255,7 @@ impl Light {
                     break;
                 }
                 let emitters = &emitters;
-                on_threads(count, |face, stack| {
+                workers.on_threads(count, |face, stack| {
                     if let Some(mut slot) = slots.get(face).and_then(|slot| slot.lock().ok())
                         && let Some((patch, lightmaps)) = slot.as_mut()
                     {
@@ -263,7 +265,7 @@ impl Light {
             }
         }
         let emitters = &emitters;
-        let faces: Vec<Option<Finished>> = on_threads(count, |face, stack| {
+        let faces: Vec<Option<Finished>> = workers.on_threads(count, |face, stack| {
             let taken = slots
                 .get(face)
                 .and_then(|slot| slot.lock().ok())
@@ -321,49 +323,68 @@ impl Light {
     }
 }
 
-/// `work` done for each of `count` things on every thread the machine has, with a stack for
-/// its rays; the results in order.
-fn on_threads<T: Send>(
-    count: usize,
-    work: impl Fn(usize, &mut Stack) -> T + Sync,
-) -> Result<Vec<T>, LightError> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let batches = count.div_ceil(FACE_BATCH);
-    let next = AtomicUsize::new(0);
-    let mut results: Vec<Option<T>> = std::iter::repeat_with(|| None).take(count).collect();
-    std::thread::scope(|s| {
-        let handles: Vec<_> = (0..threads.clamp(1, batches.max(1)))
-            .map(|_| {
-                s.spawn(|| {
-                    let mut mine = Vec::new();
-                    let mut stack = Vec::new();
-                    loop {
-                        let start = next
-                            .fetch_add(1, Ordering::Relaxed)
-                            .saturating_mul(FACE_BATCH);
-                        if start >= count {
-                            break;
+/// The threads the lighting runs on: `-threads`, or with 0 or less every thread the machine
+/// has (`configureTBB`, LIGHT-9.16). The result is the same on any number (LIGHT-1.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Workers {
+    most: usize,
+}
+
+impl Workers {
+    /// The threads `-threads` `threads` allows.
+    fn new(threads: i32) -> Self {
+        let most = usize::try_from(threads)
+            .ok()
+            .filter(|&most| most > 0)
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+        Self { most }
+    }
+
+    /// `work` done for each of `count` things, with a stack for its rays; the results in
+    /// order.
+    fn on_threads<T: Send>(
+        self,
+        count: usize,
+        work: impl Fn(usize, &mut Stack) -> T + Sync,
+    ) -> Result<Vec<T>, LightError> {
+        let threads = self.most;
+        let batches = count.div_ceil(FACE_BATCH);
+        let next = AtomicUsize::new(0);
+        let mut results: Vec<Option<T>> = std::iter::repeat_with(|| None).take(count).collect();
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads.clamp(1, batches.max(1)))
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut mine = Vec::new();
+                        let mut stack = Vec::new();
+                        loop {
+                            let start = next
+                                .fetch_add(1, Ordering::Relaxed)
+                                .saturating_mul(FACE_BATCH);
+                            if start >= count {
+                                break;
+                            }
+                            for index in start..start.saturating_add(FACE_BATCH).min(count) {
+                                mine.push((index, work(index, &mut stack)));
+                            }
                         }
-                        for index in start..start.saturating_add(FACE_BATCH).min(count) {
-                            mine.push((index, work(index, &mut stack)));
-                        }
-                    }
-                    mine
+                        mine
+                    })
                 })
-            })
-            .collect();
-        for handle in handles {
-            if let Ok(mine) = handle.join() {
-                for (index, result) in mine {
-                    if let Some(slot) = results.get_mut(index) {
-                        *slot = Some(result);
+                .collect();
+            for handle in handles {
+                if let Ok(mine) = handle.join() {
+                    for (index, result) in mine {
+                        if let Some(slot) = results.get_mut(index) {
+                            *slot = Some(result);
+                        }
                     }
                 }
             }
-        }
-    });
-    results
-        .into_iter()
-        .map(|result| result.ok_or(LightError::Thread))
-        .collect()
+        });
+        results
+            .into_iter()
+            .map(|result| result.ok_or(LightError::Thread))
+            .collect()
+    }
 }

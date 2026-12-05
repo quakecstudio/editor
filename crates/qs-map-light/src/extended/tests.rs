@@ -741,10 +741,10 @@ fn leaf_kinds_say_where_samples_may_lie() {
     assert_eq!(with(LeafKind::Closed), (true, true));
 }
 
-// spec LIGHT-10.4: lights are scattered before their targets are matched, so each copy is
+// spec LIGHT-10.16: lights are scattered before their targets are matched, so each copy is
 // aimed.
 // spec LIGHT-10.7: a light in solid is moved 2 units to open space.
-// spec LIGHT-10.8: without visibility what a light sees is the box its rays reach, grown by
+// spec LIGHT-10.13: without visibility what a light sees is the box its rays reach, grown by
 // a quarter.
 #[test]
 fn lights_are_set_up_in_order() {
@@ -1161,7 +1161,7 @@ fn the_quick_light_skips_dirt_and_bounce() {
     assert_ne!(lightmaps(&full.bsp, DOWN), lightmaps(&plain.bsp, DOWN));
 }
 
-// spec LIGHT-10.10: with visibility in the BSP a light lights only the faces whose leaves
+// spec LIGHT-10.14: with visibility in the BSP a light lights only the faces whose leaves
 // see its leaf; a light in solid is never culled.
 #[test]
 fn a_light_is_culled_by_what_a_faces_leaves_see() {
@@ -2177,6 +2177,79 @@ fn wrnormals_writes_each_corners_normal_and_tangents() {
         }
     }
     assert!(floors > 0);
+}
+
+// spec LIGHT-9.16: -threads caps the threads, 0 or less is the machine's own, and the light
+// written is the same on one thread as on many.
+#[test]
+fn threads_cap_the_workers_and_change_nothing_written() {
+    assert_eq!(super::Workers::new(3), super::Workers { most: 3 });
+    let all = std::thread::available_parallelism().map_or(1, usize::from);
+    assert_eq!(super::Workers::new(0).most, all);
+    assert_eq!(super::Workers::new(-2).most, all);
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    assert_eq!(lit_with(&bsp, "-threads 1 start.bsp").bsp, lit(&bsp).bsp);
+}
+
+// spec LIGHT-10.15: -visapprox auto culls by visibility when the BSP has some and by rays
+// when it has none; vis culls by visibility only, rays by rays on any BSP, none by neither.
+// spec LIGHT-10.16: with rays each light's box is found, with vis its leaf.
+#[test]
+fn visapprox_chooses_how_lights_are_culled() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let plain = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let mut seen = plain.clone();
+    let rows = [0xff_u8; 64];
+    seen.visibility = &rows;
+    let culling = |read: &Bsp<'_>, line: &str| {
+        let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        let (options, _) = LightOptions::parse(&args).unwrap();
+        let mut lights = Lights::read(read.entity_lump, &options).unwrap();
+        let map = Map::new(
+            read,
+            lights.world.clone(),
+            &lights.dicts,
+            Vec::new(),
+            &Given {
+                switches: lights.shadow_switches(),
+                leaves: &[],
+                palette: None,
+            },
+        )
+        .unwrap();
+        let rays = Rays::new(map.casters());
+        lights.set_up(&map, &rays, Jitter::Bsd);
+        let lamp = &lights.lamps[0];
+        (
+            map.approx,
+            map.visibility.is_some(),
+            lamp.bounds.is_some(),
+            lamp.leaf.is_some(),
+        )
+    };
+    use super::options::VisApprox;
+    assert_eq!(
+        culling(&plain, "start.bsp"),
+        (VisApprox::Rays, false, true, false)
+    );
+    assert_eq!(
+        culling(&seen, "start.bsp"),
+        (VisApprox::Vis, true, false, true)
+    );
+    assert_eq!(
+        culling(&seen, "-visapprox rays start.bsp"),
+        (VisApprox::Rays, false, true, false)
+    );
+    assert_eq!(
+        culling(&plain, "-visapprox vis start.bsp"),
+        (VisApprox::Vis, false, false, false)
+    );
+    for read in [&plain, &seen] {
+        assert_eq!(
+            culling(read, "-visapprox none start.bsp"),
+            (VisApprox::None, false, false, false)
+        );
+    }
 }
 
 /// The room `bsp` lit with the command line `line`.

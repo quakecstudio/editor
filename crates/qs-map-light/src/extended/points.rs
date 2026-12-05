@@ -332,7 +332,7 @@ pub(crate) struct Patch {
     pub(crate) twosided: bool,
     pub(crate) channels: i32,
     /// The leaves the face is in and what they see between them, when the BSP has
-    /// visibility (LIGHT-10.10).
+    /// visibility (LIGHT-10.14).
     pub(crate) leaves: Vec<usize>,
     pub(crate) seen: Vec<u8>,
 }

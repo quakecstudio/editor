@@ -15,7 +15,7 @@ use crate::extended::keys::{
 use crate::extended::math::{
     Aabb, add, length, normalize_with_length, polygon_centroid, scale, sub, vec_from_mangle,
 };
-use crate::extended::options::{LightOptions, Switch};
+use crate::extended::options::{LightOptions, Switch, VisApprox};
 use crate::extended::project::Projection;
 use crate::extended::rays::{Asker, Rays, Stack, Texels};
 use crate::extended::scene::{Map, Skin};
@@ -39,7 +39,7 @@ const LEAST_CUT: f32 = 8.0;
 /// How far above its face a surface light is put with no `_surface_offset` (LIGHT-16.3).
 const SURFACE_OFFSET: f32 = 2.0;
 /// The rays along each of the two angles that find what a light can see, and how far each
-/// goes (LIGHT-10.8).
+/// goes (LIGHT-10.13).
 const SIGHT_RAYS: u16 = 32;
 const SIGHT_REACH: f32 = 65536.0;
 /// How much the box of what a light sees is grown on every side.
@@ -71,9 +71,9 @@ pub(crate) struct Lamp {
     pub(crate) spot: Option<Spot>,
     /// With `_project_texture`, its projector (LIGHT-10.11).
     pub(crate) projection: Option<Projection>,
-    /// What it can see, when lights are culled by it (LIGHT-10.8).
+    /// What it can see, when lights are culled by it (LIGHT-10.13).
     pub(crate) bounds: Option<Aabb>,
-    /// The leaf it is in, when lights are culled by the BSP's visibility (LIGHT-10.10).
+    /// The leaf it is in, when lights are culled by the BSP's visibility (LIGHT-10.14).
     pub(crate) leaf: Option<usize>,
 }
 
@@ -376,8 +376,9 @@ impl Lights {
     }
 
     /// `SetupLights`: the surface lights and the scattered copies added, targets matched,
-    /// spotlights aimed, the suns and domes made, and lights moved out of solid; with no
-    /// visibility in the BSP, what each light can see (LIGHT-10.4 to LIGHT-10.8).
+    /// spotlights aimed, the suns and domes made, and lights moved out of solid; then with
+    /// `rays` what each light can see, with `vis` the leaf it is in (LIGHT-10.13,
+    /// LIGHT-10.14, LIGHT-10.16).
     pub(crate) fn set_up(&mut self, map: &Map<'_>, rays: &Rays, jitter: Jitter) {
         let mut random = Random::new(jitter);
         self.make_surface_lights(map);
@@ -404,7 +405,7 @@ impl Lights {
             for lamp in &mut self.lamps {
                 lamp.leaf = leaf_at(map.bsp, lamp.origin());
             }
-        } else {
+        } else if map.approx == VisApprox::Rays {
             let mut stack = Vec::new();
             for lamp in &mut self.lamps {
                 lamp.bounds = Some(rays.visible_bounds(map, lamp.origin(), &mut stack));
@@ -785,7 +786,7 @@ impl LightKeys {
 impl Rays {
     /// `EstimateVisibleBoundsAtPoint`: the box of where 32 by 32 rays spread over the sphere
     /// about `point` end, each at what it hits or 65536 units out, grown by a quarter of its size
-    /// on every side (LIGHT-10.8).
+    /// on every side (LIGHT-10.13).
     pub(crate) fn visible_bounds(
         &self,
         texels: &dyn Texels,

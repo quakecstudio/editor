@@ -296,9 +296,8 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
   decision: `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality` `MEDIUM` and
-  `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility;
-  `-lightgrid`; `-radlights`; `-surflight_dump`, `-exportobj` and the debug modes; and
-  `-threads`.
+  `HIGH`;
+  `-lightgrid`; `-radlights`; `-surflight_dump`, `-exportobj` and the debug modes.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
   extended dialect's lighting without dirt (LIGHT-19) and bounce (LIGHT-20), the two that
   cost the most; everything else is as the final light's (MAP-14). ericw-tools has no such
@@ -438,6 +437,10 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   may have been run with .wad's missing?)`). What it warns of as it writes the lightmaps is
   LIGHT-18.9 and LIGHT-18.13. Source: `light/entities.cc`, `CheckEntityFields`,
   `LoadEntities`, `FixLightOnFace`, `MakeSurfaceLights`.
+- **LIGHT-9.16** `-threads` is the most threads the light runs on; 0, the default, or less
+  is as many as the machine has (`configureTBB` sets `max_allowed_parallelism` only for a
+  number over 0). What is written is the same on any number (LIGHT-1.5). Source:
+  `common/settings.cc`, `common_settings`; `common/threads.cc`, `configureTBB`.
 
 ### Constants
 
@@ -496,12 +499,8 @@ The world's settings, each with its default; a second name is another key for th
   `v + 128` for `v`; infinite, `L`. A light under 0 takes away by the same formulas. A light
   with `_deviance` shares an inverse, inverse2, infinite or inverse2a brightness among its
   `_samples`.
-- **LIGHT-10.4** Lights are set up in this order: surface lights are made (LIGHT-16); lights
-  with `_deviance` are scattered (LIGHT-10.6); targets are matched, a light's target being the
-  first entity whose `targetname` is its `target` but for case; spotlights are aimed
-  (LIGHT-10.5); suns and domes are made (LIGHT-14, LIGHT-15); lights in solid are moved
-  (LIGHT-10.7); and, when the BSP has no visibility, what each light sees is found
-  (LIGHT-10.8).
+- **LIGHT-10.4** **Withdrawn** 2026-12-04: it found what each light sees when the BSP has
+  no visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.16.
 - **LIGHT-10.5** A light with a target is a spotlight shining at the target's origin; one with
   `mangle` shines along it (LIGHT-14.2). Its cone is `angle` degrees, 40 with none or 0; its
   inner cone `_softangle`, the cone itself when that is 0 or less or wider than the cone. A
@@ -516,17 +515,10 @@ The world's settings, each with its default; a second name is another key for th
   light, has not `_nonudge`, and is on the default channel, is moved to the first of the six
   points 2 units from it along x, y and z, back before forward on each, that is not in solid;
   it stays when none is.
-- **LIGHT-10.8** When the BSP has no visibility, what each light can see is the box of where
-  1024 rays spread over the sphere about it end, each at what it reaches or 65536 units out,
-  grown on every side by a quarter of its size. A light whose box is more than 0.001 from a
-  face's box lights nothing on it. With visibility in the BSP no light is culled this way.
-- **LIGHT-10.10** When the BSP has visibility, each face has what its leaves see between
-  them: the rows, unpacked from their runs, a 0 and a count standing for that many bytes of
-  0, of the leaves that list a face of the world, or of the leaves a brush model's samples
-  are in; everything when one of them is a liquid or has no row. A light on the default
-  channel whose leaf is not among them lights nothing on the face, unless its leaf is solid,
-  sky or a liquid. A bounce light (LIGHT-20) is passed over for a face that cannot see every
-  leaf its own face is in.
+- **LIGHT-10.8** **Withdrawn** 2026-12-04: it tied the culling by rays to a BSP with no
+  visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.13.
+- **LIGHT-10.10** **Withdrawn** 2026-12-04: it tied the culling by visibility to a BSP with
+  visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.14.
 - **LIGHT-10.9** A light lights a face when it is in front of the face's plane, or the face
   is curved (LIGHT-13.6) or lit from both sides, or the light has `_bleed`; and when its
   brightness at the nearest point of the sphere around the face is over 0.001. Each sample
@@ -570,6 +562,31 @@ The world's settings, each with its default; a second name is another key for th
   `std::to_string` writes a `float`, six places after the point. With `-nolighting` a light
   with neither `style` nor `switchshadstyle` is not read. Source: `light/entities.cc`,
   `LoadEntities`; `common/entdata.cc`, `entdict_t::rename`.
+- **LIGHT-10.13** With `rays` (LIGHT-10.15), what each light, surface light and bounce light
+  can see is the box of where 1024 rays spread over the sphere about it end, each at what it
+  reaches or 65536 units out, grown on every side by a quarter of its size. A light on the
+  default channels whose box is more than 0.001 from a face's box lights nothing on it; a
+  surface or bounce light whose box is lights nothing on it either.
+- **LIGHT-10.14** With `vis` (LIGHT-10.15) and visibility in the BSP, each face has what its
+  leaves see between them: the rows, unpacked from their runs, a 0 and a count standing for
+  that many bytes of 0, of the leaves that list a face of the world, or of the leaves a brush
+  model's samples are in; everything when one of them is a liquid or has no row. A light on
+  the default channels whose leaf is not among them lights nothing on the face, unless its
+  leaf is solid, sky or a liquid. A bounce light (LIGHT-20) is passed over for a face that
+  cannot see every leaf its own face is in. With `vis` and no visibility nothing is culled.
+- **LIGHT-10.15** `-visapprox` chooses how lights are culled: `auto`, the default, is `vis`
+  for a BSP with visibility and `rays` for one without (`light_main`); `vis` culls by the
+  BSP's visibility (LIGHT-10.14), `rays` by what each light sees (LIGHT-10.13) whether or
+  not the BSP has visibility, and `none` culls by neither. Source: `light/light.cc`,
+  `light_main`; `light/entities.cc`, `SetupLights`; `light/ltface.cc`, `CullLight`,
+  `LightFace_Entity`, `SurfaceLight_SphereCull`, `SurfaceLight_VisCull`; `light/bounce.cc`,
+  `MakeBounceLight`; `light/surflight.cc`, `MakeSurfaceLight`.
+- **LIGHT-10.16** Lights are set up in this order: surface lights are made (LIGHT-16); lights
+  with `_deviance` are scattered (LIGHT-10.6); targets are matched, a light's target being the
+  first entity whose `targetname` is its `target` but for case; spotlights are aimed
+  (LIGHT-10.5); suns and domes are made (LIGHT-14, LIGHT-15); lights in solid are moved
+  (LIGHT-10.7); and then, with `rays`, what each light sees is found (LIGHT-10.13), or with
+  `vis` the leaf each light is in (LIGHT-10.14). Source: `light/entities.cc`, `SetupLights`.
 
 ## LIGHT-11 Shadows
 
@@ -1110,7 +1127,7 @@ The world's settings, each with its default; a second name is another key for th
   the cosine at the sample between its normal and the way back; nothing when either is under
   -0.01. A sample of a face lit from both sides takes the cosine at it as 1.
 - **LIGHT-20.5** A bounce light is passed over for a face when what it sees misses the face's
-  box (LIGHT-10.8), or when its whole light at the far side of the sphere around the face is
+  box (LIGHT-10.13), or when its whole light at the far side of the sphere around the face is
   at most 0.01 on every channel; and for a sample, when what it gives is. The rest reach the
   sample when nothing stops the ray from the light to it. Bounced light takes dirt
   (LIGHT-19.3) and counts toward the next bounce.

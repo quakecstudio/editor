@@ -33,7 +33,7 @@ const ANGLE_EPSILON: f32 = 0.01;
 pub(crate) const BOUNCE_CLAMP: f32 = 128.0;
 /// The distance a radiosity surface light's brightness is clamped at.
 const SURFACE_CLAMP: f32 = 16.0;
-/// What a box of what a bounce light sees may miss a face's box by (LIGHT-10.8).
+/// What a box of what a bounce light sees may miss a face's box by (LIGHT-10.13).
 const BOUNDS_EPSILON: f32 = 0.001;
 /// How far past the angle's own allowance a face must be turned from an emitter for the
 /// pair to be passed over, in units: more than the rounding of a sample's own test.
@@ -98,10 +98,10 @@ pub(crate) struct Emitter {
     /// A unit above the face's middle.
     pub(crate) pos: Vec3,
     pub(crate) normal: Vec3,
-    /// What can be seen from it, when lights are culled by it (LIGHT-10.8).
+    /// What can be seen from it, when lights are culled by it (LIGHT-10.13).
     pub(crate) bounds: Option<Aabb>,
     /// The leaves its face is in, when lights are culled by the BSP's visibility
-    /// (LIGHT-10.10).
+    /// (LIGHT-10.14).
     pub(crate) leaves: Vec<usize>,
     pub(crate) emissions: Vec<Emission>,
 }

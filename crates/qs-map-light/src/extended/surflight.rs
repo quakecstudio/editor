@@ -14,6 +14,7 @@
 use super::bounce::{Emission, Emitter, Stage, without_colinear};
 use super::lights::{Lamp, Lights};
 use super::math::{add, cross, length, scale, sub};
+use super::options::VisApprox;
 use super::rays::Rays;
 use super::scene::Map;
 use crate::face::FaceId;
@@ -191,11 +192,9 @@ impl Lights {
                     *slot = Some(Emitter {
                         pos,
                         normal,
-                        // Culled as a light is: by what it sees with no visibility in the
-                        // BSP, else by the leaves the world lists its face in.
-                        bounds: map
-                            .visibility
-                            .is_none()
+                        // Culled as a light is: by what it sees with `rays`, by the leaves the
+                        // world lists its face in with `vis` (LIGHT-10.12).
+                        bounds: (map.approx == VisApprox::Rays)
                             .then(|| rays.visible_bounds(map, pos, &mut stack)),
                         leaves: map
                             .visibility

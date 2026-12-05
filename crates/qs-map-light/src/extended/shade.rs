@@ -38,7 +38,7 @@ const NEAREST: f32 = 0.1;
 const ANGLE_EPSILON: f32 = 0.01;
 /// `MAX_SKY_DIST`: how far a ray toward a sun goes.
 const SKY_DIST: f32 = 1_000_000.0;
-/// What a box of what a light sees may miss a face's box by (LIGHT-10.8).
+/// What a box of what a light sees may miss a face's box by (LIGHT-10.13).
 const BOUNDS_EPSILON: f32 = 0.001;
 /// The styles a point's light is kept for (`lightgrid_samples_t`).
 const POINT_STYLES: usize = 4;
@@ -376,7 +376,7 @@ impl Shader<'_> {
     }
 
     /// `CullLight`: whether `lamp` cannot reach `patch`: what it sees misses the face's box,
-    /// or it is too dim at the nearest point of the sphere around the face (LIGHT-10.8).
+    /// or it is too dim at the nearest point of the sphere around the face (LIGHT-10.13).
     fn culled(&self, lamp: &Lamp, patch: &Patch) -> bool {
         if let Some(bounds) = lamp.bounds
             && bounds.is_apart_from(patch.extents.bounds, BOUNDS_EPSILON)
