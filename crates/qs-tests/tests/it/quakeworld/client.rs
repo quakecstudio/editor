@@ -17,7 +17,7 @@ use qs_client::{
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::quakeworld_client::Collision;
-use qs_sim::{ClientId, LoadOptions, MemorySnaps, QcValue, Snaps, UserCmd, World};
+use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, QcValue, UserCmd, World};
 
 use super::server::{
     TIC, checked_models, compiled, quake_world, read, settled, source, two_players,
@@ -313,9 +313,9 @@ fn a_snap_is_uploaded_to_the_servers_file() {
          void() PutClientInServer = { setorigin(self, '-200 0 24'); };",
     ));
     let progs = read(&bytes);
-    let files = Rc::new(MemorySnaps::default());
+    let files = Rc::new(MemoryFiles::default());
     let options = LoadOptions {
-        snaps: Snaps::new(files.clone()),
+        files: Files::new(files.clone()),
         ..LoadOptions::default()
     };
     let mut world = World::load(&progs, "room", &bsp, checked_models(), options).unwrap();

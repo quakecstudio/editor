@@ -9,11 +9,6 @@
 //! the operator's `snap` and `snapall`, which ask a client to upload a picture of its screen,
 //! the upload written to a file under the game directory, and a client's refusal.
 
-use core::cell::RefCell;
-use core::fmt;
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
-
 use qc_progs::Progs;
 
 use super::{STOPUL_BYTES, World, WorldError};
@@ -31,87 +26,6 @@ const SNAP_FILES: u32 = 100;
 const SNAP_BYTES: usize = 24;
 /// "`if (percent != 100)`": the percent of the last chunk.
 const LAST_PERCENT: u8 = 100;
-
-/// The host's files a remote screenshot is written to (QW-18.2, QW-18.3), by paths relative
-/// to the working directory as id's server opens them.
-pub trait SnapFiles {
-    /// `Sys_FileTime (path) != -1`: whether a file is there.
-    fn exists(&self, path: &str) -> bool;
-    /// `Sys_mkdir (path)`: the directory made, nothing when it is there or cannot be.
-    fn make_dir(&self, path: &str);
-    /// `fopen (path, "wb")`: the file created empty, or emptied; false when it cannot be.
-    fn create(&self, path: &str) -> bool;
-    /// `fwrite`: `bytes` added to the end of the file `create` opened.
-    fn append(&self, path: &str, bytes: &[u8]);
-}
-
-/// The files a world writes its remote screenshots to: the host's, or by default kept in
-/// memory for the run.
-#[derive(Clone)]
-pub struct Snaps(Rc<dyn SnapFiles>);
-
-impl Snaps {
-    /// Remote screenshots written to `files`.
-    #[must_use]
-    pub fn new(files: Rc<dyn SnapFiles>) -> Self {
-        Self(files)
-    }
-}
-
-impl Default for Snaps {
-    fn default() -> Self {
-        Self(Rc::new(MemorySnaps::default()))
-    }
-}
-
-impl fmt::Debug for Snaps {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Snaps")
-    }
-}
-
-/// Remote screenshots kept in memory, a file by its path, for a host with no disk to write
-/// them to.
-#[derive(Debug, Default)]
-pub struct MemorySnaps {
-    dirs: RefCell<BTreeSet<String>>,
-    files: RefCell<BTreeMap<String, Vec<u8>>>,
-}
-
-impl MemorySnaps {
-    /// The file at `path`, `None` when there is none.
-    #[must_use]
-    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
-        self.files.borrow().get(path).cloned()
-    }
-
-    /// Whether `make_dir` made `path`.
-    #[must_use]
-    pub fn has_dir(&self, path: &str) -> bool {
-        self.dirs.borrow().contains(path)
-    }
-}
-
-impl SnapFiles for MemorySnaps {
-    fn exists(&self, path: &str) -> bool {
-        self.files.borrow().contains_key(path) || self.dirs.borrow().contains(path)
-    }
-
-    fn make_dir(&self, path: &str) {
-        self.dirs.borrow_mut().insert(path.to_owned());
-    }
-
-    fn create(&self, path: &str) -> bool {
-        self.files.borrow_mut().insert(path.to_owned(), Vec::new());
-        true
-    }
-
-    fn append(&self, path: &str, bytes: &[u8]) {
-        if let Some(file) = self.files.borrow_mut().get_mut(path) {
-            file.extend_from_slice(bytes);
-        }
-    }
-}
 
 impl World {
     /// `SV_Snap_f` (QW-18.2): `SV_Snap` of the userid, or the usage.
@@ -164,11 +78,11 @@ impl World {
         };
         let gamedirfile = self.builtins.quakeworld.gamedir.file().to_owned();
         let dir = format!("{gamedirfile}/snap");
-        self.snaps.0.make_dir(&gamedirfile);
-        self.snaps.0.make_dir(&dir);
+        self.builtins.quakeworld.files.0.make_dir(&gamedirfile);
+        self.builtins.quakeworld.files.0.make_dir(&dir);
         let path = (0..SNAP_FILES)
             .map(|i| format!("{dir}/{uid}-{i:02}.pcx"))
-            .find(|path| !self.snaps.0.exists(path));
+            .find(|path| !self.builtins.quakeworld.files.0.exists(path));
         let Some(path) = path else {
             self.print("Snap: Couldn't create a file, clean some out.\n");
             return Ok(());
@@ -217,7 +131,7 @@ impl World {
         let file = match open {
             Some(file) => file,
             None => {
-                if !self.snaps.0.create(&uploadfn) {
+                if !self.builtins.quakeworld.files.0.create(&uploadfn) {
                     // `Sys_Printf("Can't create %s\n", host_client->uploadfn);`
                     self.builtins
                         .console_out
@@ -241,7 +155,11 @@ impl World {
                 uploadfn.clone()
             }
         };
-        self.snaps.0.append(&file, reader.ahead(size));
+        self.builtins
+            .quakeworld
+            .files
+            .0
+            .append(&file, reader.ahead(size));
         reader.skip(size);
         let received = format!("UPLOAD: {size} received\n");
         self.signon_reply(progs, |call| call.con_dprintf(received.as_bytes()))?;

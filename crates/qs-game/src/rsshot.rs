@@ -14,7 +14,7 @@ use std::io::Write as _;
 
 use qs_client::{Client, Event};
 use qs_render::{Play, ReadPixels, Stamps};
-use qs_sim::SnapFiles;
+use qs_sim::ServerFiles;
 
 use crate::screenshot::Frame;
 
@@ -91,11 +91,12 @@ impl RemoteShot {
     }
 }
 
-/// The disk under the working directory, where id's server writes its snaps (QW-18.2).
+/// The disk under the working directory, where id's server writes its snaps (QW-18.2) and its
+/// console and frag logs (QW-20).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DiskSnaps;
+pub(crate) struct DiskFiles;
 
-impl SnapFiles for DiskSnaps {
+impl ServerFiles for DiskFiles {
     fn exists(&self, path: &str) -> bool {
         // `Sys_FileTime`: "`f = fopen(path, "rb"); if (f) { fclose(f); return 1; }`".
         fs::File::open(path).is_ok()
@@ -116,7 +117,7 @@ impl SnapFiles for DiskSnaps {
             .open(path)
             .and_then(|mut file| file.write_all(bytes));
         if let Err(error) = written {
-            tracing::warn!(%error, path, "remote screenshot");
+            tracing::warn!(%error, path, "server file");
         }
     }
 }

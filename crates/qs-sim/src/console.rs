@@ -509,7 +509,13 @@ impl World {
     /// `Con_Printf`.
     pub(crate) fn print(&mut self, text: impl AsRef<[u8]>) {
         match self.console_kind {
-            ConsoleKind::Host | ConsoleKind::Client => {
+            ConsoleKind::Host => {
+                self.builtins.console_out.extend_from_slice(text.as_ref());
+                // QW-20.5: the server's `Con_Printf` echoed to `qconsole.log` while it is open.
+                let qw = &self.builtins.quakeworld;
+                qw.log.echo(&qw.files, text.as_ref());
+            }
+            ConsoleKind::Client => {
                 self.builtins.console_out.extend_from_slice(text.as_ref());
             }
             // BOT-1.8: only what the console itself prints; the server's prints are kept.

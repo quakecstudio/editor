@@ -548,6 +548,9 @@ impl SimCall<'_, '_, '_> {
         // `Sys_Printf ("%s", msg); // also echo to debugging console`: the host's console.
         let Some(redirect) = &self.sim.quakeworld.redirect else {
             self.sim.console_out.extend_from_slice(text);
+            // QW-20.5: `if (sv_logfile) fprintf (sv_logfile, "%s", msg);`.
+            let qw = &self.sim.quakeworld;
+            qw.log.echo(&qw.files, text);
             return Ok(());
         };
         if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {

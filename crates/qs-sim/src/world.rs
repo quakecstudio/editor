@@ -173,8 +173,6 @@ pub struct World {
     pub(crate) search_path: Vec<String>,
     /// [`LoadOptions::packed_files`].
     pub(crate) packed_files: BTreeSet<String>,
-    /// [`LoadOptions::snaps`].
-    pub(crate) snaps: Snaps,
     /// The spawn parms the level the clients left kept, each used in place of
     /// `SetNewParms`' (PHYS-10.4).
     carried: Option<SpawnParms>,
@@ -261,9 +259,9 @@ pub struct LoadOptions {
     /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
     /// game directory (QW-15.3); empty by default.
     pub basedir: String,
-    /// The files QuakeWorld's `snap` writes a client's screenshot to (QW-18.2); kept in memory
-    /// by default.
-    pub snaps: Snaps,
+    /// The files QuakeWorld's server writes: a client's screenshot for `snap` (QW-18.2), and
+    /// the console and frag logs (QW-20); kept in memory by default.
+    pub files: Files,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -560,10 +558,13 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
-        let quakeworld = options
-            .host
-            .as_ref()
-            .map_or_default(|h| h.quakeworld.clone());
+        let quakeworld = QuakeWorldServer {
+            files: options.files,
+            ..options
+                .host
+                .as_ref()
+                .map_or_default(|h| h.quakeworld.clone())
+        };
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
             .host
@@ -631,7 +632,6 @@ impl World {
             aliases,
             search_path: options.search_path,
             packed_files: options.packed_files,
-            snaps: options.snaps,
             carried: options.carried.clone(),
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),
@@ -1856,7 +1856,7 @@ mod inspect;
 mod map_entities;
 pub(crate) mod quakeworld;
 
-pub use self::quakeworld::{MemorySnaps, SnapFiles, Snaps};
+pub use self::quakeworld::{Files, MemoryFiles, ServerFiles};
 mod reload;
 mod save;
 mod state;

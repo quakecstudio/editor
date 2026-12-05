@@ -12,7 +12,7 @@ use qc_progs::{Game, Progs, ReadOptions};
 use super::super::tests::{
     PRINT_EXTRA, checked_models, first, link, quake_world_progs, second, settled_with, sign_on,
 };
-use super::{MemorySnaps, SnapFiles, Snaps};
+use super::super::{Files, MemoryFiles, ServerFiles};
 use crate::World;
 use crate::clients::{ClientId, ClientSlot, QuakeWorldClient};
 use crate::messages::PRINT_HIGH;
@@ -21,9 +21,9 @@ use crate::world::{ClientCommand, LoadOptions};
 
 /// A world of two players `a` and `b`, the second a spectator with `spectator`, writing its
 /// screenshots to `files`.
-fn world_with(progs: &Progs<'_>, files: Rc<dyn SnapFiles>, spectator: bool) -> World {
+fn world_with(progs: &Progs<'_>, files: Rc<dyn ServerFiles>, spectator: bool) -> World {
     let options = LoadOptions {
-        snaps: Snaps::new(files),
+        files: Files::new(files),
         ..LoadOptions::default()
     };
     let mut world = settled_with(progs, 2, checked_models(), options);
@@ -99,7 +99,7 @@ fn reliable(world: &mut World, id: ClientId) -> Vec<u8> {
 fn snap_asks_the_client_for_the_next_free_file() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let files = Rc::new(MemorySnaps::default());
+    let files = Rc::new(MemoryFiles::default());
     let mut world = world_with(&progs, files.clone(), false);
     let uid = state(&world, first()).userid;
     assert_eq!(run(&mut world, &progs, "snap"), ["Usage:  snap <userid>"]);
@@ -138,7 +138,7 @@ fn snap_asks_the_client_for_the_next_free_file() {
 fn snapall_asks_every_player() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let mut world = world_with(&progs, Rc::new(MemorySnaps::default()), true);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), true);
     let uid = state(&world, first()).userid;
     assert_eq!(
         run(&mut world, &progs, "snapall"),
@@ -147,7 +147,7 @@ fn snapall_asks_every_player() {
     assert_eq!(reliable(&mut world, first()), stuffed(b"cmd snap"));
     assert!(reliable(&mut world, second()).is_empty(), "a spectator");
 
-    let mut world = world_with(&progs, Rc::new(MemorySnaps::default()), false);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), false);
     assert_eq!(run(&mut world, &progs, "snapall").len(), 2);
 }
 
@@ -159,7 +159,7 @@ fn snapall_asks_every_player() {
 fn an_upload_is_written_to_the_file_snap_named() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let files = Rc::new(MemorySnaps::default());
+    let files = Rc::new(MemoryFiles::default());
     let mut world = world_with(&progs, files.clone(), false);
     let uid = state(&world, first()).userid;
     run(&mut world, &progs, &format!("snap {uid}"));
@@ -228,7 +228,7 @@ fn an_upload_is_written_to_the_file_snap_named() {
 /// Files that cannot be created.
 struct ReadOnly;
 
-impl SnapFiles for ReadOnly {
+impl ServerFiles for ReadOnly {
     fn exists(&self, _path: &str) -> bool {
         false
     }
@@ -273,7 +273,7 @@ fn an_upload_that_cannot_be_written_is_stopped() {
 fn a_client_may_refuse_a_snap() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let files = Rc::new(MemorySnaps::default());
+    let files = Rc::new(MemoryFiles::default());
     let mut world = world_with(&progs, files, false);
     let uid = state(&world, first()).userid;
     run(&mut world, &progs, &format!("snap {uid}"));
@@ -321,7 +321,7 @@ fn forwarded(world: &mut World) -> Vec<Vec<u8>> {
 fn the_clients_snap_commands_are_its_own() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let mut world = world_with(&progs, Rc::new(MemorySnaps::default()), false);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), false);
     assert_eq!(world.setting("scr_allowsnap"), Some(1.0));
     run(&mut world, &progs, "scr_allowsnap 0");
     assert!(!world.archived_settings().contains("scr_allowsnap"));

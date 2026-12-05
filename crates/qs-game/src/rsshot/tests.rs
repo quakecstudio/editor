@@ -9,9 +9,9 @@ use std::path::PathBuf;
 
 use qs_client::{Client, Event, MissionPacks};
 use qs_render::{Palette, Pics, Play};
-use qs_sim::SnapFiles;
+use qs_sim::ServerFiles;
 
-use super::{DiskSnaps, RemoteShot};
+use super::{DiskFiles, RemoteShot};
 
 /// A directory removed when the test ends.
 struct Dir(PathBuf);
@@ -42,21 +42,21 @@ impl Drop for Dir {
 fn snaps_are_written_on_the_disk() {
     let dir = Dir::new("disk");
     let snap = dir.path("snap");
-    DiskSnaps.make_dir(&snap);
-    DiskSnaps.make_dir(&snap);
+    DiskFiles.make_dir(&snap);
+    DiskFiles.make_dir(&snap);
     let file = dir.path("snap/1-00.pcx");
-    assert!(!DiskSnaps.exists(&file));
-    assert!(DiskSnaps.create(&file));
-    assert!(DiskSnaps.exists(&file));
-    DiskSnaps.append(&file, b"ab");
-    DiskSnaps.append(&file, b"c");
+    assert!(!DiskFiles.exists(&file));
+    assert!(DiskFiles.create(&file));
+    assert!(DiskFiles.exists(&file));
+    DiskFiles.append(&file, b"ab");
+    DiskFiles.append(&file, b"c");
     assert_eq!(std::fs::read(&file).unwrap(), b"abc");
-    assert!(DiskSnaps.create(&file));
+    assert!(DiskFiles.create(&file));
     assert_eq!(std::fs::read(&file).unwrap(), b"");
     let nowhere = dir.path("missing/1-00.pcx");
-    assert!(!DiskSnaps.create(&nowhere));
-    DiskSnaps.append(&nowhere, b"x");
-    assert!(!DiskSnaps.exists(&nowhere));
+    assert!(!DiskFiles.create(&nowhere));
+    DiskFiles.append(&nowhere, b"x");
+    assert!(!DiskFiles.exists(&nowhere));
 }
 
 // spec QW-18.4: `snap` takes nothing when the client may not answer, here a Quake client,

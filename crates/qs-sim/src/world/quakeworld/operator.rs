@@ -80,7 +80,7 @@ impl GameDir {
     }
 
     /// `com_gamedir`, which `gamedir` prints: the base directory and the directory under it.
-    fn path(&self) -> String {
+    pub(super) fn path(&self) -> String {
         format!("{}/{}", self.basedir, self.shown)
     }
 
@@ -136,6 +136,8 @@ impl World {
             "sv_gamedir" => self.sv_gamedir_operator(words),
             "snap" => self.snap_operator(progs, words)?,
             "snapall" => self.snapall_operator(progs)?,
+            "logfile" => self.logfile_operator(),
+            "fraglogfile" => self.fraglogfile_operator(),
             _ => return Ok(false),
         }
         Ok(true)

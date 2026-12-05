@@ -103,6 +103,8 @@ pub(crate) const PARM4: u16 = 4;
 pub(crate) const CENTERPRINT: u32 = 73;
 /// `dprint`, a console print, which a user command's redirect sends its client (QW-13.2).
 pub(crate) const DPRINT: u32 = 25;
+/// `logfrag`, QuakeWorld's (QW-20.1).
+const LOGFRAG: u32 = 79;
 /// `multicast`, QuakeWorld's (QW-3.10).
 pub(crate) const MULTICAST: u32 = 82;
 /// `ambientsound` (BUILTIN-12.4).
@@ -351,6 +353,11 @@ impl Builtins for SimBuiltins {
             let value = call.string_text(call.context.parm_raw(PARM1));
             call.serverinfo_change_quakeworld(&key, &value, before);
             return Ok(());
+        }
+        // QW-20.1: the mock reads the parameters; the server keeps the frag.
+        if quake_world && number == LOGFRAG {
+            self.mock.call(number, context)?;
+            return SimCall::new(context, self).logfrag();
         }
         if quake_world
             && matches!(
@@ -662,7 +669,7 @@ impl Vm<'_, '_, '_> {
     }
 
     /// Parameter `n` as an edict, `G_EDICT`: an error for a value that is not one.
-    fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
+    pub(crate) fn parm_edict(&self, n: u16) -> Result<usize, RunError> {
         let value = self.parm(n).as_i32();
         self.machine_view()
             .edicts()

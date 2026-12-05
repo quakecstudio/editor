@@ -135,7 +135,7 @@ slot the tables above give.
   `logfrag(killer, killed)` reads both with `NUM_FOR_EDICT`, returns when either is not a client,
   `if (e1 < 1 || e1 > MAX_CLIENTS || e2 < 1 || e2 > MAX_CLIENTS) return;`, and otherwise writes
   the two clients' names to the frag log, `s = va("\\%s\\%s\\\n",svs.clients[e1-1].name,
-  svs.clients[e2-1].name);`, which the simulation does not keep. `infokey` and `multicast` read
+  svs.clients[e2-1].name);`, which the server keeps (QW-20.1). `infokey` and `multicast` read
   and write the server's info strings and network buffers, and are specified with the server.
 - **QW-3.4** Not id's: the mock engine's profiles (BUILTIN-18) extend Quake's table only. A
   QuakeWorld progs runs QuakeWorld's table, its 83 entries and its `PF_Fixme` at #48, under any
@@ -1735,3 +1735,45 @@ player's own eyes. The server's half, `ptrack` and `clc_tmove`, is QW-13.13 and 
 - **QW-19.9** The host gives the client its world's hulls once the model list is read
   (QW-14.13); until it has, `Cam_Track` does nothing past QW-19.2's first checks, as id's
   client, which loads the world before it is active, never meets.
+
+## QW-20 The server's logs
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/pr_cmds.c`
+(`PF_logfrag`), `QW/server/sv_main.c` (`SV_CheckLog`, `SV_InitLocal`, `SV_Frame`),
+`QW/server/sv_ccmds.c` (`SV_Logfile_f`, `SV_Fraglogfile_f`), `QW/server/sv_send.c`
+(`Con_Printf`) and `QW/client/common.c` (`SZ_Print`, `SZ_GetSpace`).
+
+- **QW-20.1** `PF_logfrag` returns unless both edicts are 1 to `MAX_CLIENTS`, 32; otherwise
+  `s = va("\\%s\\%s\\\n",svs.clients[e1-1].name, svs.clients[e2-1].name);`, empty for a slot
+  never connected, goes to the buffer being filled, `SZ_Print (&svs.log[svs.logsequence&1],
+  s);`, and with a frag log file open to it, `fprintf (sv_fraglogfile, s); fflush
+  (sv_fraglogfile);`. `s` is the format, so a name's `%%` is written as one `%`; any other
+  conversion reads an argument the call does not pass, which is undefined. Not id's: such a
+  conversion is written as it is.
+- **QW-20.2** The two buffers are `byte log_buf[2][MAX_DATAGRAM]`, 1450 bytes each, with
+  `allowoverflow = true`. `SZ_Print` adds the text and its 0 to an empty buffer, "`if
+  (!buf->cursize || buf->data[buf->cursize-1])`", and otherwise over the trailing 0. When the
+  text does not fit, `SZ_GetSpace` prints "`SZ_GetSpace: overflow\n`" with `Sys_Printf`, which
+  no redirect or log file sees, and clears the buffer; the text written over the trailing 0
+  then starts one byte before the buffer, which keeps the text without its first byte. Before
+  buffer 1 that byte is buffer 0's last; before buffer 0 it is the high byte of
+  `svs.log[1].cursize`, which nothing reads before a swap sets it to 0.
+- **QW-20.3** `SV_Frame` runs `SV_CheckLog` after `SV_CheckTimeouts`, paused or not. The
+  buffer being filled is swapped "`if (sz->cursize > LOG_HIGHWATER || (realtime -
+  svs.logtime > LOG_FLUSH && sz->cursize) )`", `LOG_HIGHWATER` 4096, past a buffer's size, and
+  `LOG_FLUSH` `10*60`: `svs.logtime = realtime; svs.logsequence++;`, the other buffer's
+  `cursize = 0` with its bytes left, and "`Con_Printf ("beginning fraglog sequence %i\n",
+  svs.logsequence);`". `SV_InitLocal` starts `logsequence` at 1 and `logtime` at `realtime`,
+  0. The buffers, the sequence and the files are `svs`'s and the server's, which no level
+  clears.
+- **QW-20.4** `fraglogfile` with a frag log file open prints "`Frag file logging off.`" and
+  closes it. Otherwise it tries "`%s/frag_%i.log`" under `com_gamedir` for `i` 0 to 999,
+  "`sv_fraglogfile = fopen (name, "r"); if (!sv_fraglogfile) { // can't read it, so create
+  this one`": the first not there is created, and if it cannot be, or all 1000 are there, it
+  prints "`Can't open any logfiles.`"; else "`Logging frags to %s.`".
+- **QW-20.5** `logfile` with the log open prints "`File logging off.`", the log's last line,
+  and closes it.
+  Otherwise it prints "`Logging text to %s.`" of "`%s/qconsole.log`" under `com_gamedir`
+  before it opens the file, `fopen (name, "w")`, and "`failed.`" when it cannot. While it is
+  open, every `Con_Printf` not redirected is written to it too, "`if (sv_logfile) fprintf
+  (sv_logfile, "%s", msg);`".

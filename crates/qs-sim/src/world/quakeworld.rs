@@ -38,6 +38,8 @@ const PRESPAWN_CHECK_ARG: usize = 3;
 /// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
 const STOPUL_BYTES: usize = 8;
 
+mod files;
+mod log;
 pub(crate) mod move_message;
 pub(crate) mod operator;
 pub(crate) mod run_cmd;
@@ -46,7 +48,8 @@ mod snap;
 mod tests;
 mod ucmds;
 
-pub use self::snap::{MemorySnaps, SnapFiles, Snaps};
+pub use self::files::{Files, MemoryFiles, ServerFiles};
+pub(crate) use self::log::ServerLog;
 mod userinfo;
 
 /// Whether a signon command goes on past the checks it shares with the others (QW-13.8).
@@ -78,6 +81,8 @@ impl World {
         }
         // QW-9.7: `SV_CheckTimeouts ();`.
         self.check_timeouts(progs)?;
+        // QW-20.3: `SV_CheckLog ();`, "toggle the log buffer if full".
+        self.check_log();
         if !self.builtins.paused {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)
                 .physics_quakeworld()

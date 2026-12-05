@@ -57,8 +57,8 @@ pub use qc_edict::EdictNumber;
 pub use world::{
     BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind,
     ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS, FIRE_SECONDS,
-    FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState, KeyFocus, LineHit,
-    LoadOptions, MapPlace, MemorySnaps, Migration, NamedValue, QcValue, RawState, Reason, Room,
-    SAVEGAME_VERSION, SaveError, SaveGame, Signon, SnapFiles, Snaps, SpawnParms, State, SwapError,
+    Files, FireBy, FireError, FireOptions, FireTrace, HostCommand, HostState, KeyFocus, LineHit,
+    LoadOptions, MapPlace, MemoryFiles, Migration, NamedValue, QcValue, RawState, Reason, Room,
+    SAVEGAME_VERSION, SaveError, SaveGame, ServerFiles, Signon, SpawnParms, State, SwapError,
     TraceEnd, TraceEvent, Tracking, World, WorldError, command_words, read_state,
 };

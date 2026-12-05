@@ -26,6 +26,7 @@ use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
 use crate::world::WorldError;
 use crate::world::quakeworld::operator::GameDir;
+use crate::world::quakeworld::{Files, ServerLog};
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
@@ -69,6 +70,10 @@ pub(crate) struct QuakeWorldServer {
     /// The game directory the console's `gamedir` last chose, kept from level to level
     /// (QW-15.2).
     pub(crate) gamedir: GameDir,
+    /// The host's files the server writes (QW-18.2, QW-20).
+    pub(crate) files: Files,
+    /// The frag log and the console log (QW-20).
+    pub(crate) log: ServerLog,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).
