@@ -51,6 +51,10 @@ pub struct Args {
     /// The mission pack `rogue`, the engine's `-rogue`.
     #[arg(long)]
     pub rogue: bool,
+    /// QuakeWorld's server's `-cheats`: the console's `god`, `give` and `noclip` allowed and
+    /// the serverinfo's `*cheats` `ON` (QW-23.4).
+    #[arg(long)]
+    pub cheats: bool,
     /// The mission pack `hipnotic`, the engine's `-hipnotic`.
     #[arg(long)]
     pub hipnotic: bool,

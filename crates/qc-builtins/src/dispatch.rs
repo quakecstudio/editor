@@ -33,7 +33,7 @@ use crate::math;
 use crate::mock::{
     BUILTIN_CHECKCLIENT_INTERVAL, BUILTIN_FL_FLY, BUILTIN_FL_NOTARGET, BUILTIN_FL_ONGROUND,
     BUILTIN_FL_SWIM, EngineProfile, LIMIT_MAX_DATAGRAM, MessageDest, MockEngine, Overflow,
-    Precache, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
+    Precache, SetString, StaticBuffer, Unimplemented, VKQUAKE_MAX_DATAGRAM,
 };
 use crate::strbuf::{BufferSlot, Placement, StringIndex};
 use crate::tokenize::MAX_SEPARATORS;
@@ -814,6 +814,7 @@ impl MockBuiltins {
             Some(_) => (StaticBuffer::Empty, Vec::new()),
         };
         let value = self.engine.strings.set_static(buffer, text);
+        self.engine.strings.pr_set_string(SetString::Static(buffer));
         self.engine.sync_info_buffers();
         write_return_string(context, value)
     }

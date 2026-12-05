@@ -525,9 +525,14 @@ impl QuakeWorld {
             sound_names: Vec::new(),
             model_names: Vec::new(),
             baselines: vec![Baseline::default(); QW_MAX_EDICTS],
-            netchan: Netchan::setup(Side::Client {
-                qport: i32::from(qport),
-            }),
+            // `memset`'s channel, to no address, until the server's connection.
+            netchan: Netchan::setup(
+                Side::Client {
+                    qport: i32::from(qport),
+                },
+                NetAdr::default(),
+                0.0,
+            ),
             frames: vec![Frame::default(); UPDATE_BACKUP],
             parsecount: 0,
             parsecounttime: 0.0,

@@ -19,7 +19,7 @@
 //! or the progs' `localcmd`, with one table of commands: `cmd.c`'s, the settings, the commands
 //! a client's console forwards to the server, the host's, and the debug prints.
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 use qc_types::{DefType, Etype, Slot};
 use qc_vm::convert::float_to_int;
 
@@ -29,7 +29,7 @@ use crate::input::Button;
 use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
-use crate::settings::{CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
+use crate::settings::{QUAKEWORLD_SERVER_SETTINGS, registered_settings};
 use crate::spawn::ParseRules;
 use crate::world::LocalConsole;
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
@@ -113,14 +113,49 @@ const fn add_one(count: usize) -> usize {
     count.saturating_add(1)
 }
 
-/// Every command's name, the server's and the client's (CON-6.1), in `strcmp` order, as
-/// QuakeSpasm's `Cmd_AddCommand` keeps its list.
-fn command_names() -> Vec<String> {
+/// The commands QuakeWorld's console runs besides [`COMMANDS`]: the server's
+/// `SV_InitOperatorCommands` and `SV_InitLocal`'s IP filters (QW-15.7, QW-20, QW-22, QW-23),
+/// and the client's `rcon` and `packet` (QW-21.14).
+const QUAKEWORLD_COMMANDS: [&str; 19] = [
+    "addip",
+    "floodprot",
+    "floodprotmsg",
+    "fraglogfile",
+    "gamedir",
+    "heartbeat",
+    "listip",
+    "localinfo",
+    "logfile",
+    "packet",
+    "rcon",
+    "removeip",
+    "serverinfo",
+    "setmaster",
+    "snap",
+    "snapall",
+    "sv_gamedir",
+    "user",
+    "writeip",
+];
+
+/// Every command's name `game`'s console runs, the server's and the client's (CON-6.1), in
+/// `strcmp` order, as QuakeSpasm's `Cmd_AddCommand` keeps its list, each once.
+fn command_names(game: Game) -> Vec<String> {
+    let quake_world: &[&str] = match game {
+        Game::Quake => &[],
+        Game::QuakeWorld => &QUAKEWORLD_COMMANDS,
+    };
+    let client_world = match game {
+        Game::Quake => &[][..],
+        Game::QuakeWorld => &ClientCommand::QUAKEWORLD[..],
+    };
     let mut names: Vec<String> = COMMANDS
         .iter()
         .chain(ClientCommand::ALL.iter().map(|(name, _)| name))
+        .chain(client_world.iter().map(|(name, _)| name))
         .chain(&KEY_COMMANDS)
         .chain(&DEMO_COMMANDS)
+        .chain(quake_world)
         .map(|name| (*name).to_owned())
         .collect();
     for (button, _) in Button::ALL {
@@ -128,6 +163,7 @@ fn command_names() -> Vec<String> {
         names.push(format!("-{button}"));
     }
     names.sort_unstable();
+    names.dedup();
     names
 }
 
@@ -151,17 +187,20 @@ impl ConsoleName {
     /// `Host_Changelevel_f`).
     pub const LEVEL_COMMANDS: [&'static str; 2] = ["map", "changelevel"];
 
-    /// Every command in name order, then every setting in name order: the order Tab
-    /// completes in (CON-4.3).
+    /// Every command `game`'s console runs in name order, then every setting its host
+    /// registers in name order: the order Tab completes in (CON-4.3). QuakeWorld's settings
+    /// are its server's, the client's, its own client's and its userinfo's (QW-15.9).
     #[must_use]
-    pub fn all() -> Vec<Self> {
-        let mut settings: Vec<(&'static str, &'static str)> = SERVER_SETTINGS
-            .iter()
-            .chain(&CLIENT_SETTINGS)
-            .copied()
-            .collect();
+    pub fn of(game: Game) -> Vec<Self> {
+        let userinfo: &[(&str, &str)] = match game {
+            Game::Quake => &[],
+            Game::QuakeWorld => &USERINFO_SETTINGS,
+        };
+        let mut settings: Vec<(&'static str, &'static str)> =
+            registered_settings(game).chain(userinfo).copied().collect();
         settings.sort_unstable();
-        command_names()
+        settings.dedup_by_key(|(name, _)| *name);
+        command_names(game)
             .into_iter()
             .map(Self::Command)
             .chain(
@@ -310,7 +349,7 @@ impl World {
         if partial.is_empty() {
             return None;
         }
-        ConsoleName::all()
+        ConsoleName::of(self.game())
             .into_iter()
             .find(|name| name.name().starts_with(partial))
             .map(|name| name.name().to_owned())
@@ -491,7 +530,7 @@ impl World {
             .get(1)
             .map(|w| String::from_utf8_lossy(w).into_owned());
         let mut count = 0_usize;
-        for name in command_names() {
+        for name in command_names(self.game()) {
             if partial
                 .as_ref()
                 .is_some_and(|p| !name.starts_with(p.as_str()))
@@ -549,6 +588,13 @@ impl World {
             match self.console_kind {
                 // QW-22.1: `SV_Map_f`, which keeps the clients over the level change.
                 ConsoleKind::Host if name == "map" => return self.map_quake_world(progs, &words),
+                // QW-23.7: `SV_Quit_f`'s final message and shutdown, then `Sys_Quit`.
+                ConsoleKind::Host if name == "quit" => {
+                    if let Err(WorldError::Frame(error)) = self.quit_quake_world(progs) {
+                        self.print(format!("{}\n", error.message()));
+                    }
+                    return Flow::Host(HostCommand::Quit);
+                }
                 ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
                     Ok(true) => return Flow::Next,
                     Ok(false) => {}
@@ -592,7 +638,7 @@ impl World {
             // name the server registers too, `password`, is the server's.
             setting
                 if self.game() == qc_progs::Game::QuakeWorld
-                    && USERINFO_SETTINGS.contains(&setting)
+                    && USERINFO_SETTINGS.iter().any(|(name, _)| *name == setting)
                     && !(self.console_kind == ConsoleKind::Host
                         && QUAKEWORLD_SERVER_SETTINGS
                             .iter()

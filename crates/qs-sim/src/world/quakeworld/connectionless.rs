@@ -295,6 +295,10 @@ impl World {
     pub(super) fn read_connectionless(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
         let packets = core::mem::take(&mut self.builtins.quakeworld.connectionless);
         for (from, packet) in packets {
+            // QW-23.3: `if (SV_FilterPacket ()) { SV_SendBan (); continue; }`.
+            if self.filtered(from) {
+                continue;
+            }
             if packet.starts_with(&OUT_OF_BAND) {
                 self.connectionless_packet(progs, from, &packet)?;
             }

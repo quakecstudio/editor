@@ -14,7 +14,7 @@
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int};
 use qs_sim::UserCmd;
 use qs_sim::protocol::quakeworld::CLC_STRINGCMD;
-use qs_sim::quakeworld_client::{Collision, MoveCmd, MoveMessage};
+use qs_sim::quakeworld_client::{Collision, MoveCmd, MoveMessage, Shown};
 
 use super::cam::Moves;
 use super::predict::PlayerPrediction;
@@ -101,6 +101,8 @@ pub struct QuakeWorldSettings {
     pub chasecam: f32,
     /// `cl_timeout`, 60 (QW-21.12).
     pub timeout: f32,
+    /// `showpackets` and `showdrop`, 0 (QW-12.9).
+    pub shown: Shown,
 }
 
 impl Default for QuakeWorldSettings {
@@ -121,6 +123,7 @@ impl Default for QuakeWorldSettings {
             hightrack: 0.0,
             chasecam: 0.0,
             timeout: DEFAULT_TIMEOUT,
+            shown: Shown::default(),
         }
     }
 }
@@ -147,6 +150,7 @@ impl QuakeWorldSettings {
             hightrack: read("cl_hightrack", d.hightrack),
             chasecam: read("cl_chasecam", d.chasecam),
             timeout: read("cl_timeout", d.timeout),
+            shown: Shown::read(setting),
         }
     }
 
@@ -272,6 +276,7 @@ impl Client {
                 moves,
             };
             events.extend(qw.send_cmd(view, frametime, &self.scores));
+            qw.print_netchan(&mut events);
         }
         let life = self.life();
         self.qw_mut()
@@ -288,6 +293,15 @@ impl Client {
 }
 
 impl QuakeWorld {
+    /// What the channel printed, `showpackets`', `showdrop`'s and an overflow's lines
+    /// (QW-12.9), on the console.
+    pub(super) fn print_netchan(&mut self, events: &mut Vec<Event>) {
+        let printed = self.netchan.take_printed();
+        if !printed.is_empty() {
+            events.push(Event::Print(printed));
+        }
+    }
+
     /// `clc_stringcmd` and `text` on the reliable message, `MSG_WriteString`'s NUL after it.
     pub(super) fn forward(&mut self, text: &[u8]) {
         let mut msg = vec![CLC_STRINGCMD];
@@ -332,7 +346,10 @@ impl QuakeWorld {
         if let Some(validsequence) = delta {
             message.ask_delta(validsequence);
         }
-        if let Some(packet) = self.netchan.transmit(message.bytes(), realtime) {
+        if let Some(packet) = self
+            .netchan
+            .transmit(message.bytes(), realtime, self.settings.shown)
+        {
             self.sent.push(packet);
         }
         printed

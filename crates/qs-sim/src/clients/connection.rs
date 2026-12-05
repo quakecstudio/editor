@@ -21,7 +21,7 @@ use crate::pmove::MoveCmd;
 pub(crate) use self::address::Datagram;
 pub use self::address::NetAdr;
 pub(crate) use self::netchan::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
-pub use self::netchan::{Netchan, Side};
+pub use self::netchan::{Netchan, Show, Shown, Side};
 
 mod address;
 mod netchan;
@@ -73,13 +73,13 @@ pub(crate) enum Phase {
 }
 
 impl Connection {
-    /// `SVC_DirectConnect` (QW-12.1): `cs_connected` with a new link to the client at
-    /// `address` with `qport`, both ends of its channel set up, as the client sets up its own on
-    /// the server's answer.
-    pub(crate) fn connect(address: NetAdr, qport: u16) -> Self {
+    /// `SVC_DirectConnect` (QW-12.1): `cs_connected` at `realtime` with a new link to the
+    /// client at `address` with `qport`, both ends of its channel set up, as the client sets up
+    /// its own on the server's answer.
+    pub(crate) fn connect(address: NetAdr, qport: u16, realtime: f64) -> Self {
         Self::InUse {
             phase: Phase::Connected,
-            link: Box::new(Link::setup(address, qport)),
+            link: Box::new(Link::setup(address, qport, realtime)),
         }
     }
 
@@ -219,8 +219,6 @@ pub(crate) struct Link {
     client_cmds: [MoveCmd; UPDATE_BACKUP],
     /// Whose packets the link carries.
     pub(crate) driver: Driver,
-    /// `netchan.remote_address`, the client's address (QW-21.4).
-    pub(crate) remote_address: NetAdr,
     /// `netchan.qport`, the qport the client connected with (QW-21.4).
     pub(crate) qport: u16,
 }
@@ -242,12 +240,16 @@ pub(crate) enum Driver {
 impl Link {
     /// The link `SVC_DirectConnect` makes: `memset (newcl, 0, sizeof(client_t));`, each end's
     /// `Netchan_Setup`, a datagram that may overflow and `sendinfo` set.
-    fn setup(remote_address: NetAdr, qport: u16) -> Self {
+    fn setup(remote_address: NetAdr, qport: u16, realtime: f64) -> Self {
         Self {
-            netchan: Netchan::setup(Side::Server),
-            client: Netchan::setup(Side::Client {
-                qport: i32::from(qport),
-            }),
+            netchan: Netchan::setup(Side::Server, remote_address, realtime),
+            client: Netchan::setup(
+                Side::Client {
+                    qport: i32::from(qport),
+                },
+                NetAdr::SERVER,
+                realtime,
+            ),
             backbufs: Vec::new(),
             datagram: SizeBuf::new(MAX_MSGLEN, OnOverflow::Clear),
             frames: core::array::from_fn(|_| Frame::default()),
@@ -259,7 +261,6 @@ impl Link {
             delta_sequence: None,
             client_cmds: [MoveCmd::default(); UPDATE_BACKUP],
             driver: Driver::Modelled,
-            remote_address,
             qport,
         }
     }

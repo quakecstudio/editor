@@ -24,8 +24,8 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, SimCall};
-use crate::clients::connection::NetAdr;
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
+use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Link, NO_PING, Role};
 use crate::collision::Solid;
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -682,8 +682,8 @@ impl SimCall<'_, '_, '_> {
         self.print_to_client(id, level, text)
     }
 
-    /// `SV_BroadcastPrintf (level, ...)` (QW-13.3): `svc_print` to every slot in use whose
-    /// `msg` is not above `level`, zombies included.
+    /// `SV_BroadcastPrintf (level, ...)` (QW-13.3): printed on the host's console, then
+    /// `svc_print` to every slot in use whose `msg` is not above `level`, zombies included.
     ///
     /// # Errors
     ///
@@ -693,6 +693,10 @@ impl SimCall<'_, '_, '_> {
         level: i32,
         text: &[u8],
     ) -> Result<(), RunError> {
+        // `Sys_Printf ("%s", string); // print to the console`: the host's console, never a
+        // redirect or the log.
+        let printed = text.get(..c_len(text)).unwrap_or_default();
+        self.sim.console_out.extend_from_slice(printed);
         let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
         for id in ids {
             let send = self
@@ -1413,9 +1417,32 @@ impl SimCall<'_, '_, '_> {
         if msg.overflowed() {
             msg.clear();
         }
-        Ok(self
+        let shown = self.shown();
+        let packet = self
             .client_link_mut(id)
-            .and_then(|link| link.netchan.transmit(msg.data(), realtime)))
+            .and_then(|link| link.netchan.transmit(msg.data(), realtime, shown));
+        self.print_netchan(id)?;
+        Ok(packet)
+    }
+
+    /// `showpackets` and `showdrop` as the server reads them (QW-12.9).
+    pub(crate) fn shown(&self) -> Shown {
+        Shown::read(&|name| self.sim.mock.engine().cvars.value(name))
+    }
+
+    /// What the server's end of client `id`'s channel printed, `Con_Printf`'s (QW-12.9).
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error, from a redirect.
+    pub(crate) fn print_netchan(&mut self, id: ClientId) -> Result<(), RunError> {
+        let printed = self
+            .client_link_mut(id)
+            .map_or_default(|link| link.netchan.take_printed());
+        if printed.is_empty() {
+            return Ok(());
+        }
+        self.con_printf(&printed)
     }
 
     /// `bytes` to the datagram `msg`.

@@ -158,6 +158,19 @@ pub(super) fn reliable(world: &World, id: ClientId) -> usize {
     link(world, id).netchan.message.len()
 }
 
+/// The lines `text` prints run on the host's console, each without its line feed.
+pub(super) fn console_lines(world: &mut World, progs: &Progs<'_>, text: &str) -> Vec<String> {
+    drop(world.take_console_output());
+    world.console(text);
+    world.console("\n");
+    world.execute_console(progs);
+    world
+        .take_console_output()
+        .into_iter()
+        .map(|line| String::from_utf8_lossy(&line).into_owned())
+        .collect()
+}
+
 pub(super) fn first() -> ClientId {
     ClientId::new(0).unwrap()
 }
@@ -997,4 +1010,37 @@ fn quakeworlds_screen_settings_are_registered() {
     ] {
         assert_eq!(world.setting(name), Some(value), "{name}");
     }
+}
+
+// spec QW-9.10: a client connected or spawned that has sent nothing for `timeout` seconds is
+// told to everyone as timed out, dropped and its slot freed at once, no zombie
+// spec QW-13.17: the broadcast is printed on the server's console
+#[test]
+fn a_silent_client_times_out() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 2);
+    sign_on(&mut world, &progs, first(), "\\name\\a");
+    sign_on(&mut world, &progs, second(), "\\name\\b");
+    assert!(world.cvar_set(&progs, "timeout", "1").unwrap());
+    world.drive_from_outside(first());
+    drop(world.take_console_output());
+    frames(&mut world, &progs, 72 + 2);
+    let printed = world.take_console_output();
+    assert!(
+        printed.iter().any(|line| line == b"a timed out"),
+        "{printed:?}"
+    );
+    assert!(!connected(&world, first()));
+    assert!(
+        world
+            .builtins
+            .messages
+            .clients
+            .get(first())
+            .and_then(ClientSlot::quake_world)
+            .is_some_and(|state| !state.connection.is_in_use()),
+        "freed, not a zombie"
+    );
+    assert!(connected(&world, second()), "b keeps sending");
 }

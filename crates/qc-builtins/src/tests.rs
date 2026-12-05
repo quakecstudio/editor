@@ -849,6 +849,34 @@ mod mock_engine {
         assert_eq!(strings.text(first), Some(b"2".as_slice()));
     }
 
+    // spec QW-4.2: `PR_SetString` finds a buffer's entry again, but misses the newest, which
+    // takes a second entry
+    // spec QW-4.3: `num_prstr` counts the entries given
+    #[test]
+    fn pr_set_string_misses_the_newest_entry() {
+        use crate::mock::{SetString, StaticBuffer};
+        let mut strings = EngineStrings::default();
+        assert_eq!(strings.num_prstr(), 0);
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 1);
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 2, "the newest is missed");
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 2, "the first entry is found");
+        strings.pr_set_string(SetString::Static(StaticBuffer::Empty));
+        strings.pr_set_string(SetString::WorldModel);
+        strings.pr_set_string(SetString::Static(StaticBuffer::Empty));
+        assert_eq!(strings.num_prstr(), 4, "found while not the newest");
+        let _ = strings.set_temp(b"1".to_vec());
+        let _ = strings.set_temp(b"2".to_vec());
+        let _ = strings.set_temp(b"3".to_vec());
+        assert_eq!(
+            strings.num_prstr(),
+            6,
+            "ftos sets the temp buffer each call"
+        );
+    }
+
     // spec DIFF-3.9: the temp buffer's change is reported once with its current text when it is
     // allocated or given a different text; the same text again, or a made string, is none.
     #[test]

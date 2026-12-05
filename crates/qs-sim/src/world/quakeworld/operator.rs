@@ -25,6 +25,8 @@ use crate::spawn::ParseRules;
 
 /// `Cmd_Argc() == 1`: the command alone.
 const ALONE: usize = 1;
+/// `SV_User_f`'s words, `if (Cmd_Argc() != 2)`.
+const USER_WORDS: usize = 2;
 /// `Cmd_Argv(1)[0] == '*'`: a key the server keeps for itself.
 const STAR: u8 = b'*';
 
@@ -32,18 +34,18 @@ const STAR: u8 = b'*';
 const COLOR_KEYS: [&[u8]; 2] = [b"topcolor", b"bottomcolor"];
 
 /// The client's settings registered with `info` set in `cl_main.c`, which `Cvar_Set` also
-/// sets in the client's userinfo.
-pub(crate) const USERINFO_SETTINGS: [&str; 10] = [
-    "password",
-    "spectator",
-    "name",
-    "team",
-    "skin",
-    "topcolor",
-    "bottomcolor",
-    "rate",
-    "noaim",
-    "msg",
+/// sets in the client's userinfo, each with the default it is declared with.
+pub(crate) const USERINFO_SETTINGS: [(&str, &str); 10] = [
+    ("password", ""),
+    ("spectator", ""),
+    ("name", "unnamed"),
+    ("team", ""),
+    ("skin", ""),
+    ("topcolor", "0"),
+    ("bottomcolor", "0"),
+    ("rate", "2500"),
+    ("noaim", "0"),
+    ("msg", "1"),
 ];
 
 /// QuakeWorld's game directory as the server's console sets it (QW-15.2, QW-15.3): `com_basedir`;
@@ -139,7 +141,7 @@ impl World {
             "snapall" => self.snapall_operator(progs)?,
             "logfile" => self.logfile_operator(),
             "fraglogfile" => self.fraglogfile_operator(),
-            _ => return Ok(false),
+            _ => return self.admin_operator(progs, name, words),
         }
         Ok(true)
     }
@@ -204,23 +206,11 @@ impl World {
     /// `SV_User_f` (QW-15.7): the userinfo of the client in use whose `userid` is the argument,
     /// `SV_SetPlayer`'s, printed.
     fn user_operator(&mut self, progs: &Progs<'_>, words: &Words) -> Result<(), WorldError> {
-        let [_, userid] = words.argv.as_slice() else {
+        if words.argv.len() != USER_WORDS {
             self.print("Usage: info <userid>\n");
             return Ok(());
-        };
-        let idnum = atoi(userid);
-        let found = self
-            .builtins
-            .messages
-            .clients
-            .iter()
-            .find_map(|(id, slot)| {
-                slot.quake_world()
-                    .filter(|state| state.connection.is_in_use() && state.userid == idnum)
-                    .map(|_| id)
-            });
-        let Some(id) = found else {
-            self.print(format!("Userid {idnum} is not on the server\n"));
+        }
+        let Some(id) = self.set_player(words) else {
             return Ok(());
         };
         self.info_print(progs, InfoTable::User(id.info_slot()))

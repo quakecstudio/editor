@@ -103,7 +103,7 @@ fn compare(
     let mut engine = engine_words.to_vec();
     engine.extend(route.engine.iter().cloned());
     // DIFF-16.8: a `+` word qs-sim cannot read as a setting would run only in the oracle.
-    if let Some(word) = HostWords::unread(&engine) {
+    if let Some(word) = HostWords::unread(&engine, server.progs_game()) {
         return Err(format!(
             "{word}: sim-diff reads a + word as +<setting> <value>; id's stuffcmds would run \
              it as a command qs-sim does not"

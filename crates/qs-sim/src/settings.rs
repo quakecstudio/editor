@@ -4,6 +4,8 @@
 //! world loads, so the progs read and set them with `cvar` and `cvar_set` as they do in the
 //! engine, and read by the physics where id's code reads `<setting>.value`.
 
+use qc_progs::Game;
+
 /// Every setting `SV_Init` and `Host_InitLocal` register that the server reads, and the
 /// default each is declared with (`WinQuake/sv_main.c`, `sv_phys.c`, `sv_user.c`,
 /// `pr_cmds.c`, `host.c`, `net_main.c`, `cl_main.c`); `skill`, `deathmatch`, `coop` and
@@ -379,6 +381,29 @@ impl Setting {
             Self::MapCheck => "sv_mapcheck",
         }
     }
+}
+
+/// The settings `game`'s server registers (PHYS-12.1, QW-7.4).
+pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
+    match game {
+        Game::Quake => &SERVER_SETTINGS,
+        Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
+    }
+}
+
+/// Every setting `game`'s host registers, with the default each is declared with: its
+/// server's, the client's and its own client's (PHYS-12.1, VIEW-6.2, QW-14.9).
+pub(crate) fn registered_settings(
+    game: Game,
+) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    let client: &[(&str, &str)] = match game {
+        Game::Quake => &QUAKE_VIEW_SETTINGS,
+        Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
+    };
+    server_settings(game)
+        .iter()
+        .chain(&CLIENT_SETTINGS)
+        .chain(client)
 }
 
 #[cfg(test)]

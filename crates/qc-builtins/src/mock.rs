@@ -577,6 +577,22 @@ pub struct EngineStrings {
     temp_changed: bool,
     /// The other fixed buffers the engine returns strings from, each value once allocated.
     statics: Vec<(StaticBuffer, i32)>,
+    /// QuakeWorld's `pr_strtbl` from its entry 1 up to `num_prstr`: the buffer each
+    /// `PR_SetString` gave an index (QW-4.2).
+    pr_strtbl: Vec<SetString>,
+}
+
+/// A buffer of id's code QuakeWorld's `PR_SetString` gives an engine string index (QW-4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetString {
+    /// `ftos` and `vtos`'s `pr_string_temp`.
+    Temp,
+    /// One of the buffers [`StaticBuffer`] names.
+    Static(StaticBuffer),
+    /// `sv.name`, which `mapname` points to.
+    MapName,
+    /// `sv.worldmodel->name`, the world's `model`.
+    WorldModel,
 }
 
 /// A fixed buffer of id's code whose text a builtin returns as a string, so a string held
@@ -607,6 +623,25 @@ enum Zone {
 }
 
 impl EngineStrings {
+    /// QuakeWorld's `PR_SetString (s)` of the buffer `set` (QW-4.2): its index found again,
+    /// `for (i = 0; i <= num_prstr; i++) if (pr_strtbl[i] == s) break; if (i < num_prstr)
+    /// return -i;`, which misses the newest entry, else the next entry given to it.
+    pub fn pr_set_string(&mut self, set: SetString) {
+        let found = self.pr_strtbl.iter().position(|entry| *entry == set);
+        // Entry `n` is `pr_strtbl[n + 1]`; `pr_strtbl[0]` is never set.
+        let reused = found.is_some_and(|n| n.saturating_add(1) < self.pr_strtbl.len());
+        if !reused {
+            self.pr_strtbl.push(set);
+        }
+    }
+
+    /// `num_prstr`, the entries QuakeWorld's `PR_SetString` has given since the progs loaded
+    /// (QW-4.2), which `status` prints (QW-23.6).
+    #[must_use]
+    pub fn num_prstr(&self) -> usize {
+        self.pr_strtbl.len()
+    }
+
     /// Sets the one `ftos`/`vtos` temporary buffer to `text` and returns its value (BUILTIN-7.4).
     ///
     /// The first call allocates the value -1; later calls overwrite its text and return the
@@ -628,6 +663,7 @@ impl EngineStrings {
             entry.1 = text;
             self.temp_changed = true;
         }
+        self.pr_set_string(SetString::Temp);
         value
     }
 

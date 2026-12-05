@@ -4259,6 +4259,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "pulldown-cmark",
  "qc-edict",
+ "qc-progs",
  "qc-project",
  "qc-types",
  "qs-acp",

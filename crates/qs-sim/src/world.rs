@@ -23,7 +23,7 @@
 
 use qc_builtins::MockEngine;
 use qc_builtins::info::{InfoString, InfoTable};
-use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng};
+use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng, SetString};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Game, Progs};
@@ -51,9 +51,8 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, CLIENT_SETTINGS, QUAKE_VIEW_SETTINGS, QUAKEWORLD_ARCHIVED,
-    QUAKEWORLD_CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, QUAKEWORLD_SERVERINFO,
-    QUAKEWORLD_VERSION, SERVER_SETTINGS,
+    ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings,
+    server_settings,
 };
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
@@ -266,6 +265,9 @@ pub struct LoadOptions {
     /// The files QuakeWorld's server writes: a client's screenshot for `snap` (QW-18.2), and
     /// the console and frag logs (QW-20); kept in memory by default.
     pub files: Files,
+    /// Whether QuakeWorld's server allows `god`, `give` and `noclip`, `-cheats` (QW-23.4);
+    /// a level carrying the last one's host state keeps that one's.
+    pub cheats: Cheats,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -565,12 +567,17 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
-        let quakeworld = QuakeWorldServer {
-            files: options.files,
-            ..options
-                .host
-                .as_ref()
-                .map_or_default(|h| h.quakeworld.clone())
+        let quakeworld = match &options.host {
+            Some(host) => QuakeWorldServer {
+                files: options.files,
+                ..host.quakeworld.clone()
+            },
+            // QW-23.4: `if (COM_CheckParm ("-cheats")) sv_allow_cheats = true;`.
+            None => QuakeWorldServer {
+                files: options.files,
+                cheats: options.cheats,
+                ..QuakeWorldServer::default()
+            },
         };
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
@@ -588,20 +595,23 @@ impl World {
             // QuakeWorld's server's instead of Quake's.
             None => {
                 engine.cvars = Cvars::of(game);
-                let server: &[(&str, &str)] = match game {
-                    Game::Quake => &SERVER_SETTINGS,
-                    Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
-                };
                 if game == Game::QuakeWorld {
-                    register_serverinfo(&mut engine.cvars, server);
+                    register_serverinfo(&mut engine.cvars, server_settings(game));
+                    // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
+                    // MAX_SERVERINFO_STRING);`.
+                    if options.cheats == Cheats::Allowed {
+                        let high = engine.cvars.high_chars();
+                        let _refused = engine.cvars.info_mut().set_value_for_star_key(
+                            InfoTable::Server,
+                            b"*cheats",
+                            b"ON",
+                            high,
+                        );
+                    }
                     // QW-9.4: each set looks the key up in one of the info buffers.
                     engine.sync_info_buffers();
                 }
-                let client: &[(&str, &str)] = match game {
-                    Game::Quake => &QUAKE_VIEW_SETTINGS,
-                    Game::QuakeWorld => &QUAKEWORLD_CLIENT_SETTINGS,
-                };
-                for (name, value) in server.iter().chain(&CLIENT_SETTINGS).chain(client) {
+                for (name, value) in registered_settings(game) {
                     engine.cvars.create(name, value);
                 }
             }
@@ -706,6 +716,10 @@ impl World {
         let entities = bsp.entities();
         // EDICT-4.1: the world's fields.
         let model = world.make_string(format!("maps/{map}.bsp").into_bytes());
+        // QW-4.2: `ent->v.model = PR_SetString(sv.worldmodel->name);`, then `mapname`'s.
+        let strings = &mut world.builtins.mock.engine_mut().strings;
+        strings.pr_set_string(SetString::WorldModel);
+        strings.pr_set_string(SetString::MapName);
         world.set_system_field(0, "model", Slot::from_i32(model));
         world.set_system_field(0, "modelindex", Slot::from_f32(1.0));
         world.set_system_field(0, "solid", Slot::from_f32(SOLID_BSP));
@@ -1881,7 +1895,7 @@ mod inspect;
 mod map_entities;
 pub(crate) mod quakeworld;
 
-pub use self::quakeworld::{Files, MemoryFiles, ServerFiles};
+pub use self::quakeworld::{Cheats, Files, MemoryFiles, ServerFiles};
 mod reload;
 mod save;
 mod state;

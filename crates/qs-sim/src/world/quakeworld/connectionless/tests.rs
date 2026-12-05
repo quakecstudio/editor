@@ -262,7 +262,7 @@ fn connect_takes_the_first_free_slot() {
     );
     let slot = world.builtins.messages.clients.get(first()).unwrap();
     let link = slot.quake_world().unwrap().connection.link().unwrap();
-    assert_eq!((link.remote_address, link.qport), (OUTSIDE, 77));
+    assert_eq!((link.netchan.remote_address, link.qport), (OUTSIDE, 77));
     assert!(printed(&mut world).is_empty());
     let _ = world.builtins.mock.engine_mut().cvars.set("developer", "1");
     let other = NetAdr::new([10, 0, 0, 9], 1);
@@ -517,7 +517,10 @@ fn the_worlds_own_client_connects_through_the_handshake() {
     assert!(!asked.is_in_use());
     let slot = world.builtins.messages.clients.get(first()).unwrap();
     let link = slot.quake_world().unwrap().connection.link().unwrap();
-    assert_eq!((link.remote_address, link.qport), NetAdr::local_client(1));
+    assert_eq!(
+        (link.netchan.remote_address, link.qport),
+        NetAdr::local_client(1)
+    );
     assert_eq!(slot.commands, [b"new".to_vec()]);
     assert!(
         world

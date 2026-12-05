@@ -219,6 +219,10 @@ slot the tables above give.
   `vtos`'s `pr_string_temp`, `mapname`'s `sv.name`, the world's model name, each client's
   `netname`, and `infokey`'s results. That is at most 41 pointers and 82 entries, so the table's
   `Sys_Error("MAX_PRSTR")` is never reached, and no limit is modelled.
+- **QW-4.3** `num_prstr` counts the entries given since the progs loaded, each `PR_SetString`
+  of a fixed buffer QW-4.2 names adding one unless it finds the buffer's entry, and the server
+  console's `status` prints it, `"packets/frame    : %5.2f (%d)\n"` (QW-23.6). The count is
+  modelled for that line alone: a string's text is what QuakeC sees (QW-4.1).
 
 ## QW-5 The server frame
 
@@ -498,6 +502,12 @@ starts, and one in a solid zeroes a velocity that is already zero.
   value);`, the value as it was given, which every client then gets (QW-13.5). The reliable
   datagram has no `allowoverflow`, so a change that does not fit is `SZ_GetSpace`'s fatal error.
   Any other setting sends nothing.
+- **QW-9.10** `SV_CheckTimeouts`, each frame, drops a client connected or spawned that has sent
+  nothing for `timeout` seconds, 65 unless set: `droptime = realtime - timeout.value;`, a
+  float, and `if (cl->netchan.last_received < droptime) { SV_BroadcastPrintf (PRINT_HIGH, "%s
+  timed out\n", cl->name); SV_DropClient (cl); cl->state = cs_free; // don't bother with
+  zombie state }`. A link's `last_received` is when its last packet was read, or when it was
+  set up (QW-12.9).
 
 ## QW-10 The player move
 
@@ -813,6 +823,23 @@ starts, and one in a solid zeroes a velocity that is already zero.
   in one `SZ_Write`, where id's writes it piece by piece. The two differ only in what a buffer
   that overflowed in the middle of a message holds, and such a buffer is emptied or never sent
   (QW-12.5, QW-13.9).
+- **QW-12.9** `Netchan_Setup` keeps the other side's address and `chan->last_received =
+  realtime;`. Each packet read, past the checks of QW-12.2, moves the channel's statistics on,
+  in double: `chan->frame_latency = chan->frame_latency*OLD_AVG +
+  (chan->outgoing_sequence-sequence_ack)*(1.0-OLD_AVG);` and `chan->frame_rate =
+  chan->frame_rate*OLD_AVG + (realtime-chan->last_received)*(1.0-OLD_AVG);`, `#define OLD_AVG
+  0.99`, each stored as a float, then `chan->good_count += 1;` and `chan->last_received =
+  realtime;`; a gap in the sequences, `net_drop = sequence - (chan->incoming_sequence+1); if
+  (net_drop > 0)`, first adds one to `chan->drop_count`. `Netchan_Init` registers `showpackets`
+  and `showdrop`, each `"0"`. With `showpackets` not 0, `Netchan_Transmit` prints `"--> s=%i(%i)
+  a=%i(%i) %i\n"` of the outgoing sequence, whether the reliable message went, the incoming
+  sequence, its reliable bit and the packet's size, and `Netchan_Process` `"<-- s=%i(%i)
+  a=%i(%i) %i\n"` of the packet's sequence and reliable bit, the acknowledgement, its reliable
+  bit and the packet's size; with `showdrop` not 0 a packet not past the last read prints
+  `"%s:Out of order packet %i at %i\n"` and a gap `"%s:Dropped %i packets at %i\n"`, each of
+  the other side's address, `NET_AdrToString`. An overflowed message always prints `"%s:Outgoing
+  message overflow\n"`. Each is a `Con_Printf`: the server's goes to its console, or a redirect
+  (QW-13.2), and the client's to its console.
 
 ## QW-13 What the server sends its clients
 
@@ -987,7 +1014,7 @@ player's `fixangle` and damage (QW-13.6), and a client reads them to play.
   the text is `"[SPEC] %s: "` for a spectator with `sv_spectalk` 0 or saying to its team,
   `"(%s): "` to a team and `"%s: "` else, then `Cmd_Args()`, without its first byte and its
   last when it starts with `"`, and `"\n"`. With `fp_messages`, 4 unless the server console's
-  `floodprot` changes it, and unless the server is paused, a client whose `lockedtill` is
+  `floodprot` changes it (QW-23.8), and unless the server is paused, a client whose `lockedtill` is
   later than `realtime` is told `"You can't talk for %d more seconds\n"`, `(int)
   (host_client->lockedtill - realtime)`, and one whose message four back, `tmp =
   host_client->whensaidhead - fp_messages + 1; if (tmp < 0) tmp = 10+tmp;`, was said less than
@@ -1061,6 +1088,9 @@ player's `fixangle` and damage (QW-13.6), and a client reads them to play.
   slot, the key and the value the userinfo now holds. `pings` writes `svc_updateping`, the slot
   and a short, and `svc_updatepl`, the slot and a byte: three of the four bytes its
   `ClientReliableWrite_Begin (host_client, svc_updatepl, 4);` asks room for.
+- **QW-13.17** `SV_BroadcastPrintf` first prints its text on the server's console, `Sys_Printf
+  ("%s", string); // print to the console`: never into a redirect or the log, as a
+  `Con_Printf` may be (QW-20.5).
 
 ## QW-14 The client
 
@@ -1968,3 +1998,93 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
 - **QW-22.8** Not id's: id's QuakeWorld has no bots. A bot the host drives, which has no client
   to read the `reconnect`, sends at once what id's client would on it: `new`, then its signon
   commands (BOT-1.2).
+
+## QW-23 The server's operator commands
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/sv_main.c`
+(`SV_Frame`, `SV_ReadPackets`, `Master_Heartbeat`, `Master_Shutdown`, `StringToFilter`,
+`SV_AddIP_f`, `SV_RemoveIP_f`, `SV_ListIP_f`, `SV_WriteIP_f`, `SV_SendBan`, `SV_FilterPacket`,
+`SV_FinalMessage`, `SV_Shutdown`, `SV_InitLocal`), `QW/server/sv_ccmds.c`
+(`SV_InitOperatorCommands`, `SV_SetMaster_f`, `SV_Heartbeat_f`, `SV_SetPlayer`, `SV_God_f`,
+`SV_Noclip_f`, `SV_Give_f`, `SV_Kick_f`, `SV_Status_f`, `SV_ConSay_f`, `SV_Quit_f`,
+`SV_Floodprot_f`, `SV_Floodprotmsg_f`), `QW/server/server.h` (`svstats_t`, `STATFRAMES`) and
+`QW/server/sv_user.c` (`SV_Say`).
+
+- **QW-23.1** `svs.stats` times each frame with the host's clock, `start = Sys_DoubleTime ();
+  svs.stats.idle += start - end;` and at its end `svs.stats.active += end-start;`, counts the
+  client packets read, `svs.stats.packets++;`, and every `#define STATFRAMES 100` frames
+  latches the three, `if (++svs.stats.count == STATFRAMES)`, and starts them again. Not id's
+  structure: the times are the host's wall clock, which the simulation never reads; only
+  `status` prints them (QW-23.6).
+- **QW-23.2** `setmaster` forgets the masters, then for each word after it, `none` or an address
+  `NET_StringToAdr` cannot read prints `"Setting nomaster mode.\n"` and stops, keeping those
+  already named; else a port of 0 becomes `PORT_MASTER`, 27000, and it prints `"Master server at
+  %s\n"` and `"Sending a ping.\n"` and sends the master `A2A_PING` and a 0, `data[0] =
+  A2A_PING; data[1] = 0;`. Then `svs.last_heartbeat = -99999;`, and `heartbeat` sets it to
+  -9999, so the next frame sends one. `Master_Heartbeat`, at the end of each frame, does nothing
+  `if (realtime - svs.last_heartbeat < HEARTBEAT_SECONDS)`, 300; else it sets `last_heartbeat`
+  to `realtime`, counts the clients connected or spawned, adds one to `svs.heartbeat_sequence`
+  and sends each master with a port `"%c\n%i\n%i\n"` of `S2M_HEARTBEAT`, `'a'`, the count and
+  the clients, printing `"Sending heartbeat to %s\n"`. `Master_Shutdown`, as the server shuts
+  down, sends each `"%c\n"` of `S2M_SHUTDOWN`, `'C'`, printed the same. There are
+  `MAX_MASTERS`, 8, masters; past the eighth word id's `master_adr[i-1]` writes beyond the
+  array, so the words past it are not read.
+- **QW-23.3** A filter is a mask and a compare, read by `StringToFilter`: up to four numbers,
+  each the digits at the text's start, `atoi` of them stored in a byte and masked `255` when
+  not 0, then one byte passed over, `if (!*s) break; s++;`; text not starting with a digit
+  where a number is wanted prints `"Bad filter address: %s\n"` of what is left. `addip` takes
+  the first entry whose compare is `0xffffffff`, or a new one while there are fewer than
+  `MAX_IPFILTERS`, 1024, or prints `"IP filter list is full\n"`; a bad address leaves the entry
+  taken, `ipfilters[i].compare = 0xffffffff;`, its mask as it was. `removeip` removes the first
+  entry with the same mask and compare, printing `"Removed.\n"`, or `"Didn't find %s.\n"`.
+  `listip` prints `"Filter list:\n"` and each compare, `"%3i.%3i.%3i.%3i\n"`, and `writeip`
+  prints `"Writing %s.\n"` of `listip.cfg` under `com_gamedir` and writes `"addip
+  %i.%i.%i.%i\n"` of each, or prints `"Couldn't open %s\n"`. `SV_FilterPacket` checks every
+  packet the server reads, out of band or a client's: an address an entry matches, `(in &
+  ipfilters[i].mask) == ipfilters[i].compare`, gets `return filterban.value;` and any other
+  `return !filterban.value;`, the float made a `qboolean` by truncation, and `filterban` is 1
+  unless set; a refused packet is answered `SV_SendBan`'s `A2C_PRINT` of `"\nbanned.\n"` and
+  read no further.
+- **QW-23.4** `god`, `noclip` and `give` print `"You must run the server with -cheats to enable
+  this command.\n"` unless the server started with `-cheats`, which sets `sv_allow_cheats` and
+  the serverinfo's `*cheats` to `ON`. Each then finds its player by `SV_SetPlayer`: the client in
+  use whose `userid` is the first word's `atoi`, or `"Userid %i is not on the server\n"`.
+  `god` toggles the player's `FL_GODMODE` and tells it `"godmode ON\n"` or `"godmode OFF\n"`,
+  `noclip` sets its `movetype` to `MOVETYPE_NOCLIP`, or back to `MOVETYPE_WALK` when it was, and
+  tells it `"noclip ON\n"` or `"noclip OFF\n"`, each at `PRINT_HIGH`, and `give` gives its item
+  and value as Quake's `give` does (PHYS-11.6), from the words one on.
+- **QW-23.5** `kick` finds the client in use whose `userid` is the word's `atoi`, broadcasts
+  `"%s was kicked\n"` at `PRINT_HIGH`, prints `"You were kicked from the game\n"` to it,
+  "because the dropped client won't get the SV_BroadcastPrintf message", and drops it,
+  `SV_DropClient`; with none it prints `"Couldn't find user number %i\n"`.
+- **QW-23.6** `status` prints `"net address      : %s\n"` of the server's address, `"cpu
+  utilization  : %3i%%\n"` of `100*latched_active` over the latched time, `"avg response time:
+  %i ms\n"` of `1000*latched_active / STATFRAMES` and `"packets/frame    : %5.2f (%d)\n"` of
+  the packets over the frames and `num_prstr` (QW-4.3), each worked in double and stored as a
+  float. Redirected, to a client or an `rcon`, "most remote clients are 40 columns": a header of
+  three lines, and for each slot in use `"%-16.16s  "` of the name, `"%6i %5i"` of the userid and
+  frags, `" (s)\n"` for a spectator or `"\n"`, `"  %-16.16s"` of the address without its port,
+  then `"CONNECTING\n"`, `"ZOMBIE\n"` or `"%4i %4i %5.2f\n"` of the rate, `(int)(1000*frame_rate)`,
+  the ping, `SV_CalcPing`, and the drops, `100.0*drop_count / incoming_sequence`. On the console
+  a header of two lines, and for each `"%5i %6i "` of the frags and userid, the address and the
+  name each padded with spaces to 16 and not cut, then `"CONNECTING\n"`, `"ZOMBIE\n"` or `"%4i
+  %4i %3.1f %4i"` of the rate, ping, drops and qport and the same end. A blank line follows.
+- **QW-23.7** The console's `say`, with a word after it, sends `"console: "`, `Cmd_Args()` with
+  the quotes around it taken off, `if (*p == '"') { p++; p[Q_strlen(p)-1] = 0; }`, and `"\n"` to
+  each spawned client at `PRINT_CHAT`. `quit` runs `SV_FinalMessage ("server shutdown\n")`,
+  which sends each spawned client, unreliably, `svc_print` at `PRINT_HIGH` of the text and
+  `svc_disconnect`; prints `"Shutting down.\n"`; and `SV_Shutdown` runs `Master_Shutdown` and
+  closes the logs, then the host quits. id's `SV_Shutdown` closes the frag log and then sets
+  `sv_logfile` to `NULL` where it means `sv_fraglogfile`; the process ends at once either way.
+- **QW-23.8** `say`'s flood protection (QW-13.11) is `fp_messages`, `fp_persecond` and
+  `fp_secondsdead`, 4, 4 and 10, and `fp_msg`, empty. `floodprot` alone prints `"Current
+  floodprot settings: \nAfter %d msgs per %d seconds, silence for %d seconds\n"`, or with
+  `fp_messages` 0 `"No floodprots enabled.\n"` and goes on to the usage; with other than three
+  words it prints `"Usage: floodprot <# of messages> <per # of seconds> <seconds to
+  silence>\n"` and `"Use floodprotmsg to set a custom message to say to the flooder.\n"`; a
+  number not above 0 prints `"All values must be positive numbers\n"` and a first above 10
+  `"Can only track up to 10 messages.\n"`; else it sets the three. `floodprotmsg` alone prints
+  `"Current msg: %s\n"`, with one word sets `fp_msg` to it, and with more prints `"Usage:
+  floodprotmsg \"<message>\"\n"`. A flooder is told `"FloodProt: %s\n"` of `fp_msg` when it
+  is set. `fp_msg` holds 254 bytes and its `sprintf` writes past them, so a longer message is
+  cut to 254.

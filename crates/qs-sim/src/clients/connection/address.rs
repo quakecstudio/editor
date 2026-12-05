@@ -66,6 +66,19 @@ impl NetAdr {
         a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3
     }
 
+    /// The IP's four bytes, in the order written.
+    #[must_use]
+    pub const fn ip(self) -> [u8; 4] {
+        self.ip
+    }
+
+    /// `NET_BaseAdrToString`: `"%i.%i.%i.%i"`, the IP alone.
+    #[must_use]
+    pub fn base_text(self) -> String {
+        let [a, b, c, d] = self.ip;
+        format!("{a}.{b}.{c}.{d}")
+    }
+
     /// The port.
     #[must_use]
     pub const fn port(self) -> u16 {

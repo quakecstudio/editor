@@ -142,6 +142,7 @@ fn run(
         profile: qs_sim::EngineProfile::Id,
         basedir: String::new(),
         files: qs_sim::Files::default(),
+        cheats: qs_sim::Cheats::Refused,
     };
     let mut world =
         World::load(progs, map, &bsp, models()?, options.clone()).map_err(|e| e.to_string())?;

@@ -166,6 +166,7 @@ impl World {
                 .and_then(ClientSlot::quake_world)
                 .is_some_and(|state| !state.connection.is_in_use())
         };
+        let realtime = self.builtins.quakeworld.realtime;
         let Some(id) = self.maxplayers().ids().find(is_free) else {
             self.con_printf(progs, b"WARNING: miscounted available clients\n")?;
             return Ok(None);
@@ -202,7 +203,7 @@ impl World {
             client.name.clear();
             if let Some(state) = client.quake_world_mut() {
                 *state = QuakeWorldClient {
-                    connection: Connection::connect(from, qport),
+                    connection: Connection::connect(from, qport, realtime),
                     role,
                     userid,
                     ..QuakeWorldClient::default()
@@ -234,8 +235,9 @@ impl World {
             .find_map(|(id, slot)| {
                 let state = slot.quake_world()?;
                 let link = state.connection.link()?;
-                let same = from.same_base(link.remote_address)
-                    && (link.qport == qport || link.remote_address.port() == from.port());
+                let remote = link.netchan.remote_address;
+                let same =
+                    from.same_base(remote) && (link.qport == qport || remote.port() == from.port());
                 same.then(|| (id, state.connection.phase() == Some(Phase::Connected)))
             })
     }
@@ -679,21 +681,44 @@ impl World {
     pub(super) fn check_timeouts(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
         let realtime = self.builtins.quakeworld.realtime;
         let zombietime = f64::from(self.setting_value("zombietime"));
+        // `float droptime = realtime - timeout.value;`
+        let droptime = double_to_float(realtime - f64::from(self.setting_value("timeout")));
         let mut players = 0_usize;
         for id in self.maxplayers().ids() {
             let Some(state) = self
                 .builtins
                 .messages
                 .clients
-                .get_mut(id)
-                .and_then(ClientSlot::quake_world_mut)
+                .get(id)
+                .and_then(ClientSlot::quake_world)
             else {
                 continue;
             };
-            if state.connection.is_active() && state.role == Role::Player {
-                players = players.saturating_add(1);
+            if state.connection.is_active() {
+                if state.role == Role::Player {
+                    players = players.saturating_add(1);
+                }
+                // QW-9.10: `if (cl->netchan.last_received < droptime)`, dropped and freed.
+                let silent = state
+                    .connection
+                    .link()
+                    .is_some_and(|link| link.netchan.last_received < droptime);
+                if silent {
+                    let mut text = self.client_name(id).unwrap_or_default();
+                    text.extend_from_slice(b" timed out\n");
+                    SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                        .broadcast_print_quakeworld(PRINT_HIGH, &text)
+                        .map_err(WorldError::Frame)?;
+                    self.drop_quakeworld(progs, id)?;
+                    // "don't bother with zombie state"
+                    if let Some(state) = self.quake_world_client_mut(id) {
+                        state.connection = Connection::Free;
+                    }
+                }
             }
-            state.connection.free_zombie(realtime, zombietime);
+            if let Some(state) = self.quake_world_client_mut(id) {
+                state.connection.free_zombie(realtime, zombietime);
+            }
         }
         if self.builtins.paused && players == 0 {
             SimCall::frame(&mut self.machine, progs, &mut self.builtins)

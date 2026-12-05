@@ -68,9 +68,6 @@ pub(super) struct Connecting {
     remote_commands: RemoteCommands,
     /// The `localid` setting, which a client command packet must give once connected.
     localid: Vec<u8>,
-    /// `cls.netchan.last_received`: the `realtime` the link was set up or last accepted a
-    /// packet.
-    last_received: f64,
     /// The out-of-band packets the client sent and where to, for the host to carry.
     sent: Vec<(NetAdr, Vec<u8>)>,
 }
@@ -84,7 +81,6 @@ impl Default for Connecting {
             userinfo: InfoString::new(MAX_INFO_STRING),
             remote_commands: RemoteCommands::Allowed,
             localid: Vec::new(),
-            last_received: 0.0,
             sent: Vec::new(),
         }
     }
@@ -219,11 +215,14 @@ impl QuakeWorld {
                     events.push(Event::Print(b"Dup connect received.  Ignored.\n".to_vec()));
                     return events;
                 }
-                self.netchan = Netchan::setup(Side::Client {
-                    qport: i32::from(self.qport),
-                });
+                self.netchan = Netchan::setup(
+                    Side::Client {
+                        qport: i32::from(self.qport),
+                    },
+                    from,
+                    self.realtime,
+                );
                 self.link.server = from;
-                self.link.last_received = self.realtime;
                 self.forward(b"new");
                 self.stage = Stage::Connected;
                 events.push(Event::Print(b"Connected.\n".to_vec()));
@@ -264,7 +263,8 @@ impl QuakeWorld {
     /// packet for longer than `cl_timeout` seconds.
     fn timed_out(&self) -> bool {
         self.stage != Stage::Disconnected
-            && self.realtime - self.link.last_received > f64::from(self.settings.timeout)
+            && self.realtime - f64::from(self.netchan.last_received())
+                > f64::from(self.settings.timeout)
     }
 }
 
@@ -338,9 +338,12 @@ impl Client {
             events.push(Event::Print(format!("{from}: Runt packet\n").into_bytes()));
             return None;
         }
-        let payload = qw.netchan.process(packet)?.to_vec();
-        qw.link.last_received = qw.realtime;
-        Some(payload)
+        let payload = qw
+            .netchan
+            .process(packet, qw.realtime, qw.settings.shown)
+            .map(<[u8]>::to_vec);
+        qw.print_netchan(events);
+        payload
     }
 
     /// `CL_ReadPackets`' timeout (QW-21.12): "`\nServer connection timed out.\n`" and
@@ -372,10 +375,11 @@ impl Client {
             let mut drop = vec![CLC_STRINGCMD];
             drop.extend_from_slice(b"drop\0");
             for _ in 0..DROP_SENDS {
-                if let Some(packet) = qw.netchan.transmit(&drop, realtime) {
+                if let Some(packet) = qw.netchan.transmit(&drop, realtime, qw.settings.shown) {
                     qw.sent.push(packet);
                 }
             }
+            qw.print_netchan(events);
             qw.stage = Stage::Disconnected;
         }
         qw.cam.reset();

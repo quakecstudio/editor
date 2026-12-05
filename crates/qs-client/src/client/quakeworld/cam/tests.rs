@@ -14,7 +14,7 @@ use qs_bsp::{
 };
 use qs_sim::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
 use qs_sim::protocol::quakeworld::{CLC_STRINGCMD, CLC_TMOVE, MAX_CLIENTS};
-use qs_sim::quakeworld_client::{MoveCmd, Netchan, Side};
+use qs_sim::quakeworld_client::{MoveCmd, NetAdr, Netchan, Shown, Side};
 
 use super::{BUTTON_ATTACK, BUTTON_JUMP, CamMode, Lock, Moves};
 use crate::client::quakeworld::send::ViewCmd;
@@ -123,8 +123,8 @@ fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
 /// What the client's reliable message holds, the connection then started again so the next
 /// call sees only what is written after this one.
 fn reliable(qw: &mut QuakeWorld) -> Vec<u8> {
-    let packet = qw.netchan.transmit(&[], 0.0).unwrap();
-    qw.netchan = Netchan::setup(Side::Client { qport: 0 });
+    let packet = qw.netchan.transmit(&[], 0.0, Shown::default()).unwrap();
+    qw.netchan = Netchan::setup(Side::Client { qport: 0 }, NetAdr::default(), 0.0);
     packet[HEADER..].to_vec()
 }
 

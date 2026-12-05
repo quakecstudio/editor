@@ -20,7 +20,7 @@ use qs_sim::protocol::quakeworld::{
     TE_GUNSHOT, TE_LIGHTNINGBLOOD, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_MODEL, U_MOREBITS,
     U_ORIGIN1, U_REMOVE,
 };
-use qs_sim::quakeworld_client::MoveCmd;
+use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
 
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
@@ -1404,4 +1404,45 @@ fn cmd_snap_runs_the_clients_snap() {
     let events = read(&mut client, 0.0, stuffed("Cmd snapshot\n")).unwrap();
     assert_eq!(commands(&events), ["snapshot"]);
     assert!(!events.contains(&Event::RemoteScreenshot));
+}
+
+// spec QW-12.9: the client's channel prints a packet it sends and reads under `showpackets`,
+// and a gap in the server's sequences under `showdrop`
+#[test]
+fn the_clients_channel_prints_what_it_is_shown() {
+    let mut client = signed_on();
+    client.qw_mut().settings.shown = Shown {
+        packets: Show::On,
+        drops: Show::On,
+    };
+    let printed = |events: &[Event]| -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Print(text) => Some(String::from_utf8(text.clone()).unwrap()),
+                _ => None,
+            })
+            .collect()
+    };
+    let events = read(&mut client, 0.0, Msg::default()).unwrap();
+    let text = printed(&events);
+    assert!(text.starts_with("<-- s="), "{text}");
+    assert!(text.contains("\n--> s="), "{text}");
+    // A packet two past the last read: one dropped, after the packet's own line.
+    let netchan = &qw(&client).netchan;
+    let sequence = netchan.incoming().wrapping_add(2);
+    let acknowledged = netchan.outgoing().saturating_sub(1);
+    let mut bytes = sequence.to_le_bytes().to_vec();
+    bytes.extend(acknowledged.to_le_bytes());
+    let events = client
+        .frame(0.0, &[bytes], &mut AnyModel, &mut NoRand)
+        .unwrap();
+    let text = printed(&events);
+    let (first, rest) = text.split_once('\n').unwrap();
+    assert!(first.starts_with(&format!("<-- s={sequence}(0)")), "{text}");
+    let dropped = rest.lines().next().unwrap();
+    assert!(
+        dropped.ends_with(&format!(":Dropped 1 packets at {sequence}")),
+        "{text}"
+    );
 }

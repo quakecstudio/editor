@@ -720,6 +720,12 @@ impl Args {
             settings,
             // NET-6.11: QuakeSpasm's `-protocol`, which a later level's kept host overrides.
             protocol: self.protocol.version(),
+            // QW-23.4: `-cheats`, which a later level's kept host overrides.
+            cheats: if self.cheats {
+                qs_sim::Cheats::Allowed
+            } else {
+                qs_sim::Cheats::Refused
+            },
             startup,
             // EDICT-1.10, LIMIT-6.3: the game has id's limits.
             room: Room::default(),

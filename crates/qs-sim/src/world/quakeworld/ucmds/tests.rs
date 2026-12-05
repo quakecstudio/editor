@@ -383,6 +383,40 @@ fn say_floods_lock_the_speaker_out() {
     );
 }
 
+// spec QW-23.8: the flood check takes the counts `floodprot` sets and tells `floodprotmsg`'s
+// message; `floodprot` with no messages counted checks nothing
+#[test]
+fn say_floods_follow_floodprot() {
+    let bytes = progs_bytes();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = signed_on(&progs, &["\\name\\a", "\\name\\b"]);
+    let ids = [first(), second()];
+    let said = print("a: x\n");
+    world.console("floodprot 2 4 3\nfloodprotmsg \"hush\"\n");
+    world.execute_console(&progs);
+    for _ in 0..2 {
+        assert_eq!(
+            heard(&mut world, &progs, first(), "say x", &ids),
+            [said + REDIRECT, said]
+        );
+    }
+    assert_eq!(
+        heard(&mut world, &progs, first(), "say x", &ids),
+        [print("FloodProt: hush\n") + REDIRECT, 0]
+    );
+    assert_eq!(
+        heard(&mut world, &progs, first(), "say x", &ids),
+        [print("You can't talk for 3 more seconds\n") + REDIRECT, 0]
+    );
+    world.builtins.quakeworld.floodprot.messages = 0;
+    for _ in 0..12 {
+        assert_eq!(
+            heard(&mut world, &progs, first(), "say x", &ids),
+            [said + REDIRECT, said]
+        );
+    }
+}
+
 // spec QW-13.11: `say_team` reaches the players of the speaker's userinfo team; a
 // spectator's goes to the spectators, and with `sv_spectalk` 0 so does its `say`
 #[test]

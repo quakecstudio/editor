@@ -6,7 +6,7 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use qc_progs::Progs;
+use qc_progs::{Game, Progs};
 
 use crate::world::tests::{Running, ledge, player, player_progs, running_from};
 use crate::world::{HostCommand, LoadOptions};
@@ -502,7 +502,7 @@ fn the_console_completes_commands_then_settings() {
 // name, each setting with the default it is declared with
 #[test]
 fn the_console_lists_its_commands_then_its_settings() {
-    let names = super::ConsoleName::all();
+    let names = super::ConsoleName::of(Game::Quake);
     let commands: Vec<&str> = names
         .iter()
         .take_while(|name| matches!(name, super::ConsoleName::Command(_)))

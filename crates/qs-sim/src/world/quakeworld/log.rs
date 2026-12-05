@@ -70,6 +70,14 @@ enum Space {
 }
 
 impl ServerLog {
+    /// `SV_Shutdown`'s `fclose (sv_logfile)` and `fclose (sv_fraglogfile)` (QW-23.7): both
+    /// files closed, whose `sv_logfile = NULL;` after the second leaves the frag log's pointer
+    /// set until the process ends.
+    pub(super) fn close(&mut self) {
+        self.logfile = None;
+        self.fraglogfile = None;
+    }
+
     /// `logsequence & 1`, the buffer being filled.
     fn current(&self) -> usize {
         usize::from(self.logsequence & 1 == 1)

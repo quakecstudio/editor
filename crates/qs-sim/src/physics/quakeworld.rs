@@ -27,7 +27,9 @@ use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
 use crate::world::WorldError;
 use crate::world::quakeworld::operator::GameDir;
-use crate::world::quakeworld::{Challenges, Files, ServerLog};
+use crate::world::quakeworld::{
+    Challenges, Cheats, Files, FloodProt, FrameStats, IpFilters, Masters, ServerLog,
+};
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
@@ -80,6 +82,16 @@ pub(crate) struct QuakeWorldServer {
     /// The packets sent outside a link to the world's own clients and other addresses,
     /// oldest first: the server's, and one client's to another (QW-21.2, QW-21.14).
     pub(crate) out_of_band: Vec<Datagram>,
+    /// `svs.stats`, the frames' times and the packets read (QW-23.1).
+    pub(crate) stats: FrameStats,
+    /// The master servers and their heartbeats (QW-23.2).
+    pub(crate) masters: Masters,
+    /// `ipfilters`, the addresses the server bans or lets in (QW-23.3).
+    pub(crate) filters: IpFilters,
+    /// `sv_allow_cheats`, `-cheats`' (QW-23.4).
+    pub(crate) cheats: Cheats,
+    /// `say`'s flood protection (QW-13.11, QW-23.8).
+    pub(crate) floodprot: FloodProt,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).

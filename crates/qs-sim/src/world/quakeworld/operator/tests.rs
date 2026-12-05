@@ -489,3 +489,34 @@ fn the_status_bars_settings_and_commands_are_quakeworlds() {
         ]
     );
 }
+
+// spec CON-4.3: QuakeWorld's console completes the commands it runs, its operator commands
+// among them, and the settings its host registers, its userinfo's with id's defaults; Quake's
+// has none of them
+// spec CON-6.2: QuakeWorld's `cmdlist` lists them, each once
+#[test]
+fn quakeworlds_console_completes_its_own_names() {
+    let bytes = quake_world_progs();
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, 1);
+    assert_eq!(world.complete("setm").as_deref(), Some("setmaster"));
+    assert_eq!(world.complete("filterb").as_deref(), Some("filterban"));
+    assert_eq!(world.complete("noai").as_deref(), Some("noaim"));
+    assert_eq!(world.complete("+showt").as_deref(), Some("+showteamscores"));
+    assert_eq!(world.complete("rco").as_deref(), Some("rcon"));
+    let names = crate::ConsoleName::of(Game::QuakeWorld);
+    assert!(names.contains(&crate::ConsoleName::Setting {
+        name: "rate",
+        default: "2500"
+    }));
+    let quake = crate::ConsoleName::of(Game::Quake);
+    assert!(!quake.iter().any(|name| name.name() == "setmaster"));
+    assert!(!quake.iter().any(|name| name.name() == "filterban"));
+    let listed = run(&mut world, &progs, "cmdlist addip");
+    assert_eq!(listed, ["   addip", "1 commands beginning with \"addip\""]);
+    assert_eq!(
+        run(&mut world, &progs, "cmdlist snap").len(),
+        3,
+        "snap and snapall, once"
+    );
+}
