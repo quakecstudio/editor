@@ -429,6 +429,8 @@ pub struct MapMesh {
     /// How its surfaces are textured and lit, the look's until set (REND-13.15 to
     /// REND-13.17).
     pub surfaces: Surfaces,
+    /// The world's `.lit` samples, which QuakeSpasm's light point reads (REND-13.20).
+    pub lit: Option<Vec<u8>>,
 }
 
 impl MapMesh {
@@ -594,6 +596,8 @@ pub struct MeshBuilder<'p> {
     models: Vec<Placement>,
     /// Whether the world, the first BSP added, has lit water, `haslitwater` (REND-2.7).
     world_water: Option<LitWater>,
+    /// The world's `.lit` samples (REND-13.20).
+    world_lit: Option<Vec<u8>>,
 }
 
 impl<'p> MeshBuilder<'p> {
@@ -614,6 +618,7 @@ impl<'p> MeshBuilder<'p> {
             bounds: None,
             models: Vec::new(),
             world_water: None,
+            world_lit: None,
         }
     }
 
@@ -651,6 +656,7 @@ impl<'p> MeshBuilder<'p> {
                     && face.lightofs != -1
             });
             self.world_water = Some(if has { LitWater::Lit } else { LitWater::Unlit });
+            self.world_lit = lit.map(|lit| lit.rgb.to_vec());
         }
         // REND-1.14: the stand-in for a missing texture takes the slot after the BSP's own.
         let notexture = bsp.textures.len();
@@ -805,6 +811,7 @@ impl<'p> MeshBuilder<'p> {
             models: self.models.clone(),
             look: self.look,
             surfaces: self.look.surfaces(),
+            lit: self.world_lit,
         };
         // REND-2.7: "`cl.worldmodel->haslitwater`"; `r_litwater` is the frame's (`View::water`).
         let water = self.world_water.unwrap_or(LitWater::Unlit);
@@ -1138,7 +1145,7 @@ pub struct Lightmaps {
     marks: Vec<u64>,
     /// The look, whose GLQuake reads a grey sum signed (REND-5.4).
     look: Look,
-    /// How far a texel's sum is shifted (REND-13.5, REND-13.15).
+    /// How far a texel's sum is shifted (REND-13.19, REND-13.15).
     overbright: Overbright,
 }
 
@@ -1467,7 +1474,7 @@ impl Colour {
                 let t = sum.cast_signed() >> LIGHT_SHIFT;
                 u8::try_from(t.min(255).rem_euclid(256)).unwrap_or(u8::MAX)
             }
-            // REND-6.2: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.5: by
+            // REND-6.2: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.19: by
             // 8 with `gl_overbright`, grey or coloured.
             (Look::GlQuake, Self::Lit) | (Look::QuakeSpasm, _) => {
                 u8::try_from(sum >> overbright.light_shift()).unwrap_or(u8::MAX)

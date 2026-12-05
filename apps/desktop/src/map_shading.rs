@@ -395,7 +395,7 @@ impl Scene {
                 AliasEntity::new(shape.origin, [0.0, shape.yaw.get(), 0.0], 0, 0, MODEL_LIGHT);
             let image = model.draw(&entity, 0.0, &mut posed.frame.vertices);
             for vertex in posed.frame.vertices.iter_mut().skip(start) {
-                vertex.shade = (vertex.shade * MODEL_SHADE_GAIN).min(1.0);
+                vertex.shade = vertex.shade.map(|c| (c * MODEL_SHADE_GAIN).min(1.0));
             }
             let (Ok(first_vertex), Ok(count)) = (
                 u32::try_from(start),

@@ -8,11 +8,11 @@
 )]
 
 use qs_bsp::{
-    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, Bsp, BspVersion, Face, Lump, Model, Node, Plane,
+    BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, Bsp, BspVersion, Face, Lit, Lump, Model, Node, Plane,
     SURF_DRAWTILED, Texinfo,
 };
 
-use super::{UNSET_STYLE_SCALE, light_point};
+use super::{LightColor, UNSET_STYLE_SCALE, light_point};
 
 /// Every style as the map was lit.
 const UNSET: &dyn Fn(u8) -> u32 = &|_| UNSET_STYLE_SCALE;
@@ -315,4 +315,132 @@ fn the_light_point_reads_the_styles() {
     };
     // 10 * -1078 + 20 * 256 = -5660, >> 8 = -23: no light, as below 0 is 0.
     assert_eq!(light_point(&map, &negative, [8.0, 8.0, 1.0]), 0);
+}
+
+/// QuakeSpasm's light point's colour at `point`.
+fn color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
+    LightColor::at(map, None, UNSET, point).rgb()
+}
+
+// spec REND-13.20: a map with no light data is 255 in each channel; otherwise the line goes
+// 8192 units down, where GLQuake's goes 2048
+#[test]
+fn the_color_looks_8192_down() {
+    let lighting = samples(&[64]);
+    let unlit = LightColor::at(&bsp(&MapSpec::default(), &[]), None, UNSET, [8.0, 8.0, 1.0]);
+    assert_eq!((unlit.rgb(), unlit.level()), ([255.0; 3], 255));
+    let map = bsp(&MapSpec::default(), &lighting);
+    assert_eq!(color(&map, [8.0, 8.0, 3000.0]), [64.0; 3]);
+    assert_eq!(light_point(&map, UNSET, [8.0, 8.0, 3000.0]), 0);
+    assert_eq!(color(&map, [8.0, 8.0, 8191.0]), [64.0; 3]);
+    assert_eq!(color(&map, [8.0, 8.0, 8193.0]), [0.0; 3]);
+    assert_eq!(color(&map, [8.0, 8.0, -1.0]), [0.0; 3]);
+    assert_eq!(color(&map, [100.0, 8.0, 1.0]), [0.0; 3]);
+}
+
+// spec REND-13.20: the four samples about the texel are blended by ds & 15 and dt & 15, each an
+// int, shifted by 4
+#[test]
+fn the_color_blends_the_four_nearest_samples() {
+    let lighting = numbered();
+    let map = bsp(&MapSpec::default(), &lighting);
+    // ds 40: column 2, frac 8; dt 20: row 1, frac 4. Samples 70, 80, 120, 130.
+    // Top: ((80-70)*8 >> 4) + 70 = 75; bottom: ((130-120)*8 >> 4) + 120 = 125;
+    // ((125-75)*4 >> 4) + 75 = 87.
+    assert_eq!(color(&map, [40.0, 20.0, 10.0]), [87.0; 3]);
+    // On a sample's corner: the sample.
+    assert_eq!(color(&map, [32.0, 16.0, 10.0]), [70.0; 3]);
+    // ds 47: frac 15, (10*15) >> 4 = 9.
+    assert_eq!(color(&map, [47.0, 16.0, 10.0]), [79.0; 3]);
+    // The last column and row: their neighbours past the face weigh 0.
+    assert_eq!(color(&map, [64.0, 32.0, 10.0]), [140.0; 3]);
+    // A falling blend shifts the negative difference down, as C's >> does.
+    let falling: Vec<u8> = numbered().into_iter().rev().collect();
+    let map = bsp(&MapSpec::default(), &falling);
+    // Samples 70 and 60 (from 140 down): ((60-70)*8 >> 4) + 70 = 65; row below 20 and 10:
+    // 15; ((15-65)*4 >> 4) + 65 = 52 (-200 >> 4 = -13).
+    assert_eq!(color(&map, [40.0, 20.0, 10.0]), [52.0; 3]);
+}
+
+// spec REND-13.20: each style's samples are scaled by its value over 256 into an int, a
+// style's next lightmap a whole face on, and the level is the channels' sum times a third
+#[test]
+fn the_color_scales_each_style() {
+    let lighting = samples(&[10, 21]);
+    let spec = MapSpec {
+        styles: [0, 1, 255, 255],
+        ..MapSpec::default()
+    };
+    let map = bsp(&spec, &lighting);
+    let half = |style: u8| if style == 1 { 128 } else { UNSET_STYLE_SCALE };
+    // 10 + int(10 + 21 * 0.5) = 20: the int keeps no half.
+    let lit = LightColor::at(&map, None, &half, [8.0, 8.0, 1.0]);
+    assert_eq!(lit.rgb(), [20.0; 3]);
+    assert_eq!(lit.level(), 20);
+    assert_eq!(LightColor::new([1.0, 1.0, 0.5]).level(), 0);
+    assert_eq!(LightColor::new([1.0, 1.0, 1.5]).level(), 1);
+}
+
+// spec REND-13.20: a lit face with no samples is passed over, and a face more than 8 past it
+// ends the walk unlit; a tiled face is passed over
+#[test]
+fn a_face_with_no_samples_bounds_the_search() {
+    let lighting = tree_lighting();
+    let mut map = tree(&lighting);
+    // Node 1's faces at z = 8: face 0 has no samples, so face 1 is the hit, s = 16, t = 16.
+    map.faces[0].lightofs = -1;
+    assert_eq!(color(&map, [6.0, 12.0, 10.0]), [110.0; 3]);
+    // Node 1 holds only the unlit face, 2 below the start; node 2 holds face 1. A face's
+    // distance is measured to its own plane.
+    map.nodes[1].numfaces = 1;
+    map.nodes[2].firstface = 1;
+    map.faces[0].planenum = 1;
+    map.faces[1].planenum = 2;
+    // At z = -8, 18 below: past the unlit face's 2 and 8, a hit with no light.
+    assert_eq!(color(&map, [6.0, 12.0, 10.0]), [0.0; 3]);
+    // At z = 1, 9 below, within 10: lit, s = 9, t = 16: samples 109 and 110 at frac 9.
+    map.planes[2].dist = 1.0;
+    assert_eq!(color(&map, [6.0, 12.0, 10.0]), [109.0; 3]);
+    let tiled = MapSpec {
+        flags: SURF_DRAWTILED,
+        ..MapSpec::default()
+    };
+    let samples = samples(&[64]);
+    assert_eq!(color(&bsp(&tiled, &samples), [8.0, 8.0, 1.0]), [0.0; 3]);
+}
+
+// spec REND-13.21: a model's light point is at its origin, or when that is black at half its
+// highest vertex above it
+#[test]
+fn a_black_model_looks_again_from_above() {
+    let lighting = samples(&[64]);
+    let map = bsp(&MapSpec::default(), &lighting);
+    let at =
+        |z: f32, top: f32| LightColor::for_model((&map, None), UNSET, [8.0, 8.0, z], top).rgb();
+    assert_eq!(at(1.0, 40.0), [64.0; 3]);
+    // Below the face: black, then from 20 above, z = 10, lit.
+    assert_eq!(at(-10.0, 40.0), [64.0; 3]);
+    assert_eq!(at(-10.0, 10.0), [0.0; 3]);
+}
+
+// spec REND-13.20: with a .lit the samples are its triples at lightofs * 3, each channel
+// blended on its own
+#[test]
+fn the_color_reads_the_lit_file() {
+    let lighting = numbered();
+    let map = bsp(&MapSpec::default(), &lighting);
+    let rgb: Vec<u8> = numbered().into_iter().flat_map(|v| [v, v >> 1, 7]).collect();
+    let lit = Lit { rgb: &rgb };
+    let at = |point| LightColor::at(&map, Some(lit), UNSET, point).rgb();
+    assert_eq!(at([32.0, 16.0, 10.0]), [70.0, 35.0, 7.0]);
+    // Between samples 70, 80, 120 and 130 as the_color_blends_the_four_nearest_samples, the
+    // greens 35, 40, 60, 65: ((40-35)*8 >> 4) + 35 = 37, ((65-60)*8 >> 4) + 60 = 62,
+    // ((62-37)*4 >> 4) + 37 = 43.
+    assert_eq!(at([40.0, 20.0, 10.0]), [87.0, 43.0, 7.0]);
+    let short = Lit { rgb: &rgb[..3] };
+    assert_eq!(
+        LightColor::at(&map, Some(short), UNSET, [32.0, 16.0, 10.0]).rgb(),
+        [0.0; 3],
+        "past the samples is 0"
+    );
 }

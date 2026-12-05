@@ -23,7 +23,7 @@ fn each_look_has_its_gamma() {
     assert_eq!(Look::GlQuake.gamma(), GAMMA);
 }
 
-// spec REND-13.5: overbright shifts by 8 and doubles the light; GLQuake shifts by 7
+// spec REND-13.19: overbright shifts by 8 and doubles the light; GLQuake shifts by 7
 // spec REND-13.4, REND-13.16: QuakeSpasm filters between mip levels and lights fullbrights
 #[test]
 fn each_look_ships_its_surfaces() {

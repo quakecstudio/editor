@@ -9,18 +9,20 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_draw.c, Draw_TextureMode_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_texmgr.c, TexMgr_TextureMode_f, TexMgr_Anisotropy_f, TexMgr_SetFilterModes
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_rmisc.c, GL_Overbright_f, GL_Fullbrights_f
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, R_DrawAliasModel
 
 //! How the surfaces are textured and lit, as the settings choose (REND-13.15 to REND-13.18):
-//! `gl_fullbrights`, `gl_overbright`, `gl_texturemode` and `gl_texture_anisotropy`.
+//! `gl_fullbrights`, `gl_overbright`, `gl_overbright_models`, `gl_texturemode` and
+//! `gl_texture_anisotropy`.
 
 use crate::look::Look;
 use egui_wgpu::wgpu;
 
-/// `R_BuildLightMap`'s shift: 8 with `gl_overbright`, 7 without and in GLQuake (REND-13.5,
+/// `R_BuildLightMap`'s shift: 8 with `gl_overbright`, 7 without and in GLQuake (REND-13.19,
 /// REND-5.4).
 const OVERBRIGHT_SHIFT: u32 = 8;
 const PLAIN_SHIFT: u32 = 7;
-/// "`if (UseOverbright) result.rgb *= 2.0;`" (REND-13.5).
+/// "`if (UseOverbright) result.rgb *= 2.0;`" (REND-13.19).
 const OVERBRIGHT_SCALE: f32 = 2.0;
 /// `gl_texturemode`'s registered text, QuakeSpasm's "`gl_texturemode.string =
 /// glmodes[glmode_idx].name;`" with "`glmode_idx = NUM_GLMODES - 1; /* trilinear */`"
@@ -31,6 +33,7 @@ pub const TEXTURE_MODE: &str = "gl_texturemode";
 pub const ANISOTROPY: &str = "gl_texture_anisotropy";
 const FULLBRIGHTS: &str = "gl_fullbrights";
 const OVERBRIGHT: &str = "gl_overbright";
+const OVERBRIGHT_MODELS: &str = "gl_overbright_models";
 /// `atoi`'s base.
 const DECIMAL: i64 = 10;
 /// `gl_max_anisotropy`: the most wgpu takes, "`desc.anisotropy_clamp.min(16)`", and 1 on a
@@ -51,7 +54,7 @@ pub enum Fullbrights {
     Lit,
 }
 
-/// How bright light may make a texture, `gl_overbright` (REND-13.5, REND-13.15).
+/// How bright light may make a texture, `gl_overbright` (REND-13.19, REND-13.15).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overbright {
     /// "1": the lightmap shifted by 8 and doubled, up to twice the texture's colour.
@@ -62,7 +65,7 @@ pub enum Overbright {
 }
 
 impl Overbright {
-    /// How far `R_BuildLightMap` shifts a texel's sum (REND-13.5, REND-5.4).
+    /// How far `R_BuildLightMap` shifts a texel's sum (REND-13.19, REND-5.4).
     pub(crate) const fn light_shift(self) -> u32 {
         match self {
             Self::Doubled => OVERBRIGHT_SHIFT,
@@ -70,7 +73,8 @@ impl Overbright {
         }
     }
 
-    /// What the world's shader multiplies a lightmap texel by (REND-13.5).
+    /// What the world's shader multiplies a lightmap texel by (REND-13.19), and the alias
+    /// shader its lit skin (REND-13.21).
     pub(crate) const fn light_scale(self) -> f32 {
         match self {
             Self::Doubled => OVERBRIGHT_SCALE,
@@ -276,6 +280,8 @@ pub struct Surfaces {
     pub fullbrights: Fullbrights,
     /// `gl_overbright`.
     pub overbright: Overbright,
+    /// `gl_overbright_models` (REND-13.21).
+    pub models: Overbright,
     /// `gl_texturemode`.
     pub mode: TextureMode,
     /// `gl_texture_anisotropy`.
@@ -284,20 +290,23 @@ pub struct Surfaces {
 
 impl Look {
     /// The surfaces as the look ships them: QuakeSpasm's `gl_fullbrights` "1",
-    /// `gl_overbright` "1", trilinear filtering and `gl_texture_anisotropy` "1"; GLQuake's
-    /// none of them and `GL_LINEAR_MIPMAP_NEAREST` (REND-13.1, REND-3.3).
+    /// `gl_overbright` "1", `gl_overbright_models` "1", trilinear filtering and
+    /// `gl_texture_anisotropy` "1"; GLQuake's none of them and `GL_LINEAR_MIPMAP_NEAREST`
+    /// (REND-13.1, REND-3.3, REND-13.21).
     #[must_use]
     pub const fn surfaces(self) -> Surfaces {
         match self {
             Self::QuakeSpasm => Surfaces {
                 fullbrights: Fullbrights::Glow,
                 overbright: Overbright::Doubled,
+                models: Overbright::Doubled,
                 mode: TextureMode::LinearMipmapLinear,
                 anisotropy: Anisotropy(1),
             },
             Self::GlQuake => Surfaces {
                 fullbrights: Fullbrights::Lit,
                 overbright: Overbright::Plain,
+                models: Overbright::Plain,
                 mode: TextureMode::LinearMipmapNearest,
                 anisotropy: Anisotropy(1),
             },
@@ -340,8 +349,8 @@ impl SurfaceSettings {
 
     /// The surfaces the settings give in `look`, `text` the setting `gl_texturemode`'s and
     /// `value` each setting's by name, and what the host must print and set (REND-13.15 to
-    /// REND-13.17). GLQuake's look has no `gl_fullbrights`, `gl_overbright` nor
-    /// `gl_texture_anisotropy`.
+    /// REND-13.17, REND-13.21). GLQuake's look has no `gl_fullbrights`, `gl_overbright`,
+    /// `gl_overbright_models` nor `gl_texture_anisotropy`.
     pub fn read(
         &mut self,
         look: Look,
@@ -375,6 +384,9 @@ impl SurfaceSettings {
             }
             if !on(OVERBRIGHT) {
                 surfaces.overbright = Overbright::Plain;
+            }
+            if !on(OVERBRIGHT_MODELS) {
+                surfaces.models = Overbright::Plain;
             }
             match Anisotropy::change(value(ANISOTROPY).unwrap_or(1.0)) {
                 AnisotropyChange::Take(anisotropy) => surfaces.anisotropy = anisotropy,

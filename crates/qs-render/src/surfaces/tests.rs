@@ -125,6 +125,26 @@ fn the_settings_choose_the_fullbrights_and_overbright() {
     assert_eq!(surfaces, Surfaces::default());
 }
 
+// spec REND-13.21: gl_overbright_models is a setting in QuakeSpasm's look, 1 as it ships;
+// GLQuake's look has none and does not double a model
+#[test]
+fn the_overbright_models_setting_is_read() {
+    let mut read = SurfaceSettings::new(Look::QuakeSpasm);
+    let text = Some(TEXTURE_MODE_DEFAULT);
+    let (surfaces, _) = read.read(Look::QuakeSpasm, text, settings(&[]));
+    assert_eq!(surfaces.models, Overbright::Doubled);
+    let off = settings(&[("gl_overbright_models", 0.0)]);
+    let (surfaces, _) = read.read(Look::QuakeSpasm, text, &off);
+    assert_eq!(
+        (surfaces.models, surfaces.overbright),
+        (Overbright::Plain, Overbright::Doubled)
+    );
+    let mut glquake = SurfaceSettings::new(Look::GlQuake);
+    let on = settings(&[("gl_overbright_models", 1.0)]);
+    let (surfaces, _) = glquake.read(Look::GlQuake, text, on);
+    assert_eq!(surfaces.models, Overbright::Plain);
+}
+
 // spec REND-13.16: a change is acted on once: a rename writes the setting, which is then
 // taken; a refusal prints once and writes the mode in use back; GLQuake's look takes the
 // shipped text as its own GL_LINEAR_MIPMAP_NEAREST until it changes

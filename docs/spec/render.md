@@ -195,7 +195,7 @@ turbulent surfaces ripple, and the sky's two layers scroll.
   `TEX_SPECIAL` on the first face of a texture's chain. The preview host does the same by
   default, under ADR-0026: in a map whose world has a liquid face not drawn tiled with
   samples, every liquid face of every model not drawn tiled is drawn with REND-2.2's warp times
-  its lightmap, as a lit face is (REND-1.7, REND-13.5), with no fullbright glow and with
+  its lightmap, as a lit face is (REND-1.7, REND-13.19), with no fullbright glow and with
   REND-9.1's alpha; it asks for each face's own flags rather than its chain's first. With the
   option `--nolitwater`, QuakeSpasm's `r_litwater 0`, every liquid is drawn at its texture's
   colour, as GLQuake draws it (REND-1.6), its lightmap still made. id's qbsp gives every `*`
@@ -219,7 +219,7 @@ turbulent surfaces ripple, and the sky's two layers scroll.
   `TEX_SPECIAL` on the first face of a texture's chain. The preview host does the same by
   default, under ADR-0026: in a map whose world has a liquid face not drawn tiled with
   samples, every liquid face of every model not drawn tiled is drawn with REND-2.2's warp times
-  its lightmap, as a lit face is (REND-1.7, REND-13.5), with no fullbright glow and with
+  its lightmap, as a lit face is (REND-1.7, REND-13.19), with no fullbright glow and with
   REND-9.1's alpha; it asks for each face's own flags rather than its chain's first. With the
   setting `r_litwater 0` (CON-7.6), read each frame as QuakeSpasm reads it as it draws, every
   liquid is drawn at its texture's colour, as GLQuake draws it (REND-1.6), its lightmap still
@@ -741,7 +741,7 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
   A vertex's normal is `MD5_ComputeNormals`': the sum of `cross(v1 - v0, v2 - v0)` normalised
   over its triangles, normalised, a zero vector left zero. The triangles are wound as an
   `.mdl`'s are, which the alias pipeline's culling draws (REND-1.10), and for that winding the
-  cross product points into the model, so every vertex took the facing-away shade of REND-12.5
+  cross product points into the model, so every vertex took the facing-away shade of REND-12.6
   and a rerelease view model drew nearly black; the preview host takes `cross(v2 - v0, v1 -
   v0)`, the outward normal, so an MD5 model lights as its `.mdl` does, and makes it for every
   frame.
@@ -761,7 +761,10 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
   `Image_LoadImage` returns its loader's result: one that does not read gives no image. The
   preview host reads no `.dds`, and draws a mesh with no skin white; the `_luma`, `_glow`,
   `_pants` and `_shirt` images are not read, so an MD5 player wears no colours (REND-4.13).
-- **REND-12.5** QuakeSpasm's GLSL alias shader shades a vertex by its normal:
+- **REND-12.5** **Withdrawn** 2026-12-04: it lit an MD5 vertex by REND-4.7's `shadelight` in
+  both looks, where QuakeSpasm's look lights it as REND-13.21 says; replaced by REND-12.6.
+
+  It read: QuakeSpasm's GLSL alias shader shades a vertex by its normal:
   `r_avertexnormal_dot` is `1.0 + dot * (13.0 / 44.0)` when `dot(vertexnormal, ShadeVector)` is
   below 0 ("this reproduces anorm_dots within as reasonable a degree of tolerance") and `1.0 +
   dot` otherwise, the two poses' mixed by the blend and times the light. `ShadeVector` is
@@ -769,6 +772,14 @@ alias pipeline, with QuakeSpasm's shader formula for a vertex normal.
   `quantizedangle = ((int)(e->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)`
   (`R_DrawAliasModel`). The preview host shades an MD5 vertex so, times REND-4.7's `shadelight`,
   clamped to 0 to 1.
+- **REND-12.6** QuakeSpasm's GLSL alias shader shades a vertex by its normal:
+  `r_avertexnormal_dot` is `1.0 + dot * (13.0 / 44.0)` when `dot(vertexnormal, ShadeVector)` is
+  below 0 ("this reproduces anorm_dots within as reasonable a degree of tolerance") and `1.0 +
+  dot` otherwise, the two poses' mixed by the blend and times the light. `ShadeVector` is
+  `(cos(-a), sin(-a), 1)` normalised, `a = (quantizedangle / 16.0) * 2.0 * 3.14159` and
+  `quantizedangle = ((int)(e->angles[1] * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)`
+  (`R_DrawAliasModel`). The preview host shades an MD5 vertex so, times REND-4.7's `shadelight`
+  in GLQuake's look and REND-13.21's colour in QuakeSpasm's, each clamped to 0 to 1.
 
 ### Constants
 
@@ -824,7 +835,11 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   regular texture is split, not the sky or a liquid. An alias model's skin is split and added
   the same way (`Quake/r_alias.c`, `FullbrightTex`). Here a texture with a palette of its own
   (MAP-24) and a player's translated skin (REND-4.13) have no glow, our choice.
-- **REND-13.5** With `gl_overbright` "1" (`Quake/gl_rmain.c`), `R_BuildLightMap` shifts each
+- **REND-13.5** **Withdrawn** 2026-12-04: it lit alias models as REND-4.7 says in both looks,
+  where QuakeSpasm's `R_SetupAliasLighting` lights them otherwise; replaced by REND-13.19 to
+  REND-13.21.
+
+  It read: With `gl_overbright` "1" (`Quake/gl_rmain.c`), `R_BuildLightMap` shifts each
   texel's unsigned sum by 8, not 7, and caps it at 255 (`Quake/r_brush.c`: "`if (overbright) { r
   = *bl++ >> 8; ...`", "`*dest++ = (r > 255)? 255 : r;`"), grey light and coloured alike, and
   the world's shader doubles it: "`if (UseOverbright) result.rgb *= 2.0;`" (`Quake/r_world.c`),
@@ -949,7 +964,7 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   texture and a skin are drawn whole, their fullbright texels lit (REND-13.4). A change to
   `gl_overbright` makes every lightmap again (`GL_Overbright_f`: "`R_RebuildAllLightmaps
   ();`"): at 0 `R_BuildLightMap` shifts each sum by 7, "`r = *bl++ >> 7;`", and the shader
-  does not double it (REND-13.5). Here the mesh keeps each texture whole and split, so a change
+  does not double it (REND-13.19). Here the mesh keeps each texture whole and split, so a change
   rebuilds the renderer from the one or the other, and the lightmap is made again for the
   styles last applied, the dynamic lights marked again the next frame. A level loaded later is
   lit as the settings stand.
@@ -996,6 +1011,55 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   choice. Fixed: QuakeSpasm's `conchars` "`TEXPREF_NEAREST`", its particles and lightmaps
   "`TEXPREF_LINEAR`"; GLQuake's sky layers and lightmaps `GL_LINEAR` (REND-3.3) and its
   particles linear.
+- **REND-13.19** With `gl_overbright` "1" (`Quake/gl_rmain.c`), `R_BuildLightMap` shifts
+  each texel's unsigned sum by 8, not 7, and caps it at 255 (`Quake/r_brush.c`: "`if
+  (overbright) { r = *bl++ >> 8; ...`", "`*dest++ = (r > 255)? 255 : r;`"), grey light and
+  coloured alike, and the world's shader doubles it: "`if (UseOverbright) result.rgb *= 2.0;`"
+  (`Quake/r_world.c`), so light can reach twice a texture's colour, before the fullbrights and
+  the clamp (REND-13.4). A map with no light data is 255 either way.
+- **REND-13.20** In QuakeSpasm's look an alias model's light point is QuakeSpasm's
+  `R_LightPoint` (`Quake/gl_rlight.c`), coloured: 255 in each channel in a map with no light
+  data; else `lightcolor` starts at 0 and the line from `p` goes "`float maxdist = 8192.f;
+  //johnfitz -- was 2048`" down, walked as REND-4.10 says, the front side's hit ending the walk.
+  At a node's faces, after the extents test of REND-4.10 with `s` and `t` from "`(int) ((double)
+  DoublePrecisionDotProduct (mid, surf->texinfo->vecs[0]) + surf->texinfo->vecs[0][3])`", the
+  face's distance along the ray is `dist = sfront / (sfront - sback) * VectorLength(raydelta)`,
+  `sfront` and `sback` the face plane's distances of the ray's start `rayorg` and the walk's
+  `end`. A face with no samples ("`if (!surf->samples)`") sets "`*maxdist = q_min(*maxdist,
+  dist)`" after "`dist += nearby;`", `nearby` 8, and the next face is tried. A face with samples
+  ends the walk as a hit, and adds its light only "`if (dist < *maxdist)`": for each style the
+  four samples at `(ds>>4, dt>>4)`, one to the right and the row below, each times "`scale =
+  (float) d_lightstylevalue[surf->styles[maps]] * 1.0 / 256.0;`" added to an `int` per
+  channel ("`r00 += (float) lightmap[0] * scale;`"), the next style's samples a whole lightmap
+  on; then each channel gets "`(float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00)
+  * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)))`" with `dsfrac
+  = ds & 15` and `dtfrac = dt & 15`. The samples are a `.lit`'s triples when the map has
+  one (REND-6.1), else a one-byte sample is the same in the three channels
+  (`Mod_LoadLighting` spreads it). It returns "`((lightcolor[0] + lightcolor[1] +
+  lightcolor[2]) * (1.0f / 3.0f))`" as an `int`. A sample read past the face is the lump's
+  next byte, and past the lump 0, where QuakeSpasm reads what follows its buffer; at the
+  face's last sample row or column `dsfrac` or `dtfrac` is 0, so it is weighted 0.
+- **REND-13.21** In QuakeSpasm's look `R_SetupAliasLighting` (`Quake/r_alias.c`) lights an alias
+  model and an MD5 model in place of REND-4.7 and REND-4.11: REND-13.20's point at the
+  origin, and "`if the initial trace is completely black, try again from above`", at `origin[2]
+  + maxs[2] * 0.5f`, `maxs[2]` `Mod_CalcAliasBounds`' highest vertex of every pose (an MD5
+  model's of every frame, our choice); then every live dynamic light's `add = radius -
+  VectorLength(dist)` when above 0 to each channel, `VectorMA` of its colour, white; then the
+  view model's "`add = 72.0f - (lightcolor[0] + lightcolor[1] + lightcolor[2])`" and a
+  player's `24.0f - ...`, each a third to every channel when above 0; with
+  `gl_overbright_models` "1" (`Quake/gl_rmain.c`) "`add = 288.0f / (...)`" scales the colour
+  when below 1; with `gl_fullbrights` and not `gl_overbright_models` a `MOD_FBRIGHTHACK` model
+  (`Mod_SetExtraFlags`: `progs/flame2.mdl`, `progs/flame.mdl` and `progs/boss.mdl`) is 256 in
+  each channel; and "`VectorScale (lightcolor, 1.0f / 200.0f, lightcolor)`". There are no
+  caps of 128 and 192. The shader lights a vertex "`LightColor * vec4(vec3(mix(dot1, dot2,
+  Blend)), 1.0)`", the dots REND-12.6's `r_avertexnormal_dot` of each pose's normal; an
+  `.mdl`'s normal is stored "`127 * r_avertexnormals[...]`" in a `signed char`
+  (`GLMesh_LoadVertexBuffer`), truncated, and read normalised, over 127. The colour is clamped
+  to 0 to 1 as a vertex colour, the skin multiplied by it, and with `gl_overbright_models`
+  "`result.rgb *= 2.0;`" before the fullbright glow (REND-13.4) and the clamp; the preview
+  host doubles the clamped colour at the vertex, the same after the interpolation, which is
+  linear. `gl_overbright_models` is a setting in QuakeSpasm's look, read each frame; GLQuake's
+  look has none.
 
 ## REND-14 Entity alpha and scale
 

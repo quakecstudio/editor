@@ -19,15 +19,17 @@
 
 use std::sync::Arc;
 
-use qs_bsp::{Bsp, Submodel};
+use qs_bsp::{Bsp, Lit, Submodel};
 use qs_client::{
     Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
-    HudItem, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize,
-    Wearing,
+    HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic,
+    ViewSize, Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
-use crate::alias::{AliasEntity, AliasError, AliasKind, AliasModel, Shading, entity_light};
+use crate::alias::{
+    AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, Shading, entity_light,
+};
 use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
@@ -696,7 +698,25 @@ impl Play {
             *world = Some(ModelPlacement::WORLD);
         }
         let mut player_skins = Vec::new();
-        let light = |origin| qs_client::light_point(bsp, &|style| styles.scale(style), origin);
+        let scale = |style| styles.scale(style);
+        let (look, surfaces) = (self.look, mesh.surfaces);
+        let mesh_lit = mesh.lit.as_deref();
+        // The light an alias or MD5 model is drawn in at `origin`: GLQuake's (REND-4.10,
+        // REND-4.11) or QuakeSpasm's (REND-13.20, REND-13.21).
+        let light = |drawn: &Model, origin: [f32; 3], kind| match look {
+            Look::GlQuake => AliasLight::Ambient(entity_light(
+                qs_client::light_point(bsp, &scale, origin),
+                kind,
+                origin,
+                &scene.lights,
+            )),
+            Look::QuakeSpasm => {
+                let (top, shading) = drawn.lit_as();
+                let lit = mesh_lit.map(|rgb| Lit { rgb });
+                let color = LightColor::for_model((bsp, lit), &scale, origin, top);
+                shading.color(color, kind, origin, &scene.lights, surfaces)
+            }
+        };
         // R_DrawEntitiesOnList: the alias and brush models, then the sprites.
         for entity in scene.entities.iter().chain(&scene.statics) {
             match self.models.get(entity.model.get()) {
@@ -712,14 +732,12 @@ impl Play {
                     } else {
                         AliasKind::Other
                     };
-                    let lit =
-                        entity_light(light(entity.origin), kind, entity.origin, &scene.lights);
                     let alias = AliasEntity {
                         origin: entity.origin,
                         angles: entity.angles,
                         frame: index_of(entity.frame),
                         skin: index_of(entity.skin),
-                        light: lit,
+                        light: light(drawn, entity.origin, kind),
                         blend: entity.poses,
                         kind,
                         alpha,
@@ -807,18 +825,12 @@ impl Play {
         if let Some(drawn @ (Model::Alias(..) | Model::Md5(..))) =
             self.models.get(refdef.weapon.model.get())
         {
-            let lit = entity_light(
-                light(refdef.weapon.origin),
-                AliasKind::ViewModel,
-                refdef.weapon.origin,
-                &scene.lights,
-            );
             let alias = AliasEntity {
                 origin: refdef.weapon.origin,
                 angles: refdef.weapon.angles,
                 frame: index_of(refdef.weapon.frame),
                 skin: 0,
-                light: lit,
+                light: light(drawn, refdef.weapon.origin, AliasKind::ViewModel),
                 blend: scene.weapon_poses,
                 kind: AliasKind::ViewModel,
                 alpha: scene.weapon_alpha.decode(),
@@ -1653,6 +1665,18 @@ impl Play {
 }
 
 impl Model {
+    /// An alias or an MD5 model's `maxs[2]` and shading, which QuakeSpasm lights it by
+    /// (REND-13.21); another is never lit.
+    fn lit_as(&self) -> (f32, Shading) {
+        match self {
+            Self::Alias(model, _) => (model.top(), model.shading()),
+            Self::Md5(model, _) => (model.top(), model.shading()),
+            Self::Sprite(..) | Self::Submodel(_) | Self::External | Self::None => {
+                (0.0, Shading::Lit)
+            }
+        }
+    }
+
     /// An alias or an MD5 model's triangles for `entity` into `out`, a run for each skin
     /// (REND-4, REND-13); nothing for another model.
     fn draw_alias(&self, entity: &AliasEntity, time: f32, out: &mut ModelFrame) {

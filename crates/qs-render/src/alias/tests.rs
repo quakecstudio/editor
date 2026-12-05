@@ -3,18 +3,21 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test code: a failed unwrap or index is a failed test"
+    clippy::unreachable,
+    reason = "test code: a failed unwrap, index or match is a failed test"
 )]
 
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_MAGIC, MDL_VERSION};
 
-use qs_client::{DynamicLight, PoseBlend};
+use qs_client::{DynamicLight, LightColor, PoseBlend};
 
 use super::{
-    AliasEntity, AliasKind, AliasModel, AliasVertex, Shading, entity_light, flood_fill_skin,
-    rotate_for_entity, shade_dots,
+    AliasEntity, AliasKind, AliasLight, AliasModel, AliasVertex, Shading, entity_light,
+    flood_fill_skin, rotate_for_entity, shade_dots,
 };
+use crate::look::Look;
 use crate::mesh::Palette;
+use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 
 /// A skin entry of a test model: one skin, or a group of them.
 pub(crate) enum SkinSpec {
@@ -403,7 +406,7 @@ fn shade_light_caps_as_r_draw_alias_model() {
         draw(
             m,
             &AliasEntity {
-                light: 0.0,
+                light: AliasLight::Ambient(0.0),
                 ..entity()
             },
             0.0,
@@ -411,8 +414,8 @@ fn shade_light_caps_as_r_draw_alias_model() {
         .0[0]
             .shade
     };
-    assert_eq!(shade(&torch), 1.0);
-    assert_eq!(shade(&plain), 0.0);
+    assert_eq!(shade(&torch), [1.0; 3]);
+    assert_eq!(shade(&plain), [0.0; 3]);
 }
 
 // spec REND-4.8: the row is (int)(yaw * 16/360) & 15, the shade the entry times shadelight,
@@ -429,16 +432,16 @@ fn shade_dots_follow_the_yaw_and_clamp() {
     let shade = draw(
         &model,
         &AliasEntity {
-            light: 50.0,
+            light: AliasLight::Ambient(50.0),
             ..entity()
         },
         0.0,
     )
     .0[0]
         .shade;
-    assert_eq!(shade, 1.23 * 0.25);
+    assert_eq!(shade, [1.23 * 0.25; 3]);
     let bright = read(&MdlSpec::default(), "progs/flame.mdl");
-    assert_eq!(draw(&bright, &entity(), 0.0).0[0].shade, 1.0);
+    assert_eq!(draw(&bright, &entity(), 0.0).0[0].shade, [1.0; 3]);
 }
 
 // spec REND-4.12: two poses blend by the lerp fraction, positions and shade dots alike;
@@ -455,7 +458,7 @@ fn poses_blend_by_the_fraction() {
     );
     let blended = |previous, current, blend| {
         let e = AliasEntity {
-            light: 50.0,
+            light: AliasLight::Ambient(50.0),
             blend: Some(PoseBlend {
                 previous,
                 current,
@@ -467,17 +470,17 @@ fn poses_blend_by_the_fraction() {
         (vertex.position, vertex.shade)
     };
     // Scale 2 and origin (10, 20, 30): (1, 2, 3) is (12, 24, 36) and (3, 6, 9) is (16, 32, 48).
-    assert_eq!(blended(0, 1, 0.0), ([12.0, 24.0, 36.0], 1.23 * 0.25));
-    assert_eq!(blended(0, 1, 1.0), ([16.0, 32.0, 48.0], 1.30 * 0.25));
+    assert_eq!(blended(0, 1, 0.0), ([12.0, 24.0, 36.0], [1.23 * 0.25; 3]));
+    assert_eq!(blended(0, 1, 1.0), ([16.0, 32.0, 48.0], [1.30 * 0.25; 3]));
     let (position, shade) = blended(0, 1, 0.5);
     assert_eq!(position, [14.0, 28.0, 42.0]);
     assert!(
-        (shade - (1.23 * 0.5 + 1.30 * 0.5) * 0.25).abs() < 1e-6,
-        "{shade}"
+        (shade[0] - (1.23 * 0.5 + 1.30 * 0.5) * 0.25).abs() < 1e-6,
+        "{shade:?}"
     );
-    assert_eq!(blended(1, 1, 0.5), ([16.0, 32.0, 48.0], 1.30 * 0.25));
+    assert_eq!(blended(1, 1, 0.5), ([16.0, 32.0, 48.0], [1.30 * 0.25; 3]));
     // A pose the model does not have draws the other.
-    assert_eq!(blended(0, 9, 0.5), ([12.0, 24.0, 36.0], 1.23 * 0.25));
+    assert_eq!(blended(0, 9, 0.5), ([12.0, 24.0, 36.0], [1.23 * 0.25; 3]));
     // No blend: the frame at the time, as GLQuake draws it (REND-4.4).
     let e = AliasEntity {
         frame: 1,
@@ -669,4 +672,147 @@ fn a_player_texture_reads_a_skin_at_its_mip() {
                 .is_none()
         );
     }
+}
+
+/// QuakeSpasm's colour for `rgb` on a model shaded `shading`, drawn for `kind`, with `lights`
+/// and `surfaces`, times 200 to the nearest whole.
+fn colored(
+    shading: Shading,
+    rgb: [f32; 3],
+    kind: AliasKind,
+    lights: &[DynamicLight],
+    surfaces: Surfaces,
+) -> ([f32; 3], Overbright) {
+    let light = shading.color(LightColor::new(rgb), kind, [0.0; 3], lights, surfaces);
+    let AliasLight::Color { rgb, overbright } = light else {
+        unreachable!("QuakeSpasm's light is a colour: {light:?}");
+    };
+    (rgb.map(|c| (c / (1.0 / 200.0)).round()), overbright)
+}
+
+// spec REND-13.21: the dynamic lights add to every channel, then the view model's floor of 72
+// and a player's of 24 over the channels' sum, a third to each, with no caps of 128 and 192,
+// and the colour is over 200
+#[test]
+fn quakespasm_floors_the_sum_after_the_lights() {
+    let qs = Look::QuakeSpasm.surfaces();
+    let lit = |rgb, kind, lights: &[DynamicLight]| colored(Shading::Lit, rgb, kind, lights, qs).0;
+    assert_eq!(
+        lit([10.0, 20.0, 30.0], AliasKind::Other, &[]),
+        [10.0, 20.0, 30.0]
+    );
+    assert_eq!(lit([6.0; 3], AliasKind::ViewModel, &[]), [24.0; 3]);
+    assert_eq!(
+        lit([30.0, 30.0, 12.0], AliasKind::ViewModel, &[]),
+        [30.0, 30.0, 12.0]
+    );
+    assert_eq!(lit([0.0; 3], AliasKind::Player, &[]), [8.0; 3]);
+    assert_eq!(
+        lit([0.0, 0.0, 30.0], AliasKind::Player, &[]),
+        [0.0, 0.0, 30.0]
+    );
+    assert_eq!(lit([0.0; 3], AliasKind::Other, &[]), [0.0; 3]);
+    let light = |origin, radius| DynamicLight {
+        origin,
+        radius,
+        minlight: 0.0,
+    };
+    // 100 - 40 to each channel, then the view model's sum of 180 is above 72.
+    let near = [
+        light([0.0, 0.0, 40.0], 100.0),
+        light([0.0, 0.0, 200.0], 100.0),
+    ];
+    assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &near), [60.0; 3]);
+    // A light 10 short of the model adds nothing, and the floor follows.
+    let far = [light([0.0, 0.0, 110.0], 100.0)];
+    assert_eq!(lit([0.0; 3], AliasKind::ViewModel, &far), [24.0; 3]);
+    // Far above GLQuake's caps of 128 and 192, under the sum of 288.
+    assert_eq!(
+        lit([95.0, 96.0, 97.0], AliasKind::Other, &[]),
+        [95.0, 96.0, 97.0]
+    );
+    let raw = Shading::Lit.color(
+        LightColor::new([200.0; 3]),
+        AliasKind::Other,
+        [0.0; 3],
+        &[],
+        qs,
+    );
+    assert_eq!(
+        raw,
+        AliasLight::Color {
+            rgb: [200.0 * 0.48 * (1.0 / 200.0); 3],
+            overbright: Overbright::Doubled
+        }
+    );
+}
+
+// spec REND-13.21: with gl_overbright_models a sum above 288 is scaled down to it; with
+// gl_fullbrights and not gl_overbright_models the torches and the boss are 256
+#[test]
+fn quakespasm_overbright_clamps_and_the_fullbright_hack() {
+    let qs = Look::QuakeSpasm.surfaces();
+    let plain = Surfaces {
+        models: Overbright::Plain,
+        ..qs
+    };
+    let unlit = Surfaces {
+        fullbrights: Fullbrights::Lit,
+        ..plain
+    };
+    let at = |shading, rgb, surfaces| colored(shading, rgb, AliasKind::Other, &[], surfaces);
+    assert_eq!(
+        at(Shading::Lit, [200.0; 3], qs),
+        ([96.0; 3], Overbright::Doubled)
+    );
+    assert_eq!(at(Shading::Lit, [96.0; 3], qs).0, [96.0; 3]);
+    assert_eq!(
+        at(Shading::Lit, [200.0; 3], plain),
+        ([200.0; 3], Overbright::Plain)
+    );
+    assert_eq!(at(Shading::Torch, [10.0; 3], plain).0, [256.0; 3]);
+    assert_eq!(at(Shading::Boss, [10.0; 3], plain).0, [256.0; 3]);
+    assert_eq!(at(Shading::Lit, [10.0; 3], plain).0, [10.0; 3]);
+    assert_eq!(at(Shading::Torch, [10.0; 3], qs).0, [10.0; 3]);
+    assert_eq!(at(Shading::Torch, [10.0; 3], unlit).0, [10.0; 3]);
+    assert_eq!(Shading::of("progs/boss.mdl"), Shading::Boss);
+    assert_eq!(Shading::Boss.light(300.0), Shading::Lit.light(300.0));
+}
+
+// spec REND-13.21: QuakeSpasm shades an .mdl vertex by its normal stored as a signed char of
+// 127 times it, times the colour, clamped, then doubled by gl_overbright_models; the model's
+// top is its highest vertex
+#[test]
+fn quakespasm_shades_by_the_stored_normal() {
+    let model = read(
+        &MdlSpec {
+            frames: vec![FrameSpec::Single([1, 2, 3]), FrameSpec::Single([3, 6, 1])],
+            ..MdlSpec::default()
+        },
+        "progs/x.mdl",
+    );
+    // Scale 2 and origin (10, 20, 30): z 36 and 32.
+    assert_eq!(model.top(), 36.0);
+    // Normal 0 is (-0.525731, 0, 0.850651): -66 and 108 over 127; yaw 0's light is
+    // (1, 0, 1) normalised.
+    let s = core::f32::consts::FRAC_1_SQRT_2;
+    let dot = 1.0 + (-66.0 / 127.0) * s + (108.0 / 127.0) * s;
+    let shade = |rgb: [f32; 3], overbright| {
+        let e = AliasEntity {
+            light: AliasLight::Color { rgb, overbright },
+            ..entity()
+        };
+        draw(&model, &e, 0.0).0[0].shade
+    };
+    let [r, g, b] = shade([0.1, 0.2, 0.9], Overbright::Plain);
+    assert!((r - 0.1 * dot).abs() < 1e-6, "{r} {dot}");
+    assert!((g - 0.2 * dot).abs() < 1e-6, "{g}");
+    assert_eq!(b, 1.0, "clamped before it is doubled");
+    let [r, _, b] = shade([0.1, 0.2, 0.9], Overbright::Doubled);
+    assert!((r - 0.2 * dot).abs() < 1e-6, "{r}");
+    assert_eq!(b, 2.0);
+    // Not GLQuake's table entry for normal 0 at yaw 0, 1.23, nor the unstored normal's.
+    let unstored = 1.0 + (-0.525_731 + 0.850_651) * s;
+    assert!((r / 0.2 - unstored).abs() > 1e-3, "{r} {unstored}");
+    assert!((r / 0.2 - 1.23).abs() > 1e-3);
 }

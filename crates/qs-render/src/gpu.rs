@@ -38,8 +38,8 @@ const NO_SKYBOX: [f32; 4] = [0.0; 4];
 const CONSOLE_ASPECT: f32 = 0.75;
 /// The bytes of a [`crate::mesh::Vertex`] on the GPU: position, texture and light coordinates.
 const VERTEX_BYTES: u64 = 7 * 4;
-/// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates and shade.
-const ALIAS_VERTEX_BYTES: u64 = 7 * 4;
+/// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates, shade and alpha.
+const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
 /// The bytes of a [`SpriteVertex`]: position and texture coordinates.
 const SPRITE_VERTEX_BYTES: u64 = 5 * 4;
 /// The bytes of a [`ParticleVertex`]: position, texture coordinates and colour.
@@ -87,7 +87,7 @@ pub struct MapRenderer {
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
     /// each a client slot's skin in its colours (REND-4.13).
     skins: Vec<BindGroup>,
-    /// What the world's shader multiplies a lightmap texel by (REND-13.5).
+    /// What the world's shader multiplies a lightmap texel by (REND-13.19).
     light_scale: f32,
     /// The skins' layout and sampler, as the look filters a skin (REND-13.18), and the glow of
     /// a skin with none (REND-13.4).
@@ -682,7 +682,7 @@ impl MapRenderer {
             attributes: &wgpu::vertex_attr_array![
                 0 => Float32x3,
                 1 => Float32x2,
-                2 => Float32,
+                2 => Float32x3,
                 3 => Float32
             ],
         };
@@ -1158,7 +1158,7 @@ impl MapRenderer {
         let sky = self
             .skybox
             .map_or(NO_SKYBOX, |[w, h]| [1.0, f32_of_u32(w), f32_of_u32(h), 0.0]);
-        // REND-13.5: what a lightmap texel is multiplied by, the mesh's look's.
+        // REND-13.19: what a lightmap texel is multiplied by, the mesh's look's.
         // REND-13.14: the gamma every fragment is raised to.
         let lit_water = match view.water {
             LitWater::Lit => 1.0,
@@ -1433,7 +1433,8 @@ fn alias_bytes(vertices: &[AliasVertex]) -> Vec<u8> {
         .flat_map(|v| {
             let [x, y, z] = v.position;
             let [s, t] = v.texture;
-            [x, y, z, s, t, v.shade, v.alpha]
+            let [r, g, b] = v.shade;
+            [x, y, z, s, t, r, g, b, v.alpha]
         })
         .flat_map(f32::to_ne_bytes)
         .collect()
@@ -2859,7 +2860,7 @@ mod tests {
         let corner = |x: f32, y: f32| AliasVertex {
             position: [x, y, -10.0],
             texture: [0.5, 0.5],
-            shade: 1.0,
+            shade: [1.0; 3],
             alpha: 1.0,
         };
         // Wound as a Quake face is, so the front culled by REND-1.10 is away from the eye.
@@ -3150,12 +3151,12 @@ mod tests {
         }
     }
     #[test]
-    fn alias_vertices_are_seven_floats_in_order() {
+    fn alias_vertices_are_nine_floats_in_order() {
         let vertex = AliasVertex {
             position: [1.0, 2.0, 3.0],
             texture: [4.0, 5.0],
-            shade: 6.0,
-            alpha: 7.0,
+            shade: [6.0, 7.0, 8.0],
+            alpha: 9.0,
         };
         let bytes = alias_bytes(&[vertex, vertex]);
         assert_eq!(u64::try_from(bytes.len()).unwrap(), 2 * ALIAS_VERTEX_BYTES);
@@ -3164,9 +3165,9 @@ mod tests {
             .0
             .iter()
             .map(|b| f32::from_ne_bytes(*b))
-            .take(7)
+            .take(9)
             .collect();
-        assert_eq!(floats, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(floats, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
     }
 
     #[test]
@@ -3184,7 +3185,7 @@ mod tests {
     // spec REND-1.7: the surface is its texture's colour times the lightmap's light, in a
     // shader every backend accepts
     // spec REND-6.2: each channel by the lightmap's own channel
-    // spec REND-13.5: the light is multiplied by the look's scale, 2 with overbright
+    // spec REND-13.19: the light is multiplied by the look's scale, 2 with overbright
     // spec REND-13.4: the glow is added over the lit texture, then the sum clamped
     #[test]
     fn the_shader_validates_and_darkens_the_texture_by_the_light() {

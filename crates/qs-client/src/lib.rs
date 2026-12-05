@@ -55,7 +55,7 @@ pub use hud::{
     NET_GRAPH_SIZE, PingRequest, Placed, QuakeWorldBar, RRE_CENTER_WRAP_COLUMNS, Rows, Sbar,
     color_for_map, sort_frags,
 };
-pub use light::{StyleScale, UNSET_STYLE_SCALE, light_point};
+pub use light::{LightColor, StyleScale, UNSET_STYLE_SCALE, light_point};
 pub use menu::{
     Grabbed, MENU_BINDINGS, MENU_HELP_PAGES, MENU_SAVEGAMES, Menu, MenuEvent, MenuFrame, MenuGame,
     MenuKey, MenuSettings, MenuState, save_comment,

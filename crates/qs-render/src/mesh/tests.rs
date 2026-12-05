@@ -975,7 +975,7 @@ fn only_quakespasm_s_regular_textures_glow() {
     assert_eq!(liquid.splits, [None, None]);
 }
 
-// spec REND-13.5: with overbright a texel's sum is shifted by 8, so 50's sum of 12800 is 50,
+// spec REND-13.19: with overbright a texel's sum is shifted by 8, so 50's sum of 12800 is 50,
 // where GLQuake's 7 makes it 100; the unsigned sum is capped at 255
 #[test]
 fn overbright_shifts_the_light_by_eight() {

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 2002-2009 John Fitzgibbons and others
+// Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_rlight.c, R_LightPoint, RecursiveLightPoint
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_rlight.c, R_LightPoint, RecursiveLightPoint
 
-//! The light at a point of the world, which an alias model is shaded by (REND-4.10), and
-//! which says how dark a place of a map is before the game draws it.
+//! The light at a point of the world, which an alias model is shaded by: GLQuake's
+//! (REND-4.10), which also says how dark a place of a map is before the game draws it, and
+//! QuakeSpasm's coloured one (REND-13.20).
 
-use qs_bsp::{Bsp, SURF_DRAWTILED};
+use qs_bsp::{Bsp, Lit, SURF_DRAWTILED};
 
 /// What a light style's samples are multiplied by, `d_lightstylevalue` as an `unsigned`
 /// (REND-5.4): 256 is the light as the map was lit.
@@ -124,6 +128,292 @@ fn recursive_light_point(
         return Some(r.cast_signed() >> LIGHT_SHIFT);
     }
     recursive_light_point(bsp, styles, far, mid, end, depth)
+}
+
+/// QuakeSpasm's `float maxdist = 8192.f; //johnfitz -- was 2048` (REND-13.20).
+const COLOR_DEPTH: f32 = 8192.0;
+/// "`const float nearby = 8.f;`": how far past a lit face with no samples another is still
+/// taken (REND-13.20).
+const NEARBY: f32 = 8.0;
+/// `ds & 15`: a texel's place within its light sample (REND-13.20).
+const SAMPLE_FRACTION: i32 = 15;
+/// `d_lightstylevalue[...] * 1.0 / 256.0`: the style value of the light as the map was lit.
+const STYLE_UNIT: f64 = 256.0;
+/// `(r + g + b) * (1.0f / 3.0f)`: the grey of a colour (REND-13.20).
+const THIRD: f32 = 1.0 / 3.0;
+/// The channels of a colour.
+const CHANNELS: usize = 3;
+/// The samples a point is read between: its own, the next, the one below and the one after.
+const CORNERS: usize = 4;
+/// "`lpos[2] += e->model->maxs[2] * 0.5f`": how far up a black model looks again
+/// (REND-13.21).
+const RETRY_HEIGHT: f32 = 0.5;
+
+/// The colour of the light at a point, QuakeSpasm's `lightcolor` after `R_LightPoint`
+/// (REND-13.20).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LightColor {
+    rgb: [f32; CHANNELS],
+}
+
+impl LightColor {
+    /// A colour of `rgb`.
+    #[must_use]
+    pub const fn new(rgb: [f32; CHANNELS]) -> Self {
+        Self { rgb }
+    }
+
+    /// Its red, green and blue.
+    #[must_use]
+    pub const fn rgb(self) -> [f32; CHANNELS] {
+        self.rgb
+    }
+
+    /// `R_LightPoint`'s return: "`((lightcolor[0] + lightcolor[1] + lightcolor[2]) * (1.0f /
+    /// 3.0f))`" as an `int` (REND-13.20).
+    #[must_use]
+    pub fn level(self) -> i32 {
+        let [r, g, b] = self.rgb;
+        truncate((r + g + b) * THIRD)
+    }
+
+    /// QuakeSpasm's `R_LightPoint`: 255 in each channel in a map with no lighting lump, else
+    /// the light of the first lit world surface below `point` within 8192 units, read between
+    /// its four nearest samples, from `lit` when the map has a `.lit`, each style's scaled as
+    /// `styles` says (REND-13.20).
+    #[must_use]
+    pub fn at(
+        bsp: &Bsp<'_>,
+        lit: Option<Lit<'_>>,
+        styles: StyleScale<'_>,
+        point: [f32; 3],
+    ) -> Self {
+        if bsp.lighting.is_empty() {
+            return Self::new([f32::from(u8::MAX); CHANNELS]);
+        }
+        let [x, y, z] = point;
+        let mut trace = ColorTrace {
+            bsp,
+            lit,
+            styles,
+            origin: point,
+            maxdist: COLOR_DEPTH,
+            rgb: [0.0; CHANNELS],
+        };
+        // A tree is never deeper than its node count; a cycle in a damaged one ends there.
+        trace.walk(0, point, [x, y, z - COLOR_DEPTH], bsp.nodes.len());
+        Self::new(trace.rgb)
+    }
+
+    /// `R_SetupAliasLighting`'s light point for a model whose highest vertex is `top`: at
+    /// `origin`, or when that is "completely black", "`if (!R_LightPoint (e->origin))`", at
+    /// "`lpos[2] += e->model->maxs[2] * 0.5f`" (REND-13.21).
+    #[must_use]
+    pub fn for_model(
+        (bsp, lit): (&Bsp<'_>, Option<Lit<'_>>),
+        styles: StyleScale<'_>,
+        origin: [f32; 3],
+        top: f32,
+    ) -> Self {
+        let color = Self::at(bsp, lit, styles, origin);
+        if color.level() != 0 {
+            return color;
+        }
+        let [x, y, z] = origin;
+        Self::at(bsp, lit, styles, [x, y, z + top * RETRY_HEIGHT])
+    }
+}
+
+/// QuakeSpasm's `RecursiveLightPoint`'s arguments that stay the same down the walk: the ray's
+/// start, `rayorg`, the shared `*maxdist` and the `color` it adds to.
+struct ColorTrace<'b, 's> {
+    bsp: &'b Bsp<'b>,
+    lit: Option<Lit<'b>>,
+    styles: StyleScale<'s>,
+    origin: [f32; 3],
+    maxdist: f32,
+    rgb: [f32; CHANNELS],
+}
+
+impl ColorTrace<'_, '_> {
+    /// `RecursiveLightPoint`: whether a lit face was hit below `child` between `start` and
+    /// `end`.
+    fn walk(&mut self, child: i32, start: [f32; 3], end: [f32; 3], depth: usize) -> bool {
+        let bsp = self.bsp;
+        // "didn't hit anything": a leaf.
+        let Some(node) = usize::try_from(child).ok().and_then(|n| bsp.nodes.get(n)) else {
+            return false;
+        };
+        let (Some(depth), Some(plane)) = (depth.checked_sub(1), bsp.planes.get(node.planenum))
+        else {
+            return false;
+        };
+        let front = dot(start, plane.normal) - plane.dist;
+        let back = dot(end, plane.normal) - plane.dist;
+        let [first, second] = node.children;
+        let (near, far) = if front < 0.0 {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        if (back < 0.0) == (front < 0.0) {
+            return self.walk(near, start, end, depth);
+        }
+        let frac = front / (front - back);
+        let mut mid = start;
+        for ((m, s), e) in mid.iter_mut().zip(start).zip(end) {
+            *m = s + (e - s) * frac;
+        }
+        if self.walk(near, start, mid, depth) {
+            return true;
+        }
+        let faces = bsp
+            .faces
+            .get(node.firstface..node.firstface.saturating_add(node.numfaces))
+            .unwrap_or_default();
+        for face in faces {
+            if face.flags & SURF_DRAWTILED != 0 {
+                continue;
+            }
+            let (Some(tex), Some(surface)) =
+                (bsp.texinfo.get(face.texinfo), bsp.planes.get(face.planenum))
+            else {
+                continue;
+            };
+            // "added double casts to force 64-bit precision".
+            let [(sdir, sofs), (tdir, tofs)] = tex.vecs.map(axis);
+            let s = truncate_double(dot_double(mid, sdir) + f64::from(sofs));
+            let t = truncate_double(dot_double(mid, tdir) + f64::from(tofs));
+            let [smin, tmin] = face.texturemins.map(i32::from);
+            if s < smin || t < tmin {
+                continue;
+            }
+            let (ds, dt) = (s.wrapping_sub(smin), t.wrapping_sub(tmin));
+            let [sext, text] = face.extents.map(i32::from);
+            if ds > sext || dt > text {
+                continue;
+            }
+            let sfront = dot(self.origin, surface.normal) - surface.dist;
+            let sback = dot(end, surface.normal) - surface.dist;
+            let ([ex, ey, ez], [ox, oy, oz]) = (end, self.origin);
+            let [x, y, z] = [ex - ox, ey - oy, ez - oz];
+            let mut dist = sfront / (sfront - sback) * (x * x + y * y + z * z).sqrt();
+            if face.lightofs < 0 {
+                // A lit face with no samples: the search goes on, but no further than 8 past it.
+                dist += NEARBY;
+                // `q_min (*maxdist, dist)`: `((a) < (b) ? (a) : (b))`.
+                self.maxdist = if self.maxdist < dist {
+                    self.maxdist
+                } else {
+                    dist
+                };
+                continue;
+            }
+            if dist < self.maxdist {
+                self.add_samples(face, ds, dt);
+            }
+            return true;
+        }
+        self.walk(far, mid, end, depth)
+    }
+
+    /// LordHavoc's "enhanced to interpolate lighting": the face's four samples about texel
+    /// `(ds, dt)`, each style's scaled, blended by where the texel lies between them.
+    fn add_samples(&mut self, face: &qs_bsp::Face, ds: i32, dt: i32) {
+        let [sext, text] = face.extents.map(i32::from);
+        let width = (sext >> SAMPLE_SHIFT).wrapping_add(1);
+        let size = width.wrapping_mul((text >> SAMPLE_SHIFT).wrapping_add(1));
+        let at = (dt >> SAMPLE_SHIFT)
+            .wrapping_mul(width)
+            .wrapping_add(ds >> SAMPLE_SHIFT);
+        let corners = [0, 1, width, width.wrapping_add(1)];
+        // r00, r01, r10, r11 and their greens and blues: `int`s each style's float adds to.
+        let mut sums = [[0_i32; CHANNELS]; CORNERS];
+        for map in 0..face.style_count() {
+            let style = face.styles.get(map).copied().unwrap_or(NO_STYLE);
+            let scale = style_scale((self.styles)(style));
+            let first = i32::try_from(map).unwrap_or(i32::MAX).wrapping_mul(size);
+            for (sum, corner) in sums.iter_mut().zip(corners) {
+                let sample = self.sample(face, first.wrapping_add(at).wrapping_add(corner));
+                for (channel, byte) in sum.iter_mut().zip(sample) {
+                    *channel = truncate(float_of(*channel) + f32::from(byte) * scale);
+                }
+            }
+        }
+        let (sfrac, tfrac) = (ds & SAMPLE_FRACTION, dt & SAMPLE_FRACTION);
+        let between = |a: i32, b: i32, frac: i32| {
+            (b.wrapping_sub(a).wrapping_mul(frac) >> SAMPLE_SHIFT).wrapping_add(a)
+        };
+        let [s00, s01, s10, s11] = sums;
+        for (channel, out) in self.rgb.iter_mut().enumerate() {
+            let get = |sum: [i32; CHANNELS]| sum.get(channel).copied().unwrap_or(0);
+            let top = between(get(s00), get(s01), sfrac);
+            let bottom = between(get(s10), get(s11), sfrac);
+            *out += float_of(between(top, bottom, tfrac));
+        }
+    }
+
+    /// The colour of sample `index` from the face's first: the `.lit`'s triple, "`lightdata +
+    /// (lofs * 3)`", or grey from a one-byte sample, as QuakeSpasm's `Mod_LoadLighting`
+    /// spreads it over three; 0 past the samples, where QuakeSpasm reads whatever follows.
+    fn sample(&self, face: &qs_bsp::Face, index: i32) -> [u8; CHANNELS] {
+        if let Some(lit) = self.lit {
+            return usize::try_from(face.lightofs)
+                .ok()
+                .zip(usize::try_from(index).ok())
+                .and_then(|(start, index)| lit.sample(start.checked_add(index)?))
+                .unwrap_or([0; CHANNELS]);
+        }
+        let bytes = self.bsp.version.sample_bytes();
+        let byte = |offset: usize| {
+            usize::try_from(face.lightofs)
+                .ok()
+                .zip(usize::try_from(index).ok())
+                .and_then(|(start, index)| {
+                    start.checked_add(index.checked_mul(bytes)?.checked_add(offset)?)
+                })
+                .and_then(|at| self.bsp.lighting.get(at))
+                .copied()
+                .unwrap_or(0)
+        };
+        if bytes == 1 {
+            [byte(0); CHANNELS]
+        } else {
+            [byte(0), byte(1), byte(2)]
+        }
+    }
+}
+
+/// `(float) d_lightstylevalue[...] * 1.0 / 256.0` in double, stored in the float `scale`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.20: the double quotient is stored in the float scale"
+)]
+fn style_scale(value: u32) -> f32 {
+    (f64::from(value) / STYLE_UNIT) as f32
+}
+
+/// An `int` as C converts it to a float.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "spec REND-13.20: C converts the int sum to float to add to it"
+)]
+fn float_of(value: i32) -> f32 {
+    value as f32
+}
+
+/// `DoublePrecisionDotProduct`.
+fn dot_double([a, b, c]: [f32; 3], [x, y, z]: [f32; 3]) -> f64 {
+    f64::from(a) * f64::from(x) + f64::from(b) * f64::from(y) + f64::from(c) * f64::from(z)
+}
+
+/// C's double to int conversion, toward zero, pinned to `i32` as [`truncate`] is.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec REND-13.20: (int) of the double dot product truncates toward zero"
+)]
+fn truncate_double(value: f64) -> i32 {
+    value as i32
 }
 
 /// A texinfo vector as its direction and its offset.

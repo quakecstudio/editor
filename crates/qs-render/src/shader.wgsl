@@ -90,7 +90,7 @@ struct View {
     params: vec4<f32>,
     // 1 when the sky is a skybox, then its faces' width and height (REND-8.2).
     skybox: vec4<f32>,
-    // What a lightmap texel is multiplied by: 2 with QuakeSpasm's overbright (REND-13.5), then
+    // What a lightmap texel is multiplied by: 2 with QuakeSpasm's overbright (REND-13.19), then
     // the gamma every fragment is raised to, 1 for none (REND-13.9), then 1 when lit water is
     // drawn lit, `r_litwater` (REND-2.7), then the rows the view is drawn on (VIEW-6.9).
     look: vec4<f32>,
@@ -204,7 +204,7 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
 }
 
 // REND-2.2: `(s + 8 sin(t*0.125 + realtime)) / 64`, and t the same way round; REND-2.7: lit
-// water darkened by its lightmap as a lit face is (REND-1.7, REND-13.5), unlit water's light
+// water darkened by its lightmap as a lit face is (REND-1.7, REND-13.19), unlit water's light
 // coordinates below 0; REND-9.1: blended over the scene with the water alpha.
 @fragment
 fn turbulent(input: Out) -> @location(0) vec4<f32> {
@@ -299,7 +299,7 @@ fn sky_st(flat: vec2<f32>, scroll: f32) -> vec2<f32> {
 struct AliasIn {
     @location(0) position: vec3<f32>,
     @location(1) texture: vec2<f32>,
-    @location(2) shade: f32,
+    @location(2) shade: vec3<f32>,
     // REND-14.2: the entity's alpha, 1 for opaque.
     @location(3) alpha: f32,
 };
@@ -308,7 +308,7 @@ struct AliasOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) texture: vec2<f32>,
     // Interpolated across the triangle, `glShadeModel (GL_SMOOTH)` (REND-4.8).
-    @location(1) shade: f32,
+    @location(1) shade: vec3<f32>,
     @location(2) world: vec3<f32>,
     @location(3) alpha: f32,
 };
@@ -324,7 +324,8 @@ fn alias_vertex(input: AliasIn) -> AliasOut {
     return out;
 }
 
-// REND-4.8: the skin's colour times the vertex's shade, `GL_MODULATE`.
+// REND-4.8: the skin's colour times the vertex's shade, `GL_MODULATE`; REND-13.21: in
+// QuakeSpasm's look the shade is coloured and already doubled by `gl_overbright_models`.
 @fragment
 fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
     if off_rows(input.clip) {

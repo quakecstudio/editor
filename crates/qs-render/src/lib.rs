@@ -41,7 +41,7 @@ mod styles;
 mod surfaces;
 mod vector;
 
-pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading};
+pub use alias::{AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, AliasVertex, Shading};
 pub use camera::{Camera, Degrees};
 pub use flat::{FlatFace, Shade};
 pub use gpu::{
