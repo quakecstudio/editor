@@ -358,10 +358,15 @@ impl Checker<'_> {
 
     /// FTEF-34.9: the statement `op` generated, which at global scope (`!pr_scope`) is the error
     /// "Unable to generate statements at global scope (OPNAME).".
-    /// Names the operands `a` and `b` of the last generated statement when it is `op`.
+    /// Names the operands `a` and `b` of the last generated statement when it is `op`, or the
+    /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
     pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
+        let replaced = match substitution(op) {
+            Some(Emulation::Replaced(other)) => Some(other),
+            _ => None,
+        };
         if let Some(statement) = self.generated.last_mut()
-            && statement.op == op
+            && (statement.op == op || Some(statement.op) == replaced)
         {
             statement.a = a.or(statement.a);
             statement.b = b.or(statement.b);

@@ -4161,6 +4161,23 @@ fn a_pointer_comparison_names_its_operands() {
     assert_eq!(eq.a, global(&compiled.progs, "p"));
 }
 
+// spec FTEF-27.9: an integer's store is `OP_STORE_F`, which names its operands as the store it
+// replaces would
+#[test]
+fn an_integer_store_is_written_as_a_float_store() {
+    use qc_progs::Op;
+    let compiled = compile_fteqcc("int i;\nint j;\nvoid t(void) { i = j; };\n").unwrap();
+    let store = body(&compiled.progs, "t")[0];
+    assert_eq!(
+        (store.op, store.a, store.b),
+        (
+            u32::try_from(Op::StoreF.number()).unwrap(),
+            global(&compiled.progs, "j"),
+            global(&compiled.progs, "i")
+        )
+    );
+}
+
 // spec FTEF-9.18: `super::m()` calls the parent's function `CLASS::NAME`, not its field
 #[test]
 fn a_super_call_calls_the_parent_s_function() {
