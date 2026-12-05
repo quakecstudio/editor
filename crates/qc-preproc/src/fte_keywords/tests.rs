@@ -4,7 +4,7 @@ use super::{Enabled, Keyword, KeywordEdit, Keywords};
 use crate::FlagSettings;
 use crate::fte_tables::FteFlag;
 
-// spec FTEF-20.1: the keywords start as `compiler_flag[]` sets them, `kce` on, and each keyword
+// spec FTEF-20.17: the keywords start as `compiler_flag[]` sets them, `kce` on, and each keyword
 // flag is its own row
 #[test]
 fn defaults_are_compiler_flag_s() {
@@ -149,7 +149,7 @@ fn definitions_named_as_keywords() {
     assert!(lone.after_definition(Keyword::For).has(Keyword::Switch));
 }
 
-// spec FTEF-20.1: a pragma's change sets only what it names, so a keyword a definition turned
+// spec FTEF-20.17: a pragma's change sets only what it names, so a keyword a definition turned
 // off stays off unless the pragma names it; the first mark holds the whole state
 #[test]
 fn edits_set_only_what_they_name() {

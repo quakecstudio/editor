@@ -50,7 +50,7 @@ fn one_with(text: &str, args: &[&str]) -> FileOutput {
     pp.preprocess_file(Path::new("a.qc")).unwrap()
 }
 
-// spec FTEF-20.1: the keywords are marked by token: the whole state at token 0, then each
+// spec FTEF-20.17: the keywords are marked by token: the whole state at token 0, then each
 // `#pragma keyword` or `#pragma flag` that names a keyword, `kce` or `caseinsens`, setting only
 // those; a pragma that names none adds no mark, and the vanilla dialect has none
 #[test]
@@ -570,4 +570,54 @@ fn message_places_follow_pragma_file_and_line() {
             (6, "foo.qc".to_owned(), 35),
         ]
     );
+}
+
+// spec FTEF-14.93: `#merge` turns `wrap` and `weak` on from the token after it, and the output
+// keeps the progs it read, at that token; a `#datafile` keeps its file's name and bytes
+#[test]
+fn merge_turns_wrap_and_weak_on() {
+    let mut loader = MemoryLoader::new();
+    loader.insert(
+        "m.dat",
+        qc_progs::write(&qc_progs::ProgsFile::default()).unwrap(),
+    );
+    loader.insert("d.txt", b"data\x1a\x00".to_vec());
+    loader.insert(
+        "a.qc",
+        "#pragma keyword disable wrap\n#pragma keyword disable weak\na\n#merge \"m.dat\"\nb\n\
+         #datafile \"d.txt\" x\nc\n",
+    );
+    let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Fteqcc);
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    assert_eq!((tokens(&out), codes(&out)), ("a b c".to_owned(), vec![]));
+    let states = keyword_states(&out);
+    let (before, after) = (states[states.len() - 2].1, states[states.len() - 1].1);
+    assert!(!before.has(Keyword::Wrap) && !before.has(Keyword::Weak));
+    assert_eq!(states.last().map(|s| s.0), Some(1));
+    assert!(after.has(Keyword::Wrap) && after.has(Keyword::Weak));
+    assert_eq!(out.merges.len(), 1);
+    assert_eq!(out.merges[0].0, 1);
+    assert_eq!(out.merges[0].1.name, b"m.dat");
+    // A data file is read whole, past a Ctrl-Z.
+    assert_eq!(out.data_files.len(), 1);
+    assert_eq!(out.data_files[0].name, b"d.txt");
+    assert_eq!(out.data_files[0].bytes, b"data\x1a\x00");
+}
+
+// spec FTEF-14.93: a `#merge` of a progs FTEQCC does not merge is its refusal, which ends the
+// compile
+#[test]
+fn merge_refuses_an_unsupported_version() {
+    let mut loader = MemoryLoader::new();
+    loader.insert("m.dat", vec![5, 0, 0, 0]);
+    loader.insert("a.qc", "a\n#merge \"m.dat\"\nb\n");
+    let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Fteqcc);
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    assert_eq!(
+        (tokens(&out), codes(&out)),
+        ("a".to_owned(), vec![Code::E0121])
+    );
+    assert!(out.merges.is_empty());
+    let message = &out.diagnostics[0].message;
+    assert_eq!(message, "Unsupported version: m.dat");
 }

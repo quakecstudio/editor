@@ -2265,24 +2265,9 @@ profile the preprocessor reads them as FTEQCC does.
   the uses after it in the chunk, whose expansions write them: with F303 off, `#define L
   __LINE__`, a `D` whose body is `#pragma line(30)` and `L __LINE__` on lines of their own, and
   `D __LINE__` on line 6, are `30 6 6`.
-- **FTEF-14.47** Deliberate divergences of this profile's directives: an `#include` met among a
-  use's arguments, in a macro's expansion, in an `#includelist` or in the text
-  `DONT_COMPILE_THIS_FILE` passes over is refused, as "#include where this profile does not
-  follow it" (`E0121`), where FTEQCC reads the file as the text it goes on reading there, which
-  ends the arguments or list it is in; an `#eof` run anywhere but at the start of a file, in a
-  chunk too, ends the text it is in, where the pinned FTEQCC crashes, as
-  `QCC_PR_LexComment` and `QCC_PR_LexWhitespace` read on from the null `pr_file_p` it leaves
-  (`cargo xtask oracles builtins` counts those cases as differing as this statement says: an
-  FTEQCC case that holds `#eof` after its first byte, refused by FTEQCC and accepted here with
-  no error); an `#include` of a file already being read is "recursive
-  #include of PATH" (`E0112`), where FTEQCC reads it again until it runs out of memory; a macro
-  name in an `#includelist` is read as a file's name, where FTEQCC expands it
-  (`QCC_PR_CheckCompConst()`), as the graph reads the list (PRJ-5.3); `#merge` and `#datafile`
-  open no file, where FTEQCC refuses a missing one, as the files are the build's; and a
-  directive met while 64 others are being run inside the readings they started, an
-  `#includelist` or `DONT_COMPILE_THIS_FILE` inside another, is "directives nested too deeply"
-  (`E0121`) and ends the reading, where FTEQCC's recursion has no bound, so that no input can
-  exhaust the stack.
+- **FTEF-14.47** **Withdrawn** (L-107, #1217): it said `#merge` and `#datafile` open no file,
+  where FTEQCC refuses a missing one; both open their files (FTEF-14.93, FTEF-14.94). Replaced by
+  FTEF-14.96.
 - **FTEF-14.48** Before the first file FTEQCC's `QCC_SetDefaultProperties` defines `FTEQCC` and
   `__FTEQCC__` with empty bodies (`QCC_PR_DefineName("FTEQCC", NULL);
   QCC_PR_DefineName("__FTEQCC__", NULL);`), so `#ifdef FTEQCC` is true and `#if FTEQCC` 0, and
@@ -2860,6 +2845,79 @@ profile the preprocessor reads them as FTEQCC does.
   nothing, after what its command line says (FTEF-14.89), which the build reports with it; it writes
   nothing. So `--HELP` is "Unrecognised parameter (--HELP)" and then the help.
   Source: `engine/qclib/qccmain.c`, `QCC_main`.
+- **FTEF-14.93** `#merge "NAME"` runs `QCC_ImportProgs(NAME)`: "these keywords are implicitly
+  enabled by #merge", `keyword_weak = true; keyword_wrap = true;`, from the token after the
+  directive (FTEF-20.17); then, when a function has been made before it, by a body or a builtin
+  number, or a progs merged (`if (numstatements != 1)`, `if (numfunctions != 1)`), the error
+  "#merge used too late. It must be used before any other definitions." (`E0121`) at the
+  directive, which merges nothing. A global or a field declared before it is no definition
+  `numglobaldefs` or `numfielddefs` counts yet, so the pinned FTEQCC merges after `float x;`. The
+  file is read from the build's files, by its name from the module's directory; one that is not
+  there is "Couldn't open file NAME" (`E0121`). A progs of version 6, or of version 7 in FTE's
+  16-bit layout (`secondaryversion == PROG_SECONDARYVERSION16 && !prog->blockscompressed &&
+  !prog->numtypes`), is merged; version 7 in the 32-bit layout is "32bit versions not supported:
+  NAME", and any other "Unsupported version: NAME" (`E0121`). The program then starts from the
+  merged progs: its strings (`QCC_MergeStrings`), its functions (`QCC_MergeFunctions`), its
+  `entityfields` as the fields' size, its statements with a `DONE` after them
+  (`QCC_MergeStatements16`) and its globals, each global and field definition at its own offset
+  (`QCC_MergeGlobalDefs16`), so the program's own globals, fields, functions and statements
+  follow the merged ones. Divergences: the pinned FTEQCC prints "note: The #merge feature is
+  still experimental", which this profile does not report; and a progs of a merged version whose
+  tables do not lie within the file, which FTEQCC reads past their ends, is refused here as
+  "Corrupt progs: NAME: REASON" (`E0121`). Source: `engine/qclib/qccmain.c`, `QCC_ImportProgs`,
+  `QCC_MergeStrings`, `QCC_MergeFunctions`, `QCC_MergeStatements16`, `QCC_MergeGlobalDefs16`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_Precompiler`.
+- **FTEF-14.94** `#datafile "NAME"` adds the file NAME to the files the progs carries
+  (`QCC_AddFile`); one that is not there is "failed to find file NAME" (`E0121`), which the
+  pinned FTEQCC gives through `externs->Abort` and then crashes. After the progs FTEQCC writes
+  `WriteSourceFiles`' zip of those files, the latest added first: for each a local header, with
+  version, flags, time and date 0, the method 8 (deflate), the CRC-32 and both sizes, then its
+  name and its bytes deflated at level 9 (`deflateInit2(&strm, 9, ...)`); then a central
+  directory header for each, with versions, flags, time, date, attributes and comment 0 and its
+  local header's offset from the start of the output file; then the end record, with the count,
+  the central directory's size and its offset. With no file it writes the end record alone, 22
+  bytes, its count and size 0 and its offset where it stands: "zips are found by scanning. so make
+  sure something can be found so noone will erroneously find something". The FTEQCC profile's
+  output carries it; the vanilla profile's, as id's `qcc`'s, carries nothing. Divergences: the
+  pinned FTEQCC prints "Including datafile: NAME", which this profile does not report; it is built
+  without zlib and writes "ZLIB compression not supported in this build" in place of each file's
+  data, where this profile deflates it, so the oracle checks only the end record; and the deflated
+  bytes are `miniz_oxide`'s, which inflate to the same file as zlib's. Source:
+  `engine/qclib/qccmain.c`, `WriteSourceFiles`; `engine/qclib/qcc_cmdlib.c`, `QCC_AddFile`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_Precompiler`.
+- **FTEF-14.95** A merged global or field definition has an assumed type (`def->assumedtype =
+  true`): the type its record gives, a field's the type it holds. An expression does not find it
+  ("we know enough of its type to write it out, but not enough to actually use it safely, so
+  pretend this def isn't defined yet"); a global declaration of its name claims it
+  (`QCC_PR_GetDef` with `allocate`) before the initialiser is read: a different basic type is
+  "Type mismatch on redeclaration of NAME. Basic types are different." (`E0205`), and the
+  definition takes the declaration's type, is no longer assumed and is constant when the
+  declaration is (`if (flags & GDF_CONST) def->constant = true;`) or it is a field, which
+  `QCC_MergeGlobalDefs16` makes constant. It then holds the merged value, so a body for a merged function is
+  "redeclaration of function body" (`E0216`), a builtin number other than its own and an
+  initialiser other than its value "incompatible redeclaration" (`E0363`), and `__wrap` and
+  `__weak` take it as an initialised function. A merged function with no global
+  (`QCC_MergeUnstrip`) is declared `void()` and takes a global only when a declaration claims it.
+  An unclaimed definition keeps its record and its assumed type in the output. Source:
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`; `engine/qclib/qccmain.c`,
+  `QCC_MergeGlobalDefs16`, `QCC_MergeUnstrip`.
+- **FTEF-14.96** Deliberate divergences of this profile's directives: an `#include` met among a
+  use's arguments, in a macro's expansion, in an `#includelist` or in the text
+  `DONT_COMPILE_THIS_FILE` passes over is refused, as "#include where this profile does not
+  follow it" (`E0121`), where FTEQCC reads the file as the text it goes on reading there, which
+  ends the arguments or list it is in; an `#eof` run anywhere but at the start of a file, in a
+  chunk too, ends the text it is in, where the pinned FTEQCC crashes, as
+  `QCC_PR_LexComment` and `QCC_PR_LexWhitespace` read on from the null `pr_file_p` it leaves
+  (`cargo xtask oracles builtins` counts those cases as differing as this statement says: an
+  FTEQCC case that holds `#eof` after its first byte, refused by FTEQCC and accepted here with
+  no error); an `#include` of a file already being read is "recursive
+  #include of PATH" (`E0112`), where FTEQCC reads it again until it runs out of memory; a macro
+  name in an `#includelist` is read as a file's name, where FTEQCC expands it
+  (`QCC_PR_CheckCompConst()`), as the graph reads the list (PRJ-5.3); and a
+  directive met while 64 others are being run inside the readings they started, an
+  `#includelist` or `DONT_COMPILE_THIS_FILE` inside another, is "directives nested too deeply"
+  (`E0121`) and ends the reading, where FTEQCC's recursion has no bound, so that no input can
+  exhaust the stack.
 
 ## FTEF-15 Declarations
 
@@ -4390,20 +4448,9 @@ and compares the outcome with the pinned FTEQCC's.
 
 ### Behaviour
 
-- **FTEF-20.1** The parser reads each keyword with the flags in force at its token. They start
-  as `compiler_flag[]` sets them (`FLAG_ASDEFAULT`, `qc_preproc::Keywords::default`), then as the
-  command line sets them (`-K`, `-F` and `-std=`, FTEF-14.72) and a Hexen II target (FTEF-20.3),
-  then as each `#pragma keyword` or `#pragma flag` sets them (FTEF-12.11) from the token after
-  the directive, which FTEQCC lexes, and so reads the directive, before the parser asks for it;
-  and a definition named as a keyword may turn that keyword off (FTEF-20.4). The preprocessor
-  marks the flags by token (`qc_preproc::FileOutput::keywords`): the first token holds the
-  whole state, and a pragma's mark sets only the flags it names, `kce` and `caseinsens` among
-  them, so a keyword a definition turned off stays off unless a pragma names it again. The
-  flags carry from file to file and into the second autoprototyping pass, as the pragmas'
-  flags do (FTEF-12.11). `QCC_ImportProgs`, which `#merge` runs, turns `wrap` and `weak` on
-  ("these keywords are implicitly enabled by #merge"); this profile opens no file for `#merge`
-  (FTEF-14.47), so it turns none on. Under the vanilla dialect, which has no keyword flags, the
-  parser reads id's words as `qcc` does (QC-14.1).
+- **FTEF-20.1** **Withdrawn** (L-107, #1217): it said this profile opens no file for `#merge`
+  and so turns no keyword on, where `QCC_ImportProgs` turns `wrap` and `weak` on; `#merge` opens
+  its file (FTEF-14.93). Replaced by FTEF-20.17.
 - **FTEF-20.2** `QCC_PR_CheckKeyword(enabled, word)` takes a token that starts with `__` when
   the rest is `word` in any case, whether or not the keyword is on ("lets just always go
   insensitive with a leading underscore pair": `if (pr_token[0] == '_' && pr_token[1] == '_')
@@ -4568,6 +4615,20 @@ and compares the outcome with the pinned FTEQCC's.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseEnum`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`, `QCC_PR_CheckName`,
   `QCC_PR_CheckKeyword`.
+- **FTEF-20.17** The parser reads each keyword with the flags in force at its token. They start
+  as `compiler_flag[]` sets them (`FLAG_ASDEFAULT`, `qc_preproc::Keywords::default`), then as the
+  command line sets them (`-K`, `-F` and `-std=`, FTEF-14.72) and a Hexen II target (FTEF-20.3),
+  then as each `#pragma keyword` or `#pragma flag` sets them (FTEF-12.11) from the token after
+  the directive, which FTEQCC lexes, and so reads the directive, before the parser asks for it;
+  and a definition named as a keyword may turn that keyword off (FTEF-20.4). The preprocessor
+  marks the flags by token (`qc_preproc::FileOutput::keywords`): the first token holds the
+  whole state, and a pragma's mark sets only the flags it names, `kce` and `caseinsens` among
+  them, so a keyword a definition turned off stays off unless a pragma names it again. The
+  flags carry from file to file and into the second autoprototyping pass, as the pragmas'
+  flags do (FTEF-12.11). `QCC_ImportProgs`, which `#merge` runs, turns `wrap` and `weak` on
+  ("these keywords are implicitly enabled by #merge"), from the token after the directive
+  (FTEF-14.93). Under the vanilla dialect, which has no keyword flags, the
+  parser reads id's words as `qcc` does (QC-14.1).
 
 ## FTEF-21 Flags that change in the middle of a file
 

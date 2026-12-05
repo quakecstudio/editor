@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2004-2025 FTE's team and its contributors
+// Copyright (C) 2026 QuakeC Studio contributors
+//
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_ImportProgs, QCC_MergeStrings, QCC_MergeFunctions, QCC_MergeStatements16, QCC_MergeGlobalDefs16, QCC_MergeUnstrip
+
+//! The program a `#merge` starts from (FTEF-14.93): the merged progs's strings, functions,
+//! statements, globals and fields, with its definitions, which a declaration claims
+//! (FTEF-14.95).
+
+use std::rc::Rc;
+
+use qc_progs::Statement;
+use qc_sema::{DefId, MergedPlace, MergedProgs, MergedType, ModuleIndex, SimpleType, Type};
+use qc_types::{DefType, Etype};
+
+use super::{Def, Program, ValueType};
+use crate::Internal;
+
+/// The name FTEQCC registers `ev_integer` with.
+const INTEGER: &str = "__int32";
+/// The name FTEQCC registers `ev_variant` with.
+const VARIANT: &str = "__variant";
+
+/// A merged definition no declaration has claimed: the type and the saving its record keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Assumed {
+    /// The type FTEQCC assumes for it.
+    pub(crate) ty: MergedType,
+    /// Whether the progs saves it.
+    pub(crate) saved: bool,
+}
+
+impl Program {
+    /// `QCC_ImportProgs`'s tables (FTEF-14.93): the strings (`QCC_MergeStrings`), the functions
+    /// (`QCC_MergeFunctions`), the fields' count, the statements with a `DONE` after them
+    /// (`QCC_MergeStatements16`) and the globals, each merged definition at its offset
+    /// (`QCC_MergeGlobalDefs16`); a function `QCC_MergeUnstrip` names takes a global only when a
+    /// declaration claims it.
+    ///
+    /// # Errors
+    ///
+    /// [`Internal::TooLarge`] when the fields' count is negative.
+    pub(crate) fn merge(&mut self, merged: &Rc<MergedProgs>) -> Result<(), Internal> {
+        let progs = &merged.progs;
+        self.strings.clone_from(&progs.strings);
+        self.functions.clone_from(&progs.functions);
+        self.size_fields = u32::try_from(progs.entityfields).map_err(|_| Internal::TooLarge)?;
+        self.statements.clone_from(&progs.statements);
+        self.statements.push(Statement::default());
+        self.origins = vec![None; self.statements.len()];
+        self.globals = progs.globals.iter().map(|slot| slot.bits()).collect();
+        for (at, def) in merged.defs.iter().enumerate() {
+            let MergedPlace::At(ofs) = def.place else {
+                continue;
+            };
+            let place = self.defs.len();
+            self.defs.push(Def {
+                name: def.name.clone(),
+                ty: ValueType::Of(def.ty.assumed_type()),
+                ofs,
+                scope: None,
+                initialized: true,
+                constant: matches!(def.ty, MergedType::FieldOf(_)),
+                count: None,
+                id: None,
+            });
+            self.merged_places.insert(at, place);
+            self.assumed.insert(
+                place,
+                Assumed {
+                    ty: def.ty,
+                    saved: def.saved,
+                },
+            );
+        }
+        self.merged = Some(Rc::clone(merged));
+        Ok(())
+    }
+
+    /// The definition `id` that claims the merged definition at `at` of its progs's
+    /// (FTEF-14.95): the merged definition, given the declaration's type and constness; or, for
+    /// a function `QCC_MergeUnstrip` names, a new global holding its number. `None` when the
+    /// claim names no merged definition, which the caller makes as any other.
+    pub(super) fn claim(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        at: usize,
+    ) -> Result<Option<usize>, Internal> {
+        let Some(merged) = self.merged.clone() else {
+            return Ok(None);
+        };
+        let Some(def) = merged.defs.get(at) else {
+            return Ok(None);
+        };
+        let definition = index.def(id).ok_or(Internal::NoDefinition)?;
+        match def.place {
+            MergedPlace::At(_) => {
+                let Some(&place) = self.merged_places.get(&at) else {
+                    return Ok(None);
+                };
+                self.assumed.remove(&place);
+                let constant = index.is_constant(id);
+                let claimed = self.defs.get_mut(place).ok_or(Internal::NoDefinition)?;
+                claimed.ty = ValueType::Of(definition.ty.clone());
+                claimed.constant = constant;
+                claimed.id = Some(id);
+                self.places.insert(id, place);
+                Ok(Some(place))
+            }
+            MergedPlace::Function(number) => {
+                let place = self.make_def(index, id, None)?;
+                let ofs = self.defs.get(place).ok_or(Internal::NoDefinition)?.ofs;
+                self.set_words(ofs, &[number])?;
+                if let Some(made) = self.defs.get_mut(place) {
+                    made.initialized = true;
+                }
+                Ok(Some(place))
+            }
+        }
+    }
+}
+
+impl Assumed {
+    /// The type number its record is written with: a field's holds the field's.
+    pub(crate) fn record_type(self) -> u16 {
+        match self.ty {
+            MergedType::Of(ty) => ty.number(),
+            MergedType::FieldOf(_) => Etype::Field.number(),
+        }
+    }
+
+    /// The type number its field record is written with, the type the field holds; `None` for
+    /// no field.
+    pub(crate) fn field_type(self) -> Option<u16> {
+        match self.ty {
+            MergedType::FieldOf(held) => Some(held.number()),
+            MergedType::Of(_) => None,
+        }
+    }
+}
+
+/// The type a merged definition's assumed type is held as.
+trait AssumedType {
+    /// The type.
+    fn assumed_type(self) -> Type;
+}
+
+impl AssumedType for MergedType {
+    fn assumed_type(self) -> Type {
+        let of = |ty: DefType| match ty {
+            DefType::Known(Etype::Float) => Type::Simple(SimpleType::Float),
+            DefType::Known(Etype::Vector) => Type::Simple(SimpleType::Vector),
+            DefType::Known(Etype::String) => Type::Simple(SimpleType::String),
+            DefType::Known(Etype::Entity) => Type::Simple(SimpleType::Entity),
+            DefType::Known(Etype::Function) => {
+                Type::function(Type::Simple(SimpleType::Void), Vec::new())
+            }
+            DefType::Known(Etype::Void | Etype::Field | Etype::Pointer) => {
+                Type::Simple(SimpleType::Void)
+            }
+            DefType::Unknown(number) if number == INTEGER_NUMBER => Type::Named(INTEGER.into()),
+            DefType::Unknown(_) => Type::Named(VARIANT.into()),
+        };
+        match self {
+            Self::Of(ty) => of(ty),
+            Self::FieldOf(ty) => Type::Field(Rc::new(of(ty))),
+        }
+    }
+}
+
+/// FTEQCC's `ev_integer`.
+const INTEGER_NUMBER: u16 = 8;

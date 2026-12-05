@@ -6,7 +6,7 @@
 
 //! The project graph's reading of a file of an FTEQCC module (`docs/spec/project-file.md`
 //! PRJ-5.13, PRJ-5.14): the directives that decide which files are read, run by the reader the
-//! preprocessor runs them with (FTEF-14.33 to FTEF-14.47, FTEF-14.52), and the code between
+//! preprocessor runs them with (FTEF-14.33 to FTEF-14.96, FTEF-14.52), and the code between
 //! them read as the preprocessor reads it, a token of the lexer at a time, so that a directive is
 //! met where the preprocessor meets one. The graph opens the files; [`FteFileReader::next`] says
 //! what it met.
@@ -24,7 +24,7 @@ use crate::fte_macro::{Reading, Splices, read_define};
 use crate::{FileId, Lexing, TokenStream, Variadic};
 
 /// The most `#includelist`s and `#pragma DONT_COMPILE_THIS_FILE`s one inside another's reading
-/// the graph reads, as the preprocessor's bound on nested directives (FTEF-14.47, PRJ-5.14).
+/// the graph reads, as the preprocessor's bound on nested directives (FTEF-14.96, PRJ-5.14).
 const GRAPH_MAX_NESTED: usize = 64;
 
 /// A macro as the graph keeps it: its body, which an `#if` reads, and its parameters, which
@@ -144,6 +144,9 @@ pub enum FteEvent {
     ListEntry { name: Vec<u8>, line: u32 },
     /// `#output` and the bytes of the string after it (PRJ-5.6).
     Output { name: Vec<u8>, line: u32 },
+    /// `#merge` or `#datafile` and the bytes of the string after it, a file the build reads
+    /// (FTEF-14.93, FTEF-14.94).
+    BuildFile { name: Vec<u8>, line: u32 },
     /// A `#pragma`, its name and its text (FTEF-14.43), but `DONT_COMPILE_THIS_FILE`, which the
     /// reader runs itself (FTEF-14.70).
     Pragma {
@@ -523,6 +526,10 @@ impl FteFileReader {
             Directive::Output { name, end } => {
                 self.at = end.at;
                 return Some(FteEvent::Output { name: name?, line });
+            }
+            Directive::Merge { name, end } | Directive::DataFile { name, end } => {
+                self.at = end.at;
+                return Some(FteEvent::BuildFile { name, line });
             }
             Directive::IncludeList { end } => self.open(Mode::List { line }, end.at),
             Directive::Include { name, end } => {

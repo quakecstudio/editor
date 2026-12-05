@@ -350,7 +350,7 @@ FTEQCC `QCC_main` (the `#!` and `*qcc_token == '#'` tests, after `QCC_LoadFile`)
   Xonotic, the GMQCC corpus, builds this way: its `qcsrc/tools/qcc.sh` runs the C preprocessor
   over `server/progs.inc` and passes gmqcc the one file that results.
 - **PRJ-4.14** Under the GMQCC dialect a module is read with the command line `-std=gmqcc`, as
-  FTEQCC reads code written for GMQCC (FTEF-14.72, FTEF-20.1): `qc_preproc`'s `-std=gmqcc` sets
+  FTEQCC reads code written for GMQCC (FTEF-14.72, FTEF-20.17): `qc_preproc`'s `-std=gmqcc` sets
   FTEQCC's `attributes` (GMQ-16), `dblstarexp` (GMQ-18), `assumevar` (GMQ-5.1), `cpriority`
   (GMQ-7.1), `ifvector` and `vectorlogic` (GMQ-3.1) among its flags, and its warnings, with no
   `-std=` option in the project file.
@@ -491,10 +491,10 @@ malformed directive without a diagnostic.
   so a macro it defines or a list it holds is FTEQCC's and not the graph's; the conditionals of a
   list-form `progs.src` are its own, as PRJ-5.5 and QC-9.12 say, where FTEQCC's one count of open
   sides runs through it too; an `#include` among an `#includelist`'s lines brings its file in
-  as an `#include`, where FTEQCC reads that file's words as the list's (FTEF-14.47); a program
+  as an `#include`, where FTEQCC reads that file's words as the list's (FTEF-14.96); a program
   FTEQCC stops at an error, such as an `#error` or "unexpected tokens at end of line", is read on
   to its end; and an `#includelist` or `DONT_COMPILE_THIS_FILE` met while 64 others are open in
-  one file ends that file, as the preprocessor's bound on nested directives does (FTEF-14.47), so
+  one file ends that file, as the preprocessor's bound on nested directives does (FTEF-14.96), so
   that no file exhausts the graph's memory.
 - **PRJ-5.15** Under the GMQCC dialect the graph reads each QuakeC file as PRJ-5.13 and PRJ-5.14
   say, with the preprocessor's directive reader, which the preprocessor reads a GMQCC file with too,

@@ -331,10 +331,17 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
 
 /// `compiled`'s program as `output` will hold it.
 fn program_bytes(output: &Path, compiled: &Compiled) -> Result<Vec<u8>, WorkbenchError> {
-    qc_progs::write(&compiled.progs).map_err(|e| WorkbenchError::Save {
+    let invalid = |e: String| WorkbenchError::Save {
         path: output.to_path_buf(),
-        error: std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")),
-    })
+        error: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+    };
+    let mut bytes = qc_progs::write(&compiled.progs).map_err(|e| invalid(format!("{e:?}")))?;
+    // FTEF-14.94: what follows the progs, FTEQCC's zip of the embedded files.
+    compiled
+        .embedded
+        .append_to(&mut bytes)
+        .map_err(|e| invalid(e.to_string()))?;
+    Ok(bytes)
 }
 
 /// Writes `progs`, `compiled`'s program, to `output` and its line map beside it, making the

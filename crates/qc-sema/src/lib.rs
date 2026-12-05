@@ -83,13 +83,14 @@ mod tests;
 pub use check::TypedBody;
 pub use check::{NO_FUNCTION, is_function_name};
 pub use db::{Db, ModuleAnalysis, QueryCounts};
-pub use expand::{ModuleInput, OriginMap};
+pub use expand::{MergeMark, ModuleInput, OriginMap};
 pub use lower::{Binum, FileDecls, LiteralValue};
 pub use resolve::InitialValue;
 pub use resolve::{
     FileBuild, FileDiagnostic, MemberShape, ModuleIndex, RecordShape, ResolveOptions, Scalar,
     StructShape, resolve_module, resolve_module_at_targets,
 };
+pub use resolve::{MergedDef, MergedPlace, MergedProgs, MergedType};
 pub use symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 pub use ty::{FunctionType, SimpleType, Type};
 

@@ -29,7 +29,10 @@ progs (QC-26).
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md); under the FTEQCC
   profile the rerelease subset of
   [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md) (FTE-2, FTE-3,
-  FTE-5, FTE-8, FTE-9, FTE-13 to FTE-15, FTE-17, FTE-19 and FTE-22) on the vanilla opcodes.
+  FTE-5, FTE-8, FTE-9, FTE-13 to FTE-15, FTE-17, FTE-19 and FTE-22) on the vanilla opcodes;
+  a `#merge`'s tables and the zip of `#datafile`s FTEQCC writes after the progs, FTEF-14.93 to
+  FTEF-14.95 of [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md) (`program/merge.rs`,
+  `embed.rs`).
 - **Ported from:** id-Software/Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`,
   `qcc/pr_comp.c` (`PR_CompileFile`, `PR_ParseDefs`, `PR_ParseImmediateStatements`,
   `PR_ParseState`, `PR_ParseStatement`, `PR_Expression`, `PR_Term`, `PR_ParseValue`,

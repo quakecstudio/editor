@@ -339,7 +339,29 @@ pub(crate) fn progs(
     let mut global_defs = vec![DefRecord::default()];
     let mut field_defs = vec![DefRecord::default()];
     let defs = std::mem::take(&mut program.defs);
-    for def in &defs {
+    let assumed = std::mem::take(&mut program.assumed);
+    for (place, def) in defs.iter().enumerate() {
+        // FTEF-14.95: a merged definition no declaration claimed keeps its merged record.
+        if let Some(merged) = assumed.get(&place) {
+            if let Some(held) = merged.field_type() {
+                field_defs.push(DefRecord {
+                    type_bits: u32::from(held),
+                    ofs: program.word(def.ofs),
+                    s_name: program.copy_string(&latin1_encode(&def.name))?,
+                });
+            }
+            let saving = if merged.saved {
+                Saving::Saved
+            } else {
+                Saving::Unsaved
+            };
+            global_defs.push(DefRecord {
+                type_bits: saving.bits(merged.record_type()),
+                ofs: def.ofs,
+                s_name: program.copy_string(&latin1_encode(&def.name))?,
+            });
+            continue;
+        }
         let etype = def.ty.etype();
         // FTE-13.14: FTEQCC writes a field's definition only for a constant at file level or
         // initialised, so a parameter of a field type makes none.

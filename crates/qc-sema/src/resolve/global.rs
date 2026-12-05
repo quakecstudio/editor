@@ -186,7 +186,11 @@ impl<'a> Resolver<'a> {
         init: Init<'_>,
         decl: &DeclFacts<'_>,
     ) -> DefId {
-        if let Some(existing) = self.lookup_global(name) {
+        // FTEF-14.95: a merged definition of the name is found only by a declaration.
+        let found = self
+            .lookup_global(name)
+            .or_else(|| self.claim_merged(name, ty, kind, location, decl));
+        if let Some(existing) = found {
             // QC-11.5: a name declared again names the definition it redeclares, unless
             // FTEQCC replaces that definition below.
             let at = self.index.redeclarations.len();
@@ -806,6 +810,15 @@ impl<'a> Resolver<'a> {
             return Vec::new();
         }
         let mut aborted = false;
+        // FTEF-14.95: `QCC_PR_GetDef` claims a merged definition of the name before the
+        // initialiser is checked, so a body for a merged function is a redeclaration of one.
+        if self.lookup_global(&decl.name).is_none() {
+            let facts = DeclFacts {
+                constant: Self::constant_at_file_level(decl),
+                ..DeclFacts::default()
+            };
+            self.claim_merged(&decl.name, &decl.ty, kind, location, &facts);
+        }
         let existing = match self.find_existing(decl, location) {
             Ok(existing) => existing,
             Err(found) => return pending(found),

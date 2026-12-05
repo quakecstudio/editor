@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::{codes, one, one_fte, tokens};
+use super::{codes, fte_project, one, one_fte, tokens};
 use crate::fte_directive::join_paths;
 use crate::{Code, CompilerFlags, Dialect, MemoryLoader, PragmaDefault, Preprocessor, TokenKind};
 
@@ -418,8 +418,18 @@ fn append_eof_and_build_directives() {
     assert_eq!((toks.as_str(), errs), ("x", vec![]));
     let (toks, errs) = fte("x\n#eof zz\ny\n");
     assert_eq!((toks.as_str(), errs), ("x", vec![]));
-    let directives = "#output \"p.dat\"\n#forcecrc 1\n#copyright \"c\"\n#pack 1 \n#merge \"m\"\n#datafile \"d\" x\n#message m\nz\n";
+    let directives = "#output \"p.dat\"\n#forcecrc 1\n#copyright \"c\"\n#pack 1 \n#message m\nz\n";
     assert_eq!(fte(directives), ("z".to_owned(), vec![]));
+    // A `#merge` or a `#datafile` of a file the build does not hold ends the compile, as
+    // `QCC_Error` and `externs->Abort` do (FTEF-14.93, FTEF-14.94).
+    assert_eq!(
+        fte("y\n#merge \"m\"\nz\n"),
+        ("y".to_owned(), vec![Code::E0121])
+    );
+    assert_eq!(
+        fte("#datafile \"d\" x\nz\n"),
+        (String::new(), vec![Code::E0121])
+    );
     assert_eq!(fte("x\n#package\ny\n"), ("x".to_owned(), vec![]));
     assert_eq!(
         fte("x\n#package y\nz\n"),
@@ -451,9 +461,15 @@ fn append_eof_and_build_directives() {
     assert_eq!(fte("#pack 6 \ny\n"), ("y".to_owned(), vec![Code::E0121]));
     assert_eq!(fte("#pack 5 \ny\n"), ("y".to_owned(), vec![]));
     assert_eq!(fte("#output zz\ny\n"), ("y".to_owned(), vec![Code::E0121]));
-    assert_eq!(fte("#datafile\ny\nz\n"), ("z".to_owned(), vec![]));
+    // A `#datafile` with no string names no file, which the pinned FTEQCC fails to read and
+    // crashes in `Abort`; and after the string its line ends at the first break, a comment's too.
+    assert_eq!(fte("#datafile\ny\nz\n"), (String::new(), vec![Code::E0121]));
+    let with_data = |text: &str| {
+        let (_, outs) = fte_project(&[("a.qc", text), ("d", "2")], &["a.qc"], false);
+        (tokens(&outs[0]), codes(&outs[0]))
+    };
     assert_eq!(
-        fte("#datafile \"d\" /* \n */ y\n"),
+        with_data("#datafile \"d\" /* \n */ y\n"),
         ("* / y".to_owned(), vec![])
     );
     let (_, out) = one("#output \"p.dat\"\n");

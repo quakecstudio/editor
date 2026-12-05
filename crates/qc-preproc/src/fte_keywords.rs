@@ -11,7 +11,7 @@
 //! definition's name turns off (`QCC_PR_DummyDef`'s `KEYWORD` list,
 //! [`Keywords::named_definition`]). The preprocessor marks where a `#pragma keyword` or
 //! `#pragma flag` changes them ([`KeywordEdit`], `FileOutput::keywords`), and the parser reads
-//! each keyword with the flags in force at its token. Implements FTEF-20.1, FTEF-20.2 and
+//! each keyword with the flags in force at its token. Implements FTEF-20.17, FTEF-20.2 and
 //! FTEF-20.4. Ported from FTEQCC's behaviour under ADR-0017's clean-port policy.
 
 use crate::fte_tables::FteFlag;
@@ -400,7 +400,7 @@ const HEXEN2: u64 = 1 << 62;
 
 /// Which of FTEQCC's keywords are on at a token, with the flags `QCC_PR_CheckKeyword` and
 /// `QCC_PR_DummyDef` read beside them: `kce`, `caseinsens` and whether the target is Hexen II's
-/// (FTEF-20.1). [`Default`] is FTEQCC's default: `compiler_flag[]`'s `FLAG_ASDEFAULT` rows on,
+/// (FTEF-20.17). [`Default`] is FTEQCC's default: `compiler_flag[]`'s `FLAG_ASDEFAULT` rows on,
 /// `kce` among them, and the standard target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Keywords {
@@ -532,7 +532,7 @@ impl Keywords {
 
     /// The keywords in force at byte `at` of a text whose keywords change at `marks`, each the
     /// byte it holds from and the keywords, in order: the last mark at or before `at`, else the
-    /// defaults (FTEF-20.1).
+    /// defaults (FTEF-20.17).
     #[must_use]
     pub fn at(marks: &[(usize, Self)], at: usize) -> Self {
         marks
@@ -612,7 +612,7 @@ impl Keywords {
 
 /// A change to [`Keywords`] at a token: the bits it sets and their values. The first holds the
 /// whole state; a `#pragma keyword` or `#pragma flag` sets only the keywords it names, so a
-/// keyword a definition turned off since stays off unless the pragma names it (FTEF-20.1,
+/// keyword a definition turned off since stays off unless the pragma names it (FTEF-20.17,
 /// FTEF-20.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeywordEdit {

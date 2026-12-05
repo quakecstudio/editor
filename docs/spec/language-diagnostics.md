@@ -860,7 +860,7 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   condition" and "unexpected end-of-line" (FTEF-14.33), "malformed #elif" (FTEF-14.37), "No
   more than 5 packs are allowed" (FTEF-14.39) and "Compiler constant name length is too long or
   short" (FTEF-14.42); and this profile's own "#include where this profile does not follow it"
-  and "directives nested too deeply" (FTEF-14.47).
+  and "directives nested too deeply" (FTEF-14.96).
 - **QCD-8.15** `E0122` "preprocessor directive within preprocessor macro NAME": under an FTEQCC
   profile, a `#define` or `#append` whose body has a continued line that starts with `#`, at
   that `#`, while FTEQCC's F303 is an error, as it is unless a `#pragma warning` says otherwise

@@ -37,7 +37,8 @@ use qc_diag::{Code, Diagnostic};
 use qc_syntax::Parse;
 
 use crate::expand::{
-    Files, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess, settings_at,
+    Files, MergeMark, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess,
+    settings_at,
 };
 use crate::lower::{FileDecls, lower_file};
 use crate::resolve::{
@@ -89,7 +90,7 @@ struct ExpandedFile {
     text: Vec<u8>,
     /// The pragmas' changes to the compiler flags, from each rendered offset (FTEF-21.1).
     flags: Vec<(usize, qc_preproc::FlagEdit)>,
-    /// The pragmas' changes to the keywords, from each rendered offset (FTEF-20.1).
+    /// The pragmas' changes to the keywords, from each rendered offset (FTEF-20.17).
     keywords: Vec<(usize, qc_preproc::KeywordEdit)>,
     /// The rendered offsets of the strings FTEQCC's lexer did not join to the one before them
     /// (FTEF-21.17).
@@ -178,6 +179,11 @@ pub struct Db {
     /// Under FTEQCC, each compiled file's `qcc_framerate` and the offsets of its last expansion
     /// it holds from (FTEF-14.88), as the analysis read them.
     frame_rates: HashMap<FileId, Vec<(usize, qc_preproc::FrameRate)>>,
+    /// Under FTEQCC, each compiled file's `#merge`s and the offsets of its last expansion they
+    /// stand before (FTEF-14.93), as the analysis read them.
+    merges: HashMap<FileId, Vec<(usize, MergeMark)>>,
+    /// Under FTEQCC, each compiled file's `#datafile`s (FTEF-14.94), as the analysis read them.
+    data_files: HashMap<FileId, Vec<qc_preproc::BuildFile>>,
     /// The memoized analysis of a module read through the preprocessor.
     analysis: Option<Memo<(ModuleInput, Rc<ModuleAnalysis>)>>,
     /// Query-run counters.
@@ -567,10 +573,14 @@ impl Db {
         self.origins.clear();
         self.targets.clear();
         self.frame_rates.clear();
+        self.merges.clear();
+        self.data_files.clear();
         for (&file, rendered) in input.compiled.iter().zip(files) {
             self.origins.insert(file, rendered.origins);
             self.targets.insert(file, rendered.targets);
             self.frame_rates.insert(file, rendered.frame_rates);
+            self.merges.insert(file, rendered.merges);
+            self.data_files.insert(file, rendered.data_files);
         }
     }
 
@@ -655,6 +665,22 @@ impl Db {
     #[must_use]
     pub fn expanded_frame_rates(&self, file: FileId) -> &[(usize, qc_preproc::FrameRate)] {
         self.frame_rates.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, compiled file `file`'s `#merge`s and the offsets of its last expansion they
+    /// stand before (FTEF-14.93), as [`Db::analyze_module`] last read it; empty before a module
+    /// that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_merges(&self, file: FileId) -> &[(usize, MergeMark)] {
+        self.merges.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, compiled file `file`'s `#datafile`s in order (FTEF-14.94), as
+    /// [`Db::analyze_module`] last read it; empty before a module that compiles it has been
+    /// analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_data_files(&self, file: FileId) -> &[qc_preproc::BuildFile] {
+        self.data_files.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
     /// The parse and lowering of compiled file `file` whose expansion is `rendered`: the cached
@@ -822,6 +848,7 @@ fn file_sources<'r>(
                 keywords: keywords.get(index).map_or(&[][..], Vec::as_slice),
                 targets: second.map_or(&[][..], |r| r.targets.as_slice()),
                 frame_rates: second.map_or(&[][..], |r| r.frame_rates.as_slice()),
+                merges: second.map_or(&[][..], |r| r.merges.as_slice()),
                 message_places: second.map_or(&[][..], |r| r.places.as_slice()),
             }
         })

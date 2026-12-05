@@ -18,15 +18,20 @@
 //! statements as `PR_Statement` does, a new temporary for every result (QC-21.5).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Statement};
-use qc_sema::{DefId, DefKind, FileId, FunctionType, ModuleIndex, SimpleType, Type};
+use qc_sema::{DefId, DefKind, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType, Type};
 use qc_syntax::c_scalar::CScalar;
 use qc_types::Etype;
 
 use crate::Internal;
 use crate::pools::{Made, Pool, Pools, Slot};
+
+mod merge;
+
+pub(crate) use merge::Assumed;
 
 /// The first global offset a definition may take: 0 is null, 1 to 3 the return value and 4 to
 /// 27 the eight parameter slots (QC-21.1, `RESERVED_OFS` in `qcc/qcc.h`).
@@ -304,6 +309,14 @@ pub(crate) struct Program {
     pool_bases: Vec<Option<u32>>,
     /// How many of the members of [`Program::pools`], in declaration order, have their fields.
     members_made: usize,
+    /// The progs a `#merge` started the program from (FTEF-14.93).
+    merged: Option<Rc<MergedProgs>>,
+    /// Where in [`Program::defs`] each merged definition at an offset is, by its place in the
+    /// merged progs's definitions (FTEF-14.95).
+    merged_places: HashMap<usize, usize>,
+    /// The merged definitions no declaration has claimed, by their place in [`Program::defs`],
+    /// whose records keep the merged type (FTEF-14.95).
+    pub(crate) assumed: HashMap<usize, Assumed>,
 }
 
 impl Program {
@@ -333,6 +346,9 @@ impl Program {
             pools: None,
             pool_bases: Vec::new(),
             members_made: 0,
+            merged: None,
+            merged_places: HashMap::new(),
+            assumed: HashMap::new(),
         }
     }
 
@@ -679,6 +695,22 @@ impl Program {
         if let Some(place) = self.place(id) {
             return Ok(place);
         }
+        // FTEF-14.95: a declaration of a merged definition's name is that definition.
+        if let Some(at) = index.merge_claim(id)
+            && let Some(place) = self.claim(index, id, at)?
+        {
+            return Ok(place);
+        }
+        self.make_def(index, id, ty)
+    }
+
+    /// The definition `id`, made now at the next offsets: the allocating `PR_GetDef`.
+    fn make_def(
+        &mut self,
+        index: &ModuleIndex,
+        id: DefId,
+        ty: Option<ValueType>,
+    ) -> Result<usize, Internal> {
         let definition = index.def(id).ok_or(Internal::NoDefinition)?;
         // FTE-15.6: a typedef's or an enum's name stands for its type; a struct keeps its name,
         // by which its layout is found.

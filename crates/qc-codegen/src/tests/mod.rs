@@ -19,6 +19,7 @@ mod asm;
 mod declarations;
 mod expressions;
 mod fteqcc;
+mod merge;
 mod multi_arrays;
 mod output;
 mod statements;

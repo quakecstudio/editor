@@ -418,7 +418,7 @@ pub(crate) struct Parser<'a> {
     /// is a function's, which `QCC_PR_ParseImmediateStatements` defines when a body follows
     /// (FTEF-20.4).
     params: Vec<(String, bool)>,
-    /// The keywords in force at the current token (FTEF-20.1).
+    /// The keywords in force at the current token (FTEF-20.17).
     keywords: Keywords,
     /// The preprocessor's changes to them, each from the byte it holds from, and how many of
     /// them are in [`Self::keywords`].
@@ -634,7 +634,7 @@ impl<'a> Parser<'a> {
 
     // ---- keywords ----
 
-    /// Takes in the preprocessor's keyword changes up to the current token (FTEF-20.1): FTEQCC
+    /// Takes in the preprocessor's keyword changes up to the current token (FTEF-20.17): FTEQCC
     /// reads a `#pragma keyword` as it lexes the token after it, which is the token the parser
     /// looks at next.
     fn sync_keywords(&mut self) {

@@ -37,6 +37,7 @@
 mod asm;
 mod back_end;
 mod compile;
+mod embed;
 mod names;
 mod ops;
 mod pools;
@@ -64,6 +65,7 @@ use crate::compile::Compiler;
 use crate::names::Names;
 
 pub use asm::{AsmDefs, AsmError};
+pub use embed::{EmbedError, Embedded};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
 
@@ -96,6 +98,8 @@ pub struct Compiled {
     pub warnings: Vec<FileDiagnostic>,
     /// The definition at each global offset, which `-asm` names operands by (QC-25.7).
     pub asm_defs: AsmDefs,
+    /// What follows the progs in the output file (FTEF-14.94).
+    pub embedded: Embedded,
 }
 
 impl Compiled {
@@ -249,6 +253,13 @@ fn compile_lowered(
     }
     let names = Names::new(&index);
     let mut compiler = Compiler::new(&index, &names);
+    // FTEF-14.93: a `#merge` starts the program from its progs.
+    if let Some(merged) = index.merged_rc() {
+        compiler
+            .program
+            .merge(&merged)
+            .map_err(CompileError::unlocated)?;
+    }
     compiler.dialect = resolve.dialect;
     compiler.back_end = back_end::BackEnd::of(resolve.dialect);
     compiler.autoproto = resolve.autoproto;
@@ -395,6 +406,12 @@ fn compile_lowered(
         lno,
         warnings,
         asm_defs,
+        // FTEF-14.94: FTEQCC's zip follows its progs, id's `qcc` writes none.
+        embedded: if compiler.dialect == Dialect::Fteqcc {
+            Embedded::Zip(Vec::new())
+        } else {
+            Embedded::Nothing
+        },
     })
 }
 
@@ -443,6 +460,7 @@ pub fn compile_module(
         .map(|&id| FileBuild {
             targets: db.expanded_targets(id),
             frame_rates: db.expanded_frame_rates(id),
+            merges: db.expanded_merges(id),
         })
         .collect();
     // Each source file is indexed by line once, the first time a statement comes from it.
@@ -462,6 +480,13 @@ pub fn compile_module(
     .map_err(|error| locate(db, input, error))?;
     // The analysis's warnings are at their source spans.
     compiled.warnings = warnings;
+    // FTEF-14.94: `qcc_sourcefile` holds the last file added first.
+    if let Embedded::Zip(files) = &mut compiled.embedded {
+        for &id in &input.compiled {
+            files.extend(db.expanded_data_files(id).iter().cloned());
+        }
+        files.reverse();
+    }
     Ok(compiled)
 }
 

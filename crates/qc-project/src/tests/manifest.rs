@@ -977,9 +977,9 @@ fn facc_with_no_qc_file_is_an_error() {
     assert_eq!(messages, ["module ssqc: Couldn't find any qc files."]);
 }
 
-// spec PRJ-2.18: a project with no quakec.toml is read in the dialect it is given, its modules
-// built with the options, whose `-D` and `-I` are their defines and include directories, and
-// an option that chooses the files is the project's error
+// spec PRJ-2.18: a project with no quakec.toml, and its file graphs, are read in the dialect it
+// is given, its modules built with the options, whose `-D` and `-I` are their defines and include
+// directories, and an option that chooses the files is the project's error
 #[test]
 fn a_bare_project_takes_options_in_its_dialect() {
     let files = [("bare/progs.src", "x.dat a.qc"), ("bare/a.qc", "")];
@@ -997,6 +997,36 @@ fn a_bare_project_takes_options_in_its_dialect() {
     assert_eq!(module.options, options);
     assert_eq!(module.defines.len(), 1);
     assert_eq!(module.include_dirs, [PathBuf::from("bare/inc")]);
+    // Its file graph is read in that dialect too, with the defines: the `#ifdef X` brings
+    // `b.qc` in and `#merge` reads its progs into the build (FTEF-14.93).
+    let read = [
+        ("bare/progs.src", "x.dat a.qc"),
+        (
+            "bare/a.qc",
+            "#merge \"m.dat\"\n#ifdef X\n#include \"b.qc\"\n#endif\n",
+        ),
+        ("bare/b.qc", ""),
+        ("bare/m.dat", "progs"),
+    ];
+    let graph = |opening: Opening<'_>| {
+        let project = opening
+            .open_dir(&mut loader(&read), Path::new("bare"))
+            .unwrap();
+        let graph = project.modules[0].graph.clone();
+        let files: Vec<PathBuf> = graph.files.iter().map(|f| f.path.clone()).collect();
+        (files, graph.build_files.keys().cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(
+        graph(opening),
+        (
+            vec![PathBuf::from("bare/a.qc"), PathBuf::from("bare/b.qc")],
+            vec![PathBuf::from("bare/m.dat")]
+        )
+    );
+    assert_eq!(
+        graph(Opening::default()),
+        (vec![PathBuf::from("bare/a.qc")], Vec::new())
+    );
     let refused = ["-srcfile".to_owned()];
     let error = (Opening {
         options: &refused,

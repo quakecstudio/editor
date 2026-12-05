@@ -112,11 +112,11 @@ pub struct Zip<R> {
 }
 
 /// The end-of-central-directory record's signature.
-pub(crate) const EOCD: u32 = 0x0605_4b50;
+pub const EOCD: u32 = 0x0605_4b50;
 /// A central directory record's signature.
-pub(crate) const CENTRAL: u32 = 0x0201_4b50;
+pub const CENTRAL: u32 = 0x0201_4b50;
 /// A local header's signature.
-pub(crate) const LOCAL: u32 = 0x0403_4b50;
+pub const LOCAL: u32 = 0x0403_4b50;
 /// The end-of-central-directory record, without its comment.
 const EOCD_SIZE: usize = 22;
 /// The end-of-central-directory record's fields, by offset (APPNOTE 4.3.16): this disk, the
@@ -145,7 +145,7 @@ const LOCAL_NAME_LEN: usize = 26;
 const LOCAL_EXTRA_LEN: usize = 28;
 /// The compression methods read: stored and deflated (APPNOTE 4.4.5).
 pub(crate) const STORED: u16 = 0;
-pub(crate) const DEFLATED: u16 = 8;
+pub const DEFLATED: u16 = 8;
 /// A zip64 marker: a 16-bit count of all ones.
 const ZIP64_COUNT: u16 = 0xffff;
 /// zip's CRC-32, ISO 3309's reflected polynomial, and a byte's bits.

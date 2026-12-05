@@ -81,7 +81,7 @@ pub(crate) struct RawAccessor {
 
 /// What lowering reads besides the tree: the dialect, the compiler flags
 /// FTEQCC's lexer read the file's tokens with (FTEF-12.12) and the keywords its parser read them
-/// with (FTEF-20.1), each from the offset it holds.
+/// with (FTEF-20.17), each from the offset it holds.
 #[derive(Clone, Copy)]
 struct Cx<'a> {
     dialect: Dialect,
@@ -136,7 +136,7 @@ impl Cx<'_> {
         self.flags_at(self.tokens.get(index).copied().unwrap_or(at))
     }
 
-    /// The keywords at offset `at` (FTEF-20.1).
+    /// The keywords at offset `at` (FTEF-20.17).
     fn keywords_at(self, at: usize) -> Keywords {
         Keywords::at(self.keywords, at)
     }

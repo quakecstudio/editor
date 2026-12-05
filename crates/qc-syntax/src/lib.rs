@@ -60,7 +60,7 @@ pub struct Parse {
     /// which differ from [`Parse::flags`] at the token after an `extern` block (FTEF-21.17).
     lex: Vec<(usize, qc_lexer::LexFlags)>,
     /// The keywords the parser read each token with, each from the byte it holds from
-    /// (FTEF-20.1): the preprocessor's marks and the changes the definitions made.
+    /// (FTEF-20.17): the preprocessor's marks and the changes the definitions made.
     keywords: Vec<(usize, Keywords)>,
     /// The types the file declares, after those it was given (FTEF-16.2): a `typedef`,
     /// `struct`, `union`, `class`, `enum` or accessor name, which a later file of the module
@@ -109,7 +109,7 @@ impl Parse {
         &self.relexed
     }
 
-    /// The keywords the parser read the tokens with (FTEF-20.1): each the byte they hold from
+    /// The keywords the parser read the tokens with (FTEF-20.17): each the byte they hold from
     /// and the keywords, in order; the text before the first holds FTEQCC's defaults.
     #[must_use]
     pub fn types(&self) -> &[DeclaredTypeName] {
@@ -120,7 +120,7 @@ impl Parse {
         &self.keywords
     }
 
-    /// The keywords the parser read the token at byte `at` with (FTEF-20.1): FTEQCC's defaults
+    /// The keywords the parser read the token at byte `at` with (FTEF-20.17): FTEQCC's defaults
     /// unless a mark `parse_preprocessed_flagged` was given, or a definition named as a
     /// keyword, changed them before it.
     #[must_use]
@@ -228,7 +228,7 @@ pub fn parse_preprocessed(source: &[u8], dialect: Dialect) -> Parse {
 /// preprocessor writes a string a `#NAME` wrote to as its bytes (`PpToken::spelling`). Under an
 /// FTEQCC dialect the parser reads each keyword with the keywords `keywords` changes, each the
 /// byte the change holds from and the change, in order, as `qc_preproc::FileOutput::keywords`
-/// marks them by token, starting from FTEQCC's defaults (FTEF-20.1). `seams` are the bytes
+/// marks them by token, starting from FTEQCC's defaults (FTEF-20.17). `seams` are the bytes
 /// where a string token starts that FTEQCC's lexer did not join to the string before it, since
 /// the two come from different texts, a macro's and the source's or two macros' (FTEF-21.17);
 /// a string written beside another is joined to it.

@@ -47,7 +47,7 @@ impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn settle(&mut self, at: usize) {
         if let Some(source) = self.source(self.unit) {
             self.settings = settings_at(source.warnings, at).or(self.settings);
-            // FTEF-20.1: and the keywords the parser read there.
+            // FTEF-20.17: and the keywords the parser read there.
             self.keywords = Keywords::at(source.keywords, at);
         }
     }

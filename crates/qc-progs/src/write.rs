@@ -33,7 +33,7 @@ pub struct FteParts {
 }
 
 /// An owned progs.dat: every header value [`write()`] does not compute, and every table.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgsFile {
     /// The layout to write; it sets `version` and, for version 7, `secondaryversion`.
     pub format: Format,

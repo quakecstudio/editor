@@ -86,7 +86,7 @@ impl Program<'_> {
 }
 
 /// Parses `source` under the FTEQCC profile with the keywords `keywords` in force from its first
-/// byte, as the preprocessor marks them (FTEF-20.1).
+/// byte, as the preprocessor marks them (FTEF-20.17).
 fn fte_with(source: &str, keywords: crate::Keywords) -> Parse {
     crate::parse_preprocessed_flagged(
         source.as_bytes(),

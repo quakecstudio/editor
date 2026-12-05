@@ -35,7 +35,7 @@ fn holds(source: &str, keywords: Keywords, kind: K) -> bool {
     has(&fte_with(source, keywords), kind)
 }
 
-// spec FTEF-20.1: the parser reads each keyword with the flags in force at its token, a mark
+// spec FTEF-20.17: the parser reads each keyword with the flags in force at its token, a mark
 // holding from the byte it is at; under the vanilla dialect the words are id's, exactly
 #[test]
 fn keywords_change_where_they_are_marked() {

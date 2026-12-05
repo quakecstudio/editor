@@ -216,6 +216,25 @@ impl FileRules {
             }
         }
     }
+
+    /// The path of the file `path` names and every byte of it, as [`Self::open`] finds it: a
+    /// file the build reads whole, which no Ctrl-Z ends (FTEF-14.93, FTEF-14.94).
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the file being read.
+    pub fn open_whole<L: Loader + ?Sized>(
+        self,
+        loader: &mut L,
+        path: &Path,
+    ) -> io::Result<(PathBuf, Vec<u8>)> {
+        let path = match self {
+            Self::Host => path.to_path_buf(),
+            Self::Dos => stored_path(loader, path),
+        };
+        let bytes = loader.load(&path)?;
+        Ok((path, bytes))
+    }
 }
 
 /// `path` with each component spelt as the directory holding it stores it

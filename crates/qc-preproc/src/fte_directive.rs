@@ -6,7 +6,7 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_cmdlib.c, QCC_COM_Parse
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_SetDefaultProperties, QCC_WarningForName
 
-//! FTEQCC's directives (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.47), ported from
+//! FTEQCC's directives (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.96), ported from
 //! FTEQCC's behaviour under ADR-0017's clean-port policy. FTEQCC reads a directive as bytes:
 //! `QCC_PR_NewLine` runs `QCC_PR_Precompiler` at the first byte after the spaces and tabs that
 //! follow each line ending its white-space reader passes, which matches a directive's name by
@@ -42,8 +42,8 @@ use crate::fte_keywords::{KeywordEdit, Keywords};
 use crate::fte_macro::{Reading, Text};
 use crate::fte_tables::FteFlag;
 use crate::{
-    Body, ChunkReader, FileId, FileSpan, FlagSettings, Loader, Macro, Preprocessor, Run, Undef,
-    Variadic, WarningSettings, fte_pragma,
+    Body, BuildFile, ChunkReader, FileId, FileSpan, FlagSettings, Loader, Macro, Preprocessor, Run,
+    Undef, Variadic, WarningSettings, fte_pragma,
 };
 use qc_progs::{OpcodeTarget, TargetFormat};
 
@@ -692,9 +692,15 @@ pub(crate) enum Directive {
     Error { message: Vec<u8>, end: LineEnd },
     /// `#warning` and its text.
     Warning { message: Vec<u8>, end: LineEnd },
-    /// A directive that changes only the build: `#message`, `#copyright`, `#forcecrc`,
-    /// `#merge` and `#datafile` (FTEF-14.39).
+    /// A directive that changes only the build: `#message`, `#copyright` and `#forcecrc`
+    /// (FTEF-14.39).
     Build { end: LineEnd },
+    /// `#merge` and the bytes of the string after it, the progs the build starts from
+    /// (FTEF-14.93).
+    Merge { name: Vec<u8>, end: LineEnd },
+    /// `#datafile` and the bytes of the string after it, a file the output carries
+    /// (FTEF-14.94).
+    DataFile { name: Vec<u8>, end: LineEnd },
     /// `#output` and the text of the string after it, which names the module's output for the
     /// project graph (PRJ-5.6); `None` when no string follows (FTEF-14.39).
     Output { name: Option<Vec<u8>>, end: LineEnd },
@@ -824,7 +830,8 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             }
         }
         LexDirective::Merge => match simple_get_string(text, skip_blanks(text, after(len))) {
-            Ok((_, end)) => Directive::Build {
+            Ok((name, end)) => Directive::Merge {
+                name: name.unwrap_or_default(),
                 end: line(end, Junk::Checked),
             },
             Err(fault) => Directive::Fatal { fault, at },
@@ -835,8 +842,8 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
         LexDirective::Include => read_include(text, skip_blanks(text, after(len))),
         LexDirective::DataFile => {
             // `pr_file_p++;` after the string, then on to the line break as bytes.
-            let end = match simple_get_string(text, skip_blanks(text, after(len))) {
-                Ok((_, end)) => end,
+            let (name, end) = match simple_get_string(text, skip_blanks(text, after(len))) {
+                Ok(read) => read,
                 Err(fault) => return Some(Directive::Fatal { fault, at }),
             };
             let end = end.saturating_add(1);
@@ -844,7 +851,8 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
                 .get(end..)
                 .and_then(|rest| rest.iter().position(|&b| b == b'\n' || b == 0))
                 .map_or(text.len(), |len| end.saturating_add(len));
-            Directive::Build {
+            Directive::DataFile {
+                name: name.unwrap_or_default(),
                 end: LineEnd {
                     at: end,
                     junk: false,
@@ -1331,7 +1339,7 @@ impl FteState {
         None
     }
 
-    /// The keywords the parser reads from here (FTEF-20.1): the flags', under the target.
+    /// The keywords the parser reads from here (FTEF-20.17): the flags', under the target.
     pub(crate) fn keywords(&self) -> Keywords {
         self.flags
             .keywords()
@@ -1424,7 +1432,7 @@ pub(crate) enum Resume {
     End,
 }
 
-/// Where a directive is met (FTEF-14.40, FTEF-14.47).
+/// Where a directive is met (FTEF-14.40, FTEF-14.96).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Position {
     /// At a line of a file or a chunk, where reading the text goes on after it.
@@ -1460,7 +1468,7 @@ pub(crate) struct FteState {
 }
 
 /// The most directives one inside another's reading this profile runs: a deliberate divergence,
-/// as FTEQCC's recursion has no bound (FTEF-14.47).
+/// as FTEQCC's recursion has no bound (FTEF-14.96).
 const FTE_MAX_NESTED_DIRECTIVES: usize = 64;
 
 /// "unexpected tokens at end of line" (FTEF-14.35).
@@ -1587,7 +1595,7 @@ impl<L: Loader> Preprocessor<L> {
     }
 
     /// `QCC_PR_Precompiler` at the `#` at `hash` in `bytes`, met at `position` (FTEF-14.52 to
-    /// FTEF-14.47): runs the directive and says where reading goes on, or `None` when the `#`
+    /// FTEF-14.96): runs the directive and says where reading goes on, or `None` when the `#`
     /// starts no directive and is read as code.
     pub(crate) fn fte_directive(
         &mut self,
@@ -1719,6 +1727,14 @@ impl<L: Loader> Preprocessor<L> {
             Directive::Build { end } | Directive::Output { end, .. } => {
                 end.resume(run, &reading, hash)
             }
+            Directive::Merge { name, end } => match self.merge(run, name, at(end.at)) {
+                Some(()) => end.resume(run, &reading, hash),
+                None => Resume::End,
+            },
+            Directive::DataFile { name, end } => match self.data_file(run, name, at(end.at)) {
+                Some(()) => end.resume(run, &reading, hash),
+                None => Resume::End,
+            },
             Directive::Pack { end, too_many } => {
                 if let Some(number) = too_many {
                     // QCD-8.14, QCD-1.6: at the number's own text, not the whole line, so this
@@ -1982,6 +1998,56 @@ impl<L: Loader> Preprocessor<L> {
         run.cursors.push(cursor);
     }
 
+    /// The bytes of the file `name` names, as `externs->ReadFile(filename, ...)` opens it from
+    /// FTEQCC's working directory (FTEF-14.93, FTEF-14.94); `None` when it cannot be read.
+    fn build_file(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let path = self.open_path(Path::new(&lossy(name)));
+        self.file_rules
+            .open_whole(&mut self.loader, &path)
+            .ok()
+            .map(|(_, bytes)| bytes)
+    }
+
+    /// `#merge "NAME"`, whose line is `place` (FTEF-14.93): the progs it reads, kept at the next
+    /// token, from which `wrap` and `weak` are on; `None` when it is refused, which, as
+    /// `QCC_Error`, stops the compile.
+    fn merge(&mut self, run: &mut Run, name: Vec<u8>, place: FileSpan) -> Option<()> {
+        // `QCC_Error (ERR_COULDNTOPENFILE, "Couldn't open file %s", filename)`.
+        let Some(bytes) = self.build_file(&name) else {
+            let message = format!("Couldn't open file {}", lossy(&name));
+            run.report(Code::E0121, message, place);
+            return None;
+        };
+        let file = BuildFile { name, bytes };
+        if let Err(refusal) = file.merged_progs() {
+            run.report(Code::E0121, refusal.message(&lossy(&file.name)), place);
+            return None;
+        }
+        // `keyword_weak = true; keyword_wrap = true;`
+        let set = [FteFlag::WrapKeyword, FteFlag::WeakKeyword];
+        for flag in set {
+            self.fte.flags.set(flag, true);
+        }
+        let edit = KeywordEdit::of_flags(&set, self.fte.keywords());
+        let index = run.out.tokens.len();
+        run.out.keywords.push((index, edit));
+        run.out.merges.push((index, file, place));
+        Some(())
+    }
+
+    /// `#datafile "NAME"`, whose line is `place` (FTEF-14.94): the file it adds to the output;
+    /// `None` when it cannot be read, which, as `externs->Abort`, stops the compile.
+    fn data_file(&mut self, run: &mut Run, name: Vec<u8>, place: FileSpan) -> Option<()> {
+        // `externs->Abort("failed to find file %s", filename)`.
+        let Some(bytes) = self.build_file(&name) else {
+            let message = format!("failed to find file {}", lossy(&name));
+            run.report(Code::E0121, message, place);
+            return None;
+        };
+        run.out.data_files.push(BuildFile { name, bytes });
+        Some(())
+    }
+
     /// `#pragma` (FTEF-14.43, FTEF-14.70), whose `#` is at `hash` and whose line ends at `end`
     /// in `bytes`: `DONT_COMPILE_THIS_FILE`, `once`, `file`, `line`, `includedir`, `noref`,
     /// `nosave`, `defaultstatic`, `autoproto`, `flag`, `keyword`, `TARGET` and `warning` change
@@ -2073,7 +2139,7 @@ impl<L: Loader> Preprocessor<L> {
                 if !edit.is_empty() {
                     run.out.flags.push((run.out.tokens.len(), edit));
                 }
-                // FTEF-20.1: the keywords it names, which a definition may have turned off since.
+                // FTEF-20.17: the keywords it names, which a definition may have turned off since.
                 let edit = KeywordEdit::of_flags(&set, self.fte.keywords());
                 if !edit.is_empty() {
                     run.out.keywords.push((run.out.tokens.len(), edit));

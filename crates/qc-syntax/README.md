@@ -100,7 +100,7 @@ and `qc-sema` names the type with it.
   ends a directive line.
 - **Spec sections:** the syntax-error codes QCD-6 and the recovery rule QCD-1 of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md), and the parser's
-  keywords FTEF-20.1, FTEF-20.2 and FTEF-20.5 to FTEF-20.13 of
+  keywords FTEF-20.17, FTEF-20.2 and FTEF-20.5 to FTEF-20.13 of
   [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md). These are the sections
   the parser owns in full, so a readiness run attributes only them to it and every active
   statement of each is cited by a test here.

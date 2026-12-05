@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use qc_diag::{Code, Span};
 use qc_lexer::TokenKind;
@@ -69,6 +70,9 @@ pub struct ModuleInput {
     /// [`Self::command_line`] after the dialect's own, and under id's are what `qcc` does after
     /// compiling; none by default.
     pub options: Vec<String>,
+    /// The bytes of each file a `#merge` or `#datafile` names, by its path, which the graph
+    /// read (FTEF-14.93, FTEF-14.94); none by default.
+    pub build_files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
 impl ModuleInput {
@@ -82,6 +86,7 @@ impl ModuleInput {
         let mut input = Self {
             autoproto: graph.autoproto,
             unread: graph.unread.clone(),
+            build_files: graph.build_files.clone(),
             ..Self::default()
         };
         for (index, file) in graph.files.iter().enumerate() {
@@ -216,7 +221,7 @@ pub(crate) struct Rendered {
     /// (FTEF-14.88); empty under the vanilla dialect.
     pub(crate) frame_rates: Vec<(usize, qc_preproc::FrameRate)>,
     /// Under FTEQCC, the changes to the keywords the pragmas make: the rendered offset from
-    /// which each holds, and the change (FTEF-20.1); empty under the vanilla dialect.
+    /// which each holds, and the change (FTEF-20.17); empty under the vanilla dialect.
     pub(crate) keywords: Vec<(usize, qc_preproc::KeywordEdit)>,
     /// Under FTEQCC, each `#pragma autoproto` of the file: the rendered offset from which it
     /// holds and the setting it makes (FTEF-12.18); empty under the vanilla dialect.
@@ -228,6 +233,20 @@ pub(crate) struct Rendered {
     /// one string with: FTEQCC's lexer joins the parts of a string written in one text, not a
     /// macro's string and the one beside it (FTEF-21.17).
     pub(crate) seams: Vec<usize>,
+    /// Under FTEQCC, each `#merge` of the file: the rendered offset of the token after it, the
+    /// progs it read and where it stands (FTEF-14.93).
+    pub(crate) merges: Vec<(usize, MergeMark)>,
+    /// Under FTEQCC, each `#datafile` of the file, in order (FTEF-14.94).
+    pub(crate) data_files: Vec<qc_preproc::BuildFile>,
+}
+
+/// A `#merge` the preprocessor ran (FTEF-14.93): the progs it read and the directive's place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeMark {
+    /// The progs.
+    pub file: Rc<qc_preproc::BuildFile>,
+    /// The directive, where an error about it is reported.
+    pub location: Location,
 }
 
 /// FTEQCC's `autoprototype` flag over the first pass: whether it is on where each compiled file
@@ -319,6 +338,8 @@ pub(crate) struct Preprocessed {
 /// rather than the disk.
 struct DbLoader<'a> {
     texts: &'a HashMap<PathBuf, &'a [u8]>,
+    /// The files a `#merge` or `#datafile` reads (FTEF-14.93, FTEF-14.94).
+    build_files: &'a BTreeMap<PathBuf, Vec<u8>>,
     /// Why the graph did not read each file it could not (PRJ-4.15).
     unread: &'a BTreeMap<PathBuf, String>,
 }
@@ -326,12 +347,16 @@ struct DbLoader<'a> {
 impl Loader for DbLoader<'_> {
     /// Among the database's files, so PRJ-7.4's names find the files the graph found.
     fn stored_name(&mut self, path: &Path) -> Option<OsString> {
-        stored_among(path, self.texts.keys().map(PathBuf::as_path))
+        let names = self.texts.keys().chain(self.build_files.keys());
+        stored_among(path, names.map(PathBuf::as_path))
     }
 
     fn load(&mut self, path: &Path) -> io::Result<Vec<u8>> {
         if let Some(text) = self.texts.get(path) {
             return Ok(text.to_vec());
+        }
+        if let Some(bytes) = self.build_files.get(path) {
+            return Ok(bytes.clone());
         }
         // The graph did not read it: its reason, missing or not a regular file, or else that it
         // could not be read, which holds of every file the graph has not.
@@ -367,6 +392,7 @@ pub(crate) fn preprocess(
 ) -> Preprocessed {
     let loader = DbLoader {
         texts: &files.texts,
+        build_files: &input.build_files,
         unread: &input.unread,
     };
     let mut pp = Preprocessor::new(loader)
@@ -510,6 +536,19 @@ impl Files<'_> {
                     (offset_of(&rendered, *token), name, *delta)
                 })
                 .collect();
+            rendered.merges = output
+                .merges
+                .into_iter()
+                .filter_map(|(token, file, span)| {
+                    let location = self.source_location(pp, span)?;
+                    let mark = MergeMark {
+                        file: Rc::new(file),
+                        location,
+                    };
+                    Some((offset_of(&rendered, token), mark))
+                })
+                .collect();
+            rendered.data_files = output.data_files;
             out.files.push(rendered);
         }
         out.target = pp.target();

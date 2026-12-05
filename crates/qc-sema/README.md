@@ -62,7 +62,8 @@ a state header's next-think name is declared as a global `void()` if new (QC-13.
   [`language.md`](../../docs/spec/language.md), FTE-22 (the rerelease profile's resolution)
   in [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md) and FTEF-17
   (the full dialect's name resolution) in
-  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md).
+  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md), with a `#merge`'s definitions,
+  assumed until a declaration claims them (`resolve/merge.rs`, FTEF-14.93, FTEF-14.95).
 - **Spec statements:** of [`language.md`](../../docs/spec/language.md), the semantic parts of
   types, QC-10.1, QC-10.2, QC-10.3, QC-10.4, QC-10.10 and QC-10.7; of declarations, QC-11.1,
   QC-11.3, QC-11.5, QC-11.7, QC-11.8, QC-11.9 and QC-11.11 to QC-11.13; the parameter order of

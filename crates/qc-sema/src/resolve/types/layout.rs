@@ -391,7 +391,7 @@ impl Resolver<'_> {
     /// integer narrower than a word `ev_bitfld`, a truth value `ev_boolean` and a `__variant`
     /// `ev_variant` (FTEF-19.84); a C scalar of a word or more its own number (FTEF-19.81); a
     /// class an entity (FTEF-9.25).
-    fn record_of(&self, ty: &Type) -> Option<RecordShape> {
+    pub(in crate::resolve) fn record_of(&self, ty: &Type) -> Option<RecordShape> {
         let resolved = self.resolved(ty);
         let scalar = resolved.fteqcc_scalar();
         let narrow = resolved.is_narrow_integer();

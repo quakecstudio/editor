@@ -12,10 +12,11 @@
 //! name, QC-9.1) the only change is frame macro resolution. The directive set is this
 //! project's own definition; FTEQCC's pragmas come with the dialect profiles. In an FTEQCC
 //! dialect the preprocessor reads FTEQCC's directives as FTEQCC's `QCC_PR_Precompiler` does,
-//! as bytes, wherever FTEQCC meets one (`docs/spec/dialect-fteqcc.md`, FTEF-14.33 to FTEF-14.47,
+//! as bytes, wherever FTEQCC meets one (`docs/spec/dialect-fteqcc.md`, FTEF-14.33 to FTEF-14.96,
 //! `fte_directive`), and its macros as text (FTEF-14.13 to FTEF-14.74, `fte_macro`).
 
 mod build_env;
+mod build_file;
 mod compiler_flags;
 pub mod cond;
 mod frame_rate;
@@ -34,6 +35,7 @@ mod source;
 mod tests;
 
 pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
+pub use build_file::{BuildFile, MergeRefusal};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
 pub use frame_rate::FrameRate;
 pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP};
@@ -189,7 +191,7 @@ pub struct FileOutput {
     /// In an FTEQCC dialect, the keywords the parser reads where the file starts, at token 0, and
     /// each change a `#pragma keyword`, `#pragma flag` or `#pragma TARGET` makes to them: the
     /// index of the first token after it and the change, which sets only what the pragma names
-    /// (FTEF-20.1).
+    /// (FTEF-20.17).
     pub keywords: Vec<(usize, KeywordEdit)>,
     /// In an FTEQCC dialect, the output target and the opcodes it has where the file starts, at
     /// token 0, and after each `#pragma TARGET` and `#pragma opcode`: the index of the first token
@@ -203,6 +205,12 @@ pub struct FileOutput {
     /// index on, the file's name, `s_filen`, and how far `pr_source_line` is from the token's
     /// line, which `#pragma file` and `#pragma line` change (FTEF-14.32, FTEF-14.43).
     pub places: Vec<(usize, Vec<u8>, i64)>,
+    /// In an FTEQCC dialect, each `#merge` the file runs: the index of the first token after it,
+    /// the progs it read and the directive's span (FTEF-14.93).
+    pub merges: Vec<(usize, BuildFile, FileSpan)>,
+    /// In an FTEQCC dialect, each `#datafile` the file runs, in order: the file it read
+    /// (FTEF-14.94).
+    pub data_files: Vec<BuildFile>,
 }
 
 /// The macros defined, searched by name as FTEQCC's `compconstantstable` is (FTEF-14.73): by the
@@ -938,7 +946,7 @@ struct Run {
     guard: Guard,
     /// The macro expansions this file has made (FTEF-14.28, QC-9.18).
     expanded: Expanded,
-    /// Under FTEQCC, how many directives are being run inside another reading (FTEF-14.47).
+    /// Under FTEQCC, how many directives are being run inside another reading (FTEF-14.96).
     nested_directives: usize,
     /// Under FTEQCC, how many directives have been run inside another reading, so that a
     /// macro use's scan knows whether its arguments ran any (FTEF-14.45).

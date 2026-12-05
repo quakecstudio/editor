@@ -2,8 +2,9 @@
 
 //! The directive family of the builtin differential (P2-94 to P2-99): every directive and pragma
 //! FTEQCC's `QCC_PR_Precompiler` knows, read where FTEQCC reads one, against what the FTEQCC
-//! profile makes of it (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.47). Each program
-//! binds `f` only when the directive did what FTEQCC does with it: ended its line where
+//! profile makes of it (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.96 and FTEF-14.93 to
+//! FTEF-14.96). Each program binds `f` only when the directive did what FTEQCC does with it: ended
+//! its line where
 //! `QCC_PR_SkipToEndOfLine` ends it, defined or skipped what it should, numbered the lines as
 //! `#pragma line` says, or found the file an `#include` names.
 
@@ -161,7 +162,7 @@ fn word_bound_cases() -> Vec<String> {
         "d".repeat(1025)
     ));
     // An `#includelist` word and a `#merge` name of 1023 bytes name a file no file system holds,
-    // and `#merge` fails at any name the build has no progs of (`QCC_ImportProgs`, not modelled),
+    // and `#merge` fails at any name the case has no progs of ("Couldn't open file", FTEF-14.93),
     // so only their own errors are cases.
     let long = "w".repeat(1024);
     sources.push(format!("#includelist\n{long}\n#endlist\nvoid() f = #5;\n"));

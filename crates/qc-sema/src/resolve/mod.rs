@@ -28,6 +28,7 @@
 //! redeclaration rules.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use qc_diag::{Code, Diagnostic, Span};
 use qc_preproc::{FrameRate, WarningSettings};
@@ -39,7 +40,7 @@ use crate::check::PathList;
 use crate::check::Temps;
 use crate::check::TypedBody;
 use crate::check::constant::Constant;
-use crate::expand::{OriginMap, ProtoPlan};
+use crate::expand::{MergeMark, OriginMap, ProtoPlan};
 use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
@@ -54,6 +55,9 @@ mod body;
 mod check_env;
 mod global;
 mod init;
+mod merge;
+
+pub use merge::{MergedDef, MergedPlace, MergedProgs, MergedType};
 mod profile;
 mod report;
 mod scope;
@@ -154,6 +158,11 @@ pub struct ModuleIndex {
     /// the class: a member declared twice is there twice, a static or nonvirtual one not at
     /// all (`if (isnonvirt || isstatic) continue;`).
     pub(crate) class_params: HashMap<DefId, Vec<DefId>>,
+    /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
+    pub(crate) merged: Option<Rc<MergedProgs>>,
+    /// Each definition a declaration made of a merged one, and that one's place in
+    /// [`Self::merged`]'s definitions (FTEF-14.95).
+    pub(crate) merge_claims: HashMap<DefId, usize>,
 }
 
 /// A C scalar as a progs holds it (FTEF-19.81).
@@ -415,6 +424,25 @@ impl ModuleIndex {
             .flatten()
     }
 
+    /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
+    #[must_use]
+    pub fn merged(&self) -> Option<&MergedProgs> {
+        self.merged.as_deref()
+    }
+
+    /// [`Self::merged`], shared.
+    #[must_use]
+    pub fn merged_rc(&self) -> Option<Rc<MergedProgs>> {
+        self.merged.clone()
+    }
+
+    /// The merged definition `def` claims, by its place in [`Self::merged`]'s definitions
+    /// (FTEF-14.95); `None` for a definition the program made.
+    #[must_use]
+    pub fn merge_claim(&self, def: DefId) -> Option<usize> {
+        self.merge_claims.get(&def).copied()
+    }
+
     /// Whether FTEQCC holds `def` constant, `def->constant` (FTEF-19.3).
     #[must_use]
     pub fn is_constant(&self, def: DefId) -> bool {
@@ -475,6 +503,7 @@ pub fn resolve_module_at_targets(
             FileSource {
                 targets: build.targets,
                 frame_rates: build.frame_rates,
+                merges: build.merges,
                 ..FileSource::default()
             }
         })
@@ -494,6 +523,8 @@ pub struct FileBuild<'a> {
     pub targets: &'a [(usize, OpcodeTarget)],
     /// The frame rates, as [`crate::Db::expanded_frame_rates`] gives them.
     pub frame_rates: &'a [(usize, FrameRate)],
+    /// The `#merge`s, as [`crate::Db::expanded_merges`] gives them (FTEF-14.93).
+    pub merges: &'a [(usize, MergeMark)],
 }
 
 /// What [`resolve_mapped`] knows of where the files' declarations came from.
@@ -567,13 +598,15 @@ pub(crate) struct FileSource<'a> {
     pub(crate) origins: Option<&'a OriginMap>,
     /// Under FTEQCC, the warning settings and the offsets they hold from (FTEF-19.22).
     pub(crate) warnings: &'a [(usize, WarningSettings)],
-    /// The keywords its parser read each token with, from each offset (FTEF-20.1).
+    /// The keywords its parser read each token with, from each offset (FTEF-20.17).
     pub(crate) keywords: &'a [(usize, Keywords)],
     /// Under FTEQCC, the output target and the opcodes it has, and the offsets they hold from
     /// (FTEF-25).
     pub(crate) targets: &'a [(usize, OpcodeTarget)],
     /// Under FTEQCC, `qcc_framerate` and the offsets it holds from (FTEF-14.88).
     pub(crate) frame_rates: &'a [(usize, FrameRate)],
+    /// Under FTEQCC, the `#merge`s and the offsets they stand before (FTEF-14.93).
+    pub(crate) merges: &'a [(usize, MergeMark)],
     /// Under FTEQCC, the file name and line offset FTEQCC's messages give, from each offset
     /// (FTEF-14.43).
     pub(crate) message_places: &'a [(usize, String, i64)],
@@ -691,6 +724,10 @@ impl Sources<'_> {
             bodies: HashSet::new(),
             enum_next: EnumCursor::Start,
             type_names: HashSet::new(),
+            functions_made: false,
+            merges_run: HashSet::new(),
+            assumed: HashMap::new(),
+            merge_location: None,
         };
         if two {
             // FTE-22.3: the first pass reads only the definitions, so the second, which compiles
@@ -854,7 +891,7 @@ struct Resolver<'a> {
     places: &'a HashMap<FileId, FilePlace>,
     /// Under FTEQCC, the warning settings in force where the resolver reads (FTEF-19.22).
     settings: Option<WarningSettings>,
-    /// The keywords in force where the resolver reads (FTEF-20.1).
+    /// The keywords in force where the resolver reads (FTEF-20.17).
     keywords: Keywords,
     /// The source files named `*extensions.qc` (FTEF-19.7).
     extensions: &'a HashSet<FileId>,
@@ -947,6 +984,17 @@ struct Resolver<'a> {
     /// The names declared as types so far: classes, structs, unions, typedefs, enums and
     /// accessors (FTEF-19.20).
     type_names: HashSet<String>,
+    /// Whether a function has been made, by a body or a builtin, which a `#merge` after it
+    /// refuses (FTEF-14.93).
+    functions_made: bool,
+    /// The `#merge`s run, by their compiled file and their place among its `#merge`s, so a
+    /// second pass runs none again.
+    merges_run: HashSet<(FileId, usize)>,
+    /// Each merged definition no declaration has claimed yet, by its name: its place in
+    /// [`ModuleIndex::merged`]'s definitions (FTEF-14.95).
+    assumed: HashMap<String, usize>,
+    /// Where the `#merge` the merged definitions came from stands.
+    merge_location: Option<Location>,
 }
 
 /// The `_x`, `_y` and `_z` suffixes of a vector's component names (QC-11.7).
@@ -1121,6 +1169,7 @@ impl<'a> Resolver<'a> {
                     self.type_names.insert(tag.clone());
                 }
                 self.declare_structs_before(file_id, &mut structs, decl.span.end);
+                self.run_merges(file_id, decl.span.start);
                 self.settle(decl.span.start);
                 // FTEF-12.6: `noref` marks a definition found again unused before its
                 // initialiser is read (`if (noref) def->unused = true;`), so no initialiser it had
@@ -1140,6 +1189,13 @@ impl<'a> Resolver<'a> {
                     self.folded_sizes.insert(decl.span.start, size);
                 }
                 let pending = self.declare_top_level(file_id, decl);
+                // FTEF-14.93: a body or a builtin makes a function.
+                if proto.is_none()
+                    && (decl.body().is_some()
+                        || matches!(decl.literal(), Some(LiteralValue::Builtin { .. })))
+                {
+                    self.functions_made = true;
+                }
                 // FTEF-12.6: `#pragma noref` holds from where it stands to the next one,
                 // across files, as the definition's flags hold it.
                 if decl.is_noref()
@@ -1166,6 +1222,8 @@ impl<'a> Resolver<'a> {
             }
             // The structs a last body writes, and any after the last declaration.
             self.declare_structs_before(file_id, &mut structs, usize::MAX);
+            // A `#merge` after the file's last declaration.
+            self.run_merges(file_id, usize::MAX);
         }
         self.autoproto = false;
     }

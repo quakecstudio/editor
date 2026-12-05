@@ -125,6 +125,10 @@ pub struct FileGraph {
     /// was looked for, and why: missing, or not a regular file (PRJ-4.15). The compiler, which
     /// reads only what the graph read, gives the same reason.
     pub unread: BTreeMap<PathBuf, String>,
+    /// The bytes of each file a `#merge` or `#datafile` names that could be read, by its path
+    /// in [`Self::dir`], where FTEQCC opens it (FTEF-14.93, FTEF-14.94): the compiler reads
+    /// them from here.
+    pub build_files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
 impl FileGraph {
@@ -817,6 +821,12 @@ impl<L: Loader> Builder<'_, L> {
                 if let Some(cursor) = self.stack.last() {
                     let path = dir_of(&cursor.path).join(lossy(Some(&name)));
                     self.graph.declared_output = Some(normalize(&path));
+                }
+            }
+            FteEvent::BuildFile { name, .. } => {
+                let path = normalize(&self.graph.dir.join(lossy(Some(&name))));
+                if let Ok((_, bytes)) = self.files.open_whole(self.loader, &path) {
+                    self.graph.build_files.insert(path, bytes);
                 }
             }
             FteEvent::Listed { name, line } => {

@@ -365,21 +365,7 @@ impl Opening<'_> {
                 if loader.load(&csprogs).is_ok() {
                     sources.push(csprogs);
                 }
-                let mut project = bare(loader, dir, &sources);
-                for module in &mut project.modules {
-                    module.dialect = opening.bare_dialect;
-                    module.options = opening.options.to_vec();
-                    module.defines.clone_from(&given.defines);
-                    // PRJ-2.18: FTEQCC runs in the source's directory, so an `-I` is under it.
-                    let src_dir = module.src.parent().unwrap_or_else(|| Path::new(""));
-                    module.include_dirs = given
-                        .include_dirs
-                        .iter()
-                        .map(|d| normalize(&src_dir.join(d)))
-                        .collect();
-                }
-                project.dialect = opening.bare_dialect;
-                Ok(project)
+                Ok(bare(loader, dir, &sources, (opening, &given)))
             }
             Err(source) => Err(ProjectError::Read {
                 path: manifest,
@@ -416,7 +402,14 @@ pub fn open_file<L: Loader>(loader: &mut L, file: &Path) -> Result<Project, Proj
         })?;
         return from_manifest(loader, &dir, file, &bytes, &[]);
     }
-    Ok(bare(loader, &dir, &[file.to_path_buf()]))
+    let opening = Opening::default();
+    let given = CompilerOptions::default();
+    Ok(bare(
+        loader,
+        &dir,
+        &[file.to_path_buf()],
+        (&opening, &given),
+    ))
 }
 
 /// The directory's own name, if it has one.
@@ -571,20 +564,39 @@ fn bare_module_name(root: &Path, src: &Path) -> String {
         .join("/")
 }
 
-/// A bare project of `sources` and every source file they register (PRJ-1.2 to PRJ-1.5).
-fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project {
+/// A bare project of `sources` and every source file they register (PRJ-1.2 to PRJ-1.5), each
+/// module read in the opening's dialect with its options' defines and include directories
+/// (PRJ-2.18).
+fn bare<L: Loader>(
+    loader: &mut L,
+    root: &Path,
+    sources: &[PathBuf],
+    (opening, given): (&Opening<'_>, &CompilerOptions),
+) -> Project {
     let mod_name = default_mod_name(root);
+    let dialect = opening.bare_dialect;
     let mut queue: VecDeque<PathBuf> = sources.iter().map(|s| normalize(s)).collect();
     let mut seen: Vec<PathBuf> = queue.iter().cloned().collect();
     let mut modules: Vec<Module> = Vec::new();
     while let Some(src) = queue.pop_front() {
+        // PRJ-2.18: FTEQCC runs in the source's directory, so an `-I` is under it.
+        let src_dir = src.parent().unwrap_or_else(|| Path::new(""));
+        let include_dirs: Vec<PathBuf> = given
+            .include_dirs
+            .iter()
+            .map(|d| normalize(&src_dir.join(d)))
+            .collect();
         let graph = build_graph(
             loader,
             &src,
-            &[],
-            &[],
-            qc_lexer::Dialect::Vanilla,
-            ModuleRules::default(),
+            &given.defines,
+            &include_dirs,
+            dialect.into(),
+            ModuleRules {
+                files: dialect.file_rules(),
+                fixed: &[],
+                missing: given.missing,
+            },
         );
         for registered in &graph.sourcefiles {
             if !seen.contains(registered) {
@@ -605,12 +617,12 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
             kind,
             output: default_output(root, &mod_name, kind),
             src,
-            dialect: Dialect::Vanilla,
+            dialect,
             target: Target::Quake,
-            defines: Vec::new(),
-            include_dirs: Vec::new(),
+            defines: given.defines.clone(),
+            include_dirs,
             fixed: Vec::new(),
-            options: Vec::new(),
+            options: opening.options.to_vec(),
             graph,
         });
     }
@@ -620,7 +632,7 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
         name: dir_name(root).unwrap_or_else(|| "project".to_owned()),
         mod_name,
         base: None,
-        dialect: Dialect::Vanilla,
+        dialect,
         target: Target::Quake,
         modules,
         tasks: Vec::new(),

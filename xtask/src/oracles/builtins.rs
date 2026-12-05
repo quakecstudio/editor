@@ -1527,15 +1527,11 @@ pub(crate) fn expected_difference(
         {
             return Some("FTEF-20.15");
         }
-        // FTEF-14.47: an `#eof` that is not a file's first line ends the text here, where the
-        // pinned FTEQCC crashes, reading on from the end it made; and `#merge` and `#datafile`
-        // open no file here, where FTEQCC refuses a missing one.
+        // FTEF-14.96: an `#eof` that is not a file's first line ends the text here, where the
+        // pinned FTEQCC crashes, reading on from the end it made.
         let refused_here_only = *oracle == Outcome::Rejected && errors.is_empty();
         let crashed_at_eof = case.texts().any(eof_past_first_line);
-        let opened_a_file = case
-            .texts()
-            .any(|t| t.contains("#merge") || t.contains("#datafile"));
-        return (refused_here_only && (crashed_at_eof || opened_a_file)).then_some("FTEF-14.47");
+        return (refused_here_only && crashed_at_eof).then_some("FTEF-14.96");
     }
     // QC-27.9: the vanilla profile makes `#0` and negative numbers errors, which id's qcc
     // accepts with no builtin number (QC-13.4); QC-27.8: and an initialiser that is no
@@ -1732,7 +1728,7 @@ fn function_name(case: &Case) -> &str {
 }
 
 /// Whether `text` has an `#eof` that FTEQCC would run past its first line: one that starts a
-/// line after spaces and tabs (FTEF-14.52, FTEF-14.47). A line of a skipped side matches too, as
+/// line after spaces and tabs (FTEF-14.52, FTEF-14.96). A line of a skipped side matches too, as
 /// the text alone does not say which sides FTEQCC skips; FTEQCC accepts those, and only a
 /// refusal is matched.
 fn eof_past_first_line(text: &str) -> bool {
