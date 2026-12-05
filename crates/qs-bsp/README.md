@@ -34,10 +34,13 @@ coloured light; and writes a BSP's entities back, for shipped maps with no `.map
   `WriteBSPFile` lump order, or as `BSP2` when a value outgrows BSP29's 16-bit fields
   (BSP-23); the map compiler `qs-map-bsp` writes through it.
 - **`bspx`**: the named lumps tools keep after a BSP's own, read and written (BSP-24).
+- **`vis_file`**: QuakeSpasm's external `.vis` files, `VisFile::find` and `VisFile::read`
+  for a map's entry, and `Bsp::with_external_vis` to put its visibility and leaves in place
+  (BSP-26).
 
 - **Layer:** L0 formats. It depends on `qs-bytes` for its reads and id's CRC, and on `qs-wad`. `qs-vfs`'s `walk` example loads
   every BSP and `.lit` of an install with it.
-- **Spec sections:** BSP-1 to BSP-24 in [`bsp.md`](../../docs/spec/bsp.md); WAD3-4 in
+- **Spec sections:** BSP-1 to BSP-26 in [`bsp.md`](../../docs/spec/bsp.md); WAD3-4 in
   [`wad3.md`](../../docs/spec/wad3.md); WORLD-2.1 (a point's distance from a plane,
   `Plane::distance`).
 - **Shipped:** yes.
