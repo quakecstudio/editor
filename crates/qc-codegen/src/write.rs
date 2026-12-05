@@ -94,17 +94,30 @@ fn skip_components<'d>(def: &Def, defs: &mut std::iter::Peekable<impl Iterator<I
 /// table first, each name copied to the string table again (QC-25.3, QC-25.4). A global is
 /// marked to be saved when it is not initialised, not a function or field and not local
 /// (QC-21.6). The string table is padded to a multiple of 4 (QC-25.4).
-/// FTE-24.1: whether FTEQCC writes `progs` in the 32-bit layout, for more than 65530 globals or
-/// a `GOTO` offset past `0x7fff`.
-pub(crate) fn needs_fte32(progs: &ProgsFile) -> bool {
-    const FTE32_GLOBALS: usize = 65530;
-    const BIG_JUMP: i32 = 0x7fff;
-    let goto = u32::from(Opcode::Goto.number());
-    progs.globals.len() > FTE32_GLOBALS
-        || progs
-            .statements
-            .iter()
-            .any(|statement| statement.op == goto && !(-BIG_JUMP..=BIG_JUMP).contains(&statement.a))
+/// FTE-24.1: why FTEQCC writes a program in the 32-bit layout, in the order `QCC_WriteData`
+/// tests the reasons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fte32Reason {
+    /// `bigjumps`: the statement at this index, the first `GOTO` whose offset is past `0x7fff`
+    /// either way.
+    BigJump(usize),
+    /// `numpr_globals > 65530`.
+    Globals,
+}
+
+impl Fte32Reason {
+    /// Why FTEQCC writes `progs` in the 32-bit layout; `None` when it does not.
+    pub(crate) fn of(progs: &ProgsFile) -> Option<Self> {
+        const FTE32_GLOBALS: usize = 65530;
+        const BIG_JUMP: i32 = 0x7fff;
+        let goto = u32::from(Opcode::Goto.number());
+        if let Some(at) = progs.statements.iter().position(|statement| {
+            statement.op == goto && !(-BIG_JUMP..=BIG_JUMP).contains(&statement.a)
+        }) {
+            return Some(Self::BigJump(at));
+        }
+        (progs.globals.len() > FTE32_GLOBALS).then_some(Self::Globals)
+    }
 }
 
 impl Program {
@@ -324,6 +337,54 @@ pub(crate) enum Records {
     Fteqcc,
 }
 
+/// Which definitions FTEQCC records, by `flag_noreflection`, `omitinternals` (FTEF-21.39).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reflection {
+    /// Every definition.
+    Kept,
+    /// Only functions, fields, addresses, initialised strings, `autocvar_` globals and those
+    /// declared `__used`.
+    Omitted,
+}
+
+impl Reflection {
+    /// FTEF-21.39: whether `QCC_WriteData` writes no record of `def`: under `omitinternals`
+    /// one that reaches `else if ((opt_constant_names&&...)||(flag_noreflection&&strncmp(
+    /// def->name, "autocvar_", 9)))` and is no `nostrip`.
+    fn omits(self, def: &Def, program: &Program, index: &ModuleIndex) -> bool {
+        if self == Self::Kept {
+            return false;
+        }
+        let etype = def.ty.etype();
+        let word = program.word(def.ofs);
+        let kept = match etype {
+            Etype::Function => true,
+            // `else if (def->type->type == ev_field && def->constant && (!def->scope ||
+            // def->isstatic || def->initialized))`: `QCC_GenerateFieldDefs`.
+            Etype::Field => def.constant && (def.scope.is_none() || def.initialized),
+            // `(def->symboldata[0]._int & 0x80000000)`: a pointer's relocation.
+            Etype::Pointer => word & GLOBAL_ADDRESS != 0 || (def.initialized && word != 0),
+            // An initialised string the engine relocates.
+            Etype::String => {
+                def.initialized && (word != 0 || def.name.starts_with(TRANSLATED_PREFIX))
+            }
+            Etype::Float | Etype::Vector | Etype::Entity | Etype::Void => false,
+        };
+        !kept
+            && !def.name.starts_with(AUTOCVAR_PREFIX)
+            && !def.id.is_some_and(|id| index.is_kept(id))
+    }
+}
+
+/// The prefix of an autocvar's name, which `omitinternals` keeps.
+const AUTOCVAR_PREFIX: &str = "autocvar_";
+
+/// The prefix of a translated string's definition, `dotranslate_N`.
+const TRANSLATED_PREFIX: &str = "dotranslate_";
+
+/// The bit of a pointer global's word that marks it a relocated address (FTEF-21.36).
+const GLOBAL_ADDRESS: u32 = 1 << 31;
+
 /// FTEQCC's `ev_struct`, the type an element of an array of structs is written with
 /// (`progslib.h`'s `etype_t`).
 const EV_STRUCT: u32 = 14;
@@ -334,13 +395,18 @@ pub(crate) fn progs(
     mut program: Program,
     crc: u16,
     index: &ModuleIndex,
-    records: Records,
+    (records, reflection): (Records, Reflection),
 ) -> Result<ProgsFile, Internal> {
     let mut global_defs = vec![DefRecord::default()];
     let mut field_defs = vec![DefRecord::default()];
     let defs = std::mem::take(&mut program.defs);
     let assumed = std::mem::take(&mut program.assumed);
     for (place, def) in defs.iter().enumerate() {
+        // FTEF-21.34: a shared block's local has no record; FTEF-21.39: nor, under
+        // `omitinternals`, an internal definition.
+        if program.unrecorded.contains(&place) || reflection.omits(def, &program, index) {
+            continue;
+        }
         // FTEF-14.95: a merged definition no declaration claimed keeps its merged record.
         if let Some(merged) = assumed.get(&place) {
             if !merged.recorded() {

@@ -1561,8 +1561,8 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   `stof` reads it is read with the flags in force there, where FTEQCC kept the bytes it read at
   the definition; the two differ only when a `#pragma flag` changes a lexer flag between them.
 
-- **FTEF-12.24** The other flags `qcc_pr_lex.c` reads are not modelled, as they change only
-  what FTEQCC prints rather than the tokens or the definitions: `msvcstyle` and `debugmacros`.
+- **FTEF-12.24** The other flags `qcc_pr_lex.c` reads change only what FTEQCC prints rather
+  than the tokens or the definitions: `msvcstyle` (FTEF-21.44) and `debugmacros` (FTEF-21.45).
   `acc` is FTEF-35's. The keyword flags, which `#pragma keyword` and `#pragma flag` set with the
   others, are FTEF-20's, and the flags the parser and the semantic model read, `cpriority` among
   them, FTEF-21's. A pragma emits no progs output of its own (as FTE-16.3); its effects on the
@@ -3274,6 +3274,15 @@ fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Rerelease subset:
   float*" (`E0205`), `float *a; float *a;` none, and `float *a; string *a;` one. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `typecmp`, `typecmp_lax`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`.
+- **FTEF-17.22** An intrinsic no definition names, `randomv`, `alloca`, `entnum`, `autocvar`,
+  `used_model`, `used_sound`, `va_arg`, `...` and `_`, is defined where its name is first read
+  as a global function of that name, `void()`, and `random` as `float()`
+  (`d = QCC_PR_GetSRef (type_function, name, NULL, true, 0, false);`, `type_floatfunction` for
+  `random`): never initialised, made before its arguments are read, and found by every later
+  use. A target with no `OP_RAND0` calls `random`'s global (`OP_CALL0`), and with no
+  `OP_RANDV0` `randomv`'s. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`,
+  `QCC_PR_ParseFunctionCall`; checked against the pinned FTEQCC's `.sym` and `.tags` of the
+  same programs (2026-12-05).
 
 ## FTEF-18 Further statements, terms and frame macros
 
@@ -4668,7 +4677,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   (before the token is lexed), a block's start (before `QCC_PR_Lex` lexes the token after its
   string), then the pragmas in the white space before the token, which `QCC_PR_Lex` runs as it
   lexes it. The flags kept are those the lexer reads (FTEF-12.12), `cpriority`, `assumevar`,
-  `subscope`, `attributes`, `ifvector` and `vectorlogic` (FTEF-30.2), with the operator
+  `subscope`, `attributes`, `ifvector` and `vectorlogic` (FTEF-30.21), with the operator
   priorities (FTEF-21.4) and the defaults of FTEF-21.14; a pragma that names none of them marks nothing, and the others are FTEF-21.26's.
   A flag read while the parser looks at a token, as FTEQCC reads one after it has lexed the token
   after what it read, is the flag at that token: `subscope` at a block's end is read at the token
@@ -4841,7 +4850,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   reports the lexical errors and warnings of the tokens they lex otherwise, in place of the
   preprocessor's.
 - **FTEF-21.18** **Withdrawn** (P2-06, #587): it listed `ifvector` and `vectorlogic` among the
-  flags the semantic model does not read, but a condition's test reads them (FTEF-30.2).
+  flags the semantic model does not read, but a condition's test reads them (FTEF-30.21).
   Replaced by FTEF-21.20, itself replaced by FTEF-21.26.
 - **FTEF-21.19** A `break` that no loop or `switch` holds, a `continue` that no loop holds, and a
   `case` or `default` label that no `switch` holds, are counted (`num_breaks`, `num_continues`,
@@ -4862,25 +4871,9 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   "boundchecks", "Enforce Bound Checks", ...}`), as `-std=c` and `-std=gmqcc` do
   (`flag_boundchecks = false;`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qccmain.c`, `compiler_flag`, `QCC_PR_CommandLinePrecompilerOptions`.
-- **FTEF-21.26** The flags a pragma may set mid-compile that no token, tree, definition or cast
-  of the semantic model reads are not modelled, each for its reason: `nosave`'s default but for
-  a typedef, and `optimise`, `opcode`, `iffloat`, `ifstring`, `nullemptystr`,
-  `fastarrays`, `lo`, `reciprocal-math`, `allowuninit`, `omitinternals`, `embedsrc`, `dumpfilenames`, `annotate`, `brokenarray`, `rootconstructor`
-  and `pythonlogic`, which the compiler's output reads (P2-06 onward); `msvcstyle`,
-  `debugmacros` and `verbose`, which change only what FTEQCC prints; the target's
-  `flag_pointerrelocs`, which `#pragma TARGET` sets with `QCC_OPCodeSetTarget` and only an
-  initialiser that takes an address reads ("preinitialised pointer variables is disabled for
-  this target", `QCC_PR_GenerateInitializerType`), an expression FTEF-19.63 leaves untyped; the
-  dereference of a function `*f`, which `qcfuncs` makes "attempt to dereference function type."
-  in `QCC_PR_RefTerm`, `vargtodouble`, and the `__int32` that `&&` and `||` of constants fold to
-  under `assumeint`, the expression typing's and the compiler's; under `qccx` the field access
-  `e^[f]` and `e[f]` of `QCC_PR_ParseField`, which only the expression's type, an entity's, tells
-  from `^` and a vector or an index, so the parser reads the first as `^` and the second as an
-  index, both accepted as FTEQCC accepts them; and `lax`, `typeexplicit`, `qccx` and
-  `flag_undefwordsize` where an expression's operators, assignments, conditions and pointer
-  arithmetic read them (`QCC_PR_Statement`'s "type mismatch for OP",
-  `QCC_SupplyConversionForAssignment`, `QCC_PR_GenerateLogicalTruth`, `sizeof`), the expression
-  typing's (P2-06).
+- **FTEF-21.26** **Withdrawn** 2026-12-05 (L-107): it listed as not modelled flags the code
+  generator and the output now read (FTEF-21.29 to FTEF-21.41, FTEF-24.18). Replaced by
+  FTEF-21.42.
 - **FTEF-21.27** `iffloat` and `ifstring` are kept with FTEF-21.1's flags and are not on
   FTEF-21.26's: the jump of a condition reads them (FTEF-30.19).
 - **FTEF-21.28** `return` of a null, the constant 0 of any type or `__NULL__`, returns the
@@ -4892,6 +4885,194 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   globals after it. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`;
   checked against the pinned FTEQCC's output on the standard target and an FTE one
   (2026-11-19).
+- **FTEF-21.29** Under `nullemptystr` in force where it is made, an empty string immediate is
+  string offset 0 (`QCC_CopyString`: `if (!*str) return !flag_nullemptystr;`); an immediate of
+  the same text made before the flag keeps the offset it was given. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_CopyString`.
+- **FTEF-21.30** Under `brokenarray` an array named with no index is its first element (`if
+  (r->type == REF_ARRAYHEAD && flag_brokenarrays) { r->type = REF_GLOBAL; ... }`); an index
+  still selects its element. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`.
+- **FTEF-21.31** A class's spawn function calls the class's own constructor first, then each
+  parent's; under `rootconstructor` in force at the end of the last file the calls are swapped
+  end for end (`if (flag_rootconstructor)`), so the root's comes first. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_EmitClassFromFunction`.
+- **FTEF-21.32** Under `lo` the left operand of `&&` is tested by `IFNOT`, and of `||` by `IF`,
+  before the right operand is read; a vector under `ifvector` is first its dot product with
+  itself and a string under `ifstring` compared with `""`. The jump lands on the operator's
+  statement; none is written when it would land on the next statement, nor when it would skip
+  one statement with no side effect, which then takes its place; an operator folded away drops
+  every statement from the jump on (`numstatements = logicjump-statements`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Expression`.
+- **FTEF-21.33** Under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a constant
+  float whose exponent is not 0 (`eval_b->_int&(0xff<<23)`) are `OP_MUL_VF`, `OP_MUL_F` and
+  `OP_MUL_IF` of `QCC_MakeFloatConst(1.0 / eval_b->_float)`, the quotient computed as a double
+  and rounded to a float; a constant of exponent 0 is still divided by. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
+- **FTEF-21.34** Under `allowuninit` in force where a body ends, its parameters and locals are
+  not private (`pr_scope->privatelocals`): "these functions don't have any initialisation
+  issues, allowing us to merge them", so each such block starts where the private blocks end
+  and the globals end after the longest; their definitions have no record. A body that takes a
+  local's address keeps its block private. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseImmediateStatements`; `engine/qclib/qccmain.c`, `QCC_WriteData`.
+- **FTEF-21.35** An array's setter and getter test the index only under `boundchecks` as the
+  flags stand at the end of the compile; under `fastarrays` a setter of more than six slots
+  (`if (flag_fasttrackarrays && numslots > 6)`) first stores through a pointer where the
+  engine sets `__ext__fasttrackarrays`, a float global made before the function's parameters:
+  `IFNOT_I` of it past the rest, `CONV_FTOI` of the index, then the pointer store. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ArraySetter`, `QCC_PR_ArrayGetter`.
+- **FTEF-21.36** Under a target with `pointerrelocs` (`QCC_OPCodeSetTarget`) an address at global
+  scope, and in a function one of an array's element at a constant index, is the immediate
+  `QCC_MakeGAddress` makes: a global whose word is the definition's byte address with the top
+  bit set, relocated by the definition's offset once every definition has one; a definition's
+  first word has one such immediate. Without it no statement is generated at global scope
+  ("preinitialised pointer variables is disabled for this target"). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_MakeGAddress`, `QCC_PR_GenerateInitializerType`.
+- **FTEF-21.37** A function type read with `qcfuncs` off and `assumedouble` on passes a float
+  past its parameters as a double (`ftype->vargtodouble = !flag_qcfuncs &&
+  flag_assume_double;`, `if (!p && e->cast->type == ev_float && t->vargtodouble)`), and its
+  name has `(*)` after the return type; a type read without them passes the float. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionType`, `QCC_PR_ParseFunctionCall`,
+  `TypeName`.
+- **FTEF-21.38** Under `assumeint` `&&` or `||` of two constants folds to an integer (`return
+  flag_assume_integer?QCC_MakeIntConst(1):QCC_MakeFloatConst(1);`), without it to a float.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Statement`.
+- **FTEF-21.39** Under `omitinternals` a global has no record unless it is a function, a field,
+  an initialised string, an `autocvar_` global or `__used` (`def->nostrip`); FTEQCC's own
+  stripping of what no statement reads (`QCC_DetermineNeededSymbols`) is not modelled, a
+  deliberate divergence: it changes only which records the progs holds. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_WriteData`.
+- **FTEF-21.40** With `embedsrc` in force at the end of the compile, or the `ftedebug` target,
+  the zip after the progs (FTEF-14.94) holds the source files `QCC_LoadFile` read, the last
+  read first, among the data files: the module's source, each compiled file and each file it
+  includes, by the name it was read by, each NUL byte a space and without the line feed the
+  loader writes after it. With it off the zip holds the data files alone. The pinned FTEQCC is
+  built without zlib in the oracle, so it writes no zip; the tests pin the order and the names
+  `QCC_PR_PackagerAddFiles` takes from `qcc_sourcefile`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`; `engine/qclib/qcc_pr_lex.c`, `QCC_LoadFile`.
+- **FTEF-21.41** Each dump flag in force at the end of the compile writes a file beside the
+  output, named `<output>.<suffix>` (`snprintf(line, sizeof(line), "%s.fld", outputname)`), in
+  `QCC_WriteData`'s order:
+  - `dumpfields`, `.fld`: `"%5i : (%s) %s\n"` of each field record's offset, basic type name
+    and name.
+  - `dumpsymbols`, `.sym`: `"%s  %10i %s\n"` of each definition of the chain but a local that
+    is not static, an immediate and a vector's component: `data` for one initialised and `bss `
+    for any other, its bytes and its name.
+  - `dumpautocvars`, `.cfg`: for each global record named `autocvar_NAME` of a definition the
+    program has, `set NAME VALUE` by its type (`%g` of a float or double, a vector's three in
+    quotes, a string in quotes, the integers in decimal), `//set NAME\t ?` for any other type,
+    with `\t//` and its comment when it has one, each line cut to 1023 bytes. A definition's
+    comment is the one `QCC_PR_LexComment` reads after its declaration's `;`, else the
+    description an `autocvar` call gave it. The pinned FTEQCC never closes this file
+    (`QCC_DumpAutoCvars` has no `SafeClose`), so it writes nothing; ours writes what the
+    function formats.
+  - `dumplocalisation`, `.pot`: for each string definition of the chain named `dotranslate_`,
+    its comment as `#. ` lines, `#: FILE:LINE` of where it was made (a `:` after the file name
+    that is no drive letter's cut), `msgid` of its text with C's escapes, split after each line
+    feed with more after it, and `msgstr ""`.
+  - `dumptags`, `.tags`: each macro a file defined, as `Hash_Enumerate` walks the macro table
+    of `MAX_CONSTANTS` buckets (`-max_macros`, default 4096), each bucket's newest first, a name
+    hashed by `key += (key<<3)+(key>>28)+*name` of its signed bytes, lower case under
+    `caseinsens`; then each named type with a line, `t`; then each definition of the chain but
+    an immediate and one whose name holds `.`, `[` or `*`: a function with a body `f` at its
+    body and `p` where it was made, any other `v` where it was made, each followed by
+    `\tfunction:NAME` of the function it belongs to, or `\file:` for a static one. A
+    definition is made at the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef`
+    (`def->s_line = pr_source_line`): the token after its name and the brackets and parameters
+    read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes; a `dotranslate_N` at its
+    string.
+  - `dumpopcodes`, `.op.inc`: `enum qcop_e` of every opcode below `OP_NUMREALOPS` by its name,
+    one the target does not allow commented out, then `OP_NUMREALOPS`.
+  `dumpfilenames` prints "File lists:" and, for each block from 0 that holds a path not
+  starting with `*`, `pakN:` with N one less than the block and the block's sounds, textures,
+  models and files (`QCC_DumpFiles`). The progs's own differences from FTEQCC's (the string
+  table's one leading NUL, no `QCC_DetermineNeededSymbols`, the layout of temporaries) change no
+  dump's text. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`, `QCC_DumpFields`, `QCC_DumpSymbolNames`,
+  `QCC_DumpAutoCvars`, `QCC_DumpLocalisation`, `QCC_DumpPreProcTags`, `QCC_DumpTags`,
+  `QCC_DumpOpcodes`, `QCC_DumpFiles`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_LexComment`;
+  checked against the pinned FTEQCC's dumps of the same programs (2026-12-05).
+- **FTEF-21.42** The flags the compiler does not keep as they change in a file (FTEF-21.1) are
+  `nosave`'s default but for a typedef, and the `optimise` and `opcode` pragmas' optimisations
+  and opcodes, which only the output reads, past their warnings (FTEF-12.11), which nothing
+  modelled reads; and `filetimes`, which only the command line sets (`hideflag`, FTEF-21.43).
+  Every other flag a pragma may set is kept with FTEF-21.1's and read where its statement says.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`, `compiler_flag`.
+- **FTEF-21.43** Under `filetimes` on the command line (`hideflag`; it is read before any file)
+  a module whose `progs.src` lists its files is compiled only when one of them is newer than the
+  program: once the program can be read (`if (stat(destfile, &os) != -1)`), the first listed
+  file that cannot be read or whose time of change, in whole seconds, is after the program's
+  (`if (stat(qcc_token, &s) == -1 || s.st_mtime > os.st_mtime)`) is printed as "NAME changed"
+  and the module is compiled; when there is none, "No changes" is printed and the program is
+  left as it is. A `progs.src` in the source form warns "-ffiletimes unsupported with this
+  input" and is compiled; FTEQCC passes the file's text as the warning's file name
+  (`QCC_PR_Warning(0, qccmsrc, 0, ...)`), which this compiler gives no place. The IDE reads the
+  times of the files on disk, so an edit not yet saved is not a change. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_main`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.44** What FTEQCC prints with a place names it `"%s:%i: "`, or under `msvcstyle` in
+  force when it prints `"%s(%i) : "` (`if (flag_msvcstyle) externs->Printf ("%s%s(%i) :
+  %swarning%s%s: %s\n", ...)`). A `#message` prints `"%s:%i: #message: %s\n"` as the file is
+  read, its text the rest of the line after the directive's name, the space after it included.
+  A problem is written in MSVC's form when `msvcstyle` is on where it is found; FTEQCC prints
+  a warning it finds once every file is read (an unreferenced definition's) with the flag as the
+  last file leaves it, and this compiler finds every warning it gives as it reads. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_Precompiler`, `QCC_PR_PrintWarning`, `QCC_PR_ParseError`; checked against the pinned
+  FTEQCC (2026-12-05).
+- **FTEF-21.45** Under `debugmacros` each use of a macro with parameters prints `"%s:%i: macro
+  %s: %s\n"`: the place, the macro's name and the rest of the text after its arguments' `)`, to
+  the end of the buffer being read, so a file's use prints the rest of the file with the extra
+  line ending `QCC_LoadFile` adds. A macro with no parameters prints nothing. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_CheckCompConst`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.46** `verbose` starts at `VERBOSE_PROGRESS` (0); `-v` adds one, the first `-o` takes
+  one away, `-Fverbose`, `-Kverbose` and `#pragma flag enable verbose` set it to 1 and their
+  `no-` and `disable` forms to 0, as each writes a `pbool` to the `int`, and `-std=` sets it to
+  0. As it writes the program, `QCC_WriteData` prints, in order: under `verbose >=
+  VERBOSE_STANDARD` "N shared locals, N private, N total" (`QCC_UnmarshalLocals`); for a CRC of
+  known system definitions when `end_sys_fields` is defined, under `verbose` "Recognised progs
+  as ..." (QuakeWorld, NetQuake, the pre-release, Hexen II and its mission pack and demo,
+  EXT_CSQC_1, MenuQC), and DarkPlaces' CSQC whatever `verbose` is; the target's line: a
+  standard, Hexen II or DarkPlaces program forced to the 32-bit layout by FTE-24.1's reasons
+  "Forcing target to FTE32 due to large function NAME", or "... due to numpr_globals" (Hexen
+  II's "Forcing target to uHexen2 due to numpr_globals"), an FTE or QSS one "Using 32 bit target
+  due to ...", Hexen II's "Progs execution requires a Hexen2 compatible HCVM", DarkPlaces' "Progs
+  execution uses extended opcodes.", the standard target's "Globals exceeds 32k - an enhanced
+  QCVM will be required" from 32768 globals or under `verbose` "Progs should run on any QuakeC
+  VM", uHexen2's warning below 65535 globals, KK7's and QTest's lines; under `verbose` "FTE's
+  QCLib will be required" (QSS's, uHexen2's in their words) for the FTE targets and a program
+  forced to them; then under `verbose` each table's size and limit, `"%6i strofs (of %i)\n"`
+  with the string table padded to 4 bytes, the statements, functions, global and field
+  definitions (with the fields' count, `pr.size_fields`), globals, models and sounds. The limits
+  are `MAX_REGS = 1<<21`, `MAX_STRINGS = 1<<21`, `MAX_GLOBALS = 1<<17`, `MAX_FIELDS = 1<<13`,
+  `MAX_STATEMENTS = 1<<20` and `MAX_FUNCTIONS = 1<<15`, or the first `-max_` option's value in
+  any case, no less than 100, 100, 64, 0, 1 and 1. Once written, under `verbose`, `"%6i TOTAL
+  SIZE\n"`, "Writing NAME.lno for debugging" and "Compile Complete" with an empty line.
+  "There are some functions without bodies" is never printed: such a function is an error before,
+  an `extern` one on any target but FTE's. Not printed: the `VERBOSE_PROGRESS` lines this
+  compiler's own output replaces, the `optres_` counts and `numtemps`, which count FTEQCC's own
+  optimisations, and `qcc.cfg`'s limits, which FTEQCC marks "FIXME: strip this". The numbers
+  differ from FTEQCC's where the program does (FTEF-21.41's differences), and the size by the
+  copyright text FTEQCC writes after the header. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`, `QCC_PR_CRCMessages`, `QCC_UnmarshalLocals`, `QCC_PR_CommandLinePrecompilerOptions`,
+  `QCC_main`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.47** Under `annotate` as the last file leaves it, `QCC_PR_FinaliseFunctions` prints,
+  for each function with a body in the order of the function records, a line per statement,
+  `"code: %s:%i: %i:%s;\n"`: the function's file, the statement's line, the source file's
+  number (1 for a module's `progs.src`; none, and no colon, under `-Facc`, which finds the files
+  itself) and the opcode's name with its operands. An operand of type `void` is not printed, one
+  of no type (a jump's) is its offset, and any other the definition at it (`QCC_VarAtOffset`):
+  `return` and `parmN` for the reserved globals, a local or global by its name with `+N` for a
+  later word, an immediate by its value (a string quoted with `\n`, `\t`, `\r`, `"` and `'`
+  escaped, a function by its name, an integer or field as `%#xi`, a float as `%gf` or `%` and
+  its bits when denormal, a vector as `'%g %g %g'`, an entity as `%ie`), a temporary as
+  `temp_N`. a, then b, then c when its row is left-associative or the statement sets it; with no
+  b, c; with no a, c alone. The lines come before FTEF-21.46's. Deliberate divergence: a
+  temporary is numbered from the lowest one the function's statements use in this compiler's
+  layout (FTE-21.8), where FTEQCC numbers its own, and an address constant's `&(NAME+N)` is
+  printed by its value. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_FinaliseFunction`, `QCC_WriteGUIAsmFunction`,
+  `QCC_VarAtOffset`; checked against the pinned FTEQCC (2026-12-05).
 - **FTEF-21.21** With `qcfuncs` off a C function a body declares (FTEF-21.10) is defined by a
   body written with it, `void x() {}`, and needs none elsewhere; C's `(*name)(params)` there is
   a variable (`isvar |= isptr>0`), no function, so `float (*x)(float); x(1);` and `entity
@@ -5234,6 +5415,12 @@ statement's checks (FTEF-23.6).
   a compound assignment the field's address and the in-place opcode. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseField`; checked against the pinned FTEQCC's output
   on an FTE target (2026-11-19).
+- **FTEF-24.18** Under `qccx` an entity followed by `[f]` is its float field at the value `f`,
+  and by `^[f]` its vector field (`else if (flag_qccx && t->type == ev_entity &&
+  QCC_PR_CheckToken("^"))`, `else if (flag_qccx && t->type == ev_entity &&
+  QCC_PR_CheckToken("["))`), read and stored as any field, the field's value read first; `^` of
+  any other value is `^` of it and the vector `[x]`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseField`; checked against the pinned FTEQCC's output (2026-12-05).
 ## FTEF-25 The opcodes the target has
 
 **Source:** `qcc_pr_comp.c`, `QCC_OPCodeValidForTarget`, `QCC_OPCodeSetTarget` and
@@ -5934,16 +6121,10 @@ reference are FTEF-31's.
   emitted or emulated (FTEF-27). A `void` value is under `lax` the warning `W0248` with the
   message and `OP_NOT_F`, else, like any type with no opcode, the fatal error `E0328` "Type
   mismatch: !TYPE" or "Type mismatch: ~TYPE": `~e` of an entity and `!(void)a`.
-- **FTEF-30.2** A condition is tested by `QCC_Generate_OP_IFNOT`, or `QCC_Generate_OP_IF` for a
-  jump taken when it is true: integers, entities, fields, functions, pointers and truth values
-  as integers; a string warns `W0245` "if (string) tests for null, not empty" (with a full stop
-  for `QCC_Generate_OP_IF`), F322, off by default; a vector is `!v` under `ifvector`, on by
-  default, else `W0246` "if (vector) tests only the first element with the current compiler
-  flags"; a double or 64-bit value is compared with 0; a `variant`, struct, union, strict enum
-  or `void` warns `W0247` "conditional type mismatch: TYPE", TYPE from `basictypenames[]`. The flags
-  `ifvector` and `vectorlogic` are kept for it (FTEF-21.1). The conditional operator's test is
-  checked; the statements' (FTEF-18) are the statement checks'.
-- **FTEF-30.3** `c ? a : b` tests `c` (FTEF-30.2); `c ?: b` takes `c` as the first arm. An
+- **FTEF-30.2** **Withdrawn** (L-107, #1217): it gave a vector tested by `QCC_Generate_OP_IF`
+  with `ifvector` off the warning `W0246`, which only `QCC_Generate_OP_IFNOT` gives. Replaced by
+  FTEF-30.21.
+- **FTEF-30.3** `c ? a : b` tests `c` (FTEF-30.21); `c ?: b` takes `c` as the first arm. An
   integer arm is made a float when the target has no `OP_STORE_IF`. An integer and a float are a
   float, the integer converted; an integer and an unsigned value unsigned, and so for 64 bits.
   Arms whose types `typecmp` tells apart, a truth value taken for its parent's, are then
@@ -6089,6 +6270,17 @@ reference are FTEF-31's.
   for each. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, the ternary in `QCC_PR_RefExpression`, `QCC_StoreToSRef`; checked
   against the pinned FTEQCC's output (2026-11-19).
 
+- **FTEF-30.21** A condition is tested by `QCC_Generate_OP_IFNOT`, or `QCC_Generate_OP_IF` for
+  a jump taken when it is true: integers, entities, fields, functions, pointers and truth values
+  as integers; a string warns `W0245` "if (string) tests for null, not empty" (with a full stop
+  for `QCC_Generate_OP_IF`), F322, off by default; a vector is `!v` under `ifvector`, on by
+  default, else `QCC_Generate_OP_IFNOT` warns `W0246` "if (vector) tests only the first element
+  with the current compiler flags" and `QCC_Generate_OP_IF` tests the first element with no
+  warning (`else op = OP_IF_I;`); a double or 64-bit value is compared with 0; a `variant`,
+  struct, union, strict enum or `void` warns `W0247` "conditional type mismatch: TYPE", TYPE
+  from `basictypenames[]`. The flags `ifvector` and `vectorlogic` are kept for it (FTEF-21.1).
+  The conditional operator's test is checked; the statements' (FTEF-18) are the statement
+  checks'.
 ## FTEF-31 References
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`,
@@ -6884,7 +7076,7 @@ name, a literal or a constant. The layout is FTEQCC's at its default optimisatio
   function; a value of another basic type than the function's is cast to it implicitly
   (`QCC_EvaluateCast(e, type, true)`, FTEF-19.31), and from a `void` function warns `W0257`
   "'NAME' returned TYPE, expected void" (`WARN_WRONGRETURNTYPE`, Q204) instead.
-- **FTEF-34.2** `if (e)` tests `e` with `QCC_Generate_OP_IFNOT` (FTEF-30.2), `if not (e)` and
+- **FTEF-34.2** `if (e)` tests `e` with `QCC_Generate_OP_IFNOT` (FTEF-30.21), `if not (e)` and
   `if !(e)` with `QCC_Generate_OP_IF`; `if !(e)` of a string or a float tests `!e`
   (FTEF-30.1) with `QCC_Generate_OP_IFNOT` instead. `if !()` warns `W0261` "if !() is specific
   to fteqcc", and `if not()` "if not() is specific to fteqcc or hexen2" but on the Hexen II

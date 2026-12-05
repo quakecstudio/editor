@@ -27,6 +27,21 @@ pub(crate) enum Folded {
     Right,
 }
 
+impl Folded {
+    /// FTEF-21.38: `&&` or `||` of two constants under `assumeint`, `return
+    /// flag_assume_integer?QCC_MakeIntConst(1):QCC_MakeFloatConst(1);`: the truth value an
+    /// integer, not a float.
+    pub(crate) fn assumed_integer(self, op: Op) -> Self {
+        match (self, op) {
+            (
+                Self::Constant(value),
+                Op::AndAny | Op::AndFi | Op::AndIf | Op::OrAny | Op::OrFi | Op::OrIf,
+            ) => Self::Constant(int_bool(value.truth())),
+            (folded, _) => folded,
+        }
+    }
+}
+
 /// A warning folding gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
@@ -927,7 +942,7 @@ fn c_f(value: f64) -> String {
 
 /// C's `%g`: six significant digits, in `%e` form when the exponent is below -4 or at least 6,
 /// trailing zeros removed.
-pub(crate) fn c_g(value: f64) -> String {
+pub fn c_g(value: f64) -> String {
     if value.is_nan() {
         return if value.is_sign_negative() {
             "-nan"

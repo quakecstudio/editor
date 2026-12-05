@@ -245,7 +245,8 @@ fn exit_is_done() {
     let done = st(Opcode::Done, 0, 0, 0);
     assert_eq!(out.statements[start..start + 2], [done, done]);
     // With `acc` off `exit` is a name.
-    assert_eq!(super::errors("void() main = { exit; };\n").len(), 1);
+    let off = super::errors_fteqcc("void() main = { exit; };\n");
+    assert!(off.iter().any(|m| m.contains("exit")), "{off:?}");
 }
 
 // spec FTEF-35.9: a vector's components under `acc` are three terms, commas between them

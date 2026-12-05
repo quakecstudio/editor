@@ -22,9 +22,11 @@ use crate::check::fold;
 use crate::check::reference::expected_after;
 use crate::check::term::string_immediate;
 use crate::check::{Constness, CvarValue, ParamFacts, PathList, Reference, Sym, Value, converts};
+use crate::file_lists::Naming;
 use crate::ir;
-use crate::ty::{FunctionType, Passing, SimpleType, Type};
+use crate::ty::{FunctionType, Passing, SimpleType, Type, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
+use qc_syntax::c_scalar::CScalar;
 
 /// `MAX_PARMS + MAX_EXTRA_PARMS`: the most arguments a call may pass.
 const MAX_ARGUMENTS: usize = 136;
@@ -66,6 +68,17 @@ impl Checker<'_> {
         }
         let callee = self.expr_of(call.callee())?;
         let callee_span = call.callee().map_or(span, |c| c.syntax().span());
+        // FTEF-17.22: an intrinsic's global is made where its name is read, before its arguments.
+        if let Some(def) = callee.sym.def()
+            && !self.global
+            && self.env.definition(def).is_some_and(|d| {
+                d.generated && d.kind == DefKind::Global && matches!(d.ty, Type::Function(_))
+            })
+        {
+            let at = self.next_made();
+            self.effects
+                .push((at, ir::Effect::Make(ir::Name::Def(def, 0))));
+        }
         // A method's call is made with its object as `self` (`newself`), a member function named
         // bare in another with `this`. A non-virtual one names its definition, `CLASS::name`
         // (`QCC_RefToDef`), where a field's read, a virtual method's included, is a temporary
@@ -335,6 +348,21 @@ impl Checker<'_> {
                 if !continue_after_conversion {
                     value = self.cast_to(&value, param, arg_span)?;
                 }
+            }
+            // FTEF-21.37: `if (!p && e->cast->type == ev_float && t->vargtodouble)`: a float past
+            // the parameters is cast to a double, a held field's load put back where it is read.
+            if function.params.get(at).is_none()
+                && function.varargs == VarargFloats::Doubles
+                && self.etype_of(&value.ty) == Some(Etype::Float)
+            {
+                if !self.global
+                    && field_loads.last().is_some_and(|field| field.slot == at)
+                    && let Some(field) = field_loads.pop()
+                {
+                    self.generated.extend(field.load);
+                }
+                let double = Type::Named(CScalar::Double.name().into());
+                value = self.cast_to(&value, &double, arg_span)?;
             }
             // A field argument of a call's entity stays referenced across later calls, which
             // the body does not follow (FTE-18.13).
@@ -1368,6 +1396,10 @@ impl Checker<'_> {
     }
 
     /// [`Checker::intrinsic`]'s value, before it is known whether the call was one.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over FTEQCC's intrinsics, in the order QCC_PR_ParseFunctionCall tests them"
+    )]
     fn intrinsic_value(
         &mut self,
         name: &str,
@@ -1398,7 +1430,14 @@ impl Checker<'_> {
                 // FTEF-32.22: the value is the `dotranslate_N` global of the literal, no
                 // constant.
                 let translated = match args.first() {
-                    Some(ast::Expr::Literal(literal)) => self.literal(literal).string,
+                    Some(ast::Expr::Literal(literal)) => {
+                        let string = self.literal(literal).string;
+                        if let Some(index) = string {
+                            let start = literal.syntax().span().start;
+                            self.translated_at.push((index, start));
+                        }
+                        string
+                    }
                     _ => None,
                 };
                 Ok(Some(Value {
@@ -1498,6 +1537,14 @@ impl Checker<'_> {
                 }
                 // The value is the `autocvar_NAME` global, given the default if it has none.
                 let def = self.env.helper(&format!("autocvar_{name}"));
+                // FTEF-21.41: a description written as a string immediate is the global's
+                // comment when it has none (`if (!d.sym->comment) d.sym->comment = desc;`).
+                if let (Some(def), Some(desc @ ast::Expr::Literal(_))) = (def, args.get(2)) {
+                    let flags = self.env.lex_flags_at(desc.syntax().span().start);
+                    if let Some(text) = string_bytes(desc, self.function_name(), flags) {
+                        self.env.describe(def, text);
+                    }
+                }
                 if let Some(def) = def.filter(|_| !self.global) {
                     let at = self.next_made();
                     self.effects
@@ -1518,8 +1565,8 @@ impl Checker<'_> {
                     let flags = self.env.lex_flags_at(arg.syntax().span().start);
                     string_bytes(arg, self.function_name(), flags)
                 }) {
-                    self.env
-                        .record_path(list, &String::from_utf8_lossy(&bytes), span);
+                    let path = String::from_utf8_lossy(&bytes);
+                    self.env.record_path(list, &path, Naming::Used, span);
                 }
                 if !args.first().is_some_and(is_string_literal) {
                     let message =
@@ -1711,13 +1758,24 @@ impl Checker<'_> {
     /// FTEF-17.19: the path a call names by a constant string: a `precache_` function's first
     /// argument, `setmodel`'s and `localsound`'s second and `sound`'s third.
     fn record_call_path(&mut self, name: &str, at: usize, arg: &ast::Expr) {
-        let list = match (at, name) {
-            (0, _) if name.starts_with("precache_sound") => PathList::Sound,
-            (0, _) if name.starts_with("precache_model") => PathList::Model,
-            (0, _) if name.starts_with("precache_texture") => PathList::Texture,
-            (0, _) if name.starts_with("precache_file") => PathList::File,
-            (1, "setmodel") => PathList::Model,
-            (1, "localsound") | (2, "sound") => PathList::Sound,
+        // FTEF-21.41: a `precache_` function's block is the byte after its kind,
+        // `funcname[14]` of `precache_sound`.
+        let precache = |kind: &str| Naming::Precache(name.as_bytes().get(kind.len()).copied());
+        let (list, naming) = match (at, name) {
+            (0, _) if name.starts_with("precache_sound") => {
+                (PathList::Sound, precache("precache_sound"))
+            }
+            (0, _) if name.starts_with("precache_model") => {
+                (PathList::Model, precache("precache_model"))
+            }
+            (0, _) if name.starts_with("precache_texture") => {
+                (PathList::Texture, precache("precache_texture"))
+            }
+            (0, _) if name.starts_with("precache_file") => {
+                (PathList::File, precache("precache_file"))
+            }
+            (1, "setmodel") => (PathList::Model, Naming::Used),
+            (1, "localsound") | (2, "sound") => (PathList::Sound, Naming::Used),
             _ => return,
         };
         let flags = self.env.lex_flags_at(arg.syntax().span().start);
@@ -1731,8 +1789,9 @@ impl Checker<'_> {
             _ => None,
         };
         if let Some(bytes) = bytes {
+            let path = String::from_utf8_lossy(&bytes);
             self.env
-                .record_path(list, &String::from_utf8_lossy(&bytes), arg.syntax().span());
+                .record_path(list, &path, naming, arg.syntax().span());
         }
     }
 

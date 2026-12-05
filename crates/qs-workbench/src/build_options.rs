@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/qcc.c, main, BspModels, CopyFiles, CopyFile, PackFile
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/cmdlib.c, CheckParm, DefaultExtension
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_main
 
 //! What a module's compiler options do around its build (PRJ-2.18): under FTEQCC's dialects
 //! the warnings its command line gives and its help (FTEF-14.89); under id's, `qcc`'s help and,
 //! after compiling, `-asm`'s listing, `-bspmodels`' maps and `-copy` and `-pak`'s copies of the
-//! files the program precaches (QC-25.7, QC-26.6, QC-26.7).
+//! files the program precaches (QC-25.7, QC-26.6, QC-26.7); and FTEQCC's `filetimes`, which
+//! compiles only when a file is newer than the program (FTEF-21.43).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use qc_codegen::{Compiled, Precache};
-use qc_preproc::{CommandLine, FTEQCC_HELP};
+use qc_preproc::{CommandLine, FTEQCC_HELP, FlagSettings, FteFlag};
 use qs_bytes::crc::crc_block;
 
-use crate::build::{Gravity, Reported};
+use crate::build::{Gravity, PlaceForm, Reported};
 
 /// `qcc -help`'s text, printed instead of compiling.
 pub(crate) const ID_HELP: &str = "qcc looks for progs.src in the current directory.\n\
@@ -43,6 +46,39 @@ pub(crate) struct Around<'a> {
     pub(crate) defines: &'a [(String, String)],
     /// The module's include directories, its `quakec.toml`'s and then its options'.
     pub(crate) include_dirs: &'a [PathBuf],
+}
+
+/// What FTEQCC's `filetimes` found before compiling (FTEF-21.43).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FileTimes {
+    /// The flag is off, or the program could not be read: the module is compiled.
+    Unchecked,
+    /// The module's `progs.src` is in the source form, which the flag does not read: a warning,
+    /// and the module is compiled.
+    Unsupported,
+    /// The file of this name could not be read or is newer than the program, which is
+    /// compiled.
+    Changed(String),
+    /// No file is newer than the program, which is left as it is.
+    Unchanged,
+}
+
+/// A file the compiler reads, as `filetimes` checks it: the name `progs.src` gives it and its
+/// path.
+pub(crate) struct ListedFile<'a> {
+    /// The name it is printed by.
+    pub(crate) name: &'a str,
+    /// Where it is read from.
+    pub(crate) path: Option<&'a Path>,
+}
+
+/// How a module's `progs.src` lists its files (PRJ-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceForm {
+    /// A list of names, or a module with no `progs.src`.
+    List,
+    /// FTEQCC's source form, preprocessed as QuakeC (PRJ-4.4).
+    Preprocessed,
 }
 
 /// The compiler a module's options are given to.
@@ -103,6 +139,7 @@ impl Done {
     /// `Error (message)`: the run ends.
     fn error(&mut self, message: String) {
         self.problems.push(Reported {
+            form: PlaceForm::Gnu,
             place: None,
             gravity: Gravity::Error,
             code: "qcc".to_owned(),
@@ -158,6 +195,7 @@ impl Around<'_> {
             .messages()
             .into_iter()
             .map(|message| Reported {
+                form: PlaceForm::Gnu,
                 place: None,
                 gravity: if message.code.is_error() {
                     Gravity::Error
@@ -168,6 +206,51 @@ impl Around<'_> {
                 message: format!("cmdline: {}", message.message),
             })
             .collect()
+    }
+
+    /// FTEQCC's `filetimes`, from `QCC_main`: off under id's compiler; with a `progs.src` in
+    /// the source form (`source_form`), "-ffiletimes unsupported with this input"; otherwise,
+    /// once `output` can be read, the first of `files` that cannot be read or whose time of
+    /// change, in whole seconds as `stat`'s `st_mtime`, is after the program's, or else no
+    /// change.
+    pub(crate) fn file_times(
+        &self,
+        output: &Path,
+        source_form: SourceForm,
+        files: &[ListedFile<'_>],
+    ) -> FileTimes {
+        let on = self.compiler == Compiler::Fteqcc
+            && self
+                .line
+                .flags(FlagSettings::default())
+                .is_on(FteFlag::Filetimes);
+        if !on {
+            return FileTimes::Unchecked;
+        }
+        if source_form == SourceForm::Preprocessed {
+            return FileTimes::Unsupported;
+        }
+        let seconds = |path: &Path| {
+            let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+            Some(
+                modified
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs()),
+            )
+        };
+        let Some(program) = seconds(output) else {
+            return FileTimes::Unchecked;
+        };
+        files
+            .iter()
+            .find(|file| {
+                file.path
+                    .and_then(seconds)
+                    .is_none_or(|time| time > program)
+            })
+            .map_or(FileTimes::Unchanged, |file| {
+                FileTimes::Changed(file.name.to_owned())
+            })
     }
 
     /// id's `-asm NAME...`: `PrintFunction` of each name after it up to the next option, after

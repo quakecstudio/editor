@@ -35,7 +35,7 @@ use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CContext;
 use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, SyntaxNode};
 
-use crate::ty::{FunctionType, Type, TypeContext};
+use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
 
 use decl::{decl_base, lower_declaration};
 use types::{anonymous_tag, lower_enum, lower_struct, nested_type, record_fields};
@@ -62,6 +62,9 @@ pub struct FileDecls {
     /// Each reacc `CodeSys` the file writes, where it stands and the CRC it forces
     /// (FTEF-35.3).
     pub(crate) code_sys: Vec<(Span, qc_preproc::ForcedCrc)>,
+    /// The compiler flags in force at the file's end, which what FTEQCC writes after every file
+    /// reads when the file is the module's last (FTEF-21.31).
+    pub(crate) end_flags: CompilerFlags,
 }
 
 /// A `get` or `set` member of an accessor or a class (FTEF-10.3): reading or storing the member
@@ -156,9 +159,16 @@ impl Cx<'_> {
     /// What a type is read with at offset `at`: its C type words' context and `qcfuncs`
     /// (FTEF-20.9, FTEF-21.8).
     fn type_context(self, at: usize) -> TypeContext {
+        let flags = self.flags_at(at);
+        let qcfuncs = flags.has(FteFlag::Qcfuncs);
         TypeContext {
             words: self.c_context(at),
-            qcfuncs: self.flags_at(at).has(FteFlag::Qcfuncs),
+            qcfuncs,
+            varargs: if !qcfuncs && flags.has(FteFlag::AssumeDouble) {
+                VarargFloats::Doubles
+            } else {
+                VarargFloats::Floats
+            },
         }
     }
 
@@ -239,8 +249,15 @@ impl Cx<'_> {
 /// `Class::member` definition with its class (FTEF-17). Never fails: a file with syntax errors
 /// yields whatever declarations parsed (QCD-1.4).
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the file's items in order, each kind lowered where it is met"
+)]
 pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
-    let mut out = FileDecls::default();
+    let mut out = FileDecls {
+        end_flags: CompilerFlags::at(parse.flags(), usize::MAX),
+        ..FileDecls::default()
+    };
     let Some(tree) = parse.tree() else {
         return out;
     };

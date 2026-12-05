@@ -32,7 +32,7 @@ use crate::Internal;
 use crate::names::Names;
 use crate::precache::Precaches;
 
-use crate::program::{self, Literal, OFS_PARM0, Program, ValueType, operand};
+use crate::program::{self, Literal, Locals, OFS_PARM0, Program, ValueType, operand};
 
 mod allocate;
 mod arrays;
@@ -497,7 +497,9 @@ impl<'a> Compiler<'a> {
                     } else if let Some(literal) = self.translated_literal(&expr) {
                         // FTEF-32.22: the string itself, and a `dotranslate_N` record of it.
                         self.program.initialise(place, &literal).at(span)?;
-                        self.program.alias_translation(place).at(span)?;
+                        self.program
+                            .alias_translation(place, (self.file, span.start))
+                            .at(span)?;
                     } else if let Some(literal) = self.literal_of(&expr) {
                         self.program.initialise(place, &literal).at(span)?;
                         // FTE-15.9: the literal's `IMMEDIATE` record follows the constant's.
@@ -508,6 +510,13 @@ impl<'a> Compiler<'a> {
                         self.program
                             .initialise_words(place, value.words())
                             .at(span)?;
+                        // FTEF-21.36: an address is relocated by its definition's offset.
+                        if let Some(target) = value.relocated_by() {
+                            let target = self.program.get_def(self.index, target).at(span)?;
+                            let ofs = self.program.def(place).at(span)?.ofs;
+                            let bytes = value.words().first().copied().unwrap_or_default();
+                            self.program.relocate_pointer(ofs, target, bytes).at(span)?;
+                        }
                     } else {
                         // FTEF-19.58: a constant of the same type named, a string's or a
                         // vector's, gives its words.
@@ -661,6 +670,10 @@ impl<'a> Compiler<'a> {
     /// `PR_ParseImmediateStatements` (QC-13): a body's parameters, state header and
     /// statements, or a builtin number; then the function's record (QC-13.9, QC-21.4,
     /// QC-25.2).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one function definition in PR_ParseImmediateStatements's order, its record last"
+    )]
     fn function(
         &mut self,
         (written, declarator): (&Written, &ast::Declarator),
@@ -805,7 +818,16 @@ impl<'a> Compiler<'a> {
             // FTE-21.9: the block's words, temporaries among them, are the record's locals;
             // its `parm_start` is set when the module's blocks are laid out.
             let record = wrapped.unwrap_or(self.program.functions.len());
-            let len = self.program.close_block(record).at(span)?;
+            // FTEF-21.34: `allowuninit` where the body ends shares its block with the others'.
+            let sharing = if self.dialect.has_fteqcc_extensions()
+                && qc_syntax::CompilerFlags::at(&self.flags, span.end)
+                    .has(qc_preproc::FteFlag::Allowuninit)
+            {
+                Locals::Shared
+            } else {
+                Locals::Private
+            };
+            let len = self.program.close_block(record, sharing).at(span)?;
             locals = i32::try_from(len).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
             parm_start = 0;
         }
@@ -1031,8 +1053,11 @@ impl<'a> Compiler<'a> {
         let (Some(only), None) = (args.next(), args.next()) else {
             return None;
         };
-        self.literal_of(&only)
-            .filter(|literal| matches!(literal, Literal::String(_)))
+        match self.literal_of(&only)? {
+            Literal::NullString => Some(Literal::String(Vec::new())),
+            literal @ Literal::String(_) => Some(literal),
+            Literal::Float(_) | Literal::Vector(_) => None,
+        }
     }
 
     /// The sizes a function's record gives its parameters and the slots they take:
@@ -1167,8 +1192,18 @@ impl<'a> Compiler<'a> {
             return None;
         }
         // FTEF-12.12: read with the flags it was lexed with.
-        let flags = qc_lexer::LexFlags::at(&self.lex_flags, expr.syntax().span().start);
-        literal_of(expr, self.dialect, flags)
+        let at = expr.syntax().span().start;
+        let flags = qc_lexer::LexFlags::at(&self.lex_flags, at);
+        literal_of(expr, self.dialect, flags).map(|literal| self.string_made(literal, at))
+    }
+
+    /// FTEF-21.29: `literal` as the immediate made at offset `at` holds it: under FTEQCC's
+    /// `nullemptystr` in force there an empty string is [`Literal::NullString`].
+    pub(super) fn string_made(&self, literal: Literal, at: usize) -> Literal {
+        let null = matches!(&literal, Literal::String(text) if text.is_empty())
+            && self.dialect.has_fteqcc_extensions()
+            && qc_syntax::CompilerFlags::at(&self.flags, at).has(qc_preproc::FteFlag::Nullemptystr);
+        if null { Literal::NullString } else { literal }
     }
 
     fn def_value(&self, place: usize, span: Span) -> Lowered<Value> {

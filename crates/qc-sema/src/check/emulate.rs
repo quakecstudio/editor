@@ -228,8 +228,21 @@ impl Checker<'_> {
             self.made(constant);
             return Ok(Value::constant(constant));
         }
+        // FTEF-21.33: under `reciprocal-math` a division by a constant is a multiplication.
+        if lhs.known().is_none()
+            && let Some((multiply, reciprocal)) = self.reciprocal(op, rhs, span)
+        {
+            self.made(reciprocal);
+            return self.emit(multiply, lhs, &Value::constant(reciprocal), span);
+        }
         let mut notices = Vec::new();
-        let folded = fold(op, lhs.known(), rhs.known(), &mut notices);
+        let mut folded = fold(op, lhs.known(), rhs.known(), &mut notices);
+        if lhs.known().is_some()
+            && rhs.known().is_some()
+            && self.env.flags_at(span.start).has(FteFlag::AssumeInteger)
+        {
+            folded = folded.map(|folded| folded.assumed_integer(op));
+        }
         for notice in notices {
             self.env.report(notice.code, span, notice.message);
         }
@@ -327,6 +340,30 @@ impl Checker<'_> {
             made,
             ..result
         }
+    }
+
+    /// FTEF-21.33: under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a constant
+    /// float whose exponent is not 0 (`eval_b->_int&(0xff<<23)`) are `OP_MUL_VF`, `OP_MUL_F`
+    /// and `OP_MUL_IF` of `QCC_MakeFloatConst(1.0 / eval_b->_float)`, the quotient a double.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spec FTEF-21.33: C's double to float conversion of the reciprocal rounds"
+    )]
+    fn reciprocal(&self, op: Op, rhs: &Value, span: Span) -> Option<(Op, Constant)> {
+        const EXPONENT: i32 = 0xff << 23;
+        let multiply = match op {
+            Op::DivVf => Op::MulVf,
+            Op::DivF => Op::MulF,
+            Op::DivIf => Op::MulIf,
+            _ => return None,
+        };
+        let divisor = rhs.known()?;
+        let flags = self.env.flags_at(span.start);
+        if !flags.has(FteFlag::Reciprocalmaths) || divisor.i() & EXPONENT == 0 {
+            return None;
+        }
+        let reciprocal = 1.0 / f64::from(divisor.f());
+        Some((multiply, Constant::float(reciprocal as f32)))
     }
 
     /// Records `constant` as an immediate the body makes where it is (FTEF-26.2), in a

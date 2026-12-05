@@ -178,6 +178,16 @@ pub(crate) fn qcc_load_file(bytes: Vec<u8>) -> (Vec<u8>, TextOrigin) {
     (text, origin)
 }
 
+/// The bytes `QCC_LoadFile` keeps of a file of `bytes` for the zip after the progs,
+/// `sfile->file` of `sfile->size` bytes: [`qcc_load_file`]'s text without the line feed it
+/// writes after the text (`sfile->size = len;`). Implements FTEF-21.40.
+#[must_use]
+pub fn qcc_cached_text(bytes: Vec<u8>) -> Vec<u8> {
+    let (mut text, _) = qcc_load_file(bytes);
+    text.pop();
+    text
+}
+
 /// The first NUL byte of the text `QCC_SanitizeCharSet` makes of `bytes` and the text's length,
 /// which FTEQCC's warning "file contains null bytes %u/%zu" names (FTEF-14.64); `None` when it
 /// holds none.

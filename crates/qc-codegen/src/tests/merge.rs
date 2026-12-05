@@ -7,13 +7,13 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use qc_preproc::BuildFile;
+use qc_preproc::{BuildFile, FileKind};
 use qc_progs::{ProgsFile, Statement, write};
 use qc_sema::{Db, FileId, ModuleInput};
 use qs_vfs::zip::Zip;
 
 use super::{fte_files, global, string};
-use crate::{CompileError, Compiled, Embedded, compile_module};
+use crate::{CompileError, Compiled, Embedded, Sources, compile_module};
 
 /// The progs every case merges.
 const BASE: &str = "void() foo = #1;\nfloat x;\n.float health;\nvector v;\n\
@@ -250,7 +250,17 @@ fn a_stripped_function_takes_a_global_when_claimed() {
 #[test]
 fn no_data_file_is_an_end_record() {
     let compiled = build("void() f = {};\n", &[]).unwrap();
-    assert_eq!(compiled.embedded, Embedded::Zip(Vec::new()));
+    let top = BuildFile {
+        name: b"top.qc".to_vec(),
+        bytes: b"void() f = {};\n".to_vec(),
+    };
+    assert_eq!(
+        compiled.embedded,
+        Embedded::Zip {
+            files: vec![(FileKind::Code, top)],
+            sources: Sources::Omitted,
+        }
+    );
     let mut out = vec![7; 40];
     compiled.embedded.append_to(&mut out).unwrap();
     let mut record = vec![0x50, 0x4b, 0x05, 0x06];
@@ -279,11 +289,11 @@ fn data_files_are_a_zip_after_the_progs() {
         &files,
     )
     .unwrap();
-    let Embedded::Zip(listed) = &compiled.embedded else {
+    let Embedded::Zip { files: listed, .. } = &compiled.embedded else {
         panic!("{:?}", compiled.embedded);
     };
-    let names: Vec<&[u8]> = listed.iter().map(|f: &BuildFile| &f.name[..]).collect();
-    assert_eq!(names, [&b"b.bin"[..], b"a.txt"]);
+    let names: Vec<&[u8]> = listed.iter().map(|(_, f)| &f.name[..]).collect();
+    assert_eq!(names, [&b"b.bin"[..], b"a.txt", b"top.qc"]);
     let mut out = bytes(&compiled.progs);
     let progs_len = out.len();
     compiled.embedded.append_to(&mut out).unwrap();
@@ -375,4 +385,88 @@ fn the_embed_error_says_what_does_not_fit() {
         crate::EmbedError::TooLarge.to_string(),
         "the embedded files do not fit a zip"
     );
+}
+
+/// The names and bytes of the zip `compiled` writes after its progs, in its order.
+fn zipped(compiled: &Compiled) -> Vec<(String, Vec<u8>)> {
+    let mut out = bytes(&compiled.progs);
+    compiled.embedded.append_to(&mut out).unwrap();
+    let mut zip = Zip::open(Cursor::new(out)).unwrap();
+    let names: Vec<String> = zip.names().map(str::to_owned).collect();
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        let data = zip.read(&name).unwrap().unwrap();
+        files.push((name, data));
+    }
+    files
+}
+
+/// `top.qc`, which includes `inc.qh`, built with the module's source `progs.src`.
+fn with_sources(top: &str) -> Compiled {
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("top.qc"),
+        top.as_bytes().to_vec(),
+    );
+    db.set_file(
+        FileId::new(1),
+        PathBuf::from("inc.qh"),
+        b"float\0x;\n".to_vec(),
+    );
+    let mut input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        source: Some(BuildFile {
+            name: b"progs.src".to_vec(),
+            bytes: b"progs.dat\ntop.qc".to_vec(),
+        }),
+        ..ModuleInput::default()
+    };
+    input
+        .build_files
+        .insert(PathBuf::from("d.txt"), b"data".to_vec());
+    compile_module(&mut db, &input, |_| "top.qc".to_owned()).unwrap()
+}
+
+// spec FTEF-21.40: with `embedsrc` on at the end of the compile, the zip holds the source files
+// `QCC_LoadFile` read, the last first, among the data files: the module's source, each compiled
+// file and each file it includes, by the name it was read by, each NUL a space and without the
+// line feed the loader writes after it
+#[test]
+fn embedsrc_writes_the_source_files() {
+    let top = "#include \"inc.qh\"\n#datafile \"d.txt\" x\n#pragma flag enable embedsrc\n";
+    let compiled = with_sources(top);
+    let listed: Vec<(String, Vec<u8>)> = vec![
+        ("d.txt".to_owned(), b"data".to_vec()),
+        ("inc.qh".to_owned(), b"float x;\n".to_vec()),
+        ("top.qc".to_owned(), top.as_bytes().to_vec()),
+        ("progs.src".to_owned(), b"progs.dat\ntop.qc".to_vec()),
+    ];
+    assert_eq!(zipped(&compiled), listed);
+}
+
+// spec FTEF-21.40: with `embedsrc` off, the zip holds the data files alone; a flag turned off
+// before the end of the compile writes none
+#[test]
+fn source_files_need_embedsrc_at_the_end() {
+    let data = vec![("d.txt".to_owned(), b"data".to_vec())];
+    let off = with_sources("#include \"inc.qh\"\n#datafile \"d.txt\" x\n");
+    assert_eq!(zipped(&off), data);
+    let toggled = with_sources(
+        "#pragma flag enable embedsrc\n#include \"inc.qh\"\n#datafile \"d.txt\" x\n\
+         #pragma flag disable embedsrc\n",
+    );
+    assert_eq!(zipped(&toggled), data);
+}
+
+// spec FTEF-21.40: the `ftedebug` target writes the source files as `embedsrc` does
+#[test]
+fn the_debug_target_writes_the_source_files() {
+    let compiled = with_sources("#include \"inc.qh\"\n#pragma target ftedebug\n");
+    let names: Vec<String> = zipped(&compiled)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["inc.qh", "top.qc", "progs.src"]);
 }

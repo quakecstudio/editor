@@ -9,6 +9,7 @@
 
 use crate::resolve::Init;
 use qc_diag::{Code, Span};
+use qc_preproc::FteFlag;
 use std::collections::HashMap;
 
 use crate::cast::Kind;
@@ -633,6 +634,7 @@ impl<'a> Resolver<'a> {
                 body.store_through(this, member, ir::Name::Def(function, 0));
             }
         }
+        let mut constructors = Vec::new();
         for &owner in &chain {
             let Some(owner_name) = self.index.def(owner).map(|d| d.name.as_str()) else {
                 continue;
@@ -649,12 +651,18 @@ impl<'a> Resolver<'a> {
                     _ => self.index.virtual_function(member),
                 }
             });
-            if let Some(constructor) = constructor {
-                body.statements.push(ir::BodyStatement {
-                    a: Some(ir::Name::Def(constructor, 0)),
-                    ..ir::BodyStatement::bare(Op::Call0)
-                });
-            }
+            constructors.extend(constructor);
+        }
+        // FTEF-21.31: under `rootconstructor`, at the end of the last file, the root's first
+        // (`if (flag_rootconstructor)` swaps the calls' `a` end for end).
+        if self.end_flags.has(FteFlag::Rootconstructor) {
+            constructors.reverse();
+        }
+        for constructor in constructors {
+            body.statements.push(ir::BodyStatement {
+                a: Some(ir::Name::Def(constructor, 0)),
+                ..ir::BodyStatement::bare(Op::Call0)
+            });
         }
         body.statements.push(ir::BodyStatement::bare(Op::Done));
         TypedBody::written(body.statements, body.strings)

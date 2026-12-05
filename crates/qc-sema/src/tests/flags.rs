@@ -605,3 +605,39 @@ fn an_extern_typedef() {
     );
     assert_eq!(messages("extern typedef void() fn3;"), conflicting("fn3"));
 }
+
+// spec FTEF-21.36: an address at global scope is a constant under a target with
+// `pointerrelocs`, and without one an instruction FTEQCC cannot generate there
+#[test]
+fn pointerrelocs_make_global_addresses_constant() {
+    assert_eq!(
+        errors("#pragma target fte_6614\nfloat x;\nfloat *p = &x;\n"),
+        []
+    );
+    assert_eq!(
+        errors("#pragma target fte\nfloat x;\nfloat *p = &x;\n"),
+        [Code::E0345, Code::E0214]
+    );
+}
+
+// spec FTEF-21.37: a function type read with `qcfuncs` off and `assumedouble` on passes a float
+// past its parameters as a double, and its name has `(*)` after the return type
+#[test]
+fn vargtodouble_names_the_function_type() {
+    let source = "#pragma target fte\n#pragma flag disable qcfuncs\n\
+                  #pragma flag enable assumedouble\nvoid pf(string s, ...) = #1;\nfloat f;\n\
+                  void main() { f = pf; }\n";
+    let errors: Vec<_> = analysed(source, &[])
+        .into_iter()
+        .filter(|(code, _)| code.is_error())
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(errors, ["Cannot cast from void(*)(string s, ...) to float"]);
+    let floats = source.replace("#pragma flag enable assumedouble\n", "");
+    let errors: Vec<_> = analysed(&floats, &[])
+        .into_iter()
+        .filter(|(code, _)| code.is_error())
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(errors, ["Cannot cast from void(string s, ...) to float"]);
+}

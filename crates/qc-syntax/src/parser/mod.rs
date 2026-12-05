@@ -3291,7 +3291,16 @@ impl<'a> Parser<'a> {
             let index = self.fteqcc() && self.at(K::LBracket);
             let incdec = self.at(K::PlusPlus) || self.at(K::MinusMinus);
             let member = self.at(K::Dot) || self.at(K::Arrow);
-            if !call && !member && !index && !incdec {
+            // FTEF-24.18: under `qccx` `e^[f]` follows a term (`QCC_PR_ParseField`, `else if
+            // (flag_qccx && t->type == ev_entity && QCC_PR_CheckToken("^"))`), whose type the
+            // semantic model reads.
+            let caret = self.fteqcc()
+                && self.at(K::Caret)
+                && self.nth(1).is_some_and(|t| t.kind == K::LBracket)
+                && self
+                    .current()
+                    .is_some_and(|t| self.lexed_with(t.span.start, LexFlag::Qccx));
+            if !call && !member && !index && !incdec && !caret {
                 break;
             }
             levels = levels.saturating_add(1);
@@ -3310,6 +3319,23 @@ impl<'a> Parser<'a> {
                     assignable: false,
                     span: Span::new(start, self.last_end),
                     tail: Tail::PostInc,
+                };
+                continue;
+            }
+            if caret {
+                // FTEF-24.18: `e^[f]`, the `[...]` read as a vector's, which it is when `e` is
+                // no entity.
+                self.builder.start_node_at(checkpoint, K::IndexExpr);
+                self.bump();
+                // `vector_expr` leaves its node open, as a term's are.
+                self.vector_expr();
+                self.finish_node();
+                self.finish_node();
+                expr = Expr {
+                    kind: K::IndexExpr,
+                    assignable: true,
+                    span: Span::new(start, self.last_end),
+                    tail: Tail::Plain,
                 };
                 continue;
             }

@@ -29,6 +29,7 @@ use crate::resolve::{
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{FunctionType, Type};
+use qc_syntax::ast::AstNode;
 
 impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn fact_mut(&mut self, def: DefId) -> Option<&mut Facts> {
@@ -105,6 +106,7 @@ impl<'a> Resolver<'a> {
                     .collect(),
                 variadic: func.variadic,
                 labels: func.labels.clone(),
+                varargs: func.varargs,
             })),
             Type::Unknown | Type::Simple(_) | Type::Named(_) => ty,
         }
@@ -240,6 +242,10 @@ impl<'a> Resolver<'a> {
         });
         let constant = decl.constant;
         let statics = decl.statics;
+        // FTEF-21.41: `def->isstatic`.
+        if statics.is_some() {
+            self.index.statics.insert(id);
+        }
         let field_component = decl.origin == Origin::Component
             && self.profile.field_components_typed_apart()
             && kind == DefKind::Field;
@@ -699,7 +705,10 @@ impl<'a> Resolver<'a> {
                 location,
                 Init::Uninitialized,
             );
-            self.type_defs.insert(def);
+            // FTEF-21.41: `QCC_PR_NewType` makes the type once, where its name is first read.
+            if self.type_defs.insert(def) {
+                self.index.type_names.push(def);
+            }
             if let Some(class) = &decl.class {
                 return Special::Declared(self.declare_class(file, def, class));
             }
@@ -918,6 +927,16 @@ impl<'a> Resolver<'a> {
             deprecated: decl.deprecated(),
         };
         let def = self.declare_global_with(&decl.name, &decl.ty, kind, location, init, &facts);
+        // FTEF-21.41: the comment after the declaration's `;` is the last definition's.
+        if let Some(semicolon) = decl.semicolon {
+            let at = self.at(file, semicolon);
+            self.index.comment_marks.push((def, at));
+        }
+        // FTEF-21.41: `def->s_line` is set where the definition is first made.
+        if let Some(made) = decl.made_at {
+            let at = self.at(file, made);
+            self.index.made_places.entry(def).or_insert(at);
+        }
         // FTEF-22.5: `if (externfnc && !pr_scope) { ... def->isextern = true; }`.
         // `QCC_PR_FinishCompilation` checks the constant ones, every function but a `var` one.
         let constant = !decl.has(&Qualifier::Var) && !decl.pointer_var;
@@ -931,11 +950,20 @@ impl<'a> Resolver<'a> {
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
         }
+        if decl.has(&Qualifier::Used) {
+            self.index.kept.insert(def);
+        }
         if aborted {
             return pending(def);
         }
-        if decl.body().is_some() {
+        if let Some(body) = decl.body() {
             self.bodies.insert(def);
+            // FTEF-21.41: `func->line = pr_source_line;` where the body starts.
+            if let Some(syntax) = &body.syntax {
+                let start = AstNode::syntax(syntax).span().start;
+                let at = self.at(file, qc_diag::Span::new(start, start));
+                self.index.body_starts.insert(def, at);
+            }
         }
         if (replaces && initialized) || marks_only {
             self.mark_initialized(def);

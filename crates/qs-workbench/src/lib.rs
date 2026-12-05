@@ -74,7 +74,7 @@ use qs_map_edit::{
     MapProject, MapStore,
 };
 
-pub use crate::build::{Gravity, ModuleBuilt, Reported};
+pub use crate::build::{Gravity, ModuleBuilt, PlaceForm, Reported};
 pub use crate::commands::*;
 pub use crate::editing::{Change, Renamed};
 pub use crate::preview::game_options::{

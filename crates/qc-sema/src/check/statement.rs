@@ -14,6 +14,7 @@ use qc_progs::{Op, TargetFormat};
 use qc_syntax::ast::{self, AstNode as _, Negation};
 
 use crate::VECTOR_WORDS;
+use crate::check::Sym;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
@@ -24,6 +25,16 @@ use crate::check::truth::{Jump, Test, is_truth};
 use crate::check::{Constness, Reference, Value};
 use crate::ir;
 use crate::ty::{SimpleType, Type};
+
+/// Where what a statement [`Checker::remove_made`] takes out named goes: the names it made
+/// once and the temporaries it took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Moved {
+    /// With the statement, which is put back at the end of the body.
+    ToEnd,
+    /// To the statement after it, as a dropped statement's do.
+    Dropped,
+}
 
 /// A `case` of a `switch`: its value, the end of its range, where it is and the statement it
 /// jumps to (`pr_casesref`, `pr_casesref2`, `pr_cases`).
@@ -124,6 +135,78 @@ impl Checker<'_> {
         made
     }
 
+    /// The index `n` of a generated statement once the one at `at` is taken out: one earlier
+    /// when it is after it.
+    pub(super) fn earlier(n: u32, at: usize) -> u32 {
+        if usize::try_from(n).is_ok_and(|n| n > at) {
+            n.saturating_sub(1)
+        } else {
+            n
+        }
+    }
+
+    /// Takes the generated statement `at` out of the body: every statement after it is one
+    /// earlier, with the names that refer to them, the calls and copies the checker keeps by
+    /// their statements and the layout; what the statement made goes where `moved` says.
+    pub(super) fn remove_made(&mut self, at: usize, moved: Moved) -> Option<ir::BodyStatement> {
+        if at >= self.generated.len() {
+            return None;
+        }
+        let earlier = |n: u32| Self::earlier(n, at);
+        self.live_call = self.live_call.map(earlier);
+        self.unfreed = self.unfreed.map(earlier);
+        self.not_of_return = self
+            .not_of_return
+            .map(|(not, copy)| (earlier(not), copy.map(earlier)));
+        for (from, to) in &mut self.copies {
+            (*from, *to) = (earlier(*from), earlier(*to));
+        }
+        for (statement, _) in &mut self.origins {
+            *statement = earlier(*statement);
+        }
+        for (statement, _) in &mut self.locals {
+            *statement = earlier(*statement);
+        }
+        let removed = self.generated.remove(at);
+        let renamed = |name: Option<ir::Name>| match name {
+            Some(ir::Name::Made(n)) => Some(ir::Name::Made(earlier(n))),
+            Some(ir::Name::MadeWord(n, word)) => Some(ir::Name::MadeWord(earlier(n), word)),
+            // A jump is named by the statement it lands on: one past the removed statement
+            // lands a statement earlier.
+            Some(ir::Name::Jump(n)) => Some(ir::Name::Jump(earlier(n))),
+            other => other,
+        };
+        self.layout.remove(u32::try_from(at).unwrap_or(u32::MAX));
+        for statement in self.generated.iter_mut().skip(at) {
+            statement.a = renamed(statement.a);
+            statement.b = renamed(statement.b);
+            statement.c = renamed(statement.c);
+        }
+        let end = u32::try_from(self.generated.len()).ok();
+        for (place, _) in &mut self.effects {
+            match usize::try_from(*place) {
+                Ok(n) if n > at => *place = place.saturating_sub(1),
+                Ok(n) if n == at && moved == Moved::ToEnd => *place = end.unwrap_or(*place),
+                _ => {}
+            }
+        }
+        if moved == Moved::Dropped {
+            // Before what the statements after it made, in the order of the statements.
+            let place = u32::try_from(at).unwrap_or(u32::MAX);
+            let first = self
+                .effects
+                .iter()
+                .position(|&(n, _)| n >= place)
+                .unwrap_or(self.effects.len());
+            let effects = Self::statement_effects(&removed, place);
+            self.effects.splice(
+                first..first,
+                effects.into_iter().map(|effect| (place, effect)),
+            );
+        }
+        Some(removed)
+    }
+
     /// What the generated statements from `from` on make: each one's operands and the temporary
     /// it took, in order.
     pub(super) fn dropped_effects(&self, from: usize) -> Vec<ir::Effect> {
@@ -153,7 +236,7 @@ impl Checker<'_> {
 
     /// `QCC_UngenerateStatements` back to `mark`: drops what the layout and the body generated
     /// after it.
-    fn truncate(&mut self, mark: Mark) {
+    pub(super) fn truncate(&mut self, mark: Mark) {
         self.layout.truncate(mark.at());
         // FTE-3.6: a `case` label the dropped statements recorded is forgotten, by its place
         // among the generated statements, since the layout holds no statement for a
@@ -1131,7 +1214,7 @@ impl Checker<'_> {
             self.env
                 .report(Code::E0203, span, format!("\"{token}\" is not a type"));
         }
-        checked.ok().flatten().and_then(Constant::initial_value)
+        checked.ok().flatten()
     }
 
     /// FTEF-19.62: `QCC_PR_ParseDefArray`'s size: `QCC_SRef_EvalConst` of the expression, an
@@ -1182,7 +1265,7 @@ impl Checker<'_> {
         expr: &ast::Expr,
         ty: &Type,
         name: &str,
-    ) -> Result<Option<Constant>, Fatal> {
+    ) -> Result<Option<crate::InitialValue>, Fatal> {
         let value = self.value(Some(expr.clone()))?;
         if value.ty == Type::Unknown {
             return Ok(None);
@@ -1190,7 +1273,12 @@ impl Checker<'_> {
         let span = expr.syntax().span();
         let value = self.cast_to(&value, ty, span)?;
         self.constant_initialiser(&value, name, span);
-        Ok(value.known())
+        // FTEF-21.36: an address under `pointerrelocs` is the global's, relocated once every
+        // definition has its offset.
+        if let Sym::Address(def, bytes) = value.sym {
+            return Ok(Some(crate::InitialValue::address(def, bytes)));
+        }
+        Ok(value.known().and_then(Constant::initial_value))
     }
 
     /// "initializer for 'NAME' is not constant" when `value` is no constant: neither one the

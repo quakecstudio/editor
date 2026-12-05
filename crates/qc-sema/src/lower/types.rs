@@ -11,7 +11,7 @@ use qc_syntax::{CompilerFlags, Dialect, Keyword, SyntaxKind, SyntaxNode};
 
 use std::rc::Rc;
 
-use crate::ty::{FunctionType, ParamLabel, ParamLabels, SimpleType, Type};
+use crate::ty::{FunctionType, ParamLabel, ParamLabels, SimpleType, Type, VarargFloats};
 
 use super::body::{RawBody, RawParam, next_think_of};
 use super::decl::{
@@ -1359,6 +1359,7 @@ fn lower_accessor_body(
             params,
             variadic: false,
             labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
         }));
         let mut body = fn_ty.lower_body(&fn_body, cx);
         body.params.clear();
@@ -1412,6 +1413,7 @@ fn lower_accessor_body(
             params,
             variadic: false,
             labels: ParamLabels(labels.into()),
+            varargs: VarargFloats::Floats,
         }));
         // The name stays a reference to the function it declares.
         let mut function_decl = RawDecl::new(token.text_lossless(), token.span(), fn_ty);

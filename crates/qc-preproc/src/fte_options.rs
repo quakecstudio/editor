@@ -12,11 +12,52 @@
 
 use std::borrow::Cow;
 
+use crate::cond::atoi;
 use crate::frame_rate::FrameRate;
 use crate::fte_pragma::{FlagSettings, target_named};
+use crate::fte_print::Verbosity;
 use crate::fte_tables::FteFlag;
 use crate::fte_warning::{FteWarning, WarningAction, WarningSettings};
 use qc_progs::{OpcodeTarget, Revision, TargetFormat};
+
+/// `MAX_CONSTANTS = 1<<12;`, the buckets of FTEQCC's macro table by default (FTEF-21.41).
+const DEFAULT_MAX_MACROS: u32 = 1 << 12;
+
+/// `max(100, atoi(arg))`: the fewest buckets `-max_macros` gives (FTEF-21.41).
+const MIN_MAX_MACROS: i64 = 100;
+
+/// `MAX_REGS = 1<<21;` and `max(100, atoi(arg))` for `-max_regs`.
+const DEFAULT_MAX_REGS: i64 = 1 << 21;
+const MIN_MAX_REGS: i64 = 100;
+/// `MAX_STRINGS = 1<<21;` and `max(100, atoi(arg))` for `-max_strings`.
+const DEFAULT_MAX_STRINGS: i64 = 1 << 21;
+const MIN_MAX_STRINGS: i64 = 100;
+/// `MAX_GLOBALS = 1<<17;` and `max(64, atoi(arg))` for `-max_globals`.
+const DEFAULT_MAX_GLOBALS: i64 = 1 << 17;
+const MIN_MAX_GLOBALS: i64 = 64;
+/// `MAX_FIELDS = 1<<13;`, `max(0, ...)` for `-max_fields`.
+const DEFAULT_MAX_FIELDS: i64 = 1 << 13;
+/// `MAX_STATEMENTS = 1<<20;`, `max(1, ...)` for `-max_statements`.
+const DEFAULT_MAX_STATEMENTS: i64 = 1 << 20;
+/// `MAX_FUNCTIONS = 1<<15;`, `max(1, ...)` for `-max_functions`.
+const DEFAULT_MAX_FUNCTIONS: i64 = 1 << 15;
+
+/// FTEQCC's table limits, `MAX_REGS` to `MAX_FUNCTIONS` (FTEF-21.46).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// `MAX_REGS`, of the globals.
+    pub regs: i64,
+    /// `MAX_STRINGS`, of the string table's bytes.
+    pub strings: i64,
+    /// `MAX_GLOBALS`, of the global definitions.
+    pub globals: i64,
+    /// `MAX_FIELDS`, of the field definitions.
+    pub fields: i64,
+    /// `MAX_STATEMENTS`.
+    pub statements: i64,
+    /// `MAX_FUNCTIONS`.
+    pub functions: i64,
+}
 
 /// The options FTEQCC was run with, kept to be read again with each reset of the settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -716,8 +757,11 @@ impl CommandLine {
             let arg = &*arg;
             // FTEF-22.4: each `-TNAME` that names a target runs `QCC_OPCodeSetTarget`, which sets
             // `flag_undefwordsize` by the format, among the other options in order.
-            if let Some((format, _)) = target_option(arg) {
+            if let Some((format, revision)) = target_option(arg) {
                 flags.set(FteFlag::Undefwordsize, format.undefined_word_size());
+                // FTEF-21.36: and `flag_pointerrelocs` by the format and revision.
+                let target = qc_progs::OpcodeTarget::new(format, revision);
+                flags.set(FteFlag::Pointerrelocs, target.pointer_relocs());
                 continue;
             }
             if let Some(name) = after(arg, b"-std=") {
@@ -777,6 +821,84 @@ impl CommandLine {
             }
         }
         rate
+    }
+
+    /// `MAX_CONSTANTS`, the buckets of FTEQCC's macro table (FTEF-21.41): `1<<12`, or for the
+    /// first `-max_macros` in any case that an argument follows, `max(100, atoi(arg))`
+    /// (`QCC_ReadParm`).
+    #[must_use]
+    pub fn max_macros(&self) -> u32 {
+        self.read_parm(b"-max_macros")
+            .map_or(DEFAULT_MAX_MACROS, |value| {
+                u32::try_from(value.max(MIN_MAX_MACROS)).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// `QCC_ReadParm(name)` read with `atoi`: the argument after the first `name`, in any case,
+    /// that one follows; `None` when none does.
+    fn read_parm(&self, name: &[u8]) -> Option<i64> {
+        self.args
+            .windows(2)
+            .find(|pair| {
+                pair.first()
+                    .is_some_and(|arg| arg.eq_ignore_ascii_case(name))
+            })
+            .and_then(|pair| pair.get(1))
+            .map(|arg| atoi(&String::from_utf8_lossy(arg)))
+    }
+
+    /// The table limits `QCC_main` sets from its defaults and the `-max_` options, which
+    /// `verbose`'s statistics print (FTEF-21.46).
+    #[must_use]
+    pub fn limits(&self) -> Limits {
+        let limit = |name: &[u8], least: i64, default: i64| {
+            self.read_parm(name)
+                .map_or(default, |value| value.max(least))
+        };
+        Limits {
+            regs: limit(b"-max_regs", MIN_MAX_REGS, DEFAULT_MAX_REGS),
+            strings: limit(b"-max_strings", MIN_MAX_STRINGS, DEFAULT_MAX_STRINGS),
+            globals: limit(b"-max_globals", MIN_MAX_GLOBALS, DEFAULT_MAX_GLOBALS),
+            fields: limit(b"-max_fields", 0, DEFAULT_MAX_FIELDS),
+            statements: limit(b"-max_statements", 1, DEFAULT_MAX_STATEMENTS),
+            functions: limit(b"-max_functions", 1, DEFAULT_MAX_FUNCTIONS),
+        }
+    }
+
+    /// `verbose` after the options, in order, from `QCC_SetDefaultProperties`'s
+    /// `VERBOSE_PROGRESS` (FTEF-21.46): `-v` adds one, the first `-o`, alone or with its file
+    /// joined, takes one away, `-Fverbose` and `-Kverbose` set it to 1 and their `no-` forms to
+    /// 0, as each sets a `pbool`, and `-std=NAME` to 0, the flag being no default.
+    #[must_use]
+    pub fn verbosity(&self) -> Verbosity {
+        let mut level = Verbosity::PROGRESS;
+        let mut output_named = false;
+        for arg in self.options() {
+            let arg = &*arg;
+            if arg == b"-v" {
+                level = level.more();
+            } else if arg.starts_with(b"-o") {
+                if !output_named {
+                    level = level.less();
+                }
+                output_named = true;
+            } else if after(arg, b"-std=").is_some() {
+                level = Verbosity::PROGRESS;
+            } else if let Some(rest) = after(arg, b"-F").or_else(|| after(arg, b"-K")) {
+                let (name, on) = match after(rest, b"no-") {
+                    Some(name) => (name, false),
+                    None => (rest, true),
+                };
+                if name.eq_ignore_ascii_case(b"verbose") {
+                    level = if on {
+                        Verbosity::STANDARD
+                    } else {
+                        Verbosity::PROGRESS
+                    };
+                }
+            }
+        }
+        level
     }
 
     /// The target the options set (FTEF-14.72): the standard one, as the module is compiled as

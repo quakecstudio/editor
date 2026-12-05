@@ -14,8 +14,8 @@ use qs_commands::{Registry, Session};
 use serde_json::json;
 
 use crate::{
-    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, ModuleBuilt, OPEN_PROJECT, Reported,
-    Workbench, WorkbenchError, register,
+    BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, ModuleBuilt, OPEN_PROJECT, PlaceForm,
+    Reported, Workbench, WorkbenchError, register,
 };
 
 /// What a test project holds; the default is one that builds.
@@ -349,5 +349,150 @@ fn an_include_in_a_compiled_file_is_the_compilers() {
         built[0].problems.iter().any(|p| p.code == "E0111"),
         "{:?}",
         built[0].problems
+    );
+}
+
+// spec FTEF-21.41: a dump flag's file is written beside the program, named after it, and
+// `dumpfilenames`' lists are what the build printed
+#[test]
+fn dumps_are_written_beside_the_program() {
+    let dir = root("dumps");
+    let spec = ProjectSpec {
+        world: "#pragma flag enable dumpfields\n#pragma flag enable dumpfilenames\n\
+                void(string s) precache_sound = #19;\n\
+                void() worldspawn = { precache_sound(\"a.wav\"); };\n"
+            .to_owned(),
+        ..ProjectSpec::default()
+    };
+    let mut fte = workbench(&dir, &spec);
+    fte.set_config(Config {
+        dialect: Some(Dialect::Fteqcc),
+        ..Config::default()
+    });
+    fte.open_project(&dir).unwrap();
+    let built = fte.build().unwrap();
+    assert!(built[0].built, "{:?}", built[0].problems);
+    let mut fields = built[0].output.clone().into_os_string();
+    fields.push(".fld");
+    assert_eq!(std::fs::read(fields).unwrap(), b"    0 : (void) \n");
+    assert!(
+        built[0].printed.contains("\nFile lists:\npak0:\na.wav\n\n"),
+        "{}",
+        built[0].printed
+    );
+}
+
+// spec FTEF-21.44: a `#message` prints its place and text as the file is read, in msvcstyle's
+// form once that flag is on
+// spec FTEF-21.45: under `debugmacros` a use of a macro with parameters prints its name and the
+// text after its arguments
+#[test]
+fn the_preprocessor_prints_as_it_reads() {
+    let dir = root("printing");
+    let spec = ProjectSpec {
+        world: "#message hello\n#define TWO(a) (a+a)\n#define ONE 1\n\
+                #pragma flag enable debugmacros\nfloat y = TWO(3) + ONE;\n\
+                #pragma flag enable msvcstyle\n#message styled\nvoid() worldspawn = {};\n"
+            .to_owned(),
+        ..ProjectSpec::default()
+    };
+    let mut fte = workbench(&dir, &spec);
+    fte.set_config(Config {
+        dialect: Some(Dialect::Fteqcc),
+        ..Config::default()
+    });
+    fte.open_project(&dir).unwrap();
+    let built = fte.build().unwrap();
+    assert!(built[0].built, "{:?}", built[0].problems);
+    let printed = &built[0].printed;
+    let lines: Vec<&str> = printed.lines().collect();
+    assert!(lines[0].ends_with(":1: #message:  hello"), "{printed}");
+    assert!(lines[1].ends_with(":5: macro TWO:  + ONE;"), "{printed}");
+    assert!(
+        lines.iter().any(|l| l.ends_with("(7) : #message:  styled")),
+        "{printed}"
+    );
+    assert!(!printed.contains("macro ONE"), "{printed}");
+}
+
+// spec FTEF-21.44: a problem found where `msvcstyle` is on is written in MSVC's form, one found
+// before it in the default form
+#[test]
+fn msvcstyle_sets_the_form_of_the_problems_after_it() {
+    let dir = root("msvcstyle");
+    let spec = ProjectSpec {
+        world: "float x;\nvoid() a = { x == 1; };\n#pragma flag enable msvcstyle\n\
+                void() worldspawn = { x == 2; };\n"
+            .to_owned(),
+        ..ProjectSpec::default()
+    };
+    let mut fte = workbench(&dir, &spec);
+    fte.set_config(Config {
+        dialect: Some(Dialect::Fteqcc),
+        ..Config::default()
+    });
+    fte.open_project(&dir).unwrap();
+    let built = fte.build().unwrap();
+    let forms: Vec<(u32, PlaceForm)> = built[0]
+        .problems
+        .iter()
+        .filter(|p| p.code == "W0313")
+        .map(|p| (p.place.as_ref().unwrap().location.line(), p.form))
+        .collect();
+    assert_eq!(forms, [(2, PlaceForm::Gnu), (4, PlaceForm::Msvc)]);
+}
+
+// spec FTEF-21.46: under `verbose`, from `-v` or the pragma, the build prints the locals' layout,
+// the target's line, the tables' sizes, then the file's size, the line map and "Compile
+// Complete"; without it, none of them
+#[test]
+fn verbose_prints_the_statistics() {
+    let build = |world: &str, options: &[&str]| {
+        let dir = root(&format!("verbose{}", options.len()));
+        let spec = ProjectSpec {
+            world: world.to_owned(),
+            ..ProjectSpec::default()
+        };
+        let mut fte = workbench(&dir, &spec);
+        fte.set_config(Config {
+            dialect: Some(Dialect::Fteqcc),
+            options: options.iter().map(|o| (*o).to_owned()).collect(),
+            ..Config::default()
+        });
+        fte.open_project(&dir).unwrap();
+        fte.build().unwrap().remove(0)
+    };
+    let world = "void() worldspawn = { local float a; a = 1; };\n";
+    let quiet = build(world, &[]);
+    assert!(quiet.built, "{:?}", quiet.problems);
+    assert_eq!(quiet.printed, "");
+    let loud = build(world, &["-v"]);
+    let size = std::fs::metadata(&loud.output).unwrap().len();
+    let printed = &loud.printed;
+    assert!(
+        printed.starts_with(
+            "0 shared locals, 1 private, 1 total\nProgs should run on any QuakeC VM\n"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(" numstatements (of 1048576)\n"),
+        "{printed}"
+    );
+    assert!(
+        printed.ends_with(&format!(
+            "{size:6} TOTAL SIZE\nWriting {} for debugging\nCompile Complete\n\n",
+            loud.output.with_extension("lno").display()
+        )),
+        "{printed}"
+    );
+    let pragma = build(
+        &format!("#pragma flag enable verbose\n{world}"),
+        &["-Fno-verbose"],
+    );
+    assert!(
+        pragma.printed.contains("Compile Complete"),
+        "{}",
+        pragma.printed
     );
 }

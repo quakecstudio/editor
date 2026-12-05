@@ -22,12 +22,14 @@ pub mod cond;
 mod forced_crc;
 mod frame_rate;
 mod fte_cmdline;
+mod fte_comment;
 mod fte_directive;
 mod fte_keywords;
 mod fte_line;
 mod fte_macro;
 mod fte_options;
 mod fte_pragma;
+mod fte_print;
 pub(crate) mod fte_tables;
 mod fte_warning;
 mod source;
@@ -36,19 +38,21 @@ mod source;
 mod tests;
 
 pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
-pub use build_file::{BuildFile, MergeRefusal};
+pub use build_file::{BuildFile, FileKind, MergeRefusal};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
 pub use forced_crc::ForcedCrc;
 pub use frame_rate::FrameRate;
 pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP};
+pub use fte_comment::qcc_lex_comment;
 pub use fte_directive::{
     FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,
-    pragma_include_dir, qcc_load_as, qcc_load_in_place, skip_script_line,
+    pragma_include_dir, qcc_cached_text, qcc_load_as, qcc_load_in_place, skip_script_line,
 };
 pub use fte_keywords::{Enabled, Keyword, KeywordEdit, Keywords};
 pub use fte_line::{fte_directive_end, relex_from};
-pub use fte_options::CommandLine;
+pub use fte_options::{CommandLine, Limits};
 pub use fte_pragma::FlagSettings;
+pub use fte_print::{MessageStyle, Verbosity};
 pub use fte_tables::{FteFlag, is_opcode_name};
 pub use fte_warning::{FteWarning, WarningAction, WarningSettings};
 pub use source::TextOrigin;
@@ -210,9 +214,14 @@ pub struct FileOutput {
     /// In an FTEQCC dialect, each `#merge` the file runs: the index of the first token after it,
     /// the progs it read and the directive's span (FTEF-14.93).
     pub merges: Vec<(usize, BuildFile, FileSpan)>,
-    /// In an FTEQCC dialect, each `#datafile` the file runs, in order: the file it read
-    /// (FTEF-14.94).
-    pub data_files: Vec<BuildFile>,
+    /// In an FTEQCC dialect, the files the file adds to the zip after the progs, in the order
+    /// it adds them: each `#datafile`'s (FTEF-14.94) and each file an `#include` reads
+    /// (FTEF-21.40).
+    pub embedded: Vec<(FileKind, BuildFile)>,
+    /// In an FTEQCC dialect, what FTEQCC prints as it reads the file, each with the index of the
+    /// first token after it: each `#message`, and each use of a macro with parameters under
+    /// `debugmacros` (FTEF-21.44, FTEF-21.45).
+    pub printed: Vec<(usize, Vec<u8>)>,
     /// In an FTEQCC dialect, each `#forcecrc` and `#pragma forcecrc` the file runs: the index of
     /// the first token after it and the CRC it forces (FTEF-12.5).
     pub forced_crcs: Vec<(usize, ForcedCrc)>,
@@ -224,7 +233,10 @@ pub struct FileOutput {
 struct MacroTable {
     /// Each macro under its name, in lower case when the table is searched in any case, with the
     /// spelling it was defined with.
-    entries: HashMap<String, (String, Rc<Macro>)>,
+    entries: HashMap<String, (String, Rc<Macro>, u64)>,
+    /// How many macros have been added, which numbers the next: FTEQCC's `Hash_Add` puts it at
+    /// the head of its bucket (FTEF-21.41).
+    added: u64,
     any_case: bool,
     /// The module's fixed names (PRJ-5.19), which no `#define` or `#undef` changes.
     fixed: HashSet<String>,
@@ -258,7 +270,7 @@ impl MacroTable {
     }
 
     fn get(&self, name: &str) -> Option<&Rc<Macro>> {
-        self.entries.get(&*self.key(name)).map(|(_, mac)| mac)
+        self.entries.get(&*self.key(name)).map(|(_, mac, _)| mac)
     }
 
     fn contains_key(&self, name: &str) -> bool {
@@ -288,8 +300,10 @@ impl MacroTable {
 
     /// Defines the module's define `name` (PRJ-5.4), fixed or not.
     fn insert_module(&mut self, name: String, mac: Rc<Macro>) {
+        let order = self.added;
+        self.added = self.added.wrapping_add(1);
         self.entries
-            .insert(self.key(&name).into_owned(), (name, mac));
+            .insert(self.key(&name).into_owned(), (name, mac, order));
     }
 
     /// `#undef`: whether the table has the macro, and whether `name` is its spelling, which removes it.
@@ -305,7 +319,7 @@ impl MacroTable {
         let key = self.key(name).into_owned();
         match self.entries.get(&key) {
             None => Undef::Absent,
-            Some((spelling, _)) if spelling != name => Undef::Kept,
+            Some((spelling, _, _)) if spelling != name => Undef::Kept,
             Some(_) => {
                 self.entries.remove(&key);
                 Undef::Removed
@@ -316,6 +330,34 @@ impl MacroTable {
     fn clear(&mut self) {
         self.entries.clear();
     }
+
+    /// The macros a file defined, each with the number it was added by.
+    fn defined(&self) -> Vec<DefinedMacro> {
+        self.entries
+            .values()
+            .filter(|(_, mac, _)| mac.file != FileId::new(u32::MAX))
+            .map(|(name, mac, order)| DefinedMacro {
+                name: name.clone(),
+                at: FileSpan {
+                    file: mac.file,
+                    span: mac.name_span,
+                },
+                order: *order,
+            })
+            .collect()
+    }
+}
+
+/// A macro a file defined, as `QCC_DumpPreProcTags` reads `compconstantstable` once every file
+/// is read (FTEF-21.41): a built-in or command-line macro, which has no `fromfile`, is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinedMacro {
+    /// Its name as defined.
+    pub name: String,
+    /// Where its name is written.
+    pub at: FileSpan,
+    /// The number it was added to the table by, the last added the highest.
+    pub order: u64,
 }
 
 /// What `#undef` did to the macro table.
@@ -1561,6 +1603,12 @@ impl<L: Loader> Preprocessor<L> {
     #[must_use]
     pub const fn sources(&self) -> &SourceMap {
         &self.sources
+    }
+
+    /// The macros the files defined that are defined now (FTEF-21.41).
+    #[must_use]
+    pub fn defined_macros(&self) -> Vec<DefinedMacro> {
+        self.macros.defined()
     }
 
     /// Every expansion made so far, indexed by [`ExpansionId`]; the tests read it.

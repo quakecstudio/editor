@@ -154,6 +154,8 @@ impl Resolver<'_> {
                 }
                 Some(_) | None => Found::Nothing,
             },
+            "randomv" | "alloca" | "entnum" | "autocvar" | "used_model" | "used_sound"
+            | "va_arg" | "..." | "_" | "random" => Found::Intrinsic,
             _ => Found::Nothing,
         }
     }

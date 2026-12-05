@@ -13,10 +13,33 @@ use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use serde::{Deserialize, Serialize};
 
-use crate::build_options::{Around, Compiler};
+use crate::build_options::{Around, Compiler, FileTimes, ListedFile, SourceForm};
 use crate::commands::Place;
 use crate::mod_files::ModFileTexts;
 use crate::{Diagnostic, Location, Workbench, WorkbenchError};
+
+/// How a reported problem's place is written (FTEF-21.44): FTEQCC's `msvcstyle`, in force
+/// where the problem is, writes it as MSVC does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaceForm {
+    /// `path:line:column: `.
+    #[default]
+    Gnu,
+    /// `path(line) : `, which MSVC's IDE reads.
+    Msvc,
+}
+
+impl PlaceForm {
+    /// The form `flags` give a problem: [`PlaceForm::Msvc`] while `msvcstyle` is on.
+    fn of(flags: qc_preproc::CompilerFlags) -> Self {
+        if flags.has(qc_preproc::FteFlag::Msvcstyle) {
+            Self::Msvc
+        } else {
+            Self::Gnu
+        }
+    }
+}
 
 /// How serious a reported problem is (QCD-1.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +72,8 @@ pub struct Reported {
     pub gravity: Gravity,
     /// Its code (QCD-1.1), or `internal` for the compiler's own failure.
     pub code: String,
+    /// How its place is written (FTEF-21.44).
+    pub form: PlaceForm,
     /// What it says.
     pub message: String,
 }
@@ -142,6 +167,7 @@ impl<L: Loader> Workbench<L> {
             .problems
             .iter()
             .map(|problem| Reported {
+                form: PlaceForm::Gnu,
                 place: Some(Place {
                     path: problem.path.clone(),
                     start: problem.diagnostic.span.start,
@@ -188,7 +214,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
     };
     // PRJ-2.18: FTEQCC's command line warns before anything is read; its errors and the help
     // stop the build.
-    let messages = around.messages();
+    let mut messages = around.messages();
     let help = around.help();
     if help.is_some() || messages.iter().any(|m| m.gravity == Gravity::Error) {
         return Ok(ModuleBuilt {
@@ -199,12 +225,51 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             printed: help.unwrap_or_default().to_owned(),
         });
     }
+    // FTEF-21.43: `filetimes` compiles only when a listed file is newer than the program.
+    let listed: Vec<ListedFile<'_>> = input
+        .compiled
+        .iter()
+        .map(|&file| ListedFile {
+            name: names.get(file.index()).map_or("", String::as_str),
+            path: db.file_path(file),
+        })
+        .collect();
+    let source_form = if input.prelude.is_empty() {
+        SourceForm::List
+    } else {
+        SourceForm::Preprocessed
+    };
+    let mut printed = String::new();
+    match around.file_times(output, source_form, &listed) {
+        FileTimes::Unchecked => {}
+        FileTimes::Unsupported => messages.push(Reported {
+            form: PlaceForm::Gnu,
+            place: None,
+            gravity: Gravity::Warning,
+            code: "fteqcc".to_owned(),
+            message: "-ffiletimes unsupported with this input".to_owned(),
+        }),
+        FileTimes::Changed(name) => {
+            printed.push_str(&name);
+            printed.push_str(" changed\n");
+        }
+        FileTimes::Unchanged => {
+            return Ok(ModuleBuilt {
+                name: name.to_owned(),
+                output: output.to_path_buf(),
+                built: true,
+                problems: messages,
+                printed: "No changes\n".to_owned(),
+            });
+        }
+    }
     // COMP-2: the graph's errors are the build's, so a module whose `progs.src` names a file
     // that cannot be read is not compiled without it.
     if graph.iter().any(|d| d.diagnostic.is_error()) {
         let problems = graph
             .iter()
             .map(|d| Reported {
+                form: PlaceForm::Gnu,
                 place: Some(Place {
                     path: d.path.clone(),
                     start: d.diagnostic.span.start,
@@ -221,7 +286,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             output: output.to_path_buf(),
             built: false,
             problems,
-            printed: String::new(),
+            printed,
         });
     }
     let compiled = compile_module(db, input, |id| {
@@ -230,6 +295,10 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
     let report = |diagnostic: &FileDiagnostic| {
         let text = db.file_text(diagnostic.file);
         Reported {
+            // FTEF-21.44: the style in force where the problem is.
+            form: db
+                .flags_at_source(diagnostic.file, diagnostic.diagnostic.span.start)
+                .map_or(PlaceForm::Gnu, PlaceForm::of),
             place: db.file_path(diagnostic.file).map(|path| Place {
                 path: path.to_path_buf(),
                 start: diagnostic.diagnostic.span.start,
@@ -241,7 +310,12 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             message: diagnostic.diagnostic.message.clone(),
         }
     };
-    let mut printed = String::new();
+    // FTEF-21.44, FTEF-21.45: what the preprocessor printed as it read each file, in order.
+    for file in input.prelude.iter().chain(&input.compiled) {
+        for (_, text) in db.expanded_printed(*file) {
+            printed.push_str(&String::from_utf8_lossy(text));
+        }
+    }
     let (built, mut problems) = match compiled {
         Ok(compiled) => {
             let mut problems: Vec<Reported> = compiled.warnings.iter().map(report).collect();
@@ -249,6 +323,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                 // ENGT-3.12: a program its engine cannot load is not written.
                 Some(why) => {
                     problems.push(Reported {
+                        form: PlaceForm::Gnu,
                         place: None,
                         gravity: Gravity::Error,
                         code: "target".to_owned(),
@@ -274,8 +349,20 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                     let listed = around.listing(&compiled);
                     printed.push_str(&listed.printed);
                     if listed.problems.is_empty() {
+                        // FTEF-21.46: what FTEQCC prints as it writes the program, and once
+                        // it has.
+                        printed.push_str(&compiled.printed);
                         let progs = program_bytes(output, &compiled)?;
                         write_program(output, &progs, &compiled)?;
+                        printed.push_str(&qc_codegen::after_writing(
+                            compiled.verbosity,
+                            progs.len(),
+                            &output.with_extension("lno"),
+                        ));
+                        // FTEF-21.41: `dumpfilenames` prints its lists once the progs is written.
+                        if let Some(lists) = &compiled.file_lists {
+                            printed.push_str(lists);
+                        }
                         let after = around.after_writing(&compiled);
                         printed.push_str(&after.printed);
                         let finished = after.problems.is_empty();
@@ -297,6 +384,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
         }) => (
             false,
             vec![Reported {
+                form: PlaceForm::Gnu,
                 place: db.file_path(file).map(|path| Place {
                     path: path.to_path_buf(),
                     start: span.start,
@@ -311,6 +399,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
         Err(error) => (
             false,
             vec![Reported {
+                form: PlaceForm::Gnu,
                 place: None,
                 gravity: Gravity::Error,
                 code: "internal".to_owned(),
@@ -344,8 +433,8 @@ fn program_bytes(output: &Path, compiled: &Compiled) -> Result<Vec<u8>, Workbenc
     Ok(bytes)
 }
 
-/// Writes `progs`, `compiled`'s program, to `output` and its line map beside it, making the
-/// directory.
+/// Writes `progs`, `compiled`'s program, to `output` and its line map and dumps beside it,
+/// making the directory.
 fn write_program(output: &Path, progs: &[u8], compiled: &Compiled) -> Result<(), WorkbenchError> {
     let save = |path: &Path, error| WorkbenchError::Save {
         path: path.to_path_buf(),
@@ -361,7 +450,13 @@ fn write_program(output: &Path, progs: &[u8], compiled: &Compiled) -> Result<(),
         std::fs::create_dir_all(dir).map_err(|e| save(dir, e))?;
     }
     std::fs::write(output, progs).map_err(|e| save(output, e))?;
-    std::fs::write(&lno_path, lno).map_err(|e| save(&lno_path, e))
+    std::fs::write(&lno_path, lno).map_err(|e| save(&lno_path, e))?;
+    // FTEF-21.41: each dump flag's file, beside the output.
+    for dump in &compiled.dumps {
+        let path = dump.file.path(output);
+        std::fs::write(&path, &dump.bytes).map_err(|e| save(&path, e))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

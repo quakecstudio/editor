@@ -116,6 +116,17 @@ impl OpcodeTarget {
         self.valid.get(word).is_some_and(|w| w & mask != 0)
     }
 
+    /// `flag_pointerrelocs` as `QCC_OPCodeSetTarget` sets it: on FTE's formats from revision
+    /// 6614 (`flag_pointerrelocs = qcc_targetversion >= QCTARGVER_FTE_PRELOCS;`), on no other
+    /// (FTEF-21.36).
+    #[must_use]
+    pub const fn pointer_relocs(&self) -> bool {
+        matches!(
+            self.format,
+            TargetFormat::Fte | TargetFormat::Fteh2 | TargetFormat::FteDebug
+        ) && self.revision.0 >= Revision::FTE_MAX.0
+    }
+
     /// `QCC_OPCode_StorePOffset`: whether a store through a pointer takes an offset, on FTE's
     /// formats from revision 5712 (`QCTARGVER_FTE_STOREP_IDX`), on DarkPlaces' from 20241108
     /// (`QCTARGVER_DP_STOREP_IDX`) and on every other format (FTEF-6.18).

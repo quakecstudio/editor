@@ -4,7 +4,7 @@
 //! expected message is the pinned FTEQCC's (`fteqcc -Tid -srcfile progs.src OPTIONS`) for the
 //! same options, in its order.
 
-use crate::{Code, CommandLine, CommandLineMessage, FTEQCC_HELP};
+use crate::{Code, CommandLine, CommandLineMessage, FTEQCC_HELP, Limits, Verbosity};
 
 /// The command line's messages, each its code and text.
 fn messages(args: &[&str]) -> Vec<(Code, String)> {
@@ -243,4 +243,71 @@ fn the_help_is_asked_for_in_any_case() {
     assert!(!CommandLine::new(&["-h", "help", "-??"]).asks_for_help());
     assert!(FTEQCC_HELP.starts_with("Compile args:\n -src <DIRECTORY> :"));
     assert!(FTEQCC_HELP.ends_with("qcc(vanilla), hcc(hexen2), C, qccx, reacc(for nehahra)\n"));
+}
+
+// spec FTEF-21.46: `-v` raises `verbose`, the first `-o` lowers it, `-Fverbose` and `-Kverbose`
+// set it to 1 and `-Fno-verbose` and `-std=` to 0, in order, as the pinned FTEQCC prints its
+// statistics for each of these command lines or not
+#[test]
+fn the_options_set_verbose() {
+    let level = |args: &[&str]| CommandLine::new(args).verbosity();
+    let standard = |args: &[&str]| level(args).is_standard();
+    assert_eq!(level(&[]), Verbosity::PROGRESS);
+    assert_eq!(level(&["-v"]), Verbosity::STANDARD);
+    assert!(!standard(&["-v", "-o", "progs.dat"]));
+    assert!(standard(&["-v", "-v", "-o", "progs.dat"]));
+    assert!(standard(&["-Fverbose"]));
+    assert!(standard(&["-Kverbose"]));
+    assert!(!standard(&["-v", "-Fno-verbose"]));
+    assert!(!standard(&["-v", "-std=fteqcc"]));
+    assert!(standard(&["-v", "-oprogs.dat", "-o", "progs.dat", "-v"]));
+    assert!(standard(&["-Fverbose", "-v", "-o", "x"]));
+    assert_eq!(level(&["-o", "x"]), Verbosity::PROGRESS.less());
+    assert_eq!(level(&["-v", "-v"]), Verbosity::STANDARD.more());
+}
+
+// spec FTEF-21.46: the table limits are FTEQCC's defaults, or each `-max_` option's value, in
+// any case, no less than its least
+#[test]
+fn the_options_set_the_limits() {
+    let defaults = CommandLine::new::<&str>(&[]).limits();
+    assert_eq!(
+        defaults,
+        Limits {
+            regs: 1 << 21,
+            strings: 1 << 21,
+            globals: 1 << 17,
+            fields: 1 << 13,
+            statements: 1 << 20,
+            functions: 1 << 15,
+        }
+    );
+    let set = CommandLine::new(&[
+        "-max_strings",
+        "50",
+        "-MAX_FIELDS",
+        "7",
+        "-max_regs",
+        "1000",
+        "-max_globals",
+        "1",
+        "-max_statements",
+        "0",
+        "-max_functions",
+        "9",
+    ])
+    .limits();
+    assert_eq!(
+        set,
+        Limits {
+            regs: 1000,
+            strings: 100,
+            globals: 64,
+            fields: 7,
+            statements: 1,
+            functions: 9,
+        }
+    );
+    assert_eq!(CommandLine::new(&["-max_fields", "-3"]).limits().fields, 0);
+    assert_eq!(CommandLine::new(&["-max_fields"]).limits(), defaults);
 }

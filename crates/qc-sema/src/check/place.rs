@@ -36,6 +36,11 @@ impl<'a> Place<'a> {
         self.index
     }
 
+    /// The definition.
+    pub(crate) const fn def(&self) -> DefId {
+        self.def
+    }
+
     /// The words into the definition that are known.
     pub(crate) const fn words(&self) -> u32 {
         self.words

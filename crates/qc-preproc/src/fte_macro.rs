@@ -16,6 +16,8 @@
 //! (QC-9.7), and a [`ChunkReader`] reads the tokens of one expansion. The FTEQCC function each
 //! function follows is named in its rustdoc.
 
+use crate::fte_print::MessageStyle;
+use crate::fte_tables::FteFlag;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -1746,6 +1748,9 @@ impl<L: Loader> Preprocessor<L> {
             text
         };
         if let Some(after) = resume {
+            if mac.params.is_some() && self.fte.flags.is_on(FteFlag::Debugmacros) {
+                self.print_expansion(run, &item, (&name, use_.chunk_line), after);
+            }
             self.resume_after(run, &item, after);
         }
         let id = ExpansionId::new(self.expansions.len());
@@ -2234,6 +2239,37 @@ impl<L: Loader> Preprocessor<L> {
     /// Reading of the text the name `item` stood in goes on at `after`, the byte after its use's
     /// `)`, where `QCC_PR_ExpandPreProcessorMacro` leaves `pr_file_p`; the lexical errors of
     /// the text its arguments took are not reported there (FTEF-14.22).
+    /// FTEF-21.45: under `debugmacros` a use of a macro with parameters prints `"%s:%i: macro
+    /// %s: %s\n"` of `s_filen`, the line its arguments end on, its name and `pr_file_p`, the
+    /// rest of the text being read after its `)`: a file's with the line feed `QCC_LoadFile`
+    /// writes after it, or a chunk's.
+    fn print_expansion(&self, run: &mut Run, item: &Item, (name, line): (&str, i32), after: usize) {
+        let rest = match item.place {
+            Place::Chunk(_) => run
+                .chunks()
+                .last()
+                .and_then(|chunk| chunk.text.bytes.get(after..))
+                .unwrap_or_default()
+                .to_vec(),
+            Place::File => {
+                let file = self.sources.file(item.tok.span.file);
+                let mut rest = file
+                    .and_then(|file| file.text.get(after..))
+                    .unwrap_or_default()
+                    .to_vec();
+                rest.push(b'\n');
+                rest
+            }
+            Place::Builtin => return,
+        };
+        let style = MessageStyle::of(self.fte.flags);
+        let mut printed = style.place(Self::fte_file_name(run), i64::from(line));
+        printed.extend_from_slice(format!(" macro {name}: ").as_bytes());
+        printed.extend_from_slice(rest.split(|&b| b == 0).next().unwrap_or_default());
+        printed.push(b'\n');
+        run.out.printed.push((run.out.tokens.len(), printed));
+    }
+
     fn resume_after(&self, run: &mut Run, item: &Item, after: usize) {
         match item.place {
             Place::Chunk(end) => {

@@ -327,12 +327,18 @@ fn other_flags_change_no_token() {
     assert_eq!(tokens(&out), tokens(&plain));
     let c = CompilerFlags::default()
         .with(FteFlag::Cpriority, true)
+        .with(FteFlag::Msvcstyle, true)
         .with_priorities(Priorities::C);
     assert_eq!(flag_states(&out), [(0, CompilerFlags::default()), (0, c)]);
-    let (_, out) = one_fte(&format!(
-        "#pragma flag enable msvcstyle debugmacros\n{text}"
-    ));
+    let (_, out) = one_fte(&format!("#pragma flag enable debugmacros\n{text}"));
     assert_eq!(flag_states(&out), [(0, CompilerFlags::default())]);
+    // FTEF-21.44: `msvcstyle` is kept where it holds, for the problems found there.
+    let (_, out) = one_fte(&format!("#pragma flag enable msvcstyle\n{text}"));
+    let msvc = CompilerFlags::default().with(FteFlag::Msvcstyle, true);
+    assert_eq!(
+        flag_states(&out),
+        [(0, CompilerFlags::default()), (0, msvc)]
+    );
     let (_, out) = one_fte(&format!("#pragma flag enable assumedouble\n{text}"));
     assert_eq!(tokens(&out), tokens(&plain));
     let double = CompilerFlags::default().with(FteFlag::AssumeDouble, true);
@@ -599,9 +605,9 @@ fn merge_turns_wrap_and_weak_on() {
     assert_eq!(out.merges[0].0, 1);
     assert_eq!(out.merges[0].1.name, b"m.dat");
     // A data file is read whole, past a Ctrl-Z.
-    assert_eq!(out.data_files.len(), 1);
-    assert_eq!(out.data_files[0].name, b"d.txt");
-    assert_eq!(out.data_files[0].bytes, b"data\x1a\x00");
+    assert_eq!(out.embedded.len(), 1);
+    assert_eq!(out.embedded[0].1.name, b"d.txt");
+    assert_eq!(out.embedded[0].1.bytes, b"data\x1a\x00");
 }
 
 // spec FTEF-14.93: a `#merge` of a progs FTEQCC does not merge is its refusal, which ends the

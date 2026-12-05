@@ -26,6 +26,7 @@ use crate::check::flow::Layout;
 use crate::check::{Constness, Env, FunctionFacts, Reference, Sym, TypedBody, Value};
 use crate::ir;
 use crate::symbol::{DefId, DefKind};
+use crate::ty::VarargFloats;
 use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
 
 /// The checker of one body.
@@ -47,6 +48,9 @@ pub(super) struct Checker<'e> {
     pub(super) branch_condition: Option<ir::Name>,
     /// The bytes of each string literal the generated body names, by [`ir::Name::String`].
     pub(super) strings: Vec<Vec<u8>>,
+    /// Where each translated string's literal starts, by its index among the strings
+    /// (FTEF-21.41).
+    pub(super) translated_at: Vec<(u32, usize)>,
     /// Whether an update reads an element it stores to again, whose index is then held and so
     /// not folded into the read's parameter.
     pub(super) index_held: bool,
@@ -111,6 +115,9 @@ pub(super) struct Checker<'e> {
     pub(super) switches: Vec<Vec<Case>>,
     /// Whether the function has made its `this` alias ([`super::Object::ThisAlias`]).
     pub(super) this_aliased: bool,
+    /// The generated `IF` or `IFNOT` an `&&` or `||` under `lo` tested its left operand with,
+    /// which the operator's statement then lands (FTEF-21.32).
+    pub(super) logic_jump: Option<u32>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -134,6 +141,7 @@ impl<'e> Checker<'e> {
             branch_op: None,
             branch_condition: None,
             strings: Vec::new(),
+            translated_at: Vec::new(),
             index_held: false,
             origins: Vec::new(),
             locals: Vec::new(),
@@ -157,6 +165,7 @@ impl<'e> Checker<'e> {
             last_temp: None,
             switches: Vec::new(),
             this_aliased: false,
+            logic_jump: None,
         }
     }
 
@@ -176,6 +185,7 @@ impl<'e> Checker<'e> {
             opcodes: self.opcodes,
             generated: self.generated,
             strings: self.strings,
+            translated_at: self.translated_at,
             origins: self.origins,
             locals: self.locals,
             start: 0,
@@ -464,6 +474,16 @@ impl<'e> Checker<'e> {
         }
     }
 
+    /// Whether the name `token` is the base of an index, `name[...]`, which
+    /// `QCC_PR_ParseRefArrayPointer` reads before the name's reference is settled.
+    fn indexed(token: &qc_syntax::SyntaxToken) -> bool {
+        let name = token.parent();
+        name.parent()
+            .and_then(ast::IndexExpr::cast)
+            .and_then(|index| index.base())
+            .is_some_and(|base| *base.syntax() == name)
+    }
+
     /// The value of the definition `def` named by `token`, `::`-scoped or not
     /// ([`Checker::name`]).
     pub(super) fn def_value(
@@ -504,8 +524,17 @@ impl<'e> Checker<'e> {
             let this = self.this(Type::Unknown, super::Object::ThisAlias);
             return Value::field_of(&this, name, held, Some(def));
         }
+        // FTEF-21.30: under `brokenarray` an array named with no index is its first element
+        // (`if (r->type == REF_ARRAYHEAD && flag_brokenarrays) { r->type = REF_GLOBAL; ... }`).
+        let broken = array
+            && self.env.fteqcc()
+            && self
+                .env
+                .flags_at(token.span().start)
+                .has(FteFlag::Brokenarrays)
+            && !Self::indexed(token);
         Value {
-            reference: if array {
+            reference: if array && !broken {
                 Reference::ArrayHead(None)
             } else {
                 Reference::Global
@@ -535,10 +564,15 @@ impl<'e> Checker<'e> {
             return self.value(binary.rhs());
         }
         let lhs = self.value(binary.lhs())?;
+        let (lhs, jump) = match binary.op() {
+            Some(op @ (BinaryOp::And | BinaryOp::Or)) => self.logic_test(op, lhs, binary)?,
+            _ => (lhs, None),
+        };
         let rhs = self.value(binary.rhs())?;
-        Ok(self
-            .operator(binary, &lhs, &rhs)?
-            .unwrap_or_else(Value::unknown))
+        self.logic_jump = jump;
+        let value = self.operator(binary, &lhs, &rhs);
+        self.logic_jump = None;
+        Ok(value?.unwrap_or_else(Value::unknown))
     }
 
     /// The value of the binary operator `binary` of `lhs` and `rhs`; `None` when it is not
@@ -654,6 +688,7 @@ impl<'e> Checker<'e> {
                             params: Vec::new(),
                             variadic: false,
                             labels: ParamLabels::default(),
+                            varargs: VarargFloats::Floats,
                         }
                         .into(),
                     ),
@@ -667,10 +702,19 @@ impl<'e> Checker<'e> {
         };
         // A constant whose conversion folded is the constant it folded to (FTEF-26.3).
         let [folded_lhs, folded_rhs] = folded;
-        let lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
-        let rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
+        let mut lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
+        let mut rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
+        let jump = self
+            .logic_jump
+            .take()
+            .and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
-        Ok(Some(self.emit(choice.op(), &lhs, &rhs, span)?))
+        let before = self.generated.len();
+        let value = self.emit(choice.op(), &lhs, &rhs, span)?;
+        if let Some(jump) = jump {
+            self.land_logic_jump(jump, before);
+        }
+        Ok(Some(value))
     }
 
     /// Converts the operand `value` to the opcode's type `row` for it, if it is another, with

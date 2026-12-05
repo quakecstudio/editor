@@ -36,6 +36,7 @@ use std::rc::Rc;
 use qc_diag::{Code, Diagnostic};
 use qc_syntax::Parse;
 
+use crate::expand::ModuleMacro;
 use crate::expand::{
     Files, MergeMark, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess,
     settings_at,
@@ -184,8 +185,15 @@ pub struct Db {
     /// stand before (FTEF-14.93), as the analysis read them.
     merges: HashMap<FileId, Vec<(usize, MergeMark)>>,
     forced_crcs: HashMap<FileId, Vec<(usize, qc_preproc::ForcedCrc)>>,
-    /// Under FTEQCC, each compiled file's `#datafile`s (FTEF-14.94), as the analysis read them.
-    data_files: HashMap<FileId, Vec<qc_preproc::BuildFile>>,
+    /// Under FTEQCC, the files each compiled file adds to the zip after the progs (FTEF-14.94,
+    /// FTEF-21.40), as the analysis read them.
+    embedded: HashMap<FileId, Vec<(qc_preproc::FileKind, qc_preproc::BuildFile)>>,
+    /// Under FTEQCC, what FTEQCC prints as it reads each compiled file (FTEF-21.44,
+    /// FTEF-21.45), as the analysis read them.
+    printed: HashMap<FileId, Vec<(usize, Vec<u8>)>>,
+    /// The macros the module's files defined that are defined once every file is read
+    /// (FTEF-21.41), as the analysis read them.
+    macros: Vec<ModuleMacro>,
     /// The memoized analysis of a module read through the preprocessor.
     analysis: Option<Memo<(ModuleInput, Rc<ModuleAnalysis>)>>,
     /// Query-run counters.
@@ -562,6 +570,7 @@ impl Db {
             syntax,
             options,
         });
+        self.macros = preprocessed.macros;
         self.remember_origins(input, preprocessed.files);
         self.analysis = Some(Memo {
             value: (input.clone(), Rc::clone(&analysis)),
@@ -578,14 +587,16 @@ impl Db {
         self.frame_rates.clear();
         self.merges.clear();
         self.forced_crcs.clear();
-        self.data_files.clear();
+        self.embedded.clear();
+        self.printed.clear();
         for (&file, rendered) in input.compiled.iter().zip(files) {
             self.origins.insert(file, rendered.origins);
             self.targets.insert(file, rendered.targets);
             self.frame_rates.insert(file, rendered.frame_rates);
             self.merges.insert(file, rendered.merges);
             self.forced_crcs.insert(file, rendered.forced_crcs);
-            self.data_files.insert(file, rendered.data_files);
+            self.embedded.insert(file, rendered.embedded);
+            self.printed.insert(file, rendered.printed);
         }
     }
 
@@ -656,6 +667,20 @@ impl Db {
         self.origins.get(&file)
     }
 
+    /// The compiler flags in force at offset `at` of source file `file` (FTEF-21.1): those at
+    /// the first token of an expansion, of the compiled file with the lowest index, that came
+    /// from `file` at or after `at`, as [`Db::analyze_module`] last read it; `None` when no
+    /// expansion has one.
+    #[must_use]
+    pub fn flags_at_source(&self, file: FileId, at: usize) -> Option<qc_preproc::CompilerFlags> {
+        let mut compiled: Vec<&FileId> = self.origins.keys().collect();
+        compiled.sort_unstable();
+        compiled.into_iter().find_map(|&unit| {
+            let offset = self.origins.get(&unit)?.rendered_at(file, at)?;
+            Some(self.expanded_parse(unit)?.flags_at(offset))
+        })
+    }
+
     /// Under FTEQCC, the output targets compiled file `file`'s expansion was read with and the
     /// offsets they hold from (FTEF-25), as [`Db::analyze_module`] last read it; empty before a
     /// module that compiles it has been analysed, or under vanilla.
@@ -688,12 +713,31 @@ impl Db {
         self.forced_crcs.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
-    /// Under FTEQCC, compiled file `file`'s `#datafile`s in order (FTEF-14.94), as
+    /// The macros the module's files defined that are defined once every file is read, as
+    /// [`Db::analyze_module`] last read them (FTEF-21.41).
+    #[must_use]
+    pub fn module_macros(&self) -> &[ModuleMacro] {
+        &self.macros
+    }
+
+    /// Under FTEQCC, what FTEQCC prints as it reads compiled file `file`: each `#message` and,
+    /// under `debugmacros`, each use of a macro with parameters (FTEF-21.44, FTEF-21.45), as
+    /// [`Db::analyze_module`] last read it; empty under vanilla.
+    #[must_use]
+    pub fn expanded_printed(&self, file: FileId) -> &[(usize, Vec<u8>)] {
+        self.printed.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, the files compiled file `file` adds to the zip after the progs, in order:
+    /// each `#datafile`'s (FTEF-14.94) and each file it includes (FTEF-21.40), as
     /// [`Db::analyze_module`] last read it; empty before a module that compiles it has been
     /// analysed, or under vanilla.
     #[must_use]
-    pub fn expanded_data_files(&self, file: FileId) -> &[qc_preproc::BuildFile] {
-        self.data_files.get(&file).map_or(&[][..], Vec::as_slice)
+    pub fn expanded_embedded(
+        &self,
+        file: FileId,
+    ) -> &[(qc_preproc::FileKind, qc_preproc::BuildFile)] {
+        self.embedded.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
     /// The parse and lowering of compiled file `file` whose expansion is `rendered`: the cached

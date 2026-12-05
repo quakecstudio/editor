@@ -18,12 +18,23 @@ use qc_progs::{
 const VERSION_SIZE: usize = 4;
 
 /// A file a `#merge` or a `#datafile` reads into the build (FTEF-14.93, FTEF-14.94).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BuildFile {
     /// The name the directive gives it, which a `#datafile`'s place in the output keeps.
     pub name: Vec<u8>,
     /// Its bytes.
     pub bytes: Vec<u8>,
+}
+
+/// Which of `WriteSourceFiles`' files a file FTEQCC keeps for the zip after the progs is,
+/// `qcc_cachedsourcefile_t`'s `type` (FTEF-14.94, FTEF-21.40).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileKind {
+    /// `FT_CODE`: a source file `QCC_LoadFile` read, written only with `embedsrc` or the
+    /// `ftedebug` target.
+    Code,
+    /// `FT_DATA`: a file a `#datafile` added, always written.
+    Data,
 }
 
 /// Why `QCC_ImportProgs` takes no tables from a merged progs (FTEF-14.93).

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use qc_project::MemoryLoader;
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 
-use super::ID_HELP;
+use super::{Around, Compiler, FileTimes, ID_HELP, ListedFile, SourceForm};
 use crate::{Config, Dialect, Gravity, ModuleBuilt, Workbench};
 
 /// The program the tests build: it precaches a sound, a model of block 1, a brush model and a
@@ -304,4 +304,103 @@ fn an_option_redefining_a_module_define_warns() {
             "cmdline: Duplicate definition for Precompiler constant A"
         )]
     );
+}
+
+/// Sets the time `path` was changed to `seconds` after the epoch.
+fn changed_at(path: &Path, seconds: u64) {
+    let time = std::time::UNIX_EPOCH
+        .checked_add(std::time::Duration::from_secs(seconds))
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+/// What `filetimes` finds for `files` in `dir` against `dir/progs.dat`, with `args`.
+fn file_times(dir: &Path, args: &[&str], form: SourceForm, files: &[&str]) -> FileTimes {
+    let line = qc_preproc::CommandLine::new(args);
+    let around = Around {
+        options: &[],
+        compiler: Compiler::Fteqcc,
+        base: dir,
+        line: &line,
+        defines: &[],
+        include_dirs: &[],
+    };
+    let paths: Vec<PathBuf> = files.iter().map(|f| dir.join(f)).collect();
+    let listed: Vec<ListedFile<'_>> = files
+        .iter()
+        .zip(&paths)
+        .map(|(name, path)| ListedFile {
+            name,
+            path: Some(path),
+        })
+        .collect();
+    around.file_times(&dir.join("progs.dat"), form, &listed)
+}
+
+// spec FTEF-21.43: under `filetimes` a list-form module is compiled only when a listed file
+// cannot be read or changed in a later second than the program, the first such file named
+#[test]
+fn filetimes_compiles_only_what_changed() {
+    let dir = root("filetimes");
+    let on = ["-Ffiletimes"];
+    put(&dir, "a.qc", b"");
+    put(&dir, "b.qc", b"");
+    assert_eq!(
+        file_times(&dir, &on, SourceForm::List, &["a.qc"]),
+        FileTimes::Unchecked,
+        "no program yet"
+    );
+    put(&dir, "progs.dat", b"");
+    changed_at(&dir.join("progs.dat"), 2000);
+    changed_at(&dir.join("a.qc"), 2000);
+    changed_at(&dir.join("b.qc"), 1000);
+    assert_eq!(
+        file_times(&dir, &on, SourceForm::List, &["a.qc", "b.qc"]),
+        FileTimes::Unchanged
+    );
+    changed_at(&dir.join("b.qc"), 2001);
+    assert_eq!(
+        file_times(&dir, &on, SourceForm::List, &["a.qc", "b.qc"]),
+        FileTimes::Changed("b.qc".to_owned())
+    );
+    assert_eq!(
+        file_times(&dir, &on, SourceForm::List, &["gone.qc", "b.qc"]),
+        FileTimes::Changed("gone.qc".to_owned())
+    );
+    assert_eq!(
+        file_times(&dir, &[], SourceForm::List, &["b.qc"]),
+        FileTimes::Unchecked
+    );
+    assert_eq!(
+        file_times(&dir, &on, SourceForm::Preprocessed, &["b.qc"]),
+        FileTimes::Unsupported
+    );
+}
+
+// spec FTEF-21.43: an unchanged module prints "No changes" and keeps its program
+#[test]
+fn an_unchanged_module_is_not_compiled_again() {
+    let dir = root("unchanged");
+    put(&dir, "progs.src", b"progs.dat\nworld.qc\n");
+    put(&dir, "world.qc", WORLD.as_bytes());
+    let mut workbench = Workbench::new(
+        qc_project::FsLoader,
+        Config {
+            dialect: Some(Dialect::Fteqcc),
+            options: vec!["-Ffiletimes".to_owned()],
+            ..Config::default()
+        },
+    );
+    workbench.open_project(&dir).unwrap();
+    let first = workbench.build().unwrap().remove(0);
+    assert!(first.built, "{:?}", first.problems);
+    changed_at(&first.output, 4_000_000_000);
+    let second = workbench.build().unwrap().remove(0);
+    assert!(second.built);
+    assert_eq!(second.printed, "No changes\n");
 }

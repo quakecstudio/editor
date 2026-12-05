@@ -19,6 +19,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::pointer;
 use crate::check::reference::{eval_int, expected_after};
+use crate::check::statement::Moved;
 use crate::check::{
     Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
 };
@@ -209,6 +210,67 @@ impl Checker<'_> {
                 return Ok(base);
             }
         })
+    }
+
+    /// FTEF-24.18: under `qccx` `e[f]` and `e^[f]` of an entity `base` (`QCC_PR_ParseField`):
+    /// the field `f`'s value is, `field->cast = type_floatfield`, read before the entity, of a
+    /// float or a vector; `None` when the base is no entity or `qccx` is off at `bracket`.
+    pub(super) fn qccx_field(
+        &mut self,
+        base: &Value,
+        index: &ast::IndexExpr,
+        bracket: Span,
+    ) -> Result<Option<Value>, Fatal> {
+        if !self
+            .env
+            .flags_at(bracket.start)
+            .has(qc_preproc::FteFlag::Qccx)
+            || base.is_array_head()
+            || self.etype_of(&base.ty) != Some(Etype::Entity)
+        {
+            return Ok(None);
+        }
+        let span = index.syntax().span();
+        let (field, held) = match index.index() {
+            // `QCC_PR_Expect("["); field = QCC_PR_RefExpression(&fieldbuf, TOP_PRIORITY, 0);`:
+            // the elements are one expression, its commas the comma operator's.
+            Some(ast::Expr::Vector(vector)) => {
+                let mut last: Option<Value> = None;
+                for element in vector.elements() {
+                    // FTE-18.13: a call's value the comma discards is freed.
+                    if let Some(discarded) = last.take()
+                        && discarded.returned
+                        && self.live_call == discarded.call
+                    {
+                        self.live_return = None;
+                        self.live_call = None;
+                    }
+                    last = Some(self.value(Some(element))?);
+                }
+                (last, SimpleType::Vector)
+            }
+            other => (Some(self.value(other)?), SimpleType::Float),
+        };
+        let Some(field) = field else {
+            return Ok(Some(Value::unknown()));
+        };
+        if field.ty == Type::Unknown {
+            return Ok(Some(Value::unknown()));
+        }
+        let label = field.label();
+        let (def, selected) = match field.sym.def() {
+            Some(def) if field.reference == Reference::Global => (Some(def), None),
+            _ => (None, self.name_of(&field)),
+        };
+        if def.is_none() && selected.is_none() {
+            self.followed = false;
+        }
+        let entity = self.read(base.clone(), span)?;
+        let mut value = Value::field_of(&entity, label, Type::Simple(held), def);
+        if let Reference::Field(slot) = &mut value.reference {
+            slot.selected = selected;
+        }
+        Ok(Some(value))
     }
 
     /// FTEF-24.16: the member a class's scope names at `at`, as the global `CLASS::name` a call
@@ -900,63 +962,16 @@ impl Checker<'_> {
         if self.generated.len() <= before || named != made || !loads {
             return (named, index);
         }
-        // Every statement after the load is one earlier: the calls and copies the checker
-        // keeps by their statements move with them.
-        let earlier = |n: u32| {
-            if usize::try_from(n).is_ok_and(|n| n > at) {
-                n.saturating_sub(1)
-            } else {
-                n
-            }
+        let Some(mut load) = self.remove_made(at, Moved::ToEnd) else {
+            return (named, index);
         };
-        self.live_call = self.live_call.map(earlier);
-        self.unfreed = self.unfreed.map(earlier);
-        self.not_of_return = self
-            .not_of_return
-            .map(|(not, copy)| (earlier(not), copy.map(earlier)));
-        for (from, to) in &mut self.copies {
-            (*from, *to) = (earlier(*from), earlier(*to));
-        }
-        for (statement, _) in &mut self.origins {
-            *statement = earlier(*statement);
-        }
-        for (statement, _) in &mut self.locals {
-            *statement = earlier(*statement);
-        }
-        let mut load = self.generated.remove(at);
-        let moved = |name: Option<ir::Name>| match name {
-            Some(ir::Name::Made(n)) if usize::try_from(n).is_ok_and(|n| n > at) => {
-                Some(ir::Name::Made(n.saturating_sub(1)))
-            }
-            Some(ir::Name::MadeWord(n, word)) if usize::try_from(n).is_ok_and(|n| n > at) => {
-                Some(ir::Name::MadeWord(n.saturating_sub(1), word))
-            }
-            // A jump is named by the statement it lands on: one of an index that branches,
-            // a `?:` or a `&&`, lands a statement earlier, and one to the index's end on
-            // the load.
-            Some(ir::Name::Jump(n)) => Some(ir::Name::Jump(earlier(n))),
-            other => other,
-        };
-        self.layout.remove(u32::try_from(at).unwrap_or(u32::MAX));
-        for statement in self.generated.iter_mut().skip(at) {
-            statement.a = moved(statement.a);
-            statement.b = moved(statement.b);
-            statement.c = moved(statement.c);
-        }
         let last = u32::try_from(self.generated.len()).ok();
-        for (place, _) in &mut self.effects {
-            match usize::try_from(*place) {
-                Ok(n) if n > at => *place = place.saturating_sub(1),
-                Ok(n) if n == at => *place = last.unwrap_or(*place),
-                _ => {}
-            }
-        }
         load.c = last.map(ir::Name::Made);
         let named = load.c;
         self.generated.push(load);
         let index = Value {
-            made: index.made.map(earlier),
-            call: index.call.map(earlier),
+            made: index.made.map(|n| Self::earlier(n, at)),
+            call: index.call.map(|n| Self::earlier(n, at)),
             ..index
         };
         (named, index)

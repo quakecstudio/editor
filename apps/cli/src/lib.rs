@@ -46,8 +46,8 @@ use qs_mcp::{Connected, Server, ServerSettings};
 use qs_templates::{Created, Fetch, Folder, GitHub, NEW_PROJECT, Template};
 use qs_workbench::{
     BUILD_PROJECT, CHECK_PROJECT, Config, Dialect, Gravity, HasPreview, HasWorkbench, Loader,
-    ModuleBuilt, OPEN_PROJECT, Preview, PreviewConfig, RUN_TESTS, Reported, TestRun, Verdict,
-    Workbench, register_preview,
+    ModuleBuilt, OPEN_PROJECT, PlaceForm, Preview, PreviewConfig, RUN_TESTS, Reported, TestRun,
+    Verdict, Workbench, register_preview,
 };
 use serde_json::{Value, json};
 
@@ -818,14 +818,21 @@ fn print_problems(out: &mut impl Write, problems: &[Reported]) -> Result<(), Sto
             Gravity::Error => "error",
             Gravity::Warning => "warning",
         };
-        let place = problem.place.as_ref().map_or_else(String::new, |place| {
-            format!(
-                "{}:{}:{}: ",
-                place.path.display(),
-                place.location.line(),
-                place.location.column()
-            )
-        });
+        // FTEF-21.44: `msvcstyle` writes the place as MSVC's IDE reads it.
+        let place = problem
+            .place
+            .as_ref()
+            .map_or_else(String::new, |place| match problem.form {
+                PlaceForm::Gnu => format!(
+                    "{}:{}:{}: ",
+                    place.path.display(),
+                    place.location.line(),
+                    place.location.column()
+                ),
+                PlaceForm::Msvc => {
+                    format!("{}({}) : ", place.path.display(), place.location.line())
+                }
+            });
         writeln!(
             out,
             "{place}{gravity} {}: {}",

@@ -449,12 +449,24 @@ impl Compiler<'_> {
             }
             Name::String(string) => {
                 let bytes = body.string(string).at(span)?.to_vec();
-                let place = self.program.immediate(&Literal::String(bytes)).at(span)?;
+                let literal = self.string_made(Literal::String(bytes), span.start);
+                let place = self.program.immediate(&literal).at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Translated(string) => {
                 let bytes = body.string(string).at(span)?.to_vec();
-                let place = self.program.translated(&bytes).at(span)?;
+                let place = self
+                    .program
+                    .translated(
+                        &bytes,
+                        (self.file, body.translated_at(string).unwrap_or(span.start)),
+                    )
+                    .at(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
+            Name::Address(id, bytes) => {
+                let target = self.program.get_def(self.index, id).at(span)?;
+                let place = self.program.address_immediate(target, bytes).at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Made(made) => slots.slot(made).at(span)?,

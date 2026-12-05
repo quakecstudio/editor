@@ -807,3 +807,18 @@ fn an_include_of_a_device_is_one_error_with_its_reason() {
     }
     assert!(!dir.join("build").exists());
 }
+
+// spec FTEF-21.44: under `msvcstyle` a problem's place is `path(line) : `, as MSVC's IDE reads it
+#[test]
+fn msvcstyle_problems_are_printed_in_msvcs_form() {
+    let dir = project(
+        "msvcstyle",
+        &ProjectSpec {
+            world: "#pragma flag enable msvcstyle\nvoid() worldspawn = {\n  missing = 1;\n};\n",
+        },
+    );
+    let (exit, out, _) = cli(&["build", text(&dir), "--dialect", "fteqcc"]);
+    assert_eq!(exit, Exit::Problems);
+    let place = format!("{}(3) : error ", dir.join("world.qc").display());
+    assert!(out.contains(&place), "{out}");
+}

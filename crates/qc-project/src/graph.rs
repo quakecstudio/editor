@@ -14,8 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use qc_lexer::{Code, Dialect, is_whitespace};
 use qc_lexer::{Directive, Pragma, is_name_char, is_name_start};
 use qc_preproc::{
-    FileRules, FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond,
-    include_dir_name, join_paths, normalize, pragma_include_dir, qcc_load_as,
+    BuildFile, FileRules, FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond,
+    include_dir_name, join_paths, normalize, pragma_include_dir, qcc_cached_text, qcc_load_as,
 };
 
 /// Most entries a module's file graph may hold (PRJ-6.4).
@@ -129,6 +129,10 @@ pub struct FileGraph {
     /// in [`Self::dir`], where FTEQCC opens it (FTEF-14.93, FTEF-14.94): the compiler reads
     /// them from here.
     pub build_files: BTreeMap<PathBuf, Vec<u8>>,
+    /// Under FTEQCC, the module's source as `QCC_LoadFile` keeps it for the zip after the
+    /// progs, by its name (FTEF-21.40); `None` under the other dialects, or when it could not
+    /// be read.
+    pub source: Option<BuildFile>,
 }
 
 impl FileGraph {
@@ -1296,7 +1300,14 @@ pub fn build_graph<L: Loader>(
         files: rules.files,
     };
     let (src, text) = match rules.files.open(builder.loader, &src) {
-        Ok(opened) => opened,
+        Ok((src, text)) => {
+            // FTEF-21.40: `QCC_LoadFile (qccmprogsdat, ...)` keeps the source for the zip.
+            builder.graph.source = root_name.clone().map(|name| BuildFile {
+                name: name.into_bytes(),
+                bytes: qcc_cached_text(text.clone()),
+            });
+            (src, text)
+        }
         Err(err) => match rules.missing.instead(builder.loader, &builder.root_dir) {
             Ok(text) => (src, text),
             Err(why) => {

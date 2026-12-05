@@ -44,6 +44,13 @@ pub(crate) const OFS_RETURN: u32 = 1;
 /// (QC-18.3).
 pub(crate) const OFS_PARM0: u32 = 4;
 
+/// The bytes of a global's word, what a pointer counts in.
+const WORD_BYTES: u32 = 4;
+
+/// The bit that marks a pointer a global's address, not an entity field's, `0x80000000`
+/// (FTEF-21.36).
+const GLOBAL_ADDRESS: u32 = 1 << 31;
+
 /// The `_x`, `_y` and `_z` suffixes of a vector's components (QC-11.7).
 const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
@@ -182,6 +189,9 @@ pub(crate) enum Literal {
     Vector([f32; 3]),
     /// A string literal's bytes, escapes replaced (QC-6).
     String(Vec<u8>),
+    /// FTEF-21.29: an empty string under FTEQCC's `nullemptystr`, `QCC_CopyString`'s `return
+    /// !flag_nullemptystr;`: string offset 0.
+    NullString,
 }
 
 impl Literal {
@@ -190,7 +200,7 @@ impl Literal {
         ValueType::simple(match self {
             Self::Float(_) => Etype::Float,
             Self::Vector(_) => Etype::Vector,
-            Self::String(_) => Etype::String,
+            Self::String(_) | Self::NullString => Etype::String,
         })
     }
 }
@@ -239,6 +249,42 @@ struct Block {
     inits: Vec<(u32, Vec<u32>)>,
 }
 
+/// Where `QCC_UnmarshalLocals` lays the blocks of locals out (FTEF-21.46): `eog`, the private
+/// blocks from there, `onum`, and the shared ones from there to `biggest`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LaidLocals {
+    /// `eog`: the globals before every block.
+    pub(crate) after_globals: u32,
+    /// `onum`: the end of the private blocks, where every shared one starts.
+    pub(crate) after_private: u32,
+    /// `biggest`: the end of the longest shared block.
+    pub(crate) end: u32,
+}
+
+impl LaidLocals {
+    /// `"%i shared locals, %i private, %i total\n"`: `biggest - onum`, `onum - eog` and
+    /// `numpr_globals-eog`, `numpr_globals` being `biggest`.
+    pub(crate) fn printed(self) -> String {
+        format!(
+            "{} shared locals, {} private, {} total\n",
+            self.end.saturating_sub(self.after_private),
+            self.after_private.saturating_sub(self.after_globals),
+            self.end.saturating_sub(self.after_globals)
+        )
+    }
+}
+
+/// Whether a function's block of locals is its own or overlaps every other shared one
+/// (`pr_scope->privatelocals`, FTEF-21.34).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Locals {
+    /// Its own words, after the globals.
+    Private,
+    /// The words every shared block starts at, after the private blocks, which `allowuninit`
+    /// allows: its definitions are not recorded.
+    Shared,
+}
+
 /// A function's block of private locals, closed and waiting for its real offsets
 /// (FTE-21.9).
 #[derive(Debug)]
@@ -255,6 +301,8 @@ struct PendingBlock {
     inits: Vec<(u32, Vec<u32>)>,
     /// The first virtual offset the block holds while it waits.
     virtual_base: u32,
+    /// Whether its words are its own.
+    locals: Locals,
 }
 
 /// The program as compiled so far.
@@ -276,6 +324,9 @@ pub(crate) struct Program {
     /// The place [`Program::emit`] and [`Program::emit_result`] record, which the compiler sets
     /// as it reads each statement.
     pub(crate) origin: Option<(FileId, usize)>,
+    /// Where each `dotranslate_N` definition was made, by its place, as `QCC_PR_GetDef` gives
+    /// it `s_filen` and `pr_source_line` (FTEF-21.41).
+    pub(crate) translation_places: HashMap<usize, (FileId, usize)>,
     /// The functions; function 0 is the placeholder (QC-25.1).
     pub(crate) functions: Vec<Function>,
     /// The entity fields allocated so far, `pr.size_fields` (QC-21.3).
@@ -286,6 +337,9 @@ pub(crate) struct Program {
     block: Option<Block>,
     /// The blocks closed so far, laid out by [`Program::resolve_blocks`] (FTE-21.9).
     pending_blocks: Vec<PendingBlock>,
+    /// Where [`Program::resolve_blocks`] laid the blocks out, which `verbose` prints
+    /// (FTEF-21.46); `None` before.
+    pub(crate) laid_locals: Option<LaidLocals>,
     /// The module's shared temporaries, each its virtual offset and words, in the order they
     /// were made, laid out by [`Program::resolve_shared_temps`] (FTE-21.8).
     shared: Vec<(u32, u32)>,
@@ -295,6 +349,9 @@ pub(crate) struct Program {
     /// The translated strings made so far, each with its definition's place
     /// (`stringconstdefstable_trans`, FTEF-32.22).
     translations: Vec<(Vec<u8>, usize)>,
+    /// The places of the definitions of shared blocks' locals, which have no record
+    /// (FTEF-21.34).
+    pub(crate) unrecorded: std::collections::HashSet<usize>,
     /// How many `dotranslate_N` definitions there are (`dotranslate_count`).
     translated: u32,
     /// The functions an initialiser being gathered names before they are defined, each with
@@ -303,6 +360,12 @@ pub(crate) struct Program {
     /// The globals that are to hold a function's number once every function is defined, each
     /// with the function's definition (`$relocf`, FTEF-32.23).
     function_relocs: Vec<(u32, usize)>,
+    /// The globals that hold the address of a definition, each with the definition, once every
+    /// definition has its offset (`QCC_MakeGAddress`'s `reloc`, FTEF-21.36).
+    pointer_relocs: Vec<(u32, usize)>,
+    /// The pointer immediate of each definition's first word, by the definition's place
+    /// (`gaddress`, FTEF-21.36).
+    addresses: HashMap<usize, usize>,
     /// Where each class's member is held (FTEF-9.29), once a member is asked for.
     pools: Option<Pools>,
     /// The first global of each pool of [`Program::pools`], once it is taken.
@@ -332,17 +395,22 @@ impl Program {
             statements: vec![Statement::default()],
             origins: vec![None],
             origin: None,
+            translation_places: HashMap::new(),
             functions: vec![Function::default()],
             size_fields: 0,
             literal_sharing: LiteralSharing::Initialised,
             block: None,
             pending_blocks: Vec::new(),
+            laid_locals: None,
             shared: Vec::new(),
             shared_sites: Vec::new(),
             translations: Vec::new(),
+            unrecorded: std::collections::HashSet::new(),
             translated: 0,
             named_functions: Vec::new(),
             function_relocs: Vec::new(),
+            pointer_relocs: Vec::new(),
+            addresses: HashMap::new(),
             pools: None,
             pool_bases: Vec::new(),
             members_made: 0,
@@ -438,7 +506,7 @@ impl Program {
 
     /// FTE-21.9: closes the open block as the one of function `record`, to be laid out with
     /// the module's others; returns its words, the record's `locals`.
-    pub(crate) fn close_block(&mut self, record: usize) -> Result<u32, Internal> {
+    pub(crate) fn close_block(&mut self, record: usize, locals: Locals) -> Result<u32, Internal> {
         let mut block = self.block.take().ok_or(Internal::NoDefinition)?;
         // FTE-21.8: the locked temporaries follow the parameters and locals, as
         // `QCC_RemapLockedTemps` makes them locals at the function's end.
@@ -484,13 +552,26 @@ impl Program {
             .checked_mul(BLOCK_SPAN)
             .and_then(|o| o.checked_add(BLOCK_BASE))
             .ok_or(Internal::TooLarge)?;
+        // `if (st->op == OP_GLOBALADDRESS && st->a.sym->scope && !st->a.sym->isstatic) error =
+        // true;`: the address of one of its locals keeps the block private.
+        let statements = block.statements_from..self.statements.len();
+        let addressed = self.statements.get(statements.clone()).is_some_and(|code| {
+            code.iter().any(|statement| {
+                usize::try_from(statement.op)
+                    .is_ok_and(|op| op == qc_progs::Op::Globaladdress.number())
+                    && u32::try_from(statement.a)
+                        .is_ok_and(|a| (BLOCK_BASE..block.next).contains(&a))
+            })
+        });
+        let locals = if addressed { Locals::Private } else { locals };
         let mut pending = PendingBlock {
             record,
             defs: block.defs_from..self.defs.len(),
-            statements: block.statements_from..self.statements.len(),
+            statements,
             len,
             inits: block.inits,
             virtual_base,
+            locals,
         };
         self.relocate_block(&mut pending, BLOCK_BASE, virtual_base)?;
         self.pending_blocks.push(pending);
@@ -559,18 +640,58 @@ impl Program {
     pub(crate) fn resolve_blocks(&mut self) -> Result<(), Internal> {
         let mut pending = std::mem::take(&mut self.pending_blocks);
         pending.sort_by_key(|block| block.record);
-        for mut block in pending {
+        let (private, shared): (Vec<_>, Vec<_>) = pending
+            .into_iter()
+            .partition(|block| block.locals == Locals::Private);
+        let after_globals = self.next_global()?;
+        for block in private {
             let base = self.allocate_global(block.len)?;
+            self.place_block(block, base)?;
+        }
+        // FTEF-21.34: "these functions don't have any initialisation issues, allowing us to
+        // merge them": each shared block starts where the private ones end, and the globals
+        // end after the longest.
+        let base = self.next_global()?;
+        let mut end = base;
+        for block in shared {
+            end = end.max(base.checked_add(block.len).ok_or(Internal::TooLarge)?);
             let from = block.virtual_base;
-            self.relocate_block(&mut block, from, base)?;
-            let record = self
-                .functions
-                .get_mut(block.record)
-                .ok_or(Internal::NoDefinition)?;
-            record.parm_start = i32::try_from(base).map_err(|_| Internal::TooLarge)?;
-            for (ofs, words) in block.inits {
-                self.set_words(ofs, &words)?;
+            let to = from.checked_add(block.len).ok_or(Internal::TooLarge)?;
+            for place in block.defs.clone() {
+                if self
+                    .defs
+                    .get(place)
+                    .is_some_and(|def| (from..to).contains(&def.ofs))
+                {
+                    self.unrecorded.insert(place);
+                }
             }
+            let words = usize::try_from(end).map_err(|_| Internal::TooLarge)?;
+            if self.globals.len() < words {
+                self.globals.resize(words, 0);
+            }
+            self.place_block(block, base)?;
+        }
+        self.laid_locals = Some(LaidLocals {
+            after_globals,
+            after_private: base,
+            end,
+        });
+        Ok(())
+    }
+
+    /// Lays `block` out from global offset `base`: its offsets, its record's `parm_start` and
+    /// the words written to it.
+    fn place_block(&mut self, mut block: PendingBlock, base: u32) -> Result<(), Internal> {
+        let from = block.virtual_base;
+        self.relocate_block(&mut block, from, base)?;
+        let record = self
+            .functions
+            .get_mut(block.record)
+            .ok_or(Internal::NoDefinition)?;
+        record.parm_start = i32::try_from(base).map_err(|_| Internal::TooLarge)?;
+        for (ofs, words) in block.inits {
+            self.set_words(ofs, &words)?;
         }
         Ok(())
     }
@@ -1236,6 +1357,70 @@ impl Program {
         Ok(())
     }
 
+    /// `QCC_MakeGAddress` (FTEF-21.36): the pointer immediate that holds the address `bytes`
+    /// into the definition at `target`, an `IMMEDIATE` no literal shares, made once for a
+    /// definition's first word. Its word is the offset into the definition until
+    /// [`Program::resolve_pointer_relocs`].
+    pub(crate) fn address_immediate(
+        &mut self,
+        target: usize,
+        bytes: u32,
+    ) -> Result<usize, Internal> {
+        if bytes == 0
+            && let Some(&place) = self.addresses.get(&target)
+        {
+            return Ok(place);
+        }
+        let ty = match &self.defs.get(target).ok_or(Internal::NoDefinition)?.ty {
+            ValueType::Of(ty) => ty.clone(),
+            ValueType::FloatField => Type::Simple(SimpleType::Float),
+        };
+        let ofs = self.allocate_global(1)?;
+        let place = self.defs.len();
+        self.defs.push(Def {
+            name: "IMMEDIATE".to_owned(),
+            ty: ValueType::Of(Type::Pointer(Rc::new(ty))),
+            ofs,
+            scope: None,
+            initialized: false,
+            constant: true,
+            count: None,
+            id: None,
+        });
+        self.relocate_pointer(ofs, target, bytes)?;
+        if bytes == 0 {
+            self.addresses.insert(target, place);
+        }
+        Ok(place)
+    }
+
+    /// FTEF-21.36: the global at `at` is to hold the address `bytes` into the definition at
+    /// `target`.
+    pub(crate) fn relocate_pointer(
+        &mut self,
+        at: u32,
+        target: usize,
+        bytes: u32,
+    ) -> Result<(), Internal> {
+        self.set_words(at, &[bytes])?;
+        self.pointer_relocs.push((at, target));
+        Ok(())
+    }
+
+    /// FTEF-21.36: every global that holds an address adds its definition's byte offset, now
+    /// that each has its offset, and is marked a global's address, `0x80000000`.
+    pub(crate) fn resolve_pointer_relocs(&mut self) -> Result<(), Internal> {
+        for (at, target) in std::mem::take(&mut self.pointer_relocs) {
+            let ofs = self.defs.get(target).ok_or(Internal::NoDefinition)?.ofs;
+            let bytes = ofs
+                .checked_mul(WORD_BYTES)
+                .and_then(|bytes| bytes.checked_add(self.word(at)))
+                .ok_or(Internal::TooLarge)?;
+            self.set_words(at, &[bytes | GLOBAL_ADDRESS])?;
+        }
+        Ok(())
+    }
+
     /// The words `literal` is stored as; a string's text is copied to the string table.
     pub(crate) fn literal_words(&mut self, literal: &Literal) -> Result<Vec<u32>, Internal> {
         Ok(match literal {
@@ -1245,6 +1430,7 @@ impl Program {
                 let ofs = self.copy_string(text)?;
                 vec![u32::from_ne_bytes(ofs.to_ne_bytes())]
             }
+            Literal::NullString => vec![0],
         })
     }
 
@@ -1300,10 +1486,15 @@ impl Program {
 
     /// FTEF-32.22: the `dotranslate_N` definition FTEQCC makes for a global at `place` that
     /// `_("...")` initialises, a second record at its offset, a constant string.
-    pub(crate) fn alias_translation(&mut self, place: usize) -> Result<(), Internal> {
+    pub(crate) fn alias_translation(
+        &mut self,
+        place: usize,
+        at: (FileId, usize),
+    ) -> Result<(), Internal> {
         let def = self.defs.get(place).ok_or(Internal::NoDefinition)?;
         let (ty, ofs) = (def.ty.clone(), def.ofs);
         let name = self.next_translation()?;
+        self.translation_places.insert(self.defs.len(), at);
         self.defs.push(Def {
             name,
             ty,
@@ -1320,7 +1511,11 @@ impl Program {
     /// `QCC_MakeTranslateStringConst`: the global of the translated string `text`, a string
     /// named `dotranslate_N` that is no constant, the N counting from 1; a string translated
     /// before names the global it made then (FTEF-32.22).
-    pub(crate) fn translated(&mut self, text: &[u8]) -> Result<usize, Internal> {
+    pub(crate) fn translated(
+        &mut self,
+        text: &[u8],
+        at: (FileId, usize),
+    ) -> Result<usize, Internal> {
         if let Some(&(_, place)) = self.translations.iter().find(|(made, _)| made == text) {
             return Ok(place);
         }
@@ -1328,6 +1523,7 @@ impl Program {
         let ofs = self.allocate_global(literal.ty().words())?;
         let place = self.defs.len();
         let name = self.next_translation()?;
+        self.translation_places.insert(place, at);
         self.defs.push(Def {
             name,
             ty: literal.ty(),
@@ -1443,7 +1639,9 @@ impl Program {
         match literal {
             Literal::Float(value) => same(0, *value),
             Literal::Vector(v) => same(0, v[0]) && same(1, v[1]) && same(2, v[2]),
+            // FTEQCC finds a string's immediate by its text, whichever offset it was given.
             Literal::String(text) => self.string_at(self.word(ofs)) == Some(text.as_slice()),
+            Literal::NullString => self.string_at(self.word(ofs)) == Some(&[][..]),
         }
     }
 
@@ -1584,7 +1782,7 @@ mod tests {
             });
         }
         assert_eq!(
-            program.close_block(0).unwrap(),
+            program.close_block(0, super::Locals::Private).unwrap(),
             3,
             "two locals and the locked one"
         );

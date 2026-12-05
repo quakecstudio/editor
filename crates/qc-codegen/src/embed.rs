@@ -10,7 +10,7 @@
 //! alone, "so noone will erroneously find something".
 
 use miniz_oxide::deflate::compress_to_vec;
-use qc_preproc::BuildFile;
+use qc_preproc::{BuildFile, FileKind};
 use qs_vfs::zip::{CENTRAL, DEFLATED, EOCD, LOCAL, crc32};
 
 /// `deflateInit2(&strm, 9, ...)`: the level FTEQCC deflates a file at.
@@ -22,8 +22,25 @@ pub enum Embedded {
     /// Nothing: id's `qcc` writes the progs alone.
     #[default]
     Nothing,
-    /// FTEQCC's zip of these files, in the order the zip lists them.
-    Zip(Vec<BuildFile>),
+    /// FTEQCC's zip of these files, each with its kind, in the order the zip lists them, its
+    /// source files only when `sources` is [`Sources::Written`].
+    Zip {
+        /// The files, the last added first.
+        files: Vec<(FileKind, BuildFile)>,
+        /// Whether the source files are written (FTEF-21.40).
+        sources: Sources,
+    },
+}
+
+/// Whether `WriteSourceFiles` writes the source files it kept (`FT_CODE`), `sourceaswell`
+/// (FTEF-21.40): `debugtarget`, the `ftedebug` target's, or the `embedsrc` flag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sources {
+    /// `if (f->type == FT_CODE && !sourceaswell) continue;`: only the data files.
+    #[default]
+    Omitted,
+    /// Every file.
+    Written,
 }
 
 /// Why the embedded files could not be written.
@@ -53,13 +70,18 @@ impl Embedded {
     ///
     /// [`EmbedError::TooLarge`] when an offset, a size or the count does not fit the zip.
     pub fn append_to(&self, out: &mut Vec<u8>) -> Result<(), EmbedError> {
-        let Self::Zip(files) = self else {
+        let Self::Zip { files, sources } = self else {
             return Ok(());
         };
+        let files: Vec<&BuildFile> = files
+            .iter()
+            .filter(|(kind, _)| *kind == FileKind::Data || *sources == Sources::Written)
+            .map(|(_, file)| file)
+            .collect();
         let fits = |n: usize| u32::try_from(n).map_err(|_| EmbedError::TooLarge);
         let short = |n: usize| u16::try_from(n).map_err(|_| EmbedError::TooLarge);
         let mut written = Vec::with_capacity(files.len());
-        for file in files {
+        for file in &files {
             let header = fits(out.len())?;
             let crc = crc32(&file.bytes);
             let deflated = compress_to_vec(&file.bytes, LEVEL);
@@ -78,7 +100,7 @@ impl Embedded {
             written.push((local, header));
         }
         let central = fits(out.len())?;
-        for ((local, header), file) in written.iter().zip(files) {
+        for ((local, header), file) in written.iter().zip(&files) {
             put32(out, CENTRAL);
             put16(out, 0); // ourver
             put16(out, 0); // minver

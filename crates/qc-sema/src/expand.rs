@@ -73,6 +73,9 @@ pub struct ModuleInput {
     /// The bytes of each file a `#merge` or `#datafile` names, by its path, which the graph
     /// read (FTEF-14.93, FTEF-14.94); none by default.
     pub build_files: BTreeMap<PathBuf, Vec<u8>>,
+    /// Under FTEQCC, the module's source as `QCC_LoadFile` keeps it for the zip after the
+    /// progs (FTEF-21.40), which the graph read; none by default.
+    pub source: Option<qc_preproc::BuildFile>,
 }
 
 impl ModuleInput {
@@ -87,6 +90,7 @@ impl ModuleInput {
             autoproto: graph.autoproto,
             unread: graph.unread.clone(),
             build_files: graph.build_files.clone(),
+            source: graph.source.clone(),
             ..Self::default()
         };
         for (index, file) in graph.files.iter().enumerate() {
@@ -183,6 +187,16 @@ impl OriginMap {
         Some(first)
     }
 
+    /// The rendered offset of the first token from source file `file` that starts at or after
+    /// its offset `at`; `None` when the rendered text has none.
+    #[must_use]
+    pub fn rendered_at(&self, file: FileId, at: usize) -> Option<usize> {
+        self.origins
+            .iter()
+            .find(|(_, origin)| origin.file == file && origin.span.start >= at)
+            .map(|(offset, _)| *offset)
+    }
+
     /// A map from `(offset, origin)` pairs in rendered order.
     #[cfg(test)]
     pub(crate) fn from_origins(origins: Vec<(usize, Location)>) -> Self {
@@ -239,8 +253,12 @@ pub(crate) struct Rendered {
     /// Under FTEQCC, each `#forcecrc` and `#pragma forcecrc` of the file: the rendered offset of
     /// the token after it and the CRC it forces (FTEF-12.5).
     pub(crate) forced_crcs: Vec<(usize, qc_preproc::ForcedCrc)>,
-    /// Under FTEQCC, each `#datafile` of the file, in order (FTEF-14.94).
-    pub(crate) data_files: Vec<qc_preproc::BuildFile>,
+    /// Under FTEQCC, the files the file adds to the zip after the progs, in order: each
+    /// `#datafile`'s (FTEF-14.94) and each file it includes (FTEF-21.40).
+    pub(crate) embedded: Vec<(qc_preproc::FileKind, qc_preproc::BuildFile)>,
+    /// Under FTEQCC, what FTEQCC prints as it reads the file, each at the offset in the
+    /// expansion of the first token after it (FTEF-21.44, FTEF-21.45).
+    pub(crate) printed: Vec<(usize, Vec<u8>)>,
 }
 
 /// A `#merge` the preprocessor ran (FTEF-14.93): the progs it read and the directive's place.
@@ -335,6 +353,20 @@ pub(crate) struct Preprocessed {
     pub(crate) plan: Option<ProtoPlan>,
     /// The output format once the last file is read (FTEF-22.5).
     pub(crate) target: qc_progs::TargetFormat,
+    /// The macros the files defined that are defined once the last file is read (FTEF-21.41).
+    pub(crate) macros: Vec<ModuleMacro>,
+}
+
+/// A macro a file of the module defined that is defined once every file is read, which
+/// `dumptags` lists (FTEF-21.41).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleMacro {
+    /// Its name as defined.
+    pub name: String,
+    /// Where its name is written.
+    pub location: Location,
+    /// The number it was added to FTEQCC's table by, the last added the highest.
+    pub order: u64,
 }
 
 /// Reads files out of the database by path, so the preprocessor sees the editor's buffers
@@ -419,6 +451,7 @@ pub(crate) fn preprocess(
         if plan.any_proto(&pass.files) {
             pass.plan = Some(plan);
         }
+        pass.macros = files.macros(&pp);
         return pass;
     }
     pp.restart();
@@ -427,6 +460,7 @@ pub(crate) fn preprocess(
     again.first = pass.files;
     again.first_diagnostics = pass.diagnostics;
     again.plan = Some(plan);
+    again.macros = files.macros(&pp);
     again
 }
 
@@ -556,7 +590,12 @@ impl Files<'_> {
                     Some((offset_of(&rendered, token), mark))
                 })
                 .collect();
-            rendered.data_files = output.data_files;
+            rendered.embedded = output.embedded;
+            rendered.printed = output
+                .printed
+                .into_iter()
+                .map(|(token, text)| (offset_of(&rendered, token), text))
+                .collect();
             out.files.push(rendered);
         }
         out.target = pp.target();
@@ -565,6 +604,21 @@ impl Files<'_> {
 
     /// The database location of a preprocessor span: the database file with the same path, and the
     /// bytes of it the span's text came from (FTEF-14.64).
+    /// The macros the files defined that are defined now, at their places in the database's
+    /// files (FTEF-21.41).
+    fn macros<L: Loader>(&self, pp: &Preprocessor<L>) -> Vec<ModuleMacro> {
+        pp.defined_macros()
+            .into_iter()
+            .filter_map(|defined| {
+                Some(ModuleMacro {
+                    location: self.source_location(pp, defined.at)?,
+                    name: defined.name,
+                    order: defined.order,
+                })
+            })
+            .collect()
+    }
+
     fn source_location<L: Loader>(&self, pp: &Preprocessor<L>, span: FileSpan) -> Option<Location> {
         let source = pp.sources().file(span.file)?;
         let file = *self.ids.get(&source.path)?;

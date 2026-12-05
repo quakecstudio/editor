@@ -181,6 +181,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         opcodes: checker.opcodes,
         generated: checker.generated,
         strings: checker.strings,
+        translated_at: Vec::new(),
         origins: checker.origins,
         locals: checker.locals,
         start: body.syntax().span().start,

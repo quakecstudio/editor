@@ -24,8 +24,9 @@ pub use graph::{FileStart, FteEvent, FteFileReader, ModuleState};
 pub(crate) use load::first_nul;
 #[cfg(test)]
 pub(crate) use load::qcc_load_file;
-pub use load::{qcc_load_as, qcc_load_in_place, skip_script_line};
+pub use load::{qcc_cached_text, qcc_load_as, qcc_load_in_place, skip_script_line};
 
+use crate::fte_print::MessageStyle;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -43,8 +44,8 @@ use crate::fte_keywords::{KeywordEdit, Keywords};
 use crate::fte_macro::{Reading, Text};
 use crate::fte_tables::FteFlag;
 use crate::{
-    Body, BuildFile, ChunkReader, FileId, FileSpan, FlagSettings, Loader, Macro, Preprocessor, Run,
-    Undef, Variadic, WarningSettings, fte_pragma,
+    Body, BuildFile, ChunkReader, FileId, FileKind, FileSpan, FlagSettings, Loader, Macro,
+    Preprocessor, Run, Undef, Variadic, WarningSettings, fte_pragma,
 };
 use qc_progs::{OpcodeTarget, TargetFormat};
 
@@ -693,8 +694,12 @@ pub(crate) enum Directive {
     Error { message: Vec<u8>, end: LineEnd },
     /// `#warning` and its text.
     Warning { message: Vec<u8>, end: LineEnd },
-    /// A directive that changes only the build: `#message` and `#copyright` (FTEF-14.39).
-    Build { end: LineEnd },
+    /// A directive that changes only the build: `#message`, with the text it prints
+    /// (FTEF-21.44), and `#copyright` (FTEF-14.39).
+    Build {
+        message: Option<Vec<u8>>,
+        end: LineEnd,
+    },
     /// `#forcecrc` and the CRC `QCC_PR_LexInteger` reads after it (FTEF-12.5, FTEF-14.39).
     ForceCrc { crc: ForcedCrc, end: LineEnd },
     /// `#merge` and the bytes of the string after it, the progs the build starts from
@@ -816,9 +821,11 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Message => Directive::Build {
+            message: Some(message(text, after(len), |b| b == b'\r' || b == b'\n')),
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Copyright => Directive::Build {
+            message: None,
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Package => Directive::Package {
@@ -1500,6 +1507,7 @@ impl<L: Loader> Preprocessor<L> {
         // FTEF-22.4: its `QCC_OPCodeSetTarget` of the standard target clears
         // `flag_undefwordsize` before the command line is read.
         self.fte.flags.set(FteFlag::Undefwordsize, false);
+        self.fte.flags.set(FteFlag::Pointerrelocs, false);
         self.fte = FteState {
             ifs: self.fte.ifs,
             warnings: self.command_line.warnings(defaults.warnings),
@@ -1623,6 +1631,19 @@ impl<L: Loader> Preprocessor<L> {
         Some(resume)
     }
 
+    /// FTEF-21.44: `#message`'s `externs->Printf ("%s:%i: #message: %s\n", s_filen,
+    /// pr_source_line, msg);`, or `"%s(%i) : ..."` under `msvcstyle`, for the directive at
+    /// `place`.
+    fn print_message(&self, run: &mut Run, place: FileSpan, message: &[u8]) {
+        let line = self.fte_line(run, place.file, place.span.start);
+        let style = MessageStyle::of(self.fte.flags);
+        let mut printed = style.place(Self::fte_file_name(run), i64::from(line));
+        printed.extend_from_slice(b" #message: ");
+        printed.extend_from_slice(message);
+        printed.push(b'\n');
+        run.out.printed.push((run.out.tokens.len(), printed));
+    }
+
     /// Runs `directive`, read at the `#` at `hash` in `bytes`.
     fn fte_run(
         &mut self,
@@ -1727,9 +1748,13 @@ impl<L: Loader> Preprocessor<L> {
                 run.report(Code::W0103, message, at(end.at));
                 Resume::At(end.at)
             }
-            Directive::Build { end } | Directive::Output { end, .. } => {
+            Directive::Build { message, end } => {
+                if let Some(message) = message {
+                    self.print_message(run, at(hash), &message);
+                }
                 end.resume(run, &reading, hash)
             }
+            Directive::Output { end, .. } => end.resume(run, &reading, hash),
             Directive::ForceCrc { crc, end } => {
                 // `ForcedCRC = QCC_PR_LexInteger();`
                 run.out.forced_crcs.push((run.out.tokens.len(), crc));
@@ -2001,6 +2026,12 @@ impl<L: Loader> Preprocessor<L> {
             run.report(Code::E0112, message, at);
             return;
         }
+        // FTEF-21.40: `QCC_LoadFile` keeps the file it reads for the zip after the progs.
+        let cached = BuildFile {
+            name: full.clone(),
+            bytes: qcc_cached_text(text.clone()),
+        };
+        run.out.embedded.push((FileKind::Code, cached));
         let included = self.add_source(run, path.clone(), text, FileStart::Included);
         let cursor = self.cursor(included, path, full, TextStart::Included);
         run.cursors.push(cursor);
@@ -2052,7 +2083,9 @@ impl<L: Loader> Preprocessor<L> {
             run.report(Code::E0121, message, place);
             return None;
         };
-        run.out.data_files.push(BuildFile { name, bytes });
+        run.out
+            .embedded
+            .push((FileKind::Data, BuildFile { name, bytes }));
         Some(())
     }
 
@@ -2234,11 +2267,17 @@ impl<L: Loader> Preprocessor<L> {
             }
             // FTEF-22.4: `QCC_OPCodeSetTarget` sets `flag_undefwordsize` by the format,
             // which the casts read.
+            // FTEF-21.36: and `flag_pointerrelocs` by the format and revision.
             self.fte
                 .flags
                 .set(FteFlag::Undefwordsize, target.undefined_word_size());
-            let edit =
-                FlagEdit::of_flags(&[FteFlag::Undefwordsize], self.fte.flags.compiler_flags());
+            self.fte
+                .flags
+                .set(FteFlag::Pointerrelocs, self.fte.opcodes.pointer_relocs());
+            let edit = FlagEdit::of_flags(
+                &[FteFlag::Undefwordsize, FteFlag::Pointerrelocs],
+                self.fte.flags.compiler_flags(),
+            );
             run.out.flags.push((run.out.tokens.len(), edit));
         }
     }

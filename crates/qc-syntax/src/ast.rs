@@ -1861,13 +1861,28 @@ impl IndexExpr {
     /// The base expression being subscripted (FTE-13.2).
     #[must_use]
     pub fn base(&self) -> Option<Expr> {
-        around(&self.0, K::LBracket).0
+        around(&self.0, self.split()).0
     }
 
-    /// The index expression inside `[ ]`.
+    /// The index expression inside `[ ]`; after `^`, the `[...]` as a vector (FTEF-24.18).
     #[must_use]
     pub fn index(&self) -> Option<Expr> {
-        around(&self.0, K::LBracket).1
+        around(&self.0, self.split()).1
+    }
+
+    /// The `^` of `e^[f]` under `qccx` (FTEF-24.18).
+    #[must_use]
+    pub fn caret(&self) -> Option<SyntaxToken> {
+        self.0.token_of(K::Caret)
+    }
+
+    /// The token between the base and the index.
+    fn split(&self) -> K {
+        if self.caret().is_some() {
+            K::Caret
+        } else {
+            K::LBracket
+        }
     }
 }
 

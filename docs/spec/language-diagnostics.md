@@ -744,13 +744,13 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   F314.
 - **QCD-7.86** `W0244` "Type mismatch on ternary operator: A vs B": arms of `?:` that
   `typecmp_lax` tells apart (FTEF-30.3). Warning 0, which no name sets.
-- **QCD-7.87** `W0245` "if (string) tests for null, not empty": a string condition (FTEF-30.2).
+- **QCD-7.87** `W0245` "if (string) tests for null, not empty": a string condition (FTEF-30.21).
   `WARN_IFSTRING_USED`, F322, off by default.
 - **QCD-7.88** `W0246` "if (vector) tests only the first element with the current compiler
-  flags": a vector condition with `ifvector` off (FTEF-30.2). `WARN_IFVECTOR_DISABLED`, which
+  flags": a vector condition with `ifvector` off (FTEF-30.21). `WARN_IFVECTOR_DISABLED`, which
   has no name.
 - **QCD-7.89** `W0247` "conditional type mismatch: TYPE": a condition of a type with no test
-  (FTEF-30.2). `WARN_CONDITIONALTYPEMISMATCH`, which has no name.
+  (FTEF-30.21). `WARN_CONDITIONALTYPEMISMATCH`, which has no name.
 - **QCD-7.90** `W0248` "Type mismatch: !void" and the other tests of a `void` value, under `lax`
   (FTEF-30.1). `WARN_LAXCAST`, F314.
 - **QCD-7.91** `W0249` "(constant) array index out of bounds (0 <= I < N)": a constant index past

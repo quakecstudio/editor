@@ -152,6 +152,10 @@ pub enum Name {
     /// The immediate holding the number of the nested function the local definition is given,
     /// which the code generator numbers (FTEF-18.2).
     Nested(DefId),
+    /// The pointer immediate `QCC_MakeGAddress` makes under `pointerrelocs`: the address of the
+    /// definition and the bytes after its start, relocated when the definition is laid out
+    /// (FTEF-21.36).
+    Address(DefId, u32),
 }
 
 impl Name {
@@ -190,7 +194,8 @@ impl Name {
             | Self::Translated(_)
             | Self::ArrayGet(_)
             | Self::ArraySet(_)
-            | Self::Nested(_) => return None,
+            | Self::Nested(_)
+            | Self::Address(..) => return None,
         })
     }
 
@@ -207,6 +212,7 @@ impl Name {
             | Self::ArrayGet(_)
             | Self::ArraySet(_)
             | Self::Nested(_)
+            | Self::Address(..)
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)

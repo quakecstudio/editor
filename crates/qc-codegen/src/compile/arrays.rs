@@ -15,6 +15,7 @@
 
 use qc_diag::Span;
 use qc_lexer::latin1_encode;
+use qc_preproc::FteFlag;
 use qc_progs::opcode::Opcode;
 use qc_progs::{CallPassing, Function, Op};
 use qc_sema::{DefId, FileId, FunctionType, Location, SimpleType, StructShape, Type};
@@ -28,6 +29,13 @@ use crate::program::{Literal, OFS_PARM0, OFS_RETURN, ValueType, operand};
 
 /// The words of a parameter's slot.
 const PARM_WORDS: u32 = 3;
+
+/// The slots past which a setter stores through a pointer under `fastarrays` (FTEF-21.35):
+/// `numslots > 6`.
+const FAST_SLOTS: u32 = 6;
+
+/// The words of a vector, by which a vector array's index is scaled.
+const VECTOR_WORDS: u32 = 3;
 
 /// An array definition as a subscript reads it.
 #[derive(Clone, Debug)]
@@ -133,6 +141,7 @@ impl Compiler<'_> {
                 params,
                 variadic: false,
                 labels: Default::default(),
+                varargs: qc_sema::VarargFloats::Floats,
             }
             .into(),
         ));
@@ -203,15 +212,23 @@ impl Compiler<'_> {
             .at(span)?;
         let index = self.program.def(index_place).at(span)?.ofs;
         let first_statement = operand_index(self.program.statements.len()).at(span)?;
-        let zero = self.float_immediate(0, span)?;
-        let below = self
-            .program
-            .emit_result(Opcode::Lt, index, zero, Etype::Float)
-            .at(span)?;
-        let bounds = self.program.emit(Opcode::If, operand(below).at(span)?, 0);
+        // FTEF-21.35: `if (flag_boundchecks)`, as the flags stand once every file is read.
+        let checks = self.end_flags().has(FteFlag::Boundchecks);
+        let bounds = if checks {
+            let zero = self.float_immediate(0, span)?;
+            let below = self
+                .program
+                .emit_result(Opcode::Lt, index, zero, Etype::Float)
+                .at(span)?;
+            Some(self.program.emit(Opcode::If, operand(below).at(span)?, 0))
+        } else {
+            None
+        };
         self.ladder(array.ofs, index, (0, slots), stride, span)?;
-        self.patch_b(bounds, span)?;
-        self.bounds_error(index, slots, span)?;
+        if let Some(bounds) = bounds {
+            self.patch_b(bounds, span)?;
+            self.bounds_error(index, slots, span)?;
+        }
         let last = slots
             .checked_sub(1)
             .and_then(|s| s.checked_mul(stride))
@@ -257,6 +274,16 @@ impl Compiler<'_> {
             (array.count.checked_mul(array.words).at(span)?, 1)
         };
         let value_words = array.elem.type_words(self.index);
+        let flags = self.end_flags();
+        let checks = flags.has(FteFlag::Boundchecks);
+        // FTEF-21.35: `if (flag_fasttrackarrays && numslots > 6) fasttrackpossible =
+        // QCC_PR_GetSRef(type_float, "__ext__fasttrackarrays", NULL, true, 0, false);`, made
+        // before the function's parameters.
+        let fast = if flags.has(FteFlag::Fasttrackarrays) && slots > FAST_SLOTS {
+            Some(self.fast_track_global(span)?)
+        } else {
+            None
+        };
         let parm_start = self.program.next_global().at(span)?;
         let index_place = self
             .program
@@ -269,23 +296,32 @@ impl Compiler<'_> {
             .at(span)?;
         let value = self.program.def(value_place).at(span)?.ofs;
         let first_statement = operand_index(self.program.statements.len()).at(span)?;
-        let zero = self.float_immediate(0, span)?;
-        let below = self
-            .program
-            .emit_result(Opcode::Lt, index, zero, Etype::Float)
-            .at(span)?;
-        let low = self.program.emit(Opcode::If, operand(below).at(span)?, 0);
-        let count = self.float_immediate(slots, span)?;
-        let above = self
-            .program
-            .emit_result(Opcode::Ge, index, count, Etype::Float)
-            .at(span)?;
-        let high = self.program.emit(Opcode::If, operand(above).at(span)?, 0);
+        if let Some(fast) = fast {
+            self.fast_track_store(array, (index, value), (slots, fast), span)?;
+        }
+        let mut bounds = Vec::new();
+        if checks {
+            let zero = self.float_immediate(0, span)?;
+            let below = self
+                .program
+                .emit_result(Opcode::Lt, index, zero, Etype::Float)
+                .at(span)?;
+            bounds.push(self.program.emit(Opcode::If, operand(below).at(span)?, 0));
+            let count = self.float_immediate(slots, span)?;
+            let above = self
+                .program
+                .emit_result(Opcode::Ge, index, count, Etype::Float)
+                .at(span)?;
+            bounds.push(self.program.emit(Opcode::If, operand(above).at(span)?, 0));
+        }
         self.set_ladder((array.ofs, index, value), (0, slots), stride, span)?;
-        self.patch_b(low, span)?;
-        self.patch_b(high, span)?;
-        let message = self.string_immediate(b"bounds check failed\n".to_vec(), span)?;
-        self.call_error(message, span)?;
+        for &bound in &bounds {
+            self.patch_b(bound, span)?;
+        }
+        if checks {
+            let message = self.string_immediate(b"bounds check failed\n".to_vec(), span)?;
+            self.call_error(message, span)?;
+        }
         self.program.emit(Opcode::Done, 0, 0);
         let number = operand_index(self.program.functions.len()).at(span)?;
         let ofs = self.program.def(setter.place).at(span)?.ofs;
@@ -308,6 +344,81 @@ impl Compiler<'_> {
             parm_size: [1, value_size, 0, 0, 0, 0, 0, 0],
         });
         Ok(())
+    }
+
+    /// The flags in force once every file is read, which the array functions FTEQCC emits
+    /// after them read.
+    pub(crate) fn end_flags(&self) -> qc_syntax::CompilerFlags {
+        qc_syntax::CompilerFlags::at(&self.flags, usize::MAX)
+    }
+
+    /// The global `__ext__fasttrackarrays`, the program's own or the one the first setter that
+    /// needs it made (FTEF-21.35).
+    fn fast_track_global(&mut self, span: Span) -> Lowered<u32> {
+        const NAME: &str = "__ext__fasttrackarrays";
+        if let Some(ofs) = self.defined(NAME) {
+            return Ok(ofs);
+        }
+        if let Some(def) = self
+            .program
+            .defs
+            .iter()
+            .find(|def| def.name == NAME && def.scope.is_none() && def.id.is_none())
+        {
+            return Ok(def.ofs);
+        }
+        let place = self
+            .program
+            .generated(NAME, ValueType::simple(Etype::Float), 1)
+            .at(span)?;
+        Ok(self.program.def(place).at(span)?.ofs)
+    }
+
+    /// FTEF-21.35: a setter's store through a pointer where the engine sets
+    /// `__ext__fasttrackarrays`: `IFNOT_I` of it past the rest; `CONV_FTOI` of the index;
+    /// `BOUNDCHECK` of it against the slots under `boundchecks`; for a vector array `MUL_I` of
+    /// it by 3; `GLOBALADDRESS` of the array's first word plus it; `STOREP_V` or `STOREP_F` of
+    /// the value there; `RETURN` of the value.
+    fn fast_track_store(
+        &mut self,
+        array: &Array,
+        (index, value): (u32, u32),
+        (slots, fast): (u32, u32),
+        span: Span,
+    ) -> Lowered<()> {
+        let number = |op: Op| u32::try_from(op.number()).ok();
+        let vector = array.elem.etype() == Etype::Vector;
+        let index = operand(index).at(span)?;
+        let value = operand(value).at(span)?;
+        let skip = self.program.statements.len();
+        self.program.emit_number(
+            number(Op::IfnotI).at(span)?,
+            [operand(fast).at(span)?, 0, 0],
+        );
+        self.program
+            .emit_number(number(Op::ConvFtoi).at(span)?, [index, 0, index]);
+        if self.end_flags().has(FteFlag::Boundchecks) {
+            let bound = operand(slots).at(span)?;
+            self.program
+                .emit_number(number(Op::Boundcheck).at(span)?, [index, bound, 0]);
+        }
+        if vector {
+            let integer = ValueType::Of(Type::Named(CScalar::Integer.name().into()));
+            let place = self.program.int_immediate(VECTOR_WORDS, integer).at(span)?;
+            let three = operand(self.program.def(place).at(span)?.ofs).at(span)?;
+            self.program
+                .emit_number(number(Op::MulI).at(span)?, [index, three, index]);
+        }
+        self.program.emit_number(
+            number(Op::Globaladdress).at(span)?,
+            [operand(array.ofs).at(span)?, index, index],
+        );
+        let store = if vector { Op::StorepV } else { Op::StorepF };
+        self.program
+            .emit_number(number(store).at(span)?, [value, index, 0]);
+        self.program
+            .emit_number(number(Op::Return).at(span)?, [value, 0, 0]);
+        self.patch_b(skip, span)
     }
 
     /// `QCC_PR_ArraySetRecurseDivide` over the slots `min..max`: one slot is `index < min+1`,

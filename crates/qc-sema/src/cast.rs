@@ -19,7 +19,7 @@ use qc_lexer::{LexFlag, LexFlags};
 use qc_preproc::{CompilerFlags, FteFlag};
 use qc_syntax::c_scalar::CScalar;
 
-use crate::ty::{FunctionType, SimpleType, Type};
+use crate::ty::{FunctionType, SimpleType, Type, VarargFloats};
 
 /// The type FTEQCC gives a literal (FTEF-3.1, FTEF-3.3, QC-4, QC-5, QC-6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -747,7 +747,12 @@ impl Type {
                     Type::Function(_) => "__function".to_owned(),
                     ret => ret.fteqcc_name(),
                 };
-                format!("{ret}({})", params.join(", "))
+                // FTEF-21.37: `if (type->vargtodouble) Q_strlcat(buffer, "(*)", ...);`
+                let pointer = match func.varargs {
+                    VarargFloats::Floats => "",
+                    VarargFloats::Doubles => "(*)",
+                };
+                format!("{ret}{pointer}({})", params.join(", "))
             }
         }
     }

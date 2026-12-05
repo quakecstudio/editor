@@ -109,6 +109,11 @@ pub struct RawDecl {
     /// For an `extern` declaration at file level, the base type `QCC_PR_ParseDefs` tests it
     /// against, which resolution reads with the typedefs it knows (FTEF-21.10).
     pub(crate) extern_base: Option<ExternBase>,
+    /// For the last declarator of a declaration, the `;` that ends it, after which
+    /// `QCC_PR_CheckTokenComment(";", &def->comment)` reads its comment (FTEF-21.41).
+    pub(crate) semicolon: Option<Span>,
+    /// The token `QCC_PR_GetDef` is called at, whose line is `def->s_line` (FTEF-21.41).
+    pub(crate) made_at: Option<Span>,
 }
 
 /// The base type of an `extern` declaration and what `QCC_PR_ParseDefs` reads with it: `if
@@ -355,6 +360,8 @@ impl RawDecl {
             skipped_init: false,
             pointer_var: false,
             extern_base: None,
+            semicolon: None,
+            made_at: None,
         }
     }
 
@@ -545,6 +552,32 @@ pub(super) fn raw_value(expr: &ast::Expr, cx: Cx<'_>) -> RawValue {
         cast_flags: cx.next_flags(span.end),
         syntax,
         written_types,
+    }
+}
+
+/// FTEF-21.41: the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef` for the
+/// name `declarator` declares, whose line `def->s_line` takes: the token after the name and the
+/// brackets and parameters read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes.
+/// `None` when the declaration ends first.
+fn made_at(decl: &ast::Declaration, declarator: &ast::Declarator) -> Option<Span> {
+    let name = declarator.name()?.span();
+    let mut tokens = decl
+        .syntax()
+        .tokens()
+        .filter(|t| !t.kind().is_trivia())
+        .skip_while(|t| t.span().start < name.end);
+    let mut depth: u32 = 0;
+    loop {
+        let token = tokens.next()?;
+        match token.kind() {
+            SyntaxKind::LBracket | SyntaxKind::LParen => depth = depth.saturating_add(1),
+            SyntaxKind::RBracket | SyntaxKind::RParen if depth > 0 => {
+                depth = depth.saturating_sub(1);
+            }
+            SyntaxKind::Eq if depth == 0 => return tokens.next().map(|t| t.span()),
+            _ if depth == 0 => return Some(token.span()),
+            _ => {}
+        }
     }
 }
 
@@ -1138,6 +1171,7 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
     for (raw, declarator) in out.iter_mut().skip(first).zip(named) {
         raw.untyped = untyped;
         raw.returns_function = inline_function && declarator.params().is_some();
+        raw.made_at = made_at(decl, &declarator);
     }
     // FTEF-19.20: `QCC_PR_ParseType` reads the type before any name, so a declaration whose
     // declarator lost its name still has its type's names checked.
@@ -1167,6 +1201,17 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
             raw.flags = flags;
             raw.extern_base.clone_from(&extern_base);
         }
+    }
+    // FTEF-21.41: `def` is the last name the declaration defines when its `;` is read.
+    if fte
+        && out.len() > first
+        && let Some(last) = out.last_mut()
+    {
+        last.semicolon = decl
+            .syntax()
+            .child_tokens()
+            .find(|t| t.kind() == SyntaxKind::Semicolon)
+            .map(|t| t.span());
     }
 }
 

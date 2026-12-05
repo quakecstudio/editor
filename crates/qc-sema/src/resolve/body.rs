@@ -812,6 +812,14 @@ impl<'a> Resolver<'a> {
                     self.index.refs.push(Reference { location, def });
                 }
                 Found::Nothing => {}
+                Found::Intrinsic => {
+                    let id = self.define_intrinsic(&use_.name, location);
+                    if let Some(f) = self.fact_mut(id) {
+                        f.scope_start = Some(use_.span.start);
+                    }
+                    self.use_defs.insert(use_.span.start, id);
+                    self.index.refs.push(Reference { location, def: id });
+                }
                 Found::Error(code, message) => self.report(code, location, message),
                 // FTEF-14.82: `__FUNC__` is the name of the function it is written in, which
                 // the check stage gives it.
@@ -875,6 +883,31 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+    }
+
+    /// FTEF-17.22: the global `QCC_PR_ParseRefValue` defines for an intrinsic no definition
+    /// names, `QCC_PR_GetSRef(type_function, name, NULL, true, 0, false)`, of `void()`, and for
+    /// `random` of `type_floatfunction`, `float()`; referenced, never initialised.
+    fn define_intrinsic(&mut self, name: &str, location: Location) -> DefId {
+        let ret = if name == "random" {
+            SimpleType::Float
+        } else {
+            SimpleType::Void
+        };
+        let id = self.push_def(Definition {
+            name: name.to_owned(),
+            ty: Type::function(Type::Simple(ret), Vec::new()),
+            kind: DefKind::Global,
+            location,
+            owner: None,
+            initialized: false,
+            member_of: None,
+            generated: true,
+        });
+        if let Some(f) = self.fact_mut(id) {
+            f.referenced = true;
+        }
+        id
     }
 
     /// FTEF-19.69, FTEF-19.71: the `variant` `QCC_PR_GetSRef(type_variant, name, pr_scope,

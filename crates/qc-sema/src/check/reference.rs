@@ -19,10 +19,12 @@ use crate::cast::ConstType;
 use crate::{VECTOR_WORDS, VECTOR_WORDS_FLOAT};
 use qc_syntax::c_scalar::CScalar;
 
+use crate::check::Constness;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
+use crate::check::pointer::WORD_BYTES;
 use crate::check::pointer::{Pointee, int};
 use crate::check::{
     Bitfield, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
@@ -1166,6 +1168,21 @@ impl Checker<'_> {
         let span = index.syntax().span();
         let base = self.expr_of(index.base())?;
         let base = self.array_type_member(base, span)?;
+        // FTEF-24.18: under `qccx` an entity's `[` or `^[` selects a field.
+        let bracket = index
+            .caret()
+            .or_else(|| index.syntax().token_of(qc_syntax::SyntaxKind::LBracket))
+            .map_or(span, |token| token.span());
+        if let Some(field) = self.qccx_field(&base, index, bracket)? {
+            return Ok(field);
+        }
+        // `e^[x]` of a value that is no entity is `^` of it and the vector `[x]`.
+        if index.caret().is_some() {
+            let lhs = self.read(base, span)?;
+            let rhs = self.value(index.index())?;
+            let value = self.operator_at(BinaryOp::BitXor, bracket, &lhs, &rhs)?;
+            return Ok(value.unwrap_or_else(Value::unknown));
+        }
         let after_base = self.generated.len();
         let at = self.value(index.index())?;
         self.end_of_construct()?;
@@ -1720,9 +1737,38 @@ impl Checker<'_> {
         };
         let word = match value.sym {
             Sym::Def(_, _, word) => Some(word),
-            Sym::Temp | Sym::Immediate(_) => None,
+            Sym::Temp | Sym::Immediate(_) | Sym::Address(..) => None,
         };
+        // FTEF-21.36: under `pointerrelocs` an address at global scope, and in a function one
+        // at a constant index, is the immediate `QCC_MakeGAddress` makes, relocated as the
+        // definition is laid out; at global scope without it no statement is generated.
+        let relocs = self.env.flags_at(span.start).has(FteFlag::Pointerrelocs);
+        let indexed = matches!(
+            value.reference,
+            Reference::Element(_) | Reference::ArrayHead(Some(_))
+        );
+        if relocs
+            && (self.global || indexed)
+            && let Some(place) = value.definition_place().filter(|p| p.index().is_none())
+        {
+            let bytes = match narrow_bits(&value.ty).filter(|_| indexed) {
+                Some(bits) => place
+                    .words()
+                    .wrapping_mul(bits.checked_div(BYTE_BITS).unwrap_or_default()),
+                None => place.words().wrapping_mul(WORD_BYTES.unsigned_abs()),
+            };
+            return Ok(Value {
+                constness: Constness::Opaque,
+                sym: Sym::Address(place.def(), bytes),
+                ..pointer_to(&value.ty)
+            });
+        }
         if self.global {
+            let message = format!(
+                "Unable to generate statements at global scope ({}).",
+                Op::Globaladdress.name()
+            );
+            self.env.report(Code::E0345, span, message);
             return Ok(pointer_to(&value.ty));
         }
         let Some(base) = base else {

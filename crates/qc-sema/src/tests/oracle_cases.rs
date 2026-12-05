@@ -42,7 +42,7 @@ fn check(cases: &[(usize, &str, &[&str])]) {
 
 // spec FTEF-34.1: a statement is checked as `QCC_PR_ParseStatement` checks it
 // spec FTEF-34.3: a switch's cases are checked against its operand
-// spec FTEF-30.2: a condition is tested as `QCC_Generate_OP_IFNOT` tests it
+// spec FTEF-30.21: a condition is tested as `QCC_Generate_OP_IFNOT` tests it
 #[test]
 fn statements_1_are_reported_as_fteqcc_reports_them() {
     check(&STATEMENTS[0..250]);
@@ -50,7 +50,7 @@ fn statements_1_are_reported_as_fteqcc_reports_them() {
 
 // spec FTEF-34.1: a statement is checked as `QCC_PR_ParseStatement` checks it
 // spec FTEF-34.3: a switch's cases are checked against its operand
-// spec FTEF-30.2: a condition is tested as `QCC_Generate_OP_IFNOT` tests it
+// spec FTEF-30.21: a condition is tested as `QCC_Generate_OP_IFNOT` tests it
 #[test]
 fn statements_2_are_reported_as_fteqcc_reports_them() {
     check(&STATEMENTS[250..451]);

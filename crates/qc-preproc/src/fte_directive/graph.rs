@@ -450,7 +450,7 @@ impl FteFileReader {
             Directive::Hanging(end)
             | Directive::Error { end, .. }
             | Directive::Warning { end, .. }
-            | Directive::Build { end }
+            | Directive::Build { end, .. }
             | Directive::ForceCrc { end, .. }
             | Directive::Pack { end, .. } => self.at = end.at,
             Directive::Define { definer, word_end } => {

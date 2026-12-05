@@ -11,6 +11,7 @@ use qc_lexer::{LexFlag, LexFlags};
 use qc_preproc::{CompilerFlags, FteFlag};
 
 use super::{Cast, ConstType, Kind, Literal, Source, Supply};
+use crate::ty::VarargFloats;
 use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
 
 fn simple(ty: SimpleType) -> Type {
@@ -274,6 +275,7 @@ fn types_are_the_same_part_by_part() {
             params,
             variadic,
             labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
         }))
     };
     let float = simple(SimpleType::Float);
@@ -314,6 +316,7 @@ fn type_names_are_fteqcc_spellings() {
         params: vec![simple(SimpleType::Float)],
         variadic: true,
         labels: ParamLabels::default(),
+        varargs: VarargFloats::Floats,
     }));
     assert_eq!(func.fteqcc_name(), "void(float, ...)");
     assert_eq!(

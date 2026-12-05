@@ -226,7 +226,7 @@ fn ternaries() {
     );
 }
 
-// spec FTEF-30.2: a condition that is a string warns under F322, off by default
+// spec FTEF-30.21: a condition that is a string warns under F322, off by default
 // spec QCD-7.87: W0245 for a string condition
 #[test]
 fn a_string_condition() {
@@ -241,7 +241,7 @@ fn a_string_condition() {
     );
 }
 
-// spec FTEF-30.2: with `ifvector` off a vector condition warns that only its first element is
+// spec FTEF-30.21: with `ifvector` off a vector condition warns that only its first element is
 // tested
 // spec QCD-7.88: W0246 for a vector condition without ifvector
 #[test]
@@ -255,6 +255,15 @@ fn a_vector_condition() {
             "if (vector) tests only the first element with the current compiler flags"
         )]
     );
+}
+
+// spec FTEF-30.21: with `ifvector` off `QCC_Generate_OP_IF` tests a vector's first element with
+// no warning: a `do ... while (v)` is quiet where `if (v)` warns
+#[test]
+fn a_vector_jumped_on_when_true_is_quiet() {
+    let source = "#pragma flag disable ifvector\nvoid() g = { local float a; local vector v; \
+                  do { a = 1; } while (v); };\n";
+    assert_eq!(diags(source), []);
 }
 
 // spec FTEF-30.11: `sizeof` of a type or value is a constant; `_length` of a non-constant string
@@ -325,7 +334,7 @@ fn ternary_type_agreement() {
     );
 }
 
-// spec FTEF-30.2: a condition of a type with no test, `void`, warns "conditional type mismatch"
+// spec FTEF-30.21: a condition of a type with no test, `void`, warns "conditional type mismatch"
 // spec QCD-7.89: W0247 for a condition of no testable type
 #[test]
 fn a_void_condition() {
@@ -362,7 +371,7 @@ fn struct_layouts() {
 
 // spec FTEF-6.12: a struct is cast to and from nothing but itself, in a body as in an
 // initialiser: an operand, a value stored and a written cast
-// spec FTEF-30.2: a struct's test is "conditional type mismatch"
+// spec FTEF-30.21: a struct's test is "conditional type mismatch"
 #[test]
 fn struct_values_in_bodies() {
     let source = |statement: &str| {

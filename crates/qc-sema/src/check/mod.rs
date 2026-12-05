@@ -46,6 +46,7 @@ use qc_syntax::CompilerFlags;
 use qc_syntax::ast::{self, AstNode as _};
 
 use crate::cast::{ConstType, Literal, Source};
+use crate::file_lists::Naming;
 use crate::lower::LiteralValue;
 use crate::resolve::{AccessorFacts, Layout};
 use crate::symbol::{DefId, Definition};
@@ -83,7 +84,9 @@ pub(crate) trait Env {
     fn autocvar(&mut self, name: &str, ty: &Type, value: CvarValue, span: Span) -> bool;
     /// FTEF-17.19: `path` named for the program's `list` of sounds, models, textures or files,
     /// which warns of a backslash the first time the list has it.
-    fn record_path(&mut self, list: PathList, path: &str, span: Span);
+    fn record_path(&mut self, list: PathList, path: &str, naming: Naming, span: Span);
+    /// FTEF-21.41: `desc` describes the autocvar global `def` unless it has a description.
+    fn describe(&mut self, def: DefId, desc: Vec<u8>);
     /// Whether the local whose name starts at offset `at` is `static` (FTEF-21.14).
     fn local_static(&self, at: usize) -> bool;
     /// Whether the local whose name starts at offset `at` is written `static`, not made so
@@ -365,6 +368,9 @@ pub(crate) enum Sym {
     Def(DefId, bool, u32),
     /// An immediate constant, which FTEQCC shares among equal values.
     Immediate(Constant),
+    /// The pointer immediate of the address of a definition and the bytes after its start,
+    /// relocated as the definition is laid out (`QCC_MakeGAddress`, FTEF-21.36).
+    Address(DefId, u32),
 }
 
 impl Sym {
@@ -372,7 +378,7 @@ impl Sym {
     pub(crate) const fn def(self) -> Option<DefId> {
         match self {
             Self::Def(def, _, _) => Some(def),
-            Self::Temp | Self::Immediate(_) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
         }
     }
 
@@ -380,7 +386,7 @@ impl Sym {
     pub(crate) const fn whole(self) -> Option<(Self, u32)> {
         match self {
             Self::Def(def, constant, ofs) => Some((Self::Def(def, constant, 0), ofs)),
-            Self::Temp | Self::Immediate(_) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
         }
     }
 
@@ -389,7 +395,7 @@ impl Sym {
     pub(crate) const fn at(self, words: u32) -> Self {
         match self {
             Self::Def(def, constant, ofs) => Self::Def(def, constant, ofs.saturating_add(words)),
-            Self::Temp | Self::Immediate(_) => Self::Temp,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => Self::Temp,
         }
     }
 
@@ -398,7 +404,7 @@ impl Sym {
         match self {
             Self::Temp => false,
             Self::Def(_, constant, _) => constant,
-            Self::Immediate(_) => true,
+            Self::Immediate(_) | Self::Address(..) => true,
         }
     }
 }
@@ -470,6 +476,7 @@ impl Value {
         match self.sym {
             Sym::Def(def, _, word) => Some(ir::Name::Def(def, word)),
             Sym::Immediate(constant) => constant.immediate().map(ir::Name::Immediate),
+            Sym::Address(def, bytes) => Some(ir::Name::Address(def, bytes)),
             Sym::Temp => None,
         }
     }
@@ -915,6 +922,7 @@ pub struct TypedBody {
     opcodes: HashMap<(usize, usize), qc_progs::Op>,
     generated: Vec<ir::BodyStatement>,
     strings: Vec<Vec<u8>>,
+    translated_at: Vec<(u32, usize)>,
     origins: Vec<(u32, usize)>,
     locals: Vec<(u32, DefId)>,
     start: usize,
@@ -1002,6 +1010,16 @@ impl TypedBody {
         self.strings
             .get(usize::try_from(index.get()).ok()?)
             .map(Vec::as_slice)
+    }
+
+    /// Where the literal of the translated string `index` starts in the body's file, a byte
+    /// offset, the place of the `dotranslate_N` global it makes (FTEF-21.41).
+    #[must_use]
+    pub fn translated_at(&self, index: ir::StringIndex) -> Option<usize> {
+        self.translated_at
+            .iter()
+            .find(|(at, _)| *at == index.get())
+            .map(|&(_, start)| start)
     }
 }
 

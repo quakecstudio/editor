@@ -34,15 +34,18 @@
 //! QC-27 of `docs/spec/language.md`, and the expression errors QCD-4.2 to QCD-4.7 of
 //! `docs/spec/language-diagnostics.md`.
 
+mod annotate;
 mod asm;
 mod back_end;
 mod compile;
+mod dump;
 mod embed;
 mod names;
 mod ops;
 mod pools;
 mod precache;
 mod program;
+mod report;
 mod write;
 
 #[cfg(test)]
@@ -53,6 +56,7 @@ use std::collections::HashMap;
 use qc_diag::{Severity, Span};
 use qc_lexer::LineIndex;
 use qc_lno::LnoFile;
+use qc_preproc::{BuildFile, FileKind};
 use qc_progs::{Format, ProgsFile, TableId, WriteError};
 use qc_sema::lower::{FileDecls, lower_file};
 use qc_sema::{
@@ -65,9 +69,12 @@ use crate::compile::Compiler;
 use crate::names::Names;
 
 pub use asm::{AsmDefs, AsmError};
-pub use embed::{EmbedError, Embedded};
+use dump::{ChainDef, MacroTableShape, Places};
+pub use dump::{Dump, DumpFile};
+pub use embed::{EmbedError, Embedded, Sources};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
+pub use report::after_writing;
 
 /// One compiled file: the name its functions record (`s_file`, QC-25.4) and its syntax tree,
 /// the text the compiler reads after preprocessing (QC-9.16).
@@ -100,9 +107,105 @@ pub struct Compiled {
     pub asm_defs: AsmDefs,
     /// What follows the progs in the output file (FTEF-14.94).
     pub embedded: Embedded,
+    /// The files the dump flags write beside the output (FTEF-21.41).
+    pub dumps: Vec<Dump>,
+    /// What `dumpfilenames` prints once the progs is written, `QCC_DumpFiles`'s file lists
+    /// (FTEF-21.41); `None` when the flag is off.
+    pub file_lists: Option<String>,
+    /// What FTEQCC prints as it writes the program, before writing it (FTEF-21.46).
+    pub printed: String,
+    /// `verbose` once every file is read (FTEF-21.46), which says what is printed once the
+    /// program is written ([`after_writing`]).
+    pub verbosity: qc_preproc::Verbosity,
+    /// The flags in force once every file is read, which say which dumps are written.
+    pub(crate) end_flags: qc_preproc::CompilerFlags,
+    /// `qcc_targetformat` once every file is read.
+    pub(crate) end_target: qc_progs::TargetFormat,
+    /// What `annotate` prints of each function as the program is written (FTEF-21.47).
+    pub(crate) annotated: String,
+    /// Where the locals were laid out, `None` under id's layout.
+    pub(crate) laid_locals: Option<program::LaidLocals>,
+    /// FTEQCC's chain of definitions, which the tags and localisation dumps read; empty when
+    /// neither is written.
+    pub(crate) chain: Vec<ChainDef>,
 }
 
 impl Compiled {
+    /// FTEF-21.41: the dumps `WriteData` writes that read the source, each where `QCC_WriteData`
+    /// writes it among those [`compile_lowered`] made: the file lists before every file, the
+    /// autocvars, localisation and tags after the symbols.
+    fn dump_from_source(&mut self, db: &Db, input: &ModuleInput, index: &ModuleIndex) {
+        let flags = self.end_flags;
+        let mut places = Places::new(db, input, index);
+        if flags.has(qc_preproc::FteFlag::Dumpfilenames) {
+            self.file_lists = Some(index.file_lists().printed());
+        }
+        let after = self
+            .dumps
+            .iter()
+            .position(|dump| dump.file == DumpFile::Opcodes)
+            .unwrap_or(self.dumps.len());
+        let mut made = Vec::new();
+        if DumpFile::AutoCvars.written(flags) {
+            made.push(Dump::auto_cvars(&self.progs, &places));
+        }
+        if DumpFile::Localisation.written(flags) {
+            made.push(Dump::localisation(&self.chain, &self.progs, &mut places));
+        }
+        if DumpFile::Tags.written(flags) {
+            let command_line = input
+                .command_line
+                .flags(qc_preproc::FlagSettings::default());
+            let table = MacroTableShape {
+                buckets: input.command_line.max_macros(),
+                any_case: command_line.is_on(qc_preproc::FteFlag::Caseinsensitive),
+            };
+            made.push(Dump::tags(
+                &self.chain,
+                db.module_macros(),
+                table,
+                &mut places,
+            ));
+        }
+        self.dumps.splice(after..after, made);
+    }
+
+    /// FTEF-21.46: what FTEQCC prints as it writes the program, at the `verbose` the command
+    /// line gives unless a pragma has set the flag since.
+    fn report_writing(&mut self, input: &ModuleInput, index: &ModuleIndex) {
+        let line = &input.command_line;
+        let flagged = line
+            .flags(qc_preproc::FlagSettings::default())
+            .is_on(qc_preproc::FteFlag::Verbose);
+        let at_end = self.end_flags.has(qc_preproc::FteFlag::Verbose);
+        self.verbosity = match (at_end == flagged, at_end) {
+            (true, _) => line.verbosity(),
+            (false, true) => qc_preproc::Verbosity::STANDARD,
+            (false, false) => qc_preproc::Verbosity::PROGRESS,
+        };
+        let system_crc = index
+            .definitions()
+            .any(|(_, def)| {
+                def.owner.is_none() && def.member_of.is_none() && def.name == "end_sys_fields"
+            })
+            .then_some(self.crc);
+        let lists = index.file_lists();
+        // FTEF-21.47: `QCC_PR_FinaliseFunctions` annotates every function before
+        // `QCC_UnmarshalLocals` prints their layout.
+        self.printed = std::mem::take(&mut self.annotated);
+        self.printed += &report::WriteReport {
+            progs: &self.progs,
+            target: self.end_target,
+            verbosity: self.verbosity,
+            limits: line.limits(),
+            laid: self.laid_locals,
+            system_crc,
+            models: lists.models(),
+            sounds: lists.sounds(),
+        }
+        .before_writing();
+    }
+
     /// The name of the function holding `statement`, the last whose first statement is at or
     /// before it, and the source line the line map gives the statement (LNO-1).
     #[must_use]
@@ -121,6 +224,31 @@ impl Compiled {
             .and_then(|rest| rest.split(|&b| b == 0).next())
             .map(|name| String::from_utf8_lossy(name).into_owned());
         (name, self.lno.lines.get(statement).copied())
+    }
+}
+
+/// `currentsourcefile`: the number of the source file being compiled, which `annotate` prints
+/// unless it is 0 (FTEF-21.47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceNumber(u32);
+
+impl SourceNumber {
+    /// No source file: `QCC_FindQCFiles`'s module under `-Facc`, and id's compiler's.
+    const NONE: Self = Self(0);
+    /// The first and only source file of a module.
+    const FIRST: Self = Self(1);
+
+    /// The number of a module compiled with `line`: none when `-Facc` has FTEQCC find the
+    /// module's files itself, else the first.
+    fn of(line: &qc_preproc::CommandLine) -> Self {
+        if line
+            .flags(qc_preproc::FlagSettings::default())
+            .is_on(qc_preproc::FteFlag::Acc)
+        {
+            Self::NONE
+        } else {
+            Self::FIRST
+        }
     }
 }
 
@@ -207,15 +335,22 @@ pub fn compile(units: &[Unit<'_>]) -> Result<Compiled, CompileError> {
     };
     // Each unit is indexed by line once, the first time a statement comes from it.
     let mut lines: HashMap<FileId, LineIndex> = HashMap::new();
-    compile_lowered(units, &decls, &[], vanilla, |file, at| {
-        let Some(unit) = units.get(file.index()) else {
-            return 0;
-        };
-        let index = lines
-            .entry(file)
-            .or_insert_with(|| LineIndex::new(&unit.parse.syntax().text()));
-        line_at(index, at)
-    })
+    compile_lowered(
+        units,
+        &decls,
+        &[],
+        vanilla,
+        SourceNumber::NONE,
+        |file, at| {
+            let Some(unit) = units.get(file.index()) else {
+                return 0;
+            };
+            let index = lines
+                .entry(file)
+                .or_insert_with(|| LineIndex::new(&unit.parse.syntax().text()));
+            line_at(index, at)
+        },
+    )
 }
 
 /// [`compile`] of units whose parses are lowered already, `decls[i]` from `units[i]`, each read
@@ -230,6 +365,7 @@ fn compile_lowered(
     decls: &[FileDecls],
     builds: &[FileBuild<'_>],
     resolve: ResolveOptions,
+    source_number: SourceNumber,
     mut line_of: impl FnMut(FileId, usize) -> i32,
 ) -> Result<Compiled, CompileError> {
     let index = if builds.is_empty() {
@@ -307,6 +443,11 @@ fn compile_lowered(
         .program
         .resolve_blocks()
         .map_err(CompileError::unlocated)?;
+    // FTEF-21.36: every address a global holds, now that every definition has its offset.
+    compiler
+        .program
+        .resolve_pointer_relocs()
+        .map_err(CompileError::unlocated)?;
     // FTE-21.8: then the module's shared temporaries, as `QCC_FinaliseTemps` follows
     // `QCC_UnmarshalLocals`.
     compiler
@@ -343,6 +484,20 @@ fn compile_lowered(
     let (progdefs, crc) = write::progdefs(&compiler.program);
     // FTEF-12.5, FTEF-35.3: `if (ForcedCRC) crc = ForcedCRC;`, after `progdefs.h` is written.
     let crc = index.forced_crc().crc().unwrap_or(crc);
+    let reflection = if compiler.end_flags().has(qc_preproc::FteFlag::Noreflection) {
+        write::Reflection::Omitted
+    } else {
+        write::Reflection::Kept
+    };
+    // FTEF-21.40: `sourceaswell |= flag_embedsrc;`, with `debugtarget` the `ftedebug` target's.
+    let sources = if compiler.end_flags().has(qc_preproc::FteFlag::Embedsrc)
+        || resolve.target == Some(qc_progs::TargetFormat::FteDebug)
+    {
+        Sources::Written
+    } else {
+        Sources::Omitted
+    };
+    let end_flags = compiler.end_flags();
     let precaches = compiler.precaches;
     let lines: Vec<i32> = compiler
         .program
@@ -358,8 +513,36 @@ fn compile_lowered(
     // QCD-6.12: where each statement came from, to place one the format cannot hold.
     let origins = compiler.program.origins.clone();
     let asm_defs = AsmDefs::of(&compiler.program.defs, compiler.program.globals.len());
-    let mut progs =
-        write::progs(compiler.program, crc, &index, records).map_err(CompileError::unlocated)?;
+    let laid_locals = compiler.program.laid_locals;
+    // FTEF-21.41: the dumps `WriteData` writes once the progs's tables are, at the flags and the
+    // target the last file ends at.
+    let mut dumps = Vec::new();
+    if DumpFile::Symbols.written(end_flags) {
+        dumps.push(Dump::symbols(&compiler.program.defs, &index));
+    }
+    let chain = if DumpFile::Tags.written(end_flags) || DumpFile::Localisation.written(end_flags) {
+        ChainDef::of(&compiler.program)
+    } else {
+        Vec::new()
+    };
+    // FTEF-21.47: `annotate`, as the last file leaves it, needs the definitions the write
+    // takes.
+    let annotate_defs = end_flags
+        .has(qc_preproc::FteFlag::Guiannotate)
+        .then(|| compiler.program.defs.clone());
+    let mut progs = write::progs(compiler.program, crc, &index, (records, reflection))
+        .map_err(CompileError::unlocated)?;
+    let annotated = annotate_defs.map_or_else(String::new, |defs| {
+        annotate::Annotation {
+            progs: &progs,
+            statements: &progs.statements,
+            defs: &defs,
+            index: &index,
+            lines: &lines,
+            source_file: source_number.0,
+        }
+        .functions()
+    });
     if compiler.dialect == Dialect::Fteqcc {
         // FTE-24.4: a Hexen II format's calls pass their first two arguments as operands by
         // the opcodes `OP_CALL1` to `OP_CALL8` themselves.
@@ -373,7 +556,7 @@ fn compile_lowered(
         ) {
             write::hexen2_calls(&mut progs).map_err(CompileError::unlocated)?;
         }
-        if write::needs_fte32(&progs) {
+        if write::Fte32Reason::of(&progs).is_some() {
             progs.format = Format::Fte32;
         } else if resolve
             .target
@@ -390,6 +573,17 @@ fn compile_lowered(
     // not when the caller writes the file.
     if let Err(error) = qc_progs::write(&progs) {
         return Err(does_not_fit(&progs, &origins, &index, error));
+    }
+    if DumpFile::Fields.written(end_flags) {
+        dumps.insert(0, Dump::fields(&progs));
+    }
+    let target = builds
+        .last()
+        .and_then(|file| file.targets.last())
+        .map_or_else(Default::default, |(_, target)| *target);
+    let end_target = target.format();
+    if DumpFile::Opcodes.written(end_flags) {
+        dumps.push(Dump::opcodes(&target));
     }
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let lno = LnoFile {
@@ -410,10 +604,22 @@ fn compile_lowered(
         asm_defs,
         // FTEF-14.94: FTEQCC's zip follows its progs, id's `qcc` writes none.
         embedded: if compiler.dialect == Dialect::Fteqcc {
-            Embedded::Zip(Vec::new())
+            Embedded::Zip {
+                files: Vec::new(),
+                sources,
+            }
         } else {
             Embedded::Nothing
         },
+        dumps,
+        file_lists: None,
+        printed: String::new(),
+        verbosity: qc_preproc::Verbosity::default(),
+        annotated,
+        end_flags,
+        end_target,
+        laid_locals,
+        chain,
     })
 }
 
@@ -468,25 +674,50 @@ pub fn compile_module(
         .collect();
     // Each source file is indexed by line once, the first time a statement comes from it.
     let mut lines: HashMap<FileId, LineIndex> = HashMap::new();
-    let mut compiled = compile_lowered(&units, &decls, &builds, analysis.options, |file, at| {
-        // QC-27.19: the line in the source file the expansion's text came from (QC-9.7).
-        let id = input.compiled.get(file.index()).copied().unwrap_or(file);
-        let (source, at) = db
-            .expanded_origins(id)
-            .and_then(|origins| origins.locate(Span::new(at, at)))
-            .map_or((id, at), |location| (location.file, location.span.start));
-        let index = lines
-            .entry(source)
-            .or_insert_with(|| LineIndex::new(db.file_text(source)));
-        line_at(index, at)
-    })
+    let source_number = SourceNumber::of(&input.command_line);
+    let mut compiled = compile_lowered(
+        &units,
+        &decls,
+        &builds,
+        analysis.options,
+        source_number,
+        |file, at| {
+            // QC-27.19: the line in the source file the expansion's text came from (QC-9.7).
+            let id = input.compiled.get(file.index()).copied().unwrap_or(file);
+            let (source, at) = db
+                .expanded_origins(id)
+                .and_then(|origins| origins.locate(Span::new(at, at)))
+                .map_or((id, at), |location| (location.file, location.span.start));
+            let index = lines
+                .entry(source)
+                .or_insert_with(|| LineIndex::new(db.file_text(source)));
+            line_at(index, at)
+        },
+    )
     .map_err(|error| locate(db, input, error))?;
     // The analysis's warnings are at their source spans.
     compiled.warnings = warnings;
-    // FTEF-14.94: `qcc_sourcefile` holds the last file added first.
-    if let Embedded::Zip(files) = &mut compiled.embedded {
-        for &id in &input.compiled {
-            files.extend(db.expanded_data_files(id).iter().cloned());
+    compiled.dump_from_source(db, input, &analysis.index);
+    if analysis.options.dialect != Dialect::Vanilla {
+        compiled.report_writing(input, &analysis.index);
+    }
+    // FTEF-14.94, FTEF-21.40: `qcc_sourcefile` holds the last file added first: the module's
+    // source, then each compiled file, each followed by the files it includes and adds.
+    if let Embedded::Zip { files, .. } = &mut compiled.embedded {
+        files.extend(
+            input
+                .source
+                .iter()
+                .map(|source| (FileKind::Code, source.clone())),
+        );
+        for (&id, name) in input.compiled.iter().zip(&names) {
+            let name = input.names.get(&id).unwrap_or(name);
+            let code = BuildFile {
+                name: name.clone().into_bytes(),
+                bytes: qc_preproc::qcc_cached_text(db.file_text(id).to_vec()),
+            };
+            files.push((FileKind::Code, code));
+            files.extend(db.expanded_embedded(id).iter().cloned());
         }
         files.reverse();
     }

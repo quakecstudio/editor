@@ -13,7 +13,7 @@ use crate::fte_tables::FteFlag;
 
 /// The flags [`CompilerFlags`] keeps, each with the bit it is, and the lexer's flag it is, if
 /// the lexer reads it.
-const KEPT: [(FteFlag, u32, Option<LexFlag>); 21] = [
+const KEPT: [(FteFlag, u64, Option<LexFlag>); 41] = [
     (FteFlag::Qcfuncs, 1, Some(LexFlag::QcFuncs)),
     (FteFlag::Qccx, 1 << 1, Some(LexFlag::Qccx)),
     (FteFlag::Utf8strings, 1 << 2, Some(LexFlag::Utf8Strings)),
@@ -39,10 +39,30 @@ const KEPT: [(FteFlag, u32, Option<LexFlag>); 21] = [
     (FteFlag::Iffloat, 1 << 22, None),
     (FteFlag::Ifstring, 1 << 23, None),
     (FteFlag::Acc, 1 << 24, Some(LexFlag::Acc)),
+    (FteFlag::Nullemptystr, 1 << 25, None),
+    (FteFlag::Brokenarrays, 1 << 26, None),
+    (FteFlag::Rootconstructor, 1 << 27, None),
+    (FteFlag::LogicopsOpt, 1 << 28, None),
+    (FteFlag::Fasttrackarrays, 1 << 29, None),
+    (FteFlag::Allowuninit, 1 << 30, None),
+    (FteFlag::Reciprocalmaths, 1 << 31, None),
+    (FteFlag::Noreflection, 1 << 32, None),
+    (FteFlag::Embedsrc, 1 << 33, None),
+    (FteFlag::Pointerrelocs, 1 << 34, None),
+    (FteFlag::Dumpfilenames, 1 << 35, None),
+    (FteFlag::Dumpfields, 1 << 36, None),
+    (FteFlag::Dumpsymbols, 1 << 37, None),
+    (FteFlag::Dumpautocvars, 1 << 38, None),
+    (FteFlag::Dumplocalisation, 1 << 39, None),
+    (FteFlag::Dumptags, 1 << 40, None),
+    (FteFlag::Dumpopcodes, 1 << 41, None),
+    (FteFlag::Msvcstyle, 1 << 42, None),
+    (FteFlag::Verbose, 1 << 43, None),
+    (FteFlag::Guiannotate, 1 << 44, None),
 ];
 
 /// The bit of [`CompilerFlags`] that holds the operator priorities, C's when set.
-const C_PRIORITIES: u32 = 1 << 12;
+const C_PRIORITIES: u64 = 1 << 12;
 
 /// A default `QCC_PR_ParseDefs` starts each definition with, which a pragma sets (FTEF-12.6,
 /// FTEF-21.14): `pbool isstatic=defaultstatic; ... pbool noref = defaultnoref; pbool nosave =
@@ -91,7 +111,7 @@ impl PragmaDefault {
     }
 
     /// Its bit in [`CompilerFlags`].
-    const fn bit(self) -> u32 {
+    const fn bit(self) -> u64 {
         match self {
             Self::Static => 1 << 13,
             Self::Noref => 1 << 14,
@@ -118,7 +138,7 @@ pub enum Priorities {
 /// default: `qcfuncs`, `ifvector`, `vectorlogic` and `boundchecks` on, QuakeC's priorities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CompilerFlags {
-    bits: u32,
+    bits: u64,
 }
 
 impl Default for CompilerFlags {
@@ -133,7 +153,7 @@ impl Default for CompilerFlags {
 
 impl CompilerFlags {
     /// The bit of `flag`, 0 for a flag these do not keep.
-    fn bit(flag: FteFlag) -> u32 {
+    fn bit(flag: FteFlag) -> u64 {
         KEPT.iter()
             .find(|(kept, _, _)| *kept == flag)
             .map_or(0, |&(_, bit, _)| bit)
@@ -206,7 +226,7 @@ impl CompilerFlags {
             .map_or_else(Self::default, |(_, flags)| *flags)
     }
 
-    const fn set(self, bit: u32, on: bool) -> Self {
+    const fn set(self, bit: u64, on: bool) -> Self {
         Self {
             bits: if on {
                 self.bits | bit
@@ -223,8 +243,8 @@ impl CompilerFlags {
 /// names it (FTEF-21.17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FlagEdit {
-    mask: u32,
-    bits: u32,
+    mask: u64,
+    bits: u64,
 }
 
 impl FlagEdit {
@@ -232,7 +252,7 @@ impl FlagEdit {
     #[must_use]
     pub const fn whole(flags: CompilerFlags) -> Self {
         Self {
-            mask: u32::MAX,
+            mask: u64::MAX,
             bits: flags.bits,
         }
     }
@@ -246,7 +266,7 @@ impl FlagEdit {
             .iter()
             .map(|&flag| CompilerFlags::bit(flag))
             .chain(priorities)
-            .fold(0_u32, std::ops::BitOr::bitor);
+            .fold(0_u64, std::ops::BitOr::bitor);
         Self {
             mask,
             bits: now.bits & mask,

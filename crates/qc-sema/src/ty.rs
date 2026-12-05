@@ -74,6 +74,8 @@ pub(crate) struct TypeContext {
     /// Whether `qcfuncs` is on: off, `()` is variadic, a first parameter with no type an
     /// `__int32`, and an array parameter a pointer.
     pub qcfuncs: bool,
+    /// How a function type read here passes its variadic floats (FTEF-21.37).
+    pub varargs: VarargFloats,
 }
 
 impl Default for TypeContext {
@@ -82,6 +84,7 @@ impl Default for TypeContext {
         Self {
             words: CContext::default(),
             qcfuncs: true,
+            varargs: VarargFloats::Floats,
         }
     }
 }
@@ -91,7 +94,7 @@ impl Default for TypeContext {
 /// Parameter names are not part of the type (QC-10.3): two function types with different
 /// parameter names are equal (QC-10.10). FTEQCC's messages print them, so they are kept beside
 /// the types as [`ParamLabels`], which no comparison reads.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct FunctionType {
     /// The return type: a simple type in vanilla (QC-10.3), any type in FTEQCC (FTEF-15.2).
     pub ret: Type,
@@ -101,6 +104,38 @@ pub struct FunctionType {
     pub variadic: bool,
     /// How each parameter is written, for messages only.
     pub labels: ParamLabels,
+    /// How a float passed past the parameters is passed (FTEF-21.37), which `typecmp` does
+    /// not compare.
+    pub varargs: VarargFloats,
+}
+
+impl PartialEq for FunctionType {
+    /// `typecmp`'s parts: the return type, the parameters and whether it is variadic.
+    fn eq(&self, other: &Self) -> bool {
+        self.ret == other.ret && self.params == other.params && self.variadic == other.variadic
+    }
+}
+
+impl Eq for FunctionType {}
+
+impl std::hash::Hash for FunctionType {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.ret.hash(state);
+        self.params.hash(state);
+        self.variadic.hash(state);
+    }
+}
+
+/// How a function type passes a float among its variadic arguments, FTEQCC's `vargtodouble`
+/// (FTEF-21.37): `ftype->vargtodouble = !flag_qcfuncs && flag_assume_double;` where the type's
+/// parameters end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VarargFloats {
+    /// As a float.
+    #[default]
+    Floats,
+    /// Converted to a double, as C promotes it.
+    Doubles,
 }
 
 /// Which way a parameter's value passes between a call and the function, FTEQCC's
@@ -185,6 +220,7 @@ impl Type {
             params,
             variadic: false,
             labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
         }))
     }
 
@@ -366,6 +402,7 @@ impl Type {
             params,
             variadic,
             labels,
+            varargs: context(list.syntax().span().end).varargs,
         }))
     }
 
