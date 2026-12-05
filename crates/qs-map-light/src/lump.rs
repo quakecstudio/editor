@@ -30,8 +30,8 @@ const VERSION_SIZE: usize = 4;
 /// The bytes of a directory entry.
 const ENTRY_SIZE: usize = 8;
 /// `.lit`'s header: `QLIT` and version 1 (BSP-18.1).
-const LIT_IDENT: &[u8; 4] = b"QLIT";
-const LIT_VERSION: i32 = 1;
+pub(crate) const LIT_IDENT: &[u8; 4] = b"QLIT";
+pub(crate) const LIT_VERSION: i32 = 1;
 /// The lumps in the order `WriteBSPFile` writes them.
 const ORDER: [LumpId; BSP_HEADER_LUMPS] = [
     LumpId::Planes,
@@ -124,22 +124,10 @@ pub(crate) fn written(
     colour: Colour,
     dialect: Dialect,
 ) -> Result<Written, LightError> {
-    let lump = |id: LumpId| -> Result<&[u8], LightError> {
-        let entry = bsp.lumps.get(id.index()).ok_or(LightError::Format)?;
-        let start = usize::try_from(entry.fileofs).map_err(|_| LightError::Format)?;
-        let len = usize::try_from(entry.filelen).map_err(|_| LightError::Format)?;
-        bytes
-            .get(start..start.saturating_add(len))
-            .ok_or(LightError::Format)
-    };
-    let lighting = Lighting::new(faces, lump(LumpId::Lighting)?, colour, dialect)?;
-    let (record, styles_at) = match bsp.version {
-        BspVersion::Bsp29 => (BSP_FACE_SIZE, STYLES_29),
-        BspVersion::Bsp2Psb | BspVersion::Bsp2 => (BSP_BSP2_FACE_SIZE, STYLES_BSP2),
-        BspVersion::Valve | BspVersion::Quake64 => return Err(LightError::Format),
-    };
-    let mut face_lump = lump(LumpId::Faces)?.to_vec();
-    for (index, (face, offset)) in faces.iter().zip(&lighting.offsets).enumerate() {
+    let old = lump_of(bytes, bsp, LumpId::Lighting)?;
+    let lighting = Lighting::new(faces, old, colour, dialect)?;
+    let mut placed = Vec::with_capacity(faces.len());
+    for (face, offset) in faces.iter().zip(&lighting.offsets) {
         let mut styles = [NO_STYLE; BSP_MAXLIGHTMAPS];
         if let Some(lit) = face {
             for (slot, &style) in styles.iter_mut().zip(&lit.styles) {
@@ -150,6 +138,60 @@ pub(crate) fn written(
             Some(at) => i32::try_from(*at).map_err(|_| LightError::Overrun)?,
             None => UNLIT,
         };
+        placed.push(Placed { styles, lightofs });
+    }
+    let out = with_lighting(bytes, bsp, &placed, &lighting.grey, entities)?;
+    let lit = (colour == Colour::Coloured).then(|| {
+        let mut lit = LIT_IDENT.to_vec();
+        lit.extend_from_slice(&LIT_VERSION.to_le_bytes());
+        lit.extend(lighting.rgb.iter().flatten());
+        lit
+    });
+    Ok(Written { bsp: out, lit })
+}
+
+/// Where a face's lightmaps are: its styles and its `lightofs` in the lighting lump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub(crate) styles: [u8; BSP_MAXLIGHTMAPS],
+    pub(crate) lightofs: i32,
+}
+
+impl Placed {
+    /// A face with no lightmap (LIGHT-5.1).
+    pub(crate) const UNLIT: Self = Self {
+        styles: [NO_STYLE; BSP_MAXLIGHTMAPS],
+        lightofs: UNLIT,
+    };
+}
+
+/// The lump `id` of the BSP `bytes`, read as `bsp`.
+fn lump_of<'a>(bytes: &'a [u8], bsp: &Bsp<'_>, id: LumpId) -> Result<&'a [u8], LightError> {
+    let entry = bsp.lumps.get(id.index()).ok_or(LightError::Format)?;
+    let start = usize::try_from(entry.fileofs).map_err(|_| LightError::Format)?;
+    let len = usize::try_from(entry.filelen).map_err(|_| LightError::Format)?;
+    bytes
+        .get(start..start.saturating_add(len))
+        .ok_or(LightError::Format)
+}
+
+/// The BSP `bytes`, read as `bsp`, as `WriteBSPFile` writes it with each face placed as
+/// `faces` says, the lighting lump `lighting` and the entity text `entities`.
+pub(crate) fn with_lighting(
+    bytes: &[u8],
+    bsp: &Bsp<'_>,
+    faces: &[Placed],
+    lighting: &[u8],
+    entities: &[u8],
+) -> Result<Vec<u8>, LightError> {
+    let lump = |id: LumpId| lump_of(bytes, bsp, id);
+    let (record, styles_at) = match bsp.version {
+        BspVersion::Bsp29 => (BSP_FACE_SIZE, STYLES_29),
+        BspVersion::Bsp2Psb | BspVersion::Bsp2 => (BSP_BSP2_FACE_SIZE, STYLES_BSP2),
+        BspVersion::Valve | BspVersion::Quake64 => return Err(LightError::Format),
+    };
+    let mut face_lump = lump(LumpId::Faces)?.to_vec();
+    for (index, face) in faces.iter().enumerate() {
         let at = index
             .checked_mul(record)
             .and_then(|n| n.checked_add(styles_at))
@@ -157,8 +199,8 @@ pub(crate) fn written(
         let field = face_lump
             .get_mut(at..at.saturating_add(BSP_MAXLIGHTMAPS).saturating_add(ALIGN))
             .ok_or(LightError::Format)?;
-        let [a, b, c, d] = styles;
-        let [e, f, g, h] = lightofs.to_le_bytes();
+        let [a, b, c, d] = face.styles;
+        let [e, f, g, h] = face.lightofs.to_le_bytes();
         field.copy_from_slice(&[a, b, c, d, e, f, g, h]);
     }
     let mut out = vec![0; BSP_HEADER_SIZE];
@@ -168,7 +210,7 @@ pub(crate) fn written(
     for id in ORDER {
         let data: &[u8] = match id {
             LumpId::Faces => &face_lump,
-            LumpId::Lighting => &lighting.grey,
+            LumpId::Lighting => lighting,
             LumpId::Entities => entities,
             _ => lump(id)?,
         };
@@ -194,13 +236,7 @@ pub(crate) fn written(
         let [e, f, g, h] = len.to_le_bytes();
         field.copy_from_slice(&[a, b, c, d, e, f, g, h]);
     }
-    let lit = (colour == Colour::Coloured).then(|| {
-        let mut lit = LIT_IDENT.to_vec();
-        lit.extend_from_slice(&LIT_VERSION.to_le_bytes());
-        lit.extend(lighting.rgb.iter().flatten());
-        lit
-    });
-    Ok(Written { bsp: out, lit })
+    Ok(out)
 }
 
 /// The byte the input's lump `old` held at `at`, or 0 past it: what `light`'s array still holds

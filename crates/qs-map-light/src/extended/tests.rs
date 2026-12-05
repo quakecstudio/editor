@@ -10,6 +10,7 @@
     clippy::float_cmp_const,
     clippy::arithmetic_side_effects,
     clippy::modulo_arithmetic,
+    clippy::integer_division,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "test code: a failed unwrap or index is a failed test, and the numbers are small \
@@ -22,7 +23,7 @@ use qs_wad::write::WadBuilder;
 
 use super::bounce::{Emitter, Stage};
 use super::dirt::Dirt;
-use super::keys::{Dict, World};
+use super::keys::{DEFAULT_LUXEL, Dict, World};
 use super::lights::Lights;
 use super::math::Plane;
 use super::options::LightOptions;
@@ -34,8 +35,8 @@ use super::shade::{Answers, Shader};
 use crate::face::FaceId;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
-    Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, OptionError,
-    Sampling, SidecarFile, SurfaceFlags, Vec3,
+    Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, Notice,
+    OptionError, Sampling, SidecarFile, SurfaceFlags, Vec3,
 };
 
 /// The textures the rooms are built of.
@@ -233,7 +234,7 @@ fn the_dome_lights_from_all_above() {
 
 // spec LIGHT-17.1: every sample of a face is raised to the minimum light, in its colour.
 // spec LIGHT-18.1: a sample is scaled by _range, bent by _gamma and held to _maxlight.
-// spec LIGHT-18.6: a .lit is written only when a sample has a colour.
+// spec LIGHT-18.12: a .lit is written only when a sample has a colour.
 #[test]
 fn minimum_light_raises_every_sample() {
     let grey = lit(&room("\"light\" \"50\"\n", "wall", "", ""));
@@ -369,6 +370,7 @@ fn the_full_mode_averages_four_samples() {
         &smoothing,
         FaceId::new(floor_face),
         Sampling::Fast,
+        DEFAULT_LUXEL,
     )
     .unwrap();
     let face = &read.faces[floor_face];
@@ -383,6 +385,7 @@ fn the_full_mode_averages_four_samples() {
         &smoothing,
         FaceId::new(floor_face),
         Sampling::Extra,
+        DEFAULT_LUXEL,
     )
     .unwrap();
     assert_eq!(
@@ -410,6 +413,7 @@ fn samples_at_the_edges_are_moved_out_of_solid() {
         &smoothing,
         FaceId::new(face_facing(&read, UP)),
         Sampling::Fast,
+        DEFAULT_LUXEL,
     )
     .unwrap();
     // The samples along the walls are wanted on the walls' planes, which is in solid: each
@@ -444,7 +448,14 @@ fn samples_at_the_edges_are_moved_out_of_solid() {
     assert!(!made.map.in_any_solid(0, [64.0, 64.0, 64.0]));
     // A wall's lightmap runs 16 units past its top and bottom: those rows snap to its edge.
     let wall = face_facing(&read, [1.0, 0.0, 0.0]);
-    let wall_patch = Patch::new(&made.map, &smoothing, FaceId::new(wall), Sampling::Fast).unwrap();
+    let wall_patch = Patch::new(
+        &made.map,
+        &smoothing,
+        FaceId::new(wall),
+        Sampling::Fast,
+        DEFAULT_LUXEL,
+    )
+    .unwrap();
     assert!(wall_patch.samples.iter().all(|sample| !sample.occluded));
     assert!(
         wall_patch
@@ -454,7 +465,7 @@ fn samples_at_the_edges_are_moved_out_of_solid() {
     );
 }
 
-// spec LIGHT-18.2: a face keeps at most four styles, the brightest first, and none whose
+// spec LIGHT-18.13: a face keeps at most four styles, the brightest first, and none whose
 // brightest sample is under 1.
 #[test]
 fn the_brightest_four_styles_are_kept() {
@@ -482,21 +493,113 @@ fn the_brightest_four_styles_are_kept() {
     assert!(floor(&dim.bsp).is_empty(), "nothing as bright as 1");
 }
 
-// spec LIGHT-8.9: an LMSHIFT lump's scale for each face is not read yet: a BSP that carries
-// one is lit at the world's scale, and the lump is kept.
-#[test]
-fn a_face_scale_lump_is_not_read_yet() {
-    let plain = room("", "wall", "", &light_at("128 128 64", ""));
-    let faces = Bsp::read(&plain, BspLoader::FitzQuake).unwrap().faces.len();
-    let mut shifted = plain.clone();
+/// The BSP `plain` with an `LMSHIFT` of `shift` for every face.
+fn with_shifts(plain: &[u8], shift: u8) -> Vec<u8> {
+    let faces = Bsp::read(plain, BspLoader::FitzQuake).unwrap().faces.len();
+    let mut shifted = plain.to_vec();
     let mut lumps = qs_bsp::Bspx::default();
-    lumps.set(b"LMSHIFT", vec![3; faces]);
+    lumps.set(b"LMSHIFT", vec![shift; faces]);
     lumps.append_to(&mut shifted).unwrap();
-    let (plain, shifted) = (lit(&plain), lit(&shifted));
-    assert_eq!(floor(&shifted.bsp), floor(&plain.bsp));
-    assert_eq!(
-        qs_bsp::Bspx::read(&shifted.bsp).get(b"LMSHIFT"),
-        Some(&vec![3; faces][..])
+    shifted
+}
+
+/// The bytes of a face's entry in the second `.lit`: its place, four styles, its size and
+/// its shift.
+const LIT2_ENTRY: usize = 4 + 4 * 2 + 2 * 2 + 1;
+
+/// The four-byte numbers of a BSPX lump.
+fn words(lump: &[u8]) -> Vec<i32> {
+    lump.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| i32::from_le_bytes(*word))
+        .collect()
+}
+
+// spec LIGHT-18.8: an LMSHIFT lump gives each face its scale: a face finer than the world is
+// lit at its own scale for its BSPX entry, and written again at 16 texels a luxel for the
+// BSP's face; LMOFFSET gives the entries' places, and LMSHIFT is kept.
+// spec LIGHT-18.10: the BSP's face points at its own lightmap, not the entry's.
+#[test]
+fn a_face_scale_lump_gives_each_face_its_scale() {
+    let plain_bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let shifted = lit(&with_shifts(&plain_bsp, 3));
+    let plain = lit(&plain_bsp);
+    let read = Bsp::read(&shifted.bsp, BspLoader::FitzQuake).unwrap();
+    let floor_index = face_facing(&read, UP);
+    let face = &read.faces[floor_index];
+    let bspx = qs_bsp::Bspx::read(&shifted.bsp);
+    assert_eq!(bspx.get(b"LMSHIFT"), Some(&vec![3; read.faces.len()][..]));
+    let offsets = words(bspx.get(b"LMOFFSET").unwrap());
+    assert_eq!(offsets.len(), read.faces.len());
+    let entry = usize::try_from(offsets[floor_index]).unwrap();
+    let own = usize::try_from(face.lightofs).unwrap();
+    assert_ne!(entry, own);
+    let [width, height] = face.lightmap_size;
+    // The entry's size, from the second .lit of the same lighting.
+    let second = lit_with(&with_shifts(&plain_bsp, 3), "-lit2 start.bsp")
+        .lit
+        .unwrap();
+    let at = 16 + floor_index * LIT2_ENTRY + 12;
+    let extent = |at: usize| usize::from(u16::from_le_bytes([second[at], second[at + 1]]));
+    assert!(extent(at) > width && extent(at + 2) > height);
+    assert_eq!(second[at + 4], 3, "the shift of the entry's scale");
+    // Each luxel of the BSP's face is one of the entry's.
+    let fine = &read.lighting[entry..entry + extent(at) * extent(at + 2)];
+    for luxel in &read.lighting[own..own + width * height] {
+        assert!(fine.contains(luxel));
+    }
+    assert_ne!(floor(&shifted.bsp), floor(&plain.bsp));
+    assert!(bspx.get(b"LMSTYLE").is_none(), "the styles are the faces'");
+}
+
+// spec LIGHT-18.8: -lmshift writes an LMSHIFT for every face; at the world's scale the BSP's
+// faces share the entries' lightmaps, so no LMOFFSET is written. -lightmap_scale takes the
+// BSP's LMSHIFT out.
+#[test]
+fn lmshift_and_lightmap_scale_set_the_scale_lump() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let faces = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap().faces.len();
+    let plain = lit(&bsp);
+    let shared = lit_with(&bsp, "-lmshift 4 start.bsp");
+    let bspx = qs_bsp::Bspx::read(&shared.bsp);
+    assert_eq!(bspx.get(b"LMSHIFT"), Some(&vec![4; faces][..]));
+    assert!(bspx.get(b"LMOFFSET").is_none());
+    assert_eq!(floor(&shared.bsp), floor(&plain.bsp));
+    let forced = lit_with(&with_shifts(&bsp, 3), "-lightmap_scale 16 start.bsp");
+    assert!(qs_bsp::Bspx::read(&forced.bsp).get(b"LMSHIFT").is_none());
+    assert_eq!(floor(&forced.bsp), floor(&plain.bsp));
+}
+
+// spec LIGHT-18.8: with -novanilla a face at its own scale is written only in its entry, the
+// BSP's face left with no lightmap.
+#[test]
+fn novanilla_writes_a_finer_face_only_in_its_entry() {
+    let bsp = with_shifts(&room("", "wall", "", &light_at("128 128 64", "")), 3);
+    let lighted = lit_with(&bsp, "-novanilla start.bsp");
+    let read = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    let floor_index = face_facing(&read, UP);
+    assert_eq!(read.faces[floor_index].lightofs, -1);
+    assert_ne!(read.faces[floor_index].styles, [255; 4]);
+    let offsets = words(qs_bsp::Bspx::read(&lighted.bsp).get(b"LMOFFSET").unwrap());
+    assert!(offsets[floor_index] >= 0);
+    assert!(
+        !read.lighting.is_empty(),
+        "no RGBLIGHTING, so the grey lump stays"
+    );
+}
+
+// spec LIGHT-8.9: -world_units_per_luxel's DECOUPLED_LM is not written yet: the map is lit as
+// it is without it.
+#[test]
+fn decoupled_lightmaps_are_not_written_yet() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let decoupled = lit_with(&bsp, "-world_units_per_luxel 8 start.bsp");
+    assert_eq!(decoupled.bsp, lit(&bsp).bsp);
+    assert!(
+        qs_bsp::Bspx::read(&decoupled.bsp)
+            .get(b"DECOUPLED_LM")
+            .is_none()
     );
 }
 
@@ -731,13 +834,21 @@ fn phong_smooths_the_corners_of_a_model() {
         assert!(normal[0] < -0.3 && normal[0] > -0.95, "{normal:?}");
         assert!(normal[1].abs() > 0.3);
     }
-    let patch = Patch::new(&made.map, &smoothing, FaceId::new(side), Sampling::Fast).unwrap();
+    let patch = Patch::new(
+        &made.map,
+        &smoothing,
+        FaceId::new(side),
+        Sampling::Fast,
+        DEFAULT_LUXEL,
+    )
+    .unwrap();
     assert!(patch.curved);
     let world_floor = Patch::new(
         &made.map,
         &smoothing,
         FaceId::new(face_facing(&read, UP)),
         Sampling::Fast,
+        DEFAULT_LUXEL,
     );
     assert!(!world_floor.unwrap().curved);
     // With an angle under a right angle nothing is smoothed.
@@ -852,7 +963,14 @@ fn a_models_hidden_samples_take_the_light_at_its_middle() {
     let top = (model.firstface..model.firstface + model.numfaces)
         .find(|&face| normal_of(&read, &read.faces[face]) == UP)
         .unwrap();
-    let mut patch = Patch::new(&made.map, &smoothing, FaceId::new(top), Sampling::Fast).unwrap();
+    let mut patch = Patch::new(
+        &made.map,
+        &smoothing,
+        FaceId::new(top),
+        Sampling::Fast,
+        DEFAULT_LUXEL,
+    )
+    .unwrap();
     assert!(patch.samples.iter().any(|sample| sample.occluded));
     let hidden: Vec<usize> = (0..patch.samples.len())
         .filter(|&i| patch.samples[i].occluded)
@@ -1187,9 +1305,23 @@ fn a_bounces_ray_is_asked_once_for_a_luxel() {
     let made = parts(&read, Extras::default());
     let smoothing = Smoothing::new(&made.map);
     let ceiling = FaceId::new(face_facing(&read, DOWN));
-    let one = Patch::new(&made.map, &smoothing, ceiling, Sampling::Fast).unwrap();
+    let one = Patch::new(
+        &made.map,
+        &smoothing,
+        ceiling,
+        Sampling::Fast,
+        DEFAULT_LUXEL,
+    )
+    .unwrap();
     assert!(one.middles.is_empty(), "one sample a luxel is its own");
-    let four = Patch::new(&made.map, &smoothing, ceiling, Sampling::Extra).unwrap();
+    let four = Patch::new(
+        &made.map,
+        &smoothing,
+        ceiling,
+        Sampling::Extra,
+        DEFAULT_LUXEL,
+    )
+    .unwrap();
     assert_eq!(four.per_luxel, 2);
     assert_eq!(four.middles.len() * 4, four.samples.len());
     for (luxel, middle) in four.middles.iter().enumerate() {
@@ -1475,7 +1607,7 @@ fn the_worlds_lightmap_scale_sizes_the_luxels() {
     assert_eq!(error.to_string(), "lightmap scale is 0 or negative");
 }
 
-// spec LIGHT-9.10: the light warns of an empty value, lightmap_scale, a falloff on a light
+// spec LIGHT-9.15: the light warns of an empty value, lightmap_scale, a falloff on a light
 // that is not linear, an unknown delay, a sun with no target, a light left in solid and a
 // _surface texture no face has, and lights the map all the same.
 #[test]
@@ -1522,10 +1654,8 @@ fn the_light_warns_of_what_it_puts_right() {
     assert_eq!(plain.warnings, []);
 }
 
-// spec LIGHT-9.10: a face lit in more styles than it holds is warned of once, however many
-// faces it is true of.
-#[test]
-fn the_light_warns_once_of_styles_a_face_cannot_hold() {
+/// A room lit by five named lights, each its own style.
+fn five_styles() -> Vec<u8> {
     let mut entities = String::new();
     for (name, x) in [("a", 48), ("b", 88), ("c", 128), ("d", 168), ("e", 208)] {
         entities.push_str(&light_at(
@@ -1533,11 +1663,203 @@ fn the_light_warns_once_of_styles_a_face_cannot_hold() {
             &format!("\"targetname\" \"{name}\"\n"),
         ));
     }
-    let many = lit(&room("", "wall", "", &entities));
+    room("", "wall", "", &entities)
+}
+
+// spec LIGHT-18.13: a face lit in more styles than it holds is warned of once, however many
+// faces it is true of; with BSPX entries the warning is a note.
+#[test]
+fn the_light_warns_once_of_styles_a_face_cannot_hold() {
+    let bsp = five_styles();
+    let many = lit(&bsp);
     let count = |lighted: &Lighted, wanted: &LightWarning| {
         lighted.warnings.iter().filter(|w| *w == wanted).count()
     };
-    assert_eq!(count(&many, &LightWarning::TooManyStyles), 1);
+    let warned = LightWarning::StylesOverflow {
+        max: 4,
+        notice: Notice::Warning,
+    };
+    assert_eq!(count(&many, &warned), 1);
+    assert_eq!(
+        warned.to_string(),
+        "WARNING: a face has exceeded max light styles (4). Use -verbose to find which faces."
+    );
+    let noted = lit_with(&bsp, "-lit2 start.bsp");
+    let info = LightWarning::StylesOverflow {
+        max: 4,
+        notice: Notice::Info,
+    };
+    assert_eq!(count(&noted, &info), 1);
+    assert!(info.to_string().starts_with(
+        "INFO: a face has exceeded max light styles (4);\n LMSTYLE/LMSTYLE16 will be output"
+    ));
+}
+
+// spec LIGHT-18.9: -facestyles past 4 keeps more styles in each face's entry; LMSTYLE holds
+// them, as many a face as the most any face has, and the BSP's face keeps the first four. As
+// many as -facestyles is warned of.
+#[test]
+fn facestyles_keeps_more_styles_in_lmstyle() {
+    let bsp = five_styles();
+    let lighted = lit_with(&bsp, "-facestyles 8 start.bsp");
+    assert!(
+        !lighted
+            .warnings
+            .iter()
+            .any(|w| matches!(w, LightWarning::StylesOverflow { .. }))
+    );
+    let read = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    let floor_index = face_facing(&read, UP);
+    let bspx = qs_bsp::Bspx::read(&lighted.bsp);
+    let styles = bspx.get(b"LMSTYLE").unwrap();
+    let per_face = styles.len() / read.faces.len();
+    assert_eq!(per_face, 5);
+    let floor_styles = &styles[floor_index * per_face..(floor_index + 1) * per_face];
+    let mut sorted = floor_styles.to_vec();
+    sorted.sort_unstable();
+    assert_eq!(sorted, [32, 33, 34, 35, 36]);
+    assert_eq!(read.faces[floor_index].styles, floor_styles[..4]);
+    assert!(bspx.get(b"LMOFFSET").is_none());
+    assert!(bspx.get(b"LMSTYLE16").is_none());
+    let at_most = lit_with(&bsp, "-facestyles 5 start.bsp");
+    assert!(
+        at_most
+            .warnings
+            .contains(&LightWarning::StylesPerFace { used: 5, max: 5 })
+    );
+    assert_eq!(
+        LightWarning::StylesPerFace { used: 5, max: 5 }.to_string(),
+        "WARNING: styles per face 5 exceeds compiler-set max styles 5; use `-facestyles` if \
+         you need more."
+    );
+}
+
+// spec LIGHT-18.13: a style past 255 is not kept, with or without BSPX entries, and is warned
+// of once.
+// spec LIGHT-9.13: a light's style is held to 0 to 65534.
+#[test]
+fn a_style_past_255_is_not_kept() {
+    let bsp = room(
+        "",
+        "wall",
+        "",
+        &light_at("128 128 64", "\"style\" \"300\"\n"),
+    );
+    let lighted = lit(&bsp);
+    assert!(floor(&lighted.bsp).is_empty());
+    assert!(lighted.warnings.contains(&LightWarning::StyleIdOverflow {
+        max: 255,
+        notice: Notice::Warning,
+    }));
+    let noted = lit_with(&bsp, "-facestyles 8 start.bsp");
+    assert!(noted.warnings.contains(&LightWarning::StyleIdOverflow {
+        max: 65535,
+        notice: Notice::Info,
+    }));
+    assert_eq!(
+        LightWarning::StyleIdOverflow {
+            max: 255,
+            notice: Notice::Warning
+        }
+        .to_string(),
+        "WARNING: a face has exceeded max light style id (255). Use -verbose to find which \
+         faces."
+    );
+}
+
+// spec LIGHT-18.12: -lit writes a .lit for white light; -bspxlit writes RGBLIGHTING and no
+// .lit even for colour; -bspxonly also leaves the grey lump empty.
+#[test]
+fn the_lit_outputs_are_what_is_asked() {
+    let white = room("", "wall", "", &light_at("128 128 64", ""));
+    assert!(lit(&white).lit.is_none());
+    let forced = lit_with(&white, "-lit start.bsp");
+    let file = forced.lit.unwrap();
+    assert_eq!(&file[..8], b"QLIT\x01\0\0\0");
+    let read = Bsp::read(&forced.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(file.len(), 8 + read.lighting.len() * 3);
+    let red = room(
+        "",
+        "wall",
+        "",
+        &light_at("128 128 64", "\"_color\" \"1 0 0\"\n"),
+    );
+    let lighted = lit_with(&red, "-bspxlit start.bsp");
+    assert!(lighted.lit.is_none());
+    let read = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    let rgb = qs_bsp::Bspx::read(&lighted.bsp)
+        .get(b"RGBLIGHTING")
+        .unwrap()
+        .to_vec();
+    assert_eq!(rgb.len(), read.lighting.len() * 3);
+    let only = lit_with(&red, "-bspxonly start.bsp");
+    // The lighting lump's length in the directory: the faces point past it, so the BSP is not
+    // read whole.
+    let entry = 4 + qs_bsp::LumpId::Lighting.index() * 8 + 4;
+    assert_eq!(words(&only.bsp[entry..entry + 4]), [0]);
+    assert_eq!(
+        qs_bsp::Bspx::read(&only.bsp).get(b"RGBLIGHTING"),
+        Some(&rgb[..])
+    );
+    let coloured = lit_with(&red, "-novanilla start.bsp");
+    assert!(
+        coloured.lit.is_none(),
+        "-novanilla makes colour RGBLIGHTING"
+    );
+    assert!(
+        qs_bsp::Bspx::read(&coloured.bsp)
+            .get(b"RGBLIGHTING")
+            .is_some()
+    );
+}
+
+// spec LIGHT-18.11: -hdr writes a .lit of E5BGR9 samples and -bspxhdr LIGHTING_E5BGR9, a
+// .lit of colours written after it over it; with HDR a dim lightmap is kept.
+// spec LIGHT-18.13: dim lightmaps are kept when HDR is written.
+#[test]
+fn hdr_outputs_hold_e5bgr9_samples() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let hdr = lit_with(&bsp, "-hdr start.bsp");
+    let file = hdr.lit.unwrap();
+    assert_eq!(&file[..8], b"QLIT\x01\0\x01\0");
+    let read = Bsp::read(&hdr.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(file.len(), 8 + read.lighting.len() * 4);
+    let both = lit_with(&bsp, "-hdr -lit start.bsp");
+    assert_eq!(&both.lit.unwrap()[..8], b"QLIT\x01\0\0\0");
+    let bspx = lit_with(&bsp, "-bspxhdr start.bsp");
+    assert!(bspx.lit.is_none());
+    let lump = qs_bsp::Bspx::read(&bspx.bsp)
+        .get(b"LIGHTING_E5BGR9")
+        .unwrap()
+        .to_vec();
+    assert_eq!(lump, file[8..]);
+    // A light of 1 that does not fall off: 0.5 at range 0.5, under the 1 a kept lightmap
+    // needs.
+    let dim = room(
+        "",
+        "wall",
+        "",
+        &light_at("128 128 64", "\"light\" \"1\"\n\"delay\" \"3\"\n"),
+    );
+    assert!(floor(&lit(&dim).bsp).is_empty());
+    assert!(!floor(&lit_with(&dim, "-bspxhdr start.bsp").bsp).is_empty());
+}
+
+// spec LIGHT-18.12: -lit2 writes the second .lit alone: the counts, each face's entry, the
+// colours and the directions, and leaves the BSP as it was.
+#[test]
+fn lit2_writes_its_lit_alone() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let lighted = lit_with(&bsp, "-lit2 start.bsp");
+    assert_eq!(lighted.bsp, bsp);
+    let file = lighted.lit.unwrap();
+    assert_eq!(&file[..8], b"QLIT\x02\0\0\0");
+    let faces = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap().faces.len();
+    let head = words(&file[8..16]);
+    assert_eq!(head[0], i32::try_from(faces).unwrap());
+    let samples = usize::try_from(head[1]).unwrap();
+    assert!(samples > 0);
+    assert_eq!(file.len(), 16 + faces * LIT2_ENTRY + samples * 6);
 }
 
 // spec LIGHT-9.11: texinfo flags for more texinfos than the BSP has, or leaf contents in

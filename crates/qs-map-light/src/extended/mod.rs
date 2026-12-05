@@ -24,6 +24,7 @@ mod phong;
 mod points;
 mod project;
 mod rays;
+mod save;
 mod scene;
 mod shade;
 mod sidecar;
@@ -37,19 +38,21 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use qs_bsp::{Bsp, Bspx};
-use qs_map_bsp::{Dialect, LeafKind, SurfaceFlags};
+use qs_map_bsp::{LeafKind, SurfaceFlags};
 
 use self::bounce::{Bouncer, Stage};
 use self::dirt::Dirt;
 use self::lights::Lights;
+use self::output::Finished;
 use self::phong::Smoothing;
 use self::points::Patch;
 use self::rays::{Rays, Stack};
+use self::save::{Files, Scales};
 use self::scene::{Given, Map, MapFault};
 use self::shade::{Lightmaps, Shader};
 pub use self::sidecar::{CONTENT_EXTENSION, SidecarFile, Sidecars, TEXINFO_EXTENSION};
-use crate::face::{FaceId, Lit};
-use crate::lump::{self, Colour};
+use crate::face::FaceId;
+use crate::lump;
 use crate::{Finish, Light, LightError, LightWarning, Lighted};
 
 /// The BSPX lumps of a lighting, which `light` takes out before it writes its own
@@ -80,9 +83,6 @@ pub struct Extras<'a> {
     /// (LIGHT-11.6); without it glass does not colour light.
     pub palette: Option<&'a [u8]>,
 }
-
-/// One face lit: its lightmaps, and whether any of its samples has a colour.
-type FaceResult = (Option<Lit>, bool, Vec<LightWarning>);
 
 impl Extras<'_> {
     /// `LoadExtendedTexinfoFlags`, `LoadExtendedContentFlags`: these with what is not
@@ -146,12 +146,26 @@ impl Light {
         let count = read.faces.len();
         // `-extra` and `-extra4` in the settings outweigh the compiler's own (LIGHT-9.12).
         let sampling = map.world.light.sampling(light.sampling);
+        // LIGHT-18.7: the BSP's BSPX lumps are kept, but those that held a lighting this one
+        // takes the place of.
+        let mut bspx = Bspx::read(bytes);
+        for stale in STALE_LUMPS {
+            bspx.remove(stale);
+        }
+        let scales = Scales::new(&map.world, &mut bspx, count);
         // Each face's samples and lightmaps, between the passes: every face is lit directly
         // before any light bounces, and every bounce is over before the minimum light.
         let direct_emitters = &emitters;
         let slots: Vec<Mutex<Option<(Patch, Lightmaps)>>> = on_threads(count, |face, stack| {
             Mutex::new(
-                Patch::new(&map, &smoothing, FaceId::new(face), sampling).map(|mut patch| {
+                Patch::new(
+                    &map,
+                    &smoothing,
+                    FaceId::new(face),
+                    sampling,
+                    scales.luxel(face),
+                )
+                .map(|mut patch| {
                     let lightmaps = shader.direct(&mut patch, direct_emitters, stack);
                     (patch, lightmaps)
                 }),
@@ -214,49 +228,47 @@ impl Light {
             }
         }
         let emitters = &emitters;
-        let results: Vec<FaceResult> = on_threads(count, |face, stack| {
+        let faces: Vec<Option<Finished>> = on_threads(count, |face, stack| {
             let taken = slots
                 .get(face)
                 .and_then(|slot| slot.lock().ok())
                 .and_then(|mut slot| slot.take());
-            taken.map_or((None, false, Vec::new()), |(mut patch, mut lightmaps)| {
+            taken.map(|(mut patch, mut lightmaps)| {
                 shader.post(&mut patch, &mut lightmaps, emitters, stack);
-                let done = lightmaps.finish(&map.world, &patch, sampling);
-                (done.lit, done.coloured, done.warnings)
+                lightmaps.finish(&map.world, &patch, sampling, scales.keep(face, &map.world))
             })
         })?;
-        let mut faces = Vec::with_capacity(count);
-        let mut colour = Colour::White;
         // ericw-tools warns of each kind once, however many faces it is true of.
         let mut written: Vec<LightWarning> = Vec::new();
-        for (lit, coloured, warned) in results {
-            if coloured {
-                colour = Colour::Coloured;
+        for warning in faces.iter().flatten().flat_map(|face| &face.warnings) {
+            let kind = std::mem::discriminant(warning);
+            if !written
+                .iter()
+                .any(|seen| std::mem::discriminant(seen) == kind)
+            {
+                written.push(warning.clone());
             }
-            written.extend(warned);
-            faces.push(lit);
         }
-        // The grey byte is always the brightest channel (LIGHT-18.5), which is what a coloured
-        // lump's is; the `.lit` is written only when a sample has a colour (LIGHT-18.6).
-        let mut out = lump::written(
-            bytes,
-            read,
-            &faces,
-            &lights.written(),
-            Colour::Coloured,
-            Dialect::Extended,
-        )?;
-        // LIGHT-18.7: the BSP's BSPX lumps are kept, but those that held a lighting this one
-        // takes the place of.
-        let mut bspx = Bspx::read(bytes);
-        for stale in STALE_LUMPS {
-            bspx.remove(stale);
-        }
-        bspx.append_to(&mut out.bsp)
-            .map_err(|_| LightError::Overrun)?;
+        let saved = scales.save(&map.world, &faces, &mut bspx)?;
+        written.extend(saved.warnings);
+        let bsp = match saved.files {
+            // `-lit2` writes the `.lit` alone and leaves the BSP as it was (LIGHT-18.12).
+            Files::LitOnly => bytes.to_vec(),
+            Files::Bsp => {
+                let mut bsp = lump::with_lighting(
+                    bytes,
+                    read,
+                    &saved.placed,
+                    &saved.lighting,
+                    &lights.written(),
+                )?;
+                bspx.append_to(&mut bsp).map_err(|_| LightError::Overrun)?;
+                bsp
+            }
+        };
         Ok(Lighted {
-            bsp: out.bsp,
-            lit: out.lit.filter(|_| colour == Colour::Coloured),
+            bsp,
+            lit: saved.lit,
             warnings: lights.warned(&unprojected, mismatched, &written),
             switchable: lights.switchable(),
         })

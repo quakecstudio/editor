@@ -295,14 +295,11 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: a scale for each face from an `LMSHIFT` BSPX lump, or `-lmshift`'s, with its
-  `LMOFFSET` and `LMSTYLE` lumps, and `-facestyles` past 4 with `LMSTYLE16` (ericw-tools' own
-  qbsp at this commit writes no `LMSHIFT`: `map.needslmshifts` is never set, so such a BSP
-  comes from another tool); `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality`
-  `MEDIUM` and `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility; the output
-  options `-lit2`, `-bspxlit`, `-lux`, `-bspxlux`, `-hdr`, `-bspxhdr`, `-novanilla`,
-  `-litonly`, `-onlyents` and `-wrnormals`; `-lightgrid`; `-radlights`; `-surflight_dump`,
-  `-exportobj` and the debug modes; and `-threads`.
+  decision: `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality` `MEDIUM` and
+  `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility; the output options `-lux`,
+  `-bspxlux` (and the directions of `-lit2`), `-litonly`, `-onlyents` and `-wrnormals`;
+  `-lightgrid`; `-radlights`; `-surflight_dump`, `-exportobj` and the debug modes; and
+  `-threads`.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
   extended dialect's lighting without dirt (LIGHT-19) and bounce (LIGHT-20), the two that
   cost the most; everything else is as the final light's (MAP-14). ericw-tools has no such
@@ -356,22 +353,9 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   call the inside of a fence or a window solid. A leaf whose contents there have `SOLID`,
   `DETAIL_WALL` or `SKY` holds no sample (LIGHT-12.7); any other may. Without the file a
   solid or sky leaf of the BSP holds none.
-- **LIGHT-9.10** Besides LIGHT-9.4's and LIGHT-10.11's, the light warns, and goes on, of: an
-  entity with an empty key or value (`WARNING: {} has empty key/value "{}" "{}"`,
-  `EntDict_CheckNoEmptyValues`); a `lightmap_scale` key, which it reads as `_lightmap_scale`
-  (`WARNING: lightmap_scale should be _lightmap_scale`); a `_falloff` on a light that is not
-  linear, which it takes as none (`WARNING: _falloff is currently only supported on linear
-  (delay 0) lights`); a `delay` it does not know, which puts the light out (`WARNING: unknown
-  delay {} on {} at [{}]`); a sun light with no target and no `mangle`, which shines toward
-  the map's origin (`WARNING: sun missing target, entity origin used.`); a light that stays in
-  solid when moved 2 units each way (`WARNING: couldn't nudge light out of solid at {}`); a
-  `_surface` light whose texture no face has (`WARNING: no faces found with texture {} (qbsp
-  may have been run with .wad's missing?)`); and a face lit in more styles than it holds, the dimmest left out (`WARNING: a face has
-  exceeded max light styles ({})`), once for a lighting. Its warning of a style past 254 is
-  not ours: a light's `style` is held to 0 to 254 as it is read, so no face has one. Source:
-  `light/entities.cc`, `CheckEntityFields`,
-  `LoadEntities`, `FixLightOnFace`, `MakeSurfaceLights`; `light/write.cc`,
-  `CalculateLightmapStyles`.
+- **LIGHT-9.10** **Withdrawn** 2026-12-04: it said a light's `style` is held to 0 to 254 and
+  quoted the warning of too many styles without its `INFO:` form; replaced by LIGHT-9.15,
+  LIGHT-9.13 and LIGHT-18.13.
 - **LIGHT-9.11** Texinfo flags (LIGHT-9.8) that name a texinfo the BSP does not have are
   another BSP's: none of them is taken (`if (index >= bsp->texinfo.size()) {
   logging::print("WARNING: Extended texinfo flags in {} does not match bsp, ignoring\n",
@@ -434,12 +418,27 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   the bound and warned of by the setting's first name: `WARNING: '<name>': <value> is less
   than minimum value <bound>.` or `... is greater than maximum value <bound>.`, the numbers as
   `fmt` writes them, in the order the values are read. This holds for the world's settings,
-  `light`'s own, and a light's `wait`, `_samples` and `_falloff`. Source:
-  `include/common/settings.hh`, `setting_numeric::set_value`.
+  `light`'s own, and a light's `wait`, `_samples`, `_falloff` and `style`, which is 0 to
+  65534 (`style{this, "style", 0, 0, INVALID_LIGHTSTYLE - 1}`). Source:
+  `include/common/settings.hh`, `setting_numeric::set_value`; `light/entities.cc`,
+  `light_t::light_t`.
 - **LIGHT-9.14** The worldspawn's keys set the world's settings (the table below) and `light`'s
   own (LIGHT-9.12). A key that names one and whose value does not read is reported,
   `WARNING: worldspawn key <key> has invalid value of "<value>"`, and the setting keeps its
   value; a key that names none is passed over. Source: `light/entities.cc`, `LoadEntities`.
+- **LIGHT-9.15** Besides LIGHT-9.13's and LIGHT-10.11's, the light warns, and goes on, of: an
+  entity with an empty key or value (`WARNING: {} has empty key/value "{}" "{}"`,
+  `EntDict_CheckNoEmptyValues`); a `lightmap_scale` key, which it reads as `_lightmap_scale`
+  (`WARNING: lightmap_scale should be _lightmap_scale`); a `_falloff` on a light that is not
+  linear, which it takes as none (`WARNING: _falloff is currently only supported on linear
+  (delay 0) lights`); a `delay` it does not know, which puts the light out (`WARNING: unknown
+  delay {} on {} at [{}]`); a sun light with no target and no `mangle`, which shines toward
+  the map's origin (`WARNING: sun missing target, entity origin used.`); a light that stays in
+  solid when moved 2 units each way (`WARNING: couldn't nudge light out of solid at {}`); and a
+  `_surface` light whose texture no face has (`WARNING: no faces found with texture {} (qbsp
+  may have been run with .wad's missing?)`). What it warns of as it writes the lightmaps is
+  LIGHT-18.9 and LIGHT-18.13. Source: `light/entities.cc`, `CheckEntityFields`,
+  `LoadEntities`, `FixLightOnFace`, `MakeSurfaceLights`.
 
 ### Constants
 
@@ -905,7 +904,9 @@ The world's settings, each with its default; a second name is another key for th
 
 **Source:** ericw-tools `light/write.cc`, `LightFace_ScaleAndClamp`, `Lightsurf_HasColor`,
 `CalculateLightmapStyles`, `FloodFillTransparent`, `IntegerDownsampleImage`,
-`WriteSingleLightmap`, `SaveLightmapSurfaces`; `light/light.cc`, `SetLitNeeded`.
+`WriteSingleLightmap`, `SaveLightmapSurface`, `SaveLightmapSurfaces`, `WriteLitFile`,
+`GetFileSpace`; `light/light.cc`, `SetLitNeeded`, `LightWorld`, `light_main`;
+`common/litfile.cc`, `HDR_PackE5BRG9`.
 
 ### Behaviour
 
@@ -914,17 +915,16 @@ The world's settings, each with its default; a second name is another key for th
   with `_lightcolorscale` under 1 is faded toward the grey of its brightest channel; is
   scaled by `_range`; and with `_gamma` `g` other than 1 each channel is
   `(c / 255) ^ (1 / g) * 255`.
-- **LIGHT-18.2** A face keeps the lightmaps of the styles a light reached that have a sample
-  whose mean channel is 1 or more, at most four, the brightest on average first; a face
-  with none is unlit (LIGHT-5.1).
+- **LIGHT-18.2** **Withdrawn** 2026-12-04: it held every face to four styles whatever
+  `-facestyles` says, and dropped dim lightmaps when HDR is written; replaced by LIGHT-18.13.
 - **LIGHT-18.3** A hidden sample takes the mean of the seen samples among the eight about
   it, row by row, a sample filled counting as seen at once, until none is hidden or all are.
 - **LIGHT-18.4** In the full mode a luxel is the mean of those of its four samples that were
   seen, or of all four when none was.
 - **LIGHT-18.5** A luxel whose brightest channel is over 255 is scaled down to it. Each
   channel is cut to a byte; the grey byte is the brightest channel (LIGHT-6.4).
-- **LIGHT-18.6** A `.lit` is written when any sample of any lightmap, kept or not, has two
-  channels more than 0.001 apart once scaled.
+- **LIGHT-18.6** **Withdrawn** 2026-12-04: a coloured map writes its `.lit` only when no
+  output is asked for; replaced by LIGHT-18.12.
 - **LIGHT-18.7** The BSP's BSPX lumps (BSP-24) are written back after its own lumps, in
   their order, but those that held an earlier lighting: `LMSTYLE16`, `LMSTYLE`, `LMOFFSET`
   and `DECOUPLED_LM` (`bspdata->bspx.entries.erase("LMSTYLE16"); ... erase("LMSTYLE"); ...
@@ -933,6 +933,77 @@ The world's settings, each with its default; a second name is another key for th
   erase("LIGHTINGDIR"); ... erase("LIGHTING_E5BGR9");` in `light/write.cc`), and
   `FACENORMALS` (`// invalidate normals` `bspdata.bspx.entries.erase("FACENORMALS");`).
   Source: `light/light.cc`, `light/write.cc`.
+
+- **LIGHT-18.8** A face's lightmap is written in one of four ways (`SaveLightmapSurfaces`).
+  First `-lightmap_scale` takes the BSP's `LMSHIFT` lump out, or else `-lmshift` writes one
+  with its shift's low byte for every face. There are BSPX entries for the faces
+  (`faces_sup`) when the BSP has an `LMSHIFT`, `-lit2` is written or `-facestyles` is past 4;
+  an entry's scale is 1 shifted by its face's `LMSHIFT` byte, read as a signed `char`, as x86
+  shifts an `int`, by the low five bits (`nth_bit(reinterpret_cast<const char *>(...)[i])`),
+  or with no `LMSHIFT` the world's scale (LIGHT-12.9). A face is lit at the smaller of its
+  entry's scale and the world's (`CreateLightmapSurface`). With no entries a face is written
+  in the BSP's own face. With an entry at the world's scale it is written once, the BSP's
+  face sharing the entry's place; with `-novanilla` and another scale it is written only in
+  the entry, the BSP's face left with no place; otherwise it is written in the entry at its
+  own scale and again at 16 texels a luxel for the BSP's face, in a place of its own. Each
+  face's lightmaps take the next place from a four-byte boundary, in face order, and the run
+  stops (`exceeded max lightmap space`) when a place is past `int`'s range (`GetFileSpace`).
+  Each luxel written at a size reads the face's luxel at `(int)((s / (float)output) *
+  actual)` on each axis, worked in `float`, so even at the face's own size a luxel can read
+  the one before it: `(15 / 29.0f) * 29` is under 15 (`WriteSingleLightmap`). Source:
+  `light/light.cc`, `LightWorld`; `light/ltface.cc`, `CreateLightmapSurface`;
+  `light/write.cc`, `GetFileSpace`, `WriteSingleLightmap`, `SaveLightmapSurface`,
+  `SaveLightmapSurfaces`.
+- **LIGHT-18.9** With BSPX entries, `LMSTYLE16` is written when any entry's styles differ
+  from its face's first four or the most styles any entry has is past 4, as many styles a
+  face as that most, two bytes each, if any entry has a style of 255 or more; otherwise
+  `LMSTYLE` the same, a byte each, no style 255. `LMOFFSET` is written when any entry's place
+  differs from its face's, four bytes a face. When the most styles any entry has is
+  `-facestyles` or more, the light warns `WARNING: styles per face {} exceeds compiler-set
+  max styles {}; use `-facestyles` if you need more.` and writes `-facestyles` a face.
+  Source: `light/light.cc`, `LightWorld`.
+- **LIGHT-18.10** Where ericw-tools at this commit writes what no engine can read, we write
+  what its code sets out to, a deliberate divergence. An entry of a face with no lightmap
+  has no style and no place, where ericw-tools leaves it zeroed (`faces_sup.resize`), which
+  gives such a face style 0 at place 0 and counts 16 styles for it. A BSP face that shares
+  its entry's place takes the entry's new place, where ericw-tools reads the entry's place
+  before writing it (`f->lightofs = faces_sup[i].lightofs;` ahead of `SaveLightmapSurface`),
+  so every such face is at place 0. A face written at both scales is written at 16 texels a
+  luxel in the place kept for it (`vanilla_lightofs`), where ericw-tools writes it in the
+  entry's place and then writes the entry over it. Source: `light/light.cc`, `LightWorld`;
+  `light/write.cc`, `SaveLightmapSurfaces`.
+- **LIGHT-18.11** `-hdr` and `-bspxhdr` write each luxel as E5BGR9 before it is held to 255,
+  its colour over 128 (`HDR_ONE`): each channel held to 0 and to `511 / 512 * 2^16`, a NaN
+  made 0; the exponent `max(-16, floor(log2(most))) + 16`, one more when the brightest
+  channel rounds to 512, held to 0 to 31; each channel `floor(c / 2^(e - 24) + 0.5)` held to
+  0 to 511; packed as the exponent in the top five bits, then blue, green and red in nine
+  bits each, little-endian. Source: `common/litfile.cc`, `HDR_PackE5BRG9`; `light/write.cc`,
+  `WriteSingleLightmap`.
+- **LIGHT-18.12** What the light writes is what is asked: `-lit` a `.lit` of version 1 and
+  the colours; `-hdr` a `.lit` of version `0x10001` and the E5BGR9 samples, a `-lit` written
+  after it over it; `-bspxlit` an `RGBLIGHTING` lump of the colours; `-bspxhdr` a
+  `LIGHTING_E5BGR9` lump; `-novanilla` with `RGBLIGHTING` an empty lighting lump. When
+  nothing is asked and any sample of any lightmap, kept or not, has two channels more than
+  0.001 apart once scaled, the light writes a `.lit`, or with `-novanilla` `RGBLIGHTING`
+  (`SetLitNeeded`). `-lit2` writes its `.lit` alone and leaves the BSP as it was: `QLIT`,
+  version 2, the counts of faces and of samples, each face's entry (its place, four styles
+  of two bytes, its size in luxels of two bytes each, and the least shift of 1, at most 31,
+  that reaches its scale), then three bytes of colour and three of direction a sample. Where
+  ericw-tools writes the directions from an empty buffer when `-lux` is not given, and
+  counts the samples of the BSP's old lighting, we write zeros and count the new lighting's
+  samples, a deliberate divergence. Source: `light/write.cc`, `WriteLitFile`,
+  `SaveLightmapSurfaces`; `light/light.cc`, `SetLitNeeded`, `light_main`.
+- **LIGHT-18.13** A face keeps the lightmaps of the styles a light reached up to 255, with
+  or without BSPX entries (`lightmap.style > maxstyle || (facesup && lightmap.style >
+  INVALID_LIGHTSTYLE_OLD)`); unless HDR is written, only those with a sample whose mean
+  channel is 1 or more; the brightest on average first, the later of two as bright first;
+  at most `-facestyles`, held to 16 for a face written in its entry and 4 otherwise. A face
+  with none is unlit (LIGHT-5.1). A style past 255 is warned of once, `WARNING: a face has
+  exceeded max light style id ({}). Use -verbose to find which faces.`, and a face with more
+  styles than it keeps once, `WARNING: a face has exceeded max light styles ({}). Use
+  -verbose to find which faces.`; with BSPX entries each is an `INFO:` saying the BSPX lumps
+  hold them, the first naming 65535 for a face written in its entry. Source:
+  `light/write.cc`, `CalculateLightmapStyles`.
 
 ## LIGHT-19 Dirt
 

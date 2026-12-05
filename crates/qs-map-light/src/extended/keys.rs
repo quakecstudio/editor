@@ -27,8 +27,8 @@ pub(crate) const WHITE: Vec3 = [FULL; AXES];
 pub(crate) const DEFAULT_LIGHT: f32 = 300.0;
 /// `CHANNEL_MASK_DEFAULT`: the channel every light and model is on unless told otherwise.
 pub(crate) const CHANNEL_DEFAULT: i32 = 1;
-/// `INVALID_LIGHTSTYLE_OLD` less one: the highest style a light may ask for.
-const MAX_STYLE: i32 = 254;
+/// `INVALID_LIGHTSTYLE` less one: the highest style a light may ask for (LIGHT-9.13).
+const MAX_STYLE: i32 = 65534;
 /// The numbers of a `light` value with a colour before it.
 const LIGHT_WITH_COLOUR: usize = 4;
 
@@ -987,7 +987,11 @@ impl LightKeys {
             b"delay" => _ = self.formula.read(Formula::parse(value)),
             b"angle" => _ = self.spotangle.read(value.scalar()),
             b"softangle" => _ = self.spotangle2.read(value.scalar()),
-            b"style" => _ = self.style.read(value.int().map(|v| v.clamp(0, MAX_STYLE))),
+            b"style" => {
+                _ = self
+                    .style
+                    .read_bounded(source, value.int(), ("style", 0, MAX_STYLE), notes)
+            }
             b"anglesense" | b"anglescale" => _ = self.anglescale.read(value.scalar()),
             b"dirtscale" => _ = self.dirtscale.read(value.scalar()),
             b"dirtgain" => _ = self.dirtgain.read(value.scalar()),
@@ -1380,11 +1384,28 @@ mod tests {
         assert_eq!(of("inverse2a"), Formula::Inverse2A);
         assert_eq!(of("9"), Formula::Unknown);
         assert_eq!(of("fast"), Formula::Linear, "a word that is no formula");
+        let mut notes = Vec::new();
         assert_eq!(
-            LightKeys::read(&dict(&[("style", "999")]), &mut Vec::new())
+            LightKeys::read(&dict(&[("style", "999")]), &mut notes)
                 .style
                 .get(),
-            254
+            999
+        );
+        assert!(notes.is_empty());
+        assert_eq!(
+            LightKeys::read(&dict(&[("style", "70000")]), &mut notes)
+                .style
+                .get(),
+            65534
+        );
+        assert_eq!(
+            notes,
+            [LightWarning::OutOfRange {
+                name: "style".to_owned(),
+                value: "70000".to_owned(),
+                limit: Limit::Maximum,
+                bound: "65534".to_owned(),
+            }]
         );
         assert_eq!(
             LightKeys::read(&dict(&[("_dirt", "-1")]), &mut Vec::new()).dirt(),

@@ -267,6 +267,16 @@ pub enum Limit {
     Maximum,
 }
 
+/// How a face's lightmaps that do not fit are told of: a warning, or a note when BSPX lumps
+/// are written to hold them (`IsOutputtingSupplementaryData`, LIGHT-18.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// `WARNING:`.
+    Warning,
+    /// `INFO:`.
+    Info,
+}
+
 /// What `light` warns of and carries on past.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LightWarning {
@@ -279,6 +289,29 @@ pub enum LightWarning {
     },
     /// `WARNING: Too many light styles on a face` (LIGHT-4.5).
     TooManyStyles,
+    /// `WARNING: a face has exceeded max light style id (<max>). ...`, or its `INFO:` when
+    /// BSPX lumps are written: a style past 255 is not kept, in the extended dialect
+    /// (LIGHT-18.13).
+    StyleIdOverflow {
+        /// The highest style the face could have.
+        max: u16,
+        notice: Notice,
+    },
+    /// `WARNING: a face has exceeded max light styles (<max>). ...`, or its `INFO:` when
+    /// BSPX lumps are written, in the extended dialect (LIGHT-18.13).
+    StylesOverflow {
+        /// The most styles the face holds.
+        max: usize,
+        notice: Notice,
+    },
+    /// `WARNING: styles per face <used> exceeds compiler-set max styles <max>; use
+    /// `-facestyles` if you need more.` (LIGHT-18.9).
+    StylesPerFace {
+        /// The most styles a face's BSPX entry has.
+        used: usize,
+        /// `-facestyles`.
+        max: i32,
+    },
     /// `WARNING: '<name>': <value> is less than minimum value <bound>.`, or `greater than
     /// maximum`: a setting held to its bounds, in the extended dialect (LIGHT-9.13).
     OutOfRange {
@@ -308,7 +341,7 @@ pub enum LightWarning {
         texture: String,
     },
     /// `WARNING: <entity> has empty key/value "<key>" "<value>"`, in the extended dialect
-    /// (LIGHT-9.10).
+    /// (LIGHT-9.15).
     EmptyKeyValue {
         /// The entity's classname.
         classname: String,
@@ -317,32 +350,32 @@ pub enum LightWarning {
         /// Its value.
         value: String,
     },
-    /// `WARNING: lightmap_scale should be _lightmap_scale` (LIGHT-9.10).
+    /// `WARNING: lightmap_scale should be _lightmap_scale` (LIGHT-9.15).
     LightmapScaleKey,
     /// `WARNING: _falloff is currently only supported on linear (delay 0) lights`
-    /// (LIGHT-9.10).
+    /// (LIGHT-9.15).
     FalloffNotLinear {
         /// The light's classname.
         classname: String,
         /// Its origin.
         at: String,
     },
-    /// `WARNING: unknown delay <n> on <class> at [<origin>]` (LIGHT-9.10).
+    /// `WARNING: unknown delay <n> on <class> at [<origin>]` (LIGHT-9.15).
     UnknownDelay {
         /// The light's classname.
         classname: String,
         /// Its origin.
         at: String,
     },
-    /// `WARNING: sun missing target, entity origin used.` (LIGHT-9.10).
+    /// `WARNING: sun missing target, entity origin used.` (LIGHT-9.15).
     SunMissingTarget,
-    /// `WARNING: couldn't nudge light out of solid at <origin>` (LIGHT-9.10).
+    /// `WARNING: couldn't nudge light out of solid at <origin>` (LIGHT-9.15).
     LightInSolid {
         /// The light's origin.
         at: String,
     },
     /// `WARNING: no faces found with texture <name> (qbsp may have been run with .wad's
-    /// missing?)` (LIGHT-9.10).
+    /// missing?)` (LIGHT-9.15).
     SurfaceTextureMissing {
         /// The `_surface` texture's name.
         texture: String,
@@ -363,6 +396,43 @@ impl fmt::Display for LightWarning {
                 "WARNING: entity at ({x},{y},{z}) ({classname}) has unmatched target"
             ),
             Self::TooManyStyles => f.write_str("WARNING: Too many light styles on a face"),
+            Self::StyleIdOverflow {
+                max,
+                notice: Notice::Info,
+            } => write!(
+                f,
+                "INFO: a face has exceeded max light style id ({max});\n LMSTYLE16 will be \
+                 output to hold the non-truncated data.\n Use -verbose to find which faces."
+            ),
+            Self::StyleIdOverflow {
+                max,
+                notice: Notice::Warning,
+            } => write!(
+                f,
+                "WARNING: a face has exceeded max light style id ({max}). Use -verbose to find \
+                 which faces."
+            ),
+            Self::StylesOverflow {
+                max,
+                notice: Notice::Info,
+            } => write!(
+                f,
+                "INFO: a face has exceeded max light styles ({max});\n LMSTYLE/LMSTYLE16 will \
+                 be output to hold the non-truncated data.\n Use -verbose to find which faces."
+            ),
+            Self::StylesOverflow {
+                max,
+                notice: Notice::Warning,
+            } => write!(
+                f,
+                "WARNING: a face has exceeded max light styles ({max}). Use -verbose to find \
+                 which faces."
+            ),
+            Self::StylesPerFace { used, max } => write!(
+                f,
+                "WARNING: styles per face {used} exceeds compiler-set max styles {max}; use \
+                 `-facestyles` if you need more."
+            ),
             Self::InvalidWorldKey { key, value } => {
                 write!(
                     f,

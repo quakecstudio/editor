@@ -98,7 +98,7 @@ pub(crate) struct Lights {
     /// What reading the settings warned of: values held to their bounds and worldspawn keys
     /// whose values did not read (LIGHT-9.13, LIGHT-9.14).
     pub(crate) invalid: Vec<LightWarning>,
-    /// What reading and placing the lights warned of, in order (LIGHT-9.10).
+    /// What reading and placing the lights warned of, in order (LIGHT-9.15).
     pub(crate) warnings: Vec<LightWarning>,
 }
 
@@ -309,7 +309,7 @@ impl Lights {
             )
             .chain(mismatched)
             .chain(self.warnings.iter().cloned())
-            .chain(written.first().cloned())
+            .chain(written.iter().cloned())
             .collect()
     }
 

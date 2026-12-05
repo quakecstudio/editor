@@ -8,24 +8,22 @@
 //! and their order, hidden samples filled from those beside them, the samples of a luxel
 //! averaged, and each luxel's colour and grey byte.
 
-use qs_bsp::BSP_MAXLIGHTMAPS;
-
 use super::math::{brightness, count_of};
 use crate::extended::keys::World;
 use crate::extended::math::{add, scale};
 use crate::extended::options::Switch;
 use crate::extended::points::Patch;
 use crate::extended::shade::{Lightmap, Lightmaps};
-use crate::face::Lit;
-use crate::{AXES, LightWarning, Rgb, Sampling, Vec3};
+use crate::{AXES, LightWarning, Notice, Rgb, Sampling, Vec3};
 
 /// `LIGHT_EQUAL_EPSILON`: how far apart two channels are for a sample to have a colour
-/// (LIGHT-18.6).
+/// (LIGHT-18.12).
 const EQUAL_EPSILON: f32 = 0.001;
-/// A lightmap no sample of which is this bright is not kept (LIGHT-18.2).
+/// A lightmap no sample of which is this bright is not kept (LIGHT-18.13).
 const DIMMEST_KEPT: f32 = 1.0;
-/// The highest style a face's lightmap may have.
-const MAX_STYLE: i32 = 254;
+/// `INVALID_LIGHTSTYLE_OLD`: the highest style a face's lightmap is kept for, whether or not
+/// the face has a BSPX entry (LIGHT-18.13).
+const HIGHEST_KEPT: i32 = 255;
 /// The brightest a channel is written.
 const BRIGHTEST: f32 = 255.0;
 /// `-highlightseams`' red.
@@ -191,19 +189,63 @@ fn downsample(texels: &[Texel], width: usize, height: usize, factor: usize) -> V
     out
 }
 
-/// A lit face: its lightmaps as bytes, and whether any of its samples has a colour.
+/// Whether a lightmap none of whose samples is as bright as 1 is kept: it is when HDR
+/// lighting is written (LIGHT-18.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dim {
+    Dropped,
+    Kept,
+}
+
+/// What one face may keep (`CalculateLightmapStyles`, LIGHT-18.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Keep {
+    /// The most styles: `-facestyles`, held to what the face's BSPX entry holds, or to the
+    /// BSP's four.
+    pub(crate) styles: usize,
+    /// The highest style the face could have, named when one is past it: 65535 with a BSPX
+    /// entry, else 255.
+    pub(crate) named: u16,
+    /// How what does not fit is told of.
+    pub(crate) notice: Notice,
+    pub(crate) dim: Dim,
+}
+
+/// One style's lightmap finished: its style and each luxel's colour, row by row, before it
+/// is cut to bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Styled {
+    pub(crate) style: u16,
+    pub(crate) luxels: Vec<Vec3>,
+}
+
+/// A lit face: the lightmaps it keeps, its size, and whether any of its samples has a colour.
 pub(crate) struct Finished {
-    /// The lightmaps; none when no style is kept.
-    pub(crate) lit: Option<Lit>,
+    /// The lightmaps, the brightest on average first.
+    pub(crate) styles: Vec<Styled>,
+    /// The lightmaps' size in luxels.
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    /// Their size at 16 texels a luxel (LIGHT-18.8).
+    pub(crate) vanilla: [usize; 2],
+    /// The size of a luxel in texels.
+    pub(crate) luxel: f32,
     pub(crate) coloured: bool,
-    /// What writing the face warned of: more styles than a face holds (LIGHT-9.10).
+    /// What finishing the face warned of: a style or a number of styles past what it holds.
     pub(crate) warnings: Vec<LightWarning>,
 }
 
 impl Lightmaps {
-    /// `FinishLightmapSurface`, `CalculateLightmapStyles` and `WriteSingleLightmap`: the
-    /// lightmaps of `patch` as bytes (LIGHT-18).
-    pub(crate) fn finish(self, world: &World, patch: &Patch, sampling: Sampling) -> Finished {
+    /// `FinishLightmapSurface`, `CalculateLightmapStyles` and the colours of
+    /// `WriteSingleLightmap`: the lightmaps of `patch` that `keep` keeps, finished
+    /// (LIGHT-18).
+    pub(crate) fn finish(
+        self,
+        world: &World,
+        patch: &Patch,
+        sampling: Sampling,
+        keep: Keep,
+    ) -> Finished {
         let mut lightmaps = self;
         let mut coloured = false;
         for lightmap in &mut lightmaps.all {
@@ -213,12 +255,20 @@ impl Lightmaps {
                     || (colour[0] - colour[2]).abs() > EQUAL_EPSILON;
             }
         }
-        // The styles kept: those a light reached, with a sample of brightness 1 or more, the
-        // brightest on average first, the later of two as bright before the earlier.
-        let mut kept: Vec<(f32, usize, i32, &Lightmap)> = Vec::new();
+        // The styles kept: those a light reached up to 255, with a sample of brightness 1 or
+        // more unless HDR is written, the brightest on average first, the later of two as
+        // bright before the earlier.
+        let mut kept: Vec<(f32, usize, u16, &Lightmap)> = Vec::new();
         let mut warnings = Vec::new();
         for (index, lightmap) in lightmaps.all.iter().enumerate() {
-            let Some(style) = lightmap.style.filter(|style| *style <= MAX_STYLE) else {
+            let Some(style) = lightmap.style else {
+                continue;
+            };
+            let Some(style) = u16::try_from(style).ok().filter(|_| style <= HIGHEST_KEPT) else {
+                warnings.push(LightWarning::StyleIdOverflow {
+                    max: keep.named,
+                    notice: keep.notice,
+                });
                 continue;
             };
             let mut most = 0.0_f32;
@@ -228,7 +278,7 @@ impl Lightmaps {
                 most = most.max(bright);
                 total += bright;
             }
-            if most < DIMMEST_KEPT {
+            if keep.dim == Dim::Dropped && most < DIMMEST_KEPT {
                 continue;
             }
             kept.push((
@@ -239,25 +289,17 @@ impl Lightmaps {
             ));
         }
         kept.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
-        if kept.len() > BSP_MAXLIGHTMAPS {
-            warnings.push(LightWarning::TooManyStyles);
+        if kept.len() > keep.styles {
+            warnings.push(LightWarning::StylesOverflow {
+                max: keep.styles,
+                notice: keep.notice,
+            });
         }
-        kept.truncate(BSP_MAXLIGHTMAPS);
-        if kept.is_empty() {
-            return Finished {
-                lit: None,
-                coloured,
-                warnings,
-            };
-        }
+        kept.truncate(keep.styles);
         let factor = sampling.per_luxel();
-        let mut lit = Lit {
-            styles: Vec::with_capacity(kept.len()),
-            grey: Vec::new(),
-            rgb: Vec::new(),
-        };
+        let radius = world.light.soft_radius();
+        let mut styles = Vec::with_capacity(kept.len());
         for (_, _, style, lightmap) in kept {
-            lit.styles.push(u8::try_from(style).unwrap_or(u8::MAX));
             let mut texels: Vec<Texel> = lightmap
                 .samples
                 .iter()
@@ -271,18 +313,20 @@ impl Lightmaps {
                 highlight_seams(&mut texels);
             }
             flood_fill(&mut texels, patch.width, patch.height);
-            let radius = world.light.soft_radius();
             if radius > 0 {
                 texels = box_blur(&texels, patch.width, patch.height, radius);
             }
-            for colour in downsample(&texels, patch.width, patch.height, factor) {
-                let (rgb, grey) = bytes_of(colour);
-                lit.rgb.push(rgb);
-                lit.grey.push(grey);
-            }
+            styles.push(Styled {
+                style,
+                luxels: downsample(&texels, patch.width, patch.height, factor),
+            });
         }
         Finished {
-            lit: Some(lit),
+            styles,
+            width: patch.extents.width(),
+            height: patch.extents.height(),
+            vanilla: patch.vanilla,
+            luxel: patch.luxel,
             coloured,
             warnings,
         }
@@ -291,7 +335,7 @@ impl Lightmaps {
 
 /// A luxel's colour as bytes, scaled down when a channel is past 255, and its grey byte, the
 /// brightest channel (LIGHT-18.5).
-fn bytes_of(colour: Vec3) -> (Rgb, u8) {
+pub(crate) fn bytes_of(colour: Vec3) -> (Rgb, u8) {
     let most = |c: Vec3| c[0].max(c[1]).max(c[2]);
     let mut colour = colour;
     let brightest = most(colour);

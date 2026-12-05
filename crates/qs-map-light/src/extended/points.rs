@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use super::math::count_of;
-use crate::extended::keys::{CHANNEL_DEFAULT, Dirt};
+use crate::extended::keys::{CHANNEL_DEFAULT, DEFAULT_LUXEL, Dirt};
 use crate::extended::math::{
     Aabb, POINT_EQUAL_EPSILON, Plane, add, closest_on_boundary, distance, dot, edge_plane,
     fraction_of_line, inside_distance, interpolated_normal, is_inside, length, normalize, scale,
@@ -279,6 +279,12 @@ pub(crate) struct Patch {
     /// The face's plane, moved with its model.
     pub(crate) plane: Plane,
     pub(crate) extents: Extents,
+    /// The size of its luxel in texels: the world's, or the smaller of that and its BSPX
+    /// scale (LIGHT-18.8).
+    pub(crate) luxel: f32,
+    /// The size in luxels of its lightmap at 16 texels a luxel, `vanilla_extents`, none for
+    /// a face whose lightmap would be too large at that scale (LIGHT-18.8).
+    pub(crate) vanilla: [usize; 2],
     /// The samples across and down: the lightmap's size times the samples a luxel takes.
     pub(crate) width: usize,
     pub(crate) height: usize,
@@ -338,6 +344,7 @@ impl Patch {
         smoothing: &Smoothing,
         face_id: FaceId,
         sampling: Sampling,
+        luxel: f32,
     ) -> Option<Self> {
         let face_index = face_id.index();
         let face = map.face(face_id)?;
@@ -365,7 +372,9 @@ impl Patch {
         let plane = map.plane(face);
         let texinfo = map.bsp.texinfo.get(face.texinfo)?;
         let shape = smoothing.shapes.get(face_index)?;
-        let mut extents = Extents::new(&shape.points, plane, texinfo.vecs, world.luxel)?;
+        let mut extents = Extents::new(&shape.points, plane, texinfo.vecs, luxel)?;
+        let vanilla = Extents::new(&shape.points, plane, texinfo.vecs, DEFAULT_LUXEL)
+            .map_or([0, 0], |vanilla| [vanilla.width(), vanilla.height()]);
         let curved = flags.phong_angle != 0.0 || flags.phong_group != 0;
         let extra = sampling.per_luxel();
         let (width, height) = (
@@ -437,6 +446,8 @@ impl Patch {
                 dist: dot(plane.normal, moved),
             },
             extents,
+            luxel,
+            vanilla,
             width,
             height,
             samples,

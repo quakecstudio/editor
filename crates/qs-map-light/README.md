@@ -22,6 +22,10 @@ the BSP.
 - **Modes:** fast (one sample per luxel), extra (`-extra`, four samples per luxel averaged)
   and, in the extended dialect, `-extra4` (sixteen), faces lit on every thread the machine has and written in face order, so the
   result is the one a single thread gives (LIGHT-1.5).
+- **Output** (LIGHT-18.8 to LIGHT-18.13): the extended module's `save` places each face's
+  lightmaps and writes the BSPX lumps a face's own scale or more than four styles need
+  (`LMSHIFT`, `LMSTYLE`, `LMSTYLE16`, `LMOFFSET`), the `.lit` in its three versions and the
+  `RGBLIGHTING` and `LIGHTING_E5BGR9` lumps, as the command line asks.
 - **Beside the BSP:** `Light::run_with` takes what ericw-tools' qbsp writes for its `light`,
   `<map>.texinfo.json` and `<map>.content.json`, read by `Sidecars` (LIGHT-9.8, LIGHT-9.9),
   and the game's palette for the colour of glass and of bounced light.
