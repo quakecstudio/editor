@@ -1022,10 +1022,14 @@ impl ViewState {
         Some(Stereo { even, odd })
     }
 
-    /// `V_CalcIntermissionRefdef` (VIEW-3.8): "allways idle in intermission", `V_AddIdle`
-    /// with `v_idlescale` 1 and the other idle settings as they are.
+    /// `V_CalcIntermissionRefdef` (VIEW-3.8, VIEW-5.6): "allways idle in intermission",
+    /// `V_AddIdle` with `v_idlescale` 1 and the other idle settings as they are, turned by the
+    /// view entity's angles, QuakeWorld's by `cl.simangles`.
     fn intermission(input: &ViewInput, settings: &ViewSettings) -> Refdef {
-        let mut angles = input.entity_angles;
+        let mut angles = match input.quake_world {
+            Some(_) => input.viewangles,
+            None => input.entity_angles,
+        };
         let idle = IdleSettings {
             scale: 1.0,
             ..settings.idle

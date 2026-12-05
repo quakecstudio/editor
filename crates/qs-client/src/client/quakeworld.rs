@@ -836,6 +836,22 @@ fn frame_index(sequence: u32) -> usize {
     usize::try_from(sequence & UPDATE_MASK).unwrap_or(0)
 }
 
+/// What QuakeWorld's `V_CalcRefdef` builds the view from (VIEW-5.1): the predicted player,
+/// `cl.simorg`, `cl.simangles` and `cl.simvel`, and the drift's `forwardmove` (VIEW-5.3).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SimulatedView {
+    /// The own player's body and role, and the ground the last move left.
+    pub(super) view: QuakeWorldView,
+    /// `cl.simorg`.
+    pub(super) origin: [f32; 3],
+    /// `cl.simangles`, its roll zeroed.
+    pub(super) angles: [f32; 3],
+    /// `cl.simvel`.
+    pub(super) velocity: [f32; 3],
+    /// The last command sent's `forwardmove`.
+    pub(super) forwardmove: f32,
+}
+
 impl Client {
     /// A QuakeWorld client (QW-14) that has read nothing, playing `game` on a map whose
     /// `checksum2` is `map_check`, with `qport` its `cls.qport` (QW-21.1): it is connected, and
@@ -1019,16 +1035,11 @@ impl Client {
                     qw.completed_time = double_to_int(qw.realtime);
                     let origin = [r.coord(), r.coord(), r.coord()];
                     let angles = [r.angle(), r.angle(), r.angle()];
-                    self.mvelocity = [[0.0; AXES]; 2];
-                    let viewentity = self.viewentity;
-                    if let Some(ent) = self.entities.get_mut(viewentity) {
-                        ent.msg_origins = [origin; 2];
-                        ent.origin = origin;
-                        ent.msg_angles = [angles; 2];
-                        ent.angles = angles;
-                    }
-                    self.viewangles = angles;
-                    self.qw_mut().simangles = angles;
+                    // "`cl.simorg[i] = MSG_ReadCoord ();`", "`cl.simangles[i] = MSG_ReadAngle
+                    // ();`", "`VectorCopy (vec3_origin, cl.simvel);`" (VIEW-5.1).
+                    qw.simorg = origin;
+                    qw.simangles = angles;
+                    qw.simvel = [0.0; AXES];
                 }
                 SVC_FINALE => {
                     self.intermission = INTERMISSION_FINALE;
@@ -1340,8 +1351,9 @@ impl Client {
     /// What QuakeWorld's `V_RenderView` reads (VIEW-5.1 to VIEW-5.3): the own player's body in
     /// the frame read last, `view_message`, whether it watches, the ground the last player
     /// move left, `cl.simangles` with its roll zeroed, "`cl.simangles[ROLL] = 0; // FIXME @@@`",
-    /// and the last command sent's `forwardmove`, which the drift reads.
-    pub(super) fn quakeworld_view(&mut self) -> Option<(QuakeWorldView, [f32; 3], f32)> {
+    /// and the last command sent's `forwardmove`, which the drift reads; the eye is `cl.simorg`,
+    /// never the view entity, which has no model before a mod gives the player one.
+    pub(super) fn quakeworld_view(&mut self) -> Option<SimulatedView> {
         let qw = self.quake_world.as_deref_mut()?;
         qw.simangles[2] = 0.0;
         let flags = qw
@@ -1368,7 +1380,13 @@ impl Client {
             role: qw.role,
             moved,
         };
-        Some((view, qw.simangles, forwardmove))
+        Some(SimulatedView {
+            view,
+            origin: qw.simorg,
+            angles: qw.simangles,
+            velocity: qw.simvel,
+            forwardmove,
+        })
     }
 
     /// `CL_SetStat` (QW-14.4): a stat past `MAX_CL_STATS` ends the connection; a new item bit

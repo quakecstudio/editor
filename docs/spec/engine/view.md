@@ -218,8 +218,8 @@ The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONT
 
 ## VIEW-5 QuakeWorld's view
 
-**Source:** `QW/client/view.c`, `V_CalcRefdef`, `V_CalcBob`, `V_DriftPitch`,
-`V_SetContentsColor`, `V_ParseDamage`, `V_RenderView`; `QW/client/cl_pred.c`, `CL_PredictMove`.
+**Source:** `QW/client/view.c`, `V_CalcRefdef`, `V_CalcIntermissionRefdef`, `V_CalcBob`,
+`V_DriftPitch`, `V_SetContentsColor`, `V_ParseDamage`, `V_RenderView`; `QW/client/cl_pred.c`, `CL_PredictMove`.
 
 QuakeWorld's client builds its view from the predicted player (QW-14.14), `cl.simorg`,
 `cl.simvel` and `cl.simangles`, and from `view_message`, its own player's state in the frame read
@@ -256,6 +256,12 @@ does not name is Quake's (VIEW-1 to VIEW-4).
 - **VIEW-5.5** `V_SetContentsColor`: "`if (!v_contentblend.value) { cl.cshifts[CSHIFT_CONTENTS]
   = cshift_empty; return; }`"; otherwise empty contents give `cshift_empty`, lava lava's,
   "`case CONTENTS_SOLID: case CONTENTS_SLIME:`" slime's, and any other water's.
+- **VIEW-5.6** `V_CalcIntermissionRefdef`: "`VectorCopy (cl.simorg, r_refdef.vieworg);`",
+  "`VectorCopy (cl.simangles, r_refdef.viewangles);`", "`view->model = NULL;`", then VIEW-3.3's
+  idle with `v_idlescale` 1. Neither is the view entity's: `svc_intermission` writes "`cl.simorg[i]
+  = MSG_ReadCoord ();`" and "`cl.simangles[i] = MSG_ReadAngle ();`" and clears `cl.simvel`
+  (`QW/client/cl_parse.c`, `CL_ParseServerMessage`), and a mod may leave its own player with no
+  model, which is never relinked.
 
 ### Constants
 

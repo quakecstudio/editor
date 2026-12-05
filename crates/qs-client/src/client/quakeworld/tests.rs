@@ -538,7 +538,7 @@ fn a_frame_places_the_players_and_entities() {
         let mut msg = playerinfo(0, [0.0; 3], [0.0; 3], flags);
         msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
         read(&mut client, 1.0, msg).unwrap();
-        assert_eq!(client.quakeworld_view().unwrap().0.body, body);
+        assert_eq!(client.quakeworld_view().unwrap().view.body, body);
     }
 }
 
@@ -1005,6 +1005,48 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
     read(&mut client, 1.0, msg).unwrap();
     assert_eq!(qw(&client).simorg, [8.0, 16.0, 24.0]);
     assert_eq!(qw(&client).simvel, [100.0, 0.0, 0.0]);
+}
+
+// spec VIEW-5.1: QuakeWorld's eye is `cl.simorg` even when the own player has no model, as a
+// Team Fortress player has before choosing a team
+#[test]
+fn the_eye_is_the_predicted_origin_without_a_model() {
+    let mut client = signed_on();
+    client.qw_mut().settings.nopred = 1.0;
+    let mut msg = playerinfo(0, [-1852.0, -484.0, 75.625], [0.0; 3], PF_MODEL).byte(0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    assert_eq!(client.entities()[1].model, 0, "the player has no model");
+    let nudge = 1.0 / 16.0;
+    let [x, y, z] = client.scene().view.origin;
+    assert_eq!([x, y], [-1852.0 + nudge, -484.0 + nudge]);
+    assert!(
+        (z - (75.625 + 22.0 + nudge)).abs() < 1.0,
+        "{z}, the bob aside"
+    );
+}
+
+// spec VIEW-5.6: `svc_intermission` sets `cl.simorg` and `cl.simangles` and stops
+// `cl.simvel`, and the intermission looks from there, turned by them
+#[test]
+fn the_intermission_moves_the_predicted_player() {
+    let mut client = signed_on();
+    let mut msg = playerinfo(0, [8.0, 16.0, 24.0], [0.0; 3], PF_MODEL).byte(0);
+    msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+    read(&mut client, 1.0, msg).unwrap();
+    let msg = Msg::default()
+        .byte(SVC_INTERMISSION)
+        .coords([100.0, 200.0, 300.0])
+        .byte(0)
+        .byte(64)
+        .byte(0);
+    read(&mut client, 1.0, msg).unwrap();
+    assert_eq!(qw(&client).simorg, [100.0, 200.0, 300.0]);
+    assert_eq!(qw(&client).simangles, [0.0, 90.0, 0.0]);
+    assert_eq!(qw(&client).simvel, [0.0; 3]);
+    let view = client.scene().view;
+    assert_eq!(view.origin, [100.0, 200.0, 300.0]);
+    assert!((view.angles[1] - 90.0).abs() < 1.0, "{:?}", view.angles);
 }
 
 // spec QW-14.9: a frame runs once a frame of the rate's has passed, `rate/80` frames a second

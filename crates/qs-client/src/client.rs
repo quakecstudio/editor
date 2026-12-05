@@ -41,6 +41,7 @@ pub use demo::{
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack,
 };
 
+use self::quakeworld::SimulatedView;
 use crate::console::KeyDest;
 use crate::devstats::{DevStat, DevStats};
 use crate::entity::{Baseline, Entity};
@@ -1811,7 +1812,7 @@ impl Client {
         let quake_world = self.quakeworld_view();
         let drift = match quake_world {
             // VIEW-5.3: toward 0, by the last command sent's `forwardmove`.
-            Some((_, _, forwardmove)) => Drift {
+            Some(SimulatedView { forwardmove, .. }) => Drift {
                 time: self.time,
                 frametime: self.host_frametime,
                 footing,
@@ -1834,12 +1835,14 @@ impl Client {
             time: self.time,
             frametime: self.host_frametime,
             steptime: self.time - self.oldtime,
-            origin: entity.origin,
+            // VIEW-5.1: QuakeWorld's eye is `cl.simorg`, not the view entity, which a mod may
+            // leave without a model and so never relinked.
+            origin: quake_world.map_or(entity.origin, |sim| sim.origin),
             entity_angles: entity.angles,
             // VIEW-5.1: QuakeWorld's view turns by `cl.simangles`, which the prediction copied
             // from `cl.viewangles` before the drift.
-            viewangles: quake_world.map_or(self.viewangles, |(_, simangles, _)| simangles),
-            velocity: self.velocity,
+            viewangles: quake_world.map_or(self.viewangles, |sim| sim.angles),
+            velocity: quake_world.map_or(self.velocity, |sim| sim.velocity),
             viewheight: self.viewheight,
             punchangle: self.punchangle,
             onground: self.onground,
@@ -1849,7 +1852,7 @@ impl Client {
                 usize::try_from(self.stats[stat::WEAPON]).unwrap_or(0),
                 self.stats[stat::WEAPONFRAME],
             ),
-            quake_world: quake_world.map(|(view, _, _)| view),
+            quake_world: quake_world.map(|sim| sim.view),
         };
         let refdef = self.view.render(&input, &self.view_settings);
         if let Some(entity) = self.entities.get_mut(self.viewentity) {
