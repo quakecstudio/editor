@@ -418,6 +418,7 @@ version = "2026.11.5"
 dependencies = [
  "qs-bytes",
  "qs-wad",
+ "tracing",
 ]
 
 [[package]]
@@ -572,6 +573,7 @@ name = "qs-vfs"
 version = "2026.11.5"
 dependencies = [
  "miniz_oxide",
+ "qs-bsp",
  "qs-bytes",
  "qs-pak",
  "qs-wad",

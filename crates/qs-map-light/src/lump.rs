@@ -136,7 +136,7 @@ pub(crate) fn written(
     let (record, styles_at) = match bsp.version {
         BspVersion::Bsp29 => (BSP_FACE_SIZE, STYLES_29),
         BspVersion::Bsp2Psb | BspVersion::Bsp2 => (BSP_BSP2_FACE_SIZE, STYLES_BSP2),
-        BspVersion::Valve => return Err(LightError::Format),
+        BspVersion::Valve | BspVersion::Quake64 => return Err(LightError::Format),
     };
     let mut face_lump = lump(LumpId::Faces)?.to_vec();
     for (index, (face, offset)) in faces.iter().zip(&lighting.offsets).enumerate() {

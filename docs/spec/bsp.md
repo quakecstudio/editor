@@ -1402,20 +1402,31 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   only another model's nodes name it; that includes leaf 0 when BSP-20.15 or BSP-20.16 puts it
   in place of a leaf that does not exist. `qs-bsp` fails such a BSP with the default loader as
   with id's, after reading the children by BSP-20.15 and BSP-20.16.
-- **BSP-20.20** QS's `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`,
+- **BSP-20.20** **Withdrawn** 2026-12-04: it said every loader fails Quake 64's version; the
+  default loader reads it as QS does; replaced by BSP-20.22. It read: QS's
+  `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`, Half-Life's format)
+  and `Q64 ` (`case BSPVERSION_QUAKE64:`, Quake 64's), and fails any other;
+  `BspLoader::FitzQuake` reads version 30 as QS does (BSP-22), `BspLoader::WinQuake` and
+  `BspLoader::GlQuake` fail it with BSP-1.2's error, and every loader fails `Q64 ` with
+  BSP-1.2's error.
+- **BSP-20.21** **Withdrawn** 2026-12-04: it listed the default loader's differences as
+  BSP-20.3 to BSP-20.20 and BSP-22, before Quake 64's (BSP-25); replaced by BSP-20.23. It
+  read: `BspLoader::FitzQuake` is the default loader; it loads a BSP by BSP-1 to BSP-17 except
+  where BSP-20.3 to BSP-20.20 and BSP-22 say otherwise, and where QS, like id, uses an index or
+  offset from the file without checking it, the answer this spec fixes for id's loaders holds.
+- **BSP-20.22** QS's `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`,
   Half-Life's format, compiled in because `Quake/quakedef.h` has
   `#define BSP29_VALVE			// enable Half-Life map support`) and `Q64 `
   (`case BSPVERSION_QUAKE64:`, Quake 64's), and fails any other with
   `Mod_LoadBrushModel: %s has unsupported version number (%i)`. `BspLoader::FitzQuake`
-  reads version 30 as QS does (BSP-22); `BspLoader::WinQuake` and `BspLoader::GlQuake` fail it
-  with BSP-1.2's error, as id's loaders do. Every loader fails `Q64 ` with BSP-1.2's error: MAP-24
-  asks for Half-Life's format, not Quake 64's.
-- **BSP-20.21** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to
-  BSP-17 except where BSP-20.3 to BSP-20.20 and BSP-22 say otherwise. Where QS, like id, uses
-  an index or offset from the file without checking it (a plane, texinfo, edge, vertex, face or
-  marksurface range, a visibility or lighting offset, a texture's header), the answer this
-  spec fixes for id's loaders holds (BSP-1.6, BSP-1.8, BSP-4.6, BSP-6.5, BSP-10.2, BSP-14.3).
-  `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
+  reads version 30 as QS does (BSP-22), and Quake 64's (BSP-25); `BspLoader::WinQuake` and
+  `BspLoader::GlQuake` fail both with BSP-1.2's error, as id's loaders do.
+- **BSP-20.23** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to
+  BSP-17 except where BSP-20.3 to BSP-20.19, BSP-20.22, BSP-22 and BSP-25 say otherwise. Where
+  QS, like id, uses an index or offset from the file without checking it (a plane, texinfo,
+  edge, vertex, face or marksurface range, a visibility or lighting offset, a texture's
+  header), the answer this spec fixes for id's loaders holds (BSP-1.6, BSP-1.8, BSP-4.6,
+  BSP-6.5, BSP-10.2, BSP-14.3). `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
 
 ### Constants
 
@@ -1428,7 +1439,7 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
 
 ### Test vectors
 
-See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column: `version-30` (BSP-20.20),
+See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column: `version-30` (BSP-20.22),
 `texture-zero` (BSP-20.3), `not-aligned` and `texture-8x8` (BSP-20.4), `sky-upper`
 (BSP-20.6), `bad-miptex`, `miptex-past`, `missing-texture` and `no-textures` (BSP-20.7),
 `far-offset`, `no-edges` and `nan-vertex` (BSP-20.8), `double-sum` and `x87-order`
@@ -1485,7 +1496,7 @@ Half-Life's BSP is Quake's BSP29 with three changes: each texture carries its ow
 the lighting is RGB, and a `sky` texture is no sky. QuakeSpasm, Ironwail and vkQuake load it
 for QuakeC mods on Half-Life maps such as FreeHL and FreeCS. GoldSrc's own source is not a
 porting upstream (`docs/porting.md`), so this section describes QS's loader, not Valve's:
-`qs-bsp` reads what QS reads, with `BspLoader::FitzQuake` (BSP-20.20), from this description.
+`qs-bsp` reads what QS reads, with `BspLoader::FitzQuake` (BSP-20.22), from this description.
 Each statement quotes QS and says what `qs-bsp` does. Writing version 30 is not planned.
 
 ### Behaviour
@@ -1595,3 +1606,53 @@ tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader re
   (`std::min(x.first.size(), lump.lumpname.size() - 1)`). With no lump nothing is written.
   ericw-tools writes the lumps in its map's order; here they are written in the order they
   were read or set.
+
+## BSP-25 Quake 64's version
+
+**Source:** QS `Quake/gl_model.c`, `Mod_LoadBrushModel`, `Mod_LoadTextures`,
+`Mod_CheckAnimTextureArrayQ64`, `Mod_LoadWadTexture`, `Mod_LoadLighting`, `Mod_LoadFaces`;
+`Quake/bspfile.h`, `BSPVERSION_QUAKE64`, `miptex64_t`
+(sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+
+The rerelease's Quake 64 maps are BSP29 with three changes: the version, a `shift` in each
+texture's header, and light samples of 16 bits packing red, green and blue. QS loads them
+with the FitzQuake lineage's loader; `qs-bsp` reads them with `BspLoader::FitzQuake`
+(BSP-20.22), and each statement quotes QS and says what `qs-bsp` does.
+
+### Behaviour
+
+- **BSP-25.1** The version is `#define BSPVERSION_QUAKE64 (('Q' << 24) | ('6' << 16) | ('4' <<
+  8) | ' ')`, read with `LittleLong`, so the file's first four bytes are ` 46Q`. It is read with
+  BSP29's layout: `case BSPVERSION_QUAKE64:` sets `bsp2 = false;`. `Bsp::version` is
+  `BspVersion::Quake64`.
+- **BSP-25.2** A texture's header is `miptex64_t`: `char name[16]; unsigned width, height;
+  unsigned shift; unsigned offsets[MIPLEVELS];`, 44 bytes. QS reads it first as a `miptex_t`,
+  so "`from_wad = mt->offsets[0] == 0;`" tests the `shift`: a texture whose shift is 0 is
+  looked for in the WADs (BSP-22.5, WAD3-4.3), and one a WAD gives has "`tx->shift = 0;`".
+  Otherwise "`tx->shift = LittleLong (mt64->shift); memcpy ( tx+1, mt64+1, pixels);`": the
+  pixels start 44 bytes into the header, while BSP-20.5's cut at the end of the lump measures
+  from 40 (`((byte*)(mt+1) + lump_bytes) > (mod_base + l->fileofs + l->filelen)`), so up to 4
+  bytes after the lump, the file's next, are copied. `qs-bsp` gives `Texture::shift`, the
+  offsets of the 44-byte header as `Texture::offsets`, and as `Texture::pixels` the bytes QS
+  copies, cut at the end of the file.
+- **BSP-25.3** A texture whose width or height is not a multiple of 16 loads with no warning
+  (`if (loadmodel->bspversion != BSPVERSION_QUAKE64) Con_Warning (...)`), and a WAD's such
+  texture is passed over with none, the BSP's used (`Mod_LoadWadTexture` returns `NULL`).
+- **BSP-25.4** A primary animation with a gap is no animation:
+  "`if (loadmodel->bspversion == BSPVERSION_QUAKE64 && !Mod_CheckAnimTextureArrayQ64(anims,
+  maxanim)) continue; // Just pretend this is a normal texture`", where BSP-4.9 fails it. Only
+  the primary frames are checked, so a gap in the alternate frames still fails with
+  `Missing frame <i> of <name>`.
+- **BSP-25.5** The lighting is 16 bits a sample, "`// RGB lightmap samples are packed in
+  16bits.`": for each of the `l->filelen / 2` samples, bytes `q64_b0` and `q64_b1`, red is
+  `q64_b0 & 0xf8`, green `((q64_b0 & 0x07) << 5) + ((q64_b1 & 0xc0) >> 5)` and blue
+  `(q64_b1 & 0x3f) << 2`, each stored in a byte; an odd last byte is left out. A `.lit` is
+  looked for first and, when used, gives the light as for any version (BSP-18).
+  `BspVersion::lightdata` unpacks them, and `Bsp::light_data` gives QS's `lightdata`.
+- **BSP-25.6** A face's `lightofs` is halved before it is tested,
+  "`lofs /= 2; // Q64 samples are 16bits instead 8 in normal Quake`", then
+  "`if (lofs == -1) out->samples = NULL;`" and "`out->samples = loadmodel->lightdata + (lofs *
+  3);`". C's division goes toward zero, so a `lightofs` of -1 becomes 0, a face with samples
+  from the first; -2 and -3 become -1, no samples. The flags of BSP-20.11 that ask whether a
+  face has samples see the halved value. `BspVersion::lofs` gives it, the samples start
+  `2 * lofs` bytes into the lump, and the bounds check of BSP-10.2 counts two bytes a sample.

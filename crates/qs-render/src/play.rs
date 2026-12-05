@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use qs_bsp::{Bsp, Lit, Submodel};
+use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
     HudItem, LightColor, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic,
@@ -373,7 +373,7 @@ pub struct Play {
     models: Vec<Model>,
     skins: Vec<Image>,
     /// Each skin with fullbright texels split in two, its texels with them black and its glow
-    /// of them alone (REND-13.4, REND-13.15).
+    /// of them alone (REND-13.24, REND-13.15).
     skin_splits: Vec<Option<[Image; 2]>>,
     frames: Vec<Image>,
     /// Each external brush model instance: its entity number and the mesh's model index.
@@ -472,6 +472,8 @@ impl PlayerSkins {
             skin: 0,
             colors: texture.colors,
             upload: Some(texture.upload),
+            // REND-13.15: GLQuakeWorld's look draws no glow.
+            glow: None,
         };
         if held.as_ref().is_none_or(|skin| skin.key != key) {
             *held = Some(PlayerSkin {
@@ -566,7 +568,7 @@ impl Play {
                 let model = AliasModel::read(name, &bytes, &self.palette)?;
                 let first = self.skins.len();
                 for (image, texels) in model.images().iter().zip(model.texels()) {
-                    // REND-13.4: a skin with fullbright texels glows with them when they glow.
+                    // REND-13.24: a skin with fullbright texels glows with them when they glow.
                     self.skins.push(image.clone());
                     self.skin_splits.push(
                         self.palette
@@ -700,7 +702,6 @@ impl Play {
         let mut player_skins = Vec::new();
         let scale = |style| styles.scale(style);
         let (look, surfaces) = (self.look, mesh.surfaces);
-        let mesh_lit = mesh.lit.as_deref();
         // The light an alias or MD5 model is drawn in at `origin`: GLQuake's (REND-4.10,
         // REND-4.11) or QuakeSpasm's (REND-13.20, REND-13.21).
         let light = |drawn: &Model, origin: [f32; 3], kind| match look {
@@ -712,8 +713,7 @@ impl Play {
             )),
             Look::QuakeSpasm => {
                 let (top, shading) = drawn.lit_as();
-                let lit = mesh_lit.map(|rgb| Lit { rgb });
-                let color = LightColor::for_model((bsp, lit), &scale, origin, top);
+                let color = LightColor::for_model((bsp, &mesh.lightdata), &scale, origin, top);
                 shading.color(color, kind, origin, &scene.lights, surfaces)
             }
         };
@@ -754,11 +754,17 @@ impl Play {
                         Wearing::Colors => player
                             .filter(|&s| entity.colormap != 0 && s < QUAKE_PLAYER_SKINS)
                             .and_then(|slot| {
+                                // REND-13.23: `fb = paliashdr->fbtextures[skinnum][anim]`
+                                // stays when `tx` becomes the player's texture.
+                                let glow = models.draws.last().map(|draw| draw.skin).filter(|&n| {
+                                    self.skin_splits.get(n).is_some_and(Option::is_some)
+                                });
                                 let key = SkinKey {
                                     model: entity.model.get(),
                                     skin: alias.skin,
                                     colors: scene.colors.get(slot).copied().unwrap_or(0),
                                     upload: None,
+                                    glow,
                                 };
                                 self.player_skins.wear(slot, key, model, &self.palette)
                             }),

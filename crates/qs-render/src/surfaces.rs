@@ -44,7 +44,7 @@ const MAX_ANISOTROPY: u16 = 16;
 const ANISOTROPY_LOW_TEXT: &str = "1";
 const ANISOTROPY_HIGH_TEXT: &str = "16";
 
-/// Whether a texture's fullbright texels glow, `gl_fullbrights` (REND-13.4, REND-13.15).
+/// Whether a texture's fullbright texels glow, `gl_fullbrights` (REND-13.24, REND-13.15).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fullbrights {
     /// "1": each glows over its lit texture, at full brightness.

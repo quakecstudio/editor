@@ -319,12 +319,9 @@ impl Describer {
                 | LitChoice::Ignored(_) => None,
             };
         let mut builder = MeshBuilder::new(palette, look);
-        let extras = Extras {
-            lit: lit.as_ref(),
-            ..Extras::default()
-        };
+        let extras = Extras { lit: lit.as_ref() };
         builder
-            .add_with(bsp, &extras, &placements)
+            .add_with(bsp, extras, &placements)
             .map_err(|e| Error::Load(e.to_string()))?;
         let mut next = placements.len();
         for (name, list) in &others {

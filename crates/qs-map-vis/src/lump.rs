@@ -149,7 +149,7 @@ const fn leaf_size(version: BspVersion) -> Option<usize> {
         BspVersion::Bsp29 => Some(LEAF_29),
         BspVersion::Bsp2Psb => Some(LEAF_2PSB),
         BspVersion::Bsp2 => Some(LEAF_BSP2),
-        BspVersion::Valve => None,
+        BspVersion::Valve | BspVersion::Quake64 => None,
     }
 }
 

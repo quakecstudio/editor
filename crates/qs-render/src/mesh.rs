@@ -20,7 +20,10 @@
 //! `docs/spec/render.md` for its behaviour, as `qs-bsp` reads the file; none of its code is
 //! ported.
 
-use qs_bsp::{Bsp, Face, Lit, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB, Texinfo};
+use qs_bsp::{
+    BSP_LIGHTDATA_BYTES, Bsp, BspVersion, Face, Lit, SURF_DRAWSKY, SURF_DRAWTILED, SURF_DRAWTURB,
+    Texinfo,
+};
 use qs_client::DynamicLight;
 use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
@@ -163,12 +166,12 @@ impl Palette {
         }
     }
 
-    /// REND-13.4: `texture`'s first mip level split by [`fullbright_split`].
+    /// REND-13.24: `texture`'s first mip level split by [`fullbright_split`].
     fn texture_split(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
         self.fullbright_split(texture.mip(0)?, (texture.width, texture.height))
     }
 
-    /// REND-13.4: the 8-bit `pixels` of a `width` by `height` image split as QuakeSpasm loads a
+    /// REND-13.24: the 8-bit `pixels` of a `width` by `height` image split as QuakeSpasm loads a
     /// texture or skin with fullbrights, through `TexMgr_LoadPalette`'s two palettes: its own
     /// texels with "224-255 ... black" (`d_8to24table_nobright`), and its glow with "0-223 ...
     /// black" (`d_8to24table_fbright`); `None` when no texel is 224 or above
@@ -244,6 +247,42 @@ impl Palette {
             height: side,
             rgba,
         };
+        Some([layer(solid), layer(alpha)])
+    }
+
+    /// REND-2.8: a Quake 64 sky's layers as QuakeSpasm's `Sky_LoadTextureQ64` cuts them: the
+    /// solid layer its texture's lower half, and the alpha layer its upper half with every
+    /// texel's alpha `128`; `None` when it is narrower than 1 or shorter than 2.
+    fn quake64_sky_layers(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
+        if (texture.width, texture.height) != QUAKE64_SKY_SIZE {
+            tracing::debug!(
+                "Q64 sky texture {} is {} x {}, expected 32 x 64",
+                String::from_utf8_lossy(&texture.name),
+                texture.width,
+                texture.height
+            );
+        }
+        if texture.width < 1 || texture.height < 2 {
+            return None;
+        }
+        let half = texture.height.checked_div(2)?;
+        let count = usize::try_from(texture.width.checked_mul(half)?).ok()?;
+        let pixels = texture.mip(0)?;
+        let front = pixels.get(..count)?;
+        let back = pixels.get(count..count.checked_mul(2)?)?;
+        let layer = |rgba| Image {
+            width: texture.width,
+            height: half,
+            rgba,
+        };
+        let solid = back.iter().flat_map(|&p| self.rgba(p)).collect();
+        let alpha = front
+            .iter()
+            .flat_map(|&p| {
+                let [r, g, b, _] = self.rgba(p);
+                [r, g, b, QUAKE64_SKY_ALPHA]
+            })
+            .collect();
         Some([layer(solid), layer(alpha)])
     }
 }
@@ -406,7 +445,7 @@ pub struct MapMesh {
     /// The BSP's textures through the palette, a missing one as a 1 by 1 black image.
     pub textures: Vec<Image>,
     /// Each regular texture with fullbright texels split in two, its texels with them black
-    /// and its glow of them alone, drawn instead of the texture when they glow (REND-13.4,
+    /// and its glow of them alone, drawn instead of the texture when they glow (REND-13.24,
     /// REND-13.15).
     pub splits: Vec<Option<[Image; 2]>>,
     /// For each sky texture, its two layers, the solid one and the alpha one (REND-2.3).
@@ -429,8 +468,9 @@ pub struct MapMesh {
     /// How its surfaces are textured and lit, the look's until set (REND-13.15 to
     /// REND-13.17).
     pub surfaces: Surfaces,
-    /// The world's `.lit` samples, which QuakeSpasm's light point reads (REND-13.20).
-    pub lit: Option<Vec<u8>>,
+    /// The world's light data, QuakeSpasm's `lightdata` ([`Bsp::light_data`]), which its
+    /// light point reads (REND-13.20).
+    pub lightdata: Vec<u8>,
 }
 
 impl MapMesh {
@@ -500,7 +540,7 @@ impl MapMesh {
     }
 
     /// Texture `slot`'s images as `surfaces` draw it: its split when its fullbrights glow and
-    /// it has one, else the texture whole and no glow (REND-13.4, REND-13.15).
+    /// it has one, else the texture whole and no glow (REND-13.24, REND-13.15).
     #[must_use]
     pub fn texture(&self, slot: TextureIndex) -> Option<(&Image, Option<&Image>)> {
         let split = match self.surfaces.fullbrights {
@@ -561,23 +601,11 @@ impl Placement {
     }
 }
 
-/// What a BSP's own lumps do not say about drawing it: its map's `.lit` file and the
-/// palettes of textures that carry their own.
+/// What a BSP's own lumps do not say about drawing it: its map's `.lit` file.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Extras<'a> {
-    /// The map's `.lit` file, which lights its faces in colour (REND-6.1).
+    /// The map's `.lit` file, which lights its faces in colour (REND-6.3).
     pub lit: Option<&'a Lit<'a>>,
-    /// For each texture of the BSP, by its slot, a palette of its own, as a Half-Life BSP's or
-    /// WAD3's textures have (MAP-24); a texture past the list, or with `None`, is read through
-    /// the mesh's palette.
-    pub palettes: &'a [Option<Palette>],
-}
-
-impl Extras<'_> {
-    /// Texture `slot`'s own palette, if it has one.
-    fn palette(&self, slot: usize) -> Option<&Palette> {
-        self.palettes.get(slot).and_then(Option::as_ref)
-    }
 }
 
 /// Builds one [`MapMesh`] from models of one or more BSPs, all their faces' light packed into
@@ -596,8 +624,8 @@ pub struct MeshBuilder<'p> {
     models: Vec<Placement>,
     /// Whether the world, the first BSP added, has lit water, `haslitwater` (REND-2.7).
     world_water: Option<LitWater>,
-    /// The world's `.lit` samples (REND-13.20).
-    world_lit: Option<Vec<u8>>,
+    /// The world's light data (REND-13.20).
+    world_light: Option<Vec<u8>>,
 }
 
 impl<'p> MeshBuilder<'p> {
@@ -618,7 +646,7 @@ impl<'p> MeshBuilder<'p> {
             bounds: None,
             models: Vec::new(),
             world_water: None,
-            world_lit: None,
+            world_light: None,
         }
     }
 
@@ -630,11 +658,11 @@ impl<'p> MeshBuilder<'p> {
     /// [`MeshError::NoWorld`] when a placement names a model the BSP does not have, and
     /// [`MeshError::AtlasTooLarge`] when the lightmaps do not fit one texture.
     pub fn add(&mut self, bsp: &Bsp<'_>, placements: &[Placement]) -> Result<(), MeshError> {
-        self.add_with(bsp, &Extras::default(), placements)
+        self.add_with(bsp, Extras::default(), placements)
     }
 
     /// [`MeshBuilder::add`] with what the BSP's own lumps do not say: the map's `.lit` file
-    /// and each texture's own palette (`extras`).
+    /// (`extras`).
     ///
     /// # Errors
     ///
@@ -642,10 +670,10 @@ impl<'p> MeshBuilder<'p> {
     pub fn add_with(
         &mut self,
         bsp: &Bsp<'_>,
-        extras: &Extras<'_>,
+        extras: Extras<'_>,
         placements: &[Placement],
     ) -> Result<(), MeshError> {
-        let lit = extras.lit;
+        let light = LightData::of(bsp, extras.lit);
         let base = self.textures.len();
         // REND-2.7: `Mod_LoadFaces` sets `haslitwater` for a liquid face that is not drawn
         // tiled and has samples; the world's decides for every model.
@@ -653,10 +681,10 @@ impl<'p> MeshBuilder<'p> {
             let has = bsp.faces.iter().any(|face| {
                 face.flags & SURF_DRAWTURB != 0
                     && face.flags & SURF_DRAWTILED == 0
-                    && face.lightofs != -1
+                    && bsp.version.lofs(face.lightofs) != -1
             });
             self.world_water = Some(if has { LitWater::Lit } else { LitWater::Unlit });
-            self.world_lit = lit.map(|lit| lit.rgb.to_vec());
+            self.world_light = Some(light.rgb.clone());
         }
         // REND-1.14: the stand-in for a missing texture takes the slot after the BSP's own.
         let notexture = bsp.textures.len();
@@ -697,6 +725,7 @@ impl<'p> MeshBuilder<'p> {
                     }
                     None => (notexture, [f32_of(NOTEXTURE_SIDE); 2]),
                 };
+                let shift = found.map_or(0, |(_, texture)| texture.shift);
                 let surface = if found.is_none() {
                     Surface::Lit
                 } else if face.flags & SURF_DRAWSKY != 0 {
@@ -717,7 +746,7 @@ impl<'p> MeshBuilder<'p> {
                 let place = match placed.get(number).copied().flatten() {
                     Some(place) => Some(place),
                     None if lightmapped => {
-                        let place = self.atlas.place(face, bsp, lit)?;
+                        let place = self.atlas.place(face, bsp, &light)?;
                         if let Some(slot) = slots.get_mut(number) {
                             *slot = Some(self.atlas.faces.len().saturating_sub(1));
                         }
@@ -740,28 +769,41 @@ impl<'p> MeshBuilder<'p> {
                         texturemins: face.texturemins,
                         place,
                         surface,
+                        shift,
                     });
                 }
             }
         }
         self.atlas.trees.push(Tree::new(bsp, &slots, roots));
-        // A texture with a palette of its own is read through it; the others through the
-        // mesh's (MAP-24).
-        let palette_of = |slot: usize| extras.palette(slot).unwrap_or(self.palette);
+        // REND-13.22: a texture with a palette of its own, a Half-Life BSP's or a WAD3's, is
+        // read through it, `TexMgr_LoadImage8Valve`; the others through the mesh's (MAP-24).
+        let own: Vec<Option<Palette>> = bsp
+            .textures
+            .iter()
+            .map(|texture| {
+                let bytes = texture.as_ref()?.palette?;
+                Some(Palette::from(&WadPalette::from_wad3(bytes)))
+            })
+            .collect();
+        let palette_of = |slot: usize| {
+            own.get(slot)
+                .and_then(Option::as_ref)
+                .unwrap_or(self.palette)
+        };
         for (slot, texture) in bsp.textures.iter().enumerate() {
             let Some(texture) = texture.as_ref() else {
                 self.textures.push(black());
                 self.splits.push(None);
                 continue;
             };
-            // REND-13.4: a regular texture read through the game's palette, not the sky or a
-            // liquid, nor one with a palette of its own.
-            let regular =
-                surfaces.get(slot) == Some(&Surface::Lit) && extras.palette(slot).is_none();
+            // REND-13.24: a regular texture is split, not the sky or a liquid; REND-13.22: one
+            // with a palette of its own only when its name says it glows.
+            let split = surfaces.get(slot) == Some(&Surface::Lit)
+                && (texture.palette.is_none() || valve_fullbright_name(&texture.name));
             self.textures.push((palette_of(slot)).image(texture));
             self.splits.push(
-                regular
-                    .then(|| self.palette.texture_split(texture))
+                split
+                    .then(|| palette_of(slot).texture_split(texture))
                     .flatten(),
             );
         }
@@ -770,9 +812,16 @@ impl<'p> MeshBuilder<'p> {
         self.skies
             .extend(bsp.textures.iter().zip(&surfaces).enumerate().map(
                 |(slot, (texture, &surface))| {
-                    (surface == Surface::Sky)
-                        .then(|| (palette_of(slot)).sky_layers(texture.as_ref()?))
-                        .flatten()
+                    let texture = texture.as_ref().filter(|_| surface == Surface::Sky)?;
+                    // REND-2.8: `Mod_LoadTextures` loads a Quake 64 sky with
+                    // `Sky_LoadTextureQ64`, every other with `R_InitSky`'s cut (REND-2.3).
+                    match bsp.version {
+                        BspVersion::Quake64 => palette_of(slot).quake64_sky_layers(texture),
+                        BspVersion::Bsp29
+                        | BspVersion::Bsp2Psb
+                        | BspVersion::Bsp2
+                        | BspVersion::Valve => palette_of(slot).sky_layers(texture),
+                    }
                 },
             ));
         self.skies.push(None);
@@ -811,7 +860,7 @@ impl<'p> MeshBuilder<'p> {
             models: self.models.clone(),
             look: self.look,
             surfaces: self.look.surfaces(),
-            lit: self.world_lit,
+            lightdata: self.world_light.unwrap_or_default(),
         };
         // REND-2.7: "`cl.worldmodel->haslitwater`"; `r_litwater` is the frame's (`View::water`).
         let water = self.world_water.unwrap_or(LitWater::Unlit);
@@ -852,9 +901,26 @@ struct Polygon {
     place: Option<[usize; 2]>,
     /// How it is drawn.
     surface: Surface,
+    /// Its texture's Quake 64 `shift` (BSP-25.2), 0 for none.
+    shift: u32,
 }
 
 impl Polygon {
+    /// REND-1.17: QuakeSpasm's "`// Q64 RERELEASE texture shift`" of a face
+    /// `BuildSurfaceDisplayList` builds, one not drawn tiled: each texture coordinate
+    /// "`/= ( 2 * fa->texinfo->texture->shift)`" when the shift is above 0.
+    fn shifted(&self, coordinates: [f32; 2]) -> [f32; 2] {
+        if self.shift == 0 {
+            return coordinates;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "spec REND-1.17: C converts the unsigned `2 * shift` to float to divide"
+        )]
+        let divisor = self.shift.wrapping_mul(2) as f32;
+        coordinates.map(|coordinate| coordinate / divisor)
+    }
+
     /// REND-1.1 to REND-1.3: the face's vertices and a fan of triangles over them; a liquid
     /// with its lightmap's coordinates when `water` draws it lit, else [`NO_LIGHTMAP`]
     /// (REND-2.7).
@@ -864,9 +930,16 @@ impl Polygon {
             let s = dot(corner, self.texinfo.vecs[0]);
             let t = dot(corner, self.texinfo.vecs[1]);
             let texture = match self.surface {
-                Surface::Lit => [s / self.size[0], t / self.size[1]],
-                // REND-2.2: the raw dot products, without the offset.
-                Surface::Turbulent => [s - self.texinfo.vecs[0][3], t - self.texinfo.vecs[1][3]],
+                Surface::Lit => self.shifted([s / self.size[0], t / self.size[1]]),
+                // REND-2.2: the raw dot products, without the offset; REND-1.17: a liquid
+                // `BuildSurfaceDisplayList` builds, with a lightmap, shifted.
+                Surface::Turbulent => {
+                    let raw = [s - self.texinfo.vecs[0][3], t - self.texinfo.vecs[1][3]];
+                    match self.place {
+                        Some(_) => self.shifted(raw),
+                        None => raw,
+                    }
+                }
                 // REND-2.3: the sky's coordinates come from the eye, in the shader.
                 Surface::Sky => [0.0, 0.0],
             };
@@ -948,7 +1021,7 @@ enum FaceLight {
     Dark,
     /// The face's styles and, for each, its samples: grey from the lighting lump, summed as
     /// GLQuake does (REND-5.4), or coloured from a `.lit` file, summed as QuakeSpasm does
-    /// (REND-6.2).
+    /// (REND-6.4).
     Samples {
         styles: Vec<u8>,
         maps: Vec<Vec<[u8; 3]>>,
@@ -956,11 +1029,78 @@ enum FaceLight {
     },
 }
 
-/// Whether a face's samples are the lighting lump's grey or a `.lit` file's colour.
+/// Whether a face's samples are the lighting lump's grey or colour: a `.lit` file's, or the
+/// RGB of a Half-Life or Quake 64 BSP's lighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Colour {
     Grey,
     Lit,
+}
+
+/// A BSP's light as QuakeSpasm's `Mod_LoadLighting` leaves it, `lightdata`, and whether its
+/// samples are grey (REND-6.3, BSP-22.3, BSP-25.5).
+struct LightData {
+    rgb: Vec<u8>,
+    colour: Colour,
+}
+
+impl LightData {
+    /// `bsp`'s light, from `lit` when its `.lit` is used.
+    fn of(bsp: &Bsp<'_>, lit: Option<&Lit<'_>>) -> Self {
+        let colour = match (lit, bsp.version) {
+            (Some(_), _) | (None, BspVersion::Valve | BspVersion::Quake64) => Colour::Lit,
+            (None, BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2) => Colour::Grey,
+        };
+        Self {
+            rgb: bsp.light_data(lit),
+            colour,
+        }
+    }
+
+    /// Where `face`'s light comes from (REND-1.13, REND-1.5, REND-6.3): its samples from
+    /// "`lightdata + (lofs * 3)`", or the version's start, three bytes each.
+    fn face(&self, face: &Face, bsp: &Bsp<'_>) -> FaceLight {
+        // "set to full bright if no light data"
+        if self.rgb.is_empty() {
+            return FaceLight::Full;
+        }
+        let (Some(start), Some(_)) = (
+            bsp.version.lightdata_start(face.lightofs),
+            bsp.face_samples(face),
+        ) else {
+            return FaceLight::Dark;
+        };
+        let [smax, tmax] = face.lightmap_size;
+        let size = smax.saturating_mul(tmax).max(1);
+        let styles: Vec<u8> = face
+            .styles
+            .iter()
+            .copied()
+            .take(face.style_count())
+            .collect();
+        let maps = (0..styles.len())
+            .map(|map| {
+                (0..size)
+                    .map(|i| {
+                        let at = map
+                            .saturating_mul(size)
+                            .saturating_add(i)
+                            .saturating_mul(BSP_LIGHTDATA_BYTES)
+                            .saturating_add(start);
+                        self.rgb
+                            .get(at..at.saturating_add(BSP_LIGHTDATA_BYTES))
+                            .and_then(|triple| <[u8; BSP_LIGHTDATA_BYTES]>::try_from(triple).ok())
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            })
+            .collect();
+        FaceLight::Samples {
+            styles,
+            maps,
+            colour: self.colour,
+        }
+    }
 }
 
 /// One face's light and where it is in the atlas.
@@ -1204,13 +1344,13 @@ impl Lightmaps {
         marks
     }
 
-    /// Places `face`'s lightmap, its samples from `bsp` or, coloured, from `lit`; returns its
-    /// position (REND-1.3).
+    /// Places `face`'s lightmap, its samples from `bsp`'s `light`; returns its position
+    /// (REND-1.3).
     fn place(
         &mut self,
         face: &Face,
         bsp: &Bsp<'_>,
-        lit: Option<&Lit<'_>>,
+        light: &LightData,
     ) -> Result<[usize; 2], MeshError> {
         let [smax, tmax] = face.lightmap_size;
         let [mut column, mut top, mut row_height] = self.cursor;
@@ -1234,7 +1374,7 @@ impl Lightmaps {
         self.faces.push(PlacedLight {
             at: [column, top],
             size: [smax, tmax],
-            light: face_light(face, bsp, lit),
+            light: light.face(face, bsp),
             plane,
             vecs,
             texturemins: face.texturemins,
@@ -1476,7 +1616,7 @@ impl Colour {
                 let t = sum.cast_signed() >> LIGHT_SHIFT;
                 u8::try_from(t.min(255).rem_euclid(256)).unwrap_or(u8::MAX)
             }
-            // REND-6.2: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.19: by
+            // REND-6.4: QuakeSpasm shifts the unsigned sum and caps it at 255; REND-13.19: by
             // 8 with `gl_overbright`, grey or coloured.
             (Look::GlQuake, Self::Lit) | (Look::QuakeSpasm, _) => {
                 u8::try_from(sum >> overbright.light_shift()).unwrap_or(u8::MAX)
@@ -1485,60 +1625,25 @@ impl Colour {
     }
 }
 
-/// Where `face`'s light comes from (REND-1.13, REND-1.5, REND-6.1).
-fn face_light(face: &Face, bsp: &Bsp<'_>, lit: Option<&Lit<'_>>) -> FaceLight {
-    // "set to full bright if no light data"
-    if bsp.lighting.is_empty() {
-        return FaceLight::Full;
-    }
-    let Some(samples) = bsp.face_samples(face) else {
-        return FaceLight::Dark;
-    };
-    let [smax, tmax] = face.lightmap_size;
-    let size = smax.saturating_mul(tmax).max(1);
-    let styles: Vec<u8> = face
-        .styles
-        .iter()
-        .copied()
-        .take(face.style_count())
-        .collect();
-    let start = usize::try_from(face.lightofs).unwrap_or(0);
-    let (maps, colour) = match lit {
-        Some(lit) => (
-            (0..styles.len())
-                .map(|map| {
-                    (0..size)
-                        .map(|i| {
-                            let index = start
-                                .saturating_add(map.saturating_mul(size))
-                                .saturating_add(i);
-                            lit.sample(index).unwrap_or_default()
-                        })
-                        .collect()
-                })
-                .collect(),
-            Colour::Lit,
-        ),
-        None => (
-            samples
-                .chunks_exact(size)
-                .map(|map| map.iter().map(|&v| [v; 3]).collect())
-                .collect(),
-            Colour::Grey,
-        ),
-    };
-    FaceLight::Samples {
-        styles,
-        maps,
-        colour,
-    }
-}
-
-/// The first fullbright index: "`if (*pixels++ > 223)`" (`Mod_CheckFullbrights`, REND-13.4).
+/// The first fullbright index: "`if (*pixels++ > 223)`" (`Mod_CheckFullbrights`, REND-13.24).
 const FULLBRIGHT_FIRST: u8 = 224;
+
+/// `Mod_CheckFullbrightsValve`'s test of a texture with a palette of its own (REND-13.22):
+/// "`name[0] == '~' || (name[2] == '~' && name[0] == '+')`", an animation's frame keeping the
+/// mark after its `+` and frame character.
+fn valve_fullbright_name(name: &[u8]) -> bool {
+    matches!(name, [b'~', ..] | [b'+', _, b'~', ..])
+}
 
 /// The side of a sky layer, `R_InitSky`'s 128 by 128.
 const SKY_LAYER: usize = 128;
+
+/// The size `Sky_LoadTextureQ64` expects of a Quake 64 sky, "32*64" (REND-2.8).
+const QUAKE64_SKY_SIZE: (u32, u32) = (32, 64);
+
+/// The alpha of every texel of a Quake 64 sky's alpha layer, `front_rgba[p++] = 128;`
+/// (REND-2.8).
+const QUAKE64_SKY_ALPHA: u8 = 128;
 
 /// The texture `base` is drawn as at `time` seconds (REND-2.1): its frame for
 /// `(int)(time*10) % anim_total`, following `next` from the base through `animations`.

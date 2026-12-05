@@ -90,8 +90,11 @@ pub struct MapRenderer {
     /// What the world's shader multiplies a lightmap texel by (REND-13.19).
     light_scale: f32,
     /// The skins' layout and sampler, as the look filters a skin (REND-13.18), and the glow of
-    /// a skin with none (REND-13.4).
+    /// a skin with none (REND-13.24).
     skin_binding: (BindGroupLayout, Sampler, wgpu::TextureView),
+    /// Each model skin's glow, black for one with none or when fullbrights are lit
+    /// (REND-13.24), which a player's translated skin adds (REND-13.23).
+    skin_glows: Vec<wgpu::TextureView>,
     /// What each player skin slot holds, `None` while it is the white placeholder.
     player_keys: [Option<SkinKey>; PLAYER_SKINS],
     /// This frame's alias triangles, and the view model's.
@@ -364,6 +367,9 @@ pub struct SkinKey {
     /// For a QuakeWorld player's texture, which of `R_TranslatePlayerSkin`'s uploads it is
     /// (QW-25.6); `None` for Quake's skin in its slot's colours.
     pub upload: Option<TextureUpload>,
+    /// The model skin image drawn this frame whose fullbright glow is added over the
+    /// translated skin, by its index among the renderer's skins (REND-13.23); `None` for none.
+    pub glow: Option<usize>,
 }
 
 /// A client's slot among the player skins, 0 to 15, a player entity's number less 1
@@ -505,7 +511,7 @@ pub struct Assets<'a> {
     pub skins: &'a [Image],
     /// Each skin with fullbright texels split in two, its texels with them black and its glow
     /// of them alone, in the order of [`Assets::skins`], drawn when they glow; a skin past its
-    /// end or with `None` has none (REND-13.4, REND-13.15).
+    /// end or with `None` has none (REND-13.24, REND-13.15).
     pub skin_splits: &'a [Option<[Image; 2]>],
     /// Every sprite's frame images (REND-11.2).
     pub frames: &'a [Image],
@@ -888,7 +894,7 @@ impl MapRenderer {
                     ],
                 })
             };
-        // The glow of a texture with no fullbright texels (REND-13.4).
+        // The glow of a texture with no fullbright texels (REND-13.24).
         let black = (Image {
             width: 1,
             height: 1,
@@ -896,7 +902,8 @@ impl MapRenderer {
         })
         .upload(device, queue);
         // REND-4.3: a skin is mipmapped, and filtered as the look filters one (REND-13.18);
-        // REND-13.4: its split drawn when its fullbrights glow.
+        // REND-13.24: its split drawn when its fullbrights glow.
+        let mut skin_glows = Vec::with_capacity(assets.skins.len());
         let mut skins: Vec<BindGroup> = assets
             .skins
             .iter()
@@ -915,7 +922,9 @@ impl MapRenderer {
                     || black.clone(),
                     |glow| upload_levels(device, queue, &mip_levels(glow)),
                 );
-                bind(&texture, &skin_sampler, &glow)
+                let group = bind(&texture, &skin_sampler, &glow);
+                skin_glows.push(glow);
+                group
             })
             .collect();
         // REND-4.13: each player skin starts white, until its slot's colours set it.
@@ -983,7 +992,7 @@ impl MapRenderer {
                         alpha.upload(device, queue),
                         &sky_sampler,
                     ),
-                    // REND-13.4: a texture's glow is its second binding, black when it has
+                    // REND-13.24: a texture's glow is its second binding, black when it has
                     // none, filtered and mipmapped as the texture is.
                     (None, drawn) => {
                         let (image, glow) = drawn.unwrap_or((image, None));
@@ -1014,6 +1023,7 @@ impl MapRenderer {
             skins,
             light_scale: surfaces.overbright.light_scale(),
             skin_binding: (texture_layout.clone(), skin_sampler, black),
+            skin_glows,
             player_keys: [None; PLAYER_SKINS],
             alias: Grown::new("qs-render alias vertices", ALIAS_VERTEX_BYTES),
             alias_draws: Vec::new(),
@@ -1077,6 +1087,12 @@ impl MapRenderer {
         }
         *held = Some(skin.key);
         let (layout, sampler, black) = &self.skin_binding;
+        // REND-13.23: the model skin's glow added over the translated skin.
+        let glow = skin
+            .key
+            .glow
+            .and_then(|n| self.skin_glows.get(n))
+            .unwrap_or(black);
         let at = self
             .skins
             .len()
@@ -1101,7 +1117,7 @@ impl MapRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(black),
+                    resource: wgpu::BindingResource::TextureView(glow),
                 },
             ],
         });
@@ -2594,6 +2610,7 @@ mod tests {
                 skin: 0,
                 colors,
                 upload: None,
+                glow: None,
             },
             image: image.clone(),
             levels: super::SkinLevels::Mipmapped,
@@ -2613,6 +2630,11 @@ mod tests {
             renderer.player_keys[3].and_then(|k| k.upload),
             Some(TextureUpload::new(7))
         );
+        // REND-13.23: another skin's glow is bound again.
+        let mut glowing = skin(3, 0x50);
+        glowing.key.glow = Some(0);
+        renderer.set_player_skin(&state.device, &state.queue, &glowing);
+        assert_eq!(renderer.player_keys[3].and_then(|k| k.glow), Some(0));
     }
 
     /// The colour of each quadrant of the test skybox's `dn` face, left to right, top to
@@ -3184,9 +3206,9 @@ mod tests {
 
     // spec REND-1.7: the surface is its texture's colour times the lightmap's light, in a
     // shader every backend accepts
-    // spec REND-6.2: each channel by the lightmap's own channel
+    // spec REND-6.4: each channel by the lightmap's own channel
     // spec REND-13.19: the light is multiplied by the look's scale, 2 with overbright
-    // spec REND-13.4: the glow is added over the lit texture, then the sum clamped
+    // spec REND-13.24: the glow is added over the lit texture, then the sum clamped
     #[test]
     fn the_shader_validates_and_darkens_the_texture_by_the_light() {
         let module = wgsl::parse_str(SHADER).unwrap();
@@ -3200,7 +3222,7 @@ mod tests {
     }
 
     // spec REND-4.8: an alias model's skin is multiplied by its vertex's shade
-    // spec REND-13.4: and its glow added over it
+    // spec REND-13.24: and its glow added over it
     #[test]
     fn the_shader_modulates_a_skin_by_its_shade() {
         let module = wgsl::parse_str(SHADER).unwrap();

@@ -22,6 +22,8 @@ qs-wad = { workspace = true }
 # Waits for wgpu's adapter and device when drawing with no window (Offscreen), as egui_kittest
 # does.
 pollster = { workspace = true }
+# QuakeSpasm's developer warnings (REND-2.8).
+tracing = { workspace = true }
 
 [dev-dependencies]
 # A headless wgpu device for the GPU tests.

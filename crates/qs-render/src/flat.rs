@@ -86,7 +86,7 @@ impl MapMesh {
             models: vec![Placement::WORLD],
             look,
             surfaces: look.surfaces(),
-            lit: None,
+            lightdata: Vec::new(),
             textures,
         };
         let mut bounds: Option<([f32; 3], [f32; 3])> = None;

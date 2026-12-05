@@ -11,7 +11,7 @@
 //! (REND-4.10), which also says how dark a place of a map is before the game draws it, and
 //! QuakeSpasm's coloured one (REND-13.20).
 
-use qs_bsp::{Bsp, Lit, SURF_DRAWTILED};
+use qs_bsp::{Bsp, SURF_DRAWTILED};
 
 /// What a light style's samples are multiplied by, `d_lightstylevalue` as an `unsigned`
 /// (REND-5.4): 256 is the light as the map was lit.
@@ -177,24 +177,19 @@ impl LightColor {
         truncate((r + g + b) * THIRD)
     }
 
-    /// QuakeSpasm's `R_LightPoint`: 255 in each channel in a map with no lighting lump, else
+    /// QuakeSpasm's `R_LightPoint`: 255 in each channel in a map with no light data, else
     /// the light of the first lit world surface below `point` within 8192 units, read between
-    /// its four nearest samples, from `lit` when the map has a `.lit`, each style's scaled as
-    /// `styles` says (REND-13.20).
+    /// its four nearest samples from `lightdata`, the world's [`Bsp::light_data`], each
+    /// style's scaled as `styles` says (REND-13.20).
     #[must_use]
-    pub fn at(
-        bsp: &Bsp<'_>,
-        lit: Option<Lit<'_>>,
-        styles: StyleScale<'_>,
-        point: [f32; 3],
-    ) -> Self {
-        if bsp.lighting.is_empty() {
+    pub fn at(bsp: &Bsp<'_>, lightdata: &[u8], styles: StyleScale<'_>, point: [f32; 3]) -> Self {
+        if lightdata.is_empty() {
             return Self::new([f32::from(u8::MAX); CHANNELS]);
         }
         let [x, y, z] = point;
         let mut trace = ColorTrace {
             bsp,
-            lit,
+            lightdata,
             styles,
             origin: point,
             maxdist: COLOR_DEPTH,
@@ -210,17 +205,17 @@ impl LightColor {
     /// "`lpos[2] += e->model->maxs[2] * 0.5f`" (REND-13.21).
     #[must_use]
     pub fn for_model(
-        (bsp, lit): (&Bsp<'_>, Option<Lit<'_>>),
+        (bsp, lightdata): (&Bsp<'_>, &[u8]),
         styles: StyleScale<'_>,
         origin: [f32; 3],
         top: f32,
     ) -> Self {
-        let color = Self::at(bsp, lit, styles, origin);
+        let color = Self::at(bsp, lightdata, styles, origin);
         if color.level() != 0 {
             return color;
         }
         let [x, y, z] = origin;
-        Self::at(bsp, lit, styles, [x, y, z + top * RETRY_HEIGHT])
+        Self::at(bsp, lightdata, styles, [x, y, z + top * RETRY_HEIGHT])
     }
 }
 
@@ -228,7 +223,7 @@ impl LightColor {
 /// start, `rayorg`, the shared `*maxdist` and the `color` it adds to.
 struct ColorTrace<'b, 's> {
     bsp: &'b Bsp<'b>,
-    lit: Option<Lit<'b>>,
+    lightdata: &'b [u8],
     styles: StyleScale<'s>,
     origin: [f32; 3],
     maxdist: f32,
@@ -298,7 +293,7 @@ impl ColorTrace<'_, '_> {
             let ([ex, ey, ez], [ox, oy, oz]) = (end, self.origin);
             let [x, y, z] = [ex - ox, ey - oy, ez - oz];
             let mut dist = sfront / (sfront - sback) * (x * x + y * y + z * z).sqrt();
-            if face.lightofs < 0 {
+            if self.bsp.version.lightdata_start(face.lightofs).is_none() {
                 // A lit face with no samples: the search goes on, but no further than 8 past it.
                 dist += NEARBY;
                 // `q_min (*maxdist, dist)`: `((a) < (b) ? (a) : (b))`.
@@ -353,34 +348,18 @@ impl ColorTrace<'_, '_> {
         }
     }
 
-    /// The colour of sample `index` from the face's first: the `.lit`'s triple, "`lightdata +
-    /// (lofs * 3)`", or grey from a one-byte sample, as QuakeSpasm's `Mod_LoadLighting`
-    /// spreads it over three; 0 past the samples, where QuakeSpasm reads whatever follows.
+    /// The colour of sample `index` from the face's first, "`lightdata + (lofs * 3)`" (or the
+    /// version's start, BSP-22.3, BSP-25.6) and three bytes a sample on; 0 past the samples,
+    /// where QuakeSpasm reads whatever follows.
     fn sample(&self, face: &qs_bsp::Face, index: i32) -> [u8; CHANNELS] {
-        if let Some(lit) = self.lit {
-            return usize::try_from(face.lightofs)
-                .ok()
-                .zip(usize::try_from(index).ok())
-                .and_then(|(start, index)| lit.sample(start.checked_add(index)?))
-                .unwrap_or([0; CHANNELS]);
-        }
-        let bytes = self.bsp.version.sample_bytes();
-        let byte = |offset: usize| {
-            usize::try_from(face.lightofs)
-                .ok()
-                .zip(usize::try_from(index).ok())
-                .and_then(|(start, index)| {
-                    start.checked_add(index.checked_mul(bytes)?.checked_add(offset)?)
-                })
-                .and_then(|at| self.bsp.lighting.get(at))
-                .copied()
-                .unwrap_or(0)
-        };
-        if bytes == 1 {
-            [byte(0); CHANNELS]
-        } else {
-            [byte(0), byte(1), byte(2)]
-        }
+        self.bsp
+            .version
+            .lightdata_start(face.lightofs)
+            .zip(usize::try_from(index).ok())
+            .and_then(|(start, index)| start.checked_add(index.checked_mul(CHANNELS)?))
+            .and_then(|at| self.lightdata.get(at..at.checked_add(CHANNELS)?))
+            .and_then(|triple| <[u8; CHANNELS]>::try_from(triple).ok())
+            .unwrap_or([0; CHANNELS])
     }
 }
 

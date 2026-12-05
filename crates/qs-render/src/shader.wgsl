@@ -137,7 +137,7 @@ fn fogged(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(1) @binding(0) var surface: texture_2d<f32>;
 @group(1) @binding(1) var surface_sampler: sampler;
 // The sky's alpha layer; for any other surface or skin, its glow, black when it has none
-// (REND-13.4).
+// (REND-13.24).
 @group(1) @binding(2) var second: texture_2d<f32>;
 // The model's matrix: where a brush entity stands now (REND-1.9); the world's moves nothing.
 // Then its depth bias in `depth.x`: Ironwail's `gl_Position.z += ZBIAS` for a brush entity
@@ -196,7 +196,7 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
     }
     let colour = textureSample(surface, surface_sampler, input.texture);
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
-    // REND-13.4: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
+    // REND-13.24: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * light + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     // REND-14.2: a brush entity's alpha, blended in the alpha pass; 1 for any other model.
@@ -332,7 +332,7 @@ fn alias_fragment(input: AliasOut) -> @location(0) vec4<f32> {
         discard;
     }
     let colour = textureSample(surface, surface_sampler, input.texture);
-    // REND-13.4: a skin's glow, black for one with none.
+    // REND-13.24: a skin's glow, black for one with none.
     let glow = textureSample(second, surface_sampler, input.texture).rgb;
     let lit = clamp(colour.rgb * input.shade + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     // REND-14.2: "glColor4f(1,1,1,entalpha)", blended in the alpha pass.

@@ -239,7 +239,7 @@ fn the_player_is_put_where_its_box_fits() {
     assert!(at([f64::NAN, 0.0, 80.0]).is_err());
 }
 
-// spec REND-6.1, LIGHT-6.5: a map lit in full mode with a coloured light writes a .lit the
+// spec REND-6.3, LIGHT-6.5: a map lit in full mode with a coloured light writes a .lit the
 // preview host's loader reads for the lit BSP, and the map's lightmaps are drawn in its colour
 #[test]
 fn a_coloured_light_lights_the_preview_in_colour() {
@@ -264,12 +264,9 @@ fn a_coloured_light_lights_the_preview_in_colour() {
     let colours: Vec<u8> = (0..=255_u8).flat_map(|i| [i, i, i]).collect();
     let palette = qs_render::Palette::read(&colours).unwrap();
     let mut builder = qs_render::MeshBuilder::new(&palette, qs_render::Look::GlQuake);
-    let extras = qs_render::Extras {
-        lit: Some(&colour),
-        ..qs_render::Extras::default()
-    };
+    let extras = qs_render::Extras { lit: Some(&colour) };
     builder
-        .add_with(&bsp, &extras, &[qs_render::Placement::WORLD])
+        .add_with(&bsp, extras, &[qs_render::Placement::WORLD])
         .unwrap();
     let lightmap = builder.finish().lightmap.rgba;
     // The atlas's first texel is its white one; the faces' lightmaps start after it.

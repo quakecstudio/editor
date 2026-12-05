@@ -668,6 +668,59 @@ fn players_wear_their_slots_translated_skins() {
     assert_eq!(changed.player_skins[0].image.rgba[4], palette().rgba(80)[0]);
 }
 
+// spec REND-13.23: a translated skin adds the glow of the model's skin drawn, when it has
+// one; a QuakeWorld texture adds none
+#[test]
+fn a_translated_skin_keeps_the_skins_glow() {
+    let mut play = play();
+    let glowing = |texel| {
+        mdl(&MdlSpec {
+            skins: vec![SkinSpec::Single(
+                [16; 15]
+                    .into_iter()
+                    .chain(core::iter::once(texel))
+                    .collect(),
+            )],
+            ..MdlSpec::default()
+        })
+    };
+    let (bright, plain) = (glowing(230), glowing(16));
+    play.load_models(
+        &[
+            String::new(),
+            "progs/player.mdl".to_owned(),
+            "progs/plain.mdl".to_owned(),
+        ],
+        &|name| match name {
+            "progs/player.mdl" => Some(bright.clone()),
+            "progs/plain.mdl" => Some(plain.clone()),
+            _ => None,
+        },
+        &|name| name.ends_with(".mdl").then_some(0),
+    )
+    .unwrap();
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::QuakeSpasm).unwrap();
+    let entity = |entity, model| SceneEntity {
+        entity: EntitySlot::new(entity),
+        model: ModelIndex::new(model),
+        colormap: i32::try_from(entity).unwrap(),
+        ..SceneEntity::default()
+    };
+    let scene = Scene {
+        maxclients: 2,
+        colors: vec![0x40, 0x40],
+        entities: vec![entity(1, 1), entity(2, 2)],
+        ..Scene::default()
+    };
+    let frame = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    let splits: Vec<bool> = play.skin_splits.iter().map(Option::is_some).collect();
+    assert_eq!(splits, [true, false]);
+    let glows: Vec<Option<usize>> = frame.player_skins.iter().map(|s| s.key.glow).collect();
+    assert_eq!(glows, [Some(0), None]);
+}
+
 // spec QW-25.7: a QuakeWorld player's entity wears its colormap's slot's texture, made again
 // only for a new upload, and as one level
 // spec REND-4.14: under `gl_nocolors` no player wears colours

@@ -14,7 +14,7 @@ use proptest::prelude::*;
 use qs_bytes::crc::crc_block;
 
 use super::fixtures::{BspSpec, FaceSpec, TextureSpec, from_xxd, leaf, square, texture};
-use super::lit::{companion_name, grey};
+use super::lit::companion_name;
 use super::*;
 
 const BASE_XXD: &str = include_str!("../../../docs/spec/vectors/bsp/base.txt");
@@ -314,6 +314,7 @@ fn load_order() {
             pixel: 7,
             trailer: &[],
             external: false,
+            shift: 0,
         })]),
         ..BspSpec::default()
     };
@@ -545,6 +546,7 @@ fn not_aligned() {
             pixel: 7,
             trailer: &[],
             external: false,
+            shift: 0,
         })]),
         ..BspSpec::default()
     };
@@ -557,6 +559,7 @@ fn not_aligned() {
             pixel: 7,
             trailer: &[],
             external: false,
+            shift: 0,
         })]),
         ..BspSpec::default()
     };
@@ -1579,7 +1582,7 @@ fn lit() {
         (BSP_LIT_MAGIC, BSP_LIT_VERSION, BSP_LIT_HEADER_SIZE),
         (*b"QLIT", 1, 8)
     );
-    assert_eq!(grey(&[0, 9]), [[0; 3], [9; 3]]);
+    assert_eq!(BspVersion::Bsp29.lightdata(&[0, 9]), [0, 0, 0, 9, 9, 9]);
     assert_eq!(companion_name("maps/e1m1.bsp", ".lit"), "maps/e1m1.lit");
 }
 
@@ -1606,13 +1609,21 @@ fn lit_vector(magic: [u8; 4], version: i32, extra: u8) -> Vec<u8> {
     file
 }
 
+/// The light a BSP29 map whose lighting is [`LIT_VECTOR_LIGHTING`] has with `choice`.
+fn lit_light(choice: &LitChoice<'_>) -> Vec<u8> {
+    choice.lit().map_or_else(
+        || BspVersion::Bsp29.lightdata(&LIT_VECTOR_LIGHTING),
+        |lit| lit.rgb.to_vec(),
+    )
+}
+
 /// The second and third game directories' path ids, 2 and 4.
 const SECOND: PathId = PathId::FIRST.next();
 const THIRD: PathId = SECOND.next();
 
 /// What `mod_load_lighting` prints for a vector with the `.lit` from path id `path_id`, for a
 /// map in path id 2: the `Con_Printf` line, else the `Con_DPrintf` line, with the light.
-fn lit_result(file: &[u8], path_id: PathId) -> (Option<String>, Vec<[u8; 3]>) {
+fn lit_result(file: &[u8], path_id: PathId) -> (Option<String>, Vec<u8>) {
     let found = FoundLit {
         bytes: file,
         path_id,
@@ -1621,7 +1632,7 @@ fn lit_result(file: &[u8], path_id: PathId) -> (Option<String>, Vec<[u8; 3]>) {
     let printed = choice
         .message("maps/a.lit")
         .or_else(|| choice.developer_message("maps/a.lit"));
-    (printed, choice.rgb(&LIT_VECTOR_LIGHTING))
+    (printed, lit_light(&choice))
 }
 
 // spec BSP-18.7, BSP-18.8: the .lit vectors, as QuakeSpasm's `Mod_LoadLighting` printed them:
@@ -1630,11 +1641,11 @@ fn lit_result(file: &[u8], path_id: PathId) -> (Option<String>, Vec<[u8; 3]>) {
 #[test]
 fn lit_vectors() {
     let used = lit_vector(BSP_LIT_MAGIC, 1, 0);
-    let samples: Vec<[u8; 3]> = vec![[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]];
-    let grey_light = grey(&LIT_VECTOR_LIGHTING);
+    let samples: Vec<u8> = (1..=12).collect();
+    let grey_light = BspVersion::Bsp29.lightdata(&LIT_VECTOR_LIGHTING);
     assert_eq!(
         grey_light,
-        [[0x00; 3], [0x40; 3], [0x80; 3], [0xff; 3]],
+        [[0x00; 3], [0x40; 3], [0x80; 3], [0xff; 3]].concat(),
         "the harness printed 00 00 00 40 40 40 80 80 80 ff ff ff"
     );
     assert_eq!(
@@ -1731,7 +1742,10 @@ fn lit_not_read_by_id_loaders() {
         };
         let choice = mod_load_lighting(loader, SECOND, 4, Some(found));
         assert_eq!(choice, LitChoice::NotRead);
-        assert_eq!(choice.rgb(&LIT_VECTOR_LIGHTING), grey(&LIT_VECTOR_LIGHTING));
+        assert_eq!(
+            lit_light(&choice),
+            BspVersion::Bsp29.lightdata(&LIT_VECTOR_LIGHTING)
+        );
         assert_eq!(choice.message("m"), None);
     }
 }

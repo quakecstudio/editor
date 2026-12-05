@@ -14,7 +14,6 @@
 use proptest::prelude::*;
 
 use super::fixtures::{BspSpec, NodeSpec, TextureSpec, leaf, square, texture};
-use super::lit::grey;
 use super::tests::{ContentsLeaf, contents_leaf};
 use super::*;
 
@@ -48,6 +47,7 @@ fn sized_texture(width: u32, height: u32) -> BspSpec {
             pixel: 7,
             trailer: &[],
             external: false,
+            shift: 0,
         })]),
         ..BspSpec::default()
     }
@@ -159,7 +159,7 @@ fn vector(name: &str) -> BspSpec {
         .1
 }
 
-// spec BSP-20.21: the default loader is the FitzQuake lineage's; the base loads with it to the
+// spec BSP-20.23: the default loader is the FitzQuake lineage's; the base loads with it to the
 // same faces, leaves, nodes, hulls and models as with GLQuake's.
 #[test]
 fn default_is_fitzquake() {
@@ -270,6 +270,7 @@ fn sky_any_case() {
                 pixel: 7,
                 trailer: &[],
                 external: false,
+                shift: 0,
             })]),
             ..BspSpec::default()
         };
@@ -623,7 +624,7 @@ fn otherwise_as_glquake() {
 #[test]
 fn lit_with_default_loader() {
     let bsp = fitz(&BspSpec::default()).unwrap();
-    assert_eq!(grey(bsp.lighting).len(), 25);
+    assert_eq!(bsp.light_data(None).len(), 75);
 }
 
 // spec BSP-20.19: as in id's loaders, a node naming a leaf of contents 0 or more fails
@@ -684,7 +685,7 @@ fn bsp2_with_default_loader() {
 }
 
 proptest! {
-    // spec BSP-1.6, BSP-20.21: any bytes, and the base with bytes changed, load or fail with
+    // spec BSP-1.6, BSP-20.23: any bytes, and the base with bytes changed, load or fail with
     // an error under the default loader, never a panic.
     #[test]
     fn arbitrary_bytes_default(bytes in proptest::collection::vec(any::<u8>(), 0..2048)) {

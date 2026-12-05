@@ -113,13 +113,6 @@ impl<'a> Lit<'a> {
     }
 }
 
-/// The colour of each lighting byte when there is no usable `.lit`: a grey triple of its
-/// value (BSP-18.5).
-#[must_use]
-pub fn grey(lighting: &[u8]) -> Vec<[u8; 3]> {
-    lighting.iter().map(|&value| [value; 3]).collect()
-}
-
 /// The name of a file beside a BSP: its name without its extension, then `extension`, as
 /// QuakeSpasm builds the `.lit` and `.ent` names with `COM_StripExtension`: the last `.`
 /// after the last `/` or `\` and not at the start ends the stem (BSP-18, BSP-19.1).
@@ -193,15 +186,12 @@ pub enum LitChoice<'a> {
 }
 
 impl LitChoice<'_> {
-    /// The colour of each lighting byte: the `.lit`'s samples when it is used, else the grey
-    /// triples of the lighting lump (BSP-18.5, BSP-18.8).
+    /// The `.lit` used, if one is (BSP-18.8).
     #[must_use]
-    pub fn rgb(&self, lighting: &[u8]) -> Vec<[u8; 3]> {
+    pub const fn lit(&self) -> Option<&Lit<'_>> {
         match self {
-            Self::Used(lit) => lit.rgb.as_chunks::<3>().0.to_vec(),
-            Self::NotRead | Self::Missing | Self::LowerPriority | Self::Ignored(_) => {
-                grey(lighting)
-            }
+            Self::Used(lit) => Some(lit),
+            Self::NotRead | Self::Missing | Self::LowerPriority | Self::Ignored(_) => None,
         }
     }
 

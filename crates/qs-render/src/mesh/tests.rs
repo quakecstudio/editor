@@ -78,6 +78,8 @@ pub(crate) fn bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
         sky: false,
         palette: None,
         animation: None,
+        shift: 0,
+        levels: qs_bsp::MipLevels::Four,
     };
     Bsp {
         version: BspVersion::Bsp29,
@@ -548,6 +550,60 @@ fn a_sky_is_a_solid_and_an_alpha_layer() {
     assert!(mesh.skies[0].is_none());
 }
 
+// spec REND-2.8: a Quake 64 sky's alpha layer is its upper half at alpha 128 and its solid layer
+// the lower half, each width by half the height; one narrower than 1 or shorter than 2 has none
+#[test]
+fn a_quake64_sky_is_cut_top_and_bottom() {
+    let spec = MapSpec {
+        flags: SURF_DRAWSKY,
+        ..MapSpec::default()
+    };
+    let lighting = samples(&[10]);
+    let sky = |(width, height): (u32, u32)| {
+        let mut map = bsp(&spec, &lighting);
+        map.version = BspVersion::Quake64;
+        let half = width * (height >> 1);
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|i| if i < half { 4 } else { 2 })
+            .collect();
+        if let Some(Some(texture)) = map.textures.first_mut() {
+            texture.width = width;
+            texture.height = height;
+            texture.offsets = [0; 4];
+            texture.levels = qs_bsp::MipLevels::First;
+            texture.pixels = Box::leak(pixels.into_boxed_slice());
+        }
+        MapMesh::build(&map, &palette(), Look::QuakeSpasm)
+            .unwrap()
+            .skies[0]
+            .clone()
+    };
+    let [solid, alpha] = sky((32, 64)).unwrap();
+    assert_eq!((solid.width, solid.height), (32, 32));
+    assert_eq!((alpha.width, alpha.height), (32, 32));
+    assert!(
+        solid
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [2, 4, 6, 255])
+    );
+    assert!(
+        alpha
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [4, 8, 12, 128])
+    );
+    // Another size is still cut, at half its height.
+    let [solid, _] = sky((16, 9)).unwrap();
+    assert_eq!((solid.width, solid.height), (16, 4));
+    assert!(sky((16, 1)).is_none());
+    assert!(sky((0, 64)).is_none());
+}
+
 // spec REND-3.1: each palette byte becomes pow((c+1)/256, gamma)*255 + 0.5, kept within 0 to 255
 #[test]
 fn the_palette_is_corrected_by_gamma() {
@@ -894,7 +950,7 @@ fn fullbright_bsp<'a>(spec: &MapSpec, lighting: &'a [u8]) -> Bsp<'a> {
     bsp
 }
 
-// spec REND-13.4: in QuakeSpasm's look a texture with an index of 224 or above is split: its
+// spec REND-13.24: in QuakeSpasm's look a texture with an index of 224 or above is split: its
 // own texels black there, its glow those texels' colours and black elsewhere
 #[test]
 fn fullbright_texels_glow_in_quakespasm_s_look() {
@@ -919,7 +975,7 @@ fn fullbright_texels_glow_in_quakespasm_s_look() {
     assert_eq!((glow.width, glow.height), (16, 16));
 }
 
-// spec REND-13.4: GLQuake's look, a texture with no fullbright index and a liquid have no
+// spec REND-13.24: GLQuake's look, a texture with no fullbright index and a liquid have no
 // glow, and their texels are the palette's
 // spec REND-13.15: gl_fullbrights 0 draws the texture whole, its fullbright texels lit
 #[test]
@@ -1032,8 +1088,49 @@ fn lit_file(lighting: &[u8]) -> Vec<u8> {
     file
 }
 
-// spec REND-6.1: with a .lit file a face's samples are its triples at lightofs * 3
-// spec REND-6.2: each channel sums as a grey texel does, shifted and capped at 255
+// spec REND-6.3: a Half-Life BSP's samples are its lump's triples and a Quake 64 BSP's its
+// unpacked 16-bit samples, from the halved lightofs
+// spec REND-6.4: each is drawn as coloured light is, not grey
+#[test]
+fn half_life_and_quake64_light_is_coloured() {
+    let palette = palette();
+    let texel = |map: &Bsp<'_>| {
+        let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
+        builder.add(map, &[Placement::WORLD]).unwrap();
+        let mesh = builder.finish();
+        <[u8; 4]>::try_from(&mesh.lightmap.rgba[4..8]).unwrap()
+    };
+    let valve: Vec<u8> = samples(&[10]).iter().flat_map(|_| [10, 20, 30]).collect();
+    let mut map = bsp(&MapSpec::default(), &valve);
+    map.version = BspVersion::Valve;
+    // 10, 20, 30 at 256 >> 7.
+    assert_eq!(texel(&map), [20, 40, 60, 255]);
+    // Red 0x10 is the first byte's top 5 bits, green 0x20 its low bit 1 shifted up 5, and blue
+    // 0x30 the second byte's 0x0c shifted up 2.
+    let quake64: Vec<u8> = samples(&[0]).iter().flat_map(|_| [0x11, 0x0c]).collect();
+    let mut map = bsp(&MapSpec::default(), &quake64);
+    map.version = BspVersion::Quake64;
+    assert_eq!(texel(&map), [0x20, 0x40, 0x60, 255]);
+}
+
+// spec REND-1.17: a Quake 64 texture's shift divides the texture coordinates by twice it
+#[test]
+fn a_quake64_shift_scales_the_texture() {
+    let lighting = samples(&[64]);
+    let plain = build(&MapSpec::default(), &lighting);
+    let mut map = bsp(&MapSpec::default(), &lighting);
+    if let Some(Some(texture)) = map.textures.first_mut() {
+        texture.shift = 2;
+    }
+    let shifted = MapMesh::build(&map, &palette(), Look::GlQuake).unwrap();
+    for (plain, shifted) in plain.vertices.iter().zip(&shifted.vertices) {
+        assert_eq!(shifted.texture, plain.texture.map(|c| c / 4.0));
+        assert_eq!(shifted.light, plain.light);
+    }
+}
+
+// spec REND-6.3: with a .lit file a face's samples are its triples at lightofs * 3
+// spec REND-6.4: each channel sums as a grey texel does, shifted and capped at 255
 #[test]
 fn a_lit_file_lights_each_channel() {
     let lighting = samples(&[50]);
@@ -1042,46 +1139,66 @@ fn a_lit_file_lights_each_channel() {
     let map = bsp(&MapSpec::default(), &lighting);
     let palette = palette();
     let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
-    let extras = Extras {
-        lit: Some(&lit),
-        ..Extras::default()
-    };
-    builder
-        .add_with(&map, &extras, &[Placement::WORLD])
-        .unwrap();
+    let extras = Extras { lit: Some(&lit) };
+    builder.add_with(&map, extras, &[Placement::WORLD]).unwrap();
     let mesh = builder.finish();
     // 50, 100, 150 at 256 >> 7: 100, 200, 300 capped to 255.
     assert_eq!(&mesh.lightmap.rgba[4..8], [100, 200, 255, 255]);
     assert_eq!(texel_for(&mesh, &style(0, b"a")), [0, 0, 0, 255]);
-    // REND-6.2: an unsigned sum shifts as unsigned, so a letter before a is bright, not
+    // REND-6.4: an unsigned sum shifts as unsigned, so a letter before a is bright, not
     // its low byte.
     assert_eq!(texel_for(&mesh, &style(0, b"0"))[0], 255);
 }
 
-// MAP-24: a texture with a palette of its own is read through it, the others through the
-// mesh's
+/// The test map with its texture named `name`, its pixels index 7 and 230 in turn, carrying a
+/// palette of its own: a 256-colour count, then colour `i` as `255 - i, 0, i`.
+fn own_palette_map<'a>(lighting: &'a [u8], name: &[u8]) -> (Bsp<'a>, Palette) {
+    let mut map = bsp(&MapSpec::default(), lighting);
+    let own: Vec<u8> = (0..=255_u8).flat_map(|i| [255 - i, 0, i]).collect();
+    let mut bytes = 256_u16.to_le_bytes().to_vec();
+    bytes.extend(&own);
+    if let Some(Some(texture)) = map.textures.first_mut() {
+        texture.name = name.to_vec();
+        texture.palette = Some(Box::leak(bytes.into_boxed_slice()));
+        let pixels: Vec<u8> = (0..256).map(|i| if i % 2 == 0 { 7 } else { 230 }).collect();
+        texture.pixels = Box::leak(pixels.into_boxed_slice());
+    }
+    (map, Palette::read(&own).unwrap())
+}
+
+// spec REND-13.22: a texture with a palette of its own is read through it, the others through
+// the mesh's; it glows only when its name starts `~` or `+` and a frame then `~`
 #[test]
 fn a_texture_may_carry_its_own_palette() {
     let lighting = samples(&[50]);
-    let map = bsp(&MapSpec::default(), &lighting);
     let shared = palette();
-    let own_bytes: Vec<u8> = (0..=255_u8).flat_map(|i| [255 - i, 0, i]).collect();
-    let own = Palette::read(&own_bytes).unwrap();
-    let mut builder = MeshBuilder::new(&shared, Look::GlQuake);
-    let palettes = [Some(own.clone())];
-    let extras = Extras {
-        palettes: &palettes,
-        ..Extras::default()
-    };
-    builder
-        .add_with(&map, &extras, &[Placement::WORLD])
-        .unwrap();
-    builder.add(&map, &[Placement::WORLD]).unwrap();
-    let mesh = builder.finish();
-    // The texture's pixels are all index 7.
-    assert_eq!(&mesh.textures[0].rgba[..4], own.rgba(7).as_slice());
-    assert_eq!(&mesh.textures[2].rgba[..4], shared.rgba(7).as_slice());
-    assert_ne!(own.rgba(7), shared.rgba(7));
+    for (name, glows) in [
+        (&b"wall"[..], false),
+        (b"~light", true),
+        (b"+0~light", true),
+        (b"+0light", false),
+        (b"l~ight", false),
+    ] {
+        let (map, own) = own_palette_map(&lighting, name);
+        let mut builder = MeshBuilder::new(&shared, Look::QuakeSpasm);
+        builder.add(&map, &[Placement::WORLD]).unwrap();
+        builder
+            .add(&bsp(&MapSpec::default(), &lighting), &[Placement::WORLD])
+            .unwrap();
+        let mesh = builder.finish();
+        assert_eq!(
+            &mesh.textures[0].rgba[..8],
+            [own.rgba(7), own.rgba(230)].concat()
+        );
+        assert_eq!(&mesh.textures[2].rgba[..4], shared.rgba(7).as_slice());
+        assert_ne!(own.rgba(7), shared.rgba(7));
+        let split = mesh.splits[0].as_ref();
+        assert_eq!(split.is_some(), glows, "{}", String::from_utf8_lossy(name));
+        if let Some([lit, glow]) = split {
+            assert_eq!(&lit.rgba[..8], [own.rgba(7), [0, 0, 0, 255]].concat());
+            assert_eq!(&glow.rgba[..8], [[0, 0, 0, 255], own.rgba(230)].concat());
+        }
+    }
 }
 
 fn light(origin: [f32; 3], radius: f32, minlight: f32) -> DynamicLight {

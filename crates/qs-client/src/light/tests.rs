@@ -319,7 +319,7 @@ fn the_light_point_reads_the_styles() {
 
 /// QuakeSpasm's light point's colour at `point`.
 fn color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
-    LightColor::at(map, None, UNSET, point).rgb()
+    LightColor::at(map, &map.light_data(None), UNSET, point).rgb()
 }
 
 // spec REND-13.20: a map with no light data is 255 in each channel; otherwise the line goes
@@ -327,7 +327,7 @@ fn color(map: &Bsp<'_>, point: [f32; 3]) -> [f32; 3] {
 #[test]
 fn the_color_looks_8192_down() {
     let lighting = samples(&[64]);
-    let unlit = LightColor::at(&bsp(&MapSpec::default(), &[]), None, UNSET, [8.0, 8.0, 1.0]);
+    let unlit = LightColor::at(&bsp(&MapSpec::default(), &[]), &[], UNSET, [8.0, 8.0, 1.0]);
     assert_eq!((unlit.rgb(), unlit.level()), ([255.0; 3], 255));
     let map = bsp(&MapSpec::default(), &lighting);
     assert_eq!(color(&map, [8.0, 8.0, 3000.0]), [64.0; 3]);
@@ -374,7 +374,7 @@ fn the_color_scales_each_style() {
     let map = bsp(&spec, &lighting);
     let half = |style: u8| if style == 1 { 128 } else { UNSET_STYLE_SCALE };
     // 10 + int(10 + 21 * 0.5) = 20: the int keeps no half.
-    let lit = LightColor::at(&map, None, &half, [8.0, 8.0, 1.0]);
+    let lit = LightColor::at(&map, &map.light_data(None), &half, [8.0, 8.0, 1.0]);
     assert_eq!(lit.rgb(), [20.0; 3]);
     assert_eq!(lit.level(), 20);
     assert_eq!(LightColor::new([1.0, 1.0, 0.5]).level(), 0);
@@ -415,8 +415,9 @@ fn a_face_with_no_samples_bounds_the_search() {
 fn a_black_model_looks_again_from_above() {
     let lighting = samples(&[64]);
     let map = bsp(&MapSpec::default(), &lighting);
+    let light = map.light_data(None);
     let at =
-        |z: f32, top: f32| LightColor::for_model((&map, None), UNSET, [8.0, 8.0, z], top).rgb();
+        |z: f32, top: f32| LightColor::for_model((&map, &light), UNSET, [8.0, 8.0, z], top).rgb();
     assert_eq!(at(1.0, 40.0), [64.0; 3]);
     // Below the face: black, then from 20 above, z = 10, lit.
     assert_eq!(at(-10.0, 40.0), [64.0; 3]);
@@ -433,16 +434,16 @@ fn the_color_reads_the_lit_file() {
         .into_iter()
         .flat_map(|v| [v, v >> 1, 7])
         .collect();
-    let lit = Lit { rgb: &rgb };
-    let at = |point| LightColor::at(&map, Some(lit), UNSET, point).rgb();
+    let light = map.light_data(Some(&Lit { rgb: &rgb }));
+    let at = |point| LightColor::at(&map, &light, UNSET, point).rgb();
     assert_eq!(at([32.0, 16.0, 10.0]), [70.0, 35.0, 7.0]);
     // Between samples 70, 80, 120 and 130 as the_color_blends_the_four_nearest_samples, the
     // greens 35, 40, 60, 65: ((40-35)*8 >> 4) + 35 = 37, ((65-60)*8 >> 4) + 60 = 62,
     // ((62-37)*4 >> 4) + 37 = 43.
     assert_eq!(at([40.0, 20.0, 10.0]), [87.0, 43.0, 7.0]);
-    let short = Lit { rgb: &rgb[..3] };
+    let short = map.light_data(Some(&Lit { rgb: &rgb[..3] }));
     assert_eq!(
-        LightColor::at(&map, Some(short), UNSET, [32.0, 16.0, 10.0]).rgb(),
+        LightColor::at(&map, &short, UNSET, [32.0, 16.0, 10.0]).rgb(),
         [0.0; 3],
         "past the samples is 0"
     );

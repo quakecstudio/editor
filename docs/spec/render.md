@@ -136,6 +136,12 @@ texture darkened by the lightmap. The map view and the preview host draw the wor
   path's amount, so of such a pair the world's face is seen. It has no alpha-tested brush
   faces, so no face is a decal, and no `map_checks`. GLQuake's drawing, REND-1.11's, is the
   setting `gl_zfix 0` (CON-7.6), read each frame. The world is never moved.
+- **REND-1.17** A Quake 64 texture's `shift` (BSP-25.2) scales the texture coordinates of
+  each face QuakeSpasm's `BuildSurfaceDisplayList` builds, every face not drawn tiled:
+  "`// Q64 RERELEASE texture shift`" `if (fa->texinfo->texture->shift > 0)`, each
+  coordinate "`/= ( 2 * fa->texinfo->texture->shift)`" (`Quake/r_brush.c`,
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`). A shift of 0, every other
+  version's, changes nothing.
 
 ## REND-2 Moving textures
 
@@ -226,6 +232,15 @@ turbulent surfaces ripple, and the sky's two layers scroll.
   made. id's qbsp gives every `*`
   texture `TEX_SPECIAL`, so id's maps have no lit water; and GLQuake's loader draws every liquid
   tiled (BSP-9.5), so a map read with it has none either.
+- **REND-2.8** QuakeSpasm loads a Quake 64 BSP's (BSP-25) sky with `Sky_LoadTextureQ64`
+  instead of REND-2.3's cut: "Quake64 sky textures are 32*64", and one of another size draws a
+  developer warning, `Q64 sky texture %s is %d x %d, expected 32 x 64`, and is still cut unless
+  it is narrower than 1 or shorter than 2, when it has no layers. With `halfheight =
+  mt->height / 2`, the texture's upper `width * halfheight` texels are the alpha layer, each
+  at its palette colour with alpha 128 ("this look ok to me!"), and the next `width *
+  halfheight` the solid layer, each `width` by `halfheight` and each scrolling and blended as
+  REND-2.3's (`gl_sky.c`, `Sky_LoadTextureQ64`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 ### Constants
 
@@ -485,12 +500,26 @@ beside it: a red, green and blue sample for each byte of the lighting lump.
 
 ### Behaviour
 
-- **REND-6.1** With a `.lit` file the samples of a face are its triples, from `lightdata +
-  (lofs * 3)` ("lit support via lordhavoc"); without one, each byte of the lighting lump is
-  its own red, green and blue ("expand the white lighting data to color").
-- **REND-6.2** Each channel is summed as REND-1.13 sums a texel, into an `unsigned` that wraps,
-  shifted right by 7 (`r = *bl++ >> 7`) and capped at 255. The renderer draws a map without a
-  `.lit` file as GLQuake does (REND-5.4), and one with it as QuakeSpasm does.
+- **REND-6.1** **Withdrawn** 2026-12-04: it gave a map's light as a `.lit`'s or the grey of
+  each byte, before Half-Life's and Quake 64's coloured lighting was drawn; replaced by
+  REND-6.3. It read: with a `.lit` file the samples of a face are its triples, from `lightdata +
+  (lofs * 3)`; without one, each byte of the lighting lump is its own red, green and blue.
+- **REND-6.2** **Withdrawn** 2026-12-04: it drew a map without a `.lit` as GLQuake does, a
+  Half-Life or Quake 64 map's coloured light included; replaced by REND-6.4. It read: each
+  channel is summed as REND-1.13 sums a texel, into an `unsigned` that wraps, shifted right by 7
+  and capped at 255; the renderer draws a map without a `.lit` file as GLQuake does (REND-5.4),
+  and one with it as QuakeSpasm does.
+- **REND-6.3** A face's samples are three bytes each in QuakeSpasm's `lightdata`, from
+  `lightdata + (lofs * 3)` ("lit support via lordhavoc"), or `+ lofs` in a Half-Life BSP
+  (BSP-22.3), `lofs` halved in a Quake 64 BSP (BSP-25.6). `lightdata` is a used `.lit`'s
+  triples; without one, each byte of the lighting lump as its own red, green and blue ("expand
+  the white lighting data to color"), a Half-Life BSP's lump as it is, or a Quake 64 BSP's
+  samples unpacked (BSP-25.5): `qs_bsp::Bsp::light_data`. The light point of REND-13.20 reads
+  the same samples.
+- **REND-6.4** Each channel is summed as REND-1.13 sums a texel, into an `unsigned` that wraps,
+  shifted right by 7 (`r = *bl++ >> 7`) and capped at 255. The renderer draws a map whose light
+  is grey, a BSP29 or BSP2 map without a `.lit` file, as GLQuake does (REND-5.4), and one whose
+  light is coloured, from a `.lit` or a Half-Life or Quake 64 BSP, as QuakeSpasm does.
 
 ## REND-7 Dynamic lights
 
@@ -548,7 +577,7 @@ The client's dynamic lights (CLIENT-5.5, CLIENT-5.7) light the faces near them f
   QuakeSpasm's `R_AddDynamicLights` (`Quake/r_brush.c`) does: "`cred =
   cl_dlights[lnum].color[0] * 256.0f;`" and "`bl[0] += (int) (brightness * cred);`", green and
   blue the same, `brightness` REND-7.2's `rad - dist`; a white light adds REND-7.2's `(rad -
-  dist) * 256` to each. Both looks draw it so, as both draw a `.lit` (REND-6.2), our choice.
+  dist) * 256` to each. Both looks draw it so, as both draw a `.lit` (REND-6.4), our choice.
 
 ### Constants
 
@@ -831,7 +860,11 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   "`{GL_LINEAR, GL_LINEAR_MIPMAP_LINEAR, "GL_LINEAR_MIPMAP_LINEAR"}`": a world texture, and a
   skin filtered as one (REND-4.3), is linear within each of the two nearest mip levels and
   blends between them, where GLQuake takes the nearest level (REND-3.3).
-- **REND-13.4** With `gl_fullbrights` "1" (`Quake/gl_rmain.c`), a texture with a texel above 223
+- **REND-13.4** **Withdrawn** 2026-12-04: it gave a texture with a palette of its own no
+  glow, our choice, where QuakeSpasm's `Mod_CheckFullbrightsValve` gives one to a texture
+  its name marks; replaced by REND-13.22 and REND-13.24.
+
+  It read: With `gl_fullbrights` "1" (`Quake/gl_rmain.c`), a texture with a texel above 223
   (`Mod_CheckFullbrights`: "`if (*pixels++ > 223)`") is loaded twice (`Mod_LoadTextures`):
   through the palette with "224-255 ... black" (`d_8to24table_nobright`) and through the one
   with "0-223 ... black" (`d_8to24table_fbright`, `TexMgr_LoadPalette` in `Quake/gl_texmgr.c`),
@@ -848,7 +881,7 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   texel's unsigned sum by 8, not 7, and caps it at 255 (`Quake/r_brush.c`: "`if (overbright) { r
   = *bl++ >> 8; ...`", "`*dest++ = (r > 255)? 255 : r;`"), grey light and coloured alike, and
   the world's shader doubles it: "`if (UseOverbright) result.rgb *= 2.0;`" (`Quake/r_world.c`),
-  so light can reach twice a texture's colour, before the fullbrights and the clamp (REND-13.4).
+  so light can reach twice a texture's colour, before the fullbrights and the clamp (REND-13.24).
   A map with no light data is 255 either way. Alias models are lit as REND-4.7 says in both
   looks, our choice: QuakeSpasm's `R_SetupAliasLighting` is not ported.
 - **REND-13.6** With `fov_adapt` "1" (`Quake/gl_screen.c`), the field of view across is
@@ -966,7 +999,7 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   one, "`if (!gl_fullbrights.value) numnobright = numcolors;`" (`TexMgr_LoadMiptexPalette`),
   and no glow is drawn, "`if (gl_fullbrights.value && (fullbright = R_TextureAnimation(...)->fullbright))`"
   (`Quake/r_world.c`) and "`if (!gl_fullbrights.value) fb = NULL;`" (`Quake/r_alias.c`), so a
-  texture and a skin are drawn whole, their fullbright texels lit (REND-13.4). A change to
+  texture and a skin are drawn whole, their fullbright texels lit (REND-13.24). A change to
   `gl_overbright` makes every lightmap again (`GL_Overbright_f`: "`R_RebuildAllLightmaps
   ();`"): at 0 `R_BuildLightMap` shifts each sum by 7, "`r = *bl++ >> 7;`", and the shader
   does not double it (REND-13.19). Here the mesh keeps each texture whole and split, so a change
@@ -1021,7 +1054,7 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   (overbright) { r = *bl++ >> 8; ...`", "`*dest++ = (r > 255)? 255 : r;`"), grey light and
   coloured alike, and the world's shader doubles it: "`if (UseOverbright) result.rgb *= 2.0;`"
   (`Quake/r_world.c`), so light can reach twice a texture's colour, before the fullbrights and
-  the clamp (REND-13.4). A map with no light data is 255 either way.
+  the clamp (REND-13.24). A map with no light data is 255 either way.
 - **REND-13.20** In QuakeSpasm's look an alias model's light point is QuakeSpasm's
   `R_LightPoint` (`Quake/gl_rlight.c`), coloured: 255 in each channel in a map with no light
   data; else `lightcolor` starts at 0 and the line from `p` goes "`float maxdist = 8192.f;
@@ -1038,11 +1071,11 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   channel ("`r00 += (float) lightmap[0] * scale;`"), the next style's samples a whole lightmap
   on; then each channel gets "`(float) ((int) ((((((((r11-r10) * dsfrac) >> 4) + r10)-((((r01-r00)
   * dsfrac) >> 4) + r00)) * dtfrac) >> 4) + ((((r01-r00) * dsfrac) >> 4) + r00)))`" with `dsfrac
-  = ds & 15` and `dtfrac = dt & 15`. The samples are a `.lit`'s triples when the map has
-  one (REND-6.1), else a one-byte sample is the same in the three channels
-  (`Mod_LoadLighting` spreads it). It returns "`((lightcolor[0] + lightcolor[1] +
-  lightcolor[2]) * (1.0f / 3.0f))`" as an `int`. A sample read past the face is the lump's
-  next byte, and past the lump 0, where QuakeSpasm reads what follows its buffer; at the
+  = ds & 15` and `dtfrac = dt & 15`. The samples are QuakeSpasm's `lightdata`'s triples
+  (REND-6.3): a `.lit`'s when the map has one, else a one-byte sample's the same in the three
+  channels (`Mod_LoadLighting` spreads it), or a Half-Life or Quake 64 BSP's colour. It returns "`((lightcolor[0] + lightcolor[1] +
+  lightcolor[2]) * (1.0f / 3.0f))`" as an `int`. A sample read past the face is the light data's
+  next triple, and past the light data 0, where QuakeSpasm reads what follows its buffer; at the
   face's last sample row or column `dsfrac` or `dtfrac` is 0, so it is weighted 0.
 - **REND-13.21** In QuakeSpasm's look `R_SetupAliasLighting` (`Quake/r_alias.c`) lights an alias
   model and an MD5 model in place of REND-4.7 and REND-4.11: REND-13.20's point at the
@@ -1061,10 +1094,37 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   `.mdl`'s normal is stored "`127 * r_avertexnormals[...]`" in a `signed char`
   (`GLMesh_LoadVertexBuffer`), truncated, and read normalised, over 127. The colour is clamped
   to 0 to 1 as a vertex colour, the skin multiplied by it, and with `gl_overbright_models`
-  "`result.rgb *= 2.0;`" before the fullbright glow (REND-13.4) and the clamp; the preview
+  "`result.rgb *= 2.0;`" before the fullbright glow (REND-13.24) and the clamp; the preview
   host doubles the clamped colour at the vertex, the same after the interpolation, which is
   linear. `gl_overbright_models` is a setting in QuakeSpasm's look, read each frame; GLQuake's
   look has none.
+- **REND-13.22** QuakeSpasm reads a texture with a palette of its own, a Half-Life BSP's
+  (BSP-22) or a WAD3 palette lump's (WAD3-4.3), through it, as `SRC_INDEXED_PALETTE`:
+  `TexMgr_LoadImage8Valve` reads the 16-bit colour count after the pixels and
+  `TexMgr_LoadMiptexPalette` makes each of that many colours opaque; a colour past the count or
+  past the bytes is black (WAD-8.4). It is split as REND-13.24 says only when
+  `Mod_CheckFullbrightsValve` finds "`name[0] == '~' || (name[2] == '~' && name[0] == '+')`"
+  and a texel above 223, its two palettes the first `q_min (224, numcolors)` colours with the
+  rest black and the inverse (`gl_model.c`, `Mod_LoadTextures`; `gl_texmgr.c`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+- **REND-13.23** A player's translated skin (REND-4.13) is the whole skin in its colours,
+  loaded with "`TEXPREF_PAD | TEXPREF_OVERWRITE`" and no `TEXPREF_NOBRIGHT`
+  (`R_TranslateNewPlayerSkin`, `gl_rmisc.c`), so its fullbright texels are lit; and
+  `R_DrawAliasModel` keeps "`fb = paliashdr->fbtextures[skinnum][anim];`" when `tx` becomes
+  `playertextures[...]`, so the glow of the model's skin image drawn, REND-13.24's split, is
+  added over it (`r_alias.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+  GLQuakeWorld's player textures (QW-25.6) draw no glow, as GLQuake's look has none
+  (REND-13.15).
+- **REND-13.24** With `gl_fullbrights` "1" (`Quake/gl_rmain.c`), a texture with a texel above 223
+  (`Mod_CheckFullbrights`: "`if (*pixels++ > 223)`") is loaded twice (`Mod_LoadTextures`):
+  through the palette with "224-255 ... black" (`d_8to24table_nobright`) and through the one
+  with "0-223 ... black" (`d_8to24table_fbright`, `TexMgr_LoadPalette` in `Quake/gl_texmgr.c`),
+  and the second is added over the lit first: "`result += texture2D(FullbrightTex,
+  gl_TexCoord[0].xy);`" then "`result = clamp(result, 0.0, 1.0);`" (`Quake/r_world.c`). Only a
+  regular texture is split, not the sky or a liquid. An alias model's skin is split and added
+  the same way (`Quake/r_alias.c`, `FullbrightTex`).
+  A texture with a palette of its own is split as REND-13.22 says, and a player's translated
+  skin adds its model skin's glow as REND-13.23 says.
 
 ## REND-14 Entity alpha and scale
 
