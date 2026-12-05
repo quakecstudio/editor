@@ -36,6 +36,12 @@ fn apple_rand_is_park_miller_from_1() {
     let mut zero = CRandom::Apple(0);
     let mut seeded = CRandom::Apple(123_459_876);
     assert_eq!(zero.draw(), seeded.draw());
+    let mut random = CRandom::Apple(1);
+    let mut word: i64 = 1;
+    for _ in 0..10_000 {
+        word = (word * 16_807).rem_euclid(2_147_483_647);
+        assert_eq!(i64::from(random.draw()), word);
+    }
 }
 
 // spec FTEF-14.85: MSVC's `rand` from 1 starts 41, 18467, 6334, 26500, at most 0x7fff
@@ -151,6 +157,28 @@ fn the_git_constants_come_from_their_source() {
         Some(b"\"\"".to_vec())
     );
     assert_eq!(env.builtin_text(b"__GITOTHER__", Path::new("")), None);
+    let outputs = [
+        (GitConstant::Url, "__GITURL__"),
+        (GitConstant::Hash, "__GITHASH__"),
+        (GitConstant::Date, "__GITDATE__"),
+        (GitConstant::DateTime, "__GITDATETIME__"),
+        (GitConstant::Describe, "__GITDESC__"),
+    ];
+    let given = outputs
+        .iter()
+        .map(|&(constant, name)| (constant, name.as_bytes().to_vec()))
+        .collect();
+    let mut env = BuildEnv::new(
+        BuildTime::of_epoch_text("1").unwrap(),
+        CRandom::Msvc(1),
+        GitSource::Given(given),
+    );
+    for (_, name) in outputs {
+        assert_eq!(
+            env.builtin_text(name.as_bytes(), Path::new("")),
+            Some(format!("\"{name}\"").into_bytes())
+        );
+    }
     for (name, args) in [
         (GitConstant::Url, &["remote", "get-url", "origin"][..]),
         (GitConstant::Hash, &["log", "-1", "--format=%H"][..]),
@@ -168,6 +196,14 @@ fn the_git_constants_come_from_their_source() {
             GitSource::Run
         }
     );
+}
+
+// spec FTEF-14.86: `git` runs in the build's directory, where it finds no repository outside one
+#[test]
+fn git_runs_in_the_builds_directory() {
+    let outside = std::env::temp_dir();
+    let printed = GitSource::Run.output(GitConstant::Hash, &outside).unwrap();
+    assert_eq!(printed, b"", "{}", String::from_utf8_lossy(&printed));
 }
 
 // spec FTEF-14.85: each `__RAND__` draws the next number
