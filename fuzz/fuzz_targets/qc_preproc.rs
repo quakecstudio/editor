@@ -69,9 +69,15 @@ fn check_spans(sources: &SourceMap, out: &FileOutput) {
         // QCD-1.6: no two diagnostics with one code and one span, but for a directive's
         // further warning there, right after it, with a text new to that run (ADR-0022).
         if previous == Some((d.code, d.span)) {
-            assert!(!run.contains(&d.message.as_str()), "diagnostic reported twice: {d:?}");
+            assert!(
+                !run.contains(&d.message.as_str()),
+                "diagnostic reported twice: {d:?}"
+            );
         } else {
-            assert!(seen.insert((d.code, d.span)), "diagnostic reported twice: {d:?}");
+            assert!(
+                seen.insert((d.code, d.span)),
+                "diagnostic reported twice: {d:?}"
+            );
             run.clear();
         }
         run.push(&d.message);

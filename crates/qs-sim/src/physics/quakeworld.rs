@@ -21,11 +21,15 @@ use qs_bytes::crc::crc_block;
 use qs_bsp::MapChecksums;
 
 use crate::builtins::ModelFiles;
+use crate::clients::connection::{Datagram, NetAdr};
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
 use crate::world::WorldError;
 use crate::world::quakeworld::operator::GameDir;
+use crate::world::quakeworld::{
+    Challenges, Cheats, Files, FloodProt, FrameStats, IpFilters, Masters, ServerLog,
+};
 
 /// `SV_RunNewmis`'s `host_frametime = 0.05;` (QW-5.5).
 const NEWMIS_FRAMETIME: f64 = 0.05;
@@ -56,9 +60,6 @@ pub(crate) struct QuakeWorldServer {
     /// `sv_redirected` and `outputbuf`: the client whose user command is running, whose prints
     /// it gathers (QW-13.2).
     pub(crate) redirect: Option<Redirect>,
-    /// Whether `svs.challenges` holds the oracle's clients' address, which a server's first
-    /// `getchallenge` adds and no level clears (QW-8.6).
-    pub(crate) challenge_issued: bool,
     /// `sv.model_player_checksum` and `sv.eyes_player_checksum`, read when the level spawns.
     pub(crate) model_checks: ModelChecks,
     /// `sv.worldmodel->checksum` and `checksum2`, the map's (QW-7.5).
@@ -69,6 +70,28 @@ pub(crate) struct QuakeWorldServer {
     /// The game directory the console's `gamedir` last chose, kept from level to level
     /// (QW-15.2).
     pub(crate) gamedir: GameDir,
+    /// The host's files the server writes (QW-18.2, QW-20).
+    pub(crate) files: Files,
+    /// The frag log and the console log (QW-20).
+    pub(crate) log: ServerLog,
+    /// `svs.challenges`, a challenge for each address that asked (QW-21.5).
+    pub(crate) challenges: Challenges,
+    /// The out-of-band packets sent to the server, oldest first, which the next frame reads
+    /// (QW-21.2).
+    pub(crate) connectionless: Vec<(NetAdr, Vec<u8>)>,
+    /// The packets sent outside a link to the world's own clients and other addresses,
+    /// oldest first: the server's, and one client's to another (QW-21.2, QW-21.14).
+    pub(crate) out_of_band: Vec<Datagram>,
+    /// `svs.stats`, the frames' times and the packets read (QW-23.1).
+    pub(crate) stats: FrameStats,
+    /// The master servers and their heartbeats (QW-23.2).
+    pub(crate) masters: Masters,
+    /// `ipfilters`, the addresses the server bans or lets in (QW-23.3).
+    pub(crate) filters: IpFilters,
+    /// `sv_allow_cheats`, `-cheats`' (QW-23.4).
+    pub(crate) cheats: Cheats,
+    /// `say`'s flood protection (QW-13.11, QW-23.8).
+    pub(crate) floodprot: FloodProt,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).

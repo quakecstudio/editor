@@ -25,13 +25,7 @@ use crate::protocol::quakeworld::{SVC_DOWNLOAD, SVC_UPDATEPING, SVC_UPDATEPL};
 use crate::world::WorldError;
 
 /// `PRINT_CHAT`, the print level of `say`.
-const PRINT_CHAT: i32 = 3;
-/// `fp_messages=4`, `fp_persecond=4` and `fp_secondsdead=10`: `say` locks out a client that
-/// sent four messages within four seconds, for ten. Only the server console's `floodprot`
-/// changes them.
-const FP_MESSAGES: usize = 4;
-const FP_PERSECOND: f64 = 4.0;
-const FP_SECONDSDEAD: f64 = 10.0;
+pub(crate) const PRINT_CHAT: i32 = 3;
 /// `char t1[32]`'s text, `strncpy (t1, ..., 31);`.
 const TEAM_TEXT: usize = 31;
 /// `say`'s least words, `if (Cmd_Argc () < 2)`.
@@ -94,7 +88,7 @@ impl World {
     }
 
     /// `SV_ClientPrintf (host_client, level, ...)` of `text` to client `id`.
-    fn print_to(
+    pub(super) fn print_to(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
@@ -299,7 +293,7 @@ impl World {
             [name.as_slice(), b": "].concat()
         };
         if let Some(refusal) = self.flood_check(id) {
-            return self.print_to(progs, id, PRINT_CHAT, refusal.as_bytes());
+            return self.print_to(progs, id, PRINT_CHAT, &refusal);
         }
         // `if (*p == '"') { p++; p[Q_strlen(p)-1] = 0; }`
         let said = match args.strip_prefix(b"\"") {
@@ -336,32 +330,46 @@ impl World {
         Ok(())
     }
 
-    /// `SV_Say`'s flood check of client `id` (QW-13.11): the refusal it prints, or `None`
-    /// with the message's time kept. A locked client is told how many whole seconds remain;
-    /// a client whose fourth message back was said less than four seconds ago is locked for
-    /// ten. A paused server checks neither.
-    fn flood_check(&mut self, id: ClientId) -> Option<String> {
+    /// `SV_Say`'s flood check of client `id` (QW-13.11, QW-23.8): the refusal it prints, or
+    /// `None` with the message's time kept. A locked client is told how many whole seconds
+    /// remain; a client whose `fp_messages`th message back was said less than `fp_persecond`
+    /// seconds ago is locked for `fp_secondsdead` and told `fp_msg`, or the seconds when it is
+    /// empty. A paused server checks neither, and with `fp_messages` 0 nothing is checked or
+    /// kept.
+    fn flood_check(&mut self, id: ClientId) -> Option<Vec<u8>> {
         let realtime = self.builtins.quakeworld.realtime;
         let paused = self.builtins.paused;
+        let fp = self.builtins.quakeworld.floodprot.clone();
+        // `if (fp_messages)`: `floodprot` sets only 1 to 10.
+        let messages = usize::try_from(fp.messages).ok().filter(|&m| m != 0)?;
         let state = self.quake_world_client_mut(id)?;
         let flood: &mut Flood = &mut state.flood;
         if !paused && realtime < flood.locked_till {
             let left = double_to_int(flood.locked_till - realtime);
-            return Some(format!("You can't talk for {left} more seconds\n"));
+            return Some(format!("You can't talk for {left} more seconds\n").into_bytes());
         }
         // `tmp = host_client->whensaidhead - fp_messages + 1; if (tmp < 0) tmp = 10+tmp;`
         let back = flood
             .head
-            .wrapping_add(WHENSAID + 1 - FP_MESSAGES)
+            .wrapping_add((WHENSAID + 1).saturating_sub(messages))
             .checked_rem(WHENSAID)
             .unwrap_or(0);
         let said = flood.when_said.get(back).copied().unwrap_or(0.0);
-        if !paused && said != 0.0 && realtime - said < FP_PERSECOND {
-            flood.locked_till = realtime + FP_SECONDSDEAD;
-            return Some(format!(
-                "FloodProt: You can't talk for {} seconds.\n",
-                double_to_int(FP_SECONDSDEAD)
-            ));
+        if !paused && said != 0.0 && realtime - said < f64::from(fp.per_second) {
+            flood.locked_till = realtime + f64::from(fp.seconds_dead);
+            if fp.message.is_empty() {
+                return Some(
+                    format!(
+                        "FloodProt: You can't talk for {} seconds.\n",
+                        fp.seconds_dead
+                    )
+                    .into_bytes(),
+                );
+            }
+            let mut text = b"FloodProt: ".to_vec();
+            text.extend_from_slice(&fp.message);
+            text.push(b'\n');
+            return Some(text);
         }
         flood.head = flood
             .head

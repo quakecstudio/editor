@@ -74,7 +74,10 @@ fn check_tokens(tokens: &Tokens, count: usize, text: &[u8]) {
     let len = i64::try_from(text.len()).unwrap();
     let mut last = 0;
     for index in 0..count {
-        let (start, end) = (tokens.start(TokenIndex::new(index)), tokens.end(TokenIndex::new(index)));
+        let (start, end) = (
+            tokens.start(TokenIndex::new(index)),
+            tokens.end(TokenIndex::new(index)),
+        );
         assert!(
             last <= start && start <= end && end <= len,
             "{start} {end} {len}"
@@ -86,7 +89,13 @@ fn check_tokens(tokens: &Tokens, count: usize, text: &[u8]) {
     }
     for index in [count, -count - 1, i32::MAX, i32::MIN] {
         assert_eq!(tokens.argv(TokenIndex::new(index)), None);
-        assert_eq!((tokens.start(TokenIndex::new(index)), tokens.end(TokenIndex::new(index))), (-1, -1));
+        assert_eq!(
+            (
+                tokens.start(TokenIndex::new(index)),
+                tokens.end(TokenIndex::new(index))
+            ),
+            (-1, -1)
+        );
     }
 }
 

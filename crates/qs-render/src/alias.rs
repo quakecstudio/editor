@@ -9,18 +9,21 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/gl_mesh.c, BuildTris
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cl_main.c, CL_RelinkEntities
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/mathlib.c, anglemod
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, GL_DrawAliasFrame
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/r_alias.c, GL_DrawAliasFrame, R_SetupAliasLighting, GLAlias_CreateShaders
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_model.c, Mod_CalcAliasBounds, Mod_SetExtraFlags
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_mesh.c, GLMesh_LoadVertexBuffer
 
 //! Alias models, the `.mdl` monsters, weapons, items and torches, as GLQuake draws them
 //! (REND-4): each skin through the palette, each frame's vertices turned and moved to the
-//! entity and shaded by the light below it.
+//! entity and shaded by the light below it, as GLQuake or QuakeSpasm lights it (REND-13.21).
 
-use qs_client::{DynamicLight, PoseBlend};
-use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, Mdl, MdlFrameEntry};
+use qs_client::{DynamicLight, LightColor, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource};
+use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, MDL_VERTEX_NORMALS, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
 use crate::mesh::{Image, Palette};
-use crate::{CHANNEL_MAX, FULL_TURN};
+use crate::surfaces::{Fullbrights, Overbright, Surfaces};
+use crate::{AXES, CHANNEL_MAX, FULL_TURN};
 
 /// `ambientlight > 128` in `R_DrawAliasModel` (REND-4.7).
 const AMBIENT_CAP: f32 = 128.0;
@@ -32,6 +35,35 @@ const TORCH_LIGHT: f32 = 256.0;
 const SHADE_SCALE: f32 = 200.0;
 /// The models given full light (REND-4.7).
 pub(crate) const TORCHES: [&str; 2] = ["progs/flame2.mdl", "progs/flame.mdl"];
+/// The third of QuakeSpasm's `MOD_FBRIGHTHACK` models, beside the torches (REND-13.21).
+const BOSS: &str = "progs/boss.mdl";
+/// `add = 72.0f - (lightcolor[0] + lightcolor[1] + lightcolor[2])`: "minimum light value on
+/// gun (24)", over the three channels (REND-13.21).
+const VIEW_MODEL_COLOR_FLOOR: f32 = 72.0;
+/// `add = 24.0f - ...`: "minimum light value on players (8)" (REND-13.21).
+const PLAYER_COLOR_FLOOR: f32 = 24.0;
+/// `lightcolor[0] += add / 3.0f`: each channel's share of what a floor adds (REND-13.21).
+const CHANNEL_SHARE: f32 = 3.0;
+/// `add = 288.0f / (...)`: "clamp lighting so it doesn't overbright as much (96)"
+/// (REND-13.21).
+const OVERBRIGHT_COLOR_CAP: f32 = 288.0;
+/// `lightcolor[0] = 256.0f`: "hack up the brightness when fullbrights but no overbrights
+/// (256)" (REND-13.21).
+const HACK_LIGHT: f32 = 256.0;
+/// `VectorScale (lightcolor, 1.0f / 200.0f, lightcolor)` (REND-13.21).
+const COLOR_SCALE: f32 = 1.0 / 200.0;
+/// "map the normal coordinates in \[-1..1\] to \[-127..127\]" (REND-13.21).
+const NORMAL_BYTE: f32 = 127.0;
+/// `r_avertexnormal_dot`'s slope for a normal facing away from the light, "reproduces
+/// anorm_dots within as reasonable a degree of tolerance" (REND-12.6).
+const SHADE_AWAY: f32 = 13.0 / 44.0;
+/// `radiansangle = (quantizedangle / 16.0) * 2.0 * 3.14159` (REND-12.6).
+#[expect(
+    clippy::approx_constant,
+    reason = "spec REND-12.6: QuakeSpasm's literal 3.14159, not pi"
+)]
+const SHADE_PI: f32 = 3.14159;
+const SHADE_STEPS: f32 = 16.0;
 /// `if (e == &cl.viewent && ambientlight < 24)`: the view model's floor (REND-4.11).
 const VIEW_MODEL_FLOOR: f32 = 24.0;
 /// `if (ambientlight < 8)` for a player: the players' floor (REND-4.11).
@@ -41,6 +73,16 @@ const PLAYER_FLOOR: f32 = 8.0;
 pub(crate) const SKIN_RATE: f64 = 10.0;
 /// The slots a skin has, `gl_texturenum[i][4]` (REND-4.2).
 pub(crate) const SKIN_SLOTS: usize = 4;
+/// GLQuakeWorld's player texture before `gl_playermip`: `gl_max_size.value < 512 ?
+/// gl_max_size.value : 512` wide and `... < 256 ? ... : 256` high with `gl_max_size` at its
+/// default, 1024 (QW-25.6).
+const PLAYER_TEXTURE: (usize, usize) = (512, 256);
+/// `tinwidth = 296; tinheight = 194;`: "real model width" (QW-25.6).
+const PLAYER_TEXELS_WIDTH: usize = 296;
+/// See [`PLAYER_TEXELS_WIDTH`].
+const PLAYER_TEXELS_HEIGHT: usize = 194;
+/// `0x10000`: the fraction's bits in `frac` and `fracstep`.
+const FRAC_BITS: u32 = 16;
 /// `FLOODFILL_FIFO_SIZE` (REND-4.1).
 const FLOODFILL_FIFO_SIZE: usize = 0x1000;
 /// The palette index `Mod_FloodFillSkin` uses as its visited marker (REND-4.1).
@@ -72,8 +114,9 @@ pub struct AliasVertex {
     pub position: [f32; 3],
     /// Its skin coordinates (REND-4.3).
     pub texture: [f32; 2],
-    /// How brightly it is lit, 0 to 1 (REND-4.8).
-    pub shade: f32,
+    /// How brightly it is lit in each channel, 0 to 1 (REND-4.8), or to 2 with
+    /// `gl_overbright_models` (REND-13.21).
+    pub shade: [f32; AXES],
     /// Its entity's alpha, 1 for opaque (REND-14.2).
     pub alpha: f32,
 }
@@ -89,9 +132,8 @@ pub struct AliasEntity {
     pub frame: usize,
     /// `skinnum`.
     pub skin: usize,
-    /// `R_LightPoint` at its origin (REND-4.10), with the floors and the dynamic lights
-    /// (REND-4.11), as the float `ambientlight`.
-    pub light: f32,
+    /// The light it is drawn in (REND-4.11, REND-13.21).
+    pub light: AliasLight,
     /// The poses it blends between (CLIENT-7.3), `None` to draw `frame` at the time as
     /// GLQuake does (REND-4.4).
     pub blend: Option<PoseBlend>,
@@ -101,6 +143,38 @@ pub struct AliasEntity {
     pub alpha: f32,
     /// `ENTSCALE_DECODE (e->scale)`, 1 for the model's own size (REND-14.3).
     pub scale: f32,
+}
+
+/// The light an alias model is drawn in, as the look lights it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AliasLight {
+    /// GLQuake's: `R_LightPoint` at its origin (REND-4.10), with the floors and the dynamic
+    /// lights (REND-4.11), as the float `ambientlight`, which REND-4.7 caps.
+    Ambient(f32),
+    /// QuakeSpasm's: `lightcolor` after `R_SetupAliasLighting`, over 200, and
+    /// `gl_overbright_models`, which doubles the lit skin (REND-13.21).
+    Color {
+        /// The colour.
+        rgb: [f32; AXES],
+        /// `gl_overbright_models`.
+        overbright: Overbright,
+    },
+}
+
+impl AliasLight {
+    /// The colour of a vertex whose normal's shade is `dot` on a model shaded as `shading`:
+    /// GLQuake's `shadedots[...] * shadelight` (REND-4.8), QuakeSpasm's `LightColor *
+    /// dot` (REND-13.21), each clamped to 0 to 1 as a vertex colour is, then QuakeSpasm's
+    /// doubled with `gl_overbright_models`, "`result.rgb *= 2.0`", which is linear and so
+    /// the same before the interpolation as after it.
+    pub(crate) fn shade(self, shading: Shading, dot: f32) -> [f32; AXES] {
+        match self {
+            Self::Ambient(light) => [(dot * shading.light(light)).clamp(0.0, 1.0); AXES],
+            Self::Color { rgb, overbright } => {
+                rgb.map(|c| (c * dot).clamp(0.0, 1.0) * overbright.light_scale())
+            }
+        }
+    }
 }
 
 /// Which entity an alias model is drawn for, which sets its light's floor (REND-4.11).
@@ -131,7 +205,7 @@ impl AliasEntity {
             angles,
             frame,
             skin,
-            light,
+            light: AliasLight::Ambient(light),
             blend: None,
             kind: AliasKind::Other,
             alpha: 1.0,
@@ -163,12 +237,17 @@ pub struct AliasModel {
     /// translate (REND-4.13).
     texels: Vec<Vec<u8>>,
     skins: Vec<[usize; SKIN_SLOTS]>,
+    /// The last single skin's image, whose texels GLQuakeWorld keeps as `player_8bit_texels`
+    /// (QW-25.6).
+    base: Option<usize>,
     /// Each pose's vertices: position in the model and normal index.
     poses: Vec<Vec<([f32; 3], u8)>>,
     frames: Vec<Frame>,
     corners: Vec<Corner>,
     rotates: bool,
     shading: Shading,
+    /// `Mod_CalcAliasBounds`' `maxs[2]`: the highest of its poses' vertices (REND-13.21).
+    top: f32,
 }
 
 impl AliasModel {
@@ -183,8 +262,13 @@ impl AliasModel {
         let header = &mdl.header;
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
         let height = usize::try_from(header.skinheight).unwrap_or(0);
-        let (images, texels, skins) = palette.skin_images(bytes, &mdl, (width, height));
-        let mut poses = Vec::new();
+        let SkinImages {
+            images,
+            texels,
+            skins,
+            base,
+        } = palette.skin_images(bytes, &mdl, (width, height));
+        let mut poses: Vec<Vec<([f32; 3], u8)>> = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
             let (list, interval) = match entry {
@@ -230,12 +314,35 @@ impl AliasModel {
             images,
             texels,
             skins,
-            poses,
+            base,
             frames,
             corners,
+            top: poses
+                .iter()
+                .flatten()
+                // `q_max (loadmodel->maxs[k], v[k])`: `((a) > (b) ? (a) : (b))`.
+                .fold(
+                    f32::MIN,
+                    |top: f32, &([_, _, z], _): &([f32; 3], u8)| {
+                        if top > z { top } else { z }
+                    },
+                ),
+            poses,
             rotates: header.flags & MDL_EF_ROTATE != 0,
             shading: Shading::of(name),
         })
+    }
+
+    /// `maxs[2]`, the highest of its poses' vertices, `-FLT_MAX` with none (REND-13.21).
+    #[must_use]
+    pub const fn top(&self) -> f32 {
+        self.top
+    }
+
+    /// Whether it is lit by the light at it or is a torch.
+    #[must_use]
+    pub const fn shading(&self) -> Shading {
+        self.shading
     }
 
     /// Every skin image, each a texture to upload as a world texture is (REND-4.3).
@@ -272,6 +379,56 @@ impl AliasModel {
         })
     }
 
+    /// GLQuakeWorld's `R_TranslatePlayerSkin` texture (QW-25.6) of `texture`: the top-left 296
+    /// by 194 of its source, the player's skin read 320 wide or this model's last single skin
+    /// read 296 wide, in its colours through `palette`, scaled to 512 by 256 shifted down by
+    /// its `gl_playermip`, each row from `inwidth*(i*tinheight/scaled_height)` and each texel
+    /// at `frac>>16` from `fracstep >> 1` by `fracstep = tinwidth*0x10000/scaled_width`.
+    /// `None` for a shift that leaves no texel, which id's division by zero stops on.
+    #[must_use]
+    pub fn player_texture(&self, texture: &PlayerTexture, palette: &Palette) -> Option<Image> {
+        let (original, inwidth): (&[u8], usize) = match &texture.source {
+            SkinSource::Pic(pic) => (pic.texels(), SKIN_WIDTH),
+            SkinSource::Base => (
+                self.base
+                    .and_then(|image| self.texels.get(image))
+                    .map_or(&[][..], Vec::as_slice),
+                PLAYER_TEXELS_WIDTH,
+            ),
+        };
+        let shift = u32::try_from(texture.mip).ok();
+        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
+        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
+        let table = translation(texture.colors);
+        let fracstep = (PLAYER_TEXELS_WIDTH << FRAC_BITS).checked_div(width)?;
+        let mut rgba = Vec::with_capacity(
+            width
+                .saturating_mul(height)
+                .saturating_mul(crate::RGBA_BYTES),
+        );
+        for i in 0..height {
+            let row = i
+                .saturating_mul(PLAYER_TEXELS_HEIGHT)
+                .checked_div(height)
+                .unwrap_or(0)
+                .saturating_mul(inwidth);
+            let mut frac = fracstep >> 1;
+            for _ in 0..width {
+                let texel = original
+                    .get(row.saturating_add(frac >> FRAC_BITS))
+                    .copied()
+                    .unwrap_or(0);
+                rgba.extend(palette.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
+                frac = frac.saturating_add(fracstep);
+            }
+        }
+        Some(Image {
+            width: u32::try_from(width).ok()?,
+            height: u32::try_from(height).ok()?,
+            rgba,
+        })
+    }
+
     /// Whether the model turns on its own, `EF_ROTATE` (REND-4.9).
     #[must_use]
     pub const fn rotates(&self) -> bool {
@@ -281,8 +438,8 @@ impl AliasModel {
     /// Appends `entity`'s triangles at `time` seconds to `out`, and returns the index into
     /// [`Self::images`] they are drawn with (REND-4.2 to REND-4.8).
     pub fn draw(&self, entity: &AliasEntity, time: f64, out: &mut Vec<AliasVertex>) -> usize {
-        let shadelight = self.shading.light(entity.light);
         let dots = shade_dots(entity.angles[1]);
+        let vector = shade_vector(entity.angles[1]);
         // REND-4.4 or, blending, CLIENT-7.3: the two poses and how far between them.
         let (from, to, blend) = match entity.blend {
             Some(PoseBlend {
@@ -304,7 +461,17 @@ impl AliasModel {
         out.extend(self.corners.iter().filter_map(|corner| {
             let &(position1, normal1) = from.get(corner.vertex)?;
             let &(position2, normal2) = to.get(corner.vertex).unwrap_or(&(position1, normal1));
-            let dot = |normal: u8| dots.get(usize::from(normal)).copied().unwrap_or(0.0);
+            // REND-4.8: GLQuake's `shadedots`; REND-13.21: QuakeSpasm's shader's dot with the
+            // normal as its vertex buffer stores it, "`127 * r_avertexnormals[...]`" in a
+            // `signed char`, read back over 127.
+            let dot = |normal: u8| match entity.light {
+                AliasLight::Ambient(_) => dots.get(usize::from(normal)).copied().unwrap_or(0.0),
+                AliasLight::Color { .. } => MDL_VERTEX_NORMALS
+                    .get(usize::from(normal))
+                    .map_or(0.0, |n| {
+                        normal_dot(n.map(|c| (NORMAL_BYTE * c).trunc() / NORMAL_BYTE), vector)
+                    }),
+            };
             // REND-4.12: `verts1->v * iblend + verts2->v * blend`, and the shade dots the same.
             let mut position = position1;
             for (p, (a, b)) in position
@@ -319,7 +486,7 @@ impl AliasModel {
             Some(AliasVertex {
                 position: rotate_for_entity(entity.origin, turn, position),
                 texture: corner.texture,
-                shade: (shade * shadelight).clamp(0.0, 1.0),
+                shade: entity.light.shade(self.shading, shade),
                 alpha: entity.alpha,
             })
         }));
@@ -353,23 +520,88 @@ impl AliasModel {
 }
 
 /// Whether a model is lit by the light at it or is a torch, which GLQuake gives full light
-/// (REND-4.7).
+/// (REND-4.7), or the boss, which with the torches QuakeSpasm may (REND-13.21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shading {
     /// Lit by the light at the entity.
     Lit,
     /// A torch: "make torches full light".
     Torch,
+    /// `progs/boss.mdl`: lit in GLQuake, QuakeSpasm's `MOD_FBRIGHTHACK`.
+    Boss,
 }
 
 impl Shading {
-    /// The shading of the model `name`: a torch when it is one of `TORCHES`.
+    /// The shading of the model `name`: a torch when it is one of `TORCHES`, the boss when it
+    /// is `progs/boss.mdl`.
     #[must_use]
     pub fn of(name: &str) -> Self {
         if TORCHES.contains(&name) {
             Self::Torch
+        } else if name == BOSS {
+            Self::Boss
         } else {
             Self::Lit
+        }
+    }
+
+    /// QuakeSpasm's `R_SetupAliasLighting` after the light point: `color`, the light at
+    /// `origin` (REND-13.20), with each dynamic light's `radius - distance` when above 0
+    /// added to every channel, raised to the view model's or a player's floor by adding a
+    /// third of what the channels' sum lacks, scaled down to a sum of 288 with
+    /// `gl_overbright_models`, set to 256 for a `MOD_FBRIGHTHACK` model with
+    /// `gl_fullbrights` but not `gl_overbright_models`, then over 200 (REND-13.21).
+    #[must_use]
+    pub fn color(
+        self,
+        color: LightColor,
+        kind: AliasKind,
+        origin: [f32; 3],
+        lights: &[DynamicLight],
+        surfaces: Surfaces,
+    ) -> AliasLight {
+        let mut rgb = color.rgb();
+        let sum = |[r, g, b]: [f32; AXES]| r + g + b;
+        for dlight in lights {
+            let [dx, dy, dz] = [
+                origin[0] - dlight.origin[0],
+                origin[1] - dlight.origin[1],
+                origin[2] - dlight.origin[2],
+            ];
+            let add = dlight.radius - (dx * dx + dy * dy + dz * dz).sqrt();
+            if add > 0.0 {
+                // `VectorMA (lightcolor, add, cl_dlights[i].color, lightcolor)`.
+                for (c, color) in rgb.iter_mut().zip(dlight.color) {
+                    *c += add * color;
+                }
+            }
+        }
+        let floor = match kind {
+            AliasKind::ViewModel => Some(VIEW_MODEL_COLOR_FLOOR),
+            AliasKind::Player => Some(PLAYER_COLOR_FLOOR),
+            AliasKind::Other => None,
+        };
+        if let Some(floor) = floor {
+            let add = floor - sum(rgb);
+            if add > 0.0 {
+                rgb = rgb.map(|c| c + add / CHANNEL_SHARE);
+            }
+        }
+        if surfaces.models == Overbright::Doubled {
+            let add = OVERBRIGHT_COLOR_CAP / sum(rgb);
+            if add < 1.0 {
+                rgb = rgb.map(|c| c * add);
+            }
+        }
+        if surfaces.fullbrights == Fullbrights::Glow
+            && surfaces.models == Overbright::Plain
+            && self != Self::Lit
+        {
+            rgb = [HACK_LIGHT; AXES];
+        }
+        AliasLight::Color {
+            rgb: rgb.map(|c| c * COLOR_SCALE),
+            overbright: surfaces.models,
         }
     }
 
@@ -381,7 +613,7 @@ impl Shading {
         // "if (ambientlight + shadelight > 192) shadelight = 192 - ambientlight"
         let shade = match self {
             Self::Torch => TORCH_LIGHT,
-            Self::Lit => light.min(SHADE_CAP - ambient),
+            Self::Lit | Self::Boss => light.min(SHADE_CAP - ambient),
         };
         shade / SHADE_SCALE
     }
@@ -429,6 +661,47 @@ fn shade_dots(yaw: f32) -> &'static [f32; 256] {
     R_AVERTEXNORMAL_DOTS
         .get(row)
         .unwrap_or(&R_AVERTEXNORMAL_DOTS[0])
+}
+
+/// QuakeSpasm's `shadevector`: the yaw quantised to 16 steps as `shadedots` are, then
+/// `(cos(-a), sin(-a), 1)` normalised (REND-12.6).
+pub(crate) fn shade_vector(yaw: f32) -> [f32; 3] {
+    let radians = (quantise(yaw) / SHADE_STEPS) * 2.0 * SHADE_PI;
+    normalize([(-radians).cos(), (-radians).sin(), 1.0])
+}
+
+/// `((int)(yaw * (SHADEDOT_QUANT / 360.0))) & (SHADEDOT_QUANT - 1)`, in double as C
+/// promotes it, then as the float `radiansangle` is made from.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "spec REND-12.6: C's (int) cast of the yaw's steps, then 0 to 15 as a float"
+)]
+fn quantise(yaw: f32) -> f32 {
+    let steps = f64::from(yaw) * (f64::from(SHADE_STEPS) / f64::from(FULL_TURN));
+    let mask = i64::try_from(SHADEDOT_QUANT.saturating_sub(1)).unwrap_or(0);
+    ((steps as i64) & mask) as f32
+}
+
+/// `r_avertexnormal_dot`: `1 + dot * 13/44` for a normal facing away from the light, else
+/// `1 + dot` (REND-12.6).
+pub(crate) fn normal_dot(normal: [f32; 3], light: [f32; 3]) -> f32 {
+    let dot = normal.iter().zip(light).map(|(a, b)| a * b).sum::<f32>();
+    if dot < 0.0 {
+        1.0 + dot * SHADE_AWAY
+    } else {
+        1.0 + dot
+    }
+}
+
+/// `VectorNormalize`: `v` over its length, a zero vector left zero.
+pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let length = v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if length > 0.0 {
+        v.map(|c| c / length)
+    } else {
+        v
+    }
 }
 
 /// `R_RotateForEntity`: `position` turned by `turn[2]` about x, `turn[0]` about y and
@@ -503,7 +776,7 @@ impl Palette {
         bytes: &[u8],
         mdl: &Mdl<'_>,
         (width, height): (usize, usize),
-    ) -> (Vec<Image>, Vec<Vec<u8>>, Vec<[usize; SKIN_SLOTS]>) {
+    ) -> SkinImages {
         let size = width.saturating_mul(height);
         let filled = self.filled_colour();
         // A copy of the file from the first skin's type on: `Mod_FloodFillSkin` fills the
@@ -513,6 +786,7 @@ impl Palette {
         let mut images = Vec::new();
         let mut texels = Vec::new();
         let mut skins = Vec::new();
+        let mut base = None;
         let mut at = 0_usize;
         let mut upload = |data: &mut Vec<u8>, from: usize| -> Option<usize> {
             if let Some(skin) = data.get_mut(first.clone()) {
@@ -532,6 +806,8 @@ impl Palette {
             let pixels = at.saturating_add(4);
             if kind == 0 {
                 let image = upload(&mut data, pixels).unwrap_or(0);
+                // QW-25.6: "save 8 bit texels for the player model to remap".
+                base = Some(image);
                 skins.push([image; SKIN_SLOTS]);
                 at = pixels.saturating_add(size);
             } else {
@@ -558,8 +834,22 @@ impl Palette {
                 at = from;
             }
         }
-        (images, texels, skins)
+        SkinImages {
+            images,
+            texels,
+            skins,
+            base,
+        }
     }
+}
+
+/// A model's skins as `Palette::skin_images` reads them.
+struct SkinImages {
+    images: Vec<Image>,
+    texels: Vec<Vec<u8>>,
+    skins: Vec<[usize; SKIN_SLOTS]>,
+    /// The last single skin's image, `player_8bit_texels` for `progs/player.mdl`.
+    base: Option<usize>,
 }
 
 /// `Mod_FloodFillSkin`: the background, the region of `skin`'s first pixel's colour joined to

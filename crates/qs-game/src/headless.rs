@@ -15,9 +15,10 @@ use eframe::egui_wgpu::wgpu;
 use std::path::Path;
 
 use qs_client::{
-    Client, Connection, Console, ConsoleHold, Hud, KeyDest, Menu, MenuFrame, MenuSettings,
+    Client, Connection, Console, ConsoleHold, ConsoleSpeed, Event, Hud, KeyDest, Menu, MenuFrame,
+    MenuSettings, Scores, ScreenSettings,
 };
-use qs_render::{Look, MapMesh, MapRenderer, Offscreen, Play};
+use qs_render::{Canvases, Look, MapMesh, MapRenderer, Offscreen, Play, SurfaceSettings};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
 
@@ -29,13 +30,15 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
-use crate::load::{Acted, Describer, Loaded, Rand, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, WorldMesh};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::RemoteShot;
 use crate::screenshot::{Drawer, Frame};
 use crate::seats::{Loopback, Seat};
 use crate::settings::{DrawingSettings, HostSettings};
 use crate::view_script::{Step, ViewScript};
 use crate::window::{CONWIDTH, FRAME, frametime_f32, screen_height};
+use qs_client::DemoFrameError;
 
 /// The bytes of an RGBA pixel.
 const RGBA_BYTES: usize = 4;
@@ -60,7 +63,7 @@ impl Args {
             }
         };
         let mut world = Headless::new(loaded, offscreen.as_ref());
-        world.seat_players();
+        world.seat_players(Vec::new(), ClientLink::Connected);
         let frame = Duration::from_secs_f64(FRAME);
         let started = Instant::now();
         let mut next = started;
@@ -91,10 +94,11 @@ impl Args {
                 let demos = (&mut world.demos, &mut world.client);
                 match self.act(&mut world.game, action, demos) {
                     Acted::Load(loaded) => {
+                        let link = loaded.client_link;
                         let next = Headless::new(*loaded, offscreen.as_ref());
                         let old = core::mem::replace(&mut world, next);
                         world.game.carry_from(old.game);
-                        world.seat_players();
+                        world.seat_players(old.seats, link);
                         // A button held stays held into the next level, as the window's,
                         // and so does a demo being recorded or played.
                         world.input = old.input;
@@ -109,7 +113,12 @@ impl Args {
             world.read_messages(
                 if ran { FRAME } else { 0.0 },
                 started.elapsed().as_secs_f64(),
+                offscreen.as_ref(),
             );
+            // QW-18.4: a `snap` reads the frame drawn offscreen, as `screenshot` does.
+            if world.remote_shot.is_asked() {
+                world.remote_screenshot(offscreen.as_mut());
+            }
             if world.game.wants_screenshot() {
                 match offscreen.as_mut().map(|drawer| world.draw(drawer)) {
                     Some(Ok(frame)) => world.game.screenshot_taken(&frame),
@@ -179,7 +188,7 @@ impl Loaded {
                 ));
             }
             // No demo is played here, so the clock a `timedemo` reads stands.
-            world.read_messages(if ran { FRAME } else { 0.0 }, 0.0);
+            world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
         }
         let map = world.game.world().map().to_owned();
         let yaw = |i: u16| f32::from(i) / f32::from(TIMEREFRESH_FRAMES) * FULL_TURN;
@@ -257,8 +266,11 @@ impl Loaded {
                             ));
                         }
                         // No demo is played here, so the clock a `timedemo` reads stands.
-                        world.read_messages(if ran { FRAME } else { 0.0 }, 0.0);
-                        overlay.frame(screen);
+                        world.read_messages(if ran { FRAME } else { 0.0 }, 0.0, Some(&drawer));
+                        let game = world.game.world();
+                        let settings =
+                            ScreenSettings::read(|name| game.setting(name).unwrap_or(0.0));
+                        overlay.frame(screen, settings, (world.mesh.look, &world.play.canvases));
                     }
                 }
                 Step::Place { origin, angles } => {
@@ -285,7 +297,12 @@ impl Loaded {
                     world.play.screen = screen;
                     let game = world.game.world();
                     let settings = MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0));
-                    let hud = overlay.hud(screen, world.mesh.look, settings);
+                    let hud = overlay.hud(
+                        screen,
+                        (world.mesh.look, &world.play.canvases),
+                        settings,
+                        world.client.download_progress(),
+                    );
                     let callback = world.view_callback(aspect, &hud);
                     let frame = drawer.draw(callback, size)?;
                     std::fs::write(path, frame.ppm())
@@ -312,41 +329,74 @@ struct Overlay {
     dest: KeyDest,
     realtime: f64,
     lines: i32,
+    /// The `screen.c` and `console.c` settings of the last frame (VIEW-7.1).
+    settings: ScreenSettings,
 }
 
 impl Overlay {
-    /// One frame of 1/72 of a second: the console slides (CON-3.1).
-    fn frame(&mut self, screen: [i32; 2]) {
+    /// One frame of 1/72 of a second: the console slides as `settings` say (CON-3.1, VIEW-7.1).
+    fn frame(
+        &mut self,
+        screen: [i32; 2],
+        settings: ScreenSettings,
+        (look, canvases): (Look, &Canvases),
+    ) {
+        self.settings = settings;
         self.realtime += FRAME;
-        self.console.resize(screen[0]);
+        let [con_width, _] = look.console_size(screen, canvases);
+        let [_, height] = screen;
+        self.console.resize(con_width);
         self.lines = self.console.slide(
-            screen[1],
-            ConsoleHold::Sliding,
-            self.dest,
+            height,
+            (ConsoleHold::Sliding, self.dest),
             frametime_f32(FRAME),
+            // REND-13.13: the run's frame is the time passed, which `host_timescale` would
+            // scale and the console divide back out.
+            ConsoleSpeed {
+                conspeed: self.settings.conspeed,
+                timescale: 1.0,
+            },
+            look.layout(),
         );
     }
 
     /// The console and the menu as the window draws them on `screen`, in QuakeSpasm's layout
     /// under `look`'s native 2D layer (CON-5), the options showing `settings`.
-    fn hud(&mut self, screen: [i32; 2], look: Look, settings: MenuSettings) -> Hud {
+    fn hud(
+        &mut self,
+        screen: [i32; 2],
+        (look, canvases): (Look, &Canvases),
+        settings: MenuSettings,
+        download: Option<(&str, i32)>,
+    ) -> Hud {
         let native = look.native_2d();
         let [_, height] = screen;
         let console = if self.lines > 0 && native {
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
             let typing = self.dest.input_line();
+            // REND-13.10: on `vid.conwidth` by `vid.conheight`, "`con_vislines = lines *
+            // vid.conheight / glheight;`".
+            let [_, con_height] = look.console_size(screen, canvases);
             self.console.draw_quakespasm(
-                self.lines,
-                height,
+                self.lines
+                    .saturating_mul(con_height)
+                    .checked_div(height)
+                    .unwrap_or(self.lines),
+                con_height,
                 self.realtime,
                 typing,
                 version.as_bytes(),
             )
         } else if self.lines > 0 {
             let typing = self.dest.input_line();
-            self.console.draw(self.lines, height, self.realtime, typing)
+            let mut drawn = self.console.draw(self.lines, height, self.realtime, typing);
+            // QW-24.5: the download bar under the console's text.
+            if let Some((name, percent)) = download {
+                drawn.extend(self.console.download_bar(self.lines, name, percent));
+            }
+            drawn
         } else {
-            self.console.notify(self.realtime)
+            self.console.notify(self.realtime, self.settings.notifytime)
         };
         let down = self.lines > 0 && self.dest != KeyDest::Game;
         let (menu, _) = self.menu.draw(&MenuFrame {
@@ -386,7 +436,6 @@ struct Headless {
     client: Client,
     describer: Describer,
     rand: Rand,
-    fov_x: f32,
     /// What a frame is drawn from: the map's mesh, its renderer's assets and the BSP.
     mesh: MapMesh,
     play: Play,
@@ -404,6 +453,10 @@ struct Headless {
     /// The local players after the first (L-86), whose clients read their slots' messages
     /// each frame, with no window to draw them in.
     seats: Vec<Seat>,
+    /// The texture mode in use and the setting's text it was read from (REND-13.16).
+    surfaces: SurfaceSettings,
+    /// A `snap` waiting for the next frame drawn (QW-18.7).
+    remote_shot: RemoteShot,
 }
 
 impl Headless {
@@ -415,36 +468,26 @@ impl Headless {
             client,
             describer,
             rand,
-            camera,
+            camera: _,
             mesh,
             play,
             bsp,
             audio,
             printed,
+            client_link: _,
             demos,
         } = loaded;
-        match drawer {
-            Some(drawer) => {
-                let state = drawer.offscreen().state();
-                let renderer = MapRenderer::new(
-                    &state.device,
-                    &state.queue,
-                    (state.target_format, DEPTH),
-                    &mesh,
-                    &play.assets(),
-                );
-                state.renderer.write().callback_resources.insert(renderer);
-                game.set_screen(Screen::Offscreen);
-            }
-            None => game.set_screen(Screen::Headless),
-        }
-        Self {
+        let look = mesh.look;
+        game.set_screen(match drawer {
+            Some(_) => Screen::Offscreen,
+            None => Screen::Headless,
+        });
+        let headless = Self {
             game,
             map,
             client,
             describer,
             rand,
-            fov_x: camera.fov_x.get(),
             mesh,
             play,
             bsp,
@@ -453,18 +496,37 @@ impl Headless {
             input: Input::new(),
             demos,
             seats: Vec::new(),
+            surfaces: SurfaceSettings::new(look),
+            remote_shot: RemoteShot::Idle,
+        };
+        if let Some(drawer) = drawer {
+            headless.give_renderer(drawer);
         }
+        headless
     }
 
     /// A seat for each local player after the first the game has (NET-7.13), each a new client
-    /// for the level's signon.
-    fn seat_players(&mut self) {
-        self.seats = self
-            .game
-            .local_players()
-            .iter()
-            .map(|&player| Seat::new(player, &self.client))
-            .collect();
+    /// for the level's signon; or on a level that kept the clients, its seat of `last`, the
+    /// last level's seats (QW-22.4).
+    fn seat_players(&mut self, mut last: Vec<Seat>, link: ClientLink) {
+        let mut seats = Vec::new();
+        for &player in self.game.local_players() {
+            let kept = match link {
+                ClientLink::Connected => None,
+                ClientLink::Kept => last
+                    .iter()
+                    .position(|seat| seat.player() == player)
+                    .map(|at| last.swap_remove(at)),
+            };
+            seats.push(match kept {
+                Some(mut seat) => {
+                    seat.keep(&self.client);
+                    seat
+                }
+                None => Seat::new(player, &self.client),
+            });
+        }
+        self.seats = seats;
     }
 
     /// The player for a frame of `seconds` (INPUT-2), as the window steers it with no key
@@ -483,6 +545,7 @@ impl Headless {
         if drift.start {
             self.client.start_pitch_drift();
         }
+        self.client.set_move(cmd);
         Loopback::FIRST.send(self.game.world_mut(), cmd);
     }
 
@@ -493,6 +556,7 @@ impl Headless {
         for command in self.game.world_mut().take_client_commands() {
             match command {
                 ClientCommand::Record(_)
+                | ClientCommand::ReRecord(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::PlayDemo(_)
                 | ClientCommand::TimeDemo(_)
@@ -509,6 +573,15 @@ impl Headless {
                     self.demos.command(&command, &mut host);
                 }
                 ClientCommand::Impulse(n) => self.input.set_impulse(n),
+                // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
+                ClientCommand::CenterView => self.client.start_pitch_drift(),
+                ClientCommand::BonusFlash => self.client.bonus_flash(),
+                ClientCommand::ColorShift(words) => self.client.color_shift(&words),
+                // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
+                ClientCommand::ShowScores => self.client.set_showscores(Scores::Shown),
+                ClientCommand::HideScores => self.client.set_showscores(Scores::Hidden),
+                ClientCommand::ShowTeamScores => self.client.set_showteamscores(Scores::Shown),
+                ClientCommand::HideTeamScores => self.client.set_showteamscores(Scores::Hidden),
                 ClientCommand::Press(button, key) => {
                     // What `KeyDown` prints goes to the console on the screen, which is the
                     // window's.
@@ -518,6 +591,41 @@ impl Headless {
                     let lookspring = self.game.world().setting("lookspring").unwrap_or(0.0);
                     if self.input.release(button, key, lookspring).start {
                         self.client.start_pitch_drift();
+                    }
+                }
+                // QW-18.1: the client's `snap`, `nextul` and `stopul`.
+                ClientCommand::RemoteScreenshot => self.remote_shot.ask(),
+                ClientCommand::NextUpload => {
+                    for event in self.client.next_upload() {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::StopUpload => self.client.stop_upload(),
+                // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
+                ClientCommand::Skins => {
+                    let events = self.client.skins_command(&mut self.describer);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::AllSkins(words) => {
+                    let events = self.client.allskins_command(&words, &mut self.describer);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::Download(words) => {
+                    let events = self.client.download_file(&words);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
                     }
                 }
                 ClientCommand::ToggleConsole
@@ -543,20 +651,17 @@ impl Headless {
     /// made from the new build and given to `drawer`'s device, then the swap put in place; a
     /// build that does not draw is refused, and the old one stays drawn.
     fn draw_swap(&mut self, drawer: Option<&Drawer>, swap: PendingSwap) {
-        let describer = &self.describer;
-        let read = |name: &str| {
-            describer
-                .read(name)
-                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
-        };
         let palette = self.play.palette().clone();
-        let mesh = map_mesh(
-            (&self.map, swap.bsp().bsp()),
+        let mesh = self.describer.map_mesh(
+            (&self.map, swap.bsp().bytes()),
             self.game.world(),
-            &read,
             (&palette, self.mesh.look),
         );
-        let (mesh, instances) = match mesh {
+        let WorldMesh {
+            mesh,
+            instances,
+            printed,
+        } = match mesh {
             Ok(mesh) => mesh,
             Err(why) => {
                 let _refused = self.game.finish_swap(swap, Err(why));
@@ -566,25 +671,60 @@ impl Headless {
         let Some(bsp) = self.game.finish_swap(swap, Ok(())) else {
             return;
         };
-        self.play.set_instances(instances);
-        if let Some(drawer) = drawer {
-            let state = drawer.offscreen().state();
-            let renderer = MapRenderer::new(
-                &state.device,
-                &state.queue,
-                (state.target_format, DEPTH),
-                &mesh,
-                &self.play.assets(),
-            );
-            state.renderer.write().callback_resources.insert(renderer);
+        if let Some(line) = printed {
+            self.game.console_print(line);
         }
+        self.play.set_instances(instances);
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
         self.bsp = bsp;
+        if let Some(drawer) = drawer {
+            self.give_renderer(drawer);
+        }
+    }
+
+    /// The map's renderer, made from its mesh and the play's models, given to `drawer`'s device.
+    fn give_renderer(&self, drawer: &Drawer) {
+        let state = drawer.offscreen().state();
+        let renderer = MapRenderer::new(
+            &state.device,
+            &state.queue,
+            (state.target_format, DEPTH),
+            &self.mesh,
+            &self.play.assets(),
+        );
+        state.renderer.write().callback_resources.insert(renderer);
     }
 
     fn draw(&mut self, drawer: &mut Drawer) -> Result<Frame, Error> {
         let callback = self.callback(None);
         drawer.draw(callback, SIZE)
+    }
+
+    /// `SCR_RSShot_f` of the client's view drawn on `drawer`, as `screenshot` draws it (QW-18.4),
+    /// what it prints given to the game's console.
+    fn remote_screenshot(&mut self, drawer: Option<&mut Drawer>) {
+        let name = self
+            .game
+            .world()
+            .local_userinfo_value(qs_sim::ClientId::FIRST, b"name");
+        let callback = self.callback(None);
+        let events = self
+            .remote_shot
+            .take(&mut self.client, &self.play, &name, || {
+                drawer.and_then(|drawer| {
+                    drawer
+                        .draw(callback, SIZE)
+                        .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
+                        .ok()
+                })
+            });
+        for event in events {
+            if let Event::Print(text) = event {
+                self.game.console_line(&String::from_utf8_lossy(&text));
+            }
+        }
     }
 
     /// The paint callback of the client's view, from `eye` at its yaw when one is given, as
@@ -597,9 +737,9 @@ impl Headless {
             scene.view.origin = origin;
             scene.view.angles = [0.0, yaw, 0.0];
         }
-        // `V_SetContentsColor`: the leaf the eye is in tints the view (VIEW-4.3).
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), scene.view.origin));
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        self.client.tint(&mut scene, contents);
         self.play.screen = [CONWIDTH, screen_height(ASPECT)];
         // No console or menu is open over a headless frame: the keys are the game's.
         let hud = self.client.hud(self.play.screen, KeyDest::Game);
@@ -612,14 +752,16 @@ impl Headless {
     /// volumes are left.
     fn apply_settings(&mut self) {
         let world = self.game.world();
-        let read = HostSettings::read(
-            |name| world.setting(name),
-            *self.client.view_settings(),
-            self.mesh.look,
-        );
-        self.client.set_view_settings(read.view);
+        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
+        for (name, value) in self.client.set_view_settings(read.view) {
+            self.game.set_setting(name, value);
+        }
         self.client.set_teamplay(read.teamplay);
+        self.client.set_screen_settings(read.screen);
+        self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
+        self.play.contrast = read.contrast;
         read.drawing.apply(&mut self.play);
     }
 
@@ -634,12 +776,10 @@ impl Headless {
     /// centre print or weapon, as the view oracle draws it with `viewsize 120` and
     /// `r_drawviewmodel 0` (P3-28).
     fn view_callback(&mut self, aspect: f32, hud: &Hud) -> qs_render::MapCallback {
-        // `V_SetContentsColor`: the leaf the eye is in tints the view (VIEW-4.3), before the
-        // scene that carries the tint is taken.
-        let origin = self.client.scene().view.origin;
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), origin));
         let mut scene = self.client.scene();
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        let contents = contents_at(self.bsp.bsp(), scene.view.origin);
+        self.client.tint(&mut scene, contents);
         scene.view.weapon.model = qs_client::ModelIndex::NONE;
         self.apply_drawing_settings();
         self.play
@@ -648,21 +788,60 @@ impl Headless {
 
     /// The client's frame: it reads what the server wrote, and the eye `pick` looks from is
     /// the client's view.
-    fn read_messages(&mut self, frametime: f64, realtime: f64) {
+    fn read_messages(&mut self, frametime: f64, realtime: f64, drawer: Option<&Drawer>) {
+        // REND-13.15 to REND-13.17: the surfaces as the settings left them.
+        let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
+        if surfaces != self.mesh.surfaces {
+            self.mesh.set_surfaces(surfaces);
+            if let Some(drawer) = drawer {
+                self.give_renderer(drawer);
+            }
+        }
         // The console on the screen is the window's; with none, what it would show goes.
         self.game.take_printed();
-        let packets = Loopback::FIRST.receive(self.game.world_mut());
         let seconds = frametime_f32(frametime);
-        // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
-        // played is read in their place.
-        match self.demos.frame(
-            &mut self.client,
-            (seconds, realtime, &packets),
-            (&mut self.describer, &mut self.rand),
-            &mut self.game,
-        ) {
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        let read = if self.client.quake_world_state().is_some() {
+            // QW-26: a demo being recorded by the client, or one played in its server's place.
+            self.demos
+                .frame_quakeworld(
+                    &mut self.client,
+                    (frametime, realtime),
+                    (&mut self.describer, &mut self.rand),
+                    &mut self.game,
+                )
+                .map_err(DemoFrameError::Parse)
+        } else {
+            let packets = Loopback::FIRST.receive(self.game.world_mut());
+            // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
+            // played is read in their place.
+            self.demos.frame(
+                &mut self.client,
+                (seconds, realtime, &packets),
+                (&mut self.describer, &mut self.rand),
+                &mut self.game,
+            )
+        };
+        match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // QW-18.1: the server's `cmd snap`.
+                self.remote_shot.ask_for(&events);
+                // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::NewMap { .. }))
+                {
+                    if let Err(error) =
+                        self.describer
+                            .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
+                    {
+                        tracing::warn!(%error, "models");
+                    }
+                    if let Some(drawer) = drawer {
+                        self.give_renderer(drawer);
+                    }
+                }
                 // The sound is mixed only when it is kept, for `--view-script`.
                 if self.audio.captures() {
                     self.audio.handle(&events, &mut self.rand);
@@ -673,7 +852,7 @@ impl Headless {
         for seat in &mut self.seats {
             if let Err(error) = seat.read(
                 self.game.world_mut(),
-                seconds,
+                (seconds, frametime),
                 (&mut self.describer, &mut self.rand),
             ) {
                 tracing::warn!(%error, player = seat.player().number, "client");
@@ -689,7 +868,10 @@ impl Headless {
             origin: view.origin,
             angles: view.angles,
             // The view's width as it is drawn, widened by the look (REND-13.6).
-            fov_x: self.mesh.look.fov_x(self.fov_x, ASPECT),
+            fov_x: self
+                .mesh
+                .look
+                .fov_x(view.fov_x, ASPECT, self.play.canvases.fov_adapt),
             aspect: ASPECT,
         });
     }

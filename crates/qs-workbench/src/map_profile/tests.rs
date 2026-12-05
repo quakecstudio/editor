@@ -394,3 +394,28 @@ fn a_profile_renames_and_deletes_files() {
         "rename"
     );
 }
+
+// spec LIGHT-16.6: the light task reads the map's own .rad beside it and lights.rad from its
+// directory, each a surface light template for its texture.
+#[test]
+fn the_light_task_reads_the_surface_lights_files() {
+    let file = "[[profile]]\nname = \"Lit\"\ntasks = [{ task = \"bsp\" }, \
+                { task = \"light\", speed = \"fast\" }]\n";
+    let (mut session, map) = project("profile-rad", Some(file));
+    let lighting = |session: &mut Session<Context>| {
+        let done = run(session, "Lit");
+        assert!(done.succeeded(), "{done:?}");
+        let bytes = std::fs::read(map.with_extension("bsp")).unwrap();
+        Bsp::read(&bytes, BspLoader::default())
+            .unwrap()
+            .lighting
+            .to_vec()
+    };
+    let plain = lighting(&mut session);
+    std::fs::write(map.with_extension("rad"), "wall 1 1 1 300\n").unwrap();
+    let own = lighting(&mut session);
+    assert_ne!(own, plain, "the map's .rad lights its walls");
+    std::fs::remove_file(map.with_extension("rad")).unwrap();
+    std::fs::write(map.parent().unwrap().join("lights.rad"), "wall 1 1 1 300\n").unwrap();
+    assert_eq!(lighting(&mut session), own, "lights.rad is read the same");
+}

@@ -20,7 +20,7 @@ use super::{SpawnWatch, Spawner, World};
 use crate::builtins::SimCall;
 use crate::clients::{ClientId, NUM_SPAWN_PARMS};
 use crate::protocol::EntAlpha;
-use crate::spawn::{FieldDef, Parser, SpawnError, Token, c_atof, parse_value};
+use crate::spawn::{FieldDef, ParseRules, Parser, SpawnError, Token, c_atof, parse_value};
 
 /// `SAVEGAME_VERSION` (`host_cmd.c`).
 pub const SAVEGAME_VERSION: i32 = 5;
@@ -231,7 +231,7 @@ impl World {
         loop {
             let (block, after) = next_block(rest)?;
             rest = after;
-            let mut parser = Parser::new(block);
+            let mut parser = Parser::new(block, ParseRules::Quake);
             match parser.next_token() {
                 Token::End => break,
                 Token::Word(word) if word == b"{" => {}

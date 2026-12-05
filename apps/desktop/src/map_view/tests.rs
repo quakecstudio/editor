@@ -68,7 +68,7 @@ impl TestRenderer for DepthRenderer {
 
 /// A floor of squares in a checker of two colours, 256 units across at z = 0, full
 /// bright: the corner texel of the lightmap is always 255 (REND-1.6), in GLQuake's look so
-/// the light is not doubled (REND-13.5).
+/// the light is not doubled (REND-13.19).
 fn checker_floor() -> qs_render::MapMesh {
     let palette = Palette::read(&[0; 768]).unwrap();
     let mut mesh = MeshBuilder::new(&palette, Look::GlQuake).finish();

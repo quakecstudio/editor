@@ -12,7 +12,11 @@ use qs_sim::localization::RRE_LOC_FILE;
 use qs_vfs::zip::crc32;
 use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
 
-use super::is_external_brush_model;
+use std::rc::Rc;
+
+use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, ent_file_names};
+
+use super::{Describer, is_external_brush_model};
 use crate::args::{Args, engine_style};
 
 /// A game root removed when the test ends.
@@ -282,10 +286,11 @@ fn each_mission_pack_plays_its_own_cd() {
 }
 
 // spec QW-15.8: a new QuakeWorld host started with `-game` runs `gamedir` with the last one
-// before the first level; a Quake host, or one with no `-game`, runs nothing
+// before the first level, ahead of the startup text, whose `wait` would hold it past the spawn;
+// a Quake host, or one with no `-game`, runs nothing
 #[test]
 fn a_quake_world_host_runs_gamedir_for_its_game() {
-    let mut startup = b"exec x.cfg\n".to_vec();
+    let mut startup = b"exec x.cfg\nwait\n".to_vec();
     let world = args(&[
         "--definition",
         "quakeworld",
@@ -298,12 +303,24 @@ fn a_quake_world_host_runs_gamedir_for_its_game() {
         world.quake_world_gamedir(None, &mut startup).as_deref(),
         Some("fortress")
     );
-    assert_eq!(startup, b"exec x.cfg\ngamedir \"fortress\"\n");
+    assert_eq!(startup, b"gamedir \"fortress\"\nexec x.cfg\nwait\n");
     for words in [&["-game", "fortress"][..], &["--definition", "quakeworld"]] {
         let mut startup = Vec::new();
         assert_eq!(args(words).quake_world_gamedir(None, &mut startup), None);
         assert!(startup.is_empty(), "{words:?}");
     }
+}
+
+// spec QW-15.11: a new QuakeWorld host sets cl_warncmd 1 after its startup text; a Quake host
+// adds nothing
+#[test]
+fn a_quake_world_host_warns_after_its_startup() {
+    let mut startup = b"exec quake.rc".to_vec();
+    args(&["--definition", "quakeworld"]).warn_after_startup(None, &mut startup);
+    assert_eq!(startup, b"exec quake.rc\ncl_warncmd 1\n");
+    let mut startup = Vec::new();
+    args(&[]).warn_after_startup(None, &mut startup);
+    assert!(startup.is_empty());
 }
 
 // spec QW-15.8: a QuakeWorld host's first level is read again when the startup text leaves a
@@ -321,4 +338,245 @@ fn a_startup_gamedir_reads_the_first_level_again() {
         assert!(!args(&["--definition", "quakeworld", "-game", dir]).reads_first_level_again(None));
     }
     assert!(!args(&[]).reads_first_level_again(Some("fortress")));
+}
+
+/// A search path of two game directories, the mod's (element 0) over `id1`'s (element 1), with
+/// `files` each a name, its bytes and the element it is found in.
+fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> Describer {
+    let files = Rc::new(files);
+    let found = Rc::clone(&files);
+    Describer {
+        read: Rc::new(move |name: &str| {
+            files
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .map(|(_, bytes, _)| bytes.clone())
+        }),
+        rank: Box::new(move |name: &str| {
+            found
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .map(|(_, _, element)| *element)
+        }),
+        path_ids: vec![PathId::FIRST.next(), PathId::FIRST],
+    }
+}
+
+const MOD: usize = 0;
+const ID1: usize = 1;
+
+// spec BSP-19.1: the `.ent` file named with the lump's CRC is tried first, then the plain one
+// spec BSP-19.2: the first `.ent` found is ignored from a game directory of lower priority than
+// the BSP's, and the second is then not tried
+#[test]
+fn an_ent_file_is_taken_by_name_and_game_directory() {
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/e1m1.bsp", lump);
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let ent = |name: &str, text: &[u8], element| (name.to_owned(), text.to_vec(), element);
+    let files = two_directories(vec![
+        bsp.clone(),
+        ent(&crc, b"crc", MOD),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files
+            .external_entities("maps/e1m1.bsp", lump)
+            .text
+            .as_deref(),
+        Some(&b"crc"[..])
+    );
+    let files = two_directories(vec![bsp.clone(), ent(&plain, b"plain", ID1)]);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
+    let files = two_directories(vec![
+        bsp.clone(),
+        ent(&crc, b"crc", ID1),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).text,
+        None,
+        "the plain file is not tried"
+    );
+    let files = two_directories(vec![
+        ("maps/e1m1.bsp".to_owned(), Vec::new(), ID1),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files
+            .external_entities("maps/e1m1.bsp", lump)
+            .text
+            .as_deref(),
+        Some(&b"plain"[..]),
+        "a mod's file over the base game's map"
+    );
+    let files = two_directories(vec![bsp]);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
+}
+
+// spec BSP-19.4: `Mod_LoadEntities` prints each name it tries through `Con_DPrintf2`, then
+// the file it loads or ignores through `Con_DPrintf`
+#[test]
+fn an_ent_file_prints_what_it_tries() {
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/e1m1.bsp", lump);
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let tried = |name: &str| (ConsolePrint::Verbose, format!("trying to load {name}"));
+    let files = two_directories(vec![bsp.clone()]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [tried(&crc), tried(&plain)]
+    );
+    let files = two_directories(vec![bsp.clone(), (plain.clone(), b"plain".to_vec(), MOD)]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [
+            tried(&crc),
+            tried(&plain),
+            (
+                ConsolePrint::Developer,
+                format!("Loaded external entity file {plain}")
+            )
+        ]
+    );
+    let files = two_directories(vec![bsp, (crc.clone(), b"crc".to_vec(), ID1)]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [
+            tried(&crc),
+            (
+                ConsolePrint::Developer,
+                format!("ignored {crc} from a gamedir with lower priority")
+            )
+        ]
+    );
+}
+
+/// A `.vis` file of one entry for `name`, its visibility 1 byte and its leaves the 28 bytes
+/// of one leaf.
+fn vis_file(name: &[u8]) -> Vec<u8> {
+    let mut file = name.to_vec();
+    file.resize(32, 0);
+    let data: Vec<u8> = [
+        &1_i32.to_le_bytes()[..],
+        &[0],
+        &28_i32.to_le_bytes(),
+        &[0; 28],
+    ]
+    .concat();
+    file.extend_from_slice(&i32::try_from(data.len()).unwrap().to_le_bytes());
+    file.extend(data);
+    file
+}
+
+// spec BSP-26.1: `maps/<map>.vis`, else `<game directory>.vis`, is opened for the map
+// spec BSP-26.3: the search prints each step through `Con_DPrintf`, a file of lower priority
+// than the map's is ignored, and a file with no entry for the map gives none
+#[test]
+fn an_external_vis_file_is_searched_for_the_map() {
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let search = |files| two_directories(files).external_vis("maps/e1m1.bsp", "/q/fortress");
+    let trying = "trying to open external vis file";
+    let not_found = "maps/e1m1.vis not found, trying fortress.vis";
+    let none = search(vec![bsp.clone()]);
+    assert_eq!(none.file, None);
+    assert_eq!(none.printed, [trying, not_found, "external vis not found"]);
+    let map = search(vec![
+        bsp.clone(),
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m1.bsp"), MOD),
+    ]);
+    assert!(map.file.is_some());
+    assert_eq!(
+        map.printed,
+        [
+            trying,
+            "Found external VIS maps/e1m1.vis",
+            "found valid external .vis file for map"
+        ]
+    );
+    let game = search(vec![
+        bsp.clone(),
+        ("fortress.vis".to_owned(), vis_file(b"E1M1.BSP"), MOD),
+    ]);
+    assert!(game.file.is_some());
+    assert_eq!(
+        game.printed,
+        [
+            trying,
+            not_found,
+            "Found external VIS fortress.vis",
+            "found valid external .vis file for map"
+        ]
+    );
+    let lower = search(vec![
+        bsp.clone(),
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m1.bsp"), ID1),
+    ]);
+    assert_eq!(lower.file, None);
+    assert_eq!(
+        lower.printed,
+        [
+            trying,
+            "ignored maps/e1m1.vis from a gamedir with lower priority"
+        ]
+    );
+    let other = search(vec![
+        bsp,
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m2.bsp"), MOD),
+    ]);
+    assert_eq!(other.file, None);
+    assert_eq!(
+        other.printed,
+        [
+            trying,
+            "Found external VIS maps/e1m1.vis",
+            "e1m1.bsp not found in maps/e1m1.vis"
+        ]
+    );
+}
+
+// spec WAD3-4.1: the world's WADs are read only while `external_textures` is set, from its
+// `wad` key
+// spec WAD3-4.2: each name's file is read, else the same under `gfx/`, in the key's order
+#[test]
+fn the_world_reads_the_wads_its_key_names() {
+    let file = |name: &str, bytes: &[u8]| (name.to_owned(), bytes.to_vec(), MOD);
+    let files = two_directories(vec![
+        file("gfx/aa.wad", b"gfx a"),
+        file("bb.wad", b"b"),
+        file("gfx/bb.wad", b"gfx b"),
+    ]);
+    let world = b"{\n\"_wad\" \"c:/quake/aa.wad;sub\\bb;missing\"\n}\n";
+    let read = files.world_wads(world, Some(1.0));
+    assert_eq!(read, [b"gfx a".to_vec(), b"b".to_vec()]);
+    assert!(files.world_wads(world, Some(0.0)).is_empty());
+    assert!(files.world_wads(world, None).is_empty());
+    assert!(files.world_wads(b"{\n}\n", Some(1.0)).is_empty());
+}
+
+// spec BSP-18.4: a `.lit` from a game directory of lower priority than the BSP's is ignored
+#[test]
+fn a_lit_file_from_a_lower_game_directory_is_ignored() {
+    let lighting_len = 2;
+    let mut lit = BSP_LIT_MAGIC.to_vec();
+    lit.extend_from_slice(&BSP_LIT_VERSION.to_le_bytes());
+    lit.extend_from_slice(&[9; 6]);
+    let choice = |bsp, found| {
+        let files = two_directories(vec![
+            ("maps/e1m1.bsp".to_owned(), Vec::new(), bsp),
+            ("maps/e1m1.lit".to_owned(), lit.clone(), found),
+        ]);
+        let bytes = files.read("maps/e1m1.lit");
+        matches!(
+            files.lit_choice(
+                ("maps/e1m1.bsp", "maps/e1m1.lit"),
+                lighting_len,
+                bytes.as_deref()
+            ),
+            LitChoice::Used(_)
+        )
+    };
+    assert!(choice(MOD, MOD));
+    assert!(choice(ID1, MOD));
+    assert!(!choice(MOD, ID1));
 }

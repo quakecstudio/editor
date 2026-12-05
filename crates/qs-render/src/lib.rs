@@ -35,20 +35,23 @@ mod particles;
 mod pick;
 mod picture;
 mod play;
+mod replace;
 mod skybox;
 mod sprite;
 mod styles;
+mod surfaces;
 mod vector;
 
-pub use alias::{AliasEntity, AliasError, AliasKind, AliasModel, AliasVertex, Shading};
+pub use alias::{AliasEntity, AliasError, AliasKind, AliasLight, AliasModel, AliasVertex, Shading};
 pub use camera::{Camera, Degrees};
 pub use flat::{FlatFace, Shade};
 pub use gpu::{
     AliasDraw, Assets, EditorCallback, EditorRenderer, EntityPass, FlatBlend, FlatDraw, FlatFrame,
     FlatVertex, Fog, GameCallback, GameRenderer, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-    ModelPlacement, PlayerSkin, PlayerSlot, SkinKey, SpriteDraw, SpriteFrame, View,
+    ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SkinLevels, SpriteDraw,
+    SpriteFrame, View, ViewRect, ViewSetup,
 };
-pub use look::Look;
+pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
 pub use mesh::{
     Animation, Batch, Extras, GAMMA, Image, LightmapPatch, Lightmaps, LitWater, MapMesh,
@@ -58,7 +61,12 @@ pub use offscreen::{Offscreen, OffscreenError, Pixels};
 pub use particles::ParticleVertex;
 pub use pick::Hit;
 pub use picture::PictureFormat;
-pub use play::{FogState, Pics, Play, PlayError};
+pub use play::{FogState, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};
+pub use replace::TextureFiles;
 pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 pub use styles::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};
+pub use surfaces::{
+    ANISOTROPY, Anisotropy, AnisotropyChange, Fullbrights, ModeChange, Overbright, SurfaceEffect,
+    SurfaceSettings, Surfaces, TEXTURE_MODE, TEXTURE_MODE_DEFAULT, TextureMode,
+};

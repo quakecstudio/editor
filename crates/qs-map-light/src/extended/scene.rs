@@ -20,6 +20,7 @@ use qs_map_bsp::{LeafKind, SurfaceFlags};
 use crate::extended::keys::CHANNEL_DEFAULT;
 use crate::extended::keys::{Dict, ModelKeys, Source, World};
 use crate::extended::math::{Plane, add, sub};
+use crate::extended::options::VisApprox;
 use crate::extended::rays::{Caster, Corners, ModelId, Surface, Texel, Texels};
 use crate::extended::vis::Visibility;
 use crate::face::FaceId;
@@ -76,8 +77,12 @@ pub(crate) struct Map<'a> {
     leaves: &'a [LeafKind],
     /// The game's palette, for the colour of glass (LIGHT-11.6).
     palette: Option<&'a [u8]>,
-    /// The BSP's visibility, when it has been through vis (LIGHT-10.10).
+    /// The BSP's visibility, when it has been through vis and lights are culled by it
+    /// (LIGHT-10.14).
     pub(crate) visibility: Option<Visibility>,
+    /// How lights are culled: `-visapprox`, `auto` made `vis` for a BSP with visibility and
+    /// `rays` for one without (LIGHT-10.12).
+    pub(crate) approx: VisApprox,
 }
 
 /// What a map is given besides its BSP, entities and flags.
@@ -191,6 +196,12 @@ impl<'a> Map<'a> {
                 }
             }
         }
+        let visibility = Visibility::new(bsp);
+        let approx = match world.light.visapprox.get() {
+            VisApprox::Auto if visibility.is_some() => VisApprox::Vis,
+            VisApprox::Auto => VisApprox::Rays,
+            other => other,
+        };
         Ok(Self {
             bsp,
             world,
@@ -199,7 +210,8 @@ impl<'a> Map<'a> {
             face_model,
             leaves: given.leaves,
             palette: given.palette,
-            visibility: Visibility::new(bsp),
+            visibility: visibility.filter(|_| approx == VisApprox::Vis),
+            approx,
         })
     }
 
@@ -357,11 +369,17 @@ impl<'a> Map<'a> {
     /// points 2 units from it along an axis, back before forward, that is not; none when
     /// none is (LIGHT-10.7).
     pub(crate) fn out_of_solid(&self, point: Vec3) -> Option<Vec3> {
+        self.out_of_solid_within(point, OUT_OF_SOLID)
+    }
+
+    /// `FixLightOnFace` with `max_dist` `by`: as [`Map::out_of_solid`], `by` units along
+    /// each axis.
+    pub(crate) fn out_of_solid_within(&self, point: Vec3, by: f32) -> Option<Vec3> {
         if !self.in_solid(0, point) {
             return Some(point);
         }
         (0..AXES)
-            .flat_map(|axis| [(axis, -OUT_OF_SOLID), (axis, OUT_OF_SOLID)])
+            .flat_map(|axis| [(axis, -by), (axis, by)])
             .map(|(axis, by)| {
                 let mut moved = point;
                 if let Some(coordinate) = moved.get_mut(axis) {

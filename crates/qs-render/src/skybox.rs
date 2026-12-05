@@ -11,7 +11,7 @@
 
 use crate::gpu::REND_SKYFOG;
 use crate::mesh::Image;
-use crate::picture::{read_pcx, read_tga};
+use crate::picture::quakespasm_image;
 use crate::{CHANNEL_MAX, RGBA_BYTES};
 
 /// `suf` in `Sky_LoadSkyBox`: the six faces' suffixes, in the order they are loaded.
@@ -83,14 +83,7 @@ impl Skybox {
         if name.is_empty() {
             return None;
         }
-        let faces = SKY_SIDES.map(|side| {
-            let file = format!("gfx/env/{name}{side}");
-            // The first file found decides, as `Image_LoadImage` returns its loader's result.
-            match read(&format!("{file}.tga")) {
-                Some(bytes) => read_tga(&bytes),
-                None => read(&format!("{file}.pcx")).and_then(|bytes| read_pcx(&bytes)),
-            }
-        });
+        let faces = SKY_SIDES.map(|side| quakespasm_image(&format!("gfx/env/{name}{side}"), read));
         faces.iter().any(Option::is_some).then_some(Self { faces })
     }
 

@@ -16,24 +16,30 @@ use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use crate::alias::AliasVertex;
 use crate::look::Look;
 use crate::mesh::{
-    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, frame,
-    mip_levels,
+    Animation, Batch, Image, LightmapPatch, LitWater, MapMesh, ModelIndex, Surface, TextureIndex,
+    frame, mip_levels,
 };
 use crate::particles::{ParticleVertex, particle_texture};
 use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
+use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
+use qs_client::TextureUpload;
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
+/// The skybox's sampler, `@binding(4)`, filtered as the texture mode says (REND-13.18).
+const SKYBOX_SAMPLER_BINDING: u32 = 4;
+/// A sampler's most level of detail with no mip levels to take, the first alone.
+const FIRST_LEVEL_ONLY: f32 = 0.0;
 /// The sky uniform with no skybox: its flag, width and height 0, and its pad (REND-8.2).
 const NO_SKYBOX: [f32; 4] = [0.0; 4];
 /// The console's height over its width, 4:3, when no screen size is given.
 const CONSOLE_ASPECT: f32 = 0.75;
 /// The bytes of a [`crate::mesh::Vertex`] on the GPU: position, texture and light coordinates.
 const VERTEX_BYTES: u64 = 7 * 4;
-/// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates and shade.
-const ALIAS_VERTEX_BYTES: u64 = 7 * 4;
+/// The bytes of an [`AliasVertex`] on the GPU: position, skin coordinates, shade and alpha.
+const ALIAS_VERTEX_BYTES: u64 = 9 * 4;
 /// The bytes of a [`SpriteVertex`]: position and texture coordinates.
 const SPRITE_VERTEX_BYTES: u64 = 5 * 4;
 /// The bytes of a [`ParticleVertex`]: position, texture coordinates and colour.
@@ -42,7 +48,7 @@ const PARTICLE_VERTEX_BYTES: u64 = 9 * 4;
 const FLAT_VERTEX_BYTES: u64 = 8 * 4;
 /// The bytes of the view's uniform: a 4 by 4 matrix, the eye's position and the time, the
 /// fog, the parameters and the skybox's.
-const VIEW_BYTES: u64 = 36 * 4;
+const VIEW_BYTES: u64 = 40 * 4;
 /// A skybox's faces, one texture layer each (REND-8.2).
 const SKY_FACES: u32 = 6;
 /// `glDepthRange (gldepthmin, gldepthmin + 0.3*(gldepthmax-gldepthmin))`: the view model is
@@ -66,8 +72,12 @@ pub struct MapRenderer {
     lit_alpha_pipeline: RenderPipeline,
     vertices: Buffer,
     indices: Buffer,
-    view: Buffer,
-    shared: BindGroup,
+    /// The view drawn on every row, or on the even rows of two (VIEW-6.9).
+    first: EyeBuffers,
+    /// The second of two views, on the odd rows (VIEW-6.9).
+    second: EyeBuffers,
+    /// Whether this frame draws one view or two.
+    views: Views,
     textures: Vec<BindGroup>,
     batches: Vec<Batch>,
     animations: Vec<Option<Animation>>,
@@ -77,10 +87,14 @@ pub struct MapRenderer {
     /// Each alias skin image, bound as a surface texture, then [`PLAYER_SKINS`] player skins,
     /// each a client slot's skin in its colours (REND-4.13).
     skins: Vec<BindGroup>,
-    /// What the world's shader multiplies a lightmap texel by (REND-13.5).
+    /// What the world's shader multiplies a lightmap texel by (REND-13.19).
     light_scale: f32,
-    /// The skins' layout and sampler, and the glow of a skin with none (REND-13.4).
+    /// The skins' layout and sampler, as the look filters a skin (REND-13.18), and the glow of
+    /// a skin with none (REND-13.24).
     skin_binding: (BindGroupLayout, Sampler, wgpu::TextureView),
+    /// Each model skin's glow, black for one with none or when fullbrights are lit
+    /// (REND-13.24), which a player's translated skin adds (REND-13.23).
+    skin_glows: Vec<wgpu::TextureView>,
     /// What each player skin slot holds, `None` while it is the white placeholder.
     player_keys: [Option<SkinKey>; PLAYER_SKINS],
     /// This frame's alias triangles, and the view model's.
@@ -92,18 +106,16 @@ pub struct MapRenderer {
     sprite_pipelines: [RenderPipeline; 2],
     /// Each sprite frame image.
     frames: Vec<BindGroup>,
-    sprites: Grown,
-    sprite_draws: Vec<SpriteDraw>,
     /// The pipeline of particles and the particle texture (PART-3.2).
     particle_pipeline: RenderPipeline,
     particle_texture: BindGroup,
-    particles: Grown,
-    particle_count: u32,
     /// The 2D layer's pipelines: pictures with the alpha test, and blends (HUD-1, VIEW-4.6).
     flat_pipelines: [RenderPipeline; 2],
     /// Each picture, and the white texel for fills and blends.
     pics: Vec<BindGroup>,
     white: BindGroup,
+    /// The net graph's texture among `pics`, which each frame drawing it writes (QW-17.2).
+    net_graph: Option<wgpu::Texture>,
     flat: Grown,
     flat_draws: Vec<FlatDraw>,
     /// Each model's matrix, one every [`MODEL_STRIDE`] bytes, the world's first (REND-1.9).
@@ -118,6 +130,83 @@ pub struct MapRenderer {
     lightmap: wgpu::Texture,
     /// The skybox's face size, `None` for the scrolling layers (REND-8.2).
     skybox: Option<[u32; 2]>,
+}
+
+/// What one view's 3D part is drawn with (VIEW-6.9): its uniform and the bind group holding
+/// it, and the sprites (REND-11) and particles (PART-3.2), which face its eye.
+struct EyeBuffers {
+    view: Buffer,
+    shared: BindGroup,
+    sprites: Grown,
+    sprite_draws: Vec<SpriteDraw>,
+    particles: Grown,
+    particle_count: u32,
+}
+
+impl EyeBuffers {
+    /// Sets the sprites drawn next (REND-11).
+    fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
+        let bytes: Vec<u8> = sprites
+            .vertices
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [s, t] = v.texture;
+                [x, y, z, s, t]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.sprites.write(device, queue, &bytes);
+        self.sprite_draws.clone_from(&sprites.draws);
+    }
+
+    /// Sets the particles drawn next (PART-3.2).
+    fn set_particles(&mut self, device: &Device, queue: &Queue, particles: &[ParticleVertex]) {
+        let bytes: Vec<u8> = particles
+            .iter()
+            .flat_map(|v| {
+                let [x, y, z] = v.position;
+                let [s, t] = v.texture;
+                let [r, g, b, a] = v.color;
+                [x, y, z, s, t, r, g, b, a]
+            })
+            .flat_map(f32::to_ne_bytes)
+            .collect();
+        self.particles.write(device, queue, &bytes);
+        self.particle_count = u32::try_from(particles.len()).unwrap_or(u32::MAX);
+    }
+}
+
+/// How many views a frame draws (VIEW-6.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Views {
+    /// One, on every row.
+    One,
+    /// Two, on the even and the odd rows.
+    Two,
+}
+
+/// The rows of the window a view is drawn on (VIEW-6.9).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rows {
+    /// Every row: one view.
+    #[default]
+    All,
+    /// The even rows, counted from the top: the first of `lcd_x`'s two views.
+    Even,
+    /// The odd rows: the second.
+    Odd,
+}
+
+impl Rows {
+    /// Its code in the shader's `view.look.w`: `ALL_ROWS` 0, then 1 and `ODD_ROWS` 2.
+    const fn code(self) -> f32 {
+        match self {
+            Self::All => 0.0,
+            Self::Even => 1.0,
+            Self::Odd => 2.0,
+        }
+    }
 }
 
 /// A vertex buffer that grows to what a frame needs.
@@ -225,8 +314,9 @@ impl ModelDepth {
 }
 
 /// The player skins the renderer keeps after the models' skins, one per client slot,
-/// GLQuake's `playertextures` for `MAX_SCOREBOARD` 16 clients (REND-4.13).
-pub(crate) const PLAYER_SKINS: usize = 16;
+/// `playertextures`: GLQuakeWorld's for its `MAX_CLIENTS` 32 (QW-25.7), of which Quake's
+/// `MAX_SCOREBOARD` 16 use the first (REND-4.13).
+pub(crate) const PLAYER_SKINS: usize = 32;
 
 /// One run of a frame's alias vertices, drawn with one skin image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,6 +364,12 @@ pub struct SkinKey {
     pub skin: usize,
     /// The slot's colours, shirt high and trousers low.
     pub colors: i32,
+    /// For a QuakeWorld player's texture, which of `R_TranslatePlayerSkin`'s uploads it is
+    /// (QW-25.6); `None` for Quake's skin in its slot's colours.
+    pub upload: Option<TextureUpload>,
+    /// The model skin image drawn this frame whose fullbright glow is added over the
+    /// translated skin, by its index among the renderer's skins (REND-13.23); `None` for none.
+    pub glow: Option<usize>,
 }
 
 /// A client's slot among the player skins, 0 to 15, a player entity's number less 1
@@ -305,6 +401,18 @@ pub struct PlayerSkin {
     pub key: SkinKey,
     /// The skin in the slot's colours.
     pub image: Arc<Image>,
+    /// Whether it is mipmapped as any skin is (REND-4.3), or drawn from its one level as
+    /// GLQuakeWorld's player textures are, `GL_LINEAR` (QW-25.6).
+    pub levels: SkinLevels,
+}
+
+/// How a player skin's texture is filtered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinLevels {
+    /// Mipmapped, as any skin (REND-4.3).
+    Mipmapped,
+    /// Its one level.
+    Single,
 }
 
 /// The alias models of one frame: their vertices and the runs drawn with each skin.
@@ -391,6 +499,9 @@ pub struct FlatFrame {
     pub vertices: Vec<FlatVertex>,
     /// The runs of `vertices`.
     pub draws: Vec<FlatDraw>,
+    /// The net graph's texels this frame, `glTexImage2D` of `ngraph_pixels` (QW-17.2), when
+    /// it is drawn.
+    pub net_graph: Option<Image>,
 }
 
 /// The images the renderer is made with besides the mesh's.
@@ -398,14 +509,20 @@ pub struct FlatFrame {
 pub struct Assets<'a> {
     /// Every alias model's skin images (REND-4.3).
     pub skins: &'a [Image],
-    /// Each skin's glow, its fullbright texels, in the order of [`Assets::skins`]; a skin
-    /// past its end or with `None` has none (REND-13.4).
-    pub skin_glows: &'a [Option<Image>],
+    /// Each skin with fullbright texels split in two, its texels with them black and its glow
+    /// of them alone, in the order of [`Assets::skins`], drawn when they glow; a skin past its
+    /// end or with `None` has none (REND-13.24, REND-13.15).
+    pub skin_splits: &'a [Option<[Image; 2]>],
     /// Every sprite's frame images (REND-11.2).
     pub frames: &'a [Image],
     /// The 2D pictures: `gfx.wad`'s, the `gfx/*.lmp` files and the console characters
     /// (HUD-1 to HUD-3).
     pub pics: &'a [Image],
+    /// Which of [`Assets::pics`] is `conchars`, filtered as the look filters it (REND-13.18).
+    pub conchars: Option<usize>,
+    /// Which of [`Assets::pics`] is the net graph's texture, linearly filtered and written
+    /// again each frame that draws it (QW-17.2).
+    pub net_graph: Option<usize>,
     /// The map's skybox, drawn where the sky faces are; `None` for the scrolling layers
     /// (REND-8.2).
     pub skybox: Option<&'a Skybox>,
@@ -501,6 +618,7 @@ impl MapRenderer {
                     },
                     count: None,
                 },
+                sampler_entry(SKYBOX_SAMPLER_BINDING),
             ],
         });
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -570,7 +688,7 @@ impl MapRenderer {
             attributes: &wgpu::vertex_attr_array![
                 0 => Float32x3,
                 1 => Float32x2,
-                2 => Float32,
+                2 => Float32x3,
                 3 => Float32
             ],
         };
@@ -678,15 +796,17 @@ impl MapRenderer {
             contents: &index_bytes,
             usage: wgpu::BufferUsages::INDEX,
         });
-        let view = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("qs-render view"),
-            size: VIEW_BYTES,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Textures keep Quake's sharp texels; the lightmap is smoothed, as GLQuake draws it.
-        let mipmapped = device.create_sampler(&mesh.look.world_sampler());
-        let linear_repeat = sampler(device, wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat);
+        // REND-13.18: each kind of texture filtered as the look's texture manager filters it,
+        // in the texture mode; the lightmap is smoothed, as both draw it.
+        let (look, surfaces) = (mesh.look, mesh.surfaces);
+        let filtered = |kind: Filtered, address: wgpu::AddressMode| {
+            device.create_sampler(&surfaces.sampler(look, kind, address))
+        };
+        let mipmapped = filtered(Filtered::Mipmapped, wgpu::AddressMode::Repeat);
+        let skin_sampler = filtered(Filtered::skin(look), wgpu::AddressMode::Repeat);
+        let sky_sampler = filtered(Filtered::Sky, wgpu::AddressMode::Repeat);
+        let plain_sampler = filtered(Filtered::Plain, wgpu::AddressMode::ClampToEdge);
+        let characters = filtered(Filtered::Characters, wgpu::AddressMode::ClampToEdge);
         let linear = sampler(
             device,
             wgpu::FilterMode::Linear,
@@ -709,28 +829,50 @@ impl MapRenderer {
             .skybox
             .filter(|skybox| skybox.size().iter().all(|&side| side <= limit));
         let skybox = upload_skybox(device, queue, fitting);
-        let shared = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("qs-render view and lightmap"),
-            layout: &shared_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&lightmap),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&linear),
-                },
-                wgpu::BindGroupEntry {
-                    binding: SKYBOX_BINDING,
-                    resource: wgpu::BindingResource::TextureView(&skybox),
-                },
-            ],
-        });
+        let eye = || {
+            let view = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("qs-render view"),
+                size: VIEW_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let shared = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("qs-render view and lightmap"),
+                layout: &shared_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: view.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&lightmap),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: SKYBOX_BINDING,
+                        resource: wgpu::BindingResource::TextureView(&skybox),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: SKYBOX_SAMPLER_BINDING,
+                        resource: wgpu::BindingResource::Sampler(&plain_sampler),
+                    },
+                ],
+            });
+            EyeBuffers {
+                view,
+                shared,
+                sprites: Grown::new("qs-render sprite vertices", SPRITE_VERTEX_BYTES),
+                sprite_draws: Vec::new(),
+                particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
+                particle_count: 0,
+            }
+        };
+        let first = eye();
+        let second = eye();
         let bind =
             |texture: &wgpu::TextureView, filter: &wgpu::Sampler, second: &wgpu::TextureView| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -752,29 +894,37 @@ impl MapRenderer {
                     ],
                 })
             };
-        // The glow of a texture with no fullbright texels (REND-13.4).
+        // The glow of a texture with no fullbright texels (REND-13.24).
         let black = (Image {
             width: 1,
             height: 1,
             rgba: vec![0, 0, 0, 255],
         })
         .upload(device, queue);
-        // REND-4.3: a skin is mipmapped and filtered as a world texture is.
+        // REND-4.3: a skin is mipmapped, and filtered as the look filters one (REND-13.18);
+        // REND-13.24: its split drawn when its fullbrights glow.
+        let mut skin_glows = Vec::with_capacity(assets.skins.len());
         let mut skins: Vec<BindGroup> = assets
             .skins
             .iter()
             .enumerate()
             .map(|(n, image)| {
+                let split = match surfaces.fullbrights {
+                    Fullbrights::Glow => assets.skin_splits.get(n).and_then(Option::as_ref),
+                    Fullbrights::Lit => None,
+                };
+                let (image, glow) = match split {
+                    Some([lit, glow]) => (lit, Some(glow)),
+                    None => (image, None),
+                };
                 let texture = upload_levels(device, queue, &mip_levels(image));
-                let glow = assets
-                    .skin_glows
-                    .get(n)
-                    .and_then(Option::as_ref)
-                    .map_or_else(
-                        || black.clone(),
-                        |glow| upload_levels(device, queue, &mip_levels(glow)),
-                    );
-                bind(&texture, &mipmapped, &glow)
+                let glow = glow.map_or_else(
+                    || black.clone(),
+                    |glow| upload_levels(device, queue, &mip_levels(glow)),
+                );
+                let group = bind(&texture, &skin_sampler, &glow);
+                skin_glows.push(glow);
+                group
             })
             .collect();
         // REND-4.13: each player skin starts white, until its slot's colours set it.
@@ -785,17 +935,44 @@ impl MapRenderer {
         };
         for _ in 0..PLAYER_SKINS {
             let texture = upload_levels(device, queue, &mip_levels(&blank));
-            skins.push(bind(&texture, &mipmapped, &black));
+            skins.push(bind(&texture, &skin_sampler, &black));
         }
-        // A sprite frame and a picture keep their transparent texels: no mipmaps, filtered
-        // linearly as `GL_LoadTexture (..., alpha)` filters them.
-        let plain = |image: &Image| {
+        // A sprite frame and a picture keep their transparent texels: no mipmaps, filtered as
+        // the texture mode magnifies (REND-13.18); `conchars` as the look filters it.
+        let unmipped = |image: &Image, filter: &wgpu::Sampler| {
             let texture = image.upload(device, queue);
-            bind(&texture, &linear, &texture)
+            bind(&texture, filter, &texture)
         };
+        let plain = |image: &Image| unmipped(image, &plain_sampler);
         let frames = assets.frames.iter().map(plain).collect();
-        let pics = assets.pics.iter().map(plain).collect();
-        let particle_texture = plain(&particle_texture());
+        // QW-17.2: the net graph's texture "`GL_LINEAR`" both ways, written each frame.
+        let mut net_graph = None;
+        let pics = assets
+            .pics
+            .iter()
+            .enumerate()
+            .map(|(index, image)| {
+                if assets.net_graph == Some(index) {
+                    let texture = upload_texture(
+                        device,
+                        queue,
+                        core::slice::from_ref(image),
+                        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    );
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    net_graph = Some(texture);
+                    return bind(&view, &linear, &view);
+                }
+                let filter = if assets.conchars == Some(index) {
+                    &characters
+                } else {
+                    &plain_sampler
+                };
+                unmipped(image, filter)
+            })
+            .collect();
+        // The particles' texture is `TEXPREF_LINEAR` in QuakeSpasm, linear in GLQuake.
+        let particle_texture = unmipped(&particle_texture(), &linear);
         let white = plain(&Image {
             width: 1,
             height: 1,
@@ -807,19 +984,20 @@ impl MapRenderer {
             .enumerate()
             .map(|(slot, image)| {
                 let sky = mesh.skies.get(slot).and_then(Option::as_ref);
-                // A sky's two layers, each repeating on its own, filtered linearly as GLQuake
-                // filters them (`R_InitSky`); any other texture is its own second binding.
-                let (texture, second, filter) = match sky {
-                    Some([solid, alpha]) => (
+                // A sky's two layers, each repeating on its own, filtered as the look filters
+                // them (REND-13.18); any other texture is its own second binding.
+                let (texture, second, filter) = match (sky, mesh.texture(TextureIndex::new(slot))) {
+                    (Some([solid, alpha]), _) => (
                         solid.upload(device, queue),
                         alpha.upload(device, queue),
-                        &linear_repeat,
+                        &sky_sampler,
                     ),
-                    // REND-13.4: a texture's glow is its second binding, black when it has
+                    // REND-13.24: a texture's glow is its second binding, black when it has
                     // none, filtered and mipmapped as the texture is.
-                    None => {
+                    (None, drawn) => {
+                        let (image, glow) = drawn.unwrap_or((image, None));
                         let texture = upload_levels(device, queue, &mip_levels(image));
-                        let glow = mesh.glows.get(slot).and_then(Option::as_ref).map_or_else(
+                        let glow = glow.map_or_else(
                             || black.clone(),
                             |glow| upload_levels(device, queue, &mip_levels(glow)),
                         );
@@ -833,8 +1011,9 @@ impl MapRenderer {
             pipelines,
             vertices,
             indices,
-            view,
-            shared,
+            first,
+            second,
+            views: Views::One,
             textures,
             batches: mesh.batches.clone(),
             animations: mesh.animations.clone(),
@@ -842,8 +1021,9 @@ impl MapRenderer {
             alias_alpha_pipeline,
             lit_alpha_pipeline,
             skins,
-            light_scale: mesh.look.light_scale(),
-            skin_binding: (texture_layout.clone(), mipmapped, black),
+            light_scale: surfaces.overbright.light_scale(),
+            skin_binding: (texture_layout.clone(), skin_sampler, black),
+            skin_glows,
             player_keys: [None; PLAYER_SKINS],
             alias: Grown::new("qs-render alias vertices", ALIAS_VERTEX_BYTES),
             alias_draws: Vec::new(),
@@ -851,15 +1031,12 @@ impl MapRenderer {
             weapon_draws: Vec::new(),
             sprite_pipelines,
             frames,
-            sprites: Grown::new("qs-render sprite vertices", SPRITE_VERTEX_BYTES),
-            sprite_draws: Vec::new(),
             particle_pipeline,
             particle_texture,
-            particles: Grown::new("qs-render particle vertices", PARTICLE_VERTEX_BYTES),
-            particle_count: 0,
             flat_pipelines,
             pics,
             white,
+            net_graph,
             flat: Grown::new("qs-render 2D vertices", FLAT_VERTEX_BYTES),
             flat_draws: Vec::new(),
             models,
@@ -910,12 +1087,22 @@ impl MapRenderer {
         }
         *held = Some(skin.key);
         let (layout, sampler, black) = &self.skin_binding;
+        // REND-13.23: the model skin's glow added over the translated skin.
+        let glow = skin
+            .key
+            .glow
+            .and_then(|n| self.skin_glows.get(n))
+            .unwrap_or(black);
         let at = self
             .skins
             .len()
             .saturating_sub(PLAYER_SKINS)
             .saturating_add(skin.slot.get());
-        let texture = upload_levels(device, queue, &mip_levels(&skin.image));
+        let levels = match skin.levels {
+            SkinLevels::Mipmapped => mip_levels(&skin.image),
+            SkinLevels::Single => vec![(*skin.image).clone()],
+        };
+        let texture = upload_levels(device, queue, &levels);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("qs-render player skin"),
             layout,
@@ -930,7 +1117,7 @@ impl MapRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(black),
+                    resource: wgpu::BindingResource::TextureView(glow),
                 },
             ],
         });
@@ -946,47 +1133,13 @@ impl MapRenderer {
         self.weapon_draws.clone_from(&weapon.draws);
     }
 
-    /// Sets the sprites drawn next (REND-11).
-    pub(crate) fn set_sprites(&mut self, device: &Device, queue: &Queue, sprites: &SpriteFrame) {
-        let bytes: Vec<u8> = sprites
-            .vertices
-            .iter()
-            .flat_map(|v| {
-                let [x, y, z] = v.position;
-                let [s, t] = v.texture;
-                [x, y, z, s, t]
-            })
-            .flat_map(f32::to_ne_bytes)
-            .collect();
-        self.sprites.write(device, queue, &bytes);
-        self.sprite_draws.clone_from(&sprites.draws);
-    }
-
-    /// Sets the particles drawn next (PART-3.2).
-    pub(crate) fn set_particles(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        particles: &[ParticleVertex],
-    ) {
-        let bytes: Vec<u8> = particles
-            .iter()
-            .flat_map(|v| {
-                let [x, y, z] = v.position;
-                let [s, t] = v.texture;
-                let [r, g, b, a] = v.color;
-                [x, y, z, s, t, r, g, b, a]
-            })
-            .flat_map(f32::to_ne_bytes)
-            .collect();
-        self.particles.write(device, queue, &bytes);
-        self.particle_count = u32::try_from(particles.len()).unwrap_or(u32::MAX);
-    }
-
     /// Sets the 2D layer drawn next (HUD-1 to HUD-3, VIEW-4.6).
     pub(crate) fn set_flat(&mut self, device: &Device, queue: &Queue, flat: &FlatFrame) {
         self.flat.write(device, queue, &flat_bytes(&flat.vertices));
         self.flat_draws.clone_from(&flat.draws);
+        if let (Some(texture), Some(image)) = (&self.net_graph, &flat.net_graph) {
+            image.write(queue, texture, [0, 0]);
+        }
     }
 
     /// Writes `patch`, one face's lightmap a relight made again
@@ -994,44 +1147,19 @@ impl MapRenderer {
     /// reaching past the lightmap's edge, or whose texels are not its width by its height, is
     /// not written.
     pub(crate) fn set_lightmap(&self, queue: &Queue, patch: &LightmapPatch) {
-        let size = self.lightmap.size();
-        let image = &patch.image;
-        let [x, y] = patch.at;
-        let texels = u64::from(image.width)
-            .checked_mul(u64::from(image.height))
-            .and_then(|n| n.checked_mul(u64::try_from(RGBA_BYTES).ok()?))
-            .and_then(|n| usize::try_from(n).ok());
-        if x.saturating_add(image.width) > size.width
-            || y.saturating_add(image.height) > size.height
-            || texels != Some(image.rgba.len())
-        {
-            return;
-        }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                ..self.lightmap.as_image_copy()
-            },
-            &image.rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: u32::try_from(RGBA_BYTES)
-                    .ok()
-                    .map(|bytes| image.width.saturating_mul(bytes)),
-                rows_per_image: Some(image.height),
-            },
-            wgpu::Extent3d {
-                width: image.width,
-                height: image.height,
-                depth_or_array_layers: 1,
-            },
-        );
+        patch.image.write(queue, &self.lightmap, patch.at);
     }
 
     /// Sets the view for the next draw: the matrix from map coordinates to clip space, the
     /// eye's position (REND-2.3), the time in seconds (REND-2.2, REND-2.3), the fog
-    /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8) and the 2D layer's size.
+    /// (REND-10), the water alpha (REND-9), the sky's fog (REND-8), the 2D layer's size and
+    /// the rows it is drawn on (VIEW-6.9), into the first view's uniform.
     pub(crate) fn set_view(&self, queue: &Queue, view: &View) {
+        self.write_view(queue, &self.first, view);
+    }
+
+    /// Writes `view` into `eye`'s uniform.
+    fn write_view(&self, queue: &Queue, eye: &EyeBuffers, view: &View) {
         let eye_time = [view.eye[0], view.eye[1], view.eye[2], view.time];
         let [r, g, b] = view.fog.color;
         let fog = [r, g, b, view.fog.density / REND_FOG_DENSITY_SCALE];
@@ -1046,13 +1174,15 @@ impl MapRenderer {
         let sky = self
             .skybox
             .map_or(NO_SKYBOX, |[w, h]| [1.0, f32_of_u32(w), f32_of_u32(h), 0.0]);
-        // REND-13.5: what a lightmap texel is multiplied by, the mesh's look's.
-        // REND-13.9: the gamma every fragment is raised to.
+        // REND-13.19: what a lightmap texel is multiplied by, the mesh's look's.
+        // REND-13.14: the gamma every fragment is raised to.
         let lit_water = match view.water {
             LitWater::Lit => 1.0,
             LitWater::Unlit => 0.0,
         };
-        let look = [self.light_scale, view.gamma, lit_water, 0.0];
+        let look = [self.light_scale, view.gamma, lit_water, view.rows.code()];
+        // REND-13.14: the contrast every fragment is multiplied by.
+        let tone = [view.contrast, 0.0, 0.0, 0.0];
         let bytes: Vec<u8> = view
             .clip_from_world
             .iter()
@@ -1062,24 +1192,56 @@ impl MapRenderer {
             .chain(&params)
             .chain(&sky)
             .chain(&look)
+            .chain(&tone)
             .flat_map(|v| v.to_ne_bytes())
             .collect();
-        queue.write_buffer(&self.view, 0, &bytes);
+        queue.write_buffer(&eye.view, 0, &bytes);
     }
 
     /// Draws the frame into `pass` in `R_RenderView`'s order, each animated texture at its
     /// frame for `time` seconds (REND-2.1); `viewport` is the pass's viewport in pixels,
-    /// which the view model's depth range is set on.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, time: f32, viewport: Option<[f32; 4]>) {
-        pass.set_bind_group(0, &self.shared, &[]);
+    /// which the view model's depth range is set on, and `rect` the view rectangle the 3D
+    /// view is drawn in within it, the 2D layer over the whole of it (VIEW-6.6).
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        time: f32,
+        viewport: Option<[f32; 4]>,
+        rect: Option<ViewRect>,
+    ) {
+        let world = viewport.map(|full| rect.map_or(full, |rect| rect.within(full)));
+        self.draw_view(pass, time, world, &self.first);
+        // VIEW-6.8: the second view, on the rows the first left (VIEW-6.9).
+        if self.views == Views::Two {
+            self.draw_view(pass, time, world, &self.second);
+        }
+        // `GL_Set2D`: "`glViewport (glx, gly, glwidth, glheight);`".
+        if let Some([x, y, w, h]) = viewport {
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        }
+        self.draw_flat(pass);
+    }
+
+    /// `R_RenderView`'s 3D part from `eye` in the `world` viewport.
+    fn draw_view(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        time: f32,
+        world: Option<[f32; 4]>,
+        eye: &EyeBuffers,
+    ) {
+        if let Some([x, y, w, h]) = world {
+            pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
+        }
+        pass.set_bind_group(0, &eye.shared, &[]);
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Opaque));
         self.draw_world(pass, time, (Surface::Sky, EntityPass::Opaque));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Opaque);
-        self.draw_sprites(pass);
-        self.draw_particles(pass);
+        self.draw_sprites(pass, eye);
+        self.draw_particles(pass, eye);
         // REND-4.11: the view model in the nearest 0.3 of the depth range.
         let weapon = |pass: &mut wgpu::RenderPass<'_>, entity_pass| {
-            if let Some([x, y, w, h]) = viewport {
+            if let Some([x, y, w, h]) = world {
                 pass.set_viewport(x, y, w, h, FULL_DEPTH.0, VIEW_MODEL_DEPTH);
                 self.draw_alias(pass, (&self.weapon, &self.weapon_draws), entity_pass);
                 pass.set_viewport(x, y, w, h, FULL_DEPTH.0, FULL_DEPTH.1);
@@ -1092,7 +1254,6 @@ impl MapRenderer {
         self.draw_world(pass, time, (Surface::Lit, EntityPass::Alpha));
         self.draw_alias(pass, (&self.alias, &self.alias_draws), EntityPass::Alpha);
         weapon(pass, EntityPass::Alpha);
-        self.draw_flat(pass);
     }
 
     /// The batches of `kind` whose model `entity_pass` draws (REND-1.11, REND-14.1): a
@@ -1170,13 +1331,13 @@ impl MapRenderer {
         }
     }
 
-    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(slice) = self.sprites.slice() else {
+    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.sprites.slice() else {
             return;
         };
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        for draw in &self.sprite_draws {
+        for draw in &eye.sprite_draws {
             let pipeline = self.sprite_pipelines.get(usize::from(draw.oriented));
             if let (Some(image), Some(pipeline)) = (self.frames.get(draw.image), pipeline) {
                 pass.set_pipeline(pipeline);
@@ -1186,18 +1347,18 @@ impl MapRenderer {
         }
     }
 
-    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(slice) = self.particles.slice() else {
+    fn draw_particles(&self, pass: &mut wgpu::RenderPass<'_>, eye: &EyeBuffers) {
+        let Some(slice) = eye.particles.slice() else {
             return;
         };
-        if self.particle_count == 0 {
+        if eye.particle_count == 0 {
             return;
         }
         pass.set_pipeline(&self.particle_pipeline);
         pass.set_vertex_buffer(0, slice);
         pass.set_bind_group(1, &self.particle_texture, &[]);
         pass.set_bind_group(2, &self.model_group, &[0]);
-        pass.draw(0..self.particle_count, 0..1);
+        pass.draw(0..eye.particle_count, 0..1);
     }
 
     fn draw_flat(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -1220,12 +1381,12 @@ impl MapRenderer {
         }
     }
 
-    /// Draws the map in `info`'s viewport, none when it has no area, at `time`.
+    /// Draws `view`'s map in `info`'s viewport, none when it has no area.
     fn draw_in(
         &self,
         info: &epaint::PaintCallbackInfo,
         pass: &mut wgpu::RenderPass<'static>,
-        time: f32,
+        view: &View,
     ) {
         let viewport = info.viewport_in_pixels();
         let viewport = [
@@ -1237,7 +1398,7 @@ impl MapRenderer {
         .map(|v| f32_of_i32(v.max(0)));
         let [_, _, width, height] = viewport;
         let viewport = (width > 0.0 && height > 0.0).then_some(viewport);
-        self.draw(pass, time, viewport);
+        self.draw(pass, view.time, viewport, view.rect);
     }
 }
 
@@ -1288,7 +1449,8 @@ fn alias_bytes(vertices: &[AliasVertex]) -> Vec<u8> {
         .flat_map(|v| {
             let [x, y, z] = v.position;
             let [s, t] = v.texture;
-            [x, y, z, s, t, v.shade, v.alpha]
+            let [r, g, b] = v.shade;
+            [x, y, z, s, t, r, g, b, v.alpha]
         })
         .flat_map(f32::to_ne_bytes)
         .collect()
@@ -1372,23 +1534,77 @@ impl Pass {
     }
 }
 
-impl Look {
-    /// REND-3.3: world textures are filtered `GL_LINEAR_MIPMAP_NEAREST` when smaller and
-    /// `GL_LINEAR` when larger, and repeat.
-    fn world_sampler(self) -> wgpu::SamplerDescriptor<'static> {
+/// Which of the texture managers' kinds a texture is, which says how each look filters it
+/// (REND-13.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filtered {
+    /// `TEXPREF_MIPMAP`, a mipmapped texture: the world's, and GLQuake's skins (REND-4.3).
+    Mipmapped,
+    /// Neither mipmapped nor fixed: QuakeSpasm's skins, pictures, sprites and skybox, and
+    /// GLQuake's pictures and sprites.
+    Plain,
+    /// The sky's two layers: QuakeSpasm's flagless, GLQuake's "`GL_LINEAR`" (`R_InitSky`).
+    Sky,
+    /// `conchars`: QuakeSpasm's "`TEXPREF_NEAREST`", GLQuake's as any picture.
+    Characters,
+}
+
+impl Filtered {
+    /// How `look` filters an alias model's skin: QuakeSpasm loads it "`TEXPREF_PAD`", not
+    /// mipmapped; GLQuake mipmaps it (REND-4.3, REND-13.18).
+    const fn skin(look: Look) -> Self {
+        match look {
+            Look::QuakeSpasm => Self::Plain,
+            Look::GlQuake => Self::Mipmapped,
+        }
+    }
+}
+
+impl Surfaces {
+    /// The sampler of a `kind` texture in `look`, its coordinates addressed by `address`
+    /// (REND-13.16 to REND-13.18): a mipmapped one in the texture mode, with the anisotropy
+    /// when every filter is linear; a plain one magnified and minified by the mode's
+    /// magnification filter, as `TexMgr_SetFilterModes` and `GL_Upload32` set it; the sky's
+    /// and the characters' as the look fixes them.
+    fn sampler(
+        self,
+        look: Look,
+        kind: Filtered,
+        address: wgpu::AddressMode,
+    ) -> wgpu::SamplerDescriptor<'static> {
+        use wgpu::{FilterMode, MipmapFilterMode};
+        let mag = self.mode.magnify();
+        let (mag, min, mip) = match (look, kind) {
+            (_, Filtered::Mipmapped) => {
+                let (min, mip) = self.mode.minify();
+                (mag, min, mip)
+            }
+            (_, Filtered::Plain)
+            | (Look::QuakeSpasm, Filtered::Sky)
+            | (Look::GlQuake, Filtered::Characters) => (mag, mag, None),
+            (Look::GlQuake, Filtered::Sky) => (FilterMode::Linear, FilterMode::Linear, None),
+            (Look::QuakeSpasm, Filtered::Characters) => {
+                (FilterMode::Nearest, FilterMode::Nearest, None)
+            }
+        };
+        // wgpu takes an anisotropy only with every filter linear; GL takes it with any.
+        let anisotropy = match (mag, min, mip) {
+            (FilterMode::Linear, FilterMode::Linear, Some(MipmapFilterMode::Linear)) => {
+                self.anisotropy.clamp()
+            }
+            _ => 1,
+        };
+        let defaults = wgpu::SamplerDescriptor::default();
         wgpu::SamplerDescriptor {
-            label: Some("qs-render world texture"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            // REND-3.3: GLQuake's nearest level; REND-13.3: QuakeSpasm's blend of the two nearest.
-            mipmap_filter: if self.trilinear() {
-                wgpu::MipmapFilterMode::Linear
-            } else {
-                wgpu::MipmapFilterMode::Nearest
-            },
-            ..wgpu::SamplerDescriptor::default()
+            label: Some("qs-render texture"),
+            address_mode_u: address,
+            address_mode_v: address,
+            mag_filter: mag,
+            min_filter: min,
+            mipmap_filter: mip.unwrap_or(MipmapFilterMode::Nearest),
+            lod_max_clamp: mip.map_or(FIRST_LEVEL_ONLY, |_| defaults.lod_max_clamp),
+            anisotropy_clamp: anisotropy,
+            ..defaults
         }
     }
 }
@@ -1443,6 +1659,41 @@ impl Image {
     /// This image as a texture's view, with no mipmaps.
     fn upload(&self, device: &Device, queue: &Queue) -> wgpu::TextureView {
         upload_levels(device, queue, core::slice::from_ref(self))
+    }
+
+    /// Writes this image over `texture`'s texels from `at`; nothing when it reaches past the
+    /// texture's edge or its texels are not its width by its height.
+    fn write(&self, queue: &Queue, texture: &wgpu::Texture, [x, y]: [u32; 2]) {
+        let size = texture.size();
+        let texels = u64::from(self.width)
+            .checked_mul(u64::from(self.height))
+            .and_then(|n| n.checked_mul(u64::try_from(RGBA_BYTES).ok()?))
+            .and_then(|n| usize::try_from(n).ok());
+        if x.saturating_add(self.width) > size.width
+            || y.saturating_add(self.height) > size.height
+            || texels != Some(self.rgba.len())
+        {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                ..texture.as_image_copy()
+            },
+            &self.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: u32::try_from(RGBA_BYTES)
+                    .ok()
+                    .map(|bytes| self.width.saturating_mul(bytes)),
+                rows_per_image: Some(self.height),
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
@@ -1521,10 +1772,98 @@ pub struct View {
     pub skyfog: f32,
     /// The 2D layer's width and height in its units, `vid.width` and `vid.height` (HUD-1).
     pub screen: [f32; 2],
-    /// QuakeSpasm's `gamma` over every fragment, 1 for none (REND-13.9).
+    /// QuakeSpasm's `gamma` over every fragment, 1 for none (REND-13.14).
     pub gamma: f32,
+    /// QuakeSpasm's `contrast` every fragment is multiplied by first, 1 for none
+    /// (REND-13.14).
+    pub contrast: f32,
     /// `r_litwater`: whether a liquid with a lightmap is drawn darkened by it (REND-2.7).
     pub water: LitWater,
+    /// The rectangle of the 2D layer the 3D view is drawn in (VIEW-6.4), `None` for the
+    /// whole viewport.
+    pub rect: Option<ViewRect>,
+    /// The rows of the window it is drawn on (VIEW-6.9).
+    pub rows: Rows,
+}
+
+/// `r_refdef.vrect` on its 2D layer, which `R_SetupGL` turns into the 3D view's viewport
+/// (VIEW-6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewRect {
+    /// `x`, `y`, `width` and `height` in the 2D layer's units, `y` down from the top.
+    pub vrect: [i32; 4],
+    /// The 2D layer's `vid.width` and `vid.height`.
+    pub screen: [i32; 2],
+    /// Whose `R_SetupGL` places it.
+    pub setup: ViewSetup,
+}
+
+/// Whose `R_SetupGL` turns the view rectangle into a viewport (VIEW-6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewSetup {
+    /// GLQuake's, which scales it to the window and widens each side not at the window's
+    /// edge by a pixel, "`// fudge around because of frac screen scale`".
+    GlQuake,
+    /// QuakeSpasm's, "`glViewport (glx + r_refdef.vrect.x, gly + glheight - r_refdef.vrect.y -
+    /// r_refdef.vrect.height, r_refdef.vrect.width / scale, r_refdef.vrect.height / scale)`",
+    /// `r_scale` 1.
+    QuakeSpasm,
+}
+
+impl ViewRect {
+    /// The viewport, in pixels, the 3D view is drawn in within `viewport`, the pixels its 2D
+    /// layer covers (VIEW-6.6).
+    #[must_use]
+    pub fn within(&self, viewport: [f32; 4]) -> [f32; 4] {
+        let [left, top, glwidth, glheight] = viewport;
+        let [x, y, width, height] = self.vrect.map(i64::from);
+        let [vid_width, vid_height] = self.screen.map(i64::from);
+        let pixels = |extent: f32| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "spec VIEW-6.6: the window's size in C's int glwidth and glheight"
+            )]
+            let n = extent as i64;
+            n
+        };
+        let (glwidth_px, glheight_px) = (pixels(glwidth), pixels(glheight));
+        // C's `int` products and quotients, toward zero.
+        let scale = |n: i64, gl: i64, vid: i64| n.saturating_mul(gl).checked_div(vid).unwrap_or(0);
+        let across = |n: i64| scale(n, glwidth_px, vid_width);
+        let down = |n: i64| scale(n, glheight_px, vid_height);
+        let [x, y, w, h] = match self.setup {
+            ViewSetup::GlQuake => {
+                let mut x1 = across(x);
+                let mut x2 = across(x.saturating_add(width));
+                // GL's y up from the bottom.
+                let mut y1 = down(vid_height.saturating_sub(y));
+                let y2 = down(vid_height.saturating_sub(y.saturating_add(height)));
+                if x1 > 0 {
+                    x1 = x1.saturating_sub(1);
+                }
+                if x2 < glwidth_px {
+                    x2 = x2.saturating_add(1);
+                }
+                // "`if (y2 < 0) y2--;`" never holds.
+                if y1 < glheight_px {
+                    y1 = y1.saturating_add(1);
+                }
+                [
+                    x1,
+                    glheight_px.saturating_sub(y1),
+                    x2.saturating_sub(x1),
+                    y1.saturating_sub(y2),
+                ]
+            }
+            ViewSetup::QuakeSpasm => [across(x), down(y), across(width), down(height)],
+        };
+        [
+            left + f32_of_i64(x),
+            top + f32_of_i64(y),
+            f32_of_i64(w),
+            f32_of_i64(h),
+        ]
+    }
 }
 
 impl View {
@@ -1541,7 +1880,10 @@ impl View {
             skyfog: REND_SKYFOG,
             screen: [CONWIDTH, CONWIDTH * CONSOLE_ASPECT],
             gamma: 1.0,
+            contrast: 1.0,
             water: LitWater::Lit,
+            rect: None,
+            rows: Rows::All,
         }
     }
 }
@@ -1576,6 +1918,20 @@ pub struct MapCallback {
     pub lightmap: Vec<LightmapPatch>,
     /// The translated skin of each player drawn this frame (REND-4.13).
     pub player_skins: Vec<PlayerSkin>,
+    /// The second of `lcd_x`'s two views (VIEW-6.8), none for one view.
+    pub second: Option<SecondView>,
+}
+
+/// The second of two views (VIEW-6.8, VIEW-6.9): what it is drawn with, and the sprites and
+/// particles facing its eye.
+#[derive(Clone)]
+pub struct SecondView {
+    /// What it is drawn with, on the odd rows.
+    pub view: View,
+    /// The sprites (REND-11).
+    pub sprites: SpriteFrame,
+    /// The particles (PART-3.2).
+    pub particles: Vec<ParticleVertex>,
 }
 
 impl CallbackTrait for MapCallback {
@@ -1600,7 +1956,7 @@ impl CallbackTrait for MapCallback {
         resources: &CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<MapRenderer>() {
-            renderer.draw_in(&info, pass, self.view.time);
+            renderer.draw_in(&info, pass, &self.view);
         }
     }
 }
@@ -1612,8 +1968,19 @@ impl MapCallback {
         renderer.set_view(queue, &self.view);
         renderer.set_models(device, queue, &self.models);
         renderer.set_weapon(device, queue, &self.weapon);
-        renderer.set_sprites(device, queue, &self.sprites);
-        renderer.set_particles(device, queue, &self.particles);
+        renderer.first.set_sprites(device, queue, &self.sprites);
+        renderer.first.set_particles(device, queue, &self.particles);
+        renderer.views = match &self.second {
+            Some(second) => {
+                renderer.write_view(queue, &renderer.second, &second.view);
+                renderer.second.set_sprites(device, queue, &second.sprites);
+                renderer
+                    .second
+                    .set_particles(device, queue, &second.particles);
+                Views::Two
+            }
+            None => Views::One,
+        };
         renderer.set_flat(device, queue, &self.flat);
         if !self.placements.is_empty() {
             renderer.set_placements(queue, &self.placements);
@@ -1659,7 +2026,7 @@ impl CallbackTrait for GameCallback {
         resources: &CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<GameRenderer>() {
-            renderer.0.draw_in(&info, pass, self.0.view.time);
+            renderer.0.draw_in(&info, pass, &self.0.view);
         }
     }
 }
@@ -1698,7 +2065,7 @@ impl CallbackTrait for EditorCallback {
         resources: &CallbackResources,
     ) {
         if let Some(EditorRenderer(renderer)) = resources.get::<EditorRenderer>() {
-            renderer.draw_in(&info, pass, self.view.time);
+            renderer.draw_in(&info, pass, &self.view);
         }
     }
 }
@@ -1708,6 +2075,14 @@ impl CallbackTrait for EditorCallback {
     reason = "a viewport's pixels, far below f32's exact range"
 )]
 const fn f32_of_i32(value: i32) -> f32 {
+    value as f32
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a viewport's pixels, far below f32's exact range"
+)]
+const fn f32_of_i64(value: i64) -> f32 {
     value as f32
 }
 
@@ -1736,10 +2111,10 @@ mod tests {
     use qs_bsp::{SURF_DRAWSKY, SURF_DRAWTURB};
 
     use super::{
-        ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, FlatBlend, FlatDraw,
-        FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-        ModelPlacement, Pass, SpriteDraw, SpriteFrame, View, ZFIX_BIAS, alias_bytes, depth_stencil,
-        grown, model_bytes,
+        ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, Filtered, FlatBlend,
+        FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
+        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame,
+        TextureUpload, View, ZFIX_BIAS, alias_bytes, depth_stencil, grown, model_bytes,
     };
     use crate::alias::AliasVertex;
     use crate::camera::Camera;
@@ -1750,6 +2125,7 @@ mod tests {
     use crate::picture::tests::{TgaSpec, solid, tga};
     use crate::skybox::Skybox;
     use crate::sprite::SpriteVertex;
+    use crate::surfaces::{Anisotropy, AnisotropyChange, Surfaces, TextureMode};
     use crate::{LightStyles, MapMesh, StyleLerp};
     use egui_wgpu::CallbackTrait as _;
 
@@ -1821,6 +2197,7 @@ mod tests {
             placements: Vec::new(),
             lightmap: Vec::new(),
             player_skins: Vec::new(),
+            second: None,
         }
     }
 
@@ -1895,7 +2272,12 @@ mod tests {
             });
             let renderer = resources.get::<MapRenderer>().unwrap();
             let side = f32::from(u16::try_from(SIDE).unwrap());
-            renderer.draw(&mut pass, callback.view.time, Some([0.0, 0.0, side, side]));
+            renderer.draw(
+                &mut pass,
+                callback.view.time,
+                Some([0.0, 0.0, side, side]),
+                callback.view.rect,
+            );
         }
         let bytes = u64::from(SIDE) * u64::from(SIDE) * 4;
         let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1954,6 +2336,141 @@ mod tests {
         // The view spans x -8 to 72 and y -24 to 56: the face's corner (0, 0) is 8 units from
         // the view's left edge and 24 from its top, 6 and 19 pixels; beyond it is the clear.
         assert_eq!(pixel(&image, 2, 2), [0, 0, 0, 255]);
+    }
+
+    // spec REND-13.26: the world shader discards a texel whose alpha is below 0.666, which
+    // only a fence texture's 255 is
+    #[test]
+    fn a_fence_texture_is_alpha_tested() {
+        let drawn = |pixel_index: u8| {
+            let state = egui_kittest::wgpu::create_render_state(
+                egui_kittest::wgpu::default_wgpu_setup(),
+                egui_wgpu::RendererOptions::default(),
+            );
+            let lighting = samples(&[255]);
+            let mut map = bsp(&seen_from_above(), &lighting);
+            let pixels = vec![pixel_index; 256];
+            if let Some(Some(texture)) = map.textures.first_mut() {
+                texture.name = b"{grate".to_vec();
+                texture.pixels = Box::leak(pixels.into_boxed_slice());
+            }
+            let mesh = MapMesh::build(&map, &palette(), Look::QuakeSpasm).unwrap();
+            let renderer = MapRenderer::new(
+                &state.device,
+                &state.queue,
+                FORMATS,
+                &mesh,
+                &Assets::default(),
+            );
+            let image = render(&state, renderer, &frame(), BLACK);
+            pixel(&image, 32, 32)
+        };
+        assert_eq!(drawn(255), [0, 0, 0, 255], "the clear colour");
+        assert_ne!(drawn(7), [0, 0, 0, 255]);
+        let module = wgsl::parse_str(SHADER).unwrap();
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+        assert!(SHADER.contains("if colour.a < FENCE_ALPHA_TEST {"));
+    }
+
+    // spec VIEW-6.9: with two views the first is drawn on the even rows and the second, with
+    // its own sprites and particles, on the odd rows
+    #[test]
+    fn two_views_take_alternate_rows() {
+        let eye = [32.0, 16.0, 40.0];
+        let looking_up = View::new(
+            Camera::clip_from_view(eye, [-90.0, 0.0, 0.0], 90.0, 1.0),
+            eye,
+            0.0,
+        );
+        let stereo = |first: View, second: View| {
+            let (state, renderer, _) = bright();
+            let mut callback = MapCallback {
+                view: View {
+                    rows: Rows::Even,
+                    ..first
+                },
+                ..frame()
+            };
+            callback.second = Some(SecondView {
+                view: View {
+                    rows: Rows::Odd,
+                    ..second
+                },
+                sprites: SpriteFrame::default(),
+                particles: Vec::new(),
+            });
+            render(&state, renderer, &callback, BLACK)
+        };
+        let clear = [0, 0, 0, 255];
+        let image = stereo(looking_down(), looking_up);
+        for y in 30..34 {
+            let expected = if y % 2 == 0 { FACE } else { clear };
+            assert_eq!(pixel(&image, 32, y), expected, "row {y}");
+        }
+        let image = stereo(looking_up, looking_down());
+        for y in 30..34 {
+            let expected = if y % 2 == 0 { clear } else { FACE };
+            assert_eq!(pixel(&image, 32, y), expected, "row {y}");
+        }
+        // The second view's particles are its own, on its rows.
+        let (state, renderer, _) = bright();
+        let mut callback = MapCallback {
+            view: View {
+                rows: Rows::Even,
+                ..looking_down()
+            },
+            ..frame()
+        };
+        let corner = |x: f32, y: f32| ParticleVertex {
+            position: [x, y, 20.0],
+            texture: [0.1875, 0.1875],
+            color: [0.0, 1.0, 0.0, 1.0],
+        };
+        callback.second = Some(SecondView {
+            view: View {
+                rows: Rows::Odd,
+                ..looking_down()
+            },
+            sprites: SpriteFrame::default(),
+            particles: vec![
+                corner(-50.0, -50.0),
+                corner(200.0, -50.0),
+                corner(-50.0, 200.0),
+            ],
+        });
+        let image = render(&state, renderer, &callback, BLACK);
+        assert_eq!(pixel(&image, 32, 32), FACE, "the first view's row");
+        assert_eq!(
+            pixel(&image, 32, 33),
+            [0, 255, 0, 255],
+            "the second's particle"
+        );
+        // One view draws every row.
+        let (state, renderer, _) = bright();
+        let image = render(&state, renderer, &frame(), BLACK);
+        assert_eq!(pixel(&image, 32, 33), FACE);
+    }
+
+    // spec REND-13.14: each fragment is multiplied by the contrast, held to the frame's 0 to 1
+    // first, then raised to the gamma; at 1 and 1 it is left as it is
+    #[test]
+    fn contrast_and_gamma_correct_each_fragment() {
+        let corrected = |contrast: f32, gamma: f32| {
+            let (state, renderer, _) = bright();
+            let mut callback = frame();
+            callback.view.contrast = contrast;
+            callback.view.gamma = gamma;
+            pixel(&render(&state, renderer, &callback, BLACK), 32, 32)
+        };
+        assert_eq!(corrected(1.0, 1.0), FACE);
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
+        let doubled = corrected(2.0, 1.0);
+        assert!(near(doubled, [14, 28, 42, 255]), "{doubled:?}");
+        // Gamma 0.5 of 21/255 is sqrt(21/255) of 255, 73.
+        let raised = corrected(1.0, 0.5);
+        assert!(near(raised, [42, 60, 73, 255]), "{raised:?}");
     }
 
     // spec REND-1.16: a model's uniform is its matrix and then its depth bias, 1/1024 behind
@@ -2112,7 +2629,8 @@ mod tests {
     }
 
     // spec REND-4.13: a player skin is uploaded when its key is not the one its slot holds;
-    // a slot past the sixteen is ignored
+    // a slot past the renderer's is ignored
+    // spec QW-25.6: a QuakeWorld texture's new upload is uploaded again
     #[test]
     fn player_skins_are_uploaded_when_their_key_changes() {
         let (state, mut renderer, _) = renderer();
@@ -2127,16 +2645,32 @@ mod tests {
                 model: 1,
                 skin: 0,
                 colors,
+                upload: None,
+                glow: None,
             },
             image: image.clone(),
+            levels: super::SkinLevels::Mipmapped,
         };
         assert_eq!(renderer.player_keys[3], None);
         renderer.set_player_skin(&state.device, &state.queue, &skin(3, 0x40));
         assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x40));
         renderer.set_player_skin(&state.device, &state.queue, &skin(3, 0x50));
         assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x50));
-        renderer.set_player_skin(&state.device, &state.queue, &skin(16, 0x40));
+        renderer.set_player_skin(&state.device, &state.queue, &skin(PLAYER_SKINS, 0x40));
         assert!(renderer.player_keys.iter().filter(|k| k.is_some()).count() == 1);
+        let mut texture = skin(3, 0x50);
+        texture.key.upload = Some(TextureUpload::new(7));
+        texture.levels = super::SkinLevels::Single;
+        renderer.set_player_skin(&state.device, &state.queue, &texture);
+        assert_eq!(
+            renderer.player_keys[3].and_then(|k| k.upload),
+            Some(TextureUpload::new(7))
+        );
+        // REND-13.23: another skin's glow is bound again.
+        let mut glowing = skin(3, 0x50);
+        glowing.key.glow = Some(0);
+        renderer.set_player_skin(&state.device, &state.queue, &glowing);
+        assert_eq!(renderer.player_keys[3].and_then(|k| k.glow), Some(0));
     }
 
     /// The colour of each quadrant of the test skybox's `dn` face, left to right, top to
@@ -2376,14 +2910,15 @@ mod tests {
         }];
         let assets = Assets {
             skins: &skin,
-            skin_glows: &[],
+            skin_splits: &[],
+            conchars: None,
             ..Assets::default()
         };
         // A triangle 10 below the face, behind it from the eye.
         let corner = |x: f32, y: f32| AliasVertex {
             position: [x, y, -10.0],
             texture: [0.5, 0.5],
-            shade: 1.0,
+            shade: [1.0; 3],
             alpha: 1.0,
         };
         // Wound as a Quake face is, so the front culled by REND-1.10 is away from the eye.
@@ -2459,6 +2994,7 @@ mod tests {
                     count: 6,
                 },
             ],
+            net_graph: None,
         };
         let out = render(&state, renderer, &callback, BLACK);
         // Top left: red, then half blue over it.
@@ -2470,6 +3006,64 @@ mod tests {
         // Over the face: the face, then half blue.
         let over = pixel(&out, 40, 40);
         assert!(near(over, [4, 7, 138, 255], 2), "{over:?}");
+    }
+
+    // spec QW-17.2: the net graph's texture is the texels the frame gives it, written over the
+    // picture before the layer is drawn; a frame with none, or with more texels than it
+    // holds, leaves it as it was
+    #[test]
+    fn the_net_graph_texture_is_written_each_frame() {
+        let solid = |rgba: [u8; 4]| Image {
+            width: 2,
+            height: 2,
+            rgba: rgba.repeat(4),
+        };
+        let blue = [solid([0, 0, 255, 255])];
+        let assets = Assets {
+            pics: &blue,
+            net_graph: Some(0),
+            ..Assets::default()
+        };
+        let corner = |x: f32, y: f32| FlatVertex {
+            position: [x, y],
+            texture: [x / 640.0, y / 480.0],
+            color: [1.0; 4],
+        };
+        let flat = |net_graph| FlatFrame {
+            vertices: vec![
+                corner(0.0, 0.0),
+                corner(640.0, 0.0),
+                corner(640.0, 480.0),
+                corner(0.0, 0.0),
+                corner(640.0, 480.0),
+                corner(0.0, 480.0),
+            ],
+            draws: vec![FlatDraw {
+                pic: Some(0),
+                blend: FlatBlend::AlphaTest,
+                first: 0,
+                count: 6,
+            }],
+            net_graph,
+        };
+        for (net_graph, expected) in [
+            (Some(solid([255, 0, 0, 255])), [255, 0, 0, 255]),
+            (None, [0, 0, 255, 255]),
+            (
+                Some(Image {
+                    width: 3,
+                    height: 3,
+                    rgba: [255, 0, 0, 255].repeat(9),
+                }),
+                [0, 0, 255, 255],
+            ),
+        ] {
+            let (state, renderer, _) = renderer_of(&seen_from_above(), &[255], &assets);
+            let mut callback = frame();
+            callback.flat = flat(net_graph.clone());
+            let out = render(&state, renderer, &callback, BLACK);
+            assert_eq!(pixel(&out, 32, 32), expected, "{net_graph:?}");
+        }
     }
 
     /// The renderer's lightmap texels, read back from the GPU, first row.
@@ -2564,6 +3158,7 @@ mod tests {
             placements: Vec::new(),
             lightmap,
             player_skins: Vec::new(),
+            second: None,
         };
         let mut encoder = state.device.create_command_encoder(&Default::default());
         let screen = egui_wgpu::ScreenDescriptor {
@@ -2614,12 +3209,12 @@ mod tests {
         }
     }
     #[test]
-    fn alias_vertices_are_seven_floats_in_order() {
+    fn alias_vertices_are_nine_floats_in_order() {
         let vertex = AliasVertex {
             position: [1.0, 2.0, 3.0],
             texture: [4.0, 5.0],
-            shade: 6.0,
-            alpha: 7.0,
+            shade: [6.0, 7.0, 8.0],
+            alpha: 9.0,
         };
         let bytes = alias_bytes(&[vertex, vertex]);
         assert_eq!(u64::try_from(bytes.len()).unwrap(), 2 * ALIAS_VERTEX_BYTES);
@@ -2628,9 +3223,9 @@ mod tests {
             .0
             .iter()
             .map(|b| f32::from_ne_bytes(*b))
-            .take(7)
+            .take(9)
             .collect();
-        assert_eq!(floats, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        assert_eq!(floats, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
     }
 
     #[test]
@@ -2647,9 +3242,9 @@ mod tests {
 
     // spec REND-1.7: the surface is its texture's colour times the lightmap's light, in a
     // shader every backend accepts
-    // spec REND-6.2: each channel by the lightmap's own channel
-    // spec REND-13.5: the light is multiplied by the look's scale, 2 with overbright
-    // spec REND-13.4: the glow is added over the lit texture, then the sum clamped
+    // spec REND-6.4: each channel by the lightmap's own channel
+    // spec REND-13.19: the light is multiplied by the look's scale, 2 with overbright
+    // spec REND-13.24: the glow is added over the lit texture, then the sum clamped
     #[test]
     fn the_shader_validates_and_darkens_the_texture_by_the_light() {
         let module = wgsl::parse_str(SHADER).unwrap();
@@ -2663,7 +3258,7 @@ mod tests {
     }
 
     // spec REND-4.8: an alias model's skin is multiplied by its vertex's shade
-    // spec REND-13.4: and its glow added over it
+    // spec REND-13.24: and its glow added over it
     #[test]
     fn the_shader_modulates_a_skin_by_its_shade() {
         let module = wgsl::parse_str(SHADER).unwrap();
@@ -2729,38 +3324,151 @@ mod tests {
         ));
     }
 
-    // spec REND-13.3: in QuakeSpasm's look world textures blend their two nearest mip levels
-    #[test]
-    fn quakespasm_s_world_textures_filter_trilinearly() {
-        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
-        let world = Look::QuakeSpasm.world_sampler();
-        assert_eq!(
-            (world.min_filter, world.mag_filter, world.mipmap_filter),
-            (
-                FilterMode::Linear,
-                FilterMode::Linear,
-                MipmapFilterMode::Linear
-            )
-        );
+    /// The anisotropy `value` gives, 1 when it is written back instead, which the filters'
+    /// tests then see.
+    fn taken(value: f32) -> Anisotropy {
+        match Anisotropy::change(value) {
+            AnisotropyChange::Take(anisotropy) => anisotropy,
+            AnisotropyChange::Write(_) => Anisotropy::default(),
+        }
     }
 
-    // spec REND-3.3: world textures are linear within the nearest mip level, repeating
+    /// The (mag, min, mip) filters, the most level and the anisotropy of `kind` in `look` with
+    /// `surfaces`.
+    fn filters(
+        surfaces: Surfaces,
+        look: Look,
+        kind: Filtered,
+    ) -> (
+        (wgpu::FilterMode, wgpu::FilterMode, wgpu::MipmapFilterMode),
+        f32,
+        u16,
+    ) {
+        let d = surfaces.sampler(look, kind, wgpu::AddressMode::Repeat);
+        (
+            (d.mag_filter, d.min_filter, d.mipmap_filter),
+            d.lod_max_clamp,
+            d.anisotropy_clamp,
+        )
+    }
+
+    // spec REND-13.16: QuakeSpasm's world textures blend their two nearest mip levels, linear in
+    // each, and take the anisotropy
+    // spec REND-3.3: GLQuake's are linear within the nearest mip level, repeating
     #[test]
-    fn world_textures_filter_as_gl_linear_mipmap_nearest() {
+    fn world_textures_filter_in_the_looks_mode() {
         use egui_wgpu::wgpu::{AddressMode, FilterMode, MipmapFilterMode};
-        let world = Look::GlQuake.world_sampler();
+        let four = taken(4.0);
+        let quakespasm = Surfaces {
+            anisotropy: four,
+            ..Look::QuakeSpasm.surfaces()
+        };
         assert_eq!(
-            (world.min_filter, world.mag_filter, world.mipmap_filter),
+            filters(quakespasm, Look::QuakeSpasm, Filtered::Mipmapped),
             (
-                FilterMode::Linear,
-                FilterMode::Linear,
-                MipmapFilterMode::Nearest
+                (
+                    FilterMode::Linear,
+                    FilterMode::Linear,
+                    MipmapFilterMode::Linear
+                ),
+                32.0,
+                4
             )
         );
+        let glquake = Look::GlQuake.surfaces();
+        assert_eq!(
+            filters(glquake, Look::GlQuake, Filtered::Mipmapped),
+            (
+                (
+                    FilterMode::Linear,
+                    FilterMode::Linear,
+                    MipmapFilterMode::Nearest
+                ),
+                32.0,
+                1
+            )
+        );
+        let world = glquake.sampler(Look::GlQuake, Filtered::Mipmapped, AddressMode::Repeat);
         assert_eq!(
             (world.address_mode_u, world.address_mode_v),
             (AddressMode::Repeat, AddressMode::Repeat)
         );
+    }
+
+    // spec REND-13.16: each mode's filters: GL_NEAREST takes the first level alone, nearest;
+    // GL_NEAREST_MIPMAP_LINEAR magnifies nearest and blends the levels; the anisotropy is
+    // dropped unless every filter is linear
+    #[test]
+    fn each_texture_mode_sets_its_filters() {
+        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
+        let at = |mode| Surfaces {
+            mode,
+            anisotropy: taken(8.0),
+            ..Surfaces::default()
+        };
+        let world = |mode| filters(at(mode), Look::QuakeSpasm, Filtered::Mipmapped);
+        let (n, l) = (FilterMode::Nearest, FilterMode::Linear);
+        let (mn, ml) = (MipmapFilterMode::Nearest, MipmapFilterMode::Linear);
+        assert_eq!(world(TextureMode::Nearest), ((n, n, mn), 0.0, 1));
+        assert_eq!(
+            world(TextureMode::NearestMipmapNearest),
+            ((n, n, mn), 32.0, 1)
+        );
+        assert_eq!(
+            world(TextureMode::NearestMipmapLinear),
+            ((n, n, ml), 32.0, 1)
+        );
+        assert_eq!(world(TextureMode::Linear), ((l, l, mn), 0.0, 1));
+        assert_eq!(
+            world(TextureMode::LinearMipmapNearest),
+            ((l, l, mn), 32.0, 1)
+        );
+        assert_eq!(
+            world(TextureMode::LinearMipmapLinear),
+            ((l, l, ml), 32.0, 8)
+        );
+    }
+
+    // spec REND-13.18: a plain texture is magnified and minified by the mode's magnification
+    // filter with no mip levels in both looks; QuakeSpasm's skins are plain and its sky
+    // follows the mode, where GLQuake mipmaps its skins and keeps its sky linear; QuakeSpasm's
+    // characters are nearest, GLQuake's plain
+    #[test]
+    fn each_kind_of_texture_filters_as_its_look_says() {
+        use egui_wgpu::wgpu::{FilterMode, MipmapFilterMode};
+        let (n, l, mn) = (
+            FilterMode::Nearest,
+            FilterMode::Linear,
+            MipmapFilterMode::Nearest,
+        );
+        let nearest = Surfaces {
+            mode: TextureMode::NearestMipmapLinear,
+            ..Surfaces::default()
+        };
+        for look in [Look::QuakeSpasm, Look::GlQuake] {
+            assert_eq!(
+                filters(nearest, look, Filtered::Plain),
+                ((n, n, mn), 0.0, 1)
+            );
+        }
+        assert_eq!(
+            filters(nearest, Look::QuakeSpasm, Filtered::Sky),
+            ((n, n, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(nearest, Look::GlQuake, Filtered::Sky),
+            ((l, l, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(Surfaces::default(), Look::QuakeSpasm, Filtered::Characters),
+            ((n, n, mn), 0.0, 1)
+        );
+        assert_eq!(
+            filters(Surfaces::default(), Look::GlQuake, Filtered::Characters),
+            ((l, l, mn), 0.0, 1)
+        );
+        assert_eq!(Filtered::skin(Look::QuakeSpasm), Filtered::Plain);
+        assert_eq!(Filtered::skin(Look::GlQuake), Filtered::Mipmapped);
     }
 
     // Every number in the shader's code is a named constant: none is written after the

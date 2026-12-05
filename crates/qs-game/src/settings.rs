@@ -3,8 +3,10 @@
 //! The client's settings as the preview host reads them each frame (CON-7.4): what the console
 //! and the options menu set, turned into what the view, the frame and the mixer use.
 
-use qs_client::{CenterWrap, ViewSettings};
-use qs_render::{LitWater, Look, ModelDepth, Play, StyleLerp};
+use qs_client::{
+    CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ScreenSettings, ViewSettings,
+};
+use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
 const ALWAYS_LERP: f32 = 2.0;
@@ -13,11 +15,16 @@ const ALWAYS_LERP: f32 = 2.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HostSettings {
     /// The view's settings: `viewsize` (VIEW-3.6), and `gamma` for the blend table in
-    /// GLQuake's look (VIEW-4.7, REND-13.9).
+    /// GLQuake's look (VIEW-4.7, REND-13.14).
     pub(crate) view: ViewSettings,
+    /// The `screen.c` and `console.c` settings (VIEW-7.1).
+    pub(crate) screen: ScreenSettings,
     /// The `gamma` setting for the frame: `Play` raises the whole frame by it in QuakeSpasm's
-    /// look and leaves the frame alone in GLQuake's (`Look::frame_gamma`, REND-13.9).
+    /// look and leaves the frame alone in GLQuake's (`Look::frame_gamma`, REND-13.14).
     pub(crate) frame_gamma: f32,
+    /// The `contrast` setting, which `Play` multiplies the whole frame by in QuakeSpasm's look
+    /// (`Look::frame_contrast`, REND-13.14).
+    pub(crate) contrast: f32,
     /// The mixer's master volume, `volume` (SND-5.4).
     pub(crate) volume: f32,
     /// The CD music's volume, `bgmvolume` (SND-6.2).
@@ -31,11 +38,15 @@ pub(crate) struct HostSettings {
 
 /// The later engines' drawing settings as the host reads them each frame (CON-7.6): Ironwail's
 /// `r_lerplightstyles` (REND-5.8) and `gl_zfix` (REND-1.16), and `r_litwater` (REND-2.7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DrawingSettings {
     pub(crate) style_lerp: StyleLerp,
     pub(crate) zfix: ModelDepth,
     pub(crate) water: LitWater,
+    /// `gl_nocolors` (REND-4.14).
+    pub(crate) colors: PlayerColors,
+    /// QuakeSpasm's screen settings (REND-13.10).
+    pub(crate) canvases: Canvases,
 }
 
 impl DrawingSettings {
@@ -43,6 +54,7 @@ impl DrawingSettings {
     pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>) -> Self {
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         Self {
+            canvases: Canvases::read(setting),
             // "`if (!r_lerplightstyles.value) f = 0.0;`" and "`if (r_lerplightstyles.value <
             // 2.f && ...) n = k;`".
             style_lerp: match setting("r_lerplightstyles") {
@@ -62,6 +74,12 @@ impl DrawingSettings {
             } else {
                 LitWater::Lit
             },
+            // "`if (currententity->colormap != vid.colormap && !gl_nocolors.value)`"
+            colors: if setting("gl_nocolors") == 0.0 {
+                PlayerColors::Worn
+            } else {
+                PlayerColors::Off
+            },
         }
     }
 
@@ -70,6 +88,8 @@ impl DrawingSettings {
         play.style_lerp = self.style_lerp;
         play.zfix = self.zfix;
         play.water = self.water;
+        play.colors = self.colors;
+        play.canvases = self.canvases;
     }
 }
 
@@ -82,23 +102,50 @@ impl HostSettings {
         CenterWrap::from_setting(setting("scr_usekfont").unwrap_or(0.0))
     }
 
-    /// The settings `setting` gives by name, one it lacks 0 (CON-7.4), over the client's
-    /// current `view` in the look `look`.
-    pub(crate) fn read(
-        setting: impl Fn(&str) -> Option<f32>,
-        view: ViewSettings,
-        look: Look,
-    ) -> Self {
+    /// The settings `setting` gives by name, one it lacks 0 (CON-7.4), in the look `look`.
+    pub(crate) fn read(setting: impl Fn(&str) -> Option<f32>, look: Look) -> Self {
         let drawing = DrawingSettings::read(&setting);
         let setting = |name: &str| setting(name).unwrap_or(0.0);
         let gamma = setting("gamma");
         Self {
+            // VIEW-6.2: every setting of the view, as `view.c` and `screen.c` read them.
             view: ViewSettings {
+                rollspeed: setting("cl_rollspeed"),
+                rollangle: setting("cl_rollangle"),
+                bob: setting("cl_bob"),
+                bobcycle: setting("cl_bobcycle"),
+                bobup: setting("cl_bobup"),
+                centermove: setting("v_centermove"),
+                centerspeed: setting("v_centerspeed"),
+                forwardspeed: setting("cl_forwardspeed"),
+                kicktime: setting("v_kicktime"),
+                kickroll: setting("v_kickroll"),
+                kickpitch: setting("v_kickpitch"),
+                idle: IdleSettings {
+                    scale: setting("v_idlescale"),
+                    cycles: ["v_ipitch_cycle", "v_iyaw_cycle", "v_iroll_cycle"].map(setting),
+                    levels: ["v_ipitch_level", "v_iyaw_level", "v_iroll_level"].map(setting),
+                },
+                offsets: ["scr_ofsx", "scr_ofsy", "scr_ofsz"].map(setting),
                 viewsize: setting("viewsize"),
+                fov: setting("fov"),
+                cshiftpercent: setting("gl_cshiftpercent"),
+                contentblend: setting("v_contentblend"),
                 gamma: look.blend_gamma(gamma),
-                ..view
+                crosshair: CrosshairSettings {
+                    crosshair: setting("crosshair"),
+                    offset: ["cl_crossx", "cl_crossy"].map(setting),
+                    color: setting("crosshaircolor"),
+                },
+                lcd: LcdSettings {
+                    x: setting("lcd_x"),
+                    yaw: setting("lcd_yaw"),
+                },
             },
+            // VIEW-7.1: `screen.c`'s and `console.c`'s.
+            screen: ScreenSettings::read(setting),
             frame_gamma: gamma,
+            contrast: setting("contrast"),
             volume: setting("volume"),
             music: setting("bgmvolume"),
             teamplay: setting("teamplay"),

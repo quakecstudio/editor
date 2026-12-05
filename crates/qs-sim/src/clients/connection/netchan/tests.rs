@@ -6,7 +6,8 @@
     reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::{MAX_MSGLEN, Msg, Netchan, OnOverflow, Side, SizeBuf, SizeError};
+use super::{MAX_MSGLEN, Msg, Netchan, OnOverflow, Show, Shown, Side, SizeBuf, SizeError};
+use crate::clients::connection::NetAdr;
 
 const CLIENT: Side = Side::Client { qport: 0x1234 };
 
@@ -18,8 +19,10 @@ fn sequence(packet: &[u8]) -> (u32, bool) {
 
 /// One side's packet with `data` after any reliable message, and what the other reads of it.
 fn send(from: &mut Netchan, to: &mut Netchan, data: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) {
-    let packet = from.transmit(data, 0.0).unwrap();
-    let read = to.process(&packet).map(<[u8]>::to_vec);
+    let packet = from.transmit(data, 0.0, Shown::default()).unwrap();
+    let read = to
+        .process(&packet, 0.0, Shown::default())
+        .map(<[u8]>::to_vec);
     (packet, read)
 }
 
@@ -30,7 +33,10 @@ fn reply(server: &mut Netchan, client: &mut Netchan, data: &[u8]) -> (Vec<u8>, O
 }
 
 fn pair() -> (Netchan, Netchan) {
-    (Netchan::setup(CLIENT), Netchan::setup(Side::Server))
+    (
+        Netchan::setup(CLIENT, NetAdr::SERVER, 0.0),
+        Netchan::setup(Side::Server, NetAdr::default(), 0.0),
+    )
 }
 
 // spec QW-12.2: a packet whose sequence is not past the last one read is discarded, so a new
@@ -69,8 +75,8 @@ fn net_drop_counts_the_packets_missed() {
     let _ = send(&mut client, &mut server, b"");
     let _ = send(&mut client, &mut server, b"");
     assert_eq!(server.drop, 0);
-    let _lost = client.transmit(b"", 0.0).unwrap();
-    let _lost = client.transmit(b"", 0.0).unwrap();
+    let _lost = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    let _lost = client.transmit(b"", 0.0, Shown::default()).unwrap();
     let (_, read) = send(&mut client, &mut server, b"");
     assert!(read.is_some());
     assert_eq!(server.drop, 2);
@@ -79,9 +85,12 @@ fn net_drop_counts_the_packets_missed() {
 // spec QW-12.2: a packet shorter than its header is not read
 #[test]
 fn a_short_packet_is_not_read() {
-    let mut server = Netchan::setup(Side::Server);
-    assert_eq!(server.process(&[1, 0, 0, 0, 0, 0, 0, 0, 0]), None);
-    assert_eq!(server.process(&[1, 0, 0]), None);
+    let mut server = Netchan::setup(Side::Server, NetAdr::default(), 0.0);
+    assert_eq!(
+        server.process(&[1, 0, 0, 0, 0, 0, 0, 0, 0], 0.0, Shown::default()),
+        None
+    );
+    assert_eq!(server.process(&[1, 0, 0], 0.0, Shown::default()), None);
 }
 
 // spec QW-12.3: a reliable message the other side has not acknowledged by the time it
@@ -140,24 +149,24 @@ fn an_acknowledged_message_makes_way_for_the_next() {
 // spec QW-12.3: the unreliable part goes only when it fits after the reliable message
 #[test]
 fn the_unreliable_part_goes_when_it_fits() {
-    let mut chan = Netchan::setup(Side::Server);
+    let mut chan = Netchan::setup(Side::Server, NetAdr::default(), 0.0);
     chan.message.write(&[0; MAX_MSGLEN - 10]).unwrap();
-    let packet = chan.transmit(&[1; 10], 0.0).unwrap();
+    let packet = chan.transmit(&[1; 10], 0.0, Shown::default()).unwrap();
     assert_eq!(packet.len(), 8 + MAX_MSGLEN - 10 + 10);
-    let mut chan = Netchan::setup(Side::Server);
+    let mut chan = Netchan::setup(Side::Server, NetAdr::default(), 0.0);
     chan.message.write(&[0; MAX_MSGLEN - 10]).unwrap();
-    let packet = chan.transmit(&[1; 11], 0.0).unwrap();
+    let packet = chan.transmit(&[1; 11], 0.0, Shown::default()).unwrap();
     assert_eq!(packet.len(), 8 + MAX_MSGLEN - 10);
 }
 
 // spec QW-12.3: an overflowed message sends nothing
 #[test]
 fn an_overflowed_message_sends_nothing() {
-    let mut chan = Netchan::setup(Side::Server);
+    let mut chan = Netchan::setup(Side::Server, NetAdr::default(), 0.0);
     chan.message.write(&[0; MAX_MSGLEN]).unwrap();
     chan.message.write(&[0]).unwrap();
     assert!(chan.message.overflowed());
-    assert_eq!(chan.transmit(b"", 0.0), None);
+    assert_eq!(chan.transmit(b"", 0.0, Shown::default()), None);
 }
 
 // spec QW-12.3: each packet takes its size times the rate from the clock, from the time it is
@@ -165,11 +174,11 @@ fn an_overflowed_message_sends_nothing() {
 // spec QW-12.4: a packet may go while what is sent ends less than 200 bytes' time ahead
 #[test]
 fn the_choke_counts_each_packets_size() {
-    let mut chan = Netchan::setup(Side::Server);
+    let mut chan = Netchan::setup(Side::Server, NetAdr::default(), 0.0);
     chan.rate = 0.5;
-    let _ = chan.transmit(&[0, 0], 10.0).unwrap();
+    let _ = chan.transmit(&[0, 0], 10.0, Shown::default()).unwrap();
     assert_eq!(chan.cleartime, 15.0);
-    let _ = chan.transmit(&[0, 0], 12.0).unwrap();
+    let _ = chan.transmit(&[0, 0], 12.0, Shown::default()).unwrap();
     assert_eq!(chan.cleartime, 20.0);
     chan.rate = 0.01;
     assert!(chan.can_packet(18.01));
@@ -221,4 +230,121 @@ fn msg_writes_as_quakeworlds_msg_write() {
     assert_eq!(msg.bytes(), expected);
     assert_eq!(msg.len(), expected.len());
     assert_eq!(Msg::default().raw(b"ab").into_bytes(), b"ab");
+}
+
+const SHOW_ALL: Shown = Shown {
+    packets: Show::On,
+    drops: Show::On,
+};
+
+/// A client and a server whose channels name each other's address.
+fn addressed() -> (Netchan, Netchan) {
+    let client_at = NetAdr::local_client(0).0;
+    (
+        Netchan::setup(CLIENT, NetAdr::SERVER, 1.0),
+        Netchan::setup(Side::Server, client_at, 1.0),
+    )
+}
+
+// spec QW-12.9: `Netchan_Setup` sets `last_received` to the time, and each packet read moves
+// it on, counts it and rolls the time between packets into `frame_rate`
+#[test]
+fn a_packet_read_moves_the_statistics_on() {
+    let (mut client, mut server) = addressed();
+    assert_eq!(server.last_received(), 1.0);
+    let _first = client.transmit(b"", 1.0, Shown::default()).unwrap();
+    let packet = client.transmit(b"x", 1.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 3.0, Shown::default()).is_some());
+    assert_eq!(server.last_received(), 3.0);
+    assert_eq!(server.good_count, 1);
+    // `frame_rate*0.99 + (3 - 1)*0.01`.
+    assert!((server.frame_rate - 0.02).abs() < 1e-6);
+    // One sent and none acknowledged: `(1 - 0)*0.01`.
+    assert!((server.frame_latency - 0.0).abs() < 1e-6);
+    assert_eq!(
+        server.drop_count, 0,
+        "the first packet, sequence 0, is no gap"
+    );
+    let packet = client.transmit(b"y", 4.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 4.0, Shown::default()).is_some());
+    assert_eq!(server.good_count, 2);
+    let _lost = client.transmit(b"", 4.0, Shown::default()).unwrap();
+    let packet = client.transmit(b"z", 4.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 4.0, Shown::default()).is_some());
+    assert_eq!(server.drop_count, 1, "a packet missed");
+    // A stale packet is counted nowhere.
+    assert!(server.process(&packet, 5.0, Shown::default()).is_none());
+    assert_eq!((server.good_count, server.last_received()), (3, 4.0));
+}
+
+// spec QW-12.9: `frame_latency` rolls in the packets sent and not yet acknowledged
+#[test]
+fn latency_rolls_in_the_unacknowledged_packets() {
+    let (mut client, mut server) = addressed();
+    for _ in 0..3 {
+        let _ = server.transmit(b"", 0.0, Shown::default()).unwrap();
+    }
+    let _first = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    let packet = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 0.0, Shown::default()).is_some());
+    // Three sent, the client's acknowledgement 0: `3*0.01`.
+    assert!((server.frame_latency - 0.03).abs() < 1e-6);
+}
+
+// spec QW-12.9: `showpackets` prints each packet sent and read, `showdrop` each discarded or
+// read after a gap, each with the channel's remote address
+#[test]
+fn the_show_settings_print_the_packets() {
+    let (mut client, mut server) = addressed();
+    let lost = client.transmit(b"", 0.0, SHOW_ALL).unwrap();
+    assert_eq!(client.take_printed(), b"--> s=1(0) a=0(0) 10\n");
+    let packet = client.transmit(b"ab", 0.0, SHOW_ALL).unwrap();
+    assert!(server.process(&packet, 0.0, SHOW_ALL).is_some());
+    assert_eq!(
+        String::from_utf8(server.take_printed()).unwrap(),
+        "<-- s=1(0) a=0(0) 12\n"
+    );
+    assert!(server.process(&lost, 0.0, SHOW_ALL).is_none());
+    assert_eq!(
+        String::from_utf8(server.take_printed()).unwrap(),
+        "<-- s=0(0) a=0(0) 10\n127.0.0.1:27001:Out of order packet 0 at 1\n"
+    );
+    let _skipped = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    let packet = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 0.0, SHOW_ALL).is_some());
+    assert_eq!(
+        String::from_utf8(server.take_printed()).unwrap(),
+        "<-- s=3(0) a=0(0) 10\n127.0.0.1:27001:Dropped 1 packets at 3\n"
+    );
+    // Off, nothing is printed.
+    let packet = client.transmit(b"", 0.0, Shown::default()).unwrap();
+    assert!(server.process(&packet, 0.0, Shown::default()).is_some());
+    assert!(server.take_printed().is_empty());
+}
+
+// spec QW-12.9: an overflowed message prints `"%s:Outgoing message overflow\n"` whatever the
+// settings
+#[test]
+fn an_overflow_is_printed() {
+    let (_, mut server) = addressed();
+    server.message.write(&[0; MAX_MSGLEN]).unwrap();
+    server.message.write(&[0]).unwrap();
+    assert_eq!(server.transmit(b"", 0.0, Shown::default()), None);
+    assert_eq!(
+        server.take_printed(),
+        b"127.0.0.1:27001:Outgoing message overflow\n"
+    );
+}
+
+// spec QW-12.9: a setting other than 0 shows
+#[test]
+fn the_settings_show_when_not_zero() {
+    let shown = Shown::read(&|name| (name == "showdrop").then_some(-1.0));
+    assert_eq!(
+        shown,
+        Shown {
+            packets: Show::Off,
+            drops: Show::On
+        }
+    );
 }

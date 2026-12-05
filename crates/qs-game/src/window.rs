@@ -16,13 +16,13 @@ use std::time::Instant;
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu};
 use qs_client::{
-    CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console, ConsoleHold, ConsoleKey,
-    Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent, MenuFrame, MenuGame, MenuKey,
-    MenuSettings, Random as _, Typed,
+    CLIENT_SIGNONS, CON_TEXTSIZE, CON_TEXTSIZE_QUAKESPASM, Client, Connection, Console,
+    ConsoleHold, ConsoleKey, ConsoleSpeed, Event, Grabbed, KeyDest, MENU_BINDINGS, Menu, MenuEvent,
+    MenuFrame, MenuGame, MenuKey, MenuSettings, Random as _, Scores, Typed,
 };
 use qs_render::{
     Camera, Degrees, GameCallback, GameRenderer, MapCallback, MapMesh, MapRenderer, Offscreen,
-    Play, View,
+    Play, SurfaceSettings, View,
 };
 use qs_sim::ClientCommand;
 use qs_sim::input::{Button, Input, MoveSettings};
@@ -33,18 +33,21 @@ use crate::Error;
 use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
+use crate::clock::{ClockSettings, FramePace, HostClock};
 use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
-use crate::game::{Eye, Game, PendingSwap, Placement, Screen};
+use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
     MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
     runs_binding, wheel_key,
 };
-use crate::load::{Acted, Describer, Loaded, Rand, Startup, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, WorldMesh};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
 use crate::seats::{Loopback, Seat};
 use crate::settings::HostSettings;
+use qs_client::DemoFrameError;
 
 mod seat;
 
@@ -63,10 +66,9 @@ enum Pointer {
     Captured,
 }
 
-/// `Host_FilterTime`: no frame comes sooner than 1/72 of a second after the last.
+/// `Host_FilterTime`: no frame comes sooner than 1/72 of a second after the last, the
+/// headless runs' fixed frame (CLIENT-11.1).
 pub(crate) const FRAME: f64 = 1.0 / 72.0;
-/// `Host_FilterTime`'s longest frame.
-const LONGEST: f64 = 0.1;
 /// Whether a click in the game view captures the pointer for mouse look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
@@ -82,7 +84,7 @@ const DEFAULT_SIZE: [f32; 2] = [1280.0, 800.0];
 const DEPTH_BITS: u8 = 32;
 /// A triangle's corners, the indices a mesh gives each.
 const TRIANGLE_CORNERS: usize = 3;
-/// The longest frame the view steps by, in seconds, as [`LONGEST`].
+/// The longest frame the view steps by, in seconds, as `Host_FilterTime`'s longest (CLIENT-11.1).
 const LONGEST_VIEW_FRAME: f32 = 0.1;
 /// The benchmark's turn, in degrees a second.
 const BENCHMARK_TURN: f32 = 30.0;
@@ -205,6 +207,7 @@ impl Viewer {
             describer,
             rand,
             printed,
+            client_link: _,
             demos,
         } = loaded;
         // The console's first lines: the host's, as `Host_Init` prints the engine's, then what the
@@ -222,6 +225,7 @@ impl Viewer {
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
         let camera_origin = camera.origin;
+        let look = mesh.look;
         shell.install(
             state,
             MapRenderer::new(
@@ -249,6 +253,7 @@ impl Viewer {
             closed: false,
             shown: None,
             drawer,
+            remote_shot: RemoteShot::Idle,
             args,
             map,
             mesh,
@@ -268,7 +273,8 @@ impl Viewer {
             placed: None,
             eye: camera_origin,
             last_set: [f32::NAN; 2],
-            behind: 0.0,
+            clock: HostClock::default(),
+            surfaces: SurfaceSettings::new(look),
             started: Instant::now(),
             last: Instant::now(),
             benchmark,
@@ -285,8 +291,9 @@ impl Viewer {
             modifiers: egui::Modifiers::NONE,
             config_file: config_path(),
             seats: Vec::new(),
+            loading: Loading::Idle,
         };
-        viewer.seat_players();
+        viewer.seat_players(ClientLink::Connected);
         viewer
     }
 
@@ -380,52 +387,116 @@ impl Viewer {
         } else {
             self.steer(seconds);
         }
+        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
+        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
+        // the rest of the command buffer runs on the new level.
+        let plaque_waits = self.loading.waits();
+        // CLIENT-11: the host's frame, none while it is too soon for one.
+        let host_frame = if plaque_waits {
+            None
+        } else {
+            self.filter_time(seconds)
+        };
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
         // the host's.
         let frametime = if self.demos.playing() {
             Demos::console_frame(&mut self.game, &mut self.client);
-            f64::from(seconds)
+            host_frame.unwrap_or(0.0)
         } else {
-            self.advance(f64::from(seconds))
+            host_frame.map_or(0.0, |frametime| self.advance(frametime))
         };
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
-        self.client_commands();
+        if !plaque_waits {
+            self.client_commands();
+        }
         self.apply_settings();
-        // PHYS-13.6: a level with what the player carries, a save, a load or quit.
-        if let Some(action) = self.game.host_action() {
-            match self
-                .args
-                .act(&mut self.game, action, (&mut self.demos, &mut self.client))
-            {
-                Acted::Load(loaded) => {
-                    self.change_level(*loaded);
-                    // The other players' windows are shown each frame, or they close.
-                    self.show_seats(ui.ctx(), seconds);
-                    return;
+        // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
+        // level the client reconnects to loads after a frame with the loading plaque.
+        let pending = self
+            .loading
+            .take_action()
+            .map(|action| (action, ActionFrom::Plaque));
+        let next = pending.or_else(|| self.game.host_action().map(|a| (a, ActionFrom::Host)));
+        if let Some((action, from)) = next {
+            if matches!(self.loading, Loading::Idle) && self.begins_loading_plaque(&action) {
+                self.loading = Loading::Drawn {
+                    action: Box::new(action),
+                    plaque: None,
+                    since: self.started.elapsed().as_secs_f64(),
+                };
+            } else {
+                match self
+                    .args
+                    .act(&mut self.game, action, (&mut self.demos, &mut self.client))
+                {
+                    Acted::Load(loaded) => {
+                        self.change_level(*loaded);
+                        self.paint_plaque(ui, rect);
+                        // The other players' windows are shown each frame, or they close.
+                        self.show_seats(ui.ctx(), seconds);
+                        return;
+                    }
+                    Acted::Quit => self.closed = true,
+                    Acted::Stay => self.loading.stayed(from),
                 }
-                Acted::Quit => self.closed = true,
-                Acted::Stay => {}
             }
         }
         self.serve_bridge(ui);
         // The client reads what the server wrote and advances its clock by the server's
         // frame, as the host does when both run in one process.
-        let packets = Loopback::FIRST.receive(self.game.world_mut());
-        // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
-        // played is read in their place.
-        match self.demos.frame(
-            &mut self.client,
-            (
-                frametime_f32(frametime),
-                self.started.elapsed().as_secs_f64(),
-                &packets,
-            ),
-            (&mut self.describer, &mut self.rand),
-            &mut self.game,
-        ) {
+        // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
+        // holds does not time out.
+        let client_seconds = if self.game.stands() {
+            0.0
+        } else {
+            f64::from(seconds)
+        };
+        let read = if self.client.quake_world_state().is_some() {
+            // QW-26: a demo being recorded by the client, or one played in its server's place.
+            self.demos
+                .frame_quakeworld(
+                    &mut self.client,
+                    (client_seconds, self.started.elapsed().as_secs_f64()),
+                    (&mut self.describer, &mut self.rand),
+                    &mut self.game,
+                )
+                .map_err(DemoFrameError::Parse)
+        } else {
+            let packets = Loopback::FIRST.receive(self.game.world_mut());
+            // CLIENT-10.2, CLIENT-10.6: a demo being recorded takes each packet, and one being
+            // played is read in their place.
+            self.demos.frame(
+                &mut self.client,
+                (
+                    frametime_f32(frametime),
+                    self.started.elapsed().as_secs_f64(),
+                    &packets,
+                ),
+                (&mut self.describer, &mut self.rand),
+                &mut self.game,
+            )
+        };
+        match read {
             Ok(events) => {
                 Loopback::FIRST.answer(self.game.world_mut(), &events);
+                // QW-14.2: a QuakeWorld client's models arrive after its level loaded.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::NewMap { .. }))
+                {
+                    self.load_models();
+                }
+                // QW-24.6: a new game directory's `Host_WriteConfiguration`.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::WriteConfiguration))
+                {
+                    self.write_configuration();
+                }
                 self.print_events(&events);
+                // QW-18.1: the server's `cmd snap`.
+                self.remote_shot.ask_for(&events);
                 self.audio.handle(&events, &mut self.rand);
             }
             Err(error) => tracing::warn!(%error, "client"),
@@ -435,7 +506,7 @@ impl Viewer {
         for view in &mut self.seats {
             view.read(
                 &mut self.game,
-                frametime_f32(frametime),
+                (frametime_f32(frametime), client_seconds),
                 (&mut self.describer, &mut self.rand),
                 realtime,
             );
@@ -455,11 +526,7 @@ impl Viewer {
         }
         let time = now.duration_since(self.started);
 
-        // `R_SetupFrame`'s `V_SetContentsColor (r_viewleaf->contents)`: the leaf the eye was
-        // in last frame tints this one (VIEW-4.3).
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), self.eye));
-        let scene = self.client.scene();
+        let mut scene = self.client.scene();
         let (origin, angles) = if self.fly {
             (
                 self.camera.origin,
@@ -469,6 +536,9 @@ impl Viewer {
             (scene.view.origin, scene.view.angles)
         };
         self.eye = origin;
+        // VIEW-4.10: `R_SetupFrame` tints the view by the drawn map's leaf at this frame's eye.
+        self.client
+            .tint(&mut scene, contents_at(self.bsp.bsp(), origin));
         self.game.set_eye(Eye {
             origin,
             angles,
@@ -477,7 +547,9 @@ impl Viewer {
             fov_x: if self.fly {
                 self.camera.fov_x.get()
             } else {
-                self.mesh.look.fov_x(self.camera.fov_x.get(), aspect)
+                self.mesh
+                    .look
+                    .fov_x(scene.view.fov_x, aspect, self.play.canvases.fov_adapt)
             },
             aspect,
         });
@@ -492,7 +564,11 @@ impl Viewer {
         // its 640 wide console, as tall as the window's shape.
         self.play.screen = layer_size(self.mesh.look, rect);
         let mut hud = self.client.hud(self.play.screen, self.dest);
-        hud.console = self.console_items(seconds);
+        // VIEW-7.7: "`never a console with loading plaque`", nor a menu.
+        let plaque = matches!(self.loading, Loading::Drawn { .. });
+        if !plaque {
+            hud.set_console(self.console_items(frametime_f32(host_frame.unwrap_or(0.0))));
+        }
         let console_down = !hud.console.is_empty() && self.dest != KeyDest::Game;
         let world = self.game.world();
         let realtime = self.started.elapsed().as_secs_f64();
@@ -508,7 +584,9 @@ impl Viewer {
                 .bindings
                 .names_for(&MENU_BINDINGS.map(|(command, _)| command)),
         });
-        hud.menu = menu;
+        if !plaque {
+            hud.menu = menu;
+        }
         if let Some(sound) = sound {
             self.audio.local(sound, &mut self.rand);
         }
@@ -531,16 +609,34 @@ impl Viewer {
             .draws
             .len()
             .saturating_add(callback.sprites.draws.len());
+        if self.remote_shot.is_asked() {
+            // QW-18.4, QW-18.7: `snap` reads this frame, drawn again offscreen as `screenshot`
+            // draws it.
+            let size = pixel_size(ui, rect);
+            let shell = self.shell;
+            let drawer = self.drawer.as_mut();
+            let shown = callback.clone();
+            let name = self
+                .game
+                .world()
+                .local_userinfo_value(qs_sim::ClientId::FIRST, b"name");
+            let events = self
+                .remote_shot
+                .take(&mut self.client, &self.play, &name, || {
+                    let drawn = drawer.map(|drawer| match shell {
+                        Shell::Window => drawer.draw(shown, size),
+                        Shell::Panel => drawer.draw(GameCallback(shown), size),
+                    })?;
+                    drawn
+                        .inspect_err(|error| tracing::warn!(%error, "remote screenshot"))
+                        .ok()
+                });
+            self.print_events(&events);
+        }
         if self.game.wants_screenshot() {
             // BRIDGE-4.9: the frame drawn again offscreen at the window's size, from the same
             // callback, on the window's device.
-            let pixels = ui.ctx().pixels_per_point();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a window's size in pixels, rounded, a few thousand at most"
-            )]
-            let size = [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32);
+            let size = pixel_size(ui, rect);
             let shell = self.shell;
             let drawn = self.drawer.as_mut().map(|drawer| match shell {
                 Shell::Window => drawer.draw(callback.clone(), size),
@@ -553,16 +649,36 @@ impl Viewer {
             }
         }
         if self.shell == Shell::Panel {
-            let pixels = ui.ctx().pixels_per_point();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "a panel's size in pixels, rounded, a few thousand at most"
-            )]
-            let size = [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32);
+            let size = pixel_size(ui, rect);
             self.shown = Some((callback.clone(), size));
         }
-        ui.painter().add(self.shell.paint(rect, callback));
+        if let Loading::Drawn { plaque, .. } = &mut self.loading {
+            // The screen is held while the level loads and signs on, as id's stays on the
+            // display while `scr_disabled_for_loading` draws nothing.
+            let size = pixel_size(ui, rect);
+            let drawn = self.drawer.as_mut().map(|drawer| match self.shell {
+                Shell::Window => drawer.draw(callback.clone(), size),
+                Shell::Panel => drawer.draw(GameCallback(callback.clone()), size),
+            });
+            *plaque = match drawn {
+                Some(Ok(frame)) => Some(ui.ctx().load_texture(
+                    PLAQUE_TEXTURE,
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [frame.width, frame.height].map(|n| usize::try_from(n).unwrap_or(0)),
+                        &frame.rgba,
+                    ),
+                    egui::TextureOptions::LINEAR,
+                )),
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "loading plaque");
+                    None
+                }
+                None => None,
+            };
+        }
+        if !self.paint_plaque(ui, rect) {
+            ui.painter().add(self.shell.paint(rect, callback));
+        }
         self.show_seats(ui.ctx(), seconds);
         // egui's fonts are not bundled (their licenses are outside deny.toml's), so the stats
         // go in the title bar.
@@ -619,6 +735,7 @@ impl Viewer {
             describer,
             rand,
             printed,
+            client_link,
             // The host keeps the demos it had: one may be recording or playing.
             demos: _,
         } = loaded;
@@ -626,38 +743,45 @@ impl Viewer {
         for text in &printed {
             self.console.print(text, realtime);
         }
-        self.shell.install(
-            &self.state,
-            MapRenderer::new(
-                &self.state.device,
-                &self.state.queue,
-                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &mesh,
-                &play.assets(),
-            ),
-        );
         self.triangles = mesh
             .indices
             .len()
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
         self.map = map;
+        // REND-13.15: the next level's surfaces are as the settings left them.
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
         self.play = play;
+        self.install_renderer();
         self.eye = camera.origin;
         self.camera = camera;
         let old = core::mem::replace(&mut self.game, game);
         self.game.carry_from(old);
         self.client = client;
         // NET-7.13: each local player plays on in the next level in its own window, its client
-        // made from the new level's first one (`Seat::new`).
-        self.seat_players();
+        // made from the new level's first one (`Seat::new`), or kept (QW-22.4).
+        self.seat_players(client_link);
         self.audio = audio;
         self.bsp = bsp;
         self.describer = describer;
         self.rand = rand;
         self.last_set = [f32::NAN; 2];
-        self.behind = 0.0;
+        self.clock.restart();
+    }
+
+    /// Reads the models the client precached into the play and gives the renderer them, as a
+    /// QuakeWorld client's list arrives over the signon's frames (QW-14.2); the models read
+    /// before one that does not are drawn, and it is warned of.
+    fn load_models(&mut self) {
+        if let Err(error) =
+            self.describer
+                .load_models(&mut self.play, &mut self.client, self.bsp.bsp())
+        {
+            tracing::warn!(%error, "models");
+        }
+        self.install_renderer();
     }
 
     /// The swap waiting for its BSP to be drawn (BRIDGE-4.17): the mesh made from the new build,
@@ -666,19 +790,16 @@ impl Viewer {
     /// and the old one stays drawn.
     fn draw_swap(&mut self, swap: PendingSwap) {
         let palette = self.play.palette().clone();
-        let describer = &self.describer;
-        let read = |name: &str| {
-            describer
-                .read(name)
-                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
-        };
-        let mesh = map_mesh(
-            (&self.map, swap.bsp().bsp()),
+        let mesh = self.describer.map_mesh(
+            (&self.map, swap.bsp().bytes()),
             self.game.world(),
-            &read,
             (&palette, self.mesh.look),
         );
-        let (mesh, instances) = match mesh {
+        let WorldMesh {
+            mesh,
+            instances,
+            printed,
+        } = match mesh {
             Ok(mesh) => mesh,
             Err(why) => {
                 let _refused = self.game.finish_swap(swap, Err(why));
@@ -688,35 +809,44 @@ impl Viewer {
         let Some(bsp) = self.game.finish_swap(swap, Ok(())) else {
             return;
         };
+        if let Some(line) = printed {
+            self.game.console_print(line);
+        }
         self.play.set_instances(instances);
-        self.shell.install(
-            &self.state,
-            MapRenderer::new(
-                &self.state.device,
-                &self.state.queue,
-                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
-                &mesh,
-                &self.play.assets(),
-            ),
-        );
         self.triangles = mesh
             .indices
             .len()
             .checked_div(TRIANGLE_CORNERS)
             .unwrap_or(0);
+        let surfaces = self.mesh.surfaces;
         self.mesh = mesh;
+        self.mesh.set_surfaces(surfaces);
+        self.install_renderer();
         self.bsp = bsp;
     }
 
-    /// `Host_FilterTime`: when 1/72 of a second has passed since the last frame, one server
-    /// frame of the time that passed, at most 0.1; the frame's length, 0 when none ran.
-    fn advance(&mut self, seconds: f64) -> f64 {
-        self.behind += seconds;
-        if self.behind < FRAME {
-            return 0.0;
+    /// `Host_FilterTime` after `seconds` of the window in the look (CLIENT-11.1,
+    /// CLIENT-11.2): the host's frame time, none when it is too soon for a frame; and
+    /// `Max_Fps_f`'s warning when `host_maxfps` changed past 72.
+    fn filter_time(&mut self, seconds: f32) -> Option<f64> {
+        let look = self.mesh.look;
+        let world = self.game.world();
+        let settings = ClockSettings::read(|name| world.setting(name));
+        if let Some(warning) = self.clock.maxfps_warning(look, settings.maxfps) {
+            self.game.console_line(warning);
         }
-        let frametime = self.behind.min(LONGEST);
-        self.behind = 0.0;
+        // CLIENT-11.3: "`if (!cls.timedemo && ...)`".
+        let pace = if self.demos.timedemo() {
+            FramePace::Unlimited
+        } else {
+            FramePace::Limited
+        };
+        self.clock.filter(seconds, look, settings, pace)
+    }
+
+    /// One server frame of `frametime`, the host's (CLIENT-11); the frame's length, 0 when the
+    /// game is paused and none ran.
+    fn advance(&mut self, frametime: f64) -> f64 {
         // PHYS-11.9: the menu or the console up pauses the game.
         self.game.world_mut().set_focus(focus(self.dest));
         if self.game.frame(frametime) {
@@ -900,6 +1030,7 @@ impl Viewer {
         self.camera.pitch = Degrees::new(angles[0]);
         self.camera.yaw = Degrees::new(angles[1]);
         self.client.set_viewangles(angles);
+        self.client.set_move(cmd);
         self.last_set = [self.camera.pitch.get(), self.camera.yaw.get()];
         if drift.stop {
             self.client.stop_pitch_drift();
@@ -1043,25 +1174,49 @@ impl Viewer {
         }
     }
 
-    /// `SCR_SetUpToDrawConsole` and `SCR_DrawConsole` for a frame of `seconds`: the console
-    /// as high as it has slid, else the notify lines in the game (CON-2, CON-3).
+    /// `SCR_SetUpToDrawConsole` and `SCR_DrawConsole` for a host frame of `seconds`, 0 when
+    /// none ran: the console as high as it has slid, else the notify lines in the game (CON-2,
+    /// CON-3, REND-13.13).
     fn console_items(&mut self, seconds: f32) -> Vec<qs_client::Placed> {
         let realtime = self.started.elapsed().as_secs_f64();
-        let [width, height] = self.play.screen;
-        self.console.resize(width);
-        let lines = self
-            .console
-            .slide(height, ConsoleHold::Sliding, self.dest, seconds);
+        let [_, height] = self.play.screen;
+        let look = self.mesh.look;
+        // REND-13.10: QuakeSpasm's console is laid out on `vid.conwidth` by `vid.conheight`.
+        let [con_width, con_height] = look.console_size(self.play.screen, &self.play.canvases);
+        self.console.resize(con_width);
+        let world = self.game.world();
+        let speed = ConsoleSpeed {
+            conspeed: self.client.screen_settings().conspeed,
+            timescale: ClockSettings::read(|name| world.setting(name)).console_timescale(look),
+        };
+        let lines = self.console.slide(
+            height,
+            (ConsoleHold::Sliding, self.dest),
+            seconds,
+            speed,
+            look.layout(),
+        );
         let typing = self.dest.input_line();
-        if lines > 0 && self.mesh.look.native_2d() {
-            // CON-5: QuakeSpasm's layout, with this host's name for the version.
+        if lines > 0 && look.native_2d() {
+            // CON-5: QuakeSpasm's layout, with this host's name for the version, "`con_vislines
+            // = lines * vid.conheight / glheight;`".
             let version = format!("QuakeC Studio {}", env!("CARGO_PKG_VERSION"));
+            let visible = lines
+                .saturating_mul(con_height)
+                .checked_div(height)
+                .unwrap_or(lines);
             self.console
-                .draw_quakespasm(lines, height, realtime, typing, version.as_bytes())
+                .draw_quakespasm(visible, con_height, realtime, typing, version.as_bytes())
         } else if lines > 0 {
-            self.console.draw(lines, height, realtime, typing)
+            let mut drawn = self.console.draw(lines, height, realtime, typing);
+            // QW-24.5: the download bar under the console's text.
+            if let Some((name, percent)) = self.client.download_progress() {
+                drawn.extend(self.console.download_bar(lines, name, percent));
+            }
+            drawn
         } else if self.dest == KeyDest::Game {
-            self.console.notify(realtime)
+            self.console
+                .notify(realtime, self.client.screen_settings().notifytime)
         } else {
             Vec::new()
         }
@@ -1082,17 +1237,40 @@ impl Viewer {
     /// and gamma for the view and the frame, the volumes for the mixer and the music.
     fn apply_settings(&mut self) {
         let world = self.game.world();
-        let read = HostSettings::read(
-            |name| world.setting(name),
-            *self.client.view_settings(),
-            self.mesh.look,
-        );
-        self.client.set_view_settings(read.view);
+        let read = HostSettings::read(|name| world.setting(name), self.mesh.look);
+        // VIEW-6.1: what the view's bounds moved, set as `Cvar_Set` does.
+        for (name, value) in self.client.set_view_settings(read.view) {
+            self.game.set_setting(name, value);
+        }
         self.client.set_teamplay(read.teamplay);
+        self.client.set_screen_settings(read.screen);
+        self.client.set_layout(self.mesh.look.layout());
         self.play.gamma = read.frame_gamma;
+        self.play.contrast = read.contrast;
         read.drawing.apply(&mut self.play);
         self.audio.set_volume(read.volume);
         self.audio.set_music_volume(read.music);
+        // REND-13.15 to REND-13.17: a change to the surfaces' settings textures and lights
+        // the map again, as QuakeSpasm's callbacks reload its textures and lightmaps.
+        let surfaces = self.game.surfaces(&mut self.surfaces, self.mesh.look);
+        if surfaces != self.mesh.surfaces {
+            self.mesh.set_surfaces(surfaces);
+            self.install_renderer();
+        }
+    }
+
+    /// Gives the shell a renderer of the map's mesh and the play's models.
+    fn install_renderer(&self) {
+        self.shell.install(
+            &self.state,
+            MapRenderer::new(
+                &self.state.device,
+                &self.state.queue,
+                (self.state.target_format, wgpu::TextureFormat::Depth32Float),
+                &self.mesh,
+                &self.play.assets(),
+            ),
+        );
     }
 
     /// Runs a demo command the console met (CLIENT-10); where the keys go after it: to the
@@ -1155,11 +1333,72 @@ impl Viewer {
                     self.bindings.unbind_all();
                     self.dest
                 }
+                // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands.
+                ClientCommand::CenterView => {
+                    self.client.start_pitch_drift();
+                    self.dest
+                }
+                ClientCommand::BonusFlash => {
+                    self.client.bonus_flash();
+                    self.dest
+                }
+                ClientCommand::ColorShift(words) => {
+                    self.client.color_shift(&words);
+                    self.dest
+                }
+                // HUD-1.1, QW-16.8: `sbar.c`'s scoreboard keys.
+                ClientCommand::ShowScores => {
+                    self.client.set_showscores(Scores::Shown);
+                    self.dest
+                }
+                ClientCommand::HideScores => {
+                    self.client.set_showscores(Scores::Hidden);
+                    self.dest
+                }
+                ClientCommand::ShowTeamScores => {
+                    self.client.set_showteamscores(Scores::Shown);
+                    self.dest
+                }
+                ClientCommand::HideTeamScores => {
+                    self.client.set_showteamscores(Scores::Hidden);
+                    self.dest
+                }
                 ClientCommand::Impulse(n) => {
                     self.input.set_impulse(n);
                     self.dest
                 }
+                // QW-18.1: the client's `snap`, `nextul` and `stopul`.
+                ClientCommand::RemoteScreenshot => {
+                    self.remote_shot.ask();
+                    self.dest
+                }
+                ClientCommand::NextUpload => {
+                    let events = self.client.next_upload();
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::StopUpload => {
+                    self.client.stop_upload();
+                    self.dest
+                }
+                // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
+                ClientCommand::Skins => {
+                    let events = self.client.skins_command(&mut self.describer);
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::AllSkins(words) => {
+                    let events = self.client.allskins_command(&words, &mut self.describer);
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::Download(words) => {
+                    let events = self.client.download_file(&words);
+                    self.print_events(&events);
+                    self.dest
+                }
                 ClientCommand::Record(_)
+                | ClientCommand::ReRecord(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::StartDemos(_)
                 | ClientCommand::StopPlayback
@@ -1215,6 +1454,53 @@ impl Viewer {
         });
     }
 
+    /// `SCR_BeginLoadingPlaque` for `action` (VIEW-7.7): a level the client reconnects to,
+    /// unless a demo plays and refuses it, with the client signed on, stops the sounds, clears
+    /// the notify lines and puts the console away; whether the plaque is drawn.
+    fn begins_loading_plaque(&mut self, action: &HostAction) -> bool {
+        let HostAction::Level(next) = action else {
+            return false;
+        };
+        if !next.connection.reconnects()
+            || self.demos.playing()
+            || !self.client.begin_loading_plaque()
+        {
+            return false;
+        }
+        self.audio.stop_all();
+        self.console.clear_notify();
+        self.console.put_away();
+        true
+    }
+
+    /// `SCR_UpdateScreen` while `scr_disabled_for_loading` (VIEW-7.7): the plaque's screen
+    /// held in `rect` until the client is signed on, which `SCR_EndLoadingPlaque` follows
+    /// with `Con_ClearNotify`, or for 60 seconds, after which "`load failed.`" is printed;
+    /// whether it is held.
+    fn paint_plaque(&mut self, ui: &egui::Ui, rect: egui::Rect) -> bool {
+        let Loading::Held { plaque, since } = &self.loading else {
+            return false;
+        };
+        let realtime = self.started.elapsed().as_secs_f64();
+        if self.client.signon() == CLIENT_SIGNONS {
+            self.console.clear_notify();
+        } else if realtime - since > LOADING_TIMEOUT {
+            self.console.print(b"load failed.\n", realtime);
+        } else {
+            if let Some(plaque) = plaque {
+                ui.painter().image(
+                    plaque.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            return true;
+        }
+        self.loading = Loading::Idle;
+        false
+    }
+
     /// Each other local player's window for a frame of `seconds` (L-86); a player whose
     /// window closed leaves the game (NET-7.9), and is not brought into the next level.
     fn show_seats(&mut self, ctx: &egui::Context, seconds: f32) {
@@ -1226,6 +1512,8 @@ impl Viewer {
             bsp: &self.bsp,
             bindings: &self.bindings,
             shell: self.shell,
+            drawer: self.drawer.as_mut(),
+            describer: &mut self.describer,
         };
         let mut left = Vec::new();
         self.seats.retain_mut(
@@ -1246,7 +1534,7 @@ impl Viewer {
     /// window kept from the last level by its number, with a new client for the new level's
     /// signon. While a spawn function holds the load, the windows of the players waiting for
     /// it stay open.
-    fn seat_players(&mut self) {
+    fn seat_players(&mut self, link: ClientLink) {
         let text_size = text_size(self.mesh.look);
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
@@ -1258,7 +1546,10 @@ impl Viewer {
             {
                 Some(at) => {
                     let mut view = views.swap_remove(at);
-                    view.rejoined(seat);
+                    match link {
+                        ClientLink::Connected => view.rejoined(seat),
+                        ClientLink::Kept => view.kept(&self.client),
+                    }
                     seated.push(view);
                 }
                 None => seated.push(SeatView::new(seat, text_size)),
@@ -1332,8 +1623,10 @@ struct Viewer {
     describer: Describer,
     rand: Rand,
     fly: bool,
-    /// Draws `screenshot`'s frames on the window's device.
+    /// Draws `screenshot`'s frames, and `snap`'s (QW-18.4), on the window's device.
     drawer: Option<Drawer>,
+    /// A `snap` waiting for the next frame drawn (QW-18.7).
+    remote_shot: RemoteShot,
     /// Whether the window holds the mouse.
     pointer: Pointer,
     /// The placement applied last frame, whose result is logged this one.
@@ -1342,7 +1635,10 @@ struct Viewer {
     eye: [f32; 3],
     /// The view angles last given to the client, to tell a `svc_setangle` from them.
     last_set: [f32; 2],
-    behind: f64,
+    /// The host's clock (CLIENT-11).
+    clock: HostClock,
+    /// The texture mode in use and the setting's text it was read from (REND-13.16).
+    surfaces: SurfaceSettings,
     started: Instant,
     last: Instant,
     /// The seconds a benchmark runs, when it is one.
@@ -1372,6 +1668,73 @@ struct Viewer {
     config_file: Option<std::path::PathBuf>,
     /// The local players after the first, each in a window of its own (L-86).
     seats: Vec<SeatView>,
+    /// The loading plaque's screen while a level loads (VIEW-7.7).
+    loading: Loading,
+}
+
+/// `scr_drawloading` and `scr_disabled_for_loading` (VIEW-7.7): the plaque's screen, drawn
+/// before the level loads and held until the client is signed on to it.
+enum Loading {
+    /// The ordinary screen.
+    Idle,
+    /// The plaque is drawn this frame, and kept as `plaque`; `action` loads the level at the
+    /// next.
+    Drawn {
+        action: Box<HostAction>,
+        plaque: Option<egui::TextureHandle>,
+        /// `scr_disabled_time`.
+        since: f64,
+    },
+    /// The level loaded; `plaque`, the screen drawn, stays until the client is signed on.
+    Held {
+        plaque: Option<egui::TextureHandle>,
+        since: f64,
+    },
+}
+
+/// Where a host action came from: the level a drawn plaque waited for, or the game this
+/// frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionFrom {
+    Plaque,
+    Host,
+}
+
+impl Loading {
+    /// Whether the plaque is drawn and its level waits for the next frame, in which the old
+    /// level runs no frame and no command (VIEW-7.7).
+    const fn waits(&self) -> bool {
+        matches!(self, Self::Drawn { .. })
+    }
+
+    /// The level the drawn plaque waits for, the plaque then held until signon; none when
+    /// nothing waits (VIEW-7.7).
+    fn take_action(&mut self) -> Option<HostAction> {
+        match core::mem::replace(self, Self::Idle) {
+            Self::Drawn {
+                action,
+                plaque,
+                since,
+            } => {
+                *self = Self::Held { plaque, since };
+                Some(*action)
+            }
+            held @ Self::Held { .. } => {
+                *self = held;
+                None
+            }
+            Self::Idle => None,
+        }
+    }
+
+    /// An action that loaded nothing: the plaque comes down when it was the level the plaque
+    /// was drawn for, and a held plaque stays up for any other action (VIEW-7.7).
+    fn stayed(&mut self, from: ActionFrom) {
+        match from {
+            ActionFrom::Plaque => *self = Self::Idle,
+            ActionFrom::Host => {}
+        }
+    }
 }
 
 impl eframe::App for Viewer {
@@ -1385,6 +1748,23 @@ impl eframe::App for Viewer {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// The seconds `SCR_UpdateScreen` holds the loading plaque before "`load failed.`":
+/// "`if (realtime - scr_disabled_time > 60)`" (VIEW-7.7).
+const LOADING_TIMEOUT: f64 = 60.0;
+/// The name egui knows the held plaque's texture by.
+const PLAQUE_TEXTURE: &str = "loading plaque";
+
+/// `rect`'s size in pixels, rounded, at least one.
+fn pixel_size(ui: &egui::Ui, rect: egui::Rect) -> [u32; 2] {
+    let pixels = ui.ctx().pixels_per_point();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a window's size in pixels, rounded, a few thousand at most"
+    )]
+    [rect.width(), rect.height()].map(|n| (n * pixels).round().max(1.0) as u32)
 }
 
 /// The console's text size for `look` (CON-5.6): QuakeSpasm's, whose console is as wide as the
@@ -1494,10 +1874,11 @@ pub(crate) fn screen_height(aspect: f32) -> i32 {
     (int_to_float(CONWIDTH) / aspect.max(MIN_ASPECT)).round() as i32
 }
 
-/// The server's frame as the client's `host_frametime`, in seconds.
+/// The host's double `host_frametime` as the float the client and the console take, in
+/// seconds.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "a frame of at most 0.1 seconds, exact enough in f32"
+    reason = "spec CLIENT-11.1: host_frametime is a double; a frame's seconds are exact enough in f32"
 )]
 pub(crate) fn frametime_f32(frametime: f64) -> f32 {
     frametime as f32
@@ -1613,3 +1994,6 @@ impl GameView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -34,6 +34,7 @@ use core::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use qs_bsp::PathId;
 use qs_pak::{Pak, PakError};
 use qs_wad::{Wad, WadError};
 use zip::Zip;
@@ -519,6 +520,24 @@ impl<H: HostFs> Vfs<H> {
     #[must_use]
     pub fn elements(&self) -> &[Element] {
         &self.elements
+    }
+
+    /// The path id QuakeSpasm gives each element's game directory, as its
+    /// `COM_AddGameDirectory` does: each game directory added doubles it, so a later, higher
+    /// priority one has a larger id, and its archives share its directory's id (BSP-18.4).
+    #[must_use]
+    pub fn path_ids(&self) -> Vec<PathId> {
+        let mut ids = Vec::new();
+        let mut id: Option<PathId> = None;
+        for element in self.elements.iter().rev() {
+            if let Element::Directory(_) = element {
+                id = Some(id.map_or(PathId::FIRST, PathId::next));
+            }
+            // An archive is added after its game directory, so one always comes first.
+            ids.push(id.unwrap_or(PathId::FIRST));
+        }
+        ids.reverse();
+        ids
     }
 
     /// The game directory the engine writes to, id's `com_gamedir`: the last game directory

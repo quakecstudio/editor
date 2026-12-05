@@ -18,6 +18,8 @@ use qs_sim::protocol::{Protocol, ProtocolFlags};
 
 /// The bytes of a long and a float.
 const LONG_BYTES: usize = 4;
+/// `MSG_ReadString`'s `static char string[2048];`, less its NUL (CLIENT-1.9).
+const READ_STRING_LIMIT: usize = 2047;
 /// A coordinate's steps per unit, `MSG_ReadShort() * (1.0/8)`.
 const COORD_STEPS: f64 = 8.0;
 /// A turn in degrees.
@@ -99,6 +101,17 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `count` bytes as they are, `net_message.data + msg_readcount` with `msg_readcount +=
+    /// count` (QW-24.4): those the message has, the read marked bad when it has fewer.
+    pub fn bytes(&mut self, count: usize) -> &'a [u8] {
+        if let Some(slice) = self.take(count) {
+            return slice;
+        }
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        self.at = self.bytes.len();
+        rest
+    }
+
     /// `MSG_ReadChar`: a signed byte, -1 past the end.
     pub fn char(&mut self) -> i32 {
         self.take(1)
@@ -142,15 +155,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `MSG_ReadString`: the bytes up to a NUL or the end (the end is not an error).
+    /// `MSG_ReadString` (CLIENT-1.9): the bytes up to a NUL, a byte 255, which `MSG_ReadChar`
+    /// reads as -1, or the end, at most 2047; the NUL or the 255 is read too, a byte after the
+    /// 2047th is not, and the end is not an error.
     pub fn string(&mut self) -> Vec<u8> {
         let rest = self.bytes.get(self.at..).unwrap_or_default();
-        let end = rest.iter().position(|&b| b == 0);
-        let text = rest.get(..end.unwrap_or(rest.len())).unwrap_or_default();
-        self.at = self
-            .at
-            .saturating_add(end.map_or(rest.len(), |e| e.saturating_add(1)));
-        text.to_vec()
+        let mut text = Vec::new();
+        let mut read = 0_usize;
+        for &byte in rest {
+            read = read.saturating_add(1);
+            if byte == 0 || byte == u8::MAX {
+                break;
+            }
+            text.push(byte);
+            // `while (l < sizeof(string)-1);`
+            if text.len() == READ_STRING_LIMIT {
+                break;
+            }
+        }
+        self.at = self.at.saturating_add(read);
+        text
     }
 
     /// `MSG_ReadCoord (flags)`: a float with `PRFL_FLOATCOORD`, a long over 16 with

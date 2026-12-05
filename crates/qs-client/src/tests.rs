@@ -15,13 +15,17 @@
 use qs_mdl::mdl::{MDL_MAGIC, MDL_VERSION, Mdl};
 use qs_sim::Message;
 
+mod devstats;
+
 use crate::{
     CLIENT_MAX_DLIGHTS, CLIENT_MAX_EDICTS, CLIENT_MAX_STATIC_ENTITIES, CLIENT_MAX_TEMP_ENTITIES,
-    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Contents, Event, Footing,
-    FrameInfo, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
+    CLIENT_MAX_VISEDICTS, CLIENT_SIGNONS, Client, ClientLimits, Console, ConsoleHold, ConsoleSpeed,
+    Contents, Dialect, Drift, DriftRules, Event, Footing, FrameInfo, Hit, IdleSettings,
+    LcdSettings, LerpSettings, MissionPacks, ModelIndex, ModelInfo, ModelKind, Models,
     PART_ABSOLUTE_MIN_PARTICLES, PART_RAMP1, PART_RAMP3, ParseError, ParticleType, Particles,
-    Random, Reader, Scores, SoundEntity, SoundRef, Trail, TrailSpacing, ViewInput, ViewSettings,
-    ViewState, angledelta, calc_bob, calc_roll, flags, gamma_table, stat,
+    Random, Reader, Scores, ScreenPic, ScreenSettings, SoundEntity, SoundRef, Trail, TrailSpacing,
+    ViewInput, ViewSettings, ViewSize, ViewState, WHITE_LIGHT, angledelta, flags, gamma_table,
+    stat,
 };
 
 /// `rand ()` returning the values given, then 0.
@@ -72,6 +76,7 @@ fn alias(flags: i32, random_sync: bool) -> ModelInfo {
         random_sync,
         nolerp: false,
         crc: 0,
+        bounds: ([0.0; 3], [0.0; 3]),
     }
 }
 
@@ -90,9 +95,14 @@ impl Models for TestModels {
                 random_sync: false,
                 nolerp: false,
                 crc: 0,
+                bounds: ([0.0; 3], [0.0; 3]),
             }),
             _ => None,
         }
+    }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -521,6 +531,7 @@ fn the_client_runs_its_own_bonus_flash() {
     assert!(client.scene().blend[3] > 0.0, "the bonus flash shows");
 }
 
+// spec CLIENT-1.10: `svc_disconnect` stops every sound before the game ends
 // spec CLIENT-1.4: each command of a server message; an unknown one and a short one are
 // errors; stuffed text is handed on once the message is read (CLIENT-1.8)
 // spec CLIENT-4.2: a static sound's origin, index, volume and attenuation go to the mixer
@@ -640,8 +651,8 @@ fn every_command_is_read() {
     bye.write_byte(99);
     assert_eq!(
         frame(&mut client, 0.0, &[bye.take()]),
-        [Event::Disconnect],
-        "nothing is read after a disconnect"
+        [Event::StopAllSounds, Event::Disconnect],
+        "every sound stopped (CLIENT-1.10), and nothing is read after a disconnect"
     );
     let errors: [(Vec<u8>, ParseError); 8] = [
         (vec![99], ParseError::Illegible(99)),
@@ -1262,6 +1273,50 @@ fn relinking_interpolates_and_drops() {
     );
     assert_eq!(client.entities()[2].model, 0, "not in the latest message");
     assert!(client.scene().entities.is_empty());
+}
+
+// spec CLIENT-5.8: the rerelease's quad and pentagram lights are dim lights in blue and red,
+// allocated after the dim light, which every other light is white
+#[test]
+fn the_rerelease_power_up_lights_are_coloured() {
+    let mut client = connected();
+    let lit = |slot, effects| {
+        update(
+            slot,
+            Some([0.0; 3]),
+            None,
+            Some(THING as i32),
+            None,
+            Some(effects),
+            false,
+        )
+    };
+    let packets = [datagram(
+        1.0,
+        &[lit(2, 16), lit(3, 32), lit(4, 8), lit(5, 8 | 16 | 32)],
+    )];
+    client
+        .frame(1.0, &packets, &mut TestModels, &mut Counting(0))
+        .unwrap();
+    let mut colors: Vec<[f32; 3]> = client.scene().lights.iter().map(|l| l.color).collect();
+    colors.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // Slot 5's three share its key, so its pentagram light, last, remains.
+    assert_eq!(
+        colors,
+        [
+            [0.25, 0.25, 1.0],
+            [1.0, 0.25, 0.25],
+            [1.0, 0.25, 0.25],
+            WHITE_LIGHT
+        ]
+    );
+    assert!(
+        client
+            .scene()
+            .lights
+            .iter()
+            .all(|l| l.radius >= 200.0 && l.radius < 232.0 && l.minlight == 0.0)
+    );
 }
 
 // spec CLIENT-5.5: EF_ROTATE takes the rotation yaw; EF_BRIGHTFIELD makes the field;
@@ -2271,92 +2326,197 @@ fn particles_move_by_their_type() {
     assert!(pool.active().is_empty(), "everything died by 10 seconds");
 }
 
+/// Quake's drift at `time` for a frame of `frametime`, with the command's `forwardmove`.
+fn quake_drift(
+    time: f32,
+    frametime: f32,
+    footing: Footing,
+    forwardmove: f32,
+    idealpitch: f32,
+) -> Drift {
+    Drift {
+        time,
+        frametime,
+        footing,
+        forwardmove,
+        rules: DriftRules::Quake { idealpitch },
+    }
+}
+
+/// `svc_damage`'s bytes and point against the view entity at `origin` turned to `angles`.
+fn hit(armor: i32, blood: i32, from: [f32; 3], origin: [f32; 3], angles: [f32; 3]) -> Hit {
+    Hit {
+        armor,
+        blood,
+        from,
+        origin,
+        angles,
+    }
+}
+
 // spec VIEW-1.1: the roll is the sideways speed over 200 times 2 degrees, capped at 2
 // spec VIEW-1.2: the bob follows the cycle and the speed, between -7 and 4
 #[test]
 fn roll_and_bob() {
     assert_eq!(
-        calc_roll([0.0; 3], [0.0, -100.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], [0.0, -100.0, 0.0]),
         1.0,
         "half the roll speed to the right"
     );
     assert_eq!(
-        calc_roll([0.0; 3], [0.0, 400.0, 0.0]),
+        ViewSettings::default().calc_roll([0.0; 3], [0.0, 400.0, 0.0]),
         -2.0,
         "capped, to the left"
     );
-    assert_eq!(calc_roll([0.0; 3], [0.0; 3]), 0.0);
-    assert_eq!(calc_bob(0.0, [0.0; 3]), 0.0);
+    assert_eq!(ViewSettings::default().calc_roll([0.0; 3], [0.0; 3]), 0.0);
+    assert_eq!(ViewSettings::default().calc_bob(0.0, [0.0; 3]), 0.0);
     // At speed 320 the bob is 6.4 * 0.3 + 6.4 * 0.7 * sin (cycle): at cycle 0 that is 1.92.
-    assert!((calc_bob(0.0, [320.0, 0.0, 0.0]) - 1.92).abs() < 1e-3);
+    assert!((ViewSettings::default().calc_bob(0.0, [320.0, 0.0, 0.0]) - 1.92).abs() < 1e-3);
     // A quarter into the cycle, sin (pi / 2) = 1: 6.4, capped at 4.
-    assert_eq!(calc_bob(0.15, [320.0, 0.0, 0.0]), 4.0);
+    assert_eq!(
+        ViewSettings::default().calc_bob(0.15, [320.0, 0.0, 0.0]),
+        4.0
+    );
     // Three quarters in: sin (3 pi / 2) = -1: 1.92 - 4.48 = -2.56.
-    assert!((calc_bob(0.45, [320.0, 0.0, 0.0]) + 2.56).abs() < 1e-3);
-    assert!(calc_bob(0.45, [2000.0, 0.0, 0.0]) == -7.0, "floored at -7");
+    assert!((ViewSettings::default().calc_bob(0.45, [320.0, 0.0, 0.0]) + 2.56).abs() < 1e-3);
+    assert!(
+        ViewSettings::default().calc_bob(0.45, [2000.0, 0.0, 0.0]) == -7.0,
+        "floored at -7"
+    );
 }
 
 // spec VIEW-2.1: the drift starts with the centre speed unless the drift was stopped this
 // very time; stopping records the time
 // spec VIEW-2.2: not on the ground nothing drifts; with nodrift, running forward long
 // enough starts the drift
+// spec VIEW-2.4: a new client drifts from the start, `cl` cleared to 0
 // spec VIEW-2.3: the pitch moves toward the ideal, faster each frame, landing exactly
 #[test]
 fn pitch_drift() {
     let mut view = ViewState::default();
     let mut angles = [20.0, 0.0, 0.0];
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 0.0, 0.0, &mut angles);
-    assert_eq!(angles[0], 20.0, "nodrift by default");
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert_eq!(angles[0], 20.0, "the velocity starts at 0");
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert!(
+        (angles[0] - 19.5).abs() < 1e-4,
+        "drifting from the start, 0.01 * 50: {}",
+        angles[0]
+    );
+    view.stop_pitch_drift(0.5);
+    let mut angles = [20.0, 0.0, 0.0];
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
+    assert_eq!(angles[0], 20.0, "nodrift once stopped");
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(view.nodrift, "0.1 of running is short of 0.15");
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         !view.nodrift,
         "0.2 of running is past 0.15: the drift starts"
     );
     assert_eq!(angles[0], 20.0, "nothing moves the frame it starts");
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         (angles[0] - 15.0).abs() < 1e-3,
         "move 0.01 * 500: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         (angles[0] - 9.95).abs() < 1e-3,
         "the velocity grew by 5 to 505: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!((angles[0] - 4.85).abs() < 1e-3, "{}", angles[0]);
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(
         angles[0], 0.0,
         "5.15 would overshoot: it lands on the ideal"
     );
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], 0.0);
     let mut angles = [-10.0, 0.0, 0.0];
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], -10.0, "the velocity starts from 0 again");
-    view.drift_pitch(1.0, 0.01, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.01, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(
         angles[0] > -10.0 && angles[0] <= 0.0,
         "upward too: {}",
         angles[0]
     );
-    view.drift_pitch(1.0, 0.1, Footing::InAir, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::InAir, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     let held = angles[0];
-    view.drift_pitch(1.0, 0.1, Footing::InAir, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::InAir, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], held, "not on the ground");
     view.stop_pitch_drift(5.0);
     assert!(view.nodrift);
-    view.start_pitch_drift(5.0);
+    view.start_pitch_drift(5.0, &ViewSettings::default());
     assert!(view.nodrift, "stopped at this very time");
-    view.start_pitch_drift(5.1);
+    view.start_pitch_drift(5.1, &ViewSettings::default());
     assert!(!view.nodrift);
     let mut angles = [0.0; 3];
-    view.drift_pitch(1.0, 0.1, Footing::OnGround, 0.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(1.0, 0.1, Footing::OnGround, 0.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert_eq!(angles[0], 0.0, "no delta");
 }
 
@@ -2377,6 +2537,7 @@ fn the_eye_and_the_weapon() {
     let still = ViewInput {
         time: 1.0,
         frametime: 0.1,
+        steptime: 0.1,
         origin: [10.0, 20.0, 30.0],
         entity_angles: [0.0, 0.0, 0.0],
         viewangles: [5.0, 90.0, 0.0],
@@ -2387,6 +2548,7 @@ fn the_eye_and_the_weapon() {
         health: 100,
         intermission: false,
         weapon: (3, 2),
+        quake_world: None,
     };
     // The first frame on the ground starts the step smoothing from oldz 0, as id's static
     // does: prime it in the air.
@@ -2431,17 +2593,17 @@ fn the_eye_and_the_weapon() {
     // A damage kick from straight ahead pitches the view by 0.6 * 10 at its start.
     view.damage(
         1.0,
-        0,
-        5,
-        [100.0, 20.0, 30.0],
-        still.origin,
-        [0.0, 0.0, 0.0],
+        &hit(0, 5, [100.0, 20.0, 30.0], still.origin, [0.0, 0.0, 0.0]),
+        &ViewSettings::default(),
     );
     let r = view.render(&still, &settings);
     assert!((r.angles[0] - (5.0 + 6.0)).abs() < 1e-3, "{}", r.angles[0]);
     assert!((view.dmg_time - 0.4).abs() < 1e-6);
     let swayed = ViewSettings {
-        idlescale: 1.0,
+        idle: IdleSettings {
+            scale: 1.0,
+            ..settings.idle
+        },
         ..settings
     };
     let mut fresh = ViewState::default();
@@ -2453,10 +2615,23 @@ fn the_eye_and_the_weapon() {
         &settings,
     );
     let r = fresh.render(&still, &swayed);
+    // `v_iroll_cycle` 0.5 and `v_iroll_level` 0.1 on the roll, `v_ipitch_cycle` 1 and
+    // `v_ipitch_level` 0.3 on the pitch, `v_iyaw_cycle` 2 and `v_iyaw_level` 0.3 on the yaw.
+    let sway = |cycle: f32, level: f32| cycle.sin() * level;
     assert!(
-        (r.angles[2] - (1.0 + (2.0_f32).sin() * 0.1)).abs() < 1e-3,
+        (r.angles[2] - (1.0 + sway(0.5, 0.1))).abs() < 1e-5,
         "{}",
         r.angles[2]
+    );
+    assert!(
+        (r.angles[0] - (5.0 + sway(1.0, 0.3))).abs() < 1e-5,
+        "{}",
+        r.angles[0]
+    );
+    assert!(
+        (r.angles[1] - (90.0 + sway(2.0, 0.3))).abs() < 1e-4,
+        "{}",
+        r.angles[1]
     );
     let offset = ViewSettings {
         offsets: [100.0, 0.0, 0.0],
@@ -2509,9 +2684,87 @@ fn the_eye_and_the_weapon() {
     let r = view.render(&inter, &settings);
     assert_eq!(r.origin, still.origin);
     assert_eq!(r.weapon.model.get(), 0);
-    assert!((r.angles[1] - (2.0 + (1.0_f32).sin() * 0.3)).abs() < 1e-3);
+    // `v_iyaw_cycle` 2 and `v_iyaw_level` 0.3 at `v_idlescale` 1.
+    assert!((r.angles[1] - (2.0 + (2.0_f32).sin() * 0.3)).abs() < 1e-5);
     let mut client = Client::new(MissionPacks::Standard);
     assert_eq!(client.scene().view.origin, [0.0; 3], "no map yet");
+}
+
+// spec VIEW-6.8: with lcd_x set the first view turns lcd_yaw left and moves lcd_x along the
+// last V_CalcRoll's `right`, the second twice that the other way from it; none at lcd_x 0, an
+// intermission keeps `right`, and QuakeWorld has no second view
+#[test]
+fn lcd_x_gives_two_views() {
+    let mut view = ViewState::default();
+    let settings = ViewSettings::default();
+    let input = ViewInput {
+        time: 1.0,
+        frametime: 0.1,
+        steptime: 0.1,
+        origin: [10.0, 20.0, 30.0],
+        entity_angles: [0.0; 3],
+        viewangles: [5.0, 90.0, 0.0],
+        velocity: [0.0; 3],
+        viewheight: 22.0,
+        punchangle: [0.0; 3],
+        onground: Footing::InAir,
+        health: 100,
+        intermission: false,
+        weapon: (0, 0),
+        quake_world: None,
+    };
+    let refdef = view.render(&input, &settings);
+    let lcd = LcdSettings { x: 2.0, yaw: 3.0 };
+    assert_eq!(view.stereo(&refdef, LcdSettings { x: 0.0, yaw: 3.0 }), None);
+    // At yaw 90, `right` is +x (and a rounding's worth of y).
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+    let both = view.stereo(&refdef, lcd).unwrap();
+    let [x, y, z] = refdef.origin;
+    assert!(near(both.even.origin, [x - 2.0, y, z]), "{both:?}");
+    assert!(near(both.odd.origin, [x + 2.0, y, z]), "{both:?}");
+    assert_eq!(both.even.angles[1], refdef.angles[1] - 3.0);
+    assert_eq!(both.odd.angles[1], refdef.angles[1] - 3.0 + 6.0);
+    assert_eq!(both.even.angles[0], refdef.angles[0]);
+    assert_eq!(both.odd.angles[2], refdef.angles[2]);
+    // The intermission looks at yaw 0, where `right` would be -y, but keeps the last one.
+    let inter = view.render(
+        &ViewInput {
+            intermission: true,
+            ..input
+        },
+        &settings,
+    );
+    let kept = view.stereo(&inter, lcd).unwrap();
+    let [x, y, z] = inter.origin;
+    assert!(near(kept.even.origin, [x - 2.0, y, z]), "{kept:?}");
+    // A fresh view has moved no eye yet: `right` is 0.
+    let fresh = ViewState::default().stereo(&refdef, lcd).unwrap();
+    assert_eq!(fresh.even.origin, refdef.origin);
+    // The client's scene: Quake's two views, QuakeWorld's one.
+    let lcd_settings = ViewSettings { lcd, ..settings };
+    let mut quake = Client::new(MissionPacks::Standard);
+    let _bounded = quake.set_view_settings(lcd_settings);
+    assert!(quake.scene().stereo.is_some());
+    let mut quake_world = Client::quake_world(MissionPacks::Standard, 0, 1000);
+    let _bounded = quake_world.set_view_settings(lcd_settings);
+    assert_eq!(quake_world.scene().stereo, None);
+}
+
+// spec VIEW-4.3: a leaf's contents as the shift tells them apart: empty and solid their own,
+// lava and slime theirs, water, sky and any other water's
+#[test]
+fn a_leafs_contents_for_the_shift() {
+    for (leaf, seen) in [
+        (qs_bsp::BSP_CONTENTS_EMPTY, Contents::Empty),
+        (qs_bsp::BSP_CONTENTS_SOLID, Contents::Solid),
+        (qs_bsp::BSP_CONTENTS_WATER, Contents::Water),
+        (qs_bsp::BSP_CONTENTS_SLIME, Contents::Slime),
+        (qs_bsp::BSP_CONTENTS_LAVA, Contents::Lava),
+        (qs_bsp::BSP_CONTENTS_SKY, Contents::Water),
+        (-9, Contents::Water),
+    ] {
+        assert_eq!(Contents::of_leaf(leaf), seen, "{leaf}");
+    }
 }
 
 // spec VIEW-4.1: damage shifts the colour by the blood and armour, at least 10, up to 150
@@ -2524,17 +2777,29 @@ fn the_eye_and_the_weapon() {
 #[test]
 fn colour_shifts_and_the_blend() {
     let mut view = ViewState::default();
-    view.damage(1.0, 10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(10, 2, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].color, [200, 100, 100]);
     assert_eq!(view.shifts[1].percent, 30, "count 6 raised to 10, times 3");
     assert_eq!(view.faceanimtime, 1.2);
-    view.damage(1.0, 2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(2, 3, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(
         view.shifts[1].color,
         [220, 50, 50],
         "some armour, less than the blood"
     );
-    view.damage(1.0, 0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].color, [255, 0, 0]);
     assert_eq!(view.shifts[1].percent, 150, "capped");
     view.bonus_flash();
@@ -2542,13 +2807,13 @@ fn colour_shifts_and_the_blend() {
         (view.shifts[2].color, view.shifts[2].percent),
         ([215, 186, 69], 50)
     );
-    view.set_contents(Contents::Lava);
+    view.set_contents(Contents::Lava, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 150);
-    view.set_contents(Contents::Slime);
+    view.set_contents(Contents::Slime, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].color, [0, 25, 5]);
-    view.set_contents(Contents::Water);
+    view.set_contents(Contents::Water, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 128);
-    view.set_contents(Contents::Empty);
+    view.set_contents(Contents::Empty, Dialect::Quake, &ViewSettings::default());
     assert_eq!(view.shifts[0].percent, 0);
     view.powerup_shift(4_194_304 | 2_097_152);
     assert_eq!(
@@ -2578,7 +2843,7 @@ fn colour_shifts_and_the_blend() {
             && (g - 186.0 / 255.0).abs() < 1e-6
             && (b - 69.0 / 255.0).abs() < 1e-6
     );
-    only.set_contents(Contents::Lava);
+    only.set_contents(Contents::Lava, Dialect::Quake, &ViewSettings::default());
     let [r, _, _, a] = only.blend(100.0);
     // a = 150/255; then the bonus: a = a + 50/255 * (1 - a).
     let a1 = 150.0 / 255.0;
@@ -2602,7 +2867,7 @@ fn colour_shifts_and_the_blend() {
 
 use crate::{
     Anchor, CenterMode, CenterPrint, CenterWrap, HUD_CENTER_LINE_LENGTH, HudInput, HudItem,
-    KeyDest, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
+    KeyDest, LmpX, Placed, RRE_CENTER_WRAP_COLUMNS, Score, sort_frags,
 };
 
 fn hud_input<'a>(
@@ -2634,7 +2899,9 @@ fn pics(items: &[Placed]) -> Vec<(String, i32, i32)> {
     items
         .iter()
         .filter_map(|p| match &p.item {
-            HudItem::Pic { name, x, y } => Some((name.clone(), *x, *y)),
+            HudItem::Pic { name, x, y } | HudItem::BarBack { name, x, y } => {
+                Some((name.clone(), *x, *y))
+            }
             _ => None,
         })
         .collect()
@@ -2991,7 +3258,7 @@ fn the_scoreboards() {
             anchor: Anchor::Screen,
             item: HudItem::Lmp {
                 path: "gfx/ranking.lmp".to_owned(),
-                x: None,
+                x: LmpX::Centred,
                 y: 8
             }
         }
@@ -3092,8 +3359,8 @@ fn the_intermission_overlay() {
     assert_eq!(
         lmps,
         [
-            ("gfx/complete.lmp".to_owned(), Some(64), 24),
-            ("gfx/inter.lmp".to_owned(), Some(0), 56)
+            ("gfx/complete.lmp".to_owned(), LmpX::At(64), 24),
+            ("gfx/inter.lmp".to_owned(), LmpX::At(0), 56)
         ]
     );
     let p = pics(&overlay);
@@ -3124,7 +3391,7 @@ fn the_intermission_overlay() {
     let overlay = input.intermission_overlay();
     assert_eq!(overlay.len(), 1);
     assert!(
-        matches!(&overlay[0].item, HudItem::Lmp { path, x: None, y: 16 } if path == "gfx/finale.lmp")
+        matches!(&overlay[0].item, HudItem::Lmp { path, x: LmpX::Centred, y: 16 } if path == "gfx/finale.lmp")
     );
     assert_eq!(crate::color_for_map(0x90), 0x98);
 }
@@ -3136,14 +3403,14 @@ fn the_intermission_overlay() {
 fn a_centre_print_wraps_while_the_font_setting_is_set() {
     let text = b"The Machine stirs. Gather the four runes of the old ones and bring them here.";
     let mut center = CenterPrint::default();
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 1);
     let unwrapped = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(unwrapped.len(), HUD_CENTER_LINE_LENGTH, "one line, cut");
 
     center.set_wrap(CenterWrap::Kfont);
     assert_eq!(center.lines(), 1, "the text kept is not wrapped again");
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 2);
     let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     // "The Machine stirs. Gather the four runes" is 40 columns; the space after it is used up.
@@ -3162,11 +3429,11 @@ fn a_centre_print_wraps_while_the_font_setting_is_set() {
 
     // The 1024 bytes hold the wrapped text: 1023 bytes at most.
     // Eight words and their spaces fill a line: 40 bytes and a newline, 24 times, then 39.
-    center.set(&b"word ".repeat(400), 1.0);
+    center.set(&b"word ".repeat(400), 1.0, 2.0);
     assert_eq!(center.lines(), 25);
     let mut long = CenterPrint::default();
     long.set_wrap(CenterWrap::Kfont);
-    long.set(&[b'x'; 2000], 1.0);
+    long.set(&[b'x'; 2000], 1.0, 2.0);
     assert_eq!(
         long.lines(),
         25,
@@ -3174,7 +3441,7 @@ fn a_centre_print_wraps_while_the_font_setting_is_set() {
     );
 
     center.set_wrap(CenterWrap::Off);
-    center.set(text, 1.0);
+    center.set(text, 1.0, 2.0);
     assert_eq!(center.lines(), 1);
 }
 
@@ -3198,7 +3465,7 @@ fn shown(
     height: i32,
 ) -> Vec<HudItem> {
     center.advance(frametime);
-    center.draw(time, mode, width, height)
+    center.draw(time, mode, [width, height], 8.0)
 }
 
 // spec HUD-3.1: a centre print keeps at most 1023 bytes, resets its time and counts lines
@@ -3212,7 +3479,7 @@ fn the_centre_print() {
         shown(&mut center, 0.1, 1.0, CenterMode::Timed, 640, 480).is_empty(),
         "nothing set"
     );
-    center.set(b"hello\nworld", 1.0);
+    center.set(b"hello\nworld", 1.0, 2.0);
     assert_eq!(center.lines(), 2);
     let items = shown(&mut center, 0.1, 1.1, CenterMode::Timed, 640, 480);
     assert_eq!(items.len(), 10);
@@ -3237,7 +3504,7 @@ fn the_centre_print() {
         shown(&mut center, 1.0, 3.1, CenterMode::Timed, 640, 480).is_empty(),
         "two seconds are up"
     );
-    center.set(b"a\nb\nc\nd\ne", 3.1);
+    center.set(b"a\nb\nc\nd\ne", 3.1, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 3.1, CenterMode::Timed, 640, 480)[0],
         HudItem::Char {
@@ -3248,19 +3515,19 @@ fn the_centre_print() {
         "five lines start at 48"
     );
     let long = [b'x'; 50];
-    center.set(&long, 4.0);
+    center.set(&long, 4.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 4.0, CenterMode::Timed, 640, 480).len(),
         40,
         "cut at 40"
     );
     let huge = vec![b'y'; 2000];
-    center.set(&huge, 5.0);
+    center.set(&huge, 5.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 5.0, CenterMode::Timed, 640, 480).len(),
         40
     );
-    center.set(b"the end", 10.0);
+    center.set(b"the end", 10.0, 2.0);
     assert_eq!(
         shown(&mut center, 0.0, 10.0, CenterMode::Intermission, 320, 200).len(),
         1,
@@ -3290,7 +3557,11 @@ fn the_client_builds_its_hud() {
     m.write_string(b"Hi");
     frame(&mut client, 0.0, &[m.take()]);
     assert_eq!(client.hud([640, 480], KeyDest::Game).center.len(), 2);
-    client.set_bar_lines(0);
+    // VIEW-6.4: a view size of 120 leaves the bar no lines, and the scores still show.
+    let _bounded = client.set_view_settings(ViewSettings {
+        viewsize: 120.0,
+        ..ViewSettings::default()
+    });
     client.set_showscores(Scores::Shown);
     assert!(
         pics(&client.hud([640, 480], KeyDest::Game).bar)
@@ -3306,7 +3577,7 @@ fn the_client_builds_its_hud() {
 
 /// What a client's hud draws on 640 by 480 with the keys at `dest`: whether it has a status bar,
 /// its overlay's pictures by path and how many centre print characters it has.
-fn drawn(client: &Client, dest: KeyDest) -> (bool, Vec<String>, usize) {
+fn drawn(client: &mut Client, dest: KeyDest) -> (bool, Vec<String>, usize) {
     let hud = client.hud([640, 480], dest);
     let lmps = hud
         .overlay
@@ -3338,13 +3609,20 @@ fn the_screen_draws_what_the_intermission_and_the_keys_pick() {
         client
     };
     let all_keys =
-        |client: &Client| [KeyDest::Console, KeyDest::Menu].map(|dest| drawn(client, dest));
+        |client: &mut Client| [KeyDest::Console, KeyDest::Menu].map(|dest| drawn(client, dest));
     let bar_alone = (true, Vec::new(), 0);
-    let client = play(&[(26, b"Hi")]);
-    assert_eq!(drawn(&client, KeyDest::Game), (true, Vec::new(), 2), "play");
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(26, b"Hi"), (30, b"")]);
-    let (bar, overlay, center) = drawn(&client, KeyDest::Game);
+    let mut client = play(&[(26, b"Hi")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
+        (true, Vec::new(), 2),
+        "play"
+    );
+    assert_eq!(
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(26, b"Hi"), (30, b"")]);
+    let (bar, overlay, center) = drawn(&mut client, KeyDest::Game);
     assert_eq!(
         (bar, center),
         (false, 0),
@@ -3354,21 +3632,27 @@ fn the_screen_draws_what_the_intermission_and_the_keys_pick() {
         overlay.iter().any(|p| p == "gfx/complete.lmp"),
         "{overlay:?}"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(31, b"The end")]);
     assert_eq!(
-        drawn(&client, KeyDest::Game),
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(31, b"The end")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
         (false, vec!["gfx/finale.lmp".to_owned()], 1),
         "the finale: its picture and the first character typed out"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone.clone()]);
-    let client = play(&[(34, b"Meanwhile")]);
     assert_eq!(
-        drawn(&client, KeyDest::Game),
+        all_keys(&mut client),
+        [bar_alone.clone(), bar_alone.clone()]
+    );
+    let mut client = play(&[(34, b"Meanwhile")]);
+    assert_eq!(
+        drawn(&mut client, KeyDest::Game),
         (false, Vec::new(), 1),
         "a cutscene: the centre print alone"
     );
-    assert_eq!(all_keys(&client), [bar_alone.clone(), bar_alone]);
+    assert_eq!(all_keys(&mut client), [bar_alone.clone(), bar_alone]);
 }
 
 // spec HUD-6.2: each line is centred on the screen the frame is drawn on, whatever screen the
@@ -3384,7 +3668,7 @@ fn a_centre_print_is_centred_on_the_screen_it_is_drawn_on() {
     let hud = client.hud([1280, 960], KeyDest::Game);
     // (1280 - 8 * 26) / 2 across, 0.35 of 960 down.
     assert_eq!(
-        hud.center[0],
+        hud.center[0].item,
         HudItem::Char {
             x: 536,
             y: 336,
@@ -3459,6 +3743,7 @@ fn the_weapon_follows_the_kicked_view() {
     let input = ViewInput {
         time: 1.0,
         frametime: 0.01,
+        steptime: 0.01,
         origin: [0.0; 3],
         entity_angles: [0.0; 3],
         viewangles: [5.0, 90.0, 0.0],
@@ -3469,9 +3754,14 @@ fn the_weapon_follows_the_kicked_view() {
         health: 100,
         intermission: false,
         weapon: (3, 2),
+        quake_world: None,
     };
     // Hit from behind: a pitch kick.
-    view.damage(1.0, 0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]);
+    view.damage(
+        1.0,
+        &hit(0, 20, [-100.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 0.0]),
+        &ViewSettings::default(),
+    );
     let r = view.render(&input, &settings);
     assert_ne!(r.angles[0], 5.0, "the kick moved the view's pitch");
     assert_eq!(r.weapon.angles[0], -r.angles[0]);
@@ -3484,9 +3774,17 @@ fn the_weapon_follows_the_kicked_view() {
 fn shift_percents_are_ints() {
     let mut view = ViewState::default();
     // blood 25: count 12.5, times 3 is 37.5, stored as 37.
-    view.damage(1.0, 0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 25, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].percent, 37);
-    view.damage(1.0, 0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]);
+    view.damage(
+        1.0,
+        &hit(0, 100, [1.0, 0.0, 0.0], [0.0; 3], [0.0; 3]),
+        &ViewSettings::default(),
+    );
     assert_eq!(view.shifts[1].percent, 150);
     // At 72 Hz: 150 - 2.083 is 147.9, stored as 147.
     view.fade(1.0 / 72.0);
@@ -3503,9 +3801,17 @@ fn the_drift_waits_for_a_frame_after_a_stop() {
     let mut view = ViewState::default();
     let mut angles = [20.0, 0.0, 0.0];
     view.stop_pitch_drift(5.0);
-    view.drift_pitch(5.0, 0.2, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(5.0, 0.2, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(view.nodrift, "stopped at this very time");
-    view.drift_pitch(5.1, 0.2, Footing::OnGround, 200.0, 0.0, &mut angles);
+    view.drift_pitch(
+        &quake_drift(5.1, 0.2, Footing::OnGround, 200.0, 0.0),
+        &mut angles,
+        &ViewSettings::default(),
+    );
     assert!(!view.nodrift);
 }
 
@@ -3545,4 +3851,529 @@ fn an_entity_slot_names_its_client() {
     assert_eq!(EntitySlot::new(1).player(0), None);
     assert_eq!(EntitySlot::new(7).get(), 7);
     assert_eq!(EntitySlot::default(), EntitySlot::NONE);
+}
+
+use crate::client::Role;
+use crate::{Body, Crosshair, CrosshairSettings, Layout, QuakeWorldView};
+
+/// QuakeWorld's view of a living player standing still at `[10, 20, 30]`, looking along
+/// `[5, 90, 0]`, with a punch.
+fn quakeworld_still() -> ViewInput {
+    ViewInput {
+        time: 1.0,
+        frametime: 0.1,
+        steptime: 0.1,
+        origin: [10.0, 20.0, 30.0],
+        entity_angles: [0.0; 3],
+        viewangles: [5.0, 90.0, 0.0],
+        velocity: [0.0; 3],
+        viewheight: 0.0,
+        punchangle: [3.0, 0.0, 1.0],
+        onground: Footing::OnGround,
+        health: 100,
+        intermission: false,
+        weapon: (3, 2),
+        quake_world: Some(QuakeWorldView {
+            body: Body::Alive,
+            role: Role::Player,
+            moved: Footing::OnGround,
+        }),
+    }
+}
+
+/// `input` with QuakeWorld's own fields changed.
+fn with_quakeworld(input: ViewInput, body: Body, role: Role, moved: Footing) -> ViewInput {
+    ViewInput {
+        quake_world: Some(QuakeWorldView { body, role, moved }),
+        ..input
+    }
+}
+
+/// A view whose step smoothing has caught up with `input`'s origin: one frame in the air.
+fn primed(input: &ViewInput, settings: &ViewSettings) -> ViewState {
+    let mut view = ViewState::default();
+    let air = ViewInput {
+        onground: Footing::InAir,
+        ..*input
+    };
+    view.render(
+        &with_quakeworld(air, Body::Alive, Role::Player, Footing::InAir),
+        settings,
+    );
+    view
+}
+
+// spec VIEW-5.1: QuakeWorld's eye is the predicted origin nudged by 1/16 with 22 for the view
+// height, -16 for a corpse and 8 for a gib, the dead roll 80, no offsets
+// spec VIEW-5.4: the weapon at 22 with no model on a dead player, the punch on the pitch alone
+#[test]
+fn quakeworlds_eye_and_weapon() {
+    let settings = ViewSettings {
+        offsets: [100.0, 0.0, 0.0],
+        ..ViewSettings::default()
+    };
+    let still = quakeworld_still();
+    let mut view = primed(&still, &settings);
+    let r = view.render(&still, &settings);
+    let nudge = 1.0 / 16.0;
+    assert_eq!(
+        r.origin,
+        [10.0 + nudge, 20.0 + nudge, 52.0 + nudge],
+        "no scr_ofs offset"
+    );
+    assert_eq!(r.angles, [8.0, 90.0, 0.0], "the punch on the pitch alone");
+    assert_eq!(r.weapon.model.get(), 3);
+    assert_eq!(r.weapon.frame, 2);
+    assert_eq!(r.weapon.origin, [10.0, 20.0, 54.0], "lifted 2 at size 100");
+    assert_eq!(r.weapon.angles, [-5.0, 90.0, 0.0]);
+    assert_eq!(r.fov_x, 90.0);
+    for (body, height) in [(Body::Dead, -16.0), (Body::Gibbed, 8.0)] {
+        let input = with_quakeworld(still, body, Role::Player, Footing::OnGround);
+        let r = view.render(&input, &settings);
+        assert_eq!(r.origin[2], 30.0 + height + nudge, "{body:?}");
+        assert_eq!(r.angles[2], 80.0, "{body:?}");
+        assert_eq!(r.weapon.model.get(), 0, "{body:?}");
+    }
+}
+
+// spec VIEW-5.2: QuakeWorld's bob runs on its own clock of host frames, keeps its last value
+// while the last move left the player off the ground, and is 0 for a spectator
+#[test]
+fn quakeworlds_bob_keeps_its_own_clock() {
+    let settings = ViewSettings::default();
+    let running = ViewInput {
+        velocity: [100.0, 0.0, 0.0],
+        ..quakeworld_still()
+    };
+    let mut view = primed(&running, &settings);
+    let eye = |view: &mut ViewState, input: &ViewInput| {
+        view.render(input, &settings).origin[2] - (52.0 + 1.0 / 16.0)
+    };
+    // bobtime 0.1: a sixth of the 0.6 cycle, under `cl_bobup` 0.5 of it.
+    let speed_bob = 100.0 * 0.02;
+    let first = speed_bob * 0.3 + speed_bob * 0.7 * (std::f32::consts::PI / 3.0).sin();
+    assert!((eye(&mut view, &running) - first).abs() < 1e-5);
+    let air = with_quakeworld(running, Body::Alive, Role::Player, Footing::InAir);
+    assert!((eye(&mut view, &air) - first).abs() < 1e-5, "the old value");
+    // bobtime 0.3, not 0.4: the frame in the air did not count. Half the cycle is pi.
+    let later = ViewInput {
+        frametime: 0.2,
+        ..running
+    };
+    assert!((eye(&mut view, &later) - speed_bob * 0.3).abs() < 1e-5);
+    let watching = with_quakeworld(running, Body::Alive, Role::Spectator, Footing::OnGround);
+    assert_eq!(eye(&mut view, &watching), 0.0, "a spectator");
+}
+
+// spec VIEW-5.3: QuakeWorld's drift goes toward 0, not the ideal pitch, and counts a forward
+// move of 200 or more, not `cl_forwardspeed`
+#[test]
+fn quakeworlds_pitch_drifts_to_level() {
+    let settings = ViewSettings {
+        forwardspeed: 400.0,
+        ..ViewSettings::default()
+    };
+    let quake = DriftRules::Quake { idealpitch: 30.0 };
+    let drift = |forwardmove: f32, rules: DriftRules| Drift {
+        time: 1.0,
+        frametime: 0.1,
+        footing: Footing::OnGround,
+        forwardmove,
+        rules,
+    };
+    let mut view = ViewState::default();
+    let mut angles = [10.0, 0.0, 0.0];
+    view.drift_pitch(&drift(0.0, DriftRules::QuakeWorld), &mut angles, &settings);
+    view.drift_pitch(&drift(0.0, DriftRules::QuakeWorld), &mut angles, &settings);
+    assert_eq!(angles[0], 5.0, "toward 0 by 0.1 * 50");
+    let mut quakes = ViewState::default();
+    let mut toward = [10.0, 0.0, 0.0];
+    quakes.drift_pitch(&drift(0.0, quake), &mut toward, &settings);
+    quakes.drift_pitch(&drift(0.0, quake), &mut toward, &settings);
+    assert_eq!(toward[0], 15.0, "Quake's toward the ideal pitch");
+    for rules in [DriftRules::QuakeWorld, quake] {
+        let mut view = ViewState::default();
+        view.stop_pitch_drift(0.0);
+        for _ in 0..2 {
+            view.drift_pitch(&drift(300.0, rules), &mut angles, &settings);
+        }
+        assert_eq!(
+            view.nodrift,
+            rules == quake,
+            "300 is past QuakeWorld's 200, under this cl_forwardspeed: {rules:?}"
+        );
+    }
+}
+
+// spec VIEW-5.5: QuakeWorld's solid contents give slime's shift, and `v_contentblend 0` the
+// empty shift for any contents
+// spec VIEW-4.9: v_cshift sets the empty shift's colour and percent, which Quake's empty and
+// solid contents and QuakeWorld's v_contentblend 0 copy, and a new level keeps it
+#[test]
+fn the_empty_shift_and_quakeworlds_contents() {
+    let blend = ViewSettings::default();
+    let mut view = ViewState::default();
+    view.set_contents(Contents::Solid, Dialect::QuakeWorld, &blend);
+    assert_eq!(
+        (view.shifts[0].color, view.shifts[0].percent),
+        ([0, 25, 5], 150)
+    );
+    view.set_contents(Contents::Solid, Dialect::Quake, &blend);
+    assert_eq!(view.shifts[0].percent, 0);
+    view.set_empty_shift([1, 2, 3], 40);
+    let view = view.cleared();
+    let mut view = view;
+    for (contents, dialect, settings) in [
+        (Contents::Empty, Dialect::Quake, blend),
+        (Contents::Solid, Dialect::Quake, blend),
+        (Contents::Empty, Dialect::QuakeWorld, blend),
+        (
+            Contents::Lava,
+            Dialect::QuakeWorld,
+            ViewSettings {
+                contentblend: 0.0,
+                ..blend
+            },
+        ),
+    ] {
+        view.set_contents(contents, dialect, &settings);
+        assert_eq!(
+            (view.shifts[0].color, view.shifts[0].percent),
+            ([1, 2, 3], 40),
+            "{contents:?} {dialect:?}"
+        );
+    }
+    let mut client = connected();
+    let words: Vec<Vec<u8>> = ["v_cshift", "10", "20", "30", "50"]
+        .iter()
+        .map(|w| w.as_bytes().to_vec())
+        .collect();
+    client.color_shift(&words);
+    frame(&mut client, 0.1, &[]);
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Empty);
+    assert_eq!(
+        (
+            client.view().shifts[0].color,
+            client.view().shifts[0].percent
+        ),
+        ([10, 20, 30], 50)
+    );
+    client.color_shift(&words[..2]);
+    frame(&mut client, 0.1, &[]);
+    let mut scene = client.scene();
+    client.tint(&mut scene, Contents::Empty);
+    assert_eq!(
+        (
+            client.view().shifts[0].color,
+            client.view().shifts[0].percent
+        ),
+        ([10, 0, 0], 0),
+        "a word not given is 0"
+    );
+}
+
+// spec VIEW-6.1: viewsize is bounded to 30 to 120 and fov to 10 to 170, each moved setting
+// returned to be set; the view is drawn at fov; Quake with more than one client zeroes the
+// eye's offsets
+#[test]
+fn the_view_settings_are_bounded() {
+    let mut client = connected();
+    let wide = ViewSettings {
+        viewsize: 10.0,
+        fov: 200.0,
+        offsets: [1.0, 0.0, 2.0],
+        ..ViewSettings::default()
+    };
+    assert_eq!(
+        client.set_view_settings(wide),
+        [("viewsize", 30.0), ("fov", 170.0)]
+    );
+    assert_eq!(
+        client.view_settings().offsets,
+        [1.0, 0.0, 2.0],
+        "one client"
+    );
+    let narrow = ViewSettings {
+        viewsize: 130.0,
+        fov: 5.0,
+        ..ViewSettings::default()
+    };
+    assert_eq!(
+        client.set_view_settings(narrow),
+        [("viewsize", 120.0), ("fov", 10.0)]
+    );
+    assert_eq!(
+        client.set_view_settings(ViewSettings::default()),
+        [],
+        "in bounds"
+    );
+    let still = ViewInput {
+        quake_world: None,
+        ..quakeworld_still()
+    };
+    let zoomed = ViewSettings {
+        fov: 40.0,
+        ..ViewSettings::default()
+    };
+    assert_eq!(ViewState::default().render(&still, &zoomed).fov_x, 40.0);
+    let mut info = serverinfo(&MODELS, &[]);
+    info[5] = 4;
+    let mut many = Client::new(MissionPacks::Standard);
+    frame(&mut many, 0.0, &[info]);
+    assert_eq!(many.maxclients(), 4);
+    assert_eq!(
+        many.set_view_settings(wide),
+        [
+            ("viewsize", 30.0),
+            ("fov", 170.0),
+            ("scr_ofsx", 0.0),
+            ("scr_ofsz", 0.0)
+        ]
+    );
+    assert_eq!(many.view_settings().offsets, [0.0; 3]);
+}
+
+// spec VIEW-6.3: no crosshair at 0; Quake's '+' at the view's centre; QuakeWorld's '+' 4 back
+// and its cross 3 back at crosshair 2, each moved by cl_crossx and cl_crossy, the cross in
+// crosshaircolor
+#[test]
+fn the_crosshair_is_placed_on_the_view() {
+    let vrect = [10, 20, 640, 432];
+    let at = |crosshair: f32, offset: [f32; 2], dialect: Dialect| {
+        CrosshairSettings {
+            crosshair,
+            offset,
+            color: 79.0,
+        }
+        .place(vrect, dialect)
+    };
+    assert_eq!(at(0.0, [0.0; 2], Dialect::Quake), None);
+    assert_eq!(at(0.0, [0.0; 2], Dialect::QuakeWorld), None);
+    let char_at = |x, y| Some(Crosshair::Char { x, y, ch: b'+' });
+    assert_eq!(at(1.0, [5.0, 5.0], Dialect::Quake), char_at(330, 236));
+    assert_eq!(at(2.0, [0.0; 2], Dialect::Quake), char_at(330, 236));
+    assert_eq!(at(1.0, [0.0; 2], Dialect::QuakeWorld), char_at(326, 232));
+    assert_eq!(at(3.0, [2.5, -1.0], Dialect::QuakeWorld), char_at(328, 231));
+    assert_eq!(
+        at(2.0, [1.0, 2.0], Dialect::QuakeWorld),
+        Some(Crosshair::Cross {
+            x: 328,
+            y: 235,
+            color: 79
+        })
+    );
+    let mut client = connected();
+    let set = |crosshair| ViewSettings {
+        crosshair: CrosshairSettings {
+            crosshair,
+            ..ViewSettings::default().crosshair
+        },
+        ..ViewSettings::default()
+    };
+    assert!(client.set_view_settings(set(1.0)).is_empty());
+    assert_eq!(
+        client.hud([640, 480], crate::KeyDest::Game).crosshair,
+        Some((set(1.0).crosshair, Dialect::Quake))
+    );
+}
+
+// spec VIEW-6.4: `sb_lines` follows the view size: 48 below 110, 24 from 110, 0 from 120 and
+// in an intermission
+#[test]
+fn the_bar_lines_follow_the_view_size() {
+    for (size, lines) in [
+        (30.0, 48),
+        (100.0, 48),
+        (109.9, 48),
+        (110.0, 24),
+        (119.0, 24),
+    ] {
+        assert_eq!(ViewSize::Playing(size).bar_lines(), lines, "{size}");
+    }
+    assert_eq!(ViewSize::Playing(120.0).bar_lines(), 0);
+    assert_eq!(ViewSize::Intermission(30.0).bar_lines(), 0);
+}
+
+// spec HUD-1.1, VIEW-6.4: the client's bar reads its rows from `viewsize`: the inventory
+// below 110, the bar alone from 110, nothing from 120
+#[test]
+fn the_client_draws_the_bar_its_view_size_leaves() {
+    let mut client = connected();
+    // `svc_updatestat`: alive, so the bar, not the scores.
+    let mut m = msg();
+    m.write_byte(3);
+    m.write_byte(0);
+    m.write_long(100);
+    frame(&mut client, 0.0, &[m.take()]);
+    for (size, ibar, sbar) in [
+        (100.0, true, true),
+        (110.0, false, true),
+        (120.0, false, false),
+    ] {
+        let _bounded = client.set_view_settings(ViewSettings {
+            viewsize: size,
+            ..ViewSettings::default()
+        });
+        let names: Vec<String> = pics(&client.hud([640, 480], KeyDest::Game).bar)
+            .into_iter()
+            .map(|(n, _, _)| n)
+            .collect();
+        assert_eq!(names.iter().any(|n| n == "ibar"), ibar, "{size}: {names:?}");
+        assert_eq!(names.iter().any(|n| n == "sbar"), sbar, "{size}: {names:?}");
+    }
+}
+
+// spec VIEW-7.1: the centre print shows for `scr_centertime` as it was when printed, the
+// finale types `scr_printspeed` characters a second, and the console slides `scr_conspeed`
+// lines a second and keeps notify lines `con_notifytime` seconds
+#[test]
+fn the_screen_settings_time_the_text() {
+    let mut client = connected();
+    client.set_screen_settings(ScreenSettings {
+        centertime: 0.5,
+        ..ScreenSettings::default()
+    });
+    let mut m = msg();
+    m.write_byte(26);
+    m.write_string(b"Hi");
+    frame(&mut client, 0.0, &[m.take()]);
+    client.set_screen_settings(ScreenSettings::default());
+    frame(&mut client, 0.4, &[]);
+    assert_eq!(client.hud([640, 480], KeyDest::Game).center.len(), 2);
+    frame(&mut client, 0.2, &[]);
+    assert!(client.hud([640, 480], KeyDest::Game).center.is_empty());
+    let mut center = CenterPrint::default();
+    center.set(b"abcdefgh", 0.0, 2.0);
+    assert_eq!(
+        center
+            .draw(1.0, CenterMode::Intermission, [640, 480], 4.0)
+            .len(),
+        5,
+        "four characters a second, and the one the count reaches 0 on"
+    );
+    let mut console = Console::new();
+    console.resize(640);
+    assert_eq!(
+        console.slide(
+            480,
+            (ConsoleHold::Sliding, KeyDest::Console),
+            0.1,
+            ConsoleSpeed {
+                conspeed: 1000.0,
+                timescale: 1.0
+            },
+            Layout::GlQuake
+        ),
+        100
+    );
+    console.print(b"line\n", 1.0);
+    assert!(!console.notify(2.0, 1.0).is_empty());
+    assert!(console.notify(2.1, 1.0).is_empty());
+}
+
+// spec VIEW-7.6: the client's hud carries the pause picture in the ordinary branch, not over
+// the intermission's overlay
+#[test]
+fn the_hud_carries_the_screens_pictures() {
+    let mut client = connected();
+    let mut m = msg();
+    m.write_byte(24); // svc_setpause
+    m.write_byte(1);
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(client.paused());
+    assert_eq!(
+        client.hud([640, 480], KeyDest::Game).screen,
+        [ScreenPic::Pause]
+    );
+    assert_eq!(
+        client.hud([640, 480], KeyDest::Console).screen,
+        [ScreenPic::Pause]
+    );
+    let mut m = msg();
+    m.write_byte(30);
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(client.hud([640, 480], KeyDest::Game).screen.is_empty());
+}
+
+// spec VIEW-7.7: the plaque is drawn only with the client signed on; it puts the centre
+// print's time up, and the one screen it asks for has the bar and loading.lmp alone
+#[test]
+fn the_loading_plaque_is_one_screen_once_signed_on() {
+    let mut client = connected();
+    assert!(
+        !client.begin_loading_plaque(),
+        "signon 3 is not yet signed on"
+    );
+    let player = update(1, None, None, Some(PLAYER as i32), None, None, false);
+    frame(&mut client, 0.0, &[datagram(1.0, &[player])]);
+    assert_eq!(client.signon(), CLIENT_SIGNONS);
+    let mut m = msg();
+    m.write_byte(26);
+    m.write_string(b"Hi");
+    frame(&mut client, 0.0, &[m.take()]);
+    assert!(!client.hud([640, 480], KeyDest::Game).center.is_empty());
+    assert!(client.begin_loading_plaque());
+    let plaque = client.hud([640, 480], KeyDest::Console);
+    assert_eq!(plaque.screen, [ScreenPic::Loading]);
+    assert!(plaque.center.is_empty());
+    assert!(plaque.crosshair.is_none());
+    assert!(plaque.overlay.is_empty());
+    assert!(!plaque.bar.is_empty());
+    let after = client.hud([640, 480], KeyDest::Game);
+    assert!(after.screen.is_empty(), "the plaque is one screen");
+    assert!(after.center.is_empty(), "scr_centertime_off = 0");
+}
+
+// spec HUD-1.1: a console filling the screen leaves no bar, one part way down leaves it, and
+// the console is drawn either way
+#[test]
+fn a_full_console_leaves_no_bar() {
+    use crate::{Anchor, Hud, HudItem, Placed};
+    let placed = |item| Placed {
+        anchor: Anchor::Screen,
+        item,
+    };
+    let back = |lines| {
+        placed(HudItem::ConsoleBack {
+            lines,
+            height: 480,
+            forced: ConsoleHold::Sliding,
+        })
+    };
+    let sbar = placed(HudItem::Pic {
+        name: "sbar".to_owned(),
+        x: 0,
+        y: 0,
+    });
+    let mut hud = Hud {
+        bar: vec![sbar.clone()],
+        ..Hud::default()
+    };
+    hud.set_console(vec![back(240)]);
+    assert_eq!(hud.bar, std::slice::from_ref(&sbar));
+    assert_eq!(hud.console, [back(240)]);
+    hud.set_console(Vec::new());
+    assert_eq!(hud.bar, [sbar]);
+    hud.set_console(vec![back(480)]);
+    assert!(hud.bar.is_empty());
+    assert_eq!(hud.console, [back(480)]);
+}
+
+// spec CLIENT-1.9: `MSG_ReadString` stops at a NUL, a byte 255 or the end, reading the stop, and
+// at 2047 bytes, leaving the next byte
+#[test]
+fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
+    let mut r = Reader::new(b"ab\0cd\xffef");
+    assert_eq!(r.string(), b"ab");
+    assert_eq!(r.string(), b"cd");
+    assert_eq!(r.string(), b"ef");
+    assert_eq!(r.string(), b"");
+    assert_eq!(r.byte(), -1);
+    let mut long = vec![b'x'; 2048];
+    long.push(0);
+    let mut r = Reader::new(&long);
+    assert_eq!(r.string().len(), 2047);
+    assert_eq!(r.byte(), i32::from(b'x'));
+    assert_eq!(r.byte(), 0);
 }

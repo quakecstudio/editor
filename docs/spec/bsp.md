@@ -1177,6 +1177,12 @@ byte of the lighting lump. The format comes from LordHavoc's engines (QS's comme
   `loadmodel->lightdata = data + 8;`. `crates/qs-bsp`'s `mod_load_lighting` makes this
   choice for a map: the `.lit` used, or why it is ignored with QS's message, and never an
   error. For `BspLoader::WinQuake` and `BspLoader::GlQuake` it reads no `.lit` (BSP-18.6).
+- **BSP-18.9** A `.lit` QS uses prints `<name> loaded` with `Con_DPrintf2`, which prints only
+  when `developer` is 2 or more (`Con_DPrintf2("%s loaded\n", litfilename);`, and in
+  `Quake/console.c` `if (developer.value >= 2)`). The game prints each line of BSP-18.7 and this
+  one on its console through the print it names: `Con_Printf` always, `Con_DPrintf` when
+  `developer` is not 0 and `Con_DPrintf2` when it is 2 or more, with the `developer` the game
+  has as the map's light is read.
 
 ### Constants
 
@@ -1198,7 +1204,8 @@ evidence, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3d
 built with the system C compiler (Apple clang, arm64) with stubs for the engine around it:
 `COM_LoadHunkFile` returning the vector's `.lit` and its path id, the hunk as `malloc`,
 `Con_Printf` printing, `Con_DPrintf` printing with `developer` set, and `loadmodel` a
-`qmodel_t` of BSP29 named `maps/a.bsp`. It printed each message and the light it kept;
+`qmodel_t` of BSP29 named `maps/a.bsp`; `Con_DPrintf2` was not stubbed, so the line BSP-18.9
+adds for a used `.lit` is not in the table. It printed each message and the light it kept;
 `mod_load_lighting` with `BspLoader::FitzQuake` gave the same for every vector.
 
 | Name | `.lit` | Priority | QS prints | Light |
@@ -1232,6 +1239,12 @@ engine reads only the lump.
 - **BSP-19.2** QS ignores a `.ent` file found in a game directory of lower priority than the
   BSP's (`ignored <name> from a gamedir with lower priority`), as it does a `.lit`
   (BSP-18.4).
+- **BSP-19.4** While it looks for a `.ent` (BSP-19.1), QS prints each name it tries with
+  `Con_DPrintf2` (`Con_DPrintf2("trying to load %s\n", entfilename);`), then for the file it
+  finds `Con_DPrintf("ignored %s from a gamedir with lower priority\n", entfilename);` or
+  `Con_DPrintf("Loaded external entity file %s\n", entfilename);`. The game prints them on its
+  console as BSP-18.9 does, after the startup configuration's output, and none while
+  `external_ents` is 0.
 - **BSP-19.3** This project writes edited entities in either place. A BSP is rewritten with
   the new text and a NUL as its entity lump and every other lump's bytes unchanged, the
   lumps in the order of their offsets in the original file, each at an offset that is a
@@ -1402,20 +1415,31 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
   only another model's nodes name it; that includes leaf 0 when BSP-20.15 or BSP-20.16 puts it
   in place of a leaf that does not exist. `qs-bsp` fails such a BSP with the default loader as
   with id's, after reading the children by BSP-20.15 and BSP-20.16.
-- **BSP-20.20** QS's `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`,
+- **BSP-20.20** **Withdrawn** 2026-12-04: it said every loader fails Quake 64's version; the
+  default loader reads it as QS does; replaced by BSP-20.22. It read: QS's
+  `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`, Half-Life's format)
+  and `Q64 ` (`case BSPVERSION_QUAKE64:`, Quake 64's), and fails any other;
+  `BspLoader::FitzQuake` reads version 30 as QS does (BSP-22), `BspLoader::WinQuake` and
+  `BspLoader::GlQuake` fail it with BSP-1.2's error, and every loader fails `Q64 ` with
+  BSP-1.2's error.
+- **BSP-20.21** **Withdrawn** 2026-12-04: it listed the default loader's differences as
+  BSP-20.3 to BSP-20.20 and BSP-22, before Quake 64's (BSP-25); replaced by BSP-20.23. It
+  read: `BspLoader::FitzQuake` is the default loader; it loads a BSP by BSP-1 to BSP-17 except
+  where BSP-20.3 to BSP-20.20 and BSP-22 say otherwise, and where QS, like id, uses an index or
+  offset from the file without checking it, the answer this spec fixes for id's loaders holds.
+- **BSP-20.22** QS's `Mod_LoadBrushModel` also accepts version 30 (`case BSPVERSION_VALVE:`,
   Half-Life's format, compiled in because `Quake/quakedef.h` has
   `#define BSP29_VALVE			// enable Half-Life map support`) and `Q64 `
   (`case BSPVERSION_QUAKE64:`, Quake 64's), and fails any other with
   `Mod_LoadBrushModel: %s has unsupported version number (%i)`. `BspLoader::FitzQuake`
-  reads version 30 as QS does (BSP-22); `BspLoader::WinQuake` and `BspLoader::GlQuake` fail it
-  with BSP-1.2's error, as id's loaders do. Every loader fails `Q64 ` with BSP-1.2's error: MAP-24
-  asks for Half-Life's format, not Quake 64's.
-- **BSP-20.21** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to
-  BSP-17 except where BSP-20.3 to BSP-20.20 and BSP-22 say otherwise. Where QS, like id, uses
-  an index or offset from the file without checking it (a plane, texinfo, edge, vertex, face or
-  marksurface range, a visibility or lighting offset, a texture's header), the answer this
-  spec fixes for id's loaders holds (BSP-1.6, BSP-1.8, BSP-4.6, BSP-6.5, BSP-10.2, BSP-14.3).
-  `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
+  reads version 30 as QS does (BSP-22), and Quake 64's (BSP-25); `BspLoader::WinQuake` and
+  `BspLoader::GlQuake` fail both with BSP-1.2's error, as id's loaders do.
+- **BSP-20.23** `BspLoader::FitzQuake` is the default loader. It loads a BSP by BSP-1 to
+  BSP-17 except where BSP-20.3 to BSP-20.19, BSP-20.22, BSP-22 and BSP-25 say otherwise. Where
+  QS, like id, uses an index or offset from the file without checking it (a plane, texinfo,
+  edge, vertex, face or marksurface range, a visibility or lighting offset, a texture's
+  header), the answer this spec fixes for id's loaders holds (BSP-1.6, BSP-1.8, BSP-4.6,
+  BSP-6.5, BSP-10.2, BSP-14.3). `BspLoader::WinQuake` and `BspLoader::GlQuake` are unchanged.
 
 ### Constants
 
@@ -1428,7 +1452,7 @@ what `qs-bsp` does. QS prints many messages without failing (`Con_Warning`, `Con
 
 ### Test vectors
 
-See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column: `version-30` (BSP-20.20),
+See [`vectors/bsp/`](vectors/bsp/README.md), the FitzQuake column: `version-30` (BSP-20.22),
 `texture-zero` (BSP-20.3), `not-aligned` and `texture-8x8` (BSP-20.4), `sky-upper`
 (BSP-20.6), `bad-miptex`, `miptex-past`, `missing-texture` and `no-textures` (BSP-20.7),
 `far-offset`, `no-edges` and `nan-vertex` (BSP-20.8), `double-sum` and `x87-order`
@@ -1485,7 +1509,7 @@ Half-Life's BSP is Quake's BSP29 with three changes: each texture carries its ow
 the lighting is RGB, and a `sky` texture is no sky. QuakeSpasm, Ironwail and vkQuake load it
 for QuakeC mods on Half-Life maps such as FreeHL and FreeCS. GoldSrc's own source is not a
 porting upstream (`docs/porting.md`), so this section describes QS's loader, not Valve's:
-`qs-bsp` reads what QS reads, with `BspLoader::FitzQuake` (BSP-20.20), from this description.
+`qs-bsp` reads what QS reads, with `BspLoader::FitzQuake` (BSP-20.22), from this description.
 Each statement quotes QS and says what `qs-bsp` does. Writing version 30 is not planned.
 
 ### Behaviour
@@ -1573,6 +1597,11 @@ layouts are BSP-1 to BSP-15's.
 **Source:** ericwa/ericw-tools@`36eec1da2a194467e6baac2f444c2dd04b57d266`, `common/bspfile.cc`,
 `LoadBSPFile`, `write_bspx`; `include/common/bspxfile.hh`, `bspx_header_t`, `bspx_lump_t`. id's
 tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader reads as it is.
+Nor do the preview host's reference engines at their pinned commits (`docs/porting.md`):
+QuakeSpasm (`c9c8ee98`), Ironwail (`08d57813`) and vkQuake (`27789d73`) have no `BSPX` in their
+source, and read light only from the BSP's lighting lump and a `.lit` beside it (BSP-18.4), so
+the game reads no BSPX lighting lump (`LMSHIFT`, `DECOUPLED_LM`, `RGBLIGHTING`, `LIGHTINGDIR`,
+`LIGHTGRID_OCTREE`, `LIGHTGRIDS`) either; checked 2026-12-05.
 
 ### Behaviour
 
@@ -1595,3 +1624,114 @@ tools and engine know nothing of it: a BSP with BSPX lumps is one id's loader re
   (`std::min(x.first.size(), lump.lumpname.size() - 1)`). With no lump nothing is written.
   ericw-tools writes the lumps in its map's order; here they are written in the order they
   were read or set.
+
+## BSP-25 Quake 64's version
+
+**Source:** QS `Quake/gl_model.c`, `Mod_LoadBrushModel`, `Mod_LoadTextures`,
+`Mod_CheckAnimTextureArrayQ64`, `Mod_LoadWadTexture`, `Mod_LoadLighting`, `Mod_LoadFaces`;
+`Quake/bspfile.h`, `BSPVERSION_QUAKE64`, `miptex64_t`
+(sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+
+The rerelease's Quake 64 maps are BSP29 with three changes: the version, a `shift` in each
+texture's header, and light samples of 16 bits packing red, green and blue. QS loads them
+with the FitzQuake lineage's loader; `qs-bsp` reads them with `BspLoader::FitzQuake`
+(BSP-20.22), and each statement quotes QS and says what `qs-bsp` does.
+
+### Behaviour
+
+- **BSP-25.1** The version is `#define BSPVERSION_QUAKE64 (('Q' << 24) | ('6' << 16) | ('4' <<
+  8) | ' ')`, read with `LittleLong`, so the file's first four bytes are ` 46Q`. It is read with
+  BSP29's layout: `case BSPVERSION_QUAKE64:` sets `bsp2 = false;`. `Bsp::version` is
+  `BspVersion::Quake64`.
+- **BSP-25.2** A texture's header is `miptex64_t`: `char name[16]; unsigned width, height;
+  unsigned shift; unsigned offsets[MIPLEVELS];`, 44 bytes. QS reads it first as a `miptex_t`,
+  so "`from_wad = mt->offsets[0] == 0;`" tests the `shift`: a texture whose shift is 0 is
+  looked for in the WADs (BSP-22.5, WAD3-4.3), and one a WAD gives has "`tx->shift = 0;`".
+  Otherwise "`tx->shift = LittleLong (mt64->shift); memcpy ( tx+1, mt64+1, pixels);`": the
+  pixels start 44 bytes into the header, while BSP-20.5's cut at the end of the lump measures
+  from 40 (`((byte*)(mt+1) + lump_bytes) > (mod_base + l->fileofs + l->filelen)`), so up to 4
+  bytes after the lump, the file's next, are copied. `qs-bsp` gives `Texture::shift`, the
+  offsets of the 44-byte header as `Texture::offsets`, and as `Texture::pixels` the bytes QS
+  copies, cut at the end of the file.
+- **BSP-25.3** A texture whose width or height is not a multiple of 16 loads with no warning
+  (`if (loadmodel->bspversion != BSPVERSION_QUAKE64) Con_Warning (...)`), and a WAD's such
+  texture is passed over with none, the BSP's used (`Mod_LoadWadTexture` returns `NULL`).
+- **BSP-25.4** A primary animation with a gap is no animation:
+  "`if (loadmodel->bspversion == BSPVERSION_QUAKE64 && !Mod_CheckAnimTextureArrayQ64(anims,
+  maxanim)) continue; // Just pretend this is a normal texture`", where BSP-4.9 fails it. Only
+  the primary frames are checked, so a gap in the alternate frames still fails with
+  `Missing frame <i> of <name>`.
+- **BSP-25.5** The lighting is 16 bits a sample, "`// RGB lightmap samples are packed in
+  16bits.`": for each of the `l->filelen / 2` samples, bytes `q64_b0` and `q64_b1`, red is
+  `q64_b0 & 0xf8`, green `((q64_b0 & 0x07) << 5) + ((q64_b1 & 0xc0) >> 5)` and blue
+  `(q64_b1 & 0x3f) << 2`, each stored in a byte; an odd last byte is left out. A `.lit` is
+  looked for first and, when used, gives the light as for any version (BSP-18).
+  `BspVersion::lightdata` unpacks them, and `Bsp::light_data` gives QS's `lightdata`.
+- **BSP-25.6** A face's `lightofs` is halved before it is tested,
+  "`lofs /= 2; // Q64 samples are 16bits instead 8 in normal Quake`", then
+  "`if (lofs == -1) out->samples = NULL;`" and "`out->samples = loadmodel->lightdata + (lofs *
+  3);`". C's division goes toward zero, so a `lightofs` of -1 becomes 0, a face with samples
+  from the first; -2 and -3 become -1, no samples. The flags of BSP-20.11 that ask whether a
+  face has samples see the halved value. `BspVersion::lofs` gives it, the samples start
+  `2 * lofs` bytes into the lump, and the bounds check of BSP-10.2 counts two bytes a sample.
+
+## BSP-26 External `.vis` files
+
+**Source:** QS `Quake/gl_model.c`, `Mod_FindVisibilityExternal`, `Mod_LoadVisibilityExternal`,
+`Mod_LoadLeafsExternal`, `Mod_ProcessLeafs_S`, `Mod_LoadBrushModel`, `external_vis`; QS
+`Quake/common.c`, `COM_FileBase`, `COM_SkipPath`; at
+sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`.
+
+A `.vis` file holds visibility and leaves made for a map apart from its BSP (the "vispatch"
+format), so a map compiled without vis can be given it. id's engine has none of it.
+
+### Behaviour
+
+- **BSP-26.1** QS reads a `.vis` file only for a BSP29 map (`mod->bspversion == BSPVERSION`)
+  that is the running server's map (`sv.modelname[0] && !q_strcasecmp(loadname, sv.name)`),
+  while its `external_vis` cvar is set (`{"external_vis", "1", CVAR_ARCHIVE}`). It opens
+  `maps/<loadname>.vis`, `loadname` the map's `COM_FileBase` (the name between its last `/`
+  or `\` and its last `.`, cut to 31 bytes, and `?model?` when that is shorter than 2 bytes),
+  and when that is not on the search path `<gamedir>.vis`, the last component of
+  `com_gamedir` (`COM_SkipPath`) in a buffer of `MAX_QPATH` (64) bytes. The game reads it for
+  Quake's maps, not QuakeWorld's, whose server is qwsv's and reads none. A map put in place by
+  a swap (BRIDGE-4.17) is a new build with its own visibility, and is not given the `.vis`.
+- **BSP-26.2** A `.vis` file is a run of entries. An entry is a 36-byte header (`vispatch_t`,
+  `VISPATCH_HEADER_LEN`): the map's name in 32 bytes (`char mapname[32]`), then a signed
+  32-bit little-endian length of the data that follows. The name is a C string; one with no
+  NUL in its 32 bytes runs on into the length's bytes, and this project ends it at the header's
+  end.
+- **BSP-26.3** `Mod_FindVisibilityExternal` prints `trying to open external vis file`, and
+  `<maps file> not found, trying <gamedir file>` before the second name, then
+  `external vis not found` when neither is found. A file from a game directory of lower
+  priority than the map's is ignored (`ignored <name> from a gamedir with lower priority`), as
+  a `.lit` is (BSP-18.4); otherwise it prints `Found external VIS <name>`. It reads headers from
+  the file's start: a length of 0 or less ends the search with nothing more printed
+  (`/* bad entry -- don't trust the rest. */`); a name equal to `COM_SkipPath` of the map's
+  name, ASCII case aside (`q_strcasecmp`), is the entry; otherwise the next header is the
+  length past this one's end. A header that cannot be read whole ends it with
+  `<map>.bsp not found in <name>`. A found entry prints `found valid external .vis file for
+  map`. Every line goes through `Con_DPrintf`, and the game prints them on its console as
+  BSP-18.9 says, after the `.lit`'s line.
+- **BSP-26.4** An entry's data is the visibility, then the leaves, each a signed 32-bit length
+  and that many bytes. `Mod_LoadVisibilityExternal` returns none for a length it cannot read,
+  a length of 0 or less, or a short read; it prints `...<n> bytes visibility data` before
+  reading the bytes. Only after visibility does `Mod_LoadLeafsExternal` read the leaves the
+  same way, printing `...<n> bytes leaf data`.
+- **BSP-26.5** With both read, the entry's visibility and leaves take the place of the map's
+  lumps: the leaves are read by `Mod_ProcessLeafs_S`, BSP29's 28-byte leaves, whose
+  `Sys_Error` for a size not a multiple of 28 and `Host_Error` for more than 32767 leaves stop
+  the load, then the nodes are read against them (BSP-20.15), as `goto visdone;` goes on to
+  `Mod_LoadNodes`. `Mod_ProcessLeafs_S` checks no visibility offset or marksurface range; this
+  project checks them as it does the map's own (BSP-6.5), and fails the load on one out of
+  range where QS reads out of bounds. `Bsp::with_external_vis` does this, and the game's
+  server collision, PVS and leaf contents use the result before the map's entities spawn.
+- **BSP-26.6** When either is not read, QS prints `External VIS data failed, using standard
+  vis.` and loads the map's own visibility and leaves.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `VISPATCH_HEADER_LEN` | 36 | QS `#define VISPATCH_HEADER_LEN 36` |
+| `VIS_EXTENSION` | `.vis` | QS `Mod_FindVisibilityExternal` |

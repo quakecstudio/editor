@@ -177,7 +177,8 @@ impl World {
 
     /// A bot the last level had in slot `id` brought into this level in that slot, so it
     /// carries what it carried (BOT-1.7): as [`World::add_bot`], `false` when the slot is
-    /// active.
+    /// active. A QuakeWorld bot is still in its slot, which the server kept, and signs on
+    /// again (QW-22.8).
     ///
     /// # Errors
     ///
@@ -189,13 +190,15 @@ impl World {
         skill: BotSkill,
         name: &[u8],
     ) -> Result<bool, WorldError> {
-        let free = self
-            .builtins
-            .messages
-            .clients
-            .get(id)
-            .is_some_and(|slot| !slot.is_active());
-        if !free {
+        let slot = self.builtins.messages.clients.get(id);
+        if self.game() == Game::QuakeWorld
+            && slot.is_some_and(|slot| slot.is_active() && slot.kind == SlotKind::HostBot)
+        {
+            self.bot_reconnect_quakeworld(id);
+            self.bot_changes.push(BotChange::Joined { id, skill });
+            return Ok(true);
+        }
+        if !slot.is_some_and(|slot| !slot.is_active()) {
             return Ok(false);
         }
         self.bring_in_bot(progs, id, skill, Some(name))

@@ -21,9 +21,9 @@ use crate::collision::{
 };
 
 /// `player_mins`, the player's box below its origin (QW-10.1).
-pub(crate) const PLAYER_MINS: [f32; 3] = HULL1.0;
+pub const PLAYER_MINS: [f32; 3] = HULL1.0;
 /// `player_maxs`, the player's box above its origin (QW-10.1).
-pub(crate) const PLAYER_MAXS: [f32; 3] = HULL1.1;
+pub const PLAYER_MAXS: [f32; 3] = HULL1.1;
 /// `MAX_PHYSENTS`, the most entities one move clips against, the world among them (QW-10.2).
 pub(crate) const MAX_PHYSENTS: usize = 32;
 /// `BUTTON_JUMP`, the command's jump button (QW-10.7).
@@ -88,17 +88,17 @@ const NO_MOVE: [i16; 3] = [0; 3];
 
 /// `usercmd_t`, a client's command as the server reads it (QW-11.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MoveCmd {
+pub struct MoveCmd {
     /// `msec`, the time the command moves for.
-    pub(crate) msec: u8,
+    pub msec: u8,
     /// `angles`, the view.
-    pub(crate) angles: [f32; 3],
+    pub angles: [f32; 3],
     /// `forwardmove`, `sidemove` and `upmove`.
-    pub(crate) moves: [i16; 3],
+    pub moves: [i16; 3],
     /// `buttons`.
-    pub(crate) buttons: u8,
+    pub buttons: u8,
     /// `impulse`.
-    pub(crate) impulse: u8,
+    pub impulse: u8,
 }
 
 impl MoveCmd {
@@ -111,34 +111,34 @@ impl MoveCmd {
 /// `movevars_t` (QW-10.1): the level's movement settings, with the client's gravity scale and
 /// top speed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MoveVars {
+pub struct MoveVars {
     /// `gravity`, `sv_gravity`.
-    pub(crate) gravity: f32,
+    pub gravity: f32,
     /// `stopspeed`, `sv_stopspeed`.
-    pub(crate) stopspeed: f32,
+    pub stopspeed: f32,
     /// `maxspeed`: `sv_maxspeed`, and in a move the client's own.
-    pub(crate) maxspeed: f32,
+    pub maxspeed: f32,
     /// `spectatormaxspeed`, `sv_spectatormaxspeed`.
-    pub(crate) spectatormaxspeed: f32,
+    pub spectatormaxspeed: f32,
     /// `accelerate`, `sv_accelerate`.
-    pub(crate) accelerate: f32,
+    pub accelerate: f32,
     /// `airaccelerate`, `sv_airaccelerate`, which no move reads.
-    pub(crate) airaccelerate: f32,
+    pub airaccelerate: f32,
     /// `wateraccelerate`, `sv_wateraccelerate`.
-    pub(crate) wateraccelerate: f32,
+    pub wateraccelerate: f32,
     /// `friction`, `sv_friction`.
-    pub(crate) friction: f32,
+    pub friction: f32,
     /// `waterfriction`, `sv_waterfriction`.
-    pub(crate) waterfriction: f32,
+    pub waterfriction: f32,
     /// `entgravity`: 1, and in a move the client's own.
-    pub(crate) entgravity: f32,
+    pub entgravity: f32,
 }
 
 /// What pmove.c's globals keep from one move to the next, as no level clears them: each
 /// physent place's box and edict (QW-11.3), and `onground`, `waterlevel` and `watertype`, which
 /// a spectator's move leaves as they were (QW-10.13).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PmoveGlobals {
+pub struct PmoveGlobals {
     /// Each place's `mins` and `maxs`, written only by a box: a solid BSP entity whose model
     /// index names no brush model, `pe->model = sv.models[(int)(check->v.modelindex)];` with
     /// that entry `NULL`, is clipped as the box a box entity last left in its place, all zero
@@ -169,6 +169,12 @@ impl Default for PmoveGlobals {
 }
 
 impl PmoveGlobals {
+    /// `onground` as the last move left it: the physent stood on, `None` for `-1`.
+    #[must_use]
+    pub const fn onground(&self) -> Option<usize> {
+        self.onground
+    }
+
     /// The box the next physent after `physents` holds: its `mins` and `maxs`.
     pub(crate) fn next_box(&self, physents: &[PhysEnt]) -> Shape {
         let (mins, maxs) = self.boxes.get(physents.len()).copied().unwrap_or_default();
@@ -178,7 +184,7 @@ impl PmoveGlobals {
     /// The globals `pm` leaves: each of its physents' edict and box's bounds, the other places
     /// unchanged, and its ground and water.
     #[must_use]
-    pub(crate) fn after(mut self, pm: &PlayerMove<'_>) -> Self {
+    pub fn after(mut self, pm: &PlayerMove<'_>) -> Self {
         for ((bounds, info), pe) in self.boxes.iter_mut().zip(&mut self.infos).zip(&pm.physents) {
             if let Shape::Box { mins, maxs } = pe.shape {
                 *bounds = (mins, maxs);
@@ -201,7 +207,7 @@ impl PmoveGlobals {
 
 /// What a physent is: a brush model clipped by its hull 1, or a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Shape {
+pub enum Shape {
     /// `pe->model`: a brush model.
     Brush(BrushModel),
     /// `pe->mins` and `pe->maxs`: a box.
@@ -215,18 +221,18 @@ pub(crate) enum Shape {
 
 /// `physent_t`, an entity a move clips against (QW-10.2).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PhysEnt {
+pub struct PhysEnt {
     /// `origin`.
-    pub(crate) origin: [f32; 3],
+    pub origin: [f32; 3],
     /// `model`, or `mins` and `maxs`.
-    pub(crate) shape: Shape,
+    pub shape: Shape,
     /// `info`, the edict it is.
-    pub(crate) info: usize,
+    pub info: usize,
 }
 
 /// Whether the player is dead, `pmove.dead` (QW-10.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Life {
+pub enum Life {
     /// Health above 0.
     Alive,
     /// Health 0 or below.
@@ -235,36 +241,36 @@ pub(crate) enum Life {
 
 /// `playermove_t` and pmove.c's globals (QW-10): one player's move.
 #[derive(Debug)]
-pub(crate) struct PlayerMove<'a> {
+pub struct PlayerMove<'a> {
     collision: &'a Collision,
     /// `physents`, the world first.
-    pub(crate) physents: Vec<PhysEnt>,
+    pub physents: Vec<PhysEnt>,
     /// `movevars`.
-    pub(crate) vars: MoveVars,
+    pub vars: MoveVars,
     /// `cmd`.
-    pub(crate) cmd: MoveCmd,
+    pub cmd: MoveCmd,
     /// `origin`, the player's box's centre as the player hull sees it.
-    pub(crate) origin: [f32; 3],
+    pub origin: [f32; 3],
     /// `angles`.
-    pub(crate) angles: [f32; 3],
+    pub angles: [f32; 3],
     /// `velocity`.
-    pub(crate) velocity: [f32; 3],
+    pub velocity: [f32; 3],
     /// `oldbuttons`.
-    pub(crate) oldbuttons: u8,
+    pub oldbuttons: u8,
     /// `waterjumptime`.
-    pub(crate) waterjumptime: f32,
+    pub waterjumptime: f32,
     /// `dead`.
-    pub(crate) life: Life,
+    pub life: Life,
     /// `spectator`.
-    pub(crate) role: Role,
+    pub role: Role,
     /// `touchindex`, the physents the move touched, in order.
-    pub(crate) touches: Vec<usize>,
+    pub touches: Vec<usize>,
     /// `onground`, the physent stood on.
-    pub(crate) onground: Option<usize>,
+    pub onground: Option<usize>,
     /// `waterlevel`, 0 to 3.
-    pub(crate) waterlevel: u8,
+    pub waterlevel: u8,
     /// `watertype`.
-    pub(crate) watertype: i32,
+    pub watertype: i32,
     frametime: f32,
     forward: [f32; 3],
     right: [f32; 3],
@@ -273,7 +279,7 @@ pub(crate) struct PlayerMove<'a> {
 impl<'a> PlayerMove<'a> {
     /// A move through `collision`'s world, physent 0, with nothing else in it, its ground and
     /// water as `globals` left them.
-    pub(crate) fn new(collision: &'a Collision, world: BrushModel, globals: &PmoveGlobals) -> Self {
+    pub fn new(collision: &'a Collision, world: BrushModel, globals: &PmoveGlobals) -> Self {
         Self {
             collision,
             physents: vec![PhysEnt {
@@ -306,7 +312,7 @@ impl<'a> PlayerMove<'a> {
     /// # Errors
     ///
     /// [`CollisionError::BadNode`] at a clipnode outside a hull, with `PM_` in its name.
-    pub(crate) fn player_move(&mut self) -> Result<(), CollisionError> {
+    pub fn player_move(&mut self) -> Result<(), CollisionError> {
         self.frametime = double_to_float(f64::from(self.cmd.msec) * MSEC);
         self.touches.clear();
         (self.forward, self.right, _) = angle_vectors(self.angles);
@@ -839,7 +845,11 @@ impl<'a> PlayerMove<'a> {
 
     /// `PM_PlayerMove` (QW-10.2): the player's box from `start` to `end` through every
     /// physent, the trace that went least far, its `ent` the physent's place in the list.
-    fn player_trace(&self, start: [f32; 3], end: [f32; 3]) -> Result<Trace, CollisionError> {
+    ///
+    /// # Errors
+    ///
+    /// [`CollisionError::BadNode`] at a clipnode outside a hull, with `PM_` in its name.
+    pub fn player_trace(&self, start: [f32; 3], end: [f32; 3]) -> Result<Trace, CollisionError> {
         let mut total = Trace {
             allsolid: false,
             startsolid: false,

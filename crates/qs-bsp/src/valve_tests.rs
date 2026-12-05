@@ -38,13 +38,14 @@ fn valve_texture(name: &'static [u8], trailer: &'static [u8], external: bool) ->
             pixel: 7,
             trailer,
             external,
+            shift: 0,
         })]),
         ..valve()
     }
 }
 
-// spec BSP-20.20: the FitzQuake lineage's loader reads version 30; WinQuake's and GLQuake's fail
-// it, and every loader fails Quake 64's, with BSP-1.2's error
+// spec BSP-20.22: the FitzQuake lineage's loader reads version 30; WinQuake's and GLQuake's fail
+// it with BSP-1.2's error
 // spec BSP-22.1: version 30 is read with BSP29's layout: everything but the version, the
 // textures' palettes and the samples' size is the base's
 #[test]
@@ -73,21 +74,6 @@ fn version_30_reads_as_bsp29() {
         assert_eq!(
             read(&spec, loader),
             Err(BspError::WrongVersion { version: 30 })
-        );
-    }
-    let q64 = i32::from_le_bytes(*b" 46Q");
-    for loader in [
-        BspLoader::FitzQuake,
-        BspLoader::WinQuake,
-        BspLoader::GlQuake,
-    ] {
-        let spec = BspSpec {
-            raw_version: Some(q64),
-            ..BspSpec::default()
-        };
-        assert_eq!(
-            read(&spec, loader),
-            Err(BspError::WrongVersion { version: q64 })
         );
     }
 }
@@ -260,6 +246,7 @@ fn an_external_texture_comes_from_its_wad() {
                 pixel: 7,
                 trailer: &[],
                 external: true,
+                shift: 0,
             })]),
             ..BspSpec::default()
         }
@@ -458,6 +445,7 @@ fn the_wad3_vectors_give_their_recorded_results() {
                             pixel: 7,
                             trailer: &[],
                             external: true,
+                            shift: 0,
                         })
                     })
                     .collect(),

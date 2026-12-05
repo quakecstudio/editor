@@ -30,6 +30,7 @@ eframe = { workspace = true, features = ["accesskit", "wayland", "wgpu", "x11"] 
 image = { workspace = true, features = ["png"] }
 # What an agent says is Markdown: the agent panel draws it (L-43).
 pulldown-cmark = { workspace = true }
+qc-progs = { workspace = true }
 qc-project = { workspace = true }
 qs-acp = { workspace = true }
 qs-agent = { workspace = true }

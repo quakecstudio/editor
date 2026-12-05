@@ -5,10 +5,11 @@
 //! raises.
 
 use qc_edict::EdictNumber;
-use qc_progs::{Progs, ReadOptions};
+use qc_progs::{Game as GameKind, Progs, ReadOptions};
 use qc_vm::StackEntry;
 use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, RpcError};
-use qs_render::{Camera, Degrees};
+use qs_bsp::ConsolePrint;
+use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
     EdictChange, EditError, HostCommand, HostState, MapPlace, SpawnParms, World, WorldError,
@@ -545,13 +546,16 @@ impl Game {
                 connection: Connection::Restarted,
             }),
             // PHYS-13.6: a new game, carrying nothing.
-            HostCommand::Map(map) => HostAction::Level(NextLevel {
-                map,
-                carried: None,
-                host,
-                connection: Connection::New,
-            }),
-            HostCommand::Changelevel(map) => {
+            HostCommand::Map(map) if self.world.game() != GameKind::QuakeWorld => {
+                HostAction::Level(NextLevel {
+                    map,
+                    carried: None,
+                    host,
+                    connection: Connection::New,
+                })
+            }
+            // QW-22.3: QuakeWorld's `map` keeps the clients and their parms, as `changelevel`.
+            HostCommand::Map(map) | HostCommand::Changelevel(map) => {
                 let kept = self
                     .with_progs(|game, progs| game.world.save_spawn_parms(progs))
                     .map_err(|error| WorldError::Progs(error.message))
@@ -601,6 +605,14 @@ impl Game {
             "console/line",
             json!({ "text": text.trim_end_matches('\n'), "level": "print", "time": time }),
         ));
+    }
+
+    /// A line QuakeSpasm prints with `Con_Printf`, `Con_DPrintf` or `Con_DPrintf2`, on the
+    /// console when the `developer` setting lets it through (BSP-18.9).
+    pub(crate) fn console_print(&mut self, (print, text): (ConsolePrint, String)) {
+        if print.shown(self.world.setting("developer").unwrap_or(0.0)) {
+            self.console_line(&text);
+        }
     }
 
     /// Whether the client asked the host to stop.
@@ -654,7 +666,7 @@ impl Game {
     /// events (BRIDGE-3.2); a frame that fails pauses the game with a `qc/error`
     /// (BRIDGE-3.3). Returns whether a frame ran.
     pub(crate) fn frame(&mut self, frametime: f64) -> bool {
-        if self.state == State::Paused || self.loading.holds() {
+        if self.stands() {
             return false;
         }
         let ran = self.with_progs(|game, progs| game.run_frame(progs, frametime));
@@ -682,11 +694,41 @@ impl Game {
         }
     }
 
+    /// A setting's text, `Cvar_Set`, as a texture manager's callback writes it back
+    /// (REND-13.16, REND-13.17); a failure stops the game as a frame's does (BRIDGE-3.3).
+    pub(crate) fn set_setting_text(&mut self, name: &str, text: &str) {
+        let set = self.with_progs(|game, progs| {
+            if let Err(error) = game.world.cvar_set(progs, name, text) {
+                game.fail(Some(progs), &error);
+            }
+        });
+        if let Err(error) = set {
+            self.fail(None, &WorldError::Progs(error.message));
+        }
+    }
+
+    /// The surfaces the settings give in `look`, `settings` holding the texture mode in use:
+    /// what the texture managers' callbacks print is printed, and what they write back is
+    /// set (REND-13.15 to REND-13.17).
+    pub(crate) fn surfaces(&mut self, settings: &mut SurfaceSettings, look: Look) -> Surfaces {
+        let world = &self.world;
+        let (surfaces, effects) = settings.read(look, world.setting_text(TEXTURE_MODE), |name| {
+            world.setting(name)
+        });
+        for effect in effects {
+            match effect {
+                SurfaceEffect::Print(line) => self.console_line(&line),
+                SurfaceEffect::Set { name, text } => self.set_setting_text(name, text),
+            }
+        }
+        surfaces
+    }
+
     /// Runs the console's buffer alone, `Cbuf_Execute`, in a host frame whose server stands
     /// still because a demo plays (CLIENT-10.6); the commands it forwarded to the server,
     /// which is not the one the client hears.
     pub(crate) fn console_frame(&mut self) -> Vec<Vec<u8>> {
-        if self.state == State::Paused || self.loading.holds() {
+        if self.stands() {
             return Vec::new();
         }
         let ran = self.with_progs(|game, progs| {
@@ -1119,9 +1161,16 @@ impl Game {
         player
     }
 
-    /// Brings each of `players` back into this level in the slot it had (NET-7.13).
+    /// Brings each of `players` back into this level in the slot it had (NET-7.13); one a
+    /// QuakeWorld server kept in its slot plays on, signing on again itself (QW-22.4).
     fn rejoin_local_players(&mut self, players: Vec<LocalPlayer>) {
         for player in players {
+            if self.world.game() == GameKind::QuakeWorld
+                && self.world.is_client_active(player.loopback.id())
+            {
+                self.local_players.push(player);
+                continue;
+            }
             let rejoined =
                 self.with_progs(|game, progs| player.loopback.rejoin(&mut game.world, progs));
             match rejoined {
@@ -1220,6 +1269,12 @@ impl Game {
                 format!("{method} is not a command"),
             )),
         }
+    }
+
+    /// Whether the game stands still: paused, or its load held, so the server runs no frame
+    /// and a QuakeWorld client's clock stands with it (QW-21.12).
+    pub(crate) fn stands(&self) -> bool {
+        self.state == State::Paused || self.loading.holds()
     }
 
     /// Whether the game is paused, when a click in its window picks rather than captures

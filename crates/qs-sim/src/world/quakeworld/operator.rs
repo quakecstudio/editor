@@ -9,7 +9,7 @@
 
 //! QuakeWorld's operator commands for its info strings and its game directory
 //! (`docs/spec/quakeworld.md`, QW-15): `serverinfo`, `localinfo`, `user`, `gamedir` and
-//! `sv_gamedir`, which the server's console runs before Quake's commands of the same names;
+//! `sv_gamedir`, and QW-18's `snap` and `snapall`, which the server's console runs before Quake's commands of the same names;
 //! and the client's `color` and userinfo settings, which a local player's console runs as
 //! QuakeWorld's client does.
 
@@ -21,9 +21,12 @@ use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::ClientId;
 use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
+use crate::spawn::ParseRules;
 
 /// `Cmd_Argc() == 1`: the command alone.
 const ALONE: usize = 1;
+/// `SV_User_f`'s words, `if (Cmd_Argc() != 2)`.
+const USER_WORDS: usize = 2;
 /// `Cmd_Argv(1)[0] == '*'`: a key the server keeps for itself.
 const STAR: u8 = b'*';
 
@@ -31,18 +34,18 @@ const STAR: u8 = b'*';
 const COLOR_KEYS: [&[u8]; 2] = [b"topcolor", b"bottomcolor"];
 
 /// The client's settings registered with `info` set in `cl_main.c`, which `Cvar_Set` also
-/// sets in the client's userinfo.
-pub(crate) const USERINFO_SETTINGS: [&str; 10] = [
-    "password",
-    "spectator",
-    "name",
-    "team",
-    "skin",
-    "topcolor",
-    "bottomcolor",
-    "rate",
-    "noaim",
-    "msg",
+/// sets in the client's userinfo, each with the default it is declared with.
+pub(crate) const USERINFO_SETTINGS: [(&str, &str); 10] = [
+    ("password", ""),
+    ("spectator", ""),
+    ("name", "unnamed"),
+    ("team", ""),
+    ("skin", ""),
+    ("topcolor", "0"),
+    ("bottomcolor", "0"),
+    ("rate", "2500"),
+    ("noaim", "0"),
+    ("msg", "1"),
 ];
 
 /// QuakeWorld's game directory as the server's console sets it (QW-15.2, QW-15.3): `com_basedir`;
@@ -80,8 +83,13 @@ impl GameDir {
     }
 
     /// `com_gamedir`, which `gamedir` prints: the base directory and the directory under it.
-    fn path(&self) -> String {
+    pub(super) fn path(&self) -> String {
         format!("{}/{}", self.basedir, self.shown)
+    }
+
+    /// `gamedirfile`, the name `COM_Gamedir` last took, under which `snap` writes (QW-18.2).
+    pub(crate) fn file(&self) -> &str {
+        &self.file
     }
 
     /// The game directory the host adds to the next level's search path after `id1` and `qw`;
@@ -129,7 +137,11 @@ impl World {
             "user" => self.user_operator(progs, words)?,
             "gamedir" => self.gamedir_operator(words),
             "sv_gamedir" => self.sv_gamedir_operator(words),
-            _ => return Ok(false),
+            "snap" => self.snap_operator(progs, words)?,
+            "snapall" => self.snapall_operator(progs)?,
+            "logfile" => self.logfile_operator(),
+            "fraglogfile" => self.fraglogfile_operator(),
+            _ => return self.admin_operator(progs, name, words),
         }
         Ok(true)
     }
@@ -194,23 +206,11 @@ impl World {
     /// `SV_User_f` (QW-15.7): the userinfo of the client in use whose `userid` is the argument,
     /// `SV_SetPlayer`'s, printed.
     fn user_operator(&mut self, progs: &Progs<'_>, words: &Words) -> Result<(), WorldError> {
-        let [_, userid] = words.argv.as_slice() else {
+        if words.argv.len() != USER_WORDS {
             self.print("Usage: info <userid>\n");
             return Ok(());
-        };
-        let idnum = atoi(userid);
-        let found = self
-            .builtins
-            .messages
-            .clients
-            .iter()
-            .find_map(|(id, slot)| {
-                slot.quake_world()
-                    .filter(|state| state.connection.is_in_use() && state.userid == idnum)
-                    .map(|_| id)
-            });
-        let Some(id) = found else {
-            self.print(format!("Userid {idnum} is not on the server\n"));
+        }
+        let Some(id) = self.set_player(words) else {
             return Ok(());
         };
         self.info_print(progs, InfoTable::User(id.info_slot()))
@@ -340,9 +340,10 @@ impl World {
 
     /// Local client `id`'s own userinfo, `cls.userinfo`: what its console set, kept whether
     /// or not it is in use, over the userinfo it connects with by default (QW-8.5, QW-15.9).
-    pub(crate) fn local_userinfo(&self, id: ClientId) -> InfoString {
+    #[must_use]
+    pub fn local_userinfo(&self, id: ClientId) -> InfoString {
         self.local_userinfo.get(&id).cloned().unwrap_or_else(|| {
-            let words = tokenize(id.connect_line().as_bytes());
+            let words = tokenize(id.connect_line().as_bytes(), ParseRules::QuakeWorld);
             InfoString::of(
                 words.argv.get(1).map_or_default(Vec::as_slice),
                 MAX_INFO_STRING,

@@ -25,22 +25,24 @@ use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float}
 use super::{BIT_MASK, BYTE_SHIFT, Baseline, MAX_LIGHTSTYLES, ORIGIN_TOLERANCE, Vis};
 use crate::builtins::{PARM0, PARM1, PARM2, PARM3, PARM4, SimCall};
 use crate::clients::connection::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
+use crate::clients::connection::{NetAdr, Shown};
 use crate::clients::{ClientId, ClientSlot, Link, NO_PING, Role};
 use crate::collision::Solid;
+use crate::physics::quakeworld::QuakeWorldServer;
 use crate::pmove::MoveCmd;
 use crate::protocol::quakeworld::{
-    MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, PF_COMMAND, PF_DEAD, PF_EFFECTS, PF_GIB,
-    PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3, PF_WEAPONFRAME,
-    PROTOCOL_VERSION, SND_ATTENUATION, SND_VOLUME, STAT_ACTIVEWEAPON, STAT_AMMO, STAT_ARMOR,
-    STAT_CELLS, STAT_HEALTH, STAT_ITEMS, STAT_MONSTERS, STAT_NAILS, STAT_ROCKETS, STAT_SECRETS,
-    STAT_SHELLS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, STAT_WEAPON, SVC_CDTRACK, SVC_CENTERPRINT,
-    SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_ENTGRAVITY, SVC_LIGHTSTYLE,
-    SVC_MAXSPEED, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_PRINT,
-    SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SOUND, SVC_SOUNDLIST,
-    SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STUFFTEXT, SVC_UPDATEENTERTIME,
-    SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL, SVC_UPDATESTAT, SVC_UPDATESTATLONG,
-    SVC_UPDATEUSERINFO, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS, U_FRAME, U_MODEL,
-    U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, U_SOLID,
+    A2C_PRINT, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, OUT_OF_BAND, PF_COMMAND, PF_DEAD,
+    PF_EFFECTS, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_VELOCITY2, PF_VELOCITY3,
+    PF_WEAPONFRAME, PROTOCOL_VERSION, SND_ATTENUATION, SND_VOLUME, STAT_ACTIVEWEAPON, STAT_AMMO,
+    STAT_ARMOR, STAT_CELLS, STAT_HEALTH, STAT_ITEMS, STAT_MONSTERS, STAT_NAILS, STAT_ROCKETS,
+    STAT_SECRETS, STAT_SHELLS, STAT_TOTALMONSTERS, STAT_TOTALSECRETS, STAT_WEAPON, SVC_CDTRACK,
+    SVC_CENTERPRINT, SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_ENTGRAVITY,
+    SVC_LIGHTSTYLE, SVC_MAXSPEED, SVC_MODELLIST, SVC_NAILS, SVC_PACKETENTITIES, SVC_PLAYERINFO,
+    SVC_PRINT, SVC_SERVERDATA, SVC_SERVERINFO, SVC_SETANGLE, SVC_SETPAUSE, SVC_SOUND,
+    SVC_SOUNDLIST, SVC_SPAWNBASELINE, SVC_SPAWNSTATIC, SVC_SPAWNSTATICSOUND, SVC_STUFFTEXT,
+    SVC_UPDATEENTERTIME, SVC_UPDATEFRAGS, SVC_UPDATEPING, SVC_UPDATEPL, SVC_UPDATESTAT,
+    SVC_UPDATESTATLONG, SVC_UPDATEUSERINFO, U_ANGLE1, U_ANGLE2, U_ANGLE3, U_COLORMAP, U_EFFECTS,
+    U_FRAME, U_MODEL, U_MOREBITS, U_ORIGIN1, U_ORIGIN2, U_ORIGIN3, U_REMOVE, U_SKIN, U_SOLID,
 };
 
 /// `0.5*(other->v.mins[i] + other->v.maxs[i])`, the middle of a box, in double.
@@ -190,12 +192,75 @@ const MULTICAST_KINDS: [(Multicast, Delivery); 6] = [
     (Multicast::Pvs, Delivery::Reliable),
 ];
 
-/// The user command whose prints are being gathered, `sv_redirected == RD_CLIENT`, and
-/// `outputbuf` (QW-13.2).
+/// Where the prints being gathered go, `sv_redirected`, and `outputbuf` (QW-13.2, QW-21.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Redirect {
-    client: ClientId,
+    to: RedirectTo,
     held: Vec<u8>,
+}
+
+/// `sv_redirected`'s `RD_CLIENT` and `RD_PACKET`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RedirectTo {
+    /// The client whose user command is running (QW-13.2).
+    Client(ClientId),
+    /// The address an out-of-band `status` or `rcon` came from (QW-21.3).
+    Packet(NetAdr),
+}
+
+impl Redirect {
+    /// `SV_BeginRedirect (rd)`: `outputbuf[0] = 0;`.
+    pub(crate) const fn begin(to: RedirectTo) -> Self {
+        Self {
+            to,
+            held: Vec::new(),
+        }
+    }
+
+    /// `SV_FlushRedirect`'s packet for `RD_PACKET` (QW-21.3): the out-of-band header,
+    /// `A2C_PRINT` and `outputbuf` with its 0, `NET_SendPacket (strlen(send)+1, send,
+    /// net_from);`, and `outputbuf` emptied.
+    fn packet(&mut self) -> Vec<u8> {
+        let mut packet = OUT_OF_BAND.to_vec();
+        packet.push(A2C_PRINT);
+        packet.append(&mut self.held);
+        packet.push(0);
+        packet
+    }
+}
+
+impl QuakeWorldServer {
+    /// `Con_Printf` of `text` under `RD_PACKET` (QW-21.3): added to `outputbuf`, which is
+    /// sent first when the two would not fit; false, with nothing done, under any other
+    /// redirect or none.
+    pub(crate) fn print_to_packet(&mut self, text: &[u8]) -> bool {
+        let Some(redirect) = &mut self.redirect else {
+            return false;
+        };
+        let RedirectTo::Packet(to) = redirect.to else {
+            return false;
+        };
+        let text = text.get(..c_len(text)).unwrap_or_default();
+        if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {
+            let packet = redirect.packet();
+            self.send_packet(to, packet);
+        }
+        if let Some(redirect) = &mut self.redirect {
+            redirect.held.extend_from_slice(text);
+        }
+        true
+    }
+
+    /// `SV_EndRedirect` under `RD_PACKET` (QW-21.3): what was gathered sent, an empty print
+    /// when nothing was, and the redirect ended.
+    pub(crate) fn end_packet_redirect(&mut self) {
+        if let Some(mut redirect) = self.redirect.take()
+            && let RedirectTo::Packet(to) = redirect.to
+        {
+            let packet = redirect.packet();
+            self.send_packet(to, packet);
+        }
+    }
 }
 
 /// The server's own message buffers (QW-3.10), each `MAX_MSGLEN` bytes: `sv.datagram`, which
@@ -507,10 +572,7 @@ impl SimCall<'_, '_, '_> {
 
     /// `SV_BeginRedirect (RD_CLIENT)` for client `id`'s user command (QW-13.2).
     pub(crate) fn begin_redirect(&mut self, id: ClientId) {
-        self.sim.quakeworld.redirect = Some(Redirect {
-            client: id,
-            held: Vec::new(),
-        });
+        self.sim.quakeworld.redirect = Some(Redirect::begin(RedirectTo::Client(id)));
     }
 
     /// `SV_EndRedirect` (QW-13.2): what the command printed sent, an empty print when it
@@ -525,13 +587,20 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
-    /// `SV_FlushRedirect` (QW-13.2): `svc_print`, `PRINT_HIGH` and `outputbuf` to the client,
-    /// then `outputbuf` emptied.
+    /// `SV_FlushRedirect` (QW-13.2, QW-21.3): `svc_print`, `PRINT_HIGH` and `outputbuf` to
+    /// the client, or the out-of-band print to the address, then `outputbuf` emptied.
     fn flush_redirect(&mut self) -> Result<(), RunError> {
         let Some(redirect) = &mut self.sim.quakeworld.redirect else {
             return Ok(());
         };
-        let client = redirect.client;
+        let client = match redirect.to {
+            RedirectTo::Client(client) => client,
+            RedirectTo::Packet(to) => {
+                let packet = redirect.packet();
+                self.sim.quakeworld.send_packet(to, packet);
+                return Ok(());
+            }
+        };
         let held = core::mem::take(&mut redirect.held);
         let msg = Msg::of(SVC_PRINT).byte(PRINT_HIGH).string(&held);
         self.reliable_block(client, held.len().saturating_add(PRINT_EXTRA), msg.bytes())
@@ -548,6 +617,9 @@ impl SimCall<'_, '_, '_> {
         // `Sys_Printf ("%s", msg); // also echo to debugging console`: the host's console.
         let Some(redirect) = &self.sim.quakeworld.redirect else {
             self.sim.console_out.extend_from_slice(text);
+            // QW-20.5: `if (sv_logfile) fprintf (sv_logfile, "%s", msg);`.
+            let qw = &self.sim.quakeworld;
+            qw.log.echo(&qw.files, text);
             return Ok(());
         };
         if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {
@@ -610,8 +682,8 @@ impl SimCall<'_, '_, '_> {
         self.print_to_client(id, level, text)
     }
 
-    /// `SV_BroadcastPrintf (level, ...)` (QW-13.3): `svc_print` to every slot in use whose
-    /// `msg` is not above `level`, zombies included.
+    /// `SV_BroadcastPrintf (level, ...)` (QW-13.3): printed on the host's console, then
+    /// `svc_print` to every slot in use whose `msg` is not above `level`, zombies included.
     ///
     /// # Errors
     ///
@@ -621,6 +693,10 @@ impl SimCall<'_, '_, '_> {
         level: i32,
         text: &[u8],
     ) -> Result<(), RunError> {
+        // `Sys_Printf ("%s", string); // print to the console`: the host's console, never a
+        // redirect or the log.
+        let printed = text.get(..c_len(text)).unwrap_or_default();
+        self.sim.console_out.extend_from_slice(printed);
         let ids: Vec<ClientId> = self.sim.messages.clients.max().ids().collect();
         for id in ids {
             let send = self
@@ -851,6 +927,19 @@ impl SimCall<'_, '_, '_> {
             let _written = buf.write(bytes);
         }
         Ok(())
+    }
+
+    /// `SV_BroadcastCommand` (QW-22.2): `svc_stufftext` and `text` in `sv.reliable_datagram`,
+    /// which every client connected or spawned is sent.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error, for a reliable datagram that cannot take it.
+    pub(crate) fn broadcast_command(&mut self, text: &[u8]) -> Result<(), RunError> {
+        self.write_quake_world(
+            MessageDest::All,
+            Msg::of(SVC_STUFFTEXT).string(text).bytes(),
+        )
     }
 
     /// `SV_SendServerInfoChange (key, value)`'s bytes (QW-9.9) when the mock's `Cvar_Set`
@@ -1328,9 +1417,32 @@ impl SimCall<'_, '_, '_> {
         if msg.overflowed() {
             msg.clear();
         }
-        Ok(self
+        let shown = self.shown();
+        let packet = self
             .client_link_mut(id)
-            .and_then(|link| link.netchan.transmit(msg.data(), realtime)))
+            .and_then(|link| link.netchan.transmit(msg.data(), realtime, shown));
+        self.print_netchan(id)?;
+        Ok(packet)
+    }
+
+    /// `showpackets` and `showdrop` as the server reads them (QW-12.9).
+    pub(crate) fn shown(&self) -> Shown {
+        Shown::read(&|name| self.sim.mock.engine().cvars.value(name))
+    }
+
+    /// What the server's end of client `id`'s channel printed, `Con_Printf`'s (QW-12.9).
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error, from a redirect.
+    pub(crate) fn print_netchan(&mut self, id: ClientId) -> Result<(), RunError> {
+        let printed = self
+            .client_link_mut(id)
+            .map_or_default(|link| link.netchan.take_printed());
+        if printed.is_empty() {
+            return Ok(());
+        }
+        self.con_printf(&printed)
     }
 
     /// `bytes` to the datagram `msg`.

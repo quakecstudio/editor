@@ -7,11 +7,17 @@
 //! one, by its number and slot, from level to level (NET-7.13), and the window gives each a
 //! seat: a client of its own that reads only what its slot was sent.
 
+use qc_builtins::math::q_atof;
+use qc_progs::Game as GameKind;
 use qc_progs::Progs;
-use qs_client::{Client, Event, Models, Random};
-use qs_sim::{ClientId, UserCmd, World, WorldError};
+use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
+use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
 use crate::settings::HostSettings;
+
+/// The out-of-band exchanges of `CL_BeginServerConnect`'s handshake: `getchallenge`
+/// answered with the challenge, then `connect` with `S2C_CONNECTION` (QW-21.16).
+const HANDSHAKE_STEPS: usize = 2;
 
 /// A local client's connection to its server slot (NET-7.3): the moves it sends are its slot's
 /// moves, and the messages it reads are the ones its slot was sent.
@@ -29,7 +35,19 @@ impl Loopback {
     ///
     /// [`WorldError::Frame`] when `ClientConnect` or `PutClientInServer` fails.
     pub(crate) fn join(world: &mut World, progs: &Progs<'_>) -> Result<Option<Self>, WorldError> {
-        Ok(world.connect(progs)?.map(Self))
+        let joined = world.connect(progs)?.map(Self);
+        if let Some(loopback) = joined {
+            loopback.drive(world);
+        }
+        Ok(joined)
+    }
+
+    /// QW-14.9: a QuakeWorld slot's link is driven by the host's own client, which sends its
+    /// packets and reads the server's as they are.
+    pub(crate) fn drive(self, world: &mut World) {
+        if world.game() == GameKind::QuakeWorld {
+            world.drive_from_outside(self.0);
+        }
     }
 
     /// The local client of this slot again, on a new level (NET-7.13); `None` when the slot
@@ -43,7 +61,11 @@ impl Loopback {
         world: &mut World,
         progs: &Progs<'_>,
     ) -> Result<Option<Self>, WorldError> {
-        Ok(world.connect_in(progs, self.0)?.then_some(self))
+        let joined = world.connect_in(progs, self.0)?.then_some(self);
+        if let Some(loopback) = joined {
+            loopback.drive(world);
+        }
+        Ok(joined)
     }
 
     /// The slot it joins.
@@ -54,6 +76,97 @@ impl Loopback {
     /// The move for the slot's next frame (PHYS-9.6).
     pub(crate) fn send(self, world: &mut World, cmd: UserCmd) {
         world.set_command(self.0, cmd);
+    }
+
+    /// The settings of the slot's QuakeWorld client: the world's, and the `rate` of its
+    /// userinfo.
+    pub(crate) fn settings(self, world: &World) -> QuakeWorldSettings {
+        let rate = q_atof(&String::from_utf8_lossy(
+            &world.local_userinfo_value(self.0, b"rate"),
+        ));
+        QuakeWorldSettings::read(&|name| world.setting(name), rate)
+    }
+
+    /// `Host_Frame` of the slot's QuakeWorld client for `time` seconds of the host's (QW-14.9):
+    /// when its clock lets a frame run, the commands written for it go on its reliable
+    /// message, it reads the packets its slot was sent and sends its own; the events the
+    /// messages raised, none when no frame ran.
+    ///
+    /// # Errors
+    ///
+    /// A message the client could not read, or its prediction's `Sys_Error`.
+    pub(crate) fn exchange(
+        self,
+        world: &mut World,
+        client: &mut Client,
+        time: f64,
+        (models, rand): (&mut dyn Models, &mut dyn Random),
+    ) -> Result<Vec<Event>, ParseError> {
+        let Some(frametime) = client.quakeworld_frame_due(time, self.settings(world)) else {
+            return Ok(Vec::new());
+        };
+        for text in world.take_client_text(self.0) {
+            client.forward_to_server(&text);
+        }
+        let localid = world.setting_text("localid").unwrap_or_default().to_owned();
+        client.set_local_id(localid.as_bytes());
+        // QW-25.2: `baseskin`, which the client reads as text.
+        let baseskin = world
+            .setting_text("baseskin")
+            .unwrap_or_default()
+            .to_owned();
+        client.set_base_skin(baseskin.as_bytes());
+        // QW-21.14: what came out of band is read before the link's packets.
+        let mut events = self.read_out_of_band(world, client);
+        let packets = self.receive(world);
+        events.extend(client.frame(frametime, &packets, models, rand)?);
+        for packet in client.take_sent_packets() {
+            world.send_packet(self.0, packet);
+        }
+        self.send_out_of_band(world, client);
+        Ok(events)
+    }
+
+    /// The out-of-band packets sent to the slot's client, read by it (QW-21.10, QW-21.14).
+    fn read_out_of_band(self, world: &mut World, client: &mut Client) -> Vec<Event> {
+        let (address, _) = world.local_address(self.0);
+        let mut events = Vec::new();
+        for (from, packet) in world.take_connectionless(address) {
+            events.extend(client.connectionless_packet(from, &packet));
+        }
+        events
+    }
+
+    /// The out-of-band packets the slot's client sent, carried from its address (QW-21.14).
+    fn send_out_of_band(self, world: &mut World, client: &mut Client) {
+        let (address, _) = world.local_address(self.0);
+        for (to, packet) in client.take_sent_out_of_band() {
+            world.send_datagram(address, to, packet);
+        }
+    }
+
+    /// The slot's QuakeWorld client connects as id's does, `CL_BeginServerConnect`: it asks
+    /// for a challenge, sends `connect` with it, and on `S2C_CONNECTION` writes `new` on its
+    /// new link (QW-21.16). The server reads each
+    /// packet as it is sent, as the level loads. What the client printed.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when `ClientConnect` or another function the packets run fails.
+    pub(crate) fn handshake(
+        self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        client: &mut Client,
+    ) -> Result<Vec<Event>, WorldError> {
+        let mut events = client.begin_server_connect(NetAdr::SERVER, world.local_userinfo(self.0));
+        // `getchallenge`, then `connect`.
+        for _ in 0..HANDSHAKE_STEPS {
+            self.send_out_of_band(world, client);
+            world.read_out_of_band(progs)?;
+            events.extend(self.read_out_of_band(world, client));
+        }
+        Ok(events)
     }
 
     /// The packets the slot was sent since the last call, oldest first (NET-1.6).
@@ -68,6 +181,8 @@ impl Loopback {
     pub(crate) fn answer(self, world: &mut World, events: &[Event]) {
         for event in events {
             match event {
+                // QW-14.10: a QuakeWorld client sends its answers itself.
+                Event::ServerCommand(_) if world.game() == GameKind::QuakeWorld => {}
                 Event::ServerCommand(text) => world.client_command(self.0, text),
                 Event::StuffText(text) => world.stuff_text(self.0, text),
                 _ => {}
@@ -135,6 +250,14 @@ impl Seat {
         }
     }
 
+    /// The seat on a level that kept its client (QW-22.4): the same client, which signs on
+    /// again, sending the new map's `checksum2`, which `first`, the level's first client, has.
+    pub(crate) fn keep(&mut self, first: &Client) {
+        if let Some(check) = first.quake_world_state().map(QuakeWorld::map_check) {
+            self.client.set_map_check(check);
+        }
+    }
+
     /// The client's frame of `frametime` seconds: it reads what its slot was sent; the events
     /// the messages raised.
     ///
@@ -144,14 +267,22 @@ impl Seat {
     pub(crate) fn read(
         &mut self,
         world: &mut World,
-        frametime: f32,
+        (frametime, seconds): (f32, f64),
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, qs_client::ParseError> {
-        let packets = self.player.loopback.receive(world);
         // RRE-5.2: a centre print among the messages is kept as `scr_usekfont` says now.
         self.client
             .set_center_wrap(HostSettings::center_wrap(|name| world.setting(name)));
-        let events = self.client.frame(frametime, &packets, models, rand)?;
+        let events = if self.client.quake_world_state().is_some() {
+            self.player
+                .loopback
+                .exchange(world, &mut self.client, seconds, (models, rand))?
+        } else {
+            // VIEW-7.11: `Host_ServerFrame` takes its counts before `CL_ReadFromServer`.
+            self.client.record_server(world.server_counts());
+            let packets = self.player.loopback.receive(world);
+            self.client.frame(frametime, &packets, models, rand)?
+        };
         self.player.loopback.answer(world, &events);
         Ok(events)
     }

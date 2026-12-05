@@ -34,7 +34,11 @@ fn base() -> Vec<u8> {
 
 fn check(bytes: &[u8]) {
     let _lit = Lit::read(bytes, bytes.len() / 3);
-    for loader in [BspLoader::WinQuake, BspLoader::GlQuake, BspLoader::FitzQuake] {
+    for loader in [
+        BspLoader::WinQuake,
+        BspLoader::GlQuake,
+        BspLoader::FitzQuake,
+    ] {
         check_with(bytes, loader);
     }
 }
@@ -48,7 +52,12 @@ fn check_with(bytes: &[u8], loader: BspLoader) {
     let start = usize::try_from(lump.fileofs).unwrap_or(0);
     let end = start.saturating_add(usize::try_from(lump.filelen).unwrap_or(0));
     let textures = bytes.get(start..end).unwrap_or_default().as_ptr_range();
-    for palette in bsp.textures.iter().flatten().filter_map(|texture| texture.palette) {
+    for palette in bsp
+        .textures
+        .iter()
+        .flatten()
+        .filter_map(|texture| texture.palette)
+    {
         let at = palette.as_ptr_range();
         assert!(palette.is_empty() || (textures.start <= at.start && at.end <= textures.end));
         if let [low, high, colours @ ..] = palette {
@@ -77,8 +86,7 @@ fn check_with(bytes: &[u8], loader: BspLoader) {
         }
     }
     let _hull = bsp.hull0();
-    let edited =
-        replace_entities(bytes, b"{\n\"classname\" \"worldspawn\"\n}\n", loader).unwrap();
+    let edited = replace_entities(bytes, b"{\n\"classname\" \"worldspawn\"\n}\n", loader).unwrap();
     assert_eq!(
         Bsp::read(&edited, loader).unwrap().entities(),
         b"{\n\"classname\" \"worldspawn\"\n}\n"

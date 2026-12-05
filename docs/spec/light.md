@@ -12,7 +12,7 @@ sunlight, the sky dome, surface lights, minimum light, phong shading, dirt and b
 the map compiler differential (P6-07, P7-01).
 
 The id dialect (LIGHT-1 to LIGHT-5) is written from id's `light` and holds its lightmaps to it
-byte for byte. The extended dialect (LIGHT-8 to LIGHT-20) is ported from ericw-tools' `light/`
+byte for byte. The extended dialect (LIGHT-8 to LIGHT-22) is ported from ericw-tools' `light/`
 under ADR-0025, at the commit [`../porting.md`](../porting.md#upstreams) pins. Both tools are
 run as oracles (`cargo xtask oracles maps`):
 
@@ -283,20 +283,36 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   a brush model the light at its middle (LIGHT-17.4), and each light and sun whose light is
   under 0, which take light away. A model with `_lightignore`, or a face with the flag
   `light_ignore`, takes only the minimum light.
-- **LIGHT-8.5** The entity lump is read as LIGHT-2.7 reads its tokens, each key once, a key
-  read again replacing the first's value where it stands, and with the white space about a
-  key taken off. Its first entity must be the worldspawn (`WorldEnt() failed to get
-  worldspawn`). A key `lightmap_scale` is renamed `_lightmap_scale`.
+- **LIGHT-8.5** **Withdrawn** 2026-12-04: it said the entity lump is read as LIGHT-2.7 reads
+  its tokens and that the white space about a key is taken off; ericw-tools reads it with its
+  own `parser_t`, whose tokens and trim differ. Replaced by LIGHT-8.10.
 - **LIGHT-8.6** The entity lump is written back with each entity between `{` and `}` lines and
   its keys in the order read, a key that was set keeping its place and a new one going last,
   then a NUL. In each value a `\b` is taken out and the bytes from it to the next `\b` have
   their high bit set.
-- **LIGHT-8.7** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: a scale for each face from an `LMSHIFT` BSPX lump, with its `LMOFFSET` and
-  `LMSTYLE` lumps (ericw-tools' own qbsp at this commit writes no `LMSHIFT`:
-  `map.needslmshifts` is never set, so such a BSP comes from another tool); and what only the
-  command line's options turn on, `-world_units_per_luxel`'s `DECOUPLED_LM` and
-  `-emissivequality` among them, `qs-map-light` having no command line.
+- **LIGHT-8.7** **Withdrawn** 2026-12-04: it said `qs-map-light` has no command line and listed
+  the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
+  (LIGHT-9.12), and what it listed is ported: the debug output is LIGHT-22.
+- **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
+  token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
+  holds as negative, are white space; a NUL ends the text. `//` or `;` at a token's start
+  comments out the rest of the line. A token is a quoted string or a run of bytes over 32:
+  braces are not tokens of their own, so `{` must stand apart. In a quoted string a backslash
+  is kept with the byte after it when that is `n`, `'`, `r`, `t`, `\` or `b`, kept before a
+  digit or `x`, kept with a quote, which then does not end the string, unless a carriage
+  return or newline follows the quote (`WARNING: <file>: escaped double-quote at end of
+  string`, and the quote ends the string), and kept before any other byte with `WARNING:
+  <file>: Unrecognised string escape - \<c>`. A quoted string the text ends in stops `light`
+  (`EOF inside quoted token`). Lines are counted at each newline between tokens and in
+  comments, not in quoted strings. An entity is `{`, then keys each with a value, then `}`
+  (`found <t> when expecting {`, `EOF without closing brace`, `closing brace without data`);
+  each key is kept once, a key read again replacing the first's value where it stands. A key
+  has the white space (`isspace`) at its front taken off, then, while it ends in white space,
+  its first byte taken off (the loop erases at `cbegin()`), so a key with white space at its
+  end is empty. The first entity must be the worldspawn (`WorldEnt() failed to get
+  worldspawn`). A key `lightmap_scale` is renamed `_lightmap_scale`. Source:
+  `common/parser.cc`, `parser_t::parse_token`; `common/entdata.cc`, `entdict_t::parse`,
+  `EntData_ParseInto`, `EntData_Parse`; `light/entities.cc`, `LoadEntities`.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
   extended dialect's lighting without dirt (LIGHT-19) and bounce (LIGHT-20), the two that
   cost the most; everything else is as the final light's (MAP-14). ericw-tools has no such
@@ -314,19 +330,15 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
 
 - **LIGHT-9.1** A key names a setting by its name with every leading underscore taken off, so
   `_sunlight`, `sunlight` and `__sunlight` are one setting; some settings have several names.
-- **LIGHT-9.2** A value is read token by token, tokens parted by white space. A number is the
-  start of a token that converts as `strtod` converts it; a token with no such start leaves
-  the setting as it was. A whole number is the token's decimal digits after an optional sign,
-  cut to 32 bits. A flag is on unless its first token is `0` or `-1`, also with no token. A
-  vector is three numbers; a mangle is up to three, the rest 0. A string is the first token.
+- **LIGHT-9.2** **Withdrawn** 2026-12-04: it read a number as C89's `strtod` and a whole
+  number's digits however many; `std::stod` and `std::stoull` read C99's numbers and throw
+  past their range. Replaced by LIGHT-9.17.
 - **LIGHT-9.3** A setting remembers who gave its value: nothing, another setting, or a key of
   the map, each outweighing the one before. A value from a lighter source does not replace
   one from a heavier, whatever the order of the keys. A setting is changed once anything but
   its default gave its value.
-- **LIGHT-9.4** The worldspawn's keys set the world's settings (the table below). A key that
-  names one and whose value does not read is reported, `WARNING: worldspawn key <key> has
-  invalid value`, and the setting keeps its default. A number past a setting's bounds is held
-  at them.
+- **LIGHT-9.4** **Withdrawn** 2026-12-04: it quoted the invalid-value warning without the
+  value and held a number to its bounds without a word; replaced by LIGHT-9.14 and LIGHT-9.13.
 - **LIGHT-9.5** `_dirt` on the world turns on, unless the map set them, dirt on the minimum
   light (`_minlight_dirt`), on sunlight (`_sunlight_dirt` 1) and on the sky dome
   (`_sunlight2_dirt` 1). A light's or a model's `_dirt` is 1 for dirt, -1 for none, and
@@ -352,22 +364,9 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   call the inside of a fence or a window solid. A leaf whose contents there have `SOLID`,
   `DETAIL_WALL` or `SKY` holds no sample (LIGHT-12.7); any other may. Without the file a
   solid or sky leaf of the BSP holds none.
-- **LIGHT-9.10** Besides LIGHT-9.4's and LIGHT-10.11's, the light warns, and goes on, of: an
-  entity with an empty key or value (`WARNING: {} has empty key/value "{}" "{}"`,
-  `EntDict_CheckNoEmptyValues`); a `lightmap_scale` key, which it reads as `_lightmap_scale`
-  (`WARNING: lightmap_scale should be _lightmap_scale`); a `_falloff` on a light that is not
-  linear, which it takes as none (`WARNING: _falloff is currently only supported on linear
-  (delay 0) lights`); a `delay` it does not know, which puts the light out (`WARNING: unknown
-  delay {} on {} at [{}]`); a sun light with no target and no `mangle`, which shines toward
-  the map's origin (`WARNING: sun missing target, entity origin used.`); a light that stays in
-  solid when moved 2 units each way (`WARNING: couldn't nudge light out of solid at {}`); a
-  `_surface` light whose texture no face has (`WARNING: no faces found with texture {} (qbsp
-  may have been run with .wad's missing?)`); and a face lit in more styles than it holds, the dimmest left out (`WARNING: a face has
-  exceeded max light styles ({})`), once for a lighting. Its warning of a style past 254 is
-  not ours: a light's `style` is held to 0 to 254 as it is read, so no face has one. Source:
-  `light/entities.cc`, `CheckEntityFields`,
-  `LoadEntities`, `FixLightOnFace`, `MakeSurfaceLights`; `light/write.cc`,
-  `CalculateLightmapStyles`.
+- **LIGHT-9.10** **Withdrawn** 2026-12-04: it said a light's `style` is held to 0 to 254 and
+  quoted the warning of too many styles without its `INFO:` form; replaced by LIGHT-9.15,
+  LIGHT-9.13 and LIGHT-18.13.
 - **LIGHT-9.11** Texinfo flags (LIGHT-9.8) that name a texinfo the BSP does not have are
   another BSP's: none of them is taken (`if (index >= bsp->texinfo.size()) {
   logging::print("WARNING: Extended texinfo flags in {} does not match bsp, ignoring\n",
@@ -376,6 +375,101 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   (!j.isArray() || j.size() != bsp->dleafs.size()) { logging::print("ERROR: malformed
   extended content flags file\n"); return result; }`). Each is warned of. Source:
   `common/bspfile_common.cc`, `LoadExtendedTexinfoFlags`, `LoadExtendedContentFlags`.
+
+- **LIGHT-9.12** `light` keeps the worldspawn's keys and its own options in one container
+  (`light_settings` inherits `worldspawn_keys` and `common_settings`), so a key or an option
+  reaches any of them: the worldspawn's `_gate` sets `-gate`, and `-sunlight 100` sets
+  `_sunlight`. The command line is read first: each option is a token starting with `-`, any
+  number of hyphens and then leading underscores taken off its name, followed by the tokens
+  its value takes; the options end at the first token not starting with `-`, the map's name.
+  A flag takes the next token only when it is `1`, `0` or `-1` (`0` and `-1` off), and is on
+  otherwise; `log` and `defaultpaths` also have a `no` name that turns them off, and `quiet`
+  (`noverbose`) sets `nopercent`, `nostat` and `noprogress` by its value. A number takes the
+  next token when `std::stod`, or for a whole number `std::stoull` cut to 32 bits, reads its
+  start, and is an invalid value otherwise, except `bounce`, which is then 1, and `soft`,
+  which is then -1 unless no token follows. A vector or colour takes the next three tokens
+  whatever they are; a mangle up to three, each while it is a number. A choice takes a label,
+  compared exactly, or a whole number: `emissivequality` `LOW`, `MEDIUM`, `HIGH` (a number
+  past 1 is `HIGH`); `visapprox` `auto`, `none`, `vis`, `rays` (a number past 3 is `none`);
+  `lightgrid_format` `octree`, `lightgrids` (any other number writes no grid);
+  `filepriority` `loose`, `archive`. A string, path or set takes the next token; a set adds
+  it to the values it has. `extra` and `extra4` set the supersampling to 2 and 4, and the
+  output and debug options act at once, taking no token. A lone hyphen stops `light` with
+  `stray "-" in command line; please check your parameters`, `help`, `h` and `?` with the
+  usage, `rst` with the documentation, a name that is no setting with `unknown option
+  "<name>"` (the name as given, its underscores kept), and a value that does not read with
+  `invalid value for option "<name>"; should be in format <format>`. A second debug mode,
+  from either place, stops it with `Only one debug mode is allowed at a time`. Then, before the
+  map's keys: a `-gate` over 1 is warned of (`WARNING: -gate value greater than 1 may cause
+  artifacts`); `-soft` at -1 becomes 1 with `-extra`, 2 with `-extra4` and 0 otherwise;
+  `-litonly` writes a `.lit`; `-dirtdebug` turns `dirt` on and the bounce debug modes
+  `bounce`; `-debugneighbours` with no `-debugface` stops `light` with `-debugneighbours
+  without -debugface specified`; `-q2rtx` turns on `-nolighting` and `-wrnormals` unless
+  given; and `-facestyles` makes `compilerstyle_max` 65535 unless given. The worldspawn's
+  keys are read after, at the map's weight, which the command line's outweighs (LIGHT-9.3).
+  Of the options: `-gate` is the brightness at or under which a light is not traced at a
+  sample (0.001 by default); `-sunsamples` (64, 8 to 2048) the suns a penumbra or a dome is
+  made of (LIGHT-14.4, LIGHT-15.1); `-extra` and `-extra4` the samples a luxel takes on each
+  axis (LIGHT-8.2); `-soft` blurs each lightmap after its hidden samples are filled, each
+  sample the mean of the seen ones within that many samples of it, those past the edge read
+  at the edge, or with none seen the mean of all and still hidden (`BoxBlurImage`);
+  `-highlightseams` draws each hidden sample red, as if seen, before the fill;
+  `-lightmap_scale` is written into the worldspawn as `_lightmap_scale` (LIGHT-12.9);
+  `-nolights`, `-arghradcompat` and `-nolighting` are LIGHT-10.12. Source:
+  `common/settings.cc`, `setting_container::parse`, `setting_bool::parseInternal`,
+  `setting_invertible_bool::parse`, `setting_redirect::parse`, `setting_set::parse`,
+  `setting_vec3::parse`, `setting_mangle::parse`; `include/common/settings.hh`,
+  `setting_numeric::parse`, `setting_enum::parse`; `light/light.cc`,
+  `light_settings::light_settings`, `light_postinitialize`, `setting_soft::parse`,
+  `setting_extra::parse`, `LightWorld`; `light/write.cc`, `HighlightSeams`, `BoxBlurImage`,
+  `WriteSingleLightmap`; `light/ltface.cc`, `CullLight`, `LightFace_Entity`,
+  `LightPoint_Entity`, `LightFace_Sky`, `LightPoint_Sky`; `light/entities.cc`, `SetupSun`,
+  `SetupSkyDome`.
+- **LIGHT-9.13** A number past a setting's bounds, from the command line or a key, is held at
+  the bound and warned of by the setting's first name: `WARNING: '<name>': <value> is less
+  than minimum value <bound>.` or `... is greater than maximum value <bound>.`, the numbers as
+  `fmt` writes them, in the order the values are read. This holds for the world's settings,
+  `light`'s own, and a light's `wait`, `_samples`, `_falloff` and `style`, which is 0 to
+  65534 (`style{this, "style", 0, 0, INVALID_LIGHTSTYLE - 1}`). Source:
+  `include/common/settings.hh`, `setting_numeric::set_value`; `light/entities.cc`,
+  `light_t::light_t`.
+- **LIGHT-9.14** The worldspawn's keys set the world's settings (the table below) and `light`'s
+  own (LIGHT-9.12). A key that names one and whose value does not read is reported,
+  `WARNING: worldspawn key <key> has invalid value of "<value>"`, and the setting keeps its
+  value; a key that names none is passed over. Source: `light/entities.cc`, `LoadEntities`.
+- **LIGHT-9.15** Besides LIGHT-9.13's and LIGHT-10.11's, the light warns, and goes on, of: an
+  entity with an empty key or value (`WARNING: {} has empty key/value "{}" "{}"`,
+  `EntDict_CheckNoEmptyValues`); a `lightmap_scale` key, which it reads as `_lightmap_scale`
+  (`WARNING: lightmap_scale should be _lightmap_scale`); a `_falloff` on a light that is not
+  linear, which it takes as none (`WARNING: _falloff is currently only supported on linear
+  (delay 0) lights`); a `delay` it does not know, which puts the light out (`WARNING: unknown
+  delay {} on {} at [{}]`); a sun light with no target and no `mangle`, which shines toward
+  the map's origin (`WARNING: sun missing target, entity origin used.`); a light that stays in
+  solid when moved 2 units each way (`WARNING: couldn't nudge light out of solid at {}`); and a
+  `_surface` light whose texture no face has (`WARNING: no faces found with texture {} (qbsp
+  may have been run with .wad's missing?)`). What it warns of as it writes the lightmaps is
+  LIGHT-18.9 and LIGHT-18.13. Source: `light/entities.cc`, `CheckEntityFields`,
+  `LoadEntities`, `FixLightOnFace`, `MakeSurfaceLights`.
+- **LIGHT-9.16** `-threads` is the most threads the light runs on; 0, the default, or less
+  is as many as the machine has (`configureTBB` sets `max_allowed_parallelism` only for a
+  number over 0). What is written is the same on any number (LIGHT-1.5). Source:
+  `common/settings.cc`, `common_settings`; `common/threads.cc`, `configureTBB`.
+- **LIGHT-9.17** A value is read token by token, tokens parted by white space. A number is
+  the start of a token as `std::stod` reads it, C99's `strtod`: decimal with an optional
+  exponent, `inf` or `infinity`, `nan`, or hexadecimal, `0x` then digits with an optional
+  point and a `p` exponent of two, any of them in either case and after an optional sign, and
+  then cut to a `float`. A token with no such start, or one whose number is past a
+  `double`'s range (`ERANGE`: infinite, or with a digit not 0 and under the least normal
+  `double`), throws, and leaves the setting as it was. A whole number is `std::stoull` of the
+  token's decimal digits after an optional sign, negated with a `-`, and cut to 32 bits; past
+  64 bits it throws, and the setting is left. A flag is on unless its first token is `0` or
+  `-1`, also with no token. A vector is three numbers; a mangle is up to three, the rest 0. A
+  string is the first token. An entity's whole number (`entdict_t::get_int`) is `atoi`,
+  glibc's `strtol` on a 64-bit `long`: the digits after white space and a sign, held to the
+  `long`'s bounds, cut to its low 32 bits, 0 with no digits. Source:
+  `include/common/settings.hh`, `setting_numeric::parse`, `setting_int32::parse`;
+  `common/settings.cc`, `setting_vec3::parse`, `setting_mangle::parse`; `common/entdata.cc`,
+  `entdict_t::get_int`.
 
 ### Constants
 
@@ -399,6 +493,12 @@ The world's settings, each with its default; a second name is another key for th
 | `_sunlight`, `_sun_light`; `_sunlight_color`, `_sun_color`; `_sunlight_mangle`, `_sun_mangle`, `_sun_angle`; `_sunlight_penumbra`; `_sunlight_dirt` | 0; white; straight down; 0; 0 | penumbra 0 to 180 | LIGHT-14 |
 | `_sun2`, `_sun2_color`, `_sun2_mangle` | 0, white, straight down | | LIGHT-14.2 |
 | `_sunlight2`; `_sunlight2_color`, `_sunlight_color2`; `_sunlight3`; `_sunlight3_color`, `_sunlight_color3`; `_sunlight2_dirt` | 0; white; 0; white; 0 | | LIGHT-15 |
+| `_minlight_mottle`, `_minlightMottle` | 0 | | A number: mottle on when it is not 0 (LIGHT-17) |
+| `_surflightscale`, `_surflightskyscale`, `_surflightskydist` | 1, 1, 0 | | LIGHT-16 |
+| `_surflightsubdivision`, `_choplight` | 16 | 1 to 8192 | `-emissivequality HIGH`'s cut (LIGHT-20.9) |
+| `_surflight_minlight_scale`, `_surflight_atten` | 1, 1 | 0 to 510; from 0 | LIGHT-16 |
+| `_sky_surface`, `_sun_surface` | 0 0 0 | | A colour (LIGHT-9.6) for a sky's surface light (LIGHT-16) |
+| `_surflight_radiosity` | 0 | | LIGHT-16.4 |
 
 ## LIGHT-10 Lights in the extended dialect
 
@@ -428,12 +528,8 @@ The world's settings, each with its default; a second name is another key for th
   `v + 128` for `v`; infinite, `L`. A light under 0 takes away by the same formulas. A light
   with `_deviance` shares an inverse, inverse2, infinite or inverse2a brightness among its
   `_samples`.
-- **LIGHT-10.4** Lights are set up in this order: surface lights are made (LIGHT-16); lights
-  with `_deviance` are scattered (LIGHT-10.6); targets are matched, a light's target being the
-  first entity whose `targetname` is its `target` but for case; spotlights are aimed
-  (LIGHT-10.5); suns and domes are made (LIGHT-14, LIGHT-15); lights in solid are moved
-  (LIGHT-10.7); and, when the BSP has no visibility, what each light sees is found
-  (LIGHT-10.8).
+- **LIGHT-10.4** **Withdrawn** 2026-12-04: it found what each light sees when the BSP has
+  no visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.16.
 - **LIGHT-10.5** A light with a target is a spotlight shining at the target's origin; one with
   `mangle` shines along it (LIGHT-14.2). Its cone is `angle` degrees, 40 with none or 0; its
   inner cone `_softangle`, the cone itself when that is 0 or less or wider than the cone. A
@@ -448,17 +544,10 @@ The world's settings, each with its default; a second name is another key for th
   light, has not `_nonudge`, and is on the default channel, is moved to the first of the six
   points 2 units from it along x, y and z, back before forward on each, that is not in solid;
   it stays when none is.
-- **LIGHT-10.8** When the BSP has no visibility, what each light can see is the box of where
-  1024 rays spread over the sphere about it end, each at what it reaches or 65536 units out,
-  grown on every side by a quarter of its size. A light whose box is more than 0.001 from a
-  face's box lights nothing on it. With visibility in the BSP no light is culled this way.
-- **LIGHT-10.10** When the BSP has visibility, each face has what its leaves see between
-  them: the rows, unpacked from their runs, a 0 and a count standing for that many bytes of
-  0, of the leaves that list a face of the world, or of the leaves a brush model's samples
-  are in; everything when one of them is a liquid or has no row. A light on the default
-  channel whose leaf is not among them lights nothing on the face, unless its leaf is solid,
-  sky or a liquid. A bounce light (LIGHT-20) is passed over for a face that cannot see every
-  leaf its own face is in.
+- **LIGHT-10.8** **Withdrawn** 2026-12-04: it tied the culling by rays to a BSP with no
+  visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.13.
+- **LIGHT-10.10** **Withdrawn** 2026-12-04: it tied the culling by visibility to a BSP with
+  visibility; `-visapprox` chooses it (LIGHT-10.15); replaced by LIGHT-10.14.
 - **LIGHT-10.9** A light lights a face when it is in front of the face's plane, or the face
   is curved (LIGHT-13.6) or lit from both sides, or the light has `_bleed`; and when its
   brightness at the nearest point of the sphere around the face is over 0.001. Each sample
@@ -493,6 +582,40 @@ The world's settings, each with its default; a second name is another key for th
   the light is a plain one. Source: `light/entities.cc`, `LoadEntities`,
   `Matrix4x4_CM_MakeModelViewProj`, `CalcFov`; `light/ltface.cc`, `GetLightContrib`,
   `LightFace_SampleMipTex`, `Matrix4x4_CM_Project`.
+- **LIGHT-10.12** With `-nolights` no entity is read as a light; the rest of `LoadEntities`
+  (LIGHT-8.10, LIGHT-10.2) is done. With `-arghradcompat` each light's Arghrad keys are renamed
+  before it is read, in this order: `_falloff` to `delay`, `_distance` to `_falloff`, `_fade`
+  to `wait`, `_angfade` and then `_angwait` to `_anglescale`; a rename takes the pair out and
+  adds it last under the new key, beside a pair that key already has, which is the one read
+  and the one written first; then an `_anglescale` is halved and held to 0 to 1, written as
+  `std::to_string` writes a `float`, six places after the point. With `-nolighting` a light
+  with neither `style` nor `switchshadstyle` is not read. Source: `light/entities.cc`,
+  `LoadEntities`; `common/entdata.cc`, `entdict_t::rename`.
+- **LIGHT-10.13** With `rays` (LIGHT-10.15), what each light, surface light and bounce light
+  can see is the box of where 1024 rays spread over the sphere about it end, each at what it
+  reaches or 65536 units out, grown on every side by a quarter of its size. A light on the
+  default channels whose box is more than 0.001 from a face's box lights nothing on it; a
+  surface or bounce light whose box is lights nothing on it either.
+- **LIGHT-10.14** With `vis` (LIGHT-10.15) and visibility in the BSP, each face has what its
+  leaves see between them: the rows, unpacked from their runs, a 0 and a count standing for
+  that many bytes of 0, of the leaves that list a face of the world, or of the leaves a brush
+  model's samples are in; everything when one of them is a liquid or has no row. A light on
+  the default channels whose leaf is not among them lights nothing on the face, unless its
+  leaf is solid, sky or a liquid. A bounce light (LIGHT-20) is passed over for a face that
+  cannot see every leaf its own face is in. With `vis` and no visibility nothing is culled.
+- **LIGHT-10.15** `-visapprox` chooses how lights are culled: `auto`, the default, is `vis`
+  for a BSP with visibility and `rays` for one without (`light_main`); `vis` culls by the
+  BSP's visibility (LIGHT-10.14), `rays` by what each light sees (LIGHT-10.13) whether or
+  not the BSP has visibility, and `none` culls by neither. Source: `light/light.cc`,
+  `light_main`; `light/entities.cc`, `SetupLights`; `light/ltface.cc`, `CullLight`,
+  `LightFace_Entity`, `SurfaceLight_SphereCull`, `SurfaceLight_VisCull`; `light/bounce.cc`,
+  `MakeBounceLight`; `light/surflight.cc`, `MakeSurfaceLight`.
+- **LIGHT-10.16** Lights are set up in this order: surface lights are made (LIGHT-16); lights
+  with `_deviance` are scattered (LIGHT-10.6); targets are matched, a light's target being the
+  first entity whose `targetname` is its `target` but for case; spotlights are aimed
+  (LIGHT-10.5); suns and domes are made (LIGHT-14, LIGHT-15); lights in solid are moved
+  (LIGHT-10.7); and then, with `rays`, what each light sees is found (LIGHT-10.13), or with
+  `vis` the leaf each light is in (LIGHT-10.14). Source: `light/entities.cc`, `SetupLights`.
 
 ## LIGHT-11 Shadows
 
@@ -607,7 +730,7 @@ The world's settings, each with its default; a second name is another key for th
   channel, or of a model of its channel that has `_shadow` and an alpha of 1; at a node
   whose plane it is within 0.1 of, both sides are tried.
 - **LIGHT-12.9** A luxel is 16 texels unless the worldspawn has `_lightmap_scale` (a
-  `lightmap_scale` is renamed to it, LIGHT-8.5): its whole number, when over 0, is the size
+  `lightmap_scale` is renamed to it, LIGHT-8.10): its whole number, when over 0, is the size
   of a luxel for every face of every model (`float lightmapscale =
   WorldEnt().get_int("_lightmap_scale"); if (!lightmapscale) lightmapscale = LMSCALE_DEFAULT;`,
   given to each `modelinfo_t`), in LIGHT-12.1's floor and ceiling and in the world point of a
@@ -617,7 +740,7 @@ The world's settings, each with its default; a second name is another key for th
   surf.extents, surf.extents, ...)` when the BSP has no `LMSHIFT` lump): id's engine,
   QuakeSpasm, Ironwail and vkQuake read every lightmap at 16 texels to the luxel, so a map
   lit at another scale is for an engine that reads the key. A BSP that carries an `LMSHIFT`
-  BSPX lump, a scale for each face, is not yet lit by it: see LIGHT-8.7. Source:
+  BSPX lump, a scale for each face, is lit by LIGHT-18.8 instead. Source:
   `light/light.cc`, `LightWorld`; `common/bsputils.cc`, `faceextents_t::faceextents_t`;
   `light/write.cc`, `SaveLightmapSurfaces`.
 - **LIGHT-12.8** A face whose lightmap would be 4096 luxels or more on an axis, or whose
@@ -629,7 +752,7 @@ The world's settings, each with its default; a second name is another key for th
 ## LIGHT-13 Phong shading
 
 **Source:** ericw-tools `light/phong.cc`, `CalculateVertexNormals`, `MakeEdgeToFaceMap`,
-`Face_EdgeIndexSmoothed`; `light/light.cc`, `modelinfo_t::getResolvedPhongAngle`;
+`Face_EdgeIndexSmoothed`; `common/bsputils.cc`, `TexSpaceToWorld`; `light/light.cc`, `modelinfo_t::getResolvedPhongAngle`;
 `common/mathlib.cc`, `InterpolateNormal`.
 
 ### Behaviour
@@ -652,6 +775,14 @@ The world's settings, each with its default; a second name is another key for th
   coordinates.
 - **LIGHT-13.6** A face is curved when its `phong_angle` is not 0 or it has a `phong_group`.
   The worldspawn's `_phong` 0 turns phong off: no normal is interpolated.
+- **LIGHT-13.7** A face's texture tangents are the first two columns of the inverse of its
+  texture matrix (its s and t axes with their offsets, and its plane), the second made a
+  unit: the world's step along the texture's s and its direction along t. A corner's tangent
+  and bitangent are summed with its normal, each face's by the same weight (LIGHT-13.4), and
+  made units; when the normal's sum is nothing they are the face's own. A tangent that is NaN
+  (a texture matrix with no inverse among the faces summed) is the face's own, and nothing
+  when that is NaN too. Source: `light/phong.cc`, `CalculateVertexNormals`;
+  `common/bsputils.cc`, `WorldToTexSpace`, `TexSpaceToWorld`.
 
 ## LIGHT-14 Sunlight
 
@@ -693,7 +824,7 @@ The world's settings, each with its default; a second name is another key for th
   *face = rs.getPushedRayHitFaceInfo(j); if (sun->suntexture_value != face->texture) {
   continue; } }` in `LightFace_Sky`); a name no texture of the map has leaves the sun to every
   sky (`sun.suntexture_value = img::find(suntexture)`, null when it is not found). The world's
-  own suns and domes have none. The light at a point (LIGHT-17.5) does not ask the texture.
+  own suns and domes have none. The light at a point (LIGHT-17.7) does not ask the texture.
   Source: `light/ltface.cc`, `LightFace_Sky`; `light/entities.cc`, `AddSun`.
 - **LIGHT-14.9** ericw-tools asks, for every sample, whether a ray toward each sun reaches
   sky (`LightFace_Sky`: `rs.pushRay(i, surfpoint, incoming, MAX_SKY_DIST, &color,
@@ -781,6 +912,27 @@ The world's settings, each with its default; a second name is another key for th
   surface_minlight_scale; ... LightFace_Min(..., std::get<1>(value.value())); } }`). The
   light is the first of the lights the face matches. Source: `light/ltface.cc`,
   `PostProcessLightFace`; `light/surflight.cc`, `IsSurfaceLitFace`.
+- **LIGHT-16.6** Surface light templates also come from files. `light` reads `lights.rad`
+  from the directory it runs in, unless the map's own is that name, then `<map>.rad` beside
+  the map, both before the BSP, then, after the entities, the first name of `-radlights`'
+  set, the command line's and the worldspawn's `_radlights` (an `unordered_set`, whose first
+  is not fixed; here the least by its bytes). A file that is not there is passed over, but
+  the named one is warned of (`Unable to read surface lights file <name>`). The named file
+  is read as entities (LIGHT-8.10) when its name ends in `.ent`; every other is read line by
+  line, each line's tokens as LIGHT-8.10 reads them: a line with none is passed over;
+  otherwise its first token is `_surface`, the next three are numbers (LIGHT-9.17; one that
+  is not stops `light`, as the uncaught `std::stod` exception does) cut to `float`s and
+  written as `fmt`'s `{}` writes them, space apart, to `_color`, and the next, or nothing, is
+  `light`. Each file's templates are kept in the order read, and come before the map's own
+  `_surface` lights (LIGHT-16.1), each with its keys as a light's settings and nothing more
+  (`set_settings`): no check of its keys (`CheckEntityFields`), so its `_anglescale` stays
+  at its default of -1, not the world's, and its `light` and `wait` are not set when missing
+  or under 0; no style for a name; and the world's `_surflight_minlight_scale` not given to
+  it. `-nolights` and `-nolighting` do not reach
+  them. They are not entities of the map and are not written back. This library reads no
+  file: its caller reads the three and gives their text, and `Light::radlights` names the
+  third. Source: `light/light.cc`, `light_main`, `light_postinitialize`;
+  `light/entities.cc`, `ParseLightsFile`, `ParseEntityLights`, `MakeSurfaceLights`.
 
 ## LIGHT-17 Minimum light
 
@@ -816,17 +968,22 @@ The world's settings, each with its default; a second name is another key for th
   the point are mixed along x, then y, then z, by `a * (1 - f) + b * f`; the result over 255
   times 48 is the mottle. Source: `light/ltface.cc`, `Mottle`, `LightFace_Min`,
   `Lightsurf_Init`.
-- **LIGHT-17.5** The light at a point is, for each of up to four styles, what each light and
-  sun and bounce gives it with nothing in the way, a light on the default channel only, each
-  counted by `1 + (c - 1) * anglescale`, `c` the largest part of the direction to it along an
-  axis, and a bounce whole; scaled as a sample's is (LIGHT-18.1). A point in the world's
-  solid is moved as LIGHT-10.7 moves a light; when it cannot be, the samples are left.
+- **LIGHT-17.5** **Withdrawn** 2026-12-05: it took a light counted by `1 + (c - 1) *
+  anglescale` and a bounce whole, with no surface lights and no sight of the point's leaf;
+  replaced by LIGHT-17.7.
+- **LIGHT-17.7** The light at a point is LIGHT-21.2's, for each of up to four styles, each
+  side of the cube kept apart and the light taken whole beside it: the lights that add light,
+  the surface lights, the lights that take it away, then the bounces. A model's hidden samples
+  (LIGHT-17.4) take the light taken whole of style 0 and each other style. A point in the
+  world's solid is moved as LIGHT-10.7 moves a light; when it cannot be, the samples are left.
 
 ## LIGHT-18 Writing lightmaps in the extended dialect
 
 **Source:** ericw-tools `light/write.cc`, `LightFace_ScaleAndClamp`, `Lightsurf_HasColor`,
 `CalculateLightmapStyles`, `FloodFillTransparent`, `IntegerDownsampleImage`,
-`WriteSingleLightmap`, `SaveLightmapSurfaces`; `light/light.cc`, `SetLitNeeded`.
+`LightmapNormalsToGLMVector`, `WriteSingleLightmap`, `SaveLightmapSurface`,
+`SaveLightmapSurfaces`, `WriteLitFile`, `WriteLuxFile`, `GetFileSpace`; `light/light.cc`, `SetLitNeeded`, `LightWorld`, `light_main`;
+`common/litfile.cc`, `HDR_PackE5BRG9`.
 
 ### Behaviour
 
@@ -835,17 +992,16 @@ The world's settings, each with its default; a second name is another key for th
   with `_lightcolorscale` under 1 is faded toward the grey of its brightest channel; is
   scaled by `_range`; and with `_gamma` `g` other than 1 each channel is
   `(c / 255) ^ (1 / g) * 255`.
-- **LIGHT-18.2** A face keeps the lightmaps of the styles a light reached that have a sample
-  whose mean channel is 1 or more, at most four, the brightest on average first; a face
-  with none is unlit (LIGHT-5.1).
+- **LIGHT-18.2** **Withdrawn** 2026-12-04: it held every face to four styles whatever
+  `-facestyles` says, and dropped dim lightmaps when HDR is written; replaced by LIGHT-18.13.
 - **LIGHT-18.3** A hidden sample takes the mean of the seen samples among the eight about
   it, row by row, a sample filled counting as seen at once, until none is hidden or all are.
 - **LIGHT-18.4** In the full mode a luxel is the mean of those of its four samples that were
   seen, or of all four when none was.
 - **LIGHT-18.5** A luxel whose brightest channel is over 255 is scaled down to it. Each
   channel is cut to a byte; the grey byte is the brightest channel (LIGHT-6.4).
-- **LIGHT-18.6** A `.lit` is written when any sample of any lightmap, kept or not, has two
-  channels more than 0.001 apart once scaled.
+- **LIGHT-18.6** **Withdrawn** 2026-12-04: a coloured map writes its `.lit` only when no
+  output is asked for; replaced by LIGHT-18.12.
 - **LIGHT-18.7** The BSP's BSPX lumps (BSP-24) are written back after its own lumps, in
   their order, but those that held an earlier lighting: `LMSTYLE16`, `LMSTYLE`, `LMOFFSET`
   and `DECOUPLED_LM` (`bspdata->bspx.entries.erase("LMSTYLE16"); ... erase("LMSTYLE"); ...
@@ -854,6 +1010,144 @@ The world's settings, each with its default; a second name is another key for th
   erase("LIGHTINGDIR"); ... erase("LIGHTING_E5BGR9");` in `light/write.cc`), and
   `FACENORMALS` (`// invalidate normals` `bspdata.bspx.entries.erase("FACENORMALS");`).
   Source: `light/light.cc`, `light/write.cc`.
+
+- **LIGHT-18.8** A face's lightmap is written in one of four ways (`SaveLightmapSurfaces`).
+  First `-lightmap_scale` takes the BSP's `LMSHIFT` lump out, or else `-lmshift` writes one
+  with its shift's low byte for every face. There are BSPX entries for the faces
+  (`faces_sup`) when the BSP has an `LMSHIFT`, `-lit2` is written or `-facestyles` is past 4;
+  an entry's scale is 1 shifted by its face's `LMSHIFT` byte, read as a signed `char`, as x86
+  shifts an `int`, by the low five bits (`nth_bit(reinterpret_cast<const char *>(...)[i])`),
+  or with no `LMSHIFT` the world's scale (LIGHT-12.9). A face is lit at the smaller of its
+  entry's scale and the world's (`CreateLightmapSurface`). With no entries a face is written
+  in the BSP's own face. With an entry at the world's scale it is written once, the BSP's
+  face sharing the entry's place; with `-novanilla` and another scale it is written only in
+  the entry, the BSP's face left with no place; otherwise it is written in the entry at its
+  own scale and again at 16 texels a luxel for the BSP's face, in a place of its own. Each
+  face's lightmaps take the next place from a four-byte boundary, in face order, and the run
+  stops (`exceeded max lightmap space`) when a place is past `int`'s range (`GetFileSpace`).
+  Each luxel written at a size reads the face's luxel at `(int)((s / (float)output) *
+  actual)` on each axis, worked in `float`, so even at the face's own size a luxel can read
+  the one before it: `(15 / 29.0f) * 29` is under 15 (`WriteSingleLightmap`). Source:
+  `light/light.cc`, `LightWorld`; `light/ltface.cc`, `CreateLightmapSurface`;
+  `light/write.cc`, `GetFileSpace`, `WriteSingleLightmap`, `SaveLightmapSurface`,
+  `SaveLightmapSurfaces`.
+- **LIGHT-18.9** With BSPX entries, `LMSTYLE16` is written when any entry's styles differ
+  from its face's first four or the most styles any entry has is past 4, as many styles a
+  face as that most, two bytes each, if any entry has a style of 255 or more; otherwise
+  `LMSTYLE` the same, a byte each, no style 255. `LMOFFSET` is written when any entry's place
+  differs from its face's, four bytes a face. When the most styles any entry has is
+  `-facestyles` or more, the light warns `WARNING: styles per face {} exceeds compiler-set
+  max styles {}; use `-facestyles` if you need more.` and writes `-facestyles` a face.
+  Source: `light/light.cc`, `LightWorld`.
+- **LIGHT-18.10** Where ericw-tools at this commit writes what no engine can read, we write
+  what its code sets out to, a deliberate divergence. An entry of a face with no lightmap
+  has no style and no place, where ericw-tools leaves it zeroed (`faces_sup.resize`), which
+  gives such a face style 0 at place 0 and counts 16 styles for it. A BSP face that shares
+  its entry's place takes the entry's new place, where ericw-tools reads the entry's place
+  before writing it (`f->lightofs = faces_sup[i].lightofs;` ahead of `SaveLightmapSurface`),
+  so every such face is at place 0. A face written at both scales is written at 16 texels a
+  luxel in the place kept for it (`vanilla_lightofs`), where ericw-tools writes it in the
+  entry's place and then writes the entry over it. Source: `light/light.cc`, `LightWorld`;
+  `light/write.cc`, `SaveLightmapSurfaces`.
+- **LIGHT-18.11** `-hdr` and `-bspxhdr` write each luxel as E5BGR9 before it is held to 255,
+  its colour over 128 (`HDR_ONE`): each channel held to 0 and to `511 / 512 * 2^16`, a NaN
+  made 0; the exponent `max(-16, floor(log2(most))) + 16`, one more when the brightest
+  channel rounds to 512, held to 0 to 31; each channel `floor(c / 2^(e - 24) + 0.5)` held to
+  0 to 511; packed as the exponent in the top five bits, then blue, green and red in nine
+  bits each, little-endian. Source: `common/litfile.cc`, `HDR_PackE5BRG9`; `light/write.cc`,
+  `WriteSingleLightmap`.
+- **LIGHT-18.12** What the light writes is what is asked: `-lit` a `.lit` of version 1 and
+  the colours; `-hdr` a `.lit` of version `0x10001` and the E5BGR9 samples, a `-lit` written
+  after it over it; `-bspxlit` an `RGBLIGHTING` lump of the colours; `-bspxhdr` a
+  `LIGHTING_E5BGR9` lump; `-novanilla` with `RGBLIGHTING` an empty lighting lump. When
+  nothing is asked and any sample of any lightmap, kept or not, has two channels more than
+  0.001 apart once scaled, the light writes a `.lit`, or with `-novanilla` `RGBLIGHTING`
+  (`SetLitNeeded`). `-lit2` leaves the BSP as it was, and when it is the one output asked for
+  (`write_litfile == lightfile_t::lit2`) writes its `.lit` alone; with another, that other
+  is written and the second `.lit` is not. The second `.lit` is `QLIT`,
+  version 2, the counts of faces and of samples, each face's entry (its place, four styles
+  of two bytes, its size in luxels of two bytes each, and the least shift of 1, at most 31,
+  that reaches its scale), then three bytes of colour and three of direction a sample. Where
+  ericw-tools writes the directions from an empty buffer when `-lux` is not given, and
+  counts the samples of the BSP's old lighting, we write zeros and count the new lighting's
+  samples, a deliberate divergence. Source: `light/write.cc`, `WriteLitFile`,
+  `SaveLightmapSurfaces`; `light/light.cc`, `SetLitNeeded`, `light_main`.
+- **LIGHT-18.13** A face keeps the lightmaps of the styles a light reached up to 255, with
+  or without BSPX entries (`lightmap.style > maxstyle || (facesup && lightmap.style >
+  INVALID_LIGHTSTYLE_OLD)`); unless HDR is written, only those with a sample whose mean
+  channel is 1 or more; the brightest on average first, the later of two as bright first;
+  at most `-facestyles`, held to 16 for a face written in its entry and 4 otherwise. A face
+  with none is unlit (LIGHT-5.1). A style past 255 is warned of once, `WARNING: a face has
+  exceeded max light style id ({}). Use -verbose to find which faces.`, and a face with more
+  styles than it keeps once, `WARNING: a face has exceeded max light styles ({}). Use
+  -verbose to find which faces.`; with BSPX entries each is an `INFO:` saying the BSPX lumps
+  hold them, the first naming 65535 for a face written in its entry. Source:
+  `light/write.cc`, `CalculateLightmapStyles`.
+- **LIGHT-18.14** `-lux` writes a `.lux` file, `QLIT` and version 1 then three bytes a
+  sample, `-bspxlux` (and `-bspxonly`) the same bytes as a `LIGHTINGDIR` lump, and `-lit2`
+  with `-lux` them as its directions; `-lit2` writes no `.lux`. Each sample's direction is the
+  sum, over the rays of point lights and suns that reach it, of the unit vector to the light
+  times the light's value: a point light's with its angle and before dirt
+  (`GetLightValueWithAngle`), a sun's after its angle and dirt. No other light gives a
+  direction. Each luxel's is the mean of its seen samples', or of all when none was seen,
+  neither filled nor blurred (`IntegerDownsampleImage`), read at the same place as its colour
+  (LIGHT-18.8). It is written along the face's axes: the texture's s axis made a unit, its t
+  axis made a unit and turned round, and the plane's normal; the three made a unit, or
+  `(0, 0, 1)` when all three are exactly 0; each component `c` the byte `int((c + 1) * 128)`,
+  255 when that is over 255, else its low byte. Source: `light/ltface.cc`,
+  `CreateLightmapSurface`, `LightFace_Entity`, `LightFace_Sky`; `light/write.cc`,
+  `LightmapNormalsToGLMVector`, `WriteSingleLightmap`, `WriteLuxFile`,
+  `SaveLightmapSurfaces`.
+- **LIGHT-18.15** `-litonly` (which asks for a `.lit`) lights the map and writes the `.lit`,
+  and with `-lux` the `.lux`, to fit the BSP's own lighting, and leaves the BSP as it was. A
+  BSP with no lighting stops it: `no light data, but litonly was specified`. The files are
+  the size of the BSP's lighting; each face whose `lightofs` is not -1 has, for each of its
+  styles up to the first 255, the lightmap of that style at its size written from its place
+  on, style after style, and nothing where the face has no lightmap of the style. Every
+  lightmap a face has may be written: none is dropped or warned of, as
+  `CalculateLightmapStyles` is not run. Source: `light/write.cc`,
+  `SaveLitOnlyLightmapSurface`, `SaveLightmapSurfaces`; `light/light.cc`,
+  `CreateLightmapSurfaces`, `light_main`.
+- **LIGHT-18.16** `-onlyents` sets the lights up (`SetupLights`), a switchable light given
+  its style and the lights' warnings given, and writes the BSP with its entities rewritten
+  and its faces, lighting and BSPX lumps as they were; no `.lit` or `.lux` is written, and a
+  `.lit` already beside the BSP is kept, where without it `light` deletes it first. `-lit2`
+  does not stop it writing the BSP. Source: `light/light.cc`, `light_main`.
+- **LIGHT-18.17** `-wrnormals` (and `-q2rtx` unless it is given) writes the `FACENORMALS`
+  lump after the lighting: each corner's normal, tangent and bitangent (LIGHT-13.4,
+  LIGHT-13.7), each snapped (`qv::Snap`: the first component within 0.000001 of 1 or -1 makes
+  the vector exactly that axis); the count of distinct vectors as four bytes, then each, in
+  order component by component with 0 and -0 the same, as three floats, the first of equal
+  vectors kept; then for each corner of each face in order the places of its three among
+  them, four bytes each. A face with fewer than three corners gives each corner nothing,
+  `(0, 0, 0)`. Any `FACENORMALS` the BSP had is taken out first. Source: `light/light.cc`,
+  `WriteNormals`, `light_main`; `include/common/qvec.hh`, `Snap`.
+- **LIGHT-18.18** `-world_units_per_luxel` lights every face over the world rather than its
+  texture: its luxels are the surface flag's `_world_units_per_luxel`, else the setting's,
+  world units square along the normal's tangent and bitangent
+  (`MakeTangentAndBitangentUnnormalized` of the normal snapped to its first axis of largest
+  magnitude, each over the units), from the floor of the least of each to the ceiling of the most, of any size. Each
+  lit face keeps at most four styles, as without BSPX entries, and its lightmaps take a place
+  of their own at that size; unless `-novanilla` the BSP's face first takes a place for its
+  lightmaps at 16 texels a luxel (taken even for a face with no style, of no size), and points
+  at it, each luxel the colour of the lightmap over the world read at the same point of the
+  world, scaled by the samples a luxel takes, cut toward 0 and mixed bilinearly with the next
+  sample each way, those past an edge the edge's, from the samples as they are, neither filled
+  nor blurred; its HDR before, and its `.lit` colours after, it is held to 255 by its
+  brightest channel; its grey bytes and its directions 0 (`FIXME: implement`). With
+  `-novanilla` the BSP's face has no place. `DECOUPLED_LM` is written, 40 bytes a face,
+  little-endian: the width and height in two bytes each, the place in four, then the world to
+  the lightmap's s and t as two rows of four floats. A face with no lightmap has 0, 0, place
+  -1 and a matrix of 0. The layout takes over from BSPX entries, whose faces are then left
+  unwritten (LIGHT-18.10). Where ericw-tools with BSPX entries leaves such a face's place 0,
+  and the BSP face's styles and place as the BSP had them, we write -1 and no style, a
+  deliberate divergence as in LIGHT-18.10. We work out where each luxel at 16 texels falls in
+  the lightmap over the world point by point, where ericw-tools multiplies the two matrices,
+  so the two can differ in the last bits of a float. Source: `light/light.cc`, `LightWorld`,
+  `CreateLightmapSurfaces`; `common/bsputils.cc`, `faceextents_t`; `include/common/qvec.hh`,
+  `MakeTangentAndBitangentUnnormalized`; `light/write.cc`,
+  `WriteSingleLightmap_FromDecoupled`, `SaveLightmapSurface`, `SaveLightmapSurfaces`;
+  `include/common/bspxfile.hh`, `bspx_decoupled_lm_perface`.
 
 ## LIGHT-19 Dirt
 
@@ -912,7 +1206,7 @@ The world's settings, each with its default; a second name is another key for th
   the cosine at the sample between its normal and the way back; nothing when either is under
   -0.01. A sample of a face lit from both sides takes the cosine at it as 1.
 - **LIGHT-20.5** A bounce light is passed over for a face when what it sees misses the face's
-  box (LIGHT-10.8), or when its whole light at the far side of the sphere around the face is
+  box (LIGHT-10.13), or when its whole light at the far side of the sphere around the face is
   at most 0.01 on every channel; and for a sample, when what it gives is. The rest reach the
   sample when nothing stops the ray from the light to it. Bounced light takes dirt
   (LIGHT-19.3) and counts toward the next bounce.
@@ -942,3 +1236,143 @@ The world's settings, each with its default; a second name is another key for th
   and the cosine at the samples, when they share a normal, no more than the light's height
   over their plane leaves, is at most 0.01 on every channel, by a hundredth to spare. No
   sample's light differs for it.
+- **LIGHT-20.9** `-emissivequality` places the points a radiosity surface light (LIGHT-16.4)
+  and a bounce give their light from. At `LOW` it is the one a unit above the middle. At
+  `MEDIUM` a surface light adds each corner of its face, those on a straight edge left out, a
+  unit out along the normal and a unit toward the middle, and a bounce each corner a unit out.
+  At `HIGH` each is the middle of a piece of the face, a unit out: the face is cut by the
+  plane along x, then y, then z at the first multiple of the subdivision past its box's least
+  corner plus 1, where that is under the multiple below its box's most corner less 1, the part
+  in front before the part behind, each part cut again; a corner within 0.1 of a cut goes to
+  both parts, and a corner made on the cut takes its distance exactly on that axis. The
+  subdivision is `_surflightsubdivision` for a surface light, `_bouncelightsubdivision` for a
+  bounce. A surface light's point other than its middle that is in the world's solid is moved
+  half a unit along an axis, back before forward, x first, to the first place out of it, or
+  dropped; a surface light with no point gives none. The brightness of each point is the whole
+  over the points placed, before any is dropped, for a surface light, and over its points for
+  a bounce. Each point's light reaches a sample, or the light grid's point (LIGHT-21.2), as
+  LIGHT-20.4 to LIGHT-20.8 say with the ray from that point; the whole is still culled from
+  the middle (LIGHT-20.5), and what it sees with `rays` is the box of what the middle and
+  each point sees. At `HIGH` the gate a point's light must pass is 0, not 0.01, and no
+  emitter is culled by its sphere. Source: `light/surflight.cc`, `MakeSurfaceLight`;
+  `light/bounce.cc`, `MakeBounceLight`, `MakeBounceLightsThread`; `light/entities.cc`,
+  `FixLightOnFace`; `include/common/polylib.hh`, `dice`, `clip`, `calc_sides`;
+  `light/ltface.cc`, `LightFace_SurfaceLight`, `LightPoint_SurfaceLight`,
+  `SurfaceLight_SphereCull`.
+
+## LIGHT-21 The light grid
+
+**Source:** ericw-tools `light/lightgrid.cc`, `LightGridBounds`, `MakeOctreeLump`,
+`LightGrid`, `FixPointAndCalcLightgrid`; `light/ltface.cc`, `CalcLightgridAtPoint`,
+`LightPoint_Entity`, `LightPoint_Sky`, `LightPoint_SurfaceLight`, `LightPoint_ScaleAndClamp`;
+`common/lightgrid.cc`, `get_octant`; `include/common/bspxfile.hh`, `lightgrid_header_t`,
+`bspx_lightgrid_samples_t`, `lightgrids_sampleset_t`; `common/prtfile.cc`,
+`WriteDebugPortals`.
+
+### Behaviour
+
+- **LIGHT-21.1** With `-lightgrid` light is taken at a grid of points over the world, after
+  the lightmaps are written. The grid's box is that of the entities whose `_lightgrid_hint`
+  is not 0 (`atoi`), their origins, when it has some size on every axis; else that of the
+  corners of the world model's faces. Its points start at the box's least corner,
+  `-lightgrid_dist` apart (32 on each axis by default), as many on each axis as the box's size
+  over the spacing rounded up, converted to `int` as x86 converts (`INT_MIN` for NaN or past
+  `int`'s range, so no points). A point's place counts x fastest, then y, then z.
+- **LIGHT-21.2** The light at a point: a point in the world's solid is moved out as a light
+  is (LIGHT-10.7), and one that cannot be is in solid and has no light. Otherwise each light
+  on the default channel that is not a local minimum light or `_nostaticlight`, those that
+  add light first, gives its light with nothing in the way and over the gate, to the side of
+  a cube, `+x`, `-x`, `+y`, `-y`, `+z` or `-z`, its direction lies most along, counted by
+  `1 * (1 - anglescale) + c * anglescale`, `c` that part of the direction, and to the light
+  taken whole uncounted; suns likewise. Between the two passes each surface light's faces
+  give their light as to a sample (LIGHT-16.4), but only from a face in a leaf the point's
+  leaf can see, when the BSP has visibility; after the second each bounce's do, so. Each
+  side and the whole is scaled as a sample is (LIGHT-18.1), with up to four styles each.
+- **LIGHT-21.3** `-lightgrid_format` `octree` writes the BSPX lump `LIGHTGRID_OCTREE`,
+  `lightgrids` writes `LIGHTGRIDS`, and a format of another number writes none. The lump is
+  little-endian: the spacing as three floats, the size as three ints, the first point as
+  three floats, the most styles of any point in a byte, the root as four bytes; the count of
+  nodes and each node's division, three ints, and its eight children, four bytes each; the
+  count of leaves and each leaf's first point and size, three ints each, and its samples, x
+  fastest, then y, then z. The octree is built from the whole grid: a block every point of
+  which is in solid is `FLAG_OCCLUDED` (`1 << 30`); one fewer than four points across on any
+  axis, at depth 5, or with fewer than eight points in solid is a leaf, `FLAG_LEAF` (`1 << 31`)
+  with its number; any other is a node divided at its first point plus half its size, its
+  child `i` past the division on x when bit 4 is set, on y for 2 and on z for 1, each child
+  made before the node, so the root is the last. A `LIGHTGRID_OCTREE` sample is 255 in solid,
+  else its count of styles, then each style's low byte and its light taken whole; a
+  `LIGHTGRIDS` sample adds after the style a byte with a bit for each side that is not black,
+  `+x` the lowest, and only those sides' light. `LIGHTGRIDS` puts each leaf's most styles
+  after its size, and the lump's size, four bytes, before it all. A channel is rounded half
+  away from 0, converted to `int` as x86 converts, and held to 0 to 255.
+- **LIGHT-21.4** With `-debug_lightgrid_octree` too the octree's leaves are written as
+  portals beside the BSP, `<map>.octree.prt`: `PRT1`, `0`, the count of faces, then for each
+  leaf the six faces of the box from its first point to its last in the world, `+x`, `-x`,
+  `+y`, `-y`, `+z` then `-z`, each its count of corners, `0 0 ` and each corner as
+  `(x y z) `. A face that the other planes cut away, as a box of no thickness's are, is
+  written with no corners; ericw-tools reads an empty `std::optional` there, undefined
+  behaviour, so this is a deliberate divergence.
+
+## LIGHT-22 Debug output
+
+**Source:** ericw-tools `light/light.cc`, `light_main`, `FindDebugFace`, `Face_NearestCentroid`,
+`FindDebugVert`, `Vertex_NearestPoint`, `ExportObj`, `ExportObjFace`, `SetupLights`;
+`light/ltface.cc`, `LightFace`, `LightFace_DirtDebug`, `LightFace_PhongDebug`,
+`LightFace_OccludedDebug`, `LightFace_DebugNeighbours`, `LightFace_DebugMottle`,
+`CalcPoints_Debug`, `PrintFaceInfo`; `light/surflight.cc`, `MakeSurfaceLights`;
+`light/entities.cc`, `WriteEntitiesToString`; `include/common/qvec.hh`, `mangle_from_vec`;
+`light/phong.cc`, `GetSurfaceVertexNormal`.
+
+### Behaviour
+
+- **LIGHT-22.1** One debug mode at most (LIGHT-9.12) takes the place of the light on every
+  face. In any of them no light, sun, local minimum light, surface light or bounce is cast, and
+  the minimum light is not added. `-dirtdebug` writes each sample's ambient dirt times 255 to
+  every channel; `-phongdebug` its normal, each channel made positive, times 255, with no dirt
+  worked out; `-debugoccluded` red for a sample in solid and green for the rest;
+  `-debugneighbours` red for a sample on `-debugface`'s face, green for every sample of a face
+  one of whose samples is on it, and black for the others; the last two then count every sample
+  as not in solid, so none is filled from beside it (LIGHT-18.3). `-debugmottle` writes, after
+  the samples' light, 20 (`LightFace_DebugMottle`'s `minlight`, "for preview purposes") plus
+  the mottle (LIGHT-17.6) to every channel. `-bouncedebug` and `-bouncelightsdebug` light
+  nothing and, with no light, bounce nothing. Each is then written as any sample is
+  (LIGHT-18.1), so at the default `-range` of 0.5 full red is 127.
+- **LIGHT-22.2** `-debugface x y z` takes the face, of every face in the BSP, the centroid of
+  whose corners is nearest the point, the first of equals, and notes
+  `FindDebugFace: dumping face <n> (texture '<name>' model <m>)`, `-1` for a face of no
+  model; with no face whose distance is a number `light` stops with
+  `FindDebugFace: f == NULL`. `-debugvert x y z` notes `FindDebugVert: dumping vert <n> at
+  <x y z>` for the first vertex nearest the point; with no vertex ericw-tools reads past the
+  vertex array, undefined behaviour, and this port notes nothing, a deliberate divergence.
+  `-debugneighbours` needs `-debugface` (LIGHT-9.12).
+- **LIGHT-22.3** For `-debugface`'s face, after the lightmaps are written, each of its
+  samples, row by row, is written as an entity: `classname` `light`, `origin` its point,
+  `mangle` the yaw, pitch and roll along its normal (`atan2(y, x)` and `-(acos(z) - pi/2)`
+  in degrees, 0), `face` the face it was put on or `-1`, `occluded` `true` or `false`, and
+  `s` and `t` its place, and `wrote face <n>'s sample points (<w>x<h>) to calcpoints.map` is
+  noted. ericw-tools writes `calcpoints.map` in the working directory; this port writes it
+  beside the BSP, a deliberate divergence, since a library has no working directory of its
+  own. Then the face is noted: `face <n>, texture <name>, <e> edges; vectors:`, its two
+  texture axes as `[ a b c d ]`, and a line for each corner, `    verts ` before the first and
+  eleven spaces before the rest, then its vertex `%3d`, ` (x, y, z) :: normal (x, y, z) ::
+  edge <e>`, each number `%3.3g`, the normal phong's.
+- **LIGHT-22.4** With `-surflight_dump` each light put over a surface light's face
+  (LIGHT-16.3), for the Quake games, is written to `<map>-surflights.map` beside the BSP as an
+  entity: its template's keys in their order but `_surface`, `origin` set to its point; each
+  as `{`, a `"key" "value"` line for each key, `}`. It is written while the lights are set
+  up, before `-onlyents` returns, so with that too; with no surface light no file is
+  written.
+- **LIGHT-22.5** With `-exportobj` the world model's faces are written, after the lighting,
+  to `<map>.obj` beside the BSP: for each face each corner's point as `v x y z` and its phong
+  normal as `vn x y z`, each number `%.9g`, then `f` and each corner, last first, as `i//i`,
+  counted from 1 over the whole file. `-lit2` returns before it is written, so nothing is.
+  With `-onlyents` the normals are never worked out and ericw-tools stops on
+  `light/phong.cc:277: Q_assert(s_builtPhongCaches) failed.` at the first corner; this port
+  returns that error when the world has a corner. `-phongdebug_obj` writes the same file
+  once the normals are worked out and returns, lighting nothing and leaving the BSP as it
+  was.
+- **LIGHT-22.6** The numbers these write as `{fmt}`'s `{}` are the shortest digits that read
+  back as the same `float`, with an exponent of a sign and at least two digits below 1e-4
+  or from 1e16, `nan` and `inf` by name; `{:3.3}` and `{:.9}` are C's `%3.3g` and `%.9g`:
+  that many significant digits, fixed for an exponent from -4 to under the precision, trailing
+  zeros taken off, right-aligned in the width.

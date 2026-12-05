@@ -36,7 +36,10 @@ fn check_index(files: &[&[u8]], index: &ModuleIndex) {
         assert!(inside(files, reference.location), "{reference:?}");
     }
     for d in index.diagnostics() {
-        let at = Location { file: d.file, span: d.diagnostic.span };
+        let at = Location {
+            file: d.file,
+            span: d.diagnostic.span,
+        };
         assert!(inside(files, at), "{d:?}");
     }
 }
@@ -46,7 +49,11 @@ fn db_of(files: &[&[u8]], dialect: Dialect, autoproto: bool) -> Db {
     db.set_dialect(dialect);
     db.set_autoproto(autoproto);
     for (index, text) in files.iter().enumerate() {
-        db.set_file(FileId::new(index), PathBuf::from(format!("f{index}.qc")), text.to_vec());
+        db.set_file(
+            FileId::new(index),
+            PathBuf::from(format!("f{index}.qc")),
+            text.to_vec(),
+        );
     }
     db
 }
@@ -55,14 +62,21 @@ fuzz_target!(|data: &[u8]| {
     let Some((&flags, rest)) = data.split_first() else {
         return;
     };
-    let dialect = if flags & 1 == 1 { Dialect::Fteqcc } else { Dialect::Vanilla };
+    let dialect = if flags & 1 == 1 {
+        Dialect::Fteqcc
+    } else {
+        Dialect::Vanilla
+    };
     let autoproto = flags & 2 == 2;
     let case_insensitive = flags & 4 == 4;
     let qcfuncs_off = flags & 8 == 8;
-    let args: Vec<&str> = [(case_insensitive, "-Fcaseinsens"), (qcfuncs_off, "-Fno-qcfuncs")]
-        .into_iter()
-        .filter_map(|(on, arg)| on.then_some(arg))
-        .collect();
+    let args: Vec<&str> = [
+        (case_insensitive, "-Fcaseinsens"),
+        (qcfuncs_off, "-Fno-qcfuncs"),
+    ]
+    .into_iter()
+    .filter_map(|(on, arg)| on.then_some(arg))
+    .collect();
     let files: Vec<&[u8]> = rest.splitn(3, |b| *b == 0).collect();
     let ids: Vec<FileId> = (0..files.len()).map(FileId::new).collect();
     let input = ModuleInput {
@@ -77,13 +91,22 @@ fuzz_target!(|data: &[u8]| {
     let analysis = db.analyze_module(&input);
     check_index(&files, &analysis.index);
     for d in &analysis.syntax {
-        let at = Location { file: d.file, span: d.diagnostic.span };
+        let at = Location {
+            file: d.file,
+            span: d.diagnostic.span,
+        };
         assert!(inside(&files, at), "{d:?}");
     }
 
     // The missing-builtin check reads the parses and the index resolved from them.
-    let parses: Vec<_> = files.iter().map(|text| qc_syntax::parse_with(text, dialect)).collect();
-    let lowered: Vec<_> = parses.iter().map(|parse| lower_file(parse, dialect)).collect();
+    let parses: Vec<_> = files
+        .iter()
+        .map(|text| qc_syntax::parse_with(text, dialect))
+        .collect();
+    let lowered: Vec<_> = parses
+        .iter()
+        .map(|parse| lower_file(parse, dialect))
+        .collect();
     // The struct update keeps the build when `ResolveOptions` gains a field.
     let options = ResolveOptions {
         dialect,
@@ -101,7 +124,10 @@ fuzz_target!(|data: &[u8]| {
     for engine in Engine::ALL {
         for kind in [ModuleKind::Ssqc, ModuleKind::Csqc, ModuleKind::Menuqc] {
             for d in engine.missing_builtins(kind, &parsed, &resolved, dialect) {
-                let at = Location { file: d.file, span: d.diagnostic.span };
+                let at = Location {
+                    file: d.file,
+                    span: d.diagnostic.span,
+                };
                 assert!(inside(&files, at), "{d:?}");
             }
         }
@@ -115,7 +141,11 @@ fuzz_target!(|data: &[u8]| {
         let mut text = files[(index + 1) % files.len()].to_vec();
         text.extend_from_slice(format!("\nfloat fuzz_edit_{index};\n").as_bytes());
         edited[index] = text.clone();
-        db.set_file(FileId::new(index), PathBuf::from(format!("f{index}.qc")), text);
+        db.set_file(
+            FileId::new(index),
+            PathBuf::from(format!("f{index}.qc")),
+            text,
+        );
         let views: Vec<&[u8]> = edited.iter().map(Vec::as_slice).collect();
         let mut fresh = db_of(&views, dialect, autoproto);
         assert_eq!(db.module_index(&ids), fresh.module_index(&ids));

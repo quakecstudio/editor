@@ -220,6 +220,13 @@ fn vectoangles_values() {
     ));
 }
 
+// spec BUILTIN-6.5: the root is rounded to f32 before `atan2`; unrounded, this pitch is 9
+#[test]
+fn vectoangles_rounds_the_root_to_a_float() {
+    let [pitch, _, _] = math::vectoangles([255.813_95, 495.939_67, 88.383_194]);
+    assert_eq!(pitch.to_bits(), 8.0_f32.to_bits());
+}
+
 // spec BUILTIN-6.1: makevectors of zero angles gives forward '1 0 -0'.
 #[test]
 fn makevectors_zero_angles() {
@@ -840,6 +847,34 @@ mod mock_engine {
         assert_eq!(first, second);
         assert_eq!(first, -1);
         assert_eq!(strings.text(first), Some(b"2".as_slice()));
+    }
+
+    // spec QW-4.2: `PR_SetString` finds a buffer's entry again, but misses the newest, which
+    // takes a second entry
+    // spec QW-4.3: `num_prstr` counts the entries given
+    #[test]
+    fn pr_set_string_misses_the_newest_entry() {
+        use crate::mock::{SetString, StaticBuffer};
+        let mut strings = EngineStrings::default();
+        assert_eq!(strings.num_prstr(), 0);
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 1);
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 2, "the newest is missed");
+        strings.pr_set_string(SetString::MapName);
+        assert_eq!(strings.num_prstr(), 2, "the first entry is found");
+        strings.pr_set_string(SetString::Static(StaticBuffer::Empty));
+        strings.pr_set_string(SetString::WorldModel);
+        strings.pr_set_string(SetString::Static(StaticBuffer::Empty));
+        assert_eq!(strings.num_prstr(), 4, "found while not the newest");
+        let _ = strings.set_temp(b"1".to_vec());
+        let _ = strings.set_temp(b"2".to_vec());
+        let _ = strings.set_temp(b"3".to_vec());
+        assert_eq!(
+            strings.num_prstr(),
+            6,
+            "ftos sets the temp buffer each call"
+        );
     }
 
     // spec DIFF-3.9: the temp buffer's change is reported once with its current text when it is

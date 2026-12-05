@@ -33,6 +33,7 @@ use qs_bsp::{
 use qs_map::qbsp::{QbspError, QbspWarning};
 
 pub use compile::{Compiled, Compiler, Load};
+pub use extended::prt::DebugPortals;
 pub use light_flags::{LeafKind, SurfaceFlags};
 
 use crate::math::Vec3;

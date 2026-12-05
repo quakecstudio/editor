@@ -123,16 +123,41 @@ impl core::error::Error for SpawnError {}
 /// signed `char` is at most a space, so a byte 0x80 or above is whitespace too) and `//`
 /// comments, read a quoted string up to the next `"` or the end, read a single-character
 /// token for one of `{ } ) ( ' :`, or read a word up to the next byte at most a space or a
-/// single-character delimiter.
+/// single-character delimiter; QuakeWorld's has no single-character tokens (QW-15.12).
 #[derive(Clone, Debug)]
 pub struct Parser<'a> {
     data: &'a [u8],
     pos: usize,
+    rules: ParseRules,
 }
 
-/// The single-character tokens of id's `COM_Parse`: `{ } ) ( ' :`.
-fn is_single(byte: u8) -> bool {
-    matches!(byte, b'{' | b'}' | b')' | b'(' | b'\'' | b':')
+/// Which `COM_Parse` reads the text: Quake's or QuakeWorld's (EDICT-8.8, QW-15.12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParseRules {
+    /// `WinQuake/common.c`'s, with the single-character tokens `{ } ) ( ' :`.
+    #[default]
+    Quake,
+    /// `QW/client/common.c`'s, which reads a word up to white space alone.
+    QuakeWorld,
+}
+
+impl ParseRules {
+    /// The rules of `game`'s engine.
+    #[must_use]
+    pub const fn of(game: qc_progs::Game) -> Self {
+        match game {
+            qc_progs::Game::QuakeWorld => Self::QuakeWorld,
+            qc_progs::Game::Quake => Self::Quake,
+        }
+    }
+
+    /// Whether `byte` is a token of its own: Quake's `{ } ) ( ' :`, and none of QuakeWorld's.
+    const fn is_single(self, byte: u8) -> bool {
+        match self {
+            Self::Quake => matches!(byte, b'{' | b'}' | b')' | b'(' | b'\'' | b':'),
+            Self::QuakeWorld => false,
+        }
+    }
 }
 
 /// C's `*data <= ' '` for a signed `char data`: a byte is whitespace when, read as a signed
@@ -149,10 +174,15 @@ fn above_space(byte: u8) -> bool {
 }
 
 impl<'a> Parser<'a> {
-    /// A parser over `data`, the entity lump as `ED_LoadFromFile` receives it (EDICT-8.1).
+    /// A parser over `data` under `rules`, such as the entity lump as `ED_LoadFromFile`
+    /// receives it (EDICT-8.1).
     #[must_use]
-    pub const fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
+    pub const fn new(data: &'a [u8], rules: ParseRules) -> Self {
+        Self {
+            data,
+            pos: 0,
+            rules,
+        }
     }
 
     /// How far into the data the cursor is.
@@ -221,7 +251,7 @@ impl<'a> Parser<'a> {
         }
 
         // parse single characters
-        if is_single(c) {
+        if self.rules.is_single(c) {
             self.bump();
             return Token::Word(vec![c]);
         }
@@ -232,7 +262,7 @@ impl<'a> Parser<'a> {
             token.push(byte);
             self.bump();
             match self.peek() {
-                Some(next) if is_single(next) => break,
+                Some(next) if self.rules.is_single(next) => break,
                 Some(next) if above_space(next) => {}
                 _ => break,
             }
@@ -639,6 +669,14 @@ pub enum Inhibit {
 }
 
 impl Inhibit {
+    /// The `COM_Parse` the game's `ED_LoadFromFile` reads the lump with (QW-15.12).
+    const fn parse_rules(self) -> ParseRules {
+        match self {
+            Self::Quake { .. } => ParseRules::Quake,
+            Self::QuakeWorld => ParseRules::QuakeWorld,
+        }
+    }
+
     /// Whether an entity with `spawnflags`, truncated to an integer for the test, is freed
     /// (EDICT-8.4, QW-7.2).
     #[must_use]
@@ -684,7 +722,7 @@ pub fn load_from_file<H: SpawnHost>(
     data: &[u8],
     inhibit: Inhibit,
 ) -> Result<Vec<LoadedEntity>, LoadError> {
-    let mut parser = Parser::new(data);
+    let mut parser = Parser::new(data, inhibit.parse_rules());
     let mut place = EdictPlace::World;
     let mut spawned = Vec::new();
     loop {

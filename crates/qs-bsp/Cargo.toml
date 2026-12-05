@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 qs-bytes = { workspace = true }
 qs-wad = { workspace = true }
+# QuakeSpasm's loading warnings (BSP-20.4).
+tracing = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

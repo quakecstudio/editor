@@ -10,7 +10,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use qs_sound::{MusicStream, Output, Read};
+use qs_client::Event;
+use qs_sound::{MusicStream, Output, Random, Read};
 
 use super::{Audio, CdImage, Device, Queue, TrackFile, seconds_of_samples};
 
@@ -164,4 +165,55 @@ fn a_track_with_no_cd_plays_its_ogg_file() {
     assert!(audio.music.playing(), "(byte)cl.cdtrack: 258 is track 2");
     audio.play_track(3);
     assert!(!audio.music.playing());
+}
+
+/// `rand ()` always 0.
+struct NoRand;
+
+impl Random for NoRand {
+    fn rand(&mut self) -> i32 {
+        0
+    }
+}
+
+/// A RIFF WAVE file of 8-bit mono PCM at 11025 Hz, 100 samples.
+fn short_wav() -> Vec<u8> {
+    let mut fmt = Vec::new();
+    fmt.extend_from_slice(&1_i16.to_le_bytes());
+    fmt.extend_from_slice(&1_i16.to_le_bytes());
+    fmt.extend_from_slice(&11025_i32.to_le_bytes());
+    fmt.extend_from_slice(&11025_i32.to_le_bytes());
+    fmt.extend_from_slice(&1_i16.to_le_bytes());
+    fmt.extend_from_slice(&8_i16.to_le_bytes());
+    let mut body = b"WAVE".to_vec();
+    for (id, data) in [(*b"fmt ", fmt), (*b"data", vec![200; 100])] {
+        body.extend_from_slice(&id);
+        body.extend_from_slice(&i32::try_from(data.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(&data);
+    }
+    let mut file = b"RIFF".to_vec();
+    file.extend_from_slice(&i32::try_from(body.len()).unwrap().to_le_bytes());
+    file.extend_from_slice(&body);
+    file
+}
+
+// spec CLIENT-1.10: the client's disconnect stops every sound, `S_StopAllSounds (true);`
+#[test]
+fn a_disconnect_stops_every_sound() {
+    let mut audio = Audio::open(
+        Box::new(|_: &str| Some(short_wav())),
+        Device::None,
+        None,
+        Box::new(|_: &str| None),
+    );
+    let new_map = Event::NewMap {
+        level: Vec::new(),
+        models: Vec::new(),
+        sounds: vec!["blip.wav".to_owned()],
+    };
+    audio.handle(&[new_map, Event::LocalSound(1)], &mut NoRand);
+    let playing = |audio: &Audio| audio.mixer.channels().iter().any(|c| c.sfx.is_some());
+    assert!(playing(&audio));
+    audio.handle(&[Event::StopAllSounds], &mut NoRand);
+    assert!(!playing(&audio));
 }

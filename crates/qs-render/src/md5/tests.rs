@@ -216,7 +216,7 @@ fn frames_blend_by_the_fraction() {
     assert_eq!(vertices[2].position, [7.5, 0.0, 5.0]);
 }
 
-// spec REND-12.5: the light falls along QuakeSpasm's `shadevector`, the yaw in 16 steps,
+// spec REND-12.6: the light falls along QuakeSpasm's `shadevector`, the yaw in 16 steps,
 // and a vertex's shade is `1 + dot`, or `1 + dot * 13/44` facing away, times shadelight
 #[test]
 fn vertices_are_shaded_by_their_normals() {
@@ -240,12 +240,16 @@ fn vertices_are_shaded_by_their_normals() {
     // shadelight, capped at 192 - 100 over 200 (REND-4.7).
     let model = model(&Md5Spec::default());
     let (lit, _) = draw(&model, &entity(0));
-    assert!((lit[0].shade - 0.46).abs() < 1e-4, "{}", lit[0].shade);
+    assert!((lit[0].shade[0] - 0.46).abs() < 1e-4, "{:?}", lit[0].shade);
     let (away, _) = draw(
         &model,
         &AliasEntity::new([0.0; 3], [0.0, 180.0, 0.0], 0, 0, 100.0),
     );
-    assert!((away[0].shade - 0.92).abs() < 1e-4, "{}", away[0].shade);
+    assert!(
+        (away[0].shade[0] - 0.92).abs() < 1e-4,
+        "{:?}",
+        away[0].shade
+    );
 }
 
 // spec REND-12.4: skin `n` frame `f` is `progs/<shader>_<nn>_<ff>`, frames until one is

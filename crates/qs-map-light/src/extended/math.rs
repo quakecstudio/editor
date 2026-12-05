@@ -146,6 +146,11 @@ impl Aabb {
         }
     }
 
+    /// `unionWith`: the box holding both.
+    pub(crate) fn joined(self, other: Self) -> Self {
+        self.with(other.mins).with(other.maxs)
+    }
+
     /// The box moved by `offset`.
     pub(crate) fn moved(self, offset: Vec3) -> Self {
         Self {

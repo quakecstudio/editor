@@ -4,7 +4,7 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: qbsp/prtfile.cc, WritePortals_r, WritePTR2ClusterMapping_r, NumberLeafs_r, WritePortalfile, WritePortalFile
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/prtfile.cc, WritePortal, WritePTR2ClusterMapping, WritePortalfile
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/prtfile.cc, WritePortal, WritePTR2ClusterMapping, WritePortalfile, WriteDebugPortal, WriteDebugPortals
 
 //! The portal file vis reads, ericw-tools' `WritePortalFile` (QBSP-15.52): the vis portals of
 //! the pruned tree, numbered by leaf as `PRT1`, or by cluster as `PRT2` when the map has detail.
@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use super::portals::{HeadPortals, PortalType, Portalizer};
 use super::tree::{NodeId, Separator, Tree};
 use super::vec::{NORMAL_EPSILON, dot};
+use super::winding::Winding;
 
 /// `ANGLEEPSILON`: a portal's polygon facing away from its plane by more than this is read
 /// reversed.
@@ -40,6 +41,36 @@ pub(crate) fn fmt_number(value: f64) -> String {
         return text;
     }
     format!("{value}")
+}
+
+/// The polygons of a debug portal file (`WriteDebugPortals`, LIGHT-21.4): `PRT1`, no
+/// leaves, the count of polygons, then a line for each, its point count, leaves 0 and 0, and
+/// each point in brackets, every number as `{fmt}` writes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DebugPortals {
+    windings: Vec<Winding>,
+}
+
+impl DebugPortals {
+    /// The six faces of the box from `mins` to `maxs` added (`aabb_windings`).
+    pub fn add_box(&mut self, mins: [f64; 3], maxs: [f64; 3]) {
+        self.windings.extend(Winding::box_faces(mins, maxs));
+    }
+
+    /// The file's text.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut out = format!("PRT1\n0\n{}\n", self.windings.len());
+        for winding in &self.windings {
+            _ = write!(out, "{} 0 0 ", winding.len());
+            for point in winding.points() {
+                let [x, y, z] = point.map(fmt_number);
+                _ = write!(out, "({x} {y} {z}) ");
+            }
+            out.push('\n');
+        }
+        out
+    }
 }
 
 /// Which portal file is written: by leaf, or by cluster when a detail separator made one.

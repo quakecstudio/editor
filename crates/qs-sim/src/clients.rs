@@ -18,7 +18,7 @@ use qc_types::Slot;
 use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 
-pub(crate) use self::connection::{Connection, Link, NO_PING, Phase};
+pub(crate) use self::connection::{Connection, Driver, Link, NO_PING, Phase};
 use crate::builtins::{PARM0, SimCall};
 use crate::client::UserCmd;
 use crate::host_commands::COLOR_MASK;
@@ -197,6 +197,9 @@ pub(crate) struct ClientSlot {
     /// The text `stuffcmd` sent a bot the host drives since the last frame, which runs in the
     /// bot's own console as a client runs its `svc_stufftext` (BOT-1.8).
     pub(crate) stuffed: Vec<u8>,
+    /// `cls.challenge` of the world's own client for the slot, from the server's last
+    /// `S2C_CHALLENGE` to it; `None` before one (QW-21.17).
+    pub(crate) challenge: Option<i32>,
 }
 
 /// Whether a client is in a slot, and what the game's server keeps of it there.
@@ -219,7 +222,7 @@ pub(crate) struct QuakeFlags {
 /// Whether a QuakeWorld client plays or watches, `client_t`'s `spectator`, fixed when it
 /// connects (QW-9.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     /// A player.
     #[default]
     Player,
@@ -253,6 +256,12 @@ pub(crate) struct QuakeWorldClient {
     pub(crate) spec_track: Option<ClientId>,
     /// `download`, `downloadsize` and `downloadcount`: the file being sent to it (QW-13.12).
     pub(crate) download: Option<Download>,
+    /// `uploadfn`, the file the operator's `snap` asked it to upload, `None` for none
+    /// (QW-18.2).
+    pub(crate) uploadfn: Option<String>,
+    /// `upload`, the file being written from its upload, by its path, `None` before the first
+    /// chunk (QW-18.3).
+    pub(crate) upload: Option<String>,
     /// `lockedtill`, `whensaid` and `whensaidhead`, its chat's flood check (QW-13.11).
     pub(crate) flood: Flood,
     /// `userid`, the server's count of connects when it connected (QW-13.5).
@@ -300,6 +309,8 @@ impl Default for QuakeWorldClient {
             lastcmd: MoveCmd::default(),
             spec_track: None,
             download: None,
+            uploadfn: None,
+            upload: None,
             flood: Flood::default(),
             userid: 0,
             connection_started: 0.0,
@@ -328,6 +339,7 @@ impl Default for ClientSlot {
             num_pings: 0,
             last_time: 0.0,
             stuffed: Vec::new(),
+            challenge: None,
         }
     }
 }
@@ -475,6 +487,23 @@ impl Clients {
     pub(crate) fn new(max: MaxPlayers, game: Game) -> Self {
         Self {
             slots: vec![ClientSlot::of(game); max.get()],
+        }
+    }
+
+    /// Every slot as it stands, which `svs` keeps over a level change (QW-22.4).
+    pub(crate) fn kept(&self) -> Vec<ClientSlot> {
+        self.slots.clone()
+    }
+
+    /// The slots the last level kept, in place of these (QW-22.4): `SV_SpawnServer` gives each
+    /// its edict again, the one of its number, and `old_frags = 0`; the rest goes on. A slot
+    /// past this server's last is not kept.
+    pub(crate) fn keep(&mut self, kept: Vec<ClientSlot>) {
+        for (slot, kept) in self.slots.iter_mut().zip(kept) {
+            *slot = ClientSlot {
+                old_frags: 0,
+                ..kept
+            };
         }
     }
 

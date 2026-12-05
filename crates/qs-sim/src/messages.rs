@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2010-2014 QuakeSpasm developers
 // Copyright (C) 2026 QuakeC Studio contributors
@@ -10,7 +11,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/sv_user.c, SV_SetIdealPitch
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_cmds.c, PF_bprint, PF_sprint, PF_centerprint, PF_stuffcmd, PF_sound, PF_ambientsound, PF_particle, PF_lightstyle, PF_makestatic, PF_WriteByte, PF_WriteChar, PF_WriteShort, PF_WriteLong, PF_WriteCoord, PF_WriteAngle, PF_WriteString, PF_WriteEntity
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/pr_cmds.c, PF_localsound
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_LocalSound
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_LocalSound, SV_WriteEntitiesToClient
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/pr_edict.c, NUM_FOR_EDICT
 
 //! The messages the server sends its client (`docs/spec/engine/net.md`, NET-1 to NET-5):
@@ -532,6 +533,30 @@ pub(crate) struct ServerMessages {
     /// `oldthinktime`, `oldframe` and `sendinterval` (NET-6.9).
     thinks: Vec<ThinkMark>,
     send_intervals: Vec<ThinkInterval>,
+    /// What this frame gave QuakeSpasm's developer statistics (VIEW-7.11).
+    pub(crate) counts: ServerCounts,
+}
+
+/// What one server frame gives QuakeSpasm's developer statistics, `dev_stats` (VIEW-7.11).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerCounts {
+    /// The edicts not free once the physics ran, `Host_ServerFrame`'s `active`; `None` when no
+    /// server frame ran.
+    pub edicts: Option<i32>,
+    /// `sv.max_edicts`.
+    pub max_edicts: i32,
+    /// Each datagram `SV_SendClientDatagram` wrote, in the order sent.
+    pub packets: Vec<PacketSize>,
+}
+
+/// A datagram's size once `SV_WriteEntitiesToClient` wrote its entities, `msg->cursize`, and
+/// its largest size, `msg->maxsize` (VIEW-7.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PacketSize {
+    /// `msg->cursize`.
+    pub size: i32,
+    /// `msg->maxsize`.
+    pub max: i32,
 }
 
 impl ServerMessages {
@@ -550,6 +575,7 @@ impl ServerMessages {
             alphas: Vec::new(),
             thinks: Vec::new(),
             send_intervals: Vec::new(),
+            counts: ServerCounts::default(),
         }
     }
 
@@ -1548,6 +1574,12 @@ impl SimCall<'_, '_, '_> {
         msg.write_float(double_to_float(self.clock()));
         self.write_clientdata(client, &mut msg)?;
         self.write_entities(client, &mut msg);
+        // VIEW-7.11: QuakeSpasm's `stats:` label, where the entities end.
+        let size = PacketSize {
+            size: i32::try_from(msg.len()).unwrap_or(i32::MAX),
+            max: i32::try_from(msg.max()).unwrap_or(i32::MAX),
+        };
+        self.sim.messages.counts.packets.push(size);
         let datagram = &self.sim.messages.datagram;
         if msg.len().saturating_add(datagram.len()) < msg.max() {
             msg.write_bytes(datagram.bytes());
@@ -2088,7 +2120,7 @@ pub struct ClientMessages {
 }
 
 mod quakeworld;
-pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect};
+pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 
 #[cfg(test)]
 mod tests;

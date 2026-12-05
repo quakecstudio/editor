@@ -249,6 +249,11 @@ impl Audio {
         }
     }
 
+    /// `S_StopAllSounds`, as `SCR_BeginLoadingPlaque` calls it (VIEW-7.7).
+    pub(crate) fn stop_all(&mut self) {
+        self.mixer.stop_all();
+    }
+
     /// Starts and stops what the client's `events` ask for (CLIENT-4, SND-2, SND-4.1).
     pub(crate) fn handle(&mut self, events: &[Event], rand: &mut dyn Random) {
         for event in events {
@@ -260,6 +265,8 @@ impl Audio {
                         .map(|name| self.table.precache(name).ok())
                         .collect();
                 }
+                // `S_StopAllSounds (true);` (CLIENT-1.10, QW-21.13, QW-22.6).
+                Event::StopAllSounds => self.mixer.stop_all(),
                 Event::Sound(start) => self.start(start, rand),
                 Event::StopSound { entity, channel } => self.mixer.stop_sound(*entity, *channel),
                 // `BGM_PlayCDtrack ((byte)cl.cdtrack, true)` (RRE-3.5).

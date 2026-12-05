@@ -307,7 +307,7 @@ fn point_entities_show_their_models_skinned() {
             .frame
             .vertices
             .iter()
-            .all(|v| v.shade > 0.5 && v.shade <= 1.0),
+            .all(|v| v.shade.iter().all(|&c| c > 0.5 && c <= 1.0)),
         "lit as the faces are, not as dimly as the game's caps"
     );
     let positions: Vec<[f32; 3]> = posed.frame.vertices.iter().map(|v| v.position).collect();

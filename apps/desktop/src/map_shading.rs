@@ -395,7 +395,7 @@ impl Scene {
                 AliasEntity::new(shape.origin, [0.0, shape.yaw.get(), 0.0], 0, 0, MODEL_LIGHT);
             let image = model.draw(&entity, 0.0, &mut posed.frame.vertices);
             for vertex in posed.frame.vertices.iter_mut().skip(start) {
-                vertex.shade = (vertex.shade * MODEL_SHADE_GAIN).min(1.0);
+                vertex.shade = vertex.shade.map(|c| (c * MODEL_SHADE_GAIN).min(1.0));
             }
             let (Ok(first_vertex), Ok(count)) = (
                 u32::try_from(start),
@@ -530,10 +530,10 @@ fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
     let mut builder = MeshBuilder::new(&palette, Look::QuakeSpasm);
     let extras = Extras {
         lit: lit.as_ref(),
-        ..Extras::default()
+        files: None,
     };
     builder
-        .add_with(&bsp, &extras, &placements)
+        .add_with(&bsp, extras, &placements)
         .map_err(|e| e.to_string())?;
     Ok(builder.finish())
 }

@@ -16,13 +16,12 @@ use qc_vm::RunError;
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
 
 use crate::builtins::{FL_ONGROUND, SimCall};
-use crate::client::{UserCmd, angle_vectors};
+use crate::client::UserCmd;
 use crate::clients::{ClientId, ClientSlot, Role};
 use crate::collision::{CollisionError, Host, Solid};
 use crate::pmove::{
     Life, MAX_PHYSENTS, MoveCmd, MoveVars, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,
 };
-use crate::settings::Setting;
 
 use super::move_message::ClientMove;
 
@@ -423,23 +422,6 @@ impl SimCall<'_, '_, '_> {
             self.run_newmis(0.0)?;
         }
         Ok(())
-    }
-
-    /// QuakeWorld's server's `V_CalcRoll` (QW-11.2): the lean of a sideways speed, up to
-    /// `cl_rollangle` at `cl_rollspeed`, toward the side moved.
-    fn calc_roll(&self, angles: [f32; 3], velocity: [f32; 3]) -> f32 {
-        let (_, right, _) = angle_vectors(angles);
-        let side = velocity[0] * right[0] + velocity[1] * right[1] + velocity[2] * right[2];
-        let sign = if side < 0.0 { -1.0 } else { 1.0 };
-        let side = side.abs();
-        let value = self.setting(Setting::RollAngle);
-        let speed = self.setting(Setting::RollSpeed);
-        let lean = if side < speed {
-            side * value / speed
-        } else {
-            value
-        };
-        lean * sign
     }
 }
 

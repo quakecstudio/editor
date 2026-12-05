@@ -602,7 +602,7 @@ impl MapBudget {
     fn bsp_lumps(bsp: &Bsp<'_>) -> (LumpCounts, Written) {
         let format = match bsp.version {
             BspVersion::Bsp2Psb | BspVersion::Bsp2 => Written::Bsp2 { lump: None },
-            BspVersion::Bsp29 | BspVersion::Valve => Written::Bsp29,
+            BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => Written::Bsp29,
         };
         (bsp.counts().into(), format)
     }

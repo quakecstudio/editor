@@ -8,21 +8,30 @@ use std::rc::Rc;
 
 use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
-use qs_bsp::{Bsp, BspLoader, Lit};
+use qs_bsp::wads::{wad_files, wad_key};
+use qs_bsp::{
+    Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId, VisFile, VisMiss,
+    ent_file_names, mod_load_lighting,
+};
 use qs_bytes::crc::crc_block;
-use qs_client::{Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, Random};
+use qs_client::{
+    Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
+};
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
 use qs_render::{
     Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, Palette, Pics, Placement, Play, Surface,
+    TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
+use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
+use qs_sim::{ClientId, HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
+use qs_wad::MapWad;
 
 use crate::AXES;
 use crate::Error;
@@ -32,6 +41,7 @@ use crate::demos::{Connection, Demos, Level};
 use crate::game::{Game, HeldSpawn, HostAction, NextLevel, Reporting};
 use crate::keys::{STARTUP, config_path, host_files};
 use crate::map_bsp::MapBsp;
+use crate::rsshot::DiskFiles;
 use crate::seats::Loopback;
 use crate::settings::HostSettings;
 
@@ -67,12 +77,15 @@ const NOLERP: [&str; 9] = [
 ];
 /// The 2D pictures the HUD and the console read from files rather than `gfx.wad` (HUD-2,
 /// CON-3.2).
-const LMPS: [&str; 40] = [
+const LMPS: [&str; 42] = [
     "gfx/ranking.lmp",
     "gfx/complete.lmp",
     "gfx/inter.lmp",
     "gfx/finale.lmp",
     "gfx/conback.lmp",
+    // `SCR_DrawPause`'s and `SCR_DrawLoading`'s (VIEW-7.6, VIEW-7.7).
+    "gfx/pause.lmp",
+    "gfx/loading.lmp",
     // The menus' (MENU).
     "gfx/qplaque.lmp",
     "gfx/ttl_main.lmp",
@@ -111,6 +124,16 @@ const LMPS: [&str; 40] = [
     "gfx/mp_menu.lmp",
 ];
 
+/// Whose client plays a level: a new one, connected as the level loaded, or the last level's,
+/// which a QuakeWorld server kept connected and which signs on again itself (QW-22.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClientLink {
+    /// The level's own client, connected as it loaded.
+    Connected,
+    /// The last level's clients, the first player's and each seat's, go on.
+    Kept,
+}
+
 /// A map read from an install: its name, its mesh, its play assets and where its player
 /// starts.
 pub(crate) struct Loaded {
@@ -127,10 +150,26 @@ pub(crate) struct Loaded {
     /// What the map's first client frame printed for the console: the server's version line,
     /// the divider and the level's name (CLIENT-1.7).
     pub(crate) printed: Vec<Vec<u8>>,
+    /// Whether `client` is the level's own or the last level's, kept (QW-22.4).
+    pub(crate) client_link: ClientLink,
     /// The demos of a host that starts on this map: their recorder holds the messages of
     /// its connection, so `record` can start after it (CLIENT-10.2). A host that came here
     /// from another level keeps the demos it had.
     pub(crate) demos: Demos,
+}
+
+impl Loaded {
+    /// QW-22.4: a level that kept the clients is played by the host's client, `client`, which
+    /// goes on sending the new map's `checksum2`; the client made for the level takes its
+    /// place there, to be dropped with the level it leaves.
+    fn keep_client(&mut self, client: &mut Client) {
+        if self.client_link == ClientLink::Kept {
+            core::mem::swap(&mut self.client, client);
+            if let Some(check) = client.quake_world_state().map(QuakeWorld::map_check) {
+                self.client.set_map_check(check);
+            }
+        }
+    }
 }
 
 /// A file of the install by name, `None` when it is not on the search path.
@@ -141,6 +180,10 @@ type Ranker = Box<dyn Fn(&str) -> Option<usize>>;
 /// The models the client asks about, read from the install.
 pub(crate) struct Describer {
     read: Reader,
+    /// The search-path element each file is found in (REND-12.1).
+    rank: Ranker,
+    /// The path id of each search-path element's game directory (BSP-18.4).
+    path_ids: Vec<PathId>,
 }
 
 impl Describer {
@@ -148,6 +191,293 @@ impl Describer {
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         (self.read)(name)
     }
+
+    /// The bytes of each WAD `Mod_LoadWadFiles` opens for the world whose entity text is
+    /// `entities`, while `external_textures` is set (WAD3-4.1): the files `W_LoadWadList` opens
+    /// for its `wad` key (WAD3-4.2), in the key's order, each name's file, else the same under
+    /// `gfx/`; a name with neither is left out.
+    fn world_wads(&self, entities: &[u8], external_textures: Option<f32>) -> Vec<Vec<u8>> {
+        if external_textures.is_none_or(|value| value == 0.0) {
+            return Vec::new();
+        }
+        let Some(value) = wad_key(entities) else {
+            return Vec::new();
+        };
+        wad_files(&value)
+            .iter()
+            .filter_map(|names| {
+                names
+                    .iter()
+                    .find_map(|name| self.read(&String::from_utf8_lossy(name)))
+            })
+            .collect()
+    }
+
+    /// The path id of the game directory whose search-path element the file `name` is found
+    /// in, `None` when it is not on the search path (BSP-18.4).
+    fn path_id(&self, name: &str) -> Option<PathId> {
+        (self.rank)(name).and_then(|element| self.path_ids.get(element).copied())
+    }
+
+    /// The `.ent` file's text QuakeSpasm's `Mod_LoadEntities` takes for the BSP `bsp_name`
+    /// whose entity lump is `lump`: the first of `<map>@<crc>.ent` and `<map>.ent` found, and
+    /// none when that one is from a game directory of lower priority than the BSP's, for the
+    /// second is then not tried (BSP-19.1, BSP-19.2); with the lines it prints on the way
+    /// (BSP-19.4).
+    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> EntFile {
+        let mut printed = Vec::new();
+        let mut found = None;
+        for name in ent_file_names(bsp_name, lump) {
+            printed.push((ConsolePrint::Verbose, format!("trying to load {name}")));
+            if let Some(text) = self.read(&name) {
+                found = Some((name, text));
+                break;
+            }
+        }
+        let text = found.and_then(|(name, text)| {
+            let found = self.path_id(&name)?;
+            if self
+                .path_id(bsp_name)
+                .is_none_or(|map| map.admits_companion_from(found))
+            {
+                let line = format!("Loaded external entity file {name}");
+                printed.push((ConsolePrint::Developer, line));
+                Some(text)
+            } else {
+                let line = format!("ignored {name} from a gamedir with lower priority");
+                printed.push((ConsolePrint::Developer, line));
+                None
+            }
+        });
+        EntFile { text, printed }
+    }
+
+    /// The external `.vis` file QuakeSpasm's `Mod_FindVisibilityExternal` opens for the map
+    /// `bsp_name` in the game directory `game_dir`, `com_gamedir`, with the entry for the map:
+    /// `maps/<map>.vis`, else `<game directory>.vis`, none from a game directory of lower
+    /// priority than the map's; with the lines it prints on the way (BSP-26.1, BSP-26.3).
+    fn external_vis(&self, bsp_name: &str, game_dir: &str) -> VisSearch {
+        let mut printed = vec!["trying to open external vis file".to_owned()];
+        let file = self.find_external_vis(bsp_name, game_dir, &mut printed);
+        VisSearch { file, printed }
+    }
+
+    /// [`Describer::external_vis`]'s file, its lines added to `printed`.
+    fn find_external_vis(
+        &self,
+        bsp_name: &str,
+        game_dir: &str,
+        printed: &mut Vec<String>,
+    ) -> Option<VisFile> {
+        let map_vis = VisFile::map_file_name(bsp_name);
+        let (name, bytes) = match self.read(&map_vis) {
+            Some(bytes) => (map_vis, bytes),
+            None => {
+                let name = VisFile::game_file_name(game_dir);
+                printed.push(format!("{map_vis} not found, trying {name}"));
+                let Some(bytes) = self.read(&name) else {
+                    printed.push("external vis not found".to_owned());
+                    return None;
+                };
+                (name, bytes)
+            }
+        };
+        let found = self.path_id(&name)?;
+        if self
+            .path_id(bsp_name)
+            .is_some_and(|map| !map.admits_companion_from(found))
+        {
+            printed.push(format!("ignored {name} from a gamedir with lower priority"));
+            return None;
+        }
+        printed.push(format!("Found external VIS {name}"));
+        let short_name = VisFile::skip_path(bsp_name);
+        match VisFile::find(bytes, short_name) {
+            Ok(file) => {
+                printed.push("found valid external .vis file for map".to_owned());
+                Some(file)
+            }
+            Err(VisMiss::NotFound) => {
+                printed.push(format!("{short_name} not found in {name}"));
+                None
+            }
+            Err(VisMiss::BadEntry) => None,
+        }
+    }
+
+    /// The choice QuakeSpasm's `Mod_LoadLighting` makes of the `.lit` file `lit_name` for the
+    /// BSP `bsp_name` whose lighting lump is `lighting_len` bytes, with the file's `bytes`
+    /// (BSP-18).
+    fn lit_choice<'a>(
+        &self,
+        (bsp_name, lit_name): (&str, &str),
+        lighting_len: usize,
+        bytes: Option<&'a [u8]>,
+    ) -> LitChoice<'a> {
+        let found = bytes
+            .zip(self.path_id(lit_name))
+            .map(|(bytes, path_id)| FoundLit { bytes, path_id });
+        let map = self.path_id(bsp_name).unwrap_or(PathId::FIRST);
+        mod_load_lighting(BspLoader::default(), map, lighting_len, found)
+    }
+
+    /// Reads into `play` every model `client` precached, by index, from the search path, and
+    /// gives a QuakeWorld client the hulls of the level's brush models, those of `map` and of
+    /// each other BSP it precached (QW-14.13).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Load`] for a model that cannot be read.
+    pub(crate) fn load_models(
+        &self,
+        play: &mut Play,
+        client: &mut Client,
+        map: &Bsp<'_>,
+    ) -> Result<(), Error> {
+        play.load_models(client.model_names(), &*self.read, &*self.rank)
+            .map_err(|e| Error::Load(e.to_string()))?;
+        // QW-14.13: the prediction clips against the level's brush models, `*n` the map's own
+        // and each other `.bsp` read as its own model 0, by the model list's index.
+        let mut collision = Collision::new(map);
+        for (index, name) in client.model_names().iter().enumerate() {
+            if index == WORLD_MODEL || name.starts_with('*') || !name.ends_with(".bsp") {
+                continue;
+            }
+            let Some(bytes) = (self.read)(name) else {
+                continue;
+            };
+            if let Ok(bsp) = Bsp::read(&bytes, BspLoader::default()) {
+                collision.add_brush(index, &bsp);
+            }
+        }
+        client.set_collision(collision);
+        Ok(())
+    }
+
+    /// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
+    /// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
+    /// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
+    /// its mesh model, for [`Play::set_instances`]. A
+    /// `.lit` beside the map lights it in colour (REND-6, BSP-18), as QuakeSpasm's
+    /// `Mod_LoadLighting` chooses it from the search path: one from a game directory of lower
+    /// priority than the map's, or not usable, is left out. While `external_textures` is set,
+    /// the world's textures with no pixels of their own come from the WADs its `wad` key names
+    /// (WAD3-4). A swap draws its new BSP with it too (BRIDGE-4.17).
+    pub(crate) fn map_mesh(
+        &self,
+        (map, bytes): (&str, &[u8]),
+        world: &World,
+        (palette, look): (&Palette, Look),
+    ) -> Result<WorldMesh, Error> {
+        let name = format!("maps/{map}.bsp");
+        // WAD3-4.1: from the entity text `Mod_LoadEntities` kept, the `.ent` file's when it was
+        // used.
+        let wad_bytes = self.world_wads(world.map_text(), world.setting("external_textures"));
+        // WAD3-4.2: a file that is not a WAD is skipped.
+        let wads: Vec<MapWad<'_>> = wad_bytes
+            .iter()
+            .filter_map(|bytes| MapWad::read(bytes).ok())
+            .collect();
+        let bsp = Bsp::read_with_wads(bytes, BspLoader::default(), &wads)
+            .map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp = &bsp;
+        let read = |name: &str| {
+            self.read(name)
+                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
+        };
+        let placements: Vec<Placement> = (0..bsp.models.len())
+            .map(|model| Placement {
+                model,
+                ..Placement::WORLD
+            })
+            .collect();
+        let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
+        for entity in world.entities().into_iter().skip(1) {
+            if is_external_brush_model(&entity.model, &name) {
+                let placement = Placement {
+                    model: 0,
+                    origin: entity.origin,
+                    angles: entity.angles,
+                };
+                let placed = (placement, entity.number.index());
+                match others.iter_mut().find(|(name, _)| *name == entity.model) {
+                    Some((_, list)) => list.push(placed),
+                    None => others.push((entity.model, vec![placed])),
+                }
+            }
+        }
+        let lit_name = format!("maps/{map}.lit");
+        let lit_bytes = self.read(&lit_name);
+        let choice = self.lit_choice((&name, &lit_name), bsp.lighting.len(), lit_bytes.as_deref());
+        // BSP-18.9: the line `Mod_LoadLighting` prints, for the game's console.
+        let printed = choice.printed(&lit_name);
+        let lit = choice.lit().copied();
+        let mut builder = MeshBuilder::new(palette, look);
+        // REND-13.28: each brush model's textures may be replaced by images named for it.
+        let files = |model| Some(TextureFiles::new(model, &*self.read));
+        let extras = Extras {
+            lit: lit.as_ref(),
+            files: files(&name),
+        };
+        builder
+            .add_with(bsp, extras, &placements)
+            .map_err(|e| Error::Load(e.to_string()))?;
+        let mut next = placements.len();
+        for (name, list) in &others {
+            let bytes = read(name)?;
+            let other = Bsp::read(&bytes, BspLoader::default())
+                .map_err(|e| Error::Load(e.message(name)))?;
+            let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
+            let extras = Extras {
+                lit: None,
+                files: files(name),
+            };
+            builder
+                .add_with(&other, extras, &list)
+                .map_err(|e| Error::Load(e.to_string()))?;
+        }
+        let mut instances = Vec::new();
+        for (_, list) in &others {
+            for (_, entity) in list {
+                instances.push((qs_client::EntitySlot::new(*entity), next));
+                next = next.saturating_add(1);
+            }
+        }
+        Ok(WorldMesh {
+            mesh: builder.finish(),
+            instances,
+            printed,
+        })
+    }
+}
+
+/// The `.ent` file `Mod_LoadEntities` takes, with the lines it prints (BSP-19.4).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EntFile {
+    /// The file's text, `None` for the entity lump.
+    pub(crate) text: Option<Vec<u8>>,
+    /// Each line with the console print it goes through, in order.
+    pub(crate) printed: Vec<(ConsolePrint, String)>,
+}
+
+/// The external `.vis` file `Mod_FindVisibilityExternal` opens, with the lines it prints
+/// (BSP-26.3).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VisSearch {
+    /// The file with the map's entry.
+    pub(crate) file: Option<VisFile>,
+    /// Each `Con_DPrintf` line, in order.
+    pub(crate) printed: Vec<String>,
+}
+
+/// The map's mesh, as [`Describer::map_mesh`] makes it.
+pub(crate) struct WorldMesh {
+    /// The world's and the other brush models' surfaces.
+    pub(crate) mesh: MapMesh,
+    /// Each entity drawn by another BSP's model, with its instance in the mesh.
+    pub(crate) instances: Vec<(qs_client::EntitySlot, usize)>,
+    /// The line the map's `.lit` printed, with its console print (BSP-18.9).
+    pub(crate) printed: Option<(ConsolePrint, String)>,
 }
 
 impl Models for Describer {
@@ -164,7 +494,13 @@ impl Models for Describer {
         info.crc = crc_block(&bytes);
         Some(info)
     }
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        (self.read)(name)
+    }
 }
+
+/// The world's model index, 1, `cl.model_precache[1]`: the map, already read.
+const WORLD_MODEL: usize = 1;
 
 /// `rand ()` for the client: a linear congruential generator over C's `RAND_MAX`.
 pub(crate) struct Rand(u32);
@@ -325,10 +661,19 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                let acted = self.next_level(next, watched, demos.recorder());
+                let mut acted = self.next_level(next, watched, demos.recorder());
+                if let Acted::Load(loaded) = &mut acted {
+                    loaded.keep_client(client);
+                }
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
-            HostAction::Spawned(next) => self.next_level(next, None, demos.recorder()),
+            HostAction::Spawned(next) => {
+                let mut acted = self.next_level(next, None, demos.recorder());
+                if let Acted::Load(loaded) = &mut acted {
+                    loaded.keep_client(client);
+                }
+                acted
+            }
             HostAction::Save(name) => {
                 let path = self.save_path(&name);
                 game.console_line(&format!("Saving game to {}...\n", path.display()));
@@ -401,8 +746,9 @@ impl Args {
     }
 
     /// QuakeWorld's game directory for a level's search path (QW-15.2, QW-15.8): a new host's
-    /// last `-game`, run as the server's `gamedir` after the startup text, as a QuakeWorld server's
-    /// configuration runs it; a kept host's, as its console last set it. `None` for Quake.
+    /// last `-game`, run as the server's `gamedir` before the startup text, so a `wait` there
+    /// cannot hold it past the first level's spawn and a configuration's own `gamedir` still
+    /// follows it; a kept host's, as its console last set it. `None` for Quake.
     fn quake_world_gamedir(
         &self,
         host: Option<&HostState>,
@@ -415,8 +761,17 @@ impl Args {
             return host.quake_world_gamedir().map(str::to_owned);
         }
         let game = self.game.last()?;
-        startup.extend_from_slice(format!("gamedir \"{game}\"\n").as_bytes());
+        startup.splice(0..0, format!("gamedir \"{game}\"\n").into_bytes());
         Some(game.clone())
+    }
+
+    /// QuakeWorld's `Host_Init`'s "`Cbuf_AddText ("cl_warncmd 1\n");`" after a new host's
+    /// startup text, so its console warns of what it cannot run from then on (QW-15.11); a
+    /// kept host's setting stands, and Quake has none.
+    fn warn_after_startup(&self, host: Option<&HostState>, startup: &mut Vec<u8>) {
+        if host.is_none() && self.definition == GameDefinition::QuakeWorld {
+            startup.extend_from_slice(WARNCMD_ON);
+        }
     }
 
     /// Whether the first level is read again through the game directory the startup text
@@ -429,6 +784,13 @@ impl Args {
             .map(String::as_str)
             .filter(|dir| ![FS_GAMENAME, QW_GAMENAME].contains(dir));
         self.definition == GameDefinition::QuakeWorld && left != read_through
+    }
+
+    /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
+    fn base_dir_name(&self) -> String {
+        self.basedir
+            .as_ref()
+            .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string())
     }
 
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
@@ -522,6 +884,7 @@ impl Args {
         let gamma = self.gamma.unwrap_or_else(|| look.gamma());
         let (host, mut startup) = host.host_and_startup();
         let gamedir = self.quake_world_gamedir(host.as_ref(), &mut startup);
+        self.warn_after_startup(host.as_ref(), &mut startup);
         // QW-15.1: QuakeWorld's search path, `id1`, `qw` and the gamedir; else Quake's.
         let open = || -> Result<Vfs<StdFs>, Error> {
             match self.definition {
@@ -605,7 +968,21 @@ impl Args {
         } else {
             Vec::new()
         };
+        let mut describer = Describer {
+            read: reader()?,
+            rank: ranker()?,
+            path_ids: vfs.path_ids(),
+        };
+        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, and
+        // QuakeWorld's from the lump.
+        let ent_file = match self.definition {
+            GameDefinition::Quake => Some(describer.external_entities(&name, bsp.entity_lump)),
+            GameDefinition::QuakeWorld => None,
+        };
+        let (external_entities, ent_printed) =
+            ent_file.map_or_default(|file| (file.text, file.printed));
         let options = LoadOptions {
+            external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
             builtins,
             carried,
@@ -629,16 +1006,21 @@ impl Args {
             settings,
             // NET-6.11: QuakeSpasm's `-protocol`, which a later level's kept host overrides.
             protocol: self.protocol.version(),
+            // QW-23.4: `-cheats`, which a later level's kept host overrides.
+            cheats: if self.cheats {
+                qs_sim::Cheats::Allowed
+            } else {
+                qs_sim::Cheats::Refused
+            },
             startup,
             // EDICT-1.10, LIMIT-6.3: the game has id's limits.
             room: Room::default(),
             maxplayers,
             profile: qs_sim::EngineProfile::Id,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
-            basedir: self
-                .basedir
-                .as_ref()
-                .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string()),
+            basedir: self.base_dir_name(),
+            // QW-18.2: `snap`'s uploads, on the disk under the working directory.
+            files: qs_sim::Files::new(Rc::new(DiskFiles)),
         };
         // BRIDGE-3.4, WORLD-9.4: the line of each statement, from the `.lno` beside the progs when
         // it is one for this progs (LNO-4.1).
@@ -651,6 +1033,37 @@ impl Args {
         let failed = |error: WorldError| Error::Load(load_failure(&progs, &lines, &error));
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
+        // QW-22.4: the last level's clients are still in their slots.
+        let client_link = if world.game() == qc_progs::Game::QuakeWorld
+            && world.is_client_active(ClientId::FIRST)
+        {
+            ClientLink::Kept
+        } else {
+            ClientLink::Connected
+        };
+        // BSP-26.1: Quake's server map, a BSP29, takes an external `.vis` file's visibility and
+        // leaves while `external_vis` is set, before its entities spawn (BSP-26.5).
+        let mut vis_printed = Vec::new();
+        let mut vis_file = None;
+        if self.definition == GameDefinition::Quake
+            && bsp.version == BspVersion::Bsp29
+            && world.setting("external_vis").is_some_and(|on| on != 0.0)
+        {
+            let search = describer.external_vis(&name, vfs.game_dir());
+            vis_printed = search.printed;
+            if let Some(file) = search.file {
+                let read = file.read();
+                vis_printed.extend(read.printed);
+                if let Some(vis) = read.vis {
+                    let patched = bsp
+                        .clone()
+                        .with_external_vis(vis, BspLoader::default())
+                        .map_err(|e| Error::Load(e.message(&name)))?;
+                    world.use_map_bsp(&patched);
+                    vis_file = Some(file);
+                }
+            }
+        }
         // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
         let played = qs_client::MissionPacks::for_game_dirs(vfs.game_names());
         world.set_game(played.server());
@@ -673,8 +1086,13 @@ impl Args {
                     .restore(&progs, save)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
-            world.connect(&progs).map_err(failed)?;
+            // QW-21.16: a QuakeWorld client connects itself once it is made.
+            if world.game() != qc_progs::Game::QuakeWorld {
+                world.connect(&progs).map_err(failed)?;
+            }
         }
+        let spawned = held.is_none();
+
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
         } else {
@@ -687,6 +1105,16 @@ impl Args {
         }
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
+        // BSP-19.4: what `Mod_LoadEntities` printed, only while it looked for a `.ent`.
+        if game
+            .world()
+            .setting("external_ents")
+            .is_some_and(|on| on != 0.0)
+        {
+            for line in ent_printed {
+                game.console_print(line);
+            }
+        }
         game.set_lines(lines);
         game.set_files(files()?);
         match held {
@@ -697,25 +1125,57 @@ impl Args {
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's
         // `checksum2` (QW-14.2).
         let mut client = if game.world().game() == qc_progs::Game::QuakeWorld {
-            Client::quake_world(played, map_checksum2)
+            // QW-21.1: the first local client's qport, as the world connected it.
+            let mut client =
+                Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1);
+            // QW-24.6: its downloads, on the disk under `com_basedir`.
+            client.set_files(
+                qs_sim::Files::new(Rc::new(DiskFiles)),
+                &self.base_dir_name(),
+            );
+            client
         } else {
             Client::new(played)
         };
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
-        let mut describer = Describer { read: reader()? };
         let mut rand = Rand::new();
-        let packets = Loopback::FIRST.receive(game.world_mut());
+        // QW-21.16: the first player's QuakeWorld client connects through id's handshake; a
+        // level that kept the last one's clients connects none (QW-22.4).
+        let handshake = if spawned
+            && client_link == ClientLink::Connected
+            && client.quake_world_state().is_some()
+        {
+            Loopback::FIRST
+                .handshake(game.world_mut(), &progs, &mut client)
+                .map_err(|e| Error::Load(e.to_string()))?
+        } else {
+            Vec::new()
+        };
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
+        // QW-14.9: a QuakeWorld client's first frame waits for the host's clock.
         let events = match recorder {
+            // QW-22.4: the kept client reads its slot's packets, and this one none.
+            _ if client_link == ClientLink::Kept => Ok(Vec::new()),
+            _ if client.quake_world_state().is_some() => Loopback::FIRST.exchange(
+                game.world_mut(),
+                &mut client,
+                0.0,
+                (&mut describer, &mut rand),
+            ),
             Some(recorder) => {
+                let packets = Loopback::FIRST.receive(game.world_mut());
                 // The messages kept for a recording started later are this connection's.
                 recorder.clear_signons();
                 client.frame_recorded(0.0, &packets, recorder, &mut describer, &mut rand)
             }
-            None => client.frame(0.0, &packets, &mut describer, &mut rand),
+            None => {
+                let packets = Loopback::FIRST.receive(game.world_mut());
+                client.frame(0.0, &packets, &mut describer, &mut rand)
+            }
         }
         .map_err(|e| Error::Load(format!("client: {e}")))?;
+        let events = [handshake, events].concat();
         Loopback::FIRST.answer(game.world_mut(), &events);
         let sounds = reader()?;
         let output = if self.view_script.is_some() {
@@ -765,12 +1225,23 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
         }
-        let mut play = Play::new(palette.clone(), pics, bsp.entities());
+        // BSP-19.1: the client reads the world's keys from the text the server spawned.
+        let mut play = Play::new(palette.clone(), pics, game.world().map_text());
         play.look = look;
-        play.load_models(client.model_names(), &*reader()?, &ranker()?)
-            .map_err(|e| Error::Load(e.to_string()))?;
+        describer.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*reader()?);
-        let (mesh, instances) = map_mesh((&map, &bsp), game.world(), &read, (&palette, look))?;
+        let WorldMesh {
+            mesh,
+            instances,
+            printed: lit_printed,
+        } = describer.map_mesh((&map, &bytes), game.world(), (&palette, look))?;
+        if let Some(line) = lit_printed {
+            game.console_print(line);
+        }
+        // BSP-26.3: `Mod_LoadBrushModel` reads the `.vis` after the `.lit`.
+        for line in vis_printed {
+            game.console_print((ConsolePrint::Developer, line));
+        }
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
             let mut camera = Camera::new([x, y, z], Degrees::new(yaw));
@@ -779,7 +1250,7 @@ impl Args {
         });
         let camera = placed
             .or_else(|| show.and_then(|surface| facing(&mesh, surface)))
-            .or_else(|| start(bsp.entities()))
+            .or_else(|| start(game.world().map_text()))
             .unwrap_or_else(|| {
                 let [a, b, c] = mesh.mins;
                 let [x, y, z] = mesh.maxs;
@@ -788,7 +1259,8 @@ impl Args {
                     Degrees::new(0.0),
                 )
             });
-        let bsp = MapBsp::read(bytes.clone()).map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp =
+            MapBsp::read(bytes.clone(), vis_file).map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {
             map,
             mesh,
@@ -801,6 +1273,7 @@ impl Args {
             rand,
             camera,
             printed,
+            client_link,
             demos: Demos::new(),
         })
     }
@@ -834,75 +1307,6 @@ impl Args {
         let dir = self.game_dir();
         core::array::from_fn(|n| std::fs::read(dir.join(format!("s{n}.sav"))).ok())
     }
-}
-
-/// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
-/// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
-/// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
-/// its mesh model, for [`Play::set_instances`]. A
-/// `.lit` beside the map lights it in colour (REND-6, BSP-18); one that is not usable is
-/// reported and left out, as QuakeSpasm does. BSP-18.4's game-directory priority is not
-/// checked here. A swap draws its new BSP with it too (BRIDGE-4.17).
-pub(crate) fn map_mesh(
-    (map, bsp): (&str, &Bsp<'_>),
-    world: &World,
-    read: &dyn Fn(&str) -> Result<Vec<u8>, Error>,
-    (palette, look): (&Palette, Look),
-) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
-    let name = format!("maps/{map}.bsp");
-    let placements: Vec<Placement> = (0..bsp.models.len())
-        .map(|model| Placement {
-            model,
-            ..Placement::WORLD
-        })
-        .collect();
-    let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
-    for entity in world.entities().into_iter().skip(1) {
-        if is_external_brush_model(&entity.model, &name) {
-            let placement = Placement {
-                model: 0,
-                origin: entity.origin,
-                angles: entity.angles,
-            };
-            let placed = (placement, entity.number.index());
-            match others.iter_mut().find(|(name, _)| *name == entity.model) {
-                Some((_, list)) => list.push(placed),
-                None => others.push((entity.model, vec![placed])),
-            }
-        }
-    }
-    let lit_bytes = read(&format!("maps/{map}.lit")).ok();
-    let lit = lit_bytes.as_deref().and_then(|bytes| {
-        Lit::read(bytes, bsp.lighting.len())
-            .map_err(|error| tracing::warn!(%error, "maps/{map}.lit"))
-            .ok()
-    });
-    let mut builder = MeshBuilder::new(palette, look);
-    let extras = Extras {
-        lit: lit.as_ref(),
-        ..Extras::default()
-    };
-    builder
-        .add_with(bsp, &extras, &placements)
-        .map_err(|e| Error::Load(e.to_string()))?;
-    let mut next = placements.len();
-    for (name, list) in &others {
-        let bytes = read(name)?;
-        let other =
-            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(name)))?;
-        let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
-        builder
-            .add(&other, &list)
-            .map_err(|e| Error::Load(e.to_string()))?;
-    }
-    let mut instances = Vec::new();
-    for (_, list) in &others {
-        for (_, entity) in list {
-            instances.push((qs_client::EntitySlot::new(*entity), next));
-            next = next.saturating_add(1);
-        }
-    }
-    Ok((builder.finish(), instances))
 }
 
 /// The mission packs' CDs in GOG's release, by the game directory that plays each (SND-6.5),
@@ -965,6 +1369,9 @@ impl Start {
         }
     }
 }
+
+/// What QuakeWorld's `Host_Init` adds after its startup text (QW-15.11).
+const WARNCMD_ON: &[u8] = b"\ncl_warncmd 1\n";
 
 /// Whether a new host runs `quake.rc` before its first map's settings are read (INPUT-3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

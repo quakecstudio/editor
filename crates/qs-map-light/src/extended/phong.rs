@@ -36,10 +36,42 @@ pub(crate) struct Shape {
     pub(crate) points: Vec<Vec3>,
     /// Its corners' normals, smoothed with its neighbours' (LIGHT-13.4).
     pub(crate) normals: Vec<Vec3>,
+    /// Its corners' tangents and bitangents, smoothed with its neighbours' as the normals
+    /// are (LIGHT-13.7).
+    pub(crate) tangents: Vec<[Vec3; 2]>,
     /// Its plane, none for a face with no plane.
     pub(crate) plane: Option<Plane>,
     /// Its edges' planes, facing in.
     pub(crate) edge_planes: Vec<Plane>,
+}
+
+/// What a corner's faces give it, each by its weight: their normals and their texture
+/// tangents, none once a NaN tangent is among them (`face_normal_t`, LIGHT-13.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Corner {
+    normal: Vec3,
+    tangents: Option<[Vec3; 2]>,
+}
+
+impl Default for Corner {
+    fn default() -> Self {
+        Self {
+            normal: [0.0; AXES],
+            tangents: Some([[0.0; AXES]; 2]),
+        }
+    }
+}
+
+impl Corner {
+    /// A face's `normal` and `tangents` added by `weight`.
+    fn add(&mut self, normal: Vec3, tangents: Option<[Vec3; 2]>, weight: f32) {
+        self.normal = add(self.normal, scale(normal, weight));
+        self.tangents = self.tangents.zip(tangents).map(|(sum, more)| {
+            let [a, b] = sum;
+            let [c, d] = more;
+            [add(a, scale(c, weight)), add(b, scale(d, weight))]
+        });
+    }
 }
 
 /// The faces' shapes and which are smoothed together.
@@ -80,6 +112,12 @@ impl Map<'_> {
         };
         (convex != 0.0 || concave != 0.0).then_some((convex, concave))
     }
+
+    /// A face's texture tangents, none where `TexSpaceToWorld` gives NaN (LIGHT-13.7).
+    fn texture_tangents(&self, face: &Face) -> Option<[Vec3; 2]> {
+        let texinfo = self.bsp.texinfo.get(face.texinfo)?;
+        self.plane(face).texture_tangents(texinfo.vecs)
+    }
 }
 
 impl Smoothing {
@@ -89,6 +127,10 @@ impl Smoothing {
         let vertices: Vec<Vec<usize>> = faces.iter().map(|face| map.vertices(face)).collect();
         let points: Vec<Vec<Vec3>> = faces.iter().map(|face| map.points(face)).collect();
         let planes: Vec<Plane> = faces.iter().map(|face| map.plane(face)).collect();
+        let face_tangents: Vec<Option<[Vec3; 2]>> = faces
+            .iter()
+            .map(|face| map.texture_tangents(face))
+            .collect();
 
         // `MakeEdgeToFaceMap`.
         let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
@@ -168,10 +210,12 @@ impl Smoothing {
             let plane = planes.get(index).copied();
             let normal = plane.map_or([0.0; AXES], |p| p.normal);
             let mut normals = Vec::new();
+            let mut tangents = Vec::new();
+            let own_tangents = face_tangents.get(index).copied().flatten();
             if face.numedges >= CORNERS {
                 // Each face's normal counts at each of its corners by its area and the
                 // corner's angle: this face first, then those it is smoothed with in order.
-                let mut smoothed: HashMap<usize, Vec3> = HashMap::new();
+                let mut smoothed: HashMap<usize, Corner> = HashMap::new();
                 let with = smooth.get(index).into_iter().flatten().copied();
                 for other in core::iter::once(index).chain(with) {
                     let (Some(points2), Some(corners2), Some(plane2)) =
@@ -180,6 +224,7 @@ impl Smoothing {
                         continue;
                     };
                     let area = polygon_area(points2);
+                    let tangents2 = face_tangents.get(other).copied().flatten();
                     let count = points2.len();
                     for (at, (&vertex, &here)) in corners2.iter().zip(points2).enumerate() {
                         let before = at.checked_add(count).and_then(|n| n.checked_sub(1));
@@ -197,24 +242,36 @@ impl Smoothing {
                         if !weight.is_finite() {
                             weight = 0.0;
                         }
-                        let sum = smoothed.entry(vertex).or_insert([0.0; AXES]);
-                        *sum = add(*sum, scale(plane2.normal, weight));
+                        smoothed
+                            .entry(vertex)
+                            .or_default()
+                            .add(plane2.normal, tangents2, weight);
                     }
                 }
                 for vertex in &corners {
                     let sum = smoothed.get(vertex).copied().unwrap_or_default();
-                    // Corners on a line give no area to weigh by: the face's own normal.
-                    normals.push(if is_zero(sum) || length(sum) == 0.0 {
-                        normal
-                    } else {
-                        normalize(sum)
+                    // Corners on a line give no area to weigh by: the face's own normal and
+                    // tangents.
+                    let flat = is_zero(sum.normal) || length(sum.normal) == 0.0;
+                    normals.push(if flat { normal } else { normalize(sum.normal) });
+                    // A tangent that is NaN is the face's own, and that NaN too is nothing.
+                    let pair = sum
+                        .tangents
+                        .filter(|_| !flat)
+                        .map(|pair| pair.map(normalize));
+                    let [tangent, bitangent] = [0, 1].map(|at| {
+                        pair.or(own_tangents)
+                            .and_then(|pair| pair.get(at).copied())
+                            .unwrap_or_default()
                     });
+                    tangents.push([tangent, bitangent]);
                 }
             }
             shapes.push(Shape {
                 edge_planes: edge_planes(&own),
                 points: own,
                 normals,
+                tangents,
                 plane,
             });
         }

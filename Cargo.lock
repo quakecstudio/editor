@@ -3695,6 +3695,7 @@ dependencies = [
  "proptest",
  "qs-bytes",
  "qs-wad",
+ "tracing",
 ]
 
 [[package]]
@@ -3796,6 +3797,7 @@ dependencies = [
 name = "qs-game"
 version = "2026.11.5"
 dependencies = [
+ "chrono",
  "clap",
  "cpal",
  "eframe",
@@ -3820,6 +3822,7 @@ dependencies = [
  "qs-sim",
  "qs-sound",
  "qs-vfs",
+ "qs-wad",
  "raw-window-handle",
  "self_cell",
  "serde_json",
@@ -4004,10 +4007,12 @@ dependencies = [
  "image",
  "pollster",
  "qs-bsp",
+ "qs-bytes",
  "qs-client",
  "qs-mdl",
  "qs-units",
  "qs-wad",
+ "tracing",
 ]
 
 [[package]]
@@ -4258,6 +4263,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "pulldown-cmark",
  "qc-edict",
+ "qc-progs",
  "qc-project",
  "qc-types",
  "qs-acp",

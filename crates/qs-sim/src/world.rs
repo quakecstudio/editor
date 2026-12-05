@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (C) 1996-2001 Id Software, Inc.
 // Copyright (C) 2002-2009 John Fitzgibbons and others
 // Copyright (C) 2007-2008 Kristian Duske
 // Copyright (C) 2010-2014 QuakeSpasm developers
@@ -9,7 +10,7 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/host_cmd.c, Host_Changelevel_f
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/cmd.c, Cbuf_Execute
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: WinQuake/pr_edict.c, ED_Alloc, ED_Free, ED_FindField, ED_FindFunction
-// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/host.c, Host_Init, Host_ServerFrame
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/sv_main.c, SV_Init, SV_SpawnServer
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/cl_main.c, CL_SignonReply
 
@@ -22,7 +23,7 @@
 
 use qc_builtins::MockEngine;
 use qc_builtins::info::{InfoString, InfoTable};
-use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng};
+use qc_builtins::mock::{Cvars, EngineProfile, LevelState, Rng, SetString};
 use qc_edict::system::SystemDefs;
 use qc_edict::{Allocation, EdictNumber};
 use qc_progs::{Game, Progs};
@@ -33,6 +34,7 @@ use qs_bsp::Bsp;
 use qs_vfs::Registration;
 use std::collections::{BTreeMap, BTreeSet};
 
+use self::quakeworld::{KeptClients, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
@@ -41,7 +43,7 @@ use crate::console::ConsoleKind;
 use crate::debug::Debugger;
 use crate::host_commands::{COLOR_MASK, COLOR_SHIFT, ClientStage, KickBy, SignonCommand, Words};
 use crate::input::Button;
-use crate::messages::{ClientMessages, GameKind, ServerMessages};
+use crate::messages::{ClientMessages, GameKind, ServerCounts, ServerMessages};
 use crate::offsets::{FieldOffset, GlobalOffset};
 use crate::physics::MoveType;
 use crate::physics::Sound;
@@ -49,15 +51,15 @@ use crate::physics::quakeworld::{ModelChecks, QuakeWorldServer};
 use crate::protocol::{EntAlpha, Protocol, ProtocolVersion};
 use crate::rerelease::BuiltinTable;
 use crate::settings::{
-    ARCHIVED, CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, QUAKEWORLD_SERVERINFO,
-    QUAKEWORLD_VERSION, SERVER_SETTINGS,
+    ARCHIVED, QUAKEWORLD_ARCHIVED, QUAKEWORLD_SERVERINFO, QUAKEWORLD_VERSION, registered_settings,
+    server_settings,
 };
 use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError, SpawnHost,
-    Token,
+    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser, SpawnError,
+    SpawnHost, Token,
 };
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
@@ -181,6 +183,8 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
+    /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
+    map_text: Vec<u8>,
     /// QuakeSpasm's `sv_protocol`, which the console's `sv_protocol` sets and the next map
     /// is written in (NET-6.11).
     pub(crate) protocol: ProtocolVersion,
@@ -197,11 +201,14 @@ pub struct World {
     /// Each other local player's console: its buffer, which a `wait` leaves to the next frame,
     /// and the client's commands it met, waiting for the host (NET-7.12).
     pub(crate) local_consoles: BTreeMap<ClientId, LocalConsole>,
+    /// Whether the clients the last level kept are told to sign on again once the level has
+    /// spawned (QW-22.5).
+    reconnect: Reconnect,
 }
 
 /// Another local player's console (NET-7.12), as each local client of id's engine is a host
 /// with its own `Cbuf`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LocalConsole {
     /// The text waiting to run, `Cbuf`'s.
     pub(crate) buffer: Vec<u8>,
@@ -257,6 +264,17 @@ pub struct LoadOptions {
     /// The host's base directory, `com_basedir`, under which QuakeWorld's `gamedir` names its
     /// game directory (QW-15.3); empty by default.
     pub basedir: String,
+    /// The files QuakeWorld's server writes: a client's screenshot for `snap` (QW-18.2), and
+    /// the console and frag logs (QW-20); kept in memory by default.
+    pub files: Files,
+    /// Whether QuakeWorld's server allows `god`, `give` and `noclip`, `-cheats` (QW-23.4);
+    /// a level carrying the last one's host state keeps that one's.
+    pub cheats: Cheats,
+    /// The text of the `.ent` file QuakeSpasm's `Mod_LoadEntities` would find for the map,
+    /// `<map>@<crc>.ent` or `<map>.ent` from a game directory of no lower priority than the
+    /// map's (BSP-19.1, BSP-19.2), which Quake's server spawns in place of the entity lump while
+    /// `external_ents` is set; `None` for no such file.
+    pub external_entities: Option<Vec<u8>>,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -393,11 +411,41 @@ pub enum ClientCommand {
     DemoLoop,
     /// `stopdemo`, `Host_Stopdemo_f` (CLIENT-10.13).
     StopPlayback,
+    /// `centerview`, `V_StartPitchDrift` (VIEW-2.1).
+    CenterView,
+    /// `bf`, `V_BonusFlash_f` (VIEW-4.2).
+    BonusFlash,
+    /// `v_cshift <r> <g> <b> <percent>`, `V_cshift_f`, with the command's words (VIEW-4.9).
+    ColorShift(Vec<Vec<u8>>),
+    /// `+showscores`, `Sbar_ShowScores` (HUD-1.1).
+    ShowScores,
+    /// `-showscores`, `Sbar_DontShowScores`.
+    HideScores,
+    /// QuakeWorld's `+showteamscores`, `Sbar_ShowTeamScores` (QW-16.8).
+    ShowTeamScores,
+    /// QuakeWorld's `-showteamscores`, `Sbar_DontShowTeamScores`.
+    HideTeamScores,
+    /// QuakeWorld's `snap`, `SCR_RSShot_f`: a picture of the screen uploaded to the server
+    /// (QW-18.4).
+    RemoteScreenshot,
+    /// QuakeWorld's `nextul`, `CL_NextUpload` (QW-18.6).
+    NextUpload,
+    /// QuakeWorld's `stopul`, `CL_StopUpload` (QW-18.6).
+    StopUpload,
+    /// QuakeWorld's `skins`, `Skin_Skins_f` (QW-25.4).
+    Skins,
+    /// QuakeWorld's `allskins <name>`, `Skin_AllSkins_f`, with the command's words (QW-25.4).
+    AllSkins(Vec<Vec<u8>>),
+    /// QuakeWorld's `download <datafile>`, `CL_Download_f`, with the command's words
+    /// (QW-24.5).
+    Download(Vec<Vec<u8>>),
+    /// QuakeWorld's `rerecord <demoname>`, `CL_ReRecord_f`, with the command's words (QW-26.4).
+    ReRecord(Vec<Vec<u8>>),
 }
 
 impl ClientCommand {
     /// Every client command with its name, as the client registers it.
-    pub const ALL: [(&'static str, Self); 10] = [
+    pub const ALL: [(&'static str, Self); 14] = [
         ("toggleconsole", Self::ToggleConsole),
         ("clear", Self::Clear),
         ("togglemenu", Self::ToggleMenu),
@@ -408,6 +456,21 @@ impl ClientCommand {
         ("menu_options", Self::MenuOptions),
         ("help", Self::Help),
         ("menu_quit", Self::MenuQuit),
+        ("centerview", Self::CenterView),
+        ("bf", Self::BonusFlash),
+        ("+showscores", Self::ShowScores),
+        ("-showscores", Self::HideScores),
+    ];
+
+    /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's
+    /// (QW-16.8, QW-18.1, QW-25.4).
+    pub const QUAKEWORLD: [(&'static str, Self); 6] = [
+        ("+showteamscores", Self::ShowTeamScores),
+        ("-showteamscores", Self::HideTeamScores),
+        ("snap", Self::RemoteScreenshot),
+        ("nextul", Self::NextUpload),
+        ("stopul", Self::StopUpload),
+        ("skins", Self::Skins),
     ];
 }
 
@@ -419,6 +482,9 @@ pub struct SpawnParms {
     serverflags: Slot,
     /// Each slot's parms, `None` for a slot that was not active.
     clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
+    /// QuakeWorld's `svs.clients`, which its server keeps over a level change (QW-22.4);
+    /// `None` for Quake's.
+    quakeworld: Option<Box<KeptClients>>,
 }
 
 impl SpawnParms {
@@ -518,10 +584,18 @@ impl World {
         let seed = options.seed.unwrap_or(RANDOM_SEED);
         let mut engine = MockEngine::new(map, submodels, seed);
         let aliases = options.host.as_ref().map_or_default(|h| h.aliases.clone());
-        let quakeworld = options
-            .host
-            .as_ref()
-            .map_or_default(|h| h.quakeworld.clone());
+        let quakeworld = match &options.host {
+            Some(host) => QuakeWorldServer {
+                files: options.files,
+                ..host.quakeworld.clone()
+            },
+            // QW-23.4: `if (COM_CheckParm ("-cheats")) sv_allow_cheats = true;`.
+            None => QuakeWorldServer {
+                files: options.files,
+                cheats: options.cheats,
+                ..QuakeWorldServer::default()
+            },
+        };
         // NET-6.11: `-protocol` when the host starts; a later level keeps the console's.
         let protocol = options
             .host
@@ -534,20 +608,27 @@ impl World {
                 engine.cvars = host.cvars;
                 engine.command_buffer = host.buffer;
             }
-            // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.4:
+            // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.6:
             // QuakeWorld's server's instead of Quake's.
             None => {
                 engine.cvars = Cvars::of(game);
-                let server: &[(&str, &str)] = match game {
-                    Game::Quake => &SERVER_SETTINGS,
-                    Game::QuakeWorld => &QUAKEWORLD_SERVER_SETTINGS,
-                };
                 if game == Game::QuakeWorld {
-                    register_serverinfo(&mut engine.cvars, server);
+                    register_serverinfo(&mut engine.cvars, server_settings(game));
+                    // QW-23.4: `Info_SetValueForStarKey (svs.info, "*cheats", "ON",
+                    // MAX_SERVERINFO_STRING);`.
+                    if options.cheats == Cheats::Allowed {
+                        let high = engine.cvars.high_chars();
+                        let _refused = engine.cvars.info_mut().set_value_for_star_key(
+                            InfoTable::Server,
+                            b"*cheats",
+                            b"ON",
+                            high,
+                        );
+                    }
                     // QW-9.4: each set looks the key up in one of the info buffers.
                     engine.sync_info_buffers();
                 }
-                for (name, value) in server.iter().chain(&CLIENT_SETTINGS) {
+                for (name, value) in registered_settings(game) {
                     engine.cvars.create(name, value);
                 }
             }
@@ -571,6 +652,9 @@ impl World {
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
         let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
+        // QW-22.4: QuakeWorld's clients go on in their slots; the parms stay for `restart`.
+        let mut carried = options.carried;
+        let kept = carried.as_mut().and_then(|parms| parms.quakeworld.take());
         let mut world = Self {
             machine,
             builtins: SimBuiltins::new(engine, map, bsp, files, options.builtins, messages),
@@ -585,11 +669,13 @@ impl World {
             aliases,
             search_path: options.search_path,
             packed_files: options.packed_files,
-            carried: options.carried.clone(),
+            carried,
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
+            map_text: Vec::new(),
             protocol,
+            reconnect: Reconnect::NotDue,
         };
         // QW-15.2: the last level's game directory, under the host's base directory, which the
         // startup text's `gamedir` may change.
@@ -645,9 +731,29 @@ impl World {
         // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`.
         let protocol = Protocol::new(world.protocol, Protocol::RMQ.flags());
         world.builtins.messages.set_protocol(protocol);
-        let entities = bsp.entities();
+        // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
+        // C string `ED_LoadFromFile` parses, while `external_ents` is set; QuakeWorld's server
+        // reads the lump alone.
+        let external = world
+            .builtins
+            .mock
+            .engine_mut()
+            .cvars
+            .value("external_ents")
+            .unwrap_or(0.0);
+        let entities = match (game, options.external_entities.as_deref()) {
+            (Game::Quake, Some(text)) if external != 0.0 => {
+                text.split(|&byte| byte == 0).next().unwrap_or_default()
+            }
+            (Game::Quake | Game::QuakeWorld, _) => bsp.entities(),
+        };
+        world.map_text = entities.to_vec();
         // EDICT-4.1: the world's fields.
         let model = world.make_string(format!("maps/{map}.bsp").into_bytes());
+        // QW-4.2: `ent->v.model = PR_SetString(sv.worldmodel->name);`, then `mapname`'s.
+        let strings = &mut world.builtins.mock.engine_mut().strings;
+        strings.pr_set_string(SetString::WorldModel);
+        strings.pr_set_string(SetString::MapName);
         world.set_system_field(0, "model", Slot::from_i32(model));
         world.set_system_field(0, "modelindex", Slot::from_f32(1.0));
         world.set_system_field(0, "solid", Slot::from_f32(SOLID_BSP));
@@ -675,6 +781,9 @@ impl World {
                 gamedir,
                 ..quakeworld.next_level()
             };
+            if let Some(kept) = kept {
+                world.keep_clients(*kept);
+            }
             // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
             // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
             let crc = crc_block(progs.bytes()).to_string();
@@ -769,6 +878,12 @@ impl World {
             );
             self.builtins.mock.engine_mut().sync_info_buffers();
         }
+        // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
+        if core::mem::take(&mut self.reconnect) == Reconnect::Due {
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .broadcast_command(b"reconnect\n")
+                .map_err(WorldError::Frame)?;
+        }
         Ok(())
     }
 
@@ -835,6 +950,7 @@ impl World {
             return self.frame_quakeworld(progs, frametime);
         }
         // MOVE-6.2: `_Host_Frame`'s `rand ();`, "keep the random time dependent".
+        self.builtins.messages.counts = ServerCounts::default();
         let before = self.builtins.mock.engine().rng;
         let _discarded = self.builtins.mock.engine_mut().rng.next_rand();
         if let Some(debugger) = &mut self.builtins.debugger {
@@ -889,11 +1005,20 @@ impl World {
         }
         let clients = self.builtins.messages.clients.active();
         let paused = self.builtins.paused || held == ConsoleHold::Held;
-        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         if !paused {
-            call.physics(frametime, &clients)
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .physics(frametime, &clients)
                 .map_err(WorldError::Frame)?;
         }
+        // VIEW-7.11: QuakeSpasm's devstats count the edicts in use before the messages.
+        let edicts = self.machine.edicts();
+        let active = (0..edicts.num_edicts())
+            .filter(|&n| edicts.is_free(EdictNumber::new(n)) == Some(false))
+            .count();
+        self.builtins.messages.counts.edicts = Some(i32::try_from(active).unwrap_or(i32::MAX));
+        self.builtins.messages.counts.max_edicts =
+            i32::try_from(edicts.capacity().get()).unwrap_or(i32::MAX);
+        let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         call.send_client_messages().map_err(WorldError::Frame)?;
         // The reliable datagram went out with the messages (NET-1.4).
         call.sim.mock.engine_mut().buffers.reliable = 0;
@@ -1259,13 +1384,24 @@ impl World {
         self.builtins.mock.engine().cvars.value(name)
     }
 
+    /// A setting's text, `Cvar_VariableString`: `None` for a name no one registered.
+    #[must_use]
+    pub fn setting_text(&self, name: &str) -> Option<&str> {
+        self.builtins.mock.engine().cvars.text(name)
+    }
+
     /// `Cvar_WriteVariables` (INPUT-4.1): each archived setting as "`<name> "<value>"`" and a
     /// line feed.
     #[must_use]
     pub fn archived_settings(&self) -> String {
         let cvars = &self.builtins.mock.engine().cvars;
+        let own: &[&str] = match self.game() {
+            Game::Quake => &[],
+            Game::QuakeWorld => &QUAKEWORLD_ARCHIVED,
+        };
         ARCHIVED
             .iter()
+            .chain(own)
             .filter_map(|name| cvars.text(name).map(|text| format!("{name} \"{text}\"\n")))
             .collect()
     }
@@ -1309,6 +1445,14 @@ impl World {
         &self.map
     }
 
+    /// The entity text the map spawns from: its entity lump's, or the `.ent` file's that
+    /// [`LoadOptions::external_entities`] gave while `external_ents` is set (BSP-19.1), which
+    /// the client reads the world's keys from too, as QuakeSpasm's client shares the model.
+    #[must_use]
+    pub fn map_text(&self) -> &[u8] {
+        &self.map_text
+    }
+
     /// The parms the clients entered this level with, `None` in a new game, which `restart`
     /// keeps (PHYS-10.6).
     #[must_use]
@@ -1319,11 +1463,15 @@ impl World {
     /// `SV_SaveSpawnparms`: `serverflags`, then for each active client, with `self` its edict,
     /// `SetChangeParms` and its `parm1` to `parm16`, for the next level's
     /// [`LoadOptions::carried`]; a slot not active carries nothing (PHYS-10.4, NET-7.8).
+    /// QuakeWorld's takes each spawned client's and keeps every slot (QW-22.3, QW-22.4).
     ///
     /// # Errors
     ///
     /// [`WorldError::Frame`] when `SetChangeParms` fails.
     pub fn save_spawn_parms(&mut self, progs: &Progs<'_>) -> Result<SpawnParms, WorldError> {
+        if self.game() == Game::QuakeWorld {
+            return self.save_spawn_parms_quake_world(progs);
+        }
         let active = self.builtins.messages.clients.active();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let serverflags = call.global("serverflags");
@@ -1348,6 +1496,7 @@ impl World {
         Ok(SpawnParms {
             serverflags,
             clients,
+            quakeworld: None,
         })
     }
 
@@ -1767,7 +1916,7 @@ pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
     commands(text)
         .into_iter()
         .map(|command| {
-            let mut parser = Parser::new(&command);
+            let mut parser = Parser::new(&command, ParseRules::Quake);
             let mut words = Vec::new();
             while let Token::Word(word) = parser.next_token() {
                 words.push(word);
@@ -1787,6 +1936,8 @@ mod fire;
 mod inspect;
 mod map_entities;
 pub(crate) mod quakeworld;
+
+pub use self::quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
 mod reload;
 mod save;
 mod state;
