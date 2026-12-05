@@ -162,6 +162,31 @@ pub enum Role {
     Spectator,
 }
 
+/// A player's slot on the server, `cl.playernum`: its place in each frame's player states,
+/// and one less than its entity's number.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayerNum(usize);
+
+impl PlayerNum {
+    /// The player in slot `slot`.
+    #[must_use]
+    pub const fn new(slot: usize) -> Self {
+        Self(slot)
+    }
+
+    /// The slot, the player's place in `cl.players` and each frame's `playerstate`.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+
+    /// The player's entity, `cl.playernum + 1`.
+    #[must_use]
+    pub const fn entity(self) -> usize {
+        self.0.saturating_add(1)
+    }
+}
+
 /// How far the client is through its connection and signon, `cls.state` (QW-14.2, QW-21.10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -463,7 +488,7 @@ pub struct QuakeWorld {
     /// `cl.servercount`.
     servercount: i32,
     /// `cl.playernum`.
-    playernum: usize,
+    playernum: PlayerNum,
     role: Role,
     sound_names: Vec<String>,
     model_names: Vec<String>,
@@ -564,7 +589,7 @@ impl QuakeWorld {
             qport,
             stage: Stage::Connected,
             servercount: 0,
-            playernum: 0,
+            playernum: PlayerNum::default(),
             role: Role::Player,
             sound_names: Vec::new(),
             model_names: Vec::new(),
@@ -685,7 +710,7 @@ impl QuakeWorld {
 
     /// `cl.playernum`, its slot on the server.
     #[must_use]
-    pub const fn playernum(&self) -> usize {
+    pub const fn playernum(&self) -> PlayerNum {
         self.playernum
     }
 
@@ -1143,8 +1168,8 @@ impl Client {
             waterfriction: r.float(),
             entgravity: r.float(),
         };
-        let playernum = usize::try_from(playernum).unwrap_or(0);
-        self.viewentity = playernum.saturating_add(1);
+        let playernum = PlayerNum(usize::try_from(playernum).unwrap_or(0));
+        self.viewentity = playernum.entity();
         let qw = self.qw_mut();
         qw.servercount = servercount;
         qw.playernum = playernum;
@@ -1321,7 +1346,7 @@ impl Client {
         qw.simangles[2] = 0.0;
         let flags = qw
             .frame(qw.netchan.incoming())
-            .and_then(|f| f.playerstate.get(qw.playernum))
+            .and_then(|f| f.playerstate.get(qw.playernum.index()))
             .map_or(0, |state| state.flags);
         let body = if flags & PF_GIB != 0 {
             Body::Gibbed

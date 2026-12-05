@@ -1937,7 +1937,7 @@ mod inspect;
 mod map_entities;
 pub(crate) mod quakeworld;
 
-pub use self::quakeworld::{Cheats, Files, MemoryFiles, ServerFiles};
+pub use self::quakeworld::{Cheats, FileRefused, Files, MemoryFiles, ServerFiles};
 mod reload;
 mod save;
 mod state;

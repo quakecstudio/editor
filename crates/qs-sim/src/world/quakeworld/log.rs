@@ -255,7 +255,7 @@ impl World {
         }
         let name = format!("{}/qconsole.log", self.builtins.quakeworld.gamedir.path());
         self.print(format!("Logging text to {name}.\n"));
-        if self.builtins.quakeworld.files.0.create(&name) {
+        if self.builtins.quakeworld.files.0.create(&name).is_ok() {
             self.builtins.quakeworld.log.logfile = Some(name);
         } else {
             self.print("failed.\n");
@@ -275,7 +275,7 @@ impl World {
         let name = (0..FRAG_FILES)
             .map(|i| format!("{gamedir}/frag_{i}.log"))
             .find(|name| !files.exists(name))
-            .filter(|name| files.create(name));
+            .filter(|name| files.create(name).is_ok());
         let Some(name) = name else {
             self.print("Can't open any logfiles.\n");
             return;

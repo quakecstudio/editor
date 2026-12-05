@@ -16,7 +16,7 @@ use qs_sim::quakeworld_client::{
 };
 
 use super::{
-    Client, ParseError, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
+    Client, ParseError, PlayerNum, PlayerState, PredictedPlayer, Presence, QuakeWorld, Stage,
     UPDATE_BACKUP_LIMIT, stat, too_old,
 };
 use crate::view::AXES;
@@ -101,7 +101,7 @@ impl QuakeWorld {
         let parsecount = self.parsecount;
         let own = self
             .frame(self.netchan.outgoing())
-            .and_then(|f| f.playerstate.get(self.playernum))
+            .and_then(|f| f.playerstate.get(self.playernum.index()))
             .map_or([0.0; AXES], |s| s.origin);
         let states = self
             .frame(parsecount)
@@ -112,7 +112,7 @@ impl QuakeWorld {
             if state.messagenum == parsecount && state.modelindex != 0 {
                 player.active = Presence::Present;
                 player.flags = state.flags;
-                player.origin = if j == self.playernum {
+                player.origin = if j == self.playernum.index() {
                     // "the local player is special, since he moves locally"
                     own
                 } else {
@@ -143,13 +143,16 @@ impl QuakeWorld {
     /// `CL_SetSolidPlayers (playernum)` (QW-14.15): `pmove.physents` with, under
     /// `cl_solid_players`, a box of the player's size at each predicted player that is present
     /// and not dead, but `playernum`.
-    pub(super) fn solid_players(&self, playernum: usize) -> Vec<PhysEnt> {
+    pub(super) fn solid_players(&self, playernum: PlayerNum) -> Vec<PhysEnt> {
         let mut physents = self.physents.clone();
         if self.settings.solid_players == 0.0 {
             return physents;
         }
         for (j, player) in self.predicted.iter().enumerate() {
-            if player.active == Presence::Absent || j == playernum || player.flags & PF_DEAD != 0 {
+            if player.active == Presence::Absent
+                || j == playernum.index()
+                || player.flags & PF_DEAD != 0
+            {
                 continue;
             }
             physents.push(PhysEnt {
@@ -279,7 +282,7 @@ impl Client {
         let playernum = qw.playernum;
         let state_of = |qw: &QuakeWorld, sequence: u32| {
             qw.frame(sequence)
-                .and_then(|f| f.playerstate.get(playernum))
+                .and_then(|f| f.playerstate.get(playernum.index()))
                 .copied()
                 .unwrap_or_default()
         };
@@ -307,7 +310,7 @@ impl Client {
                 .map_err(|e| ParseError::predicted(&e))?;
             if let Some(state) = qw
                 .frame_mut(sequence)
-                .and_then(|f| f.playerstate.get_mut(playernum))
+                .and_then(|f| f.playerstate.get_mut(playernum.index()))
             {
                 *state = moved;
             }

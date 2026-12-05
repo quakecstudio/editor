@@ -131,7 +131,7 @@ impl World {
         let file = match open {
             Some(file) => file,
             None => {
-                if !self.builtins.quakeworld.files.0.create(&uploadfn) {
+                if self.builtins.quakeworld.files.0.create(&uploadfn).is_err() {
                     // `Sys_Printf("Can't create %s\n", host_client->uploadfn);`
                     self.builtins
                         .console_out

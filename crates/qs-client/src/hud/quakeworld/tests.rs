@@ -12,7 +12,7 @@ use super::{
     Autocam, BarPlayer, Board, HudSwap, PingRequest, QuakeWorldBar, Rows, STAT_ITEMS, Sbar,
     color_for_map,
 };
-use crate::client::{Role, Scores, stat};
+use crate::client::{PlayerNum, Role, Scores, stat};
 use crate::hud::{Anchor, HudItem, LmpX, Placed};
 
 /// What a QuakeWorld bar is drawn from: the ordinary case is id's defaults, a player alone in
@@ -23,7 +23,7 @@ struct Frame {
     time: f32,
     realtime: f64,
     players: Vec<BarPlayer>,
-    playernum: usize,
+    playernum: PlayerNum,
     role: Role,
     autocam: Autocam,
     teamplay: i32,
@@ -47,7 +47,7 @@ impl Default for Frame {
             time: 100.0,
             realtime: 100.0,
             players: vec![player(b"me", 0)],
-            playernum: 0,
+            playernum: PlayerNum::new(0),
             role: Role::Player,
             autocam: Autocam::Free,
             teamplay: 0,
@@ -666,7 +666,7 @@ fn the_small_scoreboard_sits_beside_the_bar() {
         players: (0..10_u8)
             .map(|i| player(&[b'a' + i], 100 - i32::from(i)))
             .collect(),
-        playernum: 8,
+        playernum: PlayerNum::new(8),
         ..Frame::default()
     };
     let items = frame.draw();

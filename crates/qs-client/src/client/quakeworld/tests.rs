@@ -272,7 +272,7 @@ fn the_serverdata_starts_the_signon() {
     let qw = qw(&client);
     assert_eq!(qw.stage(), Stage::OnServer);
     assert_eq!(qw.role(), Role::Spectator);
-    assert_eq!(qw.playernum(), 3);
+    assert_eq!(qw.playernum(), super::PlayerNum::new(3));
     assert_eq!(qw.map_check(), MAP_CHECK);
     assert_eq!(client.viewentity(), 4);
     assert_eq!(client.scores().len(), 32);

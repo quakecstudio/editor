@@ -14,7 +14,7 @@ use std::io::Write as _;
 
 use qs_client::{Client, Event};
 use qs_render::{Play, ReadPixels, Stamps};
-use qs_sim::ServerFiles;
+use qs_sim::{FileRefused, ServerFiles};
 
 use crate::screenshot::Frame;
 
@@ -107,8 +107,8 @@ impl ServerFiles for DiskFiles {
         drop(fs::create_dir(path));
     }
 
-    fn create(&self, path: &str) -> bool {
-        fs::File::create(path).is_ok()
+    fn create(&self, path: &str) -> Result<(), FileRefused> {
+        fs::File::create(path).map(drop).map_err(|_| FileRefused)
     }
 
     fn append(&self, path: &str, bytes: &[u8]) {
@@ -121,8 +121,8 @@ impl ServerFiles for DiskFiles {
         }
     }
 
-    fn rename(&self, from: &str, to: &str) -> bool {
-        fs::rename(from, to).is_ok()
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileRefused> {
+        fs::rename(from, to).map_err(|_| FileRefused)
     }
 }
 

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use qs_sim::protocol::quakeworld::{
     PROTOCOL_VERSION, SVC_DOWNLOAD, SVC_MODELLIST, SVC_SERVERDATA, SVC_SOUNDLIST, SVC_STUFFTEXT,
 };
-use qs_sim::{Files, MemoryFiles, ServerFiles};
+use qs_sim::{FileRefused, Files, MemoryFiles, ServerFiles};
 
 use super::super::tests::{AnyModel, MAP_CHECK, Msg, NoRand, QPORT, commands, list, packet, qw};
 use super::DownloadType;
@@ -51,12 +51,12 @@ impl ServerFiles for ReadOnly {
         false
     }
     fn make_dir(&self, _path: &str) {}
-    fn create(&self, _path: &str) -> bool {
-        false
+    fn create(&self, _path: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
     fn append(&self, _path: &str, _bytes: &[u8]) {}
-    fn rename(&self, _from: &str, _to: &str) -> bool {
-        false
+    fn rename(&self, _from: &str, _to: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
 }
 
@@ -282,7 +282,7 @@ fn a_download_holds_off_the_level_change() {
 #[test]
 fn a_new_game_directory_runs_its_configuration() {
     let memory = Rc::new(MemoryFiles::default());
-    assert!(memory.create("base/fortress/config.cfg"));
+    assert_eq!(memory.create("base/fortress/config.cfg"), Ok(()));
     let mut client = client_on(memory);
     let mut disk = Disk::default();
     let events = read_with(&mut client, &mut disk, serverdata_in("fortress")).unwrap();

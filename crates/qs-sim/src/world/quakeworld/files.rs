@@ -15,13 +15,33 @@ pub trait ServerFiles {
     fn exists(&self, path: &str) -> bool;
     /// `Sys_mkdir (path)`: the directory made, nothing when it is there or cannot be.
     fn make_dir(&self, path: &str);
-    /// `fopen (path, "wb")`: the file created empty, or emptied; false when it cannot be.
-    fn create(&self, path: &str) -> bool;
+    /// `fopen (path, "wb")`: the file created empty, or emptied.
+    ///
+    /// # Errors
+    ///
+    /// [`FileRefused`] when it cannot be.
+    fn create(&self, path: &str) -> Result<(), FileRefused>;
     /// `fwrite`: `bytes` added to the end of the file `create` opened.
     fn append(&self, path: &str, bytes: &[u8]);
-    /// `rename (from, to)`: the file moved to its new name; false when it cannot be.
-    fn rename(&self, from: &str, to: &str) -> bool;
+    /// `rename (from, to)`: the file moved to its new name.
+    ///
+    /// # Errors
+    ///
+    /// [`FileRefused`] when it cannot be.
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileRefused>;
 }
+
+/// A file the host could not create or move: `fopen` returned `NULL` or `rename` failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileRefused;
+
+impl fmt::Display for FileRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the file could not be created or moved")
+    }
+}
+
+impl core::error::Error for FileRefused {}
 
 /// The files a world's server writes to: the host's, or by default kept in memory for the
 /// run.
@@ -92,9 +112,9 @@ impl ServerFiles for MemoryFiles {
         self.dirs.borrow_mut().insert(path.to_owned());
     }
 
-    fn create(&self, path: &str) -> bool {
+    fn create(&self, path: &str) -> Result<(), FileRefused> {
         self.files.borrow_mut().insert(path.to_owned(), Vec::new());
-        true
+        Ok(())
     }
 
     fn append(&self, path: &str, bytes: &[u8]) {
@@ -103,12 +123,10 @@ impl ServerFiles for MemoryFiles {
         }
     }
 
-    fn rename(&self, from: &str, to: &str) -> bool {
+    fn rename(&self, from: &str, to: &str) -> Result<(), FileRefused> {
         let mut files = self.files.borrow_mut();
-        let Some(file) = files.remove(from) else {
-            return false;
-        };
+        let file = files.remove(from).ok_or(FileRefused)?;
         files.insert(to.to_owned(), file);
-        true
+        Ok(())
     }
 }

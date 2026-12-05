@@ -454,7 +454,7 @@ impl Client {
                 .gamedir
                 .written(&qw.download.tempname, &qw.download.tempname);
             qw.gamedir.create_path(&path);
-            if !qw.gamedir.files.host().create(&path) {
+            if qw.gamedir.files.host().create(&path).is_err() {
                 let _skipped = r.bytes(size);
                 events.push(Event::Print(
                     format!("Failed to open {}\n", qw.download.tempname).into_bytes(),
@@ -476,7 +476,7 @@ impl Client {
         if download.tempname != download.name {
             let old = qw.gamedir.written(&download.tempname, &download.tempname);
             let new = qw.gamedir.written(&download.tempname, &download.name);
-            if !qw.gamedir.files.host().rename(&old, &new) {
+            if qw.gamedir.files.host().rename(&old, &new).is_err() {
                 events.push(Event::Print(b"failed to rename.\n".to_vec()));
             }
         }
@@ -510,7 +510,13 @@ impl Client {
             }
         }
         name.clone_into(&mut qw.download.tempname);
-        qw.download.open = qw.gamedir.files.host().create(&name).then(|| name.clone());
+        qw.download.open = qw
+            .gamedir
+            .files
+            .host()
+            .create(&name)
+            .ok()
+            .map(|()| name.clone());
         qw.download.name = name;
         qw.download.kind = DownloadType::Single;
         qw.forward(format!("download {file}\n").as_bytes());

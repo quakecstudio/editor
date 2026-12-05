@@ -436,7 +436,7 @@ impl Demos {
     /// `cls.demofile = fopen (name, "wb");`: the recording started in the file `path`, made
     /// empty; false, and no recording, when it cannot be made.
     fn open(&mut self, files: &Files, path: &str) -> bool {
-        if !files.host().create(path) {
+        if files.host().create(path).is_err() {
             return false;
         }
         self.recording = Recording::On {
@@ -462,7 +462,7 @@ impl QuakeWorld {
             buf.0.clear();
         };
         // serverdata
-        let playernum = number(self.playernum);
+        let playernum = number(self.playernum.index());
         let playernum = match self.role {
             super::Role::Player => playernum,
             super::Role::Spectator => playernum | SPECTATOR_BIT,

@@ -15,7 +15,7 @@ use qc_types::Slot;
 use super::super::tests::{
     TIC, checked_models, first, quake_world_progs_with, second, settled_with, sign_on,
 };
-use super::super::{Files, MemoryFiles, ServerFiles};
+use super::super::{FileRefused, Files, MemoryFiles, ServerFiles};
 use super::{MAX_DATAGRAM, ServerLog, Space};
 use crate::World;
 use crate::builtins::SimCall;
@@ -199,7 +199,7 @@ fn fraglogfile_takes_the_first_free_file() {
     let bytes = progs_bytes();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let files = Rc::new(MemoryFiles::default());
-    files.create("/qw/frag_0.log");
+    assert_eq!(files.create("/qw/frag_0.log"), Ok(()));
     let mut world = world_with(&progs, files.clone(), "b");
     assert_eq!(
         run(&mut world, &progs, "fraglogfile"),
@@ -212,7 +212,7 @@ fn fraglogfile_takes_the_first_free_file() {
     frag(&mut world, &progs, 1, 2);
     assert_eq!(files.file("/qw/frag_1.log").unwrap(), b"");
     for i in 2..1000 {
-        files.create(&format!("/qw/frag_{i}.log"));
+        assert_eq!(files.create(&format!("/qw/frag_{i}.log")), Ok(()));
     }
     assert_eq!(
         run(&mut world, &progs, "fraglogfile"),
@@ -230,12 +230,12 @@ impl ServerFiles for ReadOnly {
         false
     }
     fn make_dir(&self, _path: &str) {}
-    fn create(&self, _path: &str) -> bool {
-        false
+    fn create(&self, _path: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
     fn append(&self, _path: &str, _bytes: &[u8]) {}
-    fn rename(&self, _from: &str, _to: &str) -> bool {
-        false
+    fn rename(&self, _from: &str, _to: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
 }
 

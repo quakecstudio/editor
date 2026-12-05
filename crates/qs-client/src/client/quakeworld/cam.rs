@@ -346,7 +346,7 @@ impl QuakeWorld {
                 .copied()
                 .unwrap_or_default()
         };
-        let (player, me) = (state(spec_track), state(self.playernum));
+        let (player, me) = (state(spec_track), state(self.playernum.index()));
         let Some(collision) = self.collision.as_ref() else {
             return Ok(Moves::Kept);
         };
@@ -397,7 +397,7 @@ impl QuakeWorld {
         }
         if let Some(kept) = self
             .frame_mut(incoming)
-            .and_then(|f| f.playerstate.get_mut(playernum))
+            .and_then(|f| f.playerstate.get_mut(playernum.index()))
         {
             *kept = moved;
         }

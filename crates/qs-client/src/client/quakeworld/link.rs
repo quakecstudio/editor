@@ -14,7 +14,9 @@ use qc_vm::convert::{float_to_int, int_to_float};
 use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 use qs_sim::quakeworld_client::Role;
 
-use super::{Client, EntityState, PITCH_SCALE, ParseError, ROLL_SCALE, Stage, scene_entity};
+use super::{
+    Client, EntityState, PITCH_SCALE, ParseError, PlayerNum, ROLL_SCALE, Stage, scene_entity,
+};
 use crate::client::{Event, ModelIndex};
 use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
@@ -89,7 +91,7 @@ impl Client {
         let Some(qw) = self.quake_world.as_deref() else {
             return;
         };
-        let own = qw.playernum.saturating_add(1);
+        let own = qw.playernum.entity();
         let wearers: Vec<usize> = qw
             .linked
             .iter()
@@ -137,7 +139,7 @@ impl Client {
         };
         let playertime = qw.player_time();
         let parsecount = qw.parsecount;
-        let playernum = qw.playernum;
+        let playernum = qw.playernum.index();
         let states = qw
             .frame(parsecount)
             .map_or_default(|f| f.playerstate.clone());
@@ -185,7 +187,7 @@ impl Client {
                     {
                         kept.command.msec = command.msec;
                     }
-                    let physents = qw.solid_players(j);
+                    let physents = qw.solid_players(PlayerNum::new(j));
                     qw.predict_usercmd(state, command, (Role::Player, life), &physents)
                         .map_err(|e| ParseError::Predict(e.to_string()))?
                         .origin

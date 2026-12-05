@@ -240,17 +240,27 @@ impl Switch {
         matches!(self, Self::Log | Self::DefaultPaths)
     }
 
-    /// The switch `name` names and whether it is turned on by it, `no<name>` of an
-    /// invertible switch turning it off.
-    fn named(name: &str) -> Option<(Self, bool)> {
+    /// The switch `name` names and how it reads it, `no<name>` of an invertible switch
+    /// inverted.
+    fn named(name: &str) -> Option<(Self, Sense)> {
         Self::ALL.into_iter().find_map(|switch| {
             if switch.names().contains(&name) {
-                return Some((switch, true));
+                return Some((switch, Sense::AsGiven));
             }
             let inverted = name.strip_prefix(NO)?;
-            (switch.invertible() && switch.names().contains(&inverted)).then_some((switch, false))
+            (switch.invertible() && switch.names().contains(&inverted))
+                .then_some((switch, Sense::Inverted))
         })
     }
+}
+
+/// How a switch's name reads its value: `setting_invertible_bool`'s `no<name>` inverts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sense {
+    /// The switch's own name: its value as given.
+    AsGiven,
+    /// `no<name>`: its value inverted.
+    Inverted,
 }
 
 /// A file or lump the coloured light is written to (LIGHT-9.12).
@@ -596,9 +606,16 @@ impl LightSettings {
         source: Source,
         notes: &mut Vec<LightWarning>,
     ) -> Result<Read, OptionError> {
-        if let Some((switch, truth)) = Switch::named(name) {
+        if let Some((switch, sense)) = Switch::named(name) {
             if let Some(setting) = self.switch_mut(switch) {
-                setting.set(value.flag() == truth, source);
+                let flag = value.flag();
+                setting.set(
+                    match sense {
+                        Sense::AsGiven => flag,
+                        Sense::Inverted => !flag,
+                    },
+                    source,
+                );
             }
             return Ok(Read::Set);
         }

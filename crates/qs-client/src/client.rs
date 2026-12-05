@@ -32,8 +32,8 @@ mod demo;
 mod quakeworld;
 
 pub use self::quakeworld::{
-    QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
-    SkinFault, SkinPic, Stage,
+    PlayerNum, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT,
+    SKIN_WIDTH, SkinFault, SkinPic, Stage,
 };
 
 pub use demo::{

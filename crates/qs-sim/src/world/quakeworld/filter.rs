@@ -190,7 +190,7 @@ impl World {
         let name = format!("{}/listip.cfg", self.builtins.quakeworld.gamedir.path());
         self.print(format!("Writing {name}.\n"));
         let files = &self.builtins.quakeworld.files.0;
-        if !files.create(&name) {
+        if files.create(&name).is_err() {
             self.print(format!("Couldn't open {name}\n"));
             return;
         }

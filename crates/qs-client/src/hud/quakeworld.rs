@@ -18,7 +18,7 @@ use super::{
 };
 use qs_sim::protocol::quakeworld::STAT_ITEMS;
 
-use crate::client::{Role, Scores, stat};
+use crate::client::{PlayerNum, Role, Scores, stat};
 
 const IT_SHOTGUN: i32 = 1;
 const IT_SHELLS: i32 = 256;
@@ -373,7 +373,7 @@ pub struct QuakeWorldBar<'a> {
     /// `cl.players`.
     pub players: &'a [BarPlayer],
     /// `cl.playernum`.
-    pub playernum: usize,
+    pub playernum: PlayerNum,
     /// `cl.spectator`.
     pub role: Role,
     /// `autocam` and `spec_track`.
@@ -893,7 +893,7 @@ impl QuakeWorldBar<'_> {
     /// The viewer's team as the overlays compare it, its first 16 characters.
     fn own_team(&self) -> &[u8] {
         self.players
-            .get(self.playernum)
+            .get(self.playernum.index())
             .map_or(&[][..], |p| first(&p.team, TEAM_KEPT))
     }
 
@@ -924,7 +924,7 @@ impl QuakeWorldBar<'_> {
                     .saturating_add(i32::try_from(d).unwrap_or(0));
                 out.bar_char(column.saturating_mul(CHAR_SIZE), INVENTORY_Y, ch);
             }
-            if k == self.playernum {
+            if k == self.playernum.index() {
                 out.bar_char(
                     x.saturating_mul(CHAR_SIZE).saturating_add(2),
                     INVENTORY_Y,
@@ -1189,7 +1189,7 @@ impl QuakeWorldBar<'_> {
                 bottom,
             );
             out.three(x.saturating_add(DM_FRAGS_X), y, s.frags);
-            if k == self.playernum {
+            if k == self.playernum.index() {
                 out.char(block_x, y, MARK_LEFT);
                 out.char(x.saturating_add(DM_MARK_RIGHT_X), y, MARK_RIGHT);
             }
@@ -1230,7 +1230,7 @@ impl QuakeWorldBar<'_> {
         // "`find us`": centred on the viewer, else from the top, kept within the list.
         let found = order
             .iter()
-            .position(|&(k, _)| k == self.playernum)
+            .position(|&(k, _)| k == self.playernum.index())
             .and_then(|i| i32::try_from(i).ok());
         let mut i = found.map_or(0, |i| {
             i.saturating_sub(numlines.checked_div(2).unwrap_or(0))
@@ -1267,7 +1267,7 @@ impl QuakeWorldBar<'_> {
                 bottom,
             );
             out.three(x.saturating_add(CHAR_SIZE), y, s.frags);
-            if k == self.playernum {
+            if k == self.playernum.index() {
                 out.char(x, y, MARK_LEFT);
                 out.char(x.saturating_add(MINI_MARK_RIGHT_X), y, MARK_RIGHT);
             }

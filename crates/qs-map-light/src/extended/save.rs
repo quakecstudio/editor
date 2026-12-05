@@ -154,6 +154,24 @@ enum Layout {
     Decoupled,
 }
 
+/// Whether a face lit at its own scale is also written to the BSP's face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BspFaces {
+    /// Written there too, at 16 texels a luxel.
+    Written,
+    /// `-novanilla`: written to its BSPX entry only.
+    Omitted,
+}
+
+/// What lightmaps are laid over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grid {
+    /// Each face's texture axes.
+    Faces,
+    /// The world, at `-world_units_per_luxel`: `DECOUPLED_LM` is written (LIGHT-18.18).
+    World,
+}
+
 /// The scale of each face's luxels, and whether BSPX entries are written (`faces_sup`,
 /// `LightWorld`).
 pub(crate) struct Scales {
@@ -161,9 +179,10 @@ pub(crate) struct Scales {
     world: f32,
     /// Each face's scale from `LMSHIFT`, or the world's, when there are entries.
     entries: Option<Vec<f32>>,
-    novanilla: bool,
-    /// `-world_units_per_luxel` was given: `DECOUPLED_LM` is written (LIGHT-18.18).
-    decoupled: bool,
+    /// Whether a face at its own scale is written to the BSP's face too.
+    bsp_faces: BspFaces,
+    /// What the lightmaps are laid over.
+    grid: Grid,
 }
 
 impl Scales {
@@ -194,8 +213,16 @@ impl Scales {
         Self {
             world: world.luxel,
             entries,
-            novanilla: light.has(Switch::NoVanilla),
-            decoupled: light.world_units_per_luxel.is_changed(),
+            bsp_faces: if light.has(Switch::NoVanilla) {
+                BspFaces::Omitted
+            } else {
+                BspFaces::Written
+            },
+            grid: if light.world_units_per_luxel.is_changed() {
+                Grid::World
+            } else {
+                Grid::Faces
+            },
         }
     }
 
@@ -226,7 +253,7 @@ impl Scales {
 
     /// How face `face`'s lightmaps are written.
     fn layout(&self, face: usize) -> Layout {
-        if self.decoupled {
+        if self.grid == Grid::World {
             return Layout::Decoupled;
         }
         let Some(scale) = self.entry_scale(face) else {
@@ -237,12 +264,10 @@ impl Scales {
             reason = "spec LIGHT-18.8: ericw-tools compares the two scales exactly"
         )]
         let shared = scale == self.world;
-        if shared {
-            Layout::Shared
-        } else if self.novanilla {
-            Layout::EntryOnly
-        } else {
-            Layout::Both
+        match (shared, self.bsp_faces) {
+            (true, _) => Layout::Shared,
+            (false, BspFaces::Omitted) => Layout::EntryOnly,
+            (false, BspFaces::Written) => Layout::Both,
         }
     }
 
@@ -283,7 +308,7 @@ impl Scales {
         // `SetLitNeeded`: a coloured map writes a `.lit`, or `RGBLIGHTING` with -novanilla,
         // unless an output was asked for.
         if lit_out.is_empty() && faces.iter().flatten().any(|face| face.coloured) {
-            lit_out.insert(if self.novanilla {
+            lit_out.insert(if self.bsp_faces == BspFaces::Omitted {
                 LitOutput::Bspx
             } else {
                 LitOutput::Lit
@@ -299,7 +324,7 @@ impl Scales {
             };
             let count = face.styles.len();
             let vanilla = if self.layout(index) == Layout::Both
-                || (self.layout(index) == Layout::Decoupled && !self.novanilla)
+                || (self.layout(index) == Layout::Decoupled && self.bsp_faces == BspFaces::Written)
             {
                 let [width, height] = face.vanilla;
                 let size = width.saturating_mul(height).saturating_mul(count);
@@ -323,9 +348,8 @@ impl Scales {
                 .map(|&scale| Entry::unwritten(scale))
                 .collect()
         });
-        let mut decoupled = self
-            .decoupled
-            .then(|| vec![Decoupled::UNWRITTEN; faces.len()]);
+        let mut decoupled =
+            (self.grid == Grid::World).then(|| vec![Decoupled::UNWRITTEN; faces.len()]);
         for (index, (face, &(own, vanilla))) in faces.iter().zip(&places).enumerate() {
             let (Some(face), Some(own), Some(slot)) = (face, own, placed.get_mut(index)) else {
                 continue;
@@ -500,7 +524,7 @@ impl Scales {
             bspx.set(b"LIGHTING_E5BGR9", buffers.hdr.clone().unwrap_or_default());
         }
         // `-novanilla` with `RGBLIGHTING`: no grey lighting.
-        if self.novanilla && lit_out.contains(&LitOutput::Bspx) {
+        if self.bsp_faces == BspFaces::Omitted && lit_out.contains(&LitOutput::Bspx) {
             buffers.grey.clear();
         }
         Saved {

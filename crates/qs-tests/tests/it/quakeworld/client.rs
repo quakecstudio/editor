@@ -181,7 +181,7 @@ fn a_client_signs_on_and_is_placed() {
     }
     let qw = client.quake_world_state().unwrap();
     assert_eq!(qw.stage(), Stage::Active);
-    assert_eq!(qw.playernum(), 0);
+    assert_eq!(qw.playernum(), qs_client::PlayerNum::new(0));
     assert!(world.is_spawned(id));
     assert_eq!(client.viewentity(), 1);
     let origin = world

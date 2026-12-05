@@ -143,8 +143,8 @@ impl World {
         let userid = self.builtins.quakeworld.userid.wrapping_add(1);
         self.builtins.quakeworld.userid = userid;
         // "if there is allready a slot for this ip, drop it"
-        if let Some((id, connected)) = self.linked_slot(from, qport) {
-            if connected {
+        if let Some((id, phase)) = self.linked_slot(from, qport) {
+            if phase == Some(Phase::Connected) {
                 self.con_printf(progs, format!("{from}:dup connect\n").as_bytes())?;
                 self.builtins.quakeworld.userid = userid.wrapping_sub(1);
                 return Ok(None);
@@ -224,10 +224,9 @@ impl World {
         Ok(Some(id))
     }
 
-    /// The slot in use whose client is at `from`'s IP with `qport` or `from`'s port, and
-    /// whether it is connected, `cl->state == cs_connected`, as `SVC_DirectConnect` looks for
-    /// one (QW-21.6).
-    fn linked_slot(&self, from: NetAdr, qport: u16) -> Option<(ClientId, bool)> {
+    /// The slot in use whose client is at `from`'s IP with `qport` or `from`'s port, and its
+    /// phase, which `SVC_DirectConnect` tests against `cs_connected` (QW-21.6).
+    fn linked_slot(&self, from: NetAdr, qport: u16) -> Option<(ClientId, Option<Phase>)> {
         self.builtins
             .messages
             .clients
@@ -238,7 +237,7 @@ impl World {
                 let remote = link.netchan.remote_address;
                 let same =
                     from.same_base(remote) && (link.qport == qport || remote.port() == from.port());
-                same.then(|| (id, state.connection.phase() == Some(Phase::Connected)))
+                same.then(|| (id, state.connection.phase()))
             })
     }
 

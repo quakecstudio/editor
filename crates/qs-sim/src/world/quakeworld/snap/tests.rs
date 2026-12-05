@@ -12,28 +12,28 @@ use qc_progs::{Game, Progs, ReadOptions};
 use super::super::tests::{
     PRINT_EXTRA, checked_models, first, link, quake_world_progs, second, settled_with, sign_on,
 };
-use super::super::{Files, MemoryFiles, ServerFiles};
+use super::super::{FileRefused, Files, MemoryFiles, ServerFiles};
 use crate::World;
 use crate::clients::{ClientId, ClientSlot, QuakeWorldClient};
 use crate::messages::PRINT_HIGH;
 use crate::protocol::quakeworld::{CLC_UPLOAD, SVC_STUFFTEXT};
 use crate::world::{ClientCommand, LoadOptions};
 
-/// A world of two players `a` and `b`, the second a spectator with `spectator`, writing its
+/// The second client's userinfo: a player.
+const PLAYER_B: &str = "\\name\\b";
+/// The second client's userinfo: a spectator.
+const SPECTATOR_B: &str = "\\name\\b\\spectator\\1";
+
+/// A world of two players, `a` and the second signed on with `userinfo`, writing its
 /// screenshots to `files`.
-fn world_with(progs: &Progs<'_>, files: Rc<dyn ServerFiles>, spectator: bool) -> World {
+fn world_with(progs: &Progs<'_>, files: Rc<dyn ServerFiles>, userinfo: &str) -> World {
     let options = LoadOptions {
         files: Files::new(files),
         ..LoadOptions::default()
     };
     let mut world = settled_with(progs, 2, checked_models(), options);
     sign_on(&mut world, progs, first(), "\\name\\a");
-    let b = if spectator {
-        "\\name\\b\\spectator\\1"
-    } else {
-        "\\name\\b"
-    };
-    sign_on(&mut world, progs, second(), b);
+    sign_on(&mut world, progs, second(), userinfo);
     for id in [first(), second()] {
         world.link_mut(id).unwrap().netchan.message.clear();
     }
@@ -100,7 +100,7 @@ fn snap_asks_the_client_for_the_next_free_file() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let files = Rc::new(MemoryFiles::default());
-    let mut world = world_with(&progs, files.clone(), false);
+    let mut world = world_with(&progs, files.clone(), PLAYER_B);
     let uid = state(&world, first()).userid;
     assert_eq!(run(&mut world, &progs, "snap"), ["Usage:  snap <userid>"]);
     assert_eq!(
@@ -110,7 +110,7 @@ fn snap_asks_the_client_for_the_next_free_file() {
     assert_eq!(run(&mut world, &progs, "snap 99"), ["userid not found"]);
     assert!(reliable(&mut world, first()).is_empty());
 
-    files.create(&format!("qw/snap/{uid}-00.pcx"));
+    assert_eq!(files.create(&format!("qw/snap/{uid}-00.pcx")), Ok(()));
     assert_eq!(
         run(&mut world, &progs, &format!("snap {uid}")),
         [format!("Requesting snap from user {uid}...")]
@@ -124,7 +124,7 @@ fn snap_asks_the_client_for_the_next_free_file() {
     assert!(reliable(&mut world, second()).is_empty());
 
     for i in 0..100 {
-        files.create(&format!("qw/snap/{uid}-{i:02}.pcx"));
+        assert_eq!(files.create(&format!("qw/snap/{uid}-{i:02}.pcx")), Ok(()));
     }
     assert_eq!(
         run(&mut world, &progs, &format!("snap {uid}")),
@@ -138,7 +138,7 @@ fn snap_asks_the_client_for_the_next_free_file() {
 fn snapall_asks_every_player() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), true);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), SPECTATOR_B);
     let uid = state(&world, first()).userid;
     assert_eq!(
         run(&mut world, &progs, "snapall"),
@@ -147,7 +147,7 @@ fn snapall_asks_every_player() {
     assert_eq!(reliable(&mut world, first()), stuffed(b"cmd snap"));
     assert!(reliable(&mut world, second()).is_empty(), "a spectator");
 
-    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), false);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), PLAYER_B);
     assert_eq!(run(&mut world, &progs, "snapall").len(), 2);
 }
 
@@ -160,7 +160,7 @@ fn an_upload_is_written_to_the_file_snap_named() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let files = Rc::new(MemoryFiles::default());
-    let mut world = world_with(&progs, files.clone(), false);
+    let mut world = world_with(&progs, files.clone(), PLAYER_B);
     let uid = state(&world, first()).userid;
     run(&mut world, &progs, &format!("snap {uid}"));
     drop(reliable(&mut world, first()));
@@ -233,12 +233,12 @@ impl ServerFiles for ReadOnly {
         false
     }
     fn make_dir(&self, _path: &str) {}
-    fn create(&self, _path: &str) -> bool {
-        false
+    fn create(&self, _path: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
     fn append(&self, _path: &str, _bytes: &[u8]) {}
-    fn rename(&self, _from: &str, _to: &str) -> bool {
-        false
+    fn rename(&self, _from: &str, _to: &str) -> Result<(), FileRefused> {
+        Err(FileRefused)
     }
 }
 
@@ -248,7 +248,7 @@ impl ServerFiles for ReadOnly {
 fn an_upload_that_cannot_be_written_is_stopped() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let mut world = world_with(&progs, Rc::new(ReadOnly), false);
+    let mut world = world_with(&progs, Rc::new(ReadOnly), PLAYER_B);
     let uid = state(&world, first()).userid;
     run(&mut world, &progs, &format!("snap {uid}"));
     drop(reliable(&mut world, first()));
@@ -277,7 +277,7 @@ fn a_client_may_refuse_a_snap() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
     let files = Rc::new(MemoryFiles::default());
-    let mut world = world_with(&progs, files, false);
+    let mut world = world_with(&progs, files, PLAYER_B);
     let uid = state(&world, first()).userid;
     run(&mut world, &progs, &format!("snap {uid}"));
     world
@@ -324,7 +324,7 @@ fn forwarded(world: &mut World) -> Vec<Vec<u8>> {
 fn the_clients_snap_commands_are_its_own() {
     let bytes = quake_world_progs();
     let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
-    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), false);
+    let mut world = world_with(&progs, Rc::new(MemoryFiles::default()), PLAYER_B);
     assert_eq!(world.setting("scr_allowsnap"), Some(1.0));
     run(&mut world, &progs, "scr_allowsnap 0");
     assert!(!world.archived_settings().contains("scr_allowsnap"));

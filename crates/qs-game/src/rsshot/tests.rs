@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use qs_client::{Client, Event, MissionPacks};
 use qs_render::{Palette, Pics, Play};
-use qs_sim::ServerFiles;
+use qs_sim::{FileRefused, ServerFiles};
 
 use super::{DiskFiles, RemoteShot};
 
@@ -46,15 +46,15 @@ fn snaps_are_written_on_the_disk() {
     DiskFiles.make_dir(&snap);
     let file = dir.path("snap/1-00.pcx");
     assert!(!DiskFiles.exists(&file));
-    assert!(DiskFiles.create(&file));
+    assert_eq!(DiskFiles.create(&file), Ok(()));
     assert!(DiskFiles.exists(&file));
     DiskFiles.append(&file, b"ab");
     DiskFiles.append(&file, b"c");
     assert_eq!(std::fs::read(&file).unwrap(), b"abc");
-    assert!(DiskFiles.create(&file));
+    assert_eq!(DiskFiles.create(&file), Ok(()));
     assert_eq!(std::fs::read(&file).unwrap(), b"");
     let nowhere = dir.path("missing/1-00.pcx");
-    assert!(!DiskFiles.create(&nowhere));
+    assert_eq!(DiskFiles.create(&nowhere), Err(FileRefused));
     DiskFiles.append(&nowhere, b"x");
     assert!(!DiskFiles.exists(&nowhere));
 }
