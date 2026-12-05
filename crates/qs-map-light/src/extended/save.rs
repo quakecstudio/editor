@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, WriteLitFile, WriteLuxFile, GetFileSpace, WriteSingleLightmap, SaveLightmapSurface, SaveLightmapSurfaces
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, WriteLitFile, WriteLuxFile, GetFileSpace, WriteSingleLightmap, WriteSingleLightmap_FromDecoupled, SaveLightmapSurface, SaveLightmapSurfaces
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/light.cc, LightWorld, SetLitNeeded, light_main
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/litfile.cc, HDR_PackE5BRG9
 
@@ -61,6 +61,10 @@ const ROUND: f64 = 0.5;
 const LUX_HALF: f32 = 128.0;
 /// The direction of a luxel no light reached: straight out of the face.
 const LUX_NONE: Vec3 = [0.0, 0.0, 1.0];
+/// The lump of each face's lightmap over the world (LIGHT-18.18).
+const DECOUPLED_LM: &[u8] = b"DECOUPLED_LM";
+/// The bytes of a face's record in `DECOUPLED_LM`.
+const DECOUPLED_BYTES: usize = 40;
 /// The last shift of `int`'s 1.
 const MAX_SHIFT: u8 = 31;
 
@@ -100,6 +104,39 @@ impl Entry {
     }
 }
 
+/// A face's record in `DECOUPLED_LM` (`bspx_decoupled_lm_perface`, LIGHT-18.18): its
+/// lightmap's size, its place, and the world to its s and t.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Decoupled {
+    extent: [u16; 2],
+    offset: i32,
+    world_to_lightmap: [[f32; 4]; 2],
+}
+
+impl Decoupled {
+    /// The record of a face no lightmap was written for: no size, no place, and no
+    /// matrix (LIGHT-18.18).
+    const UNWRITTEN: Self = Self {
+        extent: [0; 2],
+        offset: UNLIT,
+        world_to_lightmap: [[0.0; 4]; 2],
+    };
+
+    /// The record as the lump holds it, little-endian: the width and height in two bytes
+    /// each, the place in four, then the matrix row by row as eight floats.
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DECOUPLED_BYTES);
+        for extent in self.extent {
+            out.extend_from_slice(&extent.to_le_bytes());
+        }
+        out.extend_from_slice(&self.offset.to_le_bytes());
+        for value in self.world_to_lightmap.iter().flatten() {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out
+    }
+}
+
 /// How a face's lightmaps are written (`SaveLightmapSurfaces`' cases, LIGHT-18.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layout {
@@ -112,6 +149,9 @@ enum Layout {
     /// At the face's own scale in its BSPX entry, and again at 16 texels a luxel for the
     /// BSP's face.
     Both,
+    /// Over the world at `-world_units_per_luxel`, its place in `DECOUPLED_LM`, and unless
+    /// `-novanilla` again at 16 texels a luxel for the BSP's face (LIGHT-18.18).
+    Decoupled,
 }
 
 /// The scale of each face's luxels, and whether BSPX entries are written (`faces_sup`,
@@ -122,6 +162,8 @@ pub(crate) struct Scales {
     /// Each face's scale from `LMSHIFT`, or the world's, when there are entries.
     entries: Option<Vec<f32>>,
     novanilla: bool,
+    /// `-world_units_per_luxel` was given: `DECOUPLED_LM` is written (LIGHT-18.18).
+    decoupled: bool,
 }
 
 impl Scales {
@@ -153,6 +195,7 @@ impl Scales {
             world: world.luxel,
             entries,
             novanilla: light.has(Switch::NoVanilla),
+            decoupled: light.world_units_per_luxel.is_changed(),
         }
     }
 
@@ -183,6 +226,9 @@ impl Scales {
 
     /// How face `face`'s lightmaps are written.
     fn layout(&self, face: usize) -> Layout {
+        if self.decoupled {
+            return Layout::Decoupled;
+        }
         let Some(scale) = self.entry_scale(face) else {
             return Layout::Vanilla;
         };
@@ -206,7 +252,7 @@ impl Scales {
         let light = &world.light;
         let (most, named) = match self.layout(face) {
             Layout::Shared | Layout::EntryOnly => (MAX_STYLES_SUP, NO_STYLE_SUP),
-            Layout::Vanilla | Layout::Both => (BSP_STYLES, NO_STYLE_OLD),
+            Layout::Vanilla | Layout::Both | Layout::Decoupled => (BSP_STYLES, NO_STYLE_OLD),
         };
         // A negative `-facestyles` is, as a `size_t`, past every other.
         let facestyles = usize::try_from(light.facestyles.get()).unwrap_or(usize::MAX);
@@ -252,7 +298,9 @@ impl Scales {
                 continue;
             };
             let count = face.styles.len();
-            let vanilla = if self.layout(index) == Layout::Both {
+            let vanilla = if self.layout(index) == Layout::Both
+                || (self.layout(index) == Layout::Decoupled && !self.novanilla)
+            {
                 let [width, height] = face.vanilla;
                 let size = width.saturating_mul(height).saturating_mul(count);
                 Some(file_space(&mut next, size)?)
@@ -275,17 +323,25 @@ impl Scales {
                 .map(|&scale| Entry::unwritten(scale))
                 .collect()
         });
+        let mut decoupled = self
+            .decoupled
+            .then(|| vec![Decoupled::UNWRITTEN; faces.len()]);
         for (index, (face, &(own, vanilla))) in faces.iter().zip(&places).enumerate() {
             let (Some(face), Some(own), Some(slot)) = (face, own, placed.get_mut(index)) else {
                 continue;
             };
+            let layout = self.layout(index);
             let at = i32::try_from(own).map_err(|_| LightError::Overrun)?;
             let size = [face.width, face.height];
             let mut styles = [NO_STYLE_SUP; MAX_STYLES_SUP];
             for (style, styled) in styles.iter_mut().zip(&face.styles) {
                 *style = styled.style;
             }
-            if let Some(entry) = entries.as_mut().and_then(|all| all.get_mut(index)) {
+            if let Some(entry) = entries
+                .as_mut()
+                .filter(|_| layout != Layout::Decoupled)
+                .and_then(|all| all.get_mut(index))
+            {
                 *entry = Entry {
                     scale: face.luxel,
                     styles,
@@ -293,7 +349,7 @@ impl Scales {
                     extent: size.map(|n| u16::try_from(n).unwrap_or(u16::MAX)),
                 };
             }
-            let lightofs = match self.layout(index) {
+            let lightofs = match layout {
                 Layout::Vanilla | Layout::Shared => at,
                 Layout::EntryOnly => UNLIT,
                 Layout::Both => {
@@ -301,12 +357,34 @@ impl Scales {
                     buffers.write(vanilla, face, face.vanilla);
                     i32::try_from(vanilla).map_err(|_| LightError::Overrun)?
                 }
+                Layout::Decoupled => {
+                    if let Some(record) = decoupled.as_mut().and_then(|all| all.get_mut(index)) {
+                        *record = Decoupled {
+                            extent: size.map(|n| u16::try_from(n).unwrap_or(u16::MAX)),
+                            offset: at,
+                            world_to_lightmap: face.world_to_lightmap.unwrap_or_default(),
+                        };
+                    }
+                    match vanilla {
+                        Some(vanilla) => {
+                            buffers.write_vanilla(vanilla, face);
+                            i32::try_from(vanilla).map_err(|_| LightError::Overrun)?
+                        }
+                        None => UNLIT,
+                    }
+                }
             };
             *slot = Placed {
                 styles: Self::bsp_styles(&styles),
                 lightofs,
             };
             buffers.write(own, face, size);
+        }
+        if let Some(decoupled) = &decoupled {
+            bspx.set(
+                DECOUPLED_LM,
+                decoupled.iter().flat_map(Decoupled::bytes).collect(),
+            );
         }
         // `write_litfile == lightfile_t::lit2`: the second `.lit` is written only when it is
         // the one output asked for (LIGHT-18.12).
@@ -611,6 +689,30 @@ impl Buffers {
                     let at = place.saturating_mul(RGB_BYTES);
                     if let Some(slot) = lux.get_mut(at..at.saturating_add(RGB_BYTES)) {
                         slot.copy_from_slice(&Self::lux_bytes(direction, face.lux_axes));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `WriteSingleLightmap_FromDecoupled` for each style of `face`, one after another from
+    /// `at`: its lightmap at 16 texels a luxel, each luxel read from the lightmap over the
+    /// world as [`Styled::vanilla`] gives it, with no grey and no direction (LIGHT-18.18).
+    fn write_vanilla(&mut self, at: usize, face: &Finished) {
+        let [width, height] = face.vanilla;
+        let each = width.saturating_mul(height);
+        for (index, styled) in face.styles.iter().enumerate() {
+            let start = at.saturating_add(index.saturating_mul(each));
+            for (luxel, &colour) in styled.vanilla.iter().enumerate() {
+                let place = start.saturating_add(luxel);
+                self.put(place, colour);
+                if let Some(slot) = self.grey.get_mut(place) {
+                    *slot = 0;
+                }
+                if let Some(lux) = &mut self.lux {
+                    let at = place.saturating_mul(RGB_BYTES);
+                    if let Some(slot) = lux.get_mut(at..at.saturating_add(RGB_BYTES)) {
+                        slot.fill(0);
                     }
                 }
             }

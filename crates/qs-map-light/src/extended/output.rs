@@ -14,6 +14,7 @@ use crate::extended::math::{add, scale};
 use crate::extended::options::Switch;
 use crate::extended::points::Patch;
 use crate::extended::shade::{Lightmap, Lightmaps};
+use crate::face::float_of;
 use crate::{AXES, LightWarning, Notice, Rgb, Sampling, Vec3};
 
 /// `LIGHT_EQUAL_EPSILON`: how far apart two channels are for a sample to have a colour
@@ -220,6 +221,9 @@ pub(crate) struct Styled {
     /// Each luxel's direction to its light, the mean of its seen samples', neither filled
     /// nor blurred (LIGHT-18.14).
     pub(crate) directions: Vec<Vec3>,
+    /// With a lightmap over the world, the colours of its lightmap at 16 texels a luxel,
+    /// read from the samples as they are (LIGHT-18.18); else nothing.
+    pub(crate) vanilla: Vec<Vec3>,
 }
 
 /// A lit face: the lightmaps it keeps, its size, and whether any of its samples has a colour.
@@ -235,6 +239,9 @@ pub(crate) struct Finished {
     pub(crate) luxel: f32,
     /// The axes its directions are written along (LIGHT-18.14).
     pub(crate) lux_axes: [Vec3; AXES],
+    /// With a lightmap over the world, the world to its s and t, for `DECOUPLED_LM`
+    /// (LIGHT-18.18).
+    pub(crate) world_to_lightmap: Option<[[f32; 4]; 2]>,
     pub(crate) coloured: bool,
     /// What finishing the face warned of: a style or a number of styles past what it holds.
     pub(crate) warnings: Vec<LightWarning>,
@@ -334,6 +341,11 @@ impl Lightmaps {
                 style,
                 luxels: downsample(&texels, patch.width, patch.height, factor),
                 directions: downsample(&directions, patch.width, patch.height, factor),
+                vanilla: patch
+                    .vanilla_in_own
+                    .iter()
+                    .map(|&at| patch.bilinear(&lightmap.samples, at))
+                    .collect(),
             });
         }
         Finished {
@@ -343,10 +355,53 @@ impl Lightmaps {
             vanilla: patch.vanilla,
             luxel: patch.luxel,
             lux_axes: patch.extents.lux_axes(),
+            world_to_lightmap: patch.extents.world_to_lightmap(),
             coloured,
             warnings,
         }
     }
+}
+
+impl Patch {
+    /// `WriteSingleLightmap_FromDecoupled`'s colour at `at` in a lightmap over the world: its
+    /// samples, `width` across, read at `at` times the samples a luxel takes, cut to whole
+    /// numbers toward 0 as an `int` cast cuts them, and mixed with the next each way by the rest;
+    /// a sample past an edge is the edge's (LIGHT-18.18).
+    fn bilinear(&self, samples: &[Vec3], at: [f32; 2]) -> Vec3 {
+        let extra = count_of(self.per_luxel);
+        let [x, y] = at.map(|c| c * extra);
+        let (whole_x, whole_y) = (truncated(x), truncated(y));
+        let (frac_x, frac_y) = (x - float_of(whole_x), y - float_of(whole_y));
+        let last = |size: usize| i32::try_from(size).map_or(i32::MAX, |n| n.saturating_sub(1));
+        let tex = |x: i32, y: i32| {
+            let x = usize::try_from(x.clamp(0, last(self.width).max(0))).unwrap_or(0);
+            let y = usize::try_from(y.clamp(0, last(self.height).max(0))).unwrap_or(0);
+            samples
+                .get(y.saturating_mul(self.width).saturating_add(x))
+                .copied()
+                .unwrap_or_default()
+        };
+        let mix = |a: Vec3, b: Vec3, by: f32| add(scale(a, 1.0 - by), scale(b, by));
+        let next = |n: i32| n.saturating_add(1);
+        mix(
+            mix(tex(whole_x, whole_y), tex(next(whole_x), whole_y), frac_x),
+            mix(
+                tex(whole_x, next(whole_y)),
+                tex(next(whole_x), next(whole_y)),
+                frac_x,
+            ),
+            frac_y,
+        )
+    }
+}
+
+/// A coordinate cut to a whole number toward 0, as C's cast to `int` cuts it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "spec LIGHT-18.18: ericw-tools casts the coordinate to int"
+)]
+const fn truncated(value: f32) -> i32 {
+    value as i32
 }
 
 /// A luxel's colour as bytes, scaled down when a channel is past 255, and its grey byte, the

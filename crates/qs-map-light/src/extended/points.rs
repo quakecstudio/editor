@@ -4,6 +4,7 @@
 //
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/ltface.cc, CalcPoints, CalcPointNormal, PositionSamplePointOnFace, Lightsurf_Init
 // Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: common/bsputils.cc, WorldToTexSpace, TexSpaceToWorld, faceextents_t, LMCoordToWorld, worldToLMCoord
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: include/common/qvec.hh, MakeTangentAndBitangentUnnormalized
 
 //! A face's sample points (LIGHT-12): its lightmap's extents, where each sample lies, which
 //! face it is really on, its normal, and whether it is hidden in solid.
@@ -13,7 +14,7 @@ use std::cmp::Ordering;
 use super::math::count_of;
 use crate::extended::keys::{CHANNEL_DEFAULT, DEFAULT_LUXEL, Dirt};
 use crate::extended::math::{
-    Aabb, POINT_EQUAL_EPSILON, Plane, add, closest_on_boundary, distance, dot, edge_plane,
+    Aabb, POINT_EQUAL_EPSILON, Plane, add, closest_on_boundary, cross, distance, dot, edge_plane,
     fraction_of_line, inside_distance, interpolated_normal, is_inside, length, normalize, scale,
     sub,
 };
@@ -111,11 +112,33 @@ impl Placed {
     }
 }
 
+/// How a face's lightmap lies on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Space {
+    /// Over the texture, a luxel a square of texels (`faceextents_t(face, bsp,
+    /// lightmapshift)`, LIGHT-12.1).
+    Texture {
+        /// The luxel the lightmap starts at on each axis.
+        mins: [i32; 2],
+        /// The size of a luxel in texels, 16 unless the world says (LIGHT-12.9).
+        luxel: f32,
+    },
+    /// Over the world, a luxel a square of world units along the two axes the face's normal
+    /// is furthest from (`faceextents_t(face, bsp, world_units_per_luxel_t, ...)`,
+    /// LIGHT-18.18).
+    World {
+        /// The world to the lightmap: s, t and the plane's normal, each with its offset.
+        to_lightmap: Rows,
+        /// The lightmap to the world.
+        from_lightmap: Rows,
+    },
+}
+
 /// A face's lightmap in the world (`faceextents_t`, LIGHT-12.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Extents {
-    /// The luxel the lightmap starts at on each axis.
-    mins: [i32; 2],
+    /// How the lightmap lies on the face.
+    space: Space,
     /// Its size less one on each axis.
     pub(crate) extents: [i32; 2],
     /// The texture's axes over the plane's normal, each with its offset: world to texture
@@ -127,8 +150,6 @@ pub(crate) struct Extents {
     pub(crate) origin: Vec3,
     pub(crate) radius: f32,
     pub(crate) bounds: Aabb,
-    /// The size of a luxel in texels, 16 unless the world says (LIGHT-12.9).
-    luxel: f32,
 }
 
 /// The most luxels a lightmap has on an axis (LIGHT-12.8): sixteen times what id's engine
@@ -182,15 +203,127 @@ impl Extents {
         }
         let half = scale(sub(bounds.maxs, bounds.mins), HALF);
         Some(Self {
-            mins: floor.map(whole),
+            space: Space::Texture {
+                mins: floor.map(whole),
+                luxel,
+            },
             extents: [whole(ceil[0] - floor[0]), whole(ceil[1] - floor[1])],
             to_texture,
             to_world,
             origin: add(bounds.mins, half),
             radius: length(half),
             bounds,
-            luxel,
         })
+    }
+
+    /// `faceextents_t(face, bsp, world_units_per_luxel_t, units)`: the extents of a face with
+    /// `points` on `plane`, its luxels `units` world units square along the two axes its
+    /// normal is furthest from, not the texture's; none when the texture's axes do not span
+    /// the face. Its lightmap may be of any size (LIGHT-18.18).
+    pub(crate) fn decoupled(
+        points: &[Vec3],
+        plane: Plane,
+        vecs: [[f32; 4]; 2],
+        units: f32,
+    ) -> Option<Self> {
+        // The texture's axes, the bounds and the sphere, which no scale changes.
+        let texture = Self::new(points, plane, vecs, f32::MAX)?;
+        let n = plane.normal;
+        // `indexOfLargestMagnitudeComponent`: the first axis of the largest magnitude.
+        let mut axis = 0;
+        let mut largest = 0.0;
+        for (at, component) in n.iter().enumerate() {
+            if component.abs() > largest {
+                largest = component.abs();
+                axis = at;
+            }
+        }
+        let mut snapped = [0.0; AXES];
+        if let Some(slot) = snapped.get_mut(axis) {
+            *slot = if n.get(axis).is_some_and(|&c| c > 0.0) {
+                1.0
+            } else {
+                -1.0
+            };
+        }
+        let [tangent, bitangent] = Self::tangents(snapped, axis).map(|v| scale(v, 1.0 / units));
+        let mut low = [f32::INFINITY; 2];
+        let mut high = [f32::NEG_INFINITY; 2];
+        for &point in points {
+            for ((row, low), high) in [tangent, bitangent].iter().zip(&mut low).zip(&mut high) {
+                let coordinate = dot(*row, point);
+                *low = low.min(coordinate);
+                *high = high.max(coordinate);
+            }
+        }
+        let floor = low.map(f32::floor);
+        let ceil = high.map(f32::ceil);
+        let mins = floor.map(|c| whole(f64::from(c)));
+        let row = |axis: Vec3, min: i32| [axis[0], axis[1], axis[2], -float_of(min)];
+        let to_lightmap = [
+            row(tangent, mins[0]),
+            row(bitangent, mins[1]),
+            [n[0], n[1], n[2], -plane.dist],
+        ];
+        let from_lightmap = inverse(to_lightmap)?;
+        Some(Self {
+            space: Space::World {
+                to_lightmap,
+                from_lightmap,
+            },
+            extents: [
+                whole(f64::from(ceil[0] - floor[0])),
+                whole(f64::from(ceil[1] - floor[1])),
+            ],
+            ..texture
+        })
+    }
+
+    /// `MakeTangentAndBitangentUnnormalized` of `normal`, whose largest component is on
+    /// `axis`: its cross products with the next two axes, swapped when the first across the
+    /// second points away from it.
+    fn tangents(normal: Vec3, axis: usize) -> [Vec3; 2] {
+        let unit = |at: usize| {
+            let mut v = [0.0; AXES];
+            if let Some(slot) = v.get_mut(at.checked_rem(AXES).unwrap_or(0)) {
+                *slot = 1.0;
+            }
+            v
+        };
+        let tangent = cross(normal, unit(axis.saturating_add(1)));
+        let bitangent = cross(normal, unit(axis.saturating_add(2)));
+        if dot(cross(tangent, bitangent), normal) < 0.0 {
+            [bitangent, tangent]
+        } else {
+            [tangent, bitangent]
+        }
+    }
+
+    /// Where each luxel of `vanilla`, row by row, falls in this lightmap when it is over the
+    /// world (`vanillaLMToDecoupled`, LIGHT-18.18); else nothing.
+    fn vanilla_in_own(&self, vanilla: &Self) -> Vec<[f32; 2]> {
+        let mut out = Vec::new();
+        if self.world_to_lightmap().is_none() {
+            return out;
+        }
+        for t in 0..vanilla.height() {
+            for s in 0..vanilla.width() {
+                out.push(self.luxel_at(vanilla.world_at(count_of(s), count_of(t))));
+            }
+        }
+        out
+    }
+
+    /// The world to the lightmap's s and t, each with its offset, for the `DECOUPLED_LM`
+    /// lump; none for a lightmap over the texture (LIGHT-18.18).
+    pub(crate) fn world_to_lightmap(&self) -> Option<[[f32; ROW]; 2]> {
+        match self.space {
+            Space::World { to_lightmap, .. } => {
+                let [s, t, _] = to_lightmap;
+                Some([s, t])
+            }
+            Space::Texture { .. } => None,
+        }
     }
 
     /// The lightmap's width in luxels.
@@ -205,12 +338,19 @@ impl Extents {
 
     /// `LMCoordToWorld`: the point of the face's plane at lightmap coordinates `s` and `t`.
     fn world_at(&self, s: f32, t: f32) -> Vec3 {
-        let texel = [
-            self.luxel * (float_of(self.mins[0]) + s),
-            self.luxel * (float_of(self.mins[1]) + t),
-        ];
-        self.to_world
-            .map(|row| row[0] * texel[0] + row[1] * texel[1] + row[OFFSET])
+        match self.space {
+            Space::Texture { mins, luxel } => {
+                let texel = [
+                    luxel * (float_of(mins[0]) + s),
+                    luxel * (float_of(mins[1]) + t),
+                ];
+                self.to_world
+                    .map(|row| row[0] * texel[0] + row[1] * texel[1] + row[OFFSET])
+            }
+            Space::World { from_lightmap, .. } => {
+                from_lightmap.map(|row| row[0] * s + row[1] * t + row[OFFSET])
+            }
+        }
     }
 
     /// `snormal`, `tnormal` and the plane's normal: the texture's axes over the plane, s
@@ -223,12 +363,15 @@ impl Extents {
 
     /// `worldToLMCoord`: the lightmap coordinates of `point`.
     fn luxel_at(&self, point: Vec3) -> [f32; 2] {
-        let texel =
+        let along =
             |row: [f32; 4]| row[0] * point[0] + row[1] * point[1] + row[2] * point[2] + row[OFFSET];
-        [
-            texel(self.to_texture[0]) / self.luxel - float_of(self.mins[0]),
-            texel(self.to_texture[1]) / self.luxel - float_of(self.mins[1]),
-        ]
+        match self.space {
+            Space::Texture { mins, luxel } => [
+                along(self.to_texture[0]) / luxel - float_of(mins[0]),
+                along(self.to_texture[1]) / luxel - float_of(mins[1]),
+            ],
+            Space::World { to_lightmap, .. } => [along(to_lightmap[0]), along(to_lightmap[1])],
+        }
     }
 }
 
@@ -306,6 +449,9 @@ pub(crate) struct Patch {
     /// The size in luxels of its lightmap at 16 texels a luxel, `vanilla_extents`, none for
     /// a face whose lightmap would be too large at that scale (LIGHT-18.8).
     pub(crate) vanilla: [usize; 2],
+    /// With a lightmap over the world, where each luxel of the lightmap at 16 texels a luxel
+    /// falls in it, row by row (`vanillaLMToDecoupled`, LIGHT-18.18); else nothing.
+    pub(crate) vanilla_in_own: Vec<[f32; 2]>,
     /// The samples across and down: the lightmap's size times the samples a luxel takes.
     pub(crate) width: usize,
     pub(crate) height: usize,
@@ -393,9 +539,20 @@ impl Patch {
         let plane = map.plane(face);
         let texinfo = map.bsp.texinfo.get(face.texinfo)?;
         let shape = smoothing.shapes.get(face_index)?;
-        let mut extents = Extents::new(&shape.points, plane, texinfo.vecs, luxel)?;
-        let vanilla = Extents::new(&shape.points, plane, texinfo.vecs, DEFAULT_LUXEL)
-            .map_or([0, 0], |vanilla| [vanilla.width(), vanilla.height()]);
+        // `-world_units_per_luxel` lights every face over the world, at its surface flag's
+        // units or the setting's (LIGHT-18.18).
+        let units = &world.light.world_units_per_luxel;
+        let mut extents = if units.is_changed() {
+            let units = flags.world_units_per_luxel.unwrap_or_else(|| units.get());
+            Extents::decoupled(&shape.points, plane, texinfo.vecs, units)?
+        } else {
+            Extents::new(&shape.points, plane, texinfo.vecs, luxel)?
+        };
+        let vanilla_extents = Extents::new(&shape.points, plane, texinfo.vecs, DEFAULT_LUXEL);
+        let vanilla = vanilla_extents.map_or([0, 0], |vanilla| [vanilla.width(), vanilla.height()]);
+        let vanilla_in_own = vanilla_extents
+            .as_ref()
+            .map_or_default(|vanilla| extents.vanilla_in_own(vanilla));
         let curved = flags.phong_angle != 0.0 || flags.phong_group != 0;
         let extra = sampling.per_luxel();
         let (width, height) = (
@@ -469,6 +626,7 @@ impl Patch {
             extents,
             luxel,
             vanilla,
+            vanilla_in_own,
             width,
             height,
             samples,

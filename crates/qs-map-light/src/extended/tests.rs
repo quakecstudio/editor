@@ -596,18 +596,97 @@ fn novanilla_writes_a_finer_face_only_in_its_entry() {
     );
 }
 
-// spec LIGHT-8.9: -world_units_per_luxel's DECOUPLED_LM is not written yet: the map is lit as
-// it is without it.
+/// A face's record in `DECOUPLED_LM`: its size, its place and its matrix.
+fn decoupled_record(lump: &[u8], face: usize) -> ([usize; 2], i32, [[f32; 4]; 2]) {
+    let record = &lump[face * 40..face * 40 + 40];
+    let half = |at: usize| usize::from(u16::from_le_bytes([record[at], record[at + 1]]));
+    let word = |at: usize| record[at..at + 4].try_into().unwrap();
+    let float = |at: usize| f32::from_le_bytes(word(at));
+    let row = |at: usize| [float(at), float(at + 4), float(at + 8), float(at + 12)];
+    (
+        [half(0), half(2)],
+        i32::from_le_bytes(word(4)),
+        [row(8), row(24)],
+    )
+}
+
+// spec LIGHT-18.18: -world_units_per_luxel lights each face over the world and writes its
+// lightmap's size, place and world-to-lightmap matrix in DECOUPLED_LM, 40 bytes a face; the
+// BSP's face takes a lightmap at 16 texels a luxel read from it, whose grey bytes are 0 and
+// whose colours are the decoupled lightmap's; -novanilla leaves the BSP's face unlit.
 #[test]
-fn decoupled_lightmaps_are_not_written_yet() {
+fn decoupled_lightmaps_are_written_over_the_world() {
     let bsp = room("", "wall", "", &light_at("128 128 64", ""));
-    let decoupled = lit_with(&bsp, "-world_units_per_luxel 8 start.bsp");
-    assert_eq!(decoupled.bsp, lit(&bsp).bsp);
+    let decoupled = lit_with(&bsp, "-world_units_per_luxel 8 -lit start.bsp");
+    let read = Bsp::read(&decoupled.bsp, BspLoader::FitzQuake).unwrap();
+    let lump = qs_bsp::Bspx::read(&decoupled.bsp)
+        .get(b"DECOUPLED_LM")
+        .unwrap()
+        .to_vec();
+    assert_eq!(lump.len(), read.faces.len() * 40);
+    // The floor's face under the light.
+    let floor_index = (0..read.faces.len())
+        .find(|&index| {
+            let face = &read.faces[index];
+            let vecs = read.texinfo[face.texinfo].vecs;
+            normal_of(&read, face) == UP
+                && (0..2).all(|axis| {
+                    let texel = vecs[axis][0] * 128.0 + vecs[axis][1] * 128.0 + vecs[axis][3];
+                    let luxel = (texel - f32::from(face.texturemins[axis])) / 16.0;
+                    (0.0..=f32::from(u16::try_from(face.lightmap_size[axis]).unwrap()))
+                        .contains(&luxel)
+                })
+        })
+        .unwrap();
+    let ([width, height], offset, matrix) = decoupled_record(&lump, floor_index);
+    assert!(width > 0 && height > 0);
+    let own = usize::try_from(offset).unwrap();
     assert!(
-        qs_bsp::Bspx::read(&decoupled.bsp)
-            .get(b"DECOUPLED_LM")
-            .is_none()
+        read.lighting[own..own + width * height]
+            .iter()
+            .any(|&b| b > 0)
     );
+    // The floor point under the light falls in the lightmap.
+    let point = [128.0, 128.0, 0.0, 1.0];
+    for (row, size) in matrix.iter().zip([width, height]) {
+        let at: f32 = row.iter().zip(point).map(|(m, p)| m * p).sum();
+        assert!(
+            (0.0..=f32::from(u16::try_from(size).unwrap())).contains(&at),
+            "{at} in 0..{size}"
+        );
+    }
+    let face = &read.faces[floor_index];
+    let vanilla = usize::try_from(face.lightofs).unwrap();
+    assert_ne!(vanilla, own);
+    let size = face.lightmap_size[0] * face.lightmap_size[1];
+    assert!(
+        read.lighting[vanilla..vanilla + size]
+            .iter()
+            .all(|&b| b == 0)
+    );
+    let lit = decoupled.lit.unwrap();
+    assert!(
+        lit[8 + vanilla * 3..8 + (vanilla + size) * 3]
+            .iter()
+            .any(|&b| b > 0)
+    );
+    let without = lit_with(&bsp, "-world_units_per_luxel 8 -novanilla start.bsp");
+    let read = Bsp::read(&without.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(read.faces[floor_index].lightofs, -1);
+    let lump = qs_bsp::Bspx::read(&without.bsp)
+        .get(b"DECOUPLED_LM")
+        .unwrap()
+        .to_vec();
+    assert!(decoupled_record(&lump, floor_index).1 >= 0);
+}
+
+// spec LIGHT-8.9: -lightgrid's LIGHTGRID_OCTREE is not written yet: the map is lit as it is
+// without it.
+#[test]
+fn the_light_grid_is_not_written_yet() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let gridded = lit_with(&bsp, "-lightgrid start.bsp");
+    assert_eq!(gridded.bsp, lit(&bsp).bsp);
 }
 
 // spec LIGHT-9.7: a brush model takes its entity's settings; a model with no entity stops

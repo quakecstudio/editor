@@ -294,7 +294,7 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality` `MEDIUM` and
+  decision: `-emissivequality` `MEDIUM` and
   `HIGH`; `-lightgrid`; `-surflight_dump`, `-exportobj` and the debug modes.
 - **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
   token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
@@ -1122,6 +1122,32 @@ The world's settings, each with its default; a second name is another key for th
   them, four bytes each. A face with fewer than three corners gives each corner nothing,
   `(0, 0, 0)`. Any `FACENORMALS` the BSP had is taken out first. Source: `light/light.cc`,
   `WriteNormals`, `light_main`; `include/common/qvec.hh`, `Snap`.
+- **LIGHT-18.18** `-world_units_per_luxel` lights every face over the world rather than its
+  texture: its luxels are the surface flag's `_world_units_per_luxel`, else the setting's,
+  world units square along the normal's tangent and bitangent
+  (`MakeTangentAndBitangentUnnormalized` of the normal snapped to its first axis of largest
+  magnitude, each over the units), from the floor of the least of each to the ceiling of the most, of any size. Each
+  lit face keeps at most four styles, as without BSPX entries, and its lightmaps take a place
+  of their own at that size; unless `-novanilla` the BSP's face first takes a place for its
+  lightmaps at 16 texels a luxel (taken even for a face with no style, of no size), and points
+  at it, each luxel the colour of the lightmap over the world read at the same point of the
+  world, scaled by the samples a luxel takes, cut toward 0 and mixed bilinearly with the next
+  sample each way, those past an edge the edge's, from the samples as they are, neither filled
+  nor blurred; its HDR before, and its `.lit` colours after, it is held to 255 by its
+  brightest channel; its grey bytes and its directions 0 (`FIXME: implement`). With
+  `-novanilla` the BSP's face has no place. `DECOUPLED_LM` is written, 40 bytes a face,
+  little-endian: the width and height in two bytes each, the place in four, then the world to
+  the lightmap's s and t as two rows of four floats. A face with no lightmap has 0, 0, place
+  -1 and a matrix of 0. The layout takes over from BSPX entries, whose faces are then left
+  unwritten (LIGHT-18.10). Where ericw-tools with BSPX entries leaves such a face's place 0,
+  and the BSP face's styles and place as the BSP had them, we write -1 and no style, a
+  deliberate divergence as in LIGHT-18.10. We work out where each luxel at 16 texels falls in
+  the lightmap over the world point by point, where ericw-tools multiplies the two matrices,
+  so the two can differ in the last bits of a float. Source: `light/light.cc`, `LightWorld`,
+  `CreateLightmapSurfaces`; `common/bsputils.cc`, `faceextents_t`; `include/common/qvec.hh`,
+  `MakeTangentAndBitangentUnnormalized`; `light/write.cc`,
+  `WriteSingleLightmap_FromDecoupled`, `SaveLightmapSurface`, `SaveLightmapSurfaces`;
+  `include/common/bspxfile.hh`, `bspx_decoupled_lm_perface`.
 
 ## LIGHT-19 Dirt
 

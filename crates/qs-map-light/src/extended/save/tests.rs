@@ -92,12 +92,14 @@ fn counting(size: [usize; 2]) -> Finished {
             style: 0,
             luxels: (0..width * height).map(|n| [n as f32; 3]).collect(),
             directions: (0..width * height).map(|n| [n as f32, 0.0, 0.0]).collect(),
+            vanilla: vec![[300.0, 20.0, 10.0]; 4],
         }],
         width,
         height,
         vanilla: [2, 2],
         luxel: 8.0,
         lux_axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        world_to_lightmap: Some([[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]]),
         coloured: false,
         warnings: Vec::new(),
     }
@@ -168,4 +170,52 @@ fn a_direction_is_written_along_the_face_axes() {
     assert_eq!(Buffers::lux_bytes([1.0, 1.0, 1.0], flat), [128, 128, 255]);
     // A NaN is cut to 0, as x86 cuts it to INT_MIN and keeps its low byte.
     assert_eq!(Buffers::lux_bytes([f32::NAN, 0.0, 0.0], axes)[0], 0);
+}
+
+// spec LIGHT-18.18: the lightmap at 16 texels a luxel of a face over the world is its colours
+// as read from that lightmap, held to 255 by the brightest channel and cut to bytes; its HDR
+// before the hold; its grey bytes and its directions 0.
+#[test]
+fn a_decoupled_faces_vanilla_lightmap_has_colours_only() {
+    let face = counting([4, 4]);
+    let mut buffers = Buffers {
+        grey: vec![9; 5],
+        rgb: Some(vec![0; 15]),
+        hdr: Some(vec![0; 20]),
+        lux: Some(vec![9; 15]),
+    };
+    buffers.write_vanilla(1, &face);
+    assert_eq!(buffers.grey, [9, 0, 0, 0, 0]);
+    assert_eq!(buffers.rgb.unwrap()[3..6], [255, 17, 8]);
+    assert_eq!(buffers.lux.unwrap()[..6], [9, 9, 9, 0, 0, 0]);
+    let hdr = buffers.hdr.unwrap();
+    assert_eq!(
+        u32::from_le_bytes(hdr[4..8].try_into().unwrap()),
+        e5bgr9([300.0 / HDR_ONE, 20.0 / HDR_ONE, 10.0 / HDR_ONE])
+    );
+}
+
+// spec LIGHT-18.18: a face's DECOUPLED_LM record is its width and height in two bytes each,
+// its place in four, then its matrix row by row as eight floats, little-endian; an unlit
+// face's is no size, place -1 and a matrix of 0.
+#[test]
+fn a_decoupled_record_is_forty_bytes() {
+    let record = Decoupled {
+        extent: [3, 0x102],
+        offset: 0x0403_0201,
+        world_to_lightmap: [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]],
+    }
+    .bytes();
+    assert_eq!(record.len(), DECOUPLED_BYTES);
+    assert_eq!(record[..8], [3, 0, 2, 1, 1, 2, 3, 4]);
+    assert_eq!(record[8..12], 1.0_f32.to_le_bytes());
+    assert_eq!(record[36..40], 8.0_f32.to_le_bytes());
+    let unwritten = Decoupled::UNWRITTEN.bytes();
+    assert_eq!(unwritten[4..8], (-1_i32).to_le_bytes());
+    assert!(
+        unwritten
+            .iter()
+            .enumerate()
+            .all(|(i, &b)| (4..8).contains(&i) || b == 0)
+    );
 }
