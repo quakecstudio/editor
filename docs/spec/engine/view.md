@@ -428,8 +428,12 @@ does not name is Quake's (VIEW-1 to VIEW-4).
   failed.`". `map` calls `CL_Disconnect` first and `loadgame` has the call commented out, so
   neither draws it; nor does a demo the loop moves to, its client disconnected by
   `CL_StopPlayback` or `Host_Demos_f`. QuakeWorld's client never sets `scr_drawloading`.
-  QuakeC Studio's host draws the plaque's screen as it is asked for, loads the level at its
-  next frame, and holds the drawn screen in the window until the new client is signed on.
+  QuakeC Studio's host draws the plaque's screen as it is asked for, loads the level at its next
+  frame, and holds the drawn screen in the window until the new client is signed on. Between the
+  two the old level runs no server frame and no command, as `Host_Changelevel_f` runs none
+  between "`SV_SaveSpawnparms ();`" and "`SV_SpawnServer (level);`", so the rest of the command
+  buffer runs on the new level; another host action while the screen is held leaves it up, and
+  only the level it was drawn for, failing to load, takes it down.
 - **VIEW-7.8** QuakeSpasm's `SCR_UpdateScreen` draws `SCR_DrawFPS` and `SCR_DrawClock` after
   `Sbar_Draw` in its ordinary branch, on "`CANVAS_BOTTOMRIGHT`": "`s =
   (float)glwidth/vid.conwidth; //use console scale`", a 320 by 200 canvas at the screen's

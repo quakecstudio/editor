@@ -14,8 +14,9 @@ use serde_json::{Map, Value, json};
 
 use crate::{AXES, Extras, RadFiles, to_f32};
 
-/// What `<map>.texinfo.json` and `<map>.content.json` have in the place of `bsp`.
+/// What `<map>.texinfo.json` has in the place of `bsp`.
 pub const TEXINFO_EXTENSION: &str = "texinfo.json";
+/// What `<map>.content.json` has in the place of `bsp`.
 pub const CONTENT_EXTENSION: &str = "content.json";
 /// The name of solid contents in a `.content.json`.
 const SOLID: &str = "SOLID";

@@ -15,12 +15,12 @@ use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
 use crate::settings::HostSettings;
 
-/// A local client's connection to its server slot (NET-7.3): the moves it sends are its slot's
-/// moves, and the messages it reads are the ones its slot was sent.
 /// The out-of-band exchanges of `CL_BeginServerConnect`'s handshake: `getchallenge`
 /// answered with the challenge, then `connect` with `S2C_CONNECTION` (QW-21.16).
 const HANDSHAKE_STEPS: usize = 2;
 
+/// A local client's connection to its server slot (NET-7.3): the moves it sends are its slot's
+/// moves, and the messages it reads are the ones its slot was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Loopback(ClientId);
 

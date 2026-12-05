@@ -159,7 +159,6 @@ pub enum Typed {
     Run(Vec<u8>),
 }
 
-/// The console: its text, notify times, slide and input line (CON-1 to CON-4).
 /// How fast the console slides (CON-3.1, REND-13.13): `scr_conspeed`, and QuakeSpasm's
 /// `host_timescale` as `SCR_SetUpToDrawConsole` takes it, 1 when not above 0, which the host's
 /// frame is divided by.
@@ -171,6 +170,7 @@ pub struct ConsoleSpeed {
     pub timescale: f32,
 }
 
+/// The console: its text, notify times, slide and input line (CON-1 to CON-4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Console {
     text: Vec<u8>,

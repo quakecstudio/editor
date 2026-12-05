@@ -387,8 +387,16 @@ impl Viewer {
         } else {
             self.steer(seconds);
         }
+        // VIEW-7.7: with the plaque drawn and its level not yet loaded the old level runs no
+        // frame and no command, as `Host_Changelevel_f` spawns the server with none between;
+        // the rest of the command buffer runs on the new level.
+        let plaque_waits = self.loading.waits();
         // CLIENT-11: the host's frame, none while it is too soon for one.
-        let host_frame = self.filter_time(seconds);
+        let host_frame = if plaque_waits {
+            None
+        } else {
+            self.filter_time(seconds)
+        };
         // CLIENT-10.6: while a demo plays the server stands still, and the client's frame is
         // the host's.
         let frametime = if self.demos.playing() {
@@ -398,26 +406,18 @@ impl Viewer {
             host_frame.map_or(0.0, |frametime| self.advance(frametime))
         };
         // The progs' `localcmd` and `stuffcmd` reach the client's commands too.
-        self.client_commands();
+        if !plaque_waits {
+            self.client_commands();
+        }
         self.apply_settings();
         // PHYS-13.6: a level with what the player carries, a save, a load or quit; VIEW-7.7: a
         // level the client reconnects to loads after a frame with the loading plaque.
-        let pending = match core::mem::replace(&mut self.loading, Loading::Idle) {
-            Loading::Drawn {
-                action,
-                plaque,
-                since,
-            } => {
-                self.loading = Loading::Held { plaque, since };
-                Some(*action)
-            }
-            held @ Loading::Held { .. } => {
-                self.loading = held;
-                None
-            }
-            Loading::Idle => None,
-        };
-        if let Some(action) = pending.or_else(|| self.game.host_action()) {
+        let pending = self
+            .loading
+            .take_action()
+            .map(|action| (action, ActionFrom::Plaque));
+        let next = pending.or_else(|| self.game.host_action().map(|a| (a, ActionFrom::Host)));
+        if let Some((action, from)) = next {
             if matches!(self.loading, Loading::Idle) && self.begins_loading_plaque(&action) {
                 self.loading = Loading::Drawn {
                     action: Box::new(action),
@@ -437,7 +437,7 @@ impl Viewer {
                         return;
                     }
                     Acted::Quit => self.closed = true,
-                    Acted::Stay => self.loading = Loading::Idle,
+                    Acted::Stay => self.loading.stayed(from),
                 }
             }
         }
@@ -1693,6 +1693,51 @@ enum Loading {
     },
 }
 
+/// Where a host action came from: the level a drawn plaque waited for, or the game this
+/// frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionFrom {
+    Plaque,
+    Host,
+}
+
+impl Loading {
+    /// Whether the plaque is drawn and its level waits for the next frame, in which the old
+    /// level runs no frame and no command (VIEW-7.7).
+    const fn waits(&self) -> bool {
+        matches!(self, Self::Drawn { .. })
+    }
+
+    /// The level the drawn plaque waits for, the plaque then held until signon; none when
+    /// nothing waits (VIEW-7.7).
+    fn take_action(&mut self) -> Option<HostAction> {
+        match core::mem::replace(self, Self::Idle) {
+            Self::Drawn {
+                action,
+                plaque,
+                since,
+            } => {
+                *self = Self::Held { plaque, since };
+                Some(*action)
+            }
+            held @ Self::Held { .. } => {
+                *self = held;
+                None
+            }
+            Self::Idle => None,
+        }
+    }
+
+    /// An action that loaded nothing: the plaque comes down when it was the level the plaque
+    /// was drawn for, and a held plaque stays up for any other action (VIEW-7.7).
+    fn stayed(&mut self, from: ActionFrom) {
+        match from {
+            ActionFrom::Plaque => *self = Self::Idle,
+            ActionFrom::Host => {}
+        }
+    }
+}
+
 impl eframe::App for Viewer {
     fn on_exit(&mut self) {
         self.write_configuration();
@@ -1950,3 +1995,6 @@ impl GameView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

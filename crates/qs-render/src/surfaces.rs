@@ -28,8 +28,9 @@ const OVERBRIGHT_SCALE: f32 = 2.0;
 /// glmodes[glmode_idx].name;`" with "`glmode_idx = NUM_GLMODES - 1; /* trilinear */`"
 /// (REND-13.16).
 pub const TEXTURE_MODE_DEFAULT: &str = "GL_LINEAR_MIPMAP_LINEAR";
-/// The setting's names (REND-13.15 to REND-13.17).
+/// The texture filter setting's name (REND-13.15 to REND-13.17).
 pub const TEXTURE_MODE: &str = "gl_texturemode";
+/// The anisotropic filtering setting's name (REND-13.15 to REND-13.17).
 pub const ANISOTROPY: &str = "gl_texture_anisotropy";
 const FULLBRIGHTS: &str = "gl_fullbrights";
 const OVERBRIGHT: &str = "gl_overbright";
