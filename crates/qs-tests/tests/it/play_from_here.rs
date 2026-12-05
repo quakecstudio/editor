@@ -264,7 +264,10 @@ fn a_coloured_light_lights_the_preview_in_colour() {
     let colours: Vec<u8> = (0..=255_u8).flat_map(|i| [i, i, i]).collect();
     let palette = qs_render::Palette::read(&colours).unwrap();
     let mut builder = qs_render::MeshBuilder::new(&palette, qs_render::Look::GlQuake);
-    let extras = qs_render::Extras { lit: Some(&colour) };
+    let extras = qs_render::Extras {
+        lit: Some(&colour),
+        files: None,
+    };
     builder
         .add_with(&bsp, extras, &[qs_render::Placement::WORLD])
         .unwrap();

@@ -1157,6 +1157,20 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   32*31, 32);`", as "`They are invisible in software, but look really ugly in GL`".
   GLQuake's look keeps it (`gl_texmgr.c`;
   sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+- **REND-13.28** QuakeSpasm's `Mod_LoadTextures` replaces a brush model's texture with an
+  image from the search path, "`external textures -- first look in "textures/mapname/" then
+  look in "textures/"`", `mapname` the model's name past its first 5 bytes
+  (`loadmodel->name + 5`) less its extension (`COM_StripExtension`: cut at the last `.`
+  unless a `/` or `\` follows it), each through `Image_LoadImage`, `<name>.tga` else
+  `<name>.pcx`, the first file found deciding. A sky (`sky` prefix, BSP-20.6) has none. A
+  warping texture, `*` or `!`, is looked for as `#` and the rest of its name ("`this also
+  replaces the '*' with a '#'`") and loaded with `TEXPREF_NONE`, no glow. Any other is looked
+  for by its name and loaded "`TEXPREF_MIPMAP | extraflags`", a fence's `TEXPREF_ALPHA` keeping
+  the image's alpha and any other opaque, as `gl_solid_format` drops it; then `<file>_glow`,
+  else `<file>_luma`, beside the file found is its fullbright glow (REND-13.24), and with none
+  it has no glow. GLQuake's look reads no such image. The game looks for them for the world and
+  each brush model an entity shows (`gl_model.c`, `image.c`, `common.c`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 ## REND-14 Entity alpha and scale
 

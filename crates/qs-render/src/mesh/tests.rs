@@ -10,6 +10,8 @@
 )]
 
 use crate::look::Look;
+use crate::picture::tests::solid;
+use crate::replace::TextureFiles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use qs_bsp::{
     BSP_HEADER_LUMPS, BSP_MAX_MAP_HULLS, BSP_MIPTEX_HEADER_SIZE, Bsp, BspVersion, Face, Lit, Lump,
@@ -578,6 +580,42 @@ fn a_fence_textures_255_is_transparent() {
     assert_eq!(&opaque.rgba[..4], [255, 254, 253, 255]);
     let (plain, _) = fence(Look::QuakeSpasm, vec![7, 7, 7, 230]);
     assert!(plain.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+}
+
+// spec REND-13.28: QuakeSpasm's look draws a texture's replacement image and its glow in its
+// place; GLQuake's draws the BSP's
+#[test]
+fn quakespasms_look_draws_a_replacement_image() {
+    let lighting = samples(&[50]);
+    let map = bsp(&MapSpec::default(), &lighting);
+    let image = solid([1, 1], [200, 0, 0, 255]);
+    let glow = solid([1, 1], [9, 9, 9, 255]);
+    let read = |name: &str| match name {
+        "textures/test/wall.tga" => Some(image.clone()),
+        "textures/test/wall_glow.tga" => Some(glow.clone()),
+        _ => None,
+    };
+    let name = String::from_utf8_lossy(&map.textures[0].as_ref().unwrap().name).into_owned();
+    assert_eq!(name, "wall");
+    let palette = palette();
+    let built = |look| {
+        let mut builder = MeshBuilder::new(&palette, look);
+        let extras = Extras {
+            lit: None,
+            files: Some(TextureFiles::new("maps/test.bsp", &read)),
+        };
+        builder.add_with(&map, extras, &[Placement::WORLD]).unwrap();
+        builder.finish()
+    };
+    let mesh = built(Look::QuakeSpasm);
+    assert_eq!(mesh.textures[0].rgba, [200, 0, 0, 255]);
+    let [lit, glowing] = mesh.splits[0].as_ref().unwrap();
+    assert_eq!(
+        (lit.rgba.as_slice(), glowing.rgba.as_slice()),
+        (&[200, 0, 0, 255][..], &[9, 9, 9, 255][..])
+    );
+    let mesh = built(Look::GlQuake);
+    assert_eq!(&mesh.textures[0].rgba[..4], palette.rgba(7));
 }
 
 /// The sky layers of the test map's texture as sky, `width` by `height` of `pixels`, drawn in
@@ -1226,7 +1264,10 @@ fn a_lit_file_lights_each_channel() {
     let map = bsp(&MapSpec::default(), &lighting);
     let palette = palette();
     let mut builder = MeshBuilder::new(&palette, Look::GlQuake);
-    let extras = Extras { lit: Some(&lit) };
+    let extras = Extras {
+        lit: Some(&lit),
+        files: None,
+    };
     builder.add_with(&map, extras, &[Placement::WORLD]).unwrap();
     let mesh = builder.finish();
     // 50, 100, 150 at 256 >> 7: 100, 200, 300 capped to 255.

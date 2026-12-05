@@ -528,7 +528,10 @@ fn lit(path: &Path, palette: &Palette) -> Result<MapMesh, String> {
         .and_then(|bytes| Lit::read(bytes, bsp.lighting.len()).ok());
     let placements = placements(&bsp);
     let mut builder = MeshBuilder::new(&palette, Look::QuakeSpasm);
-    let extras = Extras { lit: lit.as_ref() };
+    let extras = Extras {
+        lit: lit.as_ref(),
+        files: None,
+    };
     builder
         .add_with(&bsp, extras, &placements)
         .map_err(|e| e.to_string())?;

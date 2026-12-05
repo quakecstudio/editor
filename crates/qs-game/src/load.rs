@@ -18,6 +18,7 @@ use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
 use qs_render::{
     Camera, Degrees, Extras, Look, MapMesh, MeshBuilder, Palette, Pics, Placement, Play, Surface,
+    TextureFiles,
 };
 use qs_sim::debug::{Debugger, locate};
 use qs_sim::localization::{Localization, RRE_LOC_FILE};
@@ -354,7 +355,12 @@ impl Describer {
                 | LitChoice::Ignored(_) => None,
             };
         let mut builder = MeshBuilder::new(palette, look);
-        let extras = Extras { lit: lit.as_ref() };
+        // REND-13.28: each brush model's textures may be replaced by images named for it.
+        let files = |model| Some(TextureFiles::new(model, &*self.read));
+        let extras = Extras {
+            lit: lit.as_ref(),
+            files: files(&name),
+        };
         builder
             .add_with(bsp, extras, &placements)
             .map_err(|e| Error::Load(e.to_string()))?;
@@ -364,8 +370,12 @@ impl Describer {
             let other = Bsp::read(&bytes, BspLoader::default())
                 .map_err(|e| Error::Load(e.message(name)))?;
             let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
+            let extras = Extras {
+                lit: None,
+                files: files(name),
+            };
             builder
-                .add(&other, &list)
+                .add_with(&other, extras, &list)
                 .map_err(|e| Error::Load(e.to_string()))?;
         }
         let mut instances = Vec::new();

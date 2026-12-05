@@ -29,6 +29,7 @@ use qs_wad::texture::{Palette as WadPalette, PaletteIndex};
 
 use crate::alias::rotate_for_entity;
 use crate::look::Look;
+use crate::replace::{Replacement, TextureFiles};
 use crate::styles::LightStyles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::vector;
@@ -253,8 +254,21 @@ impl Palette {
         &self,
         texture: &qs_bsp::Texture<'_>,
         surface: Option<Surface>,
-        look: Look,
+        (look, files): (Look, Option<TextureFiles<'_>>),
     ) -> (Image, Option<[Image; 2]>) {
+        // REND-13.28: an image on the search path replaces the texture in QuakeSpasm's look.
+        let found = match look {
+            Look::QuakeSpasm => files.and_then(|files| files.replacement(texture)),
+            Look::GlQuake => None,
+        };
+        match found {
+            Some(Replacement::Warp(image)) => return (image, None),
+            Some(Replacement::Regular { image, glow }) => {
+                let split = glow.map(|glow| [image.clone(), glow]);
+                return (image, split);
+            }
+            None => {}
+        }
         let pixels = look.texture_pixels(texture);
         let size = (texture.width, texture.height);
         let mut image = self.image(&pixels, size);
@@ -792,11 +806,14 @@ impl Placement {
     }
 }
 
-/// What a BSP's own lumps do not say about drawing it: its map's `.lit` file.
+/// What a BSP's own lumps do not say about drawing it: its map's `.lit` file and the images
+/// that replace its textures.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Extras<'a> {
     /// The map's `.lit` file, which lights its faces in colour (REND-6.3).
     pub lit: Option<&'a Lit<'a>>,
+    /// Where QuakeSpasm's look finds the images that replace its textures (REND-13.28).
+    pub files: Option<TextureFiles<'a>>,
 }
 
 /// Builds one [`MapMesh`] from models of one or more BSPs, all their faces' light packed into
@@ -987,8 +1004,11 @@ impl<'p> MeshBuilder<'p> {
                 self.splits.push(None);
                 continue;
             };
-            let (image, split) =
-                palette_of(slot).layers(texture, surfaces.get(slot).copied(), self.look);
+            let (image, split) = palette_of(slot).layers(
+                texture,
+                surfaces.get(slot).copied(),
+                (self.look, extras.files),
+            );
             self.textures.push(image);
             self.splits.push(split);
         }
