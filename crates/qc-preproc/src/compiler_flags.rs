@@ -13,7 +13,7 @@ use crate::fte_tables::FteFlag;
 
 /// The flags [`CompilerFlags`] keeps, each with the bit it is, and the lexer's flag it is, if
 /// the lexer reads it.
-const KEPT: [(FteFlag, u32, Option<LexFlag>); 20] = [
+const KEPT: [(FteFlag, u32, Option<LexFlag>); 21] = [
     (FteFlag::Qcfuncs, 1, Some(LexFlag::QcFuncs)),
     (FteFlag::Qccx, 1 << 1, Some(LexFlag::Qccx)),
     (FteFlag::Utf8strings, 1 << 2, Some(LexFlag::Utf8Strings)),
@@ -38,6 +38,7 @@ const KEPT: [(FteFlag, u32, Option<LexFlag>); 20] = [
     (FteFlag::Boundchecks, 1 << 21, None),
     (FteFlag::Iffloat, 1 << 22, None),
     (FteFlag::Ifstring, 1 << 23, None),
+    (FteFlag::Acc, 1 << 24, Some(LexFlag::Acc)),
 ];
 
 /// The bit of [`CompilerFlags`] that holds the operator priorities, C's when set.

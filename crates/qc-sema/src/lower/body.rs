@@ -616,7 +616,7 @@ impl RawBody {
                 qualifiers: qualifiers_of(local.syntax()),
                 value,
                 literal,
-                array: array_dim(&declarator, init.as_ref()),
+                array: array_dim(&declarator, init.as_ref(), cx),
                 inner_dims: inner_dims(&declarator, cx),
                 aggregate: raw_aggregate(&declarator, init.as_ref(), cx),
                 scope_end: None,

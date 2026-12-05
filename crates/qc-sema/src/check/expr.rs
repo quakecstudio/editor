@@ -312,7 +312,8 @@ impl<'e> Checker<'e> {
                         _ => part.text_lossless(),
                     })
                     .collect();
-                let joined = joined_string(literal.syntax(), self.function_name());
+                let flags = self.env.lex_flags_at(token.span().start);
+                let joined = joined_string(literal.syntax(), self.function_name(), flags);
                 self.string_constant(&unquoted(&written), joined)
             }
             Some(ast::LiteralKind::Vector) => {
@@ -352,7 +353,12 @@ impl<'e> Checker<'e> {
                 // The code generator places a float as the lexer reads it. An integer is its own
                 // constant, which shares a float's immediate of its bits, as `0i` does `0`'s, in
                 // the one table of constants (FTE-20.5, FTEF-3.6).
-                let lexed = qc_lexer::lex_with(token.text(), qc_syntax::Dialect::Fteqcc);
+                let lexed = qc_lexer::lex_flagged(
+                    token.text(),
+                    qc_syntax::Dialect::Fteqcc,
+                    flags.with(qc_lexer::LexFlag::MacroInStrings, false),
+                    &|_| None,
+                );
                 let literal = match lexed.tokens.as_slice() {
                     [lexed] => match lexed.kind {
                         // A one-word constant only: a 64-bit one's words are not the float's.

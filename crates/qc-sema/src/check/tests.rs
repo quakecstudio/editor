@@ -180,3 +180,26 @@ fn a_store_and_a_jump_make_no_value() {
         "left-associative, no result"
     );
 }
+
+// spec FTEF-12.23: the check stage reads a string literal with the lexer's flags in force at it:
+// a masked `a` is one byte in Quake's encoding and a private-use character under `utf8`
+#[test]
+fn a_string_literal_is_read_with_its_flags() {
+    use qc_lexer::{LexFlag, LexFlags};
+    let quake = LexFlags::default();
+    let utf8 = quake.with(LexFlag::Utf8Strings, true);
+    let text = b"\"\\ba\"";
+    assert_eq!(
+        crate::check::assign::lexed_string(text, quake),
+        Some(vec![0xe1])
+    );
+    assert_eq!(
+        crate::check::assign::lexed_string(text, utf8),
+        Some(vec![0xee, 0x83, 0xa1])
+    );
+    let acc = quake.with(LexFlag::Acc, true);
+    assert_eq!(
+        crate::check::assign::lexed_string(b"\"a|b\"", acc),
+        Some(b"a\nb".to_vec())
+    );
+}

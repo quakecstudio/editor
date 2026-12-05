@@ -521,7 +521,7 @@ pub(super) fn raw_value(expr: &ast::Expr, cx: Cx<'_>) -> RawValue {
         })
         .unwrap_or_default();
     let string_len = match expr {
-        ast::Expr::Literal(literal) => string_len(literal),
+        ast::Expr::Literal(literal) => string_len(literal, cx),
         _ => None,
     };
     let syntax = matches!(
@@ -558,12 +558,13 @@ fn is_translate(call: &ast::CallExpr) -> bool {
 /// terminator.
 /// The bytes of the string literal `literal` as FTEQCC's lexer reads them,
 /// `pr_immediate_strlen` (FTEF-19.8); `None` when it is no string.
-fn string_len(literal: &ast::Literal) -> Option<u32> {
+fn string_len(literal: &ast::Literal, cx: Cx<'_>) -> Option<u32> {
     if literal.kind() != Some(ast::LiteralKind::String) {
         return None;
     }
     // FTEF-16.8: adjacent parts are one string.
-    let bytes = joined_string(literal.syntax(), NO_FUNCTION)?;
+    let flags = cx.lex_flags_at(literal.syntax().span().start);
+    let bytes = joined_string(literal.syntax(), NO_FUNCTION, flags)?;
     u32::try_from(bytes.len()).ok()
 }
 
@@ -724,6 +725,7 @@ pub(super) fn size_expr(declarator: &ast::Declarator) -> Option<ast::Expr> {
 pub(super) fn array_dim(
     declarator: &ast::Declarator,
     init: Option<&ast::Initializer>,
+    cx: Cx<'_>,
 ) -> Option<ArrayDim> {
     let suffix = declarator.array_suffixes().next()?;
     let mut exprs = suffix.children().filter_map(ast::Expr::cast);
@@ -743,7 +745,7 @@ pub(super) fn array_dim(
             Some(ast::Initializer::Value(ast::Expr::Literal(literal)))
                 if literal.kind() == Some(ast::LiteralKind::String) =>
             {
-                string_len(literal)
+                string_len(literal, cx)
                     .and_then(|n| n.checked_add(1))
                     .map_or(ArrayDim::Unknown, ArrayDim::Sized)
             }
@@ -1242,7 +1244,7 @@ impl Type {
                 | ast::Initializer::Aggregate(_) => RawInit::Value(literal),
             });
             raw.scope = declarator.scope().map(|t| t.text_lossless());
-            raw.array = array_dim(&declarator, init.as_ref());
+            raw.array = array_dim(&declarator, init.as_ref(), cx);
             raw.array_dims = declarator.array_suffixes().count();
             raw.inner_dims = inner_dims(&declarator, cx);
             raw.size_expr = size_expr(&declarator);

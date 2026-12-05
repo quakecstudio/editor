@@ -1153,7 +1153,9 @@ impl<'a> Compiler<'a> {
         if self.scope.is_some() && names_function {
             return None;
         }
-        literal_of(expr, self.dialect)
+        // FTEF-12.12: read with the flags it was lexed with.
+        let flags = qc_lexer::LexFlags::at(&self.lex_flags, expr.syntax().span().start);
+        literal_of(expr, self.dialect, flags)
     }
 
     fn def_value(&self, place: usize, span: Span) -> Lowered<Value> {
@@ -1301,9 +1303,9 @@ fn operand_index(index: usize) -> Result<i32, Internal> {
 }
 
 /// The literal an initialiser is (QC-11.3; QC-27.8 refuses any other).
-fn literal_of(expr: &ast::Expr, dialect: Dialect) -> Option<Literal> {
+fn literal_of(expr: &ast::Expr, dialect: Dialect, flags: qc_lexer::LexFlags) -> Option<Literal> {
     match expr {
-        ast::Expr::Literal(literal) => literal_of_token(literal, dialect),
+        ast::Expr::Literal(literal) => literal_of_token(literal, dialect, flags),
         // FTEF-14.82: outside every function `__FUNC__` is the string "<NO FUNCTION>".
         ast::Expr::Name(name)
             if dialect.has_fteqcc_extensions()
@@ -1330,9 +1332,16 @@ fn literal_of(expr: &ast::Expr, dialect: Dialect) -> Option<Literal> {
     }
 }
 
-/// A literal's value as the vanilla lexer reads its text (QC-4 to QC-6); a frame macro
-/// reference is the number the preprocessor wrote in its place (QC-8.5).
-fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal> {
+/// A literal's value as the lexer reads its text (QC-4 to QC-6) with the FTEQCC compiler flags
+/// `flags` it was lexed with (FTEF-12.12), whose `macroinstrings` the preprocessor has applied;
+/// a frame macro reference is the number the preprocessor wrote in its place (QC-8.5).
+fn literal_of_token(
+    literal: &ast::Literal,
+    dialect: Dialect,
+    flags: qc_lexer::LexFlags,
+) -> Option<Literal> {
+    let flags = flags.with(qc_lexer::LexFlag::MacroInStrings, false);
+    let lex = |text: &[u8]| qc_lexer::lex_flagged(text, dialect, flags, &|_| None);
     // FTEF-16.8: a string's adjacent parts are one string.
     if literal.kind() == Some(ast::LiteralKind::String) {
         let mut joined = Vec::new();
@@ -1346,7 +1355,7 @@ fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal>
                 joined.extend_from_slice(qc_sema::NO_FUNCTION.as_bytes());
                 continue;
             }
-            let lexed = qc_lexer::lex_with(part.text(), dialect);
+            let lexed = lex(part.text());
             let [
                 qc_lexer::Token {
                     kind: qc_lexer::TokenKind::String(bytes),
@@ -1361,7 +1370,7 @@ fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal>
         return Some(Literal::String(joined));
     }
     let token = literal.token()?;
-    let lexed = qc_lexer::lex_with(token.text(), dialect);
+    let lexed = lex(token.text());
     let [token] = lexed.tokens.as_slice() else {
         return None;
     };

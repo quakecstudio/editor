@@ -1559,6 +1559,13 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   naming a field declared before, is initialised and stays. Copper's `T_RadiusDamage` takes
   `float dmgtype = DMGTYPE_EXPLOSION`, and `rerelease-mg3`'s `GetFogInfoEntity` takes `.string
   field = fog_info_entity`.
+- **FTEF-12.23** A literal's value is read with the lexer's flags in force at the literal
+  (FTEF-12.12), wherever the compiler and the checks read it again: a global's initial value, an
+  array's size from a string, a string a precache call or `strlen` reads, so under `qccx` `float
+  f = 0x3f800000;` holds the float whose bits are `0x3f800000`, as the pinned FTEQCC's does.
+  Deliberate divergence: the text of a string constant named where a precache call, `strlen` or
+  `stof` reads it is read with the flags in force there, where FTEQCC kept the bytes it read at
+  the definition; the two differ only when a `#pragma flag` changes a lexer flag between them.
 
 ## FTEF-13 Further tokens
 

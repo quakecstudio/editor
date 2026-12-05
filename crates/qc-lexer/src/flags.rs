@@ -25,11 +25,13 @@ pub enum LexFlag {
     /// `assumedouble`: a number with a `.` is a `double` (FTEF-19.24). The lexer reads it as it
     /// reads a float; the semantic model types it.
     AssumeDouble,
+    /// `acc`, reacc's syntax: `|` in a string is a line break (FTEF-35.2).
+    Acc,
 }
 
 impl LexFlag {
     /// The flag's bit in [`LexFlags`].
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         match self {
             Self::QcFuncs => 1,
             Self::Qccx => 2,
@@ -39,6 +41,7 @@ impl LexFlag {
             Self::AssumeInt => 32,
             Self::MacroInStrings => 64,
             Self::AssumeDouble => 128,
+            Self::Acc => 256,
         }
     }
 }
@@ -46,7 +49,7 @@ impl LexFlag {
 /// Which of the [`LexFlag`]s are on. [`Default`] is FTEQCC's default, only `qcfuncs` on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LexFlags {
-    bits: u8,
+    bits: u16,
 }
 
 impl Default for LexFlags {

@@ -234,6 +234,12 @@ impl Lexer<'_> {
                 b'#' if self.flags.has(crate::LexFlag::MacroInStrings) => {
                     self.string_macro(&mut contents, output);
                 }
+                // FTEF-35.2: `else if (c == 0x7C && flag_acc) c = '\n';`, written with no mask.
+                b'|' if self.flags.has(crate::LexFlag::Acc) => {
+                    let at = self.pos;
+                    self.bump(1);
+                    self.write_code(&mut contents, u32::from(b'\n'), output, at);
+                }
                 b'\\' => {
                     let escape = self.pos;
                     self.bump(1);

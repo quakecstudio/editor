@@ -22,6 +22,7 @@ mod fteqcc;
 mod merge;
 mod multi_arrays;
 mod output;
+mod reacc;
 mod statements;
 mod states;
 

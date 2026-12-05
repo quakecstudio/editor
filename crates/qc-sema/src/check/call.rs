@@ -391,7 +391,7 @@ impl Checker<'_> {
         if let [Some(value)] = direct.as_slice()
             && value.known().is_some()
             && let Some(folded) =
-                Self::constant_string(value).and_then(|bytes| fold::string_call(&name, &bytes))
+                self.constant_string(value, span).and_then(|bytes| fold::string_call(&name, &bytes))
         {
             return Ok(Value::constant(folded));
         }
@@ -1330,11 +1330,16 @@ impl Checker<'_> {
         self.generate(call, span);
     }
 
-    /// The bytes of the string constant `value` is: its text, a literal's adjacent parts
-    /// joined or a constant definition's initial value, read as FTEQCC's lexer reads one string.
-    fn constant_string(value: &Value) -> Option<Vec<u8>> {
+    /// The bytes of the string constant `value` is: a literal's, as it was read, or a constant
+    /// definition's initial value, read as FTEQCC's lexer reads one string with the flags in
+    /// force at `span`, where it is used (FTEF-12.12).
+    fn constant_string(&self, value: &Value, span: Span) -> Option<Vec<u8>> {
+        if let Some(bytes) = value.string.and_then(|at| self.strings.get(usize::try_from(at).ok()?)) {
+            return Some(bytes.clone());
+        }
         let text = value.text.as_deref()?;
-        lexed_string(format!("\"{text}\"").as_bytes())
+        let flags = self.env.lex_flags_at(span.start);
+        lexed_string(format!("\"{text}\"").as_bytes(), flags)
     }
 
     /// FTEF-32.10: the intrinsics a call of a function with no parameters stands for, by the
@@ -1507,7 +1512,10 @@ impl Checker<'_> {
                 };
                 if let Some(bytes) = args
                     .first()
-                    .and_then(|arg| string_bytes(arg, self.function_name()))
+                    .and_then(|arg| {
+                        let flags = self.env.lex_flags_at(arg.syntax().span().start);
+                        string_bytes(arg, self.function_name(), flags)
+                    })
                 {
                     self.env
                         .record_path(list, &String::from_utf8_lossy(&bytes), span);
@@ -1711,13 +1719,14 @@ impl Checker<'_> {
             (1, "localsound") | (2, "sound") => PathList::Sound,
             _ => return,
         };
+        let flags = self.env.lex_flags_at(arg.syntax().span().start);
         let bytes = match arg {
-            ast::Expr::Literal(_) => string_bytes(arg, self.function_name()),
+            ast::Expr::Literal(_) => string_bytes(arg, self.function_name(), flags),
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|t| self.env.reference(t.span().start))
                 .and_then(|def| self.env.string_text(def))
-                .and_then(|text| lexed_string(format!("\"{text}\"").as_bytes())),
+                .and_then(|text| lexed_string(format!("\"{text}\"").as_bytes(), flags)),
             _ => None,
         };
         if let Some(bytes) = bytes {

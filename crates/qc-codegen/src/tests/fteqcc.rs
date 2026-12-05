@@ -8740,3 +8740,14 @@ fn a_fold_reads_the_string_joined_with_func() {
         .is_err()
     );
 }
+
+// spec FTEF-12.23: a global's literal value is read with the flags in force where it stands:
+// under `qccx` a hexadecimal number is the float whose bits it is
+#[test]
+fn a_literal_value_is_read_with_its_flags() {
+    let progs = super::fte_progs(
+        "#pragma flag enable qccx\nfloat f = 0x3f800000;\nfloat h;\nvoid() g = { h = f; };\n",
+    );
+    let ofs = usize::try_from(super::global(&progs, "f")).unwrap();
+    assert_eq!(progs.globals[ofs].bits(), 0x3f80_0000);
+}

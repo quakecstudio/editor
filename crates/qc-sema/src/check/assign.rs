@@ -2469,7 +2469,8 @@ impl Checker<'_> {
         // (`QCC_PR_GenerateInitializerType`), packed into its word; an array of 8-bit ones
         // by a string, a character, then zeros, to each element.
         let mut suffixes = declarator.array_suffixes();
-        match (suffixes.next(), string_bytes(&init, self.function_name())) {
+        let flags = self.env.lex_flags_at(init.syntax().span().start);
+        match (suffixes.next(), string_bytes(&init, self.function_name(), flags)) {
             (None, _) => {
                 if let Some(local) = self.narrow_local(&ty, 0) {
                     self.bit_copy(&value, &local, span)?;
@@ -2532,37 +2533,48 @@ fn value_use(node: &SyntaxNode) -> ValueUse {
     ValueUse::Read
 }
 
-/// The bytes of the string literal `expr` as FTEQCC's lexer reads them, `pr_immediate_string`.
-pub(super) fn string_bytes(expr: &ast::Expr, function: &str) -> Option<Vec<u8>> {
+/// The bytes of the string literal `expr` as FTEQCC's lexer reads them with the flags `flags`
+/// it was lexed with (FTEF-12.12), `pr_immediate_string`.
+pub(super) fn string_bytes(
+    expr: &ast::Expr,
+    function: &str,
+    flags: qc_lexer::LexFlags,
+) -> Option<Vec<u8>> {
     let ast::Expr::Literal(literal) = expr else {
         return None;
     };
     if literal.kind() != Some(ast::LiteralKind::String) {
         return None;
     }
-    joined_string(literal.syntax(), function)
+    joined_string(literal.syntax(), function, flags)
 }
 
 /// FTEF-16.8: the bytes of the string literal whose node is `literal`, its adjacent parts
 /// joined into the one string `QCC_PR_LexString` reads them as; `None` when a part is no string.
 ///
 /// FTEF-14.81: a part that is `__FUNC__` is `function`, the name of the function it is written
-/// in.
-pub(crate) fn joined_string(literal: &SyntaxNode, function: &str) -> Option<Vec<u8>> {
+/// in. Each part is read with `flags`, the flags it was lexed with (FTEF-12.12).
+pub(crate) fn joined_string(
+    literal: &SyntaxNode,
+    function: &str,
+    flags: qc_lexer::LexFlags,
+) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     for part in literal.child_tokens() {
         if part.kind() == SyntaxKind::Name {
             bytes.extend_from_slice(function.as_bytes());
         } else if !part.kind().is_trivia() {
-            bytes.extend(lexed_string(part.text())?);
+            bytes.extend(lexed_string(part.text(), flags)?);
         }
     }
     Some(bytes)
 }
 
-/// The bytes of the one quoted string `text`, with its escapes read as FTEQCC's lexer reads them.
-pub(super) fn lexed_string(text: &[u8]) -> Option<Vec<u8>> {
-    let lexed = qc_lexer::lex_with(text, qc_syntax::Dialect::Fteqcc);
+/// The bytes of the one quoted string `text`, with its escapes read as FTEQCC's lexer reads them
+/// with the flags `flags` (FTEF-12.12), whose `macroinstrings` the preprocessor has applied.
+pub(super) fn lexed_string(text: &[u8], flags: qc_lexer::LexFlags) -> Option<Vec<u8>> {
+    let flags = flags.with(qc_lexer::LexFlag::MacroInStrings, false);
+    let lexed = qc_lexer::lex_flagged(text, qc_syntax::Dialect::Fteqcc, flags, &|_| None);
     match lexed.tokens.as_slice() {
         [token] => match &token.kind {
             qc_lexer::TokenKind::String(bytes) => Some(bytes.clone()),
