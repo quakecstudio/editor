@@ -18,7 +18,7 @@ use qs_sim::{FileRefused, ServerFiles};
 
 use crate::screenshot::Frame;
 
-/// `ctime`'s form, without its line feed: "`Thu Dec  4 13:08:00 2026`" (QW-18.7).
+/// `ctime`'s form, without its line feed: "`Fri Dec  4 13:08:00 2026`" (QW-18.7).
 const CTIME: &str = "%a %b %e %H:%M:%S %Y";
 /// `cls.servername` of a client of the server in the same process: Quake's
 /// "`CL_EstablishConnection ("local");`" (QW-18.7).
@@ -71,7 +71,7 @@ impl RemoteShot {
             tracing::warn!("no frame for the remote screenshot");
             return events;
         };
-        let date = chrono::Local::now().format(CTIME).to_string();
+        let date = jiff::ZonedDateTime::now().strftime(CTIME).to_string();
         let pcx = play.remote_screenshot(
             ReadPixels {
                 width: frame.width,

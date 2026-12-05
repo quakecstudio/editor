@@ -11,7 +11,7 @@ use qs_client::{Client, Event, MissionPacks};
 use qs_render::{Palette, Pics, Play};
 use qs_sim::{FileRefused, ServerFiles};
 
-use super::{DiskFiles, RemoteShot};
+use super::{CTIME, DiskFiles, RemoteShot};
 
 /// A directory removed when the test ends.
 struct Dir(PathBuf);
@@ -88,4 +88,13 @@ fn a_snap_waits_for_a_client_that_can_answer() {
     );
     assert!(!drawn, "no frame read");
     assert_eq!(shot, RemoteShot::Idle);
+}
+
+// spec QW-18.7: the date is `ctime`'s, a day of the month under 10 padded with a space
+#[test]
+fn the_date_is_written_as_ctime_writes_it() {
+    let date = jiff::civil::datetime(2026, 12, 4, 13, 8, 0, 0);
+    assert_eq!(date.strftime(CTIME).to_string(), "Fri Dec  4 13:08:00 2026");
+    let date = jiff::civil::datetime(2026, 12, 25, 9, 5, 7, 0);
+    assert_eq!(date.strftime(CTIME).to_string(), "Fri Dec 25 09:05:07 2026");
 }
