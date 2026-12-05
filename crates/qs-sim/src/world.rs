@@ -601,7 +601,7 @@ impl World {
                 engine.cvars = host.cvars;
                 engine.command_buffer = host.buffer;
             }
-            // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.4:
+            // PHYS-12.1: the server's and the host's settings, with id's defaults; QW-7.6:
             // QuakeWorld's server's instead of Quake's.
             None => {
                 engine.cvars = Cvars::of(game);

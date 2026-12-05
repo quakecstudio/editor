@@ -341,11 +341,8 @@ starts, and one in a solid zeroes a velocity that is already zero.
   gets one, `if (entnum > MAX_CLIENTS && !svent->v.modelindex) continue;`, with
   `SV_ModelIndex("progs/player.mdl")`, which fails with `SV_Error ("SV_ModelIndex: model %s not
   precached", name);` unless the level precached it.
-- **QW-7.4** The server's settings are QuakeWorld's, with its defaults: among them
-  `deathmatch` 1, `sv_aim` 2, `sv_mintic` 0.03, `sv_maxtic` 0.1, `sv_gravity` 800 and
-  `sv_maxspeed` 320. Quake's `skill`, `coop` and `noexit` are not QuakeWorld's settings, and
-  `cvar` of a name the server does not have returns 0 (BUILTIN-11.7). Not modelled: `qport`, which
-  is random, and the system information `serverinfo` keeps.
+- **QW-7.4** **Withdrawn** 2026-12-04: it said `qport` and the system information
+  `serverinfo` keeps were not modelled, and both are (QW-9.4, QW-21); replaced by QW-7.6.
 - **QW-7.5** Loading the map takes two checksums of it, `mod->checksum` over every lump but the
   entities', `if (i == LUMP_ENTITIES) continue;`, and `mod->checksum2` over those but the
   visibility, the leaves and the nodes too, `if (i == LUMP_VISIBILITY || i == LUMP_LEAFS || i ==
@@ -356,6 +353,11 @@ starts, and one in a solid zeroes a velocity that is already zero.
   exclusive-ored, `val = digest[0] ^ digest[1] ^ digest[2] ^ digest[3];`, its `UINT4` 32 bits
   as on the original x86 build, `typedef unsigned long int UINT4;`. A new build of the running
   map swapped in (BRIDGE-4.15) takes the new build's checksums.
+- **QW-7.6** The server's settings are QuakeWorld's, with its defaults: among them
+  `deathmatch` 1, `sv_aim` 2, `sv_mintic` 0.03, `sv_maxtic` 0.1, `sv_gravity` 800 and
+  `sv_maxspeed` 320. Quake's `skill`, `coop` and `noexit` are not QuakeWorld's settings, and
+  `cvar` of a name the server does not have returns 0 (BUILTIN-11.7). The system information
+  `serverinfo` keeps is QW-9.4's, and a client's `qport` QW-21's.
 
 ## QW-8 Clients signing on
 

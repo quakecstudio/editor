@@ -68,7 +68,7 @@ impl Default for Cvars {
 
 impl Cvars {
     /// The settings a world of `game` starts from: Quake's four above, and none for
-    /// QuakeWorld's, whose server registers its own table (QW-7.4).
+    /// QuakeWorld's, whose server registers its own table (QW-7.6).
     #[must_use]
     pub fn of(game: Game) -> Self {
         match game {

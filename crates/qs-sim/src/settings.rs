@@ -37,7 +37,7 @@ pub(crate) const SERVER_SETTINGS: [(&str, &str); 24] = [
     ("temp1", "0"),
 ];
 
-/// Every setting QuakeWorld's server registers (QW-7.4), with the default each is declared
+/// Every setting QuakeWorld's server registers (QW-7.6), with the default each is declared
 /// with (`QW/server/sv_main.c`, `sv_phys.c`, `sv_user.c`, `pr_cmds.c`; `QW/client/net_chan.c`),
 /// but `qport`, which `Netchan_Init` sets to a random number, and the system file's own; and
 /// `registered`, which the world creates for either game (FS-4.5).
@@ -391,7 +391,7 @@ impl Setting {
     }
 }
 
-/// The settings `game`'s server registers (PHYS-12.1, QW-7.4).
+/// The settings `game`'s server registers (PHYS-12.1, QW-7.6).
 pub(crate) const fn server_settings(game: Game) -> &'static [(&'static str, &'static str)] {
     match game {
         Game::Quake => &SERVER_SETTINGS,

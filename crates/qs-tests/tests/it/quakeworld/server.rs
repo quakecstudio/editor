@@ -563,7 +563,7 @@ fn the_baselines_need_the_players_model() {
     );
 }
 
-// spec QW-7.4: the server's settings are QuakeWorld's with its defaults, and Quake's own are not
+// spec QW-7.6: the server's settings are QuakeWorld's with its defaults, and Quake's own are not
 // there
 #[test]
 fn the_settings_are_quake_worlds() {
