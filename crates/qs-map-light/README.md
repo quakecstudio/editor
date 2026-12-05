@@ -11,11 +11,11 @@ the BSP.
   - **id:** id's `light` (LIGHT-1 to LIGHT-6), its lightmaps held to it byte for byte. The
     modules `entities`, `face`, `trace` and `lump`, written from the spec, which was written
     from `light`'s source at the pinned commit.
-  - **extended**, the default: ericw-tools' `light` (LIGHT-8 to LIGHT-20, ADR-0027): sunlight
+  - **extended**, the default: ericw-tools' `light` (LIGHT-8 to LIGHT-22, ADR-0027): sunlight
     with its penumbra, the sky dome, surface lights, minimum light, phong shading, dirt and
     bounce, the formulas of `delay`, and shadows from brush models, fences and glass. The
     `extended` module, ported from ericw-tools' `light/` at the commit `docs/porting.md` pins
-    (ADR-0025). What it does not port yet is LIGHT-8.9.
+    (ADR-0025), its debug output included (LIGHT-22).
 - **Command line:** `LightOptions::parse` reads ericw-tools' `light` options, which share one
   settings table with the worldspawn's keys; `Light::with_options` lights with them, the
   command line outweighing the map (LIGHT-9.12). The extended module's `options` holds them.

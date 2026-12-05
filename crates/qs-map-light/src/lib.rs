@@ -28,6 +28,7 @@ mod preview;
 mod trace;
 
 use core::fmt;
+use std::path::{Path, PathBuf};
 
 use qs_bsp::{Bsp, BspLoader, BspVersion};
 pub use qs_map_bsp::{Dialect, LeafKind, SurfaceFlags};
@@ -178,6 +179,11 @@ pub enum LightError {
         /// The model.
         model: usize,
     },
+    /// `FindDebugFace: f == NULL`: `-debugface` with no face nearest it (LIGHT-22.2).
+    NoDebugFace,
+    /// `Q_assert(s_builtPhongCaches) failed.`: `-exportobj` with `-onlyents`, which works
+    /// out no corner's normal (LIGHT-22.5).
+    NoVertexNormals,
     /// A file beside the BSP, `<map>.texinfo.json` or `<map>.content.json`, is not what
     /// ericw-tools' qbsp writes (LIGHT-9.8, LIGHT-9.9).
     Sidecar(SidecarFile),
@@ -258,6 +264,10 @@ impl fmt::Display for LightError {
             }
             Self::NoEntityForModel { model } => {
                 write!(f, "Couldn't find entity for model *{model}.")
+            }
+            Self::NoDebugFace => f.write_str("FindDebugFace: f == NULL"),
+            Self::NoVertexNormals => {
+                f.write_str("light/phong.cc:277: Q_assert(s_builtPhongCaches) failed.")
             }
             Self::Sidecar(SidecarFile::Texinfo) => {
                 f.write_str("the .texinfo.json beside the BSP cannot be read")
@@ -428,6 +438,36 @@ pub enum LightWarning {
         /// The `_surface` texture's name.
         texture: String,
     },
+    /// `FindDebugFace: dumping face <n> (texture '<name>' model <m>)` (LIGHT-22.2).
+    DebugFace {
+        /// The face nearest `-debugface`.
+        face: usize,
+        /// Its texture's name.
+        texture: String,
+        /// Its model, none for a face of none.
+        model: Option<usize>,
+    },
+    /// `FindDebugVert: dumping vert <n> at <point>` (LIGHT-22.2).
+    DebugVert {
+        /// The vertex nearest `-debugvert`.
+        vertex: usize,
+        /// Where it is, as `{fmt}` writes it.
+        at: String,
+    },
+    /// `wrote face <n>'s sample points (<w>x<h>) to calcpoints.map` (LIGHT-22.3).
+    CalcPointsWritten {
+        /// The face.
+        face: usize,
+        /// Its samples across.
+        width: usize,
+        /// Its samples down.
+        height: usize,
+    },
+    /// `PrintFaceInfo`'s lines: the face's texture, axes, corners and normals (LIGHT-22.3).
+    FaceInfo {
+        /// The lines.
+        text: String,
+    },
     /// `WARNING: Extended texinfo flags in <file> does not match bsp, ignoring`, or the leaf
     /// contents' file (LIGHT-9.11).
     SidecarMismatch(SidecarFile),
@@ -456,6 +496,10 @@ pub enum LightWarning {
 }
 
 impl fmt::Display for LightWarning {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm a message, each as light writes it, read as one table"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnmatchedTarget {
@@ -565,6 +609,29 @@ impl fmt::Display for LightWarning {
                 "WARNING: no faces found with texture {texture} (qbsp may have been run with \
                  .wad's missing?)"
             ),
+            Self::DebugFace {
+                face,
+                texture,
+                model,
+            } => {
+                let model = model.map_or_else(|| "-1".to_owned(), |m| m.to_string());
+                write!(
+                    f,
+                    "FindDebugFace: dumping face {face} (texture '{texture}' model {model})"
+                )
+            }
+            Self::DebugVert { vertex, at } => {
+                write!(f, "FindDebugVert: dumping vert {vertex} at {at}")
+            }
+            Self::CalcPointsWritten {
+                face,
+                width,
+                height,
+            } => write!(
+                f,
+                "wrote face {face}'s sample points ({width}x{height}) to calcpoints.map"
+            ),
+            Self::FaceInfo { text } => f.write_str(text.trim_end_matches('\n')),
             Self::SidecarMismatch(SidecarFile::Texinfo) => f.write_str(
                 "WARNING: Extended texinfo flags in the .texinfo.json do not match the bsp, \
                  ignoring",
@@ -624,15 +691,30 @@ pub enum DebugFileKind {
     /// `-debug_lightgrid_octree`: the light grid's octree leaves as boxes in a portal file
     /// (LIGHT-21.4).
     OctreePortals,
+    /// `-surflight_dump`: the lights put over surface lights' faces, as a `.map`
+    /// (LIGHT-22.4).
+    SurfaceLights,
+    /// `-exportobj` and `-phongdebug_obj`: the world's faces with their normals, as an `.obj`
+    /// (LIGHT-22.5).
+    Obj,
+    /// `-debugface`: the face's sample points as lights in a `.map` (LIGHT-22.3).
+    CalcPoints,
 }
 
 impl DebugFileKind {
-    /// What takes the place of the BSP's extension in the file's name
-    /// (`replace_extension`).
+    /// The file's path for the BSP at `bsp`: the BSP's with its extension replaced, its stem
+    /// and `-surflights.map`, or `calcpoints.map` beside it.
     #[must_use]
-    pub const fn extension(self) -> &'static str {
+    pub fn path_beside(self, bsp: &Path) -> PathBuf {
         match self {
-            Self::OctreePortals => "octree.prt",
+            Self::OctreePortals => bsp.with_extension("octree.prt"),
+            Self::Obj => bsp.with_extension("obj"),
+            Self::SurfaceLights => {
+                let mut name = bsp.file_stem().unwrap_or_default().to_os_string();
+                name.push("-surflights.map");
+                bsp.with_file_name(name)
+            }
+            Self::CalcPoints => bsp.with_file_name("calcpoints.map"),
         }
     }
 }

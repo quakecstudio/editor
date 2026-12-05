@@ -12,7 +12,7 @@ sunlight, the sky dome, surface lights, minimum light, phong shading, dirt and b
 the map compiler differential (P6-07, P7-01).
 
 The id dialect (LIGHT-1 to LIGHT-5) is written from id's `light` and holds its lightmaps to it
-byte for byte. The extended dialect (LIGHT-8 to LIGHT-20) is ported from ericw-tools' `light/`
+byte for byte. The extended dialect (LIGHT-8 to LIGHT-22) is ported from ericw-tools' `light/`
 under ADR-0025, at the commit [`../porting.md`](../porting.md#upstreams) pins. Both tools are
 run as oracles (`cargo xtask oracles maps`):
 
@@ -292,9 +292,7 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   their high bit set.
 - **LIGHT-8.7** **Withdrawn** 2026-12-04: it said `qs-map-light` has no command line and listed
   the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
-  (LIGHT-9.12), and what is still to port is LIGHT-8.9.
-- **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: `-surflight_dump`, `-exportobj` and the debug modes.
+  (LIGHT-9.12), and what it listed is ported: the debug output is LIGHT-22.
 - **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
   token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
   holds as negative, are white space; a NUL ends the text. `//` or `;` at a token's start
@@ -742,7 +740,7 @@ The world's settings, each with its default; a second name is another key for th
   surf.extents, surf.extents, ...)` when the BSP has no `LMSHIFT` lump): id's engine,
   QuakeSpasm, Ironwail and vkQuake read every lightmap at 16 texels to the luxel, so a map
   lit at another scale is for an engine that reads the key. A BSP that carries an `LMSHIFT`
-  BSPX lump, a scale for each face, is not yet lit by it: see LIGHT-8.9. Source:
+  BSPX lump, a scale for each face, is lit by LIGHT-18.8 instead. Source:
   `light/light.cc`, `LightWorld`; `common/bsputils.cc`, `faceextents_t::faceextents_t`;
   `light/write.cc`, `SaveLightmapSurfaces`.
 - **LIGHT-12.8** A face whose lightmap would be 4096 luxels or more on an axis, or whose
@@ -1314,3 +1312,67 @@ The world's settings, each with its default; a second name is another key for th
   `(x y z) `. A face that the other planes cut away, as a box of no thickness's are, is
   written with no corners; ericw-tools reads an empty `std::optional` there, undefined
   behaviour, so this is a deliberate divergence.
+
+## LIGHT-22 Debug output
+
+**Source:** ericw-tools `light/light.cc`, `light_main`, `FindDebugFace`, `Face_NearestCentroid`,
+`FindDebugVert`, `Vertex_NearestPoint`, `ExportObj`, `ExportObjFace`, `SetupLights`;
+`light/ltface.cc`, `LightFace`, `LightFace_DirtDebug`, `LightFace_PhongDebug`,
+`LightFace_OccludedDebug`, `LightFace_DebugNeighbours`, `LightFace_DebugMottle`,
+`CalcPoints_Debug`, `PrintFaceInfo`; `light/surflight.cc`, `MakeSurfaceLights`;
+`light/entities.cc`, `WriteEntitiesToString`; `include/common/qvec.hh`, `mangle_from_vec`;
+`light/phong.cc`, `GetSurfaceVertexNormal`.
+
+### Behaviour
+
+- **LIGHT-22.1** One debug mode at most (LIGHT-9.12) takes the place of the light on every
+  face. In any of them no light, sun, local minimum light, surface light or bounce is cast, and
+  the minimum light is not added. `-dirtdebug` writes each sample's ambient dirt times 255 to
+  every channel; `-phongdebug` its normal, each channel made positive, times 255, with no dirt
+  worked out; `-debugoccluded` red for a sample in solid and green for the rest;
+  `-debugneighbours` red for a sample on `-debugface`'s face, green for every sample of a face
+  one of whose samples is on it, and black for the others; the last two then count every sample
+  as not in solid, so none is filled from beside it (LIGHT-18.3). `-debugmottle` writes, after
+  the samples' light, 20 (`LightFace_DebugMottle`'s `minlight`, "for preview purposes") plus
+  the mottle (LIGHT-17.6) to every channel. `-bouncedebug` and `-bouncelightsdebug` light
+  nothing and, with no light, bounce nothing. Each is then written as any sample is
+  (LIGHT-18.1), so at the default `-range` of 0.5 full red is 127.
+- **LIGHT-22.2** `-debugface x y z` takes the face, of every face in the BSP, the centroid of
+  whose corners is nearest the point, the first of equals, and notes
+  `FindDebugFace: dumping face <n> (texture '<name>' model <m>)`, `-1` for a face of no
+  model; with no face whose distance is a number `light` stops with
+  `FindDebugFace: f == NULL`. `-debugvert x y z` notes `FindDebugVert: dumping vert <n> at
+  <x y z>` for the first vertex nearest the point; with no vertex ericw-tools reads past the
+  vertex array, undefined behaviour, and this port notes nothing, a deliberate divergence.
+  `-debugneighbours` needs `-debugface` (LIGHT-9.12).
+- **LIGHT-22.3** For `-debugface`'s face, after the lightmaps are written, each of its
+  samples, row by row, is written as an entity: `classname` `light`, `origin` its point,
+  `mangle` the yaw, pitch and roll along its normal (`atan2(y, x)` and `-(acos(z) - pi/2)`
+  in degrees, 0), `face` the face it was put on or `-1`, `occluded` `true` or `false`, and
+  `s` and `t` its place, and `wrote face <n>'s sample points (<w>x<h>) to calcpoints.map` is
+  noted. ericw-tools writes `calcpoints.map` in the working directory; this port writes it
+  beside the BSP, a deliberate divergence, since a library has no working directory of its
+  own. Then the face is noted: `face <n>, texture <name>, <e> edges; vectors:`, its two
+  texture axes as `[ a b c d ]`, and a line for each corner, `    verts ` before the first and
+  eleven spaces before the rest, then its vertex `%3d`, ` (x, y, z) :: normal (x, y, z) ::
+  edge <e>`, each number `%3.3g`, the normal phong's.
+- **LIGHT-22.4** With `-surflight_dump` each light put over a surface light's face
+  (LIGHT-16.3), for the Quake games, is written to `<map>-surflights.map` beside the BSP as an
+  entity: its template's keys in their order but `_surface`, `origin` set to its point; each
+  as `{`, a `"key" "value"` line for each key, `}`. It is written while the lights are set
+  up, before `-onlyents` returns, so with that too; with no surface light no file is
+  written.
+- **LIGHT-22.5** With `-exportobj` the world model's faces are written, after the lighting,
+  to `<map>.obj` beside the BSP: for each face each corner's point as `v x y z` and its phong
+  normal as `vn x y z`, each number `%.9g`, then `f` and each corner, last first, as `i//i`,
+  counted from 1 over the whole file. `-lit2` returns before it is written, so nothing is.
+  With `-onlyents` the normals are never worked out and ericw-tools stops on
+  `light/phong.cc:277: Q_assert(s_builtPhongCaches) failed.` at the first corner; this port
+  returns that error when the world has a corner. `-phongdebug_obj` writes the same file
+  once the normals are worked out and returns, lighting nothing and leaving the BSP as it
+  was.
+- **LIGHT-22.6** The numbers these write as `{fmt}`'s `{}` are the shortest digits that read
+  back as the same `float`, with an exponent of a sign and at least two digits below 1e-4
+  or from 1e16, `nan` and `inf` by name; `{:3.3}` and `{:.9}` are C's `%3.3g` and `%.9g`:
+  that many significant digits, fixed for an exponent from -4 to under the precision, trailing
+  zeros taken off, right-aligned in the width.

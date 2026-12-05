@@ -17,18 +17,23 @@ use crate::extended::lights::{Lamp, Lights, Spot};
 use crate::extended::math::{
     add, distance, dot, length, normalize, normalize_with_length, scale, sub,
 };
+use crate::extended::options::DebugMode;
 use crate::extended::points::{Patch, Sample};
 use crate::extended::rays::{Asker, LastBlocker, ModelId, Passed, Rays, Stack, Surface};
 use crate::extended::scene::Map;
 use crate::extended::sun::Sun;
 use crate::extended::surflight::SurfaceLit;
 use crate::extended::vis::{is_unseen, leaf_at};
+use crate::face::FaceId;
 use crate::{AXES, Vec3, to_f32};
 
 /// How many luxels a side a block is that asks one ray of a bounce before its luxels do,
 /// and how many luxels a side a face has before it asks by blocks (LIGHT-20.7).
 const BLOCK: usize = 2;
 const BLOCKED_FROM: usize = 4;
+/// `LightFace_DebugMottle`'s `minlight`: the light `-debugmottle` puts under its mottle, for
+/// preview (LIGHT-22.1).
+const DEBUG_MOTTLE_MINLIGHT: f32 = 20.0;
 /// `LF_SCALE`: the distance an inverse light's brightness is given at (LIGHT-10.3).
 const LF_SCALE: f32 = 128.0;
 /// How near a light a sample may be: nearer, it is taken as this far, straight below
@@ -109,6 +114,18 @@ impl Lightmaps {
         Self {
             all: Vec::new(),
             size,
+        }
+    }
+
+    /// A debug mode's lightmap: the lightmap of style 0 given `colours`, one a sample, and
+    /// kept (`Lightmap_ForStyle` and `Lightmap_Save`, LIGHT-22.1).
+    fn overwrite(&mut self, colours: impl Iterator<Item = Vec3>) {
+        let at = self.for_style(0);
+        if let Some(lightmap) = self.all.get_mut(at) {
+            for (sample, colour) in lightmap.samples.iter_mut().zip(colours) {
+                *sample = colour;
+            }
+            lightmap.style.get_or_insert(0);
         }
     }
 
@@ -318,6 +335,8 @@ pub(crate) struct Shader<'a> {
     pub(crate) dirt: Option<&'a Dirt>,
     /// Each face that is a radiosity surface light (LIGHT-16.4).
     pub(crate) surface_lit: &'a [Option<SurfaceLit>],
+    /// The face `-debugface` names (`dump_facenum`, LIGHT-22.2).
+    pub(crate) debug_face: Option<FaceId>,
 }
 
 impl Shader<'_> {
@@ -779,18 +798,87 @@ impl Shader<'_> {
         stack: &mut Stack,
     ) -> Lightmaps {
         let mut lightmaps = Lightmaps::new(patch.samples.len());
-        if let Some(dirt) = self.dirt {
+        let debug = self.world().light.debug;
+        if let Some(dirt) = self.dirt
+            && debug != Some(DebugMode::Phong)
+        {
             // A model's dirt rays are stopped only by what is on its own channels.
             let asker = self.asker(patch, patch.channels);
             dirt.occlude(patch, self.rays, &asker, self.map, stack);
         }
-        if !self.ignores_light(patch) {
-            self.lights_on_face(patch, &mut lightmaps, stack, Pass::Adding);
-            // The radiosity surface lights' own light (LIGHT-16.4).
-            self.emitted(patch, &mut lightmaps, emitters, Stage::Direct, stack);
+        if debug.is_none() {
+            if !self.ignores_light(patch) {
+                self.lights_on_face(patch, &mut lightmaps, stack, Pass::Adding);
+                // The radiosity surface lights' own light (LIGHT-16.4).
+                self.emitted(patch, &mut lightmaps, emitters, Stage::Direct, stack);
+            }
+            self.local_min_on_face(patch, &mut lightmaps, stack);
         }
-        self.local_min_on_face(patch, &mut lightmaps, stack);
+        self.debug_on_face(debug, patch, &mut lightmaps);
         lightmaps
+    }
+
+    /// The debug modes that take the place of the light: `LightFace_DirtDebug`, the dirt
+    /// at each sample; `LightFace_PhongDebug`, each normal's channels made positive;
+    /// `LightFace_OccludedDebug`, red for a hidden sample and green for the rest;
+    /// `LightFace_DebugNeighbours`, red for a sample on `-debugface`'s face, green for the
+    /// rest of a face with one, black for the others. The last two then count every
+    /// sample as seen (LIGHT-22.1).
+    fn debug_on_face(
+        &self,
+        debug: Option<DebugMode>,
+        patch: &mut Patch,
+        lightmaps: &mut Lightmaps,
+    ) {
+        let red = [FULL, 0.0, 0.0];
+        let green = [0.0, FULL, 0.0];
+        match debug {
+            Some(DebugMode::Dirt) => lightmaps.overwrite(patch.samples.iter().map(|sample| {
+                [FULL * self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch)); AXES]
+            })),
+            Some(DebugMode::Phong) => lightmaps.overwrite(
+                patch
+                    .samples
+                    .iter()
+                    .map(|sample| sample.normal.map(|c| c.abs() * FULL)),
+            ),
+            Some(DebugMode::Occluded) => {
+                lightmaps.overwrite(
+                    patch
+                        .samples
+                        .iter()
+                        .map(|sample| if sample.occluded { red } else { green }),
+                );
+                for sample in &mut patch.samples {
+                    sample.occluded = false;
+                }
+            }
+            Some(DebugMode::Neighbours) => {
+                let on_it = |sample: &Sample| {
+                    self.debug_face.is_some() && sample.real_face == self.debug_face
+                };
+                let touches = patch.samples.iter().any(on_it);
+                lightmaps.overwrite(patch.samples.iter().map(|sample| {
+                    if on_it(sample) {
+                        red
+                    } else if touches {
+                        green
+                    } else {
+                        [0.0; AXES]
+                    }
+                }));
+                for sample in &mut patch.samples {
+                    sample.occluded = false;
+                }
+            }
+            Some(
+                DebugMode::Bounce
+                | DebugMode::BounceLights
+                | DebugMode::PhongObj
+                | DebugMode::Mottle,
+            )
+            | None => {}
+        }
     }
 
     /// `LightFace_SurfaceLight`: the light the faces of `emitters` give at `stage`, their
@@ -809,7 +897,11 @@ impl Shader<'_> {
         stage: Stage,
         stack: &mut Stack,
     ) {
-        if self.ignores_light(patch) || !patch.is_on_default_channel() {
+        // `IndirectLightFace` and `DirectLightFace` light nothing in a debug mode.
+        if self.ignores_light(patch)
+            || !patch.is_on_default_channel()
+            || self.world().light.debug.is_some()
+        {
             return;
         }
         let world = self.world();
@@ -997,6 +1089,20 @@ impl Shader<'_> {
         stack: &mut Stack,
     ) {
         let world = self.world();
+        match world.light.debug {
+            None => {}
+            // `LightFace_DebugMottle`: 20 and the mottle at each sample (LIGHT-22.1).
+            Some(DebugMode::Mottle) => {
+                lightmaps.overwrite(
+                    patch
+                        .samples
+                        .iter()
+                        .map(|sample| [DEBUG_MOTTLE_MINLIGHT + mottle(sample.point); AXES]),
+                );
+                return;
+            }
+            Some(_) => return,
+        }
         let (minlight, colour) = if patch.minlight > world.minlight.get() {
             (patch.minlight, patch.minlight_color)
         } else {

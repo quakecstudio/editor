@@ -9,6 +9,7 @@
 //! surfaces and scatter add, the suns, and where each light can be seen from.
 
 use crate::entities::EntityId;
+use crate::extended::debug::Shortest;
 use crate::extended::keys::{
     CHANNEL_DEFAULT, DEFAULT_LIGHT, Dict, Dirt, Formula, LightKeys, Source, World,
 };
@@ -105,6 +106,9 @@ pub(crate) struct Lights {
     pub(crate) invalid: Vec<LightWarning>,
     /// What reading and placing the lights warned of, in order (LIGHT-9.15).
     pub(crate) warnings: Vec<LightWarning>,
+    /// With `-surflight_dump` and a surface light, each light put over a face as an entity
+    /// of a `.map` (`surflights_dump_file`, LIGHT-22.4).
+    pub(crate) surflight_dump: Option<Vec<u8>>,
 }
 
 /// A point as a warning names it.
@@ -275,6 +279,7 @@ impl Lights {
             suns: Vec::new(),
             styles,
             templates: Vec::new(),
+            surflight_dump: None,
             invalid,
             warnings,
         })
@@ -628,6 +633,9 @@ impl Lights {
         if templates.is_empty() {
             return;
         }
+        if map.world.light.has(Switch::SurflightDump) {
+            self.surflight_dump = Some(Vec::new());
+        }
         let mut visited = vec![false; map.bsp.faces.len()];
         for leaf in &map.bsp.leafs {
             let underwater = leaf.contents != CONTENTS_EMPTY;
@@ -685,9 +693,16 @@ impl Lights {
                             above = SURFACE_OFFSET;
                         }
                         let mut copy = (*template).clone();
-                        copy.keys
-                            .origin
-                            .set(add(add(middle, scale(normal, above)), offset), Source::Map);
+                        let origin = add(add(middle, scale(normal, above)), offset);
+                        copy.keys.origin.set(origin, Source::Map);
+                        // `SurfLights_WriteEntityToFile`: the template's keys but `_surface`,
+                        // at the light's origin.
+                        if let Some(dump) = &mut self.surflight_dump {
+                            let mut keys = dict.cloned().unwrap_or_default();
+                            keys.remove(b"_surface");
+                            keys.set(b"origin", Shortest::vector(origin).into_bytes());
+                            keys.write_plain(dump);
+                        }
                         if dict.is_some_and(|dict| dict.int(b"_surface_spotlight") != 0) {
                             copy.spot = Some(Spot {
                                 vec: normal,

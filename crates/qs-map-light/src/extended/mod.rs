@@ -13,6 +13,7 @@
 
 mod bounce;
 mod brush_faces;
+mod debug;
 mod dirt;
 mod grid;
 mod keys;
@@ -47,10 +48,11 @@ use qs_bsp::{Bsp, Bspx};
 use qs_map_bsp::{LeafKind, SurfaceFlags};
 
 use self::bounce::{Bouncer, Stage};
+use self::debug::Shortest;
 use self::dirt::Dirt;
 use self::grid::{Grid, GridPoint};
 use self::lights::Lights;
-use self::options::{Switch, VisApprox};
+use self::options::{DebugMode, LitOutput, Switch, VisApprox};
 use self::output::Finished;
 use self::phong::Smoothing;
 use self::points::Patch;
@@ -144,6 +146,50 @@ impl Light {
         )
         .map_err(|MapFault::NoEntityForModel(model)| LightError::NoEntityForModel { model })?;
         let rays = Rays::new(map.casters());
+        // `FindDebugFace` and `FindDebugVert` (LIGHT-22.2).
+        let mut notes = Vec::new();
+        let debug_face = if map.world.light.debugface.is_changed() {
+            let face = map
+                .nearest_centroid(map.world.light.debugface.get())
+                .ok_or(LightError::NoDebugFace)?;
+            notes.push(LightWarning::DebugFace {
+                face: face.index(),
+                texture: map.face(face).map_or_else(String::new, |f| {
+                    String::from_utf8_lossy(map.texture_name(f)).into_owned()
+                }),
+                model: map.model_of(face.index()),
+            });
+            Some(face)
+        } else {
+            None
+        };
+        if map.world.light.debugvert.is_changed()
+            && let Some(vertex) = map.nearest_vertex(map.world.light.debugvert.get())
+        {
+            notes.push(LightWarning::DebugVert {
+                vertex,
+                at: read
+                    .vertexes
+                    .get(vertex)
+                    .map_or_else(String::new, |&at| Shortest::vector(at)),
+            });
+        }
+        let smoothing = Smoothing::new(&map);
+        // `-phongdebug_obj`: the world as an `.obj` with its normals, and nothing else
+        // (LIGHT-22.5).
+        if map.world.light.debug == Some(DebugMode::PhongObj) {
+            return Ok(Lighted {
+                bsp: bytes.to_vec(),
+                lit: None,
+                lux: None,
+                warnings: lights.warned(&[], mismatched, &notes),
+                switchable: lights.switchable(),
+                debug_files: vec![DebugFile {
+                    kind: DebugFileKind::Obj,
+                    bytes: map.obj(&smoothing).into_bytes(),
+                }],
+            });
+        }
         let unprojected = lights.project(&map)?;
         lights.set_up(&map, &rays, light.jitter);
         // `-onlyents`: the entities rewritten after `SetupLights`, the lighting and the BSPX
@@ -154,18 +200,31 @@ impl Light {
             Bspx::read(bytes)
                 .append_to(&mut bsp)
                 .map_err(|_| LightError::Overrun)?;
+            // `-exportobj` reads the corners' normals, which are worked out only to light:
+            // ericw-tools stops on `Q_assert(s_builtPhongCaches)` (LIGHT-22.5).
+            if map.world.light.has(Switch::ExportObj) && map.has_world_corners() {
+                return Err(LightError::NoVertexNormals);
+            }
             return Ok(Lighted {
                 bsp,
                 lit: None,
                 lux: None,
-                warnings: lights.warned(&unprojected, mismatched, &[]),
+                warnings: lights.warned(&unprojected, mismatched, &notes),
                 switchable: lights.switchable(),
-                debug_files: Vec::new(),
+                // `SetupLights` wrote the surface lights before `-onlyents` (LIGHT-22.4).
+                debug_files: lights
+                    .surflight_dump
+                    .take()
+                    .map(|bytes| DebugFile {
+                        kind: DebugFileKind::SurfaceLights,
+                        bytes,
+                    })
+                    .into_iter()
+                    .collect(),
             });
         }
         // The radiosity surface lights, before any face is lit (LIGHT-16.4).
         let (mut emitters, surface_lit) = lights.radiosity(&map, &rays)?;
-        let smoothing = Smoothing::new(&map);
         // The quick light does neither dirt nor bounce (LIGHT-8.8).
         let quick = light.finish == Finish::Quick;
         let dirt = Dirt::new(&map.world, &lights.lamps, light.jitter).filter(|_| !quick);
@@ -175,6 +234,7 @@ impl Light {
             lights: &lights,
             dirt: dirt.as_ref(),
             surface_lit: &surface_lit,
+            debug_face,
         };
         let count = read.faces.len();
         let workers = Workers::new(map.world.light.threads.get());
@@ -219,7 +279,13 @@ impl Light {
                     }),
                 )
             })?;
-        let bounces = if quick {
+        // `bouncerequired`: no bounce in a debug mode but `-bouncedebug` and
+        // `-bouncelightsdebug`, which light nothing to bounce (LIGHT-22.1).
+        let bounce_debug = matches!(
+            map.world.light.debug,
+            None | Some(DebugMode::Bounce | DebugMode::BounceLights)
+        );
+        let bounces = if quick || !bounce_debug {
             0
         } else {
             usize::try_from(map.world.bounce.get()).unwrap_or(0)
@@ -308,8 +374,29 @@ impl Light {
             None => scales.save(&map.world, &faces, &mut bspx)?,
         };
         written.extend(saved.warnings);
-        // `LightGrid`: after the lighting, before `-lit2` returns (LIGHT-21).
         let mut debug_files = Vec::new();
+        // `CalcPoints_Debug`: `-debugface`'s face's samples, as `CalcPoints` placed them
+        // (LIGHT-22.3).
+        if let Some(face) = debug_face
+            && let Some(patch) =
+                Patch::new(&map, &smoothing, face, sampling, scales.luxel(face.index()))
+        {
+            debug_files.push(DebugFile {
+                kind: DebugFileKind::CalcPoints,
+                bytes: patch.calcpoints().into_bytes(),
+            });
+            notes.push(LightWarning::CalcPointsWritten {
+                face: face.index(),
+                width: patch.width,
+                height: patch.height,
+            });
+            notes.push(LightWarning::FaceInfo {
+                text: map.face_info(face, &smoothing),
+            });
+        }
+        notes.append(&mut written);
+        let written = notes;
+        // `LightGrid`: after the lighting, before `-lit2` returns (LIGHT-21).
         let options = &map.world.light;
         if options.has(Switch::Lightgrid) {
             let dist = options.lightgrid_dist.get();
@@ -331,6 +418,21 @@ impl Light {
                     });
                 }
             }
+        }
+        // `-surflight_dump`: the lights put over surface lights' faces (LIGHT-22.4).
+        if let Some(dump) = lights.surflight_dump.take() {
+            debug_files.push(DebugFile {
+                kind: DebugFileKind::SurfaceLights,
+                bytes: dump,
+            });
+        }
+        // `-exportobj`: the world with its normals, unless `-lit2` returned first (LIGHT-22.5).
+        if map.world.light.has(Switch::ExportObj) && !map.world.light.lit.contains(&LitOutput::Lit2)
+        {
+            debug_files.push(DebugFile {
+                kind: DebugFileKind::Obj,
+                bytes: map.obj(&smoothing).into_bytes(),
+            });
         }
         let bsp = match saved.files {
             // `-lit2` and `-litonly` write the `.lit` and leave the BSP as it was

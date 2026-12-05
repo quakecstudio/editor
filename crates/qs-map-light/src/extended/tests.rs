@@ -17,6 +17,8 @@
               and exact"
 )]
 
+use core::fmt::Write as _;
+
 use qs_bsp::{Bsp, BspLoader, Face};
 use qs_map_bsp::Compiler;
 use qs_wad::write::WadBuilder;
@@ -36,8 +38,8 @@ use crate::face::FaceId;
 use crate::lump;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
-    Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, Notice,
-    OptionError, RadFile, RadFiles, Sampling, SidecarFile, SurfaceFlags, Vec3,
+    DebugFileKind, Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted,
+    Notice, OptionError, RadFile, RadFiles, Sampling, SidecarFile, SurfaceFlags, Vec3,
 };
 
 /// The textures the rooms are built of.
@@ -680,13 +682,208 @@ fn decoupled_lightmaps_are_written_over_the_world() {
     assert!(decoupled_record(&lump, floor_index).1 >= 0);
 }
 
-// spec LIGHT-8.9: -exportobj's .obj is not written yet: the map is lit as it is without it.
+/// The `.lit` colour of the floor at `x`, `y`.
+fn floor_colour(lighted: &Lighted, x: f32, y: f32) -> [u8; 3] {
+    let bsp = Bsp::read(&lighted.bsp, BspLoader::FitzQuake).unwrap();
+    let at = 8 + 3 * floor_luxel(&bsp, x, y).unwrap();
+    let lit = lighted.lit.as_ref().unwrap();
+    [lit[at], lit[at + 1], lit[at + 2]]
+}
+
+/// The file of `kind` a lighting wrote, as text.
+fn debug_text(lighted: &Lighted, kind: DebugFileKind) -> String {
+    let file = lighted
+        .debug_files
+        .iter()
+        .find(|file| file.kind == kind)
+        .unwrap();
+    String::from_utf8(file.bytes.clone()).unwrap()
+}
+
+// spec LIGHT-22.1: -dirtdebug writes each sample's dirt as its light, and no light is cast.
 #[test]
-fn the_obj_export_is_not_written_yet() {
+fn dirtdebug_writes_the_dirt() {
+    let bsp = room(
+        "",
+        "wall",
+        "",
+        &light_at("128 128 64", "\"light\" \"1000\"\n"),
+    );
+    let debug = lit_with(&bsp, "-dirtdebug start.bsp");
+    let middle = floor_at(&debug.bsp, 128.0, 128.0).unwrap();
+    let corner = floor_at(&debug.bsp, 0.0, 0.0).unwrap();
+    assert!(corner < middle, "{corner} {middle}");
+    assert!(middle < 255, "the light gives none");
+}
+
+// spec LIGHT-22.1: -phongdebug writes each sample's normal, each channel made positive, times
+// 255; -debugoccluded green for a seen sample; -debugmottle 20 and the mottle; each written, as
+// every sample is, at -range 0.5.
+#[test]
+fn the_debug_modes_write_normals_sight_and_mottle() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let phong = lit_with(&bsp, "-phongdebug -lit start.bsp");
+    assert_eq!(floor_colour(&phong, 128.0, 128.0), [0, 0, 127]);
+    let occluded = lit_with(&bsp, "-debugoccluded -lit start.bsp");
+    assert_eq!(floor_colour(&occluded, 128.0, 128.0), [0, 127, 0]);
+    let mottled = lit_with(&bsp, "-debugmottle start.bsp");
+    let value = floor_at(&mottled.bsp, 128.0, 128.0).unwrap();
+    assert!((10..34).contains(&value), "{value}");
+    assert_ne!(
+        floor(&mottled.bsp),
+        vec![value; floor(&mottled.bsp).len()],
+        "it varies"
+    );
+}
+
+// spec LIGHT-22.1: -bouncedebug and -bouncelightsdebug turn bounce on but light nothing, so
+// nothing bounces.
+#[test]
+fn bouncedebug_lights_nothing() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    for mode in ["-bouncedebug", "-bouncelightsdebug"] {
+        let debug = lit_with(&bsp, &format!("{mode} start.bsp"));
+        assert!(floor(&debug.bsp).iter().all(|&luxel| luxel == 0), "{mode}");
+    }
+}
+
+// spec LIGHT-22.2: -debugface names the face whose corners' centroid is nearest, -debugvert
+// the vertex nearest; -debugneighbours colours that face's samples red.
+// spec LIGHT-22.3: the face's samples are written to calcpoints.map, one light each, and its
+// texture, axes and corners noted.
+#[test]
+fn debugface_dumps_the_nearest_face() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let debug = lit_with(
+        &bsp,
+        "-debugface 128 128 0 -debugvert 1 1 1 -debugneighbours -lit start.bsp",
+    );
+    let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let notes: Vec<String> = debug.warnings.iter().map(ToString::to_string).collect();
+    let floor_face: usize = notes[0]
+        .strip_prefix("FindDebugFace: dumping face ")
+        .and_then(|rest| rest.strip_suffix(" (texture 'wall' model 0)"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        notes[1].starts_with("FindDebugVert: dumping vert "),
+        "{notes:?}"
+    );
+    let face = read.faces[floor_face];
+    let [w, h] = face.lightmap_size;
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with(&format!("wrote face {floor_face}'s sample points (")))
+    );
+    assert!(notes.iter().any(|n| n.starts_with(&format!(
+        "face {floor_face}, texture wall, {} edges; vectors:\n[ ",
+        face.numedges
+    )) && n.contains("    verts ")));
+    let points = debug_text(&debug, DebugFileKind::CalcPoints);
+    assert_eq!(points.matches("\"classname\" \"light\"").count(), w * h);
+    assert!(points.contains(&format!("\"face\" \"{floor_face}\"")));
+    assert!(points.contains("\"mangle\" \"0 90 0\""));
+    assert_eq!(
+        floor_colour(&debug, 128.0, 128.0),
+        [127, 0, 0],
+        "red at -range 0.5"
+    );
+}
+
+// spec LIGHT-22.2: -debugneighbours without -debugface stops light.
+// spec LIGHT-22.5: -exportobj with -onlyents stops on the normals it never worked out.
+#[test]
+fn the_debug_options_stop_where_light_does() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let args: Vec<String> = ["-onlyents", "-exportobj", "start.bsp"]
+        .map(str::to_owned)
+        .to_vec();
+    let (options, _) = LightOptions::parse(&args).unwrap();
+    assert_eq!(
+        Light::default().with_options(options).run(&bsp).err(),
+        Some(LightError::NoVertexNormals)
+    );
+    assert_eq!(
+        LightError::NoVertexNormals.to_string(),
+        "light/phong.cc:277: Q_assert(s_builtPhongCaches) failed."
+    );
+    assert_eq!(
+        LightError::NoDebugFace.to_string(),
+        "FindDebugFace: f == NULL"
+    );
+}
+
+// spec LIGHT-22.5: -exportobj writes the world's faces with their corners' points and normals,
+// the corners reversed; not with -lit2, which returns first; -phongdebug_obj writes it alone
+// and lights nothing.
+#[test]
+fn exportobj_writes_the_world() {
     let bsp = room("", "wall", "", &light_at("128 128 64", ""));
     let exported = lit_with(&bsp, "-exportobj start.bsp");
-    assert_eq!(exported.bsp, lit(&bsp).bsp);
-    assert!(exported.debug_files.is_empty());
+    assert_eq!(exported.bsp, lit(&bsp).bsp, "the lighting is the same");
+    let obj = debug_text(&exported, DebugFileKind::Obj);
+    let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let world = &read.models[0];
+    let faces = &read.faces[world.firstface..world.firstface + world.numfaces];
+    let corners: usize = faces.iter().map(|face| face.numedges).sum();
+    assert_eq!(
+        obj.lines().filter(|l| l.starts_with("f ")).count(),
+        faces.len()
+    );
+    assert_eq!(obj.lines().filter(|l| l.starts_with("v ")).count(), corners);
+    assert_eq!(
+        obj.lines().filter(|l| l.starts_with("vn ")).count(),
+        corners
+    );
+    let first = faces[0].numedges;
+    let mut reversed = String::new();
+    for n in (1..=first).rev() {
+        _ = write!(reversed, " {n}//{n}");
+    }
+    assert!(obj.contains(&format!("f{reversed}\n")), "{obj}");
+    assert!(
+        lit_with(&bsp, "-exportobj -lit2 start.bsp")
+            .debug_files
+            .is_empty()
+    );
+    let alone = lit_with(&bsp, "-phongdebug_obj start.bsp");
+    assert_eq!(alone.bsp, bsp, "nothing is lit");
+    assert_eq!(debug_text(&alone, DebugFileKind::Obj), obj);
+}
+
+// spec LIGHT-22.4: -surflight_dump writes each light put over a surface light's face as an
+// entity, the template's keys but _surface, at its origin; -onlyents writes it too.
+#[test]
+fn surflight_dump_writes_the_surface_lights() {
+    let panel = cuboid([96, 96, 0], [160, 160, 8], "glow");
+    let bsp = room(
+        "",
+        "wall",
+        &panel,
+        &light_at("0 0 0", "\"_surface\" \"GLOW\"\n\"light\" \"150\"\n"),
+    );
+    let dumped = lit_with(&bsp, "-surflight_dump start.bsp");
+    let text = debug_text(&dumped, DebugFileKind::SurfaceLights);
+    let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let copies = parts(&read, Extras::default()).lights.lamps.len() - 1;
+    assert_eq!(text.matches("{\n").count(), copies);
+    assert!(!text.contains("_surface"));
+    assert!(
+        text.starts_with("{\n\"classname\" \"light\"\n\"origin\" \""),
+        "{text}"
+    );
+    assert!(text.contains("\"light\" \"150\"\n}\n"));
+    assert!(text.contains(" 10\"\n"), "a light over the top: {text}");
+    let onlyents = lit_with(&bsp, "-surflight_dump -onlyents start.bsp");
+    assert_eq!(debug_text(&onlyents, DebugFileKind::SurfaceLights), text);
+    assert!(
+        lit_with(&room("", "wall", "", ""), "-surflight_dump start.bsp")
+            .debug_files
+            .is_empty(),
+        "no surface light, no file"
+    );
 }
 
 /// A style's number and its light taken whole, as a grid sample holds them.
@@ -941,7 +1138,11 @@ fn hints_bound_the_grid_and_the_octree_can_be_drawn() {
     assert_eq!(lighted.debug_files.len(), 1);
     let file = &lighted.debug_files[0];
     assert_eq!(file.kind, crate::DebugFileKind::OctreePortals);
-    assert_eq!(file.kind.extension(), "octree.prt");
+    assert_eq!(
+        file.kind
+            .path_beside(std::path::Path::new("maps/start.bsp")),
+        std::path::Path::new("maps/start.octree.prt")
+    );
     assert!(file.bytes.starts_with(b"PRT1\n0\n"));
     // A flat box of hints is not used: the world's faces bound the grid.
     let flat = format!(
@@ -1346,6 +1547,7 @@ fn a_models_hidden_samples_take_the_light_at_its_middle() {
         lights: &made.lights,
         dirt: None,
         surface_lit: &[],
+        debug_face: None,
     };
     let model = &read.models[1];
     let top = (model.firstface..model.firstface + model.numfaces)

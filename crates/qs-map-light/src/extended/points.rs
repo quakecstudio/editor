@@ -50,6 +50,9 @@ pub(crate) struct Sample {
     pub(crate) occluded: bool,
     /// How much of the sky above it is closed off, 0 to 1 (LIGHT-19).
     pub(crate) occlusion: f32,
+    /// The face it was put on, perhaps a neighbour of its own; none when it was not
+    /// (`realfacenum`, LIGHT-22.3).
+    pub(crate) real_face: Option<FaceId>,
 }
 
 impl Sample {
@@ -67,6 +70,7 @@ impl Sample {
             normal: normalize(normal),
             occluded: seen == 0.0,
             occlusion: 0.0,
+            real_face: None,
         }
     }
 }
@@ -99,16 +103,14 @@ fn luxel_samples(
 /// Where a sample was placed (`position_t`).
 struct Placed {
     point: Vec3,
-    /// Its normal; none for a sample that could not be placed.
-    normal: Option<Vec3>,
+    /// The face it was put on and its normal there; none for a sample that could not be
+    /// placed.
+    on: Option<(FaceId, Vec3)>,
 }
 
 impl Placed {
     const fn hidden(point: Vec3) -> Self {
-        Self {
-            point,
-            normal: None,
-        }
+        Self { point, on: None }
     }
 }
 
@@ -577,9 +579,10 @@ impl Patch {
                 let placed = placer.place(face_index, add(on_plane, plane.normal), 0);
                 samples.push(Sample {
                     point: add(placed.point, model.offset),
-                    normal: placed.normal.unwrap_or_default(),
-                    occluded: placed.normal.is_none(),
+                    normal: placed.on.map_or_else(Vec3::default, |(_, normal)| normal),
+                    occluded: placed.on.is_none(),
                     occlusion: 0.0,
+                    real_face: placed.on.map(|(face, _)| face),
                 });
             }
         }
@@ -776,7 +779,7 @@ impl Placer<'_> {
         if !self.map.in_any_solid(model, add(point, self.offset)) {
             return Placed {
                 point,
-                normal: Some(normal),
+                on: Some((FaceId::new(face), normal)),
             };
         }
         for x in [-NUDGE, NUDGE] {
@@ -786,7 +789,7 @@ impl Placer<'_> {
                     if !self.map.in_any_solid(model, add(nudged, self.offset)) {
                         return Placed {
                             point: nudged,
-                            normal: Some(normal),
+                            on: Some((FaceId::new(face), normal)),
                         };
                     }
                 }
