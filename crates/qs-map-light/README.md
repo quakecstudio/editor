@@ -29,7 +29,9 @@ the BSP.
   `.lux` file or the `LIGHTINGDIR` lump (LIGHT-18.14), as the command line asks.
 - **Beside the BSP:** `Light::run_with` takes what ericw-tools' qbsp writes for its `light`,
   `<map>.texinfo.json` and `<map>.content.json`, read by `Sidecars` (LIGHT-9.8, LIGHT-9.9),
-  and the game's palette for the colour of glass and of bounced light.
+  the game's palette for the colour of glass and of bounced light, and the surface lights
+  files `lights.rad`, `<map>.rad` and the one `-radlights` names (`RadFiles`, LIGHT-16.6),
+  whose text its caller reads.
 
 `cargo xtask light-diff` (P7-01) is the differential. Every corpus map is lit by id's `light` and
 by our id dialect in both modes, and the lightmaps are compared luxel by luxel. The extended

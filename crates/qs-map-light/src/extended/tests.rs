@@ -37,7 +37,7 @@ use crate::lump;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
     Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, Notice,
-    OptionError, Sampling, SidecarFile, SurfaceFlags, Vec3,
+    OptionError, RadFile, RadFiles, Sampling, SidecarFile, SurfaceFlags, Vec3,
 };
 
 /// The textures the rooms are built of.
@@ -162,11 +162,11 @@ struct Parts<'a> {
 }
 
 fn parts<'a>(read: &'a Bsp<'a>, extras: Extras<'a>) -> Parts<'a> {
-    let mut lights = Lights::read(read.entity_lump, &LightOptions::default()).unwrap();
+    let mut lights = Lights::read(read.entity_lump, &LightOptions::default(), extras.rad).unwrap();
     let map = Map::new(
         read,
         lights.world.clone(),
-        &lights.dicts,
+        lights.map_dicts(),
         extras.surfaces.to_vec(),
         &Given {
             switches: lights.shadow_switches(),
@@ -2044,6 +2044,7 @@ fn files_beside_another_bsp_are_not_taken() {
         surfaces: &surfaces,
         leaves: &leaves,
         palette: None,
+        rad: RadFiles::default(),
     };
     let lighted = Light::default().run_with(&bsp, extras).unwrap();
     assert_eq!(lighted.bsp, alone.bsp);
@@ -2059,6 +2060,7 @@ fn files_beside_another_bsp_are_not_taken() {
         surfaces: &surfaces[..read.texinfo.len()],
         leaves: &[],
         palette: None,
+        rad: RadFiles::default(),
     };
     let ignored = Light::default().run_with(&bsp, own).unwrap();
     assert_eq!(ignored.warnings, []);
@@ -2204,11 +2206,11 @@ fn visapprox_chooses_how_lights_are_culled() {
     let culling = |read: &Bsp<'_>, line: &str| {
         let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
         let (options, _) = LightOptions::parse(&args).unwrap();
-        let mut lights = Lights::read(read.entity_lump, &options).unwrap();
+        let mut lights = Lights::read(read.entity_lump, &options, RadFiles::default()).unwrap();
         let map = Map::new(
             read,
             lights.world.clone(),
-            &lights.dicts,
+            lights.map_dicts(),
             Vec::new(),
             &Given {
                 switches: lights.shadow_switches(),
@@ -2332,5 +2334,152 @@ fn a_second_debug_mode_from_the_map_stops_light() {
     assert_eq!(
         Light::default().with_options(options).run(&bsp).err(),
         Some(LightError::Option(OptionError::TwoDebugModes))
+    );
+}
+
+// spec LIGHT-16.6: a surface lights file's line is a template as the same keys in a .ent
+// file are, before the map's own; with its keys unchecked its _anglescale stays -1, so it
+// lights more than the same light as an entity; it is not written back, and -nolights does
+// not reach it.
+#[test]
+fn a_rad_files_templates_light_their_faces() {
+    let panel = cuboid([96, 96, 0], [160, 160, 8], "glow");
+    let entity = room(
+        "",
+        "wall",
+        &panel,
+        &light_at(
+            "0 0 0",
+            "\"_surface\" \"GLOW\"\n\"_color\" \"1 1 1\"\n\"light\" \"150\"\n",
+        ),
+    );
+    let bare = room("", "wall", &panel, "");
+    let with = |options: LightOptions, rad: RadFiles<'_>| {
+        Light::default()
+            .with_options(options)
+            .run_with(
+                &bare,
+                Extras {
+                    rad,
+                    ..Extras::default()
+                },
+            )
+            .unwrap()
+    };
+    let from_file = |options: LightOptions, text: &[u8]| {
+        with(
+            options,
+            RadFiles {
+                map: Some(text),
+                ..RadFiles::default()
+            },
+        )
+    };
+    let by_file = from_file(LightOptions::default(), b"GLOW 1 1 1 150\n");
+    let as_entities = with(
+        LightOptions::default(),
+        RadFiles {
+            named: Some(RadFile {
+                name: "glow.ent",
+                text: Some(b"{ \"_surface\" \"GLOW\" \"_color\" \"1 1 1\" \"light\" \"150\" }"),
+            }),
+            ..RadFiles::default()
+        },
+    );
+    assert_eq!(
+        lightmaps(&by_file.bsp, DOWN),
+        lightmaps(&as_entities.bsp, DOWN)
+    );
+    let total = |lighted: &Lighted| -> u32 {
+        lightmaps(&lighted.bsp, DOWN)
+            .iter()
+            .flatten()
+            .map(|&luxel| u32::from(luxel))
+            .sum()
+    };
+    assert!(total(&by_file) > total(&lit(&entity)));
+    assert_eq!(total(&lit(&bare)), 0);
+    let entities = |bsp: &[u8]| {
+        Bsp::read(bsp, BspLoader::FitzQuake)
+            .unwrap()
+            .entity_lump
+            .to_vec()
+    };
+    assert_eq!(entities(&by_file.bsp), entities(&lit(&bare).bsp));
+    let args: Vec<String> = ["-nolights", "start.bsp"].map(str::to_owned).to_vec();
+    let (nolights, _) = LightOptions::parse(&args).unwrap();
+    let still = from_file(nolights, b"GLOW 1 1 1 150\n");
+    assert_eq!(lightmaps(&still.bsp, DOWN), lightmaps(&by_file.bsp, DOWN));
+    // The parts take the file's template first.
+    let read = Bsp::read(&entity, BspLoader::FitzQuake).unwrap();
+    let made = parts(
+        &read,
+        Extras {
+            rad: RadFiles {
+                lights: Some(b"trim 1 0 0 10"),
+                ..RadFiles::default()
+            },
+            ..Extras::default()
+        },
+    );
+    let textures: Vec<&[u8]> = made
+        .lights
+        .templates
+        .iter()
+        .map(|(_, texture)| texture.as_slice())
+        .collect();
+    assert_eq!(textures, [&b"trim"[..], b"GLOW"]);
+}
+
+// spec LIGHT-16.6: the named file is the first of -radlights' names and the worldspawn's
+// _radlights; the id dialect has none.
+#[test]
+fn radlights_names_the_file_to_read() {
+    let named = room("\"_radlights\" \"map.rad\"\n", "wall", "", "");
+    assert_eq!(
+        Light::default().radlights(&named).unwrap(),
+        Some("map.rad".to_owned())
+    );
+    let bare = room("", "wall", "", "");
+    assert_eq!(Light::default().radlights(&bare).unwrap(), None);
+    let args: Vec<String> = ["-radlights", "a.ent", "start.bsp"]
+        .map(str::to_owned)
+        .to_vec();
+    let (options, _) = LightOptions::parse(&args).unwrap();
+    assert_eq!(
+        Light::default()
+            .with_options(options)
+            .radlights(&named)
+            .unwrap(),
+        Some("a.ent".to_owned())
+    );
+    assert_eq!(
+        Light::default()
+            .with_dialect(Dialect::Id)
+            .radlights(&named)
+            .unwrap(),
+        None
+    );
+    let unread = Light::default()
+        .run_with(
+            &bare,
+            Extras {
+                rad: RadFiles {
+                    named: Some(RadFile {
+                        name: "gone.rad",
+                        text: None,
+                    }),
+                    ..RadFiles::default()
+                },
+                ..Extras::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        unread
+            .warnings
+            .contains(&LightWarning::RadlightsUnreadable {
+                name: "gone.rad".to_owned()
+            })
     );
 }

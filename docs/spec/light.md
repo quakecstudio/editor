@@ -283,10 +283,9 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   a brush model the light at its middle (LIGHT-17.4), and each light and sun whose light is
   under 0, which take light away. A model with `_lightignore`, or a face with the flag
   `light_ignore`, takes only the minimum light.
-- **LIGHT-8.5** The entity lump is read as LIGHT-2.7 reads its tokens, each key once, a key
-  read again replacing the first's value where it stands, and with the white space about a
-  key taken off. Its first entity must be the worldspawn (`WorldEnt() failed to get
-  worldspawn`). A key `lightmap_scale` is renamed `_lightmap_scale`.
+- **LIGHT-8.5** **Withdrawn** 2026-12-04: it said the entity lump is read as LIGHT-2.7 reads
+  its tokens and that the white space about a key is taken off; ericw-tools reads it with its
+  own `parser_t`, whose tokens and trim differ. Replaced by LIGHT-8.10.
 - **LIGHT-8.6** The entity lump is written back with each entity between `{` and `}` lines and
   its keys in the order read, a key that was set keeping its place and a new one going last,
   then a NUL. In each value a `\b` is taken out and the bytes from it to the next `\b` have
@@ -296,8 +295,27 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
   decision: `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality` `MEDIUM` and
-  `HIGH`;
-  `-lightgrid`; `-radlights`; `-surflight_dump`, `-exportobj` and the debug modes.
+  `HIGH`; `-lightgrid`; `-surflight_dump`, `-exportobj` and the debug modes.
+- **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
+  token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
+  holds as negative, are white space; a NUL ends the text. `//` or `;` at a token's start
+  comments out the rest of the line. A token is a quoted string or a run of bytes over 32:
+  braces are not tokens of their own, so `{` must stand apart. In a quoted string a backslash
+  is kept with the byte after it when that is `n`, `'`, `r`, `t`, `\` or `b`, kept before a
+  digit or `x`, kept with a quote, which then does not end the string, unless a carriage
+  return or newline follows the quote (`WARNING: <file>: escaped double-quote at end of
+  string`, and the quote ends the string), and kept before any other byte with `WARNING:
+  <file>: Unrecognised string escape - \<c>`. A quoted string the text ends in stops `light`
+  (`EOF inside quoted token`). Lines are counted at each newline between tokens and in
+  comments, not in quoted strings. An entity is `{`, then keys each with a value, then `}`
+  (`found <t> when expecting {`, `EOF without closing brace`, `closing brace without data`);
+  each key is kept once, a key read again replacing the first's value where it stands. A key
+  has the white space (`isspace`) at its front taken off, then, while it ends in white space,
+  its first byte taken off (the loop erases at `cbegin()`), so a key with white space at its
+  end is empty. The first entity must be the worldspawn (`WorldEnt() failed to get
+  worldspawn`). A key `lightmap_scale` is renamed `_lightmap_scale`. Source:
+  `common/parser.cc`, `parser_t::parse_token`; `common/entdata.cc`, `entdict_t::parse`,
+  `EntData_ParseInto`, `EntData_Parse`; `light/entities.cc`, `LoadEntities`.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
   extended dialect's lighting without dirt (LIGHT-19) and bounce (LIGHT-20), the two that
   cost the most; everything else is as the final light's (MAP-14). ericw-tools has no such
@@ -315,11 +333,9 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
 
 - **LIGHT-9.1** A key names a setting by its name with every leading underscore taken off, so
   `_sunlight`, `sunlight` and `__sunlight` are one setting; some settings have several names.
-- **LIGHT-9.2** A value is read token by token, tokens parted by white space. A number is the
-  start of a token that converts as `strtod` converts it; a token with no such start leaves
-  the setting as it was. A whole number is the token's decimal digits after an optional sign,
-  cut to 32 bits. A flag is on unless its first token is `0` or `-1`, also with no token. A
-  vector is three numbers; a mangle is up to three, the rest 0. A string is the first token.
+- **LIGHT-9.2** **Withdrawn** 2026-12-04: it read a number as C89's `strtod` and a whole
+  number's digits however many; `std::stod` and `std::stoull` read C99's numbers and throw
+  past their range. Replaced by LIGHT-9.17.
 - **LIGHT-9.3** A setting remembers who gave its value: nothing, another setting, or a key of
   the map, each outweighing the one before. A value from a lighter source does not replace
   one from a heavier, whatever the order of the keys. A setting is changed once anything but
@@ -441,6 +457,22 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   is as many as the machine has (`configureTBB` sets `max_allowed_parallelism` only for a
   number over 0). What is written is the same on any number (LIGHT-1.5). Source:
   `common/settings.cc`, `common_settings`; `common/threads.cc`, `configureTBB`.
+- **LIGHT-9.17** A value is read token by token, tokens parted by white space. A number is
+  the start of a token as `std::stod` reads it, C99's `strtod`: decimal with an optional
+  exponent, `inf` or `infinity`, `nan`, or hexadecimal, `0x` then digits with an optional
+  point and a `p` exponent of two, any of them in either case and after an optional sign, and
+  then cut to a `float`. A token with no such start, or one whose number is past a
+  `double`'s range (`ERANGE`: infinite, or with a digit not 0 and under the least normal
+  `double`), throws, and leaves the setting as it was. A whole number is `std::stoull` of the
+  token's decimal digits after an optional sign, negated with a `-`, and cut to 32 bits; past
+  64 bits it throws, and the setting is left. A flag is on unless its first token is `0` or
+  `-1`, also with no token. A vector is three numbers; a mangle is up to three, the rest 0. A
+  string is the first token. An entity's whole number (`entdict_t::get_int`) is `atoi`,
+  glibc's `strtol` on a 64-bit `long`: the digits after white space and a sign, held to the
+  `long`'s bounds, cut to its low 32 bits, 0 with no digits. Source:
+  `include/common/settings.hh`, `setting_numeric::parse`, `setting_int32::parse`;
+  `common/settings.cc`, `setting_vec3::parse`, `setting_mangle::parse`; `common/entdata.cc`,
+  `entdict_t::get_int`.
 
 ### Constants
 
@@ -554,7 +586,7 @@ The world's settings, each with its default; a second name is another key for th
   `Matrix4x4_CM_MakeModelViewProj`, `CalcFov`; `light/ltface.cc`, `GetLightContrib`,
   `LightFace_SampleMipTex`, `Matrix4x4_CM_Project`.
 - **LIGHT-10.12** With `-nolights` no entity is read as a light; the rest of `LoadEntities`
-  (LIGHT-8.5, LIGHT-10.2) is done. With `-arghradcompat` each light's Arghrad keys are renamed
+  (LIGHT-8.10, LIGHT-10.2) is done. With `-arghradcompat` each light's Arghrad keys are renamed
   before it is read, in this order: `_falloff` to `delay`, `_distance` to `_falloff`, `_fade`
   to `wait`, `_angfade` and then `_angwait` to `_anglescale`; a rename takes the pair out and
   adds it last under the new key, beside a pair that key already has, which is the one read
@@ -701,7 +733,7 @@ The world's settings, each with its default; a second name is another key for th
   channel, or of a model of its channel that has `_shadow` and an alpha of 1; at a node
   whose plane it is within 0.1 of, both sides are tried.
 - **LIGHT-12.9** A luxel is 16 texels unless the worldspawn has `_lightmap_scale` (a
-  `lightmap_scale` is renamed to it, LIGHT-8.5): its whole number, when over 0, is the size
+  `lightmap_scale` is renamed to it, LIGHT-8.10): its whole number, when over 0, is the size
   of a luxel for every face of every model (`float lightmapscale =
   WorldEnt().get_int("_lightmap_scale"); if (!lightmapscale) lightmapscale = LMSCALE_DEFAULT;`,
   given to each `modelinfo_t`), in LIGHT-12.1's floor and ceiling and in the world point of a
@@ -883,6 +915,27 @@ The world's settings, each with its default; a second name is another key for th
   surface_minlight_scale; ... LightFace_Min(..., std::get<1>(value.value())); } }`). The
   light is the first of the lights the face matches. Source: `light/ltface.cc`,
   `PostProcessLightFace`; `light/surflight.cc`, `IsSurfaceLitFace`.
+- **LIGHT-16.6** Surface light templates also come from files. `light` reads `lights.rad`
+  from the directory it runs in, unless the map's own is that name, then `<map>.rad` beside
+  the map, both before the BSP, then, after the entities, the first name of `-radlights`'
+  set, the command line's and the worldspawn's `_radlights` (an `unordered_set`, whose first
+  is not fixed; here the least by its bytes). A file that is not there is passed over, but
+  the named one is warned of (`Unable to read surface lights file <name>`). The named file
+  is read as entities (LIGHT-8.10) when its name ends in `.ent`; every other is read line by
+  line, each line's tokens as LIGHT-8.10 reads them: a line with none is passed over;
+  otherwise its first token is `_surface`, the next three are numbers (LIGHT-9.17; one that
+  is not stops `light`, as the uncaught `std::stod` exception does) cut to `float`s and
+  written as `fmt`'s `{}` writes them, space apart, to `_color`, and the next, or nothing, is
+  `light`. Each file's templates are kept in the order read, and come before the map's own
+  `_surface` lights (LIGHT-16.1), each with its keys as a light's settings and nothing more
+  (`set_settings`): no check of its keys (`CheckEntityFields`), so its `_anglescale` stays
+  at its default of -1, not the world's, and its `light` and `wait` are not set when missing
+  or under 0; no style for a name; and the world's `_surflight_minlight_scale` not given to
+  it. `-nolights` and `-nolighting` do not reach
+  them. They are not entities of the map and are not written back. This library reads no
+  file: its caller reads the three and gives their text, and `Light::radlights` names the
+  third. Source: `light/light.cc`, `light_main`, `light_postinitialize`;
+  `light/entities.cc`, `ParseLightsFile`, `ParseEntityLights`, `MakeSurfaceLights`.
 
 ## LIGHT-17 Minimum light
 

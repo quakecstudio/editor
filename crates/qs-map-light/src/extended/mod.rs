@@ -19,11 +19,14 @@ mod lights;
 mod math;
 mod mottle;
 mod normals;
+mod number;
 pub(crate) mod options;
 mod output;
+mod parser;
 mod phong;
 mod points;
 mod project;
+mod rad;
 mod rays;
 mod save;
 mod scene;
@@ -48,6 +51,7 @@ use self::options::{Switch, VisApprox};
 use self::output::Finished;
 use self::phong::Smoothing;
 use self::points::Patch;
+pub use self::rad::{LIGHTS_RAD, RAD_EXTENSION, RadFile, RadFiles};
 use self::rays::{Rays, Stack};
 use self::save::{Files, Scales};
 use self::scene::{Given, Map, MapFault};
@@ -84,6 +88,9 @@ pub struct Extras<'a> {
     /// The game's palette, 256 colours of three bytes, for the colour of glass
     /// (LIGHT-11.6); without it glass does not colour light.
     pub palette: Option<&'a [u8]>,
+    /// The surface lights files: `lights.rad`, `<map>.rad` and the one `-radlights` names
+    /// (LIGHT-16.6).
+    pub rad: RadFiles<'a>,
 }
 
 impl Extras<'_> {
@@ -119,12 +126,12 @@ impl Light {
         extras: Extras<'_>,
     ) -> Result<Lighted, LightError> {
         let light = self;
-        let mut lights = Lights::read(read.entity_lump, &light.options)?;
+        let mut lights = Lights::read(read.entity_lump, &light.options, extras.rad)?;
         let (extras, mismatched) = extras.matched_to(read);
         let map = Map::new(
             read,
             lights.world.clone(),
-            &lights.dicts,
+            lights.map_dicts(),
             extras.surfaces.to_vec(),
             &Given {
                 switches: lights.shadow_switches(),

@@ -43,7 +43,10 @@ pub use crate::extended::options::{
     DebugMode, EmissiveQuality, FilePriority, LightOptions, LightgridFormat, LitOutput, LuxOutput,
     OptionError, Switch, VisApprox,
 };
-pub use crate::extended::{CONTENT_EXTENSION, Extras, SidecarFile, Sidecars, TEXINFO_EXTENSION};
+pub use crate::extended::{
+    CONTENT_EXTENSION, Extras, LIGHTS_RAD, RAD_EXTENSION, RadFile, RadFiles, SidecarFile, Sidecars,
+    TEXINFO_EXTENSION,
+};
 #[cfg(test)]
 pub(crate) use crate::lump::LIGHT_MAX_MAP_LIGHTING;
 pub use crate::preview::{Cone, LightPreview};
@@ -163,7 +166,7 @@ pub enum LightError {
         key: String,
     },
     /// `WorldEnt() failed to get worldspawn`: the first entity is not the worldspawn, in the
-    /// extended dialect (LIGHT-8.5).
+    /// extended dialect (LIGHT-8.10).
     NoWorldspawn,
     /// `Too many unique light targetnames (max=<n>)`, in the extended dialect (LIGHT-10.2).
     TooManyStyles {
@@ -196,6 +199,19 @@ pub enum LightError {
     /// `no light data, but litonly was specified`: `-litonly` on a BSP with no lighting
     /// (LIGHT-18.15).
     LitOnlyUnlit,
+    /// `<file>: EOF inside quoted token`, in the extended dialect (LIGHT-8.10).
+    QuotedEof {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+    },
+    /// A line of a surface lights file whose colour is not three numbers: `std::stod` throws
+    /// and `light` stops (LIGHT-16.6).
+    RadColour {
+        /// The file.
+        of: EntityText,
+    },
     /// The BSP cannot be read or is a format `light` does not write.
     Format,
     /// A thread could not be run.
@@ -228,6 +244,10 @@ impl fmt::Display for LightError {
             }
             Self::Overrun => f.write_str("GetFileSpace: overrun"),
             Self::LitOnlyUnlit => f.write_str("no light data, but litonly was specified"),
+            Self::QuotedEof { of, line } => write!(f, "{of}:{line}: EOF inside quoted token"),
+            Self::RadColour { of } => {
+                write!(f, "{of}: a surface light's colour is not three numbers")
+            }
             Self::EntityTextTooLong => f.write_str("Entity text too long"),
             Self::PairTooLong { key } => {
                 write!(f, "the pair of key {key} is too long for id's light")
@@ -279,6 +299,30 @@ pub enum Notice {
     Warning,
     /// `INFO:`.
     Info,
+}
+
+/// A text ericw-tools' `light` reads entities from, as its messages name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityText {
+    /// The BSP's entity lump.
+    EntityLump,
+    /// `lights.rad`, the surface lights file for every map (LIGHT-16.6).
+    LightsRad,
+    /// `<map>.rad`, the map's own (LIGHT-16.6).
+    MapRad,
+    /// The file `-radlights` or the worldspawn's `_radlights` names (LIGHT-16.6).
+    Radlights,
+}
+
+impl fmt::Display for EntityText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EntityLump => "the BSP's entities",
+            Self::LightsRad => "lights.rad",
+            Self::MapRad => "the map's .rad",
+            Self::Radlights => "the radlights file",
+        })
+    }
 }
 
 /// What `light` warns of and carries on past.
@@ -387,6 +431,28 @@ pub enum LightWarning {
     /// `WARNING: Extended texinfo flags in <file> does not match bsp, ignoring`, or the leaf
     /// contents' file (LIGHT-9.11).
     SidecarMismatch(SidecarFile),
+    /// `WARNING: <file>: escaped double-quote at end of string` (LIGHT-8.10).
+    EscapedQuoteAtEnd {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+    },
+    /// `WARNING: <file>: Unrecognised string escape - \<c>` (LIGHT-8.10).
+    UnknownEscape {
+        /// The text the string is in.
+        of: EntityText,
+        /// The line it is on.
+        line: usize,
+        /// The byte after the backslash.
+        escape: u8,
+    },
+    /// `Unable to read surface lights file <name>`: the file `-radlights` names is not there
+    /// (LIGHT-16.6).
+    RadlightsUnreadable {
+        /// The name it was given.
+        name: String,
+    },
 }
 
 impl fmt::Display for LightWarning {
@@ -505,6 +571,20 @@ impl fmt::Display for LightWarning {
             ),
             Self::SidecarMismatch(SidecarFile::Content) => {
                 f.write_str("WARNING: the .content.json does not match the bsp's leaves, ignoring")
+            }
+            Self::EscapedQuoteAtEnd { of, line } => {
+                write!(
+                    f,
+                    "WARNING: {of}:{line}: escaped double-quote at end of string"
+                )
+            }
+            Self::UnknownEscape { of, line, escape } => write!(
+                f,
+                "WARNING: {of}:{line}: Unrecognised string escape - \\{}",
+                char::from(*escape)
+            ),
+            Self::RadlightsUnreadable { name } => {
+                write!(f, "Unable to read surface lights file {name}")
             }
         }
     }

@@ -12,7 +12,7 @@
 use qs_map_bsp::{LeafKind, SurfaceFlags};
 use serde_json::{Map, Value, json};
 
-use crate::{AXES, Extras, to_f32};
+use crate::{AXES, Extras, RadFiles, to_f32};
 
 /// What `<map>.texinfo.json` and `<map>.content.json` have in the place of `bsp`.
 pub const TEXINFO_EXTENSION: &str = "texinfo.json";
@@ -111,6 +111,7 @@ impl Sidecars {
             surfaces: &self.surfaces,
             leaves: &self.leaves,
             palette: None,
+            rad: RadFiles::default(),
         }
     }
 

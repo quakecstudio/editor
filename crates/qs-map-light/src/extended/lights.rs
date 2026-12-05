@@ -8,7 +8,7 @@
 //! lump read as ericw-tools reads it, each light entity's settings checked, the lights that
 //! surfaces and scatter add, the suns, and where each light can be seen from.
 
-use crate::entities::{EntityId, token};
+use crate::entities::EntityId;
 use crate::extended::keys::{
     CHANNEL_DEFAULT, DEFAULT_LIGHT, Dict, Dirt, Formula, LightKeys, Source, World,
 };
@@ -16,14 +16,16 @@ use crate::extended::math::{
     Aabb, add, length, normalize_with_length, polygon_centroid, scale, sub, vec_from_mangle,
 };
 use crate::extended::options::{LightOptions, Switch, VisApprox};
+use crate::extended::parser::Parser;
 use crate::extended::project::Projection;
+use crate::extended::rad::RadFiles;
 use crate::extended::rays::{Asker, Rays, Stack, Texels};
 use crate::extended::scene::{Map, Skin};
 use crate::extended::sun::{Random, Sun, SunLight, Suns};
 use crate::extended::surflight::BY_LIGHTS;
 use crate::extended::vis::leaf_at;
 use crate::face::FaceId;
-use crate::{AXES, Jitter, LightError, LightWarning, Vec3, to_f32};
+use crate::{AXES, EntityText, Jitter, LightError, LightWarning, Vec3, to_f32};
 
 /// `light`: the start of a light entity's classname (LIGHT-10.1).
 const LIGHT_PREFIX: &[u8] = b"light";
@@ -86,7 +88,10 @@ impl Lamp {
 
 /// The entities and lights of a map.
 pub(crate) struct Lights {
+    /// The map's entities, then the surface lights files' templates (LIGHT-16.6).
     pub(crate) dicts: Vec<Dict>,
+    /// How many of `dicts` are the map's.
+    entities: usize,
     pub(crate) world: World,
     pub(crate) lamps: Vec<Lamp>,
     pub(crate) suns: Vec<Sun>,
@@ -125,43 +130,27 @@ fn escaped(value: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A key with the white space about it taken off, as `entdict_t::parse` trims it.
-fn trimmed(key: &[u8]) -> &[u8] {
-    key.trim_ascii()
-}
-
 impl Lights {
-    /// `LoadEntities`: the entities of `lump`, the world's settings, and a light for each
-    /// entity whose classname starts with `light` (LIGHT-8.5, LIGHT-10.1, LIGHT-10.2).
-    pub(crate) fn read(lump: &[u8], options: &LightOptions) -> Result<Self, LightError> {
-        let text = lump.split(|&b| b == 0).next().unwrap_or_default();
-        let mut at = 0;
-        let mut dicts: Vec<Dict> = Vec::new();
-        while let Some(open) = token(text, &mut at) {
-            if open != b"{" {
-                return Err(LightError::ExpectedBrace { found: open });
-            }
-            let mut dict = Dict::default();
-            loop {
-                let key = token(text, &mut at).ok_or(LightError::Unclosed)?;
-                if key == b"}" {
-                    break;
-                }
-                let value = token(text, &mut at).ok_or(LightError::Unclosed)?;
-                if value == b"}" {
-                    return Err(LightError::NoValue);
-                }
-                dict.set(trimmed(&key), value);
-            }
-            dicts.push(dict);
-        }
+    /// `light_main`'s reading of the surface lights files around `LoadEntities`: the
+    /// templates of `lights.rad` and `<map>.rad`, then the entities of `lump`, the world's
+    /// settings, and a light for each entity whose classname starts with `light`, then the
+    /// templates of the file `-radlights` names (LIGHT-8.10, LIGHT-10.1, LIGHT-10.2,
+    /// LIGHT-16.6).
+    pub(crate) fn read(
+        lump: &[u8],
+        options: &LightOptions,
+        rad: RadFiles<'_>,
+    ) -> Result<Self, LightError> {
+        let mut warnings = Vec::new();
+        let mut templates = Vec::new();
+        rad.beside(&mut templates, &mut warnings)?;
+        let mut dicts = Parser::new(lump, EntityText::EntityLump).entities(&mut warnings)?;
         let world_dict = dicts
             .first()
             .filter(|dict| dict.get(b"classname") == b"worldspawn")
             .ok_or(LightError::NoWorldspawn)?;
         let (mut world, invalid) = World::read(world_dict, options).map_err(LightError::Option)?;
         let mut styles: Vec<(Vec<u8>, i32)> = Vec::new();
-        let mut warnings = Vec::new();
         let text_of = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         for dict in &mut dicts {
             // `EntDict_CheckNoEmptyValues`.
@@ -275,8 +264,12 @@ impl Lights {
                 leaf: None,
             });
         }
+        rad.named(&mut templates, &mut warnings)?;
+        let entities = dicts.len();
+        dicts.append(&mut templates);
         Ok(Self {
             dicts,
+            entities,
             world,
             lamps,
             suns: Vec::new(),
@@ -333,11 +326,16 @@ impl Lights {
             .collect()
     }
 
+    /// The map's entities, without the surface lights files' templates.
+    pub(crate) fn map_dicts(&self) -> &[Dict] {
+        self.dicts.get(..self.entities).unwrap_or_default()
+    }
+
     /// `WriteEntitiesToString`: the entity lump, each entity's keys in order, and the NUL
     /// that ends it (LIGHT-8.6).
     pub(crate) fn written(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for dict in &self.dicts {
+        for dict in self.map_dicts() {
             dict.write(&mut out);
         }
         out.push(0);
@@ -587,11 +585,24 @@ impl Lights {
         self.suns = suns.all;
     }
 
-    /// `MakeSurfaceLights`: each light with `_surface` becomes a template, and gives no
-    /// light itself; every face of that texture, taken leaf by leaf, is cut into squares of
-    /// 128 and a copy of the template put over the middle of each (LIGHT-16).
+    /// `MakeSurfaceLights`: each surface lights file's entry is a template, its keys its
+    /// settings and nothing else (LIGHT-16.6); then each light with `_surface` becomes one,
+    /// and gives no light itself; every face of that texture, taken leaf by leaf, is cut into
+    /// squares of 128 and a copy of the template put over the middle of each (LIGHT-16).
     fn make_surface_lights(&mut self, map: &Map<'_>) {
         let mut templates: Vec<(Lamp, Vec<u8>)> = Vec::new();
+        for (entity, dict) in self.dicts.iter().enumerate().skip(self.entities) {
+            let lamp = Lamp {
+                keys: LightKeys::read(dict, &mut self.warnings),
+                entity: EntityId(entity),
+                target: None,
+                spot: None,
+                projection: None,
+                bounds: None,
+                leaf: None,
+            };
+            templates.push((lamp, dict.get(b"_surface").to_vec()));
+        }
         for lamp in &mut self.lamps {
             let texture = self
                 .dicts
@@ -868,32 +879,51 @@ mod tests {
     use super::*;
 
     fn lights(text: &str) -> Lights {
-        Lights::read(text.as_bytes(), &LightOptions::default()).unwrap()
+        Lights::read(
+            text.as_bytes(),
+            &LightOptions::default(),
+            RadFiles::default(),
+        )
+        .unwrap()
     }
 
     const WORLD: &str = "{\n\"classname\" \"worldspawn\"\n}\n";
 
-    // spec LIGHT-8.5: the first entity must be the worldspawn.
+    // spec LIGHT-8.10: the first entity must be the worldspawn.
     #[test]
     fn the_first_entity_must_be_the_worldspawn() {
-        let no_world = Lights::read(b"{\n\"classname\" \"light\"\n}\n", &LightOptions::default());
+        let no_world = Lights::read(
+            b"{\n\"classname\" \"light\"\n}\n",
+            &LightOptions::default(),
+            RadFiles::default(),
+        );
         assert_eq!(no_world.err(), Some(LightError::NoWorldspawn));
         assert_eq!(
-            Lights::read(b"", &LightOptions::default()).err(),
+            Lights::read(b"", &LightOptions::default(), RadFiles::default()).err(),
             Some(LightError::NoWorldspawn)
         );
         assert_eq!(
-            Lights::read(b"}", &LightOptions::default()).err(),
+            Lights::read(b"}", &LightOptions::default(), RadFiles::default()).err(),
             Some(LightError::ExpectedBrace {
                 found: b"}".to_vec()
             })
         );
         assert_eq!(
-            Lights::read(b"{\n\"classname\"", &LightOptions::default()).err(),
+            Lights::read(
+                b"{\n\"classname\"",
+                &LightOptions::default(),
+                RadFiles::default()
+            )
+            .err(),
             Some(LightError::Unclosed)
         );
         assert_eq!(
-            Lights::read(b"{\n\"classname\" }", &LightOptions::default()).err(),
+            Lights::read(
+                b"{\n\"classname\" }",
+                &LightOptions::default(),
+                RadFiles::default()
+            )
+            .err(),
             Some(LightError::NoValue)
         );
     }
@@ -925,7 +955,12 @@ mod tests {
             many.push_str("\"\n}\n");
         }
         assert_eq!(
-            Lights::read(many.as_bytes(), &LightOptions::default()).err(),
+            Lights::read(
+                many.as_bytes(),
+                &LightOptions::default(),
+                RadFiles::default()
+            )
+            .err(),
             Some(LightError::TooManyStyles { max: 64 })
         );
     }

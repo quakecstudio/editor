@@ -139,7 +139,7 @@ impl Dict {
 }
 
 /// A key's value, read as ericw-tools' settings parse it: token by token, each a run of bytes
-/// between white space (LIGHT-9.2).
+/// between white space (LIGHT-9.17).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Value<'a>(pub(crate) &'a [u8]);
 
@@ -148,12 +148,6 @@ impl<'a> Value<'a> {
         self.0
             .split(u8::is_ascii_whitespace)
             .filter(|token| !token.is_empty())
-    }
-
-    /// `std::stod` of a token: the number its start converts to, none when no start does.
-    pub(crate) fn number(token: &[u8]) -> Option<f32> {
-        let (number, used) = c_strtod(token);
-        (used != 0).then(|| to_f32(number))
     }
 
     /// A `setting_scalar`: the first token's number.
@@ -173,23 +167,13 @@ impl<'a> Value<'a> {
         if count == 0 {
             return None;
         }
-        let mut total: u64 = 0;
-        for digit in digits.iter().take(count) {
-            total = total
-                .wrapping_mul(DECIMAL)
-                .wrapping_add(u64::from(digit.wrapping_sub(b'0')));
-        }
+        let total = Self::stoull(digits.get(..count)?)?;
         let signed = if negative {
             total.wrapping_neg()
         } else {
             total
         };
         Some(low_word(signed))
-    }
-
-    /// `atoi`: the digits at the start, 0 with none.
-    fn atoi(self) -> i32 {
-        Value(self.0.trim_ascii_start()).int().unwrap_or(0)
     }
 
     /// A `setting_bool`: `1` is on, `0` and `-1` off, and anything else, or nothing, on.
@@ -230,13 +214,10 @@ impl<'a> Value<'a> {
     }
 }
 
-/// The base of a decimal number.
-const DECIMAL: u64 = 10;
-
 /// The low 32 bits of `value` as an `int`, as C's cast keeps them.
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "spec LIGHT-9.2: ericw-tools casts std::stoull's value to int32_t"
+    reason = "spec LIGHT-9.17: ericw-tools casts std::stoull's value to int32_t"
 )]
 const fn low_word(value: u64) -> i32 {
     value as i32
@@ -1180,7 +1161,7 @@ mod tests {
         assert!(!world.sunlight2.is_changed());
     }
 
-    // spec LIGHT-9.2: a number is the start of the first token that converts; a flag is on
+    // spec LIGHT-9.17: a number is the start of the first token that converts; a flag is on
     // unless its token is 0 or -1.
     #[test]
     fn values_read_as_ericw_tools_settings_parse_them() {
