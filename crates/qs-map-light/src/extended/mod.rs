@@ -18,6 +18,7 @@ mod keys;
 mod lights;
 mod math;
 mod mottle;
+pub(crate) mod options;
 mod output;
 mod phong;
 mod points;
@@ -112,7 +113,7 @@ impl Light {
         extras: Extras<'_>,
     ) -> Result<Lighted, LightError> {
         let light = self;
-        let mut lights = Lights::read(read.entity_lump)?;
+        let mut lights = Lights::read(read.entity_lump, &light.options)?;
         let (extras, mismatched) = extras.matched_to(read);
         let map = Map::new(
             read,
@@ -143,12 +144,14 @@ impl Light {
             surface_lit: &surface_lit,
         };
         let count = read.faces.len();
+        // `-extra` and `-extra4` in the settings outweigh the compiler's own (LIGHT-9.12).
+        let sampling = map.world.light.sampling(light.sampling);
         // Each face's samples and lightmaps, between the passes: every face is lit directly
         // before any light bounces, and every bounce is over before the minimum light.
         let direct_emitters = &emitters;
         let slots: Vec<Mutex<Option<(Patch, Lightmaps)>>> = on_threads(count, |face, stack| {
             Mutex::new(
-                Patch::new(&map, &smoothing, FaceId::new(face), light.sampling).map(|mut patch| {
+                Patch::new(&map, &smoothing, FaceId::new(face), sampling).map(|mut patch| {
                     let lightmaps = shader.direct(&mut patch, direct_emitters, stack);
                     (patch, lightmaps)
                 }),
@@ -218,7 +221,7 @@ impl Light {
                 .and_then(|mut slot| slot.take());
             taken.map_or((None, false, Vec::new()), |(mut patch, mut lightmaps)| {
                 shader.post(&mut patch, &mut lightmaps, emitters, stack);
-                let done = lightmaps.finish(&map.world, &patch, light.sampling);
+                let done = lightmaps.finish(&map.world, &patch, sampling);
                 (done.lit, done.coloured, done.warnings)
             })
         })?;

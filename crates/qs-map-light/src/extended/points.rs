@@ -310,12 +310,16 @@ pub(crate) struct Patch {
     pub(crate) seen: Vec<u8>,
 }
 
+/// `-extra4`'s samples a luxel takes on each axis.
+const EXTRA4: usize = 4;
+
 impl Sampling {
     /// The samples a luxel takes on each axis (LIGHT-8.2).
     pub(crate) const fn per_luxel(self) -> usize {
         match self {
             Self::Fast => 1,
             Self::Extra => 2,
+            Self::Extra4 => EXTRA4,
         }
     }
 }
@@ -444,7 +448,7 @@ impl Patch {
             mottle: if keys.minlight_mottle.is_changed() {
                 keys.minlight_mottle.get()
             } else {
-                world.minlight_mottle.get()
+                world.minlight_mottle.is_nonzero()
             },
             minlight_color,
             maxlight: if keys.maxlight.is_changed() {

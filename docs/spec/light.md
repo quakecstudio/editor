@@ -291,12 +291,18 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   its keys in the order read, a key that was set keeping its place and a new one going last,
   then a NUL. In each value a `\b` is taken out and the bytes from it to the next `\b` have
   their high bit set.
-- **LIGHT-8.7** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: a scale for each face from an `LMSHIFT` BSPX lump, with its `LMOFFSET` and
-  `LMSTYLE` lumps (ericw-tools' own qbsp at this commit writes no `LMSHIFT`:
-  `map.needslmshifts` is never set, so such a BSP comes from another tool); and what only the
-  command line's options turn on, `-world_units_per_luxel`'s `DECOUPLED_LM` and
-  `-emissivequality` among them, `qs-map-light` having no command line.
+- **LIGHT-8.7** **Withdrawn** 2026-12-04: it said `qs-map-light` has no command line and listed
+  the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
+  (LIGHT-9.12), and what is still to port is LIGHT-8.9.
+- **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
+  decision: a scale for each face from an `LMSHIFT` BSPX lump, or `-lmshift`'s, with its
+  `LMOFFSET` and `LMSTYLE` lumps, and `-facestyles` past 4 with `LMSTYLE16` (ericw-tools' own
+  qbsp at this commit writes no `LMSHIFT`: `map.needslmshifts` is never set, so such a BSP
+  comes from another tool); `-world_units_per_luxel`'s `DECOUPLED_LM`; `-emissivequality`
+  `MEDIUM` and `HIGH`; `-visapprox` `none` and `rays` on a BSP with visibility; the output
+  options `-lit2`, `-bspxlit`, `-lux`, `-bspxlux`, `-hdr`, `-bspxhdr`, `-novanilla`,
+  `-litonly`, `-onlyents` and `-wrnormals`; `-lightgrid`; `-radlights`; `-surflight_dump`,
+  `-exportobj` and the debug modes; and `-threads`.
 - **LIGHT-8.8** `qs-map-light` offers a quick light for playing a map at once (MAP-13): the
   extended dialect's lighting without dirt (LIGHT-19) and bounce (LIGHT-20), the two that
   cost the most; everything else is as the final light's (MAP-14). ericw-tools has no such
@@ -323,10 +329,8 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   the map, each outweighing the one before. A value from a lighter source does not replace
   one from a heavier, whatever the order of the keys. A setting is changed once anything but
   its default gave its value.
-- **LIGHT-9.4** The worldspawn's keys set the world's settings (the table below). A key that
-  names one and whose value does not read is reported, `WARNING: worldspawn key <key> has
-  invalid value`, and the setting keeps its default. A number past a setting's bounds is held
-  at them.
+- **LIGHT-9.4** **Withdrawn** 2026-12-04: it quoted the invalid-value warning without the
+  value and held a number to its bounds without a word; replaced by LIGHT-9.14 and LIGHT-9.13.
 - **LIGHT-9.5** `_dirt` on the world turns on, unless the map set them, dirt on the minimum
   light (`_minlight_dirt`), on sunlight (`_sunlight_dirt` 1) and on the sky dome
   (`_sunlight2_dirt` 1). A light's or a model's `_dirt` is 1 for dirt, -1 for none, and
@@ -377,6 +381,66 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   extended content flags file\n"); return result; }`). Each is warned of. Source:
   `common/bspfile_common.cc`, `LoadExtendedTexinfoFlags`, `LoadExtendedContentFlags`.
 
+- **LIGHT-9.12** `light` keeps the worldspawn's keys and its own options in one container
+  (`light_settings` inherits `worldspawn_keys` and `common_settings`), so a key or an option
+  reaches any of them: the worldspawn's `_gate` sets `-gate`, and `-sunlight 100` sets
+  `_sunlight`. The command line is read first: each option is a token starting with `-`, any
+  number of hyphens and then leading underscores taken off its name, followed by the tokens
+  its value takes; the options end at the first token not starting with `-`, the map's name.
+  A flag takes the next token only when it is `1`, `0` or `-1` (`0` and `-1` off), and is on
+  otherwise; `log` and `defaultpaths` also have a `no` name that turns them off, and `quiet`
+  (`noverbose`) sets `nopercent`, `nostat` and `noprogress` by its value. A number takes the
+  next token when `std::stod`, or for a whole number `std::stoull` cut to 32 bits, reads its
+  start, and is an invalid value otherwise, except `bounce`, which is then 1, and `soft`,
+  which is then -1 unless no token follows. A vector or colour takes the next three tokens
+  whatever they are; a mangle up to three, each while it is a number. A choice takes a label,
+  compared exactly, or a whole number: `emissivequality` `LOW`, `MEDIUM`, `HIGH` (a number
+  past 1 is `HIGH`); `visapprox` `auto`, `none`, `vis`, `rays` (a number past 3 is `none`);
+  `lightgrid_format` `octree`, `lightgrids` (any other number writes no grid);
+  `filepriority` `loose`, `archive`. A string, path or set takes the next token; a set adds
+  it to the values it has. `extra` and `extra4` set the supersampling to 2 and 4, and the
+  output and debug options act at once, taking no token. A lone hyphen stops `light` with
+  `stray "-" in command line; please check your parameters`, `help`, `h` and `?` with the
+  usage, `rst` with the documentation, a name that is no setting with `unknown option
+  "<name>"` (the name as given, its underscores kept), and a value that does not read with
+  `invalid value for option "<name>"; should be in format <format>`. A second debug mode,
+  from either place, stops it with `Only one debug mode is allowed at a time`. Then, before the
+  map's keys: a `-gate` over 1 is warned of (`WARNING: -gate value greater than 1 may cause
+  artifacts`); `-soft` at -1 becomes 1 with `-extra`, 2 with `-extra4` and 0 otherwise;
+  `-litonly` writes a `.lit`; `-dirtdebug` turns `dirt` on and the bounce debug modes
+  `bounce`; `-debugneighbours` with no `-debugface` stops `light` with `-debugneighbours
+  without -debugface specified`; `-q2rtx` turns on `-nolighting` and `-wrnormals` unless
+  given; and `-facestyles` makes `compilerstyle_max` 65535 unless given. The worldspawn's
+  keys are read after, at the map's weight, which the command line's outweighs (LIGHT-9.3).
+  Of the options: `-gate` is the brightness at or under which a light is not traced at a
+  sample (0.001 by default); `-sunsamples` (64, 8 to 2048) the suns a penumbra or a dome is
+  made of (LIGHT-14.4, LIGHT-15.1); `-extra` and `-extra4` the samples a luxel takes on each
+  axis (LIGHT-8.2); `-soft` blurs each lightmap after its hidden samples are filled, each
+  sample the mean of the seen ones within that many samples of it, those past the edge read
+  at the edge, or with none seen the mean of all and still hidden (`BoxBlurImage`);
+  `-highlightseams` draws each hidden sample red, as if seen, before the fill;
+  `-lightmap_scale` is written into the worldspawn as `_lightmap_scale` (LIGHT-12.9);
+  `-nolights`, `-arghradcompat` and `-nolighting` are LIGHT-10.12. Source:
+  `common/settings.cc`, `setting_container::parse`, `setting_bool::parseInternal`,
+  `setting_invertible_bool::parse`, `setting_redirect::parse`, `setting_set::parse`,
+  `setting_vec3::parse`, `setting_mangle::parse`; `include/common/settings.hh`,
+  `setting_numeric::parse`, `setting_enum::parse`; `light/light.cc`,
+  `light_settings::light_settings`, `light_postinitialize`, `setting_soft::parse`,
+  `setting_extra::parse`, `LightWorld`; `light/write.cc`, `HighlightSeams`, `BoxBlurImage`,
+  `WriteSingleLightmap`; `light/ltface.cc`, `CullLight`, `LightFace_Entity`,
+  `LightPoint_Entity`, `LightFace_Sky`, `LightPoint_Sky`; `light/entities.cc`, `SetupSun`,
+  `SetupSkyDome`.
+- **LIGHT-9.13** A number past a setting's bounds, from the command line or a key, is held at
+  the bound and warned of by the setting's first name: `WARNING: '<name>': <value> is less
+  than minimum value <bound>.` or `... is greater than maximum value <bound>.`, the numbers as
+  `fmt` writes them, in the order the values are read. This holds for the world's settings,
+  `light`'s own, and a light's `wait`, `_samples` and `_falloff`. Source:
+  `include/common/settings.hh`, `setting_numeric::set_value`.
+- **LIGHT-9.14** The worldspawn's keys set the world's settings (the table below) and `light`'s
+  own (LIGHT-9.12). A key that names one and whose value does not read is reported,
+  `WARNING: worldspawn key <key> has invalid value of "<value>"`, and the setting keeps its
+  value; a key that names none is passed over. Source: `light/entities.cc`, `LoadEntities`.
+
 ### Constants
 
 The world's settings, each with its default; a second name is another key for the same.
@@ -399,6 +463,12 @@ The world's settings, each with its default; a second name is another key for th
 | `_sunlight`, `_sun_light`; `_sunlight_color`, `_sun_color`; `_sunlight_mangle`, `_sun_mangle`, `_sun_angle`; `_sunlight_penumbra`; `_sunlight_dirt` | 0; white; straight down; 0; 0 | penumbra 0 to 180 | LIGHT-14 |
 | `_sun2`, `_sun2_color`, `_sun2_mangle` | 0, white, straight down | | LIGHT-14.2 |
 | `_sunlight2`; `_sunlight2_color`, `_sunlight_color2`; `_sunlight3`; `_sunlight3_color`, `_sunlight_color3`; `_sunlight2_dirt` | 0; white; 0; white; 0 | | LIGHT-15 |
+| `_minlight_mottle`, `_minlightMottle` | 0 | | A number: mottle on when it is not 0 (LIGHT-17) |
+| `_surflightscale`, `_surflightskyscale`, `_surflightskydist` | 1, 1, 0 | | LIGHT-16 |
+| `_surflightsubdivision`, `_choplight` | 16 | 1 to 8192 | `-emissivequality HIGH`'s cut (LIGHT-8.9) |
+| `_surflight_minlight_scale`, `_surflight_atten` | 1, 1 | 0 to 510; from 0 | LIGHT-16 |
+| `_sky_surface`, `_sun_surface` | 0 0 0 | | A colour (LIGHT-9.6) for a sky's surface light (LIGHT-16) |
+| `_surflight_radiosity` | 0 | | LIGHT-16.4 |
 
 ## LIGHT-10 Lights in the extended dialect
 
@@ -493,6 +563,15 @@ The world's settings, each with its default; a second name is another key for th
   the light is a plain one. Source: `light/entities.cc`, `LoadEntities`,
   `Matrix4x4_CM_MakeModelViewProj`, `CalcFov`; `light/ltface.cc`, `GetLightContrib`,
   `LightFace_SampleMipTex`, `Matrix4x4_CM_Project`.
+- **LIGHT-10.12** With `-nolights` no entity is read as a light; the rest of `LoadEntities`
+  (LIGHT-8.5, LIGHT-10.2) is done. With `-arghradcompat` each light's Arghrad keys are renamed
+  before it is read, in this order: `_falloff` to `delay`, `_distance` to `_falloff`, `_fade`
+  to `wait`, `_angfade` and then `_angwait` to `_anglescale`; a rename takes the pair out and
+  adds it last under the new key, beside a pair that key already has, which is the one read
+  and the one written first; then an `_anglescale` is halved and held to 0 to 1, written as
+  `std::to_string` writes a `float`, six places after the point. With `-nolighting` a light
+  with neither `style` nor `switchshadstyle` is not read. Source: `light/entities.cc`,
+  `LoadEntities`; `common/entdata.cc`, `entdict_t::rename`.
 
 ## LIGHT-11 Shadows
 
@@ -617,7 +696,7 @@ The world's settings, each with its default; a second name is another key for th
   surf.extents, surf.extents, ...)` when the BSP has no `LMSHIFT` lump): id's engine,
   QuakeSpasm, Ironwail and vkQuake read every lightmap at 16 texels to the luxel, so a map
   lit at another scale is for an engine that reads the key. A BSP that carries an `LMSHIFT`
-  BSPX lump, a scale for each face, is not yet lit by it: see LIGHT-8.7. Source:
+  BSPX lump, a scale for each face, is not yet lit by it: see LIGHT-8.9. Source:
   `light/light.cc`, `LightWorld`; `common/bsputils.cc`, `faceextents_t::faceextents_t`;
   `light/write.cc`, `SaveLightmapSurfaces`.
 - **LIGHT-12.8** A face whose lightmap would be 4096 luxels or more on an axis, or whose

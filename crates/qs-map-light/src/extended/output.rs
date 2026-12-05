@@ -2,7 +2,7 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, LightFace_ScaleAndClamp, Lightsurf_HasColor, Lightmap_AvgBrightness, Lightmap_MaxBrightness, CalculateLightmapStyles, FloodFillTransparent, IntegerDownsampleImage, WriteSingleLightmap
+// Ported from ericwa/ericw-tools@36eec1da2a194467e6baac2f444c2dd04b57d266: light/write.cc, LightFace_ScaleAndClamp, Lightsurf_HasColor, Lightmap_AvgBrightness, Lightmap_MaxBrightness, CalculateLightmapStyles, HighlightSeams, BoxBlurImage, FloodFillTransparent, IntegerDownsampleImage, WriteSingleLightmap
 
 //! A face's lightmaps as bytes (LIGHT-18): each sample scaled and clamped, the styles kept
 //! and their order, hidden samples filled from those beside them, the samples of a luxel
@@ -13,6 +13,7 @@ use qs_bsp::BSP_MAXLIGHTMAPS;
 use super::math::{brightness, count_of};
 use crate::extended::keys::World;
 use crate::extended::math::{add, scale};
+use crate::extended::options::Switch;
 use crate::extended::points::Patch;
 use crate::extended::shade::{Lightmap, Lightmaps};
 use crate::face::Lit;
@@ -27,6 +28,8 @@ const DIMMEST_KEPT: f32 = 1.0;
 const MAX_STYLE: i32 = 254;
 /// The brightest a channel is written.
 const BRIGHTEST: f32 = 255.0;
+/// `-highlightseams`' red.
+const SEAM: Vec3 = [BRIGHTEST, 0.0, 0.0];
 
 /// A sample's colour and whether it was seen: a hidden one takes no part in an average
 /// until it is filled.
@@ -44,6 +47,63 @@ struct Texel {
 )]
 const fn byte_of(value: f32) -> u8 {
     value as u8
+}
+
+/// `HighlightSeams`, `-highlightseams`: each hidden texel drawn red, as if seen
+/// (LIGHT-9.12).
+fn highlight_seams(texels: &mut [Texel]) {
+    for texel in texels.iter_mut().filter(|texel| !texel.seen) {
+        *texel = Texel {
+            colour: SEAM,
+            seen: true,
+        };
+    }
+}
+
+/// `BoxBlurImage`, `-soft`: each texel the mean of the seen ones within `radius` of it, the
+/// kernel's places past the edge read at the edge; with none seen, the mean of all, and the
+/// texel hidden (LIGHT-9.12).
+fn box_blur(texels: &[Texel], width: usize, height: usize, radius: usize) -> Vec<Texel> {
+    let mut out = Vec::with_capacity(texels.len());
+    let clamp = |at: usize, offset: usize, len: usize| {
+        at.saturating_add(offset)
+            .saturating_sub(radius)
+            .min(len.saturating_sub(1))
+    };
+    let span = radius.saturating_mul(2);
+    for y in 0..height {
+        for x in 0..width {
+            let (mut seen_sum, mut seen_weight) = ([0.0_f32; AXES], 0.0_f32);
+            let (mut all_sum, mut all_weight) = ([0.0_f32; AXES], 0.0_f32);
+            for dy in 0..=span {
+                for dx in 0..=span {
+                    let (sx, sy) = (clamp(x, dx, width), clamp(y, dy, height));
+                    let Some(texel) = texels.get(sy.saturating_mul(width).saturating_add(sx))
+                    else {
+                        continue;
+                    };
+                    all_sum = add(all_sum, texel.colour);
+                    all_weight += 1.0;
+                    if texel.seen {
+                        seen_sum = add(seen_sum, texel.colour);
+                        seen_weight += 1.0;
+                    }
+                }
+            }
+            out.push(if seen_weight > 0.0 {
+                Texel {
+                    colour: seen_sum.map(|c| c / seen_weight),
+                    seen: true,
+                }
+            } else {
+                Texel {
+                    colour: all_sum.map(|c| c / all_weight),
+                    seen: false,
+                }
+            });
+        }
+    }
+    out
 }
 
 /// `FloodFillTransparent`: each hidden texel given the mean of the seen ones about it, row by
@@ -207,7 +267,14 @@ impl Lightmaps {
                     seen: !sample.occluded,
                 })
                 .collect();
+            if world.light.has(Switch::HighlightSeams) {
+                highlight_seams(&mut texels);
+            }
             flood_fill(&mut texels, patch.width, patch.height);
+            let radius = world.light.soft_radius();
+            if radius > 0 {
+                texels = box_blur(&texels, patch.width, patch.height, radius);
+            }
             for colour in downsample(&texels, patch.width, patch.height, factor) {
                 let (rgb, grey) = bytes_of(colour);
                 lit.rgb.push(rgb);
@@ -251,6 +318,39 @@ mod tests {
             colour: [value; 3],
             seen,
         }
+    }
+
+    // spec LIGHT-9.12: -highlightseams draws each hidden sample red, as if seen.
+    #[test]
+    fn seams_are_drawn_red() {
+        let mut texels = [texel(10.0, true), texel(0.0, false)];
+        highlight_seams(&mut texels);
+        assert_eq!(texels[0].colour, [10.0; 3]);
+        assert_eq!(texels[1].colour, [255.0, 0.0, 0.0]);
+        assert!(texels[1].seen);
+    }
+
+    // spec LIGHT-9.12: -soft makes each sample the mean of the seen ones within its radius,
+    // the edge read past the edge; with none seen, the mean of all, still hidden.
+    #[test]
+    fn soft_blurs_by_the_seen_samples_within_the_radius() {
+        let row = [texel(0.0, true), texel(30.0, true), texel(90.0, false)];
+        let blurred = box_blur(&row, 3, 1, 1);
+        let values: Vec<(f32, bool)> = blurred.iter().map(|t| (t.colour[0], t.seen)).collect();
+        // The first: itself twice (the edge) and 30, seen; the last: 30 and the edge twice,
+        // its own two hidden, so 30.
+        assert_eq!(values, [(10.0, true), (15.0, true), (30.0, true)]);
+        let hidden = [texel(6.0, false), texel(12.0, false)];
+        let blurred: Vec<(f32, bool)> = box_blur(&hidden, 2, 1, 1)
+            .iter()
+            .map(|t| (t.colour[0], t.seen))
+            .collect();
+        assert_eq!(blurred, [(8.0, false), (10.0, false)]);
+        let unblurred: Vec<f32> = box_blur(&row, 3, 1, 0)
+            .iter()
+            .map(|t| t.colour[0])
+            .collect();
+        assert_eq!(unblurred, [0.0, 30.0, 90.0]);
     }
 
     // spec LIGHT-18.3: a hidden sample takes the mean of the seen samples about it, and once

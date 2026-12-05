@@ -15,7 +15,8 @@
 use qs_map::cnum::c_strtod;
 
 use crate::extended::math::vec_from_mangle;
-use crate::{AXES, Vec3, to_f32};
+use crate::extended::options::{Arity, LightOptions, LightSettings, OptionError};
+use crate::{AXES, LightWarning, Limit, Vec3, to_f32};
 
 pub(crate) use crate::entities::FULL;
 /// A colour whose channels are all at most this is a fraction of full (LIGHT-9.6).
@@ -31,7 +32,13 @@ const MAX_STYLE: i32 = 254;
 /// The numbers of a `light` value with a colour before it.
 const LIGHT_WITH_COLOUR: usize = 4;
 
-/// An entity's keys and values in the order read, each key once (`entdict_t`).
+/// `_anglescale`, which `-arghradcompat` halves.
+const ANGLESCALE_KEY: &[u8] = b"_anglescale";
+/// Half.
+const HALF: f64 = 0.5;
+
+/// An entity's keys and values in the order read, each key once unless renamed onto another
+/// (`entdict_t`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dict {
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
@@ -58,6 +65,33 @@ impl Dict {
     /// `entdict_t::remove`.
     pub(crate) fn remove(&mut self, key: &[u8]) {
         self.pairs.retain(|(k, _)| k != key);
+    }
+
+    /// `entdict_t::rename`: the pair of `from` taken out and added last as `to`'s, beside any
+    /// pair `to` already has (LIGHT-10.12).
+    pub(crate) fn rename(&mut self, from: &[u8], to: &[u8]) {
+        if let Some(at) = self.pairs.iter().position(|(k, _)| k == from) {
+            let (_, value) = self.pairs.remove(at);
+            self.pairs.push((to.to_vec(), value));
+        }
+    }
+
+    /// `LoadEntities` under `-arghradcompat`: a light's Arghrad keys renamed to ericw-tools',
+    /// and `_anglescale` halved from Arghrad's 0 to 2 into 0 to 1, written as `std::to_string`
+    /// writes a `float` (LIGHT-10.12).
+    pub(crate) fn arghrad_keys(&mut self) {
+        self.rename(b"_falloff", b"delay");
+        self.rename(b"_distance", b"_falloff");
+        self.rename(b"_fade", b"wait");
+        self.rename(b"_angfade", b"_anglescale");
+        self.rename(b"_angwait", b"_anglescale");
+        if self.pairs.iter().any(|(k, _)| k == ANGLESCALE_KEY) {
+            let halved = (f64::from(self.float(ANGLESCALE_KEY)) * HALF).clamp(0.0, 1.0);
+            self.set(
+                ANGLESCALE_KEY,
+                format!("{:.6}", to_f32(halved)).into_bytes(),
+            );
+        }
     }
 
     /// The pairs, in order.
@@ -110,25 +144,25 @@ impl Dict {
 pub(crate) struct Value<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Value<'a> {
-    fn tokens(self) -> impl Iterator<Item = &'a [u8]> {
+    pub(crate) fn tokens(self) -> impl Iterator<Item = &'a [u8]> {
         self.0
             .split(u8::is_ascii_whitespace)
             .filter(|token| !token.is_empty())
     }
 
     /// `std::stod` of a token: the number its start converts to, none when no start does.
-    fn number(token: &[u8]) -> Option<f32> {
+    pub(crate) fn number(token: &[u8]) -> Option<f32> {
         let (number, used) = c_strtod(token);
         (used != 0).then(|| to_f32(number))
     }
 
     /// A `setting_scalar`: the first token's number.
-    fn scalar(self) -> Option<f32> {
+    pub(crate) fn scalar(self) -> Option<f32> {
         Self::number(self.tokens().next()?)
     }
 
     /// A `setting_int32`: `std::stoull` of the first token, cut to 32 bits, so that `-1` is -1.
-    fn int(self) -> Option<i32> {
+    pub(crate) fn int(self) -> Option<i32> {
         let token = self.tokens().next()?;
         let (negative, digits) = match token {
             [b'-', rest @ ..] => (true, rest),
@@ -159,12 +193,12 @@ impl<'a> Value<'a> {
     }
 
     /// A `setting_bool`: `1` is on, `0` and `-1` off, and anything else, or nothing, on.
-    fn flag(self) -> bool {
+    pub(crate) fn flag(self) -> bool {
         !matches!(self.tokens().next(), Some(b"0" | b"-1"))
     }
 
     /// A `setting_vec3`: three tokens' numbers, none when one is missing or is no number.
-    fn vec3(self) -> Option<Vec3> {
+    pub(crate) fn vec3(self) -> Option<Vec3> {
         let mut tokens = self.tokens();
         let mut out = [0.0; AXES];
         for slot in &mut out {
@@ -191,7 +225,7 @@ impl<'a> Value<'a> {
     }
 
     /// A `setting_string`: the first token.
-    fn word(self) -> Option<Vec<u8>> {
+    pub(crate) fn word(self) -> Option<Vec<u8>> {
         self.tokens().next().map(<[u8]>::to_vec)
     }
 }
@@ -227,6 +261,19 @@ pub(crate) enum Source {
     Implied,
     /// A key of the map.
     Map,
+    /// The command line (`source::COMMANDLINE`), which outweighs the map.
+    CommandLine,
+}
+
+/// What reading a value into a setting came to (`setting_error`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Read {
+    /// The setting read it.
+    Set,
+    /// The value does not read as the setting's (`INVALID`).
+    Invalid,
+    /// No setting has the name (`MISSING`).
+    Missing,
 }
 
 /// A setting: its value and who gave it.
@@ -263,27 +310,68 @@ impl<T: Clone> Setting<T> {
         }
     }
 
+    /// Who gave its value.
+    pub(crate) const fn source(&self) -> Source {
+        self.source
+    }
+
     /// The value a key of the map gives, when it reads as one; whether it did.
     fn read(&mut self, value: Option<T>) -> bool {
+        self.read_as(Source::Map, value) == Read::Set
+    }
+
+    /// The value `source` gives, when it reads as one.
+    pub(crate) fn read_as(&mut self, source: Source, value: Option<T>) -> Read {
         match value {
             Some(value) => {
-                self.set(value, Source::Map);
-                true
+                self.set(value, source);
+                Read::Set
             }
-            None => false,
+            None => Read::Invalid,
         }
     }
 }
 
-impl Setting<f32> {
-    /// A `setting_scalar` held between `low` and `high`.
-    fn read_within(&mut self, value: Value<'_>, low: f32, high: f32) -> bool {
-        self.read(value.scalar().map(|v| v.clamp(low, high)))
+impl<T: Copy + PartialOrd + core::fmt::Display> Setting<T> {
+    /// `setting_numeric::set_value`: the value `source` gives held between `low` and `high`,
+    /// with ericw-tools' warning in `notes` when it is outside them (LIGHT-9.13).
+    pub(crate) fn read_bounded(
+        &mut self,
+        source: Source,
+        value: Option<T>,
+        (name, low, high): (&str, T, T),
+        notes: &mut Vec<LightWarning>,
+    ) -> Read {
+        let Some(value) = value else {
+            return Read::Invalid;
+        };
+        let limit = if value < low {
+            Some((Limit::Minimum, low))
+        } else if value > high {
+            Some((Limit::Maximum, high))
+        } else {
+            None
+        };
+        let held = match limit {
+            Some((limit, bound)) => {
+                notes.push(LightWarning::OutOfRange {
+                    name: name.to_owned(),
+                    value: value.to_string(),
+                    limit,
+                    bound: bound.to_string(),
+                });
+                bound
+            }
+            None => value,
+        };
+        self.read_as(source, Some(held))
     }
+}
 
-    /// A `setting_scalar` with no bounds.
-    fn read_scalar(&mut self, value: Value<'_>) -> bool {
-        self.read(value.scalar())
+impl Setting<f32> {
+    /// Whether the value is not 0, as C makes a `float` a `bool`.
+    pub(crate) fn is_nonzero(self) -> bool {
+        self.value != 0.0
     }
 
     /// Whether the value is over 0 (`boolValue`).
@@ -370,7 +458,7 @@ impl Dirt {
     }
 }
 
-/// The world's settings, `worldspawn_keys` (LIGHT-9.4).
+/// The world's settings, `worldspawn_keys` (LIGHT-9.14).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct World {
     /// The size of a luxel in texels, `_lightmap_scale`, 16 with none (LIGHT-12.9).
@@ -393,10 +481,11 @@ pub(crate) struct World {
     pub(crate) dirtgain: Setting<f32>,
     pub(crate) dirtangle: Setting<f32>,
     pub(crate) minlight_dirt: Setting<bool>,
-    pub(crate) minlight_mottle: Setting<bool>,
+    pub(crate) minlight_mottle: Setting<f32>,
     pub(crate) surflightscale: Setting<f32>,
     pub(crate) surflightskyscale: Setting<f32>,
     pub(crate) surflightskydist: Setting<f32>,
+    pub(crate) surflightsubdivision: Setting<f32>,
     pub(crate) surflight_minlight_scale: Setting<f32>,
     pub(crate) surflight_atten: Setting<f32>,
     pub(crate) surflight_radiosity: Setting<i32>,
@@ -421,6 +510,8 @@ pub(crate) struct World {
     pub(crate) sunvec: Setting<Vec3>,
     pub(crate) sun2vec: Setting<Vec3>,
     pub(crate) sun_deviance: Setting<f32>,
+    /// `light`'s own settings, which the worldspawn's keys reach too (LIGHT-9.12).
+    pub(crate) light: LightSettings,
 }
 
 /// Straight down, the default of a sun's direction.
@@ -441,6 +532,9 @@ const DIRT_ANGLE: f32 = 88.0;
 const RIGHT_ANGLE: f32 = 90.0;
 const BOUNCE_SUBDIVISION: f32 = 64.0;
 const BOUNCE_SUBDIVISION_MAX: f32 = 8192.0;
+/// `surflightsubdivision`'s default and top.
+const SURFLIGHT_SUBDIVISION: f32 = 16.0;
+const SURFLIGHT_SUBDIVISION_MAX: f32 = 8192.0;
 const HALF_TURN: f32 = 180.0;
 /// `global_anglescale`'s default.
 const ANGLESCALE: f32 = 0.5;
@@ -471,10 +565,11 @@ impl Default for World {
             dirtgain: Setting::new(1.0),
             dirtangle: Setting::new(DIRT_ANGLE),
             minlight_dirt: Setting::new(false),
-            minlight_mottle: Setting::new(false),
+            minlight_mottle: Setting::new(0.0),
             surflightscale: Setting::new(1.0),
             surflightskyscale: Setting::new(1.0),
             surflightskydist: Setting::new(0.0),
+            surflightsubdivision: Setting::new(SURFLIGHT_SUBDIVISION),
             surflight_minlight_scale: Setting::new(1.0),
             surflight_atten: Setting::new(1.0),
             surflight_radiosity: Setting::new(0),
@@ -499,20 +594,37 @@ impl Default for World {
             sunvec: Setting::new(DOWN),
             sun2vec: Setting::new(DOWN),
             sun_deviance: Setting::new(0.0),
+            light: LightSettings::default(),
         }
     }
 }
 
 impl World {
-    /// The world's settings from the worldspawn's keys, with `FixupGlobalSettings`'s side
-    /// effects of `dirt` (LIGHT-9.4, LIGHT-9.5); the keys whose values do not read, for the
-    /// warning.
-    pub(crate) fn read(dict: &Dict) -> (Self, Vec<String>) {
+    /// The world's settings: the command line's `options`, what they imply, then the
+    /// worldspawn's keys, with `FixupGlobalSettings`'s side effects of `dirt` (LIGHT-9.14,
+    /// LIGHT-9.5, LIGHT-9.12), and what reading them warned of, in order: values held to their
+    /// bounds, and worldspawn keys whose values do not read.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError`] for a second debug mode, or `-debugneighbours` with no `-debugface`.
+    pub(crate) fn read(
+        dict: &Dict,
+        options: &LightOptions,
+    ) -> Result<(Self, Vec<LightWarning>), OptionError> {
         let mut world = Self::default();
-        let mut invalid = Vec::new();
+        let mut notes = Vec::new();
+        // LIGHT-9.12: the command line's settings outweigh the map's keys, whatever the order.
+        for (name, value) in options.given() {
+            world.set(name, Value(value), Source::CommandLine, &mut notes)?;
+        }
+        world.post_initialize(&mut notes)?;
         for (key, value) in dict.pairs() {
-            if !world.set(bare(key), Value(value)) {
-                invalid.push(String::from_utf8_lossy(key).into_owned());
+            if world.set(bare(key), Value(value), Source::Map, &mut notes)? == Read::Invalid {
+                notes.push(LightWarning::InvalidWorldKey {
+                    key: String::from_utf8_lossy(key).into_owned(),
+                    value: String::from_utf8_lossy(value).into_owned(),
+                });
             }
         }
         if world.dirt.get() {
@@ -526,71 +638,216 @@ impl World {
                 world.sunlight2_dirt.set(1.0, Source::Map);
             }
         }
-        (world, invalid)
+        Ok((world, notes))
     }
 
-    /// One key: whether it is no setting of the world's, or read as one.
-    fn set(&mut self, name: &[u8], value: Value<'_>) -> bool {
-        match name {
-            b"dist" => self.scaledist.read_within(value, 0.0, HUNDRED),
-            b"range" => self.rangescale.read_within(value, 0.0, HUNDRED),
-            b"anglescale" | b"anglesense" => self.anglescale.read_within(value, 0.0, 1.0),
-            b"gamma" => self.gamma.read_within(value, 0.0, HUNDRED),
-            b"addmin" => self.addminlight.read(Some(value.flag())),
-            b"light" | b"minlight" => self.minlight.read_scalar(value),
-            b"maxlight" => self.maxlight.read_scalar(value),
-            b"minlight_color" | b"mincolor" => self.minlight_color.read(value.colour()),
-            b"spotlightautofalloff" => self.spotlight_auto_falloff.read(Some(value.flag())),
-            b"compilerstyle_start" => self.style_start.read(value.int()),
-            b"compilerstyle_max" => self.style_max.read(value.int()),
-            b"dirt" | b"dirty" => self.dirt.read(Some(value.flag())),
-            b"dirtmode" => self.dirtmode.read_scalar(value),
-            b"dirtdepth" => self.dirtdepth.read_within(value, 1.0, f32::INFINITY),
-            b"dirtscale" => self.dirtscale.read_within(value, 0.0, HUNDRED),
-            b"dirtgain" => self.dirtgain.read_within(value, 0.0, HUNDRED),
-            b"dirtangle" => self.dirtangle.read_within(value, 1.0, RIGHT_ANGLE),
-            b"minlight_dirt" => self.minlight_dirt.read(Some(value.flag())),
-            b"minlight_mottle" | b"minlightMottle" => self.minlight_mottle.read(Some(value.flag())),
-            b"surflightscale" => self.surflightscale.read_scalar(value),
-            b"surflightskyscale" => self.surflightskyscale.read_scalar(value),
-            b"surflightskydist" => self.surflightskydist.read_scalar(value),
-            b"surflight_minlight_scale" => {
-                self.surflight_minlight_scale
-                    .read_within(value, 0.0, MINLIGHT_SCALE_MAX)
+    /// How many of the command line's tokens the world setting `name` takes, none when
+    /// `name` is no world setting: the kind of its `setting_*` in `worldspawn_keys`
+    /// (LIGHT-9.12).
+    pub(crate) fn arity(name: &[u8]) -> Option<Arity> {
+        Some(match name {
+            b"addmin"
+            | b"spotlightautofalloff"
+            | b"dirt"
+            | b"dirty"
+            | b"minlight_dirt"
+            | b"phong"
+            | b"bouncestyled" => Arity::Flag,
+            b"compilerstyle_start" | b"compilerstyle_max" | b"surflight_radiosity" | b"bounce" => {
+                Arity::Whole
             }
-            b"surflight_atten" => self.surflight_atten.read_within(value, 0.0, f32::MAX),
-            b"surflight_radiosity" => self.surflight_radiosity.read(value.int()),
-            b"sky_surface" | b"sun_surface" => self.sky_surface.read(value.vec3()),
-            b"phong" => self.phong.read(Some(value.flag())),
-            b"phong_angle" => self.phong_angle.read_scalar(value),
+            b"minlight_color" | b"mincolor" | b"sunlight_color" | b"sun_color" | b"sun2_color"
+            | b"sunlight2_color" | b"sunlight_color2" | b"sunlight3_color" | b"sunlight_color3"
+            | b"sky_surface" | b"sun_surface" => Arity::Vector,
+            b"sunlight_mangle" | b"sun_mangle" | b"sun_angle" | b"sun2_mangle" => Arity::Mangle,
+            b"dist"
+            | b"range"
+            | b"anglescale"
+            | b"anglesense"
+            | b"gamma"
+            | b"light"
+            | b"minlight"
+            | b"maxlight"
+            | b"dirtmode"
+            | b"dirtdepth"
+            | b"dirtscale"
+            | b"dirtgain"
+            | b"dirtangle"
+            | b"minlight_mottle"
+            | b"minlightMottle"
+            | b"surflightscale"
+            | b"surflightskyscale"
+            | b"surflightskydist"
+            | b"surflightsubdivision"
+            | b"choplight"
+            | b"surflight_minlight_scale"
+            | b"surflight_atten"
+            | b"phong_angle"
+            | b"bouncescale"
+            | b"bouncecolorscale"
+            | b"bouncelightsubdivision"
+            | b"sunlight"
+            | b"sun_light"
+            | b"sun2"
+            | b"sunlight2"
+            | b"sunlight3"
+            | b"sunlight_dirt"
+            | b"sunlight2_dirt"
+            | b"sunlight_penumbra" => Arity::Scalar,
+            _ => return None,
+        })
+    }
+
+    /// One setting, the world's or `light`'s own, read from `value` at `source`'s weight
+    /// (`set_setting`); a bounded one held to its bounds with a warning in `notes`.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::TwoDebugModes`] for a second debug mode.
+    pub(crate) fn set(
+        &mut self,
+        name: &[u8],
+        value: Value<'_>,
+        source: Source,
+        notes: &mut Vec<LightWarning>,
+    ) -> Result<Read, OptionError> {
+        let flag = Some(value.flag());
+        Ok(match name {
+            b"dist" => {
+                self.scaledist
+                    .read_bounded(source, value.scalar(), ("dist", 0.0, HUNDRED), notes)
+            }
+            b"range" => {
+                self.rangescale
+                    .read_bounded(source, value.scalar(), ("range", 0.0, HUNDRED), notes)
+            }
+            b"anglescale" | b"anglesense" => self.anglescale.read_bounded(
+                source,
+                value.scalar(),
+                ("anglescale", 0.0, 1.0),
+                notes,
+            ),
+            b"gamma" => {
+                self.gamma
+                    .read_bounded(source, value.scalar(), ("gamma", 0.0, HUNDRED), notes)
+            }
+            b"addmin" => self.addminlight.read_as(source, flag),
+            b"light" | b"minlight" => self.minlight.read_as(source, value.scalar()),
+            b"minlight_mottle" | b"minlightMottle" => {
+                self.minlight_mottle.read_as(source, value.scalar())
+            }
+            b"maxlight" => self.maxlight.read_as(source, value.scalar()),
+            b"minlight_color" | b"mincolor" => self.minlight_color.read_as(source, value.colour()),
+            b"spotlightautofalloff" => self.spotlight_auto_falloff.read_as(source, flag),
+            b"compilerstyle_start" => self.style_start.read_as(source, value.int()),
+            b"compilerstyle_max" => self.style_max.read_as(source, value.int()),
+            b"dirt" | b"dirty" => self.dirt.read_as(source, flag),
+            b"dirtmode" => self.dirtmode.read_as(source, value.scalar()),
+            b"dirtdepth" => self.dirtdepth.read_bounded(
+                source,
+                value.scalar(),
+                ("dirtdepth", 1.0, f32::INFINITY),
+                notes,
+            ),
+            b"dirtscale" => self.dirtscale.read_bounded(
+                source,
+                value.scalar(),
+                ("dirtscale", 0.0, HUNDRED),
+                notes,
+            ),
+            b"dirtgain" => self.dirtgain.read_bounded(
+                source,
+                value.scalar(),
+                ("dirtgain", 0.0, HUNDRED),
+                notes,
+            ),
+            b"dirtangle" => self.dirtangle.read_bounded(
+                source,
+                value.scalar(),
+                ("dirtangle", 1.0, RIGHT_ANGLE),
+                notes,
+            ),
+            b"minlight_dirt" => self.minlight_dirt.read_as(source, flag),
+            b"phong" => self.phong.read_as(source, flag),
+            b"phong_angle" => self.phong_angle.read_as(source, value.scalar()),
             // `bounce` may be given with no number, which is 1.
-            b"bounce" => self
-                .bounce
-                .read(Some(value.int().unwrap_or(1).clamp(0, BOUNCE_MAX))),
-            b"bouncestyled" => self.bouncestyled.read(Some(value.flag())),
-            b"bouncescale" => self.bouncescale.read_within(value, 0.0, HUNDRED),
-            b"bouncecolorscale" => self.bouncecolorscale.read_within(value, 0.0, 1.0),
-            b"bouncelightsubdivision" => {
-                self.bounce_subdivision
-                    .read_within(value, 1.0, BOUNCE_SUBDIVISION_MAX)
+            b"bounce" => self.bounce.read_bounded(
+                source,
+                Some(value.int().unwrap_or(1)),
+                ("bounce", 0, BOUNCE_MAX),
+                notes,
+            ),
+            b"bouncestyled" => self.bouncestyled.read_as(source, flag),
+            b"bouncescale" => self.bouncescale.read_bounded(
+                source,
+                value.scalar(),
+                ("bouncescale", 0.0, HUNDRED),
+                notes,
+            ),
+            b"bouncecolorscale" => self.bouncecolorscale.read_bounded(
+                source,
+                value.scalar(),
+                ("bouncecolorscale", 0.0, 1.0),
+                notes,
+            ),
+            b"bouncelightsubdivision" => self.bounce_subdivision.read_bounded(
+                source,
+                value.scalar(),
+                ("bouncelightsubdivision", 1.0, BOUNCE_SUBDIVISION_MAX),
+                notes,
+            ),
+            b"surflightscale" => self.surflightscale.read_as(source, value.scalar()),
+            b"surflightskyscale" => self.surflightskyscale.read_as(source, value.scalar()),
+            b"surflightskydist" => self.surflightskydist.read_as(source, value.scalar()),
+            b"surflightsubdivision" | b"choplight" => self.surflightsubdivision.read_bounded(
+                source,
+                value.scalar(),
+                ("surflightsubdivision", 1.0, SURFLIGHT_SUBDIVISION_MAX),
+                notes,
+            ),
+            b"surflight_minlight_scale" => self.surflight_minlight_scale.read_bounded(
+                source,
+                value.scalar(),
+                ("surflight_minlight_scale", 0.0, MINLIGHT_SCALE_MAX),
+                notes,
+            ),
+            b"surflight_atten" => self.surflight_atten.read_bounded(
+                source,
+                value.scalar(),
+                ("surflight_atten", 0.0, f32::MAX),
+                notes,
+            ),
+            b"sunlight" | b"sun_light" => self.sunlight.read_as(source, value.scalar()),
+            b"sunlight_color" | b"sun_color" => self.sunlight_color.read_as(source, value.colour()),
+            b"sun2" => self.sun2.read_as(source, value.scalar()),
+            b"sun2_color" => self.sun2_color.read_as(source, value.colour()),
+            b"sunlight2" => self.sunlight2.read_as(source, value.scalar()),
+            b"sunlight2_color" | b"sunlight_color2" => {
+                self.sunlight2_color.read_as(source, value.colour())
             }
-            b"sunlight" | b"sun_light" => self.sunlight.read_scalar(value),
-            b"sunlight_color" | b"sun_color" => self.sunlight_color.read(value.colour()),
-            b"sun2" => self.sun2.read_scalar(value),
-            b"sun2_color" => self.sun2_color.read(value.colour()),
-            b"sunlight2" => self.sunlight2.read_scalar(value),
-            b"sunlight2_color" | b"sunlight_color2" => self.sunlight2_color.read(value.colour()),
-            b"sunlight3" => self.sunlight3.read_scalar(value),
-            b"sunlight3_color" | b"sunlight_color3" => self.sunlight3_color.read(value.colour()),
-            b"sunlight_dirt" => self.sunlight_dirt.read_scalar(value),
-            b"sunlight2_dirt" => self.sunlight2_dirt.read_scalar(value),
+            b"sunlight3" => self.sunlight3.read_as(source, value.scalar()),
+            b"sunlight3_color" | b"sunlight_color3" => {
+                self.sunlight3_color.read_as(source, value.colour())
+            }
+            b"sunlight_dirt" => self.sunlight_dirt.read_as(source, value.scalar()),
+            b"sunlight2_dirt" => self.sunlight2_dirt.read_as(source, value.scalar()),
             b"sunlight_mangle" | b"sun_mangle" | b"sun_angle" => {
-                self.sunvec.read(Some(value.mangle()))
+                self.sunvec.read_as(source, Some(value.mangle()))
             }
-            b"sun2_mangle" => self.sun2vec.read(Some(value.mangle())),
-            b"sunlight_penumbra" => self.sun_deviance.read_within(value, 0.0, HALF_TURN),
-            _ => true,
-        }
+            b"sun2_mangle" => self.sun2vec.read_as(source, Some(value.mangle())),
+            b"sunlight_penumbra" => self.sun_deviance.read_bounded(
+                source,
+                value.scalar(),
+                ("sunlight_penumbra", 0.0, HALF_TURN),
+                notes,
+            ),
+            b"sky_surface" | b"sun_surface" => self.sky_surface.read_as(source, value.colour()),
+            b"surflight_radiosity" => self.surflight_radiosity.read_as(source, value.int()),
+            _ => match core::str::from_utf8(name) {
+                Ok(name) => self.light.set(name, value, source, notes)?,
+                Err(_) => Read::Missing,
+            },
+        })
     }
 }
 
@@ -681,11 +938,12 @@ impl Default for LightKeys {
 }
 
 impl LightKeys {
-    /// A light's settings from its entity's keys, in the keys' order (LIGHT-10.1).
-    pub(crate) fn read(dict: &Dict) -> Self {
+    /// A light's settings from its entity's keys, in the keys' order, with a warning in
+    /// `notes` for each value held to its bounds (LIGHT-10.1, LIGHT-9.13).
+    pub(crate) fn read(dict: &Dict, notes: &mut Vec<LightWarning>) -> Self {
         let mut keys = Self::default();
         for (key, value) in dict.pairs() {
-            keys.set(bare(key), Value(value));
+            keys.set(bare(key), Value(value), notes);
         }
         keys
     }
@@ -717,34 +975,50 @@ impl LightKeys {
         }
     }
 
-    fn set(&mut self, name: &[u8], value: Value<'_>) {
+    fn set(&mut self, name: &[u8], value: Value<'_>, notes: &mut Vec<LightWarning>) {
+        let source = Source::Map;
         match name {
             b"light" => self.set_light(value),
-            b"wait" => _ = self.atten.read_within(value, 0.0, f32::MAX),
+            b"wait" => {
+                _ = self
+                    .atten
+                    .read_bounded(source, value.scalar(), ("wait", 0.0, f32::MAX), notes)
+            }
             b"delay" => _ = self.formula.read(Formula::parse(value)),
-            b"angle" => _ = self.spotangle.read_scalar(value),
-            b"softangle" => _ = self.spotangle2.read_scalar(value),
+            b"angle" => _ = self.spotangle.read(value.scalar()),
+            b"softangle" => _ = self.spotangle2.read(value.scalar()),
             b"style" => _ = self.style.read(value.int().map(|v| v.clamp(0, MAX_STYLE))),
-            b"anglesense" | b"anglescale" => _ = self.anglescale.read_scalar(value),
-            b"dirtscale" => _ = self.dirtscale.read_scalar(value),
-            b"dirtgain" => _ = self.dirtgain.read_scalar(value),
-            b"dirt" => _ = self.dirt.read_scalar(value),
-            b"deviance" => _ = self.deviance.read_scalar(value),
-            b"samples" => _ = self.samples.read(value.int().map(|v| v.max(0))),
-            b"bouncescale" => _ = self.bouncescale.read_scalar(value),
-            b"dirt_off_radius" => _ = self.dirt_off_radius.read_scalar(value),
-            b"dirt_on_radius" => _ = self.dirt_on_radius.read_scalar(value),
+            b"anglesense" | b"anglescale" => _ = self.anglescale.read(value.scalar()),
+            b"dirtscale" => _ = self.dirtscale.read(value.scalar()),
+            b"dirtgain" => _ = self.dirtgain.read(value.scalar()),
+            b"dirt" => _ = self.dirt.read(value.scalar()),
+            b"deviance" => _ = self.deviance.read(value.scalar()),
+            b"samples" => {
+                _ = self
+                    .samples
+                    .read_bounded(source, value.int(), ("samples", 0, i32::MAX), notes)
+            }
+            b"bouncescale" => _ = self.bouncescale.read(value.scalar()),
+            b"dirt_off_radius" => _ = self.dirt_off_radius.read(value.scalar()),
+            b"dirt_on_radius" => _ = self.dirt_on_radius.read(value.scalar()),
             b"sun" => _ = self.sun.read(Some(value.flag())),
             b"sunlight2" => _ = self.sunlight2.read(Some(value.flag())),
             b"suntexture" => _ = self.suntexture.read(value.word()),
             b"surflight_minlight_scale" => {
-                _ = self.surflight_minlight_scale.read_scalar(value);
+                _ = self.surflight_minlight_scale.read(value.scalar());
             }
             b"project_texture" => _ = self.project_texture.read(value.word()),
-            b"project_fov" => _ = self.project_fov.read_scalar(value),
+            b"project_fov" => _ = self.project_fov.read(value.scalar()),
             b"project_mangle" => _ = self.project_mangle.read(value.vec3()),
             b"sunlight3" => _ = self.sunlight3.read(Some(value.flag())),
-            b"falloff" => _ = self.falloff.read_within(value, 0.0, f32::MAX),
+            b"falloff" => {
+                _ = self.falloff.read_bounded(
+                    source,
+                    value.scalar(),
+                    ("falloff", 0.0, f32::MAX),
+                    notes,
+                )
+            }
             b"bleed" => _ = self.bleed.read(Some(value.flag())),
             b"origin" => _ = self.origin.read(value.vec3()),
             b"color" => _ = self.color.read(value.colour()),
@@ -832,20 +1106,20 @@ impl ModelKeys {
 
     fn set(&mut self, name: &[u8], value: Value<'_>) {
         match name {
-            b"minlight" => _ = self.minlight.read_scalar(value),
-            b"maxlight" => _ = self.maxlight.read_scalar(value),
-            b"shadow" => _ = self.shadow.read_scalar(value),
-            b"shadowself" | b"selfshadow" => _ = self.shadowself.read_scalar(value),
-            b"shadowworldonly" => _ = self.shadowworldonly.read_scalar(value),
-            b"switchableshadow" => _ = self.switchableshadow.read_scalar(value),
+            b"minlight" => _ = self.minlight.read(value.scalar()),
+            b"maxlight" => _ = self.maxlight.read(value.scalar()),
+            b"shadow" => _ = self.shadow.read(value.scalar()),
+            b"shadowself" | b"selfshadow" => _ = self.shadowself.read(value.scalar()),
+            b"shadowworldonly" => _ = self.shadowworldonly.read(value.scalar()),
+            b"switchableshadow" => _ = self.switchableshadow.read(value.scalar()),
             b"switchshadstyle" => _ = self.switchshadstyle.read(value.int()),
-            b"dirt" => _ = self.dirt.read_scalar(value),
-            b"phong" => _ = self.phong.read_scalar(value),
-            b"phong_angle" => _ = self.phong_angle.read_scalar(value),
-            b"alpha" => _ = self.alpha.read_scalar(value),
+            b"dirt" => _ = self.dirt.read(value.scalar()),
+            b"phong" => _ = self.phong.read(value.scalar()),
+            b"phong_angle" => _ = self.phong_angle.read(value.scalar()),
+            b"alpha" => _ = self.alpha.read(value.scalar()),
             b"minlight_color" | b"mincolor" => _ = self.minlight_color.read(value.colour()),
             b"lightignore" => _ = self.lightignore.read(Some(value.flag())),
-            b"lightcolorscale" => _ = self.lightcolorscale.read_scalar(value),
+            b"lightcolorscale" => _ = self.lightcolorscale.read(value.scalar()),
             b"object_channel_mask" => _ = self.object_channel_mask.read(value.int()),
             b"autominlight" => _ = self.autominlight.read(Some(value.flag())),
             b"autominlight_target" => _ = self.autominlight_target.read(value.word()),
@@ -871,8 +1145,17 @@ impl ModelKeys {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed unwrap is a failed test"
+    )]
 
     use super::*;
+
+    /// The world's settings from a worldspawn of `pairs`, with no command line.
+    fn read_world(pairs: &[(&str, &str)]) -> (World, Vec<LightWarning>) {
+        World::read(&dict(pairs), &LightOptions::default()).unwrap()
+    }
 
     fn dict(pairs: &[(&str, &str)]) -> Dict {
         let mut dict = Dict::default();
@@ -885,12 +1168,7 @@ mod tests {
     // spec LIGHT-9.1: a key names a setting with any leading underscores taken off.
     #[test]
     fn a_key_names_its_setting_with_or_without_underscores() {
-        let world = World::read(&dict(&[
-            ("_sunlight", "200"),
-            ("__dist", "2"),
-            ("range", "1"),
-        ]))
-        .0;
+        let world = read_world(&[("_sunlight", "200"), ("__dist", "2"), ("range", "1")]).0;
         assert_eq!(world.sunlight.get(), 200.0);
         assert_eq!(world.scaledist.get(), 2.0);
         assert_eq!(world.rangescale.get(), 1.0);
@@ -920,18 +1198,46 @@ mod tests {
         assert_eq!(Value(b"none").atoi(), 0);
     }
 
-    // spec LIGHT-9.4: a world key whose value does not read is named and leaves the default;
-    // a value past a setting's bounds is held at them.
+    // spec LIGHT-9.14: a world key whose value does not read is named with its value and
+    // leaves the default; a value past a setting's bounds is held at them.
+    // spec LIGHT-9.13: a value held to a bound is warned of by the setting's first name, in
+    // the keys' order.
     #[test]
     fn a_world_key_that_does_not_read_is_reported_and_bounds_hold() {
-        let (world, invalid) = World::read(&dict(&[
+        let (world, warned) = read_world(&[
             ("_sunlight", "bright"),
-            ("_anglescale", "3"),
+            ("_anglesense", "3"),
             ("_sunlight_penumbra", "400"),
+            ("_dirtdepth", "0.5"),
             ("_bounce", ""),
             ("classname", "worldspawn"),
-        ]));
-        assert_eq!(invalid, ["_sunlight"]);
+        ]);
+        let range = |name: &str, value: &str, limit, bound: &str| LightWarning::OutOfRange {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            limit,
+            bound: bound.to_owned(),
+        };
+        assert_eq!(
+            warned,
+            [
+                LightWarning::InvalidWorldKey {
+                    key: "_sunlight".to_owned(),
+                    value: "bright".to_owned(),
+                },
+                range("anglescale", "3", Limit::Maximum, "1"),
+                range("sunlight_penumbra", "400", Limit::Maximum, "180"),
+                range("dirtdepth", "0.5", Limit::Minimum, "1"),
+            ]
+        );
+        assert_eq!(
+            warned.get(1).map(ToString::to_string).as_deref(),
+            Some("WARNING: 'anglescale': 3 is greater than maximum value 1.")
+        );
+        assert_eq!(
+            warned.get(3).map(ToString::to_string).as_deref(),
+            Some("WARNING: 'dirtdepth': 0.5 is less than minimum value 1.")
+        );
         assert_eq!(world.sunlight.get(), 0.0);
         assert_eq!(world.anglescale.get(), 1.0);
         assert_eq!(world.sun_deviance.get(), 180.0);
@@ -942,13 +1248,81 @@ mod tests {
     // the map set them.
     #[test]
     fn world_dirt_implies_dirt_on_minlight_and_sunlight() {
-        let (world, _) = World::read(&dict(&[("_dirt", "1"), ("_sunlight2_dirt", "-1")]));
+        let (world, _) = read_world(&[("_dirt", "1"), ("_sunlight2_dirt", "-1")]);
         assert!(world.minlight_dirt.get());
         assert_eq!(world.sunlight_dirt.get(), 1.0);
         assert_eq!(world.sunlight2_dirt.get(), -1.0);
-        let (plain, _) = World::read(&dict(&[]));
+        let (plain, _) = read_world(&[]);
         assert!(!plain.minlight_dirt.get());
         assert_eq!(plain.sunlight_dirt.get(), 0.0);
+    }
+
+    // spec LIGHT-10.12: -arghradcompat renames a light's Arghrad keys in order, each renamed
+    // pair added last beside any it lands on, and halves _anglescale into 0 to 1 as
+    // std::to_string writes it.
+    #[test]
+    fn arghrad_keys_are_renamed_in_order() {
+        let mut light = dict(&[
+            ("_falloff", "1"),
+            ("delay", "2"),
+            ("_distance", "300"),
+            ("_fade", "0.5"),
+            ("_angfade", "3"),
+            ("classname", "light"),
+        ]);
+        light.arghrad_keys();
+        let pairs: Vec<(&str, &str)> = light
+            .pairs()
+            .iter()
+            .map(|(k, v)| {
+                (
+                    core::str::from_utf8(k).unwrap(),
+                    core::str::from_utf8(v).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("delay", "2"),
+                ("classname", "light"),
+                ("delay", "1"),
+                ("_falloff", "300"),
+                ("wait", "0.5"),
+                ("_anglescale", "1.000000"),
+            ]
+        );
+        assert_eq!(
+            light.get(b"delay"),
+            b"2",
+            "the first pair of a key is the one read"
+        );
+        let mut half = dict(&[("_angwait", "0.25")]);
+        half.arghrad_keys();
+        assert_eq!(half.get(b"_anglescale"), b"0.125000");
+        let mut plain = dict(&[("light", "200")]);
+        plain.arghrad_keys();
+        assert_eq!(plain.pairs(), dict(&[("light", "200")]).pairs());
+    }
+
+    // spec LIGHT-9.14: _minlight_mottle is a number, on when not 0; _sky_surface a colour;
+    // _choplight another name of _surflightsubdivision.
+    #[test]
+    fn world_keys_have_ericw_tools_kinds() {
+        let (world, _) = read_world(&[
+            ("_minlight_mottle", "-1"),
+            ("_sky_surface", "1 0.5 0"),
+            ("_choplight", "32"),
+        ]);
+        assert!(world.minlight_mottle.is_nonzero());
+        assert_eq!(world.sky_surface.get(), [255.0, 127.5, 0.0]);
+        assert_eq!(world.surflightsubdivision.get(), 32.0);
+        assert!(
+            !read_world(&[("_minlight_mottle", "0")])
+                .0
+                .minlight_mottle
+                .is_nonzero()
+        );
     }
 
     // spec LIGHT-9.6: a colour whose three numbers are each 0 to 1 is scaled by 255.
@@ -964,22 +1338,25 @@ mod tests {
     // whichever comes first.
     #[test]
     fn a_light_value_may_carry_its_colour() {
-        let plain = LightKeys::read(&dict(&[("light", "150")]));
+        let plain = LightKeys::read(&dict(&[("light", "150")]), &mut Vec::new());
         assert_eq!(plain.light.get(), 150.0);
         assert!(plain.light.is_changed());
-        let four = LightKeys::read(&dict(&[("_light", "255 128 0 400")]));
+        let four = LightKeys::read(&dict(&[("_light", "255 128 0 400")]), &mut Vec::new());
         assert_eq!(four.light.get(), 400.0);
         assert_eq!(four.color.get(), [255.0, 128.0, 0.0]);
-        let three = LightKeys::read(&dict(&[("light", "1 0 0")]));
+        let three = LightKeys::read(&dict(&[("light", "1 0 0")]), &mut Vec::new());
         assert_eq!(three.light.get(), 300.0);
         assert!(!three.light.is_changed());
         assert_eq!(three.color.get(), [255.0, 0.0, 0.0]);
-        let both = LightKeys::read(&dict(&[("_color", "0 0 1"), ("light", "1 0 0 200")]));
+        let both = LightKeys::read(
+            &dict(&[("_color", "0 0 1"), ("light", "1 0 0 200")]),
+            &mut Vec::new(),
+        );
         assert_eq!(both.color.get(), [0.0, 0.0, 255.0]);
-        let unread = LightKeys::read(&dict(&[("light", "1 x")]));
+        let unread = LightKeys::read(&dict(&[("light", "1 x")]), &mut Vec::new());
         assert!(!unread.light.is_changed());
         assert!(
-            !LightKeys::read(&dict(&[("light", "1 2")]))
+            !LightKeys::read(&dict(&[("light", "1 2")]), &mut Vec::new())
                 .light
                 .is_changed()
         );
@@ -989,7 +1366,11 @@ mod tests {
     // is unknown.
     #[test]
     fn delay_is_a_formula_by_number_or_name() {
-        let of = |text: &str| LightKeys::read(&dict(&[("delay", text)])).formula.get();
+        let of = |text: &str| {
+            LightKeys::read(&dict(&[("delay", text)]), &mut Vec::new())
+                .formula
+                .get()
+        };
         assert_eq!(of("0"), Formula::Linear);
         assert_eq!(of("1"), Formula::Inverse);
         assert_eq!(of("2"), Formula::Inverse2);
@@ -999,9 +1380,20 @@ mod tests {
         assert_eq!(of("inverse2a"), Formula::Inverse2A);
         assert_eq!(of("9"), Formula::Unknown);
         assert_eq!(of("fast"), Formula::Linear, "a word that is no formula");
-        assert_eq!(LightKeys::read(&dict(&[("style", "999")])).style.get(), 254);
-        assert_eq!(LightKeys::read(&dict(&[("_dirt", "-1")])).dirt(), Dirt::Off);
-        assert_eq!(LightKeys::read(&dict(&[("_dirt", "1")])).dirt(), Dirt::On);
+        assert_eq!(
+            LightKeys::read(&dict(&[("style", "999")]), &mut Vec::new())
+                .style
+                .get(),
+            254
+        );
+        assert_eq!(
+            LightKeys::read(&dict(&[("_dirt", "-1")]), &mut Vec::new()).dirt(),
+            Dirt::Off
+        );
+        assert_eq!(
+            LightKeys::read(&dict(&[("_dirt", "1")]), &mut Vec::new()).dirt(),
+            Dirt::On
+        );
         assert_eq!(LightKeys::default().dirt(), Dirt::World);
     }
 

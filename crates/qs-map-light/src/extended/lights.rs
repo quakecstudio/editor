@@ -15,6 +15,7 @@ use crate::extended::keys::{
 use crate::extended::math::{
     Aabb, add, length, normalize_with_length, polygon_centroid, scale, sub, vec_from_mangle,
 };
+use crate::extended::options::{LightOptions, Switch};
 use crate::extended::project::Projection;
 use crate::extended::rays::{Asker, Rays, Stack, Texels};
 use crate::extended::scene::{Map, Skin};
@@ -94,8 +95,9 @@ pub(crate) struct Lights {
     /// The lights with `_surface`, each with its texture's name, as they were read
     /// (`GetSurfaceLightTemplates`).
     pub(crate) templates: Vec<(Lamp, Vec<u8>)>,
-    /// The worldspawn keys whose values did not read (LIGHT-9.4).
-    pub(crate) invalid: Vec<String>,
+    /// What reading the settings warned of: values held to their bounds and worldspawn keys
+    /// whose values did not read (LIGHT-9.13, LIGHT-9.14).
+    pub(crate) invalid: Vec<LightWarning>,
     /// What reading and placing the lights warned of, in order (LIGHT-9.10).
     pub(crate) warnings: Vec<LightWarning>,
 }
@@ -131,7 +133,7 @@ fn trimmed(key: &[u8]) -> &[u8] {
 impl Lights {
     /// `LoadEntities`: the entities of `lump`, the world's settings, and a light for each
     /// entity whose classname starts with `light` (LIGHT-8.5, LIGHT-10.1, LIGHT-10.2).
-    pub(crate) fn read(lump: &[u8]) -> Result<Self, LightError> {
+    pub(crate) fn read(lump: &[u8], options: &LightOptions) -> Result<Self, LightError> {
         let text = lump.split(|&b| b == 0).next().unwrap_or_default();
         let mut at = 0;
         let mut dicts: Vec<Dict> = Vec::new();
@@ -157,7 +159,7 @@ impl Lights {
             .first()
             .filter(|dict| dict.get(b"classname") == b"worldspawn")
             .ok_or(LightError::NoWorldspawn)?;
-        let (mut world, invalid) = World::read(world_dict);
+        let (mut world, invalid) = World::read(world_dict, options).map_err(LightError::Option)?;
         let mut styles: Vec<(Vec<u8>, i32)> = Vec::new();
         let mut warnings = Vec::new();
         let text_of = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -192,7 +194,16 @@ impl Lights {
                 dict.set(&key, escaped(&value));
             }
         }
-        // `LightWorld`: the world's `_lightmap_scale`, read after `lightmap_scale` is renamed.
+        // `LightWorld`: `-lightmap_scale` forced into the world's `_lightmap_scale`, then that
+        // read, after `lightmap_scale` is renamed (LIGHT-9.12).
+        if world.light.lightmap_scale.is_changed()
+            && let Some(world_dict) = dicts.first_mut()
+        {
+            world_dict.set(
+                b"_lightmap_scale",
+                world.light.lightmap_scale.get().to_string().into_bytes(),
+            );
+        }
         let scale = dicts.first().map_or(0, |dict| dict.int(b"_lightmap_scale"));
         if scale < 0 {
             return Err(LightError::LightmapScale);
@@ -203,11 +214,27 @@ impl Lights {
             world.luxel = f32::from(scale);
         }
         let mut lamps = Vec::new();
-        for (entity, dict) in dicts.iter().enumerate() {
+        // `-nolights`: no light entity is read (LIGHT-9.12).
+        let entities = if world.light.has(Switch::NoLights) {
+            0
+        } else {
+            dicts.len()
+        };
+        for (entity, dict) in dicts.iter_mut().enumerate().take(entities) {
             if !dict.get(b"classname").starts_with(LIGHT_PREFIX) {
                 continue;
             }
-            let mut keys = LightKeys::read(dict);
+            if world.light.has(Switch::ArghradCompat) {
+                dict.arghrad_keys();
+            }
+            // `-nolighting`: only the lights a style can switch are read.
+            if world.light.has(Switch::NoLighting)
+                && dict.get(b"style").is_empty()
+                && dict.get(b"switchshadstyle").is_empty()
+            {
+                continue;
+            }
+            let mut keys = LightKeys::read(dict, &mut warnings);
             let mut spot = keys.mangle.is_changed().then(|| Spot {
                 vec: vec_from_mangle(keys.mangle.get()),
                 falloff: 0.0,
@@ -272,7 +299,7 @@ impl Lights {
     ) -> Vec<LightWarning> {
         self.invalid
             .iter()
-            .map(|key| LightWarning::InvalidWorldKey { key: key.clone() })
+            .cloned()
             .chain(
                 unprojected
                     .iter()
@@ -481,6 +508,7 @@ impl Lights {
         let mut suns = Suns {
             all: Vec::new(),
             world_dirt: world.dirt.get(),
+            samples: u32::try_from(world.light.sunsamples.get()).unwrap_or(0),
             random,
         };
         let of = |lamp: &Lamp| SunLight {
@@ -839,7 +867,7 @@ mod tests {
     use super::*;
 
     fn lights(text: &str) -> Lights {
-        Lights::read(text.as_bytes()).unwrap()
+        Lights::read(text.as_bytes(), &LightOptions::default()).unwrap()
     }
 
     const WORLD: &str = "{\n\"classname\" \"worldspawn\"\n}\n";
@@ -847,21 +875,24 @@ mod tests {
     // spec LIGHT-8.5: the first entity must be the worldspawn.
     #[test]
     fn the_first_entity_must_be_the_worldspawn() {
-        let no_world = Lights::read(b"{\n\"classname\" \"light\"\n}\n");
+        let no_world = Lights::read(b"{\n\"classname\" \"light\"\n}\n", &LightOptions::default());
         assert_eq!(no_world.err(), Some(LightError::NoWorldspawn));
-        assert_eq!(Lights::read(b"").err(), Some(LightError::NoWorldspawn));
         assert_eq!(
-            Lights::read(b"}").err(),
+            Lights::read(b"", &LightOptions::default()).err(),
+            Some(LightError::NoWorldspawn)
+        );
+        assert_eq!(
+            Lights::read(b"}", &LightOptions::default()).err(),
             Some(LightError::ExpectedBrace {
                 found: b"}".to_vec()
             })
         );
         assert_eq!(
-            Lights::read(b"{\n\"classname\"").err(),
+            Lights::read(b"{\n\"classname\"", &LightOptions::default()).err(),
             Some(LightError::Unclosed)
         );
         assert_eq!(
-            Lights::read(b"{\n\"classname\" }").err(),
+            Lights::read(b"{\n\"classname\" }", &LightOptions::default()).err(),
             Some(LightError::NoValue)
         );
     }
@@ -893,7 +924,7 @@ mod tests {
             many.push_str("\"\n}\n");
         }
         assert_eq!(
-            Lights::read(many.as_bytes()).err(),
+            Lights::read(many.as_bytes(), &LightOptions::default()).err(),
             Some(LightError::TooManyStyles { max: 64 })
         );
     }

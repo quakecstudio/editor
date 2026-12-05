@@ -25,6 +25,7 @@ use super::dirt::Dirt;
 use super::keys::{Dict, World};
 use super::lights::Lights;
 use super::math::Plane;
+use super::options::LightOptions;
 use super::phong::Smoothing;
 use super::points::{Extents, Patch, Sample};
 use super::rays::{Passed, Rays, Texels as _};
@@ -33,8 +34,8 @@ use super::shade::{Answers, Shader};
 use crate::face::FaceId;
 use crate::tests::{cuboid, light_at, miptex};
 use crate::{
-    Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, Sampling, SidecarFile,
-    SurfaceFlags, Vec3,
+    Dialect, Extras, Jitter, LeafKind, Light, LightError, LightWarning, Lighted, OptionError,
+    Sampling, SidecarFile, SurfaceFlags, Vec3,
 };
 
 /// The textures the rooms are built of.
@@ -153,7 +154,7 @@ struct Parts<'a> {
 }
 
 fn parts<'a>(read: &'a Bsp<'a>, extras: Extras<'a>) -> Parts<'a> {
-    let mut lights = Lights::read(read.entity_lump).unwrap();
+    let mut lights = Lights::read(read.entity_lump, &LightOptions::default()).unwrap();
     let map = Map::new(
         read,
         lights.world.clone(),
@@ -481,7 +482,7 @@ fn the_brightest_four_styles_are_kept() {
     assert!(floor(&dim.bsp).is_empty(), "nothing as bright as 1");
 }
 
-// spec LIGHT-8.7: an LMSHIFT lump's scale for each face is not read yet: a BSP that carries
+// spec LIGHT-8.9: an LMSHIFT lump's scale for each face is not read yet: a BSP that carries
 // one is lit at the world's scale, and the lump is kept.
 #[test]
 fn a_face_scale_lump_is_not_read_yet() {
@@ -564,7 +565,7 @@ fn brush_models_take_their_entitys_keys() {
 
 // spec LIGHT-9.8: a texinfo's flags reach light beside the BSP: its minimum light, and
 // whether it takes any.
-// spec LIGHT-9.4: a world key whose value does not read is warned of.
+// spec LIGHT-9.14: a world key whose value does not read is warned of with its value.
 #[test]
 fn texinfo_flags_set_a_faces_light() {
     let bsp = room("\"_sunlight\" \"bright\"\n", "wall", "", "");
@@ -591,12 +592,13 @@ fn texinfo_flags_set_a_faces_light() {
     assert_eq!(
         raised.warnings,
         [LightWarning::InvalidWorldKey {
-            key: "_sunlight".to_owned()
+            key: "_sunlight".to_owned(),
+            value: "bright".to_owned(),
         }]
     );
     assert_eq!(
         raised.warnings[0].to_string(),
-        "WARNING: worldspawn key _sunlight has invalid value"
+        "WARNING: worldspawn key _sunlight has invalid value of \"bright\""
     );
     let excluded = run(&flags(SurfaceFlags {
         minlight: Some(60.0),
@@ -1603,4 +1605,87 @@ fn bspx_lumps_are_kept_but_an_earlier_lightings() {
     // A BSP with none has none written.
     let plain = lit(&room("\"light\" \"100\"\n", "wall", "", "")).bsp;
     assert!(qs_bsp::Bspx::read(&plain).is_empty());
+}
+
+/// The room `bsp` lit with the command line `line`.
+fn lit_with(bsp: &[u8], line: &str) -> Lighted {
+    let args: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+    let (options, _) = LightOptions::parse(&args).unwrap();
+    Light::default().with_options(options).run(bsp).unwrap()
+}
+
+// spec LIGHT-9.12: -gate is the brightness at or under which a light is not traced; -extra4
+// takes sixteen samples a luxel and writes luxels the size the default does.
+#[test]
+fn gate_and_extra4_reach_the_lightmaps() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let plain = lit(&bsp);
+    assert!(!floor(&plain.bsp).is_empty());
+    let gated = lit_with(&bsp, "-gate 1000 start.bsp");
+    assert!(
+        floor(&gated.bsp).is_empty(),
+        "no light is brighter than the gate"
+    );
+    let sixteen = lit_with(&bsp, "-extra4 start.bsp");
+    assert_eq!(floor(&sixteen.bsp).len(), floor(&plain.bsp).len());
+    assert_ne!(floor(&sixteen.bsp), floor(&plain.bsp));
+    let id = Light::new(Sampling::Extra4)
+        .with_dialect(Dialect::Id)
+        .run(&bsp);
+    assert_eq!(id.err(), Some(LightError::IdExtra4));
+    assert_eq!(
+        LightError::IdExtra4.to_string(),
+        "id's light has no -extra4"
+    );
+}
+
+// spec LIGHT-10.12: -nolights reads no light; -nolighting only those a style can switch.
+#[test]
+fn nolights_and_nolighting_leave_lights_out() {
+    let plain = room("", "wall", "", &light_at("128 128 64", ""));
+    assert!(floor(&lit_with(&plain, "-nolights start.bsp").bsp).is_empty());
+    assert!(floor(&lit_with(&plain, "-nolighting start.bsp").bsp).is_empty());
+    let named = room(
+        "",
+        "wall",
+        "",
+        &light_at("128 128 64", "\"targetname\" \"lamp\"\n"),
+    );
+    let switched = lit_with(&named, "-nolighting start.bsp");
+    let read = Bsp::read(&switched.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(read.faces[face_facing(&read, UP)].styles[0], 32);
+}
+
+// spec LIGHT-9.12: -lightmap_scale is written into the worldspawn as _lightmap_scale, which
+// the lightmaps follow (LIGHT-12.9).
+#[test]
+fn lightmap_scale_is_forced_into_the_worldspawn() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let forced = lit_with(&bsp, "-lightmap_scale 8 start.bsp");
+    let read = Bsp::read(&forced.bsp, BspLoader::FitzQuake).unwrap();
+    let text = String::from_utf8_lossy(read.entity_lump);
+    assert!(text.contains("\"_lightmap_scale\" \"8\""), "{text}");
+    let plain = lit(&bsp);
+    let lighting = |bytes: &[u8]| {
+        Bsp::read(bytes, BspLoader::FitzQuake)
+            .unwrap()
+            .lighting
+            .len()
+    };
+    assert!(
+        lighting(&forced.bsp) > lighting(&plain.bsp) * 3,
+        "a luxel of 8 texels is a quarter of one of 16"
+    );
+}
+
+// spec LIGHT-9.12: a debug mode in the worldspawn after one on the command line stops light.
+#[test]
+fn a_second_debug_mode_from_the_map_stops_light() {
+    let bsp = room("\"_dirtdebug\" \"1\"\n", "wall", "", "");
+    let args = ["-phongdebug".to_owned(), "start.bsp".to_owned()];
+    let (options, _) = LightOptions::parse(&args).unwrap();
+    assert_eq!(
+        Light::default().with_options(options).run(&bsp).err(),
+        Some(LightError::Option(OptionError::TwoDebugModes))
+    );
 }

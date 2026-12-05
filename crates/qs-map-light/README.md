@@ -15,9 +15,12 @@ the BSP.
     with its penumbra, the sky dome, surface lights, minimum light, phong shading, dirt and
     bounce, the formulas of `delay`, and shadows from brush models, fences and glass. The
     `extended` module, ported from ericw-tools' `light/` at the commit `docs/porting.md` pins
-    (ADR-0025). What it does not port is LIGHT-8.7.
-- **Modes:** fast (one sample per luxel) and extra (`-extra`, four samples per luxel
-  averaged), faces lit on every thread the machine has and written in face order, so the
+    (ADR-0025). What it does not port yet is LIGHT-8.9.
+- **Command line:** `LightOptions::parse` reads ericw-tools' `light` options, which share one
+  settings table with the worldspawn's keys; `Light::with_options` lights with them, the
+  command line outweighing the map (LIGHT-9.12). The extended module's `options` holds them.
+- **Modes:** fast (one sample per luxel), extra (`-extra`, four samples per luxel averaged)
+  and, in the extended dialect, `-extra4` (sixteen), faces lit on every thread the machine has and written in face order, so the
   result is the one a single thread gives (LIGHT-1.5).
 - **Beside the BSP:** `Light::run_with` takes what ericw-tools' qbsp writes for its `light`,
   `<map>.texinfo.json` and `<map>.content.json`, read by `Sidecars` (LIGHT-9.8, LIGHT-9.9),

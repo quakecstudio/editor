@@ -31,8 +31,6 @@ const BLOCK: usize = 2;
 const BLOCKED_FROM: usize = 4;
 /// `LF_SCALE`: the distance an inverse light's brightness is given at (LIGHT-10.3).
 const LF_SCALE: f32 = 128.0;
-/// `gate`: a contribution at most this bright is not traced (LIGHT-10.9).
-const GATE: f32 = 0.001;
 /// How near a light a sample may be: nearer, it is taken as this far, straight below
 /// (LIGHT-10.9).
 const NEAREST: f32 = 0.1;
@@ -302,6 +300,11 @@ pub(crate) struct Shader<'a> {
 }
 
 impl Shader<'_> {
+    /// `-gate`: a light at most this bright at a sample is not traced (LIGHT-9.12).
+    fn gate(&self) -> f32 {
+        self.world().light.gate.get()
+    }
+
     fn world(&self) -> &World {
         &self.map.world
     }
@@ -362,7 +365,7 @@ impl Shader<'_> {
             return true;
         }
         let dist = distance(lamp.origin(), patch.extents.origin) - patch.extents.radius;
-        dist >= 0.0 && lamp.value_at(self.world(), dist).abs() <= GATE
+        dist >= 0.0 && lamp.value_at(self.world(), dist).abs() <= self.gate()
     }
 
     fn asker(&self, patch: &Patch, shadow_mask: i32) -> Asker {
@@ -423,7 +426,7 @@ impl Shader<'_> {
                 Some(patch),
             );
             let colour = scale(given.colour, dirt);
-            if brightness(colour).abs() <= GATE {
+            if brightness(colour).abs() <= self.gate() {
                 continue;
             }
             let Some(passed) = self.rays.occluded_after(
@@ -502,7 +505,7 @@ impl Shader<'_> {
                 value *= self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
             }
             let colour = scale(sun.color, value / FULL);
-            (brightness(colour).abs() > GATE).then_some(colour)
+            (brightness(colour).abs() > self.gate()).then_some(colour)
         };
         // What a ray from `point` toward the sun passes on its way to sky; none when it
         // reaches none, or sky of another texture than the sun's (LIGHT-14.8).
@@ -1077,7 +1080,7 @@ impl Shader<'_> {
                     twosided: false,
                 };
                 let given = lamp.contribution(self.map, point, facing);
-                if brightness(given.colour).abs() <= GATE {
+                if brightness(given.colour).abs() <= self.gate() {
                     continue;
                 }
                 if let Some(passed) = self.rays.occluded(
@@ -1100,7 +1103,7 @@ impl Shader<'_> {
                 }
                 let incoming = normalize(sun.vec);
                 let colour = scale(sun.color, sun.light / FULL);
-                if brightness(colour).abs() <= GATE {
+                if brightness(colour).abs() <= self.gate() {
                     continue;
                 }
                 let struck =

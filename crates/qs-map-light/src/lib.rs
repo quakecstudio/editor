@@ -39,6 +39,10 @@ use crate::lump::Colour;
 use crate::trace::Tree;
 
 pub use crate::entities::EntityId;
+pub use crate::extended::options::{
+    DebugMode, EmissiveQuality, FilePriority, LightOptions, LightgridFormat, LitOutput, LuxOutput,
+    OptionError, Switch, VisApprox,
+};
 pub use crate::extended::{CONTENT_EXTENSION, Extras, SidecarFile, Sidecars, TEXINFO_EXTENSION};
 #[cfg(test)]
 pub(crate) use crate::lump::LIGHT_MAX_MAP_LIGHTING;
@@ -61,6 +65,8 @@ pub enum Sampling {
     Fast,
     /// Four, each two by two averaged: `light -extra`.
     Extra,
+    /// Sixteen, four by four: `light -extra4`, in the extended dialect (LIGHT-9.12).
+    Extra4,
 }
 
 /// Which C library's `rand` scatters a sun's penumbra and a light's `_deviance`
@@ -181,6 +187,12 @@ pub enum LightError {
         /// The light's entity.
         entity: EntityId,
     },
+    /// A setting of `light`'s that stops it: a second debug mode, or `-debugneighbours` with
+    /// no `-debugface`, from the command line or the worldspawn (LIGHT-9.12).
+    Option(OptionError),
+    /// `-extra4` asked of the id dialect, whose `light` samples once or four times
+    /// (LIGHT-1.3).
+    IdExtra4,
     /// The BSP cannot be read or is a format `light` does not write.
     Format,
     /// A thread could not be run.
@@ -236,6 +248,8 @@ impl fmt::Display for LightError {
                  range.",
                 entity.index()
             ),
+            Self::Option(error) => error.fmt(f),
+            Self::IdExtra4 => f.write_str("id's light has no -extra4"),
             Self::Format => f.write_str("the BSP cannot be lit"),
             Self::Thread => f.write_str("a light thread could not be run"),
         }
@@ -243,6 +257,15 @@ impl fmt::Display for LightError {
 }
 
 impl std::error::Error for LightError {}
+
+/// Which bound a setting's value passed (LIGHT-9.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// Its least.
+    Minimum,
+    /// Its most.
+    Maximum,
+}
 
 /// What `light` warns of and carries on past.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,11 +279,27 @@ pub enum LightWarning {
     },
     /// `WARNING: Too many light styles on a face` (LIGHT-4.5).
     TooManyStyles,
-    /// `WARNING: worldspawn key <key> has invalid value`, in the extended dialect
-    /// (LIGHT-9.4).
+    /// `WARNING: '<name>': <value> is less than minimum value <bound>.`, or `greater than
+    /// maximum`: a setting held to its bounds, in the extended dialect (LIGHT-9.13).
+    OutOfRange {
+        /// The setting's first name.
+        name: String,
+        /// The value given.
+        value: String,
+        /// Which bound it passed.
+        limit: Limit,
+        /// The bound, the value it is given.
+        bound: String,
+    },
+    /// `WARNING: -gate value greater than 1 may cause artifacts` (LIGHT-9.12).
+    GateAboveOne,
+    /// `WARNING: worldspawn key <key> has invalid value of "<value>"`, in the extended dialect
+    /// (LIGHT-9.14).
     InvalidWorldKey {
         /// The key.
         key: String,
+        /// Its value.
+        value: String,
     },
     /// `WARNING: light has "_project_texture" "<name>", but this texture was not found`, in
     /// the extended dialect (LIGHT-10.11).
@@ -324,8 +363,11 @@ impl fmt::Display for LightWarning {
                 "WARNING: entity at ({x},{y},{z}) ({classname}) has unmatched target"
             ),
             Self::TooManyStyles => f.write_str("WARNING: Too many light styles on a face"),
-            Self::InvalidWorldKey { key } => {
-                write!(f, "WARNING: worldspawn key {key} has invalid value")
+            Self::InvalidWorldKey { key, value } => {
+                write!(
+                    f,
+                    "WARNING: worldspawn key {key} has invalid value of \"{value}\""
+                )
             }
             Self::ProjectTextureMissing { texture } => write!(
                 f,
@@ -340,6 +382,27 @@ impl fmt::Display for LightWarning {
                 f,
                 "WARNING: {classname} has empty key/value \"{key}\" \"{value}\""
             ),
+            Self::OutOfRange {
+                name,
+                value,
+                limit: Limit::Minimum,
+                bound,
+            } => write!(
+                f,
+                "WARNING: '{name}': {value} is less than minimum value {bound}."
+            ),
+            Self::OutOfRange {
+                name,
+                value,
+                limit: Limit::Maximum,
+                bound,
+            } => write!(
+                f,
+                "WARNING: '{name}': {value} is greater than maximum value {bound}."
+            ),
+            Self::GateAboveOne => {
+                f.write_str("WARNING: -gate value greater than 1 may cause artifacts")
+            }
             Self::LightmapScaleKey => {
                 f.write_str("WARNING: lightmap_scale should be _lightmap_scale")
             }
@@ -387,13 +450,14 @@ pub struct Lighted {
 }
 
 /// The light compiler.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Light {
     sampling: Sampling,
     scale: Scale,
     dialect: Dialect,
     jitter: Jitter,
     finish: Finish,
+    options: LightOptions,
 }
 
 impl Light {
@@ -406,31 +470,39 @@ impl Light {
             dialect: Dialect::default(),
             jitter: Jitter::default(),
             finish: Finish::default(),
+            options: LightOptions::default(),
         }
+    }
+
+    /// The compiler with `light`'s command line, `options`, read into each lighting's
+    /// settings before the worldspawn's keys, in the extended dialect (LIGHT-9.12).
+    #[must_use]
+    pub fn with_options(self, options: LightOptions) -> Self {
+        Self { options, ..self }
     }
 
     /// The compiler doing as much of the extended dialect's lighting as `finish` says
     /// (LIGHT-8.8).
     #[must_use]
-    pub const fn with_finish(self, finish: Finish) -> Self {
+    pub fn with_finish(self, finish: Finish) -> Self {
         Self { finish, ..self }
     }
 
     /// The compiler scattering by `jitter`'s sequence (LIGHT-14.5).
     #[must_use]
-    pub const fn with_jitter(self, jitter: Jitter) -> Self {
+    pub fn with_jitter(self, jitter: Jitter) -> Self {
         Self { jitter, ..self }
     }
 
     /// The compiler with `scale` instead of the defaults.
     #[must_use]
-    pub const fn with_scale(self, scale: Scale) -> Self {
+    pub fn with_scale(self, scale: Scale) -> Self {
         Self { scale, ..self }
     }
 
     /// The compiler in `dialect`: id's fixed tables, or only the format's limits (LIGHT-1.11).
     #[must_use]
-    pub const fn with_dialect(self, dialect: Dialect) -> Self {
+    pub fn with_dialect(self, dialect: Dialect) -> Self {
         Self { dialect, ..self }
     }
 
@@ -459,6 +531,9 @@ impl Light {
         }
         if self.dialect == Dialect::Extended {
             return self.run_extended(bsp, &read, extras);
+        }
+        if self.sampling == Sampling::Extra4 {
+            return Err(LightError::IdExtra4);
         }
         let mut warnings = Vec::new();
         let entities = Entities::read(read.entity_lump, self.dialect, &mut warnings)?;
