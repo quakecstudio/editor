@@ -17,7 +17,7 @@ use qs_client::{
 };
 use qs_map::{Brush, Item, MapFile, Surface, TexDef};
 use qs_sim::quakeworld_client::Collision;
-use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, QcValue, UserCmd, World};
+use qs_sim::{ClientId, Files, LoadOptions, MemoryFiles, NetAdr, QcValue, UserCmd, World};
 
 use super::server::{
     TIC, checked_models, compiled, quake_world, read, settled, source, two_players,
@@ -70,7 +70,7 @@ fn frame(
 
 /// A local client connected to `world` over its own netchan.
 fn connected(world: &mut World, progs: &qc_progs::Progs<'_>, checksum: u32) -> (ClientId, Client) {
-    let client = Client::quake_world(MissionPacks::Standard, checksum);
+    let client = Client::quake_world(MissionPacks::Standard, checksum, NetAdr::local_client(0).1);
     let id = world.connect(progs).unwrap().unwrap();
     world.drive_from_outside(id);
     (id, client)

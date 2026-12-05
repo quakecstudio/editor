@@ -1777,3 +1777,80 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/p
   before it opens the file, `fopen (name, "w")`, and "`failed.`" when it cannot. While it is
   open, every `Con_Printf` not redirected is written to it too, "`if (sv_logfile) fprintf
   (sv_logfile, "%s", msg);`".
+
+## QW-21 Out-of-band packets
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/sv_main.c`
+(`SV_ReadPackets`, `SV_ConnectionlessPacket`, `SVC_Ping`, `SVC_Status`, `SVC_Log`,
+`SVC_GetChallenge`, `SVC_DirectConnect`, `Rcon_Validate`, `SVC_RemoteCommand`),
+`QW/server/sv_send.c` (`SV_FlushRedirect`, `SV_BeginRedirect`, `SV_EndRedirect`),
+`QW/client/net_chan.c` (`Netchan_OutOfBand`, `Netchan_OutOfBandPrint`), `QW/client/net_udp.c`
+(`NET_CompareBaseAdr`, `NET_AdrToString`), `QW/client/common.c` (`MSG_ReadStringLine`),
+`QW/client/protocol.h` and `QW/client/cl_main.c` (`CL_ConnectionlessPacket`,
+`CL_SendConnectPacket`).
+
+- **QW-21.1** An address is `netadr_t`'s IPv4 address and port, written
+  "`%i.%i.%i.%i:%i`" by `NET_AdrToString`; `NET_CompareBaseAdr` compares the IP alone. The
+  server is at `127.0.0.1:27500`, `PORT_SERVER`. Not id's: the world's own clients and the
+  preview host's are at `127.0.0.1` with port `27001` plus their slot and qport `1000` plus
+  their slot, as the oracle's clients are; id's client takes a random `qport`, `port =
+  ((int)(timeGetTime()*1000) * time(NULL)) & 0xffff;`.
+- **QW-21.2** A packet whose first long is `-1` is out of band: `Netchan_OutOfBand` writes the
+  header and the data, and `Netchan_OutOfBandPrint` its text without a 0. `SV_ReadPackets`
+  reads each after the physics, in the order they came, before the world's own clients'
+  packets in slot order; a packet that is not out of band from no client the server knows is
+  passed over. `SV_ConnectionlessPacket` reads the first line, `MSG_ReadStringLine`, up to a 0,
+  a new line, the end or 2047 bytes, and tokenizes it: "`ping`", or `A2A_PING` alone or before
+  a new line, is answered `A2A_ACK` alone with no header, `NET_SendPacket (1, &data,
+  net_from);`; `A2A_ACK` prints "`A2A_ACK from %s\n`"; `status`, `log`, `connect`,
+  `getchallenge` and `rcon` are QW-21.4 to QW-21.9; anything else prints "`bad connectionless
+  packet from %s:\n%s\n`" with the line.
+- **QW-21.3** `SV_BeginRedirect (RD_PACKET)` gathers what `Con_Printf` prints in `outputbuf`,
+  sent first when the two would pass `sizeof(outputbuf) - 1`, 7999 bytes; `SV_FlushRedirect`
+  sends the header, `A2C_PRINT` and `outputbuf` with its 0, `NET_SendPacket (strlen(send)+1,
+  send, net_from);`, so `SV_EndRedirect` sends an empty print when nothing was printed. The
+  host's console prints of an `rcon`'s command are gathered too.
+- **QW-21.4** `SVC_Status` prints, redirected to the asker, "`%s\n`" of the serverinfo, then
+  for each slot connected or spawned that is not a spectator "`%i %i %i %i \"%s\" \"%s\" %i
+  %i\n`": its `userid`, `old_frags`, "`(int)(realtime - cl->connection_started)/60`",
+  `SV_CalcPing`, name, userinfo `skin`, and `topcolor` and `bottomcolor` each `atoi` held to 0
+  to 13.
+- **QW-21.5** `getchallenge` looks through `svs.challenges`, `MAX_CHALLENGES` 1024 of them zeroed
+  with `svs`, for the first with the asker's IP; with none, the oldest, the first whose `time`
+  is least below `0x7fffffff`, becomes the asker's with "`(rand() << 16) ^ rand()`" and
+  `time = realtime`, an `int`. The challenge is sent back as "`%c%i`", `S2C_CHALLENGE` and its
+  number.
+- **QW-21.6** `SVC_DirectConnect` refuses a protocol other than 28 with "`%c\nServer is version
+  %4.2f.\n`", 2.40, sent back and "`* rejected connect from version %i\n`" printed; reads the
+  qport, the challenge and the userinfo; and refuses the challenge when the first challenge of
+  the IP is another, "`Bad challenge.`", or there is none, "`No challenge for address.`". A
+  wrong password prints "`%s:password failed\n`" and sends back "`server requires a
+  password`", a wrong spectator password "`%s:spectator password failed\n`" and "`requires a
+  spectator password`" (QW-9.5). After `userid++`, a slot not free whose client has the IP and
+  "`cl->netchan.qport == qport || adr.port == cl->netchan.remote_address.port`" is, while
+  connected, a "`%s:dup connect\n`" with `userid--`; else "`%s:reconnect\n`" and
+  `SV_DropClient`. A server at its limit prints "`%s:full connect\n`" and sends back "`server
+  is full`"; with no free slot it prints "`WARNING: miscounted available clients\n`".
+  Otherwise the first free slot is the client's: `S2C_CONNECTION` is sent back, its link set up
+  with the address and qport, and "`Spectator %s connected\n`" printed, or with `Con_DPrintf`
+  "`Client %s connected\n`".
+- **QW-21.7** `log [seq]`, `seq` -1 without one, is answered `A2A_NACK` alone "`if (seq ==
+  svs.logsequence-1 || !sv_fraglogfile)`"; otherwise "`sending log %i to %s\n`" is printed with
+  `Con_DPrintf` and "`stdlog %i\n`" of `svs.logsequence-1` with the text of that buffer read
+  as a C string, `strcat`, and its 0 is sent with no header. A buffer 0 whose last byte an
+  overflow of buffer 1 wrote (QW-20.2) runs on into buffer 1's text, past `data[MAX_DATAGRAM
+  + 64]`, which is undefined; the simulation sends it all.
+- **QW-21.8** The world's own client of a slot, the oracle's in a route and the host's local
+  players and bots, sends its steps out of band from its address (QW-21.1): `getchallenge`,
+  keeping the `S2C_CHALLENGE` number it reads as `cls.challenge`, then `CL_SendConnectPacket`'s
+  "`connect %i %i %i \"%s\"\n`" of the protocol, its qport, the challenge and its userinfo;
+  told to connect with no challenge read, it asks for one first. On `S2C_CONNECTION` it writes
+  `new` on its link. Not id's: it is put in its own slot when that is free, as the host's
+  players and bots come back to theirs on the next level (NET-7.13, BOT-9.1), where id's
+  QuakeWorld keeps its clients connected over a level change.
+- **QW-21.9** `rcon <password> <command...>` prints "`Rcon from %s:\n%s\n`" with the packet's
+  text after the header, `net_message.data+4`, when `rcon_password` is set and the first word
+  is it, `Rcon_Validate`, else "`Bad rcon from %s:\n%s\n`"; then, redirected to the asker, a
+  bad one prints "`Bad rcon_password.\n`" and a good one runs the words from the third, each
+  followed by a space, `strcat (remaining, " ");`, at most 1023 bytes, on the server's console,
+  `Cmd_ExecuteString (remaining);`.

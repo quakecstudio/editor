@@ -1051,7 +1051,7 @@ impl Client {
     #[must_use]
     pub fn for_same_server(&self) -> Self {
         match self.quake_world.as_deref() {
-            Some(qw) => Self::quake_world(self.game, qw.map_check()),
+            Some(qw) => Self::quake_world(self.game, qw.map_check(), qw.qport()),
             None => Self::new(self.game),
         }
     }

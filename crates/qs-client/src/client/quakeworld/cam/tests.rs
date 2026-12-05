@@ -14,7 +14,7 @@ use qs_bsp::{
 };
 use qs_sim::collision::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER, Collision};
 use qs_sim::protocol::quakeworld::{CLC_STRINGCMD, CLC_TMOVE, MAX_CLIENTS};
-use qs_sim::quakeworld_client::{LOCAL_QPORT, MoveCmd, Netchan, Side};
+use qs_sim::quakeworld_client::{MoveCmd, Netchan, Side};
 
 use super::{BUTTON_ATTACK, BUTTON_JUMP, CamMode, Lock, Moves};
 use crate::client::quakeworld::send::ViewCmd;
@@ -102,7 +102,7 @@ fn room() -> Collision {
 /// frags; the followed player, slot 1's state, at [`PLAYER`], and the spectator at
 /// [`SPECTATOR`], in the room.
 fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
-    let mut qw = QuakeWorld::new(0);
+    let mut qw = QuakeWorld::new(0, 0);
     qw.stage = Stage::Active;
     qw.role = Role::Spectator;
     qw.collision = Some(room());
@@ -124,7 +124,7 @@ fn spectating(players: &[(usize, i32)]) -> (QuakeWorld, Vec<Score>) {
 /// call sees only what is written after this one.
 fn reliable(qw: &mut QuakeWorld) -> Vec<u8> {
     let packet = qw.netchan.transmit(&[], 0.0).unwrap();
-    qw.netchan = Netchan::setup(Side::Client { qport: LOCAL_QPORT });
+    qw.netchan = Netchan::setup(Side::Client { qport: 0 });
     packet[HEADER..].to_vec()
 }
 

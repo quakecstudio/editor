@@ -32,6 +32,8 @@ use crate::view::Body;
 
 /// The map's `checksum2` the tests' clients play.
 const MAP_CHECK: u32 = 0xdead_beef;
+/// The client's `cls.qport`, the first local client's (QW-21.1).
+const QPORT: u16 = 1000;
 /// The serverdata's level count.
 const SERVERCOUNT: i32 = 7;
 
@@ -217,7 +219,7 @@ fn read(client: &mut Client, frametime: f32, msg: Msg) -> Result<Vec<Event>, Par
 /// A client given the serverdata for slot 0 and both lists, player.mdl and spike.mdl the
 /// server's first two models.
 fn signed_on() -> Client {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     read(&mut client, 0.0, serverdata(0)).unwrap();
     read(
         &mut client,
@@ -256,7 +258,7 @@ fn qw(client: &Client) -> &QuakeWorld {
 // 28 ends the connection
 #[test]
 fn the_serverdata_starts_the_signon() {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     assert_eq!(qw(&client).stage(), Stage::Connected);
     let events = read(&mut client, 0.0, serverdata(128 | 3)).unwrap();
     let qw = qw(&client);
@@ -286,7 +288,7 @@ fn the_serverdata_starts_the_signon() {
 // and asks for the signon buffers with the map's checksum
 #[test]
 fn the_lists_come_in_parts_and_end_in_prespawn() {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     read(&mut client, 0.0, serverdata(0)).unwrap();
     let events = read(&mut client, 0.0, list(SVC_SOUNDLIST, 0, &["a.wav"], 1)).unwrap();
     assert_eq!(commands(&events), ["soundlist 7 1"]);
@@ -865,7 +867,7 @@ fn moved(client: &mut Client, frametime: f32, cmd: qs_sim::UserCmd) {
 // cut to what the server reads
 #[test]
 fn the_first_two_moves_of_a_level_carry_no_time() {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     let cmd = qs_sim::UserCmd {
         forward: 201.0,
         buttons: 1,
@@ -996,7 +998,7 @@ fn no_prediction_puts_the_view_where_the_server_last_had_it() {
 // within 30 and 72, or `cl_maxfps`'s; its length at most 0.2 seconds
 #[test]
 fn a_frame_runs_at_the_rate() {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     let rate = super::QuakeWorldSettings::default();
     // 2500/80 is 31.25 frames a second, 0.032 seconds each.
     assert_eq!(client.quakeworld_frame_due(0.02, rate), None);
@@ -1299,7 +1301,7 @@ fn printed(events: &[Event]) -> Vec<String> {
 // spec QW-18.4: no remote screenshot while one uploads or before `ca_onserver`
 #[test]
 fn an_upload_goes_a_chunk_at_a_time() {
-    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK);
+    let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     assert!(!client.remote_screenshot_wanted(), "not on the server");
     assert!(client.start_upload(vec![1; 10]).is_empty());
     assert_eq!(qw(&client).upload, None);

@@ -18,7 +18,7 @@ use qc_vm::convert::double_to_float;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::connection::Msg;
+use crate::clients::connection::{Msg, NetAdr};
 use crate::clients::{
     ClientId, ClientSlot, Driver, Link, NO_PING, NUM_SPAWN_PARMS, Phase, Role, SlotKind,
 };
@@ -38,6 +38,7 @@ const PRESPAWN_CHECK_ARG: usize = 3;
 /// `ClientReliableWrite_Begin (host_client, svc_stufftext, 8);` for `stopul`.
 const STOPUL_BYTES: usize = 8;
 
+mod connectionless;
 mod files;
 mod log;
 pub(crate) mod move_message;
@@ -48,6 +49,7 @@ mod snap;
 mod tests;
 mod ucmds;
 
+pub(crate) use self::connectionless::Challenges;
 pub use self::files::{Files, MemoryFiles, ServerFiles};
 pub(crate) use self::log::ServerLog;
 mod userinfo;
@@ -88,7 +90,9 @@ impl World {
                 .physics_quakeworld()
                 .map_err(WorldError::Frame)?;
         }
-        // SV_ReadPackets: each client's packet, as the clients send in slot order.
+        // SV_ReadPackets: the packets sent from outside the world's links, then each client's
+        // packet, as the clients send in slot order (QW-21.2).
+        self.read_connectionless(progs)?;
         for id in self.maxplayers().ids() {
             self.read_packet_quakeworld(progs, id, frametime)?;
         }
@@ -315,40 +319,24 @@ impl World {
         Ok(true)
     }
 
-    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9), and `new`
-    /// written once it is; false when the server refused it.
+    /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.8): the
+    /// world's own client at the slot's address asks for a challenge and sends its `connect`
+    /// with it, and writes `new` once connected; false when the server refused it.
     fn connect_with_userinfo(
         &mut self,
         progs: &Progs<'_>,
         id: ClientId,
         userinfo: &[u8],
     ) -> Result<bool, WorldError> {
-        self.get_challenge();
-        self.connect_quakeworld(progs, id, userinfo)?;
+        let local = self.local_address(id);
+        let connected = self.modelled_connect(progs, local, id, userinfo)?;
         self.sync_ping(id);
-        let connected = self
-            .builtins
-            .messages
-            .clients
-            .get(id)
-            .is_some_and(ClientSlot::is_in_use);
-        if connected {
-            self.client_command(id, "new");
-        }
-        Ok(connected)
+        Ok(connected == Some(id))
     }
 
-    /// `SVC_GetChallenge` (QW-8.6): a challenge for the client's address, `(rand() << 16) ^
-    /// rand()`, made the first time; every client of the oracle has the same address, so only
-    /// the first `getchallenge` a server reads draws the two random numbers.
-    fn get_challenge(&mut self) {
-        if self.builtins.quakeworld.challenge_issued {
-            return;
-        }
-        let rng = &mut self.builtins.mock.engine_mut().rng;
-        let _high = rng.next_rand();
-        let _low = rng.next_rand();
-        self.builtins.quakeworld.challenge_issued = true;
+    /// The address and qport of the world's own client of slot `id` (QW-21.1).
+    fn local_address(&self, id: ClientId) -> (NetAdr, u16) {
+        NetAdr::local_client(u16::try_from(id.slot()).unwrap_or(u16::MAX))
     }
 
     /// Client `id`'s link with the server, for a slot in use.
@@ -402,14 +390,18 @@ impl World {
         }
         let commands = core::mem::take(&mut slot.commands);
         if slot.link_mut().is_none() {
+            // QW-21.8: the world's own client before it connects, as the oracle's sends its
+            // out-of-band steps.
+            let local = self.local_address(id);
             for text in commands {
                 let words = tokenize(&text);
                 match words.argv.first().map_or(&b""[..], Vec::as_slice) {
-                    b"getchallenge" => self.get_challenge(),
+                    b"getchallenge" => self.modelled_get_challenge(progs, local.0, id)?,
                     b"connect" => {
                         let sent = words.argv.get(1).cloned().unwrap_or_default();
-                        self.connect_quakeworld(progs, id, &sent)?;
-                        self.sync_ping(id);
+                        if let Some(at) = self.modelled_connect(progs, local, id, &sent)? {
+                            self.sync_ping(at);
+                        }
                     }
                     _ => {}
                 }

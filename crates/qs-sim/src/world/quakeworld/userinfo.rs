@@ -20,7 +20,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::World;
 use crate::ZERO;
 use crate::builtins::SimCall;
-use crate::clients::connection::Msg;
+use crate::clients::connection::{Msg, NetAdr, Phase};
 use crate::clients::{
     ClientId, ClientSlot, Connection, NUM_SPAWN_PARMS, QuakeWorldClient, Role, SlotKind,
 };
@@ -120,31 +120,63 @@ impl World {
         self.builtins.mock.engine().cvars.value(name).unwrap_or(0.0)
     }
 
-    /// `SVC_DirectConnect` (QW-9.5, QW-8.1): the userinfo `sent` read, a spectator's or a
-    /// player's password checked, the server's limits applied, the userinfo copied to slot
-    /// `id`, its name taken from it, and `SetNewParms` run for its parms.
+    /// `SVC_DirectConnect` past the challenge (QW-9.5, QW-8.1, QW-21.6): the userinfo `sent`
+    /// read, a spectator's or a player's password checked, a client already at `from` with
+    /// `qport` or its port refused while connected and else dropped, the server's limits
+    /// applied, and the client set up in the first free slot with its link to `from`, its
+    /// userinfo, its name taken from it, and `SetNewParms` run for its parms; the host's own
+    /// client in the slot it `wants`, when free (QW-21.8). The slot, or `None` with the refusal
+    /// printed and sent back.
     pub(super) fn connect_quakeworld(
         &mut self,
         progs: &Progs<'_>,
-        id: ClientId,
+        (from, qport): (NetAdr, u16),
         sent: &[u8],
-    ) -> Result<(), WorldError> {
+        wants: Option<ClientId>,
+    ) -> Result<Option<ClientId>, WorldError> {
         let sent = sent.get(..CONNECT_USERINFO).unwrap_or(sent);
         self.info_op(|info, _| {
             info.replace(InfoTable::Connecting, InfoString::of(sent, MAX_INFO_STRING));
         });
-        let Some(role) = self.check_passwords() else {
-            return Ok(());
+        let Some(role) = self.check_passwords(progs, from)? else {
+            return Ok(None);
         };
         // "so every client gets a unique id"
         let userid = self.builtins.quakeworld.userid.wrapping_add(1);
         self.builtins.quakeworld.userid = userid;
+        // "if there is allready a slot for this ip, drop it"
+        if let Some((id, connected)) = self.linked_slot(from, qport) {
+            if connected {
+                self.con_printf(progs, format!("{from}:dup connect\n").as_bytes())?;
+                self.builtins.quakeworld.userid = userid.wrapping_sub(1);
+                return Ok(None);
+            }
+            self.con_printf(progs, format!("{from}:reconnect\n").as_bytes())?;
+            self.drop_quakeworld(progs, id)?;
+        }
         self.clamp_client_limits(progs)?;
         if self.server_full(role) {
-            // "server is full"
-            return Ok(());
+            self.con_printf(progs, format!("{from}:full connect\n").as_bytes())?;
+            self.print_back(from, b"\nserver is full\n\n");
+            return Ok(None);
         }
-        let slot = id.slot();
+        let is_free = |id: &ClientId| {
+            self.builtins
+                .messages
+                .clients
+                .get(*id)
+                .and_then(ClientSlot::quake_world)
+                .is_some_and(|state| !state.connection.is_in_use())
+        };
+        let free = match wants {
+            Some(id) => Some(id).filter(is_free),
+            None => self.maxplayers().ids().find(is_free),
+        };
+        let Some(id) = free else {
+            self.con_printf(progs, b"WARNING: miscounted available clients\n")?;
+            return Ok(None);
+        };
+        self.accept(from);
         self.info_op(|info, high| {
             let connecting = info.table(InfoTable::Connecting).as_bytes();
             let copied: Vec<u8> = match high {
@@ -166,17 +198,17 @@ impl World {
             );
         });
         let engine = self.builtins.mock.engine_mut();
-        if let Some(active) = engine.clients_active.get_mut(slot) {
+        if let Some(active) = engine.clients_active.get_mut(id.slot()) {
             *active = true;
         }
         // `memset (newcl, 0, sizeof(client_t));`: a mark left on the slot is gone (QW-3.9).
-        engine.drops.remove(&slot);
+        engine.drops.remove(&id.slot());
         if let Some(client) = self.builtins.messages.clients.get_mut(id) {
             client.kind = SlotKind::Local;
             client.name.clear();
             if let Some(state) = client.quake_world_mut() {
                 *state = QuakeWorldClient {
-                    connection: Connection::connect(),
+                    connection: Connection::connect(from, qport),
                     role,
                     userid,
                     ..QuakeWorldClient::default()
@@ -194,14 +226,36 @@ impl World {
         if let Some(client) = call.sim.messages.clients.get_mut(id) {
             client.spawn_parms = parms;
         }
-        Ok(())
+        Ok(Some(id))
     }
 
-    /// `SVC_DirectConnect`'s password checks on the connecting userinfo: a `spectator` key not
-    /// `0` makes a spectator, whose key must match `spectator_password` unless it is empty or
-    /// `none`, and is replaced by `*spectator`; any other must match `password` the same way,
-    /// and its `password` key is removed. `None` when the password is wrong.
-    fn check_passwords(&mut self) -> Option<Role> {
+    /// The slot in use whose client is at `from`'s IP with `qport` or `from`'s port, and
+    /// whether it is connected, `cl->state == cs_connected`, as `SVC_DirectConnect` looks for
+    /// one (QW-21.6).
+    fn linked_slot(&self, from: NetAdr, qport: u16) -> Option<(ClientId, bool)> {
+        self.builtins
+            .messages
+            .clients
+            .iter()
+            .find_map(|(id, slot)| {
+                let state = slot.quake_world()?;
+                let link = state.connection.link()?;
+                let same = from.same_base(link.remote_address)
+                    && (link.qport == qport || link.remote_address.port() == from.port());
+                same.then(|| (id, state.connection.phase() == Some(Phase::Connected)))
+            })
+    }
+
+    /// `SVC_DirectConnect`'s password checks on the connecting userinfo (QW-9.5): a `spectator`
+    /// key not `0` makes a spectator, whose key must match `spectator_password` unless it is
+    /// empty or `none`, and is replaced by `*spectator`; any other must match `password` the
+    /// same way, and its `password` key is removed. `None` when the password is wrong, printed
+    /// and sent back to `from`.
+    fn check_passwords(
+        &mut self,
+        progs: &Progs<'_>,
+        from: NetAdr,
+    ) -> Result<Option<Role>, WorldError> {
         let spectator = self
             .info_op(|info, _| info.value_for_key(InfoTable::Connecting, b"spectator"))
             .text()
@@ -212,15 +266,17 @@ impl World {
                 .unwrap_or_default()
                 .to_owned();
             if asks(&password, Case::Ignored) && password.as_bytes() != spectator {
-                // "requires a spectator password"
-                return None;
+                let text = format!("{from}:spectator password failed\n");
+                self.con_printf(progs, text.as_bytes())?;
+                self.print_back(from, b"\nrequires a spectator password\n\n");
+                return Ok(None);
             }
             self.info_op(|info, high| {
                 info.remove_key(InfoTable::Connecting, b"spectator");
                 let _refused =
                     info.set_value_for_star_key(InfoTable::Connecting, b"*spectator", b"1", high);
             });
-            return Some(Role::Spectator);
+            return Ok(Some(Role::Spectator));
         }
         let given = self
             .info_op(|info, _| info.value_for_key(InfoTable::Connecting, b"password"))
@@ -228,11 +284,12 @@ impl World {
             .to_vec();
         let password = self.setting_text("password").unwrap_or_default().to_owned();
         if asks(&password, Case::Ignored) && password.as_bytes() != given {
-            // "server requires a password"
-            return None;
+            self.con_printf(progs, format!("{from}:password failed\n").as_bytes())?;
+            self.print_back(from, b"\nserver requires a password\n\n");
+            return Ok(None);
         }
         self.info_op(|info, _| info.remove_key(InfoTable::Connecting, b"password"));
-        Some(Role::Player)
+        Ok(Some(Role::Player))
     }
 
     /// `SVC_DirectConnect`'s limits: `maxclients` and `maxspectators` cut to `MAX_CLIENTS`, and

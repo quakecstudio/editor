@@ -39,7 +39,7 @@ use qs_sim::protocol::quakeworld::{
     UPDATE_MASK,
 };
 use qs_sim::quakeworld_client::{
-    Collision, LOCAL_QPORT, MoveCmd, MoveVars, Netchan, PhysEnt, PmoveGlobals, Side,
+    Collision, MoveCmd, MoveVars, NetAdr, Netchan, PhysEnt, PmoveGlobals, Side,
 };
 use qs_sim::{next_line, tokenize};
 
@@ -425,6 +425,8 @@ pub struct QuakeWorld {
     /// The map's `checksum2`, which `prespawn` sends (QW-13.8): the host loads the map the
     /// client would.
     map_check: u32,
+    /// `cls.qport`, which every packet it sends carries (QW-21.1).
+    qport: u16,
     stage: Stage,
     /// `cl.servercount`.
     servercount: i32,
@@ -505,10 +507,12 @@ pub struct QuakeWorld {
 }
 
 impl QuakeWorld {
-    /// A client that has read nothing, for a map whose `checksum2` is `map_check`.
-    fn new(map_check: u32) -> Self {
+    /// A client that has read nothing, for a map whose `checksum2` is `map_check`, with
+    /// `qport` its `cls.qport` (QW-21.1).
+    fn new(map_check: u32, qport: u16) -> Self {
         Self {
             map_check,
+            qport,
             stage: Stage::Connected,
             servercount: 0,
             playernum: 0,
@@ -516,7 +520,9 @@ impl QuakeWorld {
             sound_names: Vec::new(),
             model_names: Vec::new(),
             baselines: vec![Baseline::default(); QW_MAX_EDICTS],
-            netchan: Netchan::setup(Side::Client { qport: LOCAL_QPORT }),
+            netchan: Netchan::setup(Side::Client {
+                qport: i32::from(qport),
+            }),
             frames: vec![Frame::default(); UPDATE_BACKUP],
             parsecount: 0,
             parsecounttime: 0.0,
@@ -571,7 +577,7 @@ impl QuakeWorld {
             board: self.board.cleared(),
             upload: self.upload.take(),
             cam: self.cam,
-            ..Self::new(self.map_check)
+            ..Self::new(self.map_check, self.qport)
         }
     }
 
@@ -579,6 +585,12 @@ impl QuakeWorld {
     #[must_use]
     pub const fn map_check(&self) -> u32 {
         self.map_check
+    }
+
+    /// `cls.qport` (QW-21.1).
+    #[must_use]
+    pub const fn qport(&self) -> u16 {
+        self.qport
     }
 
     /// The client's state in the signon (QW-14.2).
@@ -729,11 +741,12 @@ fn frame_index(sequence: u32) -> usize {
 
 impl Client {
     /// A QuakeWorld client (QW-14) that has read nothing, playing `game` on a map whose
-    /// `checksum2` is `map_check`: it is connected, and waits for the serverdata.
+    /// `checksum2` is `map_check`, with `qport` its `cls.qport` (QW-21.1): it is connected, and
+    /// waits for the serverdata.
     #[must_use]
-    pub fn quake_world(game: super::MissionPacks, map_check: u32) -> Self {
+    pub fn quake_world(game: super::MissionPacks, map_check: u32, qport: u16) -> Self {
         let mut client = Self::new(game);
-        client.quake_world = Some(Box::new(QuakeWorld::new(map_check)));
+        client.quake_world = Some(Box::new(QuakeWorld::new(map_check, qport)));
         client
     }
 
@@ -995,7 +1008,7 @@ impl Client {
     /// The client's QuakeWorld state, which a client reading QuakeWorld's messages has.
     fn qw_mut(&mut self) -> &mut QuakeWorld {
         self.quake_world
-            .get_or_insert_with(|| Box::new(QuakeWorld::new(0)))
+            .get_or_insert_with(|| Box::new(QuakeWorld::new(0, NetAdr::local_client(0).1)))
     }
 
     /// Player `i`'s details: `if (i >= MAX_CLIENTS) Host_EndGame (...)`.

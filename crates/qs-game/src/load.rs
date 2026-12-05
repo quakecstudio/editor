@@ -758,7 +758,8 @@ impl Args {
         // QuakeWorld client signs on over the frames, sending `prespawn` with the map's
         // `checksum2` (QW-14.2).
         let mut client = if game.world().game() == qc_progs::Game::QuakeWorld {
-            Client::quake_world(played, map_checksum2)
+            // QW-21.1: the first local client's qport, as the world connected it.
+            Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1)
         } else {
             Client::new(played)
         };

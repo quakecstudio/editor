@@ -255,7 +255,7 @@ enum Forward {
 }
 
 /// What a line of the buffer leaves the rest of the buffer to do.
-enum Flow {
+pub(crate) enum Flow {
     /// Go on with the next line.
     Next,
     /// `wait`: the rest waits for the next frame (PHYS-13.2).
@@ -510,6 +510,10 @@ impl World {
     pub(crate) fn print(&mut self, text: impl AsRef<[u8]>) {
         match self.console_kind {
             ConsoleKind::Host => {
+                // QW-21.3: an `rcon`'s prints go back to the address it came from.
+                if self.builtins.quakeworld.print_to_packet(text.as_ref()) {
+                    return;
+                }
                 self.builtins.console_out.extend_from_slice(text.as_ref());
                 // QW-20.5: the server's `Con_Printf` echoed to `qconsole.log` while it is open.
                 let qw = &self.builtins.quakeworld;
@@ -525,7 +529,7 @@ impl World {
 
     /// `Cmd_ExecuteString (text, src_command)` (PHYS-13.1): the first word, ASCII
     /// case-insensitively, a command, else an alias, else a setting, else unknown.
-    fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
+    pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
         let words = tokenize(line);
         let Some(first) = words.argv.first().cloned() else {
             return Flow::Next;

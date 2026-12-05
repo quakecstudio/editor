@@ -6,7 +6,7 @@
 //! client links the same `pmove.c` and `net_chan.c` the server does.
 
 pub use crate::clients::Role;
-pub use crate::clients::connection::{LOCAL_QPORT, Netchan, Side};
+pub use crate::clients::connection::{NetAdr, Netchan, Side};
 pub use crate::collision::{BrushModel, Collision, CollisionError, Trace};
 pub use crate::pmove::{
     Life, MoveCmd, MoveVars, PLAYER_MAXS, PLAYER_MINS, PhysEnt, PlayerMove, PmoveGlobals, Shape,

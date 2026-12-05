@@ -17,7 +17,7 @@ use qc_vm::RunError;
 use super::{Files, World};
 use crate::builtins::{PARM0, PARM1, SimCall};
 use crate::clients::ClientId;
-use crate::protocol::quakeworld::MAX_CLIENTS;
+use crate::protocol::quakeworld::{A2A_NACK, MAX_CLIENTS};
 
 /// `MAX_DATAGRAM`, the size of each of `svs.log_buf`'s two buffers.
 const MAX_DATAGRAM: usize = 1450;
@@ -142,6 +142,25 @@ impl ServerLog {
             *cursize = 0;
         }
         Some(self.logsequence)
+    }
+
+    /// `SVC_Log`'s answer to `log [seq]` (QW-21.7): `A2A_NACK` alone when the client has the
+    /// last full buffer, `seq == svs.logsequence-1`, or no frag log file is open; else
+    /// `"stdlog %i\n"` of that sequence and the buffer's text, read as a C string, with its 0,
+    /// and the sequence sent.
+    pub(crate) fn svc_log(&self, seq: i32) -> (Vec<u8>, Option<i32>) {
+        let last = self.logsequence.wrapping_sub(1);
+        if seq == last || self.fraglogfile.is_none() {
+            return (vec![A2A_NACK], None);
+        }
+        let mut data = format!("stdlog {last}\n").into_bytes();
+        let start = usize::from(last & 1 == 1).saturating_mul(MAX_DATAGRAM);
+        // `strcat`: up to the first 0, which buffer 0 may lack after an overflow of buffer 1
+        // wrote its last byte (QW-20.2), so its text runs on into buffer 1's.
+        let text = self.bufs.get(start..).unwrap_or_default();
+        data.extend(text.iter().take_while(|&&byte| byte != 0));
+        data.push(0);
+        (data, Some(last))
     }
 
     /// `if (sv_logfile) fprintf (sv_logfile, "%s", msg);` (QW-20.5): a console print added to

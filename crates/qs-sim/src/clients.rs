@@ -197,6 +197,9 @@ pub(crate) struct ClientSlot {
     /// The text `stuffcmd` sent a bot the host drives since the last frame, which runs in the
     /// bot's own console as a client runs its `svc_stufftext` (BOT-1.8).
     pub(crate) stuffed: Vec<u8>,
+    /// `cls.challenge` of the world's own client for the slot, from the server's last
+    /// `S2C_CHALLENGE` to it; `None` before one (QW-21.8).
+    pub(crate) challenge: Option<i32>,
 }
 
 /// Whether a client is in a slot, and what the game's server keeps of it there.
@@ -336,6 +339,7 @@ impl Default for ClientSlot {
             num_pings: 0,
             last_time: 0.0,
             stuffed: Vec::new(),
+            challenge: None,
         }
     }
 }

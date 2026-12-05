@@ -2120,7 +2120,7 @@ pub struct ClientMessages {
 }
 
 mod quakeworld;
-pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect};
+pub(crate) use self::quakeworld::{EntityState, PRINT_HIGH, PrecacheList, Redirect, RedirectTo};
 
 #[cfg(test)]
 mod tests;

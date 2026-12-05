@@ -19,6 +19,7 @@ use qc_vm::convert::double_to_float;
 
 use crate::builtins::SimCall;
 use crate::clients::Phase;
+use crate::clients::connection::NetAdr;
 use crate::clients::{ClientId, ClientSlot, Link};
 use crate::fixtures::{MapSpec, bsp};
 use crate::messages::PRINT_HIGH;
@@ -197,15 +198,27 @@ fn only_the_first_challenge_draws() {
     let mut expected = world.builtins.mock.engine().rng;
     let _high = expected.next_rand();
     let _low = expected.next_rand();
-    world.get_challenge();
+    let (a, _) = NetAdr::local_client(0);
+    let (b, _) = NetAdr::local_client(1);
+    world.svc_get_challenge(a);
     assert_eq!(world.builtins.mock.engine().rng, expected);
-    world.get_challenge();
+    world.svc_get_challenge(b);
     assert_eq!(world.builtins.mock.engine().rng, expected);
-    // Through a packet: a client's `getchallenge` before it connects.
+    // Through a packet: a client's `getchallenge` before it connects, answered with the
+    // challenge, which the client keeps.
     let mut world = settled(&progs, 2);
     world.client_command(first(), "getchallenge");
     world.frame(&progs, TIC).unwrap();
-    assert!(world.builtins.quakeworld.challenge_issued);
+    assert!(
+        world
+            .builtins
+            .messages
+            .clients
+            .get(first())
+            .unwrap()
+            .challenge
+            .is_some()
+    );
 }
 
 // spec QW-13.1: a zombie's packets are read but not run, and a spawned client's move is kept

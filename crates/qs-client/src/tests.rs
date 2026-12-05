@@ -2695,7 +2695,7 @@ fn lcd_x_gives_two_views() {
     let mut quake = Client::new(MissionPacks::Standard);
     let _bounded = quake.set_view_settings(lcd_settings);
     assert!(quake.scene().stereo.is_some());
-    let mut quake_world = Client::quake_world(MissionPacks::Standard, 0);
+    let mut quake_world = Client::quake_world(MissionPacks::Standard, 0, 1000);
     let _bounded = quake_world.set_view_settings(lcd_settings);
     assert_eq!(quake_world.scene().stereo, None);
 }
