@@ -179,6 +179,25 @@ impl Offscreen {
             .map_err(|error| OffscreenError::Poll(error.to_string()))
     }
 
+    /// Frees what the device still holds of resources already dropped, without waiting for the
+    /// GPU. A buffer or texture written through the queue is held by that pending write until a
+    /// submission, and a dropped one is freed only when its device is polled after the GPU is
+    /// done with it; a device with no window submits and polls only when a frame is drawn, so a
+    /// map renderer replaced on each level change would otherwise stay in GPU memory. An empty
+    /// submission sends the pending writes; one still on the GPU is freed by a later call.
+    ///
+    /// # Errors
+    ///
+    /// [`OffscreenError::Poll`] when the device is lost.
+    pub fn free_dropped(&self) -> Result<(), OffscreenError> {
+        self.state.queue.submit(core::iter::empty());
+        self.state
+            .device
+            .poll(wgpu::PollType::Poll)
+            .map(drop)
+            .map_err(|error| OffscreenError::Poll(error.to_string()))
+    }
+
     /// The targets for a `width` by `height` frame, the colour texture and the two views: the
     /// last ones when they are that size, else new ones.
     fn targets(
@@ -432,6 +451,35 @@ mod tests {
         offscreen.update_textures(&mut free);
         assert!(free.free.is_empty());
         assert!(format!("{offscreen:?}").contains("Depth32Float"));
+    }
+
+    // A buffer written through the queue and dropped is held by the queue's pending write, and
+    // freed by `free_dropped` with no frame drawn or read back, as a level's map renderer is
+    #[test]
+    fn a_dropped_buffer_is_freed_with_no_frame() {
+        let offscreen = Offscreen::new(wgpu::TextureFormat::Depth32Float).unwrap();
+        let state = offscreen.state();
+        let buffers = || state.device.get_internal_counters().hal.buffers.read();
+        // The device's own setup writes are sent first, so only the test's buffer is counted.
+        offscreen.free_dropped().unwrap();
+        offscreen.finish().unwrap();
+        let before = buffers();
+        let buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 1 << 20,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        state.queue.write_buffer(&buffer, 0, &[1; 256]);
+        drop(buffer);
+        offscreen.finish().unwrap();
+        assert!(
+            buffers() > before,
+            "waiting frees nothing a pending write holds"
+        );
+        offscreen.free_dropped().unwrap();
+        offscreen.finish().unwrap();
+        assert_eq!(buffers(), before);
     }
 
     // P3-05: a BGRA target's pixels are read back in RGBA order; an RGBA target's are as they are

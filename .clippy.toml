@@ -56,6 +56,7 @@ absolute-paths-allowed-crates = [
     "tracing",
     "tracing_subscriber",
     "ureq",
+    "wgpu",
     "winit",
     "winresource",
 ]

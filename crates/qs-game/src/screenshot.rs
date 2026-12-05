@@ -72,6 +72,14 @@ impl Drawer {
             .map_err(|error| Error::Draw(error.to_string()))
     }
 
+    /// Frees the GPU memory of what was dropped since, a level's map renderer among them, not
+    /// waiting for the GPU.
+    pub(crate) fn free_dropped(&self) -> Result<(), Error> {
+        self.offscreen
+            .free_dropped()
+            .map_err(|error| Error::Draw(error.to_string()))
+    }
+
     /// `callback` laid out over a screen of `size` pixels: egui's primitives and the screen.
     fn layout(
         &mut self,
