@@ -12,7 +12,7 @@ use qc_progs::{Game, Progs, ReadOptions};
 use super::super::tests::{TIC, first, quake_world_progs, second, settled, sign_on};
 use super::{Challenge, ChallengeRefusal, Challenges, MAX_CHALLENGES, NO_TIME};
 use crate::World;
-use crate::clients::connection::NetAdr;
+use crate::clients::connection::{Driver, NetAdr};
 use crate::clients::{ClientSlot, Phase};
 use crate::messages::{Redirect, RedirectTo};
 use crate::physics::quakeworld::QuakeWorldServer;
@@ -31,7 +31,14 @@ fn oob(text: &str) -> Vec<u8> {
 fn ask(world: &mut World, progs: &Progs<'_>, from: NetAdr, text: &str) -> Vec<Vec<u8>> {
     world.send_connectionless(from, oob(text));
     world.frame(progs, TIC).unwrap();
-    world.take_connectionless(from)
+    world
+        .take_connectionless(from)
+        .into_iter()
+        .map(|(sender, packet)| {
+            assert_eq!(sender, NetAdr::SERVER);
+            packet
+        })
+        .collect()
 }
 
 /// The lines the world printed on the host's console since the last call.
@@ -101,7 +108,10 @@ fn a_sequenced_packet_from_nowhere_is_passed_over() {
     world.send_connectionless(OUTSIDE, oob("ping"));
     world.send_connectionless(OUTSIDE, oob("k"));
     world.frame(&progs, TIC).unwrap();
-    assert_eq!(world.take_connectionless(OUTSIDE), [vec![b'l'], vec![b'l']]);
+    assert_eq!(
+        world.take_connectionless(OUTSIDE),
+        [(NetAdr::SERVER, vec![b'l']), (NetAdr::SERVER, vec![b'l'])]
+    );
     assert!(printed(&mut world).is_empty());
 }
 
@@ -479,16 +489,16 @@ fn a_packet_redirect_sends_what_fits() {
     assert!(server.out_of_band.is_empty());
     assert!(server.print_to_packet(b"x\0ignored"));
     assert_eq!(server.out_of_band.len(), 1);
-    let (to, packet) = &server.out_of_band[0];
-    assert_eq!(*to, OUTSIDE);
-    assert_eq!(packet.len(), 4 + 1 + 7999 + 1);
+    let sent = &server.out_of_band[0];
+    assert_eq!((sent.from, sent.to), (NetAdr::SERVER, OUTSIDE));
+    assert_eq!(sent.data.len(), 4 + 1 + 7999 + 1);
     server.end_packet_redirect();
-    assert_eq!(server.out_of_band[1], (OUTSIDE, print_packet("x")));
+    assert_eq!(server.out_of_band[1].data, print_packet("x"));
     assert!(server.redirect.is_none());
     assert!(!server.print_to_packet(b"y"));
     server.redirect = Some(Redirect::begin(RedirectTo::Packet(OUTSIDE)));
     server.end_packet_redirect();
-    assert_eq!(server.out_of_band[2], (OUTSIDE, print_packet("")));
+    assert_eq!(server.out_of_band[2].data, print_packet(""));
 }
 
 // spec QW-21.8: the world's own client of slot n connects from `127.0.0.1:27001 + n` with
@@ -514,4 +524,155 @@ fn the_worlds_own_client_connects_through_the_handshake() {
             .take_connectionless(NetAdr::local_client(1).0)
             .is_empty()
     );
+}
+
+/// Sets the server's or the clients' setting `name` to `value`.
+fn set(world: &mut World, name: &str, value: &str) {
+    let _ = world.builtins.mock.engine_mut().cvars.set(name, value);
+}
+
+/// The packets sent to local client `n`'s address since the last call, with their senders.
+fn to_local(world: &mut World, n: u16) -> Vec<(NetAdr, Vec<u8>)> {
+    world.take_connectionless(NetAdr::local_client(n).0)
+}
+
+// spec QW-21.14: `rcon` sends the header, `rcon `, the password, a space and each word and a
+// space, with its 0, to the server while its client is connected, which answers its address
+// spec QW-21.14: an empty password is sent
+#[test]
+fn rcon_goes_to_the_server_from_the_client() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    world.connect(&progs).unwrap();
+    drop(to_local(&mut world, 0));
+    world.console("rcon localinfo k\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert!(
+        printed(&mut world).contains(&"Bad rcon from 127.0.0.1:27001:".to_owned()),
+        "the server read it"
+    );
+    assert_eq!(
+        to_local(&mut world, 0),
+        [(NetAdr::SERVER, print_packet("Bad rcon_password.\n"))]
+    );
+    set(&mut world, "rcon_password", "pw");
+    world.console("rcon localinfo k v\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert!(printed(&mut world).contains(&"rcon pw localinfo k v ".to_owned()));
+    assert_eq!(
+        to_local(&mut world, 0),
+        [(NetAdr::SERVER, print_packet(""))]
+    );
+}
+
+// spec QW-21.14: a client not connected sends `rcon` to `rcon_address`, and with none set says
+// so; a host name it cannot read sends nothing
+#[test]
+fn rcon_without_a_connection_needs_an_address() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    drop(printed(&mut world));
+    world.console("rcon status\n");
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        printed(&mut world),
+        [
+            "You must either be connected,",
+            "or set the 'rcon_address' cvar",
+            "to issue rcon commands"
+        ]
+    );
+    set(&mut world, "rcon_address", "server.example");
+    world.console("rcon status\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert!(printed(&mut world).is_empty());
+    set(&mut world, "rcon_address", "127.0.0.1:27500");
+    world.console("rcon status\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        printed(&mut world),
+        ["Bad rcon from 127.0.0.1:27001:", "rcon  status "]
+    );
+}
+
+// spec QW-21.14: `packet` needs exactly a destination and contents, an address it can read, and
+// sends the contents with each backslash-n a new line and no 0
+#[test]
+fn packet_sends_its_contents_out_of_band() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    drop(printed(&mut world));
+    world.console("packet 127.0.0.1:27500\n");
+    world.console("packet nowhere ping\n");
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        printed(&mut world),
+        ["packet <destination> <contents>", "Bad address"]
+    );
+    world.console("packet 127.0.0.1:27500 \"kk\\nx\"\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        printed(&mut world),
+        ["bad connectionless packet from 127.0.0.1:27001:", "kk"]
+    );
+    world.console("packet 127.0.0.1:27500 ping\n");
+    world.frame(&progs, TIC).unwrap();
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(to_local(&mut world, 0), [(NetAdr::SERVER, vec![b'l'])]);
+}
+
+// spec QW-21.14: a packet to a local client's address reaches it with the sender's address; one
+// to any other address reaches no one
+#[test]
+fn datagrams_reach_the_server_and_local_clients_only() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    let (from, _) = NetAdr::local_client(0);
+    let (to, _) = NetAdr::local_client(1);
+    world.send_datagram(from, to, oob("n"));
+    world.send_datagram(from, OUTSIDE, oob("n"));
+    world.send_datagram(from, NetAdr::local_client(2).0, oob("n"));
+    assert_eq!(to_local(&mut world, 1), [(from, oob("n"))]);
+    assert!(world.builtins.quakeworld.out_of_band.is_empty());
+    world.send_datagram(from, NetAdr::SERVER, oob("ping"));
+    world.read_out_of_band(&progs).unwrap();
+    assert_eq!(to_local(&mut world, 0), [(NetAdr::SERVER, vec![b'l'])]);
+}
+
+// spec QW-21.16: a client that connected with a `connect` packet drives its own link, and the
+// server's `new` is its to send
+#[test]
+fn a_packet_connect_drives_its_own_link() {
+    let (bytes, players) = world(2);
+    let progs = Progs::read_with(&bytes, ReadOptions::of(Game::QuakeWorld)).unwrap();
+    let mut world = settled(&progs, players);
+    let (from, qport) = NetAdr::local_client(0);
+    let number = challenge(&mut world, &progs, from);
+    let connect = format!("connect 28 {qport} {number} \"\\name\\x\"\n");
+    assert_eq!(
+        ask(&mut world, &progs, from, &connect),
+        [oob("j")],
+        "S2C_CONNECTION"
+    );
+    let link = world
+        .builtins
+        .messages
+        .clients
+        .get(first())
+        .unwrap()
+        .quake_world()
+        .unwrap()
+        .connection
+        .link()
+        .unwrap();
+    assert!(matches!(link.driver, Driver::Outside { .. }));
 }

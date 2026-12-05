@@ -59,8 +59,8 @@ use qc_builtins::localization::Localization;
 use qs_bytes::crc::crc_block;
 
 use crate::spawn::{
-    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError, SpawnHost,
-    Token,
+    self, Deathmatch, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser, SpawnError,
+    SpawnHost, Token,
 };
 
 /// `MAP_START_TIME` (EDICT-8.1): the server's clock while the map's entities spawn.
@@ -1860,7 +1860,7 @@ pub fn command_words(text: &[u8]) -> Vec<Vec<Vec<u8>>> {
     commands(text)
         .into_iter()
         .map(|command| {
-            let mut parser = Parser::new(&command);
+            let mut parser = Parser::new(&command, ParseRules::Quake);
             let mut words = Vec::new();
             while let Token::Word(word) = parser.next_token() {
                 words.push(word);

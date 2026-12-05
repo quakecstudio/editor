@@ -445,12 +445,19 @@ impl Viewer {
         // The client reads what the server wrote and advances its clock by the server's
         // frame, as the host does when both run in one process.
         // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
+        // QW-21.12: a QuakeWorld client's clock stands while the game does, so a game the IDE
+        // holds does not time out.
+        let client_seconds = if self.game.stands() {
+            0.0
+        } else {
+            f64::from(seconds)
+        };
         let read = if self.client.quake_world_state().is_some() {
             Loopback::FIRST
                 .exchange(
                     self.game.world_mut(),
                     &mut self.client,
-                    f64::from(seconds),
+                    client_seconds,
                     (&mut self.describer, &mut self.rand),
                 )
                 .map_err(DemoFrameError::Parse)
@@ -491,7 +498,7 @@ impl Viewer {
         for view in &mut self.seats {
             view.read(
                 &mut self.game,
-                (frametime_f32(frametime), f64::from(seconds)),
+                (frametime_f32(frametime), client_seconds),
                 (&mut self.describer, &mut self.rand),
                 realtime,
             );

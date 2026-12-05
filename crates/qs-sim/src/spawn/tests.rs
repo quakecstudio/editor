@@ -37,13 +37,13 @@ fn inhibited(spawnflags: f32, deathmatch: Deathmatch, skill: i32) -> bool {
 
 use super::{
     Deathmatch, EDICT_SPAWNFLAG_NOT_DEATHMATCH, EDICT_SPAWNFLAG_NOT_EASY, EDICT_SPAWNFLAG_NOT_HARD,
-    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, Inhibit, LoadError, Parser, SpawnError,
-    SpawnHost, Token, c_atof, c_atoi, load_from_file,
+    EDICT_SPAWNFLAG_NOT_MEDIUM, EdictPlace, FieldDef, Inhibit, LoadError, ParseRules, Parser,
+    SpawnError, SpawnHost, Token, c_atof, c_atoi, load_from_file,
 };
 
 /// Collects every token id's `COM_Parse` yields from `data`, up to `End`.
 fn tokens(data: &[u8]) -> Vec<Vec<u8>> {
-    let mut parser = Parser::new(data);
+    let mut parser = Parser::new(data, ParseRules::Quake);
     let mut out = Vec::new();
     while let Token::Word(word) = parser.next_token() {
         out.push(word);
@@ -441,4 +441,15 @@ fn an_entity_key_stores_the_entity_value() {
     );
     // RecordingHost's edicts are 516 bytes (EDICT-1.1 with 105 fields).
     assert_eq!(non_classname_writes(&host), [(95, Slot::from_i32(3 * 516))]);
+}
+
+// spec QW-15.12: QuakeWorld's `ED_LoadFromFile` reads `{ } ( ) ' :` inside a word as part of it
+#[test]
+fn quakeworld_com_parse_has_no_single_characters() {
+    let mut parser = Parser::new(b"{ a:b(c)'d' }", ParseRules::QuakeWorld);
+    let mut got = Vec::new();
+    while let Token::Word(word) = parser.next_token() {
+        got.push(word);
+    }
+    assert_eq!(got, [b"{".to_vec(), b"a:b(c)'d'".to_vec(), b"}".to_vec()]);
 }

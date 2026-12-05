@@ -55,6 +55,7 @@ pub use protocol::NET_PROTOCOL_VERSION;
 pub use qc_builtins::localization;
 pub use qc_builtins::mock::EngineProfile;
 pub use qc_edict::EdictNumber;
+pub use spawn::ParseRules;
 pub use world::{
     BOT_NAMES, Body, BotChange, BotSkill, CLIENT_EDICT, Callback, Change, ChangeKind,
     ClientCommand, EdictChange, EditError, Entity, EvalError, FIRE_MAX_SECONDS, FIRE_SECONDS,

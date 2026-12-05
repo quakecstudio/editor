@@ -21,6 +21,7 @@ use super::{World, WorldError};
 use crate::builtins::SimCall;
 use crate::clients::ClientId;
 use crate::host_commands::{COLOR_MASK, MAX_COLOR, Words, atoi, tokenize};
+use crate::spawn::ParseRules;
 
 /// `Cmd_Argc() == 1`: the command alone.
 const ALONE: usize = 1;
@@ -349,9 +350,10 @@ impl World {
 
     /// Local client `id`'s own userinfo, `cls.userinfo`: what its console set, kept whether
     /// or not it is in use, over the userinfo it connects with by default (QW-8.5, QW-15.9).
-    pub(crate) fn local_userinfo(&self, id: ClientId) -> InfoString {
+    #[must_use]
+    pub fn local_userinfo(&self, id: ClientId) -> InfoString {
         self.local_userinfo.get(&id).cloned().unwrap_or_else(|| {
-            let words = tokenize(id.connect_line().as_bytes());
+            let words = tokenize(id.connect_line().as_bytes(), ParseRules::QuakeWorld);
             InfoString::of(
                 words.argv.get(1).map_or_default(Vec::as_slice),
                 MAX_INFO_STRING,

@@ -21,7 +21,7 @@ use qs_bytes::crc::crc_block;
 use qs_bsp::MapChecksums;
 
 use crate::builtins::ModelFiles;
-use crate::clients::connection::NetAdr;
+use crate::clients::connection::{Datagram, NetAdr};
 use crate::messages::Redirect;
 use crate::pmove::{MoveVars, PmoveGlobals};
 use crate::settings::Setting;
@@ -77,9 +77,9 @@ pub(crate) struct QuakeWorldServer {
     /// The out-of-band packets sent to the server, oldest first, which the next frame reads
     /// (QW-21.2).
     pub(crate) connectionless: Vec<(NetAdr, Vec<u8>)>,
-    /// The packets the server sent outside a link, oldest first, by the address each went to
-    /// (QW-21.2).
-    pub(crate) out_of_band: Vec<(NetAdr, Vec<u8>)>,
+    /// The packets sent outside a link to the world's own clients and other addresses,
+    /// oldest first: the server's, and one client's to another (QW-21.2, QW-21.14).
+    pub(crate) out_of_band: Vec<Datagram>,
 }
 
 /// `SV_CheckModel`'s CRCs of `progs/player.mdl` and `progs/eyes.mdl` (QW-13.8).

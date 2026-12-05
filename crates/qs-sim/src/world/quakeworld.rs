@@ -29,6 +29,7 @@ use crate::protocol::quakeworld::{
     CLC_DELTA, CLC_MOVE, CLC_NOP, CLC_STRINGCMD, CLC_TMOVE, CLC_UPLOAD,
 };
 use crate::settings::Setting;
+use crate::spawn::ParseRules;
 
 use self::move_message::{ClientMove, ClientReader, MoveMessage, NO_LOSS};
 use self::ucmds::SayTo;
@@ -351,7 +352,8 @@ impl World {
     }
 
     /// The address and qport of the world's own client of slot `id` (QW-21.1).
-    fn local_address(&self, id: ClientId) -> (NetAdr, u16) {
+    #[must_use]
+    pub fn local_address(&self, id: ClientId) -> (NetAdr, u16) {
         NetAdr::local_client(u16::try_from(id.slot()).unwrap_or(u16::MAX))
     }
 
@@ -410,7 +412,7 @@ impl World {
             // out-of-band steps.
             let local = self.local_address(id);
             for text in commands {
-                let words = tokenize(&text);
+                let words = tokenize(&text, ParseRules::QuakeWorld);
                 match words.argv.first().map_or(&b""[..], Vec::as_slice) {
                     b"getchallenge" => self.modelled_get_challenge(progs, local.0, id)?,
                     b"connect" => {
@@ -442,7 +444,7 @@ impl World {
                 let _written = message.write(msg.bytes());
             }
             // QW-11.1: the oracle's client counts its moves from its first `soundlist`.
-            let words = tokenize(text);
+            let words = tokenize(text, ParseRules::QuakeWorld);
             if words.argv.first().map(Vec::as_slice) == Some(b"soundlist")
                 && words.argv.get(2).is_some_and(|n| atoi(n) == 0)
             {
@@ -611,7 +613,7 @@ impl World {
         id: ClientId,
         text: &[u8],
     ) -> Result<(), WorldError> {
-        let words = tokenize(text);
+        let words = tokenize(text, ParseRules::QuakeWorld);
         let first = words.argv.first().map_or(&b""[..], Vec::as_slice);
         SimCall::frame(&mut self.machine, progs, &mut self.builtins).begin_redirect(id);
         match first {

@@ -11,12 +11,16 @@ use qc_builtins::math::q_atof;
 use qc_progs::Game as GameKind;
 use qc_progs::Progs;
 use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
-use qs_sim::{ClientId, UserCmd, World, WorldError};
+use qs_sim::{ClientId, NetAdr, UserCmd, World, WorldError};
 
 use crate::settings::HostSettings;
 
 /// A local client's connection to its server slot (NET-7.3): the moves it sends are its slot's
 /// moves, and the messages it reads are the ones its slot was sent.
+/// The out-of-band exchanges of `CL_BeginServerConnect`'s handshake: `getchallenge`
+/// answered with the challenge, then `connect` with `S2C_CONNECTION` (QW-21.16).
+const HANDSHAKE_STEPS: usize = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Loopback(ClientId);
 
@@ -99,10 +103,57 @@ impl Loopback {
         for text in world.take_client_text(self.0) {
             client.forward_to_server(&text);
         }
+        let localid = world.setting_text("localid").unwrap_or_default().to_owned();
+        client.set_local_id(localid.as_bytes());
+        // QW-21.14: what came out of band is read before the link's packets.
+        let mut events = self.read_out_of_band(world, client);
         let packets = self.receive(world);
-        let events = client.frame(frametime, &packets, models, rand)?;
+        events.extend(client.frame(frametime, &packets, models, rand)?);
         for packet in client.take_sent_packets() {
             world.send_packet(self.0, packet);
+        }
+        self.send_out_of_band(world, client);
+        Ok(events)
+    }
+
+    /// The out-of-band packets sent to the slot's client, read by it (QW-21.10, QW-21.14).
+    fn read_out_of_band(self, world: &mut World, client: &mut Client) -> Vec<Event> {
+        let (address, _) = world.local_address(self.0);
+        let mut events = Vec::new();
+        for (from, packet) in world.take_connectionless(address) {
+            events.extend(client.connectionless_packet(from, &packet));
+        }
+        events
+    }
+
+    /// The out-of-band packets the slot's client sent, carried from its address (QW-21.14).
+    fn send_out_of_band(self, world: &mut World, client: &mut Client) {
+        let (address, _) = world.local_address(self.0);
+        for (to, packet) in client.take_sent_out_of_band() {
+            world.send_datagram(address, to, packet);
+        }
+    }
+
+    /// The slot's QuakeWorld client connects as id's does, `CL_BeginServerConnect`: it asks
+    /// for a challenge, sends `connect` with it, and on `S2C_CONNECTION` writes `new` on its
+    /// new link (QW-21.16). The server reads each
+    /// packet as it is sent, as the level loads. What the client printed.
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when `ClientConnect` or another function the packets run fails.
+    pub(crate) fn handshake(
+        self,
+        world: &mut World,
+        progs: &Progs<'_>,
+        client: &mut Client,
+    ) -> Result<Vec<Event>, WorldError> {
+        let mut events = client.begin_server_connect(NetAdr::SERVER, world.local_userinfo(self.0));
+        // `getchallenge`, then `connect`.
+        for _ in 0..HANDSHAKE_STEPS {
+            self.send_out_of_band(world, client);
+            world.read_out_of_band(progs)?;
+            events.extend(self.read_out_of_band(world, client));
         }
         Ok(events)
     }

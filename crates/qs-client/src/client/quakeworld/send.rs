@@ -65,6 +65,8 @@ const PERCENT: usize = 100;
 
 /// `cvar_t cl_pushlatency = {"pushlatency","-999"};`.
 const DEFAULT_PUSHLATENCY: f32 = -999.0;
+/// `cvar_t cl_timeout = {"cl_timeout", "60"};` (QW-21.12).
+const DEFAULT_TIMEOUT: f32 = 60.0;
 /// The userinfo's `rate`, 2500, as the local client connects with (QW-14.9).
 const DEFAULT_RATE: f32 = 2500.0;
 
@@ -97,6 +99,8 @@ pub struct QuakeWorldSettings {
     pub hightrack: f32,
     /// `cl_chasecam`, 0 (QW-19.1).
     pub chasecam: f32,
+    /// `cl_timeout`, 60 (QW-21.12).
+    pub timeout: f32,
 }
 
 impl Default for QuakeWorldSettings {
@@ -116,6 +120,7 @@ impl Default for QuakeWorldSettings {
             netgraph: 0.0,
             hightrack: 0.0,
             chasecam: 0.0,
+            timeout: DEFAULT_TIMEOUT,
         }
     }
 }
@@ -141,6 +146,7 @@ impl QuakeWorldSettings {
             netgraph: read("r_netgraph", d.netgraph),
             hightrack: read("cl_hightrack", d.hightrack),
             chasecam: read("cl_chasecam", d.chasecam),
+            timeout: read("cl_timeout", d.timeout),
         }
     }
 
@@ -221,10 +227,12 @@ impl Client {
             .map_or_else(Vec::new, |qw| core::mem::take(&mut qw.sent))
     }
 
-    /// `Host_Frame` from `CL_ReadPackets` on (QW-14.9): each packet its end of the connection
-    /// accepts parsed, the string commands the messages asked for written, `CL_SendCmd`, the
-    /// prediction, `CL_SetUpPlayerPrediction(false)`, `CL_PredictMove`,
-    /// `CL_SetUpPlayerPrediction(true)`, then `CL_EmitEntities`.
+    /// `Host_Frame` from `CL_ReadPackets` on (QW-14.9): each packet out of band read as such
+    /// and each its end of the connection accepts parsed (QW-21.10), the string commands the
+    /// messages asked for written, the timeout checked (QW-21.12), `CL_CheckForResend` while
+    /// disconnected (QW-21.11) or else `CL_SendCmd`, the prediction,
+    /// `CL_SetUpPlayerPrediction(false)`, `CL_PredictMove`, `CL_SetUpPlayerPrediction(true)`,
+    /// then `CL_EmitEntities`.
     pub(in crate::client) fn frame_quakeworld(
         &mut self,
         frametime: f32,
@@ -235,7 +243,7 @@ impl Client {
         self.advance(frametime);
         let mut events = Vec::new();
         for packet in packets {
-            let Some(payload) = self.qw_mut().netchan.process(packet).map(<[u8]>::to_vec) else {
+            let Some(payload) = self.accept_packet(packet, &mut events) else {
                 // "wasn't accepted for some reason"
                 continue;
             };
@@ -249,9 +257,12 @@ impl Client {
                 }
             }
         }
+        self.check_timeout(&mut events);
         // `CL_BaseMove`'s `VectorCopy (cl.viewangles, cmd->angles);`, before `Cam_Track`.
         let base = self.viewangles;
-        if let Some(qw) = self.quake_world.as_deref_mut() {
+        if !self.resend_if_disconnected(&mut events)
+            && let Some(qw) = self.quake_world.as_deref_mut()
+        {
             let moves = qw
                 .cam_track(&self.scores, &mut self.viewangles)
                 .map_err(|e| ParseError::Predict(e.to_string()))?;

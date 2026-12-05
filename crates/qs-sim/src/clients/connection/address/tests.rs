@@ -37,3 +37,42 @@ fn the_base_address_is_the_ip() {
     assert_eq!(a.with_port(5).port(), 5);
     assert!(a.with_port(5).same_base(a));
 }
+
+// spec QW-21.15: `NET_StringToAdr` reads the IP up to the first `:` and the port after the last,
+// its low 16 bits, 0 with none; a dotted IP it cannot read is 255.255.255.255, and a host name
+// is not looked up
+#[test]
+fn text_reads_as_net_string_to_adr_reads_it() {
+    assert_eq!(NetAdr::from_text(b"127.0.0.1:27500"), Some(NetAdr::SERVER));
+    assert_eq!(
+        NetAdr::from_text(b"10.0.0.7"),
+        Some(NetAdr::new([10, 0, 0, 7], 0))
+    );
+    assert_eq!(
+        NetAdr::from_text(b"10.0.0.7:1:27001"),
+        Some(NetAdr::new([10, 0, 0, 7], 27001))
+    );
+    assert_eq!(
+        NetAdr::from_text(b"10.0.0.7:65537"),
+        Some(NetAdr::new([10, 0, 0, 7], 1))
+    );
+    assert_eq!(
+        NetAdr::from_text(b"10.0.0.7:"),
+        Some(NetAdr::new([10, 0, 0, 7], 0))
+    );
+    for bad in [
+        &b"1.2.3"[..],
+        b"1.2.3.4.5",
+        b"1.2.3.256",
+        b"1..2.3",
+        b"1.2.3.x",
+    ] {
+        assert_eq!(
+            NetAdr::from_text(bad),
+            Some(NetAdr::new([255; 4], 0)),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(NetAdr::from_text(b"localhost:27500"), None);
+    assert_eq!(NetAdr::from_text(b""), None);
+}

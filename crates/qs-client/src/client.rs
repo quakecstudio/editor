@@ -64,7 +64,7 @@ use qs_sim::protocol::{
     SU_WEAPONFRAME2, SVC_SPAWNBASELINE2, SVC_SPAWNSTATIC2, SVC_SPAWNSTATICSOUND2, THIRD_SHIFT,
     U_ALPHA, U_EXTEND1, U_EXTEND2, U_FRAME2, U_LERPFINISH, U_MODEL2, U_SCALE, U_TRANS,
 };
-use qs_sim::{GameKind, ServerCounts, Words, next_line, tokenize};
+use qs_sim::{GameKind, ParseRules, ServerCounts, Words, next_line, tokenize};
 
 /// `R_CheckEfrags`: "`if (cls.signon < 2) return; //don't spam when still parsing signon
 /// packet full of static ents`" (VIEW-7.12).
@@ -599,6 +599,9 @@ pub enum Event {
     Signon(i32),
     /// `svc_disconnect`.
     Disconnect,
+    /// `S_StopAllSounds (true);`: the host stops every sound, as `CL_Disconnect` (CLIENT-1.10,
+    /// QW-21.13) and QuakeWorld's `changing` and `reconnect` (QW-22.6) ask.
+    StopAllSounds,
     /// `svc_cdtrack`: the track and the loop track (RRE-3).
     CdTrack {
         /// The track.
@@ -1892,6 +1895,8 @@ impl Client {
                 }
                 SVC_DISCONNECT => {
                     self.run_stuffed_text(&stuffed, events);
+                    // `Host_EndGame`'s `CL_Disconnect`: "stop sounds (especially looping!)".
+                    events.push(Event::StopAllSounds);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
@@ -2081,7 +2086,7 @@ impl Client {
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;
-            self.run_stuffed_line(line, &tokenize(line), events);
+            self.run_stuffed_line(line, &tokenize(line, ParseRules::Quake), events);
         }
     }
 

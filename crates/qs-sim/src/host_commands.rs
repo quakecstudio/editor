@@ -21,7 +21,7 @@ use crate::console::VERSION;
 use crate::messages::SVC_PRINT;
 use crate::physics::MoveType;
 use crate::settings::Setting;
-use crate::spawn::{Parser, Token, c_atof};
+use crate::spawn::{ParseRules, Parser, Token, c_atof};
 
 /// `FL_GODMODE` (`WinQuake/server.h`), which `god` toggles (PHYS-11.3).
 const FL_GODMODE: i32 = 64;
@@ -89,10 +89,10 @@ pub struct Words {
     pub args: Vec<u8>,
 }
 
-/// `Cmd_TokenizeString (text)`: the words of the text's first line, each read by `COM_Parse`;
-/// a `;` separates nothing.
+/// `Cmd_TokenizeString (text)`: the words of the text's first line, each read by the
+/// `COM_Parse` of `rules` (QW-15.12); a `;` separates nothing.
 #[must_use]
-pub fn tokenize(text: &[u8]) -> Words {
+pub fn tokenize(text: &[u8], rules: ParseRules) -> Words {
     let mut words = Words::default();
     let mut at = 0_usize;
     loop {
@@ -117,7 +117,7 @@ pub fn tokenize(text: &[u8]) -> Words {
                 .to_vec();
         }
         let rest = text.get(at..).unwrap_or_default();
-        let mut parser = Parser::new(rest);
+        let mut parser = Parser::new(rest, rules);
         let Token::Word(word) = parser.next_token() else {
             return words;
         };
@@ -199,7 +199,7 @@ impl SimCall<'_, '_, '_> {
         if !allowed {
             return Ok(None);
         }
-        let words = tokenize(text);
+        let words = tokenize(text, ParseRules::Quake);
         let Some(name) = words.argv.first().map(|w| w.to_ascii_lowercase()) else {
             return Ok(None);
         };
@@ -653,7 +653,7 @@ impl Words {
         if self.argv.len() <= 2 {
             return None;
         }
-        let mut parser = Parser::new(&self.args);
+        let mut parser = Parser::new(&self.args, ParseRules::Quake);
         let _first = parser.next_token();
         let mut rest = self.args.get(parser.position()..).unwrap_or_default();
         if named == KickNamed::ByNumber {

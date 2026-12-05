@@ -44,7 +44,8 @@ impl Random for NoRand {
 
 /// One frame of the server and then, when its clock lets one run, of the client (QW-14.9):
 /// the commands the server wrote for the client go on its reliable message, it reads the
-/// packets it was sent and sends its own; the events its messages raised.
+/// packets it was sent out of band and on its link, and sends its own (QW-21.14); the events
+/// its messages raised.
 fn frame(
     world: &mut World,
     progs: &qc_progs::Progs<'_>,
@@ -58,22 +59,92 @@ fn frame(
     for text in world.take_client_text(id) {
         client.forward_to_server(&text);
     }
+    let (address, _) = world.local_address(id);
+    let mut events = Vec::new();
+    for (from, packet) in world.take_connectionless(address) {
+        events.extend(client.connectionless_packet(from, &packet));
+    }
     let packets = world.take_messages(id).packets;
-    let events = client
-        .frame(frametime, &packets, &mut AnyModel, &mut NoRand)
-        .unwrap();
+    events.extend(
+        client
+            .frame(frametime, &packets, &mut AnyModel, &mut NoRand)
+            .unwrap(),
+    );
     for packet in client.take_sent_packets() {
         world.send_packet(id, packet);
     }
+    send_out_of_band(world, id, client);
     events
 }
 
-/// A local client connected to `world` over its own netchan.
-fn connected(world: &mut World, progs: &qc_progs::Progs<'_>, checksum: u32) -> (ClientId, Client) {
-    let client = Client::quake_world(MissionPacks::Standard, checksum, NetAdr::local_client(0).1);
-    let id = world.connect(progs).unwrap().unwrap();
-    world.drive_from_outside(id);
+/// The out-of-band packets `client` sent, from slot `id`'s address.
+fn send_out_of_band(world: &mut World, id: ClientId, client: &mut Client) {
+    let (address, _) = world.local_address(id);
+    for (to, packet) in client.take_sent_out_of_band() {
+        world.send_datagram(address, to, packet);
+    }
+}
+
+/// A local client of the first slot's address and qport that has begun connecting to
+/// `world`, `CL_BeginServerConnect` (QW-21.11), and what it printed.
+fn connecting(world: &mut World, checksum: u32) -> (ClientId, Client, Vec<Event>) {
+    let id = ClientId::FIRST;
+    let (_, qport) = world.local_address(id);
+    let mut client = Client::quake_world(MissionPacks::Standard, checksum, qport);
+    let events = client.begin_server_connect(NetAdr::SERVER, world.local_userinfo(id));
+    send_out_of_band(world, id, &mut client);
+    (id, client, events)
+}
+
+/// A local client connecting to `world`, which its frames bring in (QW-21.16).
+fn connected(world: &mut World, checksum: u32) -> (ClientId, Client) {
+    let (id, client, _) = connecting(world, checksum);
     (id, client)
+}
+
+// spec QW-21.16: the client asks for a challenge, connects with it and is told it is connected,
+// the server reading each packet at its next frame; its `rcon` is answered with a print it reads
+// spec QW-21.14: `rcon` goes to the server from the client's address
+#[test]
+fn a_client_connects_out_of_band_and_hears_its_rcon() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source("", "void() info_player_start = {};"));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let (id, mut client, events) = connecting(&mut world, bsp.map_checksums().checksum2);
+    let mut printed = text(&events);
+    for _ in 0..20 {
+        printed.push_str(&text(&frame(&mut world, &progs, id, &mut client)));
+    }
+    assert!(
+        printed.starts_with(
+            "Connecting to 127.0.0.1:27500...\n127.0.0.1:27500: challenge\n\
+             127.0.0.1:27500: connection\nConnected.\n"
+        ),
+        "{printed}"
+    );
+    assert!(world.is_client_active(id));
+    world.console("rcon status\n");
+    let mut printed = String::new();
+    for _ in 0..20 {
+        printed.push_str(&text(&frame(&mut world, &progs, id, &mut client)));
+    }
+    assert!(
+        printed.contains("127.0.0.1:27500: print\nBad rcon_password.\n"),
+        "{printed}"
+    );
+}
+
+/// The text of every print among `events`, run together.
+fn text(events: &[Event]) -> String {
+    let mut text = Vec::new();
+    for event in events {
+        if let Event::Print(line) = event {
+            text.extend_from_slice(line);
+        }
+    }
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 // spec QW-14.9: a local client connects with the oracle's userinfo, asks for the serverdata
@@ -94,7 +165,7 @@ fn a_client_signs_on_and_is_placed() {
     ));
     let progs = read(&bytes);
     let mut world = settled(&progs, &bsp);
-    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
         if client
@@ -183,7 +254,7 @@ fn a_client_follows_the_server_to_the_next_level() {
     )
     .unwrap();
     world.settle(&progs).unwrap();
-    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     until_active(&mut world, &progs, (id, &mut client), ("", 200));
     assert!(world.is_spawned(id));
     world.console("map room\n");
@@ -233,7 +304,7 @@ fn a_bot_signs_on_as_a_local_client() {
     ));
     let progs = read(&bytes);
     let mut world = two_players(&progs, &bsp);
-    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     let mut printed = Vec::new();
     let mut play = |world: &mut World, frames: usize| {
         for _ in 0..frames {
@@ -323,7 +394,7 @@ fn walk_east(map: &[u8], frames: usize) -> (Vec<f32>, [f32; 3], Client, World) {
     let progs_bytes: &'static [u8] = Box::leak(quake_world(&source("", WALKER)).into_boxed_slice());
     let progs = read(progs_bytes);
     let mut world = settled(&progs, &bsp);
-    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
         if client
@@ -410,7 +481,7 @@ fn a_snap_is_uploaded_to_the_servers_file() {
     };
     let mut world = World::load(&progs, "room", &bsp, checked_models(), options).unwrap();
     world.settle(&progs).unwrap();
-    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
     for _ in 0..200 {
         frame(&mut world, &progs, id, &mut client);
     }

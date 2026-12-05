@@ -30,6 +30,7 @@ use crate::offsets::FieldOffset;
 use crate::physics::MoveType;
 use crate::protocol::ProtocolVersion;
 use crate::settings::{CLIENT_SETTINGS, QUAKEWORLD_SERVER_SETTINGS, SERVER_SETTINGS};
+use crate::spawn::ParseRules;
 use crate::world::LocalConsole;
 use crate::world::quakeworld::operator::USERINFO_SETTINGS;
 use crate::world::{ClientCommand, HostCommand, RawState as _, World, WorldError};
@@ -530,7 +531,7 @@ impl World {
     /// `Cmd_ExecuteString (text, src_command)` (PHYS-13.1): the first word, ASCII
     /// case-insensitively, a command, else an alias, else a setting, else unknown.
     pub(crate) fn execute_line(&mut self, progs: &Progs<'_>, line: &[u8]) -> Flow {
-        let words = tokenize(line);
+        let words = tokenize(line, ParseRules::of(self.game()));
         let Some(first) = words.argv.first().cloned() else {
             return Flow::Next;
         };
@@ -564,6 +565,18 @@ impl World {
                     return Flow::Next;
                 }
                 ConsoleKind::Client | ConsoleKind::Bot => {}
+            }
+            // QW-21.14: the client's own out-of-band commands, from its address.
+            match name.as_str() {
+                "rcon" => {
+                    self.rcon_quakeworld(&words);
+                    return Flow::Next;
+                }
+                "packet" => {
+                    self.packet_quakeworld(&words);
+                    return Flow::Next;
+                }
+                _ => {}
             }
             if let Some((_, command)) = ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name) {
                 self.client_commands.push(command.clone());

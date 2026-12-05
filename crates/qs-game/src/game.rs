@@ -657,7 +657,7 @@ impl Game {
     /// events (BRIDGE-3.2); a frame that fails pauses the game with a `qc/error`
     /// (BRIDGE-3.3). Returns whether a frame ran.
     pub(crate) fn frame(&mut self, frametime: f64) -> bool {
-        if self.state == State::Paused || self.loading.holds() {
+        if self.stands() {
             return false;
         }
         let ran = self.with_progs(|game, progs| game.run_frame(progs, frametime));
@@ -719,7 +719,7 @@ impl Game {
     /// still because a demo plays (CLIENT-10.6); the commands it forwarded to the server,
     /// which is not the one the client hears.
     pub(crate) fn console_frame(&mut self) -> Vec<Vec<u8>> {
-        if self.state == State::Paused || self.loading.holds() {
+        if self.stands() {
             return Vec::new();
         }
         let ran = self.with_progs(|game, progs| {
@@ -1260,6 +1260,12 @@ impl Game {
                 format!("{method} is not a command"),
             )),
         }
+    }
+
+    /// Whether the game stands still: paused, or its load held, so the server runs no frame
+    /// and a QuakeWorld client's clock stands with it (QW-21.12).
+    pub(crate) fn stands(&self) -> bool {
+        self.state == State::Paused || self.loading.holds()
     }
 
     /// Whether the game is paused, when a click in its window picks rather than captures

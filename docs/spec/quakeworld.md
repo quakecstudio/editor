@@ -1276,7 +1276,7 @@ section is silent. Its status bar is QuakeWorld's own (QW-16).
 `QW/server/sv_ccmds.c`, `SV_SetPlayer`, `SV_SendServerInfoChange`, `SV_Serverinfo_f`,
 `SV_Localinfo_f`, `SV_User_f`, `SV_Gamedir`, `SV_Gamedir_f`, `SV_InitOperatorCommands`;
 `QW/client/cvar.c`, `Cvar_Set`, `Cvar_Command`; `QW/client/cmd.c`, `Cmd_ExecuteString`,
-`Cmd_Exec_f`, `cl_warncmd`; `QW/client/cl_main.c`, `Host_Init`; `QW/client/cl_main.c`, `CL_Color_f`, the
+`Cmd_Exec_f`, `cl_warncmd`; `QW/client/common.c`, `COM_Parse`; `QW/client/cl_main.c`, `Host_Init`; `QW/client/cl_main.c`, `CL_Color_f`, the
 settings registered with `info` set; `QW/client/cl_parse.c`, `CL_ParseServerMessage`
 (id-Software/Quake@`bf4ac424ce754894ac8f1dae6a3981954bc9852d`).
 
@@ -1376,6 +1376,12 @@ these as id's server and client do.
   stuffcmd(self,"is_aliased\n");`") before it stuffs the alias, so a client joining for the
   first time prints `Unknown command "is_aliased"`, as id's does. Quake's console prints both
   always (PHYS-13.3).
+- **QW-15.12** QuakeWorld's `COM_Parse` (`QW/client/common.c`, which the server builds too)
+  skips white space and `//` comments and reads a quoted string as Quake's does, but has no
+  single-character tokens: a word runs "`while (c>32);`", so `{ } ( ) ' :` are part of it.
+  `Cmd_TokenizeString` splits every console line, stuffed text, client command and
+  out-of-band packet with it, and `ED_LoadFromFile` the entity lump; an address such as
+  `127.0.0.1:27500` is one word.
 
 ## QW-16 The status bar and the scoreboards
 
@@ -1785,9 +1791,10 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
 `SVC_GetChallenge`, `SVC_DirectConnect`, `Rcon_Validate`, `SVC_RemoteCommand`),
 `QW/server/sv_send.c` (`SV_FlushRedirect`, `SV_BeginRedirect`, `SV_EndRedirect`),
 `QW/client/net_chan.c` (`Netchan_OutOfBand`, `Netchan_OutOfBandPrint`), `QW/client/net_udp.c`
-(`NET_CompareBaseAdr`, `NET_AdrToString`), `QW/client/common.c` (`MSG_ReadStringLine`),
-`QW/client/protocol.h` and `QW/client/cl_main.c` (`CL_ConnectionlessPacket`,
-`CL_SendConnectPacket`).
+(`NET_CompareBaseAdr`, `NET_AdrToString`, `NET_StringToAdr`), `QW/client/common.c`
+(`MSG_ReadStringLine`), `QW/client/protocol.h` and `QW/client/cl_main.c`
+(`CL_ConnectionlessPacket`, `CL_ReadPackets`, `CL_CheckForResend`, `CL_SendConnectPacket`,
+`CL_BeginServerConnect`, `CL_Disconnect`, `CL_Rcon_f`, `CL_Packet_f`).
 
 - **QW-21.1** An address is `netadr_t`'s IPv4 address and port, written
   "`%i.%i.%i.%i:%i`" by `NET_AdrToString`; `NET_CompareBaseAdr` compares the IP alone. The
@@ -1852,6 +1859,69 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   bad one prints "`Bad rcon_password.\n`" and a good one runs the words from the third, each
   followed by a space, `strcat (remaining, " ");`, at most 1023 bytes, on the server's console,
   `Cmd_ExecuteString (remaining);`.
+- **QW-21.10** The client reads a packet out of band, `CL_ConnectionlessPacket`, by the byte
+  after the header, `MSG_ReadByte`, printing "`%s: `" of the sender first. `S2C_CONNECTION`
+  prints "`connection\n`"; a client not disconnected then prints "`Dup connect received.
+  Ignored.\n`", and one disconnected sets its link up with the sender, `Netchan_Setup`, writes
+  `new` on it, is `ca_connected`, prints "`Connected.\n`" and from then needs its `localid` for
+  a client command, `allowremotecmd = false;`. `A2C_CLIENT_COMMAND` prints "`client
+  command\n`" and ignores a sender not on this machine, "`Command packet from remote host.
+  Ignored.\n`"; else it reads the command, at most 2047 bytes, and an id, its C white space
+  trimmed. Once remote commands need it, an id that is not the `localid` setting is refused: with
+  no `localid` "`Command packet received from local host, but no localid has been set.  You may
+  need to upgrade your server browser.\n`" between two rules of `=`, else "`Invalid localid on
+  command packet received from local host. \n|%s| != |%s|\nYou may need to reload your server
+  browser and QuakeWorld.\n`" between them and `localid` cleared. A command taken runs, `Cbuf_AddText`,
+  and remote commands need the `localid` from then. `A2C_PRINT` prints "`print\n`" and the
+  string; `A2A_PING` prints "`ping\n`" and sends back the header, `A2A_ACK` and a 0;
+  `S2C_CHALLENGE` prints "`challenge\n`", keeps `atoi` of the string as `cls.challenge` and
+  sends the connect packet (QW-21.11); any other prints "`unknown:  %c\n`", -1 past the end as
+  its low byte. Not id's: a client command packet's sender is on this machine when its IP is the
+  loopback's, which the host's `net_local_adr` is.
+- **QW-21.11** `CL_BeginServerConnect` sets `connect_time = 0` and runs `CL_CheckForResend`,
+  which `Host_Frame` runs too while the client is disconnected, in place of `CL_SendCmd`: with
+  `connect_time` -1, or the client not disconnected, it does nothing, nor within 5 seconds of
+  the last `connect_time` that is not 0; else `connect_time` is now, "`Connecting to
+  %s...\n`" is printed and `getchallenge\n` sent out of band to the server.
+  `CL_SendConnectPacket` does nothing unless disconnected; else `connect_time` is now, `*ip` in
+  the userinfo the server's address, `Info_SetValueForStarKey`, and "`connect %i %i %i
+  \"%s\"\n`" of the protocol, `cls.qport`, the challenge and the userinfo is sent out of band.
+  Not id's: the server's name is its address, so neither prints "`Bad server address`".
+- **QW-21.12** `CL_ReadPackets` reads each packet out of band as QW-21.10 says, prints "`%s:
+  Runt packet\n`" for one shorter than 8 bytes and passes it over, and parses one its link
+  accepts, `Netchan_Process`, which notes `last_received = realtime`, as `Netchan_Setup` does.
+  After them, a client not disconnected that has accepted nothing for longer than `cl_timeout`,
+  60, prints "`\nServer connection timed out.\n`" and runs `CL_Disconnect`. Not id's: every
+  packet is the server's, so none is "`sequenced packet without connection`", and the client's
+  clock stands while the game the IDE holds does, so a game held at a breakpoint does not time
+  out.
+- **QW-21.13** `CL_Disconnect` sets `connect_time = -1` and stops every sound; a client not
+  disconnected transmits `clc_stringcmd` and `drop` three times on its link and is
+  disconnected; then `Cam_Reset` and `CL_StopUpload`. `svc_disconnect` runs it,
+  `Host_EndGame`.
+- **QW-21.14** The client's `rcon`, `CL_Rcon_f`, sends the header, "`rcon `", `rcon_password`, a
+  space, then each word after the first and a space, with its 0, to the server while connected,
+  else to `rcon_address`; with that empty it prints "`You must either be connected,\nor set the
+  'rcon_address' cvar\nto issue rcon commands\n`". Its "`if (!rcon_password.string)`" is never
+  true, so an empty password is sent. `packet <destination> <contents>`, `CL_Packet_f`, prints
+  "`packet <destination> <contents>\n`" without exactly two words and "`Bad address\n`" for an
+  address it cannot read; else it sends the header and the contents, each backslash before an
+  `n` a new line, with no 0. A packet to the server's address reaches the server and one to a
+  local client's that client, which reads it with the sender's address; one to any other address
+  reaches no one. Not id's: `rcon_password` is one setting for the host's server and its
+  clients; a client is connected for `rcon` while its slot is in use; an `rcon_address`
+  `NET_StringToAdr` cannot read, which leaves id's `to` unset, sends nothing.
+- **QW-21.15** `NET_StringToAdr` takes the text up to the first `:` as the IP and `htons (atoi
+  (...))` of the text after each `:`, the last one's standing, as the port, 0 without one. An IP
+  that starts with a digit is `inet_addr`'s; any other is a host name for `gethostbyname`. Not
+  id's: `inet_addr` is read as four numbers 0 to 255 between dots, its other forms being the C
+  library's, and anything else gives `INADDR_NONE`, 255.255.255.255; a host name is not looked
+  up, and the address cannot be read; a text past `copy[128]` is read whole.
+- **QW-21.16** Not id's: the host's first player's client connects as id's does,
+  `CL_BeginServerConnect`, from its address (QW-21.1) while the level loads, the server reading
+  each of its packets out of band as it is sent rather than at its next frame: `getchallenge`,
+  then `connect`. A client that connected with a `connect` packet drives its own link, which
+  the server does not model. The other local players and the bots connect as QW-21.8 says.
 
 ## QW-22 The level change
 
@@ -1887,8 +1957,11 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   `ca_connected`, "not active anymore, but not disconnected", and prints "`\nChanging
   map...\n`". Its `reconnect`, `CL_Reconnect_f`, does nothing while downloading; otherwise it
   stops every sound and, while `ca_connected`, prints "`reconnecting...\n`" and writes `new` on
-  its channel. The signon then runs again, its `prespawn` sending the new map's `checksum2`,
-  `cl.worldmodel->checksum2`.
+  its channel; in any other state it runs `CL_Disconnect` and `CL_BeginServerConnect`, or with
+  no `cls.servername` prints "`No server to reconnect to...\n`". The signon then runs again,
+  its `prespawn` sending the new map's `checksum2`, `cl.worldmodel->checksum2`. Not id's: the
+  client reads no download, so neither waits for one, and every client has its server's
+  address, so "`No server to reconnect to...`" is never printed.
 - **QW-22.7** `begin`, `SV_Begin_f`, copies the slot's `spawn_parms` to `parm1` to `parm16`
   before `ClientConnect`, or a spectator's `SpectatorConnect`, so what a player carried goes on
   to the next level.

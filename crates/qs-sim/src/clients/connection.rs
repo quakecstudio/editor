@@ -18,6 +18,7 @@ use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use crate::messages::EntityState;
 use crate::pmove::MoveCmd;
 
+pub(crate) use self::address::Datagram;
 pub use self::address::NetAdr;
 pub(crate) use self::netchan::{MAX_MSGLEN, Msg, OnOverflow, SizeBuf, SizeError};
 pub use self::netchan::{Netchan, Side};

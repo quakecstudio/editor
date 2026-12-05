@@ -243,7 +243,7 @@ impl QuakeWorldServer {
         let text = text.get(..c_len(text)).unwrap_or_default();
         if text.len().saturating_add(redirect.held.len()) > REDIRECT_BUFFER.saturating_sub(1) {
             let packet = redirect.packet();
-            self.out_of_band.push((to, packet));
+            self.send_packet(to, packet);
         }
         if let Some(redirect) = &mut self.redirect {
             redirect.held.extend_from_slice(text);
@@ -258,7 +258,7 @@ impl QuakeWorldServer {
             && let RedirectTo::Packet(to) = redirect.to
         {
             let packet = redirect.packet();
-            self.out_of_band.push((to, packet));
+            self.send_packet(to, packet);
         }
     }
 }
@@ -597,7 +597,7 @@ impl SimCall<'_, '_, '_> {
             RedirectTo::Client(client) => client,
             RedirectTo::Packet(to) => {
                 let packet = redirect.packet();
-                self.sim.quakeworld.out_of_band.push((to, packet));
+                self.sim.quakeworld.send_packet(to, packet);
                 return Ok(());
             }
         };

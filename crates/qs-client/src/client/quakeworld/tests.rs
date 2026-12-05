@@ -373,14 +373,20 @@ fn stuffed_text_before_a_disconnect_runs() {
         .byte(SVC_DISCONNECT);
     let events = read(&mut client, 0.0, packet).unwrap();
     assert_eq!(
-        events.get(events.len().saturating_sub(2)..),
-        Some(&[Event::StuffText(b"color 13\n".to_vec()), Event::Disconnect][..])
+        events.get(events.len().saturating_sub(3)..),
+        Some(
+            &[
+                Event::StuffText(b"color 13\n".to_vec()),
+                Event::StopAllSounds,
+                Event::Disconnect
+            ][..]
+        )
     );
 }
 
 // spec QW-14.2: a stuffed `cmd` line goes to the server without its first word, a full
 // serverinfo replaces the client's, `changing` waits for the next serverdata and `reconnect`
-// then asks for it; any other line is the host's
+// then asks for it (QW-22.6); any other line is the host's
 // spec QW-14.5: `skins` asks to begin while the client is not yet active, and not after
 #[test]
 fn stuffed_text_runs_the_clients_commands() {
@@ -401,8 +407,6 @@ fn stuffed_text_runs_the_clients_commands() {
     );
     let events = read(&mut client, 0.0, stuffed("fullserverinfo\n")).unwrap();
     assert!(matches!(&events[0], Event::Print(t) if t.starts_with(b"usage")));
-    let events = read(&mut client, 0.0, stuffed("reconnect\n")).unwrap();
-    assert!(commands(&events).is_empty(), "not while on the server");
     read(
         &mut client,
         0.0,
@@ -415,7 +419,8 @@ fn stuffed_text_runs_the_clients_commands() {
     read(&mut client, 0.0, stuffed("changing\n")).unwrap();
     assert_eq!(qw(&client).stage(), Stage::Connected);
     let events = read(&mut client, 0.0, stuffed("reconnect\n")).unwrap();
-    assert_eq!(commands(&events), ["new"]);
+    assert!(events.contains(&Event::Print(b"reconnecting...\n".to_vec())));
+    assert!(events.contains(&Event::StopAllSounds));
 }
 
 /// `svc_playerinfo` for slot `num` at `origin`, looking at `angles`, with `flags` beyond the

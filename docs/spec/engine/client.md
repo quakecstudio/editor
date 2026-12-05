@@ -25,7 +25,8 @@ eighth of a unit and angles to 1.40625 degrees.
 
 ## CLIENT-1 Entities and messages
 
-**Source:** `WinQuake/cl_main.c`, `CL_ClearState`; `WinQuake/cl_parse.c`, `CL_EntityNum`,
+**Source:** `WinQuake/common.c`, `MSG_ReadString`; `WinQuake/cl_main.c`, `CL_ClearState`;
+`WinQuake/cl_parse.c`, `CL_EntityNum`,
 `CL_ParseServerInfo`, `CL_ParseBaseline`, `CL_ParseStatic`, `CL_ParseServerMessage`;
 `WinQuake/protocol.h`.
 
@@ -95,6 +96,14 @@ eighth of a unit and angles to 1.40625 degrees.
   start of the next frame, as QuakeWorld's do (QW-15.10); a command the console does not know
   prints `Unknown command`, as id's `Cmd_ExecuteString` does. Team Fortress 2.82 sets a player's
   colours with `color` this way and kicks a player whose `team` does not follow.
+- **CLIENT-1.9** `MSG_ReadString` (`WinQuake/common.c`, and `QW/client/common.c` alike) reads
+  bytes with `MSG_ReadChar` up to a NUL or its -1, `if (c == -1 || c == 0) break;`, so a byte
+  255 ends a string as the end of the message does, and the NUL or the 255 is read; at most
+  2047 bytes, `while (l < sizeof(string)-1);`, after which the next byte is left for the next
+  read.
+- **CLIENT-1.10** `svc_disconnect` ends the game, `Host_EndGame ("Server disconnected\n");`,
+  whose `CL_Disconnect` (`WinQuake/cl_main.c`) first stops every sound, "`// stop sounds
+  (especially looping!)`" `S_StopAllSounds (true);`.
 
 ### Constants
 

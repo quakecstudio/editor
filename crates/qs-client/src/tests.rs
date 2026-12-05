@@ -526,6 +526,7 @@ fn the_client_runs_its_own_bonus_flash() {
     assert!(client.scene().blend[3] > 0.0, "the bonus flash shows");
 }
 
+// spec CLIENT-1.10: `svc_disconnect` stops every sound before the game ends
 // spec CLIENT-1.4: each command of a server message; an unknown one and a short one are
 // errors; stuffed text is handed on once the message is read (CLIENT-1.8)
 // spec CLIENT-4.2: a static sound's origin, index, volume and attenuation go to the mixer
@@ -645,8 +646,8 @@ fn every_command_is_read() {
     bye.write_byte(99);
     assert_eq!(
         frame(&mut client, 0.0, &[bye.take()]),
-        [Event::Disconnect],
-        "nothing is read after a disconnect"
+        [Event::StopAllSounds, Event::Disconnect],
+        "every sound stopped (CLIENT-1.10), and nothing is read after a disconnect"
     );
     let errors: [(Vec<u8>, ParseError); 8] = [
         (vec![99], ParseError::Illegible(99)),
@@ -4288,4 +4289,22 @@ fn a_full_console_leaves_no_bar() {
     hud.set_console(vec![back(480)]);
     assert!(hud.bar.is_empty());
     assert_eq!(hud.console, [back(480)]);
+}
+
+// spec CLIENT-1.9: `MSG_ReadString` stops at a NUL, a byte 255 or the end, reading the stop, and
+// at 2047 bytes, leaving the next byte
+#[test]
+fn a_string_stops_at_a_nul_a_255_the_end_or_2047_bytes() {
+    let mut r = Reader::new(b"ab\0cd\xffef");
+    assert_eq!(r.string(), b"ab");
+    assert_eq!(r.string(), b"cd");
+    assert_eq!(r.string(), b"ef");
+    assert_eq!(r.string(), b"");
+    assert_eq!(r.byte(), -1);
+    let mut long = vec![b'x'; 2048];
+    long.push(0);
+    let mut r = Reader::new(&long);
+    assert_eq!(r.string().len(), 2047);
+    assert_eq!(r.byte(), i32::from(b'x'));
+    assert_eq!(r.byte(), 0);
 }

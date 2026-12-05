@@ -2,15 +2,22 @@
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 2026 QuakeC Studio contributors
 //
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_udp.c, NET_CompareAdr, NET_CompareBaseAdr, NET_AdrToString
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_udp.c, NET_CompareAdr, NET_CompareBaseAdr, NET_AdrToString, NET_StringToAdr
 
 //! QuakeWorld's network addresses (`docs/spec/quakeworld.md`, QW-21.1): `netadr_t`, its
-//! comparisons and its text, and the addresses the server and its local clients have.
+//! comparisons, its text read and written, and the addresses the server and its local clients
+//! have.
 
 use core::fmt;
 
+use crate::host_commands::atoi;
+
 /// The loopback address, `127.0.0.1`, which every local client and the server share.
 const LOOPBACK: [u8; 4] = [127, 0, 0, 1];
+/// `INADDR_ANY`, 0.0.0.0, which `NET_StringToAdr`'s address starts as.
+const INADDR_ANY: [u8; 4] = [0; 4];
+/// `INADDR_NONE`, which `inet_addr` gives for an address it cannot read (QW-21.15).
+const INADDR_NONE: [u8; 4] = [u8::MAX; 4];
 /// `PORT_SERVER`, 27500: the server's port.
 const PORT_SERVER: u16 = 27500;
 /// The port of the first local client, 27001, as the oracle's client 0 has (QW-21.1).
@@ -71,11 +78,59 @@ impl NetAdr {
         Self { port, ..self }
     }
 
+    /// `NET_StringToAdr` (QW-21.15): `text` up to its first `:` is the IP, and the port is
+    /// `htons(atoi(...))` of the text after its last, 0 with none. An IP that starts with a
+    /// digit is `inet_addr`'s, here four numbers 0 to 255 between dots, `INADDR_NONE`,
+    /// 255.255.255.255, for anything else; `None` for a host name, which the host does not
+    /// look up.
+    #[must_use]
+    pub fn from_text(text: &[u8]) -> Option<Self> {
+        let host_end = text.iter().position(|&b| b == b':').unwrap_or(text.len());
+        let host = text.get(..host_end).unwrap_or_default();
+        let port = text.iter().rposition(|&b| b == b':').map_or(0, |colon| {
+            // `htons` of an int: its low 16 bits.
+            let port = atoi(text.get(colon.saturating_add(1)..).unwrap_or_default());
+            u16::try_from(port & i32::from(u16::MAX)).unwrap_or(0)
+        });
+        if !host.first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let mut ip = INADDR_ANY;
+        let mut parts = host.split(|&b| b == b'.');
+        let read = ip.iter_mut().all(|byte| {
+            parts
+                .next()
+                .filter(|part| !part.is_empty() && part.iter().all(u8::is_ascii_digit))
+                .and_then(|part| core::str::from_utf8(part).ok()?.parse::<u8>().ok())
+                .is_some_and(|value| {
+                    *byte = value;
+                    true
+                })
+        });
+        let ip = if read && parts.next().is_none() {
+            ip
+        } else {
+            INADDR_NONE
+        };
+        Some(Self { ip, port })
+    }
+
     /// Whether the IP is the loopback's, `htonl(INADDR_LOOPBACK)`.
     #[must_use]
     pub const fn is_loopback(self) -> bool {
         self.same_base(Self::SERVER)
     }
+}
+
+/// A packet sent outside a link, `NET_SendPacket`'s, from one address to another (QW-21.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Datagram {
+    /// The address it came from.
+    pub(crate) from: NetAdr,
+    /// The address it went to.
+    pub(crate) to: NetAdr,
+    /// Its bytes.
+    pub(crate) data: Vec<u8>,
 }
 
 impl fmt::Display for NetAdr {

@@ -774,16 +774,12 @@ impl Args {
                     .restore(&progs, save)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
-            // QW-22.4: a QuakeWorld level that kept the last one's clients connects none.
-            if client_link == ClientLink::Connected
-                && let Some(id) = world.connect(&progs).map_err(failed)?
-            {
-                // QW-14.9: the host's client drives a QuakeWorld slot's link itself.
-                if world.game() == qc_progs::Game::QuakeWorld {
-                    world.drive_from_outside(id);
-                }
+            // QW-21.16: a QuakeWorld client connects itself once it is made.
+            if world.game() != qc_progs::Game::QuakeWorld {
+                world.connect(&progs).map_err(failed)?;
             }
         }
+        let spawned = held.is_none();
 
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
@@ -819,6 +815,18 @@ impl Args {
             rank: ranker()?,
         };
         let mut rand = Rand::new();
+        // QW-21.16: the first player's QuakeWorld client connects through id's handshake; a
+        // level that kept the last one's clients connects none (QW-22.4).
+        let handshake = if spawned
+            && client_link == ClientLink::Connected
+            && client.quake_world_state().is_some()
+        {
+            Loopback::FIRST
+                .handshake(game.world_mut(), &progs, &mut client)
+                .map_err(|e| Error::Load(e.to_string()))?
+        } else {
+            Vec::new()
+        };
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
         // QW-14.9: a QuakeWorld client's first frame waits for the host's clock.
         let events = match recorder {
@@ -842,6 +850,7 @@ impl Args {
             }
         }
         .map_err(|e| Error::Load(format!("client: {e}")))?;
+        let events = [handshake, events].concat();
         Loopback::FIRST.answer(game.world_mut(), &events);
         let sounds = reader()?;
         let output = if self.view_script.is_some() {

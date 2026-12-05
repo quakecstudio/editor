@@ -5,12 +5,12 @@
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/server/sv_main.c, SV_ConnectionlessPacket, SVC_Ping, SVC_Status, SVC_Log, SVC_GetChallenge, Rcon_Validate, SVC_RemoteCommand, SV_ReadPackets
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/net_chan.c, Netchan_OutOfBand, Netchan_OutOfBandPrint
 // Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/common.c, MSG_ReadStringLine
-// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_main.c, CL_ConnectionlessPacket, CL_SendConnectPacket
+// Ported from id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d: QW/client/cl_main.c, CL_ConnectionlessPacket, CL_SendConnectPacket, CL_Rcon_f, CL_Packet_f
 
 //! QuakeWorld's out-of-band packets on the server's side (`docs/spec/quakeworld.md`, QW-21):
 //! the packets with no link, `-1` for a sequence, that ask for a challenge, connect, ping, ask
 //! for the server's status or frag log, or run an operator command with the `rcon` password,
-//! and the world's own clients' side of the handshake.
+//! the world's own clients' side of the handshake, and their `rcon` and `packet`.
 
 use qc_builtins::info::InfoTable;
 use qc_progs::Progs;
@@ -18,7 +18,7 @@ use qc_vm::convert::double_to_int;
 
 use super::{World, WorldError};
 use crate::builtins::SimCall;
-use crate::clients::connection::NetAdr;
+use crate::clients::connection::{Datagram, NetAdr};
 use crate::clients::{ClientId, ClientSlot, Link, NO_PING, Role};
 use crate::console::{ConsoleKind, Flow};
 use crate::host_commands::{Words, atoi, tokenize};
@@ -28,6 +28,7 @@ use crate::protocol::quakeworld::{
     A2A_ACK, A2A_PING, A2C_PRINT, OUT_OF_BAND, PROTOCOL_VERSION, S2C_CHALLENGE, S2C_CONNECTION,
 };
 use crate::settings::QUAKEWORLD_VERSION;
+use crate::spawn::ParseRules;
 
 /// `MAX_CHALLENGES`, "made large to prevent a denial of service attack that could cycle all
 /// of them out before legitimate users connected".
@@ -132,12 +133,16 @@ impl QuakeWorldServer {
     fn out_of_band(&mut self, to: NetAdr, data: &[u8]) {
         let mut packet = OUT_OF_BAND.to_vec();
         packet.extend_from_slice(data);
-        self.out_of_band.push((to, packet));
+        self.send_packet(to, packet);
     }
 
-    /// `NET_SendPacket (length, data, to)`: `data` alone, no header.
-    fn send_packet(&mut self, to: NetAdr, data: Vec<u8>) {
-        self.out_of_band.push((to, data));
+    /// The server's `NET_SendPacket (length, data, to)`: `data` alone, no header.
+    pub(crate) fn send_packet(&mut self, to: NetAdr, data: Vec<u8>) {
+        self.out_of_band.push(Datagram {
+            from: NetAdr::SERVER,
+            to,
+            data,
+        });
     }
 }
 
@@ -173,13 +178,115 @@ impl World {
         self.builtins.quakeworld.connectionless.push((from, packet));
     }
 
-    /// The packets the server sent to `to` outside its links since the last call, oldest
-    /// first (QW-21.2).
-    pub fn take_connectionless(&mut self, to: NetAdr) -> Vec<Vec<u8>> {
+    /// `NET_SendPacket` of `data` from `from` to `to` over the loopback (QW-21.14): to the
+    /// server's address, read by its next frame; to one of the world's own clients', kept for
+    /// it; to any other address, lost, as no one there reads it.
+    pub fn send_datagram(&mut self, from: NetAdr, to: NetAdr, data: Vec<u8>) {
+        if to == NetAdr::SERVER {
+            self.send_connectionless(from, data);
+        } else if self
+            .maxplayers()
+            .ids()
+            .any(|id| self.local_address(id).0 == to)
+        {
+            self.builtins
+                .quakeworld
+                .out_of_band
+                .push(Datagram { from, to, data });
+        }
+    }
+
+    /// The server reads the out-of-band packets sent to it since its last frame now, as
+    /// `SV_ReadPackets` would at the next (QW-21.16).
+    ///
+    /// # Errors
+    ///
+    /// [`WorldError::Frame`] when a function the packets run fails.
+    pub fn read_out_of_band(&mut self, progs: &Progs<'_>) -> Result<(), WorldError> {
+        self.read_connectionless(progs)
+    }
+
+    /// `CL_Rcon_f` (QW-21.14) of the console's client: `-1`, "`rcon `", `rcon_password`, a
+    /// space, each word after the first and a space, and its 0, to the server while the
+    /// client is connected, else to `rcon_address`, refused when that is empty.
+    pub(crate) fn rcon_quakeworld(&mut self, words: &Words) {
+        let mut message = OUT_OF_BAND.to_vec();
+        message.extend_from_slice(b"rcon ");
+        message.extend_from_slice(
+            self.setting_text("rcon_password")
+                .unwrap_or_default()
+                .as_bytes(),
+        );
+        message.push(b' ');
+        for word in words.argv.iter().skip(1) {
+            message.extend_from_slice(word);
+            message.push(b' ');
+        }
+        // `NET_SendPacket (strlen(message)+1, ...)`.
+        message.push(0);
+        let id = self.console_client;
+        let connected = self
+            .builtins
+            .messages
+            .clients
+            .get(id)
+            .is_some_and(ClientSlot::is_in_use);
+        let to = if connected {
+            Some(NetAdr::SERVER)
+        } else {
+            let address = self.setting_text("rcon_address").unwrap_or_default();
+            if address.is_empty() {
+                self.print(
+                    "You must either be connected,\nor set the 'rcon_address' cvar\nto issue \
+                     rcon commands\n",
+                );
+                return;
+            }
+            NetAdr::from_text(address.as_bytes())
+        };
+        // A host name `NET_StringToAdr` cannot read leaves `to` unset; nothing is sent.
+        if let Some(to) = to {
+            let from = self.local_address(id).0;
+            self.send_datagram(from, to, message);
+        }
+    }
+
+    /// `CL_Packet_f` (QW-21.14): `packet <destination> <contents>`, the contents with each
+    /// `\n` a new line, sent out of band from the console's client with no 0.
+    pub(crate) fn packet_quakeworld(&mut self, words: &Words) {
+        let [_, destination, contents] = words.argv.as_slice() else {
+            self.print("packet <destination> <contents>\n");
+            return;
+        };
+        let Some(to) = NetAdr::from_text(destination) else {
+            self.print("Bad address\n");
+            return;
+        };
+        let mut send = OUT_OF_BAND.to_vec();
+        let mut bytes = contents.iter().peekable();
+        while let Some(&byte) = bytes.next() {
+            if byte == b'\\' && bytes.next_if_eq(&&b'n').is_some() {
+                send.push(b'\n');
+            } else {
+                send.push(byte);
+            }
+        }
+        let from = self.local_address(self.console_client).0;
+        self.send_datagram(from, to, send);
+    }
+
+    /// The packets sent to `to` outside a link since the last call, oldest first, each with
+    /// the address it came from: the server's, or another of the world's own clients'
+    /// (QW-21.2, QW-21.14).
+    pub fn take_connectionless(&mut self, to: NetAdr) -> Vec<(NetAdr, Vec<u8>)> {
         let sent = core::mem::take(&mut self.builtins.quakeworld.out_of_band);
-        let (taken, kept) = sent.into_iter().partition(|(at, _)| *at == to);
+        let (taken, kept): (Vec<Datagram>, Vec<Datagram>) =
+            sent.into_iter().partition(|datagram| datagram.to == to);
         self.builtins.quakeworld.out_of_band = kept;
-        taken.into_iter().map(|(_, packet)| packet).collect()
+        taken
+            .into_iter()
+            .map(|datagram| (datagram.from, datagram.data))
+            .collect()
     }
 
     /// `SV_ReadPackets`' out-of-band packets (QW-21.2): each sent since the last frame, in the
@@ -204,7 +311,7 @@ impl World {
         packet: &[u8],
     ) -> Result<(), WorldError> {
         let line = read_string_line(packet);
-        let words = tokenize(line);
+        let words = tokenize(line, ParseRules::QuakeWorld);
         let c = words.argv.first().map_or(&b""[..], Vec::as_slice);
         if c == b"ping" || is_message(c, A2A_PING) {
             // `SVC_Ping`: `A2A_ACK` alone, with no header.
@@ -229,7 +336,13 @@ impl World {
                 self.builtins.quakeworld.send_packet(from, data);
                 Ok(())
             }
-            b"connect" => self.direct_connect(progs, from, &words).map(drop),
+            b"connect" => {
+                // QW-21.16: a client that connected with a packet drives its link itself.
+                if let Some(id) = self.direct_connect(progs, from, &words)? {
+                    self.drive_from_outside(id);
+                }
+                Ok(())
+            }
             b"getchallenge" => {
                 self.svc_get_challenge(from);
                 Ok(())
@@ -487,7 +600,7 @@ impl World {
         );
         packet.extend_from_slice(userinfo);
         packet.extend_from_slice(b"\"\n");
-        let words = tokenize(read_string_line(&packet));
+        let words = tokenize(read_string_line(&packet), ParseRules::QuakeWorld);
         let connected = self.direct_connect(progs, from, &words)?;
         self.modelled_read(from, at);
         if let Some(id) = connected {
@@ -501,7 +614,7 @@ impl World {
     /// an `S2C_CHALLENGE`'s number kept as slot `at`'s `cls.challenge` (QW-21.8); the rest it
     /// has no use for.
     fn modelled_read(&mut self, from: NetAdr, at: ClientId) {
-        for packet in self.take_connectionless(from) {
+        for (_, packet) in self.take_connectionless(from) {
             let Some(rest) = packet.strip_prefix(&OUT_OF_BAND) else {
                 continue;
             };

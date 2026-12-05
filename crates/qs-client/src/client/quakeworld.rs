@@ -41,7 +41,7 @@ use qs_sim::protocol::quakeworld::{
 use qs_sim::quakeworld_client::{
     Collision, MoveCmd, MoveVars, NetAdr, Netchan, PhysEnt, PmoveGlobals, Side,
 };
-use qs_sim::{next_line, tokenize};
+use qs_sim::{ParseRules, next_line, tokenize};
 
 use super::{
     BaselineForm, CLIENT_BEAM_MODELS, CONSOLE_MARK, Client, DIVIDER_LENGTH, DIVIDER_MIDDLE, Event,
@@ -58,6 +58,7 @@ use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
 mod cam;
+mod connectionless;
 mod link;
 mod net_graph;
 mod predict;
@@ -156,9 +157,11 @@ pub enum Role {
     Spectator,
 }
 
-/// How far the client is through its signon, `cls.state` from `ca_connected` (QW-14.2).
+/// How far the client is through its connection and signon, `cls.state` (QW-14.2, QW-21.10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
+    /// `ca_disconnected`: no link with a server; connecting asks for a challenge.
+    Disconnected,
     /// `ca_connected`: connected, the serverdata not yet read.
     #[default]
     Connected,
@@ -504,6 +507,8 @@ pub struct QuakeWorld {
     upload: Option<upload::Upload>,
     /// The spectator camera, `cl_cam.c`'s statics (QW-19.1).
     cam: cam::Cam,
+    /// The out-of-band state of `cls`, connecting and after (QW-21.10).
+    link: connectionless::Connecting,
 }
 
 impl QuakeWorld {
@@ -555,6 +560,7 @@ impl QuakeWorld {
             board: Board::default(),
             upload: None,
             cam: cam::Cam::default(),
+            link: connectionless::Connecting::default(),
         }
     }
 
@@ -803,10 +809,9 @@ impl Client {
                 // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
                     self.run_stuffed(&stuffed, events);
-                    // `CL_Disconnect`'s `CL_StopUpload();` (QW-18.6) and `Cam_Reset();`
-                    // (QW-19.7).
-                    self.stop_upload();
-                    self.qw_mut().cam.reset();
+                    // `Host_EndGame`'s `CL_Disconnect` (QW-21.13), with `CL_StopUpload();`
+                    // (QW-18.6) and `Cam_Reset();` (QW-19.7).
+                    self.disconnect_quake_world(events);
                     events.push(Event::Disconnect);
                     return Ok(());
                 }
@@ -1692,7 +1697,7 @@ impl Client {
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
             rest = next;
-            let words = tokenize(line);
+            let words = tokenize(line, ParseRules::QuakeWorld);
             let Some(name) = words.argv.first() else {
                 continue;
             };
@@ -1733,16 +1738,12 @@ impl Client {
                     }
                 }
                 b"changing" => {
+                    events.push(Event::StopAllSounds);
                     self.intermission = 0;
                     self.qw_mut().stage = Stage::Connected;
                     events.push(Event::Print(b"\nChanging map...\n".to_vec()));
                 }
-                b"reconnect" => {
-                    if self.qw_mut().stage == Stage::Connected {
-                        events.push(Event::Print(b"reconnecting...\n".to_vec()));
-                        events.push(Event::ServerCommand(b"new".to_vec()));
-                    }
-                }
+                b"reconnect" => self.reconnect_quake_world(events),
                 _ => self.run_stuffed_line(line, &words, events),
             }
         }
