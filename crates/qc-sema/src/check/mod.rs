@@ -27,6 +27,7 @@ pub(crate) mod opcodes;
 mod place;
 mod pointer;
 pub(crate) mod reference;
+mod state;
 mod statement;
 mod term;
 mod truth;
@@ -133,6 +134,9 @@ pub(crate) trait Env {
     fn lex_flags_at(&self, at: usize) -> LexFlags;
     /// The output target and the opcodes it has at offset `at` (FTEF-25).
     fn target_at(&self, at: usize) -> OpcodeTarget;
+    /// `qcc_framerate` at offset `at`, which the state header there is generated with
+    /// (FTEF-14.88).
+    fn frame_rate_at(&self, at: usize) -> qc_preproc::FrameRate;
     /// The definition named `name` visible where the body is, as
     /// `QCC_PR_GetSRef(NULL, name, pr_scope, false, ...)` finds an emulation's helper.
     fn helper(&self, name: &str) -> Option<DefId>;
@@ -221,6 +225,8 @@ pub(crate) struct FunctionFacts {
     pub(crate) params: usize,
     /// Its type, which a `__wrap` body's `prior` has (FTEF-15.11).
     pub(crate) own: Option<FunctionType>,
+    /// Its definition, `pr_scope->def`, which a frame cycle's state names (FTEF-18.43).
+    pub(crate) def: Option<DefId>,
 }
 
 /// What a type is at bottom, as FTEQCC's checker reads it.
@@ -1048,21 +1054,13 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     if checker.function.variadic {
         checker.variadic_prologue();
     }
-    // QC-13.6: `[frame, think]` is the body's first statement, `STATE`.
-    // QC-13.6: `STATE` of the frame number and the think function.
-    if let Some(state) = body.state() {
-        let frame = state
-            .frame()
-            .and_then(|frame| checker.literal(&frame).name());
-        let think = state
-            .next()
-            .and_then(|next| checker.env.reference(next.span().start))
-            .map(|def| ir::Name::Def(def, 0));
-        checker.generated.push(ir::BodyStatement {
-            a: frame,
-            b: think,
-            ..ir::BodyStatement::bare(qc_progs::Op::State)
-        });
+    // QC-13.6: `[frame, think]` is the body's first statement, `STATE`; FTEF-18.3,
+    // FTEF-18.43: its frame and think any expressions, or a frame cycle.
+    // A fatal error in it is reported, and the body checked on (FTEF-23.6).
+    if let Some(state) = body.state()
+        && checker.state_header(&state).is_err()
+    {
+        checker.followed = false;
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())

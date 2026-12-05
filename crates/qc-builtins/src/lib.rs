@@ -34,7 +34,6 @@ const STRINGTEMP_TEXT: usize = STRINGTEMP_LENGTH - 1;
 const DECIMAL: u8 = 10;
 /// A hexadecimal digit's bits.
 const NIBBLE_BITS: u32 = 4;
-mod atof;
 mod cstring;
 mod dispatch;
 mod error;

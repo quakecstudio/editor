@@ -30,7 +30,7 @@
 use std::collections::{HashMap, HashSet};
 
 use qc_diag::{Code, Diagnostic, Span};
-use qc_preproc::WarningSettings;
+use qc_preproc::{FrameRate, WarningSettings};
 use qc_progs::{OpcodeTarget, TargetFormat};
 use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{Dialect, Keywords};
@@ -459,19 +459,24 @@ pub fn resolve_module(files: &[FileDecls], options: ResolveOptions) -> ModuleInd
     Sources::default().resolve_mapped(files, options)
 }
 
-/// [`resolve_module`] of files each read at the output targets `targets` gives it, by its
-/// place in `files`, and the offsets they hold from (FTEF-25), as [`crate::Db::expanded_targets`]
-/// gives them: a build checks each file at the target its analysis read it at.
+/// [`resolve_module`] of files each read at the output targets and frame rates `builds` gives
+/// it, by its place in `files`, and the offsets they hold from (FTEF-25, FTEF-14.88), as
+/// [`crate::Db::expanded_targets`] and [`crate::Db::expanded_frame_rates`] give them: a build
+/// checks each file at the target its analysis read it at.
 #[must_use]
 pub fn resolve_module_at_targets(
     files: &[FileDecls],
-    targets: &[&[(usize, OpcodeTarget)]],
+    builds: &[FileBuild<'_>],
     options: ResolveOptions,
 ) -> ModuleIndex {
     let sources: Vec<FileSource<'_>> = (0..files.len())
-        .map(|index| FileSource {
-            targets: targets.get(index).copied().unwrap_or_default(),
-            ..FileSource::default()
+        .map(|index| {
+            let build = builds.get(index).copied().unwrap_or_default();
+            FileSource {
+                targets: build.targets,
+                frame_rates: build.frame_rates,
+                ..FileSource::default()
+            }
         })
         .collect();
     let sources = Sources {
@@ -479,6 +484,16 @@ pub fn resolve_module_at_targets(
         ..Sources::default()
     };
     sources.resolve_mapped(files, options)
+}
+
+/// What one compiled file's analysis read it at, for [`resolve_module_at_targets`]: its output
+/// targets (FTEF-25) and frame rates (FTEF-14.88), each with the offset it holds from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileBuild<'a> {
+    /// The output targets, as [`crate::Db::expanded_targets`] gives them.
+    pub targets: &'a [(usize, OpcodeTarget)],
+    /// The frame rates, as [`crate::Db::expanded_frame_rates`] gives them.
+    pub frame_rates: &'a [(usize, FrameRate)],
 }
 
 /// What [`resolve_mapped`] knows of where the files' declarations came from.
@@ -557,6 +572,8 @@ pub(crate) struct FileSource<'a> {
     /// Under FTEQCC, the output target and the opcodes it has, and the offsets they hold from
     /// (FTEF-25).
     pub(crate) targets: &'a [(usize, OpcodeTarget)],
+    /// Under FTEQCC, `qcc_framerate` and the offsets it holds from (FTEF-14.88).
+    pub(crate) frame_rates: &'a [(usize, FrameRate)],
     /// Under FTEQCC, the file name and line offset FTEQCC's messages give, from each offset
     /// (FTEF-14.43).
     pub(crate) message_places: &'a [(usize, String, i64)],

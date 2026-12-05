@@ -10,6 +10,7 @@
 //! `QCC_SetDefaultProperties` resets the settings. Ported from FTEQCC's behaviour under
 //! ADR-0017's clean-port policy.
 
+use crate::frame_rate::FrameRate;
 use crate::fte_pragma::{FlagSettings, target_named};
 use crate::fte_tables::FteFlag;
 use crate::fte_warning::{FteWarning, WarningAction, WarningSettings};
@@ -714,6 +715,31 @@ impl CommandLine {
         flags
     }
 
+    /// `qcc_framerate` after the options, in order, from `QCC_SetDefaultProperties`'s 0
+    /// (FTEF-14.88): `-std=hcc` or `-std=hexenc` sets Hexen II's 20, `-state-fps=RATE` sets
+    /// `atof` of RATE, and `-Femulate-state` 10 unless the rate is above 0, `-Fno-emulate-state`
+    /// 0: a compatibility flag, as no row of `compiler_flag[]` is named so.
+    #[must_use]
+    pub fn frame_rate(&self) -> FrameRate {
+        let mut rate = FrameRate::ENGINE;
+        for arg in self.options() {
+            if let Some(name) = after(arg, b"-std=") {
+                if Std::of(name) == Std::Hcc {
+                    rate = FrameRate::hexen2();
+                }
+            } else if let Some(text) = after(arg, b"-state-fps=") {
+                rate = FrameRate::of_option(text);
+            } else if let Some(rest) = after(arg, b"-F") {
+                if rest.eq_ignore_ascii_case(b"emulate-state") {
+                    rate = rate.emulated();
+                } else if rest.eq_ignore_ascii_case(b"no-emulate-state") {
+                    rate = FrameRate::ENGINE;
+                }
+            }
+        }
+        rate
+    }
+
     /// The target the options set (FTEF-14.72): the standard one, as the module is compiled as
     /// `fteqcc -Tid` with these options after it (PRJ-3.4), so the `-h2`, `-fte`, `-fteh2` and
     /// `-dp` that `QCC_SetDefaultProperties` reads first are set again by the `-Tid`; then each
@@ -922,5 +948,25 @@ mod tests {
         assert!(!on(&["-Kno-qcfuncs"], FteFlag::Qcfuncs));
         assert!(on(&["-Fassumeint"], FteFlag::AssumeInteger));
         assert!(!on(&["-Fbogus"], FteFlag::AssumeInteger));
+    }
+
+    // spec FTEF-14.88: the frame rate is 0, then each option in order: `-std=hcc` 20,
+    // `-state-fps=` its `atof`, `-Femulate-state` 10 unless above 0, `-Fno-emulate-state` 0
+    #[test]
+    fn frame_rate_options() {
+        let rate = |args: &[&str]| CommandLine::new(args).frame_rate().rate();
+        assert_eq!(rate(&[]), 0.0);
+        assert_eq!(rate(&["-std=hcc"]), 20.0);
+        assert_eq!(rate(&["-std=hexenc"]), 20.0);
+        assert_eq!(rate(&["-std=fteqcc"]), 0.0);
+        assert_eq!(rate(&["-state-fps=15"]), 15.0);
+        assert_eq!(rate(&["-STATE-FPS=-3"]), -3.0);
+        assert_eq!(rate(&["-Femulate-state"]), 10.0);
+        assert_eq!(rate(&["-fEMULATE-STATE"]), 10.0);
+        assert_eq!(rate(&["-state-fps=15", "-Femulate-state"]), 15.0);
+        assert_eq!(rate(&["-state-fps=-3", "-Femulate-state"]), 10.0);
+        assert_eq!(rate(&["-std=hcc", "-Fno-emulate-state"]), 0.0);
+        assert_eq!(rate(&["-Femulate-state", "-state-fps=4"]), 4.0);
+        assert_eq!(rate(&["-Fother", "-std=hcc"]), 20.0);
     }
 }

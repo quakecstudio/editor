@@ -54,8 +54,8 @@ use qc_lno::LnoFile;
 use qc_progs::{Format, ProgsFile, TableId, WriteError};
 use qc_sema::lower::{FileDecls, lower_file};
 use qc_sema::{
-    Db, FileDiagnostic, FileId, ModuleIndex, ModuleInput, ResolveOptions, resolve_module,
-    resolve_module_at_targets,
+    Db, FileBuild, FileDiagnostic, FileId, ModuleIndex, ModuleInput, ResolveOptions,
+    resolve_module, resolve_module_at_targets,
 };
 use qc_syntax::{Dialect, Parse};
 
@@ -211,18 +211,19 @@ pub fn compile(units: &[Unit<'_>]) -> Result<Compiled, CompileError> {
 }
 
 /// [`compile`] of units whose parses are lowered already, `decls[i]` from `units[i]`, each read
-/// at the output targets `targets[i]` gives (FTEF-25), or at id's when there are none.
+/// at the output targets and frame rates `builds[i]` gives (FTEF-25, FTEF-14.88), or at id's when
+/// there are none.
 fn compile_lowered(
     units: &[Unit<'_>],
     decls: &[FileDecls],
-    targets: &[&[(usize, qc_progs::OpcodeTarget)]],
+    builds: &[FileBuild<'_>],
     resolve: ResolveOptions,
     mut line_of: impl FnMut(FileId, usize) -> i32,
 ) -> Result<Compiled, CompileError> {
-    let index = if targets.is_empty() {
+    let index = if builds.is_empty() {
         resolve_module(decls, resolve)
     } else {
-        resolve_module_at_targets(decls, targets, resolve)
+        resolve_module_at_targets(decls, builds, resolve)
     };
     let mut errors: Vec<FileDiagnostic> = Vec::new();
     for (i, unit) in units.iter().enumerate() {
@@ -245,9 +246,9 @@ fn compile_lowered(
     compiler.autoproto = resolve.autoproto;
     // FTEQCC writes the functions it makes itself after every file, at the target the last
     // one ends at.
-    if targets
+    if builds
         .last()
-        .and_then(|file| file.last())
+        .and_then(|file| file.targets.last())
         .is_some_and(|(_, target)| target.valid(qc_progs::Op::Call1h))
     {
         compiler.calls = qc_progs::CallPassing::Operands;
@@ -424,15 +425,19 @@ pub fn compile_module(
         decls.push(lowered.clone());
     }
     // L-25, COMP-2: each file is built at the targets its analysis read it at, its
-    // `#pragma target`s included, so the build refuses no opcode the check allows.
-    let targets: Vec<&[(usize, qc_progs::OpcodeTarget)]> = input
+    // `#pragma target`s included, so the build refuses no opcode the check allows; and at its
+    // frame rates (FTEF-14.88).
+    let builds: Vec<FileBuild<'_>> = input
         .compiled
         .iter()
-        .map(|&id| db.expanded_targets(id))
+        .map(|&id| FileBuild {
+            targets: db.expanded_targets(id),
+            frame_rates: db.expanded_frame_rates(id),
+        })
         .collect();
     // Each source file is indexed by line once, the first time a statement comes from it.
     let mut lines: HashMap<FileId, LineIndex> = HashMap::new();
-    let mut compiled = compile_lowered(&units, &decls, &targets, analysis.options, |file, at| {
+    let mut compiled = compile_lowered(&units, &decls, &builds, analysis.options, |file, at| {
         // QC-27.19: the line in the source file the expansion's text came from (QC-9.7).
         let id = input.compiled.get(file.index()).copied().unwrap_or(file);
         let (source, at) = db

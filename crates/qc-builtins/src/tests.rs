@@ -422,7 +422,7 @@ fn q_atof_spec_examples_and_empty_prefixes() {
 // with its sign
 #[test]
 fn atof_signs() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     assert_eq!(atof(b"+5"), 5.0);
     assert_eq!(atof(b"+0x10"), 16.0);
     assert_eq!(atof(b"0x1p-1"), 0.5);
@@ -437,7 +437,7 @@ fn atof_signs() {
 // read; its point and exponent letters take either case (P2-R1B re-review)
 #[test]
 fn rereview_atof_hexadecimal_edges() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     assert_eq!(atof(b"0x").to_bits(), 0.0_f64.to_bits());
     assert_eq!(atof(b"-0x.p1").to_bits(), (-0.0_f64).to_bits());
     assert_eq!(atof(b"0xg"), 0.0);
@@ -450,7 +450,7 @@ fn rereview_atof_hexadecimal_edges() {
 // exponent (C99 7.20.1.3 paragraph 5), never NaN for a finite input, the cases of #717
 #[test]
 fn a_hexadecimal_number_is_correctly_rounded() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     let zeros = |n: usize| "0".repeat(n);
     assert_eq!(atof(format!("0x1.{}p0", zeros(300)).as_bytes()), 1.0);
     assert_eq!(atof(format!("0x1{}p-1200", zeros(300)).as_bytes()), 1.0);
@@ -494,7 +494,7 @@ fn a_hexadecimal_number_is_correctly_rounded() {
 // (P2-R1B re-review)
 #[test]
 fn rereview_atof_hexadecimal_overflow_boundary() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     assert_eq!(atof(b"0x1.fffffffffffffp1023"), f64::MAX);
     assert_eq!(atof(b"0x1fffffffffffffp971"), f64::MAX);
     assert_eq!(atof(b"0x1.fffffffffffff7ffffp1023"), f64::MAX);
@@ -507,7 +507,7 @@ fn rereview_atof_hexadecimal_overflow_boundary() {
 // to it; a negative result too small to keep is -0 (P2-R1B re-review)
 #[test]
 fn rereview_atof_hexadecimal_underflow_boundary() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     assert_eq!(atof(b"0x1p-1075").to_bits(), 0);
     assert_eq!(atof(b"0x1.00001p-1075").to_bits(), 1);
     assert_eq!(
@@ -528,7 +528,7 @@ fn rereview_atof_hexadecimal_underflow_boundary() {
 // exact (P2-R1B re-review)
 #[test]
 fn rereview_atof_hexadecimal_huge_exponents_and_zero_runs() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     let zeros = |n: usize| "0".repeat(n);
     assert_eq!(atof(b"0x1p99999999999999999999999"), f64::INFINITY);
     assert_eq!(atof(b"0x1p-99999999999999999999999").to_bits(), 0);
@@ -543,7 +543,7 @@ fn rereview_atof_hexadecimal_huge_exponents_and_zero_runs() {
 // number, and either case of the letter takes the exponent (P2-R1B re-review)
 #[test]
 fn rereview_atof_hexadecimal_exponent_without_digits() {
-    use crate::atof::atof;
+    use qs_bytes::atof::atof;
     assert_eq!(atof(b"0x1p"), 1.0);
     assert_eq!(atof(b"0x1p+"), 1.0);
     assert_eq!(atof(b"0x1p-x"), 1.0);

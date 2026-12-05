@@ -185,11 +185,12 @@ fn state_header_edges() {
     );
 }
 
-// spec FTEF-18.28: the `(w)` after `++` must hold `w` or `W`
+// spec FTEF-18.43: the `(W)` after `++` must hold `W`; a `w` is "expected W, found w"
 #[test]
 fn frame_cycle_weapon_letter() {
     assert_eq!(fte_errors("void() f = [++(W) 1 .. 2] {};\n"), []);
     assert_eq!(fte_errors("void() f = [++(1) 1 .. 2] {};\n"), [Code::E0204]);
+    assert_eq!(fte_errors("void() f = [++(w) 1 .. 2] {};\n"), [Code::E0204]);
 }
 
 // spec FTEF-18.23: a C label's `:` follows its name at once; `a : b` is no label

@@ -2790,6 +2790,28 @@ profile the preprocessor reads them as FTEQCC does.
   (`"Dec  5 2026"` for the pinned FTEQCC built that day). Here it is `"QuakeC Studio <version>"`,
   the version of this compiler, since a program that reads it reads which compiler built it.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckBuiltinCompConst`.
+- **FTEF-14.88** `qcc_framerate`, the rate a state's frames are written for, is 0 from
+  `QCC_SetDefaultProperties` (`qcc_framerate = 0; //depends on target (engine's OP_STATE)`); then
+  the command line's options, in order: `-std=hcc` and `-std=hexenc` set 20, `-state-fps=RATE`
+  (`strnicmp`, any case) sets `atof(RATE)` whatever its sign, and the compatibility flag
+  `-Femulate-state` keeps a rate above 0 and sets 10 otherwise (`if (qcc_framerate>0 && state) ;
+  else qcc_framerate = state?10:0;`), `-Fno-emulate-state` 0. `#pragma framerate RATE` sets
+  `qcc_framerate = atof(msg); if (qcc_framerate < 0) qcc_framerate = 0;` from its place on, C's
+  `atof` with hexadecimal, `inf` and `nan` (`qs_bytes::atof`). `QCC_PR_StatementFlags` reads it
+  where it writes `OP_STATE`: `if (qcc_framerate>0 && qcc_framerate != (qcc_targetformat_ishexen2()
+  ?20:10))` the opcode is not used, and the statements are `self.frame = frame; self.think = next;
+  self.nextthink = time + 1/qcc_framerate;`, each store through the field's `OP_ADDRESS` and
+  `OP_STOREP_*`, `self`, `time`, `frame`, `think` and `nextthink` found by name as an entity, a
+  float, float fields and a field of a function (`QCC_PR_GetSRef(type_entity, "self", NULL, true,
+  0, false)` and the others). `OP_WSTATE`, which no engine has, is always written so, of
+  `weaponframe`, at `1/((qcc_framerate>0)?qcc_framerate:(ishexen2?20:10))`. So under the
+  standard target `#pragma framerate 20` makes `[2, a]` those seven statements with `0.05`, and
+  `#pragma framerate 10` gives `OP_STATE` again. FTEQCC makes a definition of the five names that
+  is missing (`true`, `create`); this model does not follow such a body, which the code
+  generator then refuses (`Internal::Unfollowed`) rather than write other code. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_Pragma`; `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`,
+  `QCC_SetDefaultProperties`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
 
 ## FTEF-15 Declarations
 
@@ -3328,14 +3350,9 @@ FTEF-18.5.
 - **FTEF-18.27** **Withdrawn** (P2-133, #574): it ended a struct's, class's or accessor's body at
   any declaration line, but FTEQCC reads each body to its `}`, so a member at column 0 was
   refused; replaced by FTEF-18.34.
-- **FTEF-18.28** A frame cycle, `[++ first .. last]` or `[-- first .. last]`
-  (`if ((isinc=QCC_PR_CheckToken("++")) || QCC_PR_CheckToken("--"))`), has `first` and `last`
-  as expressions separated by `QCC_PR_Expect("..")`; `(w)` or `(W)` after the `++` or `--`
-  cycles `weaponframe` instead of `frame` (`OP_CWSTATE`). Two constant frames against the
-  direction, `if (first->_float > last->_float)` after `++` or `<` after `--`, are the error
-  `E0212` "Forwards State Cycle with backwards range": FTEQCC's `QCC_PR_ParseWarning` with
-  `ERR_STATETYPEMISMATCH`, an error code, prints an error. This profile compares two frames
-  written as single numbers.
+- **FTEF-18.28** **Withdrawn** (L-107, #1217): it took `(w)` as well as `(W)` after a cycle's
+  `++` or `--`, but `QCC_PR_CheckToken("w")` matches only punctuation (`if (pr_token_type !=
+  tt_punct) return false;`), so a `w` is "expected W, found w". Replaced by FTEF-18.43.
 - **FTEF-18.29** FTEQCC tells the readings of source apart by `s_filen`, a string it makes anew
   (`qccHunkAlloc`) for each compiled file (`QCC_PR_CompileFile`), each `#include` of a file,
   and each macro expansion (`QCC_PR_IncludeChunkEx`, given a `CompilerConstant_t`), and it
@@ -3356,7 +3373,7 @@ FTEF-18.5.
   - a new frame name of 64 bytes or more is the error `E0119` "Name for frame macro NAME is
     too long" and is not defined: `if (strlen(name)+1 > sizeof(pr_framemacro[0].name))
     QCC_PR_ParseWarning(ERR_TOOMANYFRAMEMACROS, ...)`, with `char name[64];`, an error code,
-    which `QCC_PR_PrintWarning` prints as an error (FTEF-18.28). The frame number still goes
+    which `QCC_PR_PrintWarning` prints as an error (FTEF-18.43). The frame number still goes
     up by one for it;
   - a `$modelname` of 64 bytes or more is cut to its first 63 with the warning `W0107`
     "$modelname name too long": `if (!QC_strlcpy(pr_framemodelname, pr_token,
@@ -3466,6 +3483,47 @@ the pinned FTEQCC and compared.
   s; void() h = { s = 1; }; h(); };` compiles, and with the `static float s;` after `h` it is
   `Unknown value "s".` Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`.
+- **FTEF-18.41** A state header generates `QCC_PR_Statement (&pr_opcodes[OP_STATE], s1, def,
+  NULL)` of its frame and its next function, each read as an expression (FTEF-18.3), so `[f + 1,
+  a]` is `ADD_F` and then `STATE`; a frame that is no literal is converted to a float with its
+  warnings and conversion statements (`QCC_SupplyConversion(s1, ev_float, true)`, FTEF-22.3), a
+  literal's checks being resolution's (FTEF-19.14), and a next function that is no literal, no
+  function and not null is the error "Type mismatch: TYPE, should be void()". The statement
+  `state [frame, next];` (FTEF-20.5) generates the same where it stands in the body. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`, `QCC_PR_ParseStatement`.
+- **FTEF-18.42** A frame cycle `[++ first .. last]` (FTEF-18.43) is one `OP_CSTATE`, or
+  `OP_CWSTATE` with `(W)`, of the two frames where the target has it (`if
+  (QCC_OPCodeValid(&pr_opcodes[op]))`). Elsewhere, with `first` and `last` converted to floats
+  ("state type mismatch", `ERR_STATETYPEMISMATCH`, when either is still not one) and `dir` 1
+  when both are constants and `last >= first`, -1 when both are and it is not, else 0, it is:
+  `frame = LOAD_F self.frame` (`.weaponframe` with `(W)`); `STORE_F 0 cycle_wrapped` when a
+  global `cycle_wrapped` is defined; with `dir` 0, `GE_F last first` and an `IFNOT` past the
+  forwards part; with `dir >= 0`, `LT_F frame first`, `GT_F frame last`, `OR_F` of the two and an
+  `IFNOT` over `STORE_F first frame` and a `GOTO` to the end, then `ADD_F frame 1 frame` into the
+  frame's own temporary, `GT_F frame last` and an `IFNOT` over `STORE_F first frame` and, when it
+  is defined, `STORE_F 1 cycle_wrapped`; with `dir` 0 a `GOTO` to the end; with `dir <= 0` the same
+  backwards, `GT_F`, `LT_F`, `SUB_F` and `LT_F`; and last `OP_STATE`, or `OP_WSTATE`, of the frame
+  and the function itself (FTEF-14.88). Two constant frames against the cycle's direction that
+  are not both single numbers, which the parser compares, are "Forwards State Cycle with backwards
+  range" here. The pinned FTEQCC compiles each of `[++ 1 .. 5]`, `[-- (W) 5 .. 1]` and `[++ f ..
+  5]` under `-Tid` to these statements, operand for operand but for the temporaries' slots
+  (FTE-21.8). FTEQCC reads `self`, the frame field and `cycle_wrapped` without making them
+  (`false`); a body whose `self` or frame field is missing is not followed (FTEF-14.88). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`.
+- **FTEF-18.43** A frame cycle, `[++ first .. last]` or `[-- first .. last]`
+  (`if ((isinc=QCC_PR_CheckToken("++")) || QCC_PR_CheckToken("--"))`), has `first` and `last`
+  as expressions separated by `QCC_PR_Expect("..")`; `(W)` after the `++` or `--` cycles
+  `weaponframe` instead of `frame` (`OP_CWSTATE`). `if (!QCC_PR_CheckToken("w"))
+  QCC_PR_Expect("W");` takes no `w`, a name and no punctuation, so `(w)` is the error "expected
+  W, found w", as the pinned FTEQCC prints it. Two constant frames against the direction, `if
+  (first->_float > last->_float)` after `++` or `<` after `--`, are the error `E0212` "Forwards
+  State Cycle with backwards range": FTEQCC's `QCC_PR_ParseWarning` with `ERR_STATETYPEMISMATCH`,
+  an error code, prints an error. The parser compares two frames written as single numbers, and
+  the check stage two other constants (FTEF-18.42). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckToken`, `QCC_PR_Expect`.
 - **FTEF-18.34** This profile's error recovery (QCD-1.4) ends the body of a struct, class,
   accessor, `switch` or function at a declaration line, a token at column 0 that has a
   declaration's shape or is one of `typedef`, `class`, `accessor`, `enum`, `enumflags`, `struct`

@@ -108,7 +108,7 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   global function never defined (QC-11.8, QC-24.6).
 - **QCD-3.12** `E0212` "Forwards State Cycle with backwards range": under an FTEQCC profile, a
   frame cycle whose two constant frames run against its `++` or `--`, FTEQCC's error of the
-  same text (`dialect-fteqcc.md`, FTEF-18.28), over the two frames.
+  same text (`dialect-fteqcc.md`, FTEF-18.43), over the two frames.
 - **QCD-3.13** `E0213` "Cannot cast from TYPE to TYPE": under an FTEQCC profile, an initialiser
   or default value FTEQCC's implicit cast refuses, at the value (`dialect-fteqcc.md`, FTEF-19.31,
   FTEF-19.10).

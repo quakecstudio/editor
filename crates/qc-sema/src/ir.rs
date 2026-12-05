@@ -353,6 +353,11 @@ impl BodyStatement {
         if load && matches!(self.c, Some(Name::Parameter(_))) {
             return None;
         }
+        // A result written into a value an earlier statement made, as a frame cycle moves its
+        // frame on in the frame's own temporary (FTEF-18.43), takes none.
+        if matches!(self.c, Some(Name::Made(made)) if made != index) {
+            return None;
+        }
         let etype = if row.makes_value() {
             row.types[2].etype()
         } else if self.b == Some(Name::Made(index)) {

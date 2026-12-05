@@ -15,10 +15,10 @@
 use proptest::prelude::*;
 
 use crate::BuiltinError;
-use crate::atof::atof;
 use crate::localization::{Localization, RRE_VARSTRING_LEN};
 use crate::printf::{Args, sprintf};
 use crate::tokenize::{MAX_QC_TOKENS, MAX_SEPARATORS, TokenIndex, Tokens};
+use qs_bytes::atof::atof;
 
 /// The longest text a temporary string holds, `STRINGTEMP_LENGTH` less its terminator.
 const TEMP_TEXT: usize = 1023;

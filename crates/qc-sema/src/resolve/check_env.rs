@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
 use qc_lexer::LexFlags;
+use qc_preproc::FrameRate;
 use qc_progs::OpcodeTarget;
 use qc_syntax::CompilerFlags;
 use qc_syntax::c_scalar::CScalar;
@@ -378,6 +379,7 @@ impl Env for BodyEnv<'_, '_> {
             variadic,
             params,
             own,
+            def: self.owner,
         }
     }
 
@@ -552,6 +554,10 @@ impl Env for BodyEnv<'_, '_> {
 
     fn target_at(&self, at: usize) -> OpcodeTarget {
         self.resolver.target_at(at)
+    }
+
+    fn frame_rate_at(&self, at: usize) -> FrameRate {
+        self.resolver.frame_rate_at(at)
     }
 
     fn string_text(&self, def: DefId) -> Option<String> {

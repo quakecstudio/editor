@@ -1492,9 +1492,9 @@ impl Parser<'_> {
 
     // ---- statements ----
 
-    /// The state header (FTEF-18.3, FTEF-18.28): `[frame, next]` with an expression for each,
+    /// The state header (FTEF-18.3, FTEF-18.43): `[frame, next]` with an expression for each,
     /// the `,` a warning when missing; or a frame cycle `[++ first .. last]` or
-    /// `[-- first .. last]`, `(w)` after the `++` or `--` cycling `weaponframe`.
+    /// `[-- first .. last]`, `(W)` after the `++` or `--` cycling `weaponframe`.
     pub(super) fn fte_state(&mut self) {
         self.start_node(K::State);
         self.bump();
@@ -1525,16 +1525,17 @@ impl Parser<'_> {
         self.finish_node();
     }
 
-    /// `++ first .. last` or `-- first .. last`, after the `[` (FTEF-18.28). Two constant
+    /// `++ first .. last` or `-- first .. last`, after the `[` (FTEF-18.43). Two constant
     /// frames against the direction are "Forwards State Cycle with backwards range", an
     /// error as FTEQCC raises it (`ERR_STATETYPEMISMATCH`).
     fn frame_cycle(&mut self) {
         let forwards = self.at(K::PlusPlus);
         self.bump();
         if self.at(K::LParen) {
-            // `(w)` or `(W)`: `if (!QCC_PR_CheckToken("w")) QCC_PR_Expect("W");`.
+            // `(W)`: `if (!QCC_PR_CheckToken("w")) QCC_PR_Expect("W");`, whose check matches
+            // only punctuation, so a `w` is no match (FTEF-18.43).
             self.bump();
-            if !(self.at_word("w") || self.at_word("W")) {
+            if !self.at_word("W") {
                 self.expected("W");
             }
             if self.at(K::Name) {

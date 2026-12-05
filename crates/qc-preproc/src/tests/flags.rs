@@ -530,6 +530,28 @@ fn the_command_lines_target_starts_the_file() {
     assert_eq!(first, Some((TargetFormat::Fte, Revision::FTE_BYTES)));
 }
 
+// spec FTEF-14.88: the frame rate holds from the file's start, the command line's, and each
+// `#pragma framerate` sets it from the token after it, a negative rate 0
+#[test]
+fn frame_rates_hold_from_the_token_after_their_pragma() {
+    let (_, out) =
+        one_fte("float a;\n#pragma framerate 20\nfloat b;\n#pragma framerate -4\nfloat c;\n");
+    let marks: Vec<(usize, f32)> = out
+        .frame_rates
+        .iter()
+        .map(|(at, rate)| (*at, rate.rate()))
+        .collect();
+    assert_eq!(marks, [(0, 0.0), (3, 20.0), (6, 0.0)]);
+    let mut loader = MemoryLoader::new();
+    loader.insert("a.qc", b"float a;\n");
+    let mut pp = Preprocessor::new(loader)
+        .with_dialect(Dialect::Fteqcc)
+        .with_command_line(CommandLine::new(&["-std=hcc"]));
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    let first = out.frame_rates.first().map(|(at, rate)| (*at, rate.rate()));
+    assert_eq!(first, Some((0, 20.0)));
+}
+
 // spec FTEF-14.43: the places FTEQCC's messages give hold from the token after a `#pragma file`
 // or `#pragma line`, each the file's name and how far its lines are from the source's
 #[test]

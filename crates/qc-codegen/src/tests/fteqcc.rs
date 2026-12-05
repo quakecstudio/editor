@@ -7043,7 +7043,7 @@ fn a_typedef_of_a_truth_type_is_stored_as_the_truth_type() {
 }
 
 /// The opcodes of the function `name` in `progs`, its `DONE` left out, by their FTEQCC names.
-fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
+pub(super) fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
     let mut ops: Vec<u32> = body(progs, name).iter().map(|s| s.op).collect();
     ops.pop();
     ops.into_iter()

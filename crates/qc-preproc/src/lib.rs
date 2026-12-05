@@ -18,6 +18,7 @@
 mod build_env;
 mod compiler_flags;
 pub mod cond;
+mod frame_rate;
 mod fte_directive;
 mod fte_keywords;
 mod fte_line;
@@ -33,6 +34,7 @@ mod tests;
 
 pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
+pub use frame_rate::FrameRate;
 pub use fte_directive::{
     FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,
     pragma_include_dir, qcc_load_as, qcc_load_in_place, skip_script_line,
@@ -191,6 +193,10 @@ pub struct FileOutput {
     /// token 0, and after each `#pragma TARGET` and `#pragma opcode`: the index of the first token
     /// after it and the target from there on (FTEF-25), which the check stage reads.
     pub targets: Vec<(usize, OpcodeTarget)>,
+    /// In an FTEQCC dialect, `qcc_framerate` where the file starts, at token 0, and after each
+    /// `#pragma framerate`: the index of the first token after it and the rate from there on
+    /// (FTEF-14.88), which the check stage reads.
+    pub frame_rates: Vec<(usize, FrameRate)>,
     /// In an FTEQCC dialect, where FTEQCC's messages say a token is: from the token at each
     /// index on, the file's name, `s_filen`, and how far `pr_source_line` is from the token's
     /// line, which `#pragma file` and `#pragma line` change (FTEF-14.32, FTEF-14.43).
@@ -1493,6 +1499,7 @@ impl<L: Loader> Preprocessor<L> {
             self.fte.flags.prioritise();
             self.fte.target = self.command_line.target();
             self.fte.opcodes = self.command_line.opcode_target();
+            self.fte.frame_rate = self.command_line.frame_rate();
         }
         self
     }
@@ -1649,6 +1656,7 @@ impl<L: Loader> Preprocessor<L> {
                 .keywords
                 .push((0, KeywordEdit::whole(self.fte.keywords())));
             run.out.targets.push((0, self.fte.opcodes));
+            run.out.frame_rates.push((0, self.fte.frame_rate));
         }
         let file = self.add_source(&mut run, path.clone(), bytes, start);
         let cursor = self.cursor(file, path, name, start.text_start());

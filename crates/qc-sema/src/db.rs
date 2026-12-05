@@ -175,6 +175,9 @@ pub struct Db {
     /// Under FTEQCC, each compiled file's output targets and the offsets of its last expansion
     /// they hold from (FTEF-25), as the analysis read them.
     targets: HashMap<FileId, Vec<(usize, qc_progs::OpcodeTarget)>>,
+    /// Under FTEQCC, each compiled file's `qcc_framerate` and the offsets of its last expansion
+    /// it holds from (FTEF-14.88), as the analysis read them.
+    frame_rates: HashMap<FileId, Vec<(usize, qc_preproc::FrameRate)>>,
     /// The memoized analysis of a module read through the preprocessor.
     analysis: Option<Memo<(ModuleInput, Rc<ModuleAnalysis>)>>,
     /// Query-run counters.
@@ -563,9 +566,11 @@ impl Db {
     fn remember_origins(&mut self, input: &ModuleInput, files: Vec<Rendered>) {
         self.origins.clear();
         self.targets.clear();
+        self.frame_rates.clear();
         for (&file, rendered) in input.compiled.iter().zip(files) {
             self.origins.insert(file, rendered.origins);
             self.targets.insert(file, rendered.targets);
+            self.frame_rates.insert(file, rendered.frame_rates);
         }
     }
 
@@ -642,6 +647,14 @@ impl Db {
     #[must_use]
     pub fn expanded_targets(&self, file: FileId) -> &[(usize, qc_progs::OpcodeTarget)] {
         self.targets.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, the frame rates compiled file `file`'s expansion was read with and the
+    /// offsets they hold from (FTEF-14.88), as [`Db::analyze_module`] last read it; empty before
+    /// a module that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_frame_rates(&self, file: FileId) -> &[(usize, qc_preproc::FrameRate)] {
+        self.frame_rates.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
     /// The parse and lowering of compiled file `file` whose expansion is `rendered`: the cached
@@ -808,6 +821,7 @@ fn file_sources<'r>(
                 warnings: &rendered.warnings,
                 keywords: keywords.get(index).map_or(&[][..], Vec::as_slice),
                 targets: second.map_or(&[][..], |r| r.targets.as_slice()),
+                frame_rates: second.map_or(&[][..], |r| r.frame_rates.as_slice()),
                 message_places: second.map_or(&[][..], |r| r.places.as_slice()),
             }
         })

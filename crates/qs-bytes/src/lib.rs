@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What every reader of id's little-endian formats (progs.dat, PAK, WAD2, BSP, MDL) shares:
-//! fixed-size reads from a file's bytes ([`read_array`]) and id's 16-bit CRC ([`crc`]).
+//! fixed-size reads from a file's bytes ([`read_array`]) and id's 16-bit CRC ([`crc`]); and C's
+//! reading of a number from text ([`atof`]), which both the engine's builtins and FTEQCC call.
 
+pub mod atof;
 pub mod crc;
 
 /// The `N` bytes at `offset`, or `None` past the end of `bytes`.

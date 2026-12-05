@@ -2,14 +2,18 @@
 // Copyright (C) 2026 QuakeC Studio contributors
 
 //! C's `atof`, `strtod` of the longest prefix that is a number, which vkQuake's extension
-//! builtins call (BUILTIN-18.25).
+//! builtins call (BUILTIN-18.25) and FTEQCC reads `#pragma framerate` with (FTEF-14.88).
 
-use crate::{DECIMAL, NIBBLE_BITS};
+/// The base of a decimal exponent's digits.
+const DECIMAL: u8 = 10;
+/// The bits of one hexadecimal digit.
+const NIBBLE_BITS: u32 = 4;
 
 /// `atof(text)`: leading white space skipped, then an optional sign and a decimal number with
 /// an optional exponent, a hexadecimal one (`0x`, an optional `p` exponent), `inf`, `infinity`
 /// or `nan` in any case; 0 when none is there.
-pub(crate) fn atof(text: &[u8]) -> f64 {
+#[must_use]
+pub fn atof(text: &[u8]) -> f64 {
     let start = text
         .iter()
         .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))

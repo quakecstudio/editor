@@ -26,6 +26,7 @@ use qc_progs::{Game, QW_LIMIT_MAX_CLIENTS};
 use qc_types::{EntityRef, PROGS_OFS_RETURN, Slot, ofs_parm};
 use qc_vm::convert::{double_to_float, float_to_int, int_to_float};
 use qc_vm::{Builtins, Context, ErrorKind, RunError};
+use qs_bytes::atof::atof;
 
 use crate::error::{BuiltinError, FatalError, RuntimeError};
 use crate::info::{InfoTable, InfoValue};
@@ -41,7 +42,7 @@ use crate::tokenize::TokenIndex;
 use crate::userinfo::ClientCommand;
 use crate::userinfo::ClientSlot;
 use crate::{STRINGTEMP_LENGTH, STRINGTEMP_TEXT};
-use crate::{atof, cstring, printf, strconv, strftime, vkstrings};
+use crate::{cstring, printf, strconv, strftime, vkstrings};
 
 /// The builtin dispatch over a mock engine (DIFF-6, DIFF-7).
 ///
@@ -1278,7 +1279,7 @@ impl MockBuiltins {
             clippy::cast_possible_truncation,
             reason = "BUILTIN-18.25: G_FLOAT of a double rounds it to the nearest float, as here"
         )]
-        let value = atof::atof(&text) as f32;
+        let value = atof(&text) as f32;
         write_return_float(context, value)
     }
 

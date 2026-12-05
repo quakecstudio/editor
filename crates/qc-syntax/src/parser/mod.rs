@@ -2272,7 +2272,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `[frame, next]` (QC-13.6), or under FTEQCC its expressions and frame cycles
-    /// (FTEF-18.3, FTEF-18.28).
+    /// (FTEF-18.3, FTEF-18.43).
     fn state(&mut self) {
         if self.fteqcc() {
             self.fte_state();

@@ -201,6 +201,9 @@ pub(crate) struct Rendered {
     /// Under FTEQCC, the output target and the opcodes it has: the rendered offset from which
     /// each holds, and the target (FTEF-25); empty under the vanilla dialect.
     pub(crate) targets: Vec<(usize, qc_progs::OpcodeTarget)>,
+    /// Under FTEQCC, `qcc_framerate`: the rendered offset from which each holds, and the rate
+    /// (FTEF-14.88); empty under the vanilla dialect.
+    pub(crate) frame_rates: Vec<(usize, qc_preproc::FrameRate)>,
     /// Under FTEQCC, the changes to the keywords the pragmas make: the rendered offset from
     /// which each holds, and the change (FTEF-20.1); empty under the vanilla dialect.
     pub(crate) keywords: Vec<(usize, qc_preproc::KeywordEdit)>,
@@ -472,6 +475,11 @@ impl Files<'_> {
                 .targets
                 .iter()
                 .map(|&(token, target)| (offset_of(&rendered, token), target))
+                .collect();
+            rendered.frame_rates = output
+                .frame_rates
+                .iter()
+                .map(|&(token, rate)| (offset_of(&rendered, token), rate))
                 .collect();
             rendered.keywords = output
                 .keywords

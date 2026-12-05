@@ -38,7 +38,7 @@ impl Checker<'_> {
     /// Checks `stmt`; a fatal error in one of its expressions ends its checks (FTEF-23.6).
     /// A jump of `step` to `target` at `line` in the layout, and its opcode `op` among the
     /// statements the body generates.
-    fn jump(&mut self, step: Step, op: Op, target: Option<Mark>, line: u32) -> usize {
+    pub(super) fn jump(&mut self, step: Step, op: Op, target: Option<Mark>, line: u32) -> usize {
         let made = self.goto_made(op);
         if op.is_conditional_jump()
             && let Some(statement) = self.generated.last_mut()
@@ -112,7 +112,7 @@ impl Checker<'_> {
     }
 
     /// The point of the next statement, in the layout and among the generated statements.
-    fn here(&self) -> Mark {
+    pub(super) fn here(&self) -> Mark {
         self.layout.mark(self.next_made())
     }
 
@@ -233,7 +233,7 @@ impl Checker<'_> {
     }
 
     /// [`Checker::jump`] of the conditional jump the last [`Checker::branch`] chose.
-    fn branch_jump(&mut self, target: Option<Mark>, line: u32) -> usize {
+    pub(super) fn branch_jump(&mut self, target: Option<Mark>, line: u32) -> usize {
         let op = self.branch_op.take().unwrap_or(Op::IfnotI);
         self.jump(Step::Branch, op, target, line)
     }
@@ -353,7 +353,14 @@ impl Checker<'_> {
                 self.return_outs(s.syntax().span());
                 self.jump(Step::Done, Op::Done, None, line);
             }
-            ast::Stmt::State(_) | ast::Stmt::Asm(_) => {
+            // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
+            ast::Stmt::State(s) => {
+                self.layout.push(Step::Other, None, line, None);
+                if let Some(state) = s.state() {
+                    self.state_header(&state)?;
+                }
+            }
+            ast::Stmt::Asm(_) => {
                 self.layout.push(Step::Other, None, line, None);
             }
             ast::Stmt::Empty(_) | ast::Stmt::Using(_) | ast::Stmt::Extern(_) => {}

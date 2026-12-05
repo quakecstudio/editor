@@ -37,6 +37,7 @@ use qc_lexer::{
 
 use crate::compiler_flags::{FlagEdit, PragmaDefault};
 use crate::cond::{self, FteIfError};
+use crate::frame_rate::FrameRate;
 use crate::fte_keywords::{KeywordEdit, Keywords};
 use crate::fte_macro::{Reading, Text};
 use crate::fte_tables::FteFlag;
@@ -1453,6 +1454,9 @@ pub(crate) struct FteState {
     /// The target and the opcodes it has (`OPF_VALID`), as the command line, `#pragma TARGET`
     /// and `#pragma opcode` set them (FTEF-25).
     pub(crate) opcodes: OpcodeTarget,
+    /// `qcc_framerate`, as `QCC_SetDefaultProperties`, the command line and `#pragma framerate`
+    /// set it (FTEF-14.88).
+    pub(crate) frame_rate: FrameRate,
 }
 
 /// The most directives one inside another's reading this profile runs: a deliberate divergence,
@@ -1493,6 +1497,7 @@ impl<L: Loader> Preprocessor<L> {
                 .flags(self.fte.flags)
                 .with_priorities(priorities),
             target: self.command_line.target(),
+            frame_rate: self.command_line.frame_rate(),
             ..defaults
         };
         // FTEF-14.68: FTEQCC prints a `-I` option's warning against no file, "cmdline".
@@ -2096,6 +2101,13 @@ impl<L: Loader> Preprocessor<L> {
                 }
             }
             PragmaName::Target => self.fte_target(run, message, at),
+            // FTEF-14.88: `qcc_framerate = atof(msg); if (qcc_framerate < 0) qcc_framerate = 0;`.
+            PragmaName::Framerate => {
+                self.fte.frame_rate = FrameRate::of_pragma(message);
+                run.out
+                    .frame_rates
+                    .push((run.out.tokens.len(), self.fte.frame_rate));
+            }
             PragmaName::Warning => {
                 let (settings, warnings) = self.fte.warnings.after_pragma(message);
                 for (text, now) in warnings {
@@ -2113,7 +2125,6 @@ impl<L: Loader> Preprocessor<L> {
             | PragmaName::Copyright
             | PragmaName::Compress
             | PragmaName::ForceCrc
-            | PragmaName::Framerate
             | PragmaName::Wrasm
             | PragmaName::SourceFile
             | PragmaName::ProgsSrc
