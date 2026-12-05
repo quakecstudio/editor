@@ -301,6 +301,13 @@ inherits = "release"
 lto = "thin"
 codegen-units = 16
 
+# Dependencies are built at opt-level 1 for tests. Unoptimized, the desktop app's library test
+# binary has more than 16 MB of unwind tables, which Apple's linker cannot encode in its compact
+# unwind table and warns about, and warnings are denied; inlining in the dependencies cuts it to
+# about 12 MB, and the tests run faster. The workspace's own crates stay unoptimized.
+[profile.test.package."*"]
+opt-level = 1
+
 # cargo mutants' profile (`make test-mutants`): one incremental rebuild
 # and one test run per mutant. No debug info builds faster, and opt-level 1
 # runs the parser's property tests about five times faster than the test
