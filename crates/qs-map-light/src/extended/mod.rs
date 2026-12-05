@@ -14,6 +14,7 @@
 mod bounce;
 mod brush_faces;
 mod dirt;
+mod grid;
 mod keys;
 mod lights;
 mod math;
@@ -46,6 +47,7 @@ use qs_map_bsp::{LeafKind, SurfaceFlags};
 
 use self::bounce::{Bouncer, Stage};
 use self::dirt::Dirt;
+use self::grid::{Grid, GridPoint};
 use self::lights::Lights;
 use self::options::{Switch, VisApprox};
 use self::output::Finished;
@@ -59,7 +61,7 @@ use self::shade::{Lightmaps, Shader};
 pub use self::sidecar::{CONTENT_EXTENSION, SidecarFile, Sidecars, TEXINFO_EXTENSION};
 use crate::face::FaceId;
 use crate::lump;
-use crate::{Finish, Light, LightError, LightWarning, Lighted};
+use crate::{DebugFile, DebugFileKind, Finish, Light, LightError, LightWarning, Lighted};
 
 /// The BSPX lumps of a lighting, which `light` takes out before it writes its own
 /// (`bspdata->bspx.entries.erase`).
@@ -157,6 +159,7 @@ impl Light {
                 lux: None,
                 warnings: lights.warned(&unprojected, mismatched, &[]),
                 switchable: lights.switchable(),
+                debug_files: Vec::new(),
             });
         }
         // The radiosity surface lights, before any face is lit (LIGHT-16.4).
@@ -300,6 +303,30 @@ impl Light {
             None => scales.save(&map.world, &faces, &mut bspx)?,
         };
         written.extend(saved.warnings);
+        // `LightGrid`: after the lighting, before `-lit2` returns (LIGHT-21).
+        let mut debug_files = Vec::new();
+        let options = &map.world.light;
+        if options.has(Switch::Lightgrid) {
+            let dist = options.lightgrid_dist.get();
+            let (mins, size) = Grid::points(&map, lights.map_dicts(), dist);
+            let total = size.iter().fold(1_usize, |total, &n| {
+                total.saturating_mul(usize::try_from(n).unwrap_or(0))
+            });
+            let samples = workers.on_threads(total, |index, stack| {
+                let point = GridPoint::new(index).in_world(mins, size, dist);
+                shader.light_at(point, emitters, stack)
+            })?;
+            let grid = Grid::new(dist, (mins, size), samples);
+            if let Some((name, lump, portals)) = grid.lump(options.lightgrid_format.get()) {
+                bspx.set(name, lump);
+                if options.has(Switch::DebugLightgridOctree) {
+                    debug_files.push(DebugFile {
+                        kind: DebugFileKind::OctreePortals,
+                        bytes: portals.into_bytes(),
+                    });
+                }
+            }
+        }
         let bsp = match saved.files {
             // `-lit2` and `-litonly` write the `.lit` and leave the BSP as it was
             // (LIGHT-18.12, LIGHT-18.15).
@@ -326,6 +353,7 @@ impl Light {
             lux: saved.lux,
             warnings: lights.warned(&unprojected, mismatched, &written),
             switchable: lights.switchable(),
+            debug_files,
         })
     }
 }

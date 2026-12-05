@@ -605,6 +605,36 @@ pub struct Lighted {
     pub warnings: Vec<LightWarning>,
     /// How many names were given switchable styles (`<n> switchable light styles`).
     pub switchable: usize,
+    /// The files a debug option writes beside the BSP.
+    pub debug_files: Vec<DebugFile>,
+}
+
+/// A file a debug option writes beside the BSP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DebugFile {
+    /// Which file it is, which names it.
+    pub kind: DebugFileKind,
+    /// Its bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// The files the debug options write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugFileKind {
+    /// `-debug_lightgrid_octree`: the light grid's octree leaves as boxes in a portal file
+    /// (LIGHT-21.4).
+    OctreePortals,
+}
+
+impl DebugFileKind {
+    /// What takes the place of the BSP's extension in the file's name
+    /// (`replace_extension`).
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::OctreePortals => "octree.prt",
+        }
+    }
 }
 
 /// The light compiler.
@@ -723,6 +753,7 @@ impl Light {
             lux: None,
             warnings,
             switchable: entities.switched(),
+            debug_files: Vec::new(),
         })
     }
 }

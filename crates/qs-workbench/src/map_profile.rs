@@ -795,6 +795,10 @@ fn light<C: HasPreview>(context: &mut C, bsp: &Path, speed: LightSpeed) -> Resul
     };
     let lit = light.run_with(&bytes, extras).map_err(TaskError::Light)?;
     write(bsp, &lit.bsp)?;
+    // What a debug option writes, beside the BSP (LIGHT-21.4).
+    for file in &lit.debug_files {
+        write(&bsp.with_extension(file.kind.extension()), &file.bytes)?;
+    }
     let colour = bsp.with_extension("lit");
     match &lit.lit {
         Some(bytes) => write(&colour, bytes)?,

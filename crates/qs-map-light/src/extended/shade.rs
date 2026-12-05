@@ -22,7 +22,7 @@ use crate::extended::rays::{Asker, LastBlocker, ModelId, Passed, Rays, Stack, Su
 use crate::extended::scene::Map;
 use crate::extended::sun::Sun;
 use crate::extended::surflight::SurfaceLit;
-use crate::extended::vis::is_unseen;
+use crate::extended::vis::{is_unseen, leaf_at};
 use crate::{AXES, Vec3, to_f32};
 
 /// How many luxels a side a block is that asks one ray of a bounce before its luxels do,
@@ -1060,7 +1060,12 @@ impl Shader<'_> {
         let Some(at_middle) = self.light_at(middle, emitters, stack) else {
             return;
         };
-        for (style, colour) in at_middle {
+        for StyleAtPoint {
+            style,
+            flat: colour,
+            ..
+        } in at_middle.styles
+        {
             let at = lightmaps.for_style(style);
             let Some(lightmap) = lightmaps.all.get_mut(at) else {
                 continue;
@@ -1081,76 +1086,127 @@ impl Shader<'_> {
         }
     }
 
-    /// `FixPointAndCalcLightgrid`: the light at `point` for each style, scaled as a
-    /// lightmap's is; none for a point in the world's solid with no open space 2 units from
-    /// it (LIGHT-17.5).
-    fn light_at(
+    /// `FixPointAndCalcLightgrid` and `CalcLightgridAtPoint`: the light at `point` for each
+    /// style, on each side of a cube and taken whole, scaled as a lightmap's is; none for a
+    /// point in the world's solid with no open space 2 units from it (LIGHT-17.7,
+    /// LIGHT-21.2). The lights that add light, then the surface lights, then the lights
+    /// that take it away, then the bounced light.
+    pub(crate) fn light_at(
         &self,
         point: Vec3,
         emitters: &[Option<Emitter>],
         stack: &mut Stack,
-    ) -> Option<Vec<(i32, Vec3)>> {
+    ) -> Option<PointLight> {
         let point = self.map.out_of_solid(point)?;
+        // `Mod_LeafPvs`: what the point's leaf sees, which culls the surface lights.
+        let seen = self
+            .map
+            .visibility
+            .as_ref()
+            .and_then(|visibility| {
+                let leaf = leaf_at(self.map.bsp, point)?;
+                Some(visibility.seen_from(self.map.bsp, &[leaf]))
+            })
+            .unwrap_or_default();
         let mut cube = PointLight::default();
-        for pass in [Pass::Adding, Pass::Taking] {
-            let wanted = |light: f32| pass.takes(light);
-            for lamp in &self.lights.lamps {
-                let keys = &lamp.keys;
-                if keys.formula.get() == Formula::LocalMin
-                    || keys.nostaticlight.get()
-                    || !wanted(keys.light.get())
-                    || keys.light_channel_mask.get() != CHANNEL_DEFAULT
-                {
-                    continue;
-                }
-                let facing = Facing {
-                    normal: None,
-                    twosided: false,
-                };
-                let given = lamp.contribution(self.map, point, facing);
-                if brightness(given.colour).abs() <= self.gate() {
-                    continue;
-                }
-                if let Some(passed) = self.rays.occluded(
-                    (point, given.dir, given.dist),
-                    &Asker::NOBODY,
-                    self.map,
-                    stack,
-                ) {
-                    cube.add(
-                        passed.tinted(given.colour),
-                        keys.style.get(),
-                        given.dir,
-                        keys.anglescale.get(),
-                    );
-                }
+        self.lights_on_point(Pass::Adding, point, &mut cube, stack);
+        let direct = |stage: Stage| stage == Stage::Direct;
+        self.emitted_on_point((point, &seen), emitters, direct, &mut cube, stack);
+        self.lights_on_point(Pass::Taking, point, &mut cube, stack);
+        let bounced = |stage: Stage| matches!(stage, Stage::Bounce(_));
+        self.emitted_on_point((point, &seen), emitters, bounced, &mut cube, stack);
+        // `LightPoint_ScaleAndClamp`: the world's maxlight, range and gamma.
+        let world = self.world();
+        for style in &mut cube.styles {
+            for side in &mut style.sides {
+                *side = world.scaled_and_clamped(*side, 0.0, 1.0);
             }
-            for sun in &self.lights.suns {
-                if !wanted(sun.light) {
-                    continue;
-                }
-                let incoming = normalize(sun.vec);
-                let colour = scale(sun.color, sun.light / FULL);
-                if brightness(colour).abs() <= self.gate() {
-                    continue;
-                }
-                let struck =
-                    self.rays
-                        .struck((point, incoming, SKY_DIST), &Asker::NOBODY, self.map, stack);
-                if matches!(struck.hit, Some((Surface::Sky, _))) {
-                    cube.add(
-                        struck.passed.tinted(colour),
-                        sun.style,
-                        incoming,
-                        sun.anglescale,
-                    );
-                }
+            style.flat = world.scaled_and_clamped(style.flat, 0.0, 1.0);
+        }
+        Some(cube)
+    }
+
+    /// `LightPoint_Entity` and `LightPoint_Sky` for the lights and suns of `pass` at
+    /// `point`, into `cube`.
+    fn lights_on_point(&self, pass: Pass, point: Vec3, cube: &mut PointLight, stack: &mut Stack) {
+        for lamp in &self.lights.lamps {
+            let keys = &lamp.keys;
+            if keys.formula.get() == Formula::LocalMin
+                || keys.nostaticlight.get()
+                || !pass.takes(keys.light.get())
+                || keys.light_channel_mask.get() != CHANNEL_DEFAULT
+            {
+                continue;
+            }
+            let facing = Facing {
+                normal: None,
+                twosided: false,
+            };
+            let given = lamp.contribution(self.map, point, facing);
+            if brightness(given.colour).abs() <= self.gate() {
+                continue;
+            }
+            if let Some(passed) = self.rays.occluded(
+                (point, given.dir, given.dist),
+                &Asker::NOBODY,
+                self.map,
+                stack,
+            ) {
+                cube.add(
+                    passed.tinted(given.colour),
+                    keys.style.get(),
+                    given.dir,
+                    keys.anglescale.get(),
+                );
             }
         }
+        for sun in &self.lights.suns {
+            if !pass.takes(sun.light) {
+                continue;
+            }
+            let incoming = normalize(sun.vec);
+            let colour = scale(sun.color, sun.light / FULL);
+            if brightness(colour).abs() <= self.gate() {
+                continue;
+            }
+            let struck =
+                self.rays
+                    .struck((point, incoming, SKY_DIST), &Asker::NOBODY, self.map, stack);
+            if matches!(struck.hit, Some((Surface::Sky, _))) {
+                cube.add(
+                    struck.passed.tinted(colour),
+                    sun.style,
+                    incoming,
+                    sun.anglescale,
+                );
+            }
+        }
+    }
+
+    /// `LightPoint_SurfaceLight`: what the emissions of `emitters` whose stage is `wanted`
+    /// give `point`, each falling on it whole, an emitter in a leaf `seen` does not hold
+    /// culled, into `cube`.
+    fn emitted_on_point(
+        &self,
+        (point, seen): (Vec3, &[u8]),
+        emitters: &[Option<Emitter>],
+        wanted: impl Fn(Stage) -> bool,
+        cube: &mut PointLight,
+        stack: &mut Stack,
+    ) {
         let world = self.world();
-        // `LightPoint_SurfaceLight`: every bounce's light, falling on the point whole.
         for emitter in emitters.iter().flatten() {
+            if emitter
+                .leaves
+                .iter()
+                .any(|leaf| is_unseen(self.map.bsp, seen, Some(*leaf)))
+            {
+                continue;
+            }
             for emission in &emitter.emissions {
+                if !wanted(emission.stage) {
+                    continue;
+                }
                 let away = sub(point, emitter.pos);
                 let dist = length(away);
                 let dir = if dist == 0.0 {
@@ -1170,22 +1226,18 @@ impl Shader<'_> {
                 }
             }
         }
-        Some(
-            cube.styles
-                .iter()
-                .map(|side| (side.style, world.scaled_and_clamped(side.flat, 0.0, 1.0)))
-                .collect(),
-        )
     }
 }
 
 /// The light of one style at a point: on each side of a cube, and taking each light at the
 /// side it lights most (`lightgrid_sample_t`).
 #[derive(Clone, Copy, Default)]
-struct StyleAtPoint {
-    style: i32,
-    sides: [Vec3; CUBE_SIDES],
-    flat: Vec3,
+pub(crate) struct StyleAtPoint {
+    pub(crate) style: i32,
+    /// The light on each side of the cube: `+x`, `-x`, `+y`, `-y`, `+z`, `-z`.
+    pub(crate) sides: [Vec3; CUBE_SIDES],
+    /// Each light taken at the side it lights most.
+    pub(crate) flat: Vec3,
 }
 
 impl StyleAtPoint {
@@ -1198,11 +1250,18 @@ impl StyleAtPoint {
             if facing < 0.0 {
                 continue;
             }
-            let coefficient = 1.0 + (facing - 1.0) * anglescale;
+            // `mix(1.0f, dp, anglescale)`.
+            let coefficient = 1.0 * (1.0 - anglescale) + facing * anglescale;
             *total = add(*total, scale(colour, coefficient));
             most = most.max(coefficient);
         }
         self.flat = add(self.flat, scale(colour, most));
+    }
+
+    /// Its style as a byte, `static_cast<uint8_t>`: the low byte (LIGHT-21.3).
+    pub(crate) fn style_byte(&self) -> u8 {
+        let [low, ..] = self.style.to_le_bytes();
+        low
     }
 
     /// `lightgrid_sample_t::brightness`.
@@ -1214,8 +1273,8 @@ impl StyleAtPoint {
 
 /// The light at a point, for up to four styles (`lightgrid_samples_t`).
 #[derive(Default)]
-struct PointLight {
-    styles: Vec<StyleAtPoint>,
+pub(crate) struct PointLight {
+    pub(crate) styles: Vec<StyleAtPoint>,
 }
 
 impl PointLight {

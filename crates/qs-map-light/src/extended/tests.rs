@@ -680,13 +680,218 @@ fn decoupled_lightmaps_are_written_over_the_world() {
     assert!(decoupled_record(&lump, floor_index).1 >= 0);
 }
 
-// spec LIGHT-8.9: -lightgrid's LIGHTGRID_OCTREE is not written yet: the map is lit as it is
-// without it.
+// spec LIGHT-8.9: -exportobj's .obj is not written yet: the map is lit as it is without it.
 #[test]
-fn the_light_grid_is_not_written_yet() {
+fn the_obj_export_is_not_written_yet() {
     let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let exported = lit_with(&bsp, "-exportobj start.bsp");
+    assert_eq!(exported.bsp, lit(&bsp).bsp);
+    assert!(exported.debug_files.is_empty());
+}
+
+/// A style's number and its light taken whole, as a grid sample holds them.
+type StyleLight = (u8, [u8; 3]);
+
+/// A `LIGHTGRID_OCTREE` lump read: its spacing, size, first point and most styles, and every
+/// leaf's samples, none for a point in solid, else each style and its light.
+struct ReadGrid {
+    dist: [f32; 3],
+    size: [i32; 3],
+    mins: [f32; 3],
+    styles: u8,
+    samples: Vec<Option<Vec<StyleLight>>>,
+}
+
+/// A reader of a lump's little-endian fields.
+struct Cursor<'a>(&'a [u8]);
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        head
+    }
+
+    fn word(&mut self) -> [u8; 4] {
+        self.take(4).try_into().unwrap()
+    }
+
+    fn floats(&mut self) -> [f32; 3] {
+        [0; 3].map(|_| f32::from_le_bytes(self.word()))
+    }
+
+    fn ints(&mut self) -> [i32; 3] {
+        [0; 3].map(|_| i32::from_le_bytes(self.word()))
+    }
+}
+
+fn read_grid(lump: &[u8]) -> ReadGrid {
+    let mut cursor = Cursor(lump);
+    let dist = cursor.floats();
+    let size = cursor.ints();
+    let mins = cursor.floats();
+    let styles = cursor.take(1)[0];
+    let _root = cursor.word();
+    let nodes = u32::from_le_bytes(cursor.word());
+    cursor.take(nodes as usize * 44);
+    let leaves = u32::from_le_bytes(cursor.word());
+    let mut take = |n: usize| cursor.take(n);
+    let mut samples = Vec::new();
+    for _ in 0..leaves {
+        take(12);
+        let size: Vec<i32> = (0..3)
+            .map(|_| i32::from_le_bytes(take(4).try_into().unwrap()))
+            .collect();
+        for _ in 0..size.iter().product::<i32>() {
+            let count = take(1)[0];
+            if count == 255 {
+                samples.push(None);
+                continue;
+            }
+            let mut sample = Vec::new();
+            for _ in 0..count {
+                let style = take(1)[0];
+                let colour = take(3);
+                sample.push((style, [colour[0], colour[1], colour[2]]));
+            }
+            samples.push(Some(sample));
+        }
+    }
+    ReadGrid {
+        dist,
+        size,
+        mins,
+        styles,
+        samples,
+    }
+}
+
+// spec LIGHT-21.1: -lightgrid's points span the box of the world's faces' corners, 32 units
+// apart by default, as many on each axis as the box's size over the spacing rounded up.
+// spec LIGHT-21.2: each point not in solid takes the light of each style there, a point in
+// solid none.
+// spec LIGHT-21.3: the grid is written as LIGHTGRID_OCTREE, or with -lightgrid_format
+// lightgrids as LIGHTGRIDS; the lightmaps are as they are without it.
+#[test]
+fn the_light_grid_samples_the_world() {
+    let bsp = room("", "wall", "", &light_at("128 128 64", ""));
+    let plain = lit(&bsp);
     let gridded = lit_with(&bsp, "-lightgrid start.bsp");
-    assert_eq!(gridded.bsp, lit(&bsp).bsp);
+    let read = Bsp::read(&gridded.bsp, BspLoader::FitzQuake).unwrap();
+    let before = Bsp::read(&plain.bsp, BspLoader::FitzQuake).unwrap();
+    assert_eq!(read.lighting, before.lighting);
+    let bspx = qs_bsp::Bspx::read(&gridded.bsp);
+    let grid = read_grid(bspx.get(b"LIGHTGRID_OCTREE").unwrap());
+    assert_eq!(grid.dist, [32.0; 3]);
+    let world = &read.models[0];
+    let mut mins = [f32::INFINITY; 3];
+    let mut maxs = [f32::NEG_INFINITY; 3];
+    for face in &read.faces[world.firstface..world.firstface + world.numfaces] {
+        for at in 0..face.numedges {
+            let edge = read.surfedges[face.firstedge + at];
+            let [a, b] = read.edges[edge.unsigned_abs() as usize];
+            let vertex = if edge >= 0 { a } else { b };
+            for (axis, c) in read.vertexes[vertex as usize].iter().enumerate() {
+                mins[axis] = mins[axis].min(*c);
+                maxs[axis] = maxs[axis].max(*c);
+            }
+        }
+    }
+    assert_eq!(grid.mins, mins);
+    for axis in 0..3 {
+        assert_eq!(
+            grid.size[axis],
+            ((maxs[axis] - mins[axis]) / 32.0).ceil() as i32
+        );
+    }
+    assert_eq!(grid.styles, 1);
+    assert!(grid.samples.iter().any(Option::is_none), "points in solid");
+    assert!(
+        grid.samples
+            .iter()
+            .flatten()
+            .any(|sample| sample.iter().any(|(style, c)| *style == 0 && c[0] > 0)),
+        "points the light reaches"
+    );
+    assert!(gridded.debug_files.is_empty());
+    let cubes = lit_with(&bsp, "-lightgrid -lightgrid_format lightgrids start.bsp");
+    let bspx = qs_bsp::Bspx::read(&cubes.bsp);
+    assert!(bspx.get(b"LIGHTGRID_OCTREE").is_none());
+    let lump = bspx.get(b"LIGHTGRIDS").unwrap();
+    assert_eq!(
+        u32::from_le_bytes(lump[..4].try_into().unwrap()) as usize,
+        lump.len() - 4
+    );
+}
+
+// spec LIGHT-21.2: a radiosity surface light's faces light the grid's points, as a bounce does.
+#[test]
+fn surface_lights_light_the_grid() {
+    let panel = cuboid([96, 96, 0], [160, 160, 8], "glow");
+    let template = light_at(
+        "0 0 0",
+        "\"_surface\" \"GLOW\"\n\"light\" \"150\"\n\"_surface_radiosity\" \"1\"\n",
+    );
+    let lighted = lit_with(&room("", "wall", &panel, &template), "-lightgrid start.bsp");
+    let grid = read_grid(
+        qs_bsp::Bspx::read(&lighted.bsp)
+            .get(b"LIGHTGRID_OCTREE")
+            .unwrap(),
+    );
+    assert!(
+        grid.samples
+            .iter()
+            .flatten()
+            .any(|sample| sample.iter().any(|(_, c)| c[0] > 0))
+    );
+}
+
+// spec LIGHT-21.1: entities with a _lightgrid_hint that is not 0 bound the grid when their box
+// has some size on every axis.
+// spec LIGHT-21.4: -debug_lightgrid_octree writes the octree's leaves as a portal file beside
+// the BSP, named .octree.prt.
+#[test]
+fn hints_bound_the_grid_and_the_octree_can_be_drawn() {
+    let hint = |origin: &str, value: &str| {
+        format!(
+            "{{\n\"classname\" \"info_null\"\n\"origin\" \"{origin}\"\n\"_lightgrid_hint\" \"{value}\"\n}}\n"
+        )
+    };
+    let entities = format!(
+        "{}{}{}{}",
+        light_at("128 128 64", ""),
+        hint("32 32 16", "1"),
+        hint("96 160 80", "1"),
+        hint("200 200 100", "0"),
+    );
+    let bsp = room("", "wall", "", &entities);
+    let lighted = lit_with(&bsp, "-lightgrid -debug_lightgrid_octree start.bsp");
+    let grid = read_grid(
+        qs_bsp::Bspx::read(&lighted.bsp)
+            .get(b"LIGHTGRID_OCTREE")
+            .unwrap(),
+    );
+    assert_eq!(grid.mins, [32.0, 32.0, 16.0]);
+    assert_eq!(grid.size, [2, 4, 2]);
+    assert_eq!(lighted.debug_files.len(), 1);
+    let file = &lighted.debug_files[0];
+    assert_eq!(file.kind, crate::DebugFileKind::OctreePortals);
+    assert_eq!(file.kind.extension(), "octree.prt");
+    assert!(file.bytes.starts_with(b"PRT1\n0\n"));
+    // A flat box of hints is not used: the world's faces bound the grid.
+    let flat = format!(
+        "{}{}{}",
+        light_at("128 128 64", ""),
+        hint("32 32 16", "1"),
+        hint("96 160 16", "1"),
+    );
+    let lighted = lit_with(&room("", "wall", "", &flat), "-lightgrid start.bsp");
+    let grid = read_grid(
+        qs_bsp::Bspx::read(&lighted.bsp)
+            .get(b"LIGHTGRID_OCTREE")
+            .unwrap(),
+    );
+    assert_ne!(grid.mins, [32.0, 32.0, 16.0]);
 }
 
 // spec LIGHT-9.7: a brush model takes its entity's settings; a model with no entity stops
@@ -1051,8 +1256,8 @@ fn surface_lights_are_put_over_their_faces() {
 }
 
 // spec LIGHT-17.4: a brush model's hidden samples are raised to the light at its middle.
-// spec LIGHT-17.5: the light at a point is what each light gives it with nothing in the way,
-// scaled as a sample's is.
+// spec LIGHT-17.7: the light at a point is LIGHT-21.2's, each light taken at the side of the
+// cube it lights most, mix(1, c, anglescale), scaled as a sample's is.
 #[test]
 fn a_models_hidden_samples_take_the_light_at_its_middle() {
     // A wall sunk half into the room's own wall: the samples of its end in the wall are
@@ -1102,7 +1307,7 @@ fn a_models_hidden_samples_take_the_light_at_its_middle() {
     // The model's middle is at 28 128 32 and the light 100, -64, 32 from it: 300 less that
     // distance, counted by the side of a cube it lights most, the one along x, by the range.
     let away = (100.0_f32 * 100.0 + 64.0 * 64.0 + 32.0 * 32.0).sqrt();
-    let expected = (300.0 - away) * (1.0 + (100.0 / away - 1.0) * 0.5) * 0.5;
+    let expected = (300.0 - away) * (1.0 * (1.0 - 0.5) + 100.0 / away * 0.5) * 0.5;
     assert!(
         (filled[0] - expected).abs() < 0.01,
         "{filled:?} against {expected}"

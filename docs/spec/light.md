@@ -295,7 +295,7 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
   decision: `-emissivequality` `MEDIUM` and
-  `HIGH`; `-lightgrid`; `-surflight_dump`, `-exportobj` and the debug modes.
+  `HIGH`; `-surflight_dump`, `-exportobj` and the debug modes.
 - **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
   token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
   holds as negative, are white space; a NUL ends the text. `//` or `;` at a token's start
@@ -827,7 +827,7 @@ The world's settings, each with its default; a second name is another key for th
   *face = rs.getPushedRayHitFaceInfo(j); if (sun->suntexture_value != face->texture) {
   continue; } }` in `LightFace_Sky`); a name no texture of the map has leaves the sun to every
   sky (`sun.suntexture_value = img::find(suntexture)`, null when it is not found). The world's
-  own suns and domes have none. The light at a point (LIGHT-17.5) does not ask the texture.
+  own suns and domes have none. The light at a point (LIGHT-17.7) does not ask the texture.
   Source: `light/ltface.cc`, `LightFace_Sky`; `light/entities.cc`, `AddSun`.
 - **LIGHT-14.9** ericw-tools asks, for every sample, whether a ray toward each sun reaches
   sky (`LightFace_Sky`: `rs.pushRay(i, surfpoint, incoming, MAX_SKY_DIST, &color,
@@ -971,11 +971,14 @@ The world's settings, each with its default; a second name is another key for th
   the point are mixed along x, then y, then z, by `a * (1 - f) + b * f`; the result over 255
   times 48 is the mottle. Source: `light/ltface.cc`, `Mottle`, `LightFace_Min`,
   `Lightsurf_Init`.
-- **LIGHT-17.5** The light at a point is, for each of up to four styles, what each light and
-  sun and bounce gives it with nothing in the way, a light on the default channel only, each
-  counted by `1 + (c - 1) * anglescale`, `c` the largest part of the direction to it along an
-  axis, and a bounce whole; scaled as a sample's is (LIGHT-18.1). A point in the world's
-  solid is moved as LIGHT-10.7 moves a light; when it cannot be, the samples are left.
+- **LIGHT-17.5** **Withdrawn** 2026-12-05: it took a light counted by `1 + (c - 1) *
+  anglescale` and a bounce whole, with no surface lights and no sight of the point's leaf;
+  replaced by LIGHT-17.7.
+- **LIGHT-17.7** The light at a point is LIGHT-21.2's, for each of up to four styles, each
+  side of the cube kept apart and the light taken whole beside it: the lights that add light,
+  the surface lights, the lights that take it away, then the bounces. A model's hidden samples
+  (LIGHT-17.4) take the light taken whole of style 0 and each other style. A point in the
+  world's solid is moved as LIGHT-10.7 moves a light; when it cannot be, the samples are left.
 
 ## LIGHT-18 Writing lightmaps in the extended dialect
 
@@ -1236,3 +1239,56 @@ The world's settings, each with its default; a second name is another key for th
   and the cosine at the samples, when they share a normal, no more than the light's height
   over their plane leaves, is at most 0.01 on every channel, by a hundredth to spare. No
   sample's light differs for it.
+
+## LIGHT-21 The light grid
+
+**Source:** ericw-tools `light/lightgrid.cc`, `LightGridBounds`, `MakeOctreeLump`,
+`LightGrid`, `FixPointAndCalcLightgrid`; `light/ltface.cc`, `CalcLightgridAtPoint`,
+`LightPoint_Entity`, `LightPoint_Sky`, `LightPoint_SurfaceLight`, `LightPoint_ScaleAndClamp`;
+`common/lightgrid.cc`, `get_octant`; `include/common/bspxfile.hh`, `lightgrid_header_t`,
+`bspx_lightgrid_samples_t`, `lightgrids_sampleset_t`; `common/prtfile.cc`,
+`WriteDebugPortals`.
+
+### Behaviour
+
+- **LIGHT-21.1** With `-lightgrid` light is taken at a grid of points over the world, after
+  the lightmaps are written. The grid's box is that of the entities whose `_lightgrid_hint`
+  is not 0 (`atoi`), their origins, when it has some size on every axis; else that of the
+  corners of the world model's faces. Its points start at the box's least corner,
+  `-lightgrid_dist` apart (32 on each axis by default), as many on each axis as the box's size
+  over the spacing rounded up, converted to `int` as x86 converts (`INT_MIN` for NaN or past
+  `int`'s range, so no points). A point's place counts x fastest, then y, then z.
+- **LIGHT-21.2** The light at a point: a point in the world's solid is moved out as a light
+  is (LIGHT-10.7), and one that cannot be is in solid and has no light. Otherwise each light
+  on the default channel that is not a local minimum light or `_nostaticlight`, those that
+  add light first, gives its light with nothing in the way and over the gate, to the side of
+  a cube, `+x`, `-x`, `+y`, `-y`, `+z` or `-z`, its direction lies most along, counted by
+  `1 * (1 - anglescale) + c * anglescale`, `c` that part of the direction, and to the light
+  taken whole uncounted; suns likewise. Between the two passes each surface light's faces
+  give their light as to a sample (LIGHT-16.4), but only from a face in a leaf the point's
+  leaf can see, when the BSP has visibility; after the second each bounce's do, so. Each
+  side and the whole is scaled as a sample is (LIGHT-18.1), with up to four styles each.
+- **LIGHT-21.3** `-lightgrid_format` `octree` writes the BSPX lump `LIGHTGRID_OCTREE`,
+  `lightgrids` writes `LIGHTGRIDS`, and a format of another number writes none. The lump is
+  little-endian: the spacing as three floats, the size as three ints, the first point as
+  three floats, the most styles of any point in a byte, the root as four bytes; the count of
+  nodes and each node's division, three ints, and its eight children, four bytes each; the
+  count of leaves and each leaf's first point and size, three ints each, and its samples, x
+  fastest, then y, then z. The octree is built from the whole grid: a block every point of
+  which is in solid is `FLAG_OCCLUDED` (`1 << 30`); one fewer than four points across on any
+  axis, at depth 5, or with fewer than eight points in solid is a leaf, `FLAG_LEAF` (`1 << 31`)
+  with its number; any other is a node divided at its first point plus half its size, its
+  child `i` past the division on x when bit 4 is set, on y for 2 and on z for 1, each child
+  made before the node, so the root is the last. A `LIGHTGRID_OCTREE` sample is 255 in solid,
+  else its count of styles, then each style's low byte and its light taken whole; a
+  `LIGHTGRIDS` sample adds after the style a byte with a bit for each side that is not black,
+  `+x` the lowest, and only those sides' light. `LIGHTGRIDS` puts each leaf's most styles
+  after its size, and the lump's size, four bytes, before it all. A channel is rounded half
+  away from 0, converted to `int` as x86 converts, and held to 0 to 255.
+- **LIGHT-21.4** With `-debug_lightgrid_octree` too the octree's leaves are written as
+  portals beside the BSP, `<map>.octree.prt`: `PRT1`, `0`, the count of faces, then for each
+  leaf the six faces of the box from its first point to its last in the world, `+x`, `-x`,
+  `+y`, `-y`, `+z` then `-z`, each its count of corners, `0 0 ` and each corner as
+  `(x y z) `. A face that the other planes cut away, as a box of no thickness's are, is
+  written with no corners; ericw-tools reads an empty `std::optional` there, undefined
+  behaviour, so this is a deliberate divergence.

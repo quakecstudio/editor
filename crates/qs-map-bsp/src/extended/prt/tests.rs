@@ -2,10 +2,11 @@
 
 #![expect(
     clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a failed test"
+    clippy::indexing_slicing,
+    reason = "test code: a failed unwrap or index is a failed test"
 )]
 
-use super::fmt_number;
+use super::{DebugPortals, fmt_number};
 use crate::{Compiler, Dialect};
 
 // spec QBSP-15.52: numbers are written as `{fmt}` writes them, the shortest digits that read
@@ -206,4 +207,28 @@ fn portal_files_are_ericw_tools() {
         portal_file(&SNAKE.replace("*water", "floor")),
         SNAKE_FLOOR_PRT1
     );
+}
+
+// spec LIGHT-21.4: a debug portal file is PRT1, no leaves, the count of polygons, then each
+// box's six faces, +x first, each cut by the other five planes to the box's size, a box of no
+// thickness keeping its faces on the plane.
+#[test]
+fn debug_portals_draw_each_box_face() {
+    let mut portals = DebugPortals::default();
+    portals.add_box([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
+    portals.add_box([4.0, 4.0, 4.0], [4.0, 5.0, 6.0]);
+    let text = portals.text();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("PRT1"));
+    assert_eq!(lines.next(), Some("0"));
+    assert_eq!(lines.next(), Some("12"));
+    let faces: Vec<&str> = lines.collect();
+    assert_eq!(faces.len(), 12);
+    assert_eq!(faces[0], "4 0 0 (1 2 3) (1 2 0) (1 0 0) (1 0 3) ");
+    for face in &faces[..6] {
+        assert!(face.starts_with("4 0 0 "), "{face}");
+    }
+    // The flat box's +x and -x faces lie on x = 4.
+    assert!(faces[6].contains("(4 4 6)"), "{}", faces[6]);
+    assert!(faces[7].starts_with("4 0 0 (4 "), "{}", faces[7]);
 }
