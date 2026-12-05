@@ -52,22 +52,25 @@ use crate::entity::Baseline;
 use crate::hud::{Board, NET_GRAPH_SIZE};
 use crate::message::Reader;
 use crate::models::{ModelInfo, ModelKind, Models, Random};
-use crate::scene::{EntitySlot, PoseBlend, SceneEntity};
+use crate::scene::{EntitySlot, PlayerTexture, PoseBlend, SceneEntity};
 use crate::view::{AXES, Body, Footing, Hit, QuakeWorldView};
 use qs_sim::protocol::{EntAlpha, EntScale};
 
 mod bar;
 mod cam;
 mod connectionless;
+mod download;
 mod link;
 mod net_graph;
 mod predict;
 mod send;
+mod skin;
 #[cfg(test)]
 mod tests;
 mod upload;
 
 pub use self::send::QuakeWorldSettings;
+pub use self::skin::{SKIN_HEIGHT, SKIN_WIDTH, SkinFault, SkinPic};
 
 /// `MAX_EDICTS`, the baselines the client keeps, `cl_baselines[MAX_EDICTS]`.
 pub const QW_MAX_EDICTS: usize = 768;
@@ -382,6 +385,13 @@ struct PlayerInfo {
     ping: i32,
     pl: i32,
     entertime: f32,
+    /// `topcolor` and `bottomcolor`, `atoi` of the userinfo's (QW-25.6).
+    topcolor: i32,
+    bottomcolor: i32,
+    /// `sc->skin`, its place in `skin.c`'s cache, `None` for none (QW-25.2).
+    skin: Option<usize>,
+    /// `_topcolor` and `_bottomcolor`: the colours its texture was last made in (QW-25.6).
+    translated: [i32; 2],
 }
 
 impl PlayerInfo {
@@ -404,6 +414,10 @@ impl Default for PlayerInfo {
             ping: 0,
             pl: 0,
             entertime: 0.0,
+            topcolor: 0,
+            bottomcolor: 0,
+            skin: None,
+            translated: [0; 2],
         }
     }
 }
@@ -509,6 +523,19 @@ pub struct QuakeWorld {
     cam: cam::Cam,
     /// The out-of-band state of `cls`, connecting and after (QW-21.10).
     link: connectionless::Connecting,
+    /// `cls`'s download (QW-24.1).
+    download: download::Download,
+    /// The client's game directory and files (QW-24.6).
+    gamedir: download::GameDir,
+    /// `skin.c`'s cache and `allskins` (QW-25.1).
+    skins: skin::Skins,
+    /// Each player's texture, `playertextures + i`, as `R_TranslatePlayerSkin` last made it
+    /// (QW-25.6).
+    textures: Vec<Option<PlayerTexture>>,
+    /// The client's settings that are text: `baseskin` (QW-25.2).
+    baseskin: Vec<u8>,
+    /// The textures made so far, which numbers the next (QW-25.6).
+    uploads: u32,
 }
 
 impl QuakeWorld {
@@ -566,13 +593,21 @@ impl QuakeWorld {
             upload: None,
             cam: cam::Cam::default(),
             link: connectionless::Connecting::default(),
+            download: download::Download::default(),
+            gamedir: download::GameDir::default(),
+            skins: skin::Skins::default(),
+            textures: vec![None; MAX_CLIENTS],
+            baseskin: skin::BASESKIN.to_vec(),
+            uploads: 0,
         }
     }
 
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:
     /// the map's checksum, how far the signon is, the connection, its latency and clock
     /// (`cls`), the net timings, the move being made, the packets to send, what `pmove.c`'s
-    /// globals hold, the settings, the upload, `cl_parse.c`'s own, and the camera, `cl_cam.c`'s.
+    /// globals hold, the settings, the upload, `cl_parse.c`'s own, the camera, `cl_cam.c`'s,
+    /// `cls`'s out-of-band state, the download and the game directory, `skin.c`'s cache, the
+    /// players' textures and the base skin.
     fn cleared(&mut self) -> Self {
         Self {
             stage: self.stage,
@@ -588,6 +623,13 @@ impl QuakeWorld {
             board: self.board.cleared(),
             upload: self.upload.take(),
             cam: self.cam,
+            link: core::mem::take(&mut self.link),
+            download: core::mem::take(&mut self.download),
+            gamedir: self.gamedir.clone(),
+            skins: core::mem::take(&mut self.skins),
+            textures: core::mem::take(&mut self.textures),
+            baseskin: core::mem::take(&mut self.baseskin),
+            uploads: self.uploads,
             ..Self::new(self.map_check, self.qport)
         }
     }
@@ -813,7 +855,7 @@ impl Client {
                 // `Host_EndGame` leaves what `Cbuf_AddText` added earlier in the packet in the
                 // buffer, which runs (QW-15.10).
                 SVC_DISCONNECT => {
-                    self.run_stuffed(&stuffed, events);
+                    self.run_stuffed(&stuffed, models, events);
                     // `Host_EndGame`'s `CL_Disconnect` (QW-21.13), with `CL_StopUpload();`
                     // (QW-18.6) and `Cam_Reset();` (QW-19.7).
                     self.disconnect_quake_world(events);
@@ -833,7 +875,7 @@ impl Client {
                 // is read, so a command stuffed in pieces runs whole (QW-15.10).
                 SVC_STUFFTEXT => stuffed.extend_from_slice(&r.string()),
                 SVC_DAMAGE => self.parse_damage(&mut r),
-                SVC_SERVERDATA => self.parse_serverdata(&mut r, events)?,
+                SVC_SERVERDATA => self.parse_serverdata(&mut r, events, &mut stuffed)?,
                 SVC_SETANGLE => {
                     self.viewangles = [r.angle(), r.angle(), r.angle()];
                 }
@@ -964,7 +1006,7 @@ impl Client {
                     let player = self.player_mut(slot)?;
                     player.userid = userid;
                     player.userinfo = InfoString::of(&userinfo, MAX_INFO_STRING);
-                    self.process_userinfo(slot)?;
+                    self.process_userinfo(slot, models, events)?;
                 }
                 SVC_SETINFO => {
                     let slot = r.byte();
@@ -976,7 +1018,7 @@ impl Client {
                         player
                             .userinfo
                             .set_value_for_key(&key, &value, HighChars::Client);
-                    self.process_userinfo(slot)?;
+                    self.process_userinfo(slot, models, events)?;
                 }
                 SVC_SERVERINFO => {
                     let key = r.string();
@@ -988,15 +1030,7 @@ impl Client {
                             .serverinfo
                             .set_value_for_key(&key, &value, HighChars::Client);
                 }
-                SVC_DOWNLOAD => {
-                    // QW-14.9: the client asks for no download, so a download's bytes are
-                    // passed over.
-                    let size = r.short();
-                    let _percent = r.byte();
-                    for _ in 0..size.max(0) {
-                        let _byte = r.byte();
-                    }
-                }
+                SVC_DOWNLOAD => self.parse_download(&mut r, models, events)?,
                 SVC_PLAYERINFO => self.parse_playerinfo(&mut r)?,
                 SVC_NAILS => self.parse_projectiles(&mut r),
                 SVC_CHOKECOUNT => {
@@ -1005,7 +1039,7 @@ impl Client {
                     self.qw_mut().mark_choked(choked);
                 }
                 SVC_MODELLIST => self.parse_modellist(&mut r, models, events)?,
-                SVC_SOUNDLIST => self.parse_soundlist(&mut r, events)?,
+                SVC_SOUNDLIST => self.parse_soundlist(&mut r, models, events)?,
                 SVC_PACKETENTITIES => self.parse_packet_entities(&mut r, Update::Full)?,
                 SVC_DELTAPACKETENTITIES => self.parse_packet_entities(&mut r, Update::Delta)?,
                 SVC_MAXSPEED => self.qw_mut().movevars.maxspeed = r.float(),
@@ -1021,7 +1055,7 @@ impl Client {
             return Err(ParseError::BadMessage);
         }
         self.qw_mut().set_solid_entities();
-        self.run_stuffed(&stuffed, events);
+        self.run_stuffed(&stuffed, models, events);
         Ok(())
     }
 
@@ -1048,12 +1082,13 @@ impl Client {
     }
 
     /// `CL_ParseServerData` (QW-14.2): the client's state cleared, the protocol checked, the
-    /// level count, game directory, player slot, level name and movevars read, the level's
-    /// name printed under the divider, and the sound list asked for.
+    /// level count, game directory (QW-24.6), player slot, level name and movevars read, the
+    /// level's name printed under the divider, and the sound list asked for.
     fn parse_serverdata(
         &mut self,
         r: &mut Reader<'_>,
         events: &mut Vec<Event>,
+        stuffed: &mut Vec<u8>,
     ) -> Result<(), ParseError> {
         let kept = self.qw_mut().cleared();
         self.clear_state();
@@ -1066,7 +1101,8 @@ impl Client {
             return Err(ParseError::Version(protover));
         }
         let servercount = r.long();
-        let _gamedir = r.string();
+        let gamedir = r.string();
+        self.serverdata_gamedir(&gamedir, events, stuffed);
         let mut playernum = r.byte();
         let role = if playernum & SPECTATOR_BIT == 0 {
             Role::Player
@@ -1108,10 +1144,12 @@ impl Client {
     }
 
     /// `CL_ParseSoundlist` (QW-14.2): the names from the count the message starts at, then
-    /// the next part asked for, or with the list whole the model list.
+    /// the next part asked for, or with the list whole `Sound_NextDownload` from its start
+    /// (QW-24.3).
     fn parse_soundlist(
         &mut self,
         r: &mut Reader<'_>,
+        models: &mut dyn Models,
         events: &mut Vec<Event>,
     ) -> Result<(), ParseError> {
         let names = Self::read_list(r)?;
@@ -1122,14 +1160,14 @@ impl Client {
             events.push(qw.list_command("soundlist", n));
             return Ok(());
         }
-        // Sound_NextDownload: every sound is the host's to load.
-        events.push(qw.list_command("modellist", 0));
+        qw.download.number = 0;
+        qw.download.kind = download::DownloadType::Sound;
+        self.sound_next_download(models, events);
         Ok(())
     }
 
-    /// `CL_ParseModellist` (QW-14.2): the names from the count, then the next part asked for;
-    /// with the list whole, `Model_NextDownload` loads each model, the world first, and asks
-    /// for the first signon buffer with the map's checksum.
+    /// `CL_ParseModellist` (QW-14.2): the names from the count, then the next part asked for,
+    /// or with the list whole `Model_NextDownload` from its start (QW-24.3).
     fn parse_modellist(
         &mut self,
         r: &mut Reader<'_>,
@@ -1144,22 +1182,21 @@ impl Client {
             return Ok(());
         }
         let qw = self.qw_mut();
-        let mut names: Vec<String> = qw.model_names.clone();
-        names.extend(QuakeWorld::client_models().map(str::to_owned));
-        let sounds = qw.sound_names.clone();
-        let mut infos = vec![None];
-        for name in &names {
-            let info: ModelInfo = models
-                .describe(name)
-                .ok_or_else(|| ParseError::ModelNotFound(name.clone()))?;
-            // `Mod_LoadAliasModel`, connected: `sprintf(st, "setinfo %s %d", ..., (int)crc);`.
-            if let Some((_, key)) = CHECKED_MODELS.iter().find(|(model, _)| model == name) {
-                events.push(Event::ServerCommand(
-                    format!("setinfo {key} {}", info.crc).into_bytes(),
-                ));
-            }
-            infos.push(Some(info));
-        }
+        qw.download.number = 0;
+        qw.download.kind = download::DownloadType::Model;
+        self.model_next_download(models, events)
+    }
+
+    /// `Model_NextDownload`'s end (QW-14.2): the models `infos` describes, by `names`, the
+    /// client's, the world's model the map's, and the first signon buffer asked for with the
+    /// map's checksum.
+    fn finish_model_list(
+        &mut self,
+        names: Vec<String>,
+        infos: Vec<Option<ModelInfo>>,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
+        let sounds = self.qw_mut().sound_names.clone();
         self.models = infos;
         self.model_names = vec![String::new()];
         self.model_names.extend(names.iter().cloned());
@@ -1314,16 +1351,22 @@ impl Client {
     }
 
     /// `CL_ProcessUserInfo` (QW-14.4): the player's name and colours from its userinfo, which
-    /// the status bar and its entity's colours read.
-    fn process_userinfo(&mut self, slot: i32) -> Result<(), ParseError> {
+    /// the status bar and its entity's colours read; an active client finds the player's skin
+    /// (QW-25.2), and GLQuakeWorld's `CL_NewTranslation` makes its texture (QW-25.6).
+    fn process_userinfo(
+        &mut self,
+        slot: i32,
+        models: &mut dyn Models,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         let (name, top, bottom) = {
             let player = self.player_mut(slot)?;
             let info = &player.userinfo;
-            (
-                info.value_for_key(b"name"),
-                qs_sim::atoi(&info.value_for_key(b"topcolor")),
-                qs_sim::atoi(&info.value_for_key(b"bottomcolor")),
-            )
+            let top = qs_sim::atoi(&info.value_for_key(b"topcolor"));
+            let bottom = qs_sim::atoi(&info.value_for_key(b"bottomcolor"));
+            player.topcolor = top;
+            player.bottomcolor = bottom;
+            (info.value_for_key(b"name"), top, bottom)
         };
         // `CL_NewTranslation`: `if (top > 13 || top < 0) top = 13;`, and the bottom the same.
         let [top, bottom] = [top, bottom].map(|c| {
@@ -1337,6 +1380,11 @@ impl Client {
         // "`strncpy (player->name, ..., sizeof(player->name)-1);`", `MAX_SCOREBOARDNAME` 16.
         score.name = name.get(..SCOREBOARD_NAME).unwrap_or(&name).to_vec();
         score.colors = (top.wrapping_shl(COLOR_SHIFT) & TOP_BITS) | (bottom & BOTTOM_BITS);
+        let i = usize::try_from(slot).unwrap_or(0);
+        if self.qw_mut().stage == Stage::Active {
+            let _found = self.skin_find(i, models, events);
+        }
+        self.translate_player_skin(i, models, events);
         Ok(())
     }
 
@@ -1697,7 +1745,7 @@ impl Client {
     /// (QW-14.2): each line's command, named in any case, run when it is one of the client's
     /// own (`cmd`, `skins`, `fullserverinfo`, `changing`, `reconnect`, and QW-18's `snap`,
     /// `nextul` and `stopul`), else given to the host as Quake's stuffed text is.
-    fn run_stuffed(&mut self, text: &[u8], events: &mut Vec<Event>) {
+    fn run_stuffed(&mut self, text: &[u8], models: &mut dyn Models, events: &mut Vec<Event>) {
         let mut rest = text;
         while !rest.is_empty() {
             let (line, next) = next_line(rest);
@@ -1723,15 +1771,11 @@ impl Client {
                     events.extend(printed);
                 }
                 b"stopul" => self.stop_upload(),
-                // `Skin_Skins_f`, then `Skin_NextDownload`: a client not yet active asks to
-                // begin (QW-14.5).
-                b"skins" => {
-                    let qw = self.qw_mut();
-                    if qw.stage != Stage::Active {
-                        events.push(Event::ServerCommand(
-                            format!("begin {}", qw.servercount).into_bytes(),
-                        ));
-                    }
+                // QW-25.4: `Skin_Skins_f`.
+                b"skins" => self.skins_quakeworld(models, events),
+                b"allskins" => {
+                    let word = words.argv.get(1).cloned().unwrap_or_default();
+                    self.allskins(&word, models, events);
                 }
                 b"fullserverinfo" => {
                     if let [_, info] = words.argv.as_slice() {
@@ -1742,12 +1786,15 @@ impl Client {
                         ));
                     }
                 }
+                // QW-22.6: "`if (cls.download) return;`".
+                b"changing" if self.qw_mut().download.is_open() => {}
                 b"changing" => {
                     events.push(Event::StopAllSounds);
                     self.intermission = 0;
                     self.qw_mut().stage = Stage::Connected;
                     events.push(Event::Print(b"\nChanging map...\n".to_vec()));
                 }
+                b"reconnect" if self.qw_mut().download.is_open() => {}
                 b"reconnect" => self.reconnect_quake_world(events),
                 _ => self.run_stuffed_line(line, &words, events),
             }

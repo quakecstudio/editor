@@ -1154,9 +1154,8 @@ section is silent. Its status bar is QuakeWorld's own (QW-16).
   key's pair to seven bits and drops a byte below 32, and lowers a `team`'s, `// auto lowercase
   team`. `CL_MuzzleFlash` lights 18 units ahead of the player's view, a radius of 200 and
   `rand()&31`, for a tenth of a second.
-- **QW-14.5** `skins`, `Skin_Skins_f`, ends in `Skin_NextDownload`, which asks to begin while
-  the client is not yet active: `if (cls.state != ca_active) { ... va("begin %i",
-  cl.servercount)); }`.
+- **QW-14.5** **Withdrawn** 2026-12-04: it gave only `skins`' request to begin; the client now
+  checks, downloads and reads each player's skin first; replaced by QW-25.4.
 - **QW-14.6** `CL_ParseTEnt`'s gunshot and blood carry a count byte before the position,
   `R_RunParticleEffect (pos, vec3_origin, 0, 20*cnt);` and 73; lightning blood is its own,
   `R_RunParticleEffect (pos, vec3_origin, 225, 50);`; an explosion is Quake's with its sprite,
@@ -1192,10 +1191,7 @@ section is silent. Its status bar is QuakeWorld's own (QW-16).
   `CL_ParseClientdata` (QW-14.11), reads each message of a packet to its end, `default:
   Host_EndGame ("CL_ParseServerMessage: Illegible server message");` for a byte that names none,
   and a read past the end ends the connection, and ends with `CL_SetSolidEntities` (QW-14.13).
-  What only serves a remote connection is not needed: the client asks for no download, so
-  `svc_download`'s bytes are passed over; and the game directory the serverdata names is the
-  host's already, so `COM_Gamedir` and its `config.cfg` are not run. A QuakeWorld client records
-  no Quake demo.
+  A QuakeWorld client records no Quake demo.
 - **QW-14.10** `CL_SendCmd` keeps each command with its frame, `i = cls.netchan.outgoing_sequence
   & UPDATE_MASK;`, `cl.frames[i].senttime = realtime; cl.frames[i].receivedtime = -1; // we
   haven't gotten a reply yet`. `CL_BaseMove` gives it the view's angles and the input's moves,
@@ -1989,9 +1985,8 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   stops every sound and, while `ca_connected`, prints "`reconnecting...\n`" and writes `new` on
   its channel; in any other state it runs `CL_Disconnect` and `CL_BeginServerConnect`, or with
   no `cls.servername` prints "`No server to reconnect to...\n`". The signon then runs again,
-  its `prespawn` sending the new map's `checksum2`, `cl.worldmodel->checksum2`. Not id's: the
-  client reads no download, so neither waits for one, and every client has its server's
-  address, so "`No server to reconnect to...`" is never printed.
+  its `prespawn` sending the new map's `checksum2`, `cl.worldmodel->checksum2`. Not id's: every
+  client has its server's address, so "`No server to reconnect to...`" is never printed.
 - **QW-22.7** `begin`, `SV_Begin_f`, copies the slot's `spawn_parms` to `parm1` to `parm16`
   before `ClientConnect`, or a spectator's `SpectatorConnect`, so what a player carried goes on
   to the next level.
@@ -2088,3 +2083,135 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   floodprotmsg \"<message>\"\n"`. A flooder is told `"FloodProt: %s\n"` of `fp_msg` when it
   is set. `fp_msg` holds 254 bytes and its `sprintf` writes past them, so a longer message is
   cut to 254.
+
+## QW-24 The client's downloads and game directory
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/client/cl_parse.c`
+(`CL_CheckOrDownloadFile`, `Model_NextDownload`, `Sound_NextDownload`, `CL_RequestNextDownload`,
+`CL_ParseDownload`, `CL_ParseServerData`), `QW/client/cl_main.c` (`CL_Download_f`,
+`CL_Disconnect`, `CL_Changing_f`, `CL_Reconnect_f`), `QW/client/common.c` (`COM_Gamedir`,
+`COM_CreatePath`, `COM_StripExtension`) and `QW/client/console.c` (`Con_DrawConsole`).
+
+- **QW-24.1** A download is `cls.download`, the file being written; `cls.downloadtype`,
+  `dl_none`, `dl_single`, `dl_skin`, `dl_model` or `dl_sound`; `cls.downloadnumber`, the list's
+  entry it is at; `cls.downloadname` and `cls.downloadtempname`; and `cls.downloadpercent`. They
+  belong to the connection, not the level: the serverdata's `CL_ClearState` keeps them.
+  `CL_Disconnect` closes the file, "`if (cls.download) { fclose(cls.download); cls.download =
+  NULL; }`", and `changing` and `reconnect` do nothing while one is open (QW-22.6).
+- **QW-24.2** `CL_CheckOrDownloadFile (filename)` prints "`Refusing to download a path with
+  ..\n`" for a name with `..` and counts it as there; a file `COM_FOpenFile` finds is there;
+  else it prints "`Downloading %s...\n`", names the temporary file the name to its first `.`
+  and `.tmp`, `COM_StripExtension (cls.downloadname, cls.downloadtempname); strcat
+  (cls.downloadtempname, ".tmp");`, writes `download %s` of the name, counts the entry,
+  `cls.downloadnumber++;`, and says a download started. The search path is the host's, which
+  the client and its server share, so a file is fetched only when neither has it.
+- **QW-24.3** `svc_soundlist` and `svc_modellist`, once their list is whole, start their check
+  from entry 0, `cls.downloadnumber = 0;`. `Sound_NextDownload` prints "`Checking
+  sounds...\n`" at entry 0, then from entry 1 checks `sound/%s` of each name, stopping at one
+  that starts a download; with all there it asks for `modellist %i 0`. `Model_NextDownload`
+  prints "`Checking models...\n`" the same way, passes over a name starting `*`, "`inline brush
+  model`", and checks the rest; with all there, a model `Mod_ForName` cannot load prints
+  "`\nThe required model file '%s' could not be found or downloaded.\n\n`" and "`You may need
+  to download or purchase a %s client pack in order to play on this server.\n\n`" of
+  `gamedirfile`, and disconnects; else the level starts as QW-14.2 says. `CL_RequestNextDownload`
+  goes on with the check its type names: nothing for `dl_single`, `Skin_NextDownload` (QW-25.4),
+  `Model_NextDownload` or `Sound_NextDownload`, and for `dl_none` "`Unknown download
+  type.\n`" under `developer`.
+- **QW-24.4** `svc_download` is a short size, a byte percent and the size's bytes. A size of -1
+  prints "`File not found.\n`" (and "`cls.download shouldn't have been set\n`" when a file is
+  open, which it closes) and goes on to the next file. Otherwise the file is opened if it is not
+  yet: `%s/%s` of `com_gamedir` and the temporary name, or `qw/%s` for a name starting
+  `skins/`, its directories made, `COM_CreatePath`, from the path's second character; one that
+  cannot be opened skips the bytes, prints "`Failed to open %s\n`" of the temporary name and
+  goes on. The bytes are written. A percent other than 100 is kept and `nextdl` written; at 100
+  the file is closed and, when the temporary name is not the name, renamed to it under the same
+  directory, "`failed to rename.\n`" when it cannot be, and the next file asked for. Not id's: a
+  size below -1 ends the connection as a read past the message's end does, where id's `fwrite`
+  takes it as a huge count; and `qw/` is under the base directory, which id's working directory
+  is, so the search path finds it whatever the host's working directory.
+- **QW-24.5** `download <datafile>`, `CL_Download_f`, prints "`Must be connected.\n`" while
+  disconnected and "`Usage: download <datafile>\n`" without exactly one word; else it makes
+  each directory of `%s/%s` of `com_gamedir` and the word, opens that file under its own name
+  as both names, sets `dl_single` and forwards "`download %s\n`" of the word, which the server's
+  chunks then fill (QW-24.4).
+- **QW-24.6** The serverdata's game directory, compared without case with `gamedirfile`, writes
+  the configuration first when it differs, `Host_WriteConfiguration ();`, then runs
+  `COM_Gamedir`: a name with `..`, `/`, `\` or `:` prints "`Gamedir should be a single
+  filename, not a path\n`" and changes nothing; the same name, compared with case, does nothing;
+  else `gamedirfile` is the name, the cache is flushed, `Cache_Flush ()`, so every skin is read
+  again (QW-25.3), and `com_gamedir` is `%s/%s` of `com_basedir` and the name unless it is `id1`
+  or `qw`, which "`return;`" before it is set. When the name differed and `com_gamedir` has a
+  `config.cfg`, the client runs "`cl_warncmd 0\n`", "`exec config.cfg\n`", "`exec
+  frontend.cfg\n`" and "`cl_warncmd 1\n`". Not id's: the search path is the host's, so the
+  game directory changes where the client writes, not what it reads.
+- **QW-24.7** While a file downloads, `Con_DrawConsole` draws a bar 14 pixels above the
+  console's bottom, from the second character's column: the name after its last `/`; with `x =
+  con_linewidth - ((con_linewidth * 7) / 40)` a bar `y = x - strlen(text) - 8` long, or for a
+  name over `i = con_linewidth/3` characters the first `i` and `...` and `y = x - i - 11`; then
+  `: `, `\x80`, `y` of `\x81` with `\x83` at `n = y * cls.downloadpercent / 100`, 0 at 0
+  percent, `\x82`, and " `%02d%%`" of the percent.
+
+## QW-25 Player skins
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/client/skin.c`
+(`Skin_Find`, `Skin_Cache`, `Skin_NextDownload`, `Skin_Skins_f`, `Skin_AllSkins_f`),
+`QW/client/cl_parse.c` (`CL_ProcessUserInfo`, `CL_NewTranslation`), `QW/client/cl_ents.c`
+(`CL_LinkPacketEntities`, `CL_LinkPlayers`), `QW/client/gl_rmisc.c` (`R_TranslatePlayerSkin`)
+and `QW/client/gl_rmain.c` (`R_DrawAliasModel`).
+
+- **QW-25.1** The client keeps up to `MAX_CACHED_SKINS` 128 skins, each a name of at most 15
+  characters, `char name[16];`, and its pixels or that its read failed, `skin->failedload`;
+  `allskins` names one skin for every player when set. `baseskin`, `base`, and `noskins`, 0,
+  are its settings.
+- **QW-25.2** `Skin_Find (sc)` names the player's skin `allskins`, else the userinfo's `skin`,
+  else `baseskin`; `base` for a name with `..` or starting with `.`; to its first `.`. A cached
+  skin of that name, compared whole with the cache's 15 characters, is the player's and read,
+  `Skin_Cache`; with none, a full cache runs `Skin_Skins_f`, "`ran out of spots, so flush
+  everything`", and otherwise the name, cut to 15 characters, is cached unread at the end. A
+  player's userinfo runs `Skin_Find` while the client is active, `if (cls.state == ca_active)`,
+  and then `CL_NewTranslation`, which in GLQuakeWorld is `R_TranslatePlayerSkin` (QW-25.6).
+- **QW-25.3** `Skin_Cache (skin)` reads nothing while a skin downloads, "`use base until
+  downloaded`", under `noskins.value==1`, "`So NOSKINS > 1 will show skins, but not download
+  new ones.`", or once the read failed; a read skin is its pixels. Else it loads
+  `skins/%s.pcx`; one not there prints "`Couldn't load skin %s\n`" and loads `baseskin`'s, and
+  with that not there either the read fails. A file whose header is not `manufacturer` 0x0a,
+  `version` 5, `encoding` 1 and `bits_per_pixel` 8, or whose `xmax` is 320 or more or `ymax`
+  200 or more, fails and prints "`Bad skin %s\n`" of the name loaded. Otherwise the pixels, 320
+  by 200 from 0, are read from byte 128 for each row `y<pcx->ymax` and each `x<=pcx->xmax`: a
+  byte with `(dataByte & 0xC0) == 0xC0` is a run of its low six bits of the next byte, any other
+  a run of one; a read once past the file, `raw - (byte*)pcx > com_filesize`, the byte at its
+  end reading `COM_LoadTempFile`'s 0, a run with `runLength + x > pcx->xmax + 2`, "`skin sanity
+  check`", or a last read past the file, fails and prints "`Skin %s was malformed.  You should
+  delete it.\n`". Not id's: a skin read is kept until the game directory changes (QW-24.6),
+  where id's cache may free it under memory pressure and read it again.
+- **QW-25.4** `skins`, `Skin_Skins_f`, empties the cache and runs `Skin_NextDownload` from
+  player 0 with `dl_skin`; `allskins`, `Skin_AllSkins_f`, sets `allskins` to its word and does
+  the same. `Skin_NextDownload` prints "`Checking skins...\n`" at player 0; for each player
+  with a name from the one it is at it runs `Skin_Find` and, unless `noskins`, checks
+  `skins/%s.pcx` of the skin's name (QW-24.2), stopping at one that starts a download. With
+  every one there it sets `dl_none`, reads each named player's skin, `Skin_Cache`, and forgets
+  it, GLQuakeWorld's `sc->skin = NULL;`, and a client not yet active asks to begin, "`get next
+  signon phase`", `begin %i` of `cl.servercount`. Not id's: a full cache met in the check runs
+  `Skin_Skins_f`, whose own check goes through every player, and the check it was in stops
+  there, where id goes on with `sc->skin` NULL.
+- **QW-25.5** A skin downloaded is written under `qw/skins/` (QW-24.4), whatever the game
+  directory, and its check goes on from the player after.
+- **QW-25.6** GLQuakeWorld's `R_TranslatePlayerSkin (playernum)` does nothing for a player with
+  no name. A player whose skin's name is the userinfo's `skin` to its first `.`, `!stricmp(s,
+  player->skin->name)`, forgets its skin. When the player's colours are not those last made, or
+  it has no skin, the colours are kept and each clamped to 0 to 13, its skin found when it has
+  none, and its texture, `playertextures + playernum`, made from the skin's pixels, 320 wide, or
+  with none read the player model's own skin, 296 wide: `scaled_width` 512 and
+  `scaled_height` 256, each shifted down by `(int)gl_playermip.value`, row `i` read from
+  `inwidth*(i*tinheight/scaled_height)` and texel `j` at `frac>>16`, `frac` from `fracstep >>
+  1` by `fracstep = tinwidth*0x10000/scaled_width`, `tinwidth` 296 and `tinheight` 194, through
+  REND-4.13's table of the colours, with one level. Not id's: a `gl_playermip` that leaves no
+  texel, or a negative one, makes no texture, where id divides by zero.
+- **QW-25.7** A packet entity drawn with `progs/player.mdl` whose colormap is a player's, `if
+  (s1->colormap && (s1->colormap < MAX_CLIENTS) && !strcmp(ent->model->name,"progs/player.mdl"))`,
+  and each player drawn with the player model, `if (state->modelindex == cl_playerindex)`, is
+  that player's, `ent->scoreboard`; `R_DrawAliasModel` binds its texture "`if
+  (currententity->scoreboard && !gl_nocolors.value)`", first finding the player's skin and
+  making the texture when it has none. Not id's: the skin is found for each such entity the
+  frame links, before the renderer culls any, where id finds it only for one it draws; the
+  texture is the same.

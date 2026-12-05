@@ -2190,6 +2190,10 @@ impl qs_client::Models for AnyModel {
     fn describe(&mut self, _name: &str) -> Option<qs_client::ModelInfo> {
         Some(qs_client::ModelInfo::brush())
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
 }
 
 /// A client's frame of what `loopback`'s slot was sent: the text it printed.

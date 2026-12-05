@@ -101,6 +101,17 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// `count` bytes as they are, `net_message.data + msg_readcount` with `msg_readcount +=
+    /// count` (QW-24.4): those the message has, the read marked bad when it has fewer.
+    pub fn bytes(&mut self, count: usize) -> &'a [u8] {
+        if let Some(slice) = self.take(count) {
+            return slice;
+        }
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        self.at = self.bytes.len();
+        rest
+    }
+
     /// `MSG_ReadChar`: a signed byte, -1 past the end.
     pub fn char(&mut self) -> i32 {
         self.take(1)

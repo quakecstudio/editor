@@ -49,6 +49,26 @@ const CURSOR_ON: u8 = 10;
 const CURSOR_OFF: u8 = 11;
 /// Every `^` of QuakeSpasm's scrolled-back row is this many columns apart (CON-5).
 const ARROW_SPACING: usize = 4;
+/// QuakeWorld's download bar: "`x = con_linewidth - ((con_linewidth * 7) / 40);`".
+const BAR_SHARE: (i32, i32) = (7, 40);
+/// "`i = con_linewidth/3;`": the most of the name shown.
+const BAR_NAME_SHARE: usize = 3;
+/// "`y = x - strlen(text) - 8;`" and, with the name cut, "`y = x - i - 11;`".
+const BAR_ROOM: i32 = 8;
+/// See [`BAR_ROOM`].
+const BAR_CLIPPED_ROOM: i32 = 11;
+/// "`n = y * cls.downloadpercent / 100;`".
+const BAR_PERCENT: i32 = 100;
+/// The bar's characters: its left end, its middle, its right end and the dot.
+const BAR_LEFT: u8 = 0x80;
+/// See [`BAR_LEFT`].
+const BAR_MIDDLE: u8 = 0x81;
+/// See [`BAR_LEFT`].
+const BAR_RIGHT: u8 = 0x82;
+/// See [`BAR_LEFT`].
+const BAR_DOT: u8 = 0x83;
+/// "`y = con_vislines-22 + 8;`": the bar's height above the console's bottom.
+const BAR_ABOVE: i32 = 14;
 /// The lowest and highest key a typed line takes (CON-4.7).
 const TYPED_KEYS: core::ops::RangeInclusive<u8> = 32..=127;
 /// What a completion leaves of the line: the prompt, the space after it and the end
@@ -516,6 +536,53 @@ impl Console {
         if input == InputLine::Shown {
             self.draw_input(&mut out, lines, realtime);
         }
+        out
+    }
+
+    /// QuakeWorld's download bar under the console `lines` pixels high, "`if
+    /// (cls.download)`" (QW-24.5): the file's name after its last `/`, at most a third of the
+    /// line with `...` after it, `: `, a bar of `\x80`, `\x81` with `\x83` at the percent's
+    /// place and `\x82`, then the percent, ` %02d%%`, 14 pixels above the bottom.
+    #[must_use]
+    pub fn download_bar(&self, lines: i32, name: &str, percent: i32) -> Vec<Placed> {
+        let text = name.rsplit('/').next().unwrap_or(name).as_bytes();
+        let width = i32::try_from(self.linewidth).unwrap_or(0);
+        let x = width.saturating_sub(
+            width
+                .saturating_mul(BAR_SHARE.0)
+                .checked_div(BAR_SHARE.1)
+                .unwrap_or(0),
+        );
+        let third = self.linewidth.checked_div(BAR_NAME_SHARE).unwrap_or(0);
+        let mut dlbar = Vec::new();
+        let length = if text.len() > third {
+            dlbar.extend_from_slice(text.get(..third).unwrap_or(text));
+            dlbar.extend_from_slice(b"...");
+            x.saturating_sub(i32::try_from(third).unwrap_or(0))
+                .saturating_sub(BAR_CLIPPED_ROOM)
+        } else {
+            dlbar.extend_from_slice(text);
+            x.saturating_sub(i32::try_from(text.len()).unwrap_or(0))
+                .saturating_sub(BAR_ROOM)
+        };
+        dlbar.extend_from_slice(b": ");
+        dlbar.push(BAR_LEFT);
+        // "where's the dot go?"
+        let dot = if percent == 0 {
+            0
+        } else {
+            length
+                .saturating_mul(percent)
+                .checked_div(BAR_PERCENT)
+                .unwrap_or(0)
+        };
+        for j in 0..length {
+            dlbar.push(if j == dot { BAR_DOT } else { BAR_MIDDLE });
+        }
+        dlbar.push(BAR_RIGHT);
+        dlbar.extend_from_slice(format!(" {percent:02}%").as_bytes());
+        let mut out = Vec::new();
+        chars(&mut out, &dlbar, lines.saturating_sub(BAR_ABOVE));
         out
     }
 

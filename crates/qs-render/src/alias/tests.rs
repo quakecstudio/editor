@@ -592,3 +592,81 @@ fn player_colours_translate_the_entitys_skin() {
     assert_eq!(first(1), 49, "a group's first image");
     assert_eq!(first(9), 48, "skin 0 for a skin out of range");
 }
+
+/// A player texture of `source` in `colors` at `mip`.
+fn player_texture(
+    source: qs_client::SkinSource,
+    colors: i32,
+    mip: i32,
+) -> qs_client::PlayerTexture {
+    qs_client::PlayerTexture {
+        source,
+        colors,
+        mip,
+        upload: qs_client::TextureUpload::new(1),
+    }
+}
+
+/// A model whose single skin starts 0, 9 and 16, kept as it is by the flood fill.
+fn player_model() -> AliasModel {
+    let mut skin = vec![9; 16];
+    skin[0] = 0;
+    skin[2] = 16;
+    read(
+        &MdlSpec {
+            skins: vec![SkinSpec::Single(skin)],
+            ..MdlSpec::default()
+        },
+        "progs/player.mdl",
+    )
+}
+
+// spec QW-25.6: with no skin read, the texture is the model's own skin read 296 wide, scaled to
+// 512 by 256, each row from `i*194/256` and each texel at `frac>>16`, in the player's colours
+#[test]
+fn a_player_texture_scales_the_model_skin() {
+    let model = player_model();
+    let image = model
+        .player_texture(
+            &player_texture(qs_client::SkinSource::Base, 0x40, 0),
+            &palette(),
+        )
+        .unwrap();
+    assert_eq!((image.width, image.height), (512, 256));
+    let reds: Vec<u8> = image.rgba.chunks(4).map(|p| p[0]).collect();
+    assert_eq!(&reds[..6], &[0, 0, 9, 64, 64, 9], "texels 0, 0, 1, 2, 2, 3");
+    assert_eq!(&reds[512..518], &reds[..6], "row 1 reads skin row 0");
+    assert_eq!(
+        reds[1024], 0,
+        "row 2 reads skin row 1, past the 4 by 4 skin"
+    );
+}
+
+// spec QW-25.6: a read skin is 320 wide; `gl_playermip` halves the size per step, and a shift
+// that leaves no texel makes none
+#[test]
+fn a_player_texture_reads_a_skin_at_its_mip() {
+    let mut raw = vec![0; 128];
+    raw[..4].copy_from_slice(&[0x0a, 5, 1, 8]);
+    raw[10] = 2;
+    raw.extend([5, 7]);
+    let pic = std::sync::Arc::new(qs_client::SkinPic::decode(&raw).unwrap());
+    let model = player_model();
+    let source = qs_client::SkinSource::Pic(pic);
+    let image = model
+        .player_texture(&player_texture(source.clone(), 0, 0), &palette())
+        .unwrap();
+    assert_eq!(image.rgba[0], 5);
+    assert_eq!(image.rgba[2 * 512 * 4], 7, "row 2 reads skin row 1, 320 on");
+    let image = model
+        .player_texture(&player_texture(source.clone(), 0, 1), &palette())
+        .unwrap();
+    assert_eq!((image.width, image.height), (256, 128));
+    for mip in [9, -1] {
+        assert!(
+            model
+                .player_texture(&player_texture(source.clone(), 0, mip), &palette())
+                .is_none()
+        );
+    }
+}

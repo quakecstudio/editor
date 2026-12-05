@@ -27,6 +27,10 @@ impl Models for NoModels {
     fn describe(&mut self, _: &str) -> Option<ModelInfo> {
         None
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// `rand ()` always 0.

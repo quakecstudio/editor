@@ -105,6 +105,12 @@ impl Loopback {
         }
         let localid = world.setting_text("localid").unwrap_or_default().to_owned();
         client.set_local_id(localid.as_bytes());
+        // QW-25.2: `baseskin`, which the client reads as text.
+        let baseskin = world
+            .setting_text("baseskin")
+            .unwrap_or_default()
+            .to_owned();
+        client.set_base_skin(baseskin.as_bytes());
         // QW-21.14: what came out of band is read before the link's packets.
         let mut events = self.read_out_of_band(world, client);
         let packets = self.receive(world);

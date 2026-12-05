@@ -19,6 +19,8 @@ pub trait ServerFiles {
     fn create(&self, path: &str) -> bool;
     /// `fwrite`: `bytes` added to the end of the file `create` opened.
     fn append(&self, path: &str, bytes: &[u8]);
+    /// `rename (from, to)`: the file moved to its new name; false when it cannot be.
+    fn rename(&self, from: &str, to: &str) -> bool;
 }
 
 /// The files a world's server writes to: the host's, or by default kept in memory for the
@@ -31,6 +33,12 @@ impl Files {
     #[must_use]
     pub fn new(files: Rc<dyn ServerFiles>) -> Self {
         Self(files)
+    }
+
+    /// The host's files themselves.
+    #[must_use]
+    pub fn host(&self) -> &dyn ServerFiles {
+        &*self.0
     }
 }
 
@@ -93,5 +101,14 @@ impl ServerFiles for MemoryFiles {
         if let Some(file) = self.files.borrow_mut().get_mut(path) {
             file.extend_from_slice(bytes);
         }
+    }
+
+    fn rename(&self, from: &str, to: &str) -> bool {
+        let mut files = self.files.borrow_mut();
+        let Some(file) = files.remove(from) else {
+            return false;
+        };
+        files.insert(to.to_owned(), file);
+        true
     }
 }

@@ -15,7 +15,7 @@
 //! (REND-4): each skin through the palette, each frame's vertices turned and moved to the
 //! entity and shaded by the light below it.
 
-use qs_client::{DynamicLight, PoseBlend};
+use qs_client::{DynamicLight, PlayerTexture, PoseBlend, SKIN_WIDTH, SkinSource};
 use qs_mdl::mdl::{MDL_EF_ROTATE, MDL_HEADER_SIZE, Mdl, MdlFrameEntry};
 
 use crate::anorm_dots::{R_AVERTEXNORMAL_DOTS, SHADEDOT_QUANT};
@@ -41,6 +41,16 @@ const PLAYER_FLOOR: f32 = 8.0;
 pub(crate) const SKIN_RATE: f64 = 10.0;
 /// The slots a skin has, `gl_texturenum[i][4]` (REND-4.2).
 pub(crate) const SKIN_SLOTS: usize = 4;
+/// GLQuakeWorld's player texture before `gl_playermip`: `gl_max_size.value < 512 ?
+/// gl_max_size.value : 512` wide and `... < 256 ? ... : 256` high with `gl_max_size` at its
+/// default, 1024 (QW-25.6).
+const PLAYER_TEXTURE: (usize, usize) = (512, 256);
+/// `tinwidth = 296; tinheight = 194;`: "real model width" (QW-25.6).
+const PLAYER_TEXELS_WIDTH: usize = 296;
+/// See [`PLAYER_TEXELS_WIDTH`].
+const PLAYER_TEXELS_HEIGHT: usize = 194;
+/// `0x10000`: the fraction's bits in `frac` and `fracstep`.
+const FRAC_BITS: u32 = 16;
 /// `FLOODFILL_FIFO_SIZE` (REND-4.1).
 const FLOODFILL_FIFO_SIZE: usize = 0x1000;
 /// The palette index `Mod_FloodFillSkin` uses as its visited marker (REND-4.1).
@@ -163,6 +173,9 @@ pub struct AliasModel {
     /// translate (REND-4.13).
     texels: Vec<Vec<u8>>,
     skins: Vec<[usize; SKIN_SLOTS]>,
+    /// The last single skin's image, whose texels GLQuakeWorld keeps as `player_8bit_texels`
+    /// (QW-25.6).
+    base: Option<usize>,
     /// Each pose's vertices: position in the model and normal index.
     poses: Vec<Vec<([f32; 3], u8)>>,
     frames: Vec<Frame>,
@@ -183,7 +196,12 @@ impl AliasModel {
         let header = &mdl.header;
         let width = usize::try_from(header.skinwidth).unwrap_or(0);
         let height = usize::try_from(header.skinheight).unwrap_or(0);
-        let (images, texels, skins) = palette.skin_images(bytes, &mdl, (width, height));
+        let SkinImages {
+            images,
+            texels,
+            skins,
+            base,
+        } = palette.skin_images(bytes, &mdl, (width, height));
         let mut poses = Vec::new();
         let mut frames = Vec::new();
         for entry in &mdl.frames {
@@ -230,6 +248,7 @@ impl AliasModel {
             images,
             texels,
             skins,
+            base,
             poses,
             frames,
             corners,
@@ -269,6 +288,56 @@ impl AliasModel {
                 .iter()
                 .flat_map(|&p| palette.rgba(table.get(usize::from(p)).copied().unwrap_or(p)))
                 .collect(),
+        })
+    }
+
+    /// GLQuakeWorld's `R_TranslatePlayerSkin` texture (QW-25.6) of `texture`: the top-left 296
+    /// by 194 of its source, the player's skin read 320 wide or this model's last single skin
+    /// read 296 wide, in its colours through `palette`, scaled to 512 by 256 shifted down by
+    /// its `gl_playermip`, each row from `inwidth*(i*tinheight/scaled_height)` and each texel
+    /// at `frac>>16` from `fracstep >> 1` by `fracstep = tinwidth*0x10000/scaled_width`.
+    /// `None` for a shift that leaves no texel, which id's division by zero stops on.
+    #[must_use]
+    pub fn player_texture(&self, texture: &PlayerTexture, palette: &Palette) -> Option<Image> {
+        let (original, inwidth): (&[u8], usize) = match &texture.source {
+            SkinSource::Pic(pic) => (pic.texels(), SKIN_WIDTH),
+            SkinSource::Base => (
+                self.base
+                    .and_then(|image| self.texels.get(image))
+                    .map_or(&[][..], Vec::as_slice),
+                PLAYER_TEXELS_WIDTH,
+            ),
+        };
+        let shift = u32::try_from(texture.mip).ok();
+        let shrunk = |size: usize| shift.and_then(|s| size.checked_shr(s)).filter(|&n| n > 0);
+        let (width, height) = (shrunk(PLAYER_TEXTURE.0)?, shrunk(PLAYER_TEXTURE.1)?);
+        let table = translation(texture.colors);
+        let fracstep = (PLAYER_TEXELS_WIDTH << FRAC_BITS).checked_div(width)?;
+        let mut rgba = Vec::with_capacity(
+            width
+                .saturating_mul(height)
+                .saturating_mul(crate::RGBA_BYTES),
+        );
+        for i in 0..height {
+            let row = i
+                .saturating_mul(PLAYER_TEXELS_HEIGHT)
+                .checked_div(height)
+                .unwrap_or(0)
+                .saturating_mul(inwidth);
+            let mut frac = fracstep >> 1;
+            for _ in 0..width {
+                let texel = original
+                    .get(row.saturating_add(frac >> FRAC_BITS))
+                    .copied()
+                    .unwrap_or(0);
+                rgba.extend(palette.rgba(table.get(usize::from(texel)).copied().unwrap_or(texel)));
+                frac = frac.saturating_add(fracstep);
+            }
+        }
+        Some(Image {
+            width: u32::try_from(width).ok()?,
+            height: u32::try_from(height).ok()?,
+            rgba,
         })
     }
 
@@ -503,7 +572,7 @@ impl Palette {
         bytes: &[u8],
         mdl: &Mdl<'_>,
         (width, height): (usize, usize),
-    ) -> (Vec<Image>, Vec<Vec<u8>>, Vec<[usize; SKIN_SLOTS]>) {
+    ) -> SkinImages {
         let size = width.saturating_mul(height);
         let filled = self.filled_colour();
         // A copy of the file from the first skin's type on: `Mod_FloodFillSkin` fills the
@@ -513,6 +582,7 @@ impl Palette {
         let mut images = Vec::new();
         let mut texels = Vec::new();
         let mut skins = Vec::new();
+        let mut base = None;
         let mut at = 0_usize;
         let mut upload = |data: &mut Vec<u8>, from: usize| -> Option<usize> {
             if let Some(skin) = data.get_mut(first.clone()) {
@@ -532,6 +602,8 @@ impl Palette {
             let pixels = at.saturating_add(4);
             if kind == 0 {
                 let image = upload(&mut data, pixels).unwrap_or(0);
+                // QW-25.6: "save 8 bit texels for the player model to remap".
+                base = Some(image);
                 skins.push([image; SKIN_SLOTS]);
                 at = pixels.saturating_add(size);
             } else {
@@ -558,8 +630,22 @@ impl Palette {
                 at = from;
             }
         }
-        (images, texels, skins)
+        SkinImages {
+            images,
+            texels,
+            skins,
+            base,
+        }
     }
+}
+
+/// A model's skins as `Palette::skin_images` reads them.
+struct SkinImages {
+    images: Vec<Image>,
+    texels: Vec<Vec<u8>>,
+    skins: Vec<[usize; SKIN_SLOTS]>,
+    /// The last single skin's image, `player_8bit_texels` for `progs/player.mdl`.
+    base: Option<usize>,
 }
 
 /// `Mod_FloodFillSkin`: the background, the region of `skin`'s first pixel's colour joined to

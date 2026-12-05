@@ -15,7 +15,8 @@ use qs_sim::protocol::quakeworld::MAX_CLIENTS;
 use qs_sim::quakeworld_client::Role;
 
 use super::{Client, EntityState, PITCH_SCALE, ParseError, ROLL_SCALE, Stage, scene_entity};
-use crate::models::{Random, flags};
+use crate::client::{Event, ModelIndex};
+use crate::models::{Models, Random, flags};
 use crate::particles::{Trail, TrailSpacing};
 use crate::scene::SceneEntity;
 use crate::view::AXES;
@@ -59,7 +60,12 @@ impl Client {
     /// # Errors
     ///
     /// A clipnode outside a hull in a player's prediction, `Sys_Error`.
-    pub(super) fn emit_entities(&mut self, rand: &mut dyn Random) -> Result<(), ParseError> {
+    pub(super) fn emit_entities(
+        &mut self,
+        models: &mut dyn Models,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
         let Some(qw) = self.quake_world.as_deref_mut() else {
             return Ok(());
         };
@@ -72,7 +78,29 @@ impl Client {
         self.link_players(rand)?;
         self.link_packet_entities(rand);
         self.unlink_the_rest();
+        self.draw_player_skins(models, events);
         Ok(())
+    }
+
+    /// `R_DrawAliasModel`'s players (QW-25.7): each entity linked this frame but the client's
+    /// own, drawn with `progs/player.mdl` and a player's colormap, `ent->scoreboard`, has that
+    /// player's skin found when it has none.
+    fn draw_player_skins(&mut self, models: &mut dyn Models, events: &mut Vec<Event>) {
+        let Some(qw) = self.quake_world.as_deref() else {
+            return;
+        };
+        let own = qw.playernum.saturating_add(1);
+        let wearers: Vec<usize> = qw
+            .linked
+            .iter()
+            .filter(|&&n| n != own)
+            .filter_map(|&n| self.entities.get(n))
+            .filter(|ent| self.is_player_model(ModelIndex::new(ent.model)))
+            .filter_map(|ent| usize::try_from(ent.colormap).ok()?.checked_sub(1))
+            .collect();
+        for i in wearers {
+            self.draw_player_skin(i, models, events);
+        }
     }
 
     /// `cl_numvisedicts = 0;`: each slot this frame did not link loses its model, as the
@@ -171,7 +199,13 @@ impl Client {
                     number: n,
                     modelindex: state.modelindex,
                     frame: state.frame,
-                    colormap: i32::try_from(n).unwrap_or(0),
+                    // `if (state->modelindex == cl_playerindex) ent->scoreboard = info;`:
+                    // only the player's model wears its skin (QW-25.7).
+                    colormap: if self.is_player_model(ModelIndex::new(state.modelindex)) {
+                        i32::try_from(n).unwrap_or(0)
+                    } else {
+                        0
+                    },
                     skin: state.skin,
                     effects: 0,
                     origin,

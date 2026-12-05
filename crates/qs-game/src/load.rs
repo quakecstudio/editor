@@ -232,6 +232,9 @@ impl Models for Describer {
         info.crc = crc_block(&bytes);
         Some(info)
     }
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        (self.read)(name)
+    }
 }
 
 /// The world's model index, 1, `cl.model_precache[1]`: the map, already read.
@@ -521,6 +524,13 @@ impl Args {
         self.definition == GameDefinition::QuakeWorld && left != read_through
     }
 
+    /// `com_basedir`: `-basedir`'s, or the current directory, `.` (QW-15.3).
+    fn base_dir_name(&self) -> String {
+        self.basedir
+            .as_ref()
+            .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string())
+    }
+
     /// The game directory, id's `com_gamedir`: the base directory's last `-game` folder
     /// (FS-1.12), else `id1`.
     fn game_dir(&self) -> PathBuf {
@@ -732,10 +742,7 @@ impl Args {
             maxplayers,
             profile: qs_sim::EngineProfile::Id,
             // QW-15.3: `com_basedir`, `-basedir`'s or the current directory.
-            basedir: self
-                .basedir
-                .as_ref()
-                .map_or_else(|| ".".to_owned(), |dir| dir.display().to_string()),
+            basedir: self.base_dir_name(),
             // QW-18.2: `snap`'s uploads, on the disk under the working directory.
             files: qs_sim::Files::new(Rc::new(DiskFiles)),
         };
@@ -810,7 +817,14 @@ impl Args {
         // `checksum2` (QW-14.2).
         let mut client = if game.world().game() == qc_progs::Game::QuakeWorld {
             // QW-21.1: the first local client's qport, as the world connected it.
-            Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1)
+            let mut client =
+                Client::quake_world(played, map_checksum2, qs_sim::NetAdr::local_client(0).1);
+            // QW-24.6: its downloads, on the disk under `com_basedir`.
+            client.set_files(
+                qs_sim::Files::new(Rc::new(DiskFiles)),
+                &self.base_dir_name(),
+            );
+            client
         } else {
             Client::new(played)
         };

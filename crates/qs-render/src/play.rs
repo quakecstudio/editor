@@ -22,7 +22,8 @@ use std::sync::Arc;
 use qs_bsp::{Bsp, Submodel};
 use qs_client::{
     Anchor, BarLayout, Crosshair, DevStat, DevStats, EntAlpha, EntitySlot, HUD_SBAR_HEIGHT, Hud,
-    HudItem, LmpX, NET_GRAPH_SIZE, Row, Scene, SceneEntity, ScreenPic, ViewSize,
+    HudItem, LmpX, NET_GRAPH_SIZE, PlayerTexture, Row, Scene, SceneEntity, ScreenPic, ViewSize,
+    Wearing,
 };
 use qs_wad::{Conchars, QPic, WAD_CONCHARS_TRANSPARENT, Wad};
 
@@ -31,7 +32,7 @@ use crate::camera::Camera;
 use crate::gpu::{
     AliasDraw, Assets, EntityPass, FlatBlend, FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback,
     ModelDepth, ModelFrame, ModelPlacement, PLAYER_SKINS, PlayerSkin, PlayerSlot, Rows, SecondView,
-    SkinKey, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
+    SkinKey, SkinLevels, SpriteDraw, SpriteFrame, View, ViewRect, ViewSetup,
 };
 use crate::look::{Canvases, Look};
 use crate::md5::Md5Model;
@@ -391,6 +392,8 @@ pub struct Play {
     pub style_lerp: StyleLerp,
     /// Whether lit water is drawn lit, `r_litwater` (REND-2.7).
     pub water: LitWater,
+    /// Whether players wear their colours, `gl_nocolors` (REND-4.14).
+    pub colors: PlayerColors,
     /// Whether an `.mdl` is drawn as the rerelease's MD5 model where there is one
     /// (REND-12.1).
     pub md5_models: bool,
@@ -410,7 +413,20 @@ pub struct Play {
     skybox: Option<Skybox>,
 }
 
-/// Each player slot's translated skin and what it was made from (REND-4.13).
+/// Whether players wear their colours: `gl_nocolors` 0 or not (REND-4.14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlayerColors {
+    /// `gl_nocolors 0`: each player is drawn in its colours.
+    #[default]
+    Worn,
+    /// `gl_nocolors` set: each player is drawn in its model's own skin.
+    Off,
+}
+
+/// Quake's `MAX_SCOREBOARD`: the player slots whose skins Quake translates (REND-4.13).
+const QUAKE_PLAYER_SKINS: usize = 16;
+
+/// Each player slot's translated skin and what it was made from (REND-4.13, QW-25.7).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct PlayerSkins([Option<PlayerSkin>; PLAYER_SKINS]);
 
@@ -432,6 +448,35 @@ impl PlayerSkins {
                 slot: PlayerSlot::new(slot),
                 key,
                 image: Arc::new(image),
+                levels: SkinLevels::Mipmapped,
+            });
+        }
+        held.clone()
+    }
+
+    /// Slot `slot`'s QuakeWorld texture (QW-25.6), made again only when `texture` is a new
+    /// upload; `None` when it makes no texel.
+    fn wear_texture(
+        &mut self,
+        slot: usize,
+        model_index: usize,
+        texture: &PlayerTexture,
+        model: &AliasModel,
+        palette: &Palette,
+    ) -> Option<PlayerSkin> {
+        let held = self.0.get_mut(slot)?;
+        let key = SkinKey {
+            model: model_index,
+            skin: 0,
+            colors: texture.colors,
+            upload: Some(texture.upload),
+        };
+        if held.as_ref().is_none_or(|skin| skin.key != key) {
+            *held = Some(PlayerSkin {
+                slot: PlayerSlot::new(slot),
+                key,
+                image: Arc::new(model.player_texture(texture, palette)?),
+                levels: SkinLevels::Single,
             });
         }
         held.clone()
@@ -465,6 +510,7 @@ impl Play {
             contrast: 1.0,
             canvases: Canvases::default(),
             player_skins: PlayerSkins::default(),
+            colors: PlayerColors::Worn,
             sky,
             skybox: None,
         }
@@ -683,21 +729,39 @@ impl Play {
                     let Model::Alias(model, _) = drawn else {
                         continue;
                     };
-                    // REND-4.13: a player wearing colours is drawn with its slot's skin.
-                    let slot = player.filter(|&s| entity.colormap != 0 && s < PLAYER_SKINS);
-                    if let (Some(slot), Some(draw)) = (slot, models.draws.last_mut()) {
-                        let key = SkinKey {
-                            model: entity.model.get(),
-                            skin: alias.skin,
-                            colors: scene.colors.get(slot).copied().unwrap_or(0),
-                        };
-                        player_skins.extend(self.player_skins.wear(
-                            slot,
-                            key,
-                            model,
-                            &self.palette,
-                        ));
-                        draw.skin = self.skins.len().saturating_add(slot);
+                    // REND-4.14: "`&& !gl_nocolors.value`".
+                    let worn = match &scene.wearing {
+                        _ if self.colors == PlayerColors::Off => None,
+                        // REND-4.13: a player wearing colours is drawn with its slot's skin.
+                        Wearing::Colors => player
+                            .filter(|&s| entity.colormap != 0 && s < QUAKE_PLAYER_SKINS)
+                            .and_then(|slot| {
+                                let key = SkinKey {
+                                    model: entity.model.get(),
+                                    skin: alias.skin,
+                                    colors: scene.colors.get(slot).copied().unwrap_or(0),
+                                    upload: None,
+                                };
+                                self.player_skins.wear(slot, key, model, &self.palette)
+                            }),
+                        // QW-25.7: the entity of a player's colormap wears its texture.
+                        Wearing::Textures(textures) => usize::try_from(entity.colormap)
+                            .ok()
+                            .and_then(|c| c.checked_sub(1))
+                            .and_then(|slot| {
+                                let texture = textures.get(slot)?.as_ref()?;
+                                self.player_skins.wear_texture(
+                                    slot,
+                                    entity.model.get(),
+                                    texture,
+                                    model,
+                                    &self.palette,
+                                )
+                            }),
+                    };
+                    if let (Some(skin), Some(draw)) = (worn, models.draws.last_mut()) {
+                        draw.skin = self.skins.len().saturating_add(skin.slot.get());
+                        player_skins.push(skin);
                     }
                 }
                 Some(Model::Sprite(model, first)) => {

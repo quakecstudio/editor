@@ -297,8 +297,12 @@ impl Loaded {
                     world.play.screen = screen;
                     let game = world.game.world();
                     let settings = MenuSettings::read(&|name| game.setting(name).unwrap_or(0.0));
-                    let hud =
-                        overlay.hud(screen, (world.mesh.look, &world.play.canvases), settings);
+                    let hud = overlay.hud(
+                        screen,
+                        (world.mesh.look, &world.play.canvases),
+                        settings,
+                        world.client.download_progress(),
+                    );
                     let callback = world.view_callback(aspect, &hud);
                     let frame = drawer.draw(callback, size)?;
                     std::fs::write(path, frame.ppm())
@@ -363,6 +367,7 @@ impl Overlay {
         screen: [i32; 2],
         (look, canvases): (Look, &Canvases),
         settings: MenuSettings,
+        download: Option<(&str, i32)>,
     ) -> Hud {
         let native = look.native_2d();
         let [_, height] = screen;
@@ -384,7 +389,12 @@ impl Overlay {
             )
         } else if self.lines > 0 {
             let typing = self.dest.input_line();
-            self.console.draw(self.lines, height, self.realtime, typing)
+            let mut drawn = self.console.draw(self.lines, height, self.realtime, typing);
+            // QW-24.5: the download bar under the console's text.
+            if let Some((name, percent)) = download {
+                drawn.extend(self.console.download_bar(self.lines, name, percent));
+            }
+            drawn
         } else {
             self.console.notify(self.realtime, self.settings.notifytime)
         };
@@ -592,6 +602,31 @@ impl Headless {
                     }
                 }
                 ClientCommand::StopUpload => self.client.stop_upload(),
+                // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
+                ClientCommand::Skins => {
+                    let events = self.client.skins_command(&mut self.describer);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::AllSkins(words) => {
+                    let events = self.client.allskins_command(&words, &mut self.describer);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
+                ClientCommand::Download(words) => {
+                    let events = self.client.download_file(&words);
+                    for event in events {
+                        if let Event::Print(text) = event {
+                            self.game.console_line(&String::from_utf8_lossy(&text));
+                        }
+                    }
+                }
                 ClientCommand::ToggleConsole
                 | ClientCommand::Clear
                 | ClientCommand::ToggleMenu

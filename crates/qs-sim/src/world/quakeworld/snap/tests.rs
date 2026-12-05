@@ -237,6 +237,9 @@ impl ServerFiles for ReadOnly {
         false
     }
     fn append(&self, _path: &str, _bytes: &[u8]) {}
+    fn rename(&self, _from: &str, _to: &str) -> bool {
+        false
+    }
 }
 
 // spec QW-18.3: a file that cannot be created is said on the console, `stopul` stuffed and the

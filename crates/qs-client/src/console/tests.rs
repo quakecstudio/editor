@@ -4,7 +4,8 @@
     clippy::unwrap_used,
     clippy::indexing_slicing,
     clippy::integer_division,
-    reason = "test code: a failed unwrap or index is a failed test; small counts"
+    clippy::panic,
+    reason = "test code: a failed unwrap, index or match is a failed test; small counts"
 )]
 
 use super::{
@@ -680,4 +681,37 @@ fn quakespasms_console_slides_by_the_screens_height() {
         slide(&mut console, KeyDest::Game, 0.0625, (300.0, 0.25)),
         450
     );
+}
+
+// spec QW-24.7: the download bar under the console is the name after its last `/`, `: `, a bar
+// from `x - strlen(text) - 8` characters with its dot at the percent, and ` %02d%%`; a name over
+// a third of the line is cut there with `...` and the bar is `x - i - 11`
+#[test]
+fn the_download_bar_shows_the_file_and_its_percent() {
+    let mut console = Console::new();
+    console.resize(640);
+    let text = |placed: &[Placed]| -> (Vec<u8>, Vec<(i32, i32)>) {
+        placed
+            .iter()
+            .map(|p| match p.item {
+                HudItem::Char { x, y, ch } => (ch, (x, y)),
+                _ => panic!("only characters"),
+            })
+            .unzip()
+    };
+    let (chars, places) = text(&console.download_bar(200, "sound/a.wav", 50));
+    let mut bar = b"a.wav: \x80".to_vec();
+    bar.extend((0..52).map(|j| if j == 26 { 0x83 } else { 0x81 }));
+    bar.extend(b"\x82 50%");
+    assert_eq!(chars, bar);
+    assert_eq!(places[0], (8, 186));
+    assert_eq!(places[1], (16, 186));
+    let (chars, _) = text(&console.download_bar(200, "a.wav", 0));
+    assert_eq!(chars[8], 0x83, "a percent of 0 puts the dot first");
+    let long = "skins/abcdefghijklmnopqrstuvwxyz0123.pcx";
+    let (chars, _) = text(&console.download_bar(200, long, 5));
+    let mut bar = b"abcdefghijklmnopqrstuvwxyz...: \x80".to_vec();
+    bar.extend((0..28).map(|j| if j == 1 { 0x83 } else { 0x81 }));
+    bar.extend(b"\x82 05%");
+    assert_eq!(chars, bar);
 }

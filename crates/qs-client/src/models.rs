@@ -217,6 +217,11 @@ pub trait Models {
     /// The model named `name` (`progs/soldier.mdl`, `maps/e1m1.bsp`, `*3`), or `None` when
     /// it cannot be loaded, which stops the connection.
     fn describe(&mut self, name: &str) -> Option<ModelInfo>;
+
+    /// The file `name` of the game's search path, `COM_LoadTempFile`, or `None` when it is not
+    /// on it: what a QuakeWorld client reads to know a file is there before it downloads one
+    /// (QW-24.2), and its players' skins (QW-25.3).
+    fn load(&mut self, name: &str) -> Option<Vec<u8>>;
 }
 
 /// A source of `rand ()` for the client: the sync base, the lights' radii, the particle

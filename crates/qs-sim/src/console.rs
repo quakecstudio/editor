@@ -115,9 +115,12 @@ const fn add_one(count: usize) -> usize {
 
 /// The commands QuakeWorld's console runs besides [`COMMANDS`]: the server's
 /// `SV_InitOperatorCommands` and `SV_InitLocal`'s IP filters (QW-15.7, QW-20, QW-22, QW-23),
-/// and the client's `rcon` and `packet` (QW-21.14).
-const QUAKEWORLD_COMMANDS: [&str; 19] = [
+/// and the client's `rcon` and `packet` (QW-21.14), `allskins` (QW-25.4) and `download`
+/// (QW-24.5).
+const QUAKEWORLD_COMMANDS: [&str; 21] = [
     "addip",
+    "allskins",
+    "download",
     "floodprot",
     "floodprotmsg",
     "fraglogfile",
@@ -620,6 +623,17 @@ impl World {
                 }
                 "packet" => {
                     self.packet_quakeworld(&words);
+                    return Flow::Next;
+                }
+                // QW-24.5, QW-25.4: the client's commands that take words.
+                "allskins" => {
+                    self.client_commands
+                        .push(ClientCommand::AllSkins(words.argv.clone()));
+                    return Flow::Next;
+                }
+                "download" => {
+                    self.client_commands
+                        .push(ClientCommand::Download(words.argv.clone()));
                     return Flow::Next;
                 }
                 _ => {}

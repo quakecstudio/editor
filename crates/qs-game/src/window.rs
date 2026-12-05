@@ -486,6 +486,13 @@ impl Viewer {
                 {
                     self.load_models();
                 }
+                // QW-24.6: a new game directory's `Host_WriteConfiguration`.
+                if events
+                    .iter()
+                    .any(|event| matches!(event, Event::WriteConfiguration))
+                {
+                    self.write_configuration();
+                }
                 self.print_events(&events);
                 // QW-18.1: the server's `cmd snap`.
                 self.remote_shot.ask_for(&events);
@@ -1201,7 +1208,12 @@ impl Viewer {
             self.console
                 .draw_quakespasm(visible, con_height, realtime, typing, version.as_bytes())
         } else if lines > 0 {
-            self.console.draw(lines, height, realtime, typing)
+            let mut drawn = self.console.draw(lines, height, realtime, typing);
+            // QW-24.5: the download bar under the console's text.
+            if let Some((name, percent)) = self.client.download_progress() {
+                drawn.extend(self.console.download_bar(lines, name, percent));
+            }
+            drawn
         } else if self.dest == KeyDest::Game {
             self.console
                 .notify(realtime, self.client.screen_settings().notifytime)
@@ -1369,6 +1381,22 @@ impl Viewer {
                     self.client.stop_upload();
                     self.dest
                 }
+                // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`.
+                ClientCommand::Skins => {
+                    let events = self.client.skins_command(&mut self.describer);
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::AllSkins(words) => {
+                    let events = self.client.allskins_command(&words, &mut self.describer);
+                    self.print_events(&events);
+                    self.dest
+                }
+                ClientCommand::Download(words) => {
+                    let events = self.client.download_file(&words);
+                    self.print_events(&events);
+                    self.dest
+                }
                 ClientCommand::Record(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::StartDemos(_)
@@ -1484,6 +1512,7 @@ impl Viewer {
             bindings: &self.bindings,
             shell: self.shell,
             drawer: self.drawer.as_mut(),
+            describer: &mut self.describer,
         };
         let mut left = Vec::new();
         self.seats.retain_mut(

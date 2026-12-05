@@ -54,6 +54,10 @@ impl Models for Brushes {
     fn describe(&mut self, _name: &str) -> Option<ModelInfo> {
         Some(ModelInfo::brush())
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 struct NoRand;

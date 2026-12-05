@@ -31,11 +31,11 @@ use crate::screen::ScreenSettings;
 use crate::view::Body;
 
 /// The map's `checksum2` the tests' clients play.
-const MAP_CHECK: u32 = 0xdead_beef;
+pub(super) const MAP_CHECK: u32 = 0xdead_beef;
 /// The client's `cls.qport`, the first local client's (QW-21.1).
-const QPORT: u16 = 1000;
+pub(super) const QPORT: u16 = 1000;
 /// The serverdata's level count.
-const SERVERCOUNT: i32 = 7;
+pub(super) const SERVERCOUNT: i32 = 7;
 
 /// The CRC the tests' `progs/player.mdl` has.
 const PLAYER_CRC: u16 = 0x1234;
@@ -45,7 +45,7 @@ const EYES_CRC: u16 = 0x5678;
 /// Models that are all there: the explosion a sprite of three frames, every other a brush;
 /// player.mdl and eyes.mdl with CRCs of their own, missile.mdl leaving a rocket's trail and
 /// armor.mdl rotating.
-struct AnyModel;
+pub(super) struct AnyModel;
 
 impl Models for AnyModel {
     fn describe(&mut self, name: &str) -> Option<ModelInfo> {
@@ -71,10 +71,14 @@ impl Models for AnyModel {
             ..ModelInfo::brush()
         })
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
 }
 
 /// `rand ()` always 0.
-struct NoRand;
+pub(super) struct NoRand;
 
 impl Random for NoRand {
     fn rand(&mut self) -> i32 {
@@ -84,37 +88,37 @@ impl Random for NoRand {
 
 /// A message as the server writes it.
 #[derive(Default)]
-struct Msg(Vec<u8>);
+pub(super) struct Msg(pub(super) Vec<u8>);
 
 impl Msg {
-    fn byte(mut self, b: u8) -> Self {
+    pub(super) fn byte(mut self, b: u8) -> Self {
         self.0.push(b);
         self
     }
 
-    fn short(mut self, s: i16) -> Self {
+    pub(super) fn short(mut self, s: i16) -> Self {
         self.0.extend(s.to_le_bytes());
         self
     }
 
-    fn long(mut self, l: i32) -> Self {
+    pub(super) fn long(mut self, l: i32) -> Self {
         self.0.extend(l.to_le_bytes());
         self
     }
 
-    fn float(mut self, f: f32) -> Self {
+    pub(super) fn float(mut self, f: f32) -> Self {
         self.0.extend(f.to_le_bytes());
         self
     }
 
-    fn string(mut self, s: &str) -> Self {
+    pub(super) fn string(mut self, s: &str) -> Self {
         self.0.extend(s.as_bytes());
         self.0.push(0);
         self
     }
 
     /// A coordinate in eighths of a unit.
-    fn coord(self, c: f32) -> Self {
+    pub(super) fn coord(self, c: f32) -> Self {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "test code: each coordinate is a whole number of eighths in a short"
@@ -123,13 +127,13 @@ impl Msg {
         self.short(eighths)
     }
 
-    fn coords(self, c: [f32; 3]) -> Self {
+    pub(super) fn coords(self, c: [f32; 3]) -> Self {
         self.coord(c[0]).coord(c[1]).coord(c[2])
     }
 }
 
 /// `svc_serverdata` for slot `playernum`, its spectator bit as given.
-fn serverdata(playernum: u8) -> Msg {
+pub(super) fn serverdata(playernum: u8) -> Msg {
     let mut msg = Msg::default()
         .byte(SVC_SERVERDATA)
         .long(PROTOCOL_VERSION)
@@ -144,7 +148,7 @@ fn serverdata(playernum: u8) -> Msg {
 }
 
 /// A list message: its first count, the names, the empty string and the next part's count.
-fn list(svc: u8, first: u8, names: &[&str], next: u8) -> Msg {
+pub(super) fn list(svc: u8, first: u8, names: &[&str], next: u8) -> Msg {
     let mut msg = Msg::default().byte(svc).byte(first);
     for name in names {
         msg = msg.string(name);
@@ -153,7 +157,7 @@ fn list(svc: u8, first: u8, names: &[&str], next: u8) -> Msg {
 }
 
 /// The server commands the events ask for.
-fn commands(events: &[Event]) -> Vec<String> {
+pub(super) fn commands(events: &[Event]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match e {
@@ -166,7 +170,7 @@ fn commands(events: &[Event]) -> Vec<String> {
 /// `msg` in the next packet the server sends, carried unreliable: its sequence one past the
 /// last the client read, acknowledging the client's packet of that sequence, or the last the
 /// client sent when it has sent fewer.
-fn packet(client: &Client, msg: Msg) -> Vec<u8> {
+pub(super) fn packet(client: &Client, msg: Msg) -> Vec<u8> {
     let netchan = &qw(client).netchan;
     let sequence = netchan.incoming().wrapping_add(1);
     let acknowledged = netchan.outgoing().saturating_sub(1).min(sequence);
@@ -179,7 +183,7 @@ fn packet(client: &Client, msg: Msg) -> Vec<u8> {
 /// Reads empty packets whose acknowledgements carry each reliable parity in turn, twice, so
 /// the reliable message waiting and the one the signon's answers then make are acknowledged
 /// whichever parity each had (`Netchan_Process`).
-fn acknowledge_reliable(client: &mut Client) {
+pub(super) fn acknowledge_reliable(client: &mut Client) {
     for parity in [0, 1u32 << 31, 0, 1 << 31] {
         let netchan = &qw(client).netchan;
         let sequence = netchan.incoming().wrapping_add(1);
@@ -202,14 +206,18 @@ fn alive(client: &mut Client) {
 }
 
 /// Runs `frames` frames that read no packet, each sending the client's command.
-fn idle(client: &mut Client, frames: usize) {
+pub(super) fn idle(client: &mut Client, frames: usize) {
     for _ in 0..frames {
         client.frame(0.0, &[], &mut AnyModel, &mut NoRand).unwrap();
     }
 }
 
 /// Reads `msg` as one packet in a frame of `frametime`.
-fn read(client: &mut Client, frametime: f32, msg: Msg) -> Result<Vec<Event>, ParseError> {
+pub(super) fn read(
+    client: &mut Client,
+    frametime: f32,
+    msg: Msg,
+) -> Result<Vec<Event>, ParseError> {
     let packet = packet(client, msg);
     // `Host_Frame`'s clock, with no frame held back for the rate.
     client.qw_mut().realtime += f64::from(frametime);
@@ -218,7 +226,7 @@ fn read(client: &mut Client, frametime: f32, msg: Msg) -> Result<Vec<Event>, Par
 
 /// A client given the serverdata for slot 0 and both lists, player.mdl and spike.mdl the
 /// server's first two models.
-fn signed_on() -> Client {
+pub(super) fn signed_on() -> Client {
     let mut client = Client::quake_world(MissionPacks::Standard, MAP_CHECK, QPORT);
     read(&mut client, 0.0, serverdata(0)).unwrap();
     read(
@@ -249,7 +257,7 @@ fn signed_on() -> Client {
     client
 }
 
-fn qw(client: &Client) -> &QuakeWorld {
+pub(super) fn qw(client: &Client) -> &QuakeWorld {
     client.quake_world_state().unwrap()
 }
 
@@ -387,7 +395,7 @@ fn stuffed_text_before_a_disconnect_runs() {
 // spec QW-14.2: a stuffed `cmd` line goes to the server without its first word, a full
 // serverinfo replaces the client's, `changing` waits for the next serverdata and `reconnect`
 // then asks for it (QW-22.6); any other line is the host's
-// spec QW-14.5: `skins` asks to begin while the client is not yet active, and not after
+// spec QW-25.4: `skins` asks to begin while the client is not yet active, and not after
 #[test]
 fn stuffed_text_runs_the_clients_commands() {
     let mut client = signed_on();

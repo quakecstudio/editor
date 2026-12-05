@@ -667,6 +667,65 @@ fn players_wear_their_slots_translated_skins() {
     assert_eq!(changed.player_skins[0].image.rgba[4], palette().rgba(80)[0]);
 }
 
+// spec QW-25.7: a QuakeWorld player's entity wears its colormap's slot's texture, made again
+// only for a new upload, and as one level
+// spec REND-4.14: under `gl_nocolors` no player wears colours
+#[test]
+fn quakeworld_players_wear_their_textures() {
+    let mut play = play();
+    let bytes = mdl(&MdlSpec {
+        skins: vec![SkinSpec::Single(
+            core::iter::once(0).chain([16; 15]).collect(),
+        )],
+        ..MdlSpec::default()
+    });
+    play.load_models(
+        &[String::new(), "progs/player.mdl".to_owned()],
+        &|name| name.ends_with(".mdl").then(|| bytes.clone()),
+        &|name| name.ends_with(".mdl").then_some(0),
+    )
+    .unwrap();
+    let lighting = samples(&[50]);
+    let bsp = bsp(&MapSpec::default(), &lighting);
+    let mut mesh = MapMesh::build(&bsp, &palette(), Look::GlQuake).unwrap();
+    let texture = |upload| qs_client::PlayerTexture {
+        source: qs_client::SkinSource::Base,
+        colors: 0x40,
+        mip: 0,
+        upload: qs_client::TextureUpload::new(upload),
+    };
+    let mut scene = Scene {
+        wearing: qs_client::Wearing::Textures(vec![None, Some(texture(1))]),
+        entities: vec![SceneEntity {
+            entity: EntitySlot::new(2),
+            model: ModelIndex::new(1),
+            colormap: 2,
+            ..SceneEntity::default()
+        }],
+        ..Scene::default()
+    };
+    let first = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert_eq!(first.player_skins.len(), 1);
+    let worn = &first.player_skins[0];
+    assert_eq!(worn.slot.get(), 1);
+    assert_eq!(worn.levels, crate::SkinLevels::Single);
+    assert_eq!((worn.image.width, worn.image.height), (512, 256));
+    let again = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(std::sync::Arc::ptr_eq(
+        &again.player_skins[0].image,
+        &worn.image
+    ));
+    scene.wearing = qs_client::Wearing::Textures(vec![None, Some(texture(2))]);
+    let remade = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(!std::sync::Arc::ptr_eq(
+        &remade.player_skins[0].image,
+        &worn.image
+    ));
+    play.colors = crate::PlayerColors::Off;
+    let off = play.frame(&scene, &Hud::default(), &bsp, &mut mesh, 1.0);
+    assert!(off.player_skins.is_empty());
+}
+
 // spec REND-8.1: the worldspawn's `skyfog` is the fog's share of the sky
 // spec REND-8.2: the skybox the worldspawn names is read through the game's files and given
 // to the renderer; a map naming none, or one with no face, keeps the layers

@@ -120,6 +120,10 @@ impl ServerFiles for DiskFiles {
             tracing::warn!(%error, path, "server file");
         }
     }
+
+    fn rename(&self, from: &str, to: &str) -> bool {
+        fs::rename(from, to).is_ok()
+    }
 }
 
 #[cfg(test)]

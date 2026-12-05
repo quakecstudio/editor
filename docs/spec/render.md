@@ -404,6 +404,9 @@ world's light below the entity.
   colormap is not `vid.colormap`, that is, a nonzero colormap ("Heads are just uncolored"). The
   renderer keeps one translated skin per slot, up to 16, remade when the entity's model, skin or
   colours change.
+- **REND-4.14** `R_DrawAliasModel` binds a player's translated skin only "`if
+  (currententity->colormap != vid.colormap && !gl_nocolors.value)`" (`WinQuake/gl_rmain.c`);
+  `gl_nocolors`, 0, set draws every player in its model's own skin.
 
 ### Constants
 

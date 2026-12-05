@@ -31,7 +31,10 @@ use qc_edict::SoundEntity;
 mod demo;
 mod quakeworld;
 
-pub use self::quakeworld::{QW_MAX_EDICTS, QuakeWorld, QuakeWorldSettings, Role, Stage};
+pub use self::quakeworld::{
+    QW_MAX_EDICTS, QuakeWorld, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, SkinFault,
+    SkinPic, Stage,
+};
 
 pub use demo::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
@@ -48,7 +51,9 @@ use crate::hud::{
 use crate::message::Reader;
 use crate::models::{FrameInfo, ModelInfo, ModelKind, Models, Random, flags};
 use crate::particles::{EXPLOSION_PARTICLES, PART_GRAVITY, Particles, Trail, TrailSpacing};
-use crate::scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
+use crate::scene::{
+    DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle, Wearing,
+};
 use crate::screen::{
     Link, Pause, Plaque, ScreenFrame, ScreenPic, ScreenSettings, ScreenState, Source,
 };
@@ -616,6 +621,9 @@ pub enum Event {
     /// A string command the client sends its server, `clc_stringcmd` (QW-14.2): QuakeWorld's
     /// signon answers and the `cmd` of stuffed text.
     ServerCommand(Vec<u8>),
+    /// `Host_WriteConfiguration`: the host writes its configuration, as QuakeWorld's
+    /// `CL_ParseServerData` asks before a new game directory (QW-24.6).
+    WriteConfiguration,
     /// QuakeWorld's `snap` in stuffed text, which the server's `snap` stuffs as `cmd snap`:
     /// the host takes a picture of the screen for `SCR_RSShot_f` when
     /// [`Client::remote_screenshot_wanted`] (QW-18.1, QW-18.4).
@@ -1054,7 +1062,13 @@ impl Client {
     #[must_use]
     pub fn for_same_server(&self) -> Self {
         match self.quake_world.as_deref() {
-            Some(qw) => Self::quake_world(self.game, qw.map_check(), qw.qport()),
+            Some(qw) => {
+                let mut client = Self::quake_world(self.game, qw.map_check(), qw.qport());
+                if let Some(new) = client.quake_world.as_deref_mut() {
+                    new.share_files(qw);
+                }
+                client
+            }
             None => Self::new(self.game),
         }
     }
@@ -1762,6 +1776,10 @@ impl Client {
                 .collect(),
             lightstyles: self.lightstyles.clone(),
             colors: self.scores.iter().map(|score| score.colors).collect(),
+            wearing: self
+                .quake_world
+                .as_deref()
+                .map_or(Wearing::Colors, QuakeWorld::wearing),
         }
     }
 

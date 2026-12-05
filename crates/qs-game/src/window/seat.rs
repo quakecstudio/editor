@@ -17,6 +17,7 @@ use crate::AXES;
 use crate::contents::contents_at;
 use crate::game::Game;
 use crate::keys::{keynum, modifier_keys, mouse_key, runs_binding, wheel_key};
+use crate::load::Describer;
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
@@ -46,6 +47,8 @@ pub(super) struct Shared<'a> {
     pub(super) shell: Shell,
     /// Draws a `snap`'s frame offscreen on the window's device (QW-18.4).
     pub(super) drawer: Option<&'a mut Drawer>,
+    /// The search path, which `skins` reads (QW-25.4).
+    pub(super) describer: &'a mut Describer,
 }
 
 /// A local player after the first, and its window.
@@ -251,7 +254,7 @@ impl SeatView {
         // NET-7.12: what its console met, these keys' lines and what a `wait` left of them.
         let loopback = self.seat.player().loopback;
         for command in shared.game.take_client_commands_of(loopback) {
-            self.client_command(shared.game, &command, realtime);
+            self.client_command(shared, &command, realtime);
         }
     }
 
@@ -267,7 +270,8 @@ impl SeatView {
     /// A client's command its line met: the buttons and the impulse are this player's
     /// (INPUT-2.1); the console's, the menus', the bindings' and the demos' are the first
     /// player's, whose window has them.
-    fn client_command(&mut self, game: &Game, command: &ClientCommand, realtime: f64) {
+    fn client_command(&mut self, shared: &mut Shared<'_>, command: &ClientCommand, realtime: f64) {
+        let game = &*shared.game;
         match command {
             // QW-18.1: the client's `snap`, `nextul` and `stopul`, this player's.
             ClientCommand::RemoteScreenshot => self.remote_shot.ask(),
@@ -276,6 +280,22 @@ impl SeatView {
                 self.print(&events, realtime);
             }
             ClientCommand::StopUpload => self.seat.client_mut().stop_upload(),
+            // QW-24.5, QW-25.4: the client's `skins`, `allskins` and `download`, this player's.
+            ClientCommand::Skins => {
+                let events = self.seat.client_mut().skins_command(shared.describer);
+                self.print(&events, realtime);
+            }
+            ClientCommand::AllSkins(words) => {
+                let events = self
+                    .seat
+                    .client_mut()
+                    .allskins_command(words, shared.describer);
+                self.print(&events, realtime);
+            }
+            ClientCommand::Download(words) => {
+                let events = self.seat.client_mut().download_file(words);
+                self.print(&events, realtime);
+            }
             ClientCommand::Impulse(n) => self.input.set_impulse(*n),
             // VIEW-2.1, VIEW-4.2, VIEW-4.9: the view's commands, this player's.
             ClientCommand::CenterView => self.seat.client_mut().start_pitch_drift(),

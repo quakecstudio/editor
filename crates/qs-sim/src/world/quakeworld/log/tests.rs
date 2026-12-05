@@ -234,6 +234,9 @@ impl ServerFiles for ReadOnly {
         false
     }
     fn append(&self, _path: &str, _bytes: &[u8]) {}
+    fn rename(&self, _from: &str, _to: &str) -> bool {
+        false
+    }
 }
 
 // spec QW-20.4: a frag log that cannot be created is `Can't open any logfiles.`

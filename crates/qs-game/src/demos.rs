@@ -281,7 +281,10 @@ impl Demos {
             | ClientCommand::HideTeamScores
             | ClientCommand::RemoteScreenshot
             | ClientCommand::NextUpload
-            | ClientCommand::StopUpload => {}
+            | ClientCommand::StopUpload
+            | ClientCommand::Skins
+            | ClientCommand::AllSkins(_)
+            | ClientCommand::Download(_) => {}
         }
         Started::Nothing
     }

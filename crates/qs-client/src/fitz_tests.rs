@@ -49,6 +49,10 @@ impl Models for TestModels {
             _ => None,
         }
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 pub(crate) const THING: usize = 2;

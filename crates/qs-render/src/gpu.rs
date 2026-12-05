@@ -24,6 +24,7 @@ use crate::skybox::Skybox;
 use crate::sprite::SpriteVertex;
 use crate::surfaces::{Fullbrights, Surfaces};
 use crate::{CHANNEL_MAX, RGB, RGBA_BYTES};
+use qs_client::TextureUpload;
 
 /// The world bind group's skybox binding, the shader's `@binding(3)` (REND-8.2).
 const SKYBOX_BINDING: u32 = 3;
@@ -310,8 +311,9 @@ impl ModelDepth {
 }
 
 /// The player skins the renderer keeps after the models' skins, one per client slot,
-/// GLQuake's `playertextures` for `MAX_SCOREBOARD` 16 clients (REND-4.13).
-pub(crate) const PLAYER_SKINS: usize = 16;
+/// `playertextures`: GLQuakeWorld's for its `MAX_CLIENTS` 32 (QW-25.7), of which Quake's
+/// `MAX_SCOREBOARD` 16 use the first (REND-4.13).
+pub(crate) const PLAYER_SKINS: usize = 32;
 
 /// One run of a frame's alias vertices, drawn with one skin image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,6 +361,9 @@ pub struct SkinKey {
     pub skin: usize,
     /// The slot's colours, shirt high and trousers low.
     pub colors: i32,
+    /// For a QuakeWorld player's texture, which of `R_TranslatePlayerSkin`'s uploads it is
+    /// (QW-25.6); `None` for Quake's skin in its slot's colours.
+    pub upload: Option<TextureUpload>,
 }
 
 /// A client's slot among the player skins, 0 to 15, a player entity's number less 1
@@ -390,6 +395,18 @@ pub struct PlayerSkin {
     pub key: SkinKey,
     /// The skin in the slot's colours.
     pub image: Arc<Image>,
+    /// Whether it is mipmapped as any skin is (REND-4.3), or drawn from its one level as
+    /// GLQuakeWorld's player textures are, `GL_LINEAR` (QW-25.6).
+    pub levels: SkinLevels,
+}
+
+/// How a player skin's texture is filtered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkinLevels {
+    /// Mipmapped, as any skin (REND-4.3).
+    Mipmapped,
+    /// Its one level.
+    Single,
 }
 
 /// The alias models of one frame: their vertices and the runs drawn with each skin.
@@ -1065,7 +1082,11 @@ impl MapRenderer {
             .len()
             .saturating_sub(PLAYER_SKINS)
             .saturating_add(skin.slot.get());
-        let texture = upload_levels(device, queue, &mip_levels(&skin.image));
+        let levels = match skin.levels {
+            SkinLevels::Mipmapped => mip_levels(&skin.image),
+            SkinLevels::Single => vec![(*skin.image).clone()],
+        };
+        let texture = upload_levels(device, queue, &levels);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("qs-render player skin"),
             layout,
@@ -2075,8 +2096,8 @@ mod tests {
     use super::{
         ALIAS_VERTEX_BYTES, AliasDraw, Assets, DEPTH_COMPARE, EntityPass, Filtered, FlatBlend,
         FlatDraw, FlatFrame, FlatVertex, Fog, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-        ModelPlacement, Pass, Rows, SecondView, SpriteDraw, SpriteFrame, View, ZFIX_BIAS,
-        alias_bytes, depth_stencil, grown, model_bytes,
+        ModelPlacement, PLAYER_SKINS, Pass, Rows, SecondView, SpriteDraw, SpriteFrame,
+        TextureUpload, View, ZFIX_BIAS, alias_bytes, depth_stencil, grown, model_bytes,
     };
     use crate::alias::AliasVertex;
     use crate::camera::Camera;
@@ -2555,7 +2576,8 @@ mod tests {
     }
 
     // spec REND-4.13: a player skin is uploaded when its key is not the one its slot holds;
-    // a slot past the sixteen is ignored
+    // a slot past the renderer's is ignored
+    // spec QW-25.6: a QuakeWorld texture's new upload is uploaded again
     #[test]
     fn player_skins_are_uploaded_when_their_key_changes() {
         let (state, mut renderer, _) = renderer();
@@ -2570,16 +2592,26 @@ mod tests {
                 model: 1,
                 skin: 0,
                 colors,
+                upload: None,
             },
             image: image.clone(),
+            levels: super::SkinLevels::Mipmapped,
         };
         assert_eq!(renderer.player_keys[3], None);
         renderer.set_player_skin(&state.device, &state.queue, &skin(3, 0x40));
         assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x40));
         renderer.set_player_skin(&state.device, &state.queue, &skin(3, 0x50));
         assert_eq!(renderer.player_keys[3].map(|k| k.colors), Some(0x50));
-        renderer.set_player_skin(&state.device, &state.queue, &skin(16, 0x40));
+        renderer.set_player_skin(&state.device, &state.queue, &skin(PLAYER_SKINS, 0x40));
         assert!(renderer.player_keys.iter().filter(|k| k.is_some()).count() == 1);
+        let mut texture = skin(3, 0x50);
+        texture.key.upload = Some(TextureUpload::new(7));
+        texture.levels = super::SkinLevels::Single;
+        renderer.set_player_skin(&state.device, &state.queue, &texture);
+        assert_eq!(
+            renderer.player_keys[3].and_then(|k| k.upload),
+            Some(TextureUpload::new(7))
+        );
     }
 
     /// The colour of each quadrant of the test skybox's `dn` face, left to right, top to

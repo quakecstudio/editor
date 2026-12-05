@@ -47,8 +47,8 @@ pub use flat::{FlatFace, Shade};
 pub use gpu::{
     AliasDraw, Assets, EditorCallback, EditorRenderer, EntityPass, FlatBlend, FlatDraw, FlatFrame,
     FlatVertex, Fog, GameCallback, GameRenderer, MapCallback, MapRenderer, ModelDepth, ModelFrame,
-    ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SpriteDraw, SpriteFrame,
-    View, ViewRect, ViewSetup,
+    ModelPlacement, PlayerSkin, PlayerSlot, Rows, SecondView, SkinKey, SkinLevels, SpriteDraw,
+    SpriteFrame, View, ViewRect, ViewSetup,
 };
 pub use look::{Canvases, FovAdapt, Look};
 pub use md5::Md5Model;
@@ -60,7 +60,7 @@ pub use offscreen::{Offscreen, OffscreenError, Pixels};
 pub use particles::ParticleVertex;
 pub use pick::Hit;
 pub use picture::PictureFormat;
-pub use play::{FogState, Pics, Play, PlayError, ReadPixels, Stamps};
+pub use play::{FogState, Pics, Play, PlayError, PlayerColors, ReadPixels, Stamps};
 pub use skybox::{SkyKeys, Skybox};
 pub use sprite::{Eye, SpriteEntity, SpriteError, SpriteModel, SpriteVertex};
 pub use styles::{LightStyles, MAX_LIGHTSTYLES, StyleLerp};

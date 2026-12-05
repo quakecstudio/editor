@@ -38,7 +38,8 @@ pub use client::{
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, Hud, LerpSettings,
     MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
-    QuakeWorldSettings, Role, Score, Scores, SoundRef, SoundStart, Stage, stat,
+    QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef,
+    SoundStart, Stage, stat,
 };
 pub use console::{
     CON_CURSOR_SPEED, CON_HISTORY, CON_MAX_LINE, CON_NUM_TIMES, CON_TEXTSIZE,
@@ -68,7 +69,10 @@ pub use particles::{
 };
 pub use qc_edict::SoundEntity;
 pub use qs_sim::protocol::{EntAlpha, EntScale};
-pub use scene::{DynamicLight, EntitySlot, PoseBlend, Scene, SceneEntity, SceneParticle};
+pub use scene::{
+    DynamicLight, EntitySlot, PlayerTexture, PoseBlend, Scene, SceneEntity, SceneParticle,
+    SkinSource, TextureUpload, Wearing,
+};
 pub use screen::{Row, ScreenPic, ScreenSettings};
 pub use view::{
     Body, Contents, Crosshair, CrosshairSettings, Dialect, Drift, DriftRules, Footing, Hit,

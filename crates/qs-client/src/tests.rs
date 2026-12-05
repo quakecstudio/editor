@@ -99,6 +99,10 @@ impl Models for TestModels {
             _ => None,
         }
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// The default model list: the world, the player, a thing, the beams, the spinner, a

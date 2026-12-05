@@ -31,6 +31,10 @@ impl Models for AnyModel {
     fn describe(&mut self, _name: &str) -> Option<ModelInfo> {
         Some(ModelInfo::brush())
     }
+
+    fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
 }
 
 /// `rand ()` always 0.

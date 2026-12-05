@@ -103,6 +103,12 @@ pub struct QuakeWorldSettings {
     pub timeout: f32,
     /// `showpackets` and `showdrop`, 0 (QW-12.9).
     pub shown: Shown,
+    /// `noskins`, 0 (QW-25.3).
+    pub noskins: f32,
+    /// `gl_nocolors`, 0 (QW-25.7).
+    pub nocolors: f32,
+    /// `gl_playermip`, 0 (QW-25.6).
+    pub playermip: f32,
 }
 
 impl Default for QuakeWorldSettings {
@@ -124,6 +130,9 @@ impl Default for QuakeWorldSettings {
             chasecam: 0.0,
             timeout: DEFAULT_TIMEOUT,
             shown: Shown::default(),
+            noskins: 0.0,
+            nocolors: 0.0,
+            playermip: 0.0,
         }
     }
 }
@@ -151,6 +160,9 @@ impl QuakeWorldSettings {
             chasecam: read("cl_chasecam", d.chasecam),
             timeout: read("cl_timeout", d.timeout),
             shown: Shown::read(setting),
+            noskins: read("noskins", d.noskins),
+            nocolors: read("gl_nocolors", d.nocolors),
+            playermip: read("gl_playermip", d.playermip),
         }
     }
 
@@ -286,7 +298,7 @@ impl Client {
         self.qw_mut()
             .set_up_player_prediction(PlayerPrediction::Moved, life)
             .map_err(|e| ParseError::Predict(e.to_string()))?;
-        self.emit_entities(rand)?;
+        self.emit_entities(models, rand, &mut events)?;
         self.finish_frame(rand, &mut events);
         Ok(events)
     }

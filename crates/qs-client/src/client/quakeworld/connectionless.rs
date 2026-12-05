@@ -383,6 +383,8 @@ impl Client {
             qw.stage = Stage::Disconnected;
         }
         qw.cam.reset();
+        // QW-24.1: "`if (cls.download) { fclose(cls.download); cls.download = NULL; }`".
+        qw.download.close();
         self.stop_upload();
     }
 }

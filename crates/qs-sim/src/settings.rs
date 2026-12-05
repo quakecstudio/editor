@@ -114,7 +114,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 73] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 74] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -201,6 +201,8 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 73] = [
     ("gl_overbright_models", "1"),
     ("gl_texturemode", "GL_LINEAR_MIPMAP_LINEAR"),
     ("gl_texture_anisotropy", "1"),
+    // REND-4.14: `WinQuake/gl_rmain.c`'s and `QW/client/gl_rmain.c`'s "`{"gl_nocolors","0"}`".
+    ("gl_nocolors", "0"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
@@ -217,7 +219,7 @@ pub(crate) const QUAKE_VIEW_SETTINGS: [(&str, &str); 4] = [
 /// (`cl_nopred`, `pushlatency`), `cl_main.c` (`cl_maxfps`, `cl_predict_players`,
 /// `cl_predict_players2`, `cl_solid_players`, `show_fps`), `cl_input.c` (`cl_nodelta`) and
 /// `view.c` (`crosshaircolor`, `v_contentblend`).
-pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 20] = [
+pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 23] = [
     ("cl_nopred", "0"),
     // QW-21.10 to QW-21.12, QW-21.14: `QW/client/cl_main.c`'s "`{"cl_timeout", "60"}`",
     // "`{"rcon_address", ""}`" and "`{"localid", ""}`"; `rcon_password` is the server's too.
@@ -246,6 +248,12 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 20] = [
     // QW-19.1: `QW/client/cl_cam.c`'s "`{"cl_hightrack", "0" }`" and "`{"cl_chasecam", "0"}`".
     ("cl_hightrack", "0"),
     ("cl_chasecam", "0"),
+    // QW-25.2, QW-25.3: `QW/client/skin.c`'s "`{"baseskin", "base"}`" and "`{"noskins",
+    // "0"}`".
+    ("baseskin", "base"),
+    ("noskins", "0"),
+    // QW-25.6: `QW/client/gl_rmain.c`'s "`{"gl_playermip","0"}`".
+    ("gl_playermip", "0"),
 ];
 
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which

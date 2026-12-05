@@ -6,7 +6,7 @@
 use qs_client::{
     CenterWrap, CrosshairSettings, IdleSettings, LcdSettings, ScreenSettings, ViewSettings,
 };
-use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, StyleLerp};
+use qs_render::{Canvases, LitWater, Look, ModelDepth, Play, PlayerColors, StyleLerp};
 
 /// `r_lerplightstyles 2`, from which every change blends (REND-5.8).
 const ALWAYS_LERP: f32 = 2.0;
@@ -43,6 +43,8 @@ pub(crate) struct DrawingSettings {
     pub(crate) style_lerp: StyleLerp,
     pub(crate) zfix: ModelDepth,
     pub(crate) water: LitWater,
+    /// `gl_nocolors` (REND-4.14).
+    pub(crate) colors: PlayerColors,
     /// QuakeSpasm's screen settings (REND-13.10).
     pub(crate) canvases: Canvases,
 }
@@ -72,6 +74,12 @@ impl DrawingSettings {
             } else {
                 LitWater::Lit
             },
+            // "`if (currententity->colormap != vid.colormap && !gl_nocolors.value)`"
+            colors: if setting("gl_nocolors") == 0.0 {
+                PlayerColors::Worn
+            } else {
+                PlayerColors::Off
+            },
         }
     }
 
@@ -80,6 +88,7 @@ impl DrawingSettings {
         play.style_lerp = self.style_lerp;
         play.zfix = self.zfix;
         play.water = self.water;
+        play.colors = self.colors;
         play.canvases = self.canvases;
     }
 }

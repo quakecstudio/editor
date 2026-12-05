@@ -425,6 +425,13 @@ pub enum ClientCommand {
     NextUpload,
     /// QuakeWorld's `stopul`, `CL_StopUpload` (QW-18.6).
     StopUpload,
+    /// QuakeWorld's `skins`, `Skin_Skins_f` (QW-25.4).
+    Skins,
+    /// QuakeWorld's `allskins <name>`, `Skin_AllSkins_f`, with the command's words (QW-25.4).
+    AllSkins(Vec<Vec<u8>>),
+    /// QuakeWorld's `download <datafile>`, `CL_Download_f`, with the command's words
+    /// (QW-24.5).
+    Download(Vec<Vec<u8>>),
 }
 
 impl ClientCommand {
@@ -447,13 +454,14 @@ impl ClientCommand {
     ];
 
     /// The client commands QuakeWorld's `Sbar_Init`, `SCR_Init` and `CL_Init` add to Quake's
-    /// (QW-16.8, QW-18.1).
-    pub const QUAKEWORLD: [(&'static str, Self); 5] = [
+    /// (QW-16.8, QW-18.1, QW-25.4).
+    pub const QUAKEWORLD: [(&'static str, Self); 6] = [
         ("+showteamscores", Self::ShowTeamScores),
         ("-showteamscores", Self::HideTeamScores),
         ("snap", Self::RemoteScreenshot),
         ("nextul", Self::NextUpload),
         ("stopul", Self::StopUpload),
+        ("skins", Self::Skins),
     ];
 }
 
