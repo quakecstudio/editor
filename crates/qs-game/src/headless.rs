@@ -26,7 +26,6 @@ use crate::Error;
 use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
-use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
@@ -737,9 +736,6 @@ impl Headless {
             scene.view.origin = origin;
             scene.view.angles = [0.0, yaw, 0.0];
         }
-        // `V_SetContentsColor`: the leaf the eye is in tints the view (VIEW-4.3).
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), scene.view.origin));
         self.play.screen = [CONWIDTH, screen_height(ASPECT)];
         // No console or menu is open over a headless frame: the keys are the game's.
         let hud = self.client.hud(self.play.screen, KeyDest::Game);
@@ -776,11 +772,6 @@ impl Headless {
     /// centre print or weapon, as the view oracle draws it with `viewsize 120` and
     /// `r_drawviewmodel 0` (P3-28).
     fn view_callback(&mut self, aspect: f32, hud: &Hud) -> qs_render::MapCallback {
-        // `V_SetContentsColor`: the leaf the eye is in tints the view (VIEW-4.3), before the
-        // scene that carries the tint is taken.
-        let origin = self.client.scene().view.origin;
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), origin));
         let mut scene = self.client.scene();
         scene.view.weapon.model = qs_client::ModelIndex::NONE;
         self.apply_drawing_settings();

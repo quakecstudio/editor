@@ -645,6 +645,11 @@ impl QuakeWorld {
         }
     }
 
+    /// `cl.worldmodel`'s hulls, once the model list has loaded them (QW-14.13).
+    pub(super) const fn world(&self) -> Option<&Collision> {
+        self.collision.as_ref()
+    }
+
     /// `CL_ClearState`: `cl` cleared, the models' hulls with it, and what is not `cl`'s kept:
     /// the map's checksum, how far the signon is, the connection, its latency and clock
     /// (`cls`), the net timings, the move being made, the packets to send, what `pmove.c`'s

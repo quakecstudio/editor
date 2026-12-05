@@ -13,6 +13,7 @@
 use crate::client::{ModelIndex, Role};
 use qc_builtins::math::{anglemod, makevectors, vector_normalize};
 use qc_vm::convert::{double_to_float, double_to_int, float_to_int, int_to_float};
+use qs_bsp::{BSP_CONTENTS_EMPTY, BSP_CONTENTS_LAVA, BSP_CONTENTS_SLIME, BSP_CONTENTS_SOLID};
 
 /// `cl_rollspeed`'s default (VIEW-1.1).
 const DEFAULT_ROLLSPEED: f32 = 200.0;
@@ -203,6 +204,21 @@ pub enum Contents {
     Slime,
     /// Any other: water.
     Water,
+}
+
+impl Contents {
+    /// A leaf's `contents` (BSP-6) as `V_SetContentsColor` tells them apart (VIEW-4.3): empty and
+    /// solid their own, lava and slime theirs, any other water's.
+    #[must_use]
+    pub const fn of_leaf(contents: i32) -> Self {
+        match contents {
+            BSP_CONTENTS_EMPTY => Self::Empty,
+            BSP_CONTENTS_SOLID => Self::Solid,
+            BSP_CONTENTS_LAVA => Self::Lava,
+            BSP_CONTENTS_SLIME => Self::Slime,
+            _ => Self::Water,
+        }
+    }
 }
 
 /// The idle sway's settings (VIEW-3.3): `v_idlescale`, and each angle's cycle and level in

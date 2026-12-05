@@ -2750,6 +2750,23 @@ fn lcd_x_gives_two_views() {
     assert_eq!(quake_world.scene().stereo, None);
 }
 
+// spec VIEW-4.3: a leaf's contents as the shift tells them apart: empty and solid their own,
+// lava and slime theirs, water, sky and any other water's
+#[test]
+fn a_leafs_contents_for_the_shift() {
+    for (leaf, seen) in [
+        (qs_bsp::BSP_CONTENTS_EMPTY, Contents::Empty),
+        (qs_bsp::BSP_CONTENTS_SOLID, Contents::Solid),
+        (qs_bsp::BSP_CONTENTS_WATER, Contents::Water),
+        (qs_bsp::BSP_CONTENTS_SLIME, Contents::Slime),
+        (qs_bsp::BSP_CONTENTS_LAVA, Contents::Lava),
+        (qs_bsp::BSP_CONTENTS_SKY, Contents::Water),
+        (-9, Contents::Water),
+    ] {
+        assert_eq!(Contents::of_leaf(leaf), seen, "{leaf}");
+    }
+}
+
 // spec VIEW-4.1: damage shifts the colour by the blood and armour, at least 10, up to 150
 // spec VIEW-4.2: the bonus flash
 // spec VIEW-4.3: the contents shift
@@ -4032,8 +4049,8 @@ fn the_empty_shift_and_quakeworlds_contents() {
         .map(|w| w.as_bytes().to_vec())
         .collect();
     client.color_shift(&words);
-    client.set_contents(Contents::Empty);
     frame(&mut client, 0.1, &[]);
+    let _drawn = client.scene();
     assert_eq!(
         (
             client.view().shifts[0].color,
@@ -4043,6 +4060,7 @@ fn the_empty_shift_and_quakeworlds_contents() {
     );
     client.color_shift(&words[..2]);
     frame(&mut client, 0.1, &[]);
+    let _drawn = client.scene();
     assert_eq!(
         (
             client.view().shifts[0].color,

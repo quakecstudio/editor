@@ -499,4 +499,4 @@ impl QuakeWorld {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::client) mod tests;

@@ -9,7 +9,6 @@ mod args;
 mod audio;
 mod bridge;
 mod clock;
-mod contents;
 mod demos;
 mod error;
 mod game;

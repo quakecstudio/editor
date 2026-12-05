@@ -22,6 +22,7 @@ use qs_sim::protocol::quakeworld::{
 };
 use qs_sim::quakeworld_client::{MoveCmd, Show, Shown};
 
+use super::cam::tests::room;
 use super::{Entities, QuakeWorld, QuakeWorldSettings, Role, Stage, UPDATE_BACKUP_LIMIT};
 use crate::client::{BarLayout, Client, Event, MissionPacks, ParseError, Scores, stat};
 use crate::console::KeyDest;
@@ -1047,6 +1048,24 @@ fn the_intermission_moves_the_predicted_player() {
     let view = client.scene().view;
     assert_eq!(view.origin, [100.0, 200.0, 300.0]);
     assert!((view.angles[1] - 90.0).abs() < 1.0, "{:?}", view.angles);
+}
+
+// spec VIEW-4.10: the contents shift is the leaf this frame's eye is in, in the world the
+// client holds, so an eye that moves into solid shows QuakeWorld's slime shift in that frame
+#[test]
+fn the_shift_is_the_leaf_of_this_frames_eye() {
+    let mut client = signed_on();
+    client.set_collision(room());
+    client.qw_mut().settings.nopred = 1.0;
+    let place = |client: &mut Client, z: f32| {
+        let mut msg = playerinfo(0, [0.0, 0.0, z], [0.0; 3], 0);
+        msg.0.extend([SVC_PACKETENTITIES, 0, 0]);
+        read(client, 1.0, msg).unwrap();
+        client.scene().blend[3]
+    };
+    assert_eq!(place(&mut client, 100.0), 0.0, "empty above the floor");
+    assert!(place(&mut client, -100.0) > 0.0, "slime's shift in solid");
+    assert_eq!(place(&mut client, 100.0), 0.0, "empty again");
 }
 
 // spec QW-14.9: a frame runs once a frame of the rate's has passed, `rate/80` frames a second

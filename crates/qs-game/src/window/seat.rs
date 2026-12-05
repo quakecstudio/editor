@@ -13,8 +13,6 @@ use qs_sim::input::{Input, MoveSettings};
 use qs_sim::keys::Bindings;
 
 use super::{Click, Pointer, Shell, layer_size, pixel_size};
-use crate::AXES;
-use crate::contents::contents_at;
 use crate::game::Game;
 use crate::keys::{keynum, modifier_keys, mouse_key, runs_binding, wheel_key};
 use crate::load::Describer;
@@ -64,8 +62,6 @@ pub(super) struct SeatView {
     modifiers: egui::Modifiers,
     /// Its notify lines, what the server printed to it (CON-2).
     console: Console,
-    /// Where its eye was last frame, for the contents shift (VIEW-4.3).
-    eye: [f32; 3],
     /// A `snap` waiting for its next frame drawn (QW-18.7).
     remote_shot: RemoteShot,
 }
@@ -81,7 +77,6 @@ impl SeatView {
             pointer: Pointer::Free,
             modifiers: egui::Modifiers::NONE,
             console: Console::with_text_size(text_size),
-            eye: [0.0; AXES],
             remote_shot: RemoteShot::Idle,
         }
     }
@@ -376,10 +371,7 @@ impl SeatView {
         client.set_teamplay(read.teamplay);
         client.set_screen_settings(read.screen);
         client.set_layout(shared.mesh.look.layout());
-        // `V_SetContentsColor`: the leaf the eye was in last frame tints this one (VIEW-4.3).
-        client.set_contents(contents_at(shared.bsp.bsp(), self.eye));
         let scene = client.scene();
-        self.eye = scene.view.origin;
         let screen = layer_size(shared.mesh.look, rect);
         // The 2D layer is this window's while it draws, and the first player's again after.
         let first_screen = core::mem::replace(&mut shared.play.screen, screen);

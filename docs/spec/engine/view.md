@@ -159,7 +159,8 @@ data (CLIENT-3), when the player runs forward without looking up or down.
 ## VIEW-4 Colour shifts
 
 **Source:** `WinQuake/view.c`, `V_ParseDamage`, `V_BonusFlash_f`, `V_SetContentsColor`,
-`V_CalcPowerupCshift`, `V_CalcBlend`, `V_UpdatePalette`, `BuildGammaTable`.
+`V_CalcPowerupCshift`, `V_CalcBlend`, `V_UpdatePalette`, `BuildGammaTable`; `WinQuake/gl_rmain.c`,
+`R_SetupFrame`.
 
 The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONTENTS` (0),
 `CSHIFT_DAMAGE` (1), `CSHIFT_BONUS` (2) and `CSHIFT_POWERUP` (3).
@@ -203,6 +204,12 @@ The client keeps `NUM_CSHIFTS` shifts, each a colour and a percent: `CSHIFT_CONT
   `v_dmg_pitch`, `V_CalcRefdef`'s `oldz`, `CalcGunAngle`'s `oldyaw` and `oldpitch`, and
   QuakeWorld's `V_CalcBob`'s `bobtime` and `bob`) are not in `cl`, so they survive
   `CL_ClearState`.
+- **VIEW-4.10** The leaf of VIEW-4.3 is this frame's: GL `R_SetupFrame` (`WinQuake/gl_rmain.c`
+  and `QW/client/gl_rmain.c`) takes "`r_viewleaf = Mod_PointInLeaf (r_origin,
+  cl.worldmodel);`" from this frame's `r_refdef.vieworg`, then "`V_SetContentsColor
+  (r_viewleaf->contents);`" and "`V_CalcBlend ();`", so the blend drawn is the leaf the eye is
+  in as it is drawn, in the client's own world model. With no world loaded the eye is in
+  empty contents.
 
 ### Constants
 

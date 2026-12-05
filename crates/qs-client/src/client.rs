@@ -917,8 +917,6 @@ pub struct Client {
     visedicts: Vec<SceneEntity>,
     /// The weapon's lerp state (CLIENT-7.3).
     weapon: Entity,
-    /// The contents the eye is in, which the host tells from the world (VIEW-4.3).
-    contents: Contents,
     /// `sv_gravity` for the particles (PART-3.1).
     gravity: f32,
     /// The command's `forwardmove`, for the pitch drift (VIEW-2.2).
@@ -1013,7 +1011,6 @@ impl Client {
             visedicts: Vec::new(),
             weapon: Entity::new(),
             protocol: Protocol::NETQUAKE,
-            contents: Contents::Empty,
             gravity: PART_GRAVITY,
             forwardmove: 0.0,
             center: CenterPrint::default(),
@@ -1128,12 +1125,6 @@ impl Client {
     /// `sv_gravity`, which the particles fall by (PART-3.1).
     pub const fn set_gravity(&mut self, gravity: f32) {
         self.gravity = gravity;
-    }
-
-    /// The contents of the leaf the eye is in, for the contents shift (VIEW-4.3); the host
-    /// tells it from the world each frame.
-    pub const fn set_contents(&mut self, contents: Contents) {
-        self.contents = contents;
     }
 
     /// The command's forward move, for the pitch drift (VIEW-2.2).
@@ -1715,6 +1706,13 @@ impl Client {
     #[must_use]
     pub fn scene(&mut self) -> Scene {
         let mut refdef = self.render_view();
+        // VIEW-4.10: `R_SetupFrame`'s "`r_viewleaf = Mod_PointInLeaf (r_origin,
+        // cl.worldmodel);`" and "`V_SetContentsColor (r_viewleaf->contents);`" before
+        // `V_CalcBlend`: the leaf this frame's eye is in.
+        let contents = self.eye_contents(refdef.origin);
+        let dialect = self.dialect();
+        self.view
+            .set_contents(contents, dialect, &self.view_settings);
         // `R_DrawViewModel`: no weapon while invisible or dead (REND-4.11), nor for a
         // QuakeWorld spectator but from a player's eyes, `!Cam_DrawViewModel()` (QW-19.8).
         let watching = self
@@ -1796,6 +1794,27 @@ impl Client {
         }
     }
 
+    /// Whose view this is: Quake's or QuakeWorld's (VIEW-5).
+    const fn dialect(&self) -> Dialect {
+        match self.quake_world {
+            Some(_) => Dialect::QuakeWorld,
+            None => Dialect::Quake,
+        }
+    }
+
+    /// The contents of the world's leaf `eye` is in (VIEW-4.10), `Mod_PointInLeaf (r_origin,
+    /// cl.worldmodel)->contents`: empty with no world loaded, or a world whose tree does not
+    /// lead to a leaf.
+    fn eye_contents(&self, eye: [f32; 3]) -> Contents {
+        let world = match self.quake_world.as_deref() {
+            Some(qw) => qw.world(),
+            None => self.world.as_ref(),
+        };
+        world
+            .and_then(|world| world.true_point_contents(eye).ok())
+            .map_or(Contents::Empty, Contents::of_leaf)
+    }
+
     /// `V_RenderView` (VIEW-3.9): nothing before the map's entities arrive.
     fn render_view(&mut self) -> Refdef {
         let Some(entity) = self.entities.get(self.viewentity).copied() else {
@@ -1861,15 +1880,8 @@ impl Client {
         refdef
     }
 
-    /// `V_UpdatePalette`'s state each frame (VIEW-4.3 to VIEW-4.5).
+    /// `V_UpdatePalette`'s state each frame (VIEW-4.4, VIEW-4.5).
     fn update_palette(&mut self) {
-        let dialect = if self.quake_world.is_some() {
-            Dialect::QuakeWorld
-        } else {
-            Dialect::Quake
-        };
-        self.view
-            .set_contents(self.contents, dialect, &self.view_settings);
         self.view.powerup_shift(self.items);
         self.view.fade(self.host_frametime);
     }

@@ -34,7 +34,6 @@ use crate::args::Args;
 use crate::audio::Audio;
 use crate::bridge::Bridge;
 use crate::clock::{ClockSettings, FramePace, HostClock};
-use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos, Started};
 use crate::game::{Eye, Game, HostAction, PendingSwap, Placement, Screen};
 use crate::keys::{
@@ -526,10 +525,6 @@ impl Viewer {
         }
         let time = now.duration_since(self.started);
 
-        // `R_SetupFrame`'s `V_SetContentsColor (r_viewleaf->contents)`: the leaf the eye was
-        // in last frame tints this one (VIEW-4.3).
-        self.client
-            .set_contents(contents_at(self.bsp.bsp(), self.eye));
         let scene = self.client.scene();
         let (origin, angles) = if self.fly {
             (
