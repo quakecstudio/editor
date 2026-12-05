@@ -582,10 +582,13 @@ fn a_file_declares_types_a_later_file_is_parsed_with() {
         &[],
         &[],
         &[],
-        &[DeclaredTypeName {
-            name: "T".to_owned(),
-            kind: DeclaredTypeKind::Value,
-        }],
+        &crate::Before {
+            types: vec![DeclaredTypeName {
+                name: "T".to_owned(),
+                kind: DeclaredTypeKind::Value,
+            }],
+            ..crate::Before::default()
+        },
     )
     .syntax()
     .debug_tree();

@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use qc_diag::{Code, Diagnostic, Span};
-use qc_preproc::{FrameRate, WarningSettings};
+use qc_preproc::{ForcedCrc, FrameRate, WarningSettings};
 use qc_progs::{OpcodeTarget, TargetFormat};
 use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{Dialect, Keywords};
@@ -53,6 +53,7 @@ use profile::Profile;
 mod aggregate;
 mod body;
 mod check_env;
+mod crc;
 mod global;
 mod init;
 mod merge;
@@ -163,6 +164,9 @@ pub struct ModuleIndex {
     /// Each definition a declaration made of a merged one, and that one's place in
     /// [`Self::merged_rc`]'s definitions (FTEF-14.95).
     pub(crate) merge_claims: HashMap<DefId, usize>,
+    /// `ForcedCRC` once every file is read: the progs definitions CRC the header holds in place
+    /// of the definitions' (FTEF-12.5, FTEF-35.3).
+    pub(crate) forced_crc: ForcedCrc,
 }
 
 /// A C scalar as a progs holds it (FTEF-19.81).
@@ -430,6 +434,13 @@ impl ModuleIndex {
         self.merged.clone()
     }
 
+    /// The CRC `#forcecrc`, `#pragma forcecrc` or reacc's `CodeSys` forced (FTEF-12.5,
+    /// FTEF-35.3).
+    #[must_use]
+    pub const fn forced_crc(&self) -> ForcedCrc {
+        self.forced_crc
+    }
+
     /// The merged definition `def` claims, by its place in [`Self::merged_rc`]'s definitions
     /// (FTEF-14.95); `None` for a definition the program made.
     #[must_use]
@@ -498,6 +509,7 @@ pub fn resolve_module_at_targets(
                 targets: build.targets,
                 frame_rates: build.frame_rates,
                 merges: build.merges,
+                forced_crcs: build.forced_crcs,
                 ..FileSource::default()
             }
         })
@@ -519,6 +531,8 @@ pub struct FileBuild<'a> {
     pub frame_rates: &'a [(usize, FrameRate)],
     /// The `#merge`s, as [`crate::Db::expanded_merges`] gives them (FTEF-14.93).
     pub merges: &'a [(usize, MergeMark)],
+    /// The `#forcecrc`s, as [`crate::Db::expanded_forced_crcs`] gives them (FTEF-12.5).
+    pub forced_crcs: &'a [(usize, ForcedCrc)],
 }
 
 /// What [`resolve_mapped`] knows of where the files' declarations came from.
@@ -601,6 +615,9 @@ pub(crate) struct FileSource<'a> {
     pub(crate) frame_rates: &'a [(usize, FrameRate)],
     /// Under FTEQCC, the `#merge`s and the offsets they stand before (FTEF-14.93).
     pub(crate) merges: &'a [(usize, MergeMark)],
+    /// Under FTEQCC, the `#forcecrc`s and `#pragma forcecrc`s and the offsets they stand before
+    /// (FTEF-12.5).
+    pub(crate) forced_crcs: &'a [(usize, ForcedCrc)],
     /// Under FTEQCC, the file name and line offset FTEQCC's messages give, from each offset
     /// (FTEF-14.43).
     pub(crate) message_places: &'a [(usize, String, i64)],
@@ -720,6 +737,7 @@ impl Sources<'_> {
             type_names: HashSet::new(),
             functions_made: false,
             merges_run: HashSet::new(),
+            crcs_run: HashSet::new(),
             assumed: HashMap::new(),
             merge_location: None,
         };
@@ -984,6 +1002,8 @@ struct Resolver<'a> {
     /// The `#merge`s run, by their compiled file and their place among its `#merge`s, so a
     /// second pass runs none again.
     merges_run: HashSet<(FileId, usize)>,
+    /// The `#forcecrc`s and `CodeSys`s set, by file and position among the file's.
+    crcs_run: HashSet<(FileId, crc::CrcSource, usize)>,
     /// Each merged definition no declaration has claimed yet, by its name: its place in
     /// [`ModuleIndex::merged_rc`]'s definitions (FTEF-14.95).
     assumed: HashMap<String, usize>,
@@ -1164,6 +1184,7 @@ impl<'a> Resolver<'a> {
                 }
                 self.declare_structs_before(file_id, &mut structs, decl.span.end);
                 self.run_merges(file_id, decl.span.start);
+                self.force_crcs(file_id, file, decl.span.start);
                 self.settle(decl.span.start);
                 // FTEF-12.6: `noref` marks a definition found again unused before its
                 // initialiser is read (`if (noref) def->unused = true;`), so no initialiser it had
@@ -1186,6 +1207,7 @@ impl<'a> Resolver<'a> {
                 // FTEF-14.93: a body or a builtin makes a function.
                 if proto.is_none()
                     && (decl.body().is_some()
+                        || decl.reacc_function
                         || matches!(decl.literal(), Some(LiteralValue::Builtin { .. })))
                 {
                     self.functions_made = true;
@@ -1218,6 +1240,7 @@ impl<'a> Resolver<'a> {
             self.declare_structs_before(file_id, &mut structs, usize::MAX);
             // A `#merge` after the file's last declaration.
             self.run_merges(file_id, usize::MAX);
+            self.force_crcs(file_id, file, usize::MAX);
         }
         self.autoproto = false;
     }

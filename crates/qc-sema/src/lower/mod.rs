@@ -12,6 +12,7 @@
 mod body;
 mod decl;
 mod expr;
+mod reacc;
 mod types;
 
 pub(crate) use body::{RawAlias, RawBody, RawLocal, RawParam, StatePart};
@@ -58,6 +59,9 @@ pub struct FileDecls {
     pub(crate) structs: Vec<RawStruct>,
     /// The members of every accessor and class accessor the file writes (FTEF-10.3).
     pub(crate) accessors: Vec<RawAccessor>,
+    /// Each reacc `CodeSys` the file writes, where it stands and the CRC it forces
+    /// (FTEF-35.3).
+    pub(crate) code_sys: Vec<(Span, qc_preproc::ForcedCrc)>,
 }
 
 /// A `get` or `set` member of an accessor or a class (FTEF-10.3): reading or storing the member
@@ -162,6 +166,7 @@ impl Cx<'_> {
     fn ty(self, ty: &ast::Type) -> Type {
         match ty {
             ast::Type::Simple(simple) => nested_type(simple, self)
+                .or_else(|| reacc::reacc_simple_type(simple))
                 .unwrap_or_else(|| Type::from_ast(ty, &|at| self.type_context(at))),
             ast::Type::Field(field) => Type::Field(std::rc::Rc::new(
                 field.inner().map_or(Type::Unknown, |t| self.ty(&t)),
@@ -393,7 +398,7 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                     out.lower_accessor(&acc, cx);
                 }
             }
-            _ => {}
+            _ => out.lower_reacc(&node, cx),
         }
     }
     // Only a profile that declares types makes array types.

@@ -465,6 +465,22 @@ impl fmt::Debug for SyntaxNode {
 }
 
 impl SyntaxToken {
+    /// Its value when it is an FTEQCC float immediate, as FTEQCC's lexer reads it with the flags
+    /// in force at it, `lex` as [`crate::Parse::lex_flags`] gives them (FTEF-12.12): what reacc's
+    /// definitions read as `pr_immediate._float` (FTEF-35.3 to FTEF-35.7).
+    #[must_use]
+    pub fn float_value(&self, lex: &[(usize, qc_lexer::LexFlags)]) -> Option<f32> {
+        if self.kind() != SyntaxKind::FloatLit {
+            return None;
+        }
+        let flags = qc_lexer::LexFlags::at(lex, self.offset);
+        let lexed = qc_lexer::lex_flagged(self.text(), qc_lexer::Dialect::Fteqcc, flags, &|_| None);
+        match lexed.tokens.first().map(|t| &t.kind) {
+            Some(qc_lexer::TokenKind::Float(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
     /// Its kind.
     #[must_use]
     pub fn kind(&self) -> SyntaxKind {

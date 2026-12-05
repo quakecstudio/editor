@@ -32,7 +32,8 @@ skips a false side as FTEQCC does, with one count of open sides from file to fil
 next starts none (FTEF-14.53). `#merge` and `#datafile` read their files whole (`BuildFile`,
 `build_file.rs`, ported from `QCC_ImportProgs`'s version check), a merged progs's refusal ending
 the compile and its keywords `wrap` and `weak` turned on from the next token (FTEF-14.93,
-FTEF-14.94). FTEQCC's command line, `CommandLine` (`fte_options.rs`, ported from
+FTEF-14.94). `#forcecrc` and `#pragma forcecrc` mark the CRC they force (`ForcedCrc`,
+`forced_crc.rs`, FTEF-12.5). FTEQCC's command line, `CommandLine` (`fte_options.rs`, ported from
 `QCC_PR_CommandLinePrecompilerOptions`), sets the warnings, compiler flags, keywords and target with its
 `-W`, `-F`, `-K`, `-std=` and `-T` options, read again each time the settings are reset, a Hexen
 II target turning on its keywords after them (FTEF-14.72, FTEF-20.3). FTEQCC's keywords

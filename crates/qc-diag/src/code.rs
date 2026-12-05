@@ -406,6 +406,9 @@ pub enum Code {
     E0511,
     /// "too many NAME for progs.dat: ..." (QCD-6.12).
     E0512,
+    /// An error of FTEQCC's reacc syntax, with FTEQCC's text, or a reacc construct this profile
+    /// refuses (QCD-6.13).
+    E0513,
     /// "No destination filename.  qcc -help for info." (QCD-5.1).
     E0401,
     /// "Error opening PATH: REASON" (QCD-5.2).
@@ -648,7 +651,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 284] = [
+    pub const ALL: [Self; 285] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -833,6 +836,7 @@ impl Code {
         Self::E0510,
         Self::E0511,
         Self::E0512,
+        Self::E0513,
         Self::W0101,
         Self::W0102,
         Self::W0103,
@@ -1201,6 +1205,7 @@ impl Code {
             Self::E0379 => "E0379",
             Self::E0511 => "E0511",
             Self::E0512 => "E0512",
+            Self::E0513 => "E0513",
             Self::E0312 => "E0312",
             Self::E0311 => "E0311",
             Self::E0310 => "E0310",
@@ -1442,6 +1447,7 @@ impl Code {
             | Self::E0313
             | Self::E0511
             | Self::E0512
+            | Self::E0513
             | Self::E0404
             | Self::E0302
             | Self::E0314

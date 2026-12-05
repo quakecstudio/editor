@@ -37,6 +37,7 @@ use qc_lexer::{
 
 use crate::compiler_flags::{FlagEdit, PragmaDefault};
 use crate::cond::{self, FteIfError};
+use crate::forced_crc::ForcedCrc;
 use crate::frame_rate::FrameRate;
 use crate::fte_keywords::{KeywordEdit, Keywords};
 use crate::fte_macro::{Reading, Text};
@@ -692,9 +693,10 @@ pub(crate) enum Directive {
     Error { message: Vec<u8>, end: LineEnd },
     /// `#warning` and its text.
     Warning { message: Vec<u8>, end: LineEnd },
-    /// A directive that changes only the build: `#message`, `#copyright` and `#forcecrc`
-    /// (FTEF-14.39).
+    /// A directive that changes only the build: `#message` and `#copyright` (FTEF-14.39).
     Build { end: LineEnd },
+    /// `#forcecrc` and the CRC `QCC_PR_LexInteger` reads after it (FTEF-12.5, FTEF-14.39).
+    ForceCrc { crc: ForcedCrc, end: LineEnd },
     /// `#merge` and the bytes of the string after it, the progs the build starts from
     /// (FTEF-14.93).
     Merge { name: Vec<u8>, end: LineEnd },
@@ -824,8 +826,9 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
         },
         LexDirective::Pack => read_pack(text, after(len)),
         LexDirective::ForceCrc => {
-            let (end, _) = lex_integer(text, after(len));
-            Directive::Build {
+            let (end, crc) = lex_integer(text, after(len));
+            Directive::ForceCrc {
+                crc: ForcedCrc::new(crc),
                 end: line(end, Junk::Checked),
             }
         }
@@ -1727,6 +1730,11 @@ impl<L: Loader> Preprocessor<L> {
             Directive::Build { end } | Directive::Output { end, .. } => {
                 end.resume(run, &reading, hash)
             }
+            Directive::ForceCrc { crc, end } => {
+                // `ForcedCRC = QCC_PR_LexInteger();`
+                run.out.forced_crcs.push((run.out.tokens.len(), crc));
+                end.resume(run, &reading, hash)
+            }
             Directive::Merge { name, end } => match self.merge(run, name, at(end.at)) {
                 Some(()) => end.resume(run, &reading, hash),
                 None => Resume::End,
@@ -2124,6 +2132,11 @@ impl<L: Loader> Preprocessor<L> {
                     run.report(Code::W0117, warning, at);
                 }
             }
+            PragmaName::ForceCrc => {
+                // FTEF-12.5: `ForcedCRC = atoi(msg);`
+                let crc = ForcedCrc::new(cond::fte_atoi(message));
+                run.out.forced_crcs.push((run.out.tokens.len(), crc));
+            }
             PragmaName::Autoproto => {
                 // FTEF-12.18: `autoprototype = *msg?!!atoi(msg):true;`
                 let on = message.is_empty() || cond::fte_atoi(message) != 0;
@@ -2190,7 +2203,6 @@ impl<L: Loader> Preprocessor<L> {
             | PragmaName::DefaultStatic
             | PragmaName::Copyright
             | PragmaName::Compress
-            | PragmaName::ForceCrc
             | PragmaName::Wrasm
             | PragmaName::SourceFile
             | PragmaName::ProgsSrc

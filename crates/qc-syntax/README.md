@@ -24,7 +24,10 @@ lines, so a `#` first on its line is a token (QC-9.19), and `parse_preprocessed_
 text lexed with the FTEQCC compiler flags the preprocessor marked (FTEF-12.12), and with the
 seams between strings of different texts, which `QCC_PR_LexString` does not join (FTEF-21.17);
 `parse_module_source` parses a module's source in source form, past a `#!` first line under an
-FTEQCC dialect (PRJ-4.10). FTEQCC's `*^`, `><` and `<=>` parse as binary operators (FTEF-13.24).
+FTEQCC dialect (PRJ-4.10). FTEQCC's `*^`, `><` and `<=>` parse as binary operators (FTEF-13.24). Under `-Facc` the parser
+reads reacc's syntax (`parser/reacc.rs`, FTEF-35): `CodeSys`, the `var`, `function` and
+`objdata` blocks, which hold into the next file through `Before`, the reacc type words, `function
+NAME(...)`, `exit` and a vector's three terms.
 An FTEQCC dialect also parses the FTEQCC constructs the Quake rerelease uses
 (`docs/spec/dialect-fteqcc-rerelease.md`, FTE-2 to FTE-16): `for`, `switch`/`case`/`default`,
 `break`/`continue`, postfix `++`/`--`, the compound assignments, `%`, the ternary `?:` at the

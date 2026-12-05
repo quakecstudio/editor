@@ -37,7 +37,7 @@ pub use binum::builtin_binum;
 pub use kind::SyntaxKind;
 #[cfg(test)]
 pub(crate) use parser::FTEQCC_MAX_NAME;
-pub use parser::{DeclaredTypeKind, DeclaredTypeName};
+pub use parser::{Before, DeclaredTypeKind, DeclaredTypeName, ReaccBlock};
 pub use parser::{LIMIT_MAX_PARMS, LIMIT_QCC_MAX_NAME, QC_MAX_NESTING};
 pub use qc_lexer::{Code, Diagnostic, Dialect, Span};
 pub use qc_preproc::{CompilerFlags, FlagEdit, Keyword, KeywordEdit, Keywords, Priorities};
@@ -62,10 +62,10 @@ pub struct Parse {
     /// The keywords the parser read each token with, each from the byte it holds from
     /// (FTEF-20.17): the preprocessor's marks and the changes the definitions made.
     keywords: Vec<(usize, Keywords)>,
-    /// The types the file declares, after those it was given (FTEF-16.2): a `typedef`,
-    /// `struct`, `union`, `class`, `enum` or accessor name, which a later file of the module
-    /// is parsed with.
-    types: Vec<DeclaredTypeName>,
+    /// What the file leaves the next file of its module: the types it declares, after those it
+    /// was given (FTEF-16.2), a `typedef`, `struct`, `union`, `class`, `enum` or accessor name,
+    /// and the reacc block open at its end (FTEF-35.4).
+    after: Before,
     /// The tokens of a preprocessor's text the parser lexed with other flags than the
     /// preprocessor did, those of an `extern` block (FTEF-21.17).
     relexed: Vec<Span>,
@@ -113,7 +113,13 @@ impl Parse {
     /// and the keywords, in order; the text before the first holds FTEQCC's defaults.
     #[must_use]
     pub fn types(&self) -> &[DeclaredTypeName] {
-        &self.types
+        &self.after.types
+    }
+
+    /// What the file leaves the next file of its module (FTEF-16.2, FTEF-35.4).
+    #[must_use]
+    pub fn after(&self) -> &Before {
+        &self.after
     }
 
     pub fn keywords(&self) -> &[(usize, Keywords)] {
@@ -180,7 +186,15 @@ pub fn parse(source: &[u8]) -> Parse {
 /// tree's text is `source`, byte for byte.
 #[must_use]
 pub fn parse_with(source: &[u8], dialect: Dialect) -> Parse {
-    parse_text(source, dialect, input::Text::Source, &[], &[], &[], &[])
+    parse_text(
+        source,
+        dialect,
+        input::Text::Source,
+        &[],
+        &[],
+        &[],
+        &Before::default(),
+    )
 }
 
 /// Parses a module's source in source form (`docs/spec/project-file.md` PRJ-4.4), in `dialect`:
@@ -196,7 +210,7 @@ pub fn parse_module_source(source: &[u8], dialect: Dialect) -> Parse {
         &[],
         &[],
         &[],
-        &[],
+        &Before::default(),
     )
 }
 
@@ -216,7 +230,7 @@ pub fn parse_preprocessed(source: &[u8], dialect: Dialect) -> Parse {
         &[],
         &[],
         &[],
-        &[],
+        &Before::default(),
     )
 }
 
@@ -241,13 +255,13 @@ pub(crate) fn parse_preprocessed_flagged(
     keywords: &[(usize, KeywordEdit)],
     seams: &[usize],
 ) -> Parse {
-    parse_preprocessed_after(source, dialect, flags, keywords, seams, &[])
+    parse_preprocessed_after(source, dialect, flags, keywords, seams, &Before::default())
 }
 
 /// `parse_preprocessed_flagged` of a file that follows others in its module, which declared
-/// the types `types` (FTEF-16.2): FTEQCC reads a module as one stream, so a `typedef`,
-/// `struct`, `class` or `enum` an earlier file declares names a type in a later one, and
-/// `(NAME) e` with such a name is a cast.
+/// the types and left the reacc block `before` holds (FTEF-16.2, FTEF-35.4): FTEQCC reads a
+/// module as one stream, so a `typedef`, `struct`, `class` or `enum` an earlier file declares
+/// names a type in a later one, and `(NAME) e` with such a name is a cast.
 #[must_use]
 pub fn parse_preprocessed_after(
     source: &[u8],
@@ -255,7 +269,7 @@ pub fn parse_preprocessed_after(
     flags: &[(usize, FlagEdit)],
     keywords: &[(usize, KeywordEdit)],
     seams: &[usize],
-    types: &[DeclaredTypeName],
+    before: &Before,
 ) -> Parse {
     parse_text(
         source,
@@ -264,7 +278,7 @@ pub fn parse_preprocessed_after(
         flags,
         keywords,
         seams,
-        types,
+        before,
     )
 }
 
@@ -282,7 +296,7 @@ fn parse_text(
     edits: &[(usize, FlagEdit)],
     keywords: &[(usize, KeywordEdit)],
     seams: &[usize],
-    types: &[DeclaredTypeName],
+    before: &Before,
 ) -> Parse {
     let mut blocks = Vec::new();
     let mut pass = 0_usize;
@@ -294,7 +308,7 @@ fn parse_text(
                 .map(|&(at, flags)| (at, flags.lex()))
                 .collect();
         let input = input::Input::new(source, dialect, text, &lex);
-        let mut parser = parser::Parser::new(input, dialect, keywords, &marks, seams, types);
+        let mut parser = parser::Parser::new(input, dialect, keywords, &marks, seams, before);
         parser.source_file();
         pass = pass.saturating_add(1);
         // Done when this pass read the blocks it was lexed with, or when the passes are spent.

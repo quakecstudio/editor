@@ -19,6 +19,7 @@ mod build_env;
 mod build_file;
 mod compiler_flags;
 pub mod cond;
+mod forced_crc;
 mod frame_rate;
 mod fte_cmdline;
 mod fte_directive;
@@ -37,6 +38,7 @@ mod tests;
 pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
 pub use build_file::{BuildFile, MergeRefusal};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
+pub use forced_crc::ForcedCrc;
 pub use frame_rate::FrameRate;
 pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP};
 pub use fte_directive::{
@@ -211,6 +213,9 @@ pub struct FileOutput {
     /// In an FTEQCC dialect, each `#datafile` the file runs, in order: the file it read
     /// (FTEF-14.94).
     pub data_files: Vec<BuildFile>,
+    /// In an FTEQCC dialect, each `#forcecrc` and `#pragma forcecrc` the file runs: the index of
+    /// the first token after it and the CRC it forces (FTEF-12.5).
+    pub forced_crcs: Vec<(usize, ForcedCrc)>,
 }
 
 /// The macros defined, searched by name as FTEQCC's `compconstantstable` is (FTEF-14.73): by the

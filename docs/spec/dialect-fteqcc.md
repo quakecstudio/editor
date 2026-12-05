@@ -1483,14 +1483,8 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   FTEF-12.16.
 - **FTEF-12.16** **Withdrawn** (P2-121, #556): it said `cpriority` is not modelled, but the
   parser reads the priorities it sets (FTEF-21.4). Replaced by FTEF-12.17.
-- **FTEF-12.17** The other flags `qcc_pr_lex.c` reads are not modelled, as they belong to the
-  compiler or its console output rather than to the tokens or the definitions: `acc` (its `|`
-  in a string as a line feed, and reacc's type names and keywords, FTEF-19.63, FTEF-20.13); and
-  `msvcstyle` and `debugmacros`, which change only what FTEQCC prints. The keyword flags, which
-  `#pragma keyword` and `#pragma flag` set with the others, are FTEF-20's, and the flags the
-  parser and the semantic model read, `cpriority` among them, FTEF-21's. A pragma emits no
-  progs output of its own (as FTE-16.3); its effects on the output (the target format, the CRC,
-  the flags) are realised by codegen (L-01).
+- **FTEF-12.17** **Withdrawn** (L-107, #1217): it counted `acc` among the flags not modelled,
+  where its `|` and reacc's syntax are read (FTEF-12.23, FTEF-35). Replaced by FTEF-12.24.
 
 - **FTEF-12.18** `#pragma autoproto [N]` is taken wherever it stands in the first pass.
   `QCC_PR_Precompiler` reads it as `if (!autoprototyped) { if (numpr_globals != RESERVED_OFS)
@@ -1567,6 +1561,12 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   `stof` reads it is read with the flags in force there, where FTEQCC kept the bytes it read at
   the definition; the two differ only when a `#pragma flag` changes a lexer flag between them.
 
+- **FTEF-12.24** The other flags `qcc_pr_lex.c` reads are not modelled, as they change only
+  what FTEQCC prints rather than the tokens or the definitions: `msvcstyle` and `debugmacros`.
+  `acc` is FTEF-35's. The keyword flags, which `#pragma keyword` and `#pragma flag` set with the
+  others, are FTEF-20's, and the flags the parser and the semantic model read, `cpriority` among
+  them, FTEF-21's. A pragma emits no progs output of its own (as FTE-16.3); its effects on the
+  output (the target format, the CRC, the flags) are realised by codegen (L-01).
 ## FTEF-13 Further tokens
 
 **Source:** `qcc_pr_lex.c`, the `pr_punctuation[]` table, `QCC_PR_LexPunctuation`,
@@ -4115,20 +4115,8 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseRefValue`.
 - **FTEF-19.46** **Withdrawn** 2026-10-28: it counted array sizes among the parts not modelled, which FTEF-19.62 now folds; replaced by FTEF-19.63.
-- **FTEF-19.63** These parts of the path are not modelled by this profile, each for its reason:
-  the values of default values and enum values that are expressions other than a
-  literal, a name or `_()`, which FTEQCC folds as it compiles them, the compiler's work (P2-06,
-  constant folding P2-08); an initialiser of a global that is such an expression is compared by
-  its text (FTEF-17.10), and typed by the check stage (FTEF-34.9); the warnings FTEQCC gives as
-  it writes the program rather than as it defines a name, a definition never referred to ("no
-  references", `WARN_NOTREFERENCED`), a field allocated twice ("Field def already has a value",
-  "Inconsistant field def"), the precache checks ("Sound \"NAME\" was used but not directly
-  precached" and the others of `QCC_WriteData`, from the names `precache_*`, `setmodel`,
-  `sound`, `localsound`, `used_sound` and `used_model` are given) and the end_sys checks, which
-  belong to the compiler's output (QC-25); designated initialisers, `{ .a = 1 }`, whose members are read as written (FTEF-19.47
-  reads the others), and a definition of a struct type not yet defined ("redeclared with
-  different storage type"), the compiler's (QC-21); and FTEQCC's reacc and hexenc syntaxes (`flag_acc`, `var name
-  : type`, a field `alias`), which `-Tid` does not enable.
+- **FTEF-19.63** **Withdrawn** (L-107, #1217): it counted reacc's syntax among the parts not
+  modelled, where `-Facc` reads it (FTEF-35). Replaced by FTEF-19.86.
 - **FTEF-19.47** A braced initialiser is read against the type element by element
   (`QCC_PR_ParseInitializerType_Internal`): an array's elements up to its size ("arrays go
   recursive", each an element of the next dimension or the element type), a vector's as three
@@ -4439,6 +4427,20 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseEnum`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`.
 
+- **FTEF-19.86** These parts of the path are not modelled by this profile, each for its reason:
+  the values of default values and enum values that are expressions other than a
+  literal, a name or `_()`, which FTEQCC folds as it compiles them, the compiler's work (P2-06,
+  constant folding P2-08); an initialiser of a global that is such an expression is compared by
+  its text (FTEF-17.10), and typed by the check stage (FTEF-34.9); the warnings FTEQCC gives as
+  it writes the program rather than as it defines a name, a definition never referred to ("no
+  references", `WARN_NOTREFERENCED`), a field allocated twice ("Field def already has a value",
+  "Inconsistant field def"), the precache checks ("Sound \"NAME\" was used but not directly
+  precached" and the others of `QCC_WriteData`, from the names `precache_*`, `setmodel`,
+  `sound`, `localsound`, `used_sound` and `used_model` are given) and the end_sys checks, which
+  belong to the compiler's output (QC-25); designated initialisers, `{ .a = 1 }`, whose members are read as written (FTEF-19.47
+  reads the others), and a definition of a struct type not yet defined ("redeclared with
+  different storage type"), the compiler's (QC-21); and FTEQCC's hexenc syntax (a field `alias`), which `-Tid` does
+  not enable. Reacc's syntax is FTEF-35's.
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and
@@ -4568,13 +4570,9 @@ and compares the outcome with the pinned FTEQCC's.
   nothing (`if (QCC_PR_CheckToken (";")) { if (istypedef) ...; return; }`, "type (%s) with no
   name" commented out), so `float;`, `const float;` and, in a body, `enum { A, B };` and `struct
   s { float a; };` are definitions of no name; `typedef;` and `typedef float;` are FTEF-19.9's.
-- **FTEF-20.13** The reacc keywords `CodeSys`, `function`, `objdata`, `object`, `pfunc`,
-  `system`, `real`, `external` and `exit` are `#define`d as `flag_acc` (`#define keyword_codesys
-  flag_acc //reacc needs this`), which only `-Facc` and `-std=reacc` set. Their syntax is
-  reacc's, which this profile does not read (FTEF-19.63): it reads the reacc keywords as off,
-  so after a type at file level `__function` and in a function's initialiser `__external`,
-  which `QCC_PR_CheckKeyword` would take, are names, where the pinned FTEQCC reads reacc's
-  function and builtin syntax; `__exit` is FTEF-20.5's.
+- **FTEF-20.13** **Withdrawn** (L-107, #1217): it said this profile reads the reacc keywords as
+  off, so `__function` and `__external` were names, where `QCC_PR_CheckKeyword` takes them
+  whatever `acc` is and `-Facc` turns the words on (FTEF-35.1). Replaced by FTEF-35.1.
 - **FTEF-20.14** In a body a statement defines locals when its first token is a name
   `QCC_TypeForName` finds, not followed by `::` (`strncmp(pr_file_p, "::", 2)`, so with the `::`
   touching the name), or is exactly one of the words `QCC_PR_ParseStatement` tests with
@@ -7058,3 +7056,78 @@ name, a literal or a constant. The layout is FTEQCC's at its default optimisatio
   literal, where `const float f = x;` of a global `x` is `STORE_F x, f` first. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_GenerateInitializerType`; checked against the pinned FTEQCC's output
   (2026-11-19).
+
+## FTEF-35 Reacc
+
+FTEQCC's reacc syntax, which `-Facc` and `-std=reacc` turn on (`flag_acc`, PRJ-4.16 for the
+files it finds), read where a token was lexed with the flag on. Source:
+fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`
+(`QCC_PR_ParseDefs`, `QCC_PR_ParseImmediateStatements`, `QCC_PR_ParseStatement`,
+`QCC_PR_RefTerm`) and `engine/qclib/qcc_pr_lex.c` (`QCC_PR_LexString`, `QCC_PR_ParseType`,
+`QCC_PR_ParseFunctionTypeReacc`, `QCC_PR_CheckKeyword`, `QCC_PR_Precompiler`). Each case was
+checked against the pinned FTEQCC's progs (`fteqcc -Tid -Facc`, 2026-12-05).
+
+- **FTEF-35.1** The reacc keywords `CodeSys`, `function`, `objdata`, `object`, `pfunc`,
+  `system`, `real`, `external` and `exit` are `#define`d as `flag_acc` (`#define keyword_codesys
+  flag_acc //reacc needs this (forces the resultant crc)`), so with `acc` on each word is its
+  keyword. `QCC_PR_CheckKeyword` takes a keyword's `__` spelling in any case whatever the flag
+  (`if (pr_token[0] == '_' && pr_token[1] == '_') { ... if (stricmp(string, pr_token+2)) return
+  false; QCC_PR_Lex (); return true; }`), so with `acc` off `__function` after a type at file
+  level starts a reacc function (`float __function f(); #3` is builtin 3, and `float
+  __function;` is `";" - not a name`) and `__exit` is `exit`. `CodeSys` and the blocks are read
+  only under `acc` (`if (flag_acc) { if (QCC_PR_CheckKeyword (keyword_codesys, "CodeSys"))`), so
+  `float __CodeSys;` is a definition with the flag off.
+- **FTEF-35.2** Under `acc` a `|` in a string is a line feed (`else if (c == 0x7C && flag_acc)
+  //reacc support... reacc is strange. c = '\n';`), written as it is with no high bit, as
+  FTEF-12.23 reads each literal with the flags in force at it.
+- **FTEF-35.3** `CodeSys N;` at the start of a definition sets the progs CRC: `if (ForcedCRC)
+  QCC_PR_ParseError(ERR_BADEXTENSION, "progs crc was already specified - only one is
+  allowed"); ForcedCRC = (int)pr_immediate._float; QCC_PR_Lex(); QCC_PR_Expect(";");`. The CRC
+  is the header's (`if (ForcedCRC) crc = ForcedCRC;` in `QCC_PR_WriteProgdefs`, which returns an
+  `unsigned short`, so its low 16 bits) once `progdefs.h` is written. `#forcecrc` and `#pragma
+  forcecrc` set it whatever it was (FTEF-12.5), so a `CodeSys` after either, or after another,
+  is the error (`E0513`), and one after a `0` is not.
+- **FTEF-35.4** `accglobalsblock` holds the block definitions are read in, `0 = error, 1 = var,
+  2 = function, 3 = objdata`, from the start of the module and across its files. Under `acc` a
+  definition starts with any of: `var` (keyword `var`), which in block 3 defines
+  `end_sys_fields` (FTEF-35.5) and, when the name after it is followed by `:`, sets block 1
+  (`QCC_PR_ParseName(); if (QCC_PR_CheckToken(":")) accglobalsblock = 1;`, the name read again);
+  `function`, which sets block 2; and `objdata` (FTEF-35.5). Then at file level (`if
+  (!pr_scope)`): in block 1 `name : object|string|real|vector|pfunc ;` defines a saved global
+  that is not constant (`QCC_PR_GetDef(type, name, NULL, true, 0, true)`) of `entity`, `string`,
+  `float`, `vector` or `void()`, a `real`'s `= N` and a `vector`'s `= [x y z]` its words
+  (`def->symboldata[0]._float = pr_immediate._float`), an optional `system ;` after it, and
+  any other word "Bad type" (`E0513`); in block 2 `name` and an optional `;` defines a saved
+  `void()` variable; in blocks 1 and 3 a name not followed by `:` is read as any definition.
+- **FTEF-35.5** `objdata` defines `end_sys_globals` (`QCC_PR_GetDef(type_void,
+  "end_sys_globals", NULL, true, 0, false)` when none is defined), or `end_sys_fields` in block
+  3, and sets block 3, whose `name : TYPE;` lines define fields of the reacc types, a vector's
+  with its components (`QCC_PR_FieldType(type)`, `GDF_CONST|GDF_SAVED`).
+- **FTEF-35.6** Under `acc`, where a type is read and no type has the name, `Void`, `Real`,
+  `Vector`, `Object`, `String` and `PFunc` in any case (`stricmp`) give `void`, `float`,
+  `vector`, `entity`, `string` and `void()`, and the word is not read (`if (flag_acc &&
+  !stricmp("Real", name)) type = type_float;` with no `QCC_PR_Lex`): it is read again as the
+  definition's name. So `REAL, b;` defines the floats `REAL` and `b`, and `Void function f();`
+  is a `void` named `Void` and "Missing semicolon" before `"(" - not a name`.
+- **FTEF-35.7** After a definition's type at file level, `function NAME(params);` (`if
+  (!pr_scope && QCC_PR_CheckKeyword(keyword_function, "function"))`) reads the parameters as
+  `QCC_PR_ParseFunctionTypeReacc` does, `...`, `arg`, `vect` or `name : type` separated by `;`,
+  a `void` type ending them; after `typedef` it defines nothing (`if (istypedef) return;`).
+  Else it defines `NAME` of the type before `function`, not saved and not constant
+  (`QCC_PR_GetDef (basetype, name, NULL, true, 0, false)`), and reads what
+  `QCC_PR_ParseImmediateStatements` reads: `#N` or `:N`, builtin `N` (a whole float, or an `i`
+  integer's `pr_immediate._int`), or `external N;`, a whole float only, whose record's first
+  statement is `N` (`QCC_PR_GenerateBuiltinFunction(def, (int)-pr_immediate._float, ...)`);
+  any other number is "Bad builtin immediate". The record has no parameters or locals, and the
+  definition holds the number of records once its own is written (`def->symboldata[0].function
+  = numfunctions;`), the record after its own.
+- **FTEF-35.8** `exit;` under `acc`, and `__exit;` without it, is `OP_DONE` (`if
+  (QCC_PR_CheckKeyword(keyword_exit, "exit")) { PR_GenerateReturnOuts();
+  QCC_FreeTemp(QCC_PR_Statement (&pr_opcodes[OP_DONE], nullsref, nullsref, NULL));`).
+- **FTEF-35.9** A vector `[x y z]` under `acc` is three terms, each `QCC_PR_Term`, with an
+  optional `,` after the first two (`x = QCC_PR_Term(EXPR_DISALLOW_COMMA);
+  QCC_PR_CheckToken(",");`), where without it each is an expression and the last two may be
+  left out (FTEF-30).
+- **FTEF-35.10** Deliberate divergences: a reacc function with a body is refused (`E0513`), as
+  the pinned FTEQCC crashes on one; and a `var` block's value that is no number, which FTEQCC
+  reads as the last immediate it lexed, is refused (`E0513`).

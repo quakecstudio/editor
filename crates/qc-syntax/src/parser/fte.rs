@@ -427,6 +427,8 @@ impl Parser<'_> {
             // `QCC_PR_ParseDefs` reads every definition, so a registered type's name alone starts
             // one (FTEF-20.12).
             K::Name if self.registered_type(0) => true,
+            // FTEF-35.6: under `acc` a reacc type word is a type, the word read again after it.
+            K::Name if self.reacc_type_word(0) => true,
             // A type name is followed by the declarator's name, a `*` or a parameter list;
             // a name alone is "not a type" (FTE-21.1).
             K::Name => {
@@ -755,6 +757,12 @@ impl Parser<'_> {
             self.start_node(K::SimpleType);
             self.struct_type();
             self.finish_node();
+            return true;
+        }
+        if self.reacc_type_word(0) && !self.registered_type(0) {
+            // FTEF-35.6: a reacc type word, when no type has the name, gives its type and leaves
+            // the word.
+            self.reacc_type();
             return true;
         }
         if self.c_type_word(0) {
@@ -1430,10 +1438,22 @@ impl Parser<'_> {
         }
     }
 
-    /// `[x, y, z]`: a vector of one to three expressions, the rest 0 (FTEF-16.3).
+    /// `[x, y, z]`: a vector of one to three expressions, the rest 0 (FTEF-16.3); under `acc`
+    /// three terms, each `,` after the first two optional, `[1 2 3]` (FTEF-35.9).
     pub(super) fn vector_expr(&mut self) {
         self.start_node(K::VectorExpr);
+        let acc = self.acc_at(0);
         self.bump();
+        if acc {
+            for component in 0..3 {
+                self.term();
+                if component < 2 && self.at(K::Comma) {
+                    self.bump();
+                }
+            }
+            self.expect(K::RBracket, "]");
+            return;
+        }
         for component in 0..3 {
             if component > 0 {
                 if !self.at(K::Comma) {

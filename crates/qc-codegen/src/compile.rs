@@ -38,6 +38,7 @@ mod allocate;
 mod arrays;
 mod body;
 mod classes;
+mod reacc;
 
 /// Why a declaration's code stopped: a construct the compiler cannot lower, which the semantic
 /// model should have refused.
@@ -220,12 +221,17 @@ impl<'a> Compiler<'a> {
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            let result = if let Some(declaration) = ast::Declaration::cast(item.clone()) {
+            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+            let reacc = ast::Declaration::cast(item.clone())
+                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
+            let result = if let Some(function) = reacc {
+                self.reacc_function(&function)
+            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
                 self.nested_enumerations(&declaration)
                     .and_then(|()| self.declaration(&declaration))
             } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
                 self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item) {
+            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
                 // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
                 typedef
                     .syntax()
@@ -233,7 +239,8 @@ impl<'a> Compiler<'a> {
                     .filter_map(ast::EnumDecl::cast)
                     .try_for_each(|enumeration| self.enumeration(&enumeration))
             } else {
-                Ok(())
+                // FTEF-35.4, FTEF-35.5: reacc's block definitions.
+                self.reacc_item(&item)
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));
@@ -261,7 +268,12 @@ impl<'a> Compiler<'a> {
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            let result = if let Some(declaration) = ast::Declaration::cast(item.clone()) {
+            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+            let reacc = ast::Declaration::cast(item.clone())
+                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
+            let result = if let Some(function) = reacc {
+                self.reacc_function_def(&function)
+            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
                 self.nested_enumerations(&declaration).and_then(|()| {
                     declaration.declarators().try_for_each(|declarator| {
                         let name = declarator.name().at(declaration.syntax().span())?;
@@ -276,7 +288,7 @@ impl<'a> Compiler<'a> {
                 })
             } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
                 self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item) {
+            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
                 // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
                 typedef
                     .syntax()
@@ -284,7 +296,8 @@ impl<'a> Compiler<'a> {
                     .filter_map(ast::EnumDecl::cast)
                     .try_for_each(|enumeration| self.enumeration(&enumeration))
             } else {
-                Ok(())
+                // FTEF-35.4, FTEF-35.5: reacc's block definitions.
+                self.reacc_def(&item).map(drop)
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));

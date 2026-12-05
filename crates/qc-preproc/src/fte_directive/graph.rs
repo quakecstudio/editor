@@ -451,6 +451,7 @@ impl FteFileReader {
             | Directive::Error { end, .. }
             | Directive::Warning { end, .. }
             | Directive::Build { end }
+            | Directive::ForceCrc { end, .. }
             | Directive::Pack { end, .. } => self.at = end.at,
             Directive::Define { definer, word_end } => {
                 let reading = Reading::File(FileId::new(0), text);

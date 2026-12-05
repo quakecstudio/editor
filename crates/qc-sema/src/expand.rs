@@ -236,6 +236,9 @@ pub(crate) struct Rendered {
     /// Under FTEQCC, each `#merge` of the file: the rendered offset of the token after it, the
     /// progs it read and where it stands (FTEF-14.93).
     pub(crate) merges: Vec<(usize, MergeMark)>,
+    /// Under FTEQCC, each `#forcecrc` and `#pragma forcecrc` of the file: the rendered offset of
+    /// the token after it and the CRC it forces (FTEF-12.5).
+    pub(crate) forced_crcs: Vec<(usize, qc_preproc::ForcedCrc)>,
     /// Under FTEQCC, each `#datafile` of the file, in order (FTEF-14.94).
     pub(crate) data_files: Vec<qc_preproc::BuildFile>,
 }
@@ -535,6 +538,11 @@ impl Files<'_> {
                     let name = String::from_utf8_lossy(name).into_owned();
                     (offset_of(&rendered, *token), name, *delta)
                 })
+                .collect();
+            rendered.forced_crcs = output
+                .forced_crcs
+                .iter()
+                .map(|&(token, crc)| (offset_of(&rendered, token), crc))
                 .collect();
             rendered.merges = output
                 .merges

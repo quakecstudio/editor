@@ -24,6 +24,10 @@ use qc_lexer::{Code, Diagnostic, Dialect, LexFlag, Span};
 use qc_preproc::{CompilerFlags, Enabled, FteFlag, Keyword, KeywordEdit, Keywords, Priorities};
 
 mod fte;
+mod reacc;
+
+pub use reacc::ReaccBlock;
+use reacc::ReaccSite;
 
 use crate::flags::{self, Block, Linkage};
 use crate::input::{Input, Piece, Text, Tok};
@@ -328,7 +332,18 @@ pub(crate) struct Finished {
     pub(crate) green: GreenNode,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) keywords: Vec<(usize, Keywords)>,
-    pub(crate) types: Vec<DeclaredTypeName>,
+    pub(crate) after: Before,
+}
+
+/// What the files before one in its module leave its parse: FTEQCC reads a module as one
+/// stream, so the types they declared name types in it (FTEF-16.2), and the reacc block they
+/// left open goes on in it (FTEF-35.4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Before {
+    /// The types the files declared.
+    pub types: Vec<DeclaredTypeName>,
+    /// The reacc block open at their end.
+    pub reacc: ReaccBlock,
 }
 
 /// A type a file declared, as a later file of the module is parsed with it (FTEF-16.2).
@@ -469,6 +484,8 @@ pub(crate) struct Parser<'a> {
     /// `None` when that `{` never closes: one pass over the tokens, so that a body that
     /// lost its `}` is told apart in constant time at each declaration line (FTEF-18.34).
     brace_close: Vec<Option<usize>>,
+    /// The reacc block open, `accglobalsblock` (FTEF-35.4).
+    reacc: ReaccBlock,
 }
 
 /// For each token index, the index of the `}` pairing with the innermost `{` still open
@@ -505,7 +522,7 @@ impl<'a> Parser<'a> {
         edits: &[(usize, KeywordEdit)],
         flags: &[(usize, CompilerFlags)],
         seams: &[usize],
-        types: &[DeclaredTypeName],
+        before: &Before,
     ) -> Self {
         let brace_close = brace_closes(&input.tokens);
         let mut parser = Self {
@@ -531,7 +548,8 @@ impl<'a> Parser<'a> {
             applied: 0,
             keyword_marks: Vec::new(),
             flags: flags.to_vec(),
-            types: types
+            types: before
+                .types
                 .iter()
                 .map(|t| DeclaredType {
                     name: t.name.clone(),
@@ -553,6 +571,7 @@ impl<'a> Parser<'a> {
             type_function: false,
             class_name: None,
             brace_close,
+            reacc: before.reacc,
         };
         parser.sync_keywords();
         parser
@@ -628,7 +647,10 @@ impl<'a> Parser<'a> {
             green: self.builder.finish(),
             diagnostics,
             keywords: self.keyword_marks,
-            types,
+            after: Before {
+                types,
+                reacc: self.reacc,
+            },
         }
     }
 
@@ -1240,6 +1262,10 @@ impl<'a> Parser<'a> {
             // FTE-17.3, FTEF-21.17: `QCC_PR_ParseDefs` skips any `;` and then reads a definition.
             return;
         }
+        // FTEF-35.3 to FTEF-35.5: under `acc`, reacc's `CodeSys` and blocks come first.
+        if self.fteqcc() && self.reacc_defs() {
+            return;
+        }
         if self.fteqcc() && self.at_extern_block() {
             // FTEF-21.17: `extern` and a string, as the first qualifier.
             self.extern_block(Site::File);
@@ -1461,6 +1487,10 @@ impl<'a> Parser<'a> {
             return;
         }
         match self.type_or_user_type() {
+            // FTEF-35.7: `function NAME(...)` after the type, reacc's function.
+            Some(_) if self.fteqcc() && self.reacc_word(0, "function") => {
+                self.reacc_function(ReaccSite::Definition);
+            }
             Some(ty) => self.declarators(ty, Site::File),
             None => self.recover(Scope::File),
         }
@@ -1516,6 +1546,12 @@ impl<'a> Parser<'a> {
                 // FTEF-7.1: `typedef <type> Name;`, any type.
                 shape = self.type_or_user_type().unwrap_or_default();
             }
+        }
+        // FTEF-35.7: `typedef T function NAME(...)` reads the function and defines nothing.
+        if site == Site::File && self.reacc_word(0, "function") {
+            self.reacc_function(ReaccSite::Typedef);
+            self.finish_node();
+            return;
         }
         self.in_typedef = true;
         self.declarators(shape, site);
@@ -2593,8 +2629,8 @@ impl<'a> Parser<'a> {
             self.kw(0, Keyword::Break) && self.nth(1).is_some_and(|t| t.kind == K::LParen);
         if self.checks(0, Enabled::Always, "return") {
             self.return_stmt();
-        } else if self.checks(0, Enabled::Never, "exit") {
-            // `keyword_exit` is `flag_acc`, reacc's, which this profile does not read
+        } else if self.reacc_word(0, "exit") {
+            // FTEF-35.8: `keyword_exit` is `flag_acc`, reacc's; `__exit` whether or not it is on
             // (FTEF-19.63): only `__exit` is the keyword.
             self.exit_stmt();
         } else if self.kw(0, Keyword::Loop) {
@@ -3555,7 +3591,7 @@ impl<'a> Parser<'a> {
             green,
             diagnostics,
             keywords,
-            types,
+            after,
         } = self.finish();
         crate::Parse {
             green,
@@ -3563,7 +3599,7 @@ impl<'a> Parser<'a> {
             flags: marks,
             lex,
             keywords,
-            types,
+            after,
             relexed,
         }
     }

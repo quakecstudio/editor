@@ -1304,7 +1304,7 @@ fn extern_and_static_on_a_variable() {
     );
 }
 
-// spec FTEF-19.63: an initialiser that is an expression is compared by its text, and an
+// spec FTEF-19.86: an initialiser that is an expression is compared by its text, and an
 // attribute before the type is refused, as the pinned FTEQCC refuses it
 // spec FTEF-22.5: a module resolved without its preprocessing has no target, and its `extern`
 // functions are not checked

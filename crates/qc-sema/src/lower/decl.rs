@@ -55,6 +55,9 @@ pub struct RawDecl {
     /// Whether it is an accessor member's function, which another member of the name defines
     /// again with no check (FTEF-10.12).
     pub accessor_body: bool,
+    /// Whether it is reacc's `function NAME(...)`, which makes a function of a definition of
+    /// any type (FTEF-35.7).
+    pub reacc_function: bool,
     /// Whether its function type was written inline and a parameter list follows its name, a
     /// function returning a function (FTEF-19.67).
     pub returns_function: bool,
@@ -332,6 +335,7 @@ impl RawDecl {
             type_only: false,
             untyped: false,
             accessor_body: false,
+            reacc_function: false,
             returns_function: false,
             accessor: None,
             qualifiers: Vec::new(),
@@ -1106,6 +1110,11 @@ pub(super) fn decl_base(decl: &SyntaxNode, base: Type, cx: Cx<'_>, out: &mut Vec
 
 pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut Vec<RawDecl>) {
     let fte = cx.dialect.has_fteqcc_extensions();
+    // FTEF-35.7: `TYPE function NAME(...)` defines the one name.
+    if let Some(raw) = super::reacc::reacc_function_decl(decl, cx) {
+        out.push(raw);
+        return;
+    }
     // FTEF-8.2: an enum written as a type declares its names first.
     for en in decl.syntax().descendants().filter_map(ast::EnumDecl::cast) {
         lower_enum(&en, cx, out);

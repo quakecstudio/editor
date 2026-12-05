@@ -267,12 +267,16 @@ fn directive_names_match_by_their_first_bytes() {
         directive("#datafiles"),
         Some(Directive::DataFile { .. })
     ));
-    for build in ["#messages", "#copyrights", "#forcecrcx"] {
+    for build in ["#messages", "#copyrights"] {
         assert!(
             matches!(directive(build), Some(Directive::Build { .. })),
             "{build}"
         );
     }
+    assert!(matches!(
+        directive("#forcecrcx"),
+        Some(Directive::ForceCrc { .. })
+    ));
     assert!(matches!(
         directive("#output \x0b\"p\\\\\\n.dat\""),
         Some(Directive::Output { name: Some(name), .. }) if name == b"p\\\n.dat"

@@ -341,6 +341,8 @@ fn compile_lowered(
         return Err(CompileError::Diagnostics(compiler.errors));
     }
     let (progdefs, crc) = write::progdefs(&compiler.program);
+    // FTEF-12.5, FTEF-35.3: `if (ForcedCRC) crc = ForcedCRC;`, after `progdefs.h` is written.
+    let crc = index.forced_crc().crc().unwrap_or(crc);
     let precaches = compiler.precaches;
     let lines: Vec<i32> = compiler
         .program
@@ -461,6 +463,7 @@ pub fn compile_module(
             targets: db.expanded_targets(id),
             frame_rates: db.expanded_frame_rates(id),
             merges: db.expanded_merges(id),
+            forced_crcs: db.expanded_forced_crcs(id),
         })
         .collect();
     // Each source file is indexed by line once, the first time a statement comes from it.

@@ -95,8 +95,9 @@ struct ExpandedFile {
     /// The rendered offsets of the strings FTEQCC's lexer did not join to the one before them
     /// (FTEF-21.17).
     seams: Vec<usize>,
-    /// The types the files before it declared (FTEF-16.2).
-    types: Vec<qc_syntax::DeclaredTypeName>,
+    /// What the files before it left its parse: the types they declared (FTEF-16.2) and the
+    /// reacc block open (FTEF-35.4).
+    before: qc_syntax::Before,
     parse: Parse,
     decls: FileDecls,
 }
@@ -182,6 +183,7 @@ pub struct Db {
     /// Under FTEQCC, each compiled file's `#merge`s and the offsets of its last expansion they
     /// stand before (FTEF-14.93), as the analysis read them.
     merges: HashMap<FileId, Vec<(usize, MergeMark)>>,
+    forced_crcs: HashMap<FileId, Vec<(usize, qc_preproc::ForcedCrc)>>,
     /// Under FTEQCC, each compiled file's `#datafile`s (FTEF-14.94), as the analysis read them.
     data_files: HashMap<FileId, Vec<qc_preproc::BuildFile>>,
     /// The memoized analysis of a module read through the preprocessor.
@@ -460,11 +462,12 @@ impl Db {
         let mut keywords = Vec::with_capacity(input.compiled.len());
         let mut relexed = Vec::new();
         let preprocessor_count = syntax.len();
-        // FTEF-16.2: a file is parsed knowing the types the files before it declared.
-        let mut types: Vec<qc_syntax::DeclaredTypeName> = Vec::new();
+        // FTEF-16.2, FTEF-35.4: a file is parsed knowing the types the files before it declared
+        // and the reacc block they left open.
+        let mut before = qc_syntax::Before::default();
         for (&id, rendered) in input.compiled.iter().zip(&preprocessed.files) {
-            let file = self.expanded_file(id, rendered, Pass::Second, &types);
-            types = file.parse.types().to_vec();
+            let file = self.expanded_file(id, rendered, Pass::Second, &before);
+            before = file.parse.after().clone();
             keywords.push(file.parse.keywords().to_vec());
             // FTEF-21.17: the tokens an `extern` block lexed with other flags have the parser's
             // lexical errors and warnings, not the preprocessor's.
@@ -574,12 +577,14 @@ impl Db {
         self.targets.clear();
         self.frame_rates.clear();
         self.merges.clear();
+        self.forced_crcs.clear();
         self.data_files.clear();
         for (&file, rendered) in input.compiled.iter().zip(files) {
             self.origins.insert(file, rendered.origins);
             self.targets.insert(file, rendered.targets);
             self.frame_rates.insert(file, rendered.frame_rates);
             self.merges.insert(file, rendered.merges);
+            self.forced_crcs.insert(file, rendered.forced_crcs);
             self.data_files.insert(file, rendered.data_files);
         }
     }
@@ -600,10 +605,10 @@ impl Db {
                 .collect(),
             ..FirstRead::default()
         };
-        let mut types: Vec<qc_syntax::DeclaredTypeName> = Vec::new();
+        let mut before = qc_syntax::Before::default();
         for (&id, rendered) in input.compiled.iter().zip(&preprocessed.first) {
-            let file = self.expanded_file(id, rendered, Pass::First, &types);
-            types = file.parse.types().to_vec();
+            let file = self.expanded_file(id, rendered, Pass::First, &before);
+            before = file.parse.after().clone();
             read.keywords.push(file.parse.keywords().to_vec());
             read.relexed.extend(
                 file.parse
@@ -675,6 +680,14 @@ impl Db {
         self.merges.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
+    /// Under FTEQCC, compiled file `file`'s `#forcecrc`s and `#pragma forcecrc`s and the offsets
+    /// of its last expansion they stand before (FTEF-12.5), as [`Db::analyze_module`] last read
+    /// it; empty before a module that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_forced_crcs(&self, file: FileId) -> &[(usize, qc_preproc::ForcedCrc)] {
+        self.forced_crcs.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
     /// Under FTEQCC, compiled file `file`'s `#datafile`s in order (FTEF-14.94), as
     /// [`Db::analyze_module`] last read it; empty before a module that compiles it has been
     /// analysed, or under vanilla.
@@ -691,7 +704,7 @@ impl Db {
         file: FileId,
         rendered: &Rendered,
         pass: Pass,
-        types: &[qc_syntax::DeclaredTypeName],
+        before: &qc_syntax::Before,
     ) -> ExpandedFile {
         let first = pass == Pass::First;
         let text = rendered.text.as_slice();
@@ -702,7 +715,7 @@ impl Db {
             && second.text == text
             && second.flags == rendered.flags
             && second.keywords == rendered.keywords
-            && second.types == types
+            && second.before == *before
         {
             return second.clone();
         }
@@ -711,7 +724,7 @@ impl Db {
             && cached.flags == rendered.flags
             && cached.keywords == rendered.keywords
             && cached.seams == rendered.seams
-            && cached.types == types
+            && cached.before == *before
         {
             return cached.clone();
         }
@@ -722,7 +735,7 @@ impl Db {
             &rendered.flags,
             &rendered.keywords,
             &rendered.seams,
-            types,
+            before,
         );
         self.bump(Query::Lower);
         let decls = lower_file(&parse, self.dialect);
@@ -731,7 +744,7 @@ impl Db {
             flags: rendered.flags.clone(),
             keywords: rendered.keywords.clone(),
             seams: rendered.seams.clone(),
-            types: types.to_vec(),
+            before: before.clone(),
             parse,
             decls,
         };
@@ -849,6 +862,7 @@ fn file_sources<'r>(
                 targets: second.map_or(&[][..], |r| r.targets.as_slice()),
                 frame_rates: second.map_or(&[][..], |r| r.frame_rates.as_slice()),
                 merges: second.map_or(&[][..], |r| r.merges.as_slice()),
+                forced_crcs: second.map_or(&[][..], |r| r.forced_crcs.as_slice()),
                 message_places: second.map_or(&[][..], |r| r.places.as_slice()),
             }
         })

@@ -487,6 +487,10 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   message naming it and the slot; a statement whose operand its 16-bit operands cannot hold, at
   the source statement it was compiled from, the message naming the operand; a table whose count
   or offset its header cannot hold, with no place. Nothing is written.
+- **QCD-6.13** `E0513`: under an FTEQCC profile with `acc` on, an error of reacc's syntax with
+  FTEQCC's text ("Bad type", "progs crc was already specified - only one is allowed"), or a
+  reacc construct this profile refuses where the pinned FTEQCC misreads it (FTEF-35), at the
+  token it is found at.
 
 ## QCD-7 Warnings
 

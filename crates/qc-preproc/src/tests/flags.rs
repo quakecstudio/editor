@@ -312,8 +312,8 @@ fn nofileline_ignores_file_and_line_pragmas() {
     assert_eq!(tokens(&out), r#"101 "x.qc""#);
 }
 
-// spec FTEF-12.17: the flags that belong to the compiler or its output change no token, and
-// `acc`, which a pragma cannot set, leaves a `|` in a string as it is
+// spec FTEF-12.24: the flags that change only what FTEQCC prints change no token, and `acc`,
+// which a pragma cannot set, leaves a `|` in a string as it is
 // spec FTEF-19.24: `assumedouble` changes no token, and is marked for the semantic model
 // spec FTEF-21.4: `cpriority` changes no token, and is marked for the parser with the priorities
 // it sets
