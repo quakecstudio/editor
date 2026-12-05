@@ -490,6 +490,23 @@ impl Clients {
         }
     }
 
+    /// Every slot as it stands, which `svs` keeps over a level change (QW-22.4).
+    pub(crate) fn kept(&self) -> Vec<ClientSlot> {
+        self.slots.clone()
+    }
+
+    /// The slots the last level kept, in place of these (QW-22.4): `SV_SpawnServer` gives each
+    /// its edict again, the one of its number, and `old_frags = 0`; the rest goes on. A slot
+    /// past this server's last is not kept.
+    pub(crate) fn keep(&mut self, kept: Vec<ClientSlot>) {
+        for (slot, kept) in self.slots.iter_mut().zip(kept) {
+            *slot = ClientSlot {
+                old_frags: 0,
+                ..kept
+            };
+        }
+    }
+
     /// How many slots there are, `svs.maxclients`.
     pub(crate) fn max(&self) -> MaxPlayers {
         MaxPlayers(self.slots.len())

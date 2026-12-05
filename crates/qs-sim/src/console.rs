@@ -546,6 +546,8 @@ impl World {
         // `Cmd_AddCommand ("serverinfo", NULL);`.
         if self.game() == qc_progs::Game::QuakeWorld {
             match self.console_kind {
+                // QW-22.1: `SV_Map_f`, which keeps the clients over the level change.
+                ConsoleKind::Host if name == "map" => return self.map_quake_world(progs, &words),
                 ConsoleKind::Host => match self.quake_world_operator(progs, &name, &words) {
                     Ok(true) => return Flow::Next,
                     Ok(false) => {}

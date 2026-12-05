@@ -91,6 +91,16 @@ impl Connection {
         }
     }
 
+    /// `SV_SaveSpawnparms`' "needs to reconnect", `host_client->state = cs_connected;`: a
+    /// spawned slot signs on again on the next level, its link kept (QW-22.3).
+    pub(crate) fn reconnect(&mut self) {
+        if let Self::InUse { phase, .. } = self
+            && *phase == Phase::Spawned
+        {
+            *phase = Phase::Connected;
+        }
+    }
+
     /// `SV_DropClient`'s `drop->state = cs_zombie; drop->connection_started = realtime;`: the
     /// link is kept, so the `svc_disconnect` written to it is sent.
     pub(crate) fn drop_at(&mut self, realtime: f64) {

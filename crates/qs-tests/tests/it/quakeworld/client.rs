@@ -128,6 +128,96 @@ fn a_client_signs_on_and_is_placed() {
     }
 }
 
+/// The client's frames on `world` until it is active after printing `after`, at most `n`;
+/// the text it printed.
+fn until_active(
+    world: &mut World,
+    progs: &qc_progs::Progs<'_>,
+    (id, client): (ClientId, &mut Client),
+    (after, n): (&str, usize),
+) -> String {
+    let mut printed = Vec::new();
+    for _ in 0..n {
+        for event in frame(world, progs, id, client) {
+            if let Event::Print(text) = event {
+                printed.extend(text);
+            }
+        }
+        let active = client
+            .quake_world_state()
+            .is_some_and(|qw| qw.stage() == Stage::Active);
+        if active && String::from_utf8_lossy(&printed).contains(after) {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&printed).into_owned()
+}
+
+// spec QW-22.2: the server's `map` tells the client `changing`, which puts it back to
+// connected
+// spec QW-22.4: the next level keeps the client's slot and link, and the client is the same
+// spec QW-22.6: told `reconnect`, the client asks for the serverdata again on its channel and
+// signs on to the next level, ending active
+#[test]
+fn a_client_follows_the_server_to_the_next_level() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "",
+        ".float gravity, maxspeed;\n\
+         void() info_player_start = {};\n\
+         void() PutClientInServer = { setorigin(self, '-200 0 24'); };",
+    ));
+    let progs = read(&bytes);
+    let files: qs_sim::ModelFiles = Rc::new(|name: &str| {
+        ["progs/player.mdl", "progs/eyes.mdl", "maps/room.bsp"]
+            .contains(&name)
+            .then(|| name.as_bytes().to_vec())
+    });
+    let mut world = World::load(
+        &progs,
+        "room",
+        &bsp,
+        Rc::clone(&files),
+        LoadOptions::default(),
+    )
+    .unwrap();
+    world.settle(&progs).unwrap();
+    let (id, mut client) = connected(&mut world, &progs, bsp.map_checksums().checksum2);
+    until_active(&mut world, &progs, (id, &mut client), ("", 200));
+    assert!(world.is_spawned(id));
+    world.console("map room\n");
+    world.frame(&progs, TIC).unwrap();
+    assert_eq!(
+        world.take_host_command(),
+        Some(qs_sim::HostCommand::Map("room".to_owned()))
+    );
+    let parms = world.save_spawn_parms(&progs).unwrap();
+    let mut next = World::load(
+        &progs,
+        "room",
+        &bsp,
+        files,
+        LoadOptions {
+            carried: Some(parms),
+            host: Some(world.host_state()),
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    next.settle(&progs).unwrap();
+    assert!(next.is_client_active(id), "kept");
+    assert!(!next.is_spawned(id), "not spawned");
+    let printed = until_active(&mut next, &progs, (id, &mut client), ("reconnecting", 400));
+    let changed = printed.find("\nChanging map...\n");
+    let reconnected = printed.find("reconnecting...\n");
+    assert!(changed.is_some() && changed < reconnected, "{printed}");
+    assert!(next.is_spawned(id));
+    let qw = client.quake_world_state().unwrap();
+    assert_eq!(qw.stage(), Stage::Active);
+    assert_eq!(qw.qport(), NetAdr::local_client(0).1);
+}
+
 // spec QW-14.9: a bot the host drives connects as a local client does, with its name and
 // colours and the server's own model CRCs, so no one is warned of its models, and its signon
 // commands bring it into the game over the next frame

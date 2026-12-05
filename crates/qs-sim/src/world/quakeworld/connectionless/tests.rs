@@ -494,6 +494,7 @@ fn a_packet_redirect_sends_what_fits() {
 // spec QW-21.8: the world's own client of slot n connects from `127.0.0.1:27001 + n` with
 // qport `1000 + n`, asking for a challenge first, keeps the challenge, and writes `new` once
 // connected
+// spec QW-21.6: the server puts it in the first free slot, whichever client it is
 #[test]
 fn the_worlds_own_client_connects_through_the_handshake() {
     let (bytes, players) = world(2);
@@ -501,19 +502,13 @@ fn the_worlds_own_client_connects_through_the_handshake() {
     let mut world = settled(&progs, players);
     world.client_command(second(), "connect \"\\name\\x\"");
     world.frame(&progs, TIC).unwrap();
-    let slot = world.builtins.messages.clients.get(second()).unwrap();
-    assert!(slot.challenge.is_some());
+    let asked = world.builtins.messages.clients.get(second()).unwrap();
+    assert!(asked.challenge.is_some());
+    assert!(!asked.is_in_use());
+    let slot = world.builtins.messages.clients.get(first()).unwrap();
     let link = slot.quake_world().unwrap().connection.link().unwrap();
     assert_eq!((link.remote_address, link.qport), NetAdr::local_client(1));
-    assert!(
-        !world
-            .builtins
-            .messages
-            .clients
-            .get(first())
-            .unwrap()
-            .is_in_use()
-    );
+    assert_eq!(slot.commands, [b"new".to_vec()]);
     assert!(
         world
             .take_connectionless(NetAdr::local_client(1).0)

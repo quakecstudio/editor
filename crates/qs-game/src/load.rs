@@ -10,7 +10,9 @@ use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::{Bsp, BspLoader, Lit};
 use qs_bytes::crc::crc_block;
-use qs_client::{Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, Random};
+use qs_client::{
+    Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
+};
 use qs_mdl::mdl::Mdl;
 use qs_mdl::spr::Sprite;
 use qs_render::{
@@ -21,7 +23,7 @@ use qs_sim::localization::{Localization, RRE_LOC_FILE};
 use qs_sim::quakeworld_client::Collision;
 use qs_sim::rerelease::patch_builtins;
 use qs_sim::spawn::LoadError;
-use qs_sim::{HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
+use qs_sim::{ClientId, HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
 
@@ -116,6 +118,16 @@ const LMPS: [&str; 42] = [
     "gfx/mp_menu.lmp",
 ];
 
+/// Whose client plays a level: a new one, connected as the level loaded, or the last level's,
+/// which a QuakeWorld server kept connected and which signs on again itself (QW-22.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClientLink {
+    /// The level's own client, connected as it loaded.
+    Connected,
+    /// The last level's clients, the first player's and each seat's, go on.
+    Kept,
+}
+
 /// A map read from an install: its name, its mesh, its play assets and where its player
 /// starts.
 pub(crate) struct Loaded {
@@ -132,10 +144,26 @@ pub(crate) struct Loaded {
     /// What the map's first client frame printed for the console: the server's version line,
     /// the divider and the level's name (CLIENT-1.7).
     pub(crate) printed: Vec<Vec<u8>>,
+    /// Whether `client` is the level's own or the last level's, kept (QW-22.4).
+    pub(crate) client_link: ClientLink,
     /// The demos of a host that starts on this map: their recorder holds the messages of
     /// its connection, so `record` can start after it (CLIENT-10.2). A host that came here
     /// from another level keeps the demos it had.
     pub(crate) demos: Demos,
+}
+
+impl Loaded {
+    /// QW-22.4: a level that kept the clients is played by the host's client, `client`, which
+    /// goes on sending the new map's `checksum2`; the client made for the level takes its
+    /// place there, to be dropped with the level it leaves.
+    fn keep_client(&mut self, client: &mut Client) {
+        if self.client_link == ClientLink::Kept {
+            core::mem::swap(&mut self.client, client);
+            if let Some(check) = client.quake_world_state().map(QuakeWorld::map_check) {
+                self.client.set_map_check(check);
+            }
+        }
+    }
 }
 
 /// A file of the install by name, `None` when it is not on the search path.
@@ -368,10 +396,19 @@ impl Args {
                 });
                 // CLIENT-10.3: a new game ends a recording, and `record`'s map starts its own.
                 demos.before_level(next.connection, game, client);
-                let acted = self.next_level(next, watched, demos.recorder());
+                let mut acted = self.next_level(next, watched, demos.recorder());
+                if let Acted::Load(loaded) = &mut acted {
+                    loaded.keep_client(client);
+                }
                 Self::loaded_or_stayed(acted, game, (demos, client))
             }
-            HostAction::Spawned(next) => self.next_level(next, None, demos.recorder()),
+            HostAction::Spawned(next) => {
+                let mut acted = self.next_level(next, None, demos.recorder());
+                if let Acted::Load(loaded) = &mut acted {
+                    loaded.keep_client(client);
+                }
+                acted
+            }
             HostAction::Save(name) => {
                 let path = self.save_path(&name);
                 game.console_line(&format!("Saving game to {}...\n", path.display()));
@@ -707,6 +744,14 @@ impl Args {
         let failed = |error: WorldError| Error::Load(load_failure(&progs, &lines, &error));
         let mut world = World::prepare(&progs, &map, &bsp, files()?, options)
             .map_err(|e| Error::Load(e.to_string()))?;
+        // QW-22.4: the last level's clients are still in their slots.
+        let client_link = if world.game() == qc_progs::Game::QuakeWorld
+            && world.is_client_active(ClientId::FIRST)
+        {
+            ClientLink::Kept
+        } else {
+            ClientLink::Connected
+        };
         // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
         let played = qs_client::MissionPacks::for_game_dirs(vfs.game_names());
         world.set_game(played.server());
@@ -729,13 +774,17 @@ impl Args {
                     .restore(&progs, save)
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
-            if let Some(id) = world.connect(&progs).map_err(failed)? {
+            // QW-22.4: a QuakeWorld level that kept the last one's clients connects none.
+            if client_link == ClientLink::Connected
+                && let Some(id) = world.connect(&progs).map_err(failed)?
+            {
                 // QW-14.9: the host's client drives a QuakeWorld slot's link itself.
                 if world.game() == qc_progs::Game::QuakeWorld {
                     world.drive_from_outside(id);
                 }
             }
         }
+
         let reporting = if self.bridge.is_some() {
             Reporting::Bridge
         } else {
@@ -773,6 +822,8 @@ impl Args {
         // CLIENT-10.2: a demo being recorded takes the connection's messages as they are read.
         // QW-14.9: a QuakeWorld client's first frame waits for the host's clock.
         let events = match recorder {
+            // QW-22.4: the kept client reads its slot's packets, and this one none.
+            _ if client_link == ClientLink::Kept => Ok(Vec::new()),
             _ if client.quake_world_state().is_some() => Loopback::FIRST.exchange(
                 game.world_mut(),
                 &mut client,
@@ -875,6 +926,7 @@ impl Args {
             rand,
             camera,
             printed,
+            client_link,
             demos: Demos::new(),
         })
     }

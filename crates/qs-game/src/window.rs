@@ -41,7 +41,7 @@ use crate::keys::{
     MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
     runs_binding, wheel_key,
 };
-use crate::load::{Acted, Describer, Loaded, Rand, Startup, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, map_mesh};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
@@ -207,6 +207,7 @@ impl Viewer {
             describer,
             rand,
             printed,
+            client_link: _,
             demos,
         } = loaded;
         // The console's first lines: the host's, as `Host_Init` prints the engine's, then what the
@@ -292,7 +293,7 @@ impl Viewer {
             seats: Vec::new(),
             loading: Loading::Idle,
         };
-        viewer.seat_players();
+        viewer.seat_players(ClientLink::Connected);
         viewer
     }
 
@@ -720,6 +721,7 @@ impl Viewer {
             describer,
             rand,
             printed,
+            client_link,
             // The host keeps the demos it had: one may be recording or playing.
             demos: _,
         } = loaded;
@@ -745,8 +747,8 @@ impl Viewer {
         self.game.carry_from(old);
         self.client = client;
         // NET-7.13: each local player plays on in the next level in its own window, its client
-        // made from the new level's first one (`Seat::new`).
-        self.seat_players();
+        // made from the new level's first one (`Seat::new`), or kept (QW-22.4).
+        self.seat_players(client_link);
         self.audio = audio;
         self.bsp = bsp;
         self.describer = describer;
@@ -1495,7 +1497,7 @@ impl Viewer {
     /// window kept from the last level by its number, with a new client for the new level's
     /// signon. While a spawn function holds the load, the windows of the players waiting for
     /// it stay open.
-    fn seat_players(&mut self) {
+    fn seat_players(&mut self, link: ClientLink) {
         let text_size = text_size(self.mesh.look);
         let mut views = core::mem::take(&mut self.seats);
         let mut seated = Vec::new();
@@ -1507,7 +1509,10 @@ impl Viewer {
             {
                 Some(at) => {
                     let mut view = views.swap_remove(at);
-                    view.rejoined(seat);
+                    match link {
+                        ClientLink::Connected => view.rejoined(seat),
+                        ClientLink::Kept => view.kept(&self.client),
+                    }
                     seated.push(view);
                 }
                 None => seated.push(SeatView::new(seat, text_size)),

@@ -40,6 +40,7 @@ const STOPUL_BYTES: usize = 8;
 
 mod connectionless;
 mod files;
+mod level;
 mod log;
 pub(crate) mod move_message;
 pub(crate) mod operator;
@@ -51,6 +52,7 @@ mod ucmds;
 
 pub(crate) use self::connectionless::Challenges;
 pub use self::files::{Files, MemoryFiles, ServerFiles};
+pub(crate) use self::level::{KeptClients, Reconnect};
 pub(crate) use self::log::ServerLog;
 mod userinfo;
 
@@ -300,6 +302,21 @@ impl World {
         if let Some(slot) = self.builtins.messages.clients.get_mut(id) {
             slot.kind = SlotKind::HostBot;
         }
+        self.bot_signon_quakeworld(id);
+        Ok(true)
+    }
+
+    /// A bot the last level kept in slot `id` signs on to this one (QW-22.8): it has no client
+    /// to read the server's `reconnect`, so it sends at once what id's client sends on it,
+    /// `new`, and then its signon commands.
+    pub(super) fn bot_reconnect_quakeworld(&mut self, id: ClientId) {
+        self.client_command(id, "new");
+        self.bot_signon_quakeworld(id);
+    }
+
+    /// The signon commands a bot's client would send as the server answers (BOT-1.2): the
+    /// lists, `prespawn` with the map's `checksum2`, `spawn` and `begin`, at once.
+    fn bot_signon_quakeworld(&mut self, id: ClientId) {
         let spawncount = self.builtins.quakeworld.spawncount;
         let check = self
             .builtins
@@ -316,7 +333,6 @@ impl World {
         ] {
             self.client_command(id, &text);
         }
-        Ok(true)
     }
 
     /// Slot `id` connected with `userinfo` as id's client connects (QW-14.9, QW-21.8): the

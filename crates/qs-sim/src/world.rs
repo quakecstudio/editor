@@ -34,6 +34,7 @@ use qs_bsp::Bsp;
 use qs_vfs::Registration;
 use std::collections::{BTreeMap, BTreeSet};
 
+use self::quakeworld::{KeptClients, Reconnect};
 use crate::ZERO;
 use crate::builtins::{self, ModelFiles, SimBuiltins, SimCall};
 use crate::client::UserCmd;
@@ -199,11 +200,14 @@ pub struct World {
     /// Each other local player's console: its buffer, which a `wait` leaves to the next frame,
     /// and the client's commands it met, waiting for the host (NET-7.12).
     pub(crate) local_consoles: BTreeMap<ClientId, LocalConsole>,
+    /// Whether the clients the last level kept are told to sign on again once the level has
+    /// spawned (QW-22.5).
+    reconnect: Reconnect,
 }
 
 /// Another local player's console (NET-7.12), as each local client of id's engine is a host
 /// with its own `Cbuf`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LocalConsole {
     /// The text waiting to run, `Cbuf`'s.
     pub(crate) buffer: Vec<u8>,
@@ -459,6 +463,9 @@ pub struct SpawnParms {
     serverflags: Slot,
     /// Each slot's parms, `None` for a slot that was not active.
     clients: Vec<Option<[Slot; NUM_SPAWN_PARMS]>>,
+    /// QuakeWorld's `svs.clients`, which its server keeps over a level change (QW-22.4);
+    /// `None` for Quake's.
+    quakeworld: Option<Box<KeptClients>>,
 }
 
 impl SpawnParms {
@@ -618,6 +625,9 @@ impl World {
             Game::QuakeWorld => ModelChecks::read(&files)?,
         };
         let messages = ServerMessages::new(bsp, progs.header().crc, maxplayers, game);
+        // QW-22.4: QuakeWorld's clients go on in their slots; the parms stay for `restart`.
+        let mut carried = options.carried;
+        let kept = carried.as_mut().and_then(|parms| parms.quakeworld.take());
         let mut world = Self {
             machine,
             builtins: SimBuiltins::new(engine, map, bsp, files, options.builtins, messages),
@@ -632,11 +642,12 @@ impl World {
             aliases,
             search_path: options.search_path,
             packed_files: options.packed_files,
-            carried: options.carried.clone(),
+            carried,
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
             protocol,
+            reconnect: Reconnect::NotDue,
         };
         // QW-15.2: the last level's game directory, under the host's base directory, which the
         // startup text's `gamedir` may change.
@@ -722,6 +733,9 @@ impl World {
                 gamedir,
                 ..quakeworld.next_level()
             };
+            if let Some(kept) = kept {
+                world.keep_clients(*kept);
+            }
             // QW-9.4: `PR_LoadProgs`'s `sprintf (num, "%i", CRC_Block ((byte *)progs,
             // com_filesize));`, the progs file's CRC in the serverinfo's `*progs`.
             let crc = crc_block(progs.bytes()).to_string();
@@ -815,6 +829,12 @@ impl World {
                 high,
             );
             self.builtins.mock.engine_mut().sync_info_buffers();
+        }
+        // QW-22.5: `SV_Map_f`'s `SV_BroadcastCommand ("reconnect\n");` once the level spawned.
+        if core::mem::take(&mut self.reconnect) == Reconnect::Due {
+            SimCall::frame(&mut self.machine, progs, &mut self.builtins)
+                .broadcast_command(b"reconnect\n")
+                .map_err(WorldError::Frame)?;
         }
         Ok(())
     }
@@ -1387,11 +1407,15 @@ impl World {
     /// `SV_SaveSpawnparms`: `serverflags`, then for each active client, with `self` its edict,
     /// `SetChangeParms` and its `parm1` to `parm16`, for the next level's
     /// [`LoadOptions::carried`]; a slot not active carries nothing (PHYS-10.4, NET-7.8).
+    /// QuakeWorld's takes each spawned client's and keeps every slot (QW-22.3, QW-22.4).
     ///
     /// # Errors
     ///
     /// [`WorldError::Frame`] when `SetChangeParms` fails.
     pub fn save_spawn_parms(&mut self, progs: &Progs<'_>) -> Result<SpawnParms, WorldError> {
+        if self.game() == Game::QuakeWorld {
+            return self.save_spawn_parms_quake_world(progs);
+        }
         let active = self.builtins.messages.clients.active();
         let mut call = SimCall::frame(&mut self.machine, progs, &mut self.builtins);
         let serverflags = call.global("serverflags");
@@ -1416,6 +1440,7 @@ impl World {
         Ok(SpawnParms {
             serverflags,
             clients,
+            quakeworld: None,
         })
     }
 

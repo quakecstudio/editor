@@ -750,6 +750,16 @@ impl Client {
         client
     }
 
+    /// The `checksum2` of the map the server goes on to, which a QuakeWorld client kept over
+    /// the level change sends with its next `prespawn` (QW-22.6): id's client reads it from
+    /// the map it loads, `cl.worldmodel->checksum2`, and the host, which reads the map, gives
+    /// it. Nothing for a client of Quake's protocol.
+    pub fn set_map_check(&mut self, map_check: u32) {
+        if let Some(qw) = self.quake_world.as_deref_mut() {
+            qw.map_check = map_check;
+        }
+    }
+
     /// Its QuakeWorld state, `None` for a client of Quake's protocol.
     #[must_use]
     pub fn quake_world_state(&self) -> Option<&QuakeWorld> {

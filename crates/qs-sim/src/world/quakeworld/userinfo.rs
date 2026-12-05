@@ -124,15 +124,13 @@ impl World {
     /// read, a spectator's or a player's password checked, a client already at `from` with
     /// `qport` or its port refused while connected and else dropped, the server's limits
     /// applied, and the client set up in the first free slot with its link to `from`, its
-    /// userinfo, its name taken from it, and `SetNewParms` run for its parms; the host's own
-    /// client in the slot it `wants`, when free (QW-21.8). The slot, or `None` with the refusal
-    /// printed and sent back.
+    /// userinfo, its name taken from it, and `SetNewParms` run for its parms. The slot, or
+    /// `None` with the refusal printed and sent back.
     pub(super) fn connect_quakeworld(
         &mut self,
         progs: &Progs<'_>,
         (from, qport): (NetAdr, u16),
         sent: &[u8],
-        wants: Option<ClientId>,
     ) -> Result<Option<ClientId>, WorldError> {
         let sent = sent.get(..CONNECT_USERINFO).unwrap_or(sent);
         self.info_op(|info, _| {
@@ -168,11 +166,7 @@ impl World {
                 .and_then(ClientSlot::quake_world)
                 .is_some_and(|state| !state.connection.is_in_use())
         };
-        let free = match wants {
-            Some(id) => Some(id).filter(is_free),
-            None => self.maxplayers().ids().find(is_free),
-        };
-        let Some(id) = free else {
+        let Some(id) = self.maxplayers().ids().find(is_free) else {
             self.con_printf(progs, b"WARNING: miscounted available clients\n")?;
             return Ok(None);
         };

@@ -53,8 +53,10 @@ fn a_zombie_fills_the_server_until_its_time_is_up() {
     connect(&mut world, &progs, second, "\\name\\b");
     assert!(!connected(&world, second), "1.875 seconds");
     frames(&mut world, &progs, 10);
-    sign_on(&mut world, &progs, second, "\\name\\b");
-    assert!(world.is_spawned(second));
+    connect(&mut world, &progs, second, "\\name\\b");
+    // QW-21.6: the client takes the first free slot, the one the zombie held.
+    assert!(connected(&world, first), "the slot is free again");
+    assert_eq!(world.client_name(first), Some(b"b".to_vec()));
 }
 
 // spec QW-9.7: a paused server with no player connected is unpaused; one with a player stays

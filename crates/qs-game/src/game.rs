@@ -5,7 +5,7 @@
 //! raises.
 
 use qc_edict::EdictNumber;
-use qc_progs::{Progs, ReadOptions};
+use qc_progs::{Game as GameKind, Progs, ReadOptions};
 use qc_vm::StackEntry;
 use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, RpcError};
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
@@ -545,13 +545,16 @@ impl Game {
                 connection: Connection::Restarted,
             }),
             // PHYS-13.6: a new game, carrying nothing.
-            HostCommand::Map(map) => HostAction::Level(NextLevel {
-                map,
-                carried: None,
-                host,
-                connection: Connection::New,
-            }),
-            HostCommand::Changelevel(map) => {
+            HostCommand::Map(map) if self.world.game() != GameKind::QuakeWorld => {
+                HostAction::Level(NextLevel {
+                    map,
+                    carried: None,
+                    host,
+                    connection: Connection::New,
+                })
+            }
+            // QW-22.3: QuakeWorld's `map` keeps the clients and their parms, as `changelevel`.
+            HostCommand::Map(map) | HostCommand::Changelevel(map) => {
                 let kept = self
                     .with_progs(|game, progs| game.world.save_spawn_parms(progs))
                     .map_err(|error| WorldError::Progs(error.message))
@@ -1149,9 +1152,16 @@ impl Game {
         player
     }
 
-    /// Brings each of `players` back into this level in the slot it had (NET-7.13).
+    /// Brings each of `players` back into this level in the slot it had (NET-7.13); one a
+    /// QuakeWorld server kept in its slot plays on, signing on again itself (QW-22.4).
     fn rejoin_local_players(&mut self, players: Vec<LocalPlayer>) {
         for player in players {
+            if self.world.game() == GameKind::QuakeWorld
+                && self.world.is_client_active(player.loopback.id())
+            {
+                self.local_players.push(player);
+                continue;
+            }
             let rejoined =
                 self.with_progs(|game, progs| player.loopback.rejoin(&mut game.world, progs));
             match rejoined {

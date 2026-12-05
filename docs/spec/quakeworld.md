@@ -1845,12 +1845,53 @@ Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/s
   keeping the `S2C_CHALLENGE` number it reads as `cls.challenge`, then `CL_SendConnectPacket`'s
   "`connect %i %i %i \"%s\"\n`" of the protocol, its qport, the challenge and its userinfo;
   told to connect with no challenge read, it asks for one first. On `S2C_CONNECTION` it writes
-  `new` on its link. Not id's: it is put in its own slot when that is free, as the host's
-  players and bots come back to theirs on the next level (NET-7.13, BOT-9.1), where id's
-  QuakeWorld keeps its clients connected over a level change.
+  `new` on its link.
 - **QW-21.9** `rcon <password> <command...>` prints "`Rcon from %s:\n%s\n`" with the packet's
   text after the header, `net_message.data+4`, when `rcon_password` is set and the first word
   is it, `Rcon_Validate`, else "`Bad rcon from %s:\n%s\n`"; then, redirected to the asker, a
   bad one prints "`Bad rcon_password.\n`" and a good one runs the words from the third, each
   followed by a space, `strcat (remaining, " ");`, at most 1023 bytes, on the server's console,
   `Cmd_ExecuteString (remaining);`.
+
+## QW-22 The level change
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/server/sv_ccmds.c`
+(`SV_Map_f`), `QW/server/sv_init.c` (`SV_SaveSpawnparms`, `SV_SpawnServer`),
+`QW/server/sv_send.c` (`SV_BroadcastCommand`, `SV_SendMessagesToAll`,
+`SV_UpdateToReliableMessages`), `QW/server/pr_cmds.c` (`PF_changelevel`) and
+`QW/client/cl_main.c` (`CL_Changing_f`, `CL_Reconnect_f`).
+
+- **QW-22.1** The server's `map` takes exactly one word: "`if (Cmd_Argc() != 2)`" it prints
+  "`map <levelname> : continue game on a new level\n`". The level must be on the search path,
+  `COM_FOpenFile` of "`maps/%s.bsp`", or it prints "`Can't find %s\n`" of that name and the
+  server goes on. `PF_changelevel`'s "`map %s\n`" (QW-3.9) comes here too.
+- **QW-22.2** Otherwise `SV_BroadcastCommand ("changing\n")` writes `svc_stufftext` and the
+  text to `sv.reliable_datagram`, and `SV_SendMessagesToAll` marks every slot not free, "`if
+  (c->state) c->send_message = true;`", and runs `SV_SendClientMessages`, so each client
+  connected or spawned is sent it now; then `SV_SpawnServer` starts the level.
+- **QW-22.3** `SV_SpawnServer` first runs `SV_SaveSpawnparms`: `svs.serverflags` is the
+  progs' `serverflags`, and each slot "`if (host_client->state != cs_spawned) continue;`"
+  "needs to reconnect", `cs_connected`, and with `self` its edict `SetChangeParms` runs and
+  `parm1` to `parm16` become its `spawn_parms`. A slot connected and not spawned keeps the
+  parms it had.
+- **QW-22.4** `svs.clients` is `svs`'s, which no level clears: each slot's state, its link,
+  with the channel's sequences, address and qport, its userinfo, name, `spectator`, `userid`,
+  `spawn_parms` and the rest go on. `SV_SpawnServer` gives each slot its edict again, the one
+  of its number, and `old_frags = 0`. The client goes on too, its channel and its userinfo
+  kept.
+- **QW-22.5** Once the level has spawned, `SV_Map_f` runs `SV_BroadcastCommand
+  ("reconnect\n")`, which the next `SV_SendClientMessages` sends every client connected or
+  spawned: "`reliables go to all connected or spawned`".
+- **QW-22.6** The client's `changing`, `CL_Changing_f`, does nothing "`if (cls.download)`";
+  otherwise it stops every sound, sets `cl.intermission = 0`, puts itself back to
+  `ca_connected`, "not active anymore, but not disconnected", and prints "`\nChanging
+  map...\n`". Its `reconnect`, `CL_Reconnect_f`, does nothing while downloading; otherwise it
+  stops every sound and, while `ca_connected`, prints "`reconnecting...\n`" and writes `new` on
+  its channel. The signon then runs again, its `prespawn` sending the new map's `checksum2`,
+  `cl.worldmodel->checksum2`.
+- **QW-22.7** `begin`, `SV_Begin_f`, copies the slot's `spawn_parms` to `parm1` to `parm16`
+  before `ClientConnect`, or a spectator's `SpectatorConnect`, so what a player carried goes on
+  to the next level.
+- **QW-22.8** Not id's: id's QuakeWorld has no bots. A bot the host drives, which has no client
+  to read the `reconnect`, sends at once what id's client would on it: `new`, then its signon
+  commands (BOT-1.2).

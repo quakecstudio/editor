@@ -229,7 +229,7 @@ impl World {
                 self.builtins.quakeworld.send_packet(from, data);
                 Ok(())
             }
-            b"connect" => self.direct_connect(progs, from, &words, None).map(drop),
+            b"connect" => self.direct_connect(progs, from, &words).map(drop),
             b"getchallenge" => {
                 self.svc_get_challenge(from);
                 Ok(())
@@ -373,15 +373,13 @@ impl World {
     }
 
     /// `SVC_DirectConnect` (QW-21.6, QW-9.5, QW-8.1): a client at `from` connects with the
-    /// protocol, qport, challenge and userinfo it gives, to the first free slot, or the host's
-    /// own client to the one it `wants`, which it returns; `None`, with the refusal printed
-    /// and sent back, when it cannot.
+    /// protocol, qport, challenge and userinfo it gives, to the first free slot, which it
+    /// returns; `None`, with the refusal printed and sent back, when it cannot.
     fn direct_connect(
         &mut self,
         progs: &Progs<'_>,
         from: NetAdr,
         words: &Words,
-        wants: Option<ClientId>,
     ) -> Result<Option<ClientId>, WorldError> {
         let arg = |n: usize| words.argv.get(n).map_or(&b""[..], Vec::as_slice);
         let version = atoi(arg(1));
@@ -400,8 +398,7 @@ impl World {
             self.print_back(from, refusal.text());
             return Ok(None);
         }
-        let connected =
-            self.connect_quakeworld(progs, (from, qport), arg(CONNECT_USERINFO_ARG), wants)?;
+        let connected = self.connect_quakeworld(progs, (from, qport), arg(CONNECT_USERINFO_ARG))?;
         if let Some(id) = connected {
             let name = self
                 .builtins
@@ -491,7 +488,7 @@ impl World {
         packet.extend_from_slice(userinfo);
         packet.extend_from_slice(b"\"\n");
         let words = tokenize(read_string_line(&packet));
-        let connected = self.direct_connect(progs, from, &words, Some(at))?;
+        let connected = self.direct_connect(progs, from, &words)?;
         self.modelled_read(from, at);
         if let Some(id) = connected {
             // `CL_ConnectionlessPacket`'s `S2C_CONNECTION`: `"new"` on the new link.

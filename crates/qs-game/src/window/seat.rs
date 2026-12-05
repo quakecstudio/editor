@@ -6,7 +6,7 @@
 //! first player's; a key here runs its binding as this player's console line (NET-7.12).
 
 use eframe::egui;
-use qs_client::{Console, Event, KeyDest, Models, Random, Scores};
+use qs_client::{Client, Console, Event, KeyDest, Models, Random, Scores};
 use qs_render::{GameCallback, MapMesh, Play};
 use qs_sim::ClientCommand;
 use qs_sim::input::{Input, MoveSettings};
@@ -87,6 +87,11 @@ impl SeatView {
     /// holds are kept as the first player's are.
     pub(super) fn rejoined(&mut self, seat: Seat) {
         self.seat = seat;
+    }
+
+    /// The player's seat on a level that kept its client (QW-22.4), as [`Seat::keep`].
+    pub(super) fn kept(&mut self, first: &Client) {
+        self.seat.keep(first);
     }
 
     /// Its seat.

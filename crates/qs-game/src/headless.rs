@@ -30,7 +30,7 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
-use crate::load::{Acted, Describer, Loaded, Rand, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, map_mesh};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::{Drawer, Frame};
@@ -63,7 +63,7 @@ impl Args {
             }
         };
         let mut world = Headless::new(loaded, offscreen.as_ref());
-        world.seat_players();
+        world.seat_players(Vec::new(), ClientLink::Connected);
         let frame = Duration::from_secs_f64(FRAME);
         let started = Instant::now();
         let mut next = started;
@@ -94,10 +94,11 @@ impl Args {
                 let demos = (&mut world.demos, &mut world.client);
                 match self.act(&mut world.game, action, demos) {
                     Acted::Load(loaded) => {
+                        let link = loaded.client_link;
                         let next = Headless::new(*loaded, offscreen.as_ref());
                         let old = core::mem::replace(&mut world, next);
                         world.game.carry_from(old.game);
-                        world.seat_players();
+                        world.seat_players(old.seats, link);
                         // A button held stays held into the next level, as the window's,
                         // and so does a demo being recorded or played.
                         world.input = old.input;
@@ -463,6 +464,7 @@ impl Headless {
             bsp,
             audio,
             printed,
+            client_link: _,
             demos,
         } = loaded;
         let look = mesh.look;
@@ -494,14 +496,27 @@ impl Headless {
     }
 
     /// A seat for each local player after the first the game has (NET-7.13), each a new client
-    /// for the level's signon.
-    fn seat_players(&mut self) {
-        self.seats = self
-            .game
-            .local_players()
-            .iter()
-            .map(|&player| Seat::new(player, &self.client))
-            .collect();
+    /// for the level's signon; or on a level that kept the clients, its seat of `last`, the
+    /// last level's seats (QW-22.4).
+    fn seat_players(&mut self, mut last: Vec<Seat>, link: ClientLink) {
+        let mut seats = Vec::new();
+        for &player in self.game.local_players() {
+            let kept = match link {
+                ClientLink::Connected => None,
+                ClientLink::Kept => last
+                    .iter()
+                    .position(|seat| seat.player() == player)
+                    .map(|at| last.swap_remove(at)),
+            };
+            seats.push(match kept {
+                Some(mut seat) => {
+                    seat.keep(&self.client);
+                    seat
+                }
+                None => Seat::new(player, &self.client),
+            });
+        }
+        self.seats = seats;
     }
 
     /// The player for a frame of `seconds` (INPUT-2), as the window steers it with no key

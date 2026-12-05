@@ -10,7 +10,7 @@
 use qc_builtins::math::q_atof;
 use qc_progs::Game as GameKind;
 use qc_progs::Progs;
-use qs_client::{Client, Event, Models, ParseError, QuakeWorldSettings, Random};
+use qs_client::{Client, Event, Models, ParseError, QuakeWorld, QuakeWorldSettings, Random};
 use qs_sim::{ClientId, UserCmd, World, WorldError};
 
 use crate::settings::HostSettings;
@@ -185,6 +185,14 @@ impl Seat {
         Self {
             player,
             client: first.for_same_server(),
+        }
+    }
+
+    /// The seat on a level that kept its client (QW-22.4): the same client, which signs on
+    /// again, sending the new map's `checksum2`, which `first`, the level's first client, has.
+    pub(crate) fn keep(&mut self, first: &Client) {
+        if let Some(check) = first.quake_world_state().map(QuakeWorld::map_check) {
+            self.client.set_map_check(check);
         }
     }
 

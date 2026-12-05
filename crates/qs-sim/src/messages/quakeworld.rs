@@ -925,6 +925,19 @@ impl SimCall<'_, '_, '_> {
         Ok(())
     }
 
+    /// `SV_BroadcastCommand` (QW-22.2): `svc_stufftext` and `text` in `sv.reliable_datagram`,
+    /// which every client connected or spawned is sent.
+    ///
+    /// # Errors
+    ///
+    /// `SZ_GetSpace`'s fatal error, for a reliable datagram that cannot take it.
+    pub(crate) fn broadcast_command(&mut self, text: &[u8]) -> Result<(), RunError> {
+        self.write_quake_world(
+            MessageDest::All,
+            Msg::of(SVC_STUFFTEXT).string(text).bytes(),
+        )
+    }
+
     /// `SV_SendServerInfoChange (key, value)`'s bytes (QW-9.9) when the mock's `Cvar_Set`
     /// counted them, its reliable datagram no longer `before`: `svc_serverinfo`, the key and
     /// the value in `sv.reliable_datagram`.
