@@ -41,7 +41,7 @@ use crate::keys::{
     MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
     runs_binding, wheel_key,
 };
-use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, WorldMesh};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
@@ -796,7 +796,11 @@ impl Viewer {
             self.game.world(),
             (&palette, self.mesh.look),
         );
-        let (mesh, instances) = match mesh {
+        let WorldMesh {
+            mesh,
+            instances,
+            printed,
+        } = match mesh {
             Ok(mesh) => mesh,
             Err(why) => {
                 let _refused = self.game.finish_swap(swap, Err(why));
@@ -806,6 +810,9 @@ impl Viewer {
         let Some(bsp) = self.game.finish_swap(swap, Ok(())) else {
             return;
         };
+        if let Some(line) = printed {
+            self.game.console_print(line);
+        }
         self.play.set_instances(instances);
         self.triangles = mesh
             .indices

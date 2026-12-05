@@ -30,7 +30,7 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
-use crate::load::{Acted, ClientLink, Describer, Loaded, Rand};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, WorldMesh};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::{Drawer, Frame};
@@ -657,7 +657,11 @@ impl Headless {
             self.game.world(),
             (&palette, self.mesh.look),
         );
-        let (mesh, instances) = match mesh {
+        let WorldMesh {
+            mesh,
+            instances,
+            printed,
+        } = match mesh {
             Ok(mesh) => mesh,
             Err(why) => {
                 let _refused = self.game.finish_swap(swap, Err(why));
@@ -667,6 +671,9 @@ impl Headless {
         let Some(bsp) = self.game.finish_swap(swap, Ok(())) else {
             return;
         };
+        if let Some(line) = printed {
+            self.game.console_print(line);
+        }
         self.play.set_instances(instances);
         let surfaces = self.mesh.surfaces;
         self.mesh = mesh;

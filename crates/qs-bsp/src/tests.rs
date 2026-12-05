@@ -1622,16 +1622,14 @@ const SECOND: PathId = PathId::FIRST.next();
 const THIRD: PathId = SECOND.next();
 
 /// What `mod_load_lighting` prints for a vector with the `.lit` from path id `path_id`, for a
-/// map in path id 2: the `Con_Printf` line, else the `Con_DPrintf` line, with the light.
+/// map in path id 2: the line it prints, whichever console print it goes through, with the light.
 fn lit_result(file: &[u8], path_id: PathId) -> (Option<String>, Vec<u8>) {
     let found = FoundLit {
         bytes: file,
         path_id,
     };
     let choice = mod_load_lighting(BspLoader::FitzQuake, SECOND, 4, Some(found));
-    let printed = choice
-        .message("maps/a.lit")
-        .or_else(|| choice.developer_message("maps/a.lit"));
+    let printed = choice.printed("maps/a.lit").map(|(_, line)| line);
     (printed, lit_light(&choice))
 }
 
@@ -1650,10 +1648,14 @@ fn lit_vectors() {
     );
     assert_eq!(
         lit_result(&used, SECOND),
-        (None, samples.clone()),
+        (Some("maps/a.lit loaded".to_owned()), samples.clone()),
         "lit-used"
     );
-    assert_eq!(lit_result(&used, THIRD), (None, samples), "lit-higher");
+    assert_eq!(
+        lit_result(&used, THIRD),
+        (Some("maps/a.lit loaded".to_owned()), samples),
+        "lit-higher"
+    );
     let outdated = |size: usize| {
         Some(format!(
             "Outdated .lit file (maps/a.lit should be 20 bytes, not {size})"
@@ -1696,8 +1698,9 @@ fn lit_vectors() {
     );
 }
 
-// spec BSP-18.7: only a lower-priority .lit goes through `Con_DPrintf`; the others through
-// `Con_Printf`, and a used or missing one prints nothing.
+// spec BSP-18.7: an ignored .lit's line goes through `Con_Printf`, a lower-priority one's
+// through `Con_DPrintf`, and a missing or unread one prints nothing
+// spec BSP-18.9: a used .lit prints `<name> loaded` through `Con_DPrintf2`
 #[test]
 fn lit_messages_by_console() {
     let used = lit_vector(BSP_LIT_MAGIC, 1, 0);
@@ -1711,22 +1714,42 @@ fn lit_messages_by_console() {
         }),
     );
     assert_eq!(lower, LitChoice::LowerPriority);
-    assert_eq!(lower.message("m"), None);
-    let outdated = LitChoice::Ignored(LitError::Corrupt);
-    assert_eq!(outdated.developer_message("m"), None);
-    for quiet in [
-        LitChoice::Missing,
-        LitChoice::NotRead,
-        LitChoice::Used(Lit { rgb: &[] }),
-    ] {
-        assert_eq!(
-            (quiet.message("m"), quiet.developer_message("m")),
-            (None, None)
-        );
+    assert_eq!(
+        lower.printed("m").map(|(print, _)| print),
+        Some(ConsolePrint::Developer)
+    );
+    let corrupt = LitChoice::Ignored(LitError::Corrupt);
+    assert_eq!(
+        corrupt.printed("m").map(|(print, _)| print),
+        Some(ConsolePrint::Always)
+    );
+    let loaded = LitChoice::Used(Lit { rgb: &[] });
+    assert_eq!(
+        loaded.printed("m"),
+        Some((ConsolePrint::Verbose, "m loaded".to_owned()))
+    );
+    for quiet in [LitChoice::Missing, LitChoice::NotRead] {
+        assert_eq!(quiet.printed("m"), None);
     }
     assert_eq!(
         mod_load_lighting(BspLoader::FitzQuake, SECOND, 4, None),
         LitChoice::Missing
+    );
+}
+
+// spec BSP-18.9: `Con_Printf` always prints, `Con_DPrintf` with `developer` not 0 and
+// `Con_DPrintf2` with `developer` 2 or more
+#[test]
+fn lit_prints_by_developer() {
+    let shown = |print: ConsolePrint| [-1.0, 0.0, 1.0, 1.5, 2.0, 3.0].map(|d| print.shown(d));
+    assert_eq!(shown(ConsolePrint::Always), [true; 6]);
+    assert_eq!(
+        shown(ConsolePrint::Developer),
+        [true, false, true, true, true, true]
+    );
+    assert_eq!(
+        shown(ConsolePrint::Verbose),
+        [false, false, false, false, true, true]
     );
 }
 
@@ -1746,7 +1769,7 @@ fn lit_not_read_by_id_loaders() {
             lit_light(&choice),
             BspVersion::Bsp29.lightdata(&LIT_VECTOR_LIGHTING)
         );
-        assert_eq!(choice.message("m"), None);
+        assert_eq!(choice.printed("m"), None);
     }
 }
 

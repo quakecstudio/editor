@@ -9,7 +9,9 @@ use std::rc::Rc;
 use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::wads::{wad_files, wad_key};
-use qs_bsp::{Bsp, BspLoader, FoundLit, LitChoice, PathId, ent_file_names, mod_load_lighting};
+use qs_bsp::{
+    Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, ent_file_names, mod_load_lighting,
+};
 use qs_bytes::crc::crc_block;
 use qs_client::{
     Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
@@ -219,26 +221,39 @@ impl Describer {
     /// The `.ent` file's text QuakeSpasm's `Mod_LoadEntities` takes for the BSP `bsp_name`
     /// whose entity lump is `lump`: the first of `<map>@<crc>.ent` and `<map>.ent` found, and
     /// none when that one is from a game directory of lower priority than the BSP's, for the
-    /// second is then not tried (BSP-19.1, BSP-19.2).
-    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> Option<Vec<u8>> {
-        let (name, text) = ent_file_names(bsp_name, lump)
-            .into_iter()
-            .find_map(|name| self.read(&name).map(|text| (name, text)))?;
-        let found = self.path_id(&name)?;
-        if self
-            .path_id(bsp_name)
-            .is_none_or(|map| map.admits_companion_from(found))
-        {
-            Some(text)
-        } else {
-            tracing::debug!("ignored {name} from a gamedir with lower priority");
-            None
+    /// second is then not tried (BSP-19.1, BSP-19.2); with the lines it prints on the way
+    /// (BSP-19.4).
+    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> EntFile {
+        let mut printed = Vec::new();
+        let mut found = None;
+        for name in ent_file_names(bsp_name, lump) {
+            printed.push((ConsolePrint::Verbose, format!("trying to load {name}")));
+            if let Some(text) = self.read(&name) {
+                found = Some((name, text));
+                break;
+            }
         }
+        let text = found.and_then(|(name, text)| {
+            let found = self.path_id(&name)?;
+            if self
+                .path_id(bsp_name)
+                .is_none_or(|map| map.admits_companion_from(found))
+            {
+                let line = format!("Loaded external entity file {name}");
+                printed.push((ConsolePrint::Developer, line));
+                Some(text)
+            } else {
+                let line = format!("ignored {name} from a gamedir with lower priority");
+                printed.push((ConsolePrint::Developer, line));
+                None
+            }
+        });
+        EntFile { text, printed }
     }
 
     /// The choice QuakeSpasm's `Mod_LoadLighting` makes of the `.lit` file `lit_name` for the
     /// BSP `bsp_name` whose lighting lump is `lighting_len` bytes, with the file's `bytes`
-    /// (BSP-18): its messages are logged, the developer's as debug.
+    /// (BSP-18).
     fn lit_choice<'a>(
         &self,
         (bsp_name, lit_name): (&str, &str),
@@ -249,14 +264,7 @@ impl Describer {
             .zip(self.path_id(lit_name))
             .map(|(bytes, path_id)| FoundLit { bytes, path_id });
         let map = self.path_id(bsp_name).unwrap_or(PathId::FIRST);
-        let choice = mod_load_lighting(BspLoader::default(), map, lighting_len, found);
-        if let Some(line) = choice.message(lit_name) {
-            tracing::warn!("{line}");
-        }
-        if let Some(line) = choice.developer_message(lit_name) {
-            tracing::debug!("{line}");
-        }
-        choice
+        mod_load_lighting(BspLoader::default(), map, lighting_len, found)
     }
 
     /// Reads into `play` every model `client` precached, by index, from the search path, and
@@ -306,7 +314,7 @@ impl Describer {
         (map, bytes): (&str, &[u8]),
         world: &World,
         (palette, look): (&Palette, Look),
-    ) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
+    ) -> Result<WorldMesh, Error> {
         let name = format!("maps/{map}.bsp");
         // WAD3-4.1: from the entity text `Mod_LoadEntities` kept, the `.ent` file's when it was
         // used.
@@ -346,14 +354,10 @@ impl Describer {
         }
         let lit_name = format!("maps/{map}.lit");
         let lit_bytes = self.read(&lit_name);
-        let lit =
-            match self.lit_choice((&name, &lit_name), bsp.lighting.len(), lit_bytes.as_deref()) {
-                LitChoice::Used(lit) => Some(lit),
-                LitChoice::NotRead
-                | LitChoice::Missing
-                | LitChoice::LowerPriority
-                | LitChoice::Ignored(_) => None,
-            };
+        let choice = self.lit_choice((&name, &lit_name), bsp.lighting.len(), lit_bytes.as_deref());
+        // BSP-18.9: the line `Mod_LoadLighting` prints, for the game's console.
+        let printed = choice.printed(&lit_name);
+        let lit = choice.lit().copied();
         let mut builder = MeshBuilder::new(palette, look);
         // REND-13.28: each brush model's textures may be replaced by images named for it.
         let files = |model| Some(TextureFiles::new(model, &*self.read));
@@ -385,8 +389,31 @@ impl Describer {
                 next = next.saturating_add(1);
             }
         }
-        Ok((builder.finish(), instances))
+        Ok(WorldMesh {
+            mesh: builder.finish(),
+            instances,
+            printed,
+        })
     }
+}
+
+/// The `.ent` file `Mod_LoadEntities` takes, with the lines it prints (BSP-19.4).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EntFile {
+    /// The file's text, `None` for the entity lump.
+    pub(crate) text: Option<Vec<u8>>,
+    /// Each line with the console print it goes through, in order.
+    pub(crate) printed: Vec<(ConsolePrint, String)>,
+}
+
+/// The map's mesh, as [`Describer::map_mesh`] makes it.
+pub(crate) struct WorldMesh {
+    /// The world's and the other brush models' surfaces.
+    pub(crate) mesh: MapMesh,
+    /// Each entity drawn by another BSP's model, with its instance in the mesh.
+    pub(crate) instances: Vec<(qs_client::EntitySlot, usize)>,
+    /// The line the map's `.lit` printed, with its console print (BSP-18.9).
+    pub(crate) printed: Option<(ConsolePrint, String)>,
 }
 
 impl Models for Describer {
@@ -884,10 +911,12 @@ impl Args {
         };
         // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, and
         // QuakeWorld's from the lump.
-        let external_entities = match self.definition {
-            GameDefinition::Quake => describer.external_entities(&name, bsp.entity_lump),
+        let ent_file = match self.definition {
+            GameDefinition::Quake => Some(describer.external_entities(&name, bsp.entity_lump)),
             GameDefinition::QuakeWorld => None,
         };
+        let (external_entities, ent_printed) =
+            ent_file.map_or_default(|file| (file.text, file.printed));
         let options = LoadOptions {
             external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
@@ -989,6 +1018,16 @@ impl Args {
         }
         // INPUT-3.7: what the startup configuration printed, shown as the map starts.
         game.report_console();
+        // BSP-19.4: what `Mod_LoadEntities` printed, only while it looked for a `.ent`.
+        if game
+            .world()
+            .setting("external_ents")
+            .is_some_and(|on| on != 0.0)
+        {
+            for line in ent_printed {
+                game.console_print(line);
+            }
+        }
         game.set_lines(lines);
         game.set_files(files()?);
         match held {
@@ -1104,8 +1143,14 @@ impl Args {
         play.look = look;
         describer.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*reader()?);
-        let (mesh, instances) =
-            describer.map_mesh((&map, &bytes), game.world(), (&palette, look))?;
+        let WorldMesh {
+            mesh,
+            instances,
+            printed: lit_printed,
+        } = describer.map_mesh((&map, &bytes), game.world(), (&palette, look))?;
+        if let Some(line) = lit_printed {
+            game.console_print(line);
+        }
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
             let mut camera = Camera::new([x, y, z], Degrees::new(yaw));

@@ -31,7 +31,7 @@
 use std::env;
 
 use qs_bsp::lit::companion_name;
-use qs_bsp::{Bsp, BspLoader, FoundLit, LitChoice, PathId, mod_load_lighting};
+use qs_bsp::{Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, mod_load_lighting};
 use qs_map::MapFile;
 use qs_mdl::md5::md5_anim_path;
 use qs_mdl::{Md5Anim, Md5Mesh, Mdl, Sprite};
@@ -109,7 +109,7 @@ fn decode_bsp(
         }
         LitChoice::Ignored(_) | LitChoice::NotRead | LitChoice::Missing => {}
     }
-    if let Some(message) = choice.message(&lit_name) {
+    if let Some((ConsolePrint::Always, message)) = choice.printed(&lit_name) {
         println!("warning: {}: {message}", name.escape_ascii());
     }
     Ok(())

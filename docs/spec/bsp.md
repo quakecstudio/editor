@@ -1177,6 +1177,12 @@ byte of the lighting lump. The format comes from LordHavoc's engines (QS's comme
   `loadmodel->lightdata = data + 8;`. `crates/qs-bsp`'s `mod_load_lighting` makes this
   choice for a map: the `.lit` used, or why it is ignored with QS's message, and never an
   error. For `BspLoader::WinQuake` and `BspLoader::GlQuake` it reads no `.lit` (BSP-18.6).
+- **BSP-18.9** A `.lit` QS uses prints `<name> loaded` with `Con_DPrintf2`, which prints only
+  when `developer` is 2 or more (`Con_DPrintf2("%s loaded\n", litfilename);`, and in
+  `Quake/console.c` `if (developer.value >= 2)`). The game prints each line of BSP-18.7 and this
+  one on its console through the print it names: `Con_Printf` always, `Con_DPrintf` when
+  `developer` is not 0 and `Con_DPrintf2` when it is 2 or more, with the `developer` the game
+  has as the map's light is read.
 
 ### Constants
 
@@ -1198,7 +1204,8 @@ evidence, SHA-256 `139d85c096ebec6b62425584be570daa5830323ff6eac6cd7ed94400bec3d
 built with the system C compiler (Apple clang, arm64) with stubs for the engine around it:
 `COM_LoadHunkFile` returning the vector's `.lit` and its path id, the hunk as `malloc`,
 `Con_Printf` printing, `Con_DPrintf` printing with `developer` set, and `loadmodel` a
-`qmodel_t` of BSP29 named `maps/a.bsp`. It printed each message and the light it kept;
+`qmodel_t` of BSP29 named `maps/a.bsp`; `Con_DPrintf2` was not stubbed, so the line BSP-18.9
+adds for a used `.lit` is not in the table. It printed each message and the light it kept;
 `mod_load_lighting` with `BspLoader::FitzQuake` gave the same for every vector.
 
 | Name | `.lit` | Priority | QS prints | Light |
@@ -1232,6 +1239,12 @@ engine reads only the lump.
 - **BSP-19.2** QS ignores a `.ent` file found in a game directory of lower priority than the
   BSP's (`ignored <name> from a gamedir with lower priority`), as it does a `.lit`
   (BSP-18.4).
+- **BSP-19.4** While it looks for a `.ent` (BSP-19.1), QS prints each name it tries with
+  `Con_DPrintf2` (`Con_DPrintf2("trying to load %s\n", entfilename);`), then for the file it
+  finds `Con_DPrintf("ignored %s from a gamedir with lower priority\n", entfilename);` or
+  `Con_DPrintf("Loaded external entity file %s\n", entfilename);`. The game prints them on its
+  console as BSP-18.9 does, after the startup configuration's output, and none while
+  `external_ents` is 0.
 - **BSP-19.3** This project writes edited entities in either place. A BSP is rewritten with
   the new text and a NUL as its entity lump and every other lump's bytes unchanged, the
   lumps in the order of their offsets in the original file, each at an offset that is a

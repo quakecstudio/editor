@@ -45,8 +45,8 @@ use qs_bytes::read_array;
 pub use bspx::Bspx;
 pub use ent::{BSP_ENT_EXTENSION, ent_file_names};
 pub use lit::{
-    BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, FoundLit, Lit, LitChoice, LitError,
-    PathId, mod_load_lighting,
+    BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, FoundLit, Lit, LitChoice,
+    LitError, PathId, mod_load_lighting,
 };
 
 /// The version of a BSP29 file, id's `BSPVERSION` (BSP-1.2).

@@ -14,7 +14,7 @@ use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
 
 use std::rc::Rc;
 
-use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, LitChoice, PathId, ent_file_names};
+use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, LitChoice, PathId, ent_file_names};
 
 use super::{Describer, is_external_brush_model};
 use crate::args::{Args, engine_style};
@@ -380,18 +380,21 @@ fn an_ent_file_is_taken_by_name_and_game_directory() {
         ent(&plain, b"plain", MOD),
     ]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).as_deref(),
+        files
+            .external_entities("maps/e1m1.bsp", lump)
+            .text
+            .as_deref(),
         Some(&b"crc"[..])
     );
     let files = two_directories(vec![bsp.clone(), ent(&plain, b"plain", ID1)]);
-    assert_eq!(files.external_entities("maps/e1m1.bsp", lump), None);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
     let files = two_directories(vec![
         bsp.clone(),
         ent(&crc, b"crc", ID1),
         ent(&plain, b"plain", MOD),
     ]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump),
+        files.external_entities("maps/e1m1.bsp", lump).text,
         None,
         "the plain file is not tried"
     );
@@ -400,12 +403,53 @@ fn an_ent_file_is_taken_by_name_and_game_directory() {
         ent(&plain, b"plain", MOD),
     ]);
     assert_eq!(
-        files.external_entities("maps/e1m1.bsp", lump).as_deref(),
+        files
+            .external_entities("maps/e1m1.bsp", lump)
+            .text
+            .as_deref(),
         Some(&b"plain"[..]),
         "a mod's file over the base game's map"
     );
     let files = two_directories(vec![bsp]);
-    assert_eq!(files.external_entities("maps/e1m1.bsp", lump), None);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump).text, None);
+}
+
+// spec BSP-19.4: `Mod_LoadEntities` prints each name it tries through `Con_DPrintf2`, then
+// the file it loads or ignores through `Con_DPrintf`
+#[test]
+fn an_ent_file_prints_what_it_tries() {
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/e1m1.bsp", lump);
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let tried = |name: &str| (ConsolePrint::Verbose, format!("trying to load {name}"));
+    let files = two_directories(vec![bsp.clone()]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [tried(&crc), tried(&plain)]
+    );
+    let files = two_directories(vec![bsp.clone(), (plain.clone(), b"plain".to_vec(), MOD)]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [
+            tried(&crc),
+            tried(&plain),
+            (
+                ConsolePrint::Developer,
+                format!("Loaded external entity file {plain}")
+            )
+        ]
+    );
+    let files = two_directories(vec![bsp, (crc.clone(), b"crc".to_vec(), ID1)]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).printed,
+        [
+            tried(&crc),
+            (
+                ConsolePrint::Developer,
+                format!("ignored {crc} from a gamedir with lower priority")
+            )
+        ]
+    );
 }
 
 // spec WAD3-4.1: the world's WADs are read only while `external_textures` is set, from its

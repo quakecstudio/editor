@@ -8,6 +8,7 @@ use qc_edict::EdictNumber;
 use qc_progs::{Game as GameKind, Progs, ReadOptions};
 use qc_vm::StackEntry;
 use qs_bridge::{Answer, Applied, Capabilities, ErrorCode, Host, HostInfo, Id, RpcError};
+use qs_bsp::ConsolePrint;
 use qs_render::{Camera, Degrees, Look, SurfaceEffect, SurfaceSettings, Surfaces, TEXTURE_MODE};
 use qs_sim::debug::BreakpointEdit;
 use qs_sim::{
@@ -604,6 +605,14 @@ impl Game {
             "console/line",
             json!({ "text": text.trim_end_matches('\n'), "level": "print", "time": time }),
         ));
+    }
+
+    /// A line QuakeSpasm prints with `Con_Printf`, `Con_DPrintf` or `Con_DPrintf2`, on the
+    /// console when the `developer` setting lets it through (BSP-18.9).
+    pub(crate) fn console_print(&mut self, (print, text): (ConsolePrint, String)) {
+        if print.shown(self.world.setting("developer").unwrap_or(0.0)) {
+            self.console_line(&text);
+        }
     }
 
     /// Whether the client asked the host to stop.
