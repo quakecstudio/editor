@@ -653,7 +653,7 @@ impl Headless {
     fn draw_swap(&mut self, drawer: Option<&Drawer>, swap: PendingSwap) {
         let palette = self.play.palette().clone();
         let mesh = self.describer.map_mesh(
-            (&self.map, swap.bsp().bsp()),
+            (&self.map, swap.bsp().bytes()),
             self.game.world(),
             (&palette, self.mesh.look),
         );

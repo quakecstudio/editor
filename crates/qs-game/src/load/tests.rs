@@ -408,6 +408,25 @@ fn an_ent_file_is_taken_by_name_and_game_directory() {
     assert_eq!(files.external_entities("maps/e1m1.bsp", lump), None);
 }
 
+// spec WAD3-4.1: the world's WADs are read only while `external_textures` is set, from its
+// `wad` key
+// spec WAD3-4.2: each name's file is read, else the same under `gfx/`, in the key's order
+#[test]
+fn the_world_reads_the_wads_its_key_names() {
+    let file = |name: &str, bytes: &[u8]| (name.to_owned(), bytes.to_vec(), MOD);
+    let files = two_directories(vec![
+        file("gfx/aa.wad", b"gfx a"),
+        file("bb.wad", b"b"),
+        file("gfx/bb.wad", b"gfx b"),
+    ]);
+    let world = b"{\n\"_wad\" \"c:/quake/aa.wad;sub\\bb;missing\"\n}\n";
+    let read = files.world_wads(world, Some(1.0));
+    assert_eq!(read, [b"gfx a".to_vec(), b"b".to_vec()]);
+    assert!(files.world_wads(world, Some(0.0)).is_empty());
+    assert!(files.world_wads(world, None).is_empty());
+    assert!(files.world_wads(b"{\n}\n", Some(1.0)).is_empty());
+}
+
 // spec BSP-18.4: a `.lit` from a game directory of lower priority than the BSP's is ignored
 #[test]
 fn a_lit_file_from_a_lower_game_directory_is_ignored() {

@@ -681,7 +681,7 @@ fn the_archived_settings_are_written() {
     assert!(text.contains("\nvolume \"0.5\"\n"), "{text}");
     assert!(!text.contains("cl_upspeed"), "not archived");
     assert!(text.contains("\ncrosshair \"0\"\n"), "{text}");
-    assert_eq!(text.lines().count(), 35);
+    assert_eq!(text.lines().count(), 36);
 }
 
 // spec CON-7.6: the later engines' settings exist with their defaults, Ironwail's two
@@ -736,7 +736,7 @@ fn quakespasms_screen_settings_are_registered() {
              scr_conalpha \"0.5\"\nfov_adapt \"1\"\ncl_gun_fovscale \"1\"\nhost_maxfps \"72\"\ncontrast \"1\"\n\
              gl_fullbrights \"1\"\ngl_overbright \"1\"\ngl_overbright_models \"1\"\n\
              gl_texturemode \"GL_LINEAR_MIPMAP_LINEAR\"\ngl_texture_anisotropy \"1\"\n\
-             external_ents \"1\"\n"
+             external_ents \"1\"\nexternal_textures \"1\"\n"
         ),
         "{text}"
     );

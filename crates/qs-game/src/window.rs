@@ -792,7 +792,7 @@ impl Viewer {
     fn draw_swap(&mut self, swap: PendingSwap) {
         let palette = self.play.palette().clone();
         let mesh = self.describer.map_mesh(
-            (&self.map, swap.bsp().bsp()),
+            (&self.map, swap.bsp().bytes()),
             self.game.world(),
             (&palette, self.mesh.look),
         );

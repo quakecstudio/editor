@@ -114,7 +114,7 @@ pub(crate) const QUAKEWORLD_VERSION: &str = "2.40";
 /// [`QUAKE_VIEW_SETTINGS`]) and `snd_dma.c` (the volumes), each also QuakeWorld's
 /// (`QW/client/`) with the same default. One table, as id's one executable has one, so the
 /// console and the progs' `cvar` reach them.
-pub(crate) const CLIENT_SETTINGS: [(&str, &str); 75] = [
+pub(crate) const CLIENT_SETTINGS: [(&str, &str); 76] = [
     ("cl_upspeed", "200"),
     ("cl_forwardspeed", "200"),
     ("cl_backspeed", "200"),
@@ -205,6 +205,8 @@ pub(crate) const CLIENT_SETTINGS: [(&str, &str); 75] = [
     ("gl_nocolors", "0"),
     // BSP-19.1: QuakeSpasm's `external_ents` (`Quake/gl_model.c`).
     ("external_ents", "1"),
+    // WAD3-4.1: QuakeSpasm's `external_textures` (`Quake/gl_model.c`).
+    ("external_textures", "1"),
 ];
 
 /// `WinQuake/view.c`'s settings QuakeWorld's has not (VIEW-6.2): `lcd_yaw` and the eye's
@@ -261,7 +263,7 @@ pub(crate) const QUAKEWORLD_CLIENT_SETTINGS: [(&str, &str); 23] = [
 /// The settings above that id declares archived (`cvar_t`'s third field `true`), which
 /// `Cvar_WriteVariables` writes to the configuration (INPUT-4.1): `WinQuake/cl_main.c`,
 /// `cl_input.c`, `view.c`, `gl_screen.c` and `snd_dma.c`.
-pub(crate) const ARCHIVED: [&str; 36] = [
+pub(crate) const ARCHIVED: [&str; 37] = [
     "_cl_name",
     "_cl_color",
     "lookspring",
@@ -305,6 +307,8 @@ pub(crate) const ARCHIVED: [&str; 36] = [
     "gl_texture_anisotropy",
     // BSP-19.1: "`{"external_ents", "1", CVAR_ARCHIVE}`".
     "external_ents",
+    // WAD3-4.1: "`{"external_textures", "1", CVAR_ARCHIVE}`".
+    "external_textures",
 ];
 
 /// The settings QuakeWorld's client archives besides [`ARCHIVED`]: `QW/client/view.c`'s

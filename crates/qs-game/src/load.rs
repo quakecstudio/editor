@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
+use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{Bsp, BspLoader, FoundLit, LitChoice, PathId, ent_file_names, mod_load_lighting};
 use qs_bytes::crc::crc_block;
 use qs_client::{
@@ -26,6 +27,7 @@ use qs_sim::spawn::LoadError;
 use qs_sim::{ClientId, HostState, LoadOptions, Room, SaveGame, SpawnParms, World, WorldError};
 use qs_vfs::zip::Zip;
 use qs_vfs::{Element, FS_GAMENAME, LoadedFile, QW_GAMENAME, StdFs, Vfs};
+use qs_wad::MapWad;
 
 use crate::AXES;
 use crate::Error;
@@ -186,6 +188,27 @@ impl Describer {
         (self.read)(name)
     }
 
+    /// The bytes of each WAD `Mod_LoadWadFiles` opens for the world whose entity text is
+    /// `entities`, while `external_textures` is set (WAD3-4.1): the files `W_LoadWadList` opens
+    /// for its `wad` key (WAD3-4.2), in the key's order, each name's file, else the same under
+    /// `gfx/`; a name with neither is left out.
+    fn world_wads(&self, entities: &[u8], external_textures: Option<f32>) -> Vec<Vec<u8>> {
+        if external_textures.is_none_or(|value| value == 0.0) {
+            return Vec::new();
+        }
+        let Some(value) = wad_key(entities) else {
+            return Vec::new();
+        };
+        wad_files(&value)
+            .iter()
+            .filter_map(|names| {
+                names
+                    .iter()
+                    .find_map(|name| self.read(&String::from_utf8_lossy(name)))
+            })
+            .collect()
+    }
+
     /// The path id of the game directory whose search-path element the file `name` is found
     /// in, `None` when it is not on the search path (BSP-18.4).
     fn path_id(&self, name: &str) -> Option<PathId> {
@@ -274,15 +297,27 @@ impl Describer {
     /// its mesh model, for [`Play::set_instances`]. A
     /// `.lit` beside the map lights it in colour (REND-6, BSP-18), as QuakeSpasm's
     /// `Mod_LoadLighting` chooses it from the search path: one from a game directory of lower
-    /// priority than the map's, or not usable, is left out. A swap draws its new BSP with it too
-    /// (BRIDGE-4.17).
+    /// priority than the map's, or not usable, is left out. While `external_textures` is set,
+    /// the world's textures with no pixels of their own come from the WADs its `wad` key names
+    /// (WAD3-4). A swap draws its new BSP with it too (BRIDGE-4.17).
     pub(crate) fn map_mesh(
         &self,
-        (map, bsp): (&str, &Bsp<'_>),
+        (map, bytes): (&str, &[u8]),
         world: &World,
         (palette, look): (&Palette, Look),
     ) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
         let name = format!("maps/{map}.bsp");
+        // WAD3-4.1: from the entity text `Mod_LoadEntities` kept, the `.ent` file's when it was
+        // used.
+        let wad_bytes = self.world_wads(world.map_text(), world.setting("external_textures"));
+        // WAD3-4.2: a file that is not a WAD is skipped.
+        let wads: Vec<MapWad<'_>> = wad_bytes
+            .iter()
+            .filter_map(|bytes| MapWad::read(bytes).ok())
+            .collect();
+        let bsp = Bsp::read_with_wads(bytes, BspLoader::default(), &wads)
+            .map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp = &bsp;
         let read = |name: &str| {
             self.read(name)
                 .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
@@ -1059,7 +1094,8 @@ impl Args {
         play.look = look;
         describer.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*reader()?);
-        let (mesh, instances) = describer.map_mesh((&map, &bsp), game.world(), (&palette, look))?;
+        let (mesh, instances) =
+            describer.map_mesh((&map, &bytes), game.world(), (&palette, look))?;
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
             let mut camera = Camera::new([x, y, z], Degrees::new(yaw));

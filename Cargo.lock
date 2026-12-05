@@ -3822,6 +3822,7 @@ dependencies = [
  "qs-sim",
  "qs-sound",
  "qs-vfs",
+ "qs-wad",
  "raw-window-handle",
  "self_cell",
  "serde_json",
