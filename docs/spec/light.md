@@ -294,8 +294,7 @@ lights the map, read by the same reader (LIGHT-2), so what the modder sees is wh
   the `LMSHIFT` lumps and what the options turn on as not ported; the command line is now read
   (LIGHT-9.12), and what is still to port is LIGHT-8.9.
 - **LIGHT-8.9** Not ported yet, each a divergence from ericw-tools and none left out by
-  decision: `-emissivequality` `MEDIUM` and
-  `HIGH`; `-surflight_dump`, `-exportobj` and the debug modes.
+  decision: `-surflight_dump`, `-exportobj` and the debug modes.
 - **LIGHT-8.10** The entity lump, and a surface lights file (LIGHT-16.6), is read token by
   token (`parser_t::parse_token`). Bytes up to 32, and bytes past 127, which a signed `char`
   holds as negative, are white space; a NUL ends the text. `//` or `;` at a token's start
@@ -498,7 +497,7 @@ The world's settings, each with its default; a second name is another key for th
 | `_sunlight2`; `_sunlight2_color`, `_sunlight_color2`; `_sunlight3`; `_sunlight3_color`, `_sunlight_color3`; `_sunlight2_dirt` | 0; white; 0; white; 0 | | LIGHT-15 |
 | `_minlight_mottle`, `_minlightMottle` | 0 | | A number: mottle on when it is not 0 (LIGHT-17) |
 | `_surflightscale`, `_surflightskyscale`, `_surflightskydist` | 1, 1, 0 | | LIGHT-16 |
-| `_surflightsubdivision`, `_choplight` | 16 | 1 to 8192 | `-emissivequality HIGH`'s cut (LIGHT-8.9) |
+| `_surflightsubdivision`, `_choplight` | 16 | 1 to 8192 | `-emissivequality HIGH`'s cut (LIGHT-20.9) |
 | `_surflight_minlight_scale`, `_surflight_atten` | 1, 1 | 0 to 510; from 0 | LIGHT-16 |
 | `_sky_surface`, `_sun_surface` | 0 0 0 | | A colour (LIGHT-9.6) for a sky's surface light (LIGHT-16) |
 | `_surflight_radiosity` | 0 | | LIGHT-16.4 |
@@ -1239,6 +1238,29 @@ The world's settings, each with its default; a second name is another key for th
   and the cosine at the samples, when they share a normal, no more than the light's height
   over their plane leaves, is at most 0.01 on every channel, by a hundredth to spare. No
   sample's light differs for it.
+- **LIGHT-20.9** `-emissivequality` places the points a radiosity surface light (LIGHT-16.4)
+  and a bounce give their light from. At `LOW` it is the one a unit above the middle. At
+  `MEDIUM` a surface light adds each corner of its face, those on a straight edge left out, a
+  unit out along the normal and a unit toward the middle, and a bounce each corner a unit out.
+  At `HIGH` each is the middle of a piece of the face, a unit out: the face is cut by the
+  plane along x, then y, then z at the first multiple of the subdivision past its box's least
+  corner plus 1, where that is under the multiple below its box's most corner less 1, the part
+  in front before the part behind, each part cut again; a corner within 0.1 of a cut goes to
+  both parts, and a corner made on the cut takes its distance exactly on that axis. The
+  subdivision is `_surflightsubdivision` for a surface light, `_bouncelightsubdivision` for a
+  bounce. A surface light's point other than its middle that is in the world's solid is moved
+  half a unit along an axis, back before forward, x first, to the first place out of it, or
+  dropped; a surface light with no point gives none. The brightness of each point is the whole
+  over the points placed, before any is dropped, for a surface light, and over its points for
+  a bounce. Each point's light reaches a sample, or the light grid's point (LIGHT-21.2), as
+  LIGHT-20.4 to LIGHT-20.8 say with the ray from that point; the whole is still culled from
+  the middle (LIGHT-20.5), and what it sees with `rays` is the box of what the middle and
+  each point sees. At `HIGH` the gate a point's light must pass is 0, not 0.01, and no
+  emitter is culled by its sphere. Source: `light/surflight.cc`, `MakeSurfaceLight`;
+  `light/bounce.cc`, `MakeBounceLight`, `MakeBounceLightsThread`; `light/entities.cc`,
+  `FixLightOnFace`; `include/common/polylib.hh`, `dice`, `clip`, `calc_sides`;
+  `light/ltface.cc`, `LightFace_SurfaceLight`, `LightPoint_SurfaceLight`,
+  `SurfaceLight_SphereCull`.
 
 ## LIGHT-21 The light grid
 

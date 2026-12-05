@@ -369,11 +369,17 @@ impl<'a> Map<'a> {
     /// points 2 units from it along an axis, back before forward, that is not; none when
     /// none is (LIGHT-10.7).
     pub(crate) fn out_of_solid(&self, point: Vec3) -> Option<Vec3> {
+        self.out_of_solid_within(point, OUT_OF_SOLID)
+    }
+
+    /// `FixLightOnFace` with `max_dist` `by`: as [`Map::out_of_solid`], `by` units along
+    /// each axis.
+    pub(crate) fn out_of_solid_within(&self, point: Vec3, by: f32) -> Option<Vec3> {
         if !self.in_solid(0, point) {
             return Some(point);
         }
         (0..AXES)
-            .flat_map(|axis| [(axis, -OUT_OF_SOLID), (axis, OUT_OF_SOLID)])
+            .flat_map(|axis| [(axis, -by), (axis, by)])
             .map(|(axis, by)| {
                 let mut moved = point;
                 if let Some(coordinate) = moved.get_mut(axis) {

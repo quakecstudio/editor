@@ -54,6 +54,20 @@ pub enum EmissiveQuality {
     High,
 }
 
+/// `surflight_gate` but at `HIGH`: what a surface light's or a bounce's point gives a
+/// sample at most this on every channel is not traced (LIGHT-20.5).
+const EMITTED_GATE: f32 = 0.01;
+
+impl EmissiveQuality {
+    /// `surflight_gate`: 0 at `HIGH`, else 0.01 (LIGHT-20.9).
+    pub(crate) const fn gate(self) -> f32 {
+        match self {
+            Self::Low | Self::Medium => EMITTED_GATE,
+            Self::High => 0.0,
+        }
+    }
+}
+
 /// `-visapprox`: how a light finds the faces it may reach (LIGHT-9.12).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VisApprox {

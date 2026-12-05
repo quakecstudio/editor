@@ -13,10 +13,11 @@
 
 use super::bounce::{Emission, Emitter, Stage, without_colinear};
 use super::lights::{Lamp, Lights};
-use super::math::{add, cross, length, scale, sub};
-use super::options::VisApprox;
+use super::math::{add, cross, length, normalize, scale, sub};
+use super::options::{EmissiveQuality, VisApprox};
 use super::rays::Rays;
 use super::scene::Map;
+use super::winding::Winding;
 use crate::face::FaceId;
 use crate::{AXES, LightError, Vec3};
 
@@ -29,6 +30,8 @@ const LEAST_AREA: f32 = 1.0;
 const FULL: f32 = 255.0;
 /// Half, of a triangle's cross product.
 const HALF: f32 = 0.5;
+/// `FixLightOnFace`'s `max_dist` for a surface light's points.
+const FIX_ON_FACE: f32 = 0.5;
 /// The texture whose faces give no light, `surf_is_emissive`.
 const TRIGGER: &[u8] = b"trigger";
 
@@ -92,6 +95,42 @@ impl Lights {
             })
             .map(|(lamp, _)| lamp)
             .collect()
+    }
+
+    /// `MakeSurfaceLight`'s points and how many were placed before those in solid were
+    /// dropped: the middle at `LOW`; at `MEDIUM` also each corner a unit out and a unit
+    /// toward the middle; at `HIGH` the middle of each piece of the face diced by
+    /// `_surflightsubdivision`, a unit out. A corner's or a piece's point in the world's solid
+    /// is moved half a unit along an axis out of it, or dropped (LIGHT-20.9).
+    fn points(map: &Map<'_>, corners: &Winding, middle: Vec3, normal: Vec3) -> (Vec<Vec3>, usize) {
+        let quality = map.world.light.emissivequality.get();
+        let mut placed = 0_usize;
+        let mut kept = Vec::new();
+        if quality != EmissiveQuality::High {
+            placed = 1;
+            kept.push(middle);
+        }
+        let mut place = |point: Vec3| {
+            placed = placed.saturating_add(1);
+            if let Some(point) = map.out_of_solid_within(point, FIX_ON_FACE) {
+                kept.push(point);
+            }
+        };
+        match quality {
+            EmissiveQuality::Low => {}
+            EmissiveQuality::Medium => {
+                for &corner in &corners.0 {
+                    let toward = normalize(sub(middle, corner));
+                    place(add(add(corner, normal), toward));
+                }
+            }
+            EmissiveQuality::High => {
+                corners.dice(map.world.surflightsubdivision.get(), &mut |piece| {
+                    place(add(piece.center(), normal));
+                });
+            }
+        }
+        (kept, placed)
     }
 
     /// `MakeRadiositySurfaceLights`: each face's emitter as a radiosity surface light, and
@@ -181,27 +220,39 @@ impl Lights {
                 if slot.is_none() {
                     let offset = map.models.get(model).map_or([0.0; AXES], |m| m.offset);
                     let moved: Vec<Vec3> = points.iter().map(|p| add(*p, offset)).collect();
-                    let corners = without_colinear(&moved);
+                    let corners = Winding(without_colinear(&moved));
                     let normal = map.plane(face).normal;
-                    let mut middle = [0.0; AXES];
-                    for &corner in &corners {
-                        middle = add(middle, corner);
-                    }
-                    let corner_count = u16::try_from(corners.len()).map_or(1.0, f32::from);
-                    let pos = add(scale(middle, 1.0 / corner_count), normal);
+                    let pos = add(corners.center(), normal);
+                    let (placed, shared_by) = Self::points(map, &corners, pos, normal);
+                    // Culled as a light is: by what it sees with `rays`, from its middle and
+                    // each point, by the leaves the world lists its face in with `vis`
+                    // (LIGHT-10.12).
+                    let bounds = (map.approx == VisApprox::Rays).then(|| {
+                        placed.iter().fold(
+                            rays.visible_bounds(map, pos, &mut stack),
+                            |bounds, &point| {
+                                bounds.joined(rays.visible_bounds(map, point, &mut stack))
+                            },
+                        )
+                    });
                     *slot = Some(Emitter {
                         pos,
+                        points: placed,
+                        shared_by,
                         normal,
-                        // Culled as a light is: by what it sees with `rays`, by the leaves the
-                        // world lists its face in with `vis` (LIGHT-10.12).
-                        bounds: (map.approx == VisApprox::Rays)
-                            .then(|| rays.visible_bounds(map, pos, &mut stack)),
+                        bounds,
                         leaves: map
                             .visibility
                             .as_ref()
                             .map_or_else(Vec::new, |seen| seen.leaves_of(face_index).to_vec()),
                         emissions: Vec::new(),
                     });
+                }
+                if slot
+                    .as_ref()
+                    .is_some_and(|emitter| emitter.points.is_empty())
+                {
+                    continue;
                 }
                 let style = match (&flags.surflight_targetname, flags.surflight_style) {
                     (Some(name), _) => self.world.style_for(&mut self.styles, name)?,

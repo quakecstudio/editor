@@ -38,6 +38,7 @@ mod surflight;
 #[cfg(test)]
 mod tests;
 mod vis;
+mod winding;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -256,8 +257,12 @@ impl Light {
                         if map.visibility.is_some() {
                             emitter.leaves.clone_from(&patch.leaves);
                         } else if map.approx == VisApprox::Rays {
+                            // From its middle and each of its points (LIGHT-20.9).
+                            let middle = rays.visible_bounds(&map, emitter.pos, &mut stack);
                             emitter.bounds =
-                                Some(rays.visible_bounds(&map, emitter.pos, &mut stack));
+                                Some(emitter.points.iter().fold(middle, |bounds, &point| {
+                                    bounds.joined(rays.visible_bounds(&map, point, &mut stack))
+                                }));
                         }
                     }
                 }

@@ -23,10 +23,10 @@ use qs_wad::write::WadBuilder;
 
 use super::bounce::{Emitter, Stage};
 use super::dirt::Dirt;
-use super::keys::{DEFAULT_LUXEL, Dict, World};
+use super::keys::{DEFAULT_LUXEL, Dict, Source, World};
 use super::lights::Lights;
-use super::math::Plane;
-use super::options::LightOptions;
+use super::math::{Plane, length, sub};
+use super::options::{EmissiveQuality, LightOptions};
 use super::phong::Smoothing;
 use super::points::{Extents, Patch, Sample};
 use super::rays::{Passed, Rays, Texels as _};
@@ -822,6 +822,71 @@ fn the_light_grid_samples_the_world() {
         u32::from_le_bytes(lump[..4].try_into().unwrap()) as usize,
         lump.len() - 4
     );
+}
+
+/// The upward faces' emitters of a glowing panel's radiosity surface light, at `quality`
+/// with `_surflightsubdivision` 16.
+fn panel_emitters(quality: EmissiveQuality) -> Vec<Emitter> {
+    let panel = cuboid([96, 96, 0], [160, 160, 8], "glow");
+    let template = light_at(
+        "0 0 0",
+        "\"_surface\" \"GLOW\"\n\"light\" \"150\"\n\"_surface_radiosity\" \"1\"\n",
+    );
+    let bsp = room(
+        "\"_surflightsubdivision\" \"16\"\n",
+        "wall",
+        &panel,
+        &template,
+    );
+    let read = Bsp::read(&bsp, BspLoader::FitzQuake).unwrap();
+    let mut made = parts(&read, Extras::default());
+    made.map
+        .world
+        .light
+        .emissivequality
+        .set(quality, Source::Map);
+    let (emitters, _) = made.lights.radiosity(&made.map, &made.rays).unwrap();
+    emitters
+        .into_iter()
+        .flatten()
+        .filter(|emitter| emitter.normal == UP)
+        .collect()
+}
+
+// spec LIGHT-20.9: a surface light gives its light from its middle at LOW; at MEDIUM also
+// from each corner a unit out and a unit toward the middle; at HIGH from the middle of each
+// piece of the face diced by _surflightsubdivision, a unit out; its brightness is shared
+// among the points placed.
+#[test]
+fn a_surface_lights_points_follow_the_emissive_quality() {
+    for emitter in panel_emitters(EmissiveQuality::Low) {
+        assert_eq!(
+            (emitter.points.clone(), emitter.shared_by),
+            (vec![emitter.pos], 1)
+        );
+    }
+    let medium = panel_emitters(EmissiveQuality::Medium);
+    assert!(!medium.is_empty());
+    for emitter in medium {
+        assert_eq!(emitter.points.first(), Some(&emitter.pos));
+        assert_eq!(emitter.shared_by, emitter.points.len());
+        assert!(emitter.points.len() >= 4, "{:?}", emitter.points);
+        for point in emitter.points.iter().skip(1) {
+            let toward = sub(emitter.pos, *point);
+            // Out a unit then in a unit along the way to the middle: under a unit and a half
+            // from z 9 and nearer the middle than its corner.
+            assert!(point[2] > 9.0 && point[2] < 10.0, "{point:?}");
+            assert!(length(toward) > 0.0);
+        }
+    }
+    let high = panel_emitters(EmissiveQuality::High);
+    let points: usize = high.iter().map(|emitter| emitter.points.len()).sum();
+    // The top, 64 a side, diced by 16: sixteen pieces however the BSP split it.
+    assert_eq!(points, 16);
+    for emitter in high {
+        assert_eq!(emitter.shared_by, emitter.points.len());
+        assert!(emitter.points.iter().all(|point| point[2] == 9.0));
+    }
 }
 
 // spec LIGHT-21.2: a radiosity surface light's faces light the grid's points, as a bounce does.

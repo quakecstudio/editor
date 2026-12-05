@@ -10,7 +10,7 @@
 
 use super::math::brightness;
 use super::mottle::mottle;
-use crate::extended::bounce::{BOUNCE_GATE, Emitter, Reach, Stage};
+use crate::extended::bounce::{Emitter, Reach, Stage};
 use crate::extended::dirt::Dirt;
 use crate::extended::keys::{CHANNEL_DEFAULT, Dirt as DirtKey, FULL, Formula, World};
 use crate::extended::lights::{Lamp, Lights, Spot};
@@ -813,6 +813,7 @@ impl Shader<'_> {
             return;
         }
         let world = self.world();
+        let gate = world.light.emissivequality.get().gate();
         let asker = self.asker(patch, CHANNEL_DEFAULT);
         let Some(reach) = Reach::of(patch) else {
             return;
@@ -825,8 +826,6 @@ impl Shader<'_> {
             for emission in &emitter.emissions {
                 if emission.stage != stage
                     || emitter.is_culled(world, emission, patch)
-                    || emitter.is_turned_from(emission, &reach)
-                    || emitter.is_dim_within(world, emission, &reach)
                     || emitter
                         .leaves
                         .iter()
@@ -834,144 +833,152 @@ impl Shader<'_> {
                 {
                     continue;
                 }
-                let mut at: Option<usize> = None;
-                let mut last = LastBlocker::default();
-                // What the emission gives a sample before anything is in the way; none
-                // within the gate.
-                let given_to = |sample: &Sample| {
-                    let (dir, dist) = emitter.toward(sample.point);
-                    let normal = (!patch.twosided).then_some(sample.normal);
-                    let given = emitter.lighting(world, emission, (dir, dist), normal);
-                    (!given.iter().all(|c| *c <= BOUNCE_GATE)).then_some(given)
-                };
-                // What a ray from the emitter to `point` passes; none when it is stopped.
-                let mut passed_to = |point: Vec3, stack: &mut Stack| {
-                    let (dir, dist) = emitter.toward(point);
-                    let ray = (emitter.pos, dir, dist);
-                    self.rays
-                        .occluded_after(ray, &asker, self.map, stack, &mut last)
-                };
-                let mut add_to = |lightmaps: &mut Lightmaps, index: usize, given: Vec3| {
-                    let Some(sample) = patch.samples.get(index) else {
-                        return;
-                    };
-                    let dirt = self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
-                    let slot = *at.get_or_insert_with(|| lightmaps.for_style(emission.style));
-                    lightmaps.reach(slot, emission.style, index, scale(given, dirt));
-                };
-                let by_luxel = matches!(stage, Stage::Bounce(_)) && !patch.middles.is_empty();
-                if !by_luxel {
-                    for (index, sample) in patch.samples.iter().enumerate() {
-                        if !sample.occluded
-                            && let Some(given) = given_to(sample)
-                            && let Some(passed) = passed_to(sample.point, stack)
-                        {
-                            add_to(lightmaps, index, passed.tinted(given));
-                        }
+                // Each point gives its share, rays traced from it (LIGHT-20.9).
+                for source in emitter.sources() {
+                    if source.is_turned_from(emission, &reach)
+                        || source.is_dim_within(world, emission, &reach)
+                    {
+                        continue;
                     }
-                    continue;
-                }
-                // LIGHT-20.7: what a bounce gives is worked out for each sample, but whether
-                // anything is in its way is asked once for a luxel, from where its samples
-                // are taken together; a luxel with a neighbour answered otherwise is on the
-                // edge of the bounce's shadow and asks at each sample.
-                givens.clear();
-                givens.extend(
-                    patch
-                        .samples
-                        .iter()
-                        .map(|sample| (!sample.occluded).then(|| given_to(sample)).flatten()),
-                );
-                if givens.iter().all(Option::is_none) {
-                    continue;
-                }
-                let lit = |luxel: usize| {
-                    patch
-                        .samples_of(luxel)
-                        .any(|index| givens.get(index).is_some_and(Option::is_some))
-                };
-                let across = patch.width.checked_div(patch.per_luxel).unwrap_or(0);
-                let down = patch.height.checked_div(patch.per_luxel).unwrap_or(0);
-                answers.clear();
-                answers.resize(patch.middles.len(), None);
-                if across >= BLOCKED_FROM && down >= BLOCKED_FROM {
-                    // A wide face first asks one ray for each block of luxels, at the first
-                    // of them that takes light; a block answered as each block around it
-                    // gives its answer to its luxels, and the rest ask luxel by luxel.
-                    let wide = across.div_ceil(BLOCK);
-                    let luxels_of = |block: usize| {
-                        let i = block.checked_rem(wide).unwrap_or(0).saturating_mul(BLOCK);
-                        let j = block.checked_div(wide).unwrap_or(0).saturating_mul(BLOCK);
-                        (j..j.saturating_add(BLOCK).min(down)).flat_map(move |j| {
-                            (i..i.saturating_add(BLOCK).min(across))
-                                .map(move |i| j.saturating_mul(across).saturating_add(i))
-                        })
+                    let mut at: Option<usize> = None;
+                    let mut last = LastBlocker::default();
+                    // What the emission gives a sample before anything is in the way; none
+                    // within the gate.
+                    let given_to = |sample: &Sample| {
+                        let (dir, dist) = source.toward(sample.point);
+                        let normal = (!patch.twosided).then_some(sample.normal);
+                        let given = source.lighting(world, emission, (dir, dist), normal);
+                        (!given.iter().all(|c| *c <= gate)).then_some(given)
                     };
-                    blocks.clear();
-                    for block in 0..wide.saturating_mul(down.div_ceil(BLOCK)) {
-                        let first = luxels_of(block).find(|luxel| lit(*luxel));
-                        blocks.push(first.and_then(|luxel| {
-                            let answer = passed_to(patch.middles.get(luxel)?.point, stack);
-                            *answers.get_mut(luxel)? = Some(answer);
-                            Some(answer)
-                        }));
+                    // What a ray from the point to `point` passes; none when it is stopped.
+                    let mut passed_to = |point: Vec3, stack: &mut Stack| {
+                        let (dir, dist) = source.toward(point);
+                        let ray = (source.at, dir, dist);
+                        self.rays
+                            .occluded_after(ray, &asker, self.map, stack, &mut last)
+                    };
+                    let mut add_to = |lightmaps: &mut Lightmaps, index: usize, given: Vec3| {
+                        let Some(sample) = patch.samples.get(index) else {
+                            return;
+                        };
+                        let dirt = self.dirt_scale(sample.occlusion, DirtFor::Ambient, Some(patch));
+                        let slot = *at.get_or_insert_with(|| lightmaps.for_style(emission.style));
+                        lightmaps.reach(slot, emission.style, index, scale(given, dirt));
+                    };
+                    let by_luxel = matches!(stage, Stage::Bounce(_)) && !patch.middles.is_empty();
+                    if !by_luxel {
+                        for (index, sample) in patch.samples.iter().enumerate() {
+                            if !sample.occluded
+                                && let Some(given) = given_to(sample)
+                                && let Some(passed) = passed_to(sample.point, stack)
+                            {
+                                add_to(lightmaps, index, passed.tinted(given));
+                            }
+                        }
+                        continue;
+                    }
+                    // LIGHT-20.7: what a bounce gives is worked out for each sample, but whether
+                    // anything is in its way is asked once for a luxel, from where its samples
+                    // are taken together; a luxel with a neighbour answered otherwise is on the
+                    // edge of the bounce's shadow and asks at each sample.
+                    givens.clear();
+                    givens.extend(
+                        patch
+                            .samples
+                            .iter()
+                            .map(|sample| (!sample.occluded).then(|| given_to(sample)).flatten()),
+                    );
+                    if givens.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    let lit = |luxel: usize| {
+                        patch
+                            .samples_of(luxel)
+                            .any(|index| givens.get(index).is_some_and(Option::is_some))
+                    };
+                    let across = patch.width.checked_div(patch.per_luxel).unwrap_or(0);
+                    let down = patch.height.checked_div(patch.per_luxel).unwrap_or(0);
+                    answers.clear();
+                    answers.resize(patch.middles.len(), None);
+                    if across >= BLOCKED_FROM && down >= BLOCKED_FROM {
+                        // A wide face first asks one ray for each block of luxels, at the first
+                        // of them that takes light; a block answered as each block around it
+                        // gives its answer to its luxels, and the rest ask luxel by luxel.
+                        let wide = across.div_ceil(BLOCK);
+                        let luxels_of = |block: usize| {
+                            let i = block.checked_rem(wide).unwrap_or(0).saturating_mul(BLOCK);
+                            let j = block.checked_div(wide).unwrap_or(0).saturating_mul(BLOCK);
+                            (j..j.saturating_add(BLOCK).min(down)).flat_map(move |j| {
+                                (i..i.saturating_add(BLOCK).min(across))
+                                    .map(move |i| j.saturating_mul(across).saturating_add(i))
+                            })
+                        };
+                        blocks.clear();
+                        for block in 0..wide.saturating_mul(down.div_ceil(BLOCK)) {
+                            let first = luxels_of(block).find(|luxel| lit(*luxel));
+                            blocks.push(first.and_then(|luxel| {
+                                let answer = passed_to(patch.middles.get(luxel)?.point, stack);
+                                *answers.get_mut(luxel)? = Some(answer);
+                                Some(answer)
+                            }));
+                        }
+                        let grid = Answers {
+                            all: &blocks,
+                            across: wide,
+                        };
+                        for (block, own) in blocks.iter().enumerate() {
+                            let Some(own) = own else {
+                                continue;
+                            };
+                            let on_edge = grid.is_on_edge(block);
+                            for luxel in luxels_of(block) {
+                                if !lit(luxel) || answers.get(luxel).is_none_or(Option::is_some) {
+                                    continue;
+                                }
+                                let answer = if on_edge {
+                                    patch
+                                        .middles
+                                        .get(luxel)
+                                        .map(|middle| passed_to(middle.point, stack))
+                                } else {
+                                    Some(*own)
+                                };
+                                if let Some(slot) = answers.get_mut(luxel) {
+                                    *slot = answer;
+                                }
+                            }
+                        }
+                    } else {
+                        for ((luxel, middle), answer) in
+                            patch.middles.iter().enumerate().zip(&mut answers)
+                        {
+                            *answer = lit(luxel).then(|| passed_to(middle.point, stack));
+                        }
                     }
                     let grid = Answers {
-                        all: &blocks,
-                        across: wide,
+                        all: &answers,
+                        across,
                     };
-                    for (block, own) in blocks.iter().enumerate() {
-                        let Some(own) = own else {
+                    for (luxel, answer) in answers.iter().enumerate() {
+                        let Some(passed) = answer else {
                             continue;
                         };
-                        let on_edge = grid.is_on_edge(block);
-                        for luxel in luxels_of(block) {
-                            if !lit(luxel) || answers.get(luxel).is_none_or(Option::is_some) {
+                        let on_edge = grid.is_on_edge(luxel);
+                        for index in patch.samples_of(luxel) {
+                            let Some(given) = givens.get(index).copied().flatten() else {
                                 continue;
-                            }
-                            let answer = if on_edge {
-                                patch
-                                    .middles
-                                    .get(luxel)
-                                    .map(|middle| passed_to(middle.point, stack))
-                            } else {
-                                Some(*own)
                             };
-                            if let Some(slot) = answers.get_mut(luxel) {
-                                *slot = answer;
+                            let passed = if on_edge {
+                                patch
+                                    .samples
+                                    .get(index)
+                                    .and_then(|sample| passed_to(sample.point, stack))
+                            } else {
+                                *passed
+                            };
+                            if let Some(passed) = passed {
+                                add_to(lightmaps, index, passed.tinted(given));
                             }
-                        }
-                    }
-                } else {
-                    for ((luxel, middle), answer) in
-                        patch.middles.iter().enumerate().zip(&mut answers)
-                    {
-                        *answer = lit(luxel).then(|| passed_to(middle.point, stack));
-                    }
-                }
-                let grid = Answers {
-                    all: &answers,
-                    across,
-                };
-                for (luxel, answer) in answers.iter().enumerate() {
-                    let Some(passed) = answer else {
-                        continue;
-                    };
-                    let on_edge = grid.is_on_edge(luxel);
-                    for index in patch.samples_of(luxel) {
-                        let Some(given) = givens.get(index).copied().flatten() else {
-                            continue;
-                        };
-                        let passed = if on_edge {
-                            patch
-                                .samples
-                                .get(index)
-                                .and_then(|sample| passed_to(sample.point, stack))
-                        } else {
-                            *passed
-                        };
-                        if let Some(passed) = passed {
-                            add_to(lightmaps, index, passed.tinted(given));
                         }
                     }
                 }
@@ -1203,24 +1210,30 @@ impl Shader<'_> {
             {
                 continue;
             }
-            for emission in &emitter.emissions {
+            for (source, emission) in emitter
+                .sources()
+                .flat_map(|source| emitter.emissions.iter().map(move |e| (source, e)))
+            {
                 if !wanted(emission.stage) {
                     continue;
                 }
-                let away = sub(point, emitter.pos);
+                let away = sub(point, source.at);
                 let dist = length(away);
                 let dir = if dist == 0.0 {
                     [0.0, 0.0, 1.0]
                 } else {
                     away.map(|c| c / dist)
                 };
-                let given = emitter.lighting(world, emission, (dir, dist), None);
-                if given.iter().all(|c| *c <= BOUNCE_GATE) {
+                let given = source.lighting(world, emission, (dir, dist), None);
+                if given
+                    .iter()
+                    .all(|c| *c <= world.light.emissivequality.get().gate())
+                {
                     continue;
                 }
                 if let Some(passed) =
                     self.rays
-                        .occluded((emitter.pos, dir, dist), &Asker::NOBODY, self.map, stack)
+                        .occluded((source.at, dir, dist), &Asker::NOBODY, self.map, stack)
                 {
                     cube.add(passed.tinted(given), emission.style, scale(dir, -1.0), 1.0);
                 }
