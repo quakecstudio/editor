@@ -4064,3 +4064,29 @@ groups:
     verify:
     - cargo nextest run -p qs-mdl
     - cargo xtask pack-corpus rooftop-jam
+  - key: L-107
+    title: Port the FTEQCC behaviour the upstream inventories list as not modelled
+    labels:
+    - L4-bridges
+    - area:compiler
+    - type:feature
+    size: L
+    reqs:
+    - COMP-3
+    - COMP-1
+    - LANG-5
+    depends: []
+    summary: |
+      The upstream inventories (`docs/spec/inventory-l2.md`, `inventory-l3.md`, `inventory-l4.md`) end with 33 rows whose status is `not modelled`, each a deliberate divergence whose statement gives the reason (FTEF-19.63, FTEF-20.13, FTEF-21.26, PRJ-3.4 and others). FTE's target is done (L-08); what is left is the behaviour those rows name: FTEQCC's per-flag code generation (`nullemptystr`, `ifstring`, `iffloat`, `ifvector`, `vectorlogic`, `brokenarray`, `rootconstructor`, `lo`, `fastarrays`, `boundchecks`, `allowuninit`, `reciprocal-math`, `omitinternals`, `embedsrc`, `annotate`, `filetimes`, `qccx`, `lax`, `typeexplicit`, `undefwordsize`, `assumeint`, `qcfuncs`, `opt_assignments`, `flag_pointerrelocs`), the reacc dialect (`-Facc`), the compiler command line (`-D`, `-I`, `-F` and `-O` options, `QCC_FindQCFiles`), `#merge` and `#datafile`, `__RAND__`, `SOURCE_DATE_EPOCH`, `#pragma framerate`, array sizes and struct members written as expressions, block-scoped structs, anonymous members, temporaries' names, and the printing flags (`msvcstyle`, `debugmacros`, `verbose`). Justin chose on 2026-12-05 to port all of them after #1173.
+    deliverable:
+    - 'crates/qc-preproc, crates/qc-project, crates/qc-sema and crates/qc-codegen: each row''s behaviour, ported under ADR-0017''s clean-port policy'
+    - 'apps/cli: the FTEQCC command line options the rows name, on `quakec-ide build`'
+    - 'docs/spec/: each withdrawn divergence statement replaced by statements of the behaviour, quoting FTEQCC at the pinned commit'
+    - 'docs/spec/inventory-l2.md, inventory-l3.md, inventory-l4.md: every row `ported`'
+    acceptance:
+    - 'No row of the three inventories is `not modelled`, and the `inventory` cross-crate test passes'
+    - 'Every new statement is cited by a test, and each row names a differential case family against the pinned FTEQCC, or the recorded reason none can compare it (the time of the build, `__RAND__`)'
+    verify:
+    - cargo nextest run -p qs-tests
+    - cargo xtask oracles
+    - cargo xtask ci
