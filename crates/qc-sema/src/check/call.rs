@@ -390,8 +390,9 @@ impl Checker<'_> {
         // FTEF-32.32: `strlen` and `stof` of a string constant.
         if let [Some(value)] = direct.as_slice()
             && value.known().is_some()
-            && let Some(folded) =
-                self.constant_string(value, span).and_then(|bytes| fold::string_call(&name, &bytes))
+            && let Some(folded) = self
+                .constant_string(value, span)
+                .and_then(|bytes| fold::string_call(&name, &bytes))
         {
             return Ok(Value::constant(folded));
         }
@@ -1334,7 +1335,10 @@ impl Checker<'_> {
     /// definition's initial value, read as FTEQCC's lexer reads one string with the flags in
     /// force at `span`, where it is used (FTEF-12.12).
     fn constant_string(&self, value: &Value, span: Span) -> Option<Vec<u8>> {
-        if let Some(bytes) = value.string.and_then(|at| self.strings.get(usize::try_from(at).ok()?)) {
+        if let Some(bytes) = value
+            .string
+            .and_then(|at| self.strings.get(usize::try_from(at).ok()?))
+        {
             return Some(bytes.clone());
         }
         let text = value.text.as_deref()?;
@@ -1510,13 +1514,10 @@ impl Checker<'_> {
                 } else {
                     PathList::Model
                 };
-                if let Some(bytes) = args
-                    .first()
-                    .and_then(|arg| {
-                        let flags = self.env.lex_flags_at(arg.syntax().span().start);
-                        string_bytes(arg, self.function_name(), flags)
-                    })
-                {
+                if let Some(bytes) = args.first().and_then(|arg| {
+                    let flags = self.env.lex_flags_at(arg.syntax().span().start);
+                    string_bytes(arg, self.function_name(), flags)
+                }) {
                     self.env
                         .record_path(list, &String::from_utf8_lossy(&bytes), span);
                 }

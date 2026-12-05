@@ -41,7 +41,7 @@ impl LexFlag {
             Self::AssumeInt => 32,
             Self::MacroInStrings => 64,
             Self::AssumeDouble => 128,
-            Self::Acc => 256,
+            Self::Acc => 1 << 8,
         }
     }
 }

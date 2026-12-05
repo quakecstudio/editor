@@ -8,6 +8,7 @@
 
 use qc_progs::Op;
 
+use crate::check::assign::lexed_string;
 use crate::check::convert::{Choice, Operand, choose_opcode};
 use crate::check::etype::Etype;
 use crate::check::opcodes::{OPCODES, candidates};
@@ -189,17 +190,8 @@ fn a_string_literal_is_read_with_its_flags() {
     let quake = LexFlags::default();
     let utf8 = quake.with(LexFlag::Utf8Strings, true);
     let text = b"\"\\ba\"";
-    assert_eq!(
-        crate::check::assign::lexed_string(text, quake),
-        Some(vec![0xe1])
-    );
-    assert_eq!(
-        crate::check::assign::lexed_string(text, utf8),
-        Some(vec![0xee, 0x83, 0xa1])
-    );
+    assert_eq!(lexed_string(text, quake), Some(vec![0xe1]));
+    assert_eq!(lexed_string(text, utf8), Some(vec![0xee, 0x83, 0xa1]));
     let acc = quake.with(LexFlag::Acc, true);
-    assert_eq!(
-        crate::check::assign::lexed_string(b"\"a|b\"", acc),
-        Some(b"a\nb".to_vec())
-    );
+    assert_eq!(lexed_string(b"\"a|b\"", acc), Some(b"a\nb".to_vec()));
 }

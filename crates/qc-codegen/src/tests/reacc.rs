@@ -15,7 +15,11 @@ use crate::{CompileError, Compiled, compile_module};
 fn reacc(source: &str) -> Result<Compiled, CompileError> {
     let mut db = Db::new();
     db.set_dialect(qc_syntax::Dialect::Fteqcc);
-    db.set_file(FileId::new(0), PathBuf::from("t.qc"), source.as_bytes().to_vec());
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
     let input = ModuleInput {
         compiled: vec![FileId::new(0)],
         command_line: CommandLine::new(&["-Facc"]),

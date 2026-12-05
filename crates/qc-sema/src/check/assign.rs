@@ -2470,7 +2470,10 @@ impl Checker<'_> {
         // by a string, a character, then zeros, to each element.
         let mut suffixes = declarator.array_suffixes();
         let flags = self.env.lex_flags_at(init.syntax().span().start);
-        match (suffixes.next(), string_bytes(&init, self.function_name(), flags)) {
+        match (
+            suffixes.next(),
+            string_bytes(&init, self.function_name(), flags),
+        ) {
             (None, _) => {
                 if let Some(local) = self.narrow_local(&ty, 0) {
                     self.bit_copy(&value, &local, span)?;
