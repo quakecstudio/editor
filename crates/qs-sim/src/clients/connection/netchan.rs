@@ -446,6 +446,13 @@ impl Netchan {
         self.outgoing_sequence
     }
 
+    /// A QuakeWorld demo's `dem_cmd` and `dem_set` (QW-26.5): `cls.netchan.outgoing_sequence`
+    /// and `incoming_sequence` as the demo says.
+    pub const fn set_sequences(&mut self, outgoing: u32, incoming: u32) {
+        self.outgoing_sequence = outgoing;
+        self.incoming_sequence = incoming;
+    }
+
     /// `last_received`, the `realtime` the channel was set up or last read a packet, a float
     /// (QW-12.9).
     #[must_use]

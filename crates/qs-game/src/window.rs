@@ -453,12 +453,13 @@ impl Viewer {
             f64::from(seconds)
         };
         let read = if self.client.quake_world_state().is_some() {
-            Loopback::FIRST
-                .exchange(
-                    self.game.world_mut(),
+            // QW-26: a demo being recorded by the client, or one played in its server's place.
+            self.demos
+                .frame_quakeworld(
                     &mut self.client,
-                    client_seconds,
+                    (client_seconds, self.started.elapsed().as_secs_f64()),
                     (&mut self.describer, &mut self.rand),
+                    &mut self.game,
                 )
                 .map_err(DemoFrameError::Parse)
         } else {
@@ -1398,6 +1399,7 @@ impl Viewer {
                     self.dest
                 }
                 ClientCommand::Record(_)
+                | ClientCommand::ReRecord(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::StartDemos(_)
                 | ClientCommand::StopPlayback

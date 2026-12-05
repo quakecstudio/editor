@@ -333,6 +333,7 @@ impl SeatView {
             | ClientCommand::Unbind(_)
             | ClientCommand::UnbindAll
             | ClientCommand::Record(_)
+            | ClientCommand::ReRecord(_)
             | ClientCommand::StopDemo
             | ClientCommand::StartDemos(_)
             | ClientCommand::StopPlayback

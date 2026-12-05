@@ -191,8 +191,8 @@ impl Client {
         if qw.oldrealtime > qw.realtime {
             qw.oldrealtime = 0.0;
         }
-        // "framerate is too high"
-        if qw.realtime - qw.oldrealtime < 1.0 / settings.fps() {
+        // "framerate is too high"; QW-26.7: "`if (!cls.timedemo && ...)`".
+        if !qw.demos.timedemo() && qw.realtime - qw.oldrealtime < 1.0 / settings.fps() {
             return None;
         }
         let frametime = (qw.realtime - qw.oldrealtime).min(LONGEST_FRAME);
@@ -258,25 +258,25 @@ impl Client {
     ) -> Result<Vec<Event>, ParseError> {
         self.advance(frametime);
         let mut events = Vec::new();
-        for packet in packets {
-            let Some(payload) = self.accept_packet(packet, &mut events) else {
-                // "wasn't accepted for some reason"
-                continue;
-            };
-            let start = events.len();
-            self.read_quakeworld(&payload, models, rand, &mut events)?;
-            // `MSG_WriteByte (&cls.netchan.message, clc_stringcmd);`: the client's answers
-            // go out with its next packet.
-            for event in events.get(start..).unwrap_or_default() {
-                if let Event::ServerCommand(text) = event {
-                    self.qw_mut().forward(text);
-                }
+        // QW-26.5: "`if (cls.demoplayback) return CL_GetDemoMessage ();`".
+        if self.quakeworld_demo_playing() {
+            self.read_demo(models, rand, &mut events)?;
+        } else {
+            for packet in packets {
+                // QW-26.2: `CL_GetMessage`'s `CL_WriteDemoMessage (&net_message);`.
+                let qw = self.qw_mut();
+                let realtime = qw.realtime;
+                qw.demos.write_message(realtime, packet);
+                self.read_packet(packet, models, rand, &mut events)?;
             }
         }
         self.check_timeout(&mut events);
         // `CL_BaseMove`'s `VectorCopy (cl.viewangles, cmd->angles);`, before `Cam_Track`.
         let base = self.viewangles;
+        // QW-26.5: "`if (cls.demoplayback) return; // sendcmds come from the demo`".
+        let playing = self.quakeworld_demo_playing();
         if !self.resend_if_disconnected(&mut events)
+            && !playing
             && let Some(qw) = self.quake_world.as_deref_mut()
         {
             let moves = qw
@@ -302,6 +302,39 @@ impl Client {
         self.finish_frame(rand, &mut events);
         Ok(events)
     }
+
+    /// `CL_ReadPackets`' packet (QW-14.9): one out of band read as such, a runt passed over,
+    /// and one its end of the connection accepts parsed, the string commands its messages
+    /// asked for written to go out with the next packet.
+    pub(super) fn read_packet(
+        &mut self,
+        packet: &[u8],
+        models: &mut dyn Models,
+        rand: &mut dyn Random,
+        events: &mut Vec<Event>,
+    ) -> Result<(), ParseError> {
+        let Some(payload) = self.accept_packet(packet, events) else {
+            // "wasn't accepted for some reason"
+            return Ok(());
+        };
+        let start = events.len();
+        self.read_quakeworld(&payload, models, rand, events)?;
+        // `MSG_WriteByte (&cls.netchan.message, clc_stringcmd);`: the client's answers go out
+        // with its next packet.
+        let answers: Vec<Vec<u8>> = events
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|event| match event {
+                Event::ServerCommand(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        for text in answers {
+            self.qw_mut().forward(&text);
+        }
+        Ok(())
+    }
 }
 
 impl QuakeWorld {
@@ -314,8 +347,13 @@ impl QuakeWorld {
         }
     }
 
-    /// `clc_stringcmd` and `text` on the reliable message, `MSG_WriteString`'s NUL after it.
+    /// `clc_stringcmd` and `text` on the reliable message, `MSG_WriteString`'s NUL after it;
+    /// nothing while a demo plays, which sends nothing, "`if (cls.demoplayback) return; // not
+    /// really connected`" (QW-26.5).
     pub(super) fn forward(&mut self, text: &[u8]) {
+        if self.demos.playing() {
+            return;
+        }
         let mut msg = vec![CLC_STRINGCMD];
         msg.extend_from_slice(text);
         msg.push(0);
@@ -348,15 +386,21 @@ impl QuakeWorld {
         if too_old(sequence, self.validsequence) {
             self.validsequence = 0;
         }
+        // QW-26.2: "`&& !cls.demorecording`".
         let delta = (self.validsequence != 0
             && self.settings.nodelta == 0.0
-            && self.stage == Stage::Active)
-            .then_some(self.validsequence);
+            && self.stage == Stage::Active
+            && !self.demos.recording())
+        .then_some(self.validsequence);
         if let Some(frame) = self.frame_mut(sequence) {
             frame.delta_sequence = delta;
         }
         if let Some(validsequence) = delta {
             message.ask_delta(validsequence);
+        }
+        // QW-26.2: "`if (cls.demorecording) CL_WriteDemoCmd(cmd);`".
+        if self.demos.recording() {
+            self.demos.write_cmd(realtime, &cmd, view.viewangles);
         }
         if let Some(packet) = self
             .netchan

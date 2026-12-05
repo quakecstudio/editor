@@ -78,6 +78,15 @@ impl Loopback {
         world.set_command(self.0, cmd);
     }
 
+    /// The settings of the slot's QuakeWorld client: the world's, and the `rate` of its
+    /// userinfo.
+    pub(crate) fn settings(self, world: &World) -> QuakeWorldSettings {
+        let rate = q_atof(&String::from_utf8_lossy(
+            &world.local_userinfo_value(self.0, b"rate"),
+        ));
+        QuakeWorldSettings::read(&|name| world.setting(name), rate)
+    }
+
     /// `Host_Frame` of the slot's QuakeWorld client for `time` seconds of the host's (QW-14.9):
     /// when its clock lets a frame run, the commands written for it go on its reliable
     /// message, it reads the packets its slot was sent and sends its own; the events the
@@ -93,11 +102,7 @@ impl Loopback {
         time: f64,
         (models, rand): (&mut dyn Models, &mut dyn Random),
     ) -> Result<Vec<Event>, ParseError> {
-        let rate = q_atof(&String::from_utf8_lossy(
-            &world.local_userinfo_value(self.0, b"rate"),
-        ));
-        let settings = QuakeWorldSettings::read(&|name| world.setting(name), rate);
-        let Some(frametime) = client.quakeworld_frame_due(time, settings) else {
+        let Some(frametime) = client.quakeworld_frame_due(time, self.settings(world)) else {
             return Ok(Vec::new());
         };
         for text in world.take_client_text(self.0) {

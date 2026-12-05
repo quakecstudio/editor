@@ -484,8 +484,12 @@ impl Client {
     }
 
     /// `CL_StopPlayback`'s part in the client: no demo is playing.
-    pub const fn stop_playback(&mut self) {
+    pub fn stop_playback(&mut self) {
         self.playback = None;
+        // QW-26.5: QuakeWorld's `CL_StopPlayback`.
+        if let Some(qw) = self.quake_world.as_deref_mut() {
+            qw.stop_playback();
+        }
     }
 
     /// `Host_Pause_f` while a demo plays: "`cls.demopaused = !cls.demopaused; cl.paused =

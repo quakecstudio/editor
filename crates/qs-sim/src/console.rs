@@ -113,11 +113,22 @@ const fn add_one(count: usize) -> usize {
     count.saturating_add(1)
 }
 
+/// A client command made from the words it was given.
+type WordCommand = fn(Vec<Vec<u8>>) -> ClientCommand;
+
+/// QuakeWorld's client commands that take their words: `allskins` (QW-25.4), `download`
+/// (QW-24.5) and `rerecord` (QW-26.4).
+const QUAKEWORLD_WORD_COMMANDS: [(&str, WordCommand); 3] = [
+    ("allskins", ClientCommand::AllSkins),
+    ("download", ClientCommand::Download),
+    ("rerecord", ClientCommand::ReRecord),
+];
+
 /// The commands QuakeWorld's console runs besides [`COMMANDS`]: the server's
 /// `SV_InitOperatorCommands` and `SV_InitLocal`'s IP filters (QW-15.7, QW-20, QW-22, QW-23),
-/// and the client's `rcon` and `packet` (QW-21.14), `allskins` (QW-25.4) and `download`
-/// (QW-24.5).
-const QUAKEWORLD_COMMANDS: [&str; 21] = [
+/// and the client's `rcon` and `packet` (QW-21.14), `allskins` (QW-25.4), `download`
+/// (QW-24.5) and `rerecord` (QW-26.4).
+const QUAKEWORLD_COMMANDS: [&str; 22] = [
     "addip",
     "allskins",
     "download",
@@ -132,6 +143,7 @@ const QUAKEWORLD_COMMANDS: [&str; 21] = [
     "packet",
     "rcon",
     "removeip",
+    "rerecord",
     "serverinfo",
     "setmaster",
     "snap",
@@ -625,18 +637,13 @@ impl World {
                     self.packet_quakeworld(&words);
                     return Flow::Next;
                 }
-                // QW-24.5, QW-25.4: the client's commands that take words.
-                "allskins" => {
-                    self.client_commands
-                        .push(ClientCommand::AllSkins(words.argv.clone()));
-                    return Flow::Next;
-                }
-                "download" => {
-                    self.client_commands
-                        .push(ClientCommand::Download(words.argv.clone()));
-                    return Flow::Next;
-                }
                 _ => {}
+            }
+            // QW-24.5, QW-25.4, QW-26.4: the client's commands that take words.
+            let taking = QUAKEWORLD_WORD_COMMANDS.iter().find(|(n, _)| *n == name);
+            if let Some((_, command)) = taking {
+                self.client_commands.push(command(words.argv.clone()));
+                return Flow::Next;
             }
             if let Some((_, command)) = ClientCommand::QUAKEWORLD.iter().find(|(n, _)| *n == name) {
                 self.client_commands.push(command.clone());

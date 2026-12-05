@@ -432,6 +432,8 @@ pub enum ClientCommand {
     /// QuakeWorld's `download <datafile>`, `CL_Download_f`, with the command's words
     /// (QW-24.5).
     Download(Vec<Vec<u8>>),
+    /// QuakeWorld's `rerecord <demoname>`, `CL_ReRecord_f`, with the command's words (QW-26.4).
+    ReRecord(Vec<Vec<u8>>),
 }
 
 impl ClientCommand {

@@ -521,3 +521,74 @@ fn a_snap_is_uploaded_to_the_servers_file() {
     assert_eq!(printed, [receiving, completed]);
     assert!(client.remote_screenshot_wanted(), "the upload is done");
 }
+
+// spec QW-26.3: a client recording on the server writes its state and then each packet and
+// command; spec QW-26.5: a client playing the file in the server's place signs on from it,
+// becomes active and places the player where the recording client had it
+#[test]
+fn a_recorded_demo_plays_back_the_server() {
+    let bsp_bytes = compiled(&map());
+    let bsp = Bsp::read(&bsp_bytes, BspLoader::default()).unwrap();
+    let bytes = quake_world(&source(
+        "",
+        ".float gravity, maxspeed;\n\
+         void() info_player_start = {};\n\
+         void() PutClientInServer = { self.solid = 3; self.movetype = 3;\n\
+         setmodel(self, \"progs/player.mdl\"); setsize(self, '-16 -16 -24', '16 16 32');\n\
+         setorigin(self, '-200 0 24'); };",
+    ));
+    let progs = read(&bytes);
+    let mut world = settled(&progs, &bsp);
+    let (id, mut client) = connected(&mut world, bsp.map_checksums().checksum2);
+    let files = Rc::new(MemoryFiles::default());
+    client.set_files(Files::new(files.clone()), "base");
+    until_active(&mut world, &progs, (id, &mut client), ("", 200));
+    let words = |line: &str| {
+        line.split(' ')
+            .map(|w| w.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let events = client.record_quakeworld(&words("record d1"));
+    assert_eq!(text(&events), "recording to base/qw/d1.qwd.\n");
+    for _ in 0..30 {
+        frame(&mut world, &progs, id, &mut client);
+    }
+    assert_eq!(
+        text(&client.stop_quakeworld_recording()),
+        "Completed demo\n"
+    );
+    let recorded = client.entities().get(1).unwrap().origin;
+
+    let mut player = Client::quake_world(MissionPacks::Standard, 0, 0);
+    player.play_quakeworld_demo(
+        qs_client::QuakeWorldDemo::open(files.file("base/qw/d1.qwd").unwrap()),
+        qs_client::DemoPace::Timed,
+    );
+    let mut active = false;
+    for _ in 0..200 {
+        if !player.quakeworld_demo_playing() {
+            break;
+        }
+        if let Some(frametime) = player.quakeworld_frame_due(TIC, QuakeWorldSettings::default()) {
+            player
+                .frame(frametime, &[], &mut AnyModel, &mut NoRand)
+                .unwrap();
+        }
+        active |= player
+            .quake_world_state()
+            .is_some_and(|qw| qw.stage() == Stage::Active);
+    }
+    assert!(active, "the demo signs the client on");
+    assert!(!player.quakeworld_demo_playing(), "the demo ends");
+    assert!(
+        player.take_sent_packets().is_empty(),
+        "nothing is sent while playing"
+    );
+    let played = player.entities().get(1).unwrap().origin;
+    for axis in 0..3 {
+        assert!(
+            (played[axis] - recorded[axis]).abs() < 0.125,
+            "{played:?} against {recorded:?}"
+        );
+    }
+}

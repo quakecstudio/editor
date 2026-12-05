@@ -20,12 +20,13 @@ use std::path::{Path, PathBuf};
 
 use qs_client::{
     Client, Demo, DemoError, DemoFrameError, DemoPace, DemoRecorder, DemoState, DemoTrack, Event,
-    Models, Random,
+    Models, ParseError, QuakeWorldDemo, Random,
 };
 use qs_sim::ClientCommand;
 
 use crate::args::Args;
 use crate::game::Game;
+use crate::seats::Loopback;
 use crate::settings::HostSettings;
 
 /// The stage of the signon from which a recording may start while connected,
@@ -124,10 +125,17 @@ enum Stage {
     Playing,
 }
 
+/// The demo a [`Playing`] reads: one of Quake's protocol, or a QuakeWorld `.qwd` (QW-26.5).
+#[derive(Debug)]
+enum Played {
+    Quake(Demo),
+    QuakeWorld(QuakeWorldDemo),
+}
+
 /// A demo being played.
 #[derive(Debug)]
 struct Playing {
-    demo: Demo,
+    demo: Played,
     pace: DemoPace,
     stage: Stage,
     /// The map played before it, started again when it ends.
@@ -246,7 +254,23 @@ impl Demos {
     /// Runs a demo command the console met, and says whether it started a demo; any other
     /// client command is not this module's.
     pub(crate) fn command(&mut self, command: &ClientCommand, host: &mut DemoHost<'_>) -> Started {
+        // QW-26: a QuakeWorld client records and stops its own demos.
+        let quake_world = host.client.quake_world_state().is_some();
         match command {
+            ClientCommand::Record(words) if quake_world => {
+                let events = host.client.record_quakeworld(words);
+                Self::print(&events, host.game);
+            }
+            ClientCommand::ReRecord(words) if quake_world => {
+                let events = host.client.rerecord_quakeworld(words);
+                Self::print(&events, host.game);
+            }
+            ClientCommand::StopDemo if quake_world => {
+                let events = host.client.stop_quakeworld_recording();
+                Self::print(&events, host.game);
+            }
+            // `rerecord` is QuakeWorld's alone.
+            ClientCommand::ReRecord(_) => {}
             ClientCommand::Record(words) => self.record(words, host),
             ClientCommand::StopDemo => self.stop(host.game, host.client),
             ClientCommand::PlayDemo(words) => return self.play(words, DemoPace::Timed, host),
@@ -287,6 +311,15 @@ impl Demos {
             | ClientCommand::Download(_) => {}
         }
         Started::Nothing
+    }
+
+    /// What the client printed, on the console.
+    fn print(events: &[Event], game: &mut Game) {
+        for event in events {
+            if let Event::Print(text) = event {
+                game.console_line(&String::from_utf8_lossy(text));
+            }
+        }
     }
 
     /// `CL_Stop_f`.
@@ -390,10 +423,13 @@ impl Demos {
     ///
     /// Implements CLIENT-10.8 and CLIENT-10.9.
     fn play(&mut self, words: &[Vec<u8>], pace: DemoPace, host: &mut DemoHost<'_>) -> Started {
+        let quake_world = host.client.quake_world_state().is_some();
         if words.len() != PLAY_WORDS {
-            host.game.console_line(match pace {
-                DemoPace::Timed => "playdemo <demoname> : plays a demo\n",
-                DemoPace::EveryFrame => "timedemo <demoname> : gets demo speeds\n",
+            host.game.console_line(match (pace, quake_world) {
+                (DemoPace::Timed, false) => "playdemo <demoname> : plays a demo\n",
+                // QW-26.5: QuakeWorld's `CL_PlayDemo_f` names its command `play`.
+                (DemoPace::Timed, true) => "play <demoname> : plays a demo\n",
+                (DemoPace::EveryFrame, _) => "timedemo <demoname> : gets demo speeds\n",
             });
             return Started::Nothing;
         }
@@ -406,9 +442,17 @@ impl Demos {
                 if self.recorder.recording() {
                     self.stop(host.game, host.client);
                 }
+                // QW-26.4: `CL_Disconnect` ends a QuakeWorld client's recording.
+                if host.client.quakeworld_recording() {
+                    let events = host.client.stop_quakeworld_recording();
+                    Self::print(&events, host.game);
+                }
                 host.game.world().map().to_owned()
             }
         };
+        if quake_world {
+            return self.play_quakeworld(&word(words, 1), (pace, back), host);
+        }
         // The messages kept for a recording are forgotten when the demo's map loads
         // (`Args::load_map`): a demo that does not start leaves the game connected.
         let name = with_extension(&word(words, 1));
@@ -436,7 +480,44 @@ impl Demos {
         };
         self.forcetrack = demo.forcetrack();
         self.playing = Some(Playing {
-            demo,
+            demo: Played::Quake(demo),
+            pace,
+            stage: Stage::Loading,
+            back,
+            frames: 0,
+            second: None,
+        });
+        host.game.world_mut().console(&format!("map {map}\n"));
+        Started::Demo
+    }
+
+    /// QuakeWorld's `CL_PlayDemo_f` from the name on (QW-26.5): the `.qwd` of the search
+    /// path opened, and the map it is of loaded for it to play over (QW-26.6).
+    fn play_quakeworld(
+        &mut self,
+        name: &str,
+        (pace, back): (DemoPace, String),
+        host: &mut DemoHost<'_>,
+    ) -> Started {
+        let name = Client::quakeworld_demo_name(name);
+        host.game
+            .console_line(&format!("Playing demo from {name}.\n"));
+        let Some(demo) = (host.read)(&name).map(QuakeWorldDemo::open) else {
+            host.game.console_line("ERROR: couldn't open.\n");
+            // "stop demo loop".
+            self.next = None;
+            self.leave(&back, host.client, host.game);
+            return Started::Nothing;
+        };
+        let Some(map) = demo.map() else {
+            host.game
+                .console_line(&format!("ERROR: demo \"{name}\" names no map\n"));
+            self.next = None;
+            self.leave(&back, host.client, host.game);
+            return Started::Nothing;
+        };
+        self.playing = Some(Playing {
+            demo: Played::QuakeWorld(demo),
             pace,
             stage: Stage::Loading,
             back,
@@ -536,8 +617,16 @@ impl Demos {
         let stage = self.playing.as_ref().map(|playing| playing.stage);
         match (stage, level) {
             (Some(Stage::Loading), Level::Loaded(client)) => {
-                *client = Client::new(client.game());
                 if let Some(playing) = self.playing.as_mut() {
+                    match &playing.demo {
+                        Played::Quake(_) => *client = Client::new(client.game()),
+                        // QW-26.5: a QuakeWorld client of its own reads the demo from its
+                        // serverdata.
+                        Played::QuakeWorld(demo) => {
+                            *client = client.for_same_server();
+                            client.play_quakeworld_demo(demo.clone(), playing.pace);
+                        }
+                    }
                     playing.stage = Stage::Playing;
                 }
                 self.showing = Showing::Demo;
@@ -624,7 +713,12 @@ impl Demos {
             playing.second = Some(realtime);
         }
         playing.frames = playing.frames.saturating_add(1);
-        let played = client.demo_frame(frametime, &mut playing.demo, playing.pace, models, rand);
+        let Played::Quake(demo) = &mut playing.demo else {
+            return client
+                .frame_recorded(frametime, packets, &mut self.recorder, models, rand)
+                .map_err(DemoFrameError::Parse);
+        };
+        let played = client.demo_frame(frametime, demo, playing.pace, models, rand);
         let frame = match played {
             Ok(frame) => frame,
             Err(error) => {
@@ -637,7 +731,7 @@ impl Demos {
         if let Some((map, start)) = &frame.level
             && map != game.world().map()
         {
-            playing.demo.seek(*start);
+            demo.seek(*start);
             playing.stage = Stage::Loading;
             game.world_mut().console(&format!("map {map}\n"));
             return Ok(Vec::new());
@@ -646,6 +740,68 @@ impl Demos {
             self.finish(client, game, realtime);
         }
         Ok(frame.events)
+    }
+
+    /// A QuakeWorld client's frame (QW-14.9): its packets sent and read through the first
+    /// player's loopback, each read recorded by the client itself (QW-26.2); or, while a demo
+    /// plays, the demo read in the server's place when the client's clock lets a frame run
+    /// (QW-26.5). `timedemo` takes the host's clock `realtime` and counts the frames from the
+    /// one the client's clock started (QW-26.7); a level of another map has that map loaded
+    /// and the demo read again from its serverdata (QW-26.6); a demo that ends stops as
+    /// [`Demos::frame`]'s does.
+    ///
+    /// # Errors
+    ///
+    /// A message the client could not read, or its prediction's `Sys_Error`.
+    pub(crate) fn frame_quakeworld(
+        &mut self,
+        client: &mut Client,
+        (seconds, realtime): (f64, f64),
+        (models, rand): (&mut dyn Models, &mut dyn Random),
+        game: &mut Game,
+    ) -> Result<Vec<Event>, ParseError> {
+        let Some(playing) = self
+            .playing
+            .as_mut()
+            .filter(|playing| playing.stage == Stage::Playing)
+        else {
+            return Loopback::FIRST.exchange(game.world_mut(), client, seconds, (models, rand));
+        };
+        // The game paused from the IDE, or at a breakpoint: the demo stands still.
+        if game.paused() {
+            return Ok(Vec::new());
+        }
+        let settings = Loopback::FIRST.settings(game.world());
+        let Some(frametime) = client.quakeworld_frame_due(seconds, settings) else {
+            return Ok(Vec::new());
+        };
+        let events = match client.frame(frametime, &[], models, rand) {
+            Ok(events) => events,
+            Err(error) => {
+                self.finish(client, game, realtime);
+                return Err(error);
+            }
+        };
+        // "`cls.td_starttime = Sys_DoubleTime (); cls.td_startframe = host_framecount;`".
+        if client.take_quakeworld_timedemo_start() {
+            playing.second = Some(realtime);
+            playing.frames = 0;
+        }
+        if let Some((map, demo)) = client.take_quakeworld_demo_level()
+            && map != game.world().map()
+        {
+            playing.demo = Played::QuakeWorld(demo);
+            playing.stage = Stage::Loading;
+            game.world_mut().console(&format!("map {map}\n"));
+            return Ok(events);
+        }
+        if client.quakeworld_demo_playing() {
+            // `host_framecount++`.
+            playing.frames = playing.frames.saturating_add(1);
+        } else {
+            self.finish(client, game, realtime);
+        }
+        Ok(events)
     }
 
     /// `CL_StopPlayback`: the demo is over, `timedemo`'s speed is said (`CL_FinishTimeDemo`),

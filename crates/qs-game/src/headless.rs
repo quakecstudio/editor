@@ -556,6 +556,7 @@ impl Headless {
         for command in self.game.world_mut().take_client_commands() {
             match command {
                 ClientCommand::Record(_)
+                | ClientCommand::ReRecord(_)
                 | ClientCommand::StopDemo
                 | ClientCommand::PlayDemo(_)
                 | ClientCommand::TimeDemo(_)
@@ -803,12 +804,13 @@ impl Headless {
         let seconds = frametime_f32(frametime);
         // QW-14.9: a QuakeWorld client runs its own frames, sending and reading its packets.
         let read = if self.client.quake_world_state().is_some() {
-            Loopback::FIRST
-                .exchange(
-                    self.game.world_mut(),
+            // QW-26: a demo being recorded by the client, or one played in its server's place.
+            self.demos
+                .frame_quakeworld(
                     &mut self.client,
-                    frametime,
+                    (frametime, realtime),
                     (&mut self.describer, &mut self.rand),
+                    &mut self.game,
                 )
                 .map_err(DemoFrameError::Parse)
         } else {

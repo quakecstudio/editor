@@ -32,8 +32,8 @@ mod demo;
 mod quakeworld;
 
 pub use self::quakeworld::{
-    QW_MAX_EDICTS, QuakeWorld, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, SkinFault,
-    SkinPic, Stage,
+    QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo, QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH,
+    SkinFault, SkinPic, Stage,
 };
 
 pub use demo::{
@@ -427,6 +427,8 @@ pub const CLIENT_BEAM_MODELS: [&str; 4] = [
 pub enum ParseError {
     /// `CL_ParseServerMessage: Bad server message`: a read ran past the end.
     BadMessage,
+    /// QuakeWorld's `Demo message > MAX_MSGLEN` (QW-26.5).
+    DemoTooLong,
     /// `CL_ParseServerMessage: Illegible server message`: an unknown command.
     Illegible(i32),
     /// `CL_ParseLocalSound: <n> > MAX_SOUNDS` (RRE-2.2).
@@ -485,6 +487,7 @@ impl core::fmt::Display for ParseError {
             Self::BadModel(n) => write!(f, "CL_ParseModel: bad modnum ({n})"),
             Self::BadColormap(n) => write!(f, "i >= cl.maxclients ({n})"),
             Self::TooManyStatics => write!(f, "Too many static entities"),
+            Self::DemoTooLong => write!(f, "Demo message > MAX_MSGLEN"),
             Self::SoundEntity(n) => write!(f, "CL_ParseStartSoundPacket: ent = {n}"),
             Self::LightStyle(n) => write!(f, "svc_lightstyle > MAX_LIGHTSTYLES ({n})"),
             Self::Scoreboard(n) => write!(f, "CL_ParseServerMessage: slot {n} > MAX_SCOREBOARD"),
@@ -1261,7 +1264,8 @@ impl Client {
                         .map_or(Link::Quake, |qw| Link::QuakeWorld {
                             unacknowledged: qw.unacknowledged(),
                         }),
-                    source: if self.playback.is_some() {
+                    // QW-26.5: QuakeWorld's "`if (cls.demoplayback) return;`".
+                    source: if self.playback.is_some() || self.quakeworld_demo_playing() {
                         Source::Demo
                     } else {
                         Source::Server
@@ -1790,7 +1794,8 @@ impl Client {
         };
         // CLIENT-10.7: "`if (noclip_anglehack || !cl.onground || cls.demoplayback )`": while a
         // demo plays the pitch drifts no more than in the air, and the drift is forgotten.
-        let footing = if self.playback.is_some() {
+        // QW-26.5: QuakeWorld's "`if (view_message->onground == -1 || cls.demoplayback )`".
+        let footing = if self.playback.is_some() || self.quakeworld_demo_playing() {
             Footing::InAir
         } else {
             self.onground

@@ -94,6 +94,10 @@ const fn is_c_space(byte: u8) -> bool {
 impl QuakeWorld {
     /// `NET_SendPacket` of `data` to `to` after `Netchan_OutOfBand`'s `-1` header.
     fn send_out_of_band(&mut self, to: NetAdr, data: &[u8]) {
+        // QW-26.5: "`zoid, no input in demo playback mode`".
+        if self.demos.playing() {
+            return;
+        }
         let mut packet = OUT_OF_BAND.to_vec();
         packet.extend_from_slice(data);
         self.link.sent.push((to, packet));
@@ -207,12 +211,19 @@ impl QuakeWorld {
         let _header = r.long();
         // `MSG_ReadByte`, -1 past the end, which `%c` prints as its low byte.
         let c = u8::try_from(r.byte()).unwrap_or(u8::MAX);
-        let mut events = vec![Event::Print(format!("{from}: ").into_bytes())];
+        // QW-26.5: "`if (!cls.demoplayback) Con_Printf ("%s: ", NET_AdrToString (net_from));`".
+        let playing = self.demos.playing();
+        let mut events = Vec::new();
+        if !playing {
+            events.push(Event::Print(format!("{from}: ").into_bytes()));
+        }
         match c {
             S2C_CONNECTION => {
                 events.push(Event::Print(b"connection\n".to_vec()));
-                if self.stage != Stage::Disconnected {
-                    events.push(Event::Print(b"Dup connect received.  Ignored.\n".to_vec()));
+                if self.stage.connected() {
+                    if !playing {
+                        events.push(Event::Print(b"Dup connect received.  Ignored.\n".to_vec()));
+                    }
                     return events;
                 }
                 self.netchan = Netchan::setup(
@@ -254,7 +265,7 @@ impl QuakeWorld {
     }
 
     /// `CL_BeginServerConnect` (QW-21.11): `connect_time = 0`, then `CL_CheckForResend`.
-    fn begin_server_connect(&mut self, events: &mut Vec<Event>) {
+    pub(super) fn begin_server_connect(&mut self, events: &mut Vec<Event>) {
         self.link.connect_time = ConnectTime::Begun;
         self.check_for_resend(events);
     }
@@ -262,7 +273,7 @@ impl QuakeWorld {
     /// `CL_ReadPackets`' timeout (QW-21.12): a client not disconnected that has accepted no
     /// packet for longer than `cl_timeout` seconds.
     fn timed_out(&self) -> bool {
-        self.stage != Stage::Disconnected
+        self.stage.connected()
             && self.realtime - f64::from(self.netchan.last_received())
                 > f64::from(self.settings.timeout)
     }
@@ -307,9 +318,12 @@ impl Client {
     /// `from`, read now: what it printed and asked for. Nothing for a client of Quake's
     /// protocol.
     pub fn connectionless_packet(&mut self, from: NetAdr, packet: &[u8]) -> Vec<Event> {
-        self.quake_world
-            .as_deref_mut()
-            .map_or_else(Vec::new, |qw| qw.connectionless_packet(from, packet))
+        self.quake_world.as_deref_mut().map_or_else(Vec::new, |qw| {
+            // QW-26.2: `CL_GetMessage` writes every packet it reads to a recording.
+            let realtime = qw.realtime;
+            qw.demos.write_message(realtime, packet);
+            qw.connectionless_packet(from, packet)
+        })
     }
 
     /// The out-of-band packets the client sent since the last call and where to, oldest
@@ -370,7 +384,15 @@ impl Client {
         events.push(Event::StopAllSounds);
         let qw = self.qw_mut();
         qw.link.connect_time = ConnectTime::Idle;
-        if qw.stage != Stage::Disconnected {
+        // QW-26.4, QW-26.5: a demo being played stops; a client not disconnected ends the
+        // demo it records.
+        if qw.demos.playing() {
+            qw.stop_playback();
+        } else if qw.stage != Stage::Disconnected {
+            if qw.demos.recording() {
+                events.extend(self.stop_quakeworld_recording());
+            }
+            let qw = self.qw_mut();
             let realtime = qw.realtime;
             let mut drop = vec![CLC_STRINGCMD];
             drop.extend_from_slice(b"drop\0");
@@ -382,6 +404,7 @@ impl Client {
             qw.print_netchan(events);
             qw.stage = Stage::Disconnected;
         }
+        let qw = self.qw_mut();
         qw.cam.reset();
         // QW-24.1: "`if (cls.download) { fclose(cls.download); cls.download = NULL; }`".
         qw.download.close();

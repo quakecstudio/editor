@@ -25,9 +25,9 @@ use qs_sim::protocol::quakeworld::{
     CM_ANGLES, CM_BUTTONS, CM_IMPULSE, CM_MOVES, DEFAULT_SOUND_PACKET_ATTENUATION,
     DEFAULT_SOUND_PACKET_VOLUME, MAX_CL_STATS, MAX_CLIENTS, MAX_PACKET_ENTITIES, PF_COMMAND,
     PF_DEAD, PF_EFFECTS, PF_GIB, PF_MODEL, PF_MSEC, PF_SKINNUM, PF_VELOCITY1, PF_WEAPONFRAME,
-    PROTOCOL_VERSION, SND_ATTENUATION, SND_VOLUME, STAT_ITEMS, SVC_BIGKICK, SVC_CDTRACK,
-    SVC_CENTERPRINT, SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_DISCONNECT,
-    SVC_DOWNLOAD, SVC_ENTGRAVITY, SVC_FINALE, SVC_FOUNDSECRET, SVC_INTERMISSION, SVC_KILLEDMONSTER,
+    SND_ATTENUATION, SND_VOLUME, STAT_ITEMS, SVC_BIGKICK, SVC_CDTRACK, SVC_CENTERPRINT,
+    SVC_CHOKECOUNT, SVC_DAMAGE, SVC_DELTAPACKETENTITIES, SVC_DISCONNECT, SVC_DOWNLOAD,
+    SVC_ENTGRAVITY, SVC_FINALE, SVC_FOUNDSECRET, SVC_INTERMISSION, SVC_KILLEDMONSTER,
     SVC_LIGHTSTYLE, SVC_MAXSPEED, SVC_MODELLIST, SVC_MUZZLEFLASH, SVC_NAILS, SVC_NOP,
     SVC_PACKETENTITIES, SVC_PLAYERINFO, SVC_PRINT, SVC_SELLSCREEN, SVC_SERVERDATA, SVC_SERVERINFO,
     SVC_SETANGLE, SVC_SETINFO, SVC_SETPAUSE, SVC_SMALLKICK, SVC_SOUND, SVC_SOUNDLIST,
@@ -59,6 +59,7 @@ use qs_sim::protocol::{EntAlpha, EntScale};
 mod bar;
 mod cam;
 mod connectionless;
+mod demo;
 mod download;
 mod link;
 mod net_graph;
@@ -69,6 +70,7 @@ mod skin;
 mod tests;
 mod upload;
 
+pub use self::demo::QuakeWorldDemo;
 pub use self::send::QuakeWorldSettings;
 pub use self::skin::{SKIN_HEIGHT, SKIN_WIDTH, SkinFault, SkinPic};
 
@@ -165,6 +167,8 @@ pub enum Role {
 pub enum Stage {
     /// `ca_disconnected`: no link with a server; connecting asks for a challenge.
     Disconnected,
+    /// `ca_demostart`: a demo opened, its first message not yet read (QW-26.5).
+    DemoStart,
     /// `ca_connected`: connected, the serverdata not yet read.
     #[default]
     Connected,
@@ -172,6 +176,17 @@ pub enum Stage {
     OnServer,
     /// `ca_active`: the first frame after the signon was read.
     Active,
+}
+
+impl Stage {
+    /// `cls.state >= ca_connected`.
+    #[must_use]
+    pub const fn connected(self) -> bool {
+        match self {
+            Self::Disconnected | Self::DemoStart => false,
+            Self::Connected | Self::OnServer | Self::Active => true,
+        }
+    }
 }
 
 /// One entity of a packet, `entity_state_t` (QW-14.12).
@@ -536,6 +551,8 @@ pub struct QuakeWorld {
     baseskin: Vec<u8>,
     /// The textures made so far, which numbers the next (QW-25.6).
     uploads: u32,
+    /// `cls`'s demo being recorded or played (QW-26).
+    demos: demo::Demos,
 }
 
 impl QuakeWorld {
@@ -599,6 +616,7 @@ impl QuakeWorld {
             textures: vec![None; MAX_CLIENTS],
             baseskin: skin::BASESKIN.to_vec(),
             uploads: 0,
+            demos: demo::Demos::default(),
         }
     }
 
@@ -630,6 +648,7 @@ impl QuakeWorld {
             textures: core::mem::take(&mut self.textures),
             baseskin: core::mem::take(&mut self.baseskin),
             uploads: self.uploads,
+            demos: core::mem::take(&mut self.demos),
             ..Self::new(self.map_check, self.qport)
         }
     }
@@ -1097,9 +1116,10 @@ impl Client {
         self.scores = vec![Score::default(); MAX_CLIENTS];
         self.gametype = GAME_DEATHMATCH;
         let protover = r.long();
-        if protover != PROTOCOL_VERSION {
+        if !self.protocol_allowed(protover) {
             return Err(ParseError::Version(protover));
         }
+        self.qw_mut().demo_serverdata();
         let servercount = r.long();
         let gamedir = r.string();
         self.serverdata_gamedir(&gamedir, events, stuffed);

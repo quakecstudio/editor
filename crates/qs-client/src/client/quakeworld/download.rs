@@ -107,14 +107,14 @@ enum GamedirChange {
 /// `qw` directory added last.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct GameDir {
-    /// The host's files, which the downloads are written to.
-    files: Files,
+    /// The host's files, which the downloads and demos are written to.
+    pub(super) files: Files,
     /// `com_basedir`.
     basedir: String,
     /// `gamedirfile`.
-    file: String,
+    pub(super) file: String,
     /// `com_gamedir`.
-    path: String,
+    pub(super) path: String,
 }
 
 impl Default for GameDir {
@@ -259,6 +259,17 @@ impl Client {
             return Fetch::Here;
         }
         let qw = self.qw_mut();
+        // QW-26.2: "`ZOID - can't download when recording`", naming the download before.
+        if qw.demos.recording() {
+            events.push(Event::Print(
+                format!("Unable to download {} in record mode.\n", qw.download.name).into_bytes(),
+            ));
+            return Fetch::Here;
+        }
+        // QW-26.5: "`ZOID - can't download when playback`".
+        if qw.demos.playing() {
+            return Fetch::Here;
+        }
         filename.clone_into(&mut qw.download.name);
         events.push(Event::Print(
             format!("Downloading {filename}...\n").into_bytes(),
@@ -363,7 +374,9 @@ impl Client {
             }
             infos.push(Some(info));
         }
-        self.finish_model_list(names, infos, events)
+        self.finish_model_list(names, infos, events)?;
+        self.demo_level();
+        Ok(())
     }
 
     /// The list entry `cls.downloadnumber` is at, counted from 1, `None` past the list's end.
@@ -414,6 +427,13 @@ impl Client {
     ) -> Result<(), ParseError> {
         let size = r.short();
         let percent = r.byte();
+        // QW-26.5: "`not in demo playback`".
+        if self.quakeworld_demo_playing() {
+            if let Ok(size) = usize::try_from(size) {
+                r.bytes(size);
+            }
+            return Ok(());
+        }
         if size == NOT_FOUND {
             events.push(Event::Print(b"File not found.\n".to_vec()));
             let download = &mut self.qw_mut().download;

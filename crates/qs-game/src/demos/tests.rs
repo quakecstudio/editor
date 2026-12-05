@@ -10,8 +10,11 @@
 use std::path::PathBuf;
 
 use qs_client::{Client, DemoFrameError, Event, KeyDest, ModelInfo, Models, Random};
+use qs_sim::protocol::quakeworld::{
+    PROTOCOL_VERSION, SVC_MODELLIST, SVC_PACKETENTITIES, SVC_SERVERDATA,
+};
 
-use super::{Connection, DemoHost, Demos, Level, Showing, Started, with_extension};
+use super::{Connection, DemoHost, Demos, Level, Played, Showing, Started, with_extension};
 use crate::args::Args;
 use crate::game::tests::game_with;
 use crate::game::{Game, HostAction};
@@ -935,9 +938,11 @@ fn a_demo_that_changes_level_has_the_next_map_loaded() {
     assert!(!host.demos.playing(), "the map is loading");
     assert_eq!(host.asked(), Some(("tesu".to_owned(), Connection::New)));
     // The level is read again from its serverinfo.
-    let playing = host.demos.playing.as_ref().unwrap();
-    assert_eq!(playing.demo.map().as_deref(), Some("tesu"));
-    assert_eq!(playing.demo.position(), 3);
+    let Played::Quake(demo) = &host.demos.playing.as_ref().unwrap().demo else {
+        panic!("a Quake demo");
+    };
+    assert_eq!(demo.map().as_deref(), Some("tesu"));
+    assert_eq!(demo.position(), 3);
 }
 
 // spec CLIENT-10.6: while the game is paused a playing demo stands still
@@ -1016,4 +1021,164 @@ fn a_reconnecting_level_draws_the_plaque() {
     assert!(Connection::Changed.reconnects());
     assert!(Connection::Restarted.reconnects());
     assert!(!Connection::New.reconnects());
+}
+
+/// The `.qwd` of one level of `map`: its serverdata and its model list, each a `dem_read`
+/// with its own sequence (QW-26.2), then `extra` frames of no entity, a second apart.
+fn quake_world_demo(map: &str, extra: usize) -> Vec<u8> {
+    let mut serverdata = vec![SVC_SERVERDATA];
+    serverdata.extend(PROTOCOL_VERSION.to_le_bytes());
+    serverdata.extend(1_i32.to_le_bytes());
+    serverdata.extend(b"qw\0\0Room\0");
+    for _ in 0..10 {
+        serverdata.extend(0.0_f32.to_le_bytes());
+    }
+    let mut models = vec![SVC_MODELLIST, 0];
+    models.extend(format!("maps/{map}.bsp\0\0\0").bytes());
+    let mut bytes = Vec::new();
+    let frame = vec![SVC_PACKETENTITIES, 0, 0];
+    let messages = [serverdata, models]
+        .into_iter()
+        .chain(core::iter::repeat_n(frame, extra));
+    for (seq, msg) in (1_i32..).zip(messages) {
+        let time = seq.saturating_sub(2).max(0);
+        bytes.extend(f32::from(i16::try_from(time).unwrap()).to_le_bytes());
+        bytes.push(1);
+        bytes.extend(
+            i32::try_from(msg.len().saturating_add(8))
+                .unwrap()
+                .to_le_bytes(),
+        );
+        bytes.extend(seq.to_le_bytes());
+        bytes.extend(seq.to_le_bytes());
+        bytes.extend(msg);
+    }
+    bytes
+}
+
+impl Host {
+    /// The host with a QuakeWorld client that has read nothing.
+    fn quake_world(name: &str) -> Self {
+        let mut host = Self::new(name);
+        host.client = Client::quake_world(qs_client::MissionPacks::Standard, 0, 0);
+        host
+    }
+
+    /// The QuakeWorld client's frame at the host's time `realtime`.
+    fn frame_quakeworld(&mut self, realtime: f64) -> Vec<Event> {
+        self.demos
+            .frame_quakeworld(
+                &mut self.client,
+                (FRAME, realtime),
+                (&mut Brushes, &mut NoRand),
+                &mut self.game,
+            )
+            .unwrap()
+    }
+
+    /// Loads the map a demo command asked for, `map`, and lets the demo play over it.
+    fn plays_over(&mut self, map: &str) {
+        assert_eq!(self.asked(), Some((map.to_owned(), Connection::New)));
+        self.demos
+            .before_level(Connection::New, &mut self.game, &self.client);
+        self.demos
+            .after_level(Level::Loaded(&mut self.client), &mut self.game);
+        assert!(self.demos.playing());
+    }
+}
+
+// spec QW-26.3: a QuakeWorld client's `record` and `stop` are its own, said on
+// the console
+#[test]
+fn a_quake_world_client_records_its_own_demos() {
+    let mut host = Host::quake_world("qw-record");
+    assert_eq!(
+        host.say("record d1"),
+        ["You must be connected to record.\n"]
+    );
+    assert_eq!(host.say("stop"), ["Not recording a demo.\n"]);
+    assert!(!host.client.quakeworld_recording());
+}
+
+// spec QW-26.5: QuakeWorld's `play` and `timedemo` take one name, and a demo not there is
+// said as id says it
+#[test]
+fn a_quake_world_demo_not_there_is_said() {
+    let mut host = Host::quake_world("qw-missing");
+    assert_eq!(host.say("playdemo"), ["play <demoname> : plays a demo\n"]);
+    assert_eq!(
+        host.say("timedemo"),
+        ["timedemo <demoname> : gets demo speeds\n"]
+    );
+    assert_eq!(
+        host.say("playdemo nope"),
+        ["Playing demo from nope.qwd.\n", "ERROR: couldn't open.\n"]
+    );
+    assert_eq!(host.started, [Started::Nothing]);
+}
+
+// spec QW-26.5: a `.qwd` plays over its map, read by a QuakeWorld client of its own in the
+// server's place, and the map played before comes back when it ends
+#[test]
+fn a_quake_world_demo_plays_over_its_map() {
+    let mut host = Host::quake_world("qw-play");
+    std::fs::write(host.root.file("d1.qwd"), quake_world_demo("test", 2)).unwrap();
+    assert_eq!(host.say("playdemo d1"), ["Playing demo from d1.qwd.\n"]);
+    assert_eq!(host.started, [Started::Demo]);
+    host.plays_over("test");
+    assert!(host.client.quakeworld_demo_playing());
+    let mut frames = 0;
+    while host.demos.playing() {
+        host.frame_quakeworld(0.0);
+        frames += 1;
+        // Two seconds of records at the host's 72 frames a second.
+        assert!(frames < 1000, "the demo does not end");
+    }
+    assert!(!host.client.quakeworld_demo_playing());
+    assert_eq!(host.asked(), Some(("test".to_owned(), Connection::New)));
+}
+
+// spec QW-26.6: a level of another map has that map loaded, and the demo is read again from
+// the level's serverdata
+#[test]
+fn a_quake_world_demos_level_of_another_map_is_loaded() {
+    let mut host = Host::quake_world("qw-level");
+    std::fs::write(host.root.file("d1.qwd"), quake_world_demo("tesu", 2)).unwrap();
+    host.say("playdemo d1");
+    // The host's world is still `test`, as when a level of the demo names another map.
+    host.plays_over("tesu");
+    for _ in 0..10 {
+        if !host.demos.playing() {
+            break;
+        }
+        host.frame_quakeworld(0.0);
+    }
+    assert!(!host.demos.playing(), "the map is loading");
+    assert_eq!(host.asked(), Some(("tesu".to_owned(), Connection::New)));
+    let Played::QuakeWorld(demo) = &host.demos.playing.as_ref().unwrap().demo else {
+        panic!("a QuakeWorld demo");
+    };
+    assert_eq!(demo.map().as_deref(), Some("tesu"));
+}
+
+// spec QW-26.7: `timedemo` counts the frames from the one its clock started, less the first,
+// over the host's seconds from it
+#[test]
+fn a_quake_world_timedemo_says_its_speed() {
+    let mut host = Host::quake_world("qw-time");
+    std::fs::write(host.root.file("d1.qwd"), quake_world_demo("test", 4)).unwrap();
+    host.say("timedemo d1");
+    host.plays_over("test");
+    let mut realtime = 10.0;
+    let mut frames = 0;
+    while host.demos.playing() {
+        host.frame_quakeworld(realtime);
+        realtime += 0.5;
+        frames += 1;
+        assert!(frames < 100, "the demo does not end");
+    }
+    let printed = host.printed();
+    // The clock started on the first active frame, at 11 seconds, and the demo ended at 12,
+    // two frames on: "`(host_framecount - cls.td_startframe) - 1`".
+    assert_eq!(printed, ["1 frames   1.0 seconds   1.0 fps\n"]);
 }

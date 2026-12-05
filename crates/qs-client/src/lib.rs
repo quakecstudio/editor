@@ -37,7 +37,7 @@ pub use client::{
     CLIENT_SIGNONS, CLIENT_TELEPORT_DISTANCE, CLIENT_TENT_SOUNDS, Client, ClientLimits,
     DEMO_MAX_MESSAGE, DEMO_NO_ANGLES, DEMO_NO_TRACK, Demo, DemoError, DemoFrame, DemoFrameError,
     DemoMessage, DemoPace, DemoRecorder, DemoState, DemoTrack, Event, Hud, LerpSettings,
-    MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld,
+    MissionPack, MissionPacks, ModelIndex, ParseError, QW_MAX_EDICTS, QuakeWorld, QuakeWorldDemo,
     QuakeWorldSettings, Role, SKIN_HEIGHT, SKIN_WIDTH, Score, Scores, SkinFault, SkinPic, SoundRef,
     SoundStart, Stage, stat,
 };

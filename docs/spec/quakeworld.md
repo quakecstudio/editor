@@ -2215,3 +2215,81 @@ and `QW/client/gl_rmain.c` (`R_DrawAliasModel`).
   making the texture when it has none. Not id's: the skin is found for each such entity the
   frame links, before the renderer culls any, where id finds it only for one it draws; the
   texture is the same.
+
+## QW-26 Demos
+
+Source: id-Software/Quake@bf4ac424ce754894ac8f1dae6a3981954bc9852d, `QW/client/cl_demo.c`
+(`CL_StopPlayback`, `CL_WriteDemoCmd`, `CL_WriteDemoMessage`, `CL_GetDemoMessage`,
+`CL_GetMessage`, `CL_Stop_f`, `CL_WriteRecordDemoMessage`, `CL_WriteSetDemoMessage`,
+`CL_Record_f`, `CL_ReRecord_f`, `CL_PlayDemo_f`, `CL_FinishTimeDemo`, `CL_TimeDemo_f`),
+`QW/client/cl_main.c` (`CL_Disconnect`) and `QW/client/common.c` (`COM_DefaultExtension`).
+
+- **QW-26.1** A `.qwd` file is a run of records, each `(float)realtime` as the client had it,
+  a type byte and a body: `dem_cmd` 0, the `usercmd_t` sent as it lies in memory, `msec`, three
+  bytes of padding, the three angles as floats, the three moves as shorts, the buttons and the
+  impulse, then the view's three angles, `cl.viewangles`; `dem_read` 1, a long size and that
+  many bytes of a packet; `dem_set` 2, the channel's outgoing and incoming sequences as longs.
+  Each number is little-endian.
+- **QW-26.2** While recording, `CL_GetMessage` writes each packet it reads, `CL_WriteDemoMessage
+  (&net_message);`, out-of-band packets included, and `CL_SendCmd` writes each command it sends
+  after making it, `if (cls.demorecording) CL_WriteDemoCmd(cmd);`, and asks for no delta, "`if
+  (cls.demorecording) ... no delta`" (QW-14.10). The client writes through the host's files,
+  `fwrite` to the file `fopen` made.
+- **QW-26.3** `record` takes one word, else prints "`record <demoname>\n`"; a client not active,
+  `cls.state != ca_active`, prints "`You must be connected to record.\n`". A recording already
+  made is stopped (QW-26.4). The file is `%s/%s` of `com_gamedir` and the word,
+  `COM_DefaultExtension (name, ".qwd")`: `.qwd` is added unless the last part of the path has a
+  `.`, looking back from its end to a `/` or the path's first character, which is not looked at.
+  One that cannot be made prints "`ERROR: couldn't open.\n`"; else "`recording to %s.\n`" and
+  the start: `svc_serverdata` of `PROTOCOL_VERSION`, the server count, `gamedirfile`, the
+  player's number with the spectator bit, the level's name and the ten move variables, then
+  `svc_cdtrack` 0, "`none in demos`", and `svc_stufftext` of `fullserverinfo "%s"\n`; the sound
+  and model lists from their first name, each cut into parts when the message passes
+  `MAX_MSGLEN/2`; each static entity, its model the first of `cl.model_precache` from 1 with its
+  name, the first past the list for none and 0 at `MAX_MODELS`; each baseline that is not all
+  zeros, then `cmd spawn %i 0\n` of the server count; for each of the `MAX_CLIENTS` players its
+  frags, ping, loss, entry time and userinfo; the 64 light styles; each of the `MAX_CL_STATS`
+  stats as `svc_updatestatlong`; and `skins\n`. Each message is a `dem_read` whose packet starts
+  with its own sequence from 1, twice, `CL_WriteRecordDemoMessage (&buf, seq++);`, written when
+  it passes `MAX_MSGLEN/2` and at the end of each part; the last record is a `dem_set` of the
+  channel's sequences. Not id's: a start whose light styles pass `MAX_MSGLEN` is written whole,
+  where id's `SZ_GetSpace` stops the program.
+- **QW-26.4** `stop` prints "`Not recording a demo.\n`" with no recording; else it writes an
+  out-of-band message, a sequence of -1, "`-1 sequence means out of band`", with
+  `svc_disconnect` and `EndOfDemo`, closes the file and prints "`Completed demo\n`".
+  `CL_Disconnect` of a connected client, `cls.state != ca_disconnected`, stops its recording.
+  `rerecord` takes one word, else prints "`rerecord <demoname>\n`"; it stops a recording, opens
+  the file as `record` does with the same messages, starts recording, then disconnects and
+  connects again, `CL_Disconnect(); CL_BeginServerConnect();`: on a connected client that
+  disconnect stops the new recording at once, which then holds `EndOfDemo` alone, as id's does.
+  Not id's: the host always names its server, so "`No server to reconnect to...\n`" is never
+  printed.
+- **QW-26.5** `playdemo` takes one word, else prints "`play <demoname> : plays a demo\n`";
+  `CL_Disconnect` stops a recording, and the demo is the word with `.qwd` added as in QW-26.3,
+  "`Playing demo from %s.\n`", read from the search path; one not there prints "`ERROR: couldn't
+  open.\n`" and stops the demo loop. Played, the client is at `ca_demostart` with a new channel
+  and `realtime` 0, and `CL_GetMessage` reads `CL_GetDemoMessage` in the server's place, sending
+  nothing, "`sendcmds come from the demo`". A record is read when its time has come: not paused
+  and on the server, `cls.state >= ca_onserver`, a record more than a second ahead sets
+  `realtime = demotime - 1.0` and waits, and one ahead waits; otherwise `realtime = demotime`,
+  "`we're warping`". A `dem_cmd` is the command of the frame `outgoing_sequence & UPDATE_MASK`,
+  sent at `demotime` with no reply yet, the outgoing sequence one on, and the view's angles; a
+  `dem_read` past `MAX_MSGLEN` stops the program, "`Demo message > MAX_MSGLEN`", and is otherwise
+  read as the server's packet; a `dem_set` sets both sequences; any other type prints "`Corrupted
+  demo.\n`" and stops. A record cut short by the file's end, a negative size among them, stops
+  the demo, `CL_StopPlayback`, which leaves the client `ca_disconnected`. A demo's serverdata may
+  be of protocol 26 to 28, "`allow 2.2 and 2.29 demos to play`"; a server's only 28. Not id's:
+  a time read past the file's end stops the demo, where id goes on with the time it had.
+- **QW-26.6** Not id's: the host has no world without a map, so a demo plays over the map of
+  its first model list, `maps/<map>.bsp`, found by reading the demo through with every model
+  there; the host's server stands still while it plays, and the map played before starts again
+  when it ends. A model list of another map has that map loaded and the demo read again from the
+  record of its serverdata. A demo that names no map prints "`ERROR: demo "%s" names no map\n`".
+- **QW-26.7** `timedemo` takes one word, else prints "`timedemo <demoname> : gets demo
+  speeds\n`", and plays the demo one record time a frame: the first record's time is kept,
+  `cls.td_lastframe`, and a record of a later time waits for the next frame, "`allready read this
+  frame's message`"; each frame runs as soon as the last, with no `cl_maxfps`. Its clock starts
+  on the first frame the client is active, `cls.td_starttime = Sys_DoubleTime ();
+  cls.td_startframe = host_framecount;`, and when the demo stops `CL_FinishTimeDemo` prints
+  "`%i frames %5.1f seconds %5.1f fps\n`" of `(host_framecount - cls.td_startframe) - 1`, the
+  seconds since, 1 for none, `if (!time) time = 1;`, and their rate.
