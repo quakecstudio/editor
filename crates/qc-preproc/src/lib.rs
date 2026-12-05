@@ -15,6 +15,7 @@
 //! as bytes, wherever FTEQCC meets one (`docs/spec/dialect-fteqcc.md`, FTEF-14.33 to FTEF-14.47,
 //! `fte_directive`), and its macros as text (FTEF-14.13 to FTEF-14.74, `fte_macro`).
 
+mod build_env;
 mod compiler_flags;
 pub mod cond;
 mod fte_directive;
@@ -30,6 +31,7 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
 pub use fte_directive::{
     FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,
@@ -1286,6 +1288,9 @@ pub struct Preprocessor<L> {
     defines: Vec<(String, String)>,
     /// How the module's names open its files (PRJ-7).
     file_rules: FileRules,
+    /// What the build reads of the machine: its time, `rand`, and `git` (FTEF-14.83 to
+    /// FTEF-14.87); kept apart so a built-in constant drawn while a macro is read draws it.
+    build: core::cell::RefCell<BuildEnv>,
 }
 
 /// The path with `.` removed and `..` folded into the component before it, so one file has
@@ -1333,7 +1338,28 @@ impl<L: Loader> Preprocessor<L> {
             macro_edits: 0,
             defines: Vec::new(),
             file_rules: FileRules::Host,
+            build: core::cell::RefCell::new(BuildEnv::of_machine()),
         }
+    }
+
+    /// Takes what the build reads of the machine from `build` instead of the machine
+    /// (FTEF-14.83 to FTEF-14.87).
+    #[must_use]
+    pub fn with_build_env(self, build: BuildEnv) -> Self {
+        Self {
+            build: core::cell::RefCell::new(build),
+            ..self
+        }
+    }
+
+    /// The text of the built-in constant `name` at `line` of the file named `file`: those of the
+    /// text being read, then those of the machine (FTEF-14.82 to FTEF-14.87).
+    fn builtin_text(&self, name: &[u8], line: i32, file: &[u8]) -> Option<Vec<u8>> {
+        fte_macro::builtin_text(name, line, file).or_else(|| {
+            self.build
+                .borrow_mut()
+                .builtin_text(name, &self.working_dir)
+        })
     }
 
     /// Gives the module's defines, `NAME` and its body, defined before the first file and again

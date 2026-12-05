@@ -2748,6 +2748,48 @@ profile the preprocessor reads them as FTEQCC does.
   reads each as that string constant (FTEF-14.81 for one beside a string literal). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_CheckBuiltinCompConst`; checked against the pinned FTEQCC's output on the standard
   target and an FTE one (2026-11-19).
+- **FTEF-14.83** `__TIME__` is the build's time written by `strftime` as `"\"%H:%M\""` and
+  `__DATE__` as `"\"%a %d %b %Y\""`, each a string in quotes: at 1700000000 seconds from the
+  epoch in UTC, `"22:13"` and `"Tue 14 Nov 2023"`, the day of the month written with two digits.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckBuiltinCompConst`; checked against the pinned FTEQCC's output with
+  `SOURCE_DATE_EPOCH=1700000000` (2026-12-05).
+- **FTEF-14.84** The build's time is `QCC_CurrentTime`'s: when the environment variable
+  `SOURCE_DATE_EPOCH` is set and not empty, it is read as `strtoull (env, NULL, 0)` (leading
+  white space, a sign, a `0x` or `0` prefix choosing base 16 or 8, the digits the base takes, a
+  value past 64 bits saturating, a `-` negating modulo 2 to the 64th) and, when that is not 0,
+  taken as seconds from the epoch shown in UTC (`gmtime`); else it is the time now in the
+  machine's own time zone (`localtime`). A value past what `gmtime` can show gives FTEQCC a null
+  time that `strftime` reads through; here the time now is taken instead. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_CurrentTime`; checked against the pinned FTEQCC's output with `SOURCE_DATE_EPOCH` set and
+  unset (2026-12-05).
+- **FTEF-14.85** `__RAND__` is `"%i"` of the C library's `rand ()`, which FTEQCC never seeds,
+  each use the next number. The library is that of the system FTEQCC is built on: glibc's
+  `random` with its `TYPE_3` additive generator seeded with 1 (1804289383, 846930886,
+  1681692777, 1714636915, ...), Apple's Park-Miller minimal standard generator from 1 (16807,
+  282475249, 1622650073, 984943658, ...; a state of 0 is taken as 123459876), and MSVC's linear
+  congruential generator from 1 (41, 18467, 6334, 26500, ...). Here the generator is the host's:
+  MSVC's on Windows, Apple's on macOS and glibc's elsewhere. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_CheckBuiltinCompConst`; the Apple sequence checked against the pinned FTEQCC built on
+  macOS (2026-12-05). No recorded differential compares it: the recording is checked on every
+  host, and the number is each host's.
+- **FTEF-14.86** Where `popen` is declared (`_POSIX_C_SOURCE >= 2` or `_WIN32`), `__GITURL__`,
+  `__GITHASH__`, `__GITDATE__`, `__GITDATETIME__` and `__GITDESC__` are what `git remote get-url
+  origin`, `git log -1 --format=%H`, `git log -1 --format=%cs`, `git log -1 --format=%ci` and
+  `git describe` print, run in the build's directory (`QCC_PR_PopenMacro`): in quotes, a `"`,
+  line feed, carriage return and `#` written with a `\` before them (`n` and `r` for the line
+  feed and carriage return), bytes taken while more than one of its 253 bytes of room is left
+  (an escape may take the last two), a byte 0 ending the 65536 bytes read with it, and then one
+  escaped line feed and one escaped carriage return taken off the end, in that order. A `git`
+  that cannot be run prints nothing, so the text is `""`. On macOS, whose headers do not define
+  `_POSIX_C_SOURCE`, FTEQCC has no `popen` and the names are no constant ("Unknown value"). Here
+  `git` is run except on macOS. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_PopenMacro`,
+  `QCC_PR_CheckBuiltinCompConst`; the macOS build's "Unknown value \"__GITDATE__\"" checked
+  against the pinned FTEQCC (2026-12-05).
+- **FTEF-14.87** `__QCCVER__` is a string naming the compiler: FTEQCC's is `"FTEQCC <revision>
+  <date>"` when built with its revision, else the C compiler's `__DATE__` of its own build
+  (`"Dec  5 2026"` for the pinned FTEQCC built that day). Here it is `"QuakeC Studio <version>"`,
+  the version of this compiler, since a program that reads it reads which compiler built it.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckBuiltinCompConst`.
 
 ## FTEF-15 Declarations
 

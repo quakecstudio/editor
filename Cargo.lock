@@ -3590,6 +3590,7 @@ dependencies = [
 name = "qc-preproc"
 version = "2026.11.5"
 dependencies = [
+ "jiff",
  "proptest",
  "qc-lexer",
  "qc-progs",

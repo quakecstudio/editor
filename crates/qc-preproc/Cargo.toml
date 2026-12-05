@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 qc-lexer = { workspace = true }
+# `__TIME__` and `__DATE__`: the machine's time in its own time zone, or SOURCE_DATE_EPOCH's
+# in UTC (FTEF-14.83, FTEF-14.84).
+jiff = { workspace = true, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # Reading a source's file: regular files only (PRJ-4.15).
 qs-paths = { workspace = true }
 qc-progs = { workspace = true }

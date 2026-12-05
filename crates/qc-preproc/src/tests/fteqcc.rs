@@ -382,13 +382,20 @@ fn stringify_and_paste() {
 // spec FTEF-3.4: `__NULL__` is `0i`.
 // spec FTEF-14.82: the built-in constants expand when no macro has the name; a macro of the
 // same name wins; vanilla has none.
+// spec FTEF-14.85: `__RAND__` draws the next number, written in a macro's body too
 #[test]
 fn builtin_constants() {
     let (_, out) = one_fte("__NULL__ __FILE__ __LINE__\n__LINESTR__ __FUNC__ __func__\n");
     // FTEF-14.82: the function's name is the semantic model's to give; the names are left.
     assert_eq!(tokens(&out), r#"0 "a.qc" 1 "2" __FUNC__ __func__"#);
-    let (toks, _) = fte("__TIME__ __DATE__ __QCCVER__ __RAND__ __OTHER__\n");
-    assert_eq!(toks, r#""" "" "" 0 __OTHER__"#);
+    // FTEF-14.83, FTEF-14.85: the machine's constants, from the build's time and `rand`, each
+    // `__RAND__` the next number, in a function-like macro's body too.
+    let (toks, _) = fte("__TIME__ __DATE__ __RAND__ __RAND__ __OTHER__\n");
+    assert_eq!(toks, r#""22:13" "Tue 14 Nov 2023" 41 18467 __OTHER__"#);
+    let (toks, _) = fte("#define R(x) __RAND__ x\nR(1) R(2)\n");
+    assert_eq!(toks, "41 1 18467 2");
+    let (toks, _) = fte("__QCCVER__\n");
+    assert!(toks.starts_with("\"QuakeC Studio "), "{toks}");
     let (toks, _) = fte("#define __NULL__ none\n__NULL__\n");
     assert_eq!(toks, "none");
     let (_, out) = one("__NULL__\n");
