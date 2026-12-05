@@ -8,30 +8,45 @@
     reason = "self_cell's macro forgets the owner it moved into the cell; the cell drops it"
 )]
 
-use qs_bsp::{Bsp, BspError, BspLoader};
+use qs_bsp::{Bsp, BspError, BspLoader, VisFile};
+
+/// A map's BSP file and the external `.vis` file read with it (BSP-26.5).
+pub(crate) struct MapFiles {
+    /// The BSP file.
+    bsp: Vec<u8>,
+    /// The `.vis` file whose entry gives the map's visibility and leaves.
+    vis: Option<VisFile>,
+}
 
 self_cell::self_cell!(
     /// A map's BSP file and the [`Bsp`] read from it, which borrows the file's bytes.
     pub(crate) struct MapBsp {
-        owner: Vec<u8>,
+        owner: MapFiles,
         #[covariant]
         dependent: Bsp,
     }
 );
 
 impl MapBsp {
-    /// The BSP of `bytes`, read as the engine loads a map.
+    /// The BSP of `bytes`, read as the engine loads a map, with the visibility and leaves of
+    /// `vis`'s entry when it is given (BSP-26.5).
     ///
     /// # Errors
     ///
     /// The [`BspError`] the file does not read with.
-    pub(crate) fn read(bytes: Vec<u8>) -> Result<Self, BspError> {
-        Self::try_new(bytes, |bytes| Bsp::read(bytes, BspLoader::default()))
+    pub(crate) fn read(bytes: Vec<u8>, vis: Option<VisFile>) -> Result<Self, BspError> {
+        Self::try_new(MapFiles { bsp: bytes, vis }, |files| {
+            let bsp = Bsp::read(&files.bsp, BspLoader::default())?;
+            match files.vis.as_ref().and_then(|vis| vis.read().vis) {
+                Some(vis) => bsp.with_external_vis(vis, BspLoader::default()),
+                None => Ok(bsp),
+            }
+        })
     }
 
     /// The file's bytes.
     pub(crate) fn bytes(&self) -> &[u8] {
-        self.borrow_owner()
+        &self.borrow_owner().bsp
     }
 
     /// The BSP.

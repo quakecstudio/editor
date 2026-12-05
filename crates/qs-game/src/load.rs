@@ -10,7 +10,8 @@ use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
 use qs_bsp::wads::{wad_files, wad_key};
 use qs_bsp::{
-    Bsp, BspLoader, ConsolePrint, FoundLit, LitChoice, PathId, ent_file_names, mod_load_lighting,
+    Bsp, BspLoader, BspVersion, ConsolePrint, FoundLit, LitChoice, PathId, VisFile, VisMiss,
+    ent_file_names, mod_load_lighting,
 };
 use qs_bytes::crc::crc_block;
 use qs_client::{
@@ -251,6 +252,59 @@ impl Describer {
         EntFile { text, printed }
     }
 
+    /// The external `.vis` file QuakeSpasm's `Mod_FindVisibilityExternal` opens for the map
+    /// `bsp_name` in the game directory `game_dir`, `com_gamedir`, with the entry for the map:
+    /// `maps/<map>.vis`, else `<game directory>.vis`, none from a game directory of lower
+    /// priority than the map's; with the lines it prints on the way (BSP-26.1, BSP-26.3).
+    fn external_vis(&self, bsp_name: &str, game_dir: &str) -> VisSearch {
+        let mut printed = vec!["trying to open external vis file".to_owned()];
+        let file = self.find_external_vis(bsp_name, game_dir, &mut printed);
+        VisSearch { file, printed }
+    }
+
+    /// [`Describer::external_vis`]'s file, its lines added to `printed`.
+    fn find_external_vis(
+        &self,
+        bsp_name: &str,
+        game_dir: &str,
+        printed: &mut Vec<String>,
+    ) -> Option<VisFile> {
+        let map_vis = VisFile::map_file_name(bsp_name);
+        let (name, bytes) = match self.read(&map_vis) {
+            Some(bytes) => (map_vis, bytes),
+            None => {
+                let name = VisFile::game_file_name(game_dir);
+                printed.push(format!("{map_vis} not found, trying {name}"));
+                let Some(bytes) = self.read(&name) else {
+                    printed.push("external vis not found".to_owned());
+                    return None;
+                };
+                (name, bytes)
+            }
+        };
+        let found = self.path_id(&name)?;
+        if self
+            .path_id(bsp_name)
+            .is_some_and(|map| !map.admits_companion_from(found))
+        {
+            printed.push(format!("ignored {name} from a gamedir with lower priority"));
+            return None;
+        }
+        printed.push(format!("Found external VIS {name}"));
+        let short_name = VisFile::skip_path(bsp_name);
+        match VisFile::find(bytes, short_name) {
+            Ok(file) => {
+                printed.push("found valid external .vis file for map".to_owned());
+                Some(file)
+            }
+            Err(VisMiss::NotFound) => {
+                printed.push(format!("{short_name} not found in {name}"));
+                None
+            }
+            Err(VisMiss::BadEntry) => None,
+        }
+    }
+
     /// The choice QuakeSpasm's `Mod_LoadLighting` makes of the `.lit` file `lit_name` for the
     /// BSP `bsp_name` whose lighting lump is `lighting_len` bytes, with the file's `bytes`
     /// (BSP-18).
@@ -404,6 +458,16 @@ pub(crate) struct EntFile {
     pub(crate) text: Option<Vec<u8>>,
     /// Each line with the console print it goes through, in order.
     pub(crate) printed: Vec<(ConsolePrint, String)>,
+}
+
+/// The external `.vis` file `Mod_FindVisibilityExternal` opens, with the lines it prints
+/// (BSP-26.3).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VisSearch {
+    /// The file with the map's entry.
+    pub(crate) file: Option<VisFile>,
+    /// Each `Con_DPrintf` line, in order.
+    pub(crate) printed: Vec<String>,
 }
 
 /// The map's mesh, as [`Describer::map_mesh`] makes it.
@@ -977,6 +1041,29 @@ impl Args {
         } else {
             ClientLink::Connected
         };
+        // BSP-26.1: Quake's server map, a BSP29, takes an external `.vis` file's visibility and
+        // leaves while `external_vis` is set, before its entities spawn (BSP-26.5).
+        let mut vis_printed = Vec::new();
+        let mut vis_file = None;
+        if self.definition == GameDefinition::Quake
+            && bsp.version == BspVersion::Bsp29
+            && world.setting("external_vis").is_some_and(|on| on != 0.0)
+        {
+            let search = describer.external_vis(&name, vfs.game_dir());
+            vis_printed = search.printed;
+            if let Some(file) = search.file {
+                let read = file.read();
+                vis_printed.extend(read.printed);
+                if let Some(vis) = read.vis {
+                    let patched = bsp
+                        .clone()
+                        .with_external_vis(vis, BspLoader::default())
+                        .map_err(|e| Error::Load(e.message(&name)))?;
+                    world.use_map_bsp(&patched);
+                    vis_file = Some(file);
+                }
+            }
+        }
         // CLIENT-3.4: a mission pack's server sends the weapon as its bit number (NET-4.4).
         let played = qs_client::MissionPacks::for_game_dirs(vfs.game_names());
         world.set_game(played.server());
@@ -1151,6 +1238,10 @@ impl Args {
         if let Some(line) = lit_printed {
             game.console_print(line);
         }
+        // BSP-26.3: `Mod_LoadBrushModel` reads the `.vis` after the `.lit`.
+        for line in vis_printed {
+            game.console_print((ConsolePrint::Developer, line));
+        }
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
             let mut camera = Camera::new([x, y, z], Degrees::new(yaw));
@@ -1168,7 +1259,8 @@ impl Args {
                     Degrees::new(0.0),
                 )
             });
-        let bsp = MapBsp::read(bytes.clone()).map_err(|e| Error::Load(e.message(&name)))?;
+        let bsp =
+            MapBsp::read(bytes.clone(), vis_file).map_err(|e| Error::Load(e.message(&name)))?;
         Ok(Loaded {
             map,
             mesh,

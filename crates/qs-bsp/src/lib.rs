@@ -24,6 +24,7 @@ pub mod bspx;
 pub mod ent;
 pub mod lit;
 mod md4;
+pub mod vis_file;
 pub mod wads;
 pub mod write;
 
@@ -48,6 +49,7 @@ pub use lit::{
     BSP_LIT_HEADER_SIZE, BSP_LIT_MAGIC, BSP_LIT_VERSION, ConsolePrint, FoundLit, Lit, LitChoice,
     LitError, PathId, mod_load_lighting,
 };
+pub use vis_file::{ExternalVis, VIS_EXTENSION, VISPATCH_HEADER_LEN, VisFile, VisMiss, VisRead};
 
 /// The version of a BSP29 file, id's `BSPVERSION` (BSP-1.2).
 pub const BSP_VERSION: i32 = 29;
@@ -1224,12 +1226,39 @@ impl<'a> Bsp<'a> {
         bsp.mod_load_faces(&reader, loader)?;
         bsp.mod_load_marksurfaces(&reader)?;
         bsp.visibility = reader.lump(LumpId::Visibility);
-        bsp.mod_load_leafs(&reader, loader)?;
+        bsp.mod_load_leafs(&reader, reader.lump(LumpId::Leafs), loader)?;
         bsp.mod_load_nodes(&reader, loader)?;
         bsp.mod_load_clipnodes(&reader, loader)?;
         bsp.entity_lump = reader.lump(LumpId::Entities);
         bsp.mod_load_submodels(&reader)?;
         Ok(bsp)
+    }
+
+    /// The map with `vis`'s visibility and leaves in place of its own, as QuakeSpasm's
+    /// `Mod_LoadBrushModel` takes an external `.vis` file's: the leaves read as
+    /// `Mod_ProcessLeafs_S` reads them, then the nodes again, which name them. `loader` is the
+    /// one the map was read with.
+    ///
+    /// # Errors
+    ///
+    /// As [`Bsp::read`] for the leaves and the nodes: `Mod_ProcessLeafs_S`'s `Sys_Error` for a
+    /// leaf lump of the wrong size and `Host_Error` for too many leaves.
+    ///
+    /// Implements BSP-26.5.
+    pub fn with_external_vis(
+        mut self,
+        vis: ExternalVis<'a>,
+        loader: BspLoader,
+    ) -> Result<Self, BspError> {
+        let reader = Reader {
+            bytes: self.bytes,
+            lumps: self.lumps,
+            version: self.version,
+        };
+        self.visibility = vis.visibility;
+        self.mod_load_leafs(&reader, vis.leafs, loader)?;
+        self.mod_load_nodes(&reader, loader)?;
+        Ok(self)
     }
 
     /// id's `Mod_LoadVertexes` (BSP-5.1).
@@ -1623,13 +1652,19 @@ impl<'a> Bsp<'a> {
 
     /// id's `Mod_LoadLeafs` (BSP-12, BSP-17.4), GLQuake's flag on the faces of a leaf that is
     /// not empty (BSP-12.6), and the FitzQuake lineage's limit on leaves (BSP-20.13).
-    fn mod_load_leafs(&mut self, reader: &Reader<'a>, loader: BspLoader) -> Result<(), BspError> {
+    /// `lump` is the leaf lump: the BSP's, or an external `.vis` file's (BSP-26.5).
+    fn mod_load_leafs(
+        &mut self,
+        reader: &Reader<'a>,
+        lump: &[u8],
+        loader: BspLoader,
+    ) -> Result<(), BspError> {
         let size = match reader.version {
             BspVersion::Bsp29 | BspVersion::Valve | BspVersion::Quake64 => BSP_LEAF_SIZE,
             BspVersion::Bsp2Psb => BSP_2PSB_LEAF_SIZE,
             BspVersion::Bsp2 => BSP_BSP2_LEAF_SIZE,
         };
-        let chunks = reader.elements(LumpId::Leafs, size)?;
+        let chunks = Reader::chunks(lump, LumpId::Leafs, size)?;
         let count = chunks.len();
         if loader.fitz() && !reader.bsp2() && count > BSP_FITZ_MAX_LEAFS {
             return Err(BspError::TooManyLeafs { count });
@@ -2220,7 +2255,15 @@ impl<'a> Reader<'a> {
         id: LumpId,
         size: usize,
     ) -> Result<core::slice::ChunksExact<'a, u8>, BspError> {
-        let lump = self.lump(id);
+        Self::chunks(self.lump(id), id, size)
+    }
+
+    /// The elements of `size` bytes `lump`, the lump `id` or one in its place, holds.
+    fn chunks(
+        lump: &[u8],
+        id: LumpId,
+        size: usize,
+    ) -> Result<core::slice::ChunksExact<'_, u8>, BspError> {
         if size == 0 || lump.len().checked_rem(size) != Some(0) {
             return Err(BspError::FunnyLumpSize { lump: id });
         }

@@ -94,7 +94,8 @@ impl Game {
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("map/swap takes bsp".to_owned()))?;
         let models = models_param(params)?;
-        let bsp = MapBsp::read(self.read_file(path)?).map_err(|e| invalid(e.message(path)))?;
+        let bsp =
+            MapBsp::read(self.read_file(path)?, None).map_err(|e| invalid(e.message(path)))?;
         self.world
             .check_swap(bsp.bsp(), &models)
             .map_err(|error| refusal(&error))?;

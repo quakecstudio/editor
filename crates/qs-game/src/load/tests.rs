@@ -452,6 +452,89 @@ fn an_ent_file_prints_what_it_tries() {
     );
 }
 
+/// A `.vis` file of one entry for `name`, its visibility 1 byte and its leaves the 28 bytes
+/// of one leaf.
+fn vis_file(name: &[u8]) -> Vec<u8> {
+    let mut file = name.to_vec();
+    file.resize(32, 0);
+    let data: Vec<u8> = [
+        &1_i32.to_le_bytes()[..],
+        &[0],
+        &28_i32.to_le_bytes(),
+        &[0; 28],
+    ]
+    .concat();
+    file.extend_from_slice(&i32::try_from(data.len()).unwrap().to_le_bytes());
+    file.extend(data);
+    file
+}
+
+// spec BSP-26.1: `maps/<map>.vis`, else `<game directory>.vis`, is opened for the map
+// spec BSP-26.3: the search prints each step through `Con_DPrintf`, a file of lower priority
+// than the map's is ignored, and a file with no entry for the map gives none
+#[test]
+fn an_external_vis_file_is_searched_for_the_map() {
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let search = |files| two_directories(files).external_vis("maps/e1m1.bsp", "/q/fortress");
+    let trying = "trying to open external vis file";
+    let not_found = "maps/e1m1.vis not found, trying fortress.vis";
+    let none = search(vec![bsp.clone()]);
+    assert_eq!(none.file, None);
+    assert_eq!(none.printed, [trying, not_found, "external vis not found"]);
+    let map = search(vec![
+        bsp.clone(),
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m1.bsp"), MOD),
+    ]);
+    assert!(map.file.is_some());
+    assert_eq!(
+        map.printed,
+        [
+            trying,
+            "Found external VIS maps/e1m1.vis",
+            "found valid external .vis file for map"
+        ]
+    );
+    let game = search(vec![
+        bsp.clone(),
+        ("fortress.vis".to_owned(), vis_file(b"E1M1.BSP"), MOD),
+    ]);
+    assert!(game.file.is_some());
+    assert_eq!(
+        game.printed,
+        [
+            trying,
+            not_found,
+            "Found external VIS fortress.vis",
+            "found valid external .vis file for map"
+        ]
+    );
+    let lower = search(vec![
+        bsp.clone(),
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m1.bsp"), ID1),
+    ]);
+    assert_eq!(lower.file, None);
+    assert_eq!(
+        lower.printed,
+        [
+            trying,
+            "ignored maps/e1m1.vis from a gamedir with lower priority"
+        ]
+    );
+    let other = search(vec![
+        bsp,
+        ("maps/e1m1.vis".to_owned(), vis_file(b"e1m2.bsp"), MOD),
+    ]);
+    assert_eq!(other.file, None);
+    assert_eq!(
+        other.printed,
+        [
+            trying,
+            "Found external VIS maps/e1m1.vis",
+            "e1m1.bsp not found in maps/e1m1.vis"
+        ]
+    );
+}
+
 // spec WAD3-4.1: the world's WADs are read only while `external_textures` is set, from its
 // `wad` key
 // spec WAD3-4.2: each name's file is read, else the same under `gfx/`, in the key's order

@@ -1669,3 +1669,64 @@ with the FitzQuake lineage's loader; `qs-bsp` reads them with `BspLoader::FitzQu
   from the first; -2 and -3 become -1, no samples. The flags of BSP-20.11 that ask whether a
   face has samples see the halved value. `BspVersion::lofs` gives it, the samples start
   `2 * lofs` bytes into the lump, and the bounds check of BSP-10.2 counts two bytes a sample.
+
+## BSP-26 External `.vis` files
+
+**Source:** QS `Quake/gl_model.c`, `Mod_FindVisibilityExternal`, `Mod_LoadVisibilityExternal`,
+`Mod_LoadLeafsExternal`, `Mod_ProcessLeafs_S`, `Mod_LoadBrushModel`, `external_vis`; QS
+`Quake/common.c`, `COM_FileBase`, `COM_SkipPath`; at
+sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`.
+
+A `.vis` file holds visibility and leaves made for a map apart from its BSP (the "vispatch"
+format), so a map compiled without vis can be given it. id's engine has none of it.
+
+### Behaviour
+
+- **BSP-26.1** QS reads a `.vis` file only for a BSP29 map (`mod->bspversion == BSPVERSION`)
+  that is the running server's map (`sv.modelname[0] && !q_strcasecmp(loadname, sv.name)`),
+  while its `external_vis` cvar is set (`{"external_vis", "1", CVAR_ARCHIVE}`). It opens
+  `maps/<loadname>.vis`, `loadname` the map's `COM_FileBase` (the name between its last `/`
+  or `\` and its last `.`, cut to 31 bytes, and `?model?` when that is shorter than 2 bytes),
+  and when that is not on the search path `<gamedir>.vis`, the last component of
+  `com_gamedir` (`COM_SkipPath`) in a buffer of `MAX_QPATH` (64) bytes. The game reads it for
+  Quake's maps, not QuakeWorld's, whose server is qwsv's and reads none. A map put in place by
+  a swap (BRIDGE-4.17) is a new build with its own visibility, and is not given the `.vis`.
+- **BSP-26.2** A `.vis` file is a run of entries. An entry is a 36-byte header (`vispatch_t`,
+  `VISPATCH_HEADER_LEN`): the map's name in 32 bytes (`char mapname[32]`), then a signed
+  32-bit little-endian length of the data that follows. The name is a C string; one with no
+  NUL in its 32 bytes runs on into the length's bytes, and this project ends it at the header's
+  end.
+- **BSP-26.3** `Mod_FindVisibilityExternal` prints `trying to open external vis file`, and
+  `<maps file> not found, trying <gamedir file>` before the second name, then
+  `external vis not found` when neither is found. A file from a game directory of lower
+  priority than the map's is ignored (`ignored <name> from a gamedir with lower priority`), as
+  a `.lit` is (BSP-18.4); otherwise it prints `Found external VIS <name>`. It reads headers from
+  the file's start: a length of 0 or less ends the search with nothing more printed
+  (`/* bad entry -- don't trust the rest. */`); a name equal to `COM_SkipPath` of the map's
+  name, ASCII case aside (`q_strcasecmp`), is the entry; otherwise the next header is the
+  length past this one's end. A header that cannot be read whole ends it with
+  `<map>.bsp not found in <name>`. A found entry prints `found valid external .vis file for
+  map`. Every line goes through `Con_DPrintf`, and the game prints them on its console as
+  BSP-18.9 says, after the `.lit`'s line.
+- **BSP-26.4** An entry's data is the visibility, then the leaves, each a signed 32-bit length
+  and that many bytes. `Mod_LoadVisibilityExternal` returns none for a length it cannot read,
+  a length of 0 or less, or a short read; it prints `...<n> bytes visibility data` before
+  reading the bytes. Only after visibility does `Mod_LoadLeafsExternal` read the leaves the
+  same way, printing `...<n> bytes leaf data`.
+- **BSP-26.5** With both read, the entry's visibility and leaves take the place of the map's
+  lumps: the leaves are read by `Mod_ProcessLeafs_S`, BSP29's 28-byte leaves, whose
+  `Sys_Error` for a size not a multiple of 28 and `Host_Error` for more than 32767 leaves stop
+  the load, then the nodes are read against them (BSP-20.15), as `goto visdone;` goes on to
+  `Mod_LoadNodes`. `Mod_ProcessLeafs_S` checks no visibility offset or marksurface range; this
+  project checks them as it does the map's own (BSP-6.5), and fails the load on one out of
+  range where QS reads out of bounds. `Bsp::with_external_vis` does this, and the game's
+  server collision, PVS and leaf contents use the result before the map's entities spawn.
+- **BSP-26.6** When either is not read, QS prints `External VIS data failed, using standard
+  vis.` and loads the map's own visibility and leaves.
+
+### Constants
+
+| Name | Value | Source |
+| --- | --- | --- |
+| `VISPATCH_HEADER_LEN` | 36 | QS `#define VISPATCH_HEADER_LEN 36` |
+| `VIS_EXTENSION` | `.vis` | QS `Mod_FindVisibilityExternal` |

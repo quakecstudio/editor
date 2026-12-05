@@ -65,6 +65,15 @@ struct Placed {
 }
 
 impl World {
+    /// Puts `bsp`, the map read again with an external `.vis` file's visibility and leaves
+    /// (BSP-26.5), in place of the one [`World::prepare`] read, before the entities spawn:
+    /// its collision, PVS and brush model bounds, as QuakeSpasm's server has them from
+    /// `Mod_LoadBrushModel`.
+    pub fn use_map_bsp(&mut self, bsp: &Bsp<'_>) {
+        let game = self.game();
+        self.builtins.swap_map(&self.map, bsp, game);
+    }
+
     /// Puts `bsp`, a new build of the running map, in place of the old (BRIDGE-4.15), each
     /// entity of `models` that is in an edict given its brush model (BRIDGE-4.18), then links
     /// every edict in use again; the number of edicts given a model.
