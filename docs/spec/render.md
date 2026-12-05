@@ -1138,6 +1138,25 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   from the opposite edge, so a layer 2 wide counts each side neighbour twice; one with none
   keeps palette 255's colour. Each layer is `halfwidth` by the texture's height
   (`gl_sky.c`, `gl_texmgr.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+- **REND-13.26** QuakeSpasm's look loads a regular texture whose name starts `{` with
+  `TEXPREF_ALPHA` ("`// ericw -- fence textures`", `Mod_LoadTextures`). `TexMgr_LoadImage8`
+  then drops the flag when no texel is 255 ("`detect false alpha cases`"); otherwise a texel of
+  255 is transparent: through `d_8to24table` palette 255's colour with alpha 0, and in a
+  fullbright split (REND-13.24) through `d_8to24table_nobright_fence` and
+  `d_8to24table_fbright_fence`, whose "`[255] = 0`" is black with alpha 0; and
+  `TexMgr_AlphaEdgeFix` colours each such texel as REND-13.25 says. The world's shader
+  discards a texel "`if (UseAlphaTest && (result.a < 0.666))`", the test on for a
+  `SURF_DRAWFENCE` chain (`r_world.c`); every other texture's alpha is 1, so the preview host
+  tests every lit surface's. GLQuake's look has no fence textures: a `{` texture is opaque
+  (`gl_model.c`, `gl_texmgr.c`, `r_world.c`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
+- **REND-13.27** QuakeSpasm's `TexMgr_LoadImage8` changes one texture, "`HACK HACK HACK --
+  taken from tomazquake`": one whose name has `shot1sid` (`strstr(glt->name, "shot1sid")`, the
+  name `model:texture`; here the texture's name), 32 by 32, whose 1024 pixels' `CRC_Block` is
+  65393, b_shell1.bsp's, has its bottom row copied over its top, "`memcpy (data, data +
+  32*31, 32);`", as "`They are invisible in software, but look really ugly in GL`".
+  GLQuake's look keeps it (`gl_texmgr.c`;
+  sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 ## REND-14 Entity alpha and scale
 

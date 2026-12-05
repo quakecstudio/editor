@@ -2338,6 +2338,42 @@ mod tests {
         assert_eq!(pixel(&image, 2, 2), [0, 0, 0, 255]);
     }
 
+    // spec REND-13.26: the world shader discards a texel whose alpha is below 0.666, which
+    // only a fence texture's 255 is
+    #[test]
+    fn a_fence_texture_is_alpha_tested() {
+        let drawn = |pixel_index: u8| {
+            let state = egui_kittest::wgpu::create_render_state(
+                egui_kittest::wgpu::default_wgpu_setup(),
+                egui_wgpu::RendererOptions::default(),
+            );
+            let lighting = samples(&[255]);
+            let mut map = bsp(&seen_from_above(), &lighting);
+            let pixels = vec![pixel_index; 256];
+            if let Some(Some(texture)) = map.textures.first_mut() {
+                texture.name = b"{grate".to_vec();
+                texture.pixels = Box::leak(pixels.into_boxed_slice());
+            }
+            let mesh = MapMesh::build(&map, &palette(), Look::QuakeSpasm).unwrap();
+            let renderer = MapRenderer::new(
+                &state.device,
+                &state.queue,
+                FORMATS,
+                &mesh,
+                &Assets::default(),
+            );
+            let image = render(&state, renderer, &frame(), BLACK);
+            pixel(&image, 32, 32)
+        };
+        assert_eq!(drawn(255), [0, 0, 0, 255], "the clear colour");
+        assert_ne!(drawn(7), [0, 0, 0, 255]);
+        let module = wgsl::parse_str(SHADER).unwrap();
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+        assert!(SHADER.contains("if colour.a < FENCE_ALPHA_TEST {"));
+    }
+
     // spec VIEW-6.9: with two views the first is drawn on the even rows and the second, with
     // its own sprites and particles, on the odd rows
     #[test]

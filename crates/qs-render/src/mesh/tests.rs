@@ -550,6 +550,36 @@ fn a_sky_is_a_solid_and_an_alpha_layer() {
     assert!(mesh.skies[0].is_none());
 }
 
+// spec REND-13.26: in QuakeSpasm's look a `{` texture's 255 is transparent, its colour 255's
+// and its split's black, each then its opaque neighbours' average; GLQuake's look keeps it
+// opaque, and a texture with no 255 is unchanged
+#[test]
+fn a_fence_textures_255_is_transparent() {
+    let lighting = samples(&[50]);
+    let fence = |look, pixels: Vec<u8>| {
+        let mut map = bsp(&MapSpec::default(), &lighting);
+        if let Some(Some(texture)) = map.textures.first_mut() {
+            texture.name = b"{grate".to_vec();
+            texture.width = 2;
+            texture.height = 2;
+            texture.pixels = Box::leak(pixels.into_boxed_slice());
+        }
+        let mesh = MapMesh::build(&map, &palette(), look).unwrap();
+        (mesh.textures[0].clone(), mesh.splits[0].clone())
+    };
+    let (image, split) = fence(Look::QuakeSpasm, vec![255, 7, 7, 230]);
+    // The corner wraps to (1, 1) four times and to each 7 twice: (230 * 4 + 7 * 4) / 8.
+    assert_eq!(&image.rgba[..4], [118, 109, 99, 0]);
+    assert_eq!(&image.rgba[4..8], [7, 14, 21, 255]);
+    let [lit, glow] = split.unwrap();
+    assert_eq!(&lit.rgba[..4], [3, 7, 10, 0]);
+    assert_eq!(&glow.rgba[..4], [115, 102, 89, 0]);
+    let (opaque, _) = fence(Look::GlQuake, vec![255, 7, 7, 230]);
+    assert_eq!(&opaque.rgba[..4], [255, 254, 253, 255]);
+    let (plain, _) = fence(Look::QuakeSpasm, vec![7, 7, 7, 230]);
+    assert!(plain.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+}
+
 /// The sky layers of the test map's texture as sky, `width` by `height` of `pixels`, drawn in
 /// QuakeSpasm's look.
 fn quakespasm_sky(width: u32, height: u32, pixels: Vec<u8>) -> Option<[Image; 2]> {

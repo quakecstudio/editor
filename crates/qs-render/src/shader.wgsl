@@ -67,6 +67,9 @@ const POINT: f32 = 1.0;
 // `glAlphaFunc(GL_GREATER, 0.666)` in `GL_Init`: a sprite's or a picture's texel is drawn
 // only when its alpha is above this (REND-11.2).
 const ALPHA_TEST: f32 = 0.666;
+// REND-13.26: the world shader's "`if (UseAlphaTest && (result.a < 0.666)) discard;`"; only a
+// fence texture has texels below 1.
+const FENCE_ALPHA_TEST: f32 = 0.666;
 // The 2D layer's clip space runs from -1 to 1 across the screen (`glOrtho`, HUD-1).
 const CLIP_SPAN: f32 = 2.0;
 const CLIP_START: f32 = -1.0;
@@ -195,6 +198,9 @@ fn fragment(input: Out) -> @location(0) vec4<f32> {
         discard;
     }
     let colour = textureSample(surface, surface_sampler, input.texture);
+    if colour.a < FENCE_ALPHA_TEST {
+        discard;
+    }
     let light = textureSample(lightmap, lightmap_sampler, input.light).rgb * view.look.x;
     // REND-13.24: "result += texture2D(FullbrightTex, ...)", then "clamp(result, 0.0, 1.0)".
     let glow = textureSample(second, surface_sampler, input.texture).rgb;

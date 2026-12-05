@@ -2,9 +2,15 @@
 
 #![expect(
     clippy::float_cmp_const,
-    reason = "test code: exact inputs give exact floats"
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test code: exact inputs give exact floats; a failed unwrap or index is a failed test"
 )]
 
+use std::sync::OnceLock;
+
+use qs_bsp::{MipLevels, Texture};
+use qs_bytes::crc::crc_block;
 use qs_client::{BarLayout, ConsoleHold, Layout, ViewSize};
 
 use super::{Canvases, FovAdapt, Look};
@@ -322,4 +328,72 @@ fn quakespasms_console_alpha_is_its_setting() {
     );
     assert_eq!(Look::QuakeSpasm.layout(), Layout::QuakeSpasm);
     assert_eq!(Look::GlQuake.layout(), Layout::GlQuake);
+}
+
+/// A 32 by 32 texture named `name` whose first row is 9 and the rest 3, with its last two
+/// pixels chosen so its 1024 pixels' CRC is `b_shell1.bsp`'s, 65393.
+fn shot1sid(name: &[u8]) -> (Texture<'static>, Vec<u8>) {
+    static PIXELS: OnceLock<Vec<u8>> = OnceLock::new();
+    let pixels = PIXELS
+        .get_or_init(|| {
+            let mut pixels: Vec<u8> = (0..1024).map(|i| if i < 32 { 9 } else { 3 }).collect();
+            let tail = (0..=u16::MAX)
+                .map(u16::to_le_bytes)
+                .find(|tail| {
+                    pixels[1022..].copy_from_slice(tail);
+                    crc_block(&pixels) == 65393
+                })
+                .unwrap();
+            pixels[1022..].copy_from_slice(&tail);
+            pixels
+        })
+        .clone();
+    let texture = Texture {
+        name: name.to_vec(),
+        width: 32,
+        height: 32,
+        offsets: [0; 4],
+        pixels: Box::leak(pixels.clone().into_boxed_slice()),
+        sky: false,
+        palette: None,
+        animation: None,
+        shift: 0,
+        levels: MipLevels::First,
+    };
+    (texture, pixels)
+}
+
+// spec REND-13.27: QuakeSpasm copies the bottom row over the top of b_shell1.bsp's 32 by 32
+// `shot1sid` texture, known by its CRC; GLQuake's look and any other texture keep theirs
+#[test]
+fn the_shot1sid_texture_takes_its_bottom_row() {
+    let (texture, pixels) = shot1sid(b"shot1sid");
+    let fixed = Look::QuakeSpasm.texture_pixels(&texture);
+    assert_eq!(fixed[..32], pixels[992..1024]);
+    assert_eq!(fixed[32..], pixels[32..]);
+    assert_eq!(*Look::GlQuake.texture_pixels(&texture), *pixels);
+    let (other, pixels) = shot1sid(b"shot1side");
+    assert_ne!(
+        *Look::QuakeSpasm.texture_pixels(&other),
+        *pixels,
+        "the name is searched"
+    );
+    let (other, pixels) = shot1sid(b"shot2sid");
+    assert_eq!(*Look::QuakeSpasm.texture_pixels(&other), *pixels);
+    let (mut changed, mut pixels) = shot1sid(b"shot1sid");
+    pixels[500] = 4;
+    changed.pixels = Box::leak(pixels.clone().into_boxed_slice());
+    assert_eq!(
+        *Look::QuakeSpasm.texture_pixels(&changed),
+        *pixels,
+        "another CRC"
+    );
+    let (mut small, _) = shot1sid(b"shot1sid");
+    small.width = 16;
+    small.height = 16;
+    assert_eq!(
+        *Look::QuakeSpasm.texture_pixels(&small),
+        pixels[..256],
+        "another size"
+    );
 }

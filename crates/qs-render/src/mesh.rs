@@ -152,23 +152,18 @@ impl Palette {
         }
     }
 
-    /// The texture `texture`'s first mip level through this palette (REND-1.8).
-    fn image(&self, texture: &qs_bsp::Texture<'_>) -> Image {
-        let pixels = texture.mip(0).unwrap_or_default();
+    /// A texture's first mip level, its 8-bit `pixels` `width` by `height`, through this
+    /// palette (REND-1.8).
+    fn image(&self, pixels: &[u8], (width, height): (u32, u32)) -> Image {
         Image {
-            width: texture.width.max(1),
-            height: texture.height.max(1),
+            width: width.max(1),
+            height: height.max(1),
             rgba: if pixels.is_empty() {
                 vec![0, 0, 0, 255]
             } else {
                 pixels.iter().flat_map(|&p| self.rgba(p)).collect()
             },
         }
-    }
-
-    /// REND-13.24: `texture`'s first mip level split by [`fullbright_split`].
-    fn texture_split(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
-        self.fullbright_split(texture.mip(0)?, (texture.width, texture.height))
     }
 
     /// REND-13.24: the 8-bit `pixels` of a `width` by `height` image split as QuakeSpasm loads a
@@ -248,6 +243,32 @@ impl Palette {
             rgba,
         };
         Some([layer(solid), layer(alpha)])
+    }
+
+    /// `texture`, drawn as `surface` in `look`, through this palette, and its fullbright split
+    /// when it has one: REND-13.24 splits a regular texture, not the sky or a liquid, and REND-13.22 one
+    /// with a palette of its own only when its name says it glows; REND-13.26: QuakeSpasm
+    /// loads a `{` texture with `TEXPREF_ALPHA`, its splits with the fence palettes.
+    fn layers(
+        &self,
+        texture: &qs_bsp::Texture<'_>,
+        surface: Option<Surface>,
+        look: Look,
+    ) -> (Image, Option<[Image; 2]>) {
+        let pixels = look.texture_pixels(texture);
+        let size = (texture.width, texture.height);
+        let mut image = self.image(&pixels, size);
+        let mut split = (surface == Some(Surface::Lit)
+            && (texture.palette.is_none() || valve_fullbright_name(&texture.name)))
+        .then(|| self.fullbright_split(&pixels, size))
+        .flatten();
+        if look == Look::QuakeSpasm && texture.name.first() == Some(&FENCE_MARK) {
+            image.fence(&pixels, FenceColour::Palette);
+            for layer in split.iter_mut().flatten() {
+                layer.fence(&pixels, FenceColour::Black);
+            }
+        }
+        (image, split)
     }
 
     /// The sky `texture`'s two layers in a BSP of `version` drawn in `look`: REND-2.8's for a
@@ -371,6 +392,32 @@ pub struct Image {
 }
 
 impl Image {
+    /// REND-13.26: a fence texture of 8-bit `pixels` as `TexMgr_LoadImage8` loads it with
+    /// `TEXPREF_ALPHA`: when a texel is 255, each such texel transparent, coloured as `colour`
+    /// says, and then [`Image::alpha_edge_fix`]; with none, as it is ("`detect false alpha
+    /// cases`").
+    fn fence(&mut self, pixels: &[u8], colour: FenceColour) {
+        if !pixels.contains(&TRANSPARENT) {
+            return;
+        }
+        for (texel, &p) in self
+            .rgba
+            .as_chunks_mut::<RGBA_BYTES>()
+            .0
+            .iter_mut()
+            .zip(pixels)
+        {
+            if p == TRANSPARENT {
+                let [r, g, b, _] = *texel;
+                *texel = match colour {
+                    FenceColour::Palette => [r, g, b, 0],
+                    FenceColour::Black => [0; RGBA_BYTES],
+                };
+            }
+        }
+        self.alpha_edge_fix();
+    }
+
     /// QuakeSpasm's `TexMgr_AlphaEdgeFix` (REND-13.25): each transparent texel takes the
     /// average of its eight neighbours that are not, each sum divided as an integer, the
     /// neighbours wrapping around the edges; one with none keeps its colour.
@@ -448,6 +495,17 @@ impl Image {
             },
         }
     }
+}
+
+/// What a fence texture's transparent texel is coloured before `TexMgr_AlphaEdgeFix`
+/// (REND-13.26).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FenceColour {
+    /// `d_8to24table`'s, palette 255's colour with alpha 0: the whole texture's.
+    Palette,
+    /// The fence palettes' "`d_8to24table_nobright_fence[255] = 0;`" and
+    /// "`d_8to24table_fbright_fence[255] = 0;`": a fullbright split's.
+    Black,
 }
 
 /// A rectangle of the lightmap atlas a relight made again, and where it sits (REND-5.7).
@@ -929,16 +987,10 @@ impl<'p> MeshBuilder<'p> {
                 self.splits.push(None);
                 continue;
             };
-            // REND-13.24: a regular texture is split, not the sky or a liquid; REND-13.22: one
-            // with a palette of its own only when its name says it glows.
-            let split = surfaces.get(slot) == Some(&Surface::Lit)
-                && (texture.palette.is_none() || valve_fullbright_name(&texture.name));
-            self.textures.push((palette_of(slot)).image(texture));
-            self.splits.push(
-                split
-                    .then(|| palette_of(slot).texture_split(texture))
-                    .flatten(),
-            );
+            let (image, split) =
+                palette_of(slot).layers(texture, surfaces.get(slot).copied(), self.look);
+            self.textures.push(image);
+            self.splits.push(split);
         }
         self.textures.push(notexture_image());
         self.splits.push(None);
@@ -1763,6 +1815,9 @@ fn valve_fullbright_name(name: &[u8]) -> bool {
 
 /// The side of a sky layer, `R_InitSky`'s 128 by 128.
 const SKY_LAYER: usize = 128;
+
+/// The first character of a fence texture's name: "`if (tx->name[0] == '{')`" (REND-13.26).
+const FENCE_MARK: u8 = b'{';
 
 /// The size `Sky_LoadTexture` expects of a sky, "256*128" (REND-13.25).
 const SKY_SIZE: (u32, u32) = (256, 128);

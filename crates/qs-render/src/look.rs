@@ -7,13 +7,28 @@
 //
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_screen.c, AdaptFovx, SCR_CalcRefdef, SCR_Conwidth_f
 // Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_draw.c, GL_SetCanvas, Draw_ConsoleBackground
+// Ported from sezero/quakespasm@c9c8ee9895961669c4674e8f8ca8c64cc43e38b5: Quake/gl_texmgr.c, TexMgr_LoadImage8
 
 //! Which engine's look a frame takes (REND-13): QuakeSpasm's by default, GLQuake's as a mode a
 //! caller chooses, as ADR-0012 keeps the loaders' modes.
 
+use std::borrow::Cow;
+
 use crate::FULL_TURN;
 use crate::mesh::GAMMA;
+use qs_bytes::crc::crc_block;
 use qs_client::{BarLayout, ConsoleHold, Layout, VIEWSIZE_NO_BAR, ViewSize};
+
+/// The name `TexMgr_LoadImage8` looks for: "`strstr(glt->name, "shot1sid")`" (REND-13.27).
+const SHOT1SID: &[u8] = b"shot1sid";
+/// Its size, "`glt->width == 32 && glt->height == 32`".
+const SHOT1SID_SIZE: (u32, u32) = (32, 32);
+/// The pixels its CRC covers, "`CRC_Block(data, 1024)`", all of them.
+const SHOT1SID_BYTES: usize = 1024;
+/// The CRC, "`== 65393`".
+const SHOT1SID_CRC: u16 = 65393;
+/// The row it copies, "`memcpy (data, data + 32*31, 32)`".
+const SHOT1SID_ROW: usize = 32;
 
 /// `Draw_FadeScreen`'s alpha: QuakeSpasm's "`glColor4f (0, 0, 0, 0.5)`" and GLQuake's 0.8
 /// (REND-13.7).
@@ -203,6 +218,31 @@ pub enum Look {
 }
 
 impl Look {
+    /// The 8-bit pixels of `texture`'s first mip level as this look uploads them: QuakeSpasm's
+    /// `TexMgr_LoadImage8` "`HACK HACK HACK -- taken from tomazquake`" copies the bottom row
+    /// over the top one of a 32 by 32 texture named with `shot1sid` whose 1024 pixels' CRC is
+    /// 65393, b_shell1.bsp's (REND-13.27); GLQuake's as they are.
+    #[must_use]
+    pub fn texture_pixels<'t>(self, texture: &'t qs_bsp::Texture<'_>) -> Cow<'t, [u8]> {
+        let pixels = texture.mip(0).unwrap_or_default();
+        let named = texture
+            .name
+            .windows(SHOT1SID.len())
+            .any(|window| window == SHOT1SID);
+        match self {
+            Self::QuakeSpasm
+                if named
+                    && (texture.width, texture.height) == SHOT1SID_SIZE
+                    && pixels.get(..SHOT1SID_BYTES).map(crc_block) == Some(SHOT1SID_CRC) =>
+            {
+                let mut fixed = pixels.to_vec();
+                fixed.copy_within(SHOT1SID_BYTES - SHOT1SID_ROW..SHOT1SID_BYTES, 0);
+                Cow::Owned(fixed)
+            }
+            Self::QuakeSpasm | Self::GlQuake => Cow::Borrowed(pixels),
+        }
+    }
+
     /// The palette's gamma when the caller gives none: QuakeSpasm's `gamma` "1" leaves the
     /// palette as it is (REND-13.2), GLQuake's 0.7 brightens it (REND-3.1).
     #[must_use]
