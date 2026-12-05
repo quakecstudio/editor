@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::loader;
 use crate::{
-    ActionFault, Binding, Define, Dialect, Impulse, ManifestError, ModuleKind, PRJ_CSQC_OUTPUT,
-    PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT, Project, ProjectError, Target, open_dir,
+    ActionFault, Binding, Define, Dialect, Impulse, ManifestError, ModuleKind, Opening,
+    PRJ_CSQC_OUTPUT, PRJ_MENUQC_OUTPUT, PRJ_SSQC_OUTPUT, Project, ProjectError, Target, open_dir,
 };
 
 /// Opens directory `proj` holding `quakec.toml` with `manifest`, and `files` under it.
@@ -472,11 +472,11 @@ fn unreadable_manifest_is_an_error() {
     assert!(std::error::Error::source(&err).is_some());
 }
 
-// spec PRJ-3.4: a module gives the compilers no option but its defines and include directories,
-// so a key for any other part of a command line is an unknown key
+// spec PRJ-3.5: a module gives the compilers its defines, its include directories and its
+// options, so a key for any other part of a command line is an unknown key
 #[test]
 fn a_module_takes_no_other_compiler_option() {
-    for key in ["options", "flags", "warnings", "args"] {
+    for key in ["flags", "warnings", "args"] {
         let error = manifest_error(&format!("{ONE_MODULE}{key} = [\"-Fqccx\"]\n"));
         assert!(
             matches!(error, ManifestError::Toml { .. }),
@@ -798,4 +798,225 @@ fn preqcc_opens_its_files_by_dos_rules() {
         [Path::new("proj/PREPROGS.SRC"), Path::new("proj/Defs.qc")]
     );
     assert!(module.graph.diagnostics.is_empty());
+}
+
+/// A module of `dialect` whose source is `progs.src`, with `options`.
+fn with_options(dialect: &str, options: &str) -> String {
+    format!(
+        "[[module]]\nkind = \"ssqc\"\nsrc = \"progs.src\"\ndialect = \"{dialect}\"\n\
+         options = [{options}]\n"
+    )
+}
+
+// spec PRJ-2.18: a module's options are kept in order, and under FTEQCC's dialects each `-D` is a
+// define after the module's own and each `-I` an include directory under the source's
+#[test]
+fn options_give_defines_and_include_dirs() {
+    let mut manifest = with_options("fteqcc", r#""-DX=1", "-Fsubscope", "-I", "inc", "-DY""#);
+    manifest.push_str("defines = [\"W\"]\n");
+    let project = open_manifest(
+        &manifest,
+        &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
+    )
+    .unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.options, ["-DX=1", "-Fsubscope", "-I", "inc", "-DY"]);
+    let defines: Vec<(&str, &str)> = module
+        .defines
+        .iter()
+        .map(|d| (d.name.as_str(), d.value.as_str()))
+        .collect();
+    assert_eq!(defines, [("W", ""), ("X", "1"), ("Y", "")]);
+    assert_eq!(module.include_dirs, [PathBuf::from("proj/inc")]);
+}
+
+// spec PRJ-2.18: under FTEQCC's dialects an option that names a file, the source or the output,
+// or has FTEQCC do something other than compile, is the manifest's error
+#[test]
+fn options_that_choose_files_are_refused() {
+    for option in [
+        "a.qc",
+        "-srcfile",
+        "-src",
+        "-o",
+        "-ofile.dat",
+        "--version",
+        "-E",
+        "-qc",
+        "-d",
+        "-x",
+        "-9",
+    ] {
+        let error = manifest_error(&with_options("fteqcc", &format!("\"{option}\"")));
+        assert_eq!(
+            error,
+            ManifestError::BadOption {
+                module: "ssqc".to_owned(),
+                option: option.to_owned(),
+            },
+            "{option}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "module ssqc: option \"{option}\" chooses the files or the output, which src and \
+                 output give"
+            )
+        );
+    }
+    // A value of an option that takes one is no file, and `?` asks for the help.
+    let project = open_manifest(
+        &with_options("fteqcc", r#""-I", "dir", "-max_regs", "9", "?""#),
+        &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
+    );
+    assert!(project.is_ok(), "{project:?}");
+}
+
+// spec PRJ-2.18: under the vanilla dialect the options are id's `qcc`'s: `-src DIR`, the first in
+// any case, reads `DIR/progs.src` under the source's directory, and `-D` and `-I` are nothing
+#[test]
+fn ids_src_option_chooses_the_directory() {
+    let project = open_manifest(
+        &with_options(
+            "vanilla",
+            r#""-SRC", "sub", "-src", "other", "-DX", "a.qc""#,
+        ),
+        &[("proj/sub/progs.src", "x.dat a.qc"), ("proj/sub/a.qc", "")],
+    )
+    .unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.src, Path::new("proj/sub/progs.src"));
+    assert!(module.defines.is_empty());
+    assert_eq!(module.graph.files.len(), 1);
+    // `-src` as the last option names no directory.
+    let project = open_manifest(
+        &with_options("vanilla", r#""-src""#),
+        &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
+    )
+    .unwrap();
+    assert_eq!(project.modules[0].src, Path::new("proj/progs.src"));
+}
+
+// spec PRJ-2.18: the options `quakec-ide build` gives follow each module's own
+#[test]
+fn extra_options_follow_the_modules() {
+    let all = [
+        ("proj/quakec.toml", with_options("fteqcc", r#""-DA""#)),
+        ("proj/progs.src", "x.dat a.qc".to_owned()),
+        ("proj/a.qc", String::new()),
+    ];
+    let files: Vec<(&str, &str)> = all.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let extra = ["-DB=2".to_owned()];
+    let opening = |options| Opening {
+        options,
+        ..Opening::default()
+    };
+    let project = opening(&extra)
+        .open_dir(&mut loader(&files), Path::new("proj"))
+        .unwrap();
+    let module = &project.modules[0];
+    assert_eq!(module.options, ["-DA", "-DB=2"]);
+    assert_eq!(module.defines.len(), 2);
+    let refused = opening(&["-E".to_owned()]).open_dir(&mut loader(&files), Path::new("proj"));
+    assert!(matches!(
+        refused,
+        Err(ProjectError::Manifest {
+            error: ManifestError::BadOption { .. },
+            ..
+        })
+    ));
+}
+
+// spec PRJ-4.16: with `-Facc` or `-std=reacc`, a module whose source is missing compiles the `.qc`
+// files of the source's directory, ignoring case in their names' order and in the extension
+#[test]
+fn facc_lists_the_qc_files_when_there_is_no_source() {
+    let files = [
+        ("proj/b.QC", ""),
+        ("proj/A.qc", ""),
+        ("proj/c.qc", ""),
+        ("proj/d.qcx", ""),
+        ("proj/.qc", ""),
+        ("proj/sub/e.qc", ""),
+    ];
+    for option in ["\"-Facc\"", "\"-std=reacc\""] {
+        let project = open_manifest(&with_options("fteqcc", option), &files).unwrap();
+        let module = &project.modules[0];
+        let names: Vec<_> = module.graph.files.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(
+            names,
+            ["proj/A.qc", "proj/b.QC", "proj/c.qc"].map(PathBuf::from),
+            "{option}"
+        );
+        assert!(module.graph.diagnostics.is_empty(), "{option}");
+    }
+    // `-Fno-acc` after it, and a source that is there, read the source.
+    let off = open_manifest(&with_options("fteqcc", r#""-Facc", "-Fno-acc""#), &files).unwrap();
+    assert_eq!(off.modules[0].graph.files.len(), 0);
+    let source = [
+        ("proj/progs.src", "x.dat c.qc"),
+        ("proj/c.qc", ""),
+        ("proj/A.qc", ""),
+    ];
+    let read = open_manifest(&with_options("fteqcc", r#""-Facc""#), &source).unwrap();
+    assert_eq!(read.modules[0].graph.files.len(), 1);
+}
+
+// spec PRJ-4.16: with no `.qc` file either, the module's error is FTEQCC's "Couldn't find any qc
+// files."
+#[test]
+fn facc_with_no_qc_file_is_an_error() {
+    let project =
+        open_manifest(&with_options("fteqcc", r#""-Facc""#), &[("proj/a.txt", "")]).unwrap();
+    let messages: Vec<&str> = project.modules[0]
+        .graph
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(messages, ["module ssqc: Couldn't find any qc files."]);
+}
+
+// spec PRJ-2.18: a project with no quakec.toml is read in the dialect it is given, its modules
+// built with the options, whose `-D` and `-I` are their defines and include directories, and
+// an option that chooses the files is the project's error
+#[test]
+fn a_bare_project_takes_options_in_its_dialect() {
+    let files = [("bare/progs.src", "x.dat a.qc"), ("bare/a.qc", "")];
+    let options = ["-DX=1".to_owned(), "-Iinc".to_owned()];
+    let opening = Opening {
+        options: &options,
+        bare_dialect: Dialect::Fteqcc,
+    };
+    let project = (opening)
+        .open_dir(&mut loader(&files), Path::new("bare"))
+        .unwrap();
+    assert_eq!(project.dialect, Dialect::Fteqcc);
+    let module = &project.modules[0];
+    assert_eq!(module.dialect, Dialect::Fteqcc);
+    assert_eq!(module.options, options);
+    assert_eq!(module.defines.len(), 1);
+    assert_eq!(module.include_dirs, [PathBuf::from("bare/inc")]);
+    let refused = ["-srcfile".to_owned()];
+    let error = (Opening {
+        options: &refused,
+        ..opening
+    })
+    .open_dir(&mut loader(&files), Path::new("bare"))
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "option \"-srcfile\" chooses the files or the output, which progs.src and the build \
+         directory give"
+    );
+    // id's `-src DIR` reads the bare project's source from DIR.
+    let sub = [("bare/sub/progs.src", "x.dat a.qc"), ("bare/sub/a.qc", "")];
+    let src = ["-src".to_owned(), "sub".to_owned()];
+    let project = (Opening {
+        options: &src,
+        ..Opening::default()
+    })
+    .open_dir(&mut loader(&sub), Path::new("bare"))
+    .unwrap();
+    assert_eq!(project.modules[0].src, Path::new("bare/sub/progs.src"));
 }

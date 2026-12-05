@@ -450,7 +450,7 @@ pub enum Code {
     W0115,
     /// "Identical precompiler definition of NAME", FTEQCC's F316 (QCD-7.59).
     W0116,
-    /// A warning FTEQCC gives no name, with FTEQCC's text (QCD-7.60).
+    /// A warning FTEQCC gives no name, with FTEQCC's text (QCD-7.117).
     W0117,
     /// "** is unsafe around pointers, use *^ instead.", FTEQCC's F321 (QCD-7.61).
     W0118,

@@ -37,6 +37,8 @@ pub(crate) struct ModuleTable {
     pub(crate) include_dirs: Vec<String>,
     #[serde(default)]
     pub(crate) fixed: Vec<String>,
+    #[serde(default)]
+    pub(crate) options: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -236,6 +238,7 @@ pub(crate) struct CheckedModule {
     pub(crate) defines: Vec<Define>,
     pub(crate) include_dirs: Vec<String>,
     pub(crate) fixed: Vec<String>,
+    pub(crate) options: Vec<String>,
 }
 
 /// What is wrong with a `quakec.toml` (PRJ-2.1 to PRJ-2.6).
@@ -282,6 +285,14 @@ pub enum ManifestError {
         /// The entry.
         entry: String,
     },
+    /// The module's `options` entry chooses the files, the output or the tool, which the
+    /// module's `src` and `output` say (PRJ-2.18).
+    BadOption {
+        /// The module.
+        module: String,
+        /// The option.
+        option: String,
+    },
     /// Two tasks have this name, or a task's name is empty (PRJ-2.10).
     BadTaskName(String),
     /// The title is blank or holds a control character, a line break or a NUL among them
@@ -324,6 +335,11 @@ impl fmt::Display for ManifestError {
             Self::BadFixed { module, entry } => {
                 write!(f, "module {module}: fixed {entry:?} is not a name")
             }
+            Self::BadOption { module, option } => write!(
+                f,
+                "module {module}: option {option:?} chooses the files or the output, which src \
+                 and output give"
+            ),
             Self::BadTaskName(name) if name.is_empty() => f.write_str("a task has no name"),
             Self::BadTaskName(name) => write!(f, "task name {name:?} is used twice"),
             Self::BadTitle(title) => {
@@ -431,6 +447,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, ManifestError> {
             defines,
             include_dirs: module.include_dirs,
             fixed: module.fixed,
+            options: module.options,
         });
     }
     let mut tasks: Vec<Task> = Vec::new();

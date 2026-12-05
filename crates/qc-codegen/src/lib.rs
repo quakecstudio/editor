@@ -34,6 +34,7 @@
 //! QC-27 of `docs/spec/language.md`, and the expression errors QCD-4.2 to QCD-4.7 of
 //! `docs/spec/language-diagnostics.md`.
 
+mod asm;
 mod back_end;
 mod compile;
 mod names;
@@ -62,6 +63,7 @@ use qc_syntax::{Dialect, Parse};
 use crate::compile::Compiler;
 use crate::names::Names;
 
+pub use asm::{AsmDefs, AsmError};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
 
@@ -92,6 +94,8 @@ pub struct Compiled {
     /// The warnings of the parser and the semantic model, which never change the progs
     /// (QCD-7).
     pub warnings: Vec<FileDiagnostic>,
+    /// The definition at each global offset, which `-asm` names operands by (QC-25.7).
+    pub asm_defs: AsmDefs,
 }
 
 impl Compiled {
@@ -213,6 +217,10 @@ pub fn compile(units: &[Unit<'_>]) -> Result<Compiled, CompileError> {
 /// [`compile`] of units whose parses are lowered already, `decls[i]` from `units[i]`, each read
 /// at the output targets and frame rates `builds[i]` gives (FTEF-25, FTEF-14.88), or at id's when
 /// there are none.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass from the lowered files to the written progs, in qcc's order"
+)]
 fn compile_lowered(
     units: &[Unit<'_>],
     decls: &[FileDecls],
@@ -336,6 +344,7 @@ fn compile_lowered(
     };
     // QCD-6.12: where each statement came from, to place one the format cannot hold.
     let origins = compiler.program.origins.clone();
+    let asm_defs = AsmDefs::of(&compiler.program.defs, compiler.program.globals.len());
     let mut progs =
         write::progs(compiler.program, crc, &index, records).map_err(CompileError::unlocated)?;
     if compiler.dialect == Dialect::Fteqcc {
@@ -385,6 +394,7 @@ fn compile_lowered(
         precaches,
         lno,
         warnings,
+        asm_defs,
     })
 }
 

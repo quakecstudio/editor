@@ -867,8 +867,8 @@ fn fteqcc_text_that_is_not_compiled_includes_nothing() {
     assert_eq!(after_t(&files, qc_lexer::Dialect::Fteqcc), ["l.qc"]);
 }
 
-// spec FTEF-14.62: a module define that gives `FTEQCC` another body is FTEQCC's Q207, printed
-// against the command line, which the graph does not report; the define holds
+// spec FTEF-14.90: a module define that gives `FTEQCC` another body is FTEQCC's Q207, printed
+// against the command line, which the build reports and the graph does not; the define holds
 #[test]
 fn a_define_of_fteqcc_s_own_macro_warns_nowhere() {
     let graph = build(&GraphSpec {

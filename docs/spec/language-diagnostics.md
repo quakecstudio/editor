@@ -652,12 +652,9 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.59** `W0116` "Identical precompiler definition of NAME": under an FTEQCC profile, a
   `#define` that gives a macro the body it has, at the directive, while `#pragma warning` has made
   FTEQCC's F316 a warning (`dialect-fteqcc.md`, FTEF-14.58).
-- **QCD-7.60** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
-  `#pragma warning` sets, at the construct, with FTEQCC's text: "Include path too long.", "Too many
-  include dirs. Ignoring and hoping the stars align." (FTEF-14.68), "file contains null bytes N/LEN"
-  (FTEF-14.64), "Unknown target 'NAME'. Ignored." with its list and "target revision N is unknown,
-  assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro parameter in MACRO" (FTEF-14.78)
-  (`dialect-fteqcc.md`).
+- **QCD-7.60** **Withdrawn** (L-107, #1217): it placed every `W0117` at its construct and cited
+  FTEF-14.68, withdrawn; the command line's are at no construct (FTEF-14.89). Replaced by
+  QCD-7.117.
 - **QCD-7.61** `W0118` "** is unsafe around pointers, use *^ instead.": under an FTEQCC profile
   with FTEQCC's `ssp` flag on, a `**`, FTEQCC's warning F321 of the same text (`dialect-fteqcc.md`,
   FTEF-12.12).
@@ -819,6 +816,13 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not
   precacheed\n", sample)` and plays nothing. A name built at run time is not checked. Its quick
   fix adds the precache call at the start of `worldspawn`'s body.
+- **QCD-7.117** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
+  `#pragma warning` sets, with FTEQCC's text: at the construct "Include path too long." and "Too
+  many include dirs. Ignoring and hoping the stars align." for a `#pragma includedir` (FTEF-14.91),
+  "file contains null bytes N/LEN" (FTEF-14.64), "Unknown target 'NAME'. Ignored." with its list
+  and "target revision N is unknown, assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro
+  parameter in MACRO" (FTEF-14.78); and at no construct, the module's, "cmdline: " and the text
+  its command line gives (FTEF-14.89, FTEF-14.91) (`dialect-fteqcc.md`).
 
 ## QCD-8 Preprocessor errors
 

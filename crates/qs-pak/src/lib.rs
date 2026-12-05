@@ -16,7 +16,7 @@
 
 mod write;
 
-pub use write::{PakWriteError, write_pak};
+pub use write::{PakWriteError, write_pak, write_pak_in_order};
 
 #[cfg(test)]
 mod fixtures;

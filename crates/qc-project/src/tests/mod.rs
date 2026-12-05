@@ -18,7 +18,9 @@ mod properties;
 
 use std::path::{Path, PathBuf};
 
-use crate::{Code, Define, FileGraph, FileRules, MemoryLoader, ModuleRules, Via, build_graph};
+use crate::{
+    Code, Define, FileGraph, FileRules, MemoryLoader, MissingSource, ModuleRules, Via, build_graph,
+};
 
 /// A module to build a graph for: its files, its source, its defines and include
 /// directories. By default a list-form `progs.src` naming one empty file.
@@ -36,6 +38,8 @@ struct GraphSpec<'a> {
     file_rules: FileRules,
     /// The module's fixed names (PRJ-5.19).
     fixed: &'a [&'a str],
+    /// What the module reads when its source cannot be opened (PRJ-4.16).
+    missing: MissingSource,
 }
 
 impl Default for GraphSpec<'_> {
@@ -49,6 +53,7 @@ impl Default for GraphSpec<'_> {
             dialect: qc_lexer::Dialect::Vanilla,
             file_rules: FileRules::Host,
             fixed: &[],
+            missing: MissingSource::Nothing,
         }
     }
 }
@@ -87,6 +92,7 @@ fn build(spec: &GraphSpec<'_>) -> FileGraph {
         ModuleRules {
             files: spec.file_rules,
             fixed: &fixed,
+            missing: spec.missing,
         },
     )
 }

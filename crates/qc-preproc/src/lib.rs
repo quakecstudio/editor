@@ -19,6 +19,7 @@ mod build_env;
 mod compiler_flags;
 pub mod cond;
 mod frame_rate;
+mod fte_cmdline;
 mod fte_directive;
 mod fte_keywords;
 mod fte_line;
@@ -35,6 +36,7 @@ mod tests;
 pub use build_env::{BuildEnv, BuildTime, CRandom, GitConstant, GitSource};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
 pub use frame_rate::FrameRate;
+pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP};
 pub use fte_directive::{
     FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,
     pragma_include_dir, qcc_load_as, qcc_load_in_place, skip_script_line,
@@ -1517,7 +1519,7 @@ impl<L: Loader> Preprocessor<L> {
             .map(|dir| dir.as_os_str().as_encoded_bytes().to_vec())
             .collect();
         if self.dialect.has_fteqcc_extensions() {
-            // FTEF-14.68: FTEQCC prints a `-I` option's warning against no file, "cmdline".
+            // FTEF-14.91: FTEQCC prints a `-I` option's warning against no file, "cmdline".
             for dir in &self.command_line_dirs {
                 let _ = self.fte.add_include_dir(dir);
             }

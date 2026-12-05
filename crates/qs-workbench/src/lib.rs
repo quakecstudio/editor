@@ -14,6 +14,7 @@
 //! (L3), `qc-project` (L2), and `qc-progs` (L0).
 
 mod build;
+mod build_options;
 mod check;
 pub mod checkpoints;
 mod commands;
@@ -464,7 +465,7 @@ impl<L: Loader> Workbench<L> {
     where
         L: Clone + Send + 'static,
     {
-        let checker = check::Checker::spawn(loader.clone(), config);
+        let checker = check::Checker::spawn(loader.clone(), config.clone());
         let mut workbench = Self::new(loader, config);
         workbench.checker = Some(checker);
         workbench
@@ -521,10 +522,10 @@ impl<L: Loader> Workbench<L> {
     /// Replaces what the editor says over the project file; it takes effect when a project is
     /// next opened.
     pub fn set_config(&mut self, config: Config) {
-        self.host.set_config(config);
         if let Some(checker) = &self.checker {
-            checker.config(config);
+            checker.config(config.clone());
         }
+        self.host.set_config(config);
     }
 
     /// Opens the project in directory `root`, as [`AnalysisHost::open`] does, works out its

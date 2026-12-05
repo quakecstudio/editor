@@ -66,10 +66,10 @@ then id's functions FTEQCC dropped.
 
 ## The run this project models
 
-id's `qcc` is run with no arguments in the directory of `progs.src`; FTEQCC as `fteqcc -Tid`
-there, with a `-I` for each of the module's include directories and a `-D` for each of its
-defines (FTEF-14.48, FTEF-14.49). A module's `quakec.toml` entry gives no other option, so the
-rest of each command line is not modelled (PRJ-3.4).
+id's `qcc` is run in the directory of `progs.src`; FTEQCC as `fteqcc -Tid` there, with a `-I`
+for each of the module's include directories and a `-D` for each of its defines (FTEF-14.48,
+FTEF-14.49). Each is given the module's `options` after, from `quakec.toml` and `quakec-ide build
+--` (PRJ-2.18, PRJ-3.5).
 
 ## id's `qcc`
 
@@ -79,8 +79,8 @@ rest of each command line is not modelled (PRJ-3.4).
 | `LoadFile` | `cmdlib.c` | Reads a whole file and writes a NUL after it, so the text ends at its first NUL | `qc_lexer::lex_with`, `qc_project` `progs_text`, `Cursor::vanilla` | QC-1.1, QC-23.7, PRJ-4.11, PRJ-5.16 | `VANILLA_PROGS`, `cases` | ported |
 | `SafeOpenRead`, `filelength`, `SafeRead`, `SafeMalloc`, `Error` | `cmdlib.c` | A file that cannot be opened is fatal, "Error opening %s: %s" | `qc_project::build_graph`, `qc_preproc::Loader` | QCD-5.2, PRJ-4.5, PRJ-6.6 | `VANILLA_PROGS` | ported |
 | `COM_Parse` | `cmdlib.c` | Splits `progs.src` into words: white space is a byte `<= ' '` as a signed `char`, so 0x80 to 0xFF too; `//` comments; quoted words, which run across lines; `{ } ( ) ' :` alone | `qc_project` `com_parse_words`, `com_parse_end` | QC-23.2, QC-23.7, QC-23.8, QC-23.9, PRJ-4.11 | `VANILLA_PROGS` | ported |
-| `CheckParm` | `cmdlib.c` | `-src`, `-asm`, `-copy`, `-pak`, `-bspmodels`, `-help` | none | PRJ-3.4 | none: the command line is not modelled | not modelled |
-| `PR_BeginCompilation` | `qcc.c` | Sets up the program's tables for code generation; no part in reading the files | none | PRJ-3.4 | none: the compiler's | not modelled |
+| `CheckParm` | `cmdlib.c` | `-src`, `-asm`, `-copy`, `-pak`, `-bspmodels`, `-help` | `qc_project` `CompilerOptions::read` (`-src`), `qs_workbench` `build_options` `Around::parm`, `qc_codegen` `Compiled::print_function` | PRJ-2.18, QC-25.8, QC-26.6, QC-26.7 | none: the builtin differential runs no option; `-asm`'s listing is pinned against the pinned id `qcc -asm` in `qc_codegen` `tests::asm`, and the help, `-copy`, `-pak` and `-bspmodels`, which write no compiled output, in `qs_workbench` `build_options::tests` from `qcc.c` | ported |
+| `PR_BeginCompilation` | `qcc.c` | Sets up the program's tables for code generation; no part in reading the files | `qc_codegen` `Program::new` | PRJ-3.5, QC-25.1 | none: it reads no file; every program `cargo xtask compiler-diff` compiles starts from these tables | ported |
 | `PR_CompileFile` | `pr_comp.c` | Clears the frame macros, counts the first line, lexes the first token, then parses declarations, recovering after an error | `qc_preproc::Preprocessor`, `qc_syntax::parse_with` | QC-8.3, QC-1.2, QC-24.2, QC-24.7 | `cases` | ported |
 | `PR_ClearGrabMacros` | `pr_lex.c` | Forgets every frame macro at a file's start | `qc_preproc::Preprocessor` (frame list per file) | QC-8.3 | `frame_cases` | ported |
 | `PR_NewLine` | `pr_lex.c` | Counts a line at each LF | `qc_lexer::LineIndex` | QC-1.2, QC-1.5 | `line_pragma_cases` | ported |
@@ -127,8 +127,8 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 | --- | --- | --- | --- | --- | --- | --- |
 | `QCC_SanitizeCharSet`, `decodeUTF`, `utf8_check` | `qcc_cmdlib.c` | Byte order marks and wide encodings; UTF-8 sequences | `qc_preproc` `decode_utf`, `qc_lexer` `utf8_check` | FTEF-14.64, FTEF-13.8, FTEF-13.14 | `wide_cases`, `WIDE_PROGS` | ported |
 | `QCC_COM_Parse2` | `qcc_cmdlib.c` | A macro body's tokens for `#param` and argument copying | `qc_preproc` `parse2` | FTEF-14.20, FTEF-14.25, QC-9.16 | `parse2_uses` | ported |
-| `QCC_SetDefaultProperties`, `QCC_PR_CommandLinePrecompilerOptions`, `QCC_PR_CloseProcessor` | `qccmain.c`, `qcc_pr_lex.c` | `FTEQCC` and `__FTEQCC__` defined; `-I` and `-D`; warning settings; flags and keywords at their defaults, then the command line's `-W`, `-F`, `-K`, `-std=` and `-T`, and a Hexen II target's keywords | `qc_preproc` `fte_default_properties`, `FlagSettings`, `CommandLine` | FTEF-14.48, FTEF-14.49, FTEF-12.11, FTEF-14.72, FTEF-20.3, PRJ-3.4 | `DIR_PROJECTS`, `KEYWORD_OPTIONS` | ported |
-| `QCC_PR_AddIncludePath` | `qcc_pr_lex.c` | A `/` added; at most 8 directories ("Too many include dirs"); 2048 bytes ("Include path too long."); an empty name `.`; one already listed kept once | `qc_preproc` `add_include_dir` | FTEF-14.70, FTEF-14.49, FTEF-14.68 | `DIR_PROJECTS`, `word_bound_cases` | ported |
+| `QCC_SetDefaultProperties`, `QCC_PR_CommandLinePrecompilerOptions`, `QCC_PR_CloseProcessor` | `qccmain.c`, `qcc_pr_lex.c` | `FTEQCC` and `__FTEQCC__` defined; `-I` and `-D`; warning settings; flags and keywords at their defaults, then the command line's `-W`, `-F`, `-K`, `-std=` and `-T`, and a Hexen II target's keywords | `qc_preproc` `fte_default_properties`, `FlagSettings`, `CommandLine` | FTEF-14.48, FTEF-14.49, FTEF-12.11, FTEF-14.72, FTEF-20.3, PRJ-3.5, FTEF-14.89 | `DIR_PROJECTS`, `KEYWORD_OPTIONS` | ported |
+| `QCC_PR_AddIncludePath` | `qcc_pr_lex.c` | A `/` added; at most 8 directories ("Too many include dirs"); 2048 bytes ("Include path too long."); an empty name `.`; one already listed kept once | `qc_preproc` `add_include_dir` | FTEF-14.70, FTEF-14.49, FTEF-14.91 | `DIR_PROJECTS`, `word_bound_cases` | ported |
 | `QCC_JoinPaths`, `QCC_FindBestInclude` | `qcc_pr_lex.c` | Joined after the last `/` or `\` of the file being compiled, then each include directory; none is fatal; `#pragma once` marks compared by name; the name joined is the file's name, opened in the directory FTEQCC runs in | `qc_preproc` `join_paths`, `include_candidates`, `include_dir_name`, `Preprocessor::with_working_dir`; `qc_project::GraphFile::name`; `qc_sema::ModuleInput::names` | FTEF-14.40, FTEF-14.74, FTEF-14.75, PRJ-5.11, PRJ-6.7, PRJ-6.8 | `include_cases`, `NAMED_PROJECTS` | ported |
 | `QCC_PR_IncludeChunkEx`, `QCC_PR_IncludeChunk`, `QCC_PR_UnInclude` | `qcc_pr_lex.c` | A macro's expansion and an included file read as chunks, with `s_filen` and the line restored after | `qc_preproc` chunks | FTEF-14.16, FTEF-14.17, FTEF-14.43 | `macro_text_cases` | ported |
 | `QCC_PR_Precompiler` | `qcc_pr_lex.c` | Every directive and pragma, its `msg[1024]` among them | `qc_preproc` `fte_directive`, `fte_pragma` | FTEF-12, FTEF-14.35 to FTEF-14.70, FTEF-14.52 | `NAME_FORMS`, `SNIPPETS`, `PRAGMAS`, `pragma_cases`, `word_bound_cases` | ported |
@@ -136,14 +136,14 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 | `QCC_PR_SkipToEndOfLine` | `qcc_pr_lex.c` | A directive's line end, with `errorifnonwhite` | `qc_preproc` `skip_to_end_of_line` | FTEF-14.35 | `LINE_DIRECTIVES`, `line_end_cases` | ported |
 | `QCC_PR_FalsePreProcessorIf` | `qcc_pr_lex.c` | Skipping a side | `qc_preproc` `false_side` | FTEF-14.37, FTEF-14.1 | `CONDITIONALS` | ported |
 | `QCC_PR_SimpleGetString` | `qcc_pr_lex.c` | `#output`, `#merge` and `#datafile` strings; "new line inside string" and "token exceeds 1023 chars" | `qc_preproc` `simple_get_string` | FTEF-14.39, FTEF-14.66 | `NAME_FORMS`, `word_bound_cases` | ported |
-| `QCC_PR_DefineName`, `QCC_PR_UndefineName`, `QCC_PR_PreProcessor_Define` | `qcc_pr_lex.c` | `#define`, `#append`, `#undef`, `-D`; their errors and warnings | `qc_preproc` `fte_define`, `read_define`, `read_params` | FTEF-14.5, FTEF-14.23, FTEF-14.24, FTEF-14.57, FTEF-14.58, FTEF-14.42, FTEF-14.62, FTEF-14.66 | `name_length_cases`, `OTHER_MACROS`, `word_bound_cases` | ported |
+| `QCC_PR_DefineName`, `QCC_PR_UndefineName`, `QCC_PR_PreProcessor_Define` | `qcc_pr_lex.c` | `#define`, `#append`, `#undef`, `-D`; their errors and warnings | `qc_preproc` `fte_define`, `read_define`, `read_params` | FTEF-14.5, FTEF-14.23, FTEF-14.24, FTEF-14.57, FTEF-14.58, FTEF-14.42, FTEF-14.90, FTEF-14.66 | `name_length_cases`, `OTHER_MACROS`, `word_bound_cases` | ported |
 | `QCC_PR_CheckCompConst`, `QCC_PR_ExpandPreProcessorMacro`, `QCC_PR_ExpandStrCat`, `QCC_PR_ExpandStrCatMarkup`, `QCC_PR_CheckCompConstDefined`, `QCC_PR_CheckCompConstString` | `qcc_pr_lex.c` | Macro uses, arguments, `#param`, `##`, `__VA_ARGS__`, `__VA_COUNT__`, nesting of 8; the `hashonly` and `macroinstrings` flags | `qc_preproc` `fte_try_expand`, `fte_scan_arguments`, `qc_lexer` `Lexer::string_macro` | FTEF-14.9, FTEF-14.13, FTEF-14.14, FTEF-14.16, FTEF-14.17, FTEF-14.20, FTEF-14.22, FTEF-14.25, FTEF-14.26, FTEF-14.28, FTEF-14.29, FTEF-14.31, FTEF-12.12, FTEF-12.13 | `MACRO_BODIES`, `argument_uses`, `variadic_uses`, `body_uses`, `parameter_uses`, `FLAG_LINES` | ported |
 | `QCC_PR_CheckBuiltinCompConst`, `QCC_CurrentTime`, `QCC_PR_PopenMacro` | `qcc_pr_lex.c` | `__FILE__`, `__LINE__`, `__LINESTR__`, `__FUNC__`, `__NULL__`, `__TIME__`, `__DATE__`, `__RAND__`, `__QCCVER__`; the `__GIT...__` constants, which the pinned build does not compile | `qc_preproc` `fte_builtin`, `builtin_text`, `BuildEnv::builtin_text`, `popen_text` | FTEF-14.82 to FTEF-14.87, FTEF-14.27, FTEF-14.74 | `line_uses`, `file_sources` | ported |
 | `QCC_PR_LexComment` | `qcc_pr_lex.c` | Comments before a token kept for documentation; reads white space as `QCC_PR_LexWhitespace` | `qc_lexer` `Lexer::skip_trivia` | FTEF-14.45, FTEF-13.18 | `place_cases`, `LINES` | ported |
 | `QCC_RegisterSourceFile` | `qccmain.c` | `#pragma sourcefile` and `-srcfile` programs, each once | `qc_project` `sourcefiles` | FTEF-12.3, PRJ-5.7 | none: the graph's unit tests hold it, as FTEQCC compiles the registered programs one after another | ported |
 | `StartNewStyleCompile`, `new_QCC_ContinueCompile` | `qccmain.c` | The source form: `progs.src` read as QuakeC from its first line | `qc_preproc::Preprocessor`, `qc_project`, `qc_syntax::parse_module_source` | PRJ-4.4, PRJ-4.10, PRJ-5.13 | `progs_cases` | ported |
 | `QCC_GenerateRelativePath` | `qccmain.c` | A list's output name joined to `progs.src`'s directory | `qc_project` `declared_output` | PRJ-4.12, PRJ-3.2 | none: the declared output changes nothing the graph reads (PRJ-3.2) | ported |
-| `QCC_FindQCFiles` | `qccmain.c` | `-Facc` with no `progs.src`: every `.qc` in the directory | none | PRJ-3.4 | none: the command line is not modelled | not modelled |
+| `QCC_FindQCFiles` | `qccmain.c` | `-Facc` with no `progs.src`: every `.qc` in the directory | `qc_project` `MissingSource::QcFiles` | PRJ-4.16 | none: the pinned FTEQCC lists the files only on Windows, and the oracles run on Linux, where it prints "-Facc is not supported on this platform"; `qc_project` `tests::manifest` pins the Windows order | ported |
 | `QCC_ImportProgs`, `QCC_AddFile` | `qccmain.c`, `qcc_cmdlib.c` | `#merge` and `#datafile` read a file into the build | none | FTEF-14.39 | none: the build's files | not modelled |
 | `QCC_WarningForName`, `QCC_NameForWarning` | `qccmain.c` | Warning names (`F303`, `Q120`, `octal`) for `#pragma warning` | `qc_preproc::FteWarning` | FTEF-14.63, FTEF-14.46 | `EVIL_SETTINGS` | ported |
 | `QCC_PR_CheckCompConst`, `QCC_PR_DefineName`, `QCC_PR_UndefineName`, `Hash_GetInsensitive` (`pHash_Get`), `Hash_Remove` | `qcc_pr_lex.c`, `hash.c`, `qccmain.c` | The macro table searched in any case under `-Fcaseinsens`; `#undef` removing only the spelling it names | `qc_preproc` `MacroTable` | FTEF-14.73 | `macro_table_programs` | ported |
@@ -155,7 +155,7 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 | --- | --- | --- |
 | `PR_PrintNextLine` | `QCC_PR_PrintNextLine`, unused on the path in both: id calls it only from a commented-out `pr_dumpasm` line in `PR_NewLine` | not modelled |
 | `PR_LexWhitespace` before each token | `QCC_PR_LexComment`, which reads comments for documentation and then calls `QCC_PR_LexWhitespace` | ported |
-| `CheckParm` | `QCC_CheckParm` and `QCC_ReadParm` (PRJ-3.4) | not modelled |
+| `CheckParm` | `QCC_CheckParm` and `QCC_ReadParm` (PRJ-2.18, FTEF-14.89) | ported |
 
 ## The keywords
 
@@ -299,7 +299,7 @@ defines as `(int)strtol(s, NULL, 10)`, is the row for `strtol`. id's `cmdlib.c` 
 | `atoi` | `ParsePrecompilerIf`, `QCC_PR_LexInteger`, pragmas, `$framevalue` | `(int)strtol(s, NULL, 10)` of an LP64 host | `qc_preproc::cond::fte_atoi`, `qc_lexer` `c_atoi` | FTEF-14.55, FTEF-12.12 | `CONDITIONALS`, `FRAME_VALUES`, `FLAG_LINES` | ported |
 | `strtoul` | `#pragma line` | Base 0, a sign, saturation; low 32 bits kept | `qc_preproc` `strtoul` | FTEF-14.43, FTEF-14.50 | `LINE_PRAGMAS` | ported |
 | `strtoull` | `QCC_CurrentTime` | `SOURCE_DATE_EPOCH` | `qc_preproc` `build_env::strtoull`, `BuildTime::of_machine` | FTEF-14.84 | none: the harness runs FTEQCC in a process of its own and its own compile in this one, so only FTEQCC would see the variable; the pinned FTEQCC's text for 1700000000 is FTEF-14.83's | ported |
-| `atof` | `#pragma framerate` | The model's frame rate, also `-state-fps=`, `-Femulate-state` and `-std=hcc`; a state at another rate than the engine's written as its stores | `qc_preproc::FrameRate`, `qs_bytes::atof::atof`, `qc_sema` `Checker::state_statement` | FTEF-14.70, FTEF-14.88 | `frame_rate` tests, `qc_codegen` `tests::states`, against the pinned FTEQCC | ported |
+| `atof` | `#pragma framerate` | The model's frame rate, also `-state-fps=`, `-Femulate-state` and `-std=hcc`; a state at another rate than the engine's written as its stores | `qc_preproc::FrameRate`, `qs_bytes::atof::atof`, `qc_sema` `Checker::state_statement` | FTEF-14.70, FTEF-14.88 | none: the builtin differential runs no state function; `frame_rate_options` and `qc_codegen` `tests::states` are pinned against the pinned FTEQCC | ported |
 | `strcmp`, `strncmp`, `strchr` | directive names, pragma arguments | Exact byte comparison; a directive's name matched by its first bytes | `qc_preproc` `fte_directive` | FTEF-14.52 | `NAME_FORMS` | ported |
 | `qcc_iswhite`, `qcc_iswhitesameline`, `qcc_islineending` | everywhere | Space, CR, LF, tab, VT; space and tab; LF or a CR not before a LF | `qc_lexer::is_fteqcc_whitespace`, `qc_preproc` `blank`, `line_ending` | FTEF-13.15, FTEF-14.13, FTEF-14.52 | `place_cases`, `LINES` | ported |
 | `tolower`, `stricmp`, `strnicmp` | `QC_strcasecmp`, `QCC_PR_FindMacro`, pragma states | ASCII case folding in the C locale | `qc_preproc` | FTEF-14.43, FTEF-18.21 | `PRAGMAS`, `FRAME_USES` | ported |
@@ -315,8 +315,8 @@ reach from `progs.src` to a token. **Default** is what `fteqcc -Tid` does with i
 
 | Site | Message | Default | Profile | Statements | Status |
 | --- | --- | --- | --- | --- | --- |
-| `QCC_PR_AddIncludePath` | "Include path too long." | warning | none: only a `-I` option reaches it, printed against "cmdline" | FTEF-14.68 | not modelled |
-| `QCC_PR_AddIncludePath` | "Too many include dirs. Ignoring and hoping the stars align." | warning | W0117 | FTEF-14.68, QCD-7.60 | ported |
+| `QCC_PR_AddIncludePath` | "Include path too long." | warning | W0117, against "cmdline": only a `-I` option reaches it | FTEF-14.91, QCD-7.117 | ported |
+| `QCC_PR_AddIncludePath` | "Too many include dirs. Ignoring and hoping the stars align." | warning | W0117 | FTEF-14.91, QCD-7.117 | ported |
 | `QCC_FindBestInclude` | "Couldn't open file %s" | error | E0111, E0402 | FTEF-14.40, PRJ-4.9, PRJ-6.6 | ported |
 | `ParsePrecompilerIf` | "unclosed bracket condition", "unclosed defined condition", "unexpected end-of-line" | error | E0121 | FTEF-14.33 | ported |
 | `QCC_PR_SkipToEndOfLine` | "unexpected tokens at end of line" | error | E0121 | FTEF-14.35 | ported |
@@ -357,7 +357,7 @@ reach from `progs.src` to a token. **Default** is what `fteqcc -Tid` does with i
 | `QCC_PR_SimpleGetString`, `QCC_PR_SimpleGetToken`, `QCC_PR_LexMacroName` | "new line inside string", "token exceeds %i chars" | error | E0121, E0502 | FTEF-14.66 | ported |
 | `QCC_PR_UndefineName` | "Precompiler constant %s was not defined" | warning | W0114 | FTEF-14.57, QCD-7.57 | ported |
 | `QCC_PR_DefineName` | "Compiler constant name length is too long or short" | error | E0121 | FTEF-14.42 | ported |
-| `QCC_PR_DefineName` | "Duplicate definition for Precompiler constant %s" | warning | none: only a `-D` option reaches it, printed against "cmdline" | FTEF-14.62 | not modelled |
+| `QCC_PR_DefineName` | "Duplicate definition for Precompiler constant %s" | warning | W0207, against "cmdline": only a `-D` option reaches it | FTEF-14.90 | ported |
 | `QCC_PR_PreProcessor_Define` | "No name defined for compiler constant", "May not have more than %i parameters to a macro", "parameter name is too long (max %i)", "varadic argument must be last", "duplicate macro paramter name '%s'", "missing ) in macro parameter list" | error | E0114, E0115 | FTEF-14.5, FTEF-14.23, FTEF-14.58 | ported |
 | `QCC_PR_PreProcessor_Define` | "different number of macro arguments in macro append", "arguments differ in macro append" | warning | W0115 | FTEF-14.24, FTEF-14.58, QCD-7.58 | ported |
 | `QCC_PR_PreProcessor_Define` | "preprocessor directive within preprocessor macro %s" | error | E0122, W0109 | FTEF-14.46 | ported |
@@ -365,9 +365,9 @@ reach from `progs.src` to a token. **Default** is what `fteqcc -Tid` does with i
 | `QCC_PR_PreProcessor_Define` | "Alternate precompiler definition of %s (%s -> %s)" | warning | W0115 | FTEF-14.58, QCD-7.58 | ported |
 | `QCC_PR_PreProcessor_Define` | "Identical precompiler definition of %s" | ignored | W0116 | FTEF-14.58, QCD-7.59 | ported |
 | `QCC_PR_ExpandPreProcessorMacro` | "Too many parameters in macro call", "EOF on macro call", "Not enough macro parameters", "__VA_COUNT__ without any variable args" | error | E0116, E0117 | FTEF-14.9, FTEF-14.22, FTEF-14.26 | ported |
-| `QCC_PR_ExpandPreProcessorMacro` | "'#%s' is not a macro parameter in %s" | warning | W0117 | FTEF-14.78, QCD-7.60 | ported |
+| `QCC_PR_ExpandPreProcessorMacro` | "'#%s' is not a macro parameter in %s" | warning | W0117 | FTEF-14.78, QCD-7.117 | ported |
 | `QCC_PR_Lex` | "Explicit precompiler usage when not defined %s" | error | E0209 | FTEF-14.52, FTE-23.10 | ported |
-| `QCC_LoadFile` | "file contains null bytes" | warning | W0117 | FTEF-14.64, QCD-7.60 | ported |
+| `QCC_LoadFile` | "file contains null bytes" | warning | W0117 | FTEF-14.64, QCD-7.117 | ported |
 | `QCC_main` | "No destination filename.  qcc -help for info." | error | none: FTEQCC never reaches it | PRJ-4.9 | ported |
 
 ## The type declaration grammar (P2-133)

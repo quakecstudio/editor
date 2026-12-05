@@ -24,7 +24,7 @@ use qc_sema::{Db, FileId, ModuleAnalysis, ModuleInput};
 use qc_syntax::Parse;
 
 /// What the editor or the user says about the project where its files say nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
     /// The dialect a project with no `quakec.toml` is read in, vanilla otherwise as
     /// `qc_project::open` gives it, and an open file no module compiles; a project file's
@@ -37,6 +37,9 @@ pub struct Config {
     /// Whether modules resolve with FTEQCC's autoprototyping, `-Fautoproto` (FTE-22.3), which
     /// a project file cannot say.
     pub autoproto: bool,
+    /// The compiler options every module is built with after its own (PRJ-2.18), as
+    /// `quakec-ide build` gives them.
+    pub options: Vec<String>,
 }
 
 /// One module: its files, its database and what was last derived from them.
@@ -84,6 +87,9 @@ pub struct ModuleBuild<'a> {
     pub name: &'a str,
     /// Where its program goes (PRJ-3.2).
     pub output: &'a Path,
+    /// The directory its compiler runs in, its source's (PRJ-3.5), which a relative path its
+    /// options name is under.
+    pub base: &'a Path,
     /// Its database.
     pub db: &'a mut Db,
     /// The files it preprocesses and compiles.
@@ -253,6 +259,10 @@ impl<L: Loader> Loader for OverlayLoader<'_, L> {
     fn stored_name(&mut self, path: &Path) -> Option<std::ffi::OsString> {
         self.inner.stored_name(path)
     }
+
+    fn file_names(&mut self, dir: &Path) -> Vec<std::ffi::OsString> {
+        self.inner.file_names(dir)
+    }
 }
 
 impl<L: Loader> AnalysisHost<L> {
@@ -324,7 +334,11 @@ impl<L: Loader> AnalysisHost<L> {
                     overlays: &self.overlays,
                     inner: &mut self.loader,
                 };
-                match qc_project::open_dir(&mut loader, &root) {
+                let opening = qc_project::Opening {
+                    options: &self.config.options,
+                    bare_dialect: self.config.dialect.unwrap_or(Dialect::Vanilla),
+                };
+                match opening.open_dir(&mut loader, &root) {
                     // The project file's text as the project was read from it, the editor's
                     // when it is open, which its actions' lines count in.
                     Ok(project) => {
@@ -645,6 +659,7 @@ impl<L: Loader> AnalysisHost<L> {
             builds.push(ModuleBuild {
                 name: &output.name,
                 output: &output.path,
+                base: &output.base,
                 db: &mut module.db,
                 input: &module.input,
                 names,

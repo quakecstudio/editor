@@ -1117,6 +1117,7 @@ proptest! {
         }
     }
 }
+mod cmdline;
 mod directives;
 mod flags;
 mod fteqcc;

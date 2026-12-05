@@ -15,6 +15,7 @@
 )]
 
 mod api;
+mod asm;
 mod declarations;
 mod expressions;
 mod fteqcc;

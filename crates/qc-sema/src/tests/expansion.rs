@@ -551,6 +551,7 @@ fn module_input_from_a_graph() {
         defines: Vec::new(),
         include_dirs: vec![PathBuf::from("lib")],
         fixed: Vec::new(),
+        options: Vec::new(),
         graph,
     };
     let input = ModuleInput::from_module(&module);
@@ -590,6 +591,7 @@ fn a_gmqcc_source_form_root_is_compiled() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: graph.clone(),
     };
     let gmqcc = ModuleInput::from_module(&module(qc_project::Dialect::Gmqcc));
@@ -614,6 +616,7 @@ fn a_gmqcc_module_reads_gmqcc_code() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let gmqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Gmqcc));
@@ -697,6 +700,7 @@ fn a_module_s_defines_hold_from_its_first_file() {
         defines: vec![qc_project::Define::parse("X=1").unwrap()],
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let input = ModuleInput::from_module(&module);
@@ -1243,6 +1247,7 @@ fn a_preqcc_module_reads_with_preqcc_rules() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: vec!["QUAKE_WORLD".to_owned()],
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let preqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Preqcc));

@@ -69,7 +69,7 @@ fn flag_pragmas_warn_as_fteqcc_does() {
 
 // spec FTEF-12.11: `optimise`, `opcode` and `TARGET` warn for what FTEQCC's tables do not hold,
 // and an unknown pragma is "Unknown pragma 'NAME'"
-// spec QCD-7.60: W0117 is a warning FTEQCC gives no name, a target's among them
+// spec QCD-7.117: W0117 is a warning FTEQCC gives no name, a target's among them
 // spec FTEF-12.1: an unknown `#pragma TARGET` warns "Unknown target ... Ignored." and lists the
 // valid ones
 #[test]
@@ -214,7 +214,7 @@ fn definitions_warn_and_refuse_as_fteqcc_does() {
     );
 }
 
-// spec FTEF-14.68: a ninth include directory and one too long for FTEQCC's table warn, and are
+// spec FTEF-14.91: a ninth include directory and one too long for FTEQCC's table warn, and are
 // not kept
 // spec FTEF-14.70: `includedir` adds at most 8 directories, as FTEQCC's table holds
 #[test]

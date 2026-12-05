@@ -174,6 +174,32 @@ command = "+hook"
   FTEQCC dialect's, with the command line `-std=preqcc` that FTEQCC reads PreQCC's source with
   (FTEF-14.72: `preqcc` turns `hashonly` and `macroinstrings` on), and everything this
   specification says of the FTEQCC dialect holds for it; its files are opened as PRJ-7.4 says.
+- **PRJ-2.18** A module's `options` is a list of strings, its compiler's command line, empty by
+  default; `quakec-ide build`, `check` and `test` add the words after `--` to every module's, and
+  give them to a project with no `quakec.toml`, read in the dialect `--dialect` names (PRJ-2.17).
+  Under the vanilla dialect they are id's `qcc`'s (`CheckParm`, the first word that is the option
+  in any case, `strcasecmp`): `-src DIR` reads `DIR/progs.src` beside the module's source in
+  place of it (`sprintf (filename, "%sprogs.src", sourcedir)`), and `-asm`, `-bspmodels`,
+  `-copy`, `-pak` and `-pak2` act after compiling (QC-25.8, QC-26.6, QC-26.7), while `-help` and
+  `-?` print id's usage ("qcc looks for progs.src in the current directory." and its four other
+  lines) instead of compiling; id's `qcc` reads no other word. Under the other dialects they
+  follow the dialect's own (`-std=gmqcc`, `-std=preqcc`) on FTEQCC's command line, whose `-W`,
+  `-F`, `-K`, `-O`, `-T` and `-std=` options set the module's warnings, flags and target
+  (FTEF-14.72, FTEF-14.88), whose `-D` options are defines after the module's `defines` and whose
+  `-I` options include directories after its `include_dirs`, each under the source's directory,
+  where FTEQCC runs (FTEF-14.90, FTEF-14.91); FTEQCC's help options print its help instead of
+  compiling (FTEF-14.92), and what its command line says against "cmdline" is the module's
+  problems, at no place in a file (FTEF-14.89). There, a word that is no option (a file FTEQCC
+  would compile), `-srcfile`, `-src`, `-o` and every option starting `-o`, `--version`, `-E`
+  (preprocess only), `-qc` (an object file) and the archive options of FTEQCC's front end (`-d`,
+  `-l`, `-x`, `-p`, `-z`, `-0`, `-9`) are the manifest's error, "module NAME: option "OPTION"
+  chooses the files or the output, which src and output give" (`ManifestError::BadOption`), or,
+  given to a project with no `quakec.toml`, "option "OPTION" chooses the files or the output, which
+  progs.src and the build directory give": the module's `src` and `output` say those. The value of
+  `-I` and of each `-max_` option is no file, and `?` asks for the help. Source: id-Software/
+  Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/qcc.c`, `main`; `qcc/cmdlib.c`,
+  `CheckParm`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qccmain.c`,
+  `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`; `engine/qclib/qcctui.c`, `main`.
 
 ## PRJ-3 Modules and output paths
 
@@ -196,17 +222,17 @@ output file names are the ones FTE loads for each module, from the corpus: `prog
 - **PRJ-3.3** In a bare project a module's kind is `csqc` when the file name of its declared
   output is `csprogs.dat`, `menuqc` when it is `menu.dat`, compared without regard to ASCII
   case, and `ssqc` otherwise, including when it declares none.
-- **PRJ-3.4** A module is compiled as id's `qcc` is run with no option in the directory of its
-  source (`qcc/qcc.c`, `main`), and as `fteqcc -Tid` there with a `-I` for each of its include
-  directories and a `-D` for each of its defines (FTEF-14.48, FTEF-14.49); `-srcfile`, which names
-  the source as the module's `src` does, changes nothing else. `quakec.toml` gives no other
-  option, so the rest of each command line is not modelled: id's `-src`, `-asm`, `-copy`, `-pak`,
-  `-bspmodels` and `-help` (`CheckParm`), and FTEQCC's other options (`QCC_CheckParm`,
-  `QCC_ReadParm`), among them `-o`, the `-F` flags and `-K` keywords, the `-W` warning settings,
-  `-qc`, `-E` and `-Facc`, with which FTEQCC compiles every `.qc` file of the directory when there
-  is no `progs.src` (`QCC_FindQCFiles`). What each compiler sets up for code generation before its
-  first file, id's `PR_BeginCompilation` among it, has no part in reading the files and is the
-  compiler's (L-01).
+- **PRJ-3.4** **Withdrawn** (L-107, #1217): it said `quakec.toml` gives no option but the
+  defines and include directories, so the rest of each compiler's command line was not modelled;
+  a module's `options` give it (PRJ-2.18). Replaced by PRJ-3.5.
+- **PRJ-3.5** A module is compiled as id's `qcc` is run in the directory of its source
+  (`qcc/qcc.c`, `main`), and as `fteqcc -Tid` there with a `-I` for each of its include
+  directories and a `-D` for each of its defines (FTEF-14.48, FTEF-14.49), each with its `options`
+  after (PRJ-2.18); `-srcfile`, which names the source as the module's `src` does, changes nothing
+  else. A `[[module]]` table has no other key for a command line: `flags`, `warnings` and `args`
+  are unknown keys. What each compiler sets up for code generation before its first file, id's
+  `PR_BeginCompilation` among it, has no part in reading the files and is the compiler's
+  (`crates/qc-codegen/src/program.rs`, L-01).
 
 ### Constants
 
@@ -335,6 +361,19 @@ FTEQCC `QCC_main` (the `#!` and `*qcc_token == '#'` tests, after `QCC_LoadFile`)
   answers, so reading either would hang the compiler, the language server or the app; id's `qcc`
   and FTEQCC open whatever the name gives (`SafeOpenRead`, `QCC_LoadFile`), and this project
   refuses it instead.
+- **PRJ-4.16** Under FTEQCC's dialects, with the flag `acc` on (`-Facc`, or `-std=reacc`, which
+  turns it on; FTEF-14.72), a module whose source cannot be opened reads in its place what
+  FTEQCC's `QCC_FindQCFiles` makes when it is given no source (`else if (flag_acc &&
+  !numsourcefiles)`): a list whose output is `progs.dat` and whose files are those of the
+  source's directory, where FTEQCC runs, whose names end `.qc` in any case, in the order
+  `stricmp` puts their names, each on a line of its own. FTEQCC lists them only on Windows
+  (`FindFirstFile("*.qc", &fd)`, which matches ignoring case) and elsewhere prints "-Facc is not
+  supported on this platform. Please make a progs.src file instead" and lists none; this project
+  lists them on every host, as on Windows, and two names that differ only in case, which a
+  Windows directory cannot hold, keep the order of their bytes. A directory with no such file is
+  FTEQCC's error "Couldn't find any qc files." (`ERR_COULDNTOPENFILE`), `E0402` against the
+  module. Source: fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`,
+  `engine/qclib/qccmain.c`, `QCC_FindQCFiles`, `QCC_main`.
 
 ## PRJ-5 Directives the graph follows
 

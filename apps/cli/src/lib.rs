@@ -6,9 +6,10 @@
 //! nothing the IDE does not.
 //!
 //! ```text
-//! quakec-ide build [<project>] [--dialect <vanilla|fteqcc>]
-//! quakec-ide check [<project>] [--dialect <vanilla|fteqcc>]
+//! quakec-ide build [<project>] [--dialect <vanilla|fteqcc>] [-- <compiler options>...]
+//! quakec-ide check [<project>] [--dialect <vanilla|fteqcc>] [-- <compiler options>...]
 //! quakec-ide test [<project>] [--dialect <vanilla|fteqcc>] [--filter <text>] [--game <folder>]
+//!                 [-- <compiler options>...]
 //! quakec-ide run <command> [<json>] [--project <project> [--dialect <vanilla|fteqcc>]]
 //! quakec-ide mcp [<project>] [--dialect <vanilla|fteqcc>] [--read <dir>]... [--write <dir>]...
 //!                [--read-only] [--game <folder> | --connect [<socket>]]
@@ -24,7 +25,10 @@
 //! object `<json>` as its parameters (`{}` when absent), after opening `--project` when given,
 //! and prints what it returned as JSON. `commands` lists every command (`commands.list`). The
 //! project is the current directory when none is named; `--dialect` reads a project with no
-//! `quakec.toml` in that dialect (PRJ-2.17), vanilla otherwise. The arguments are read with
+//! `quakec.toml` in that dialect (PRJ-2.17), vanilla otherwise. The options after `--` are the
+//! compiler's, id's `qcc` or FTEQCC's by the dialect, added to each module's own (PRJ-2.18):
+//! `build` prints what the compiler printed for them, its help, `-asm`'s listing or what
+//! `-copy`, `-pak` and `-bspmodels` did. The arguments are read with
 //! clap, which prints `--help` and `--version` and says what is wrong with a command line.
 
 mod doctor;
@@ -175,6 +179,10 @@ struct ProjectArgs {
     /// The dialect a project with no quakec.toml is read in; vanilla otherwise.
     #[arg(long, value_enum)]
     dialect: Option<DialectArg>,
+    /// The compiler's options after `--`, as id's qcc or FTEQCC take them, added to the
+    /// project file's (PRJ-2.18).
+    #[arg(last = true, value_name = "OPTIONS")]
+    options: Vec<String>,
 }
 
 /// The templates `new` names.
@@ -274,6 +282,7 @@ enum McpSession {
 struct Open {
     path: PathBuf,
     dialect: Option<Dialect>,
+    options: Vec<String>,
 }
 
 /// What the command line's commands work on.
@@ -355,16 +364,17 @@ fn run_on<L: Loader + Send + 'static>(
             return Exit::Failure;
         }
     };
-    let dialect = match &request {
+    let opened = match &request {
         Request::Build(open) | Request::Check(open) | Request::Test { project: open, .. } => {
-            open.dialect
+            Some(open)
         }
-        Request::Run { project, .. } => project.as_ref().and_then(|open| open.dialect),
+        Request::Run { project, .. } => project.as_ref(),
         Request::Commands | Request::New { .. } | Request::Doctor(_) => None,
-        Request::Mcp(mcp) => mcp.project.dialect,
+        Request::Mcp(mcp) => Some(&mcp.project),
     };
     let config = Config {
-        dialect,
+        dialect: opened.and_then(|open| open.dialect),
+        options: opened.map_or_default(|open| open.options.clone()),
         ..Config::default()
     };
     if let Request::Doctor(doctor) = &request {
@@ -518,12 +528,17 @@ impl Request {
                 .map_err(Stopped::Output)?;
                 let mut exit = Exit::Success;
                 for module in &built {
+                    write!(out, "{}", module.printed).map_err(Stopped::Write)?;
                     print_problems(out, &module.problems)?;
                     if module.built {
                         writeln!(out, "built {} to {}", module.name, module.output.display())
-                    } else {
+                    } else if module.problems.iter().any(|p| p.gravity == Gravity::Error) {
                         exit = Exit::Problems;
                         writeln!(out, "{} has errors; nothing was written", module.name)
+                    } else {
+                        // PRJ-2.18: the help was asked for instead of a build.
+                        exit = Exit::Problems;
+                        writeln!(out, "nothing was written for {}", module.name)
                     }
                     .map_err(Stopped::Write)?;
                 }
@@ -840,19 +855,20 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             _ => Refused::Wrong(text),
         }
     })?;
-    let open = |project: PathBuf, dialect: Option<DialectArg>| Open {
-        path: project,
-        dialect: dialect.map(DialectArg::dialect),
+    let open = |args: ProjectArgs| Open {
+        path: args.project,
+        dialect: args.dialect.map(DialectArg::dialect),
+        options: args.options,
     };
     Ok(match parsed.verb {
-        Verb::Build(args) => Request::Build(open(args.project, args.dialect)),
-        Verb::Check(args) => Request::Check(open(args.project, args.dialect)),
+        Verb::Build(args) => Request::Build(open(args)),
+        Verb::Check(args) => Request::Check(open(args)),
         Verb::Test {
             project,
             filter,
             game,
         } => Request::Test {
-            project: open(project.project, project.dialect),
+            project: open(project),
             params: json!({ "filter": filter, "game": game }),
         },
         Verb::Run {
@@ -873,7 +889,11 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             Request::Run {
                 command,
                 params,
-                project: project.map(|path| open(path, dialect)),
+                project: project.map(|path| Open {
+                    path,
+                    dialect: dialect.map(DialectArg::dialect),
+                    options: Vec::new(),
+                }),
             }
         }
         Verb::Commands => Request::Commands,
@@ -915,7 +935,7 @@ fn parse(args: &[OsString]) -> Result<Request, Refused> {
             game,
             connect,
         } => Request::Mcp(McpRequest {
-            project: open(project.project, project.dialect),
+            project: open(project),
             read,
             write,
             read_only,

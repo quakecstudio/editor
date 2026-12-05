@@ -2451,11 +2451,9 @@ profile the preprocessor reads them as FTEQCC does.
 - **FTEF-14.61** **Withdrawn** (P3-39, #762): it said the warning is given for each expansion at the
   body's `#`, which is one place, so two uses gave two reports there against QCD-1.5. Replaced
   by FTEF-14.78.
-- **FTEF-14.62** FTEQCC's `QCC_PR_DefineName` warns "Duplicate definition for Precompiler constant
-  NAME" (Q207) when a `-D` option gives a macro defined before, `FTEQCC` and `__FTEQCC__` included,
-  another body; it prints it against no file, "cmdline", and this profile, which defines a module's
-  `defines` as FTEQCC's `-D` options (FTEF-14.48), does not report it. `#define` removes the macro
-  before it defines it, so it never gives this warning.
+- **FTEF-14.62** **Withdrawn** (L-107, #1217): it said this profile does not report the
+  "Duplicate definition for Precompiler constant" a `-D` option gives, which FTEQCC prints against
+  "cmdline"; the build reports it (FTEF-14.89). Replaced by FTEF-14.90.
 - **FTEF-14.63** FTEQCC's warnings are reported as its `qccwarningaction` sets each, `WA_IGNORE`
   not at all, `WA_WARN` as the warning and `WA_ERROR` as an error, which FTEQCC prints as "werror"
   (`QCC_PR_PrintWarning`, `else if (qccwarningaction[type] == 2)`): `E0125` with the warning's
@@ -2538,17 +2536,9 @@ profile the preprocessor reads them as FTEQCC does.
   (FTEF-14.41) and before each word of a list-form `progs.src` (PRJ-4.9). This profile reports it
   as `E0501` "EOF inside comment" at the comment's `/*`, and the reading ends at the end of the
   text; the pinned FTEQCC gives it for a list `progs.dat`, `t.qc /* open`.
-- **FTEF-14.68** `QCC_PR_AddIncludePath`'s warnings have no name (`WARN_STRINGTOOLONG`, `W0117`):
-  "Too many include dirs. Ignoring and hoping the stars align." for a ninth directory a `#pragma
-  includedir` adds, and "Include path too long." for a directory that with its `/` has 2048 bytes
-  or more, as the copy is bounded by the whole table (`sizeof(qccincludedir)`, `char
-  qccincludedir[MAXINCLUDEDIRS][256]`), the directory then not kept. A `#pragma includedir` cannot
-  name one so long: its text past 1023 bytes runs past FTEQCC's `msg` (FTEF-14.66), and
-  `QCC_COM_Parse` and `char newinc[1024]` hold 1023 bytes of it. Only a module's `-I` option
-  (FTEF-14.49) can, and FTEQCC prints its warnings against no file (`s_filen` "cmdline"), which
-  this profile does not report. A name of 256 to 1023 bytes runs on into the next slots of
-  FTEQCC's table, which this profile does not model: it keeps the name whole, as a later directory
-  FTEQCC adds overwrites the bytes.
+- **FTEF-14.68** **Withdrawn** (L-107, #1217): it said this profile does not report the warnings
+  `QCC_PR_AddIncludePath` gives a module's `-I` option, which FTEQCC prints against "cmdline"; the
+  build reports them (FTEF-14.89). Replaced by FTEF-14.91.
 - **FTEF-14.69** `#copyright` copies into `msg` only the bytes after its name that are white
   space (`for (a = 0; a < sizeof(msg)-1 && qcc_iswhite(pr_file_p[a]) && pr_file_p[a] != '\0';
   a++)`), at most 1023, so its test `if (strlen(msg) >= sizeof(QCC_copyright))` against `char
@@ -2562,7 +2552,7 @@ profile the preprocessor reads them as FTEQCC does.
   (`strcpy(onced->name, compilingfile);`), not the file it is in, so a header's `#pragma once`
   keeps nothing from being read twice; `includedir` adds the directory its first token
   (`QCC_COM_Parse`) names, a `/` after it unless it ends in one, joined to the file being
-  compiled, after the others, at most 8 (`MAXINCLUDEDIRS`, FTEF-14.68); `noref` and `autoproto`
+  compiled, after the others, at most 8 (`MAXINCLUDEDIRS`, FTEF-14.91); `noref` and `autoproto`
   take their text with `atoi` (FTEF-12.6, FTEF-12.10), so `#pragma noref(1)` is 0; `warning STATE
   NAME ...` sets FTEQCC's warning settings (FTEF-14.63); and `flag` and `keyword` set the compiler
   flags (FTEF-12.11). The rest, `COPYRIGHT`, `compress`, `forcecrc`, `framerate`, `file`
@@ -2634,7 +2624,7 @@ profile the preprocessor reads them as FTEQCC does.
   parameter", the flags already at their defaults. The macros `-std=` defines for the C dialects
   (`__STDC_HOSTED__`, `__STDC_VERSION__` and the rest) are not read, as the profile reads no
   `-D` of the command line: a module's defines are the project graph's (PRJ-5.4). The module is
-  compiled as `fteqcc -Tid` with these options after it (PRJ-3.4), so its target is the
+  compiled as `fteqcc -Tid` with these options after it (PRJ-3.5), so its target is the
   standard one, which the `-h2`, `-fte`, `-fteh2` and `-dp` that `QCC_SetDefaultProperties`
   reads before the options cannot change, and then that of each `-TNAME` that names one of
   `targets[]` (`QCC_OPCodeSetTargetName`, FTEF-12.11), in order, `-Tparse` none. The `/W`, `/F`
@@ -2812,6 +2802,64 @@ profile the preprocessor reads them as FTEQCC does.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_Pragma`; `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`,
   `QCC_SetDefaultProperties`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
+- **FTEF-14.89** `QCC_PR_CommandLinePrecompilerOptions` reads FTEQCC's whole command line in
+  order, a module's `-I` and `-D` options (FTEF-14.48, FTEF-14.49), then the dialect's and the
+  module's own (PRJ-3.5), and what it gives is printed against "cmdline", line 0, at no place in
+  a file; the build reports each as the module's problem, its text after "cmdline: ". Its
+  warnings for an option it does not take have no name (`WARN_BADPARAMS`, `W0117`): "Argument
+  -qc is experimental" and "Argument -E is experimental"; "Argument -bspmodels is not supported",
+  and the same of `-pak` and `-pak2`; "Unrecognised optimisation parameter (ARG)" for an `-O` that
+  is no level `0` to `3`, no optimisation's abbreviation or name in any case with or without
+  `no-`, and not `overlap-locals`; "Unrecognised keyword parameter (ARG)" for a `-K` naming no row
+  of `compiler_flag[]`, `no-` aside; "Unrecognised std parameter (ARG)" for a `-std=` naming no
+  dialect; "Unrecognised flag parameter (ARG)" for an `-F` naming no row and no compatibility flag
+  (`short-logic`, `correct-logic`, `false-empty-strings`, `true-empty-strings`, `emulate-state`,
+  `arithmetic-exceptions`, `lno`, `return-assignments`, `relaxed-switch`, `bail-on-werror`), a
+  `-state-fps=` in any case being the frame rate's (FTEF-14.88); "Unrecognised target parameter (ARG)" for a `-T` naming no target and not
+  `parse`; "Unrecognised warning parameter (ARG)" for a `-W` that is not `all`, `extra`, `none`,
+  `error` or `no-mundane` in any case and, `error-` or `no-` aside, names no warning; "Missing value
+  for ARG arg" for a `-max_` option that ends the line; "Unrecognised parameter (ARG)" for any
+  other argument starting `-` (and, on Windows, `/`), `--HELP` among them, as the help options are
+  compared exactly there; and "Disabling -Ofilenames to satisfy -flno request" for each `-Flno`
+  while `filenames` is on, from `-O1`, `-O2` or `-O3` (the first given of `-O0` to `-O3`, any case,
+  read before the options) or an `-Ofilenames` before it, which turns it off. The values of
+  `-srcfile`, `-src`, `-o` and each `-max_` option are no option. A `-W` option sets how the
+  warnings after it are given, so `-Wno-mundane` before a `-D` ignores its Q207; `-Werror` makes
+  warnings errors only once every option is read (`if (werror) ...` after the loop), so the command
+  line's own stay warnings, before it or after it. So `-Obogus -E -bspmodels` gives the three
+  warnings in that order, and `-O1 -Flno -Fno-lno` gives the `filenames` one once, as the pinned
+  FTEQCC prints them. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`.
+- **FTEF-14.90** A `-DNAME` or `-DNAME=BODY` option defines the macro NAME, the text before the
+  first `=`, with BODY, empty without one (`val = strchr(name, '=')`), through `QCC_PR_DefineName`:
+  it warns "Duplicate definition for Precompiler constant NAME" (Q207, `W0207`) when the macro is
+  defined with another body, `FTEQCC` and `__FTEQCC__`, defined with none, among them, the table
+  searched exactly as the options are read; the same body again says nothing. A name that is empty
+  or 64 bytes or longer is the error "Compiler constant name length is too long or short"
+  (`E0121`), which stops the build; 63 bytes are defined. `#define` removes the macro before it
+  defines it, so it never gives this warning. So `-DA=1 -DA=2 -DA=2 -DFTEQCC=1 -DB -DB` gives Q207
+  for `A` and for `FTEQCC`, once each, as the pinned FTEQCC prints them. Source:
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_DefineName`; `engine/qclib/qccmain.c`,
+  `QCC_PR_CommandLinePrecompilerOptions`.
+- **FTEF-14.91** An `-IDIR` option, or a bare `-I` with the next argument (`if (!*name &&
+  i+1<myargc) name = myargv[++i];`), adds DIR as an include directory through
+  `QCC_PR_AddIncludePath`, whose warnings have no name (`WARN_STRINGTOOLONG`, `W0117`): "Too many
+  include dirs. Ignoring and hoping the stars align." for a ninth directory, an `-I` or a `#pragma
+  includedir`, and each after it, and "Include path too long." for a directory that with its `/`
+  has 2048 bytes or more, as the copy is bounded by the whole table (`sizeof(qccincludedir)`,
+  `char qccincludedir[MAXINCLUDEDIRS][256]`), the directory then not kept; 2046 bytes fit. A
+  `#pragma includedir` cannot name one so long: its text past 1023 bytes runs past FTEQCC's `msg`
+  (FTEF-14.66), and `QCC_COM_Parse` and `char newinc[1024]` hold 1023 bytes of it. Only an `-I`
+  can, and its warnings are the command line's (FTEF-14.89), never a file's. A bare `-I` that ends
+  the line names `.`. A name of 256 to 1023 bytes runs on into the next slots of FTEQCC's table,
+  which this profile does not model: it keeps the name whole, as a later directory FTEQCC adds
+  overwrites the bytes. Source: `engine/qclib/qcc_pr_lex.c`, `QCC_PR_AddIncludePath`;
+  `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`.
+- **FTEF-14.92** An option `/?`, `?`, `-?`, `-help` or `--help`, in any case (`QCC_CheckParm`,
+  `stricmp`), makes FTEQCC print its help, "Compile args:" and the options it lists, and compile
+  nothing, after what its command line says (FTEF-14.89), which the build reports with it; it writes
+  nothing. So `--HELP` is "Unrecognised parameter (--HELP)" and then the help.
+  Source: `engine/qclib/qccmain.c`, `QCC_main`.
 
 ## FTEF-15 Declarations
 

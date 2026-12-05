@@ -160,6 +160,14 @@ pub trait Loader {
         let _ = path;
         None
     }
+
+    /// The names of the files in the directory `dir`, in no order; none when it cannot be
+    /// listed or the loader cannot list it. FTEQCC's `-Facc` lists a directory's QuakeC files
+    /// when the module has no `progs.src` (PRJ-4.16).
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        let _ = dir;
+        Vec::new()
+    }
 }
 
 /// Whether two names are the same when case is ignored, as a case-insensitive file system
@@ -267,6 +275,17 @@ impl Loader for FsLoader {
         let entries = fs::read_dir(dir).ok()?.filter_map(Result::ok);
         stored_entry(name, entries.map(|entry| entry.file_name()))
     }
+
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.file_name())
+            .collect()
+    }
 }
 
 /// Of a directory's `entries`, the one named `name`, or else the least of those whose names
@@ -369,5 +388,13 @@ impl Loader for MemoryLoader {
         }
         // As the file system's loader lists the directory whichever way it matches case.
         self.folded(path)?.last().map(|n| n.to_os_string())
+    }
+
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        self.files
+            .keys()
+            .filter(|path| path.parent() == Some(dir))
+            .filter_map(|path| path.file_name().map(OsStr::to_os_string))
+            .collect()
     }
 }

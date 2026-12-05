@@ -13,6 +13,7 @@ use qc_project::{Loader, ModuleKind};
 use qc_sema::FileDiagnostic;
 use serde::{Deserialize, Serialize};
 
+use crate::build_options::{Around, Compiler};
 use crate::commands::Place;
 use crate::mod_files::ModFileTexts;
 use crate::{Diagnostic, Location, Workbench, WorkbenchError};
@@ -63,6 +64,10 @@ pub struct ModuleBuilt {
     pub built: bool,
     /// Its errors and warnings.
     pub problems: Vec<Reported>,
+    /// What its compiler printed: the help, `-asm`'s listing or what `-copy`, `-pak` and
+    /// `-bspmodels` did (PRJ-2.18).
+    #[serde(default)]
+    pub printed: String,
 }
 
 impl<L: Loader> Workbench<L> {
@@ -152,17 +157,48 @@ impl<L: Loader> Workbench<L> {
 }
 
 /// Compiles `module` and writes what it compiled to.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one build in the compiler's order: its command line, the compile, the listing, the write and what follows it"
+)]
 fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> {
     let ModuleBuild {
         name,
         output,
+        base,
         db,
         input,
         names,
         engine,
+        dialect,
         graph,
         ..
     } = module;
+    let around = Around {
+        options: &input.options,
+        compiler: if dialect == qc_syntax::Dialect::Vanilla {
+            Compiler::Qcc
+        } else {
+            Compiler::Fteqcc
+        },
+        base,
+        line: &input.command_line,
+        defines: &input.defines,
+        include_dirs: &input.include_dirs,
+    };
+    // PRJ-2.18: FTEQCC's command line warns before anything is read; its errors and the help
+    // stop the build.
+    let messages = around.messages();
+    let help = around.help();
+    if help.is_some() || messages.iter().any(|m| m.gravity == Gravity::Error) {
+        return Ok(ModuleBuilt {
+            name: name.to_owned(),
+            output: output.to_path_buf(),
+            built: false,
+            problems: messages,
+            printed: help.unwrap_or_default().to_owned(),
+        });
+    }
     // COMP-2: the graph's errors are the build's, so a module whose `progs.src` names a file
     // that cannot be read is not compiled without it.
     if graph.iter().any(|d| d.diagnostic.is_error()) {
@@ -185,6 +221,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             output: output.to_path_buf(),
             built: false,
             problems,
+            printed: String::new(),
         });
     }
     let compiled = compile_module(db, input, |id| {
@@ -204,7 +241,8 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             message: diagnostic.diagnostic.message.clone(),
         }
     };
-    let (built, problems) = match compiled {
+    let mut printed = String::new();
+    let (built, mut problems) = match compiled {
         Ok(compiled) => {
             let mut problems: Vec<Reported> = compiled.warnings.iter().map(report).collect();
             match engine.unloadable(&compiled.progs) {
@@ -231,9 +269,22 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                     (false, problems)
                 }
                 None => {
-                    let progs = program_bytes(output, &compiled)?;
-                    write_program(output, &progs, &compiled)?;
-                    (true, problems)
+                    // QC-25.7: `-asm` lists before the program is written; a name it cannot
+                    // find ends the run.
+                    let listed = around.listing(&compiled);
+                    printed.push_str(&listed.printed);
+                    if listed.problems.is_empty() {
+                        let progs = program_bytes(output, &compiled)?;
+                        write_program(output, &progs, &compiled)?;
+                        let after = around.after_writing(&compiled);
+                        printed.push_str(&after.printed);
+                        let finished = after.problems.is_empty();
+                        problems.extend(after.problems);
+                        (finished, problems)
+                    } else {
+                        problems.extend(listed.problems);
+                        (false, problems)
+                    }
                 }
             }
         }
@@ -267,11 +318,14 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
             }],
         ),
     };
+    let mut all = messages;
+    all.append(&mut problems);
     Ok(ModuleBuilt {
         name: name.to_owned(),
         output: output.to_path_buf(),
         built,
-        problems,
+        problems: all,
+        printed,
     })
 }
 

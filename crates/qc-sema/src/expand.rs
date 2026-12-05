@@ -65,6 +65,10 @@ pub struct ModuleInput {
     pub file_rules: FileRules,
     /// The module's fixed names (PRJ-5.19); none by default.
     pub fixed: Vec<String>,
+    /// The module's compiler options (PRJ-2.18), which under FTEQCC's dialects are
+    /// [`Self::command_line`] after the dialect's own, and under id's are what `qcc` does after
+    /// compiling; none by default.
+    pub options: Vec<String>,
 }
 
 impl ModuleInput {
@@ -116,16 +120,23 @@ impl ModuleInput {
         // PRJ-4.13: GMQCC has no source form; a source that is QuakeC is the file it compiles,
         // its `#include`s read where they stand, as it compiles a file named on its command line.
         // PRJ-4.14: and the module is read as FTEQCC reads GMQCC's code, with `-std=gmqcc`.
+        let mut args: Vec<String> = Vec::new();
         if module.dialect == qc_project::Dialect::Gmqcc {
             let mut compiled = core::mem::take(&mut input.prelude);
             compiled.append(&mut input.compiled);
             input.compiled = compiled;
-            input.command_line = CommandLine::new(&["-std=gmqcc"]);
+            args.push("-std=gmqcc".to_owned());
         }
         // PRJ-2.17: a PreQCC module is read as FTEQCC reads it with `-std=preqcc`.
         if module.dialect == qc_project::Dialect::Preqcc {
-            input.command_line = CommandLine::new(&["-std=preqcc"]);
+            args.push("-std=preqcc".to_owned());
         }
+        // PRJ-2.18: the module's own options follow the dialect's.
+        if module.dialect != qc_project::Dialect::Vanilla {
+            args.extend(module.options.iter().cloned());
+        }
+        input.command_line = CommandLine::new(&args);
+        input.options.clone_from(&module.options);
         input.file_rules = module.dialect.file_rules();
         input.fixed.clone_from(&module.fixed);
         input

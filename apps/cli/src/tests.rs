@@ -80,6 +80,7 @@ fn each_command_line_is_read() {
     let open = |path: &str, dialect| Open {
         path: PathBuf::from(path),
         dialect,
+        options: Vec::new(),
     };
     assert_eq!(
         parse(&args(&["build"])).unwrap(),
@@ -113,6 +114,26 @@ fn each_command_line_is_read() {
         }
     );
     assert_eq!(parse(&args(&["commands"])).unwrap(), Request::Commands);
+    // spec PRJ-2.18: the arguments after `--` are the compiler's options, `-` and all
+    assert_eq!(
+        parse(&args(&[
+            "build",
+            "mod",
+            "--",
+            "-DX=1",
+            "-Fsubscope",
+            "--help"
+        ]))
+        .unwrap(),
+        Request::Build(Open {
+            options: vec![
+                "-DX=1".to_owned(),
+                "-Fsubscope".to_owned(),
+                "--help".to_owned()
+            ],
+            ..open("mod", None)
+        })
+    );
     assert_eq!(
         parse(&args(&["test", "p", "--filter", "fire", "--game", "/q"])).unwrap(),
         Request::Test {
@@ -243,6 +264,23 @@ fn build_writes_the_program_and_says_where() {
         out.contains(&format!("built progs to {}", output.display())),
         "{out}"
     );
+}
+
+// spec PRJ-2.18: `build` prints what the compiler printed for its options: id's usage for
+// `-help`, with nothing written
+#[test]
+fn build_prints_what_the_options_print() {
+    let dir = project("options", &ProjectSpec::default());
+    let (exit, out, err) = cli(&["build", text(&dir), "--", "-help"]);
+    assert_eq!(exit, Exit::Problems, "{out}{err}");
+    assert!(
+        out.starts_with("qcc looks for progs.src in the current directory.\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("nothing was written for progs\n"), "{out}");
+    let (exit, out, err) = cli(&["build", text(&dir), "--", "-asm", "worldspawn"]);
+    assert_eq!(exit, Exit::Success, "{out}{err}");
+    assert!(out.starts_with("Statements for worldspawn:\n"), "{out}");
 }
 
 #[test]

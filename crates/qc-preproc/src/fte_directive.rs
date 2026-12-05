@@ -1302,7 +1302,7 @@ pub fn pragma_include_dir(token: &[u8], compiling: &[u8]) -> Vec<u8> {
 const FTE_MAX_INCLUDE_DIRS: usize = 8;
 
 /// `sizeof(qccincludedir)`, the size `QCC_PR_AddIncludePath` copies a name into: the whole
-/// table, `char qccincludedir[MAXINCLUDEDIRS][256]` (FTEF-14.68).
+/// table, `char qccincludedir[MAXINCLUDEDIRS][256]` (FTEF-14.91).
 const FTE_INCLUDE_TABLE_BYTES: usize = 2048;
 
 impl FteState {
@@ -1310,7 +1310,7 @@ impl FteState {
     /// one and a `/` after it unless it ends in `/` or `\`, unless it is there already or there
     /// are 8 (FTEF-14.70).
     ///
-    /// Returns FTEQCC's warning, if any (FTEF-14.68): "Too many include dirs. Ignoring and hoping
+    /// Returns FTEQCC's warning, if any (FTEF-14.91): "Too many include dirs. Ignoring and hoping
     /// the stars align." for a ninth, and "Include path too long." for a name that with its `/`
     /// does not fit `sizeof(qccincludedir)`, which is the whole table's 2048 bytes; the name is
     /// then not kept.
@@ -1500,7 +1500,7 @@ impl<L: Loader> Preprocessor<L> {
             frame_rate: self.command_line.frame_rate(),
             ..defaults
         };
-        // FTEF-14.68: FTEQCC prints a `-I` option's warning against no file, "cmdline".
+        // FTEF-14.91: FTEQCC prints a `-I` option's warning against no file, "cmdline".
         for dir in &self.command_line_dirs {
             let _ = self.fte.add_include_dir(dir);
         }
