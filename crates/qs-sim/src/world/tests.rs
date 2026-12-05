@@ -2935,3 +2935,34 @@ fn a_frame_gives_the_developer_counts() {
     run.frames(1, 0.1).unwrap();
     assert_eq!(run.world.server_counts(), &crate::ServerCounts::default());
 }
+
+// spec BSP-19.1: while `external_ents` is set, its default, Quake's server spawns the `.ent`
+// file's text, read as the C string `ED_LoadFromFile` parses, in place of the entity lump; with
+// it cleared, the lump
+#[test]
+fn an_external_entity_file_replaces_the_lump_while_external_ents_is_set() {
+    let source = "void() box = { self.health = 7; };\n";
+    let kept = format!(
+        "{{\n\"classname\" \"worldspawn\"\n}}\n{}",
+        entity("box", "0 0 0", "")
+    );
+    let text = format!("{kept}\0{}", entity("box", "8 0 0", ""));
+    let spawned = |settings: Vec<(String, String)>| {
+        let options = LoadOptions {
+            external_entities: Some(text.clone().into_bytes()),
+            settings,
+            ..LoadOptions::default()
+        };
+        running_with(&ledge(), source, "", Vec::new(), options)
+    };
+    let set = spawned(Vec::new());
+    assert_eq!(set.world.map_text(), kept.as_bytes());
+    assert_eq!(set.world.float(2, "health"), 7.0, "the file's box spawned");
+    assert_eq!(set.num_edicts(), 3, "the text past the NUL is not read");
+    let cleared = spawned(vec![("external_ents".to_owned(), "0".to_owned())]);
+    assert_eq!(
+        cleared.world.map_text(),
+        b"{\n\"classname\" \"worldspawn\"\n}\n"
+    );
+    assert_eq!(cleared.num_edicts(), 2, "the lump's world alone");
+}

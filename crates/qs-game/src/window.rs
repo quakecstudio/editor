@@ -41,7 +41,7 @@ use crate::keys::{
     MouseLook, config_path, configuration, focus, keynum, modifier_keys, mouse_key, mouse_motion,
     runs_binding, wheel_key,
 };
-use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, Startup};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::Drawer;
@@ -791,16 +791,9 @@ impl Viewer {
     /// and the old one stays drawn.
     fn draw_swap(&mut self, swap: PendingSwap) {
         let palette = self.play.palette().clone();
-        let describer = &self.describer;
-        let read = |name: &str| {
-            describer
-                .read(name)
-                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
-        };
-        let mesh = map_mesh(
+        let mesh = self.describer.map_mesh(
             (&self.map, swap.bsp().bsp()),
             self.game.world(),
-            &read,
             (&palette, self.mesh.look),
         );
         let (mesh, instances) = match mesh {

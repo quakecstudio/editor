@@ -183,6 +183,8 @@ pub struct World {
     /// The map's entities waiting to spawn, from [`World::prepare`] until
     /// [`World::spawn_map`] (WORLD-9.7).
     pending_spawn: Option<PendingSpawn>,
+    /// The entity text the map spawned from: the lump's, or the `.ent` file's (BSP-19.1).
+    map_text: Vec<u8>,
     /// QuakeSpasm's `sv_protocol`, which the console's `sv_protocol` sets and the next map
     /// is written in (NET-6.11).
     pub(crate) protocol: ProtocolVersion,
@@ -268,6 +270,11 @@ pub struct LoadOptions {
     /// Whether QuakeWorld's server allows `god`, `give` and `noclip`, `-cheats` (QW-23.4);
     /// a level carrying the last one's host state keeps that one's.
     pub cheats: Cheats,
+    /// The text of the `.ent` file QuakeSpasm's `Mod_LoadEntities` would find for the map,
+    /// `<map>@<crc>.ent` or `<map>.ent` from a game directory of no lower priority than the
+    /// map's (BSP-19.1, BSP-19.2), which Quake's server spawns in place of the entity lump while
+    /// `external_ents` is set; `None` for no such file.
+    pub external_entities: Option<Vec<u8>>,
 }
 
 /// Room past id's limits in a world, for `map.budget` to count a map past them (EDICT-1.10,
@@ -666,6 +673,7 @@ impl World {
             map: map.to_owned(),
             map_entities: map_entities::MapEntities::default(),
             pending_spawn: None,
+            map_text: Vec::new(),
             protocol,
             reconnect: Reconnect::NotDue,
         };
@@ -723,7 +731,23 @@ impl World {
         // NET-6.11: `SV_SpawnServer`'s `sv.protocol = sv_protocol;`.
         let protocol = Protocol::new(world.protocol, Protocol::RMQ.flags());
         world.builtins.messages.set_protocol(protocol);
-        let entities = bsp.entities();
+        // BSP-19.1: QuakeSpasm's `Mod_LoadEntities` takes the `.ent` file's text, read as the
+        // C string `ED_LoadFromFile` parses, while `external_ents` is set; QuakeWorld's server
+        // reads the lump alone.
+        let external = world
+            .builtins
+            .mock
+            .engine_mut()
+            .cvars
+            .value("external_ents")
+            .unwrap_or(0.0);
+        let entities = match (game, options.external_entities.as_deref()) {
+            (Game::Quake, Some(text)) if external != 0.0 => {
+                text.split(|&byte| byte == 0).next().unwrap_or_default()
+            }
+            (Game::Quake | Game::QuakeWorld, _) => bsp.entities(),
+        };
+        world.map_text = entities.to_vec();
         // EDICT-4.1: the world's fields.
         let model = world.make_string(format!("maps/{map}.bsp").into_bytes());
         // QW-4.2: `ent->v.model = PR_SetString(sv.worldmodel->name);`, then `mapname`'s.
@@ -1419,6 +1443,14 @@ impl World {
     #[must_use]
     pub fn map(&self) -> &str {
         &self.map
+    }
+
+    /// The entity text the map spawns from: its entity lump's, or the `.ent` file's that
+    /// [`LoadOptions::external_entities`] gave while `external_ents` is set (BSP-19.1), which
+    /// the client reads the world's keys from too, as QuakeSpasm's client shares the model.
+    #[must_use]
+    pub fn map_text(&self) -> &[u8] {
+        &self.map_text
     }
 
     /// The parms the clients entered this level with, `None` in a new game, which `restart`

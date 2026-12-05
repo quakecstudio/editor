@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use qc_lno::LnoFile;
 use qc_progs::{Progs, ReadOptions};
-use qs_bsp::{Bsp, BspLoader, Lit};
+use qs_bsp::{Bsp, BspLoader, FoundLit, LitChoice, PathId, ent_file_names, mod_load_lighting};
 use qs_bytes::crc::crc_block;
 use qs_client::{
     Client, DemoRecorder, Event, MENU_SAVEGAMES, ModelInfo, Models, QuakeWorld, Random,
@@ -176,12 +176,63 @@ pub(crate) struct Describer {
     read: Reader,
     /// The search-path element each file is found in (REND-12.1).
     rank: Ranker,
+    /// The path id of each search-path element's game directory (BSP-18.4).
+    path_ids: Vec<PathId>,
 }
 
 impl Describer {
     /// The file `name` of the game's search path, `None` when it is not on it.
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         (self.read)(name)
+    }
+
+    /// The path id of the game directory whose search-path element the file `name` is found
+    /// in, `None` when it is not on the search path (BSP-18.4).
+    fn path_id(&self, name: &str) -> Option<PathId> {
+        (self.rank)(name).and_then(|element| self.path_ids.get(element).copied())
+    }
+
+    /// The `.ent` file's text QuakeSpasm's `Mod_LoadEntities` takes for the BSP `bsp_name`
+    /// whose entity lump is `lump`: the first of `<map>@<crc>.ent` and `<map>.ent` found, and
+    /// none when that one is from a game directory of lower priority than the BSP's, for the
+    /// second is then not tried (BSP-19.1, BSP-19.2).
+    fn external_entities(&self, bsp_name: &str, lump: &[u8]) -> Option<Vec<u8>> {
+        let (name, text) = ent_file_names(bsp_name, lump)
+            .into_iter()
+            .find_map(|name| self.read(&name).map(|text| (name, text)))?;
+        let found = self.path_id(&name)?;
+        if self
+            .path_id(bsp_name)
+            .is_none_or(|map| map.admits_companion_from(found))
+        {
+            Some(text)
+        } else {
+            tracing::debug!("ignored {name} from a gamedir with lower priority");
+            None
+        }
+    }
+
+    /// The choice QuakeSpasm's `Mod_LoadLighting` makes of the `.lit` file `lit_name` for the
+    /// BSP `bsp_name` whose lighting lump is `lighting_len` bytes, with the file's `bytes`
+    /// (BSP-18): its messages are logged, the developer's as debug.
+    fn lit_choice<'a>(
+        &self,
+        (bsp_name, lit_name): (&str, &str),
+        lighting_len: usize,
+        bytes: Option<&'a [u8]>,
+    ) -> LitChoice<'a> {
+        let found = bytes
+            .zip(self.path_id(lit_name))
+            .map(|(bytes, path_id)| FoundLit { bytes, path_id });
+        let map = self.path_id(bsp_name).unwrap_or(PathId::FIRST);
+        let choice = mod_load_lighting(BspLoader::default(), map, lighting_len, found);
+        if let Some(line) = choice.message(lit_name) {
+            tracing::warn!("{line}");
+        }
+        if let Some(line) = choice.developer_message(lit_name) {
+            tracing::debug!("{line}");
+        }
+        choice
     }
 
     /// Reads into `play` every model `client` precached, by index, from the search path, and
@@ -215,6 +266,84 @@ impl Describer {
         }
         client.set_collision(collision);
         Ok(())
+    }
+
+    /// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
+    /// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
+    /// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
+    /// its mesh model, for [`Play::set_instances`]. A
+    /// `.lit` beside the map lights it in colour (REND-6, BSP-18), as QuakeSpasm's
+    /// `Mod_LoadLighting` chooses it from the search path: one from a game directory of lower
+    /// priority than the map's, or not usable, is left out. A swap draws its new BSP with it too
+    /// (BRIDGE-4.17).
+    pub(crate) fn map_mesh(
+        &self,
+        (map, bsp): (&str, &Bsp<'_>),
+        world: &World,
+        (palette, look): (&Palette, Look),
+    ) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
+        let name = format!("maps/{map}.bsp");
+        let read = |name: &str| {
+            self.read(name)
+                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
+        };
+        let placements: Vec<Placement> = (0..bsp.models.len())
+            .map(|model| Placement {
+                model,
+                ..Placement::WORLD
+            })
+            .collect();
+        let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
+        for entity in world.entities().into_iter().skip(1) {
+            if is_external_brush_model(&entity.model, &name) {
+                let placement = Placement {
+                    model: 0,
+                    origin: entity.origin,
+                    angles: entity.angles,
+                };
+                let placed = (placement, entity.number.index());
+                match others.iter_mut().find(|(name, _)| *name == entity.model) {
+                    Some((_, list)) => list.push(placed),
+                    None => others.push((entity.model, vec![placed])),
+                }
+            }
+        }
+        let lit_name = format!("maps/{map}.lit");
+        let lit_bytes = self.read(&lit_name);
+        let lit =
+            match self.lit_choice((&name, &lit_name), bsp.lighting.len(), lit_bytes.as_deref()) {
+                LitChoice::Used(lit) => Some(lit),
+                LitChoice::NotRead
+                | LitChoice::Missing
+                | LitChoice::LowerPriority
+                | LitChoice::Ignored(_) => None,
+            };
+        let mut builder = MeshBuilder::new(palette, look);
+        let extras = Extras {
+            lit: lit.as_ref(),
+            ..Extras::default()
+        };
+        builder
+            .add_with(bsp, &extras, &placements)
+            .map_err(|e| Error::Load(e.to_string()))?;
+        let mut next = placements.len();
+        for (name, list) in &others {
+            let bytes = read(name)?;
+            let other = Bsp::read(&bytes, BspLoader::default())
+                .map_err(|e| Error::Load(e.message(name)))?;
+            let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
+            builder
+                .add(&other, &list)
+                .map_err(|e| Error::Load(e.to_string()))?;
+        }
+        let mut instances = Vec::new();
+        for (_, list) in &others {
+            for (_, entity) in list {
+                instances.push((qs_client::EntitySlot::new(*entity), next));
+                next = next.saturating_add(1);
+            }
+        }
+        Ok((builder.finish(), instances))
     }
 }
 
@@ -706,7 +835,19 @@ impl Args {
         } else {
             Vec::new()
         };
+        let mut describer = Describer {
+            read: reader()?,
+            rank: ranker()?,
+            path_ids: vfs.path_ids(),
+        };
+        // BSP-19.1: Quake's server spawns from the `.ent` file QuakeSpasm finds, and
+        // QuakeWorld's from the lump.
+        let external_entities = match self.definition {
+            GameDefinition::Quake => describer.external_entities(&name, bsp.entity_lump),
+            GameDefinition::QuakeWorld => None,
+        };
         let options = LoadOptions {
+            external_entities,
             localization: text.map_or_default(|text| Localization::loc_load_file(&text)),
             builtins,
             carried,
@@ -830,10 +971,6 @@ impl Args {
         };
         // RRE-5.2: a centre print among the spawn messages is kept as `scr_usekfont` says.
         client.set_center_wrap(HostSettings::center_wrap(|name| game.world().setting(name)));
-        let mut describer = Describer {
-            read: reader()?,
-            rank: ranker()?,
-        };
         let mut rand = Rand::new();
         // QW-21.16: the first player's QuakeWorld client connects through id's handshake; a
         // level that kept the last one's clients connects none (QW-22.4).
@@ -920,11 +1057,12 @@ impl Args {
                     .map_err(|e| Error::Load(e.to_string()))?;
             }
         }
-        let mut play = Play::new(palette.clone(), pics, bsp.entities());
+        // BSP-19.1: the client reads the world's keys from the text the server spawned.
+        let mut play = Play::new(palette.clone(), pics, game.world().map_text());
         play.look = look;
         describer.load_models(&mut play, &mut client, &bsp)?;
         play.load_sky(&*reader()?);
-        let (mesh, instances) = map_mesh((&map, &bsp), game.world(), &read, (&palette, look))?;
+        let (mesh, instances) = describer.map_mesh((&map, &bsp), game.world(), (&palette, look))?;
         play.set_instances(instances);
         let placed = at.map(|[x, y, z, yaw]| {
             let mut camera = Camera::new([x, y, z], Degrees::new(yaw));
@@ -933,7 +1071,7 @@ impl Args {
         });
         let camera = placed
             .or_else(|| show.and_then(|surface| facing(&mesh, surface)))
-            .or_else(|| start(bsp.entities()))
+            .or_else(|| start(game.world().map_text()))
             .unwrap_or_else(|| {
                 let [a, b, c] = mesh.mins;
                 let [x, y, z] = mesh.maxs;
@@ -989,75 +1127,6 @@ impl Args {
         let dir = self.game_dir();
         core::array::from_fn(|n| std::fs::read(dir.join(format!("s{n}.sav"))).ok())
     }
-}
-
-/// The mesh of the map `map`'s `bsp`, read through `palette` in `look`: the world, then every
-/// brush submodel `*n` at the origin, so the mesh's model `n` is the submodel `n`; then each of
-/// `world`'s entities showing a BSP of its own, such as a health box, with each such entity and
-/// its mesh model, for [`Play::set_instances`]. A
-/// `.lit` beside the map lights it in colour (REND-6, BSP-18); one that is not usable is
-/// reported and left out, as QuakeSpasm does. BSP-18.4's game-directory priority is not
-/// checked here. A swap draws its new BSP with it too (BRIDGE-4.17).
-pub(crate) fn map_mesh(
-    (map, bsp): (&str, &Bsp<'_>),
-    world: &World,
-    read: &dyn Fn(&str) -> Result<Vec<u8>, Error>,
-    (palette, look): (&Palette, Look),
-) -> Result<(MapMesh, Vec<(qs_client::EntitySlot, usize)>), Error> {
-    let name = format!("maps/{map}.bsp");
-    let placements: Vec<Placement> = (0..bsp.models.len())
-        .map(|model| Placement {
-            model,
-            ..Placement::WORLD
-        })
-        .collect();
-    let mut others: Vec<(String, Vec<(Placement, usize)>)> = Vec::new();
-    for entity in world.entities().into_iter().skip(1) {
-        if is_external_brush_model(&entity.model, &name) {
-            let placement = Placement {
-                model: 0,
-                origin: entity.origin,
-                angles: entity.angles,
-            };
-            let placed = (placement, entity.number.index());
-            match others.iter_mut().find(|(name, _)| *name == entity.model) {
-                Some((_, list)) => list.push(placed),
-                None => others.push((entity.model, vec![placed])),
-            }
-        }
-    }
-    let lit_bytes = read(&format!("maps/{map}.lit")).ok();
-    let lit = lit_bytes.as_deref().and_then(|bytes| {
-        Lit::read(bytes, bsp.lighting.len())
-            .map_err(|error| tracing::warn!(%error, "maps/{map}.lit"))
-            .ok()
-    });
-    let mut builder = MeshBuilder::new(palette, look);
-    let extras = Extras {
-        lit: lit.as_ref(),
-        ..Extras::default()
-    };
-    builder
-        .add_with(bsp, &extras, &placements)
-        .map_err(|e| Error::Load(e.to_string()))?;
-    let mut next = placements.len();
-    for (name, list) in &others {
-        let bytes = read(name)?;
-        let other =
-            Bsp::read(&bytes, BspLoader::default()).map_err(|e| Error::Load(e.message(name)))?;
-        let list: Vec<Placement> = list.iter().map(|(p, _)| *p).collect();
-        builder
-            .add(&other, &list)
-            .map_err(|e| Error::Load(e.to_string()))?;
-    }
-    let mut instances = Vec::new();
-    for (_, list) in &others {
-        for (_, entity) in list {
-            instances.push((qs_client::EntitySlot::new(*entity), next));
-            next = next.saturating_add(1);
-        }
-    }
-    Ok((builder.finish(), instances))
 }
 
 /// The mission packs' CDs in GOG's release, by the game directory that plays each (SND-6.5),

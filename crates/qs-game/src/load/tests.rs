@@ -12,7 +12,11 @@ use qs_sim::localization::RRE_LOC_FILE;
 use qs_vfs::zip::crc32;
 use qs_vfs::{FS_POP_PATH, FS_POP_TABLE, LoadedFile, StdFs, Vfs};
 
-use super::is_external_brush_model;
+use std::rc::Rc;
+
+use qs_bsp::{BSP_LIT_MAGIC, BSP_LIT_VERSION, LitChoice, PathId, ent_file_names};
+
+use super::{Describer, is_external_brush_model};
 use crate::args::{Args, engine_style};
 
 /// A game root removed when the test ends.
@@ -334,4 +338,99 @@ fn a_startup_gamedir_reads_the_first_level_again() {
         assert!(!args(&["--definition", "quakeworld", "-game", dir]).reads_first_level_again(None));
     }
     assert!(!args(&[]).reads_first_level_again(Some("fortress")));
+}
+
+/// A search path of two game directories, the mod's (element 0) over `id1`'s (element 1), with
+/// `files` each a name, its bytes and the element it is found in.
+fn two_directories(files: Vec<(String, Vec<u8>, usize)>) -> Describer {
+    let files = Rc::new(files);
+    let found = Rc::clone(&files);
+    Describer {
+        read: Rc::new(move |name: &str| {
+            files
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .map(|(_, bytes, _)| bytes.clone())
+        }),
+        rank: Box::new(move |name: &str| {
+            found
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .map(|(_, _, element)| *element)
+        }),
+        path_ids: vec![PathId::FIRST.next(), PathId::FIRST],
+    }
+}
+
+const MOD: usize = 0;
+const ID1: usize = 1;
+
+// spec BSP-19.1: the `.ent` file named with the lump's CRC is tried first, then the plain one
+// spec BSP-19.2: the first `.ent` found is ignored from a game directory of lower priority than
+// the BSP's, and the second is then not tried
+#[test]
+fn an_ent_file_is_taken_by_name_and_game_directory() {
+    let lump = b"{\n\"classname\" \"worldspawn\"\n}\n\0";
+    let [crc, plain] = ent_file_names("maps/e1m1.bsp", lump);
+    let bsp = ("maps/e1m1.bsp".to_owned(), Vec::new(), MOD);
+    let ent = |name: &str, text: &[u8], element| (name.to_owned(), text.to_vec(), element);
+    let files = two_directories(vec![
+        bsp.clone(),
+        ent(&crc, b"crc", MOD),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).as_deref(),
+        Some(&b"crc"[..])
+    );
+    let files = two_directories(vec![bsp.clone(), ent(&plain, b"plain", ID1)]);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump), None);
+    let files = two_directories(vec![
+        bsp.clone(),
+        ent(&crc, b"crc", ID1),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump),
+        None,
+        "the plain file is not tried"
+    );
+    let files = two_directories(vec![
+        ("maps/e1m1.bsp".to_owned(), Vec::new(), ID1),
+        ent(&plain, b"plain", MOD),
+    ]);
+    assert_eq!(
+        files.external_entities("maps/e1m1.bsp", lump).as_deref(),
+        Some(&b"plain"[..]),
+        "a mod's file over the base game's map"
+    );
+    let files = two_directories(vec![bsp]);
+    assert_eq!(files.external_entities("maps/e1m1.bsp", lump), None);
+}
+
+// spec BSP-18.4: a `.lit` from a game directory of lower priority than the BSP's is ignored
+#[test]
+fn a_lit_file_from_a_lower_game_directory_is_ignored() {
+    let lighting_len = 2;
+    let mut lit = BSP_LIT_MAGIC.to_vec();
+    lit.extend_from_slice(&BSP_LIT_VERSION.to_le_bytes());
+    lit.extend_from_slice(&[9; 6]);
+    let choice = |bsp, found| {
+        let files = two_directories(vec![
+            ("maps/e1m1.bsp".to_owned(), Vec::new(), bsp),
+            ("maps/e1m1.lit".to_owned(), lit.clone(), found),
+        ]);
+        let bytes = files.read("maps/e1m1.lit");
+        matches!(
+            files.lit_choice(
+                ("maps/e1m1.bsp", "maps/e1m1.lit"),
+                lighting_len,
+                bytes.as_deref()
+            ),
+            LitChoice::Used(_)
+        )
+    };
+    assert!(choice(MOD, MOD));
+    assert!(choice(ID1, MOD));
+    assert!(!choice(MOD, ID1));
 }

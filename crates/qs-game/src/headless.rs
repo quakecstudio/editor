@@ -30,7 +30,7 @@ use crate::contents::contents_at;
 use crate::demos::{DemoHost, Demos};
 use crate::game::{Eye, Game, PendingSwap, Screen};
 use crate::keys::focus;
-use crate::load::{Acted, ClientLink, Describer, Loaded, Rand, map_mesh};
+use crate::load::{Acted, ClientLink, Describer, Loaded, Rand};
 use crate::map_bsp::MapBsp;
 use crate::rsshot::RemoteShot;
 use crate::screenshot::{Drawer, Frame};
@@ -651,17 +651,10 @@ impl Headless {
     /// made from the new build and given to `drawer`'s device, then the swap put in place; a
     /// build that does not draw is refused, and the old one stays drawn.
     fn draw_swap(&mut self, drawer: Option<&Drawer>, swap: PendingSwap) {
-        let describer = &self.describer;
-        let read = |name: &str| {
-            describer
-                .read(name)
-                .ok_or_else(|| Error::Load(format!("{name} is not on the search path")))
-        };
         let palette = self.play.palette().clone();
-        let mesh = map_mesh(
+        let mesh = self.describer.map_mesh(
             (&self.map, swap.bsp().bsp()),
             self.game.world(),
-            &read,
             (&palette, self.mesh.look),
         );
         let (mesh, instances) = match mesh {

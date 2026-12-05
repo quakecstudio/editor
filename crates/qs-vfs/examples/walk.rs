@@ -62,23 +62,6 @@ struct Decoded {
     not_sounds: u64,
 }
 
-/// The path id QuakeSpasm gives each element's game directory, as its
-/// `COM_AddGameDirectory` does: each game directory added doubles it, so a later, higher
-/// priority one has a larger id, and its archives share its directory's id (BSP-18.4).
-fn path_ids(vfs: &Vfs<StdFs>) -> Vec<PathId> {
-    let mut ids = Vec::new();
-    let mut id: Option<PathId> = None;
-    for element in vfs.elements().iter().rev() {
-        if let Element::Directory(_) = element {
-            id = Some(id.map_or(PathId::FIRST, PathId::next));
-        }
-        // An archive is added after its game directory, so one always comes first.
-        ids.push(id.unwrap_or(PathId::FIRST));
-    }
-    ids.reverse();
-    ids
-}
-
 /// Loads a BSP and checks that its entity text reads and writes back unchanged; when a lookup
 /// reaches this BSP, chooses its `.lit` as the default loader does and prints a `warning:`
 /// line for one QuakeSpasm ignores with a message.
@@ -213,7 +196,7 @@ fn main() -> Result<(), String> {
     let mut failed = 0_u64;
     let mut digest = 0xCBF2_9CE4_8422_2325_u64;
     let mut decoded = Decoded::default();
-    let path_ids = path_ids(&vfs);
+    let path_ids = vfs.path_ids();
     for file in vfs.files() {
         match vfs.read(&file) {
             Ok(data) => {
