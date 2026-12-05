@@ -550,6 +550,63 @@ fn a_sky_is_a_solid_and_an_alpha_layer() {
     assert!(mesh.skies[0].is_none());
 }
 
+/// The sky layers of the test map's texture as sky, `width` by `height` of `pixels`, drawn in
+/// QuakeSpasm's look.
+fn quakespasm_sky(width: u32, height: u32, pixels: Vec<u8>) -> Option<[Image; 2]> {
+    let spec = MapSpec {
+        flags: SURF_DRAWSKY,
+        ..MapSpec::default()
+    };
+    let lighting = samples(&[10]);
+    let mut map = bsp(&spec, &lighting);
+    let header = u32::try_from(BSP_MIPTEX_HEADER_SIZE).unwrap();
+    if let Some(Some(texture)) = map.textures.first_mut() {
+        texture.width = width;
+        texture.height = height;
+        texture.offsets = [header, 0, 0, 0];
+        texture.pixels = Box::leak(pixels.into_boxed_slice());
+    }
+    MapMesh::build(&map, &palette(), Look::QuakeSpasm)
+        .unwrap()
+        .skies[0]
+        .clone()
+}
+
+// spec REND-13.25: QuakeSpasm cuts a sky of any size into its right half, solid, and its left
+// half with colours 0 and 255 transparent, each such texel the integer average of its opaque
+// neighbours, wrapping; a left half with neither is opaque; one narrower than 2 has none
+#[test]
+fn quakespasms_sky_fixes_its_transparent_edges() {
+    // Left half 0, 4 over 6, 255; right half colour 2.
+    let [solid, alpha] = quakespasm_sky(4, 2, vec![0, 4, 2, 2, 6, 255, 2, 2]).unwrap();
+    assert_eq!((solid.width, solid.height), (2, 2));
+    assert!(
+        solid
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [2, 4, 6, 255])
+    );
+    // Width 2 wraps each side to the same column, counted twice: (4 * 2 + 6 * 2) / 4 = 5.
+    assert_eq!(
+        alpha.rgba,
+        [
+            [5, 10, 15, 0],
+            [4, 8, 12, 255],
+            [6, 12, 18, 255],
+            [5, 10, 15, 0]
+        ]
+        .concat()
+    );
+    let [_, opaque] = quakespasm_sky(4, 1, vec![4, 6, 2, 2]).unwrap();
+    assert_eq!(opaque.rgba, [[4, 8, 12, 255], [6, 12, 18, 255]].concat());
+    // A texel with no opaque neighbour keeps 255's colour.
+    let [_, clear] = quakespasm_sky(2, 1, vec![0, 2]).unwrap();
+    assert_eq!(clear.rgba, [255, 254, 253, 0]);
+    assert!(quakespasm_sky(1, 4, vec![0; 4]).is_none());
+}
+
 // spec REND-2.8: a Quake 64 sky's alpha layer is its upper half at alpha 128 and its solid layer
 // the lower half, each width by half the height; one narrower than 1 or shorter than 2 has none
 #[test]

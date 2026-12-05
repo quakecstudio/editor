@@ -906,7 +906,6 @@ magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:128
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:256
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
-magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:3
 # moved unchanged: L-105 made sky_layers a method, Palette::sky_layers
 magic-number	crates/qs-render/src/mesh.rs	Palette::sky_layers:4
 magic-number	crates/qs-render/src/pick.rs	MapMesh::pick:3

@@ -1125,6 +1125,19 @@ QuakeSpasm's look by default and GLQuake's as a mode.
   the same way (`Quake/r_alias.c`, `FullbrightTex`).
   A texture with a palette of its own is split as REND-13.22 says, and a player's translated
   skin adds its model skin's glow as REND-13.23 says.
+- **REND-13.25** QuakeSpasm's look loads a sky with `Sky_LoadTexture` in place of REND-2.3's
+  `R_InitSky`: "A sky texture is 256*128", and one of another size warns, `Sky texture %s is
+  %d x %d, expected 256 x 128`, and is still cut unless it is narrower than 2 or shorter than
+  1, when it has no layers. With `halfwidth = mt->width / 2`, each row's texels from
+  `halfwidth` are the solid layer, and its first `halfwidth` the alpha layer, where "`if (p ==
+  0) p = 255;`" and `TexMgr_LoadPalette` makes index 255 transparent ("`255 is
+  transparent`"), so a texel of 255 already is too. `TexMgr_LoadImage8` drops `TEXPREF_ALPHA`
+  from a layer with no 255 ("`detect false alpha cases`"), which is then opaque; otherwise
+  `TexMgr_AlphaEdgeFix` gives each transparent texel the average, `c[0]/n` in integers, of
+  those of its eight neighbours that are not transparent, the neighbours of an edge texel taken
+  from the opposite edge, so a layer 2 wide counts each side neighbour twice; one with none
+  keeps palette 255's colour. Each layer is `halfwidth` by the texture's height
+  (`gl_sky.c`, `gl_texmgr.c`; sezero/quakespasm@`c9c8ee9895961669c4674e8f8ca8c64cc43e38b5`).
 
 ## REND-14 Entity alpha and scale
 

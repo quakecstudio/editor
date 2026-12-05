@@ -32,7 +32,7 @@ use crate::look::Look;
 use crate::styles::LightStyles;
 use crate::surfaces::{Fullbrights, Overbright, Surfaces};
 use crate::vector;
-use crate::{AXES, CHANNEL_MAX, RGBA_BYTES};
+use crate::{AXES, CHANNEL_MAX, RGB, RGBA_BYTES};
 
 /// A face with no texinfo's `vecs`.
 const NO_VECS: [[f32; 4]; 2] = [[0.0; 4]; 2];
@@ -218,7 +218,7 @@ impl Palette {
                 .map(|r| r.iter().take(2 * SKY_LAYER))
         };
         let mut solid = Vec::with_capacity(SKY_LAYER * SKY_LAYER * 4);
-        let mut sums = [0_u32; 3];
+        let mut sums = [0_u32; RGB];
         for i in 0..SKY_LAYER {
             for &p in row(i)?.skip(SKY_LAYER) {
                 let rgba = self.rgba(p);
@@ -248,6 +248,78 @@ impl Palette {
             rgba,
         };
         Some([layer(solid), layer(alpha)])
+    }
+
+    /// The sky `texture`'s two layers in a BSP of `version` drawn in `look`: REND-2.8's for a
+    /// Quake 64 BSP, as `Mod_LoadTextures` loads its sky with `Sky_LoadTextureQ64`; else
+    /// GLQuake's `R_InitSky` cut (REND-2.3) or QuakeSpasm's `Sky_LoadTexture` (REND-13.25).
+    fn sky_of(
+        &self,
+        texture: &qs_bsp::Texture<'_>,
+        version: BspVersion,
+        look: Look,
+    ) -> Option<[Image; 2]> {
+        match (version, look) {
+            (BspVersion::Quake64, _) => self.quake64_sky_layers(texture),
+            (
+                BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Valve,
+                Look::GlQuake,
+            ) => self.sky_layers(texture),
+            (
+                BspVersion::Bsp29 | BspVersion::Bsp2Psb | BspVersion::Bsp2 | BspVersion::Valve,
+                Look::QuakeSpasm,
+            ) => self.quakespasm_sky_layers(texture),
+        }
+    }
+
+    /// REND-13.25: a sky's layers as QuakeSpasm's `Sky_LoadTexture` cuts them, of any size
+    /// at least 2 wide and 1 high: the solid layer the right half, and the alpha layer the left
+    /// half with colour 0 made 255, which `d_8to24table` makes transparent, each transparent
+    /// texel then coloured by `TexMgr_AlphaEdgeFix`; a left half with no 255 is opaque, as
+    /// `TexMgr_LoadImage8` drops `TEXPREF_ALPHA` from it.
+    fn quakespasm_sky_layers(&self, texture: &qs_bsp::Texture<'_>) -> Option<[Image; 2]> {
+        if (texture.width, texture.height) != SKY_SIZE {
+            tracing::warn!(
+                "Sky texture {} is {} x {}, expected 256 x 128",
+                String::from_utf8_lossy(&texture.name),
+                texture.width,
+                texture.height
+            );
+        }
+        if texture.width < 2 || texture.height < 1 {
+            return None;
+        }
+        let pixels = texture.mip(0)?;
+        let width = usize::try_from(texture.width).ok()?;
+        let half = width.checked_div(2)?;
+        let mut solid = Vec::new();
+        let mut front = Vec::new();
+        for row in pixels.chunks_exact(width) {
+            let (left, right) = (row.get(..half)?, row.get(half..half.checked_mul(2)?)?);
+            solid.extend(right.iter().flat_map(|&p| self.rgba(p)));
+            front.extend(left.iter().map(|&p| if p == 0 { TRANSPARENT } else { p }));
+        }
+        let masked = front.contains(&TRANSPARENT);
+        let alpha = front
+            .iter()
+            .flat_map(|&p| {
+                let [r, g, b, a] = self.rgba(p);
+                match (masked, p) {
+                    (true, TRANSPARENT) => [r, g, b, 0],
+                    _ => [r, g, b, a],
+                }
+            })
+            .collect();
+        let layer = |rgba| Image {
+            width: u32::try_from(half).unwrap_or(0),
+            height: texture.height,
+            rgba,
+        };
+        let mut alpha = layer(alpha);
+        if masked {
+            alpha.alpha_edge_fix();
+        }
+        Some([layer(solid), alpha])
     }
 
     /// REND-2.8: a Quake 64 sky's layers as QuakeSpasm's `Sky_LoadTextureQ64` cuts them: the
@@ -299,6 +371,67 @@ pub struct Image {
 }
 
 impl Image {
+    /// QuakeSpasm's `TexMgr_AlphaEdgeFix` (REND-13.25): each transparent texel takes the
+    /// average of its eight neighbours that are not, each sum divided as an integer, the
+    /// neighbours wrapping around the edges; one with none keeps its colour.
+    fn alpha_edge_fix(&mut self) {
+        let (Ok(width), Ok(height)) = (usize::try_from(self.width), usize::try_from(self.height))
+        else {
+            return;
+        };
+        let before = self.rgba.clone();
+        let texel = |x: usize, y: usize| -> Option<[u8; RGBA_BYTES]> {
+            let at = y
+                .checked_mul(width)?
+                .checked_add(x)?
+                .checked_mul(RGBA_BYTES)?;
+            before.get(at..at.checked_add(RGBA_BYTES)?)?.try_into().ok()
+        };
+        let around = |n: usize, side: usize| {
+            [
+                n.checked_sub(1).unwrap_or_else(|| side.saturating_sub(1)),
+                n,
+                n.checked_add(1).filter(|&next| next < side).unwrap_or(0),
+            ]
+        };
+        for y in 0..height {
+            for x in 0..width {
+                if texel(x, y).is_none_or(|[_, _, _, a]| a != 0) {
+                    continue;
+                }
+                let mut sums = [0_u32; RGB];
+                let mut count = 0_u32;
+                for ny in around(y, height) {
+                    for nx in around(x, width) {
+                        if (nx, ny) == (x, y) {
+                            continue;
+                        }
+                        let Some([r, g, b, a]) = texel(nx, ny) else {
+                            continue;
+                        };
+                        if a != 0 {
+                            for (sum, c) in sums.iter_mut().zip([r, g, b]) {
+                                *sum = sum.saturating_add(u32::from(c));
+                            }
+                            count = count.saturating_add(1);
+                        }
+                    }
+                }
+                let Some(at) = y.checked_mul(width).and_then(|r| r.checked_add(x)) else {
+                    continue;
+                };
+                let at = at.saturating_mul(RGBA_BYTES);
+                if let Some(rgb) = self.rgba.get_mut(at..at.saturating_add(RGB)) {
+                    for (c, sum) in rgb.iter_mut().zip(sums) {
+                        if let Some(mean) = sum.checked_div(count) {
+                            *c = u8::try_from(mean).unwrap_or(u8::MAX);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// A square image `side` pixels a side of `rgba`; one transparent texel for a side too wide
     /// for the texture's size, which never comes from the fixed sizes it is made with.
     pub(crate) fn square(side: usize, rgba: Vec<u8>) -> Self {
@@ -809,19 +942,12 @@ impl<'p> MeshBuilder<'p> {
         }
         self.textures.push(notexture_image());
         self.splits.push(None);
+        let look = self.look;
         self.skies
             .extend(bsp.textures.iter().zip(&surfaces).enumerate().map(
                 |(slot, (texture, &surface))| {
                     let texture = texture.as_ref().filter(|_| surface == Surface::Sky)?;
-                    // REND-2.8: `Mod_LoadTextures` loads a Quake 64 sky with
-                    // `Sky_LoadTextureQ64`, every other with `R_InitSky`'s cut (REND-2.3).
-                    match bsp.version {
-                        BspVersion::Quake64 => palette_of(slot).quake64_sky_layers(texture),
-                        BspVersion::Bsp29
-                        | BspVersion::Bsp2Psb
-                        | BspVersion::Bsp2
-                        | BspVersion::Valve => palette_of(slot).sky_layers(texture),
-                    }
+                    palette_of(slot).sky_of(texture, bsp.version, look)
                 },
             ));
         self.skies.push(None);
@@ -1088,7 +1214,7 @@ impl LightData {
                             .saturating_mul(BSP_LIGHTDATA_BYTES)
                             .saturating_add(start);
                         self.rgb
-                            .get(at..at.saturating_add(BSP_LIGHTDATA_BYTES))
+                            .get(at..at.saturating_add(RGB))
                             .and_then(|triple| <[u8; BSP_LIGHTDATA_BYTES]>::try_from(triple).ok())
                             .unwrap_or_default()
                     })
@@ -1637,6 +1763,13 @@ fn valve_fullbright_name(name: &[u8]) -> bool {
 
 /// The side of a sky layer, `R_InitSky`'s 128 by 128.
 const SKY_LAYER: usize = 128;
+
+/// The size `Sky_LoadTexture` expects of a sky, "256*128" (REND-13.25).
+const SKY_SIZE: (u32, u32) = (256, 128);
+
+/// The palette index `TexMgr_LoadPalette` makes transparent: "`255 is transparent`"
+/// (REND-13.25).
+const TRANSPARENT: u8 = 255;
 
 /// The size `Sky_LoadTextureQ64` expects of a Quake 64 sky, "32*64" (REND-2.8).
 const QUAKE64_SKY_SIZE: (u32, u32) = (32, 64);
