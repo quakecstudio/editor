@@ -12,7 +12,8 @@ use qc_progs::Op;
 
 use super::{ModuleSpec, fte_index_of, index_of, resolve};
 use crate::tree::{
-    BinaryOp, Builder, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Step, Stmt, Tree, Typed,
+    BinaryOp, Builder, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Step, Stmt,
+    Tree, Typed,
 };
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
@@ -77,8 +78,8 @@ fn an_fteqcc_body_is_its_statements_and_their_expressions() {
         [
             Kind::Stmt(Stmt::Local),
             Kind::Stmt(Stmt::Expr),
-            Kind::Stmt(Stmt::If),
-            Kind::Stmt(Stmt::While),
+            Kind::Stmt(Stmt::If(Outcome::Holds)),
+            Kind::Stmt(Stmt::While(Outcome::Holds)),
             Kind::Stmt(Stmt::Return),
         ]
     );

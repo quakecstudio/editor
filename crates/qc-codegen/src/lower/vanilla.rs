@@ -137,7 +137,7 @@ impl<'t> Vanilla<'t> {
                 };
                 self.push(Op::Return, [value, None, None]);
             }
-            Stmt::If => {
+            Stmt::If(_) => {
                 let condition = self.child(node, 0)?;
                 let tested = self.expr(condition)?;
                 let test = self.push(Op::IfnotI, [Some(tested), None, None]);
@@ -154,7 +154,7 @@ impl<'t> Vanilla<'t> {
                     Err(_) => self.target(test, Slot::B),
                 }
             }
-            Stmt::While => {
+            Stmt::While(_) => {
                 let top = self.next();
                 let condition = self.child(node, 0)?;
                 let tested = self.expr(condition)?;
@@ -165,7 +165,7 @@ impl<'t> Vanilla<'t> {
                 self.push(Op::Goto, [Some(Name::Jump(top)), None, None]);
                 self.target(test, Slot::B);
             }
-            Stmt::Do => {
+            Stmt::Do(_) => {
                 let top = self.next();
                 let (body, condition) = match node.children.as_slice() {
                     [body, condition] => (Some(*body), *condition),

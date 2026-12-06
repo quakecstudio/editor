@@ -14,7 +14,9 @@ use qc_progs::Op;
 use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
-use qc_sema::tree::{BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Stmt, Tree};
+use qc_sema::tree::{
+    BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Stmt, Tree,
+};
 use qc_sema::ty::Passing;
 use qc_sema::{DefId, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
 use qc_syntax::c_scalar::CScalar;
@@ -99,6 +101,7 @@ impl Function<'_> {
             body: Body::default(),
             live: None,
             copies: Vec::new(),
+            loops: Vec::new(),
         };
         match lowering.body() {
             Ok(()) => Ok(Ok(lowering.body)),
@@ -144,6 +147,24 @@ struct Fteqcc<'t, 'f> {
     live: Option<u32>,
     /// Each copy of a call's value out of `RETURN`, in order.
     copies: Vec<Name>,
+    /// The loops the statement is in, the innermost last.
+    loops: Vec<Loop>,
+}
+
+/// A loop's `break`s and `continue`s, each a `GOTO` whose target is set at its end.
+#[derive(Default)]
+struct Loop {
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+}
+
+/// Which outcome of its condition a conditional jump is taken on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    /// `IFNOT`'s: when the condition fails.
+    WhenFails,
+    /// `IF`'s: when it holds.
+    WhenHolds,
 }
 
 impl<'t> Fteqcc<'t, '_> {
@@ -288,7 +309,19 @@ impl<'t> Fteqcc<'t, '_> {
                     ..BodyStatement::bare(Op::Return)
                 });
             }
-            Stmt::If => self.if_stmt(node)?,
+            Stmt::If(outcome) => self.if_stmt(node, outcome)?,
+            Stmt::While(outcome) => self.while_stmt(node, outcome)?,
+            Stmt::Do(outcome) => self.do_stmt(node, outcome)?,
+            // FTEF-34.3: `break` and `continue` are `GOTO`s out of the loop and to its test.
+            Stmt::Break | Stmt::Continue => {
+                let at = self.jump(Op::Goto, None);
+                let inner = self.loops.last_mut().ok_or(Gap::Stmt(stmt))?;
+                if stmt == Stmt::Break {
+                    inner.breaks.push(at);
+                } else {
+                    inner.continues.push(at);
+                }
+            }
             Stmt::Local => {
                 for &id in &node.children {
                     let child = self.node(id)?;
@@ -297,13 +330,9 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Stmt::Return
             | Stmt::Case
-            | Stmt::While
-            | Stmt::Do
             | Stmt::Loop
             | Stmt::For
             | Stmt::Switch
-            | Stmt::Break
-            | Stmt::Continue
             | Stmt::Label
             | Stmt::Goto
             | Stmt::Exit
@@ -367,26 +396,105 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-34.2: `if (c) a; else b;`, the jump the check chose past `a` when `c` does not
-    /// hold, and a `GOTO` past `b` after `a`. A condition read through other statements, as a
-    /// `NOT` the jump drops or a constant, is not covered yet.
-    fn if_stmt(&mut self, node: &Node) -> Lowered<()> {
-        let gap = Gap::Stmt(Stmt::If);
+    /// hold (holds, for `if not`), and a `GOTO` past `b` after `a`. A constant condition is not
+    /// covered yet.
+    fn if_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::If(outcome));
         let op = node.typed.opcode.ok_or(gap)?;
         let (condition, then, otherwise) = match node.children.as_slice() {
             [condition, then] => (*condition, *then, None),
             [condition, then, otherwise] => (*condition, *then, Some(*otherwise)),
             _ => return Err(gap.into()),
         };
-        let mut tested = self.value(self.node(condition)?)?;
-        // FTE-18.13: a call's value still live is copied before the jump.
+        let taken = match outcome {
+            Outcome::Holds => Taken::WhenFails,
+            Outcome::Fails => Taken::WhenHolds,
+        };
+        let test = self.test(self.node(condition)?, op, taken)?;
+        self.statement(self.node(then)?)?;
+        let Some(otherwise) = otherwise else {
+            self.land(test);
+            return Ok(());
+        };
+        let skip = self.jump(Op::Goto, None);
+        self.land(test);
+        self.statement(self.node(otherwise)?)?;
+        self.land(skip);
+        Ok(())
+    }
+
+    /// FTEF-34.3: `while (c) s`: the jump the check chose past the loop when `c` does not hold
+    /// (holds, for `until`), `s`, and a `GOTO` back to the test. A `break` leaves the loop and a
+    /// `continue` goes to the test. A constant condition is not covered yet.
+    fn while_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::While(outcome));
+        let op = node.typed.opcode.ok_or(gap)?;
+        let [condition, body] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let taken = match outcome {
+            Outcome::Holds => Taken::WhenFails,
+            Outcome::Fails => Taken::WhenHolds,
+        };
+        let top = self.next();
+        let test = self.test(self.node(*condition)?, op, taken)?;
+        self.loops.push(Loop::default());
+        self.statement(self.node(*body)?)?;
+        let back = self.jump(Op::Goto, None);
+        self.target(back, top);
+        self.land(test);
+        self.close_loop(top)
+    }
+
+    /// FTEF-34.3: `do s while (c);`: `s`, then the jump the check chose back to `s` when `c`
+    /// holds (fails, for `until`). A `break` leaves the loop and a `continue` goes to the test.
+    /// A constant condition is not covered yet.
+    fn do_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Do(outcome));
+        let op = node.typed.opcode.ok_or(gap)?;
+        let [body, condition] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let taken = match outcome {
+            Outcome::Holds => Taken::WhenHolds,
+            Outcome::Fails => Taken::WhenFails,
+        };
+        let top = self.next();
+        self.loops.push(Loop::default());
+        self.statement(self.node(*body)?)?;
+        let at = self.next();
+        let test = self.test(self.node(*condition)?, op, taken)?;
+        self.target(test, top);
+        self.close_loop(at)
+    }
+
+    /// Ends the innermost loop: its `break`s go to the next statement, its `continue`s to
+    /// `continued`.
+    fn close_loop(&mut self, continued: u32) -> Lowered<()> {
+        let ended = self.loops.pop().ok_or(Internal::Unlowered)?;
+        let end = self.next();
+        for at in ended.breaks {
+            self.target(at, end);
+        }
+        for at in ended.continues {
+            self.target(at, continued);
+        }
+        Ok(())
+    }
+
+    /// FTEF-34.16: the jump `op` the check chose of `condition`, for a statement whose jump is
+    /// `taken` on that outcome; its index, its target to be set. A call's value still live is
+    /// copied before the jump (FTE-18.13). An `IF` the check chose for an `IFNOT` dropped the
+    /// `NOT` that made the condition, and tests its operand; what the `NOT` named is still made.
+    fn test(&mut self, condition: &Node, op: Op, taken: Taken) -> Lowered<usize> {
+        let mut tested = self.value(condition)?;
         if self.live.is_some() {
             let mark = self.copies.len();
             self.clobber();
             tested = self.renamed(tested, mark);
         }
-        // FTEF-34.16: an `IF` the check chose for an `IFNOT` dropped the `NOT` that made the
-        // condition, and tests its operand; what the `NOT` named is still made.
-        if matches!(op, Op::IfI | Op::IfF | Op::IfS)
+        if taken == Taken::WhenFails
+            && matches!(op, Op::IfI | Op::IfF | Op::IfS)
             && let Some(not) = self.made_last(tested)
             && matches!(
                 not.op,
@@ -404,21 +512,12 @@ impl<'t> Fteqcc<'t, '_> {
             // FTE-18.13: a call's value the `NOT` read is live again, and the jump copies it.
             if tested == Name::Return {
                 self.live = Some(if not.op == Op::NotV { VECTOR_WORDS } else { 1 });
+                let mark = self.copies.len();
                 self.clobber();
-                tested = self.renamed(tested, self.copies.len().saturating_sub(1));
+                tested = self.renamed(tested, mark);
             }
         }
-        let test = self.jump(op, Some(tested));
-        self.statement(self.node(then)?)?;
-        let Some(otherwise) = otherwise else {
-            self.land(test);
-            return Ok(());
-        };
-        let skip = self.jump(Op::Goto, None);
-        self.land(test);
-        self.statement(self.node(otherwise)?)?;
-        self.land(skip);
-        Ok(())
+        Ok(self.jump(op, Some(tested)))
     }
 
     /// Emits the jump `op`, of `tested` if it is conditional, its target to be set by
@@ -434,12 +533,17 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// Sets the target of the jump at `at` to the next statement.
     fn land(&mut self, at: usize) {
-        let next = Some(Name::Jump(self.next()));
+        let next = self.next();
+        self.target(at, next);
+    }
+
+    /// Sets the target of the jump at `at` to the statement `to`.
+    fn target(&mut self, at: usize, to: u32) {
         if let Some(jump) = self.body.statements.get_mut(at) {
             if jump.op == Op::Goto {
-                jump.a = next;
+                jump.a = Some(Name::Jump(to));
             } else {
-                jump.b = next;
+                jump.b = Some(Name::Jump(to));
             }
         }
     }

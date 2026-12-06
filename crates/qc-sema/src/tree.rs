@@ -38,12 +38,12 @@ pub enum Stmt {
     Expr,
     /// `return e;`.
     Return,
-    /// `if (c) s else s`.
-    If,
-    /// `while (c) s` and `until (c) s`.
-    While,
-    /// `do s while (c);`.
-    Do,
+    /// `if (c) s else s`, and `if not (c)` and `if !(c)`, which act when `c` fails.
+    If(Outcome),
+    /// `while (c) s`, and `until (c) s`, which loops while `c` fails.
+    While(Outcome),
+    /// `do s while (c);`, and `do s until (c);`, which loops while `c` fails.
+    Do(Outcome),
     /// `loop s` (FTEF-35.8).
     Loop,
     /// `for (i; c; s) s` (FTE-2).
@@ -79,15 +79,20 @@ pub enum Stmt {
 impl Stmt {
     /// The kind of `stmt`.
     #[must_use]
-    pub const fn of(stmt: &ast::Stmt) -> Self {
+    pub fn of(stmt: &ast::Stmt) -> Self {
         match stmt {
             ast::Stmt::Block(_) => Self::Block,
             ast::Stmt::Case(_) => Self::Case,
             ast::Stmt::Expr(_) => Self::Expr,
             ast::Stmt::Return(_) => Self::Return,
-            ast::Stmt::If(_) => Self::If,
-            ast::Stmt::While(_) => Self::While,
-            ast::Stmt::Do(_) => Self::Do,
+            ast::Stmt::If(s) => Self::If(match s.negation() {
+                Some(_) => Outcome::Fails,
+                None => Outcome::Holds,
+            }),
+            ast::Stmt::While(s) if s.until() => Self::While(Outcome::Fails),
+            ast::Stmt::While(_) => Self::While(Outcome::Holds),
+            ast::Stmt::Do(s) if s.until() => Self::Do(Outcome::Fails),
+            ast::Stmt::Do(_) => Self::Do(Outcome::Holds),
             ast::Stmt::Loop(_) => Self::Loop,
             ast::Stmt::For(_) => Self::For,
             ast::Stmt::Switch(_) => Self::Switch,
@@ -105,6 +110,15 @@ impl Stmt {
             ast::Stmt::Asm(_) => Self::Asm,
         }
     }
+}
+
+/// The outcome of its condition a conditional statement acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// When the condition holds: `if`, `while`, `do ... while`.
+    Holds,
+    /// When it fails: `if not`, `if !`, `until`, `do ... until`.
+    Fails,
 }
 
 /// Which way a postfix operator steps its operand (FTE-5).

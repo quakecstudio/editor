@@ -660,6 +660,33 @@ impl Checker<'_> {
         })
     }
 
+    /// Records on the statement at `span` the jump [`Checker::branch`] chose for `jump`, when it
+    /// reads `read`, the condition, whose statements end at `tested_at`, with no statement after
+    /// them but a call's value copied out of the return global (FTE-18.13); or, for an
+    /// `IFNOT`, the operand of the condition's own `NOT`, which it dropped (FTEF-34.16).
+    fn record_jump(
+        &mut self,
+        span: Span,
+        jump: Jump,
+        (read, tested_at): (Option<ir::Name>, usize),
+    ) {
+        let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
+        let copied = self.generated.len().checked_sub(1) == Some(tested_at)
+            && self.generated.last().is_some_and(|last| {
+                matches!(last.op, Op::StoreF | Op::StoreV)
+                    && last.a == Some(ir::Name::Return)
+                    && last.b == copy
+            })
+            && self.branch_condition == copy;
+        let plain = (self.generated.len() == tested_at && self.branch_condition == read) || copied;
+        let dropped = jump == Jump::IfNot && self.generated.len().checked_add(1) == Some(tested_at);
+        if let Some(op) = self.branch_op
+            && (plain || dropped)
+        {
+            self.opcodes.insert((span.start, span.end), op);
+        }
+    }
+
     /// FTEF-34.2: `if (e)`, `if not (e)` and `if !(e)`, whose constant condition generates no
     /// test and drops the branch never taken.
     fn if_stmt(&mut self, s: &ast::IfStmt, line: u32) -> Result<(), Fatal> {
@@ -701,26 +728,8 @@ impl Checker<'_> {
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
-                // The jump the statement's node records, when it reads the condition itself
-                // with no statement before it, or the operand of the condition's own `NOT`,
-                // which it dropped (FTEF-34.16).
-                // A call's value the jump copied out of the return global first (FTE-18.13).
-                let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
-                let copied = self.generated.len().checked_sub(1) == Some(tested_at)
-                    && self.generated.last().is_some_and(|last| {
-                        matches!(last.op, Op::StoreF | Op::StoreV)
-                            && last.a == Some(ir::Name::Return)
-                            && last.b == copy
-                    })
-                    && self.branch_condition == copy;
-                let plain =
-                    (self.generated.len() == tested_at && self.branch_condition == read) || copied;
-                let dropped = self.generated.len().checked_add(1) == Some(tested_at);
-                if let Some(op) = self.branch_op
-                    && negation != Some(Negation::Bang)
-                    && (plain || (dropped && negation.is_none()))
-                {
-                    self.opcodes.insert((span.start, span.end), op);
+                if negation != Some(Negation::Bang) {
+                    self.record_jump(span, jump, (read, tested_at));
                 }
                 (Some(self.branch_jump(None, line)), false, false)
             }
@@ -774,6 +783,7 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         let constant = match self.etype_of(&value.ty) {
             Some(Etype::Float) => self.constant_zero(&value),
             _ => None,
@@ -783,6 +793,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
+                self.record_jump(s.syntax().span(), jump, (read, tested_at));
                 Some(self.branch_jump(None, line))
             }
         };
@@ -809,6 +820,7 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         match value.known() {
             Some(constant) => {
                 if (constant.i() == 0) == until {
@@ -818,6 +830,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::IfNot } else { Jump::If };
                 self.branch(&value, jump, condition_span)?;
+                self.record_jump(s.syntax().span(), jump, (read, tested_at));
                 self.branch_jump(Some(top), line);
             }
         }
