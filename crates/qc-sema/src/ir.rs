@@ -208,7 +208,7 @@ impl Name {
     /// Whether it names something the compiler makes the first time it is named: a
     /// definition, an immediate, an array function, an extra parameter slot, the `ret*` local.
     #[must_use]
-    pub(crate) const fn is_made_once(&self) -> bool {
+    pub const fn is_made_once(&self) -> bool {
         match self {
             Self::Def(..)
             | Self::Immediate(_)
@@ -356,6 +356,19 @@ impl BodyStatement {
             }
             _ => [a, b, c],
         }
+    }
+
+    /// What this statement, at `at`, makes: each of its operands' names made once and the
+    /// temporary it took, in order; what a statement dropped once generated still makes.
+    #[must_use]
+    pub fn effects(&self, at: StatementIndex) -> Vec<Effect> {
+        let make = |name: Option<Name>| name.filter(Name::is_made_once).map(Effect::Make);
+        let mut effects = Vec::new();
+        effects.extend(make(self.a));
+        effects.extend(make(self.b));
+        effects.extend(self.temp_words(at).map(Effect::Temp));
+        effects.extend(make(self.c));
+        effects
     }
 
     /// The words of the temporary this statement, at `at`, takes as it is generated, used or

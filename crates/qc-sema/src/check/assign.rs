@@ -27,7 +27,7 @@ use crate::check::pointer::SmallStore;
 use crate::check::reference::word_type;
 use crate::check::truth::{Test, is_truth};
 use crate::check::{Constness, Fold, RefStore, Reference, Sym, Value, ValueUse};
-use crate::ir;
+use crate::{ir, tree};
 
 use crate::lower::Qualifier;
 use crate::ty::{SimpleType, Type};
@@ -2164,9 +2164,25 @@ impl Checker<'_> {
                 self.locals.push((at, field.def));
             }
             self.effects.push((at, ir::Effect::Fields(span)));
+            // The fields are a node of the tree as a declarator is, of no definition.
+            let kind = tree::Kind::Local(tree::Init::Other);
+            self.tree.leaf(kind, span, tree::Typed::default());
         }
         for declarator in local.declarators() {
+            // The declarator is a node of the tree, its initialiser's its child.
+            let open = self.tree.open();
             let checked = self.local_declarator(&declarator);
+            let def = declarator
+                .name()
+                .and_then(|name| self.env.reference(name.span().start));
+            let typed = tree::Typed {
+                def,
+                ..tree::Typed::default()
+            };
+            let init = checked.as_ref().map_or(tree::Init::Other, |&init| init);
+            let kind = tree::Kind::Local(init);
+            self.tree
+                .close(open, kind, declarator.syntax().span(), typed);
             let stray = self.stray.take();
             checked?;
             // FTEF-18.38: the definition ends at the `[`, which starts a statement of its own.
@@ -2246,8 +2262,9 @@ impl Checker<'_> {
         true
     }
 
-    /// [`Checker::local`] of one declarator: its size, then its value cast to its type.
-    fn local_declarator(&mut self, declarator: &ast::Declarator) -> Result<(), Fatal> {
+    /// [`Checker::local`] of one declarator: its size, then its value cast to its type; how it
+    /// was initialised.
+    fn local_declarator(&mut self, declarator: &ast::Declarator) -> Result<tree::Init, Fatal> {
         // The local is declared before its value is read, where the next statement goes.
         if let Some(def) = declarator
             .name()
@@ -2261,7 +2278,9 @@ impl Checker<'_> {
         self.local_size(declarator)?;
         match declarator.initializer() {
             Some(ast::Initializer::Aggregate(aggregate)) => {
-                return self.vector_aggregate(declarator, &aggregate);
+                return self
+                    .vector_aggregate(declarator, &aggregate)
+                    .map(|()| tree::Init::Other);
             }
             // FTEF-18.2: a nested function is compiled after this one, its number stored to its
             // local each time the function runs, or a `static` local's value.
@@ -2275,17 +2294,21 @@ impl Checker<'_> {
             Some(ast::Initializer::Value(_)) | None => {}
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
-            return Ok(());
+            return Ok(if declarator.initializer().is_some() {
+                tree::Init::Other
+            } else {
+                tree::Init::Absent
+            });
         };
         let value = self.value(Some(init.clone()))?;
         let Some(ty) = declarator
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            return Ok(());
+            return Ok(tree::Init::Other);
         };
         if value.ty == Type::Unknown {
-            return Ok(());
+            return Ok(tree::Init::Other);
         }
         // FTE-14.9: a struct's or a union's initialiser of its own type is copied by
         // `QCC_PR_GenerateInitializerType`'s statements ([`Checker::initialiser_steps`]); any
@@ -2310,7 +2333,7 @@ impl Checker<'_> {
                     self.live_return = None;
                 }
                 self.last_temp = None;
-                return Ok(());
+                return Ok(tree::Init::Other);
             }
             self.followed = false;
         }
@@ -2337,9 +2360,14 @@ impl Checker<'_> {
             .name()
             .is_some_and(|name| self.env.local_static(name.span().start));
         if !is_static && self.constant_local_value(declarator, &value, &init) {
-            return Ok(());
+            return Ok(tree::Init::Value);
         }
+        let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
+            // Stored as the function runs, of the local's own type when no cast converted it.
+            if value.ty == ty {
+                init_kind = tree::Init::Stored;
+            }
             if value.returned {
                 self.live_return = None;
             }
@@ -2372,6 +2400,7 @@ impl Checker<'_> {
         ) {
             (None, _) => {
                 if let Some(local) = self.narrow_local(&ty, 0) {
+                    init_kind = tree::Init::Other;
                     self.bit_copy(&value, &local, span)?;
                 }
             }
@@ -2389,7 +2418,7 @@ impl Checker<'_> {
             }
             (Some(_), _) => {}
         }
-        Ok(())
+        Ok(init_kind)
     }
 }
 

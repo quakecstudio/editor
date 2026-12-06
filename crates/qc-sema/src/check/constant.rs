@@ -187,7 +187,8 @@ impl Constant {
     }
 
     /// `QCC_SRef_IsNull`: an integer, unsigned or float constant whose word is 0.
-    pub(crate) const fn null(self) -> bool {
+    #[must_use]
+    pub const fn null(self) -> bool {
         matches!(
             self.ty,
             ConstType::Integer | ConstType::Uint | ConstType::Float

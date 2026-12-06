@@ -230,6 +230,9 @@ pub enum Init {
     Absent,
     /// `local float x = 1;`: a value the code generator writes as the local's initial words.
     Value,
+    /// `local float x = y;` under FTEQCC: a value stored to the local as the function runs, of
+    /// the local's own type, which is no array.
+    Stored,
     /// Any other initialiser: an aggregate's braces or a function's body.
     Other,
 }

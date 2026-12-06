@@ -137,6 +137,10 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-26.2: an operand a constant leaves unchanged is the operator's value.
 // spec FTEF-29.13: a store folds into the statement that made its value; a field's is through
 // its address.
+// spec FTEF-34.16: an `IFNOT` of a `NOT`'s temporary drops the `NOT` and is an `IF` of its
+// operand.
+// spec FTE-18.13: a call's value still live is copied out of `RETURN` before a later call.
+// spec FTEF-21.28: a null is returned as the float 0.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let mut db = Db::new();
@@ -146,6 +150,9 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
         PathBuf::from("t.qc"),
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
           void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); };\n\
+          float(float x) r = #2;\n\
+          float() values = { local float a = r(1) + r(2); if (!r(a)) return 0; f(e.fl, '1 1 1'); \
+          return a + 1; };\n\
           void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
           void() other = { g++; };\n"
             .to_vec(),
@@ -156,7 +163,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     };
     let analysis = db.analyze_module(&input);
     let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!((report.lowered, report.unfollowed), (4, 0));
+    assert_eq!((report.lowered, report.unfollowed), (5, 0), "{report:?}");
     assert_eq!(report.gaps.values().sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }

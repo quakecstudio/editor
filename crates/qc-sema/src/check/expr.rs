@@ -680,7 +680,6 @@ impl<'e> Checker<'e> {
         if let Choice::Mismatch(_) = choice {
             self.mismatch(spelling, lhs, rhs, span);
         }
-        self.opcodes.insert((span.start, span.end), choice.op());
         let [a, b, _] = opcode.types;
         let mut folded = [None, None];
         for (slot, (value, operand, row)) in
@@ -748,10 +747,13 @@ impl<'e> Checker<'e> {
         let [folded_lhs, folded_rhs] = folded;
         let mut lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
         let mut rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
-        let jump = self
-            .logic_jump
-            .take()
-            .and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
+        let logic = self.logic_jump.take();
+        // The opcode chosen, which the operator's node records, when no `logicops` jump tests
+        // its left operand first.
+        if logic.is_none() {
+            self.opcodes.insert((span.start, span.end), choice.op());
+        }
+        let jump = logic.and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
         let before = self.generated.len();
         let value = self.emit(choice.op(), &lhs, &rhs, span)?;

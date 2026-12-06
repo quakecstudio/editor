@@ -198,7 +198,7 @@ impl Checker<'_> {
                 .iter()
                 .position(|&(n, _)| n >= place)
                 .unwrap_or(self.effects.len());
-            let effects = Self::statement_effects(&removed, place);
+            let effects = removed.effects(ir::StatementIndex::new(place));
             self.effects.splice(
                 first..first,
                 effects.into_iter().map(|effect| (place, effect)),
@@ -213,25 +213,8 @@ impl Checker<'_> {
         let statements = self.generated.get(from..).unwrap_or_default();
         (u32::try_from(from).unwrap_or(u32::MAX)..)
             .zip(statements)
-            .flat_map(|(index, statement)| Self::statement_effects(statement, index))
+            .flat_map(|(index, statement)| statement.effects(ir::StatementIndex::new(index)))
             .collect()
-    }
-
-    /// What the generated `statement`, at `index`, makes: each of its operands' names made
-    /// once and the temporary it took, in order.
-    fn statement_effects(statement: &ir::BodyStatement, index: u32) -> Vec<ir::Effect> {
-        let make =
-            |name: Option<ir::Name>| name.filter(ir::Name::is_made_once).map(ir::Effect::Make);
-        let mut effects = Vec::new();
-        effects.extend(make(statement.a));
-        effects.extend(make(statement.b));
-        effects.extend(
-            statement
-                .temp_words(ir::StatementIndex::new(index))
-                .map(ir::Effect::Temp),
-        );
-        effects.extend(make(statement.c));
-        effects
     }
 
     /// `QCC_UngenerateStatements` back to `mark`: drops what the layout and the body generated
@@ -267,7 +250,7 @@ impl Checker<'_> {
             while let Some((_, effect)) = between.next_if(|&(at, _)| at <= index) {
                 dropped.push(effect.dropped());
             }
-            dropped.extend(Self::statement_effects(statement, index));
+            dropped.extend(statement.effects(ir::StatementIndex::new(index)));
         }
         dropped.extend(between.map(|(_, effect)| effect.dropped()));
         self.generated.truncate(from);
@@ -587,6 +570,8 @@ impl Checker<'_> {
             })
         });
         let returned = self.returned_as(value, &ret, (void, &name, &ret_name), &expr)?;
+        // The statement's node records that it returns its value.
+        self.opcodes.insert((span.start, span.end), Op::Return);
         self.return_outs(span);
         self.jump(Step::Return, Op::Return, None, line);
         self.name_last(Op::Return, null.or_else(|| self.name_of(&returned)), None);
@@ -717,10 +702,13 @@ impl Checker<'_> {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
                 // The jump the statement's node records, when it reads the condition itself
-                // with no statement before it.
+                // with no statement before it, or the operand of the condition's own `NOT`,
+                // which it dropped (FTEF-34.16).
+                let plain = self.generated.len() == tested_at && self.branch_condition == read;
+                let dropped = self.generated.len().checked_add(1) == Some(tested_at);
                 if let Some(op) = self.branch_op
-                    && self.generated.len() == tested_at
-                    && self.branch_condition == read
+                    && negation != Some(Negation::Bang)
+                    && (plain || (dropped && negation.is_none()))
                 {
                     self.opcodes.insert((span.start, span.end), op);
                 }
