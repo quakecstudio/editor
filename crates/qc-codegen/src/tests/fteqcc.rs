@@ -9037,6 +9037,34 @@ fn a_later_dimension_written_as_an_expression_is_folded() {
     }
 }
 
+// spec FTEF-6.43: a member array named bare through a pointer, or its address, is the pointer
+// plus the words to the member by `OP_ADD_PIW`, the element's words included
+#[test]
+fn a_member_array_through_a_pointer_is_the_pointer_plus_its_words() {
+    let source = |e: &str| {
+        format!(
+            "#pragma target fte\nstruct S {{ float b; float a[4]; }};\nS *sp;\nfloat *q;\n\
+             float i;\nvoid() main = {{ q = {e}; }};\n"
+        )
+    };
+    // Read from the pinned FTEQCC's progs of the same sources.
+    for (e, words) in [("sp->a", 1), ("&sp->a", 1), ("sp[1].a", 6), ("&sp[1].a", 6)] {
+        let p = fte_progs(&source(e));
+        assert_eq!(names_in(&p, "main"), ["ADD_PIW"], "{e}");
+        let main = body(&p, "main");
+        assert_eq!((main[0].a, main[0].c), (global(&p, "sp"), global(&p, "q")));
+        assert_eq!(super::words(&p, main[0].b, 1), [words], "{e}");
+    }
+    let p = fte_progs(&source("sp[i].a"));
+    assert_eq!(
+        names_in(&p, "main"),
+        ["MUL_F", "CONV_FI", "ADD_I", "ADD_PIW"]
+    );
+    let main = body(&p, "main");
+    assert_eq!(super::words(&p, main[2].b, 1), [1]);
+    assert_eq!((main[3].b, main[3].c), (main[2].c, global(&p, "q")));
+}
+
 // spec FTEF-31.37: a pointer store's float index is made an integer once, where the store is
 // written, and before the `OP_ADD_PIW` of an update in place
 #[test]

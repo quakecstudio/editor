@@ -597,7 +597,7 @@ impl Checker<'_> {
         } else {
             float
         };
-        // FTEF-6.24: a struct's member array is read by the struct's `ArrayGet`, which returns
+        // FTEF-6.43: a struct's member array is read by the struct's `ArrayGet`, which returns
         // the struct: one of more than three words is returned through storage `OP_PUSH`
         // makes.
         let big_struct = element
@@ -1481,7 +1481,7 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.24: a member array's index added to the member's word, `idx` an `int` on a target
+    /// FTEF-6.43: a member array's index added to the member's word, `idx` an `int` on a target
     /// with `OP_ADD_I` and else a float: `OP_ADD_F` of two floats, else `OP_ADD_I` of both made
     /// integers.
     fn member_array_index(&mut self, member: &MemberArray, at: &Value, span: Span) -> Checked {
@@ -1604,19 +1604,29 @@ impl Checker<'_> {
                 })
             }
             Reference::Field(_) | Reference::Accessor(_) => Ok(pointer_to(&value.ty)),
-            // FTEF-6.24: a member array through a pointer is the pointer plus its offset.
+            // FTEF-6.43: a member array through a pointer is `&(p[words])`, the pointer plus
+            // the words to the member by `OP_ADD_PIW`; at no words, the pointer, which the body
+            // does not name.
             Reference::ArrayHead(Some(MemberArray {
-                through: Some(_),
-                start: MemberStart::Word(word),
+                through: Some(through),
+                start,
                 ..
             })) => {
-                let pointer = pointer_to(&value.ty);
-                if word != 0 {
-                    let bytes = word.saturating_mul(4);
-                    let offset = Value::constant(Constant::int(i32::try_from(bytes).unwrap_or(0)));
-                    self.emit(Op::AddI, &pointer, &offset, span)?;
+                let address = pointer_to(&value.ty);
+                let words = match start {
+                    MemberStart::Word(word) => int(i32::try_from(word).unwrap_or(i32::MAX)),
+                    MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
+                };
+                if words.known().is_some_and(|c| c.i() == 0) {
+                    self.followed = false;
+                    return Ok(address);
                 }
-                Ok(pointer)
+                let sum = self.emit(Op::AddPiw, &address, &words, span)?;
+                self.name_last(Op::AddPiw, Some(through), None);
+                Ok(Value {
+                    ty: address.ty,
+                    ..sum
+                })
             }
             Reference::Global | Reference::ArrayHead(_) | Reference::Element(_) => {
                 self.definition_address(value, span)

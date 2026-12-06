@@ -734,7 +734,7 @@ impl Checker<'_> {
                 .and_then(|position| position.checked_div(align))
                 .map(|units| (units, align)),
         };
-        // An array member is its head, its elements' type (FTEF-6.24).
+        // An array member is its head, its elements' type (FTEF-6.43).
         let reference = if member.array {
             Reference::ArrayHead(Some(MemberArray {
                 length: member.length,
@@ -815,7 +815,7 @@ impl Checker<'_> {
                 let before = self.generated.len();
                 let index = self.member_index(pointer.index.as_ref(), offset, span)?;
                 let (named, index) = self.read_pointer_last(pointer.named, index, before);
-                // FTEF-6.24: a member array of an element through the pointer is indexed through
+                // FTEF-6.43: a member array of an element through the pointer is indexed through
                 // it from the element's word plus the member's, as `p->a` is from the member's.
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     return Ok(Value {
@@ -1094,7 +1094,7 @@ impl Checker<'_> {
                     return self.not_defined_yet(pointee, span);
                 }
                 let (member, offset) = self.struct_member(pointee, selector);
-                // A member array through the pointer is indexed through it (FTEF-6.24).
+                // A member array through the pointer is indexed through it (FTEF-6.43).
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     // The array keeps what names the pointer, which its elements are read and
                     // stored through (FTEF-31.21); the array itself is no definition.

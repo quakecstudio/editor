@@ -543,17 +543,9 @@ inheritance, bitfields and nested members.
   0): on the id target `st.h = 1;` of a `__uint16 h` is the `OP_BITAND_I` and `OP_BITOR_I` of
   `QCC_PR_Statement_BitCopy`, with no shift, a read is `OP_BITEXTEND_U` by `(0<<8)|16`, and its
   address and a pointer's index to it count its bytes (FTEF-6.19).
-- **FTEF-6.24** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
-  member's first size as its length: `s.a[4]` of a `float a[3]` is "(constant) array index out of
-  bounds (0 <= 4 < 3)". Its index is added to the member's word in the struct
-  (`QCC_PR_ParseRefArrayPointer`'s `idx`, an `int` on a target with `OP_ADD_I` and else a float):
-  `OP_ADD_F` when both are floats, else `OP_ADD_I` of both made integers, so on the FTE target
-  `s.a[3.5]` warns "Numerical overflow. 3.500000 will be rounded to 3" and on the id target
-  `s.a[i]` is `OP_ADD_I`'s refusal. An element at an index that is no constant is read by the
-  struct's `ArrayGet` into its return, which for a struct of more than three words is returned
-  through storage `OP_PUSH` makes, refused on a target without it. Through a pointer the element
-  is read and stored through the pointer at that index (`ps->a[i]`), and the head is the pointer
-  plus the member's offset in bytes by `OP_ADD_I`.
+- **FTEF-6.24** **Withdrawn** 2026-12-05 (L-107): it said a member array named bare through a
+  pointer is the pointer plus the member's offset in bytes by `OP_ADD_I`, where FTEQCC writes
+  `OP_ADD_PIW` of the pointer and the words to it. Replaced by FTEF-6.43.
 - **FTEF-6.25** A call through a struct's function member reads the parameters of the member's
   type (`QCC_typeparam_s`): a parameter with a default may be left out, and a call that leaves
   out one with none warns "too few parameters on call to NAME, PARAM will be UNDEFINED", NAME the
@@ -785,6 +777,24 @@ inheritance, bitfields and nested members.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_FindStructMember`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseStruct`; checked against
   the pinned FTEQCC (2026-12-05).
+- **FTEF-6.43** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
+  member's first size as its length: `s.a[4]` of a `float a[3]` is "(constant) array index out of
+  bounds (0 <= 4 < 3)". Its index is added to the member's word in the struct
+  (`QCC_PR_ParseRefArrayPointer`'s `idx`, an `int` on a target with `OP_ADD_I` and else a float):
+  `OP_ADD_F` when both are floats, else `OP_ADD_I` of both made integers, so on the FTE target
+  `s.a[3.5]` warns "Numerical overflow. 3.500000 will be rounded to 3" and on the id target
+  `s.a[i]` is `OP_ADD_I`'s refusal. An element at an index that is no constant is read by the
+  struct's `ArrayGet` into its return, which for a struct of more than three words is returned
+  through storage `OP_PUSH` makes, refused on a target without it. Through a pointer the element
+  is read and stored through the pointer at that index (`ps->a[i]`), and the head named bare, or
+  its address, is `&(p[words])` (`QCC_PR_GenerateAddressOf`'s `REF_POINTER`): `OP_ADD_PIW` of the
+  pointer and the words to the member, made an integer, the element's words included, so of
+  `struct S { float b; float a[4]; }; S *sp;` on the FTE target `q = sp->a` is `ADD_PIW sp, 1i`,
+  `q = sp[1].a` `ADD_PIW sp, 6i` and `q = sp[i].a` `MUL_F i, 5`, `CONV_FI`, `ADD_I temp, 1i`,
+  `ADD_PIW sp, temp`; at no words it is the pointer itself (`STORE_P sp, q`), which our compiler
+  does not follow. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_GenerateAddressOf`;
+  checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,

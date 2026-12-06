@@ -654,7 +654,7 @@ pub(crate) struct StructMemberFacts {
     pub(crate) ty: Type,
     /// Whether it is an array.
     pub(crate) array: bool,
-    /// An array's first size, when it is an integer literal (FTEF-6.24).
+    /// An array's first size, when it is an integer literal (FTEF-6.43).
     pub(crate) length: Option<u32>,
     /// A bitfield's width in bits, when the model knows it.
     pub(crate) bits: Option<u32>,
@@ -662,7 +662,7 @@ pub(crate) struct StructMemberFacts {
     pub(crate) position: Option<u32>,
 }
 
-/// An array a struct's member is (FTEF-6.24): its first size, when the model knows it, and
+/// An array a struct's member is (FTEF-6.43): its first size, when the model knows it, and
 /// where it starts, which its index is added to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MemberArray {
@@ -709,7 +709,7 @@ pub(crate) enum Reference {
     Field(Box<FieldRef>),
     /// An array named bare, whose type is its elements' (`REF_ARRAYHEAD`): reading it takes its
     /// address (FTEF-31.4). A struct's member array carries its length and its word in the
-    /// struct, which no definition holds (FTEF-6.24).
+    /// struct, which no definition holds (FTEF-6.43).
     ArrayHead(Option<MemberArray>),
     /// A word of a definition at an index (`REF_ARRAY`, `REF_GLOBAL` with an index).
     Element(Box<ElementRef>),
