@@ -2993,11 +2993,16 @@ profile the preprocessor reads them as FTEQCC does.
   (`QCC_MergeUnstrip`) is declared `void()` and takes a global only when a declaration claims it.
   An unclaimed definition keeps its record and its assumed type in the output. A merged vector,
   global or field, makes its components as `QCC_PR_DummyDef` makes any vector's: `NAME_x`,
-  `NAME_y` and `NAME_z`, floats or float fields at its offsets in turn, assumed and claimed as
-  the others, a global vector's written with no record (`GDF_STRIP`) and a field's with one; the
-  progs's own component records that follow the vector at those offsets are passed over. Run on
-  the pinned FTEQCC (2026-12-05): over a progs of `vector v;`, `float v_y; void() g = { v_y = 2;
-  };` stores to `v`'s second word. Source: `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`,
+  `NAME_y` and `NAME_z`, floats or float fields at its offsets in turn, which are not assumed
+  (`def->assumedtype = true` is set on the vector alone), so an expression finds them with no
+  declaration and a declaration of another basic type is "Type mismatch on redeclaration of
+  NAME. TYPE, should be float"; a global vector's are written with no record (`GDF_STRIP`),
+  declared again or not, and a field's with one; the progs's own component records that follow
+  the vector at those offsets are passed over. Run on the pinned FTEQCC (2026-12-05): over a
+  progs of `vector v; .vector org;`, `float v_y; void() g = { v_y = 2; };` stores to `v`'s
+  second word with no record of `v_y`, `q = v_x;` and `q = e.org_y;` compile with no
+  declaration, `vector v_x;` is "Type mismatch on redeclaration of v_x. vector, should be
+  float", and `q = e.health;` is "Unknown field "health" in class "entity". Source: `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`,
   `QCC_PR_DummyDef`; `engine/qclib/qccmain.c`, `QCC_MergeGlobalDefs16`, `QCC_MergeUnstrip`.
 - **FTEF-14.96** Deliberate divergences of this profile's directives: an `#include` met among a
   use's arguments, in a macro's expansion, in an `#includelist` or in the text

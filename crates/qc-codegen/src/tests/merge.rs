@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use qc_preproc::{BuildFile, FileKind};
 use qc_progs::{ProgsFile, Statement, write};
 use qc_sema::{Db, FileId, ModuleInput};
+use qc_types::{Etype, Slot};
 use qs_vfs::zip::Zip;
 
 use super::{fte_files, global, string};
@@ -347,6 +348,114 @@ fn merged_vectors_make_their_components() {
     ));
     let store = super::body(&claimed, "g")[0];
     assert_eq!(store.b, global(&wide, "v") + 1);
+}
+
+// spec FTEF-14.95: a merged vector's components are found with no declaration, a global one's
+// keep no record when declared again, and a whole definition is found only by a declaration
+#[test]
+fn merged_components_are_found_with_no_declaration() {
+    let wide = fte_files(&[("wide.qc", WIDE)]);
+    // Read from the pinned FTEQCC over the same progs.
+    let read = progs(over_wide(
+        "#merge \"wide.dat\"\nentity e;\nfloat q;\nvoid() g = { q = v_x; q = e.org_y; };\n",
+    ));
+    let main = super::body(&read, "g");
+    assert_eq!(main[0].a, global(&wide, "v"));
+    assert_eq!(main[1].b, global(&wide, "org") + 1);
+    let declared = progs(over_wide(
+        "#merge \"wide.dat\"\nfloat v_y;\nvoid() g = { v_y = 2; };\n",
+    ));
+    assert!(
+        !declared
+            .global_defs
+            .iter()
+            .any(|d| string(&declared, d.s_name) == "v_y"),
+        "v_y has a record"
+    );
+    assert_eq!(
+        messages(over_wide("#merge \"wide.dat\"\nvector v_x;\n")),
+        ["Type mismatch on redeclaration of v_x. vector, should be float"]
+    );
+    assert_eq!(
+        messages(over_wide(
+            "#merge \"wide.dat\"\nentity e;\nfloat q;\nvoid() g = { q = e.health; };\n"
+        )),
+        ["Unknown field \"health\" in class \"entity\""]
+    );
+}
+
+// spec FTEF-14.95: the progs's own records of a vector field's components, which follow it at
+// its offsets, are passed over, so each component has one record of each kind
+#[test]
+fn a_merged_vector_fields_component_records_are_passed_over() {
+    // [`WIDE`]'s progs laid out as the pinned FTEQCC writes it: the vector field's global is
+    // three words, holding its three field offsets, at which its components' records follow it.
+    let mut wide = fte_files(&[("wide.qc", WIDE)]);
+    let org = u32::try_from(global(&wide, "org")).unwrap();
+    let first = wide.globals[usize::try_from(org).unwrap()];
+    let at = |wide: &ProgsFile, name: &str| {
+        wide.global_defs
+            .iter()
+            .position(|d| string(wide, d.s_name) == name)
+            .unwrap()
+    };
+    for (word, name) in (0..).zip(["org_x", "org_y", "org_z"]) {
+        let record = at(&wide, name);
+        wide.global_defs[record].ofs = org + word;
+        wide.globals[usize::try_from(org + word).unwrap()] = Slot::from_bits(first.bits() + word);
+    }
+    let out = progs(build(
+        "#merge \"wide.dat\"\n",
+        &[("wide.dat", bytes(&wide))],
+    ));
+    for name in ["org_x", "org_y", "org_z"] {
+        let globals = out
+            .global_defs
+            .iter()
+            .filter(|d| string(&out, d.s_name) == name)
+            .count();
+        let fields = out
+            .field_defs
+            .iter()
+            .filter(|d| string(&out, d.s_name) == name)
+            .count();
+        assert_eq!((globals, fields), (1, 1), "{name}");
+    }
+}
+
+// spec FTEF-14.95: a record at a vector field's word that is a float global, not a field, is
+// not one of its components, even when the word holds a float field's offset
+#[test]
+fn a_float_global_at_a_vector_fields_word_is_not_its_component() {
+    let mut wide = fte_files(&[("wide.qc", WIDE)]);
+    let org = u32::try_from(global(&wide, "org")).unwrap();
+    let first = wide.globals[usize::try_from(org).unwrap()];
+    let record = wide
+        .global_defs
+        .iter()
+        .position(|d| string(&wide, d.s_name) == "org_x")
+        .unwrap();
+    wide.global_defs[record].ofs = org;
+    wide.global_defs[record].type_bits = u32::from(Etype::Float.number());
+    wide.globals[usize::try_from(org).unwrap()] = first;
+    let out = progs(build(
+        "#merge \"wide.dat\"\n",
+        &[("wide.dat", bytes(&wide))],
+    ));
+    let named = |name: &str| {
+        out.global_defs
+            .iter()
+            .filter(|d| string(&out, d.s_name) == name)
+            .map(|d| d.type_bits)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named("org_x"),
+        [
+            u32::from(Etype::Field.number()),
+            u32::from(Etype::Float.number())
+        ]
+    );
 }
 
 // spec FTEF-14.95: a merged integer is claimed by an integer, not a float

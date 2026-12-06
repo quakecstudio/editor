@@ -329,7 +329,31 @@ impl Resolver<'_> {
             self.assumed.entry(def.name.clone()).or_insert(at);
         }
         self.merge_location = Some(mark.location);
+        // `QCC_PR_DummyDef` of a vector makes its components as definitions a name finds, with
+        // no declaration to claim them, floats or float fields.
+        let components: Vec<(String, Type, DefKind)> = merged
+            .defs
+            .iter()
+            .filter(|def| def.part == MergedPart::Component)
+            .map(|def| {
+                let float = Type::Simple(SimpleType::Float);
+                match def.ty {
+                    MergedType::FieldOf(_) => (
+                        def.name.clone(),
+                        Type::Field(Rc::new(float)),
+                        DefKind::Field,
+                    ),
+                    MergedType::Of(_) => (def.name.clone(), float, DefKind::Global),
+                }
+            })
+            .collect();
         self.index.merged = Some(Rc::new(merged));
+        for (name, ty, kind) in components {
+            if self.lookup_global(&name).is_none() {
+                let facts = DeclFacts::default();
+                self.claim_merged(&name, &ty, kind, mark.location, &facts);
+            }
+        }
     }
 
     /// `QCC_PR_GetDef` of a global declaration of `name` with type `ty` that no visible

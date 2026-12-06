@@ -105,7 +105,12 @@ impl Program {
                 let Some(&place) = self.merged_places.get(&at) else {
                     return Ok(None);
                 };
-                self.assumed.remove(&place);
+                // A global vector's component keeps its `GDF_STRIP`: no record, claimed or not.
+                if let Some(assumed) = self.assumed.remove(&place)
+                    && !assumed.recorded()
+                {
+                    self.unrecorded.insert(place);
+                }
                 let constant = index.is_constant(id);
                 let claimed = self.defs.get_mut(place).ok_or(Internal::NoDefinition)?;
                 claimed.ty = ValueType::Of(definition.ty.clone());
