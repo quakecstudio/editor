@@ -565,18 +565,17 @@ impl Checker<'_> {
         let followed = layout
             .filter(|_| !self.global && (index.is_none() || at.is_some()))
             .and(through);
-        let whole = layout.is_some_and(|l| l.bits == 0 && l.align == WORD_ALIGNMENT);
+        // A layout has bits of its own exactly when it is not word-aligned.
+        let whole = layout.is_some_and(|l| l.bits == 0);
+        // The value whose words a store of whole words reads.
+        let from = self.name_of(source).filter(|name| {
+            matches!(
+                name,
+                ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::Immediate(_) | ir::Name::Return
+            )
+        });
         // Whether the body follows the store, every piece of it written.
         let written = if target.stores_at_offset() {
-            let from = self.name_of(source).filter(|name| {
-                matches!(
-                    name,
-                    ir::Name::Def(..)
-                        | ir::Name::Made(_)
-                        | ir::Name::Immediate(_)
-                        | ir::Name::Return
-                )
-            });
             let pieces = followed.zip(from).filter(|_| whole);
             let mut small_written = false;
             for (offset, op) in self.offset_store_steps(words, span) {
@@ -611,11 +610,11 @@ impl Checker<'_> {
             let small = [Op::StorepI8, Op::StorepI16].into_iter().find(|&op| {
                 layout.is_some_and(|l| u32::try_from(SmallStore::of(op).bits) == Ok(l.bits))
             });
-            let from = self
-                .name_of(source)
-                .filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
+            // A small store reads a definition's word or a made value's.
+            let word_from =
+                from.filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
             if let (false, Some(op), Some(from), Some(pointer), None) =
-                (whole, small, from, followed, at)
+                (whole, small, word_from, followed, at)
                 && (target.valid(op) || SmallStore::EMULATION.iter().all(|&op| target.valid(op)))
             {
                 self.small_store_through(op, [from, pointer], span);
@@ -627,15 +626,6 @@ impl Checker<'_> {
             if let Some(index) = index.filter(|_| emulated) {
                 self.emit(Op::AddPiw, pointer, index, span)?;
             }
-            let from = self.name_of(source).filter(|name| {
-                matches!(
-                    name,
-                    ir::Name::Def(..)
-                        | ir::Name::Made(_)
-                        | ir::Name::Immediate(_)
-                        | ir::Name::Return
-                )
-            });
             // The pointer moved to the index; an index of 0 adds nothing, its `OP_ADD_PIW`
             // folded away (FTEF-6.45).
             let base = match (followed.filter(|_| whole && !emulated), from, at) {

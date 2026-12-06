@@ -17,7 +17,7 @@ use qc_syntax::{SyntaxKind, SyntaxNode};
 use crate::cast::{Source, Supply};
 use crate::check::call::{REGISTER_PARMS, SETTER_VALUE_SLOT};
 use crate::check::constant::Constant;
-use crate::check::emulate::conversion_opcodes;
+use crate::check::emulate::{conversion_opcodes, written_as};
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
@@ -384,9 +384,7 @@ impl Checker<'_> {
                     self.followed = false;
                 }
                 let source = Value {
-                    operand: self
-                        .store_source(store, &stored)
-                        .or_else(|| self.name_of(&stored)),
+                    operand: self.store_source(store, &stored),
                     ..stored.clone()
                 };
                 self.emit(store, &source, &Value::operand(lhs.name()), span)?;
@@ -407,7 +405,6 @@ impl Checker<'_> {
                 self.fold_into(&stored, lhs.name());
             }
         }
-        let lhs = self.store_target(&lhs, span)?;
         // A struct stored through a pointer, or through an array's address at an index that is
         // no constant, is written word by word or refused where it is stored (FTEF-6.18,
         // FTEF-31.20). Any other store of a struct or a union is word groups the body does
@@ -1028,7 +1025,7 @@ impl Checker<'_> {
             copy = self
                 .generated
                 .last()
-                .filter(|statement| statement.op == store)
+                .filter(|statement| statement.op == written_as(store))
                 .and_then(|_| self.last_made());
             self.name_last(store, self.name_of(&old), copy.map(ir::Name::Made));
         }
@@ -1374,10 +1371,9 @@ impl Checker<'_> {
     }
 
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
-    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), made where
-    /// the assignment checks its target and again, unchanged, by [`Checker::store_to_ref`]. An
-    /// index converted by emulation is not followed: such a target has no store at an offset to
-    /// write.
+    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
+    /// [`Checker::store_to_ref`]. An index converted by emulation is not followed: such a target
+    /// has no store at an offset to write.
     pub(super) fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
         let Reference::Pointer(pointer) = &target.reference else {
             return Ok(target.clone());

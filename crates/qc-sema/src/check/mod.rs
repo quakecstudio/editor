@@ -453,7 +453,9 @@ impl Value {
         }
     }
 
-    /// A pointer to `pointee` that is the operand `name`, as a reference holds it.
+    /// A pointer to `pointee` that is the operand `name`, as a reference holds it: only an
+    /// operand of the statements emitted through it, unlike [`Self::named_pointer`], whose value
+    /// is the definition, statement or return value it names and is read as that one.
     pub(crate) fn pointer_operand(pointee: Type, name: Option<ir::Name>) -> Self {
         Self {
             operand: name,
@@ -473,9 +475,6 @@ impl Value {
     /// What the value names as an operand of a generated body's statement: the statement that
     /// made it, the return global for a call's value, a definition's word, or an immediate.
     pub(crate) fn name(&self) -> Option<ir::Name> {
-        if self.operand.is_some() {
-            return self.operand;
-        }
         if let Some(slot) = self.parameter {
             return Some(ir::Name::Parameter(slot));
         }
@@ -490,6 +489,10 @@ impl Value {
                 0 => ir::Name::Return,
                 word => ir::Name::ReturnWord(word),
             });
+        }
+        // A value made or returned anew is named so, whatever operand it was spread from.
+        if self.operand.is_some() {
+            return self.operand;
         }
         if let Some(string) = self.string {
             return Some(ir::Name::String(ir::StringIndex::new(string)));

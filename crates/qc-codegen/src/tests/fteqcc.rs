@@ -1410,6 +1410,82 @@ fn a_store_through_a_pointer_is_its_storep() {
     assert_eq!(t[1], st(Opcode::StorepV, g("v"), g("q"), 0));
 }
 
+// spec FTEF-6.18: on a target whose stores take an offset a struct is stored through a pointer
+// by `OP_STOREP_V` for each three words and `OP_STOREP_I` for each word left, each at its word's
+// index, the index added to each word's by `OP_ADD_I`, as FTEQCC writes it
+#[test]
+fn a_struct_through_a_pointer_is_stored_at_each_words_index() {
+    let p = compile_fteqcc(
+        "#pragma target fte_5768\n\
+         typedef struct { float a; float b; float c; float d; float e; } five_t;\n\
+         five_t *p5; five_t f5; int i;\n\
+         void() t1 = { *p5 = f5; };\nvoid() t2 = { p5[i] = f5; };\n",
+    )
+    .unwrap()
+    .progs;
+    let g = |name| global(&p, name);
+    let int = |value| immediate_int(&p, value);
+    let (f5, p5) = (g("f5"), g("p5"));
+    // The FTE opcodes, which the vanilla `Opcode` has none of.
+    let fst = |op: qc_progs::Op, a, b, c| Statement {
+        op: u32::try_from(op.number()).unwrap(),
+        a,
+        b,
+        c,
+    };
+    let storep_i = qc_progs::Op::StorepI;
+    assert_eq!(
+        body(&p, "t1")[..3],
+        [
+            fst(qc_progs::Op::StorepV, f5, p5, int(0)),
+            fst(storep_i, f5 + 3, p5, int(3)),
+            fst(storep_i, f5 + 4, p5, int(4)),
+        ]
+    );
+    let t2 = body(&p, "t2");
+    let scaled = t2[0].c;
+    assert_eq!(t2[0], fst(qc_progs::Op::MulI, g("i"), int(5), scaled));
+    assert_eq!(t2[1], fst(qc_progs::Op::StorepV, f5, p5, scaled));
+    assert_eq!(t2[2].a, scaled);
+    assert_eq!(t2[2].b, int(3));
+    assert_eq!(t2[3], fst(storep_i, f5 + 3, p5, t2[2].c));
+    assert_eq!(t2[5], fst(storep_i, f5 + 4, p5, t2[4].c));
+}
+
+// spec FTEF-29.13: a postfix whose value is read copies the old value to a temporary first
+// spec FTEF-27.9: on a target without `OP_STORE_P` the copy of a pointer is `OP_STORE_F`, and
+// the step adds to the copy, as FTEQCC writes it
+#[test]
+fn a_pointers_postfix_copies_by_its_replaced_store() {
+    let p = compile_fteqcc(
+        "#pragma target qss\nfloat *p; float *q;\nvoid(float *x) g = #2;\n\
+         void() t1 = { g(p++); };\nvoid() t2 = { q = p--; };\n",
+    )
+    .unwrap()
+    .progs;
+    let g = |name| global(&p, name);
+    let op = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    for (function, step) in [("t1", 4), ("t2", -4)] {
+        let t = body(&p, function);
+        let copy = t[0].b;
+        assert_eq!((t[0].op, t[0].a), (op(qc_progs::Op::StoreF), g("p")));
+        assert_eq!(
+            (t[1].op, t[1].a, t[1].b, t[1].c),
+            (
+                op(qc_progs::Op::AddI),
+                copy,
+                immediate_int(&p, step),
+                g("p")
+            )
+        );
+    }
+    let t2 = body(&p, "t2");
+    assert_eq!(
+        (t2[2].op, t2[2].a, t2[2].b),
+        (op(qc_progs::Op::StoreF), t2[0].b, g("q"))
+    );
+}
+
 // spec FTE-13.10: an aggregate initialiser's value may be a constant's name, its words copied
 #[test]
 fn an_array_initialiser_copies_named_constants() {

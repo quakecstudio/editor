@@ -398,12 +398,8 @@ impl Checker<'_> {
     /// Names the operands `a` and `b` of the last generated statement when it is `op`, or the
     /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
     pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
-        let replaced = match substitution(op) {
-            Some(Emulation::Replaced(other)) => Some(other),
-            _ => None,
-        };
         if let Some(statement) = self.generated.last_mut()
-            && (statement.op == op || Some(statement.op) == replaced)
+            && statement.op == written_as(op)
         {
             statement.a = a.or(statement.a);
             statement.b = b.or(statement.b);
@@ -1654,6 +1650,15 @@ const fn emulation(op: Op) -> Emulation {
         // "emit this anyway. if it reaches runtime then you messed up."
         Op::LoadaStruct => Emitted,
         _ => Refuse,
+    }
+}
+
+/// The opcode `op` is written as: the one FTEQCC replaces it by (FTEF-27.9), `OP_STORE_I` as
+/// `OP_STORE_F`, else `op` itself.
+pub(super) const fn written_as(op: Op) -> Op {
+    match substitution(op) {
+        Some(Emulation::Replaced(other)) => other,
+        _ => op,
     }
 }
 
