@@ -27,12 +27,12 @@ const END_SYS_GLOBALS: &str = "end_sys_globals";
 /// (FTEF-35.5).
 const END_SYS_FIELDS: &str = "end_sys_fields";
 
-/// The type a reacc type word gives (FTEF-35.4, FTEF-35.6), the word in any case: `Void`,
-/// `Real`, `Vector`, `Object`, `String` and `PFunc`, the last a `void()`.
+/// The type a reacc type word gives (FTEF-35.4, FTEF-35.6), the word in any case: `Real`,
+/// `Vector`, `Object`, `String` and `PFunc`, the last a `void()`. `Void` in any case is the type
+/// `void` names, found before any reacc word is tried.
 fn reacc_type(word: &SyntaxToken) -> Option<Type> {
     let word = word.text_lossless().to_ascii_lowercase();
     let simple = match word.as_str() {
-        "void" => SimpleType::Void,
         "real" => SimpleType::Float,
         "vector" => SimpleType::Vector,
         "object" => SimpleType::Entity,

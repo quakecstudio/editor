@@ -229,6 +229,10 @@ fn a_reacc_type_word_names_its_definition() {
     let out = progs("REAL, b;\nvoid() main = { REAL = 4; b = 2; };\n");
     assert_eq!(gdef_type(&out, "REAL"), SAVED | 2);
     assert_eq!(gdef_type(&out, "b"), SAVED | 2);
+    // `if (flag_acc && !stricmp("Void", name)) type = type_void;`
+    let out = progs("VOID, c;\nvoid() main = {};\n");
+    assert_eq!(gdef_type(&out, "VOID"), SAVED);
+    assert_eq!(gdef_type(&out, "c"), SAVED);
     // So `Void function` is `void Void`, and `function` the next name.
     let errors = messages("Void function f(); #1\n");
     assert!(
