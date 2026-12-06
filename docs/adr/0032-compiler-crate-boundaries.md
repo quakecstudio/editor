@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Decided by:** Justin Plock, 2026-12-06, choosing "Two crates" of three options
-- **Issue:** [#1223](https://github.com/quakecstudio/editor/issues/1223) to [#1227](https://github.com/quakecstudio/editor/issues/1227) (L-108 to L-112)
+- **Issue:** [#1224](https://github.com/quakecstudio/editor/issues/1224) to [#1228](https://github.com/quakecstudio/editor/issues/1228) (L-108 to L-112)
 - **Requirements:** GOAL-2, ARCH-1
 
 ## Question
@@ -71,7 +71,7 @@ model needs no model of emitted code, and the duplication editor#685 removed doe
 
 ## Links
 
-- Issues [#1223](https://github.com/quakecstudio/editor/issues/1223) to [#1227](https://github.com/quakecstudio/editor/issues/1227) (L-108 to L-112).
+- Issues [#1224](https://github.com/quakecstudio/editor/issues/1224) to [#1228](https://github.com/quakecstudio/editor/issues/1228) (L-108 to L-112).
 - Related: ADR-0020 (the intermediate layer and the temporary allocation it makes possible).
 - Sources: `docs/design/back-end.md` ("Decided"); `crates/qc-sema/src/check/` (`TypedBody`,
   `Value`); `crates/qc-codegen/src/compile.rs`; `crates/qc-entities/src/entities.rs`.
