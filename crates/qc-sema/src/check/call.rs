@@ -1441,7 +1441,8 @@ impl Checker<'_> {
                     _ => None,
                 };
                 Ok(Some(Value {
-                    translated,
+                    operand: translated
+                        .map(|index| ir::Name::Translated(ir::StringIndex::new(index))),
                     ..string()
                 }))
             }
