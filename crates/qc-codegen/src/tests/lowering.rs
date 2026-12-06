@@ -235,3 +235,25 @@ fn calls_lower_on_every_target() {
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
+
+// spec FTEF-18.43: a frame cycle is the target's `OP_CSTATE`, else the frame moved on within
+// its range each way its frames may run, `cycle_wrapped` set when it wraps, then `OP_STATE`.
+#[test]
+fn frame_cycles_lower_on_every_target() {
+    for (pragma, wrapped) in [
+        ("", ""),
+        ("", "float cycle_wrapped;"),
+        ("#pragma target fte", ""),
+    ] {
+        let source = format!(
+            "{pragma}\nentity self; .float frame; .void() think; .float nextthink; float time;\n\
+             float g, h; {wrapped}\n\
+             void a(void) [++ 1..4] {{ time = 1; }}\nvoid b(void) [-- 4..1] {{ }}\n\
+             void c(void) [++ 4..1] {{ }}\nvoid d(void) [++ g..h] {{ }}\n\
+             void e(void) [-- 2..2] {{ }}\n"
+        );
+        let report = fteqcc_report(source.as_bytes());
+        assert_eq!(report.lowered, 5, "{pragma} {wrapped}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma} {wrapped}: {report:?}");
+    }
+}

@@ -266,6 +266,29 @@ pub enum Kind {
     /// A clause of a [`Stmt::For`], holding its expressions and locals in order; a `for`
     /// has one of each, the body after them.
     Clause(Clause),
+    /// A frame cycle, `[++ first .. last]`, in a [`Stmt::State`]: its frames, then the names
+    /// an emulated one reads (FTEF-18.43).
+    Cycle(Animated),
+}
+
+/// The opcode a state sets its frame with: `OP_STATE` of `frame`, or `OP_WSTATE` of
+/// `weaponframe`, which no engine has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Animated {
+    /// `frame`, by `OP_STATE`.
+    Frame,
+    /// `weaponframe`, by `OP_WSTATE`.
+    WeaponFrame,
+}
+
+impl Animated {
+    /// The field the cycle reads and the state sets.
+    pub(crate) const fn field(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::WeaponFrame => "weaponframe",
+        }
+    }
 }
 
 /// Which clause of `for (init; condition; step)` a [`Kind::Clause`] is.
