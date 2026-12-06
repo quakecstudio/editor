@@ -9,11 +9,14 @@
 //! name resolves to and the opcode `QCC_PR_ChooseOpcode` picked for it. The operators are the
 //! syntax's own enums, re-exported here so the code generator names them through the model.
 
+use std::collections::HashMap;
+
 use qc_diag::Span;
 use qc_progs::Op;
 use qc_syntax::SyntaxKind;
 use qc_syntax::ast::{self, AstNode as _};
 
+pub use crate::cast::ConstType;
 pub use crate::check::constant::Constant;
 pub use qc_syntax::ast::{BinaryOp, UnaryOp};
 
@@ -22,7 +25,7 @@ use crate::ty::Type;
 
 /// A node of a [`Tree`], its index among the tree's nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NodeId(u32);
+pub struct NodeId(usize);
 
 /// A statement of a body, by its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,10 +211,7 @@ pub enum Intrinsic {
 
 /// The opcode the check chose for `expr` among `opcodes`: a binary operator's by its token's
 /// span, as both checkers record it, any other's by the expression's.
-pub(crate) fn opcode_of(
-    expr: &ast::Expr,
-    opcodes: &std::collections::HashMap<(usize, usize), Op>,
-) -> Option<Op> {
+pub(crate) fn opcode_of(expr: &ast::Expr, opcodes: &HashMap<(usize, usize), Op>) -> Option<Op> {
     let span = expr.syntax().span();
     let token = match expr {
         ast::Expr::Binary(binary) => binary.op_token().map(|token| token.span()),
@@ -263,6 +263,9 @@ pub struct Node {
 pub struct Tree {
     nodes: Vec<Node>,
     statements: Vec<NodeId>,
+    /// The expression with a type at each span, the last closed there: the outer one where a
+    /// parenthesis or a cast shares its operand's span.
+    typed_at: HashMap<(usize, usize), NodeId>,
 }
 
 impl Tree {
@@ -275,14 +278,23 @@ impl Tree {
     /// The node `id`.
     #[must_use]
     pub fn node(&self, id: NodeId) -> Option<&Node> {
-        usize::try_from(id.0).ok().and_then(|i| self.nodes.get(i))
+        self.nodes.get(id.0)
     }
 
-    /// Every node, each after the nodes in it.
+    /// The type of the expression at `span`, the last one closed there with a type.
     #[must_use]
-    pub fn nodes(&self) -> &[Node] {
-        &self.nodes
+    pub fn type_at(&self, span: Span) -> Option<&Type> {
+        let id = self.typed_at.get(&(span.start, span.end))?;
+        self.node(*id)?.typed.ty.as_ref()
     }
+}
+
+/// A node [`Builder::open`] started, which [`Builder::close`] ends.
+#[must_use = "a node opened is closed with what the checker made of it"]
+#[derive(Debug)]
+pub(crate) struct Open {
+    /// How many nodes were open before it.
+    depth: usize,
 }
 
 /// A [`Tree`] being built as the checker reads a body: each node opened as the checker starts
@@ -295,17 +307,25 @@ pub(crate) struct Builder {
 
 impl Builder {
     /// Starts a node.
-    pub(crate) fn open(&mut self) {
+    pub(crate) fn open(&mut self) -> Open {
+        let depth = self.open.len();
         self.open.push(Vec::new());
+        Open { depth }
     }
 
-    /// Ends the node last started, as `kind` at `span` with `typed`.
-    pub(crate) fn close(&mut self, kind: Kind, span: Span, typed: Typed) {
-        let children = self.open.pop().unwrap_or_default();
-        let Ok(index) = u32::try_from(self.tree.nodes.len()) else {
-            return;
-        };
-        let id = NodeId(index);
+    /// Ends the node `open` started, as `kind` at `span` with `typed`. A node opened inside it
+    /// and never closed gives its children to it, so each node closed keeps its own parent.
+    pub(crate) fn close(&mut self, Open { depth }: Open, kind: Kind, span: Span, typed: Typed) {
+        let mut children = Vec::new();
+        while self.open.len() > depth {
+            let mut inner = self.open.pop().unwrap_or_default();
+            inner.append(&mut children);
+            children = inner;
+        }
+        let id = NodeId(self.tree.nodes.len());
+        if matches!(kind, Kind::Expr(_)) && typed.ty.is_some() {
+            self.tree.typed_at.insert((span.start, span.end), id);
+        }
         self.tree.nodes.push(Node {
             kind,
             span,
@@ -316,6 +336,12 @@ impl Builder {
             Some(parent) => parent.push(id),
             None => self.tree.statements.push(id),
         }
+    }
+
+    /// A node with no children: one the checker reads as a token, not an expression.
+    pub(crate) fn leaf(&mut self, kind: Kind, span: Span, typed: Typed) {
+        let open = self.open();
+        self.close(open, kind, span, typed);
     }
 
     /// The tree built.

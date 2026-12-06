@@ -32,6 +32,19 @@ impl Constant {
         Some(crate::InitialValue::new(words))
     }
 
+    /// The type it was made with.
+    #[must_use]
+    pub const fn const_type(self) -> ConstType {
+        self.ty
+    }
+
+    /// Its words: one for a float, an integer or a string, two for a 64-bit value (low word
+    /// first), three for a vector; the rest zero.
+    #[must_use]
+    pub const fn words(self) -> [u32; 3] {
+        self.words
+    }
+
     /// `QCC_MakeFloatConst`.
     pub(crate) const fn float(value: f32) -> Self {
         Self {

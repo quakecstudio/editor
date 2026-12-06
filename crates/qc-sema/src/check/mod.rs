@@ -1039,11 +1039,7 @@ impl TypedBody {
     /// tree.
     #[must_use]
     pub fn type_at(&self, span: Span) -> Option<&Type> {
-        self.tree
-            .nodes()
-            .iter()
-            .filter(|node| node.span == span && matches!(node.kind, tree::Kind::Expr(_)))
-            .find_map(|node| node.typed.ty.as_ref())
+        self.tree.type_at(span)
     }
 
     /// The opcode `QCC_PR_ChooseOpcode` chose for the binary operator whose token is at
@@ -1221,9 +1217,10 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     // FTEF-18.43: its frame and think any expressions, or a frame cycle.
     // A fatal error in it is reported, and the body checked on (FTEF-23.6).
     if let Some(state) = body.state() {
-        checker.tree.open();
+        let open = checker.tree.open();
         let header = checker.state_header(&state);
         checker.tree.close(
+            open,
             tree::Kind::Stmt(tree::Stmt::State),
             state.syntax().span(),
             tree::Typed::default(),

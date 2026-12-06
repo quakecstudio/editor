@@ -211,15 +211,17 @@ impl<'e> Checker<'e> {
     pub(super) fn expr(&mut self, expr: &ast::Expr) -> Checked {
         // `match` rather than `?`, which keeps the frame every nested expression adds small
         // (QC-27.15).
-        self.tree.open();
+        let open = self.tree.open();
         let checked = self.term(expr);
-        self.close_expr(expr, checked.as_ref().ok());
+        self.close_expr(open, expr, checked.as_ref().ok());
         checked
     }
 
     /// Ends the node of `expr` in the tree, with what the check made of it, `value` when no
-    /// fatal error ended it (ADR-0032).
-    fn close_expr(&mut self, expr: &ast::Expr, value: Option<&Value>) {
+    /// fatal error ended it (ADR-0032). Never inlined, so that the frame each nested expression
+    /// adds to [`Self::expr`] stays small (QC-27.15).
+    #[inline(never)]
+    fn close_expr(&mut self, open: tree::Open, expr: &ast::Expr, value: Option<&Value>) {
         let span = expr.syntax().span();
         let assign = match expr {
             ast::Expr::Binary(binary) if binary.op().and_then(assign_spelling).is_some() => {
@@ -244,6 +246,7 @@ impl<'e> Checker<'e> {
             opcode: tree::opcode_of(expr, &self.opcodes),
         };
         self.tree.close(
+            open,
             tree::Kind::Expr(tree::Expr::of(expr, assign, length)),
             span,
             typed,

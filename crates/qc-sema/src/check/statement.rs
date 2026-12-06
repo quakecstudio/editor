@@ -342,9 +342,10 @@ impl Checker<'_> {
             });
             self.last_temp = None;
         }
-        self.tree.open();
+        let open = self.tree.open();
         let ended = self.statement_parts(stmt);
         self.tree.close(
+            open,
             tree::Kind::Stmt(tree::Stmt::of(stmt)),
             stmt.syntax().span(),
             tree::Typed::default(),

@@ -10,8 +10,10 @@
 
 use qc_progs::Op;
 
-use super::{fte_index_of, index_of};
-use crate::tree::{BinaryOp, Expr, Kind, Node, NodeId, Step, Stmt, Tree};
+use super::{ModuleSpec, fte_index_of, index_of, resolve};
+use crate::tree::{
+    BinaryOp, Builder, ConstType, Constant, Expr, Kind, Node, NodeId, Step, Stmt, Tree, Typed,
+};
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
 /// The checked body of `name` in `index`.
@@ -43,6 +45,23 @@ const PROGRAM: &str = "float g, h; entity e; .float f;\n\
     void() t = { local float i; g = h + 1; if (g) e.f = g * 2; while (h < 3) h = h + 1; \
     return; };\n";
 
+/// The definition `name` of `index`.
+fn def(index: &ModuleIndex, name: &str) -> Option<DefId> {
+    index
+        .defs
+        .iter()
+        .position(|d| d.name == name)
+        .map(DefId::new)
+}
+
+/// The type and words of `constant`.
+fn value(constant: Option<Constant>) -> Option<(ConstType, [u32; 3])> {
+    constant.map(|c| (c.const_type(), c.words()))
+}
+
+const FLOAT: Type = Type::Simple(SimpleType::Float);
+
+// spec FTEF-23.4: each operator is a node with the opcode `QCC_PR_ChooseOpcode` took.
 #[test]
 fn an_fteqcc_body_is_its_statements_and_their_expressions() {
     let index = fte_index_of(PROGRAM);
@@ -97,6 +116,7 @@ fn an_fteqcc_body_is_its_statements_and_their_expressions() {
     );
 }
 
+// spec QC-16.1: each operator is a node with the opcode of its row of the table.
 #[test]
 fn a_vanilla_body_is_its_statements_and_their_expressions() {
     let index = index_of(PROGRAM);
@@ -117,6 +137,27 @@ fn a_vanilla_body_is_its_statements_and_their_expressions() {
     assert_eq!((h.kind, h.typed.def), (Kind::Expr(Expr::Name), h_def));
 }
 
+// spec QC-4.1: a vanilla float literal is the constant `atof` of its text gives.
+#[test]
+fn a_vanilla_literal_is_its_constant() {
+    let index = index_of("float g; vector v;\nvoid() t = { g = 1.5; v = '1 2 3'; };\n");
+    let tree = body(&index, "t").tree();
+    let assigned = |i: usize| {
+        let assign = node(tree, node(tree, tree.statements()[i]).children[0]);
+        node(tree, assign.children[1]).typed.constant
+    };
+    assert_eq!(
+        value(assigned(0)),
+        Some((ConstType::Float, [1.5f32.to_bits(), 0, 0]))
+    );
+    assert_eq!(
+        value(assigned(1)),
+        Some((ConstType::Vector, [1f32, 2f32, 3f32].map(f32::to_bits)))
+    );
+}
+
+// spec FTE-5.1: `g++` and `g--` are postfix expressions, each its own step.
+// spec FTEF-30.11: `_length` is an intrinsic, not a call.
 #[test]
 fn postfix_steps_and_length_are_their_own_kinds() {
     let index =
@@ -129,18 +170,31 @@ fn postfix_steps_and_length_are_their_own_kinds() {
     assert_eq!(length.kind, Kind::Expr(Expr::Length));
 }
 
+// spec QC-13.6: `[frame, next]` is the body's first statement, of its frame and its think.
 #[test]
 fn a_state_header_is_the_first_statement() {
     let source = "void() th;\nvoid() t = [1, th] { };\n";
     for index in [index_of(source), fte_index_of(source)] {
         let tree = body(&index, "t").tree();
+        let state = node(tree, tree.statements()[0]);
+        assert_eq!(state.kind, Kind::Stmt(Stmt::State));
         assert_eq!(
-            node(tree, tree.statements()[0]).kind,
-            Kind::Stmt(Stmt::State)
+            kinds(tree, state),
+            [Kind::Expr(Expr::Literal), Kind::Expr(Expr::Name)]
         );
+        let frame = node(tree, state.children[0]);
+        assert_eq!(frame.typed.ty, Some(FLOAT));
+        assert_eq!(
+            value(frame.typed.constant),
+            Some((ConstType::Float, [1f32.to_bits(), 0, 0]))
+        );
+        let think = node(tree, state.children[1]);
+        assert_eq!(think.typed.def, def(&index, "th"));
+        assert!(matches!(think.typed.ty, Some(Type::Function(_))));
     }
 }
 
+// spec FTEF-23.6: a fatal error stops the check of its statement, so what it ended has no type.
 #[test]
 fn an_expression_a_fatal_error_ended_has_no_type() {
     // A call of a float is the fatal error "not a function" (FTEF-23.6): the call and the
@@ -154,4 +208,84 @@ fn an_expression_a_fatal_error_ended_has_no_type() {
     assert_eq!((call.kind, &call.typed.ty), (Kind::Expr(Expr::Call), &None));
     let target = node(tree, assign.children[0]);
     assert_eq!(target.typed.ty, Some(Type::Simple(SimpleType::Float)));
+}
+
+// spec GMQ-22.3: an element picked inside `e.( )` is the field its index names, unless reading
+// the index ended the statement.
+#[test]
+fn a_picked_field_has_no_type_when_its_index_failed() {
+    let index = resolve(&ModuleSpec {
+        files: &[".float fs[2]; entity e; float g, h;\n\
+                  void() t = { g = e.(fs[0]); g = e.(fs[h(1)]); };\n"],
+        dialect: qc_syntax::Dialect::Gmqcc,
+    });
+    let tree = body(&index, "t").tree();
+    let selector = |i: usize| {
+        let assign = node(tree, node(tree, tree.statements()[i]).children[0]);
+        let member = node(tree, assign.children[1]);
+        let paren = node(tree, member.children[1]);
+        let index = node(tree, paren.children[0]);
+        (
+            paren.kind,
+            paren.typed.ty.clone(),
+            index.kind,
+            index.typed.ty.clone(),
+        )
+    };
+    let field = Some(Type::Field(FLOAT.into()));
+    let (paren, paren_ty, index_kind, index_ty) = selector(0);
+    assert_eq!(
+        (paren, index_kind),
+        (Kind::Expr(Expr::Paren), Kind::Expr(Expr::Index))
+    );
+    assert_eq!((&paren_ty, &index_ty), (&field, &field));
+    let (_, paren_ty, _, index_ty) = selector(1);
+    assert_eq!((paren_ty, index_ty), (None, None));
+}
+
+// spec FTEF-23.4: the type at a span is the last expression closed there with one, the outer
+// of two that share it.
+#[test]
+fn the_type_at_a_span_is_the_outer_expressions() {
+    let mut builder = Builder::default();
+    let span = qc_diag::Span::new(4, 9);
+    let typed = |ty: Type| Typed {
+        ty: Some(ty),
+        ..Typed::default()
+    };
+    let outer = builder.open();
+    builder.leaf(Kind::Expr(Expr::Name), span, typed(FLOAT));
+    builder.close(
+        outer,
+        Kind::Expr(Expr::Cast),
+        span,
+        typed(Type::Simple(SimpleType::String)),
+    );
+    // An outer expression a fatal error left with no type keeps its operand's.
+    let untyped = qc_diag::Span::new(10, 12);
+    let outer = builder.open();
+    builder.leaf(Kind::Expr(Expr::Name), untyped, typed(FLOAT));
+    builder.close(outer, Kind::Expr(Expr::Cast), untyped, Typed::default());
+    let tree = builder.finish();
+    assert_eq!(tree.type_at(span), Some(&Type::Simple(SimpleType::String)));
+    assert_eq!(tree.type_at(untyped), Some(&FLOAT));
+    assert_eq!(tree.type_at(qc_diag::Span::new(0, 1)), None);
+}
+
+// spec FTEF-23.6: a node opened and never closed gives its children to the node around it, so
+// each node closed keeps its own parent.
+#[test]
+fn a_node_left_open_gives_its_children_to_its_parent() {
+    let mut builder = Builder::default();
+    let span = qc_diag::Span::new(0, 1);
+    let statement = builder.open();
+    let _abandoned = builder.open();
+    builder.leaf(Kind::Expr(Expr::Name), span, Typed::default());
+    builder.close(statement, Kind::Stmt(Stmt::Expr), span, Typed::default());
+    let next = builder.open();
+    builder.close(next, Kind::Stmt(Stmt::Empty), span, Typed::default());
+    let tree = builder.finish();
+    assert_eq!(tree.statements().len(), 2);
+    let first = node(&tree, tree.statements()[0]);
+    assert_eq!(kinds(&tree, first), [Kind::Expr(Expr::Name)]);
 }

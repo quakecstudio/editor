@@ -390,19 +390,20 @@ impl Checker<'_> {
                 if let Some(picked) = self.picked_field(selector) {
                     // The selector and the element in it are nodes of the tree, each the
                     // field the element is, though the check reads only the index.
-                    self.tree.open();
-                    self.tree.open();
+                    let paren_node = self.tree.open();
+                    let index_node = self.tree.open();
                     let at = self.value(picked.index.index());
-                    let element = Type::Field(picked.held.clone().into());
-                    for (kind, span) in [
-                        (tree::Expr::Index, picked.index.syntax().span()),
-                        (tree::Expr::Paren, paren.syntax().span()),
+                    // A fatal error reading the index leaves both without a type.
+                    let element = at.is_ok().then(|| Type::Field(picked.held.clone().into()));
+                    for (open, kind, span) in [
+                        (index_node, tree::Expr::Index, picked.index.syntax().span()),
+                        (paren_node, tree::Expr::Paren, paren.syntax().span()),
                     ] {
                         let typed = tree::Typed {
-                            ty: Some(element.clone()),
+                            ty: element.clone(),
                             ..tree::Typed::default()
                         };
-                        self.tree.close(tree::Kind::Expr(kind), span, typed);
+                        self.tree.close(open, tree::Kind::Expr(kind), span, typed);
                     }
                     let at = at?;
                     // GMQ-22.2: a constant index past the array's end.
