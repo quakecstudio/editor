@@ -747,11 +747,7 @@ impl Checker<'_> {
             operand: through,
             ..Value::of(pointer.ty.clone())
         };
-        let sum = self.emit(Op::AddI, &base, &bytes, span)?;
-        Ok(Value {
-            ty: pointer.ty.clone(),
-            ..sum
-        })
+        self.emit(Op::AddI, &base, &bytes, span)
     }
 
     /// FTEF-6.18: `QCC_PR_Statement_SmallStore`, a store of 8 or 16 bits through a pointer:

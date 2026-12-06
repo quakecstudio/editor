@@ -899,7 +899,13 @@ inheritance, bitfields and nested members.
   followed, nor are its members. The pinned FTEQCC stores `go.m = g` to a global past the end of
   the program's globals, and `self.fld.n = g` to a field past the end of the field's. An index
   into such an array is made bytes by four to the word, whatever the struct's alignment: `arr[i]
-  = g` of a struct of one `__int16` is `MUL_I i, 4`.
+  = g` of a struct of one `__int16` is `MUL_I i, 4`. A member array of such structs in a
+  definition, `gh.sarr` of `{ float x; s_t sarr[4]; }`, keeps a word for each element too: its
+  index plus the array's word counts words, so `gh.sarr[i] = g` is `OP_ADD_I` of 1 and the index,
+  then the address and store of `arr[i] = g` at that word, and `g = gh.sarr[i]` is `OP_LOADA_I`
+  there. The pinned
+  FTEQCC packs it as it packs the array, places `int i` on the global named `gh.sarr[3]`, and
+  counts its index in bytes, `MUL_I i, 2` and `OP_ADD_I` of 4, before `GLOBALADDRESS gh`.
 - **FTEF-6.55** A struct that is not whole words is stored through a pointer by
   `QCC_StoreToPointer`. At an index (FTEF-6.53), as its type's alignment is not 32, the index is
   first multiplied by `32/align` by `OP_MUL_I` and added to the pointer by `OP_ADD_I`, which is

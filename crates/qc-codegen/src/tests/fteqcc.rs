@@ -8887,7 +8887,7 @@ fn narrow_struct(members: &str, statement: &str) -> ProgsFile {
         "#pragma target fte\ntypedef struct {{ {members} }} s_t;\n\
          typedef struct {{ float x; s_t sarr[4]; }} h_t;\n\
          typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
-         s_t g; s_t *p; s_t *r; h_t *ph; s_t arr[4]; o_t oarr[3]; int i; int k;\n\
+         s_t g; s_t *p; s_t *r; h_t *ph; h_t gh; s_t arr[4]; o_t oarr[3]; int i; int k;\n\
          void() t = {{ {statement} }};\n"
     ))
 }
@@ -8926,12 +8926,16 @@ fn an_index_through_a_pointer_counts_a_narrow_structs_units() {
     assert_eq!(names_in(&p, "t")[..3], ["MUL_I", "MUL_I", "ADD_I"]);
     assert_eq!(t[1].b, immediate_int(&p, 2));
     assert_eq!(t[2].b, immediate_int(&p, 2));
-    // A member array's word through the pointer is counted in its elements' units.
+    // A member array through the pointer: the index in its elements' units, and its word too.
     let p = narrow_struct(pair, "g = ph->sarr[i];");
     let t = body(&p, "t");
-    let add_i = u32::try_from(qc_progs::Op::AddI.number()).unwrap();
-    let add = t.iter().find(|s| s.op == add_i).unwrap();
-    assert_eq!(add.a, immediate_int(&p, 4));
+    assert_eq!(
+        names_in(&p, "t"),
+        ["BOUNDCHECK", "MUL_I", "ADD_I", "LOADP_I"]
+    );
+    assert_eq!((t[1].a, t[1].b), (global(&p, "i"), immediate_int(&p, 2)));
+    assert_eq!((t[2].a, t[2].b), (immediate_int(&p, 4), t[1].c));
+    assert_eq!((t[3].a, t[3].b), (global(&p, "ph"), t[2].c));
 }
 
 // spec FTEF-6.55: at an index the pointer is moved to the element, the index times `32/align`
@@ -9006,6 +9010,18 @@ fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
             "{members}"
         );
     }
+    // A member array of a definition keeps a word for each element too: its index plus the
+    // array's word counts words, with no units of the struct's alignment.
+    let p = narrow_struct(pair, "gh.sarr[i] = g;");
+    let t = body(&p, "t");
+    assert_eq!(
+        names_in(&p, "t")[..5],
+        ["BOUNDCHECK", "ADD_I", "GLOBALADDRESS", "MUL_I", "ADD_I"]
+    );
+    assert_eq!((t[1].a, t[1].b), (immediate_int(&p, 1), global(&p, "i")));
+    assert_eq!((t[3].a, t[3].b), (t[1].c, immediate_int(&p, 4)));
+    let p = narrow_struct(pair, "g = gh.sarr[i];");
+    assert_eq!(names_in(&p, "t"), ["BOUNDCHECK", "ADD_I", "LOADA_I"]);
     let p = narrow_struct(pair, "g = arr[i];");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t")[..2], ["BOUNDCHECK", "LOADA_I"]);
