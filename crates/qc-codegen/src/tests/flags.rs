@@ -140,6 +140,65 @@ fn logicops_test_the_left_operand_first() {
         logic_ops("x = (x && v);"),
         [op(Opcode::MulV), op(Opcode::And)]
     );
+    // One statement that writes a global, by operand b or c, is a side effect and keeps its jump.
+    assert_eq!(
+        logic_ops("x = (x && (self.y = x));"),
+        [
+            op(Opcode::IfNot),
+            op(Opcode::Address),
+            op(Opcode::StorepF),
+            op(Opcode::And)
+        ]
+    );
+    assert_eq!(
+        logic_ops("x = (x && (s = \"a\"));"),
+        [op(Opcode::IfNot), op(Opcode::StoreS), op(Opcode::And)]
+    );
+    assert_eq!(
+        logic_ops("x = (x && (x = x * 2));"),
+        [op(Opcode::IfNot), op(Opcode::MulF), op(Opcode::And)]
+    );
+    assert_eq!(
+        logic_ops("x = (x && (x * 2));"),
+        [op(Opcode::MulF), op(Opcode::And)]
+    );
+}
+
+// spec FTEF-21.32: on the FTE target one statement that writes a global by operand b or c is a
+// side effect and keeps its jump, and a field store, which reads c, is none
+#[test]
+fn logicops_side_effects_on_the_fte_target() {
+    use qc_progs::Op::{AndF, AndFi, BitorF, ConvItof, IfnotF, StoreI, StorefF, StorepF};
+    let ops = |source: &str| -> Vec<u32> {
+        let out = fte_progs(&format!(
+            "#pragma target fte\n#pragma flag enable lo\nentity self;\n.float y;\nfloat x;\n\
+             int i;\nfloat *p;\nvoid() main = {{ {source} }};\n"
+        ));
+        let main = body(&out, "main");
+        main.iter()
+            .take(main.len().saturating_sub(1))
+            .map(|s| s.op)
+            .collect()
+    };
+    let numbers = |ops: &[qc_progs::Op]| -> Vec<u32> {
+        ops.iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect()
+    };
+    // Read from the pinned FTEQCC's progs of the same sources.
+    assert_eq!(
+        ops("x = (x && (i = 2));"),
+        numbers(&[IfnotF, StoreI, AndFi, ConvItof])
+    );
+    assert_eq!(
+        ops("x = (x && (x |= 4));"),
+        numbers(&[IfnotF, BitorF, AndF])
+    );
+    assert_eq!(
+        ops("x = (x && (*p = 2));"),
+        numbers(&[IfnotF, StorepF, AndF])
+    );
+    assert_eq!(ops("x = (x && (self.y = 2));"), numbers(&[StorefF, AndF]));
 }
 
 // spec FTEF-21.33: under `reciprocal-math` a division by a constant float is a multiplication by
