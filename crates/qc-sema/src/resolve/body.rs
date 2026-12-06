@@ -284,11 +284,7 @@ impl<'a> Resolver<'a> {
         // FTEF-6.40: `.union { ... };` and `.struct { ... };` declare their members' fields as
         // the function's locals, in their place among the other locals.
         let expands = self.profile.type_declarations();
-        let mut expansions = body
-            .type_only
-            .iter()
-            .filter(|(ty, _)| expands && ty.is_field())
-            .peekable();
+        let mut expansions = body.type_only.iter().filter(|_| expands).peekable();
         let mut bare_reported: Option<usize> = None;
         let mut nested = Vec::new();
         for local in &body.locals {

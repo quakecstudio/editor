@@ -8997,6 +8997,21 @@ fn a_bodys_union_of_fields_is_locals() {
     );
 }
 
+// spec FTEF-6.40: a body's union of fields takes its place among the other locals
+#[test]
+fn a_bodys_union_of_fields_is_in_its_place_among_the_locals() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nvoid() g = { float l0; .union { \
+         float la; float lb; }; float lc; self.la = 1; lc = 2; l0 = 3; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let at = |name: &str| global(p, name);
+    // Read from the pinned FTEQCC's progs of the same source: l0, la, lb, lc in that order.
+    let l0 = at("l0");
+    assert_eq!([at("la"), at("lb"), at("lc")], [l0 + 1, l0 + 2, l0 + 3]);
+}
+
 // spec FTEF-6.37: a struct a block writes is a type of its own to the block's end, whose
 // members a local of it is stored to, and another block's struct of its tag is another type
 #[test]

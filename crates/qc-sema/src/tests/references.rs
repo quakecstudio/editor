@@ -372,6 +372,40 @@ fn an_anonymous_members_names_are_searched() {
     );
 }
 
+// spec FTEF-6.40: only a union or struct of fields declares its members in a body; one of values
+// declares none
+#[test]
+fn a_bodys_struct_of_values_declares_no_member() {
+    for body in [
+        "union { float q; }; q = 1;",
+        "struct T { float q; }; q = 1;",
+        "struct { float q; }; q = 1;",
+    ] {
+        let found = diags(&format!(
+            "#pragma target fte\nvoid() main = {{ {body} }};\n"
+        ));
+        // Read from the pinned FTEQCC: "Unknown value "q"." for each.
+        assert!(
+            found
+                .iter()
+                .any(|(code, message)| *code == Code::E0301 && message == "Unknown value \"q\"."),
+            "{body}: {found:?}"
+        );
+    }
+    // A local after the union is declared after its fields: "Type mismatch on redeclaration".
+    let found = diags(
+        "#pragma target fte\nentity self;\nvoid() g = { .union { float la; float lb; }; \
+         float la; self.lb = 1; };\n",
+    );
+    assert_eq!(
+        found,
+        [(
+            Code::E0205,
+            "Type mismatch on redeclaration of la. float, should be .float".to_owned()
+        )]
+    );
+}
+
 // spec FTEF-6.40: a union's expansion warns of a member whose name a local or a global has,
 // and of a member with no name that is no struct, as warnings with no name; its fields are found
 #[test]
