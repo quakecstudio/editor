@@ -12,8 +12,8 @@ use qc_progs::opcode::Opcode::{
 use qc_progs::{PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use super::{
-    body, compile_fteqcc, fte_files, fte_progs, function, global, immediate, immediate_string,
-    immediate_vector, st, string, words,
+    body, compile_fteqcc, fte_files, fte_progs, function, global, immediate, immediate_int,
+    immediate_string, immediate_vector, st, string, words,
 };
 use crate::{CompileError, Internal};
 
@@ -4191,7 +4191,7 @@ fn a_super_call_calls_the_parent_s_function() {
     assert_eq!(call.a, global(&compiled.progs, "P::R"));
 }
 
-// spec FTEF-31.41: `&g` of a global is `OP_GLOBALADDRESS` of it
+// spec FTEF-31.48: `&g` of a global is `OP_GLOBALADDRESS` of it
 #[test]
 fn the_address_of_a_global_is_its_globaladdress() {
     use qc_progs::Op;
@@ -4254,7 +4254,7 @@ fn numbers<const N: usize>(ops: [qc_progs::Op; N]) -> [u32; N] {
     ops.map(|op| u32::try_from(op.number()).unwrap())
 }
 
-// spec FTEF-31.41: the address of an element or a member is `OP_GLOBALADDRESS` of the
+// spec FTEF-31.48: the address of an element or a member is `OP_GLOBALADDRESS` of the
 // definition and its index in words, a constant one an integer immediate; a global alone has
 // no index
 #[test]
@@ -4271,8 +4271,9 @@ fn an_address_carries_its_constant_index_in_words() {
     assert_eq!(address("p = &arr[-1];"), ("arr", Some(u32::MAX)));
 }
 
-// spec FTEF-31.41: an index that is no constant is the statement's, of the definition at the
-// word its constant part reaches; a constant vector's component is addressed too
+// spec FTEF-31.48: an index that is no constant is the statement's, of the definition whole,
+// a constant part before it added to it by `OP_ADD_I`
+// spec FTEF-31.47: a vector at a word past its definition's first keeps the word as its index
 #[test]
 fn an_address_at_an_index_that_is_no_constant_carries_the_index() {
     use qc_progs::Op;
@@ -4285,20 +4286,327 @@ fn an_address_at_an_index_that_is_no_constant_carries_the_index() {
         (statements[1].a, statements[1].b),
         (global(&progs, "arr"), global(&progs, "k"))
     );
-    for (statement, base, word) in [
-        ("p = &varr[1][k];", "varr", 3),
-        ("p = &gp.v[k];", "gp", 1),
-        ("p = &varr[0][k];", "varr", 0),
-    ] {
+    let (progs, statements) = addressed("p = &varr[0][k];");
+    assert_eq!(
+        opcodes(&statements)[..2],
+        numbers([Op::Boundcheck, Op::Globaladdress])
+    );
+    assert_eq!(
+        (statements[1].a, statements[1].b),
+        (global(&progs, "varr"), global(&progs, "k"))
+    );
+    for (statement, base, word) in [("p = &varr[1][k];", "varr", 3), ("p = &gp.v[k];", "gp", 1)] {
         let (progs, statements) = addressed(statement);
         assert_eq!(
-            opcodes(&statements)[..2],
-            numbers([Op::Boundcheck, Op::Globaladdress]),
+            opcodes(&statements)[..3],
+            numbers([Op::Boundcheck, Op::AddI, Op::Globaladdress]),
             "{statement}"
         );
         assert_eq!(
             (statements[1].a, statements[1].b),
-            (global(&progs, base) + word, global(&progs, "k")),
+            (immediate_int(&progs, word), global(&progs, "k")),
+            "{statement}"
+        );
+        assert_eq!(
+            (statements[2].a, statements[2].b),
+            (global(&progs, base), statements[1].c),
+            "{statement}"
+        );
+    }
+}
+
+/// DarkPlaces' target, with an array of each type and a value of each to store.
+const DARKPLACES: &str = "#pragma target dp\n\
+    typedef struct { float a; float b; } two_t;\n\
+    typedef struct { float a; float b; float c; float d; float e; } five_t;\n\
+    typedef struct { float a; vector v; int n; } pair_t;\n\
+    typedef struct { int b8 : 8; float g; } bits_t;\n\
+    enum class E : float { EA, EB };\n\
+    float pad; float farr[4] = { 7, 8, 9, 10 }; float garr[4]; vector varr[4]; pair_t gp;\n\
+    two_t sarr[3]; two_t st; five_t farr5[3]; five_t s5; bits_t bfarr[3];\n\
+    string sa[4]; entity ea[4]; .float fa[4]; int ia[4]; __uint ua[4]; float *pa[4];\n\
+    var void() fna[4]; E earr[4]; __variant vra[2]; __int8 barr[4];\n\
+    float f; int k; int i; vector v; string s; entity e; .float fl; int n; __uint u;\n\
+    float *p; var void() fn; E en; __variant vr;\n";
+
+/// `DARKPLACES` with `statement` as the body of `t`, compiled, and `t`'s statements.
+fn darkplaces(statement: &str) -> (ProgsFile, Vec<Statement>) {
+    let source = format!("{DARKPLACES}void t(void) {{ {statement} }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let statements = body(&progs, "t");
+    (progs, statements)
+}
+
+/// The global an integer immediate at `ofs` numbers.
+fn number(progs: &ProgsFile, ofs: i32) -> i32 {
+    i32::try_from(words(progs, ofs, 1)[0]).unwrap()
+}
+
+// spec FTEF-31.44: an element at an index that is no constant is reached by the number of the
+// array's first global, an integer immediate shared by each access, and `OP_ADD_I` of it and
+// the index; the number is the global's, not its first word's value
+// spec FTEF-31.45: a store of a float is `OP_GSTOREP_F` of the value and that global
+#[test]
+fn a_darkplaces_element_is_reached_by_its_global_number() {
+    use qc_progs::Op;
+    let (progs, statements) = darkplaces("farr[k] = f; farr[i] = f; garr[k] = f;");
+    let store = numbers([Op::Boundcheck, Op::AddI, Op::GstorepF]);
+    assert_eq!(opcodes(&statements)[..9], [store, store, store].concat());
+    for (at, array, index) in [(1, "farr", "k"), (4, "farr", "i"), (7, "garr", "k")] {
+        let add = &statements[at];
+        assert_eq!(
+            number(&progs, add.a),
+            global(&progs, array),
+            "{array}[{index}]"
+        );
+        assert_eq!(add.b, global(&progs, index));
+        let gstorep = &statements[at + 1];
+        assert_eq!((gstorep.a, gstorep.b), (global(&progs, "f"), add.c));
+    }
+    assert_eq!(statements[1].a, statements[4].a);
+    assert_ne!(statements[1].a, statements[7].a);
+}
+
+// spec FTEF-31.45: each word type is stored by its own `OP_GSTOREP_*`, a vector's index scaled
+// by its words, an integer, a `uint` or
+// a pointer by `_I`, and no `ArraySet` is called
+#[test]
+fn a_darkplaces_store_takes_the_type_s_opcode() {
+    use qc_progs::Op;
+    for (statement, op) in [
+        ("sa[k] = s;", Op::GstorepS),
+        ("ea[k] = e;", Op::GstorepEnt),
+        ("fa[k] = fl;", Op::GstorepFld),
+        ("fna[k] = fn;", Op::GstorepFnc),
+        ("ia[k] = n;", Op::GstorepI),
+        ("ua[k] = u;", Op::GstorepI),
+        ("pa[k] = p;", Op::GstorepI),
+    ] {
+        let (_, statements) = darkplaces(statement);
+        assert_eq!(
+            opcodes(&statements)[..3],
+            numbers([Op::Boundcheck, Op::AddI, op]),
+            "{statement}"
+        );
+    }
+    let (_, statements) = darkplaces("varr[k] = v;");
+    assert_eq!(
+        opcodes(&statements)[..4],
+        numbers([Op::Boundcheck, Op::MulI, Op::AddI, Op::GstorepV])
+    );
+}
+
+// spec FTEF-31.45: a struct is stored three words at a time by `OP_GSTOREP_V` and a word at a
+// time by `OP_GSTOREP_F`, each piece's global the element's plus the piece's word
+#[test]
+fn a_darkplaces_struct_is_stored_by_its_words() {
+    use qc_progs::Op;
+    let (progs, statements) = darkplaces("sarr[k] = st;");
+    assert_eq!(
+        opcodes(&statements)[..6],
+        numbers([
+            Op::Boundcheck,
+            Op::MulI,
+            Op::AddI,
+            Op::GstorepF,
+            Op::AddI,
+            Op::GstorepF
+        ])
+    );
+    assert_eq!(statements[3].b, statements[2].c);
+    assert_eq!(
+        (statements[4].a, statements[4].b),
+        (statements[2].c, immediate_int(&progs, 1))
+    );
+    assert_eq!(
+        (statements[5].a, statements[5].b),
+        (global(&progs, "st") + 1, statements[4].c)
+    );
+    let (progs, statements) = darkplaces("farr5[k] = s5;");
+    assert_eq!(
+        opcodes(&statements)[..8],
+        numbers([
+            Op::Boundcheck,
+            Op::MulI,
+            Op::AddI,
+            Op::GstorepV,
+            Op::AddI,
+            Op::GstorepF,
+            Op::AddI,
+            Op::GstorepF,
+        ])
+    );
+    assert_eq!(statements[4].b, immediate_int(&progs, 3));
+    assert_eq!(statements[6].b, immediate_int(&progs, 4));
+    assert_eq!(statements[6].a, statements[2].c);
+}
+
+// spec FTEF-31.45: a compound assignment reads the element and takes its global again to store
+#[test]
+fn a_darkplaces_compound_assignment_reads_and_stores() {
+    use qc_progs::Op;
+    let (_, statements) = darkplaces("farr[k] += f;");
+    let ops = opcodes(&statements);
+    for op in [Op::GloadF, Op::GstorepF] {
+        assert!(ops.contains(&numbers([op])[0]), "{op:?} in {statements:?}");
+    }
+    let calls = numbers([Op::Call0, Op::Call1, Op::Call2]);
+    assert!(!ops.iter().any(|op| calls.contains(op)), "{statements:?}");
+}
+
+// spec FTEF-31.46: each word type is read by its own `OP_GLOAD_*` of the element's global into
+// the value it makes, a vector's index scaled by its words, an integer or a pointer by `_I`
+#[test]
+fn a_darkplaces_read_takes_the_type_s_opcode() {
+    use qc_progs::Op;
+    for (statement, op) in [
+        ("f = farr[k];", Op::GloadF),
+        ("s = sa[k];", Op::GloadS),
+        ("e = ea[k];", Op::GloadEnt),
+        ("fl = fa[k];", Op::GloadFld),
+        ("fn = fna[k];", Op::GloadFnc),
+        ("n = ia[k];", Op::GloadI),
+        ("p = pa[k];", Op::GloadI),
+    ] {
+        let (_, statements) = darkplaces(statement);
+        assert_eq!(
+            opcodes(&statements)[..3],
+            numbers([Op::Boundcheck, Op::AddI, op]),
+            "{statement}"
+        );
+        assert_eq!(statements[2].a, statements[1].c, "{statement}");
+    }
+    let (progs, statements) = darkplaces("f = farr[k];");
+    assert_eq!(statements[2].c, global(&progs, "f"));
+    let (_, statements) = darkplaces("v = varr[k];");
+    assert_eq!(
+        opcodes(&statements)[..4],
+        numbers([Op::Boundcheck, Op::MulI, Op::AddI, Op::GloadV])
+    );
+}
+
+// spec FTEF-31.46: a struct or a variant is read into a block, `OP_GLOAD_V` for three words and
+// `OP_GLOAD_I` for each left, the global moved on after each read, the last included
+#[test]
+fn a_darkplaces_struct_is_read_by_its_words() {
+    use qc_progs::Op;
+    let (progs, statements) = darkplaces("st = sarr[k];");
+    assert_eq!(
+        opcodes(&statements)[..9],
+        numbers([
+            Op::Boundcheck,
+            Op::MulI,
+            Op::AddI,
+            Op::GloadI,
+            Op::AddI,
+            Op::GloadI,
+            Op::AddI,
+            Op::StoreF,
+            Op::StoreF,
+        ])
+    );
+    assert_eq!(statements[3].a, statements[2].c);
+    assert_eq!(
+        (statements[4].a, statements[4].b),
+        (statements[2].c, immediate_int(&progs, 1))
+    );
+    assert_eq!(statements[5].a, statements[4].c);
+    assert_eq!(statements[5].c, statements[3].c + 1);
+    assert_eq!(
+        (statements[7].a, statements[7].b),
+        (statements[3].c, global(&progs, "st"))
+    );
+    let (progs, statements) = darkplaces("vr = vra[k];");
+    assert_eq!(
+        opcodes(&statements)[..6],
+        numbers([
+            Op::Boundcheck,
+            Op::MulI,
+            Op::AddI,
+            Op::GloadV,
+            Op::AddI,
+            Op::StoreV
+        ])
+    );
+    assert_eq!(statements[4].b, immediate_int(&progs, 3));
+}
+
+// spec FTEF-31.46: a vector read by `OP_GLOAD_V` holds three words of its own, so a second read
+// leaves the first whole
+#[test]
+fn a_darkplaces_vector_read_keeps_its_three_words() {
+    use qc_progs::Op;
+    let (_, statements) = darkplaces("v = varr[k] + varr[i];");
+    let gload = numbers([Op::GloadV])[0];
+    let reads: Vec<&Statement> = statements.iter().filter(|s| s.op == gload).collect();
+    let [first, second] = reads[..] else {
+        panic!("two reads in {statements:?}");
+    };
+    let held = first.c..first.c + 3;
+    assert!(!held.contains(&second.c) && !held.contains(&(second.c + 2)));
+    for made in statements.iter().skip_while(|s| s.op != gload).skip(1) {
+        if made.op != numbers([Op::AddV])[0] {
+            assert!(!held.contains(&made.c), "{made:?} overwrites {held:?}");
+        }
+    }
+    let add = statements
+        .iter()
+        .find(|s| s.op == numbers([Op::AddV])[0])
+        .unwrap();
+    assert_eq!((add.a, add.b), (first.c, second.c));
+}
+
+// spec FTEF-31.47: on DarkPlaces' target a vector at a word past its definition's first, at an
+// index that is no constant, is the definition's global number plus the word and the index
+#[test]
+fn a_darkplaces_component_at_an_index_joins_the_word() {
+    use qc_progs::Op;
+    for (statement, array, word) in [("f = varr[1][k];", "varr", 3), ("f = gp.v[k];", "gp", 1)] {
+        let (progs, statements) = darkplaces(statement);
+        assert_eq!(
+            opcodes(&statements)[..4],
+            numbers([Op::Boundcheck, Op::AddI, Op::AddI, Op::GloadF]),
+            "{statement}"
+        );
+        assert_eq!(
+            (statements[1].a, statements[1].b),
+            (immediate_int(&progs, word), global(&progs, "k")),
+            "{statement}"
+        );
+        assert_eq!(number(&progs, statements[2].a), global(&progs, array));
+        assert_eq!(statements[2].b, statements[1].c);
+        assert_eq!(statements[3].c, global(&progs, "f"));
+    }
+}
+
+/// The messages of `DARKPLACES` with `statement` as the body of `t`, which must not compile.
+fn darkplaces_errors(statement: &str) -> Vec<String> {
+    super::errors_fteqcc(&format!("{DARKPLACES}void t(void) {{ {statement} }};\n"))
+}
+
+// spec FTEF-31.45: an enum, a variant, a narrow integer or a bitfield has no `OP_GSTOREP_*`
+// spec QCD-4.84: E0380 "QCC_StoreToPointer doesn't know how to store to that type"
+// spec FTEF-31.46: a `uint`, an enum or a bitfield has no `OP_GLOAD_*`
+// spec QCD-4.85: E0381 "Unable to load type TYPE with GLOAD... oops."
+#[test]
+fn a_darkplaces_type_with_no_opcode_is_refused() {
+    let store = "QCC_StoreToPointer doesn't know how to store to that type";
+    for statement in [
+        "earr[k] = en;",
+        "vra[k] = vr;",
+        "barr[k] = 1;",
+        "bfarr[k].b8 = 1;",
+    ] {
+        assert_eq!(darkplaces_errors(statement), [store], "{statement}");
+    }
+    for (statement, name) in [
+        ("en = earr[k];", "enum"),
+        ("u = ua[k];", "uint"),
+        ("f = bfarr[k].b8;", "bitfield"),
+    ] {
+        assert_eq!(
+            darkplaces_errors(statement),
+            [format!("Unable to load type {name} with GLOAD... oops.")],
             "{statement}"
         );
     }
@@ -4309,7 +4617,7 @@ fn refused(statement: &str) -> bool {
     compile_fteqcc(&format!("{ADDRESSED}void t(void) {{ {statement} }};\n")).is_err()
 }
 
-// spec FTEF-31.41: a constant vector's component is addressed in the vector
+// spec FTEF-31.48: a constant vector's component is addressed in the vector
 // spec FTEF-6.47: a narrow member's address is the definition's and its bytes
 // spec FTEF-31.40: a narrow element at an index that is no constant is stored through the address
 // spec FTEF-31.42: a 64-bit element is stored through the address by `OP_STOREP_I64`
@@ -4467,7 +4775,7 @@ fn a_bitfield_store_packs_the_value_into_its_word() {
     assert_eq!(statements[5].c, global(&progs, "ri"));
 }
 
-// spec FTEF-31.29: a vector in parentheses is read before its component is taken, and on a
+// spec FTEF-31.47: a vector in parentheses is read before its component is taken, and on a
 // target that reads elements by the array's functions a component by index is refused
 #[test]
 fn a_component_of_a_parenthesised_or_function_read_element() {
@@ -4496,7 +4804,7 @@ fn a_component_of_a_parenthesised_or_function_read_element() {
     assert!(compile_fteqcc(&source).is_err());
 }
 
-// spec FTEF-31.29: a component of an element of an array of vectors at an index that is no
+// spec FTEF-31.47: a component of an element of an array of vectors at an index that is no
 // constant is the float at the index plus the component's: read by `OP_LOADA_F`, stored
 // through the array's address and addressed at that index, with no load of the vector
 #[test]
@@ -4545,14 +4853,19 @@ fn a_component_of_an_indexed_vector_is_the_float_at_its_index() {
         opcodes(&statements)[..4],
         numbers([Op::ConvFtoi, Op::Boundcheck, Op::MulI, Op::LoadaF])
     );
-    // Of an element at a constant index the component counts from that element.
+    // Of an element at a constant index the component's index is added to the element's
+    // words, `ADD_I 3, k`, and the store is through the array's address.
     let (progs, statements) = addressed("varr[1][k] = r;");
     assert_eq!(
-        opcodes(&statements)[..3],
-        numbers([Op::Boundcheck, Op::Globaladdress, Op::StorepF])
+        opcodes(&statements)[..4],
+        numbers([Op::Boundcheck, Op::AddI, Op::Globaladdress, Op::StorepF])
     );
-    assert_eq!(statements[1].a, global(&progs, "varr") + 3);
-    assert_eq!(statements[2].c, global(&progs, "k"));
+    assert_eq!(
+        (statements[1].a, statements[1].b),
+        (immediate_int(&progs, 3), global(&progs, "k"))
+    );
+    assert_eq!(statements[2].a, global(&progs, "varr"));
+    assert_eq!(statements[3].c, statements[1].c);
 }
 
 // spec FTEF-31.40: the address of an element of 8 or 16 bits is the array's address and
@@ -9635,7 +9948,7 @@ fn a_struct_read_by_one_statement_is_stored_into_an_element() {
     assert_eq!(body(&progs, "t")[2].c, global(&progs, "sarr") + 2);
 }
 
-// spec FTEF-31.41: the address of a component of a constant vector named by member is the
+// spec FTEF-31.48: the address of a component of a constant vector named by member is the
 // vector's word, and its value is read from that word
 #[test]
 fn a_constant_vectors_component_is_addressed_in_the_vector() {

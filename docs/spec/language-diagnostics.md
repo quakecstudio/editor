@@ -429,6 +429,14 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   header's next function that is no `void()` and no constant 0: a literal (FTEF-19.14), a
   global of another type, a field's or a variable's, or a function of another type (FTEF-19.42,
   FTEF-19.90), at the next function; a fatal error.
+- **QCD-4.84** `E0380` "QCC_StoreToPointer doesn't know how to store to that type": under an
+  FTEQCC profile on a target whose element stores go through `OP_GSTOREP_*`, a store at an index
+  that is no constant of a value no `OP_GSTOREP_*` stores: an enum, a boolean, a narrow integer or
+  a bitfield (FTEF-31.45); a fatal error.
+- **QCD-4.85** `E0381` "Unable to load type TYPE with GLOAD... oops.": under an FTEQCC profile on
+  a target whose element reads are `OP_GLOAD_*`, a read at an index that is no constant of a
+  value no `OP_GLOAD_*` loads, TYPE its basic type's name (`basictypenames`): an enum, a boolean,
+  a `uint` or a bitfield (FTEF-31.46); a fatal error.
 
 ## QCD-5 Project, limit and fatal errors
 

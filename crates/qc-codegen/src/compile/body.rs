@@ -22,7 +22,7 @@ use super::arrays::Access;
 use super::{At, Compiler, Lowered, Written};
 use crate::Internal;
 use crate::back_end::Allocation;
-use crate::program::{Literal, OFS_RETURN, ValueType, operand};
+use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 
 impl Compiler<'_> {
     /// Writes `body`'s statements as the code of the function being compiled, `named` the span
@@ -472,7 +472,18 @@ impl Compiler<'_> {
             }
             Name::Address(id, bytes) => {
                 let target = self.program.get_def(self.index, id).at(span)?;
-                let place = self.program.address_immediate(target, bytes).at(span)?;
+                let place = self
+                    .program
+                    .address_immediate(target, Reloc::Address, bytes)
+                    .at(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
+            Name::GlobalNumber(id) => {
+                let target = self.program.get_def(self.index, id).at(span)?;
+                let place = self
+                    .program
+                    .address_immediate(target, Reloc::GlobalNumber, 0)
+                    .at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Made(made) => slots.slot(made).at(span)?,

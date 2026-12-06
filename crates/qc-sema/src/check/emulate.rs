@@ -328,7 +328,7 @@ impl Checker<'_> {
         if !row.makes_value() {
             return result;
         }
-        let words = match row.types[2].etype() {
+        let words = match row.result_etype() {
             Etype::Vector => 3,
             Etype::Int64 | Etype::Uint64 | Etype::Double => 2,
             _ => 1,

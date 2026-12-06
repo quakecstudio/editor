@@ -54,6 +54,17 @@ const WORD_BYTES: u32 = 4;
 /// (FTEF-21.36).
 const GLOBAL_ADDRESS: u32 = 1 << 31;
 
+/// What an immediate `QCC_MakeGAddress` makes holds of its definition, by the type it is made
+/// of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reloc {
+    /// `type_pointer`: the definition's address in bytes, marked a global's (FTEF-21.36).
+    Address,
+    /// `type_integer`: the number of the definition's first global, which DarkPlaces'
+    /// `OP_GSTOREP_*` and `OP_GLOAD_*` take (FTEF-31.44).
+    GlobalNumber,
+}
+
 /// The `_x`, `_y` and `_z` suffixes of a vector's components (QC-11.7).
 const COMPONENTS: [&str; 3] = ["_x", "_y", "_z"];
 
@@ -363,12 +374,13 @@ pub(crate) struct Program {
     /// The globals that are to hold a function's number once every function is defined, each
     /// with the function's definition (`$relocf`, FTEF-32.23).
     function_relocs: Vec<(u32, usize)>,
-    /// The globals that hold the address of a definition, each with the definition, once every
-    /// definition has its offset (`QCC_MakeGAddress`'s `reloc`, FTEF-21.36).
-    pointer_relocs: Vec<(u32, usize)>,
-    /// The pointer immediate of each definition's first word, by the definition's place
-    /// (`gaddress`, FTEF-21.36).
-    addresses: HashMap<usize, usize>,
+    /// The globals that hold the address or the global number of a definition, each with the
+    /// definition and which it holds, once every definition has its offset
+    /// (`QCC_MakeGAddress`'s `reloc`, FTEF-21.36, FTEF-31.44).
+    relocs: Vec<(u32, usize, Reloc)>,
+    /// The immediate last made of each definition's first word and what it holds, by the
+    /// definition's place (`gaddress`, FTEF-21.36).
+    addresses: HashMap<usize, (usize, Reloc)>,
     /// Where each class's member is held (FTEF-9.29), once a member is asked for.
     pools: Option<Pools>,
     /// The first global of each pool of [`Program::pools`], once it is taken.
@@ -412,7 +424,7 @@ impl Program {
             translated: 0,
             named_functions: Vec::new(),
             function_relocs: Vec::new(),
-            pointer_relocs: Vec::new(),
+            relocs: Vec::new(),
             addresses: HashMap::new(),
             pools: None,
             pool_bases: Vec::new(),
@@ -1381,29 +1393,39 @@ impl Program {
         Ok(())
     }
 
-    /// `QCC_MakeGAddress` (FTEF-21.36): the pointer immediate that holds the address `bytes`
-    /// into the definition at `target`, an `IMMEDIATE` no literal shares, made once for a
-    /// definition's first word. Its word is the offset into the definition until
-    /// [`Program::resolve_pointer_relocs`].
+    /// `QCC_MakeGAddress` (FTEF-21.36, FTEF-31.44): the immediate that holds what `reloc` names
+    /// of the definition at `target`, its address `bytes` into it or its global number, an
+    /// `IMMEDIATE` no literal shares. One of a definition's first word is shared while it is
+    /// the last made of it and holds the same (`if (relocof->gaddress && !idx &&
+    /// relocof->gaddress->type->type == type->type)`). Its word is the offset into the
+    /// definition until [`Program::resolve_relocs`].
     pub(crate) fn address_immediate(
         &mut self,
         target: usize,
+        reloc: Reloc,
         bytes: u32,
     ) -> Result<usize, Internal> {
         if bytes == 0
-            && let Some(&place) = self.addresses.get(&target)
+            && let Some(&(place, made)) = self.addresses.get(&target)
+            && made == reloc
         {
             return Ok(place);
         }
-        let ty = match &self.defs.get(target).ok_or(Internal::NoDefinition)?.ty {
-            ValueType::Of(ty) => ty.clone(),
-            ValueType::FloatField => Type::Simple(SimpleType::Float),
+        let ty = match reloc {
+            Reloc::Address => {
+                let pointee = match &self.defs.get(target).ok_or(Internal::NoDefinition)?.ty {
+                    ValueType::Of(ty) => ty.clone(),
+                    ValueType::FloatField => Type::Simple(SimpleType::Float),
+                };
+                Type::Pointer(Rc::new(pointee))
+            }
+            Reloc::GlobalNumber => Type::Named(merge::INTEGER.into()),
         };
         let ofs = self.allocate_global(1)?;
         let place = self.defs.len();
         self.defs.push(Def {
             name: "IMMEDIATE".to_owned(),
-            ty: ValueType::Of(Type::Pointer(Rc::new(ty))),
+            ty: ValueType::Of(ty),
             ofs,
             scope: None,
             initialized: false,
@@ -1411,36 +1433,43 @@ impl Program {
             count: None,
             id: None,
         });
-        self.relocate_pointer(ofs, target, bytes)?;
+        self.relocate(ofs, target, reloc, bytes)?;
         if bytes == 0 {
-            self.addresses.insert(target, place);
+            self.addresses.insert(target, (place, reloc));
         }
         Ok(place)
     }
 
-    /// FTEF-21.36: the global at `at` is to hold the address `bytes` into the definition at
-    /// `target`.
-    pub(crate) fn relocate_pointer(
+    /// FTEF-21.36, FTEF-31.44: the global at `at` is to hold what `reloc` names of the
+    /// definition at `target`, `bytes` after its start.
+    pub(crate) fn relocate(
         &mut self,
         at: u32,
         target: usize,
+        reloc: Reloc,
         bytes: u32,
     ) -> Result<(), Internal> {
         self.set_words(at, &[bytes])?;
-        self.pointer_relocs.push((at, target));
+        self.relocs.push((at, target, reloc));
         Ok(())
     }
 
-    /// FTEF-21.36: every global that holds an address adds its definition's byte offset, now
-    /// that each has its offset, and is marked a global's address, `0x80000000`.
-    pub(crate) fn resolve_pointer_relocs(&mut self) -> Result<(), Internal> {
-        for (at, target) in std::mem::take(&mut self.pointer_relocs) {
+    /// Now that every definition has its offset, each global that holds an address adds its
+    /// definition's offset in bytes and is marked a global's address, `0x80000000`
+    /// (FTEF-21.36); each that holds a global number adds its definition's offset in words
+    /// (FTEF-31.44).
+    pub(crate) fn resolve_relocs(&mut self) -> Result<(), Internal> {
+        for (at, target, reloc) in std::mem::take(&mut self.relocs) {
             let ofs = self.defs.get(target).ok_or(Internal::NoDefinition)?.ofs;
-            let bytes = ofs
-                .checked_mul(WORD_BYTES)
-                .and_then(|bytes| bytes.checked_add(self.word(at)))
-                .ok_or(Internal::TooLarge)?;
-            self.set_words(at, &[bytes | GLOBAL_ADDRESS])?;
+            let word = match reloc {
+                Reloc::Address => ofs
+                    .checked_mul(WORD_BYTES)
+                    .and_then(|bytes| bytes.checked_add(self.word(at)))
+                    .map(|bytes| bytes | GLOBAL_ADDRESS),
+                Reloc::GlobalNumber => ofs.checked_add(self.word(at)),
+            }
+            .ok_or(Internal::TooLarge)?;
+            self.set_words(at, &[word])?;
         }
         Ok(())
     }

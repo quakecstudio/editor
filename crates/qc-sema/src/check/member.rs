@@ -552,7 +552,7 @@ impl Checker<'_> {
     /// by `reference` (`v.y` or `v[1]`): a constant, named as the vector immediate's word while it
     /// still is that constant, so that it is read from the vector's own word as FTEQCC reads it
     /// (`REF_ARRAY` of the vector at the index); a vector that is a definition keeps it, which
-    /// its address names (FTEF-31.41). The vector is placed before its word is read.
+    /// its address names (FTEF-31.48). The vector is placed before its word is read.
     pub(super) fn constant_component(
         &mut self,
         base: &Value,
@@ -662,7 +662,7 @@ impl Checker<'_> {
             {
                 self.indexed_component(base, def, load, word, component, selector)?
             }
-            // FTEF-31.29: `a[i].y` of an array of vectors at an index no constant is the float
+            // FTEF-31.47: `a[i].y` of an array of vectors at an index no constant is the float
             // at the index plus the component's word, as a struct's member is.
             (_, Some(word))
                 if !self.global

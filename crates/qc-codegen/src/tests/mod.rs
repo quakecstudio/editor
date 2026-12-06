@@ -166,6 +166,13 @@ pub(crate) fn immediate_string(progs: &ProgsFile, text: &str) -> i32 {
     })
 }
 
+/// The global offset of the `IMMEDIATE` integer definition holding `value`.
+pub(crate) fn immediate_int(progs: &ProgsFile, value: i32) -> i32 {
+    immediate_where(progs, 8, |p, ofs| {
+        p.globals[ofs].bits() == value.cast_unsigned()
+    })
+}
+
 /// The global offset of the `IMMEDIATE` vector definition holding `v`.
 pub(crate) fn immediate_vector(progs: &ProgsFile, v: [f32; 3]) -> i32 {
     immediate_where(progs, 3, |p, ofs| {

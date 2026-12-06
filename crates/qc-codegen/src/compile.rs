@@ -32,7 +32,7 @@ use crate::Internal;
 use crate::names::Names;
 use crate::precache::Precaches;
 
-use crate::program::{self, Literal, Locals, OFS_PARM0, Program, ValueType, operand};
+use crate::program::{self, Literal, Locals, OFS_PARM0, Program, Reloc, ValueType, operand};
 
 mod allocate;
 mod arrays;
@@ -522,7 +522,9 @@ impl<'a> Compiler<'a> {
                             let target = self.program.get_def(self.index, target).at(span)?;
                             let ofs = self.program.def(place).at(span)?.ofs;
                             let bytes = value.words().first().copied().unwrap_or_default();
-                            self.program.relocate_pointer(ofs, target, bytes).at(span)?;
+                            self.program
+                                .relocate(ofs, target, Reloc::Address, bytes)
+                                .at(span)?;
                         }
                     } else {
                         // FTEF-19.58: a constant of the same type named, a string's or a

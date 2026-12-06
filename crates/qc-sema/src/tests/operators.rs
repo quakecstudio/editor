@@ -94,7 +94,10 @@ fn a_mismatch_uses_the_first_row_in_table_order() {
         assert_eq!(
             diags(&body(&format!("a = a {operator} s;"))),
             [
-                one(Code::E0302, &format!("type mismatch for {operator} (float and string)")),
+                one(
+                    Code::E0302,
+                    &format!("type mismatch for {operator} (float and string)")
+                ),
                 one(Code::E0213, "Cannot cast from string to float"),
             ]
         );

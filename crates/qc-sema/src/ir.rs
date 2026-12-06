@@ -157,6 +157,10 @@ pub enum Name {
     /// definition and the bytes after its start, relocated when the definition is laid out
     /// (FTEF-21.36).
     Address(DefId, u32),
+    /// The integer immediate `QCC_MakeGAddress` makes for DarkPlaces' `OP_GSTOREP_*` and
+    /// `OP_GLOAD_*`: the number of the definition's first global, relocated when the
+    /// definition is laid out (FTEF-31.44).
+    GlobalNumber(DefId),
 }
 
 impl Name {
@@ -196,7 +200,8 @@ impl Name {
             | Self::ArrayGet(_)
             | Self::ArraySet(_)
             | Self::Nested(_)
-            | Self::Address(..) => return None,
+            | Self::Address(..)
+            | Self::GlobalNumber(_) => return None,
         })
     }
 
@@ -214,6 +219,7 @@ impl Name {
             | Self::ArraySet(_)
             | Self::Nested(_)
             | Self::Address(..)
+            | Self::GlobalNumber(_)
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)
@@ -323,6 +329,15 @@ impl BodyStatement {
             // FTEF-31.20: on a target whose stores take an offset the address is the array's
             // alone, `QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], base, nullsref, NULL)`.
             Op::Globaladdress => [a, false, c],
+            // FTEF-31.46: DarkPlaces' `OP_GLOAD_*` read the global whose number is a,
+            // `QCC_PR_StatementFlags(&pr_opcodes[OP_GLOAD_F], index, nullsref, NULL, flags)`.
+            Op::GloadI
+            | Op::GloadF
+            | Op::GloadFld
+            | Op::GloadEnt
+            | Op::GloadS
+            | Op::GloadFnc
+            | Op::GloadV => [a, false, c],
             // FTEF-31.21: a load through a pointer with no index reads at its offset 0,
             // `QCC_LoadFromPointer(source, nullsref, type)`.
             Op::LoadpF
@@ -369,7 +384,7 @@ impl BodyStatement {
             return None;
         }
         let etype = if row.makes_value() {
-            row.types[2].etype()
+            row.result_etype()
         } else if self.b == Some(Name::Made(index)) {
             row.types[1].etype()
         } else {

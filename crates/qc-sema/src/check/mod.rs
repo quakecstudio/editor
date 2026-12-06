@@ -22,6 +22,7 @@ mod expr;
 mod flow;
 pub(crate) mod fold;
 mod format;
+mod global_pointer;
 mod member;
 pub(crate) mod opcodes;
 mod place;
@@ -374,6 +375,9 @@ pub(crate) enum Sym {
     /// The pointer immediate of the address of a definition and the bytes after its start,
     /// relocated as the definition is laid out (`QCC_MakeGAddress`, FTEF-21.36).
     Address(DefId, u32),
+    /// The integer immediate of the number of a definition's first global, relocated as the
+    /// definition is laid out (`QCC_MakeGAddress` of `type_integer`, FTEF-31.44).
+    GlobalNumber(DefId),
 }
 
 impl Sym {
@@ -381,7 +385,7 @@ impl Sym {
     pub(crate) const fn def(self) -> Option<DefId> {
         match self {
             Self::Def(def, _, _) => Some(def),
-            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) | Self::GlobalNumber(_) => None,
         }
     }
 
@@ -389,7 +393,7 @@ impl Sym {
     pub(crate) const fn whole(self) -> Option<(Self, u32)> {
         match self {
             Self::Def(def, constant, ofs) => Some((Self::Def(def, constant, 0), ofs)),
-            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) | Self::GlobalNumber(_) => None,
         }
     }
 
@@ -398,7 +402,9 @@ impl Sym {
     pub(crate) const fn at(self, words: u32) -> Self {
         match self {
             Self::Def(def, constant, ofs) => Self::Def(def, constant, ofs.saturating_add(words)),
-            Self::Temp | Self::Immediate(_) | Self::Address(..) => Self::Temp,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) | Self::GlobalNumber(_) => {
+                Self::Temp
+            }
         }
     }
 
@@ -407,7 +413,7 @@ impl Sym {
         match self {
             Self::Temp => false,
             Self::Def(_, constant, _) => constant,
-            Self::Immediate(_) | Self::Address(..) => true,
+            Self::Immediate(_) | Self::Address(..) | Self::GlobalNumber(_) => true,
         }
     }
 }
@@ -480,6 +486,7 @@ impl Value {
             Sym::Def(def, _, word) => Some(ir::Name::Def(def, word)),
             Sym::Immediate(constant) => constant.immediate().map(ir::Name::Immediate),
             Sym::Address(def, bytes) => Some(ir::Name::Address(def, bytes)),
+            Sym::GlobalNumber(def) => Some(ir::Name::GlobalNumber(def)),
             Sym::Temp => None,
         }
     }
