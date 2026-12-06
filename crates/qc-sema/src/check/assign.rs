@@ -1488,15 +1488,17 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.52: the statements of [`Checker::small_store`] of `op` for `value` through
-    /// `pointer`
-    /// at index 0: the opcode itself where the target has it, else the word read by
-    /// `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits cleared,
-    /// the two joined and the word stored back by `OP_STOREP_I` (or else `OP_STOREP_F`).
+    /// FTEF-6.55: the statements of [`Checker::small_store`] of `op` for `value` through
+    /// `pointer` at the start of its word `at_word`, the index `at_word` times the small stores a
+    /// word holds: the opcode itself at that index where the target has it, else the word
+    /// read by `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits
+    /// cleared, the two joined and the word stored back by `OP_STOREP_I` (or else
+    /// `OP_STOREP_F`), the index split into the word and a place of 0 folded.
     pub(super) fn small_store_through(
         &mut self,
         op: Op,
         [value, pointer]: [ir::Name; 2],
+        at_word: u32,
         span: Span,
     ) {
         let target = self.env.target_at(span.start);
@@ -1511,7 +1513,10 @@ impl Checker<'_> {
                 op,
                 a: Some(value),
                 b: Some(pointer),
-                c: constant(ir::ImmediateKind::Integer, 0),
+                c: constant(
+                    ir::ImmediateKind::Integer,
+                    at_word.saturating_mul(SmallStore::of(op).in_word()),
+                ),
             });
             return;
         }
@@ -1521,7 +1526,7 @@ impl Checker<'_> {
         // the two joined.
         let [load, mask_value, shift, clear, join] = SmallStore::EMULATION;
         let word = self
-            .push_made(load, Some(pointer), uint(0))
+            .push_made(load, Some(pointer), uint(at_word))
             .map(ir::Name::Made);
         let masked = self
             .push_made(mask_value, Some(value), uint(mask))
@@ -1538,7 +1543,7 @@ impl Checker<'_> {
             op: store,
             a: joined,
             b: Some(pointer),
-            c: uint(0),
+            c: uint(at_word),
         });
     }
 

@@ -25,7 +25,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
 use crate::check::pointer::WORD_BYTES;
-use crate::check::pointer::{Pointee, int};
+use crate::check::pointer::{IndexUnits, Pointee, int};
 use crate::check::{
     Bitfield, ElementRef, FieldRef, Fold, MemberArray, MemberStart, RefStore, Reference, Sym, Value,
 };
@@ -888,7 +888,7 @@ impl Checker<'_> {
             return Ok(element_of(field.entity, element));
         }
         // FTEF-31.34: the entity is read once the whole index, the array's word added, is.
-        let at = self.member_array_index(&array, &at, span)?;
+        let at = self.member_array_index(&array, &at, &base.ty, span)?;
         let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
         self.field_array_load(element_of(entity, field.element), def, &at, span)
     }
@@ -1183,6 +1183,14 @@ impl Checker<'_> {
                     let place = match index {
                         None => Some(word),
                         Some(index) if at == 0 => Some(index),
+                        // `OP_ADD_I` of a constant index and the word folds to their sum.
+                        Some(ir::Name::Immediate(ir::Immediate {
+                            kind: ir::ImmediateKind::Integer,
+                            words: [first_word, _, _],
+                        })) => Some(ir::Name::Immediate(ir::Immediate {
+                            kind: ir::ImmediateKind::Integer,
+                            words: [first_word.wrapping_add(at), 0, 0],
+                        })),
                         Some(index) => self
                             .push_made(Op::AddI, Some(index), Some(word))
                             .map(ir::Name::Made),
@@ -1328,10 +1336,16 @@ impl Checker<'_> {
             let length = self.head_length(&base);
             self.bounds(constant, length, span);
             let at = self.bound_checked(at, constant, length, span)?;
-            let at = self.scaled_index(&base.ty, at, span)?;
             let at = match &base.reference {
-                Reference::ArrayHead(Some(member)) => self.member_array_index(member, &at, span)?,
-                _ => at,
+                Reference::ArrayHead(Some(member)) if member.through.is_some() => {
+                    let at = self.pointer_index(&base.ty, at, span)?;
+                    self.member_array_index(member, &at, &base.ty, span)?
+                }
+                Reference::ArrayHead(Some(member)) => {
+                    let at = self.scaled_index(&base.ty, at, span)?;
+                    self.member_array_index(member, &at, &base.ty, span)?
+                }
+                _ => self.scaled_index(&base.ty, at, span)?,
             };
             if let Reference::ArrayHead(Some(MemberArray {
                 through: Some(named),
@@ -1352,7 +1366,7 @@ impl Checker<'_> {
         }
         match (self.etype_of(&base.ty), &base.ty) {
             (Some(Etype::Pointer), Type::Pointer(pointee)) => {
-                let at = self.scaled_index(pointee, at, span)?;
+                let at = self.pointer_index(pointee, at, span)?;
                 let pointer = self.read(base.clone(), span)?;
                 let named = self.name_of(&pointer);
                 Ok(Value {
@@ -1445,7 +1459,7 @@ impl Checker<'_> {
         };
         let component = Some((word, WORD_ALIGNMENT));
         let before = self.generated.len();
-        let index = self.member_index(pointer.index.as_ref(), component, span)?;
+        let index = self.member_index(pointer.index.as_ref(), component, WORD_ALIGNMENT, span)?;
         let (named, index) = self.read_pointer_last(pointer.named, index, before);
         Ok(Value {
             readonly: base.readonly,
@@ -1507,8 +1521,15 @@ impl Checker<'_> {
 
     /// FTEF-6.49: a member array's index added to the member's word, `idx` an `int` on a target
     /// with `OP_ADD_I` and else a float: `OP_ADD_F` of two floats, else `OP_ADD_I` of both made
-    /// integers.
-    fn member_array_index(&mut self, member: &MemberArray, at: &Value, span: Span) -> Checked {
+    /// integers. Through a pointer the word is counted in the units of `element`, the array's
+    /// element type, `ofs*=(32/p->type->align)` (FTEF-6.53).
+    fn member_array_index(
+        &mut self,
+        member: &MemberArray,
+        at: &Value,
+        element: &Type,
+        span: Span,
+    ) -> Checked {
         let int_target = self.env.target_at(span.start).valid(Op::AddI);
         let word = match &member.start {
             // The struct an element at an index that is no constant: that index plus this, both
@@ -1524,7 +1545,16 @@ impl Checker<'_> {
                 return self.emit(Op::AddI, &outer, &at, span);
             }
             MemberStart::Index(outer) => return self.joined_index(outer, at, span),
-            MemberStart::Word(word) => i32::try_from(*word).unwrap_or(i32::MAX),
+            MemberStart::Word(word) => {
+                let units = if member.through.is_some() {
+                    WORD_ALIGNMENT
+                        .checked_div(self.align_of(element))
+                        .unwrap_or(1)
+                } else {
+                    1
+                };
+                i32::try_from(word.saturating_mul(units)).unwrap_or(i32::MAX)
+            }
         };
         let offset = if int_target {
             Value::constant(Constant::int(word))
@@ -1567,6 +1597,24 @@ impl Checker<'_> {
         }
         let at = self.converted(&at, Etype::Integer, span)?;
         self.emit(Op::MulI, &at, &Value::constant(Constant::int(words)), span)
+    }
+
+    /// FTEF-6.53: the index of an element reached through a pointer: of a type with bits of
+    /// its own (`t->bits`), a struct or union of 8- and 16-bit members, made an integer and
+    /// counted in its alignment's units, `OP_MUL_I` by `t->bits/t->align`, which for one unit
+    /// emits nothing; else [`Self::scaled_index`]. A definition's array keeps a word for each
+    /// such element, as FTEF-6.54 has it.
+    fn pointer_index(&mut self, element: &Type, at: Value, span: Span) -> Checked {
+        let Some(layout) = self.env.layout(element).filter(|l| l.bits != 0) else {
+            return self.scaled_index(element, at, span);
+        };
+        let at = self.converted(&at, Etype::Integer, span)?;
+        let units = layout.bits.checked_div(layout.align).unwrap_or(1);
+        if units == 1 {
+            return Ok(at);
+        }
+        let units = Value::constant(Constant::int(i32::try_from(units).unwrap_or(i32::MAX)));
+        self.emit(Op::MulI, &at, &units, span)
     }
 
     /// FTEF-31.2: a string's index: under `qccx` the string offset, a float index the warning
@@ -1677,12 +1725,14 @@ impl Checker<'_> {
                 self.definition_address(value, span)
             }
             Reference::Pointer(pointer) => {
-                // FTEF-31.12: `&p[i]` of an 8- or 16-bit pointee is `p + i` in bytes, by
-                // `OP_ADD_I`: the index made an integer times the width, a constant's folded, as
+                // FTEF-31.12: `&p[i]` of a pointee not word-aligned, an 8- or 16-bit integer or
+                // a struct of them (FTEF-6.53), is `p + i` in bytes, by `OP_ADD_I`: the index
+                // made an integer times its alignment's bytes, a constant's folded, as
                 // `QCC_Eval_Int` of a constant index gives it.
                 if let Some(index) = &pointer.index
                     && index.known().is_none_or(|c| c.i() != 0)
-                    && let Some(bits) = narrow_bits(&value.ty)
+                    && let Some(bits) =
+                        Some(self.align_of(&value.ty)).filter(|&a| a != WORD_ALIGNMENT)
                 {
                     let address = Value {
                         operand: pointer.named,
@@ -2174,7 +2224,13 @@ impl Checker<'_> {
                     // FTEF-6.44, FTEF-6.45, FTEF-31.20: the element is stored through the
                     // address as through a pointer, a value of no word type word by word
                     // (`QCC_StoreToPointer`).
-                    return self.store_to_pointer(lhs, index.as_ref(), stored, pointer, span);
+                    return self.store_to_pointer(
+                        lhs,
+                        (index.as_ref(), IndexUnits::Words),
+                        stored,
+                        pointer,
+                        span,
+                    );
                 }
                 let null = stored.known().is_some_and(Constant::null);
                 if !null && self.etype_of(&stored.ty) != self.etype_of(&lhs.ty) {
@@ -2211,7 +2267,13 @@ impl Checker<'_> {
                     return Ok(());
                 };
                 let index = pointer.index.clone();
-                self.store_to_pointer(&lhs, index.as_ref(), stored, pointer.named, span)
+                self.store_to_pointer(
+                    &lhs,
+                    (index.as_ref(), IndexUnits::Aligned),
+                    stored,
+                    pointer.named,
+                    span,
+                )
             }
         }
     }

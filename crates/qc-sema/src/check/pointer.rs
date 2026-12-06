@@ -39,6 +39,16 @@ pub(super) enum Pointee {
     Words(Option<i32>),
 }
 
+/// What an index of a type not word-aligned counts, which a store through a pointer scales
+/// to bytes (FTEF-6.55).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IndexUnits {
+    /// The units of the type's alignment, as an index through a pointer counts (FTEF-6.53).
+    Aligned,
+    /// Words, as an index into a definition's array counts (FTEF-6.54).
+    Words,
+}
+
 /// A narrow load: how many of a word's bytes it reads, and whether it extends the sign.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Narrow {
@@ -352,7 +362,7 @@ impl Checker<'_> {
     pub(super) fn store_to_pointer(
         &mut self,
         lhs: &Value,
-        index: Option<&Value>,
+        (index, units): (Option<&Value>, IndexUnits),
         source: &Value,
         through: Option<ir::Name>,
         span: Span,
@@ -432,7 +442,7 @@ impl Checker<'_> {
                     source,
                     &pointer,
                     through,
-                    index.as_ref(),
+                    (index.as_ref(), units),
                     &ty,
                     span,
                 );
@@ -523,20 +533,22 @@ impl Checker<'_> {
 
     /// FTEF-6.18: `QCC_StoreToPointer`'s `case ev_struct: case ev_union:` and its `default`:
     /// `source`, a `ty`, stored word by word through the pointer `through`, whose value of this
-    /// layer is `pointer`, at `index`. Each store is checked and written in turn.
+    /// layer is `pointer`, at `index`. Each store is checked and written in turn. FTEF-6.55: a
+    /// type not word-aligned first has its index, of its alignment's units, scaled to bytes and
+    /// added to the pointer, which is stored through at no index.
     ///
     /// On a target whose stores take an offset, [`Self::offset_store_steps`], each at its
     /// word's index: the word itself with no `index`, else `OP_ADD_I` of `index` and the word,
     /// which the first word folds away; an `OP_ADD_I` the target lacks is emulated for its
-    /// diagnostics. A struct that is not whole words is checked as those steps, and written,
-    /// FTEF-6.52, as one small store of its word when it is 8 or 16 bits in all; a wider one is
-    /// not followed.
+    /// diagnostics. A struct that is not whole words is checked as those steps and written,
+    /// FTEF-6.55, as its whole words and then one small store of the 16 or 8 bits left; any
+    /// other bits left are the fatal error "Underwrote".
     ///
     /// FTEF-6.50: on a target whose stores take none, the index is added to the pointer by
     /// `OP_ADD_PIW` first, then each of [`Self::moved_store_steps`] is stored through the
-    /// pointer moved to its word, a struct that is not whole words too when it has no index
-    /// (FTEF-6.52); an `OP_ADD_PIW` the target lacks is emulated for its diagnostics, and the
-    /// body not followed.
+    /// pointer moved to its word, a struct that is not whole words too (FTEF-6.55); an
+    /// `OP_ADD_PIW` the target lacks is emulated for its diagnostics, and the body not
+    /// followed.
     ///
     /// The body does not follow a store from a value whose words it cannot name, through a
     /// pointer or at an index it cannot name, or of a type of no layout.
@@ -545,7 +557,7 @@ impl Checker<'_> {
         source: &Value,
         pointer: &Value,
         through: Option<ir::Name>,
-        index: Option<&Value>,
+        (index, units): (Option<&Value>, IndexUnits),
         ty: &Type,
         span: Span,
     ) -> Result<(), Fatal> {
@@ -556,6 +568,18 @@ impl Checker<'_> {
                 kind: ir::ImmediateKind::Integer,
                 words: [at, 0, 0],
             })
+        };
+        // FTEF-6.55: a type not word-aligned is stored through the pointer moved to its index.
+        let align = self.align_of(ty);
+        let moved = match index.filter(|_| align != WORD_ALIGNMENT) {
+            Some(index) => {
+                Some(self.moved_to_units((pointer, through), (index, units), align, span)?)
+            }
+            None => None,
+        };
+        let (pointer, through, index) = match &moved {
+            Some(moved) => (moved, self.name_of(moved), None),
+            None => (pointer, through, index),
         };
         let layout = self.env.layout(ty);
         let words = layout.map_or(1, |layout| layout.words);
@@ -575,10 +599,42 @@ impl Checker<'_> {
         });
         // Whether the body follows the store, every piece of it written.
         let written = if target.stores_at_offset() {
-            let pieces = followed.zip(from).filter(|_| whole);
-            let mut small_written = false;
-            for (offset, op) in self.offset_store_steps(words, span) {
-                if let Some((pointer, from)) = pieces {
+            // FTEF-6.55: its bits walked, the whole words of them, then 16 or 8 bits left by
+            // one small store, which reads a definition's word or a made value's; any other
+            // bits left, or a small store the target can neither write nor emulate, are not
+            // written.
+            let bits = layout.map_or(0, |l| l.bits);
+            let full = if whole {
+                words
+            } else {
+                bits.checked_div(WORD_ALIGNMENT).unwrap_or(0)
+            };
+            let rest = if whole {
+                0
+            } else {
+                bits.checked_rem(WORD_ALIGNMENT).unwrap_or(0)
+            };
+            let small = [Op::StorepI16, Op::StorepI8]
+                .into_iter()
+                .find(|&op| u32::try_from(SmallStore::of(op).bits) == Ok(rest));
+            let small_from = from
+                .filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)))
+                .and_then(|from| from.word(full));
+            let narrow = match small {
+                _ if rest == 0 => Some(None),
+                Some(op)
+                    if at.is_none()
+                        && (target.valid(op)
+                            || SmallStore::EMULATION.iter().all(|&op| target.valid(op))) =>
+                {
+                    small_from.map(|from| Some((op, from)))
+                }
+                _ => None,
+            };
+            let pieces = followed.zip(from).zip(narrow);
+            // Only the whole words are words: a vector's three never run into the bits left.
+            for (offset, op) in self.offset_store_steps(full, span) {
+                if let Some(((pointer, from), _)) = pieces {
                     let place = match at {
                         None => Some(immediate(offset)),
                         Some(index) if offset == 0 => Some(index),
@@ -605,29 +661,24 @@ impl Checker<'_> {
                 }
                 self.simple_statement(op, span)?;
             }
-            // FTEF-6.52: a struct of 8 or 16 bits in all is one small store of its word.
-            let small = [Op::StorepI8, Op::StorepI16].into_iter().find(|&op| {
-                layout.is_some_and(|l| u32::try_from(SmallStore::of(op).bits) == Ok(l.bits))
-            });
-            // A small store reads a definition's word or a made value's.
-            let word_from =
-                from.filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
-            if let (false, Some(op), Some(from), Some(pointer), None) =
-                (whole, small, word_from, followed, at)
-                && (target.valid(op) || SmallStore::EMULATION.iter().all(|&op| target.valid(op)))
-            {
-                self.small_store_through(op, [from, pointer], span);
-                small_written = true;
+            // QCD-4.86: bits left that no small store takes, `if (i != bits)`.
+            if rest != 0 && small.is_none() {
+                return self
+                    .fatal(Code::E0382, span, "Underwrote".to_owned())
+                    .map(|_| ());
             }
-            pieces.is_some() || small_written
+            if let Some(((pointer, _), Some((op, from)))) = pieces {
+                self.small_store_through(op, [from, pointer], full, span);
+            }
+            pieces.is_some()
         } else {
             let emulated = !target.valid(Op::AddPiw);
             if let Some(index) = index.filter(|_| emulated) {
                 self.emit(Op::AddPiw, pointer, index, span)?;
             }
             // The pointer moved to the index; an index of 0 adds nothing, its `OP_ADD_PIW`
-            // folded away (FTEF-6.45). A struct that is not whole words is its words too, at no
-            // index (FTEF-6.52).
+            // folded away (FTEF-6.45). A struct that is not whole words is its words too, its
+            // index already in the pointer (FTEF-6.55).
             let base = match (
                 followed.filter(|_| !emulated && (whole || at.is_none())),
                 from,
@@ -669,6 +720,34 @@ impl Checker<'_> {
             self.followed = false;
         }
         Ok(())
+    }
+
+    /// FTEF-6.55: the pointer `pointer`, named `through`, moved to `index`, an index of
+    /// `units`, which the stores' word indexes are not: the index scaled, `OP_MUL_I` by
+    /// `32/align` of `align`, the stored type's alignment, for the units of the alignment
+    /// (FTEF-6.53), or by a word's bytes for words (FTEF-6.54), and added to the pointer by
+    /// `OP_ADD_I` (`if (type->align != 32)` of `QCC_StoreToPointer`).
+    fn moved_to_units(
+        &mut self,
+        (pointer, through): (&Value, Option<ir::Name>),
+        (index, units): (&Value, IndexUnits),
+        align: u32,
+        span: Span,
+    ) -> Result<Value, Fatal> {
+        let per_word = match units {
+            IndexUnits::Aligned => WORD_ALIGNMENT
+                .checked_div(align)
+                .and_then(|per| i32::try_from(per).ok())
+                .unwrap_or(1),
+            IndexUnits::Words => WORD_BYTES,
+        };
+        let per_word = int(per_word);
+        let bytes = self.emit(Op::MulI, index, &per_word, span)?;
+        let base = Value {
+            operand: through,
+            ..Value::of(pointer.ty.clone())
+        };
+        self.emit(Op::AddI, &base, &bytes, span)
     }
 
     /// FTEF-6.18: `QCC_PR_Statement_SmallStore`, a store of 8 or 16 bits through a pointer:
@@ -807,6 +886,11 @@ impl SmallStore {
             shift: i32::try_from(in_word.trailing_zeros()).unwrap_or(0),
             place: in_word.saturating_sub(1),
         }
+    }
+
+    /// The values of its bits a word holds, `place + 1`: the index of a word's first.
+    pub(super) fn in_word(self) -> u32 {
+        u32::try_from(self.place).map_or(1, |place| place.saturating_add(1))
     }
 
     /// The bits of a value it stores, `(1u<<bits)-1`.

@@ -858,24 +858,79 @@ inheritance, bitfields and nested members.
   offset" (`else if (dest->bitofs)`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
   (2026-12-05).
-- **FTEF-6.52** A struct that is not whole words is stored through a pointer by
-  `QCC_StoreToPointer`. On a target whose stores take an offset its bits are walked: its whole
-  words as FTEF-6.18 has them, then the 16 bits left by `OP_STOREP_I16` or else the 8 bits left
-  by `OP_STOREP_I8` (`if (i+16 <= bits) ... else if (i+8 <= bits)`), each through
-  `QCC_PR_Statement_SmallStore`, which writes the opcode where the target has it and else reads
-  the word by `OP_LOADP_I`, masks the value and shifts it to its bits, clears those bits of the
-  word, joins the two and stores the word by `OP_STOREP_I` (FTEF-6.18). Bits left after that are
-  FTEQCC's internal error "Underwrote", as a struct of three 8-bit members is. On a target whose
-  stores take none it is stored as its words, as FTEF-6.50 has them (`for (; i < type->size;
-  i++)`). A struct with a member of a word before its narrow ones is padded to whole words and
-  is stored as words. On an FTE target `*p = g` of a struct of one `__int8` is `STOREP_I8 g, p,
-  0`, and of two, or of one `__int16`, `LOADP_I p, 0`, `BITAND_I g, 65535`, `LSHIFT_I t, 0`,
-  `BITAND_I word, ~65535`, `BITOR_I` and `STOREP_I`; on `fte_5529` it is `STOREP_F g, p`. With
-  an index (whose element FTEQCC counts in `bits/align` units, `OP_MUL_I`, then scales by
-  `32/align` and adds to the pointer by `OP_ADD_I`), for a struct of 24 bits, and on a target
-  that has neither the opcode nor those of its emulation, the store is not written. Source:
+- **FTEF-6.52** **Withdrawn** 2026-12-06: it said a struct that is not whole words is not
+  stored through a pointer at an index, nor when it is wider than 16 bits, which FTEQCC stores;
+  replaced by FTEF-6.55.
+- **FTEF-6.53** An element reached through a pointer, `p[i]` or a member array through it,
+  `ph->sarr[i]`, of a type with bits of its own (`t->bits`, a struct or union of 8- and 16-bit
+  members) is counted in its alignment's units: `QCC_PR_ParseArrayPointer` makes the index an
+  integer and multiplies it by `t->bits/t->align` by `OP_MUL_I`, which emits nothing for one unit.
+  The element is then reached as each use takes that index: a read is `OP_LOADP_I` of the pointer
+  at it, as of whole words; the address `&p[i]` is the pointer plus the index times
+  `align/8` by `OP_ADD_I` (`basetype->align != 32`, FTEF-31.12); a member multiplies it by the
+  struct's alignment over the member's, `t->align/p->type->align`, before the member's units are
+  added; a member array's word through the pointer is counted in its elements' units,
+  `ofs*=(32/p->type->align)`; and a store moves the pointer to it (FTEF-6.55). A constant index
+  folds. With `#pragma target fte` and `typedef struct { __int8 a; __int8 b; } s_t; s_t *p;`,
+  `g = p[i]` is `MUL_I i, 2` and `LOADP_I p, temp`, `&p[i]` `MUL_I i, 2` and `ADD_I p, temp`,
+  `p[i].b` `MUL_I i, 2` and `ADD_I temp, 1`, and `g = p[2]` `LOADP_I p, 4`; for a struct
+  `{ float x; s_t sarr[4]; }` through `ph`, `ph->sarr[i]` is `MUL_I i, 2` and `ADD_I 4, temp`.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseArrayPointer`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_GenerateAddressOf`; checked
+  against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768` (2026-12-06).
+- **FTEF-6.54** An array definition of a struct with bits of its own keeps a word for each
+  element, as FTEF-6.13 lays the struct out, and its index counts words: `arr[i] = g` is
+  `GLOBALADDRESS arr`, `OP_MUL_I` of the index by 4 and `OP_ADD_I`, then the store of FTEF-6.55
+  at no index; `g = arr[i]` is `OP_LOADA_I` at the index. Deliberate divergence, FTEQCC defect:
+  the pinned FTEQCC gives such an array the packed struct's bits, two words for
+  `s_t arr[4]` of a 16-bit `s_t`, while it names four (`arr[0]` to `arr[3]`), and places the
+  definitions after it in the other two, so `int i` is the global named `arr[2]`. Its accesses
+  then disagree: `arr[i] = g` stores at byte `i*2*4` from the array (`MUL_I i, 2`, `MUL_I temp,
+  4`), past its two words for `i` of 1 or more, `g = arr[i]` reads at byte `i*2`, and
+  `arr[2] = g` is `STORE_F` to a global past the end of the program's globals. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_StoreToPointer`, `QCC_PR_ParseArrayPointer`, `QCC_PR_Statement_SmallStore`; checked
+  `QCC_PR_ParseArrayPointer`, `QCC_StoreToPointer`; checked against the pinned FTEQCC with
+  `#pragma target fte` (2026-12-06). A member that is such a struct of a definition, of `go`
+  or of an element of `oarr` for `{ float x; s_t m; s_t n; }`, or of the struct an entity's field
+  holds, `self.fld` of `.o_t fld`, is reached at its word: one
+  that starts its word, `go.m` or `oarr[i].m`, is read and stored there, a store writing the whole
+  word as words are stored, so `go.m = g` also writes the bits of `n` after it; one that does not
+  start its word, `n` at bit 16, has no place for its bits in a reference of words and is not
+  followed, nor are its members. The pinned FTEQCC stores `go.m = g` to a global past the end of
+  the program's globals, and `self.fld.n = g` to a field past the end of the field's. An index
+  into such an array is made bytes by four to the word, whatever the struct's alignment: `arr[i]
+  = g` of a struct of one `__int16` is `MUL_I i, 4`. A member array of such structs in a
+  definition, `gh.sarr` of `{ float x; s_t sarr[4]; }`, keeps a word for each element too: its
+  index plus the array's word counts words, so `gh.sarr[i] = g` is `OP_ADD_I` of 1 and the index,
+  then the address and store of `arr[i] = g` at that word, and `g = gh.sarr[i]` is `OP_LOADA_I`
+  there. The pinned
+  FTEQCC packs it as it packs the array, places `int i` on the global named `gh.sarr[3]`, and
+  counts its index in bytes, `MUL_I i, 2` and `OP_ADD_I` of 4, before `GLOBALADDRESS gh`.
+- **FTEF-6.55** A struct that is not whole words is stored through a pointer by
+  `QCC_StoreToPointer`. At an index (FTEF-6.53), as its type's alignment is not 32, the index is
+  first multiplied by `32/align` by `OP_MUL_I` and added to the pointer by `OP_ADD_I`, which is
+  then stored through at no index (`if (type->align != 32) { ... idx = nullsref; }`). On a
+  target whose stores take an offset its bits are walked: its whole words as FTEF-6.18 has them,
+  `OP_STOREP_V` only for three whole words (`i+(32*3) <= bits`), then the 16 bits left by
+  `OP_STOREP_I16` or else the 8 bits left by `OP_STOREP_I8` (`if (i+16
+  <= bits) ... else if (i+8 <= bits)`), at the index of the whole words counted in 16 or 8 bits
+  (`QCC_MakeIntConst(i/16)`, `i/8`), each through `QCC_PR_Statement_SmallStore`, which writes the
+  opcode where the target has it and else reads the word by `OP_LOADP_I`, masks the value and
+  shifts it to its bits, clears those bits of the word, joins the two and stores the word by
+  `OP_STOREP_I` (FTEF-6.18). Bits left after that are the fatal error `E0382` "Underwrote"
+  (`QCC_PR_ParseError(ERR_INTERNAL, "Underwrote")`, QCD-4.86), as a struct of three 8-bit
+  members is; a target with neither the small store nor the opcodes of its emulation does not
+  write it. On a target whose stores take none it is stored as its words, as FTEF-6.50 has them
+  (`for (; i < type->size; i++)`). A struct with a member of a word before its narrow ones is
+  padded to whole words and is stored as words. On an FTE target `*p = g` of a struct of one
+  `__int8` is `STOREP_I8 g, p, 0`, and of two, or of one `__int16`, `LOADP_I p, 0`, `BITAND_I g,
+  65535`, `LSHIFT_I t, 0`, `BITAND_I word, ~65535`, `BITOR_I` and `STOREP_I`; of three `__int16`
+  `STOREP_I g, p, 0` and that emulation at word 1; of five `__int8` `STOREP_I g, p, 0` and
+  `STOREP_I8 g+1, p, 4`; of nine `__int8` two `STOREP_I` and `STOREP_I8 g+2, p, 8`, no
+  `STOREP_V`; on `fte_5529` it is `STOREP_F g, p`. `p[i] = g` of two `__int8` is
+  `MUL_I i, 2`, `MUL_I temp, 4`, `ADD_I p, temp` and the store through the sum; `p[2] = g` is
+  `ADD_I p, 16`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`; checked
   against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768` (2026-12-06).
 ## FTEF-7 `typedef` of any type
 
