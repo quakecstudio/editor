@@ -526,7 +526,7 @@ impl Value {
         }
     }
 
-    /// The name FTEQCC prints for it (`QCC_GetSRefName`, FTEF-27.4): `IMMEDIATE` for an
+    /// The name FTEQCC prints for it (`QCC_GetSRefName`, FTEF-27.27): `IMMEDIATE` for an
     /// immediate, its definition's name, or for a temporary the name of its type.
     pub(crate) fn label(&self) -> String {
         match (self.sym, self.name.as_deref()) {

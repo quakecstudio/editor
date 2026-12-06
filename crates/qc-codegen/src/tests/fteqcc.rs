@@ -2320,7 +2320,7 @@ fn an_incremented_elements_old_value_is_its_value() {
     assert_eq!(t[7], st(StoreF, old, global(&p, "x"), 0));
 }
 
-// spec FTEF-27.4: an integer made a float on the vanilla target calls the program's `itof`, in a
+// spec FTEF-27.27: an integer made a float on the vanilla target calls the program's `itof`, in a
 // comparison and in a store to a float
 // spec FTEF-27.8: an integer operand of a float operator is converted before the operator
 #[test]
@@ -2340,7 +2340,7 @@ fn an_integer_is_made_a_float_by_itof() {
     assert_eq!(t[6], st(StoreF, 1, bytes, 0));
 }
 
-// spec FTEF-27.4: with no `itof` and F313 off, the integer is `DIV_F` by the integer 1, which the
+// spec FTEF-27.27: with no `itof` and F313 off, the integer is `DIV_F` by the integer 1, which the
 // store to a float folds into (FTEF-29.13); an integer constant is its float
 #[test]
 fn an_integer_is_made_a_float_by_dividing_by_one() {
@@ -3164,7 +3164,7 @@ fn a_components_of_a_calls_value_follows_the_alias_to_its_copy() {
     );
 }
 
-// spec FTEF-27.4: an int constant, the fold of `||` of two constants, returned from a float
+// spec FTEF-27.27: an int constant, the fold of `||` of two constants, returned from a float
 // function is the float constant
 #[test]
 fn an_int_constant_returned_from_a_float_function_is_a_float() {
@@ -3173,7 +3173,7 @@ fn an_int_constant_returned_from_a_float_function_is_a_float() {
     assert_eq!(t[0], st(Opcode::Return, immediate(&p, 1.0), 0, 0));
 }
 
-// spec FTEF-27.4: an int constant, the fold of `&&` of two constants, stored to a float field
+// spec FTEF-27.27: an int constant, the fold of `&&` of two constants, stored to a float field
 // or passed to a float parameter is the float constant
 #[test]
 fn an_int_constant_stored_to_a_field_or_passed_to_a_float_parameter_is_a_float() {
@@ -3843,7 +3843,7 @@ fn an_array_sized_by_a_suffixed_number_takes_its_initialiser() {
     assert!(global(p, "after") >= global(p, "h") + 2);
 }
 
-// spec FTEF-27.4: a float shift on a target with the integer one is `OP_LSHIFT_I` of the converted
+// spec FTEF-27.27: a float shift on a target with the integer one is `OP_LSHIFT_I` of the converted
 // operands, whose integer value the expression goes on with
 #[test]
 fn a_float_shift_is_the_integer_shift_s_value() {

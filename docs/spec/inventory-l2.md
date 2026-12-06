@@ -153,7 +153,7 @@ of the second name; C's octal escapes are `QCC_PR_LexEscapedCodepoint`'s, withou
 
 | id | Replaced by | Status |
 | --- | --- | --- |
-| `PR_PrintNextLine` | `QCC_PR_PrintNextLine`, unused on the path in both: id calls it only from a commented-out `pr_dumpasm` line in `PR_NewLine` | not modelled |
+| `PR_PrintNextLine` | Nothing: id calls it only from a commented-out `pr_dumpasm` line in `PR_NewLine` (`// if (pr_dumpasm) PR_PrintNextLine ();`), and the pinned FTEQCC has dropped `QCC_PR_PrintNextLine`, its first commit's copy, and keeps the call commented out in `QCC_PR_NewLine` (`qcc_pr_lex.c`); neither prints a source line as it reads, and the lexer prints none | ported |
 | `PR_LexWhitespace` before each token | `QCC_PR_LexComment`, which reads comments for documentation and then calls `QCC_PR_LexWhitespace` | ported |
 | `CheckParm` | `QCC_CheckParm` and `QCC_ReadParm` (PRJ-2.18, FTEF-14.89) | ported |
 

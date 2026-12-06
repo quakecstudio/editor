@@ -38,7 +38,7 @@ enum Emulation {
     /// not defined: cannot emulate WHAT", NAME the first, and refuse the opcode.
     Helper(&'static [&'static str], &'static str),
     /// Emit these opcodes on the operands in turn, the last giving the value; each is emitted
-    /// or emulated in turn. For `%` when no `mod` function is defined (FTEF-27.4).
+    /// or emulated in turn. For `%` when no `mod` function is defined (FTEF-27.27).
     Expand(&'static [Op]),
     /// A 64-bit `==` or `!=` word by word: the first opcode on the operands' low words, then
     /// on their high words, each cast to `int`, joined by the second (FTEF-27.13).
@@ -46,7 +46,7 @@ enum Emulation {
     /// `a % b` as `a - b * (a / b)`: the division, the floor (`d | d`) for a float one, the
     /// product of `b` and the quotient and the difference from `a`, each emitted in turn, when
     /// the program defines no function of the name given (`QCC_PR_EmulationFunc`), which is
-    /// otherwise called (FTEF-27.4).
+    /// otherwise called (FTEF-27.27).
     Remainder(&'static str, &'static [Op]),
     /// `~a` as `-1 - a` (`op = SUB; var_b = var_a; var_a = QCC_MakeFloatConst(-1)`,
     /// FTEF-27.9): this subtraction of the constant -1 (a vector of them when it is a vector's)
@@ -957,7 +957,7 @@ impl Checker<'_> {
         self.emit(or, &left, &right, span)
     }
 
-    /// FTEF-27.4: a conversion the target lacks: by the helper the program defines, else with
+    /// FTEF-27.27: a conversion the target lacks: by the helper the program defines, else with
     /// the warning that denormals or big values are unsafe. With no unsigned helper,
     /// `OP_CONV_UF` is `OP_CONV_ITOF` first, then the warning.
     fn conversion(
@@ -1203,7 +1203,7 @@ impl Checker<'_> {
                 } else {
                     (Op::RshiftI, "OP_RSHIFT_F*")
                 };
-                // FTEF-27.4: the integer shift's own value, `return
+                // FTEF-27.27: the integer shift's own value, `return
                 // QCC_PR_StatementFlags(&pr_opcodes[OP_LSHIFT_I], var_a, var_b, NULL, 0);`.
                 if self.env.target_at(span.start).valid(int_op) {
                     let lhs = self.emit(Op::ConvFtoi, lhs, &Value::unknown(), span)?;

@@ -201,7 +201,7 @@ with every warning an error) and `VANILLA` (id's `qcc`).
 | `QCC_PR_ParseDefaultInitialiser`, a global's initialiser | A parameter's default under autoprototyping, a global initialised by an expression | `lower::RawDecl::prototyped`, `check::check_initialiser` | FTEF-12.21, FTEF-34.9 | `PROGRAMS` | ported |
 | `TypeName`, `QCC_VarAtOffset` | A type and a default value in a message | `Type::fteqcc_name`, `ty::ParamLabels` | FTEF-24.7 | `PROGRAMS` | ported |
 | `pr_comp.c`, `PR_Expression`, `PR_Term`, `PR_ParseFunctionCall` | id's operator rows, `!`, assignments, calls | `check::vanilla` | QC-16.1, QC-16.2, QC-16.4, QC-16.7, QC-18.2, QC-18.8, QC-10.10 | `VANILLA` | ported |
-| `QCC_GetTemp` | A temporary's name in a message, `temp_N` | `check::Value::label` (the type's name) | FTEF-27.4 | none: the slot a temporary takes depends on the temporaries code generation frees | not modelled |
+| `QCC_GetTemp` | A temporary's name in a message, `temp_N`, N its slot among the temporaries, the first free one of its size reused | `check::Temps::take`, `check::Value::at_offset` | FTEF-27.16, FTEF-27.27 | none: the differentials compare programs, not messages; the names are pinned against the pinned FTEQCC's messages in `qc_sema` `tests::emulation`, `tests::pointers` and `tests::terms` | ported |
 
 ## Functions of the two files off this path
 

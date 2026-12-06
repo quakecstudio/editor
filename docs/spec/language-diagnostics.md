@@ -726,11 +726,11 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   unsafe": a string offset the target lacks (FTEF-27.3). `WARN_STRINGOFFSET`, which no name sets.
 - **QCD-7.79** `W0237` "itof emulation: denormals are unsafe NAME", "ftoi emulation: denormals are
   unsafe" and "OP_ADD_EF: qccx entity offsets are unsafe, and denormals are unsafe": a conversion
-  the target lacks with no helper (FTEF-27.4); and under `qccx` "string offsetting emulation:
+  the target lacks with no helper (FTEF-27.27); and under `qccx` "string offsetting emulation:
   denormals are unsafe" for a string's float index (FTEF-31.2). `WARN_DENORMAL`, F313, an error
   by default.
 - **QCD-7.80** `W0238` "utof emulation: will break if NAME is big": an unsigned to float conversion
-  the target lacks with no helper (FTEF-27.4). `WARN_NOTSTANDARDBEHAVIOUR`, F317.
+  the target lacks with no helper (FTEF-27.27). `WARN_NOTSTANDARDBEHAVIOUR`, F317.
 - **QCD-7.81** `W0239` "Result of comparison is constant", "Parameter offsets for && are the same"
   and "Parameters for || are the same": under an FTEQCC profile, a comparison or logic opcode
   emitted on constants or on one operand twice (FTEF-28.1), at the operator.

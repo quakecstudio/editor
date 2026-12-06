@@ -1141,7 +1141,7 @@ fn a_generated_aggregate_stores_each_component() {
     );
 }
 
-// FTE-19.8, FTEF-27.4: an int converted to a float by the program's itof is the helper's
+// FTE-19.8, FTEF-27.27: an int converted to a float by the program's itof is the helper's
 // call of the value, which the assignment then stores from the return global
 #[test]
 fn a_generated_conversion_calls_its_helper() {

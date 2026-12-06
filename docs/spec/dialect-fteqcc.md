@@ -5598,7 +5598,7 @@ saturates, as on the arm64 build the differential is recorded on.
 
 - **FTEF-26.6** An unsigned division folds with no check of its divisor (`eval_a->_uint /
   eval_b->_uint`), a 0 divisor giving 0 as arm64's `udiv` does. A remainder by a constant 0,
-  which is not folded (FTEF-26.2), is emulated as `a - b * (a / b)` in that order (FTEF-27.4), its
+  which is not folded (FTEF-26.2), is emulated as `a - b * (a / b)` in that order (FTEF-27.27), its
   steps folding in turn, so `13i % 0i` is 13 (`13 / 0` is 0 with "Division by constant 0", ignored
   by default) and `13.5 % 0.0` is 13 with the truncation warnings of `inf | inf`.
 - **FTEF-26.7** A folded `OP_CONV_FTOI` is `QCC_MakeIntConst(eval_a->_float)`, the float made a
@@ -5702,28 +5702,9 @@ the statements it would emit are code generation's.
   builtin is not defined" and refused) and then subtracts with `OP_SUB_I` (`(op ==
   &pr_opcodes[OP_ADD_EF]) ? OP_ADD_I : OP_SUB_I`, never `OP_ADD_EF` there). `<=>` of strings needs
   `strcmp`, else the fatal error `E0321`.
-- **FTEF-27.4** An `int` value where a float is stored, passed or returned is converted
-  (`QCC_SupplyConversion(val, ev_float, true)`): a folded `&&` or `||` of two constants, an
-  `int` (FTEF-26.14), stored to a float field is `STOREP_F` of the float constant (`world.ff =
-  (7 && 512)` stores `1`), passed to `ftos` is `STORE_F` of the float `1` to the parameter
-  slot, and stored to a float global `STORE_F` of it. A conversion folds a constant (FTEF-26.3); else it calls `itof`, `ftoi`, or for
-  `OP_CONV_UF` `utof`, `quake_utof`, `itof` or `quake_itof`, when defined; else it is the warning
-  `W0237` "itof emulation: denormals are unsafe NAME" (NAME the symbol's, `var_a.sym->name`: the
-  value's definition, `IMMEDIATE` for an immediate, and for a temporary `temp_N`, N its slot in
-  `QCC_GetTemp`'s temporaries, which `opt_overlaptemps` reuses; the semantic model does not follow
-  the slots and prints the temporary's type name, `__int32`, where FTEQCC prints `temp_0`) or
-  "ftoi emulation: denormals are unsafe",
-  F313, an error by default, or for `OP_CONV_UF` `W0238` "utof emulation: will break if NAME is
-  big". `%` with no `mod` (or `ModInt`) function is expanded into division, `|`, multiplication
-  and subtraction; `^` into `~`, `&` and `|`; `v / f` into `1 / f` and `OP_MUL_VF`. An integer
-  shift with no `LShiftInt`, `RShiftInt` or `RShiftUInt` is a product or quotient by the constant
-  `QCC_MakeIntConst(1<<n)`, so a shift by 0 folds away, or by `2 *^ n` for a variable `n`; `>>`
-  of an integer tests the sign (`OP_LT_I` against `QCC_MakeFloatConst(0)`), divides the
-  complement (`OP_BITNOT_I`, the division, `OP_BITNOT_I`) and then divides the value itself as a
-  `QCC_PR_SimpleStatement`, which refuses a division the target lacks with the fatal error
-  `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
-  target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
-  `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
+- **FTEF-27.4** **Withdrawn** (L-107, #1217): it said the semantic model prints a
+  temporary's type name, `__int32`, in the conversion warnings, where it prints `temp_N` as FTEQCC
+  does (FTEF-27.16). Replaced by FTEF-27.27.
 - **FTEF-27.5** An opcode FTEQCC does not emulate is refused, `badopcode`: the error `E0320`
   "Opcode \"OP|NAME\" not valid for target. Consider the use of: #pragma target fte" when the FTE
   target at its default revision (5768) has it, "... #pragma target fte_6614" when only the
@@ -5814,7 +5795,7 @@ as far as they report.
   one after the last; a statement frees its operands' first (`QCC_FreeTemp`), a refused opcode's
   too (`badopcode`), and a store, a jump or a `void` opcode takes none. The emulation warnings
   name an operand by `sym->name`, so a temporary's is `temp_N`, as `QCC_VarAtOffset` prints it;
-  the other messages name it by `QCC_GetSRefName`, its type's name (FTEF-27.4). So on the id
+  the other messages name it by `QCC_GetSRefName`, its type's name (FTEF-27.27). So on the id
   target `x = c8;` of an `__int8 c8` is "itof emulation: denormals are unsafe temp_0", the
   `OP_MUL_I` of its shift's result, and `s[i] += x;` of a string's character `temp_1`. FTEQCC
   keeps the temporaries across the module and those a statement leaves referenced; this profile
@@ -5824,7 +5805,7 @@ as far as they report.
 - **FTEF-27.17** `!` of an `int` is `OP_NOT_I` (`QCC_PR_GenerateLogicalNot`: `t == ev_integer
   || t == ev_uint`): of a constant it folds to the int constant `!v` (`case OP_NOT_I:
   return QCC_MakeIntConst(!eval_a->_int)` in `QCC_PR_StatementFlags`), so `!(K1 || 512)` is
-  the int 0 and `f = !(K1 || 512);` stores the float 0 (FTEF-27.4); of a value, on the vanilla
+  the int 0 and `f = !(K1 || 512);` stores the float 0 (FTEF-27.27); of a value, on the vanilla
   target, where `OP_NOT_I` is not valid, it is `OP_EQ_FNC` of the value and the int 0 (`case
   OP_NOT_I: return QCC_PR_StatementFlags(&pr_opcodes[OP_EQ_FNC], var_a, QCC_MakeIntConst(0),
   ...)`). `*` of a vector and an `int` is `OP_MUL_VI` or `OP_MUL_IV` (the operator table), which
@@ -5932,6 +5913,28 @@ as far as they report.
   format the opcode's value is the return global's, as `OP_RAND0`'s is (FTEF-27.23): `v =
   randomv();` is `RANDV0; STORE_V ret, v`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; checked
   against the pinned FTEQCC's output on the standard target and an FTE one (2026-11-19).
+- **FTEF-27.27** An `int` value where a float is stored, passed or returned is converted
+  (`QCC_SupplyConversion(val, ev_float, true)`): a folded `&&` or `||` of two constants, an
+  `int` (FTEF-26.14), stored to a float field is `STOREP_F` of the float constant (`world.ff =
+  (7 && 512)` stores `1`), passed to `ftos` is `STORE_F` of the float `1` to the parameter
+  slot, and stored to a float global `STORE_F` of it. A conversion folds a constant (FTEF-26.3); else it calls `itof`, `ftoi`, or for
+  `OP_CONV_UF` `utof`, `quake_utof`, `itof` or `quake_itof`, when defined; else it is the warning
+  `W0237` "itof emulation: denormals are unsafe NAME" (NAME the symbol's, `var_a.sym->name`: the
+  value's definition, `IMMEDIATE` for an immediate, and for a temporary `temp_N`, N its slot in
+  `QCC_GetTemp`'s temporaries, which `opt_overlaptemps` reuses (FTEF-27.16): `f = a + b;` of two
+  `int`s on the id target is "itof emulation: denormals are unsafe temp_0", `f = a;` "... a") or
+  "ftoi emulation: denormals are unsafe",
+  F313, an error by default, or for `OP_CONV_UF` `W0238` "utof emulation: will break if NAME is
+  big". `%` with no `mod` (or `ModInt`) function is expanded into division, `|`, multiplication
+  and subtraction; `^` into `~`, `&` and `|`; `v / f` into `1 / f` and `OP_MUL_VF`. An integer
+  shift with no `LShiftInt`, `RShiftInt` or `RShiftUInt` is a product or quotient by the constant
+  `QCC_MakeIntConst(1<<n)`, so a shift by 0 folds away, or by `2 *^ n` for a variable `n`; `>>`
+  of an integer tests the sign (`OP_LT_I` against `QCC_MakeFloatConst(0)`), divides the
+  complement (`OP_BITNOT_I`, the division, `OP_BITNOT_I`) and then divides the value itself as a
+  `QCC_PR_SimpleStatement`, which refuses a division the target lacks with the fatal error
+  `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
+  target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
+  `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -6007,7 +6010,7 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   updated by an in-place opcode the target has (`opcodes_addstorep` and the others) is checked no
   further.
 - **FTEF-29.3** The store (`QCC_StoreSRefToRef`) to a read-only reference warns `W0241`
-  "Assignment to constant NAME", NAME as `QCC_GetSRefName` gives it (FTEF-27.4), and to an array
+  "Assignment to constant NAME", NAME as `QCC_GetSRefName` gives it (FTEF-27.27), and to an array
   named bare is "left operand must be an l-value (did you mean NAME[0]?)" (`E0325`). An
   assignment's value is the value stored, read-only, so `(a = 2) = 3` warns "Assignment to
   constant IMMEDIATE".
