@@ -436,21 +436,8 @@ inheritance, bitfields and nested members.
   "Value is not an integer constant" (`int a : 1.5;`), and `(1 + 2)` is a width. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseStruct`.
-- **FTEF-6.10** `QCC_TypeForName(tname)` finds the type of a struct's name; a struct given a body
-  when the name is a type with a size (`if (newt->size)`: a struct defined, or `float`, a class,
-  an enum, a typedef) is a new type compared with the old after its members (`typecmp_strict(newt,
-  oldtype)`), "struct %s redeclared differently" when they differ in a name, type, array size, bit
-  width or order of a member, and the same members are accepted: `struct S { float a; }; struct S
-  { float a; };`, but not `struct S { float b; };`, nor `struct float { float a; };`. A parent
-  that is not yet a type is "Parent type %s was not yet defined", one that is no struct "Parent
-  type %s is not a struct" (a typedef of a struct is the struct, `typedef struct P { float a; }
-  PP; struct S : PP { float b; };`), and a struct that has a parent or a size given another is
-  "Redeclaration of struct with different parent type". A direct member whose type is the struct
-  itself, or a struct with no body so far, is "type %s not fully defined yet" (`if (type == newt
-  || ((type->type == ev_struct || type->type == ev_union) && !type->size))`,
-  `QCC_PR_ParseWarning(ERR_NOTANAME, ...)`). A struct written in a function's body is compared with the struct of its name as any is, and lasts to the body's end (`QCC_PR_ParseStruct` with `pr_scope`, dropped with the block's locals), so a struct of its name after the body is another. The struct's own name is no parent of it (`newt = QCC_TypeForName(tname)` comes after the parent is found): `struct S : S { float a; };` is "Parent type S was not yet defined", and `struct S; struct S : S { float a; };` never ends in FTEQCC. Source:
-  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
-  `QCC_PR_ParseStruct`.
+- **FTEF-6.10** **Withdrawn** 2026-12-05 (L-107): it said a struct written in a body lasts to
+  the body's end; it lasts to the end of its block. Replaced by FTEF-6.37.
 - **FTEF-6.11** The member after `.` of a struct is `QCC_PR_FindStructMember`'s: the members of
   the struct are searched, with `stricmp` under `-Fcaseinsens` and `STRCMP` otherwise, those of an
   anonymous struct member too, and more than one found is "multiple members found matching %s.%s";
@@ -721,6 +708,22 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseArrayType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_IntConstExpr`; checked against
   the pinned FTEQCC (2026-12-05).
+- **FTEF-6.37** `QCC_TypeForName(tname)` finds the type of a struct's name; a struct given a body
+  when the name is a type with a size (`if (newt->size)`: a struct defined, or `float`, a class,
+  an enum, a typedef) is a new type compared with the old after its members (`typecmp_strict(newt,
+  oldtype)`), "struct %s redeclared differently" when they differ in a name, type, array size, bit
+  width or order of a member, and the same members are accepted: `struct S { float a; }; struct S
+  { float a; };`, but not `struct S { float b; };`, nor `struct float { float a; };`. A parent
+  that is not yet a type is "Parent type %s was not yet defined", one that is no struct "Parent
+  type %s is not a struct" (a typedef of a struct is the struct, `typedef struct P { float a; }
+  PP; struct S : PP { float b; };`), and a struct that has a parent or a size given another is
+  "Redeclaration of struct with different parent type". A direct member whose type is the struct
+  itself, or a struct with no body so far, is "type %s not fully defined yet" (`if (type == newt
+  || ((type->type == ev_struct || type->type == ev_union) && !type->size))`,
+  `QCC_PR_ParseWarning(ERR_NOTANAME, ...)`). A struct written in a function's body is compared with the struct of its name as any is, and lasts to the end of the block that writes it: the `}` of a block in `QCC_PR_ParseStatement`, and of the body in `QCC_PR_ParseImmediateStatements`, take every type made since its `{` out of `typedeftable` (`if (qcc_typeinfo[startingtypes].typedefed) { ... pHash_RemoveData(&typedeftable, ...); }`), so `S` after `if (1) { struct S { float a; }; S s; }` is "Unknown value \"S\"." in the same body, and a struct of its name after the block is another. The struct's own name is no parent of it (`newt = QCC_TypeForName(tname)` comes after the parent is found): `struct S : S { float a; };` is "Parent type S was not yet defined", and `struct S; struct S : S { float a; };` never ends in FTEQCC. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseStruct`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`,
+  `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,

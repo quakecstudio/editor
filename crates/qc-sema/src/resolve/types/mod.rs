@@ -158,7 +158,7 @@ impl Resolver<'_> {
     }
 
     /// Whether a type named `name` has a size already, so a `struct` of that name given a body
-    /// is compared with it (`if (newt->size)`, FTEF-6.10): a type FTEQCC registers, a class, an
+    /// is compared with it (`if (newt->size)`, FTEF-6.37): a type FTEQCC registers, a class, an
     /// enum or a typedef.
     pub(in crate::resolve) fn sized_type_named(&self, name: &str) -> bool {
         let key = self.type_key(name);
@@ -483,7 +483,7 @@ impl Resolver<'_> {
                 // The field type's own name, `.NAME`, for a struct or union.
                 None => match self.resolved(inner) {
                     Type::Named(name) => match self.struct_type_name(&name) {
-                        Some(bare) => format!(".{bare}"),
+                        Some(bare) => format!(".{}", self.struct_tag(bare)),
                         None => format!(".{}", self.type_name(inner)),
                     },
                     _ => format!(".{}", self.type_name(inner)),
@@ -507,7 +507,7 @@ impl Resolver<'_> {
                         };
                         return format!("{kind} <{kind}>");
                     }
-                    return format!("struct {bare}");
+                    return format!("struct {}", self.struct_tag(bare));
                 }
                 let resolved = self.resolved(ty);
                 if &resolved == ty {

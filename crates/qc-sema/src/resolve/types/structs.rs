@@ -19,27 +19,68 @@ use crate::ty::Type;
 
 impl<'a> Resolver<'a> {
     /// Declares the structs of `structs` made before `end`, in order. The structs a function's
-    /// body writes are its own (`QCC_PR_ParseStruct` with `pr_scope`, dropped with the block's
-    /// locals, FTEF-6.10): a run of them is declared together, checked, and taken out of the
-    /// file's types again.
+    /// body writes are its own: a run of them is declared together and checked, each taken out
+    /// at its block's `}` as `QCC_PR_ParseStatement` takes the types made since the `{` out of
+    /// `typedeftable` (FTEF-6.37), and the file's types are restored after the run. Each is
+    /// kept under its own name ([`RawStruct::block_type_name`]), which the types its block
+    /// writes name it by.
     pub(in crate::resolve) fn declare_structs_before(
         &mut self,
         file: FileId,
         structs: &mut std::iter::Peekable<std::slice::Iter<'a, RawStruct>>,
         end: usize,
     ) {
-        while let Some(st) = structs.next_if(|st| st.end <= end) {
-            if !st.local {
-                self.declare_struct(file, st);
+        while let Some(first) = structs.next_if(|st| st.end <= end) {
+            let Some(block_end) = first.scope.block_end() else {
+                self.declare_struct(file, first);
                 continue;
-            }
+            };
             let saved = self.struct_defs.clone();
-            self.declare_struct(file, st);
-            while let Some(st) = structs.next_if(|st| st.local && st.end <= end) {
+            let mut open = vec![(block_end, saved.clone())];
+            let mut kept = Vec::new();
+            self.declare_struct(file, first);
+            self.keep_block_struct(first, &mut kept);
+            while let Some((st, block_end)) = structs
+                .peek()
+                .filter(|st| st.end <= end)
+                .and_then(|st| Some((*st, st.scope.block_end()?)))
+            {
+                structs.next();
+                while let Some((closed, _)) = open.last()
+                    && *closed <= st.at
+                {
+                    if let Some((_, before)) = open.pop() {
+                        self.struct_defs = before;
+                        self.struct_defs.extend(kept.iter().cloned());
+                    }
+                }
+                if open
+                    .last()
+                    .is_none_or(|(innermost, _)| *innermost != block_end)
+                {
+                    open.push((block_end, self.struct_defs.clone()));
+                }
                 self.declare_struct(file, st);
+                self.keep_block_struct(st, &mut kept);
             }
             self.struct_defs = saved;
+            self.struct_defs.extend(kept);
         }
+    }
+
+    /// Keeps the struct `st` a body wrote, just declared under its tag, under its own name as
+    /// well, in the type table and in `kept` (FTEF-6.37).
+    fn keep_block_struct(&mut self, st: &RawStruct, kept: &mut Vec<(String, StructDef)>) {
+        let (Some(own), Some(tag)) = (st.block_type_name(), st.name.as_deref()) else {
+            return;
+        };
+        let Some(def) = self.struct_defs.get(&self.type_key(tag)).cloned() else {
+            return;
+        };
+        let key = self.type_key(&own);
+        self.struct_defs.insert(key.clone(), def.clone());
+        self.type_names.insert(own);
+        kept.push((key, def));
     }
 
     /// FTEF-5.2: the array type `QCC_GenArrayType` makes, a union of one unnamed member, made
@@ -63,7 +104,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// `QCC_PR_ParseStruct` (FTEF-6.7 to FTEF-6.10): a struct's parent, its redefinition and its
+    /// `QCC_PR_ParseStruct` (FTEF-6.7 to FTEF-6.9, FTEF-6.37): a struct's parent, its redefinition and its
     /// members. A struct a function's body writes lasts to the block's end and is not followed
     /// here.
     #[expect(
@@ -95,7 +136,7 @@ impl<'a> Resolver<'a> {
             // The struct's own name is no type yet (`newt = QCC_TypeForName(tname)` comes after
             // the parent): `struct S : S` is "not yet defined".
             let is_struct = self.struct_defs.contains_key(&key)
-                || (st.local
+                || (st.scope.block_end().is_some()
                     && self.type_names.contains(parent.as_str())
                     && !self.other_sized_type_named(parent));
             let own = st.name.as_deref().is_some_and(|n| self.type_key(n) == key);
@@ -451,6 +492,14 @@ impl<'a> Resolver<'a> {
             Some(def) => !def.defined,
             None => tagged.is_some() && !self.other_sized_type_named(bare),
         }
+    }
+
+    /// The tag a struct the type table knows as `bare` was written with: a body's struct's,
+    /// kept under a name of its own, prints as its tag (FTEF-6.37).
+    pub(in crate::resolve) fn struct_tag<'n>(&'n self, bare: &'n str) -> &'n str {
+        self.struct_defs
+            .get(&self.type_key(bare))
+            .map_or(bare, |def| def.name.as_str())
     }
 
     /// The struct or union a type name names, `struct S` or `S`, when it is one: written with

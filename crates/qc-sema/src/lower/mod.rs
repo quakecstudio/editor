@@ -24,7 +24,7 @@ pub use decl::{Binum, LiteralValue, Qualifier, ValueKind};
 pub(crate) use expr::{MemberBase, RawUse, UseKind};
 pub(crate) use types::{
     EnumItem, IntConst, MemberKind, MemberStorage, Qualification, RawClass, RawMember, RawStruct,
-    StructMember, StructOrigin, TypeKind,
+    StructMember, StructOrigin, StructScope, TypeKind,
 };
 
 use qc_diag::{Diagnostic, Span};
@@ -36,7 +36,9 @@ use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, Sy
 use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
 
 use decl::{decl_base, lower_declaration};
-use types::{InnerDim, anonymous_tag, lower_enum, lower_struct, nested_type, record_fields};
+use types::{
+    BlockStruct, InnerDim, anonymous_tag, lower_enum, lower_struct, nested_type, record_fields,
+};
 
 /// Every declaration a file contributes, in source order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -97,6 +99,8 @@ struct Cx<'a> {
     /// Where each of the file's tokens starts, trivia aside, in order.
     tokens: &'a [usize],
     keywords: &'a [(usize, Keywords)],
+    /// The structs the file's bodies write, each a type of its own in its block (FTEF-6.37).
+    block_structs: &'a [BlockStruct],
 }
 
 /// Whether a parameter of `list` writes a struct, union or enum as its type, which only
@@ -170,17 +174,26 @@ impl Cx<'_> {
         }
     }
 
-    /// The semantic type of `ty`, its C type words read as the parser read them (FTEF-20.9).
+    /// The semantic type of `ty`, its C type words read as the parser read them (FTEF-20.9),
+    /// a tag of a struct a body writes naming that struct where it is visible (FTEF-6.37).
     fn ty(self, ty: &ast::Type) -> Type {
+        let at = ty.syntax().span().start;
+        BlockStruct::in_scope(self.block_structs, self.written_ty(ty), at)
+    }
+
+    /// The semantic type of `ty` as written, every tag the file's.
+    fn written_ty(self, ty: &ast::Type) -> Type {
         match ty {
             ast::Type::Simple(simple) => nested_type(simple, self)
                 .or_else(|| reacc::reacc_simple_type(simple))
                 .unwrap_or_else(|| Type::from_ast(ty, &|at| self.type_context(at))),
             ast::Type::Field(field) => Type::Field(std::rc::Rc::new(
-                field.inner().map_or(Type::Unknown, |t| self.ty(&t)),
+                field.inner().map_or(Type::Unknown, |t| self.written_ty(&t)),
             )),
             ast::Type::Pointer(pointer) => Type::Pointer(std::rc::Rc::new(
-                pointer.inner().map_or(Type::Unknown, |t| self.ty(&t)),
+                pointer
+                    .inner()
+                    .map_or(Type::Unknown, |t| self.written_ty(&t)),
             )),
             ast::Type::Function(function) => {
                 let read = Type::from_ast(ty, &|at| self.type_context(at));
@@ -265,12 +278,14 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
         .filter(|t| !t.kind().is_trivia())
         .map(|t| t.span().start)
         .collect();
+    let block_structs = BlockStruct::under(tree.syntax());
     let cx = Cx {
         dialect,
         flags: parse.flags(),
         lex: parse.lex_flags(),
         tokens: &tokens,
         keywords: parse.keywords(),
+        block_structs: &block_structs,
     };
     for node in tree
         .syntax()
@@ -521,7 +536,7 @@ impl ArrayTypes {
                 union: true,
                 parent: None,
                 body: true,
-                local: false,
+                scope: StructScope::File,
                 members: vec![StructMember {
                     name: String::new(),
                     span: at,

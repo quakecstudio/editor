@@ -8807,6 +8807,26 @@ fn a_member_array_sized_by_an_expression_is_folded() {
     }
 }
 
+// spec FTEF-6.37: a struct a block writes is a type of its own to the block's end, whose
+// members a local of it is stored to, and another block's struct of its tag is another type
+#[test]
+fn a_blocks_struct_is_its_own_type() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nfloat r;\nvoid() t = { if (r) { struct S { float a; }; S s; s.a = 2; \
+         r = s.a; } if (r) { struct S { string q; float b; }; S u; u.b = 3; r = u.b; } };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let stores = float_stores(p);
+    assert_eq!(global(p, "u.b"), global(p, "u.q") + 1);
+    for (value, name) in [(2.0, "s.a"), (3.0, "u.b")] {
+        assert!(
+            stores.contains(&(value, global(p, name))),
+            "{name}: {stores:?}"
+        );
+    }
+}
+
 // spec FTEF-19.87: each later dimension of a definition's array, a global's or a local's, is
 // folded as its first, a constant's name, an expression or a fraction
 #[test]

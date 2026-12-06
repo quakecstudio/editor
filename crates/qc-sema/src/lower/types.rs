@@ -238,9 +238,8 @@ pub(crate) struct RawStruct {
     pub parent: Option<(String, Span)>,
     /// Whether it has a body, so it defines the type; `struct Name` alone names one.
     pub body: bool,
-    /// Whether a function's body writes it, where `QCC_PR_ParseStruct`'s type lasts to the
-    /// block's end.
-    pub local: bool,
+    /// Where the type lasts: a file's to the module's end, a block's to its `}` (FTEF-6.37).
+    pub scope: StructScope,
     /// The members, in order, of the body.
     pub members: Vec<StructMember>,
     /// Whether the file writes it or it is an array type (FTEF-5.2).
@@ -467,6 +466,140 @@ pub(super) fn anonymous_tag(node: &SyntaxNode) -> String {
     format!("{{}}{at}")
 }
 
+/// Where a struct or union's type lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StructScope {
+    /// Written outside any function: to the module's end.
+    File,
+    /// Written in a function's body: to the `}` of its block, at `end`, where
+    /// `QCC_PR_ParseStatement` takes the types made since the `{` out of `typedeftable`
+    /// (FTEF-6.37).
+    Block {
+        /// The byte offset just after the block's `}`.
+        end: usize,
+    },
+}
+
+impl StructScope {
+    /// The end of the block a body's struct lasts to; `None` for a file's.
+    pub(crate) fn block_end(self) -> Option<usize> {
+        match self {
+            Self::File => None,
+            Self::Block { end } => Some(end),
+        }
+    }
+}
+
+/// A struct or union with a tag and a body that a function's body writes: from its keyword to
+/// its block's `}` the tag names it, a type of its own that `QCC_PR_ParseStruct` made, apart
+/// from any other struct of the tag (FTEF-6.37).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BlockStruct {
+    /// The tag as written.
+    tag: String,
+    /// Where its keyword stands.
+    from: usize,
+    /// The byte offset just after its block's `}`.
+    to: usize,
+}
+
+impl BlockStruct {
+    /// The structs with a tag and a body the blocks under `root` write, in order.
+    pub(super) fn under(root: &SyntaxNode) -> Vec<Self> {
+        let mut found = Vec::new();
+        for node in root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::StructType)
+        {
+            let Some(raw) = node
+                .child_tokens()
+                .find(|t| t.kind() == SyntaxKind::Name)
+                .filter(|_| node.child_tokens().any(|t| t.kind() == SyntaxKind::LBrace))
+            else {
+                continue;
+            };
+            let Some(block) = node
+                .ancestors()
+                .find(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody))
+            else {
+                continue;
+            };
+            let from = node
+                .child_tokens()
+                .next()
+                .map_or_else(|| node.span().start, |t| t.span().start);
+            found.push(Self {
+                tag: raw.text_lossless(),
+                from,
+                to: block.span().end,
+            });
+        }
+        found
+    }
+
+    /// The name the type table knows the struct written at `at` with the tag `tag` by, which
+    /// no program can write.
+    pub(super) fn type_name(tag: &str, at: usize) -> String {
+        format!("{tag}@{at}")
+    }
+
+    /// `ty` as it is written at offset `at`, each tag of a struct of `structs` that is visible
+    /// there, the innermost, naming that struct.
+    pub(super) fn in_scope(structs: &[Self], ty: Type, at: usize) -> Type {
+        if structs.is_empty() {
+            return ty;
+        }
+        match ty {
+            Type::Named(name) => {
+                let (keyword, bare) = name
+                    .strip_prefix("struct ")
+                    .map(|bare| ("struct ", bare))
+                    .or_else(|| name.strip_prefix("union ").map(|bare| ("union ", bare)))
+                    .unwrap_or(("", &name));
+                let visible = structs
+                    .iter()
+                    .filter(|st| st.tag == bare && st.from <= at && at < st.to)
+                    .max_by_key(|st| st.from);
+                match visible {
+                    Some(st) => Type::Named(
+                        format!("{keyword}{}", Self::type_name(&st.tag, st.from)).into(),
+                    ),
+                    None => Type::Named(name),
+                }
+            }
+            Type::Field(inner) => {
+                Type::Field(Rc::new(Self::in_scope(structs, inner.as_ref().clone(), at)))
+            }
+            Type::Pointer(inner) => {
+                Type::Pointer(Rc::new(Self::in_scope(structs, inner.as_ref().clone(), at)))
+            }
+            Type::Function(function) => {
+                let mut function = function.as_ref().clone();
+                function.ret = Self::in_scope(structs, function.ret, at);
+                function.params = function
+                    .params
+                    .into_iter()
+                    .map(|param| Self::in_scope(structs, param, at))
+                    .collect();
+                Type::Function(Rc::new(function))
+            }
+            Type::Unknown | Type::Simple(_) => ty,
+        }
+    }
+}
+
+impl RawStruct {
+    /// The name the type table knows a struct a body writes by, with its tag and its body
+    /// (FTEF-6.37); `None` for any other.
+    pub(crate) fn block_type_name(&self) -> Option<String> {
+        self.scope.block_end()?;
+        self.body
+            .then_some(self.name.as_deref())
+            .flatten()
+            .map(|tag| BlockStruct::type_name(tag, self.at))
+    }
+}
+
 /// The [`RawStruct`] of a `StructType` node.
 pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
     let keyword = node.child_tokens().next()?;
@@ -488,9 +621,12 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
             _ => {}
         }
     }
-    let local = node
+    let scope = node
         .ancestors()
-        .any(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody));
+        .find(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody))
+        .map_or(StructScope::File, |block| StructScope::Block {
+            end: block.span().end,
+        });
     let span = node
         .child_tokens()
         .find(|t| t.kind() == SyntaxKind::Name)
@@ -604,7 +740,7 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
         union,
         parent,
         body,
-        local,
+        scope,
         members,
         origin: StructOrigin::Written,
     })

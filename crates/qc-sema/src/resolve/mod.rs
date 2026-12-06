@@ -33,6 +33,7 @@ use std::rc::Rc;
 use qc_diag::{Code, Diagnostic, Span};
 use qc_preproc::{ForcedCrc, FrameRate, WarningSettings};
 use qc_progs::{OpcodeTarget, TargetFormat};
+use qc_syntax::ast::AstNode as _;
 use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{Dialect, Keywords};
 
@@ -914,7 +915,7 @@ struct ClassInfo {
     shape: Option<Vec<(String, Type, Option<String>)>>,
 }
 
-/// A struct member as `typecmp_strict` compares it on redeclaration (FTEF-6.10): its name,
+/// A struct member as `typecmp_strict` compares it on redeclaration (FTEF-6.37): its name,
 /// type, array suffixes and bitfield width.
 type ComparedMember = (String, Type, Vec<String>, Option<Option<u32>>);
 
@@ -931,10 +932,10 @@ enum StructMatch {
     None(String),
 }
 
-/// A struct or union `QCC_PR_ParseStruct` made (FTEF-6.10).
+/// A struct or union `QCC_PR_ParseStruct` made (FTEF-6.37).
 #[derive(Clone, Debug)]
 struct StructDef {
-    /// The tag as the body wrote it, which `typecmp_strict` compares with `STRCMP` (FTEF-6.10).
+    /// The tag as the body wrote it, which `typecmp_strict` compares with `STRCMP` (FTEF-6.37).
     name: String,
     /// The own members of its body.
     members: Vec<StructMember>,
@@ -1045,7 +1046,7 @@ struct Resolver<'a> {
     /// Whether the enum being declared names a type already, so `QCC_PR_ParseEnum` reads its
     /// name as the base type and keeps no names under it (FTEF-19.10).
     enum_redeclared: bool,
-    /// The structs and unions defined so far, by name (FTEF-6.10).
+    /// The structs and unions defined so far, by name (FTEF-6.37).
     struct_defs: HashMap<String, StructDef>,
     /// The definitions that stand for a type's name, which are no values (FTEF-19.38).
     type_defs: HashSet<DefId>,
@@ -1320,6 +1321,11 @@ impl<'a> Resolver<'a> {
                         self.check_global_initialiser(file_id, decl);
                         self.fold_aggregate_items(file_id, decl, items);
                     }
+                }
+                // FTEF-6.37: the structs a body writes are made as it is read, before its
+                // statements are checked.
+                if let Some(body) = decl.body().and_then(|body| body.syntax.as_ref()) {
+                    self.declare_structs_before(file_id, &mut structs, body.syntax().span().end);
                 }
                 for pending in pending {
                     if last {

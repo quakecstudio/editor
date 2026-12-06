@@ -787,7 +787,7 @@ impl<'a> Resolver<'a> {
         if self.profile.qualifiers() {
             self.warn_autocvar(decl, location);
         }
-        // FTEF-6.10: a field whose type is a struct with no body so far reads the struct's size
+        // FTEF-6.37: a field whose type is a struct with no body so far reads the struct's size
         // that is not there ("type NAME not fully defined yet").
         if self.profile.type_declarations()
             && let Type::Field(inner) = &decl.ty

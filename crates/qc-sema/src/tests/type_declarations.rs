@@ -98,7 +98,7 @@ fn a_continue_with_no_loop_is_refused() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.44: a struct given a body again is compared with the first
+// spec FTEF-6.37, QCD-3.44: a struct given a body again is compared with the first
 #[test]
 fn a_struct_redefined_differently_is_refused() {
     check(
@@ -121,7 +121,7 @@ fn a_struct_redefined_differently_is_refused() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.45, QCD-3.46, QCD-3.47: a struct's parent is a struct defined before,
+// spec FTEF-6.37, QCD-3.45, QCD-3.46, QCD-3.47: a struct's parent is a struct defined before,
 // and the same one each time
 #[test]
 fn a_structs_parent_is_checked() {
@@ -170,7 +170,7 @@ fn a_bitfield_is_an_integers() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.52: a member of the struct's own type, or of one with no body so far,
+// spec FTEF-6.37, QCD-3.52: a member of the struct's own type, or of one with no body so far,
 // is "not fully defined yet", a pointer to it is not
 #[test]
 fn a_member_of_an_incomplete_struct_is_refused() {
@@ -531,7 +531,7 @@ fn a_class_name_is_found_in_any_case() {
     assert_eq!(errors(parent, &[]), [Code::E0240]);
 }
 
-// spec FTEF-6.8, FTEF-6.10: under `-Fcaseinsens` a struct's tag in another case is the struct,
+// spec FTEF-6.8, FTEF-6.37: under `-Fcaseinsens` a struct's tag in another case is the struct,
 // whose body given again in that case is "redeclared differently" (the names differ); without
 // it the tag is a new struct, and the name alone no type
 #[test]
@@ -797,7 +797,7 @@ fn a_virtual_struct_member_needs_a_body() {
     }
 }
 
-// spec FTEF-6.10, QCD-3.52: a field of a struct with no body so far is "not fully defined"
+// spec FTEF-6.37, QCD-3.52: a field of a struct with no body so far is "not fully defined"
 #[test]
 fn a_field_of_an_incomplete_struct_is_refused() {
     assert_eq!(errors(".struct S fl;", &[]), [Code::E0255]);
@@ -840,7 +840,7 @@ fn a_struct_keyword_before_a_types_name_names_that_type() {
     assert_eq!(errors("class O { struct float x; };", &[]), []);
 }
 
-// spec FTEF-6.10, QCD-3.43: a parent named through a typedef is the struct, and a body whose
+// spec FTEF-6.37, QCD-3.43: a parent named through a typedef is the struct, and a body whose
 // members the parent has already has none of its own
 #[test]
 fn a_parent_through_a_typedef_and_a_parents_members() {
@@ -924,7 +924,7 @@ fn a_struct_name_is_no_scope() {
     );
 }
 
-// spec FTEF-6.10: a struct's own name is no parent of it, and a struct a body writes is a type
+// spec FTEF-6.37: a struct's own name is no parent of it, and a struct a body writes is a type
 // from there on
 #[test]
 fn a_struct_is_no_parent_of_itself() {
@@ -969,7 +969,7 @@ fn a_var_of_a_typedef_function_type_needs_no_body() {
     assert_eq!(errors("typedef void() fn; var fn x;", &[]), []);
 }
 
-// spec FTEF-6.10: a struct a body writes lasts to the body's end; a struct of its name after it
+// spec FTEF-6.37: a struct a body writes lasts to the body's end; a struct of its name after it
 // is another
 #[test]
 fn a_bodys_struct_ends_with_the_body() {
@@ -977,6 +977,28 @@ fn a_bodys_struct_ends_with_the_body() {
         errors(
             "void() g = { struct S { float a; } s; }; struct S { float b; }; S x; float y; \
              void() h = { y = x.b; };",
+            &[]
+        ),
+        []
+    );
+}
+
+// spec FTEF-6.37: a struct an inner block writes ends with that block, in the same body, and
+// another block may write a struct of its name with other members
+#[test]
+fn a_blocks_struct_ends_with_the_block() {
+    assert_eq!(
+        errors(
+            "float r; void() g = { if (1) { struct S { float a; }; S s; s.a = 1; r = s.a; } \
+             S t; };",
+            &[]
+        ),
+        [Code::E0301, Code::E0204]
+    );
+    assert_eq!(
+        errors(
+            "float r; void() g = { if (1) { struct S { float a; }; S s; r = s.a; } \
+             if (r) { struct S { string q; float b; }; S u; r = u.b; } };",
             &[]
         ),
         []
@@ -1258,7 +1280,7 @@ fn illegal_jumps_name_their_function() {
     );
 }
 
-// spec FTEF-6.10: a struct's redeclaration with another parent is reported at its tag
+// spec FTEF-6.37: a struct's redeclaration with another parent is reported at its tag
 #[test]
 fn a_structs_redeclaration_stands_at_its_tag() {
     let source = "struct P { float a; }; struct Q { float b; }; struct S : P { float c; }; \
