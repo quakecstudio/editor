@@ -1295,7 +1295,8 @@ progs spec's; this section states only what the compiler puts in it.
   `pr_global_defs` holds at the offset, the last made there, so a vector's `_x` stands for it, the
   reserved offsets `temp` and an offset with none `???`; an initialised definition that is no
   function is shown by `PR_ValueString`'s value (`%5.1f` for a float, `'%5.1f %5.1f %5.1f'` for a
-  vector, a string quoted with its line feeds and quotes escaped and cut with `...` once more than
+  vector, as glibc prints it: a NaN `nan`, or `-nan` with its sign set, which Apple's C library
+  prints without the sign, a string quoted with its line feeds and quotes escaped and cut with `...` once more than
   60 bytes are written, its opening quote counted). `IF` and `IFNOT` print their first operand and
   `branch N`, `GOTO` only `branch N`, the six `STORE_` opcodes their two operands, the second by
   name, and the others each operand that is not 0, the third by name. A name no function has is
@@ -1352,7 +1353,10 @@ These lists do not reach `progs.dat`; `qcc -copy` and `-pak` use them to collect
   (`DefaultExtension`, its first byte not looked at), printing `"%64s : %7i"` of each name and its
   length and then "N files packed in BYTES bytes (CRC crc)", BYTES the files' total and CRC the
   CRC (QC-25.6) of the directory. A file that cannot be opened is `Error`, which ends the run with
-  the program written. id's `qcc` prints the counts after every compile; this project prints them
+  the program written; the pak is made (`SafeOpenWrite`, "Error opening PAK: REASON" when it
+  cannot be) and its header written before any file is read, so it is left holding the header and
+  the files packed before, with no directory. id's header is the uninitialised `packheader_t
+  header` of `CopyFiles`'s stack; this project writes its twelve bytes as zeros. id's `qcc` prints the counts after every compile; this project prints them
   only when there is something to copy or pack. Source: `qcc/qcc.c`, `CopyFiles`, `CopyFile`,
   `PackFile`; `qcc/cmdlib.c`, `DefaultExtension`.
 - **QC-26.7** After writing the program, with `-bspmodels GAMEDIR`, `BspModels` runs `qbsp

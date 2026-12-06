@@ -50,7 +50,7 @@ qcc(vanilla), hcc(hexen2), C, qccx, reacc(for nehahra)\n";
 /// The options that ask for the help, any of them in any case (`QCC_CheckParm ("/?") ||
 /// QCC_CheckParm ("?") || QCC_CheckParm ("-?") || QCC_CheckParm ("-help") || QCC_CheckParm
 /// ("--help")`).
-const HELP: [&[u8]; 5] = [b"/?", b"?", b"-?", b"-help", b"--help"];
+pub const HELP_OPTIONS: [&[u8]; 5] = [b"/?", b"?", b"-?", b"-help", b"--help"];
 
 /// The options `-max_regs` to `-max_macros`, each taking the next argument
 /// (`if (++i == myargc) QCC_PR_Warning(..., "Missing value for %s arg", ...)`).
@@ -158,8 +158,11 @@ impl CommandLine {
     /// ([`FTEQCC_HELP`], FTEF-14.89).
     #[must_use]
     pub fn asks_for_help(&self) -> bool {
-        self.options()
-            .any(|arg| HELP.iter().any(|help| arg.eq_ignore_ascii_case(help)))
+        self.options().any(|arg| {
+            HELP_OPTIONS
+                .iter()
+                .any(|help| arg.eq_ignore_ascii_case(help))
+        })
     }
 
     /// Each `-DNAME` or `-DNAME=VALUE` option's name and body, in order, as

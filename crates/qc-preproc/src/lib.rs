@@ -42,7 +42,7 @@ pub use build_file::{BuildFile, FileKind, MergeRefusal};
 pub use compiler_flags::{CompilerFlags, FlagEdit, PragmaDefault, Priorities};
 pub use forced_crc::ForcedCrc;
 pub use frame_rate::FrameRate;
-pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP};
+pub use fte_cmdline::{CommandLineMessage, FTEQCC_HELP, HELP_OPTIONS};
 pub use fte_comment::qcc_lex_comment;
 pub use fte_directive::{
     FileStart, FteEvent, FteFileReader, ModuleState, com_parse, include_dir_name, join_paths,

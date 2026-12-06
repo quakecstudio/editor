@@ -215,7 +215,7 @@ impl Compiled {
                     .and_then(|at| progs.functions.get(at))
                     .and_then(|f| string_of(progs, f.s_name))
                     .unwrap_or_default();
-                format!("{}()", String::from_utf8_lossy(name))
+                format!("{}()", qc_lexer::latin1(name))
             }
             Some(Etype::Field) => {
                 let target = int(0);
@@ -231,9 +231,14 @@ impl Compiled {
                 format!(".{name}")
             }
             Some(Etype::Void) => "void".to_owned(),
-            Some(Etype::Float) => format!("{:5.1}", float(0)),
+            Some(Etype::Float) => fixed(float(0)),
             Some(Etype::Vector) => {
-                format!("'{:5.1} {:5.1} {:5.1}'", float(0), float(1), float(2))
+                format!(
+                    "'{} {} {}'",
+                    fixed(float(0)),
+                    fixed(float(1)),
+                    fixed(float(2))
+                )
             }
             Some(Etype::Pointer) => "pointer".to_owned(),
             None => "bad type".to_owned(),
@@ -241,9 +246,25 @@ impl Compiled {
     }
 }
 
-/// `strcat` of spaces to 16 bytes, then one more.
+/// `sprintf ("%5.1f", value)` as glibc prints it: a NaN as `nan`, `-nan` with its sign set
+/// (Apple's C library prints no sign), right-aligned in five characters.
+pub(crate) fn fixed(value: f32) -> String {
+    if value.is_nan() {
+        let nan = if value.is_sign_negative() {
+            "-nan"
+        } else {
+            "nan"
+        };
+        return format!("{nan:>5}");
+    }
+    format!("{value:5.1}")
+}
+
+/// `strcat` of spaces to 16 bytes, then one more: a name's or a string's byte is one
+/// character, Latin-1, so the characters are counted.
 fn pad(mut line: String) -> String {
-    while line.len() < OPERAND_WIDTH {
+    let width = line.chars().count();
+    for _ in width..OPERAND_WIDTH {
         line.push(' ');
     }
     line.push(' ');
@@ -270,7 +291,7 @@ fn quoted(progs: &ProgsFile, ofs: i32) -> String {
         }
     }
     out.push(b'"');
-    String::from_utf8_lossy(&out).into_owned()
+    qc_lexer::latin1(&out)
 }
 
 /// The string at `ofs` of the program's string table, up to its NUL.

@@ -177,14 +177,14 @@ fn copy_copies_block_one() {
     assert!(!dir.join("dest/x.txt").exists());
 }
 
-// spec QC-26.6: a file `-copy` cannot open is `Error`, which ends the run after the program is
-// written
+// spec QC-26.6, PRJ-2.18: a file `-copy` cannot open is `Error`, which ends the run after the
+// program is written, so the module is built with the error
 #[test]
 fn copy_stops_at_a_missing_file() {
     let dir = root("copy-missing");
     put(&dir, "src/sound/a.wav", b"wav");
     let built = build(&dir, Dialect::Vanilla, &["-copy", "src", "dest"]);
-    assert!(!built.built);
+    assert!(built.built);
     assert!(built.output.exists());
     let [(Gravity::Error, "qcc", message)] = problems(&built)[..] else {
         panic!("{:?}", built.problems);
@@ -233,6 +233,36 @@ fn pak_packs_a_block() {
     assert!(built.printed.is_empty());
 }
 
+// spec QC-26.6: the pak is made before any file is read, so a file that cannot be opened leaves it
+// holding a zeroed header and the files packed before, and a pak that cannot be made is "Error
+// opening" it; the program is written either way
+#[test]
+fn pak_stops_at_a_missing_file() {
+    let dir = root("pak-missing");
+    put(&dir, "src/sound/a.wav", b"wav!");
+    let built = build(&dir, Dialect::Vanilla, &["-pak", "src", "out"]);
+    assert!(built.built);
+    assert!(built.output.exists());
+    let [(Gravity::Error, "qcc", message)] = problems(&built)[..] else {
+        panic!("{:?}", built.problems);
+    };
+    assert!(
+        message.starts_with("Error opening src/progs/m.mdl: "),
+        "{message}"
+    );
+    let mut expected = vec![0; 12];
+    expected.extend_from_slice(b"wav!");
+    assert_eq!(std::fs::read(dir.join("out.pak")).unwrap(), expected);
+    let built = build(&dir, Dialect::Vanilla, &["-pak", "src", "no/such/dir/out"]);
+    let [(Gravity::Error, "qcc", message)] = problems(&built)[..] else {
+        panic!("{:?}", built.problems);
+    };
+    assert!(
+        message.starts_with("Error opening no/such/dir/out.pak: "),
+        "{message}"
+    );
+}
+
 // spec QC-26.7: `-bspmodels GAMEDIR` runs id's `qbsp` and `light -extra` on each precached `.bsp`
 // model's `.map` under GAMEDIR, and prints a map that does not compile and goes on
 #[test]
@@ -262,8 +292,9 @@ fn bspmodels_compiles_each_brush_model() {
         "qbsp game/maps/b ; light -extra game/maps/b\n"
     );
     assert!(dir.join("game/maps/b.bsp").exists());
+    // spec PRJ-2.18: the program is written before `-bspmodels` stops, so the module is built
     let built = build(&dir, Dialect::Vanilla, &["-bspmodels"]);
-    assert!(!built.built);
+    assert!(built.built);
     assert_eq!(
         problems(&built),
         [(

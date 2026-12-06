@@ -85,7 +85,8 @@ pub struct ModuleBuilt {
     pub name: String,
     /// Where its program was written, or would have been (PRJ-3.2).
     pub output: PathBuf,
-    /// Whether it compiled and was written.
+    /// Whether it compiled and its program was written, or was up to date; an error of a step
+    /// after the writing, `-copy`, `-pak` or `-bspmodels`, is among its problems.
     pub built: bool,
     /// Its errors and warnings.
     pub problems: Vec<Reported>,
@@ -266,21 +267,20 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
     // COMP-2: the graph's errors are the build's, so a module whose `progs.src` names a file
     // that cannot be read is not compiled without it.
     if graph.iter().any(|d| d.diagnostic.is_error()) {
-        let problems = graph
-            .iter()
-            .map(|d| Reported {
-                form: PlaceForm::Gnu,
-                place: Some(Place {
-                    path: d.path.clone(),
-                    start: d.diagnostic.span.start,
-                    end: d.diagnostic.span.end,
-                    location: Location::of(&d.text, d.diagnostic.span.start),
-                }),
-                gravity: Gravity::of(&d.diagnostic),
-                code: d.diagnostic.code.as_str().to_owned(),
-                message: d.diagnostic.message.clone(),
-            })
-            .collect();
+        // The command line's problems come first, as they do after a compile.
+        let mut problems = messages;
+        problems.extend(graph.iter().map(|d| Reported {
+            form: PlaceForm::Gnu,
+            place: Some(Place {
+                path: d.path.clone(),
+                start: d.diagnostic.span.start,
+                end: d.diagnostic.span.end,
+                location: Location::of(&d.text, d.diagnostic.span.start),
+            }),
+            gravity: Gravity::of(&d.diagnostic),
+            code: d.diagnostic.code.as_str().to_owned(),
+            message: d.diagnostic.message.clone(),
+        }));
         return Ok(ModuleBuilt {
             name: name.to_owned(),
             output: output.to_path_buf(),
@@ -363,11 +363,12 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                         if let Some(lists) = &compiled.file_lists {
                             printed.push_str(lists);
                         }
+                        // The program is written; what `-copy` and `-pak` could not do is
+                        // reported beside it.
                         let after = around.after_writing(&compiled);
                         printed.push_str(&after.printed);
-                        let finished = after.problems.is_empty();
                         problems.extend(after.problems);
-                        (finished, problems)
+                        (true, problems)
                     } else {
                         problems.extend(listed.problems);
                         (false, problems)

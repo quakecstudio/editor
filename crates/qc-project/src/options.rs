@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use qc_preproc::{CommandLine, FlagSettings, FteFlag};
+use qc_preproc::{CommandLine, FlagSettings, FteFlag, HELP_OPTIONS};
 
 use crate::{Define, Dialect, MissingSource};
 
@@ -80,7 +80,11 @@ impl CompilerOptions {
                 args.next();
                 continue;
             }
-            let names_files = !option.starts_with('-') && option != "?";
+            // FTEF-14.92: a help option, `/?` and `?` among them, names no file.
+            let help = HELP_OPTIONS
+                .iter()
+                .any(|ask| option.as_bytes().eq_ignore_ascii_case(ask));
+            let names_files = !option.starts_with('-') && !help;
             let chooses = ["-srcfile", "-src", "--version", "-E", "-qc"].contains(&option.as_str())
                 || option.starts_with("-o")
                 || ARCHIVE_OPTIONS.contains(&option.as_str());

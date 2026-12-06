@@ -864,12 +864,15 @@ fn options_that_choose_files_are_refused() {
             )
         );
     }
-    // A value of an option that takes one is no file, and `?` asks for the help.
-    let project = open_manifest(
-        &with_options("fteqcc", r#""-I", "dir", "-max_regs", "9", "?""#),
-        &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
-    );
-    assert!(project.is_ok(), "{project:?}");
+    // A value of an option that takes one is no file, and `?` and `/?` ask for the help.
+    for help in ["?", "/?"] {
+        let options = format!(r#""-I", "dir", "-max_regs", "9", "{help}""#);
+        let project = open_manifest(
+            &with_options("fteqcc", &options),
+            &[("proj/progs.src", "x.dat a.qc"), ("proj/a.qc", "")],
+        );
+        assert!(project.is_ok(), "{help}: {project:?}");
+    }
 }
 
 // spec PRJ-2.18: under the vanilla dialect the options are id's `qcc`'s: `-src DIR`, the first in

@@ -530,15 +530,21 @@ impl Request {
                 for module in &built {
                     write!(out, "{}", module.printed).map_err(Stopped::Write)?;
                     print_problems(out, &module.problems)?;
-                    if module.built {
-                        writeln!(out, "built {} to {}", module.name, module.output.display())
-                    } else if module.problems.iter().any(|p| p.gravity == Gravity::Error) {
+                    let errors = module.problems.iter().any(|p| p.gravity == Gravity::Error);
+                    if errors {
                         exit = Exit::Problems;
-                        writeln!(out, "{} has errors; nothing was written", module.name)
-                    } else {
-                        // PRJ-2.18: the help was asked for instead of a build.
-                        exit = Exit::Problems;
-                        writeln!(out, "nothing was written for {}", module.name)
+                    }
+                    // PRJ-2.18: a module that wrote nothing and has no error printed the help
+                    // it was asked for, a success as FTEQCC's `-help` is; one whose program was
+                    // written fails when `-copy` or `-pak` did.
+                    match (module.built, errors) {
+                        (true, _) => {
+                            writeln!(out, "built {} to {}", module.name, module.output.display())
+                        }
+                        (false, true) => {
+                            writeln!(out, "{} has errors; nothing was written", module.name)
+                        }
+                        (false, false) => writeln!(out, "nothing was written for {}", module.name),
                     }
                     .map_err(Stopped::Write)?;
                 }

@@ -196,7 +196,11 @@ command = "+hook"
   chooses the files or the output, which src and output give" (`ManifestError::BadOption`), or,
   given to a project with no `quakec.toml`, "option "OPTION" chooses the files or the output, which
   progs.src and the build directory give": the module's `src` and `output` say those. The value of
-  `-I` and of each `-max_` option is no file, and `?` asks for the help. Source: id-Software/
+  `-I` and of each `-max_` option is no file, and `?` and `/?` ask for the help. A build that
+  prints the help writes nothing and succeeds (FTEQCC's `main` returns `EXIT_SUCCESS` after
+  `CompileParams`'s help; id's `void main` returns no status), and a module whose program is
+  written is built though `-copy`, `-pak` or `-bspmodels` then stops, its error among its problems, the build
+  failing with it. Source: id-Software/
   Quake-Tools@`c0d1b91c74eb654365ac7755bc837e497caaca73`, `qcc/qcc.c`, `main`; `qcc/cmdlib.c`,
   `CheckParm`; fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`, `engine/qclib/qccmain.c`,
   `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`; `engine/qclib/qcctui.c`, `main`.

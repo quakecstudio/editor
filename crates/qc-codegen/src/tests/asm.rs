@@ -12,6 +12,7 @@
 
 use super::compile_source;
 use crate::AsmError;
+use crate::asm::fixed;
 
 /// The source the listings were made from.
 const SOURCE: &str = r#"entity self;
@@ -107,4 +108,30 @@ void() main = {
    4 :    6 : DONE       
 "#
     );
+}
+
+// spec QC-25.8: a string's byte from 0x80 up is one character of the listing, Latin-1, and is
+// padded as one byte: the source's UTF-8 `\xc3\xa9\xc3\xa9` is four bytes, so id's `qcc -asm
+// main` pads `31("...")` with seven spaces
+#[test]
+fn a_latin1_string_is_padded_by_its_bytes() {
+    let source = "string s;\n.float fl;\nvoid() main = {\n\ts = \"\u{e9}\u{e9}\";\n};\n";
+    let compiled = compile_source(source).unwrap();
+    let listing = compiled.print_function("main").unwrap();
+    let store = listing.lines().nth(1).unwrap();
+    assert_eq!(
+        store,
+        "   1 :    4 : STORE_S    31(\"\u{c3}\u{a9}\u{c3}\u{a9}\")       28(s)            "
+    );
+}
+
+// spec QC-25.8: a float's value is `%5.1f` as glibc prints it, a NaN `nan` or `-nan` and an
+// infinity `inf` or `-inf`
+#[test]
+fn a_nan_is_printed_as_c_prints_it() {
+    assert_eq!(fixed(f32::NAN), "  nan");
+    assert_eq!(fixed(-f32::NAN), " -nan");
+    assert_eq!(fixed(f32::INFINITY), "  inf");
+    assert_eq!(fixed(f32::NEG_INFINITY), " -inf");
+    assert_eq!(fixed(2.25), "  2.2");
 }

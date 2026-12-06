@@ -395,12 +395,27 @@ impl Around<'_> {
 
     /// `PackFile` of each name from `src`, in order, into `pak`, with its listing and summary.
     fn pack(&self, src: &str, pak: &str, names: &[String], done: &mut Done) {
-        let mut files = Vec::new();
+        let path: PathBuf = self.base.join(pak);
+        // `SafeOpenWrite` makes the pak and `SafeWrite` its header before any file is read.
+        if let Err(e) = std::fs::write(&path, [0; PAK_HEADER]) {
+            done.error(format!("Error opening {pak}: {e}"));
+            return;
+        }
+        let mut files: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         for name in names {
             let from = format!("{src}{name}");
             let bytes = match std::fs::read(self.base.join(&from)) {
                 Ok(bytes) => bytes,
                 Err(e) => {
+                    // `Error` stops the run with the pak as `PackFile` left it: the header and
+                    // the files before this one, with no directory.
+                    let mut partial = vec![0; PAK_HEADER];
+                    for (_, bytes) in &files {
+                        partial.extend_from_slice(bytes);
+                    }
+                    if let Err(write) = std::fs::write(&path, &partial) {
+                        done.error(format!("Error opening {pak}: {write}"));
+                    }
                     done.error(format!("Error opening {from}: {e}"));
                     return;
                 }
@@ -424,7 +439,6 @@ impl Around<'_> {
             )
             .unwrap_or_default();
         let crc = crc_block(directory);
-        let path: PathBuf = self.base.join(pak);
         if let Err(e) = std::fs::write(&path, &archive) {
             done.error(format!("Error opening {pak}: {e}"));
             return;
@@ -439,6 +453,9 @@ impl Around<'_> {
 
 /// The bytes of one directory entry of a PAK, `dpackfile_t`.
 const PAK_ENTRY: usize = 64;
+
+/// The bytes of a PAK's header, `packheader_t`.
+const PAK_HEADER: usize = 12;
 
 /// `strcat (dir, "/")` unless the directory ends in `/`.
 fn with_slash(mut dir: String) -> String {

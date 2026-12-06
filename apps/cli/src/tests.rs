@@ -267,12 +267,12 @@ fn build_writes_the_program_and_says_where() {
 }
 
 // spec PRJ-2.18: `build` prints what the compiler printed for its options: id's usage for
-// `-help`, with nothing written
+// `-help`, with nothing written and success
 #[test]
 fn build_prints_what_the_options_print() {
     let dir = project("options", &ProjectSpec::default());
     let (exit, out, err) = cli(&["build", text(&dir), "--", "-help"]);
-    assert_eq!(exit, Exit::Problems, "{out}{err}");
+    assert_eq!(exit, Exit::Success, "{out}{err}");
     assert!(
         out.starts_with("qcc looks for progs.src in the current directory.\n"),
         "{out}"
