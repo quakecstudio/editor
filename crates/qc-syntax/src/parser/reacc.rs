@@ -212,14 +212,20 @@ impl Parser<'_> {
             for _ in 0..words {
                 self.reacc_immediate();
             }
-            if word == "vector" {
-                self.expect(K::RBracket, "]");
+            if word == "vector" && !self.expect(K::RBracket, "]") {
+                self.recover(Scope::File);
+                self.finish_node();
+                return;
             }
         }
-        self.expect(K::Semicolon, ";");
-        if var && self.reacc_word(0, "system") {
+        // `QCC_PR_Expect (";")`: after an error `QCC_PR_SkipToSemicolon ()` reads on to the `;`.
+        if !self.expect(K::Semicolon, ";") {
+            self.recover(Scope::File);
+        } else if var && self.reacc_word(0, "system") {
             self.bump();
-            self.expect(K::Semicolon, ";");
+            if !self.expect(K::Semicolon, ";") {
+                self.recover(Scope::File);
+            }
         }
         self.finish_node();
     }

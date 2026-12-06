@@ -7446,6 +7446,13 @@ checked against the pinned FTEQCC's progs (`fteqcc -Tid -Facc`, 2026-12-05).
   (`def->symboldata[0]._float = pr_immediate._float`), an optional `system ;` after it, and
   any other word "Bad type" (`E0513`); in block 2 `name` and an optional `;` defines a saved
   `void()` variable; in blocks 1 and 3 a name not followed by `:` is read as any definition.
+  A body's definition, after `local` or starting with `var` (`QCC_PR_ParseStatement` calls
+  `QCC_PR_ParseDefs`), reads the same words first, so `local CodeSys 7;` sets the CRC and `local
+  objdata float x;` sets block 3 for the file-level lines after the body (defining
+  `end_sys_globals`, of which the pinned FTEQCC writes no record); a block's line in a body is
+  read as any definition. After an error in a line (`QCC_PR_Expect`), `QCC_PR_SkipToSemicolon`
+  reads on through the `;`, so `var v : vector = [1 2 3 4];` is the one error "expected ],
+  found 4".
 - **FTEF-35.5** `objdata` defines `end_sys_globals` (`QCC_PR_GetDef(type_void,
   "end_sys_globals", NULL, true, 0, false)` when none is defined), or `end_sys_fields` in block
   3, and sets block 3, whose `name : TYPE;` lines define fields of the reacc types, a vector's

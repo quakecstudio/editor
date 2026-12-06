@@ -263,6 +263,63 @@ fn a_vector_is_three_terms() {
     assert_eq!(main[0].op, u32::from(Opcode::StoreV.number()));
 }
 
+// spec FTEF-35.9: only the commas after the first two terms are read, so one after the third
+// is "expected ], found ," (the pinned FTEQCC's message for the same source)
+#[test]
+fn a_comma_after_a_vectors_third_term_is_refused() {
+    let errors = messages("vector q;\nvoid() main = { q = [1 2 3,]; };\n");
+    assert_eq!(errors, ["expected ], found ,"]);
+}
+
+// spec FTEF-35.5: an `objdata` line takes no value, so `=` after its type is "expected ;,
+// found =" (the pinned FTEQCC's message for the same source)
+#[test]
+fn an_objdata_line_takes_no_value() {
+    let errors = messages("void() main = {};\nobjdata\nfl : real = 3;\n");
+    assert_eq!(errors, ["expected ;, found ="]);
+}
+
+// spec FTEF-35.4: after an error in a `var` line, the missing `]` or the `;` after `system`,
+// FTEQCC reads on to the `;`, so the error is the line's only one (the pinned FTEQCC's
+// messages for the same sources)
+#[test]
+fn a_var_lines_error_is_its_only_one() {
+    let errors = messages("void() main = {};\nvar v : vector = [1 2 3 4];\nfloat y;\n");
+    assert_eq!(errors, ["expected ], found 4"]);
+    let errors = messages("void() main = {};\nvar p : pfunc; system = 3;\nfloat z;\n");
+    assert_eq!(errors, ["expected ;, found ="]);
+}
+
+// spec FTEF-35.6: with `acc` off a reacc type word is no type; after another definition it is
+// still the word after the type that names the definition
+#[test]
+fn a_reacc_type_word_needs_acc() {
+    assert!(!super::errors_fteqcc("REAL, b;\nvoid() main = {};\n").is_empty());
+    let out = progs("float x;\nREAL, b;\nvoid() main = { x = 1; REAL = 4; b = 2; };\n");
+    assert_eq!(gdef_type(&out, "REAL"), SAVED | 2);
+    assert_eq!(gdef_type(&out, "b"), SAVED | 2);
+}
+
+// spec FTEF-35.4: a body's definition reads `CodeSys` and `objdata` as a file-level one does;
+// `objdata` there makes the next file-level line a field, and writes no `end_sys_globals`
+// record (each read from the pinned FTEQCC's progs of the same source)
+#[test]
+fn a_bodys_definition_reads_the_reacc_words() {
+    let out = progs("void() main = { local objdata float x; x = 1; };\nfl : real;\n");
+    assert_eq!(fdef_type(&out, "fl"), Some(2));
+    assert_eq!(gdef_type(&out, "fl") & !SAVED, 5);
+    assert_eq!(gdef_type(&out, "x"), 2);
+    assert!(
+        out.global_defs
+            .iter()
+            .all(|d| string(&out, d.s_name) != "end_sys_globals")
+    );
+    assert_eq!(progs("void() main = { local CodeSys 7; };\n").crc, 7);
+    // `if (!pr_scope)`: a block's line is read only at file level, so in a body it is a
+    // definition whose type is its name, refused (FTEQCC's message is "\"fl\" is not a type").
+    assert!(!messages("void() main = { local objdata fl : real; };\n").is_empty());
+}
+
 // spec FTEF-35.1: with `acc` off, `__function` is reacc's `function`, and `__exit` its `exit`
 #[test]
 fn underscored_reacc_keywords_need_no_acc() {

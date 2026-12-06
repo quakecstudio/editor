@@ -361,6 +361,15 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                 _ => {}
             }
         }
+        // FTEF-35.4: a body's definition reads reacc's `CodeSys`, `var` and `objdata` too,
+        // their definitions made as the body is read, after the function's own.
+        let body_reacc: Vec<SyntaxNode> = node
+            .descendants()
+            .filter(|n| {
+                n.parent()
+                    .is_some_and(|p| p.kind() == SyntaxKind::LocalDecl)
+            })
+            .collect();
         match node.kind() {
             SyntaxKind::Declaration => {
                 if let Some(decl) = ast::Declaration::cast(node) {
@@ -429,6 +438,9 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                 }
             }
             _ => out.lower_reacc(&node, cx),
+        }
+        for nested in body_reacc {
+            out.lower_reacc(&nested, cx);
         }
     }
     // Only a profile that declares types makes array types.

@@ -2919,6 +2919,12 @@ impl<'a> Parser<'a> {
         if keyword {
             self.bump_as(K::LocalKw);
         }
+        // FTEF-35.4: a body's definition starts as a file-level one does under `acc`, with
+        // `CodeSys`, `var`, `function` and `objdata`; only the block's lines are file-level.
+        if self.fteqcc() && self.reacc_defs() {
+            self.finish_node();
+            return;
+        }
         if self.fteqcc() {
             // FTE-21.1: FTEQCC needs no `local`, for a field local `.float f;` too, and
             // `QCC_PR_ParseDefs` reads the qualifiers (FTE-10 to FTE-12, FTEF-15.1) with or
