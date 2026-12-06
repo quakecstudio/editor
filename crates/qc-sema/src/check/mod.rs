@@ -108,7 +108,7 @@ pub(crate) trait Env {
     /// `ty` through its typedefs: a typedef of a function type is that function type
     /// (FTEF-7.6).
     fn unaliased(&self, ty: &Type) -> Type;
-    /// GMQ-22.1: whether an element of an array of fields inside `e.( )` is the field the index
+    /// GMQ-22.3: whether an element of an array of fields inside `e.( )` is the field the index
     /// names, as GMQCC's array accessor gives it.
     fn field_array_accessors(&self) -> bool;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).

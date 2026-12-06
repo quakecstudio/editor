@@ -3825,6 +3825,11 @@ const REFERENCES: &[(&str, &str, &[&str])] = &[
         "ps4->a = ps4->a;",
         &["left operand must be an l-value (did you mean ps4[0]?)"],
     ),
+    (
+        "fte",
+        "(*ps4).a++;",
+        &["left operand must be an l-value (did you mean ps4[0]?)"],
+    ),
     ("fte", "pw = &ps4->a;", &[]),
     (
         "fte",

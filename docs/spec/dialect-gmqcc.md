@@ -435,19 +435,20 @@ _scores[MAX_SCORE];`, `#define scores(this) _scores[(this).m_id]`), used as
 
 ### Behaviour
 
-- **GMQ-22.1** An element of an array of fields picked inside `e.( )`, `e.(arr[i])`, is the field
-  its index names, at a constant index or another. GMQCC's `[` takes a field whose type is an
-  array (`exprs[0]->m_vtype == TYPE_FIELD && exprs[0]->m_next->m_vtype == TYPE_ARRAY`), and a
-  global array of fields gets accessor functions that give the field (`parse_variable`'s
-  `"%s##SETF"`, made by `parser_create_array_accessor`). FTEQCC on a target without
-  `OP_GLOBALADDRESS` takes the array's address there, which is the error `E0331` (FTEF-31.6);
-  under this dialect it is not. Only an element is picked: the array named alone, `e.(arr)`, is
-  its head as under FTEQCC. The model does not follow the body that reads such an element.
+- **GMQ-22.1** **Withdrawn** 2026-12-05 (L-107): the pinned FTEQCC compiles `e.(arr[i])` on
+  every target, so no `E0331` sets this dialect apart. Replaced by GMQ-22.3.
 - **GMQ-22.2** A constant index past the end of an array of fields picked inside `e.( )` is
   reported as any array's is, the warning `W0249` "(constant) array index out of bounds (0 <= I <
   N)". GMQCC refuses it, `ast_array_index::codegen`'s `if (arridx >= m_array->m_count) {
   compile_error(m_context, "array index out of bounds: %i", arridx); return false; }` (`ast.cpp`
   at the commit above); the model's diagnostics under this dialect are FTEQCC's.
+- **GMQ-22.3** An element of an array of fields picked inside `e.( )`, `e.(arr[i])`, is the field
+  its index names, at a constant index or another, as under FTEQCC (FTEF-31.38). GMQCC's `[`
+  takes a field whose type is an array (`exprs[0]->m_vtype == TYPE_FIELD &&
+  exprs[0]->m_next->m_vtype == TYPE_ARRAY`), and a global array of fields gets accessor functions
+  that give the field (`parse_variable`'s `"%s##SETF"`, made by `parser_create_array_accessor`).
+  Only an element is picked: the array named alone, `e.(arr)`, is its head as under FTEQCC. The
+  model does not follow the body that reads such an element.
 
 ## GMQ-23 Parameter names
 

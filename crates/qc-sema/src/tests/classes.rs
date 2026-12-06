@@ -377,7 +377,7 @@ fn an_inline_body_sees_earlier_members() {
     );
 }
 
-// spec FTEF-31.6: an array of fields with no index is its head, whose address the id target
+// spec FTEF-31.38: an array of fields with no index is its head, whose address the id target
 // refuses
 #[test]
 fn a_field_array_with_no_index_is_its_head() {
@@ -397,6 +397,37 @@ fn a_field_array_with_no_index_is_its_head() {
         messages(".float a[2]; entity c; void() g = { c.a[0] = 1; local float f = c.a[1]; };"),
         []
     );
+}
+
+// spec FTEF-31.38: off the id target an array of fields' head is "NAME is not a field", NAME the
+// field type's and `*`, or a class member's name and `*` "of class C"; `e.(a[i])` is the element
+// and `e.a.length` the constant "IMMEDIATE" (each the pinned FTEQCC's message for the source)
+#[test]
+fn a_field_array_head_is_not_a_field() {
+    let fte = |body: &str| {
+        messages(&format!(
+            "#pragma target fte\nstruct S {{ float b; float a[3]; }};\n.S sf; .vector va[2];\n\
+             entity e; .float fa[3]; float f; vector v; class C {{ float ca[2]; }}; C c;\n\
+             void() g = {{ {body} }};\n"
+        ))
+    };
+    let field = |name: &str| {
+        let message = if name.contains(" of class ") {
+            name.to_owned()
+        } else {
+            format!("{name} is not a field")
+        };
+        one(Code::E0318, &message)
+    };
+    assert_eq!(fte("f = e.fa;"), field(".float*"));
+    assert_eq!(fte("e.fa = 3;"), field(".float*"));
+    assert_eq!(fte("f = e.(fa);"), field(".float*"));
+    assert_eq!(fte("v = e.va;"), field(".vector*"));
+    assert_eq!(fte("f = e.sf.a;"), field(".float*"));
+    assert_eq!(fte("e.sf.a();"), field(".float*"));
+    assert_eq!(fte("f = c.ca;"), field("ca* is not a field of class C"));
+    assert_eq!(fte("f = e.fa.length;"), field("IMMEDIATE"));
+    assert_eq!(fte("f = e.fa[1] + e.(fa[f]) + e.sf.a[2] + c.ca[1];"), []);
 }
 
 // spec FTEF-24.13: a typedef of a class is the class, and its unknown members name the class

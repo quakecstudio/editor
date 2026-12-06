@@ -1115,9 +1115,8 @@ fn gmqcc_reads_variadic_arguments() {
     assert_eq!(analyse(outside), [Code::E0346]);
 }
 
-// spec GMQ-22.1: under GMQCC an element of an array of fields picked inside `e.( )` is the field
-// its index names, at a constant index or another; FTEQCC's target without `OP_GLOBALADDRESS`
-// refuses the array's address there
+// spec GMQ-22.3: under GMQCC an element of an array of fields picked inside `e.( )` is the field
+// its index names, at a constant index or another, as under FTEQCC
 #[test]
 fn a_gmqcc_field_array_element_is_picked_inside_e_parens() {
     let found = |text: &str, dialect: Dialect| {
@@ -1130,7 +1129,8 @@ fn a_gmqcc_field_array_element_is_picked_inside_e_parens() {
     let text = "entity self;\n.float _scores[4];\nfloat id;\n\
                 void t() { float s = self.(_scores[id]); float u = self.(_scores[2]); }\n";
     assert!(!found(text, Dialect::Gmqcc).contains(&Code::E0331));
-    assert!(found(text, Dialect::Fteqcc).contains(&Code::E0331));
+    // The pinned FTEQCC compiles the same source on the id target.
+    assert!(!found(text, Dialect::Fteqcc).contains(&Code::E0331));
     // Only an element is picked: the array named alone is still its head.
     let bare = "entity self;\n.float _scores[4];\nvoid t() { float s = self.(_scores); }\n";
     assert!(found(bare, Dialect::Gmqcc).contains(&Code::E0331));

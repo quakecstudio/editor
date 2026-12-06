@@ -525,6 +525,21 @@ fn qccx_indexes_entities_by_field() {
     );
 }
 
+// spec FTE-18.13: under `qccx` the call `^[f(), h(2)]` discards is freed, so the call after it
+// copies no return
+#[test]
+fn qccx_frees_a_discarded_calls_return() {
+    let out = fte_progs(
+        "#pragma flag enable qccx\nentity e; float() f = { return 1; };\n\
+         float(float a) h = { return a; };\nvoid() main = { local vector x; x = e^[f(), h(2)]; };\n",
+    );
+    use qc_progs::Op::{Call0, Call1, Done, LoadV, StoreF};
+    let op = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let ops: Vec<u32> = body(&out, "main").iter().map(|s| s.op).collect();
+    // Read from the pinned FTEQCC's progs of the same source.
+    assert_eq!(ops, [op(Call0), op(StoreF), op(Call1), op(LoadV), op(Done)]);
+}
+
 // spec FTEF-21.39: under `omitinternals` a global has no record unless it is a function, a
 // field, an initialised string, an `autocvar_` global or `__used`
 #[test]

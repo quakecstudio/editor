@@ -123,7 +123,8 @@ impl Checker<'_> {
             self.expr(&selector)?;
             return Ok(Value::unknown());
         };
-        Ok(match shape.etype {
+        let base_ty = base.ty.clone();
+        let value = match shape.etype {
             // `QCC_PR_ParseField` reads the entity to select its field.
             Etype::Entity => {
                 let entity = self.read(base, field.syntax().span())?;
@@ -134,26 +135,9 @@ impl Checker<'_> {
                         .token_of(qc_syntax::SyntaxKind::Dot)
                         .map(|dot| dot.span());
                 }
-                // FTEF-31.6: an array of fields with no index after it is its head, whose
-                // address is taken.
-                let indexed = field
-                    .syntax()
-                    .parent()
-                    .and_then(ast::IndexExpr::cast)
-                    .and_then(|index| index.base())
-                    .is_some_and(|b| b.syntax() == field.syntax());
-                // GMQ-22.1: an element picked inside `e.( )` is already the field.
-                let picked = self.picked_field(&selector).is_some();
-                if let Reference::Field(f) = &value.reference
-                    && f.def.is_some_and(|def| self.env.is_array(def))
-                    && !indexed
-                    && !picked
-                {
-                    let head = Value {
-                        reference: Reference::ArrayHead(None),
-                        ..value.clone()
-                    };
-                    self.address_of(&head, field.syntax().span())?;
+                // GMQ-22.3: an element picked inside `e.( )` is already the field.
+                if self.picked_field(&selector).is_some() {
+                    return Ok(value);
                 }
                 value
             }
@@ -209,7 +193,65 @@ impl Checker<'_> {
                 }
                 return Ok(base);
             }
-        })
+        };
+        match shape.etype {
+            Etype::Entity | Etype::Struct | Etype::Union => {
+                self.field_array_head(field, &base_ty, value)
+            }
+            _ => Ok(value),
+        }
+    }
+
+    /// FTEF-31.38: an array of fields selected with no `[` after it, `e.a` of `.float a[2]`, a
+    /// class's `float a[2]` or a struct field's member array, is its head, which
+    /// `QCC_PR_ParseField` refuses (`if (field->type != REF_ARRAYHEAD && ...)`): naming it takes
+    /// its address (`QCC_GetSRefName(QCC_RefToDef(field, false))`), on the id target the error
+    /// of FTEF-31.4, else "NAME is not a field", or "... of class CLASS", NAME the address's
+    /// type, the field's type or a class member's name and `*`.
+    fn field_array_head(&mut self, field: &ast::FieldExpr, base: &Type, value: Value) -> Checked {
+        let Reference::Field(f) = &value.reference else {
+            return Ok(value);
+        };
+        let head = f.array.is_some() || f.def.is_some_and(|def| self.env.is_array(def));
+        let parent = field.syntax().parent();
+        let indexed = parent
+            .clone()
+            .and_then(ast::IndexExpr::cast)
+            .and_then(|index| index.base())
+            .is_some_and(|b| b.syntax() == field.syntax());
+        // `e.(a[i])`: the selector is the element the parentheses index.
+        let mut selector = field.field();
+        while let Some(ast::Expr::Paren(paren)) = &selector {
+            selector = paren.expr();
+        }
+        let element = matches!(selector, Some(ast::Expr::Index(_)));
+        if !head || indexed || element {
+            return Ok(value);
+        }
+        let span = field.syntax().span();
+        // `e.a.length`: `QCC_PR_ParseRefValue` reads `a.length` as the selector, the array's
+        // length, a constant, so no address is taken (FTEF-24.8).
+        let length = parent
+            .and_then(ast::FieldExpr::cast)
+            .and_then(|outer| outer.field())
+            .and_then(|outer| selector_name(&outer))
+            .is_some_and(|(name, _)| name == "length");
+        if length {
+            return self.fatal(Code::E0318, span, "IMMEDIATE is not a field".to_owned());
+        }
+        let address = Value {
+            reference: Reference::ArrayHead(None),
+            ..value.clone()
+        };
+        self.address_of(&address, span)?;
+        let class = self.etype_of(base) == Some(Etype::Entity);
+        let message = match (base, field.field().as_ref().and_then(selector_name)) {
+            (Type::Named(class_name), Some((member, _))) if class => {
+                format!("{member}* is not a field of class {class_name}")
+            }
+            _ => format!(".{}* is not a field", value.ty.fteqcc_name()),
+        };
+        self.fatal(Code::E0318, span, message)
     }
 
     /// FTEF-24.18: under `qccx` `e[f]` and `e^[f]` of an entity `base` (`QCC_PR_ParseField`):
@@ -341,7 +383,7 @@ impl Checker<'_> {
                 (ty, name, token.span(), Some(id))
             }
             ast::Expr::Paren(paren) => {
-                // GMQ-22.1: an element of an array of fields is the field its index names, which
+                // GMQ-22.3: an element of an array of fields is the field its index names, which
                 // the array's accessor gives; the body is not followed.
                 if let Some(picked) = self.picked_field(selector) {
                     let at = self.value(picked.index.index())?;
@@ -1145,7 +1187,7 @@ impl Checker<'_> {
     }
 
     /// The element of an array of fields `selector`, the parenthesised selector of `e.( )`,
-    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.1).
+    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.3).
     fn picked_field(&self, selector: &ast::Expr) -> Option<PickedField> {
         let ast::Expr::Paren(paren) = selector else {
             return None;
@@ -1231,7 +1273,7 @@ pub(super) fn next_token(node: &qc_syntax::SyntaxNode) -> Option<qc_syntax::Synt
         .find(|token| !token.kind().is_trivia() && token.span().start >= end)
 }
 
-/// GMQ-22.1: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.
+/// GMQ-22.3: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.
 struct PickedField {
     /// The `arr[i]`.
     index: ast::IndexExpr,

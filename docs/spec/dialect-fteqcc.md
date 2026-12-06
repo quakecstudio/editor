@@ -6469,11 +6469,8 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   a `void` or `variant` is the fatal error `E0336` "ptr-to-variants must be cast to a different
   type before being read". A store through a pointer is by offset, which needs no emulation on
   the standard target.
-- **FTEF-31.6** An array of fields named after an entity's `.` with no `[` after it,
-  `e.a` for `.float a[2]` or a class's `float a[2]` member, is the array's head, whose address
-  is taken (FTEF-31.4): on the id target the fatal error `E0331` "... Consider the use of either
-  '#pragma target fte' or '#pragma flag enable brokenarray'", stored to or read; `e.a[1]` is the
-  element.
+- **FTEF-31.6** **Withdrawn** 2026-12-05 (L-107): off the id target the head is not read or
+  stored but refused, and an index inside `e.( )` selects an element. Replaced by FTEF-31.38.
 - **FTEF-31.4** `&e`: under `qccx` a float is a pointer to a float, and a string, field, entity
   or function a float; a temporary not reached through a pointer is the error `E0335` "Address-of
   temp on line FILE:LINE", FILE the file's path as the module names it and LINE its line, and
@@ -6827,6 +6824,18 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   `LOADP_F`, `ADD_F`, `CONV_FI`, `STOREP_F`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreSRefToRef`, `QCC_PR_GenerateAddressOf`.
+- **FTEF-31.38** An array of fields selected after an entity's `.` with no `[` after it, `e.a`
+  or `e.(a)` for `.float a[2]`, a class's `float a[2]` member, or a struct field's member array
+  `e.sf.a`, is the array's head, which `QCC_PR_ParseField` refuses (`if (field->type !=
+  REF_ARRAYHEAD && (field->cast->type == ev_field || ...))`, else `QCC_PR_ParseError(ERR_BADMEMBER,
+  "%s is not a field", QCC_GetSRefName(QCC_RefToDef(field, false)))`, or "%s is not a field of
+  class %s" on a class's entity). Naming it takes its address (`QCC_RefToDef` of a
+  `REF_ARRAYHEAD` is `QCC_PR_GenerateAddressOf`): on the id target that is the fatal error
+  `E0331` of FTEF-31.4; else the name is the address temporary's type (`ref.cast->name`), the
+  element's field type and `*`, `.float* is not a field`, or for a class's member its name and
+  `*`, `a* is not a field of class C`, the fatal error `E0318`. `QCC_PR_ParseRefValue` reads an
+  index or `.length` after the name as part of the selector, so `e.a[1]` and `e.(a[i])` are the
+  element on every target, and `e.a.length` is the constant, "IMMEDIATE is not a field".
 
 ## FTEF-32 Calls
 
