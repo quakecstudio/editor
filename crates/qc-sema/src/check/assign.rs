@@ -415,7 +415,8 @@ impl Checker<'_> {
         let by_address = match &lhs.reference {
             // FTEF-6.34: a field's is its pieces ([`Checker::field_store`]).
             Reference::Pointer(_) | Reference::Field(_) => true,
-            Reference::Element(at) => at.index.known().is_none() || !self.global && !packs,
+            // A struct is no packed value, and at global scope no statement is followed.
+            Reference::Element(_) => true,
             _ => false,
         };
         if structured && !copied && !folded && !by_address {
@@ -1430,10 +1431,7 @@ impl Checker<'_> {
         fold: Fold,
     ) {
         let folded = fold == Fold::Folded;
-        let Reference::Element(element) = &lhs.reference else {
-            return;
-        };
-        if element.index.known().is_none() || self.global {
+        if self.global {
             return;
         }
         // The element's word, as a read of it at a constant index names it.
@@ -1490,7 +1488,7 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.35: the statements of [`Checker::small_store`] of `op` for `value` through
+    /// FTEF-6.52: the statements of [`Checker::small_store`] of `op` for `value` through
     /// `pointer`
     /// at index 0: the opcode itself where the target has it, else the word read by
     /// `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits cleared,

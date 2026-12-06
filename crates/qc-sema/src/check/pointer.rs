@@ -529,15 +529,14 @@ impl Checker<'_> {
     /// word's index: the word itself with no `index`, else `OP_ADD_I` of `index` and the word,
     /// which the first word folds away; an `OP_ADD_I` the target lacks is emulated for its
     /// diagnostics. A struct that is not whole words is checked as those steps, and written,
-    /// FTEF-6.35, as one small store of its word when it is 8 or 16 bits in all and has no
-    /// index; FTEQCC stores its last 16 or 8 bits by `OP_STOREP_I16` or `OP_STOREP_I8` (`if
-    /// (i+16 <= bits) ... else if (i+8 <= bits)`) and scales its index by its alignment, which
-    /// the body does not follow.
+    /// FTEF-6.52, as one small store of its word when it is 8 or 16 bits in all; a wider one is
+    /// not followed.
     ///
     /// FTEF-6.50: on a target whose stores take none, the index is added to the pointer by
     /// `OP_ADD_PIW` first, then each of [`Self::moved_store_steps`] is stored through the
-    /// pointer moved to its word; an `OP_ADD_PIW` the target lacks is emulated for its
-    /// diagnostics, and the body not followed.
+    /// pointer moved to its word, a struct that is not whole words too when it has no index
+    /// (FTEF-6.52); an `OP_ADD_PIW` the target lacks is emulated for its diagnostics, and the
+    /// body not followed.
     ///
     /// The body does not follow a store from a value whose words it cannot name, through a
     /// pointer or at an index it cannot name, or of a type of no layout.
@@ -606,7 +605,7 @@ impl Checker<'_> {
                 }
                 self.simple_statement(op, span)?;
             }
-            // FTEF-6.35: a struct of 8 or 16 bits in all is one small store of its word.
+            // FTEF-6.52: a struct of 8 or 16 bits in all is one small store of its word.
             let small = [Op::StorepI8, Op::StorepI16].into_iter().find(|&op| {
                 layout.is_some_and(|l| u32::try_from(SmallStore::of(op).bits) == Ok(l.bits))
             });
@@ -627,8 +626,13 @@ impl Checker<'_> {
                 self.emit(Op::AddPiw, pointer, index, span)?;
             }
             // The pointer moved to the index; an index of 0 adds nothing, its `OP_ADD_PIW`
-            // folded away (FTEF-6.45).
-            let base = match (followed.filter(|_| whole && !emulated), from, at) {
+            // folded away (FTEF-6.45). A struct that is not whole words is its words too, at no
+            // index (FTEF-6.52).
+            let base = match (
+                followed.filter(|_| !emulated && (whole || at.is_none())),
+                from,
+                at,
+            ) {
                 (Some(pointer), Some(_), None) => Some(pointer),
                 (Some(pointer), Some(_), Some(index)) if index == immediate(0) => Some(pointer),
                 (Some(pointer), Some(_), Some(index)) => self
@@ -655,7 +659,8 @@ impl Checker<'_> {
                 }
                 self.simple_statement(op, span)?;
             }
-            base.is_some() && from.is_some()
+            // A base is found only for a value whose words are named.
+            base.is_some()
         };
         if written {
             self.read_returned(source);
