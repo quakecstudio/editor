@@ -22,7 +22,7 @@ use crate::check::member;
 use crate::check::pointer::{Pointee, int, opaque_int};
 use crate::check::reference::{expected_after, in_definition};
 use crate::check::truth::Test;
-use crate::check::{Constness, Reference, Value};
+use crate::check::{Constness, RefStore, Reference, Value};
 use crate::ir;
 use crate::symbol::DefId;
 use crate::ty::{SimpleType, Type};
@@ -203,8 +203,7 @@ impl Checker<'_> {
             self.pack(operand, &updated, span)?;
             return Ok(operand.clone());
         }
-        let stored_to = self.update_stores(operand, &updated, &ty, span)?;
-        self.store_reference(&stored_to, &updated, span)?;
+        self.store_to_ref(operand, &updated, (&ty, RefStore::Updated(None)), span)?;
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
         // FTEF-31.42: an element at an index that is no constant, what a pointer points at and

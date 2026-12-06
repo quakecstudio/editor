@@ -919,6 +919,20 @@ pub(crate) enum Fold {
     Stored,
 }
 
+/// What a store writes to a definition or to an element at a constant index
+/// ([`Checker::store_to_ref`](crate::check::expr::Checker)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefStore {
+    /// An `=`, which writes a definition's store itself; an element's folds as given.
+    Assigned(Fold),
+    /// A compound assignment, a step or a call's value given back to an argument: a
+    /// definition's store is written, folded where it can be; an element's folds as given, or
+    /// with none given, when the value is the last temporary.
+    Updated(Option<Fold>),
+    /// A value packed into its word, which is its only store (FTEF-6.48).
+    Packed,
+}
+
 /// Whether a value is a constant (`QCC_SRef_EvalConst`, FTEF-26.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Constness {
