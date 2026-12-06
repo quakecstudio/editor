@@ -252,7 +252,7 @@ pub struct Typed {
     pub ty: Option<Type>,
     /// The constant it is, when the model knows its value.
     pub constant: Option<Constant>,
-    /// The definition a name resolves to.
+    /// The definition a name resolves to, and a member's the name selecting it does.
     pub def: Option<DefId>,
     /// The opcode `QCC_PR_ChooseOpcode` picked for it.
     pub opcode: Option<Op>,

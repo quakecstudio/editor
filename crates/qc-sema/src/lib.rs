@@ -83,7 +83,7 @@ pub mod ty;
 mod tests;
 
 pub use check::TypedBody;
-pub use check::fold::c_g;
+pub use check::fold::{Folded, Notice, c_g, fold};
 pub use check::opcodes::{OperandPrint, OperandShape, ThirdOperand};
 pub use check::{NO_FUNCTION, is_function_name};
 pub use db::{Db, ModuleAnalysis, QueryCounts};

@@ -237,6 +237,14 @@ impl<'e> Checker<'e> {
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|token| self.env.reference(token.span().start)),
+            // A member named by a name: the definition the name resolves to, a field of an
+            // entity's.
+            ast::Expr::Field(field) => match field.field() {
+                Some(ast::Expr::Name(name)) => name
+                    .name()
+                    .and_then(|token| self.env.reference(token.span().start)),
+                _ => None,
+            },
             _ => None,
         };
         let typed = tree::Typed {

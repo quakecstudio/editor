@@ -344,12 +344,14 @@ impl Checker<'_> {
         }
         let open = self.tree.open();
         let ended = self.statement_parts(stmt);
-        self.tree.close(
-            open,
-            tree::Kind::Stmt(tree::Stmt::of(stmt)),
-            stmt.syntax().span(),
-            tree::Typed::default(),
-        );
+        let span = stmt.syntax().span();
+        // The opcode the statement was emitted as, where its node records one.
+        let typed = tree::Typed {
+            opcode: self.opcodes.get(&(span.start, span.end)).copied(),
+            ..tree::Typed::default()
+        };
+        self.tree
+            .close(open, tree::Kind::Stmt(tree::Stmt::of(stmt)), span, typed);
         // So is a value the statement itself leaves, which a test after it does not copy.
         self.live_return = None;
         self.live_call = None;
@@ -696,6 +698,8 @@ impl Checker<'_> {
         let mut negate = negation.is_some();
         let condition_span = s.condition().map_or(span, |c| c.syntax().span());
         let mut value = self.condition(s.condition().as_ref())?;
+        // What the condition is read as, and where its statements end.
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         if negation == Some(Negation::Bang)
             && matches!(self.etype_of(&value.ty), Some(Etype::String | Etype::Float))
         {
@@ -712,6 +716,14 @@ impl Checker<'_> {
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
+                // The jump the statement's node records, when it reads the condition itself
+                // with no statement before it.
+                if let Some(op) = self.branch_op
+                    && self.generated.len() == tested_at
+                    && self.branch_condition == read
+                {
+                    self.opcodes.insert((span.start, span.end), op);
+                }
                 (Some(self.branch_jump(None, line)), false, false)
             }
         };
