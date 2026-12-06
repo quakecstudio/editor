@@ -19,7 +19,7 @@ const FILE: FileId = FileId::new(0);
 const DEFS: &str = "struct t { float f; vector v; }; struct q { float f; __int8 b; __int8 c; \
                     __uint16 h; }; struct s { int a : 3; int b : 5; };\nt *pt; t st; q *pq; s \
                     *ps; float *p; __int64 *pl; __int64 l; __int8 *pc; __int8 c8; vector w; \
-                    int i, c, x; float f; string str;\n";
+                    int i, c, x; float f; string str; s sarr[3];\n";
 
 fn diags(target: &str, statement: &str) -> Vec<(Code, String)> {
     let source = format!("{target}\n{DEFS}void() g = {{ {statement} }};\n");
@@ -128,6 +128,32 @@ fn a_bitfield_through_a_pointer_stores_by_its_bits() {
         ]
     );
     assert_eq!(id("ps->a += 1;"), [depth]);
+}
+
+// spec FTEF-6.51: a bitfield of an element at an index that is no constant is stored through the
+// element's address as through a pointer, by its bits or "ptr-to-bitfld has unsupported bit
+// depth", one that does not start its word first "has a bit offset"; at a constant index it is
+// packed into its word
+// spec QCD-4.58: E0357 for a bitfield of an element at an index that is no constant
+#[test]
+fn a_bitfield_of_an_element_stores_through_its_address() {
+    let depth = d(Code::E0353, "ptr-to-bitfld has unsupported bit depth");
+    assert_eq!(fte("sarr[i].a = 1;"), std::slice::from_ref(&depth));
+    assert_eq!(
+        fte("sarr[i].b = 1;"),
+        [
+            d(Code::E0357, "left operand (sarr) has a bit offset"),
+            depth
+        ]
+    );
+    assert_eq!(fte("sarr[1].b = 1;"), []);
+}
+
+// spec FTEF-29.25: a packed prefix step's value is not read-only, so an assignment to it warns
+// nothing
+#[test]
+fn assignment_to_a_packed_prefix_step() {
+    assert_eq!(fte("++sarr[1].b = 1;"), []);
 }
 
 // spec FTEF-6.18: a struct through a pointer at an index is stored word by word, each word's

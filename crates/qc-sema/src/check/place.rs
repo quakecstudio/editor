@@ -9,7 +9,7 @@
 //! reference (`QCC_ref_t::base` and `QCC_ref_t::index`) and every subscript, member and
 //! component adds to the index (`QCC_PR_ParseRefArrayPointer`); here the pair is read from a
 //! value in one place, [`Value::definition_place`], so that a read, a store, an address and an increment
-//! of a reference agree on where it is (FTEF-31.28, FTEF-31.32).
+//! of a reference agree on where it is (FTEF-31.41, FTEF-31.32).
 
 use crate::check::reference::{eval_int, narrow_bits};
 use crate::check::{MemberStart, Reference, Sym, Value};
@@ -73,13 +73,19 @@ impl<'a> Place<'a> {
 impl Value {
     /// Whether a store to the value packs it into a word (`QCC_PR_Statement_BitCopy`): a
     /// bitfield, or an element at a constant index of an array of 8- or 16-bit integers, but
-    /// not what a pointer points at (FTEF-6.15, FTEF-2.12).
+    /// not what a pointer points at nor an element at an index that is no constant, which are
+    /// stored through their address as they are (`dest->type != REF_POINTER &&
+    /// QCC_SRef_EvalConst(dest->index)`, FTEF-6.15, FTEF-2.12, FTEF-6.51).
     pub(crate) fn packs(&self) -> bool {
-        let element = matches!(&self.reference,
-            Reference::Element(element) if element.index.known().is_some());
         match &self.reference {
             Reference::Pointer(_) => false,
-            _ => self.bitfield.is_some() || (element && narrow_bits(&self.ty).is_some()),
+            Reference::Element(element) if element.index.known().is_none() => false,
+            Reference::Element(_) => self.bitfield.is_some() || narrow_bits(&self.ty).is_some(),
+            Reference::Global
+            | Reference::ArrayHead(_)
+            | Reference::Field(_)
+            | Reference::Accessor(_)
+            | Reference::Character(_) => self.bitfield.is_some(),
         }
     }
 

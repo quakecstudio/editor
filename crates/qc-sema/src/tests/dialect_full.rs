@@ -617,15 +617,18 @@ fn parameter_forms_resolve() {
     assert!(func.params.is_empty());
 }
 
-// spec FTEF-29.22: a store through a pointer of a value no one `STOREP_*` stores, a narrow integer
-// here, is not followed; a float's compound one is
+// spec FTEF-29.24: a store through a pointer of a narrow integer, a 64-bit value or a struct is
+// followed, as a float's compound one is
 #[test]
-fn a_narrow_store_through_a_pointer_is_not_followed() {
+fn every_store_through_a_pointer_is_followed() {
     let index = fte_index_of(
-        "#pragma target fte_5768\n__int8 *pc;\nfloat *pf;\n\
-         void m() = { *pc = 1; };\nvoid f() = { *pf += 1; };\n",
+        "#pragma target fte_5768\n__int8 *pc;\nfloat *pf;\n__int64 *pl; __int64 l;\n\
+         typedef struct { float a; float b; } two_t; two_t *pt; two_t t2; int i;\n\
+         void m() = { *pc = 1; };\nvoid f() = { *pf += 1; };\n\
+         void w() = { pl[i] = l; };\nvoid s() = { *pt = t2; };\n",
     );
     let body = |name: &str| index.body(defs_named(&index, name)[0]).unwrap();
-    assert!(!body("m").followed());
-    assert!(body("f").followed());
+    for name in ["m", "f", "w", "s"] {
+        assert!(body(name).followed(), "{name}");
+    }
 }
