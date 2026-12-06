@@ -294,6 +294,15 @@ pub(crate) struct StructMember {
     pub nested: Vec<StructMember>,
 }
 
+impl StructMember {
+    /// Its elements, `arraysize`, 1 for no array: the product of its sizes, each a number.
+    pub(crate) fn elements(&self) -> Option<u32> {
+        self.sizes
+            .iter()
+            .try_fold(1_u32, |count, size| count.checked_mul(size.size()?))
+    }
+}
+
 /// Whether the bitfield width `e` is an integer constant: a literal with no fraction, or an
 /// expression (FTEF-6.9).
 fn integer_width(e: &ast::Expr, cx: Cx<'_>) -> bool {

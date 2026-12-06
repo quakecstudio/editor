@@ -12,10 +12,35 @@ use crate::resolve::body::SizeRead;
 use qc_diag::Code;
 
 use crate::check::StructMemberFacts;
-use crate::lower::{IntConst, MemberBase, RawStruct, StructMember, StructOrigin};
-use crate::resolve::{ComparedMember, MAX_CLASS_DEPTH, Resolver, Scope, StructDef, StructMatch};
-use crate::symbol::{FileId, Location};
-use crate::ty::Type;
+use crate::lower::{ArrayDim, IntConst, MemberBase, RawStruct, StructMember, StructOrigin};
+use crate::resolve::{
+    ComparedMember, DeclFacts, ExpandedField, FieldExpansion, MAX_CLASS_DEPTH, Resolver, Scope,
+    ScopedFacts, StructDef, StructMatch,
+};
+use crate::symbol::{DefKind, FileId, Location};
+use crate::ty::{SimpleType, Type};
+use qc_diag::Span;
+use std::rc::Rc;
+
+/// Where `QCC_PR_ExpandUnionToFields` declares its fields: `pr_scope`, the function it is in,
+/// if any (FTEF-6.40).
+#[derive(Clone, Copy)]
+pub(in crate::resolve) enum ExpansionScope {
+    /// At file level: global fields.
+    Global,
+    /// In a function's body: its locals.
+    Local(Scope),
+}
+
+/// The fields an expansion has made so far, and where and from what it makes them.
+struct Expanding<'f> {
+    /// The fields made, in order.
+    fields: &'f mut Vec<ExpandedField>,
+    /// Where it declares them.
+    scope: ExpansionScope,
+    /// The declaration's location.
+    location: Location,
+}
 
 impl<'a> Resolver<'a> {
     /// Declares the structs of `structs` made before `end`, in order. The structs a function's
@@ -70,11 +95,22 @@ impl<'a> Resolver<'a> {
 
     /// Keeps the struct `st` a body wrote, just declared under its tag, under its own name as
     /// well, in the type table and in `kept` (FTEF-6.37).
+    /// An anonymous one is kept by the name it is declared with, which is its own.
     fn keep_block_struct(&mut self, st: &RawStruct, kept: &mut Vec<(String, StructDef)>) {
-        let (Some(own), Some(tag)) = (st.block_type_name(), st.name.as_deref()) else {
-            return;
+        let (own, declared) = match st.name.as_deref() {
+            Some(tag) => {
+                let Some(own) = st.block_type_name() else {
+                    return;
+                };
+                (own, tag.to_owned())
+            }
+            None if st.body && st.scope.block_end().is_some() => {
+                let anonymous = format!("{{}}{}", st.at);
+                (anonymous.clone(), anonymous)
+            }
+            None => return,
         };
-        let Some(def) = self.struct_defs.get(&self.type_key(tag)).cloned() else {
+        let Some(def) = self.struct_defs.get(&self.type_key(&declared)).cloned() else {
             return;
         };
         let key = self.type_key(&own);
@@ -533,6 +569,9 @@ impl<'a> Resolver<'a> {
         let Some(depth) = depth.checked_sub(1) else {
             return;
         };
+        // A member declared again in one body is one; the same member in two anonymous members
+        // is two.
+        let mut own = Vec::new();
         for m in members {
             if m.name.is_empty() {
                 self.matching_members(&m.nested, name, depth, found);
@@ -540,11 +579,12 @@ impl<'a> Resolver<'a> {
             }
             if self.same_member_name(&m.name, name) {
                 let entry = (m.name.clone(), m.ty.clone(), m.array.clone());
-                if !found.contains(&entry) {
-                    found.push(entry);
+                if !own.contains(&entry) {
+                    own.push(entry);
                 }
             }
         }
+        found.extend(own);
     }
 
     /// Whether `ty` is a struct or union (FTEF-9.11, FTEF-6.12).
@@ -591,7 +631,6 @@ impl<'a> Resolver<'a> {
             return StructMatch::NotStruct;
         }
         let mut current = Some(self.type_key(bare));
-        let mut anonymous = false;
         for _ in 0..MAX_CLASS_DEPTH {
             let Some(key) = &current else {
                 break;
@@ -599,7 +638,6 @@ impl<'a> Resolver<'a> {
             let Some(def) = self.struct_defs.get(key) else {
                 return StructMatch::NotStruct;
             };
-            anonymous |= def.members.iter().any(|m| m.name.is_empty());
             // A member declared again with its name, type and size is one
             // (`oldparm && oldparm->arraysize == arraysize && !typecmp_lax`).
             let mut distinct: Vec<(String, Type, Vec<String>)> = Vec::new();
@@ -607,25 +645,23 @@ impl<'a> Resolver<'a> {
             match distinct.len() {
                 0 => {}
                 1 => return StructMatch::One,
-                _ => return StructMatch::Several(bare.to_owned()),
+                _ => return StructMatch::Several(self.struct_tag(bare).to_owned()),
             }
             current.clone_from(&def.parent);
         }
-        if anonymous
-            || !self
-                .struct_defs
-                .get(&self.type_key(bare))
-                .is_some_and(|d| d.defined)
+        if !self
+            .struct_defs
+            .get(&self.type_key(bare))
+            .is_some_and(|d| d.defined)
         {
-            // An anonymous member's names are not followed (FTEF-6.11), and a struct with no
-            // body has no members to miss.
+            // A struct with no body has no members to miss.
             return StructMatch::One;
         }
         // A struct or union with no tag prints as `<struct>` or `<union>` (FTEF-6.12).
         let owner = match (bare.starts_with("{}"), type_name.starts_with("union ")) {
             (true, true) => "<union>",
             (true, false) => "<struct>",
-            (false, _) => bare,
+            (false, _) => self.struct_tag(bare),
         };
         StructMatch::None(owner.to_owned())
     }
@@ -648,37 +684,82 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The type of the member `name` of the struct or union `ty`, found in it or its parents
-    /// as `QCC_PR_FindStructMember` finds it (FTEF-6.11), and whether the member is an array.
+    /// The member `name` of the struct or union `ty` as `QCC_PR_FindStructMember` finds it
+    /// (FTEF-6.11): among its own members, those of an anonymous struct or union member too,
+    /// else in its parents; `None` for none, and for more than one, which
+    /// [`Self::struct_matches`] reports.
     pub(in crate::resolve) fn struct_member(
         &self,
         ty: &Type,
         name: &str,
     ) -> Option<StructMemberFacts> {
-        let Type::Named(type_name) = self.resolved(ty) else {
+        let (member, position) =
+            self.find_struct_member(&self.resolved(ty), name, MAX_CLASS_DEPTH)?;
+        Some(StructMemberFacts {
+            ty: member.ty.clone(),
+            array: !member.array.is_empty(),
+            length: member.sizes.first().and_then(IntConst::size),
+            bits: member.bits.flatten(),
+            position,
+        })
+    }
+
+    /// [`Self::struct_member`] in the struct `ty`, with where the member starts in bits from
+    /// the struct's start, when the model lays it out: an anonymous member's member at the
+    /// anonymous member's place and its own (`*out_ofs = t->params[i].ofs + nofs`).
+    fn find_struct_member(
+        &self,
+        ty: &Type,
+        name: &str,
+        depth: usize,
+    ) -> Option<(&StructMember, Option<u32>)> {
+        let depth = depth.checked_sub(1)?;
+        let Type::Named(type_name) = ty else {
             return None;
         };
-        let bare = self.struct_type_name(&type_name)?;
-        let mut key = Some(self.type_key(bare));
-        for _ in 0..MAX_CLASS_DEPTH {
-            let st = self.struct_defs.get(key.as_deref()?)?;
-            if let Some(member) = st
-                .members
-                .iter()
-                .find(|m| self.same_member_name(&m.name, name))
-            {
-                let bits = member.bits.flatten();
-                return Some(StructMemberFacts {
-                    ty: member.ty.clone(),
-                    array: !member.array.is_empty(),
-                    length: member.sizes.first().and_then(IntConst::size),
-                    bits,
-                    position: self.member_position(ty, name),
-                });
+        let def = self
+            .struct_defs
+            .get(&self.type_key(self.struct_type_name(type_name)?))?;
+        let own = self.struct_placement(ty, depth).map(|(_, own)| own);
+        let mut found: Option<(&StructMember, Option<u32>)> = None;
+        let mut found_nested = false;
+        for (i, member) in def.members.iter().enumerate() {
+            let at = own.as_ref().and_then(|own| own.get(i).copied().flatten());
+            // An array type's one unnamed member is its next dimension, found by its empty name
+            // (FTEF-5.2); a struct a program writes nests an anonymous member's.
+            let anonymous = member.name.is_empty() && def.origin == StructOrigin::Written;
+            let (hit, nested) = if anonymous && self.is_struct_type(&member.ty) {
+                let inner = self
+                    .find_struct_member(&self.resolved(&member.ty), name, depth)
+                    .map(|(inner, within)| (inner, at.zip(within).map(|(a, b)| a.wrapping_add(b))));
+                (inner, true)
+            } else if self.same_member_name(&member.name, name) {
+                (Some((member, at)), false)
+            } else {
+                (None, false)
+            };
+            let Some(hit) = hit else {
+                continue;
+            };
+            match found {
+                None => found = Some(hit),
+                // A member declared again in the body with its name, type and size is one.
+                Some((first, _))
+                    if !nested
+                        && !found_nested
+                        && first.name == hit.0.name
+                        && first.ty == hit.0.ty
+                        && first.array == hit.0.array => {}
+                Some(_) => return None,
             }
-            key.clone_from(&st.parent);
+            found_nested = nested;
         }
-        None
+        match (found, &def.parent) {
+            (None, Some(parent)) => {
+                self.find_struct_member(&Type::Named(parent.as_str().into()), name, depth)
+            }
+            (found, _) => found,
+        }
     }
 
     /// The struct or union `ty` names, with a body.
@@ -701,5 +782,160 @@ impl<'a> Resolver<'a> {
         } else {
             member == name
         }
+    }
+
+    /// FTEF-6.40: `QCC_PR_ExpandUnionToFields`, for the `.union { ... };` or `.struct { ... };`
+    /// with no name whose type `ty` is at `span` of `file`: each named member a constant field
+    /// of its type at the next entity words, recorded for a compiler to place.
+    pub(in crate::resolve) fn expand_union_to_fields(
+        &mut self,
+        (file, span): (FileId, Span),
+        ty: &Type,
+        (scope, location): (ExpansionScope, Location),
+    ) {
+        let mut expansion = FieldExpansion::default();
+        let mut at = 0;
+        let mut out = Expanding {
+            fields: &mut expansion.fields,
+            scope,
+            location,
+        };
+        self.dummy_field_defs(ty, 1, &mut at, &mut out, MAX_CLASS_DEPTH);
+        expansion.words = at;
+        self.index.field_expansions.insert((file, span), expansion);
+    }
+
+    /// `QCC_PR_DummyFieldDef` of the struct or union `ty`, `count` times: each pass's names
+    /// take `[N]` after the first; a member that is an anonymous struct or union is expanded in
+    /// turn, a named one is a field at `at` unless a definition has its name already
+    /// ("conflicting offsets ..."), which takes no words, a bitfield or `void` is skipped, and
+    /// another without a name is "nameless field union/struct generating nameless def.". A
+    /// union's members each start at its start; `at` ends at the furthest any reached.
+    fn dummy_field_defs(
+        &mut self,
+        ty: &Type,
+        count: u32,
+        at: &mut u32,
+        out: &mut Expanding<'_>,
+        depth: usize,
+    ) {
+        let Some(depth) = depth.checked_sub(1) else {
+            return;
+        };
+        let Type::Named(name) = self.resolved(ty) else {
+            return;
+        };
+        let Some(def) = self
+            .struct_type_name(&name)
+            .and_then(|bare| self.struct_defs.get(&self.type_key(bare)))
+            .cloned()
+        else {
+            return;
+        };
+        let union = def.union && def.name.is_empty();
+        let start = *at;
+        let mut end = start;
+        for element in 0..count.max(1) {
+            let suffix = if element == 0 {
+                String::new()
+            } else {
+                format!("[{element}]")
+            };
+            for member in def.members.iter().filter(|m| !m.is_static) {
+                let elements = if member.array.is_empty() {
+                    0
+                } else {
+                    member.elements().unwrap_or(0)
+                };
+                let nested = matches!(self.resolved(&member.ty), Type::Named(nested)
+                    if self.struct_type_name(&nested).is_some());
+                if member.name.is_empty() && nested {
+                    self.dummy_field_defs(&member.ty, elements, at, out, depth);
+                } else if member.bits.is_some() || member.ty == Type::Simple(SimpleType::Void) {
+                    // `case ev_void: case ev_bitfld: break;`: no field.
+                } else if member.name.is_empty() {
+                    self.report(
+                        Code::W0117,
+                        out.location,
+                        "nameless field union/struct generating nameless def.".to_owned(),
+                    );
+                } else {
+                    self.dummy_field_def(member, &suffix, (elements, at), out);
+                }
+                end = end.max(*at);
+                if union {
+                    *at = start;
+                }
+            }
+        }
+        *at = end;
+    }
+
+    /// The field `QCC_PR_DummyFieldDef` makes of the named member `member` with `suffix` on
+    /// its name, of `elements` elements (0 for no array) at `at`, which it moves past its words.
+    fn dummy_field_def(
+        &mut self,
+        member: &StructMember,
+        suffix: &str,
+        (elements, at): (u32, &mut u32),
+        out: &mut Expanding<'_>,
+    ) {
+        let name = format!("{}{suffix}", member.name);
+        // `QCC_PR_GetDef (NULL, newname, scope, ...)`: the function's locals, then the globals.
+        let found = match out.scope {
+            ExpansionScope::Global => None,
+            ExpansionScope::Local(scope) => self.lookup_local(scope, &name),
+        };
+        if found.or_else(|| self.lookup_global(&name)).is_some() {
+            // `QCC_PR_ParsePrintDef` prints the definition after it, which is no diagnostic.
+            self.report(
+                Code::W0117,
+                out.location,
+                format!(
+                    "conflicting offsets for nameless union/struct expansion of {name}. Ignoring \
+                     new def."
+                ),
+            );
+            return;
+        }
+        // `if (parttype->type == ev_function) def->initialized = true;`
+        let init = if matches!(member.ty, Type::Function(_)) {
+            Init::Opaque
+        } else {
+            Init::Uninitialized
+        };
+        let array = (elements > 0).then_some(ArrayDim::Sized(elements));
+        let field = Type::Field(Rc::new(member.ty.clone()));
+        let location = out.location;
+        let def = match out.scope {
+            ExpansionScope::Global => {
+                let facts = DeclFacts {
+                    constant: true,
+                    saved: true,
+                    array,
+                    ..DeclFacts::default()
+                };
+                self.declare_global_with(&name, &field, DefKind::Field, location, init, &facts)
+            }
+            ExpansionScope::Local(scope) => {
+                let facts = ScopedFacts {
+                    array,
+                    ..ScopedFacts::default()
+                };
+                let Some(def) =
+                    self.declare_scoped_with(scope, &name, &field, DefKind::Local, location, facts)
+                else {
+                    return;
+                };
+                if let Some(facts) = self.fact_mut(def) {
+                    facts.constant = true;
+                    facts.array = array;
+                }
+                def
+            }
+        };
+        out.fields.push(ExpandedField { def, word: *at });
+        let words = self.layout(&member.ty).map_or(0, |layout| layout.words);
+        *at = at.saturating_add(words.saturating_mul(elements.max(1)));
     }
 }

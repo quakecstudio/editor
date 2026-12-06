@@ -2269,6 +2269,17 @@ impl Checker<'_> {
     /// resolver's initialiser check does not read (a literal, `_()`, a name, a cast of a
     /// literal or an element it reports itself, FTEF-19.31).
     pub(super) fn local(&mut self, local: &ast::LocalDecl) -> Result<(), Fatal> {
+        // FTEF-6.40: a `.union { ... };`'s fields are the function's locals, made here.
+        if let Some(ty) = local.ty()
+            && let span = ty.syntax().span()
+            && let Some(expansion) = self.env.field_expansion(span)
+        {
+            let at = self.next_made();
+            for field in &expansion.fields {
+                self.locals.push((at, field.def));
+            }
+            self.effects.push((at, ir::Effect::Fields(span)));
+        }
         for declarator in local.declarators() {
             let checked = self.local_declarator(&declarator);
             let stray = self.stray.take();

@@ -724,6 +724,52 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseStruct`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`,
   `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.38** A struct's anonymous struct or union member is placed as any member, and a
+  member found in it (FTEF-6.11) starts at the anonymous member's place and its own (`*out_ofs =
+  t->params[i].ofs + nofs`), an anonymous member's anonymous member's likewise; `QCC_PR_DummyDef`
+  names its records after the anonymous member's empty name (`"%s.%s"` of `""`). So `struct S {
+  float k; struct { float a; float b[3]; }; }; S s;` writes the records `s.k`, `s..a` and `s..b[0]`
+  to `s..b[2]`, and `s.b[2] = 4` stores to the fifth word of `s`; `union { float a; struct {
+  float x; float y; }; }` as `s`'s member writes `s..a`, `s...x` and `s...y`, `s.y` its third
+  word; a struct a body writes with one is laid out so. A member of the name in two anonymous
+  members, of one type or two, is "multiple members found matching S.a"; a name none has is "%s is
+  not a member of %s". Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_FindStructMember`, `QCC_PR_DummyDef`; checked against the
+  pinned FTEQCC (2026-12-05).
+- **FTEF-6.39** A field of a struct or union type, `.S fs;`, takes the type's words of entity
+  fields, and its global holds the first. `QCC_GenerateFieldDefs` writes it as its members'
+  fields, recursively: each member a field record `fs.MEMBER` at the field its word holds and a
+  global record of `ev_field` at that word, an array member's elements `fs.MEMBER[i]`, a struct
+  member's own members `fs.MEMBER.INNER`; of an `ev_union` only the first member (`if
+  (type->type == ev_union) parms = 1;`), and a union with a tag is an `ev_struct` (FTEF-24.7). A
+  member of the struct an entity's field holds is that member's field: `self.fs.a` is the field
+  `fs.a`, and an element of a member array with a constant index the element's field. With a
+  variable index it is the index converted to an integer, bounds-checked against the member's
+  elements, added to the member's first word, the field read from the field's global at that
+  offset (`OP_LOADA_FLD`), then the entity's field at it. So `struct S { float a; float b[2];
+  union { float u; string w; } n; }; .S fs;` after `.float health;` writes `fs.a` at field 1,
+  `fs.b[0]` and `fs.b[1]` at 2 and 3 and `fs.n.u` at 4, and the next field takes 5. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_GenerateFieldDefs`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseField`; checked against the
+  pinned FTEQCC (2026-12-05).
+- **FTEF-6.40** A `.union { ... };` or `.struct { ... };` with no name, at file level or in a
+  body, declares its members as fields (`QCC_PR_ExpandUnionToFields`, `QCC_PR_DummyFieldDef`):
+  each named member a constant field of its type and array size, made at the next entity words
+  and moved past them, a vector's with its components; an anonymous struct or union member
+  expanded in turn, its names the members' own; a bitfield or `void` member skipped; another
+  member with no name the warning `W0117` "nameless field union/struct generating nameless def.";
+  and a name a definition already has, a local or a global (`QCC_PR_GetDef (NULL, newname,
+  scope, ...)`), the warning `W0117` "conflicting offsets for nameless union/struct expansion of
+  NAME. Ignoring new def.", which takes no words. A union's members each start at its start; the
+  fields after it start past the furthest any reached (`*fieldofs = maxfield;`). In a body the
+  fields are the function's locals, each holding its field. So `.float health; .union { float
+  ua; vector ub; struct { float c; string d; }; }; .struct { float sa; float sb[2]; }; .float
+  after;` makes `ua`, `ub`, `ub_x` and `c` field 1, `ub_y` and `d` 2, `ub_z` 3, `sa` 4, `sb[0]`
+  and `sb[1]` 5 and 6, and `after` 7. `QCC_PR_ParsePrintDef`'s line after the conflict, which
+  names the earlier definition, is printed output and no diagnostic. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_DummyFieldDef`, `QCC_PR_ExpandUnionToFields`, `QCC_PR_ParseDefs`; checked against the
+  pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -4480,6 +4526,25 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   is made before the function's body is read, so a name there is a global's. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseDefArray`, `QCC_Eval_Int`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.88** Once the records are made, `QCC_WriteData` takes `DEF_SAVEGLOBAL` off each saved
+  record that shares its word with an earlier saved one (`if (dd->ofs == qcc_globals[h].ofs) {
+  ... qcc_globals[h].type &= ~DEF_SAVEGLOBAL; }`), so of a union's members, or of a struct's
+  anonymous union member's, only the first is saved: `union U { float a; float b; vector v; }; U
+  u;` writes `u.a` saved and `u.b` and `u.v` not, and `union { struct { float x; float y; };
+  float a; }` as a struct's member writes `s...x` and `s...y` saved and `s..a` not. The same loop
+  warns "Mismatched union global types (%s and %s)" of two such records of other types, the first
+  no vector over a float and no struct or union, through `QCC_PR_Warning(0, NULL, 0, ...)`,
+  `WARN_DEBUGGING` with no file. Deliberate divergence: the warning is not given, as no
+  diagnostic of this compiler has no place. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.89** The field records are sorted by their field before they are written
+  (`QCC_SortFields`, an insertion sort): a record whose field is before the one ahead of it goes
+  after the last record, from the second, whose field is at or before its own, or, with none, to
+  the very front, ahead of the empty record (`for (j = i-1; j > 0; j--)` leaves `j` at 0). Records
+  of one field keep their order. So a union's expansion writes `ua`, `ub`, `ub_x`, `c`, `ub_y`,
+  `d`, `ub_z` (FTEF-6.40). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_SortFields`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and

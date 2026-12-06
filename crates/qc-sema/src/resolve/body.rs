@@ -25,6 +25,7 @@ use crate::lower::{
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
+use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending, Redeclaration, Resolver,
     Scope, ScopedFacts,
@@ -267,9 +268,20 @@ impl<'a> Resolver<'a> {
             let location = self.at(file, *span);
             self.check_type_names(ty, &body.typedefs, span.start, location);
         }
+        // FTEF-6.40: `.union { ... };` and `.struct { ... };` declare their members' fields as
+        // the function's locals, in their place among the other locals.
+        let expands = self.profile.type_declarations();
+        let mut expansions = body
+            .type_only
+            .iter()
+            .filter(|(ty, _)| expands && ty.is_field())
+            .peekable();
         let mut bare_reported: Option<usize> = None;
         let mut nested = Vec::new();
         for local in &body.locals {
+            while let Some((ty, span)) = expansions.next_if(|(_, at)| at.start < local.span.start) {
+                self.expand_local_union((file, scope), ty, *span);
+            }
             self.settle(local.span.start);
             let location = self.at(file, local.span);
             if local.bad_field_or_function {
@@ -339,6 +351,9 @@ impl<'a> Resolver<'a> {
                     f.scope_end = Some(end);
                 }
             }
+        }
+        for (ty, span) in expansions {
+            self.expand_local_union((file, scope), ty, *span);
         }
         for alias in &body.aliases {
             self.declare_alias(file, scope, alias);
@@ -995,6 +1010,21 @@ impl<'a> Resolver<'a> {
     /// Declares a local of a function body (QC-11.10, FTEF-19.1), with its initialiser's
     /// checks. Under FTEQCC an `autocvar_` local is a global (FTEF-19.16), and a `static` or
     /// `const` local is a constant whose initialiser FTEQCC compares as a global's.
+    /// FTEF-6.40: the `.union { ... };` or `.struct { ... };` of the field type `ty` at `span`
+    /// of a body of `file`, expanded to locals of `scope`.
+    fn expand_local_union(&mut self, (file, scope): (FileId, Scope), ty: &Type, span: Span) {
+        let Type::Field(inner) = ty else {
+            return;
+        };
+        let location = self.at(file, span);
+        let scope = Scope {
+            at: span.start,
+            ..scope
+        };
+        let at = (ExpansionScope::Local(scope), location);
+        self.expand_union_to_fields((file, span), inner, at);
+    }
+
     pub(in crate::resolve) fn declare_local(
         &mut self,
         file: FileId,

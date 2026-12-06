@@ -117,7 +117,6 @@ free-fn-on-type	crates/qc-sema/src/lower/body.rs	collect_params
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	declarator_type
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	no_function
 free-fn-on-type	crates/qc-sema/src/resolve/types/enums.rs	integer_item
-free-fn-on-type	crates/qc-sema/src/resolve/types/layout.rs	array_count
 free-fn-on-type	crates/qc-syntax/src/ast.rs	around
 free-fn-on-type	crates/qc-syntax/src/ast.rs	child
 free-fn-on-type	crates/qc-syntax/src/ast.rs	children

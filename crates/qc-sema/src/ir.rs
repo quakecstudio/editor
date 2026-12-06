@@ -7,6 +7,7 @@
 //! target lacks is already emulated here (FTEF-27), once, where the checker also raises the
 //! warnings the emulation gives.
 
+use qc_diag::Span;
 use qc_progs::Op;
 
 use crate::check::etype::Etype;
@@ -254,6 +255,9 @@ pub enum Effect {
     Autocvar(Name),
     /// A `for` loop begins, whose end forgets the local arrays' functions made in it.
     ForBegin,
+    /// The fields of the `.union { ... };` or `.struct { ... };` whose type is at this span of
+    /// the body's file are made, the function's locals (FTEF-6.40).
+    Fields(Span),
     /// The `for` loop begun last ends: the getters and setters of local arrays made since it
     /// began are forgotten, and a later use makes new ones (FTEF-19.78).
     ForEnd,

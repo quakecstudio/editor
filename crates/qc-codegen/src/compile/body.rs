@@ -259,6 +259,12 @@ impl Compiler<'_> {
                 return self.nested_local(syntax, local, span).map(|_| ());
             }
             Effect::Nested(_) => return Ok(()),
+            Effect::Fields(at) => {
+                let expansion = self.index.field_expansion(self.file, at).at(span)?;
+                self.program.expand_fields(self.index, expansion).at(span)?;
+                self.locals_end = self.program.next_global().at(span)?;
+                return Ok(());
+            }
         };
         self.resolve(name, index, (body, slots), span)?;
         if let Name::Def(id, _) = name

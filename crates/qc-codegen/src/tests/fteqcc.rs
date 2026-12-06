@@ -9,7 +9,7 @@ use qc_progs::opcode::Opcode::{
     self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadV,
     Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
 };
-use qc_progs::{ProgsFile, Statement};
+use qc_progs::{PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use super::{
     body, compile_fteqcc, fte_files, fte_progs, function, global, immediate, immediate_string,
@@ -5075,7 +5075,7 @@ fn a_wide_scalar_is_two_words_wherever_it_is_held() {
             .find(|def| string(&p, def.s_name) == name)
             .unwrap()
     };
-    let number = |name: &str| record(name).type_bits & !qc_progs::PROGS_DEF_SAVEGLOBAL;
+    let number = |name: &str| record(name).type_bits & !PROGS_DEF_SAVEGLOBAL;
     // An enum whose base is a typedef of a 64-bit integer.
     assert_eq!(number("ge"), 0xb);
     assert_eq!(global(&p, "a") - global(&p, "ge"), 2);
@@ -8805,6 +8805,196 @@ fn a_member_array_sized_by_an_expression_is_folded() {
             "{size}: {stores:?}"
         );
     }
+}
+
+// spec FTEF-6.38: an anonymous member's members are stored at its place and their own, and
+// their records are named after its empty name
+#[test]
+fn an_anonymous_members_members_are_the_structs() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nfloat r;\nstruct S { float k; struct { float a; float b[3]; }; \
+         union { float c; struct { float x; float y; }; }; };\nS s;\nvoid() t = { s.b[2] = 4; \
+         s.a = 1; s.y = 5; r = s.x; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let k = global(p, "s.k");
+    for (name, word) in [
+        ("s..a", 1),
+        ("s..b[0]", 2),
+        ("s..b[2]", 4),
+        ("s..c", 5),
+        ("s...x", 5),
+        ("s...y", 6),
+    ] {
+        assert_eq!(global(p, name), k + word, "{name}");
+    }
+    let stores = float_stores(p);
+    for (value, word) in [(4.0, 4), (1.0, 1), (5.0, 6)] {
+        assert!(stores.contains(&(value, k + word)), "{word}: {stores:?}");
+    }
+}
+
+// spec FTEF-19.88: of the records at one word only the first is saved, a union's first member
+#[test]
+fn a_unions_later_members_are_not_saved() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nunion U { float a; float b; vector v; };\nU u;\n\
+         struct S { float k; union { struct { float x; float y; }; float c; }; };\nS s;\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let saved = |name: &str| {
+        p.global_defs
+            .iter()
+            .find(|d| string(p, d.s_name) == name)
+            .map(|d| d.type_bits & PROGS_DEF_SAVEGLOBAL != 0)
+            .unwrap()
+    };
+    for (name, expected) in [
+        ("u.a", true),
+        ("u.b", false),
+        ("u.v", false),
+        ("s.k", true),
+        ("s...x", true),
+        ("s...y", true),
+        ("s..c", false),
+    ] {
+        assert_eq!(saved(name), expected, "{name}");
+    }
+}
+
+/// The field records of `p`, each its name and field, in the order written.
+fn field_records(p: &ProgsFile) -> Vec<(String, u32)> {
+    p.field_defs
+        .iter()
+        .map(|d| (string(p, d.s_name), d.ofs))
+        .collect()
+}
+
+/// The field records `expected` names, each its name and field.
+fn named_fields(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+    expected
+        .iter()
+        .map(|(name, field)| ((*name).to_owned(), *field))
+        .collect()
+}
+
+// spec FTEF-6.39: a field of a struct type takes its words of fields, written as its members'
+// fields, an array member's elements and a union member's first member alone, each global
+// holding its field
+#[test]
+fn a_struct_fields_members_are_fields() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nstruct S { float a; float b[2]; \
+         union { float u; string w; } n; };\n.S fs;\n.float after;\nvoid() g = { float i = 1; \
+         self.fs.a = 1; self.fs.b[1] = 2; self.fs.b[i] = 3; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let expected = [
+        ("", 0),
+        ("health", 0),
+        ("fs.a", 1),
+        ("fs.b[0]", 2),
+        ("fs.b[1]", 3),
+        ("fs.n.u", 4),
+        ("after", 5),
+    ];
+    assert_eq!(field_records(p), named_fields(&expected));
+    for (name, field) in expected.iter().skip(2) {
+        assert_eq!(words(p, global(p, name), 1), [*field], "{name}");
+    }
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let fields: Vec<i32> = p.statements.iter().map(|s| s.b).collect();
+    // A constant index is the element's own field.
+    for name in ["fs.a", "fs.b[1]"] {
+        assert!(fields.contains(&global(p, name)), "{name}: {fields:?}");
+    }
+    // A variable index reads the field from the field's global at the member's word.
+    let load = p
+        .statements
+        .iter()
+        .find(|s| s.op == number(qc_progs::Op::LoadaFld))
+        .unwrap();
+    assert_eq!(load.a, global(p, "fs.a"));
+    for op in [
+        qc_progs::Op::ConvFtoi,
+        qc_progs::Op::Boundcheck,
+        qc_progs::Op::AddI,
+    ] {
+        assert!(p.statements.iter().any(|s| s.op == number(op)), "{op:?}");
+    }
+}
+
+// spec FTEF-6.40: `.union { ... };` and `.struct { ... };` make their named members fields at
+// the next words, a union's each at its start, an anonymous member's expanded in turn, the
+// next field past the furthest
+#[test]
+fn a_union_of_fields_is_expanded() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\n.union { float ua; vector ub; struct \
+         { float c; string d; }; };\n.struct { float sa; float sb[2]; };\n.float after;\n\
+         void() g = { self.ua = 1; self.sb[1] = 2; self.d = \"x\"; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    // spec FTEF-19.89: the records are written sorted by their field, those of one field in
+    // order
+    let expected = [
+        ("", 0),
+        ("health", 0),
+        ("ua", 1),
+        ("ub", 1),
+        ("ub_x", 1),
+        ("c", 1),
+        ("ub_y", 2),
+        ("d", 2),
+        ("ub_z", 3),
+        ("sa", 4),
+        ("sb[0]", 5),
+        ("sb[1]", 6),
+        ("after", 7),
+    ];
+    assert_eq!(field_records(p), named_fields(&expected));
+    for (name, field) in [("ua", 1), ("c", 1), ("d", 2), ("sa", 4), ("sb[1]", 6)] {
+        assert_eq!(words(p, global(p, name), 1), [field], "{name}");
+    }
+    assert_eq!(p.entityfields, 8);
+}
+
+// spec FTEF-19.89: a record whose field is before every record's from the second goes to the
+// very front, ahead of the empty record: a class's pool, numbered after every other field, is
+// written before a later field
+#[test]
+fn a_first_field_written_late_goes_to_the_front() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\nclass C : entity { float m; };\n.float x;\n\
+         void() g = { C c = (C)self; c.m = 1; self.x = 2; };\n",
+    )
+    .unwrap();
+    let expected = [("x", 0), ("", 0), ("::float[0]", 1), ("C::__mm", 1)];
+    assert_eq!(field_records(&compiled.progs), named_fields(&expected));
+}
+
+// spec FTEF-6.40: in a body the fields are the function's locals, each holding its field
+#[test]
+fn a_bodys_union_of_fields_is_locals() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nvoid() g = { .union { float la; \
+         float lb; }; self.la = 1; };\n.float after;\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let g = function(p, "g");
+    let (la, lb) = (global(p, "la"), global(p, "lb"));
+    let start = g.parm_start;
+    assert!(la >= start && lb == la + 1, "{la} {lb} {start}");
+    assert_eq!(words(p, la, 2), [1, 1]);
+    assert_eq!(
+        field_records(p),
+        named_fields(&[("", 0), ("health", 0), ("after", 2)])
+    );
 }
 
 // spec FTEF-6.37: a struct a block writes is a type of its own to the block's end, whose

@@ -48,7 +48,7 @@ use qc_syntax::ast::{self, AstNode as _};
 use crate::cast::{ConstType, Literal, Source};
 use crate::file_lists::Naming;
 use crate::lower::LiteralValue;
-use crate::resolve::{AccessorFacts, Layout};
+use crate::resolve::{AccessorFacts, FieldExpansion, Layout};
 use crate::symbol::{DefId, Definition};
 use crate::ty::{FunctionType, Passing, Type};
 use constant::{Constant, unquoted};
@@ -62,6 +62,9 @@ pub(crate) trait Env {
     fn temps(&mut self) -> &mut Temps;
     /// The definition the name written at offset `at` of the body's text resolved to.
     fn reference(&self, at: usize) -> Option<DefId>;
+    /// The fields made of the `.union { ... };` or `.struct { ... };` whose type is at `span`
+    /// of the body's text (FTEF-6.40).
+    fn field_expansion(&self, span: Span) -> Option<&FieldExpansion>;
     /// The text of a string constant definition, its quotes removed (FTEF-33.1).
     fn string_text(&self, def: DefId) -> Option<String>;
     /// The accessor member `member` (empty for the indexer) of the accessor or class `ty`
@@ -607,6 +610,7 @@ impl Value {
                 object: base.object,
                 element: None,
                 selected: None,
+                array: None,
             })),
             ..Self::of(ty)
         }
@@ -755,6 +759,9 @@ pub(crate) struct FieldRef {
     /// FTEF-31.19: the field an array of fields' index that is no constant selected, the value
     /// of the statement that loaded it; the field is then that, not the definition.
     pub(crate) selected: Option<ir::Name>,
+    /// FTEF-6.39: the member array, of a struct field's struct, the field is the head of, which
+    /// an index selects an element of, from the array's word in the field's definition.
+    pub(crate) array: Option<MemberArray>,
 }
 
 impl FieldRef {

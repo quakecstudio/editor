@@ -22,7 +22,10 @@ use std::rc::Rc;
 
 use qc_progs::opcode::Opcode;
 use qc_progs::{Function, Statement};
-use qc_sema::{DefId, DefKind, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType, Type};
+use qc_sema::{
+    DefId, DefKind, FieldExpansion, FileId, FunctionType, MergedProgs, ModuleIndex, SimpleType,
+    Type,
+};
 use qc_syntax::c_scalar::CScalar;
 use qc_types::Etype;
 
@@ -1178,6 +1181,27 @@ impl Program {
                 self.size_fields = self.size_fields.checked_add(1).ok_or(Internal::TooLarge)?;
             }
         }
+        Ok(())
+    }
+
+    /// FTEF-6.40: the fields of a `.union { ... };` or `.struct { ... };` with no name, each
+    /// made at its word counted from the entity fields so far, and the entity fields after them
+    /// past the furthest any reached (`*fieldofs = maxfield;`).
+    pub(crate) fn expand_fields(
+        &mut self,
+        index: &ModuleIndex,
+        expansion: &FieldExpansion,
+    ) -> Result<(), Internal> {
+        let start = self.size_fields;
+        let mut end = start
+            .checked_add(expansion.words)
+            .ok_or(Internal::TooLarge)?;
+        for field in &expansion.fields {
+            self.size_fields = start.checked_add(field.word).ok_or(Internal::TooLarge)?;
+            self.get_def(index, field.def)?;
+            end = end.max(self.size_fields);
+        }
+        self.size_fields = end;
         Ok(())
     }
 

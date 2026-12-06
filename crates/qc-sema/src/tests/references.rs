@@ -342,6 +342,98 @@ fn a_constant_index_is_evaluated_as_an_integer() {
     );
 }
 
+// spec FTEF-6.38, FTEF-6.11: a member of the name in two anonymous members is more than one,
+// one of one type in each too, and a name no member of the struct or its anonymous members has
+// is no member
+#[test]
+fn an_anonymous_members_names_are_searched() {
+    let fte = |source: &str| -> Vec<String> {
+        diags(&format!("#pragma target fte\n{source}\n"))
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect()
+    };
+    let shape = "struct S { float k; union { float a; float b; }; struct { float a; }; }; S s;";
+    assert_eq!(
+        fte(&format!("{shape} void() g = {{ s.a = 1; }};")),
+        ["multiple members found matching S.a"]
+    );
+    assert!(fte(&format!("{shape} void() g = {{ s.b = 1; }};")).is_empty());
+    assert_eq!(
+        fte(&format!("{shape} void() g = {{ s.q = 1; }};")),
+        ["q is not a member of S"]
+    );
+    assert_eq!(
+        fte(
+            "struct S { float k; union { float a; vector v; }; }; S s; float r; \
+             void() g = { r = s.v_y; };"
+        ),
+        ["v_y is not a member of S"]
+    );
+}
+
+// spec FTEF-6.40: a union's expansion warns of a member whose name a local or a global has,
+// and of a member with no name that is no struct, as warnings with no name; its fields are found
+#[test]
+fn a_union_expansions_conflicts_are_warned() {
+    let fte = |source: &str| diags(&format!("#pragma target fte\nentity self;\n{source}\n"));
+    let conflict = |name: &str| {
+        (
+            Code::W0117,
+            format!(
+                "conflicting offsets for nameless union/struct expansion of {name}. Ignoring new def."
+            ),
+        )
+    };
+    assert_eq!(
+        fte(".float health; .union { float health; float fa; }; void() g = { self.fa = 1; };"),
+        [conflict("health")]
+    );
+    assert_eq!(
+        fte("float la; void() g = { .union { float la; vector lb; }; self.lb_y = 1; };"),
+        [conflict("la")]
+    );
+    assert_eq!(
+        fte("void() g = { float la; .union { float la; float lb; }; self.lb = 1; };"),
+        [conflict("la")]
+    );
+    let nameless = fte(".union { float; float b; }; void() g = { self.b = 1; };");
+    assert!(
+        nameless.contains(&(
+            Code::W0117,
+            "nameless field union/struct generating nameless def.".to_owned()
+        )),
+        "{nameless:?}"
+    );
+    assert!(
+        fte(
+            ".union { float a; union { float b; string c; }; int d:3; }; .struct { float e[2]; }; \
+             void() g = { self.c = \"x\"; self.e[1] = 2; };"
+        )
+        .is_empty()
+    );
+}
+
+// spec FTEF-6.37, FTEF-6.11: a struct a body writes prints as its tag, in a member's message
+// and a cast's
+#[test]
+fn a_blocks_struct_prints_as_its_tag() {
+    let fte = |source: &str| -> Vec<String> {
+        diags(&format!("#pragma target fte\n{source}\n"))
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect()
+    };
+    assert_eq!(
+        fte("float r; void() g = { if (r) { struct S { float a; vector v; }; S s; r = s.v_y; } };"),
+        ["v_y is not a member of S"]
+    );
+    assert_eq!(
+        fte("float r; void() g = { struct S { float a; }; S s; r = s; };"),
+        ["Cannot cast from struct S to float"]
+    );
+}
+
 // spec FTEF-6.22: a struct or union with no tag has its members, its layout and its name
 #[test]
 fn a_struct_with_no_tag_is_a_type_of_its_own() {

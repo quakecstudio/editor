@@ -15,6 +15,7 @@ mod layout;
 mod structs;
 
 pub(crate) use layout::Layout;
+pub(in crate::resolve) use structs::ExpansionScope;
 
 use qc_diag::{Code, Span};
 use qc_syntax::c_scalar::{CContext, CScalar, REGISTERED_TYPES};

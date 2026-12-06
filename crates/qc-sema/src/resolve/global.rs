@@ -22,6 +22,7 @@ use crate::lower::{
     ArrayDim, ExternBase, LiteralValue, Qualifier, RawAggregate, RawDecl, RawParamInfo,
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
+use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Facts, Fatal, FileDiagnostic, Holder, Init, MAX_TYPEDEF_DEPTH,
     MISDECLARED_BUILTINS, Origin, Pending, Redeclaration, Resolver, Special, TypeCheck,
@@ -716,6 +717,13 @@ impl<'a> Resolver<'a> {
         }
         if decl.type_only {
             self.check_type_names(&decl.ty, &[], decl.span.start, location);
+            // FTEF-6.40: `.union { ... };` and `.struct { ... };` declare their members' fields.
+            if self.profile.type_declarations()
+                && let Type::Field(inner) = &decl.ty
+            {
+                let at = (ExpansionScope::Global, location);
+                self.expand_union_to_fields((file, decl.span), inner, at);
+            }
             return Special::Declared(Vec::new());
         }
         if self.profile.type_declarations()

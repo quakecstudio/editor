@@ -820,6 +820,30 @@ impl Checker<'_> {
                     ..member
                 }
             }
+            // FTEF-6.39: a member array of the struct an entity's field holds is an array of
+            // fields from the member's word of the field's definition, which an index selects
+            // the field of.
+            Reference::Field(of) if member.is_array_head() => {
+                let start = of.element.unwrap_or(0).saturating_add(word);
+                let length = match &member.reference {
+                    Reference::ArrayHead(Some(array)) => array.length,
+                    _ => None,
+                };
+                Value {
+                    sym: base.sym,
+                    name: base.name.clone(),
+                    reference: Reference::Field(Box::new(FieldRef {
+                        element: Some(start),
+                        array: Some(MemberArray {
+                            length,
+                            start: MemberStart::Word(start),
+                            through: None,
+                        }),
+                        ..of.as_ref().clone()
+                    })),
+                    ..member
+                }
+            }
             // FTEF-31.32: a member array of a definition's struct is the definition's own
             // words from the member's, which its index counts from the definition's start.
             _ if member.is_array_head() => self.member_array(base, member, word, span)?,

@@ -22,7 +22,9 @@ use crate::check::{
 };
 use crate::lower::ValueKind;
 use crate::lower::{ArrayDim, LiteralValue, Qualifier, RawLocal};
-use crate::resolve::{AccessorFacts, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver};
+use crate::resolve::{
+    AccessorFacts, FieldExpansion, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver,
+};
 use crate::symbol::{DefId, DefKind, Definition, FileId};
 use crate::ty::Type;
 
@@ -180,6 +182,10 @@ impl Env for BodyEnv<'_, '_> {
 
     fn reference(&self, at: usize) -> Option<DefId> {
         self.uses.get(&at).copied()
+    }
+
+    fn field_expansion(&self, span: Span) -> Option<&FieldExpansion> {
+        self.resolver.index.field_expansion(self.file, span)
     }
 
     fn local_type(&self, at: usize) -> Option<Type> {

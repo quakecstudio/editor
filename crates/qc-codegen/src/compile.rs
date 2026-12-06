@@ -445,6 +445,13 @@ impl<'a> Compiler<'a> {
             wrap: Qualifier::Wrap.declares(declaration.syntax()),
             nested: false,
         };
+        if let Some(ty) = declaration.ty()
+            && let Some(expansion) = self.index.field_expansion(self.file, ty.syntax().span())
+        {
+            self.program
+                .expand_fields(self.index, expansion)
+                .at(ty.syntax().span())?;
+        }
         for declarator in declaration.declarators() {
             let name = declarator.name().at(declaration.syntax().span())?;
             let id = self.declared(&name)?;

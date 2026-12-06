@@ -827,13 +827,67 @@ impl Checker<'_> {
                 _ => base,
             });
         }
+        self.field_array_load(base, def, &at, span)
+    }
+
+    /// FTEF-6.39: an element of the member array `array` of the struct field `field`, whose
+    /// definition is `def`, of an entity, `e.fs.b[i]`, the index `at` (`constant` when known)
+    /// read after the statements before `after_base`: the field the index selects from the
+    /// array's word, after its bound is checked and the index scaled and added to the word
+    /// (`OP_ADD_I`), the field loaded from the field's definition.
+    fn struct_field_element(
+        &mut self,
+        base: &Value,
+        (field, array, def): (FieldRef, MemberArray, crate::DefId),
+        (at, constant): (Value, Option<i32>),
+        (after_base, span): (usize, Span),
+    ) -> Checked {
+        self.bounds(constant, array.length, span);
+        let at = self.bound_checked(at, constant, array.length, span)?;
+        let at = self.scaled_index(&base.ty, at, span)?;
+        let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
+        let base = Value {
+            reference: Reference::Field(Box::new(FieldRef {
+                entity,
+                array: None,
+                ..field
+            })),
+            ..base.clone()
+        };
+        if let Some(index) = at.known().and_then(eval_int) {
+            let MemberStart::Word(start) = array.start else {
+                self.followed = false;
+                return Ok(base);
+            };
+            let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
+            return Ok(match base.reference {
+                Reference::Field(field) => Value {
+                    reference: Reference::Field(Box::new(FieldRef { element, ..*field })),
+                    ..base
+                },
+                _ => base,
+            });
+        }
+        let at = self.member_array_index(&array, &at, span)?;
+        self.field_array_load(base, def, &at, span)
+    }
+
+    /// The field at the index `at`, no constant and scaled, of the array of fields `def`, which
+    /// `base`, an entity's field, is then read or stored at.
+    fn field_array_load(
+        &mut self,
+        base: Value,
+        def: crate::DefId,
+        at: &Value,
+        span: Span,
+    ) -> Checked {
         // The array is of fields, whatever they hold: its element is loaded by
         // `OP_LOADA_FLD`, after the index's bound is checked.
         let array = Value {
             sym: Sym::Def(def, false, 0),
             ..Value::of(Type::Field(base.ty.clone().into()))
         };
-        match self.load_from_array(&array, &at, ElementKind::Element, span)? {
+        match self.load_from_array(&array, at, ElementKind::Element, span)? {
             // FTEF-31.19: the field `OP_LOADA_*` loaded is the one the entity's is read or
             // stored at.
             ArrayRead::Loaded(loaded) => {
@@ -1164,6 +1218,10 @@ impl Checker<'_> {
     /// field's component, a constant index past 2 the fatal error "(vector) array index out of
     /// bounds" or "(.vector) ..."; anything else is no array, and FTEQCC's parser stops at the
     /// `[`, "expected ;, found [".
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch over every kind of value an index reads, in FTEQCC's order"
+    )]
     pub(super) fn index(&mut self, index: &ast::IndexExpr) -> Checked {
         let span = index.syntax().span();
         let base = self.expr_of(index.base())?;
@@ -1213,6 +1271,13 @@ impl Checker<'_> {
         // FTEF-10.7: an accessor member's index, or an accessor's indexer, `get T[index]`.
         if let Some(element) = self.accessor_index(&base, &at, index.syntax().span())? {
             return Ok(element);
+        }
+        if let Reference::Field(field) = &base.reference
+            && let Some(array) = field.array.clone()
+            && let Some(def) = field.def
+        {
+            let field = (field.as_ref().clone(), array, def);
+            return self.struct_field_element(&base, field, (at, constant), (after_base, span));
         }
         // An array of fields, `this.arr[i]`: the field the index selects, an entity's field to
         // read or store.

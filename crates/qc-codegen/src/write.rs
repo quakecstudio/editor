@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 1996-1997 Id Software, Inc.
+// Copyright (c) 2004-2025 FTE's team and its contributors
 // Copyright (C) 2026 QuakeC Studio contributors
 //
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/qcc.c, WriteData, PR_WriteProgdefs
+// Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_WriteData
 
 //! The program's output (QC-25): `progdefs.h`, whose CRC the progs header carries, and the
 //! progs.dat tables `WriteData` writes.
@@ -241,6 +243,93 @@ impl Program {
         }
         Ok(())
     }
+
+    /// FTEF-6.39: `QCC_GenerateFieldDefs` of the field `name` of the struct or union `shape`
+    /// whose words start at the global `ofs`: each member's, `name.member`, an array member's
+    /// elements `name.member[i]`, a union's first member's alone, a struct member's own
+    /// members'; each a field record at the field its global word holds and a global record of
+    /// `ev_field` at that word.
+    fn struct_field_records(
+        &mut self,
+        (fields, globals): (&mut Vec<DefRecord>, &mut Vec<DefRecord>),
+        index: &ModuleIndex,
+        (name, ofs): (&str, u32),
+        shape: &StructShape,
+    ) -> Result<(), Internal> {
+        for member in shape.field_members() {
+            let start = ofs.checked_add(member.word).ok_or(Internal::TooLarge)?;
+            let element = ValueType::Of(member.ty.clone());
+            let words = element.type_words(index);
+            let elements = match member.elements {
+                Some(count) => (0..count)
+                    .map(|i| (format!("{name}.{}[{i}]", member.name), i))
+                    .collect(),
+                None => vec![(format!("{name}.{}", member.name), 0)],
+            };
+            for (part, i) in elements {
+                let at = i
+                    .checked_mul(words)
+                    .and_then(|w| w.checked_add(start))
+                    .ok_or(Internal::TooLarge)?;
+                if let Some(inner) = index.struct_shape(&member.ty) {
+                    self.struct_field_records((fields, globals), index, (&part, at), inner)?;
+                    continue;
+                }
+                let s_name = self.copy_string(&latin1_encode(&part))?;
+                fields.push(DefRecord {
+                    type_bits: u32::from(element.etype().number()),
+                    ofs: self.word(at),
+                    s_name,
+                });
+                globals.push(DefRecord {
+                    type_bits: u32::from(Etype::Field.number()),
+                    ofs: at,
+                    s_name,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// FTEF-19.88: `QCC_WriteData`'s pass over the saved records, which takes `DEF_SAVEGLOBAL` off
+/// every saved record but the first at its word (`qcc_globals[h].type &= ~DEF_SAVEGLOBAL;` for
+/// each other saved `h` at the `ofs` of a saved `i`, in order), so a union's members after its
+/// first are not saved.
+fn unsave_shared_words(records: &mut [DefRecord]) {
+    let mut saved_at = std::collections::HashSet::new();
+    for record in records {
+        if record.type_bits & PROGS_DEF_SAVEGLOBAL != 0 && !saved_at.insert(record.ofs) {
+            record.type_bits &= !PROGS_DEF_SAVEGLOBAL;
+        }
+    }
+}
+
+/// FTEF-19.89: `QCC_SortFields`, the insertion sort of the field records by their field
+/// before they are written: a record whose field is before the one ahead of it goes after the
+/// last record from the second whose field is at or before its own, or, when none is, to the
+/// very front, ahead of the empty record (`for (j = i-1; j > 0; j--)` leaves `j` at 0).
+fn sort_fields(records: &mut [DefRecord]) {
+    for i in 1..records.len() {
+        let Some(ofs) = records.get(i).map(|record| record.ofs) else {
+            continue;
+        };
+        let mut j = i.saturating_sub(1);
+        if records.get(j).is_none_or(|before| before.ofs <= ofs) {
+            continue;
+        }
+        let mut to = 0;
+        while j > 0 {
+            if records.get(j).is_some_and(|record| record.ofs <= ofs) {
+                to = j.saturating_add(1);
+                break;
+            }
+            j = j.saturating_sub(1);
+        }
+        if let Some(run) = records.get_mut(to..=i) {
+            run.rotate_right(1);
+        }
+    }
 }
 
 /// Whether a global's records are written saved, `DEF_SAVEGLOBAL` (QC-25.3, FTEF-19.82).
@@ -436,6 +525,21 @@ pub(crate) fn progs(
         // initialised, so a parameter of a field type makes none.
         let field_record =
             records == Records::Qcc || (def.constant && (def.scope.is_none() || def.initialized));
+        // FTEF-6.39: a field of a struct or union is written as its members' fields, each with a
+        // global, and nothing else.
+        if records == Records::Fteqcc
+            && let Some(ValueType::Of(inner)) = def.ty.field_inner().filter(|_| field_record)
+            && let Some(shape) = index.struct_shape(&inner)
+        {
+            let base = (def.name.as_str(), def.ofs);
+            program.struct_field_records(
+                (&mut field_defs, &mut global_defs),
+                index,
+                base,
+                shape,
+            )?;
+            continue;
+        }
         if let Some(inner) = def.ty.field_inner().filter(|_| field_record) {
             // FTEF-31.33: an array of fields has a record for each element, `NAME[N]`, as it
             // has a global for each.
@@ -502,6 +606,10 @@ pub(crate) fn progs(
             ofs: def.ofs,
             s_name: program.copy_string(&latin1_encode(&def.name))?,
         });
+    }
+    if records == Records::Fteqcc {
+        unsave_shared_words(&mut global_defs);
+        sort_fields(&mut field_defs);
     }
     let mut strings = program.strings;
     let padded = strings

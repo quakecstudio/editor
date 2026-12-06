@@ -168,6 +168,9 @@ pub struct ModuleIndex {
     /// Each definition a declaration made of a merged one, and that one's place in
     /// [`Self::merged_rc`]'s definitions (FTEF-14.95).
     pub(crate) merge_claims: HashMap<DefId, usize>,
+    /// The fields FTEQCC makes of each `.union { ... };` or `.struct { ... };` with no name, by
+    /// the file and span of its type (FTEF-6.40).
+    pub(crate) field_expansions: HashMap<(FileId, Span), FieldExpansion>,
     /// `ForcedCRC` once every file is read: the progs definitions CRC the header holds in place
     /// of the definitions' (FTEF-12.5, FTEF-35.3).
     pub(crate) forced_crc: ForcedCrc,
@@ -216,20 +219,63 @@ pub struct RecordShape {
 pub struct StructShape {
     /// The words a value takes, `type->size`.
     pub words: u32,
+    /// What it is.
+    pub kind: ShapeKind,
     /// The members that start at a word, in order; a bitfield or a narrow integer is left out.
     pub members: Vec<MemberShape>,
 }
 
+/// What a [`StructShape`] lays out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// A struct, its members one after another.
+    Struct,
+    /// A union with no tag, its members all at its start; one with a tag is made `ev_struct`
+    /// and is a struct here (FTEF-24.7).
+    Union,
+    /// The array type `QCC_GenArrayType` makes, a union of one unnamed member (FTEF-5.2).
+    ArrayType,
+}
+
 impl StructShape {
     /// The one member of an array type `QCC_GenArrayType` made, which has no name (FTEF-5.2);
-    /// `None` for any other struct or union, whose unnamed members a shape leaves out.
+    /// `None` for any other struct or union.
     #[must_use]
     pub fn array_member(&self) -> Option<&MemberShape> {
-        match self.members.as_slice() {
-            [member] if member.name.is_empty() => Some(member),
+        match (self.kind, self.members.as_slice()) {
+            (ShapeKind::ArrayType, [member]) => Some(member),
             _ => None,
         }
     }
+
+    /// The members `QCC_GenerateFieldDefs` writes a field of: an `ev_union`'s first alone (`if
+    /// (type->type == ev_union) parms = 1;`), an `ev_struct`'s every one (FTEF-6.39).
+    #[must_use]
+    pub fn field_members(&self) -> &[MemberShape] {
+        match self.kind {
+            ShapeKind::Struct => &self.members,
+            ShapeKind::Union | ShapeKind::ArrayType => self.members.get(..1).unwrap_or_default(),
+        }
+    }
+}
+
+/// The fields `QCC_PR_ExpandUnionToFields` makes of a `.union { ... };` or `.struct { ... };`
+/// with no name (FTEF-6.40).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldExpansion {
+    /// Each field made, in order.
+    pub fields: Vec<ExpandedField>,
+    /// The entity words it takes, its members' furthest extent.
+    pub words: u32,
+}
+
+/// One field of a [`FieldExpansion`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExpandedField {
+    /// The field's definition.
+    pub def: DefId,
+    /// Its first entity word, counted from the expansion's first.
+    pub word: u32,
 }
 
 /// One member of a [`StructShape`].
@@ -532,6 +578,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn merge_claim(&self, def: DefId) -> Option<usize> {
         self.merge_claims.get(&def).copied()
+    }
+
+    /// The fields FTEQCC makes of the `.union { ... };` or `.struct { ... };` whose type is at
+    /// `span` of `file` (FTEF-6.40).
+    #[must_use]
+    pub fn field_expansion(&self, file: FileId, span: Span) -> Option<&FieldExpansion> {
+        self.field_expansions.get(&(file, span))
     }
 
     /// Whether FTEQCC holds `def` constant, `def->constant` (FTEF-19.3).
