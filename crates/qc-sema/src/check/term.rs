@@ -22,7 +22,7 @@ use crate::check::member;
 use crate::check::pointer::{Pointee, int, opaque_int};
 use crate::check::reference::{expected_after, in_definition};
 use crate::check::truth::Test;
-use crate::check::{Constness, Reference, Sym, Value};
+use crate::check::{Constness, Reference, Value};
 use crate::ir;
 use crate::symbol::DefId;
 use crate::ty::{SimpleType, Type};
@@ -198,12 +198,10 @@ impl Checker<'_> {
         // FTEF-6.48: a packed value's only store is the pack into its word.
         // Its value is the packed value read from its word again, as an assignment's is
         // (FTEF-6.15).
+        // The operand is not read-only, which a step refuses above (FTEF-29.25).
         if operand.packs() {
             self.pack(operand, &updated, span)?;
-            return Ok(Value {
-                readonly: false,
-                ..operand.clone()
-            });
+            return Ok(operand.clone());
         }
         let stored_to = self.update_stores(operand, &updated, &ty, span)?;
         self.store_reference(&stored_to, &updated, span)?;
@@ -227,9 +225,8 @@ impl Checker<'_> {
         }
         // `QCC_StoreSRefToRef` folds the store into the operand, which is the value:
         // `QCC_DefToRef`, read-only only when it is a constant or a temporary
-        // (`!!def.sym->constant || def.sym->temp`, FTEF-29.25).
+        // (`!!def.sym->constant || def.sym->temp`, FTEF-29.25), which a step refuses above.
         Ok(Value {
-            readonly: matches!(variable.sym, Sym::Temp | Sym::Def(_, true, _)),
             reference: Reference::Global,
             ..variable
         })

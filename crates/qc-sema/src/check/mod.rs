@@ -497,7 +497,7 @@ impl Value {
 
     /// A pointer to `pointee` whose value is the operand `name`, `QCC_PR_GenerateAddressOf`
     /// giving back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49): a
-    /// definition's word, a parameter, a statement's result or the return value; a pointer
+    /// definition's word, a statement's result or the return value; a pointer
     /// the body does not name for any other `name`, which [`Self::name`] then does not give
     /// back.
     pub(crate) fn named_pointer(pointee: Type, name: Option<ir::Name>) -> Self {
@@ -505,10 +505,6 @@ impl Value {
         match name {
             Some(ir::Name::Def(def, word)) => Self {
                 sym: Sym::Def(def, false, word),
-                ..pointer
-            },
-            Some(ir::Name::Parameter(slot)) => Self {
-                parameter: Some(slot),
                 ..pointer
             },
             Some(ir::Name::Made(made)) => Self {

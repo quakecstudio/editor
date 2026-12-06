@@ -9600,7 +9600,13 @@ fn the_address_of_a_first_element_is_the_pointer_wherever_it_is() {
 // would add the struct's two
 #[test]
 fn a_folded_struct_load_takes_no_temporary() {
-    for statement in ["st = sarr[k];", "sarr[1] = sarr[k];"] {
+    // A five-word struct is read into a block and copied, which keeps its block beside the
+    // folded one's dropped: its five words and the folded load's three.
+    for (statement, words) in [
+        ("st = sarr[k];", 3),
+        ("sarr[1] = sarr[k];", 3),
+        ("s5 = *p5; st = sarr[k];", 8),
+    ] {
         let source =
             format!("#pragma target fte_5768\n{NARROW_STORES}void t(void) {{ {statement} }};\n");
         let progs = compile_fteqcc(&source).unwrap().progs;
@@ -9611,7 +9617,7 @@ fn a_folded_struct_load_takes_no_temporary() {
             .max()
             .unwrap();
         let temporaries = progs.globals.len() - usize::try_from(blocks).unwrap();
-        assert_eq!(temporaries, 3, "{statement}");
+        assert_eq!(temporaries, words, "{statement}");
     }
 }
 
