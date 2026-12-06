@@ -1227,8 +1227,9 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-32.27: a call of a function by its name, each argument of its parameter's type
     /// stored to its slot by its size, then `OP_CALLn` of the function; the call's value is in
-    /// `RETURN`. A parameter with a default, an out parameter, a variadic function and a
-    /// target that passes arguments as the call's operands (FTEF-32.19) are not covered yet;
+    /// `RETURN`; each parameter after the arguments the call passes is given its default. An
+    /// out parameter, a variadic function and a target that passes arguments as the call's
+    /// operands (FTEF-32.19) are not covered yet;
     /// `gap` is what stops at them. A call's value still live is copied before the call.
     fn call(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let [callee, args @ ..] = node.children.as_slice() else {
@@ -1252,7 +1253,7 @@ impl<'t> Fteqcc<'t, '_> {
             .labels
             .0
             .iter()
-            .all(|label| label.passing == Passing::In && label.default.is_none());
+            .all(|label| label.passing == Passing::In);
         let op = node.typed.opcode.ok_or(gap)?;
         // FTEF-27.26: `random()` on a target with `OP_RAND0` is that opcode, into a temporary.
         if op == Op::Rand0 && args.is_empty() {
@@ -1264,12 +1265,36 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(made);
         }
         // A float past the parameters a type passes as a double is converted (FTEF-21.37).
+        let passed = Op::CALLS.iter().position(|&call| call == op).ok_or(gap)?;
         if !plain
             || function.varargs != VarargFloats::Floats
             || (!function.variadic && args.len() > function.params.len())
-            || Op::CALLS.get(args.len()) != Some(&op)
+            || passed < args.len()
         {
             return Err(gap.into());
+        }
+        // FTE-18.7: each parameter after the arguments the call passes takes its default: the
+        // one the function's definition reads when it is called by name, else its type's.
+        let named = callee.kind == Kind::Expr(Expr::Name);
+        let mut defaults = Vec::new();
+        for at in args.len()..passed {
+            let label = function.labels.0.get(at).ok_or(gap)?;
+            let default = match (named, label.default_value) {
+                (true, _) => Name::Default(u8::try_from(at).map_err(|_| Internal::TooLarge)?),
+                (false, Some(value)) => Name::Immediate(value),
+                (false, None) => return Err(gap.into()),
+            };
+            let store = match function.params.get(at) {
+                Some(Type::Simple(SimpleType::Vector)) => Op::StoreV,
+                Some(
+                    Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
+                    | Type::Field(_)
+                    | Type::Function(_),
+                ) => Op::StoreF,
+                _ => return Err(gap.into()),
+            };
+            let slot = u8::try_from(at).map_err(|_| Internal::TooLarge)?;
+            defaults.push((default, slot, store));
         }
         // A function read from a field is loaded before the arguments.
         let callee = if callee.kind == Kind::Expr(Expr::Member) {
@@ -1343,6 +1368,13 @@ impl<'t> Fteqcc<'t, '_> {
                 });
             }
             first = false;
+        }
+        for (default, slot, store) in defaults {
+            self.push(BodyStatement {
+                a: Some(default),
+                b: Some(Name::Parameter(slot)),
+                ..BodyStatement::bare(store)
+            });
         }
         self.clobber();
         self.push(BodyStatement {

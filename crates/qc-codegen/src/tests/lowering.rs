@@ -152,6 +152,8 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // target that has no other.
 // spec FTEF-27.21: a local initialised to a null is stored from the integer 0.
 // spec FTEF-32.31: optional parameters left out and variadic arguments are passed as given.
+// spec FTE-18.7: a parameter after the arguments is given its default: the definition's when
+// called by name, else its type's.
 // spec FTEF-30.3: `?:` stores each arm to one temporary, the first by its size.
 // spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
 #[test]
@@ -168,7 +170,9 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           if (r(1)) a = random(); g = a = r(2); a = (a < 1) + g; \
           while (a < 3) { if (g) break; if (!e) continue; a = a + 1; } \
           do a = a - 1; while (!r(a)); return a + 1; };\n\
-          void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
+          void() bare = { return; };\nvoid(float a, float b = 3, vector c = '1 2 3') fd = #4;\n\
+          .void(float a, float b = 2) td; void() calls = { f(g, '1 2 3'); f(1, '0 0 0'); fd(g); \
+          fd(g, 1); e.td(1); };\n\
           void() other = { switch (g) { case 1: g = 2; } };\n\
           void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
           f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
