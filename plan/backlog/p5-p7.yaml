@@ -4102,12 +4102,12 @@ groups:
     - ARCH-1
     depends: []
     summary: |
-      First of five issues that give the compiler crates one input and one output each (ADR-0032, Justin 2026-12-06): `qc-sema` takes the source, the project and the dialect and gives the typed model and the semantic diagnostics, generating no code; `qc-codegen` takes the model and gives the progs, its `.lno` and the diagnostics only code generation raises. Today `TypedBody` keeps types and opcodes by span and the statements the checker generates as it checks (`check/`, 21,489 lines, 265 emitting sites, and `check/vanilla.rs` for `qcc`); it holds no tree, so nothing but the checker can generate code. This issue adds the tree: each statement and expression of a body, as the checker reads it (the 25 kinds of `ast::Expr` and `ast::Stmt` it matches), with its type, the definition a name resolves to, its conversion, its constant value, the opcode `QCC_PR_ChooseOpcode` picks and the reference it is (`Reference`), built by both checkers where they read the syntax. Nothing generated changes.
+      First of five issues that give the compiler crates one input and one output each (ADR-0032, Justin 2026-12-06): `qc-sema` takes the source, the project and the dialect and gives the typed model and the semantic diagnostics, generating no code; `qc-codegen` takes the model and gives the progs, its `.lno` and the diagnostics only code generation raises. Today `TypedBody` keeps types and opcodes by span and the statements the checker generates as it checks (`check/`, 21,489 lines, 265 emitting sites, and `check/vanilla.rs` for `qcc`); it holds no tree, so nothing but the checker can generate code. This issue adds the tree: each statement and expression of a body, as the checker reads it (the kinds of `ast::Expr` and `ast::Stmt` it matches), with its type, the definition a name resolves to, its constant value and the opcode `QCC_PR_ChooseOpcode` picks, built by both checkers where they read the syntax, and replacing the table of types by span. How a value is stored or read (the checker's `Reference`) names operands of the intermediate layer, which L-110 moves out of `qc-sema`, so the lowering of L-109 derives it from the tree. Nothing generated changes.
     deliverable:
     - 'crates/qc-sema/src/tree.rs: the typed tree of a body, public on `TypedBody`'
     - 'crates/qc-sema/src/check/: both checkers build it as they read each statement and expression'
     acceptance:
-    - 'Every body of every corpus codebase has a tree in which every expression the checker read has its type and, where the checker chose one, its opcode and reference'
+    - 'Every expression the checker reads is a node of its body''s tree with its type and, where the checker chose one, its opcode; `TypedBody::type_at` reads the tree'
     - 'Every corpus codebase and generated statement case compiles to the same bytes as before'
     verify:
     - cargo nextest run -p qc-sema
