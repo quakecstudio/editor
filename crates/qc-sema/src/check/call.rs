@@ -538,10 +538,12 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            if !self.global {
-                self.update_stores(reference, &returned, &reference.ty, span)?;
-            }
-            self.store_reference(reference, &returned, span)?;
+            let stored_to = if self.global {
+                reference.clone()
+            } else {
+                self.update_stores(reference, &returned, &reference.ty, span)?
+            };
+            self.store_reference(&stored_to, &returned, span)?;
         }
         // FTEF-29.15: the value is an alias of `def_ret`, which may be assigned to, unless a
         // return larger than a vector is read back into a temporary.

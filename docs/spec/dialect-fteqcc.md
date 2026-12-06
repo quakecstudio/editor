@@ -6797,6 +6797,19 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   temp, 2` and `LOADA_F sarr, temp, r`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseRefArrayPointer`.
+- **FTEF-31.37** A store through a pointer at an index makes the index an integer once, where
+  the store is written, after the value: `QCC_StoreToPointer(dest->base,
+  dest->index.cast?QCC_SupplyConversion(dest->index, ev_integer, true):nullsref, source,
+  dest->cast)` in `QCC_StoreSRefToRef`'s `case REF_POINTER:`. A compound assignment updated in
+  place makes it an integer for its `OP_ADD_PIW`, `QCC_PR_Statement(&pr_opcodes[OP_ADD_PIW],
+  operand->base, QCC_SupplyConversion(operand->index, ev_integer, true), NULL)` in
+  `QCC_PR_GenerateAddressOf`. An increment reads the element and stores it, so its float index
+  is made an integer twice. Run on the pinned FTEQCC with `-Tfte`, of `float *p; float i, x;`:
+  `p[i * 2] = x` is `MUL_F`, `CONV_FI`, `STOREP_F`; `p[i * 2] += x` and `*=` are `MUL_F`,
+  `CONV_FI`, `ADD_PIW`, then `ADDSTOREP_F` or `MULSTOREP_F`; `p[i * 2]++` is `MUL_F`, `CONV_FI`,
+  `LOADP_F`, `ADD_F`, `CONV_FI`, `STOREP_F`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreSRefToRef`, `QCC_PR_GenerateAddressOf`.
 
 ## FTEF-32 Calls
 

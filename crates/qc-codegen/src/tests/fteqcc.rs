@@ -9037,6 +9037,42 @@ fn a_later_dimension_written_as_an_expression_is_folded() {
     }
 }
 
+// spec FTEF-31.37: a pointer store's float index is made an integer once, where the store is
+// written, and before the `OP_ADD_PIW` of an update in place
+#[test]
+fn a_pointer_stores_index_is_made_an_integer_once() {
+    let source =
+        |s: &str| format!("#pragma target fte\nfloat *p;\nfloat i, x;\nvoid() main = {{ {s} }};\n");
+    // Read from the pinned FTEQCC's progs of the same sources.
+    for (statement, expected) in [
+        ("p[i * 2] = x;", &["MUL_F", "CONV_FI", "STOREP_F"][..]),
+        (
+            "p[i * 2] += x;",
+            &["MUL_F", "CONV_FI", "ADD_PIW", "ADDSTOREP_F"][..],
+        ),
+        (
+            "p[i * 2] *= x;",
+            &["MUL_F", "CONV_FI", "ADD_PIW", "MULSTOREP_F"][..],
+        ),
+        (
+            "p[i * 2]++;",
+            &[
+                "MUL_F", "CONV_FI", "LOADP_F", "ADD_F", "CONV_FI", "STOREP_F",
+            ][..],
+        ),
+    ] {
+        assert_eq!(
+            names_in(&fte_progs(&source(statement)), "main"),
+            expected,
+            "{statement}"
+        );
+    }
+    let p = fte_progs(&source("p[i * 2] += x;"));
+    let main = body(&p, "main");
+    assert_eq!((main[1].a, main[2].b), (main[0].c, main[1].c));
+    assert_eq!((main[2].a, main[3].b), (global(&p, "p"), main[2].c));
+}
+
 // spec FTEF-6.41: a member array of a pointer's element is read through the pointer from the
 // element's word plus the member's, its index added as an integer when either is one
 #[test]

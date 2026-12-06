@@ -414,9 +414,8 @@ impl Checker<'_> {
             self.array_set(&lhs, &stored, &target, span)?;
         }
         self.field_store(&lhs, &stored, &target, span);
-        if matches!(kind, Assign::Store | Assign::Compound(..)) {
-            self.pointer_store(&lhs, &stored, &target, span)?;
-        }
+        let lhs = self.store_target(&lhs, span)?;
+        self.pointer_store(&lhs, &stored, &target, span)?;
         // A struct stored through a pointer, or through an array's address at an index that is
         // no constant, is written word by word or refused where it is stored (FTEF-6.18,
         // FTEF-31.20). Any other store of a struct or a union is word groups the body does
@@ -558,10 +557,16 @@ impl Checker<'_> {
     /// index (`QCC_PR_GenerateAddressOf`), then `op` of the value through it, whose result is
     /// the assignment's value. `None` for any other target, which is read, operated on and
     /// stored.
-    fn update_in_place(&mut self, lhs: &Value, rhs: &Value, op: Op) -> Option<Compounded> {
+    fn update_in_place(
+        &mut self,
+        lhs: &Value,
+        rhs: &Value,
+        op: Op,
+        span: Span,
+    ) -> Result<Option<Compounded>, Fatal> {
         let through = match &lhs.reference {
             Reference::Field(_) if !self.global => Through::Field,
-            Reference::Field(_) => return Some(Compounded::Unchecked),
+            Reference::Field(_) => return Ok(Some(Compounded::Unchecked)),
             // What is narrower than a word is addressed in bytes, which is not followed here.
             Reference::Pointer(pointer)
                 if !self.global
@@ -579,7 +584,7 @@ impl Checker<'_> {
             (Reference::Field(field), Through::Field) => {
                 let Some(field_operand) = field.operand() else {
                     self.followed = false;
-                    return Some(Compounded::Unchecked);
+                    return Ok(Some(Compounded::Unchecked));
                 };
                 let address = self.next_made();
                 self.generated.push(ir::BodyStatement {
@@ -591,13 +596,17 @@ impl Checker<'_> {
                 Some(ir::Name::Made(address))
             }
             // An index of 0 adds nothing: the address is the pointer.
+            // `QCC_PR_GenerateAddressOf`: the index made an integer for `OP_ADD_PIW`.
             (Reference::Pointer(pointer), Through::Pointer) => match &pointer.index {
-                Some(index) if !index.null() => self
-                    .push_made(Op::AddPiw, pointer.named, self.name_of(index))
-                    .map(ir::Name::Made),
+                Some(index) if !index.null() => {
+                    let int = Type::Named("__int32".into());
+                    let index = self.supplied(index, &int, span)?;
+                    self.push_made(Op::AddPiw, pointer.named, self.name_of(&index))
+                        .map(ir::Name::Made)
+                }
                 _ => pointer.named,
             },
-            _ => return None,
+            _ => return Ok(None),
         };
         // FTEF-29.18: an `ASSOC_RIGHT` opcode, `|=` and `&~=` of floats, has no result: the
         // assignment's value is the value it was given.
@@ -611,7 +620,7 @@ impl Checker<'_> {
             self.env.temps().take(1);
             // `OpAssignsToC` is false of it, so no store folds into what came before.
             self.last_temp = None;
-            return Some(Compounded::InPlace(rhs.clone()));
+            return Ok(Some(Compounded::InPlace(rhs.clone())));
         }
         let result = self.next_made();
         self.generated.push(ir::BodyStatement {
@@ -626,11 +635,11 @@ impl Checker<'_> {
         // no store folds into one of those.
         let folds = !(Op::MulstoreF.number()..=Op::SubstorepV.number()).contains(&op.number());
         self.last_temp = temp.filter(|_| folds);
-        Some(Compounded::InPlace(Value {
+        Ok(Some(Compounded::InPlace(Value {
             made: Some(result),
             temp,
             ..Value::of(lhs.ty.clone())
-        }))
+        })))
     }
 
     /// FTEF-29.2: a compound assignment's opcode, the first of `ops` whose operands are the
@@ -659,7 +668,7 @@ impl Checker<'_> {
                 })
         });
         if let Some(op) = updates_in_place
-            && let Some(updated) = self.update_in_place(lhs, rhs, op)
+            && let Some(updated) = self.update_in_place(lhs, rhs, op, span)?
         {
             return Ok(updated);
         }
@@ -1056,9 +1065,9 @@ impl Checker<'_> {
         if operand.packs() && !self.global {
             self.followed = false;
         }
-        self.update_stores(operand, &updated, &target, span)?;
+        let stored_to = self.update_stores(operand, &updated, &target, span)?;
         let updated = self.bit_copy(&updated, operand, span)?;
-        self.store_reference(operand, &updated, span)?;
+        self.store_reference(&stored_to, &updated, span)?;
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
         Ok(copy.or(loaded))
@@ -1329,23 +1338,52 @@ impl Checker<'_> {
     }
 
     /// The store an update, a postfix's or a prefix's, makes of `updated` to `operand` of type
-    /// `target`: by the array's setter, through the field's address, to the definition, or to
-    /// a constant-index element, folding into the statement that made the value where it can.
+    /// `target`: by the array's setter, through the field's address, through the pointer, to
+    /// the definition, or to a constant-index element, folding into the statement that made the
+    /// value where it can. The operand as it is stored to ([`Self::store_target`]).
     pub(super) fn update_stores(
         &mut self,
         operand: &Value,
         updated: &Value,
         target: &Type,
         span: Span,
-    ) -> Result<(), Fatal> {
+    ) -> Result<Value, Fatal> {
         self.array_set(operand, updated, target, span)?;
         self.field_store(operand, updated, target, span);
+        let operand = &self.store_target(operand, span)?;
         self.pointer_store(operand, updated, target, span)?;
         let folded = updated.temp.is_some() && updated.temp == self.last_temp;
         self.definition_store(operand, updated, target, span)?;
         let fold = if folded { Fold::Folded } else { Fold::Stored };
         let _stored = self.element_store(operand, updated, (target, span), fold);
-        Ok(())
+        Ok(operand.clone())
+    }
+
+    /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
+    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), which both
+    /// [`Self::pointer_store`] and [`Checker::store_reference`] then read. An index converted
+    /// by emulation is not followed: such a target has no store at an offset to write.
+    fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
+        let Reference::Pointer(pointer) = &target.reference else {
+            return Ok(target.clone());
+        };
+        let Some(index) = pointer
+            .index
+            .as_ref()
+            .filter(|index| self.etype_of(&index.ty) != Some(Etype::Integer))
+        else {
+            return Ok(target.clone());
+        };
+        if !self.global && !self.env.target_at(span.start).valid(Op::ConvFtoi) {
+            self.followed = false;
+        }
+        let index = self.supplied(index, &Type::Named("__int32".into()), span)?;
+        let mut pointer = pointer.clone();
+        pointer.index = Some(index);
+        Ok(Value {
+            reference: Reference::Pointer(pointer),
+            ..target.clone()
+        })
     }
 
     /// FTEF-29.13: the store of `stored` to the definition `lhs` of type `target` by a compound
@@ -1491,18 +1529,7 @@ impl Checker<'_> {
             self.followed = false;
             return Ok(());
         }
-        // An index converted by emulation, which [`Checker::store_reference`] reports, is not
-        // followed: such a target has no store at an offset to write.
-        let index = match &pointer.index {
-            Some(index) if self.etype_of(&index.ty) != Some(Etype::Integer) => {
-                if !self.env.target_at(span.start).valid(Op::ConvFtoi) {
-                    self.followed = false;
-                    return Ok(());
-                }
-                Some(self.supplied(index, &Type::Named("__int32".into()), span)?)
-            }
-            index => index.clone(),
-        };
+        let index = pointer.index.clone();
         if structured {
             let at = index.as_ref().and_then(|index| self.name_of(index));
             let named = index.is_none() || at.is_some();
