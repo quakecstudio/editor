@@ -77,6 +77,15 @@ impl From<Gap> for Stop {
     }
 }
 
+/// Whether an expression's value is read or discarded (`QCC_PR_DiscardExpression`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValueUse {
+    /// Read by what holds it.
+    Read,
+    /// Discarded, as a statement's expression.
+    Discarded,
+}
+
 /// A part of a body lowered, or why the lowering stopped.
 type Lowered<T> = Result<T, Stop>;
 
@@ -258,7 +267,8 @@ impl<'t> Fteqcc<'t, '_> {
                 let value = self.only_child(node)?;
                 let ret = &self.function.ty.ret;
                 let null = value.typed.constant.is_some_and(Constant::null);
-                if value.typed.ty.as_ref() != Some(ret) && !null {
+                let same = value.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, ret));
+                if !same && !null {
                     return Err(Gap::Stmt(stmt).into());
                 }
                 let mut returned = self.value(value)?;
@@ -368,6 +378,12 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Err(gap.into()),
         };
         let mut tested = self.value(self.node(condition)?)?;
+        // FTE-18.13: a call's value still live is copied before the jump.
+        if self.live.is_some() {
+            let mark = self.copies.len();
+            self.clobber();
+            tested = self.renamed(tested, mark);
+        }
         // FTEF-34.16: an `IF` the check chose for an `IFNOT` dropped the `NOT` that made the
         // condition, and tests its operand; what the `NOT` named is still made.
         if matches!(op, Op::IfI | Op::IfF | Op::IfS)
@@ -431,7 +447,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// An expression whose value is discarded: an assignment's store.
     fn discarded(&mut self, node: &Node) -> Lowered<()> {
         match node.kind {
-            Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node).map(drop),
+            Kind::Expr(Expr::Assign(BinaryOp::Assign)) => {
+                self.assign(node, ValueUse::Discarded).map(drop)
+            }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
             Kind::Stmt(_) | Kind::Local(_) => Err(Internal::Unlowered.into()),
@@ -440,7 +458,7 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-29.13: `a = b`, the `OP_STORE_*` the check chose of the value to a definition of its
     /// type; the assignment's value is the value stored.
-    fn assign(&mut self, node: &Node) -> Lowered<Name> {
+    fn assign(&mut self, node: &Node, used: ValueUse) -> Lowered<Name> {
         let [target, value] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
@@ -455,14 +473,13 @@ impl<'t> Fteqcc<'t, '_> {
         let (Some(to), Some(from)) = (&target.typed.ty, &value.typed.ty) else {
             return Err(Gap::Store.into());
         };
-        let truth = matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
-            && *to == Type::Simple(SimpleType::Float);
-        if to != from && !truth {
+        if !as_stored(from, to) {
             return Err(Gap::Store.into());
         }
         if target.kind == Kind::Expr(Expr::Member) {
             return self.field_store(target, value, store);
         }
+        let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
         let target = self.place(target)?;
         let value = self.value(value)?;
         // `opt_assignments`: a value the statement before made is made in the target instead.
@@ -475,6 +492,10 @@ impl<'t> Fteqcc<'t, '_> {
             b: Some(target),
             ..BodyStatement::bare(store)
         });
+        // FTE-18.13: an assignment whose value is read is still the call's, in `RETURN`.
+        if value == Name::Return && used == ValueUse::Read {
+            self.live = Some(words);
+        }
         Ok(value)
     }
 
@@ -529,6 +550,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Member) => self.member(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
+            Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
                 let inner = self.only_child(node)?;
                 self.value(inner)
@@ -551,7 +573,12 @@ impl<'t> Fteqcc<'t, '_> {
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
         let (a, b) = operand_types(op).ok_or(gap)?;
-        let simple = |node: &Node, ty: SimpleType| node.typed.ty == Some(Type::Simple(ty));
+        let simple = |node: &Node, ty: SimpleType| {
+            node.typed
+                .ty
+                .as_ref()
+                .is_some_and(|from| as_stored(from, &Type::Simple(ty)))
+        };
         if !simple(lhs, a) || !simple(rhs, b) {
             return Err(gap.into());
         }
@@ -577,8 +604,9 @@ impl<'t> Fteqcc<'t, '_> {
     fn not(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Not);
         let operand = self.only_child(node)?;
+        let float = Type::Simple(SimpleType::Float);
         let op = match &operand.typed.ty {
-            Some(Type::Simple(SimpleType::Float)) => Op::NotF,
+            Some(ty) if as_stored(ty, &float) => Op::NotF,
             Some(Type::Simple(SimpleType::Vector)) => Op::NotV,
             Some(Type::Simple(SimpleType::String)) => Op::NotS,
             Some(Type::Simple(SimpleType::Entity)) => Op::NotEnt,
@@ -667,6 +695,15 @@ impl<'t> Fteqcc<'t, '_> {
             label.passing == Passing::In && !label.optional && label.default.is_none()
         });
         let op = node.typed.opcode.ok_or(gap)?;
+        // FTEF-27.26: `random()` on a target with `OP_RAND0` is that opcode, into a temporary.
+        if op == Op::Rand0 && args.is_empty() {
+            let made = Name::Made(self.next());
+            self.push(BodyStatement {
+                c: Some(made),
+                ..BodyStatement::bare(op)
+            });
+            return Ok(made);
+        }
         if function.variadic
             || !plain
             || function.params.len() != args.len()
@@ -680,7 +717,7 @@ impl<'t> Fteqcc<'t, '_> {
         for (slot, (&arg, param)) in args.iter().zip(&function.params).enumerate() {
             let arg = self.node(arg)?;
             // An argument of another type is converted first (FTEF-29.21).
-            if arg.typed.ty.as_ref() != Some(param) {
+            if !arg.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, param)) {
                 return Err(gap.into());
             }
             let store = match param {
@@ -805,6 +842,14 @@ impl<'t> Fteqcc<'t, '_> {
     fn returns_void(&self) -> bool {
         self.function.ty.ret == Type::Simple(SimpleType::Void)
     }
+}
+
+/// Whether a value of type `from` is stored to a definition of type `to` as it is, with no
+/// conversion: of the same type, or a truth value to a float, whose words it is.
+fn as_stored(from: &Type, to: &Type) -> bool {
+    from == to
+        || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
+            && *to == Type::Simple(SimpleType::Float))
 }
 
 /// The operand types of the binary operator `op`, where the lowering covers it.

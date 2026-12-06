@@ -141,6 +141,7 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // operand.
 // spec FTE-18.13: a call's value still live is copied out of `RETURN` before a later call.
 // spec FTEF-21.28: a null is returned as the float 0.
+// spec FTEF-27.26: `random()` with no target opcode is a call of the function.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let mut db = Db::new();
@@ -150,9 +151,9 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
         PathBuf::from("t.qc"),
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
           void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); };\n\
-          float(float x) r = #2;\n\
+          float(float x) r = #2;\nfloat() random = #7;\n\
           float() values = { local float a = r(1) + r(2); if (!r(a)) return 0; f(e.fl, '1 1 1'); \
-          return a + 1; };\n\
+          if (r(1)) a = random(); g = a = r(2); a = (a < 1) + g; return a + 1; };\n\
           void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
           void() other = { g++; };\n"
             .to_vec(),

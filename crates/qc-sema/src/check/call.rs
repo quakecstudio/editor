@@ -1203,6 +1203,10 @@ impl Checker<'_> {
             ) {
                 return Ok(self.random_to_return(op, (a, b), args, float, 1));
             }
+            // The opcode of `random()`, which the call's node records.
+            if args.is_empty() {
+                self.opcodes.insert((span.start, span.end), op);
+            }
             let temp = self.env.temps().take(1);
             let made = self.push_made(op, a, b);
             for arg in args.iter().take(2).rev() {
@@ -1219,6 +1223,10 @@ impl Checker<'_> {
                 returned: false,
                 ..float
             });
+        }
+        // `random()` is a call of the function, which the call's node records.
+        if args.is_empty() {
+            self.opcodes.insert((span.start, span.end), Op::Call0);
         }
         self.clobber_return();
         self.generated.push(ir::BodyStatement {

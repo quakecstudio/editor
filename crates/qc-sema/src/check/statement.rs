@@ -704,7 +704,17 @@ impl Checker<'_> {
                 // The jump the statement's node records, when it reads the condition itself
                 // with no statement before it, or the operand of the condition's own `NOT`,
                 // which it dropped (FTEF-34.16).
-                let plain = self.generated.len() == tested_at && self.branch_condition == read;
+                // A call's value the jump copied out of the return global first (FTE-18.13).
+                let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
+                let copied = self.generated.len().checked_sub(1) == Some(tested_at)
+                    && self.generated.last().is_some_and(|last| {
+                        matches!(last.op, Op::StoreF | Op::StoreV)
+                            && last.a == Some(ir::Name::Return)
+                            && last.b == copy
+                    })
+                    && self.branch_condition == copy;
+                let plain =
+                    (self.generated.len() == tested_at && self.branch_condition == read) || copied;
                 let dropped = self.generated.len().checked_add(1) == Some(tested_at);
                 if let Some(op) = self.branch_op
                     && negation != Some(Negation::Bang)
