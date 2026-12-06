@@ -24,14 +24,6 @@ use crate::ty::Type;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(u32);
 
-impl NodeId {
-    /// The node's index among the tree's nodes.
-    #[must_use]
-    pub const fn index(self) -> u32 {
-        self.0
-    }
-}
-
 /// A statement of a body, by its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stmt {

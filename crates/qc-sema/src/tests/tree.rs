@@ -11,7 +11,7 @@
 use qc_progs::Op;
 
 use super::{fte_index_of, index_of};
-use crate::tree::{BinaryOp, Expr, Kind, Node, NodeId, Stmt, Tree};
+use crate::tree::{BinaryOp, Expr, Kind, Node, NodeId, Step, Stmt, Tree};
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
 /// The checked body of `name` in `index`.
@@ -108,6 +108,25 @@ fn a_vanilla_body_is_its_statements_and_their_expressions() {
     let sum = node(tree, assign.children[1]);
     assert_eq!(sum.kind, Kind::Expr(Expr::Binary(Some(BinaryOp::Add))));
     assert_eq!(sum.typed.opcode, Some(Op::AddF));
+    let h = node(tree, sum.children[0]);
+    let h_def = index
+        .defs
+        .iter()
+        .position(|d| d.name == "h")
+        .map(DefId::new);
+    assert_eq!((h.kind, h.typed.def), (Kind::Expr(Expr::Name), h_def));
+}
+
+#[test]
+fn postfix_steps_and_length_are_their_own_kinds() {
+    let index =
+        fte_index_of("float g; float arr[3];\nvoid() t = { g++; g--; g = _length(arr); };\n");
+    let tree = body(&index, "t").tree();
+    let first = |i: usize| node(tree, node(tree, tree.statements()[i]).children[0]);
+    assert_eq!(first(0).kind, Kind::Expr(Expr::Postfix(Step::Increment)));
+    assert_eq!(first(1).kind, Kind::Expr(Expr::Postfix(Step::Decrement)));
+    let length = node(tree, first(2).children[1]);
+    assert_eq!(length.kind, Kind::Expr(Expr::Length));
 }
 
 #[test]
