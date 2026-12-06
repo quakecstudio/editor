@@ -168,7 +168,9 @@ fn logicops_test_the_left_operand_first() {
 // side effect and keeps its jump, and a field store, which reads c, is none
 #[test]
 fn logicops_side_effects_on_the_fte_target() {
-    use qc_progs::Op::{AndF, AndFi, BitorF, ConvItof, IfnotF, StoreI, StorefF, StorepF};
+    use qc_progs::Op::{
+        AndF, AndFi, BitorF, BitsetstorepF, ConvItof, IfnotF, MulstorepF, StoreI, StorefF, StorepF,
+    };
     let ops = |source: &str| -> Vec<u32> {
         let out = fte_progs(&format!(
             "#pragma target fte\n#pragma flag enable lo\nentity self;\n.float y;\nfloat x;\n\
@@ -197,6 +199,14 @@ fn logicops_side_effects_on_the_fte_target() {
     assert_eq!(
         ops("x = (x && (*p = 2));"),
         numbers(&[IfnotF, StorepF, AndF])
+    );
+    assert_eq!(
+        ops("x = (x && (*p |= 4));"),
+        numbers(&[IfnotF, BitsetstorepF, AndF])
+    );
+    assert_eq!(
+        ops("x = (x && (*p *= 2));"),
+        numbers(&[IfnotF, MulstorepF, AndF])
     );
     assert_eq!(ops("x = (x && (self.y = 2));"), numbers(&[StorefF, AndF]));
 }
