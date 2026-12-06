@@ -1073,6 +1073,26 @@ impl TypedBody {
         &self.effects
     }
 
+    /// Where each source statement starts, a byte offset, with the index of the first generated
+    /// statement recorded at it, in order: what [`TypedBody::origin`] reads.
+    #[must_use]
+    pub fn origins(&self) -> &[(u32, usize)] {
+        &self.origins
+    }
+
+    /// The bytes of each string literal the statements name, by [`ir::StringIndex`].
+    #[must_use]
+    pub fn strings(&self) -> &[Vec<u8>] {
+        &self.strings
+    }
+
+    /// Each translated string, by its [`ir::StringIndex`], with where its literal starts: what
+    /// [`TypedBody::translated_at`] reads.
+    #[must_use]
+    pub fn translated(&self) -> &[(u32, usize)] {
+        &self.translated_at
+    }
+
     /// Where the body starts in its file, a byte offset: which of a definition's bodies it is.
     #[must_use]
     pub const fn start(&self) -> usize {

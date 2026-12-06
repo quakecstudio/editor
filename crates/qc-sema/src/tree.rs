@@ -223,6 +223,17 @@ pub(crate) fn opcode_of(expr: &ast::Expr, opcodes: &HashMap<(usize, usize), Op>)
         .copied()
 }
 
+/// How a local's declarator is initialised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Init {
+    /// `local float x;`.
+    Absent,
+    /// `local float x = 1;`: a value the code generator writes as the local's initial words.
+    Value,
+    /// Any other initialiser: an aggregate's braces or a function's body.
+    Other,
+}
+
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -230,6 +241,8 @@ pub enum Kind {
     Stmt(Stmt),
     /// An expression.
     Expr(Expr),
+    /// A local a [`Stmt::Local`] declares, the definition its node's `def` is.
+    Local(Init),
 }
 
 /// What the checker decided of an expression.
@@ -243,6 +256,8 @@ pub struct Typed {
     pub def: Option<DefId>,
     /// The opcode `QCC_PR_ChooseOpcode` picked for it.
     pub opcode: Option<Op>,
+    /// A string literal's bytes, as the lexer reads them.
+    pub string: Option<Vec<u8>>,
 }
 
 /// A statement or an expression of a body.

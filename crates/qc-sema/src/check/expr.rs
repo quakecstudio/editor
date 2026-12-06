@@ -244,6 +244,7 @@ impl<'e> Checker<'e> {
             constant: value.and_then(Value::known),
             def,
             opcode: tree::opcode_of(expr, &self.opcodes),
+            string: None,
         };
         self.tree.close(
             open,

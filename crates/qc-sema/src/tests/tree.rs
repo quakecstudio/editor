@@ -12,7 +12,7 @@ use qc_progs::Op;
 
 use super::{ModuleSpec, fte_index_of, index_of, resolve};
 use crate::tree::{
-    BinaryOp, Builder, ConstType, Constant, Expr, Kind, Node, NodeId, Step, Stmt, Tree, Typed,
+    BinaryOp, Builder, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Step, Stmt, Tree, Typed,
 };
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
@@ -288,4 +288,36 @@ fn a_node_left_open_gives_its_children_to_its_parent() {
     assert_eq!(tree.statements().len(), 2);
     let first = node(&tree, tree.statements()[0]);
     assert_eq!(kinds(&tree, first), [Kind::Expr(Expr::Name)]);
+}
+
+// spec QC-11.10: each local a statement declares is a node with its definition and how it is
+// initialised.
+#[test]
+fn a_vanilla_local_statement_is_its_declarators() {
+    let index = index_of("void() t = { local float a = 2, b; };\n");
+    let tree = body(&index, "t").tree();
+    let local = node(tree, tree.statements()[0]);
+    assert_eq!(local.kind, Kind::Stmt(Stmt::Local));
+    assert_eq!(
+        kinds(tree, local),
+        [Kind::Local(Init::Value), Kind::Local(Init::Absent)]
+    );
+    let declared: Vec<_> = local
+        .children
+        .iter()
+        .map(|&id| node(tree, id).typed.clone())
+        .map(|typed| (typed.def.is_some(), typed.ty))
+        .collect();
+    assert_eq!(declared, [(true, Some(FLOAT)), (true, Some(FLOAT))]);
+}
+
+// spec QC-6.2: a vanilla string literal's node holds the bytes the lexer reads, escapes read.
+#[test]
+fn a_vanilla_string_literal_is_its_bytes() {
+    let index = index_of("string s;\nvoid() t = { s = \"a\\nb\"; };\n");
+    let tree = body(&index, "t").tree();
+    let assign = node(tree, node(tree, tree.statements()[0]).children[0]);
+    let literal = node(tree, assign.children[1]);
+    assert_eq!(literal.typed.string.as_deref(), Some(&b"a\nb"[..]));
+    assert_eq!(literal.typed.constant, None);
 }

@@ -168,11 +168,10 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     if let Some(state) = body.state() {
         let open = checker.tree.open();
         let frame = state.frame().and_then(|frame| {
-            let (name, constant) = checker.literal_name(&frame)?;
+            let (name, read) = checker.literal_name(&frame)?;
             let typed = tree::Typed {
                 ty: Some(Type::Simple(SimpleType::Float)),
-                constant,
-                ..tree::Typed::default()
+                ..read
             };
             let kind = tree::Kind::Expr(tree::Expr::Literal);
             checker.tree.leaf(kind, frame.syntax().span(), typed);
@@ -316,6 +315,20 @@ impl Vanilla<'_> {
                 self.effects
                     .push((at, ir::Effect::Make(ir::Name::Def(def, 0))));
             }
+            let init = match declarator.initializer() {
+                None => tree::Init::Absent,
+                Some(ast::Initializer::Value(_)) => tree::Init::Value,
+                Some(_) => tree::Init::Other,
+            };
+            let typed = tree::Typed {
+                ty: def
+                    .and_then(|def| self.env.definition(def))
+                    .map(|local| local.ty.clone()),
+                def,
+                ..tree::Typed::default()
+            };
+            let kind = tree::Kind::Local(init);
+            self.tree.leaf(kind, declarator.syntax().span(), typed);
             match (declarator.initializer(), def) {
                 (None, _) => {}
                 (Some(ast::Initializer::Value(_)), Some(def)) => {
@@ -409,32 +422,43 @@ impl Vanilla<'_> {
     }
 
     /// QC-4, QC-5, QC-6: a literal's immediate as the lexer reads its text, made where it is
-    /// read (`PR_ParseImmediate`), and the constant a float or a vector is.
-    fn literal_name(&mut self, literal: &ast::Literal) -> Option<(ir::Name, Option<Constant>)> {
+    /// read (`PR_ParseImmediate`), and what its node records: the constant a float or a vector
+    /// is, or a string's bytes.
+    fn literal_name(&mut self, literal: &ast::Literal) -> Option<(ir::Name, tree::Typed)> {
         let token = literal.token()?;
         let lexed = qc_lexer::lex_with(token.text(), qc_syntax::Dialect::Vanilla);
-        let (name, constant) = match lexed.tokens.as_slice() {
+        let (name, read) = match lexed.tokens.as_slice() {
             [lexed] => match &lexed.kind {
                 qc_lexer::TokenKind::Float(value) => (
                     ir::Name::Immediate(ir::Immediate {
                         kind: ir::ImmediateKind::Float,
                         words: [value.to_bits(), 0, 0],
                     }),
-                    Some(Constant::float(*value)),
+                    tree::Typed {
+                        constant: Some(Constant::float(*value)),
+                        ..tree::Typed::default()
+                    },
                 ),
                 qc_lexer::TokenKind::Vector(value) => (
                     ir::Name::Immediate(ir::Immediate {
                         kind: ir::ImmediateKind::Vector,
                         words: value.map(f32::to_bits),
                     }),
-                    Some(Constant::vector(*value)),
+                    tree::Typed {
+                        constant: Some(Constant::vector(*value)),
+                        ..tree::Typed::default()
+                    },
                 ),
                 qc_lexer::TokenKind::String(_) => {
                     // QC-5: the vanilla dialect reads no compiler flag.
                     let bytes = lexed_string(token.text(), qc_lexer::LexFlags::default())?;
                     let index = u32::try_from(self.strings.len()).ok()?;
-                    self.strings.push(bytes);
-                    (ir::Name::String(ir::StringIndex::new(index)), None)
+                    self.strings.push(bytes.clone());
+                    let read = tree::Typed {
+                        string: Some(bytes),
+                        ..tree::Typed::default()
+                    };
+                    (ir::Name::String(ir::StringIndex::new(index)), read)
                 }
                 _ => return None,
             },
@@ -442,7 +466,7 @@ impl Vanilla<'_> {
         };
         let at = self.next();
         self.effects.push((at, ir::Effect::Make(name)));
-        Some((name, constant))
+        Some((name, read))
     }
 
     fn expr_of(&mut self, expr: Option<ast::Expr>) -> Typed {
@@ -455,9 +479,9 @@ impl Vanilla<'_> {
     /// The type of `expr`, recorded, and what its value names.
     fn expr(&mut self, expr: &ast::Expr) -> Typed {
         let open = self.tree.open();
-        let (typed, constant) = match self.typed_expr(expr) {
-            Ok((ty, constant)) => (Ok(ty), constant),
-            Err(fatal) => (Err(fatal), None),
+        let (typed, read) = match self.typed_expr(expr) {
+            Ok((ty, read)) => (Ok(ty), read),
+            Err(fatal) => (Err(fatal), tree::Typed::default()),
         };
         let span = expr.syntax().span();
         let def = match expr {
@@ -474,9 +498,9 @@ impl Vanilla<'_> {
         };
         let node = tree::Typed {
             ty: typed.as_ref().ok().cloned().flatten(),
-            constant,
             def,
             opcode: tree::opcode_of(expr, &self.opcodes),
+            ..read
         };
         self.tree.close(
             open,
@@ -487,13 +511,13 @@ impl Vanilla<'_> {
         typed
     }
 
-    /// [`Self::expr`]'s type and the constant a literal is, and what its value names.
-    fn typed_expr(&mut self, expr: &ast::Expr) -> Result<(Option<Type>, Option<Constant>), Fatal> {
+    /// [`Self::expr`]'s type and what a literal's node records, and what its value names.
+    fn typed_expr(&mut self, expr: &ast::Expr) -> Result<(Option<Type>, tree::Typed), Fatal> {
         let ty = self.term(expr)?;
-        let mut constant = None;
+        let mut read = tree::Typed::default();
         let named = match expr {
-            ast::Expr::Literal(literal) => self.literal_name(literal).map(|(name, value)| {
-                constant = value;
+            ast::Expr::Literal(literal) => self.literal_name(literal).map(|(name, literal)| {
+                read = literal;
                 name
             }),
             ast::Expr::Name(name) => name
@@ -504,7 +528,7 @@ impl Vanilla<'_> {
             _ => self.name(expr),
         };
         self.set_name(expr, named);
-        Ok((ty, constant))
+        Ok((ty, read))
     }
 
     fn term(&mut self, expr: &ast::Expr) -> Typed {

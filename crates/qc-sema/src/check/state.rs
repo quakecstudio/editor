@@ -106,6 +106,7 @@ impl Checker<'_> {
                     constant: think.known(),
                     def,
                     opcode: None,
+                    string: None,
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Name);
                 self.tree.leaf(kind, token.span(), typed);
