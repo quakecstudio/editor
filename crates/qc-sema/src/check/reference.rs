@@ -2138,18 +2138,9 @@ impl Checker<'_> {
                         return Ok(());
                     };
                     let pointer = Some(ir::Name::Made(made));
-                    // FTEF-31.20, FTEF-6.18: a value of no word type is stored through the
-                    // address word by word (`QCC_StoreToPointer`).
-                    let ty = self.stored_type(lhs, stored).clone();
-                    if self.stored_by_words(&ty) {
-                        let at = index.as_ref().and_then(|index| self.name_of(index));
-                        if !self.store_words_through(stored, pointer, at, &ty, span) {
-                            self.followed = false;
-                        }
-                        return Ok(());
-                    }
-                    // FTEF-6.44, FTEF-6.45: any other element is stored through the address as
-                    // through a pointer.
+                    // FTEF-6.44, FTEF-6.45, FTEF-31.20: the element is stored through the
+                    // address as through a pointer, a value of no word type word by word
+                    // (`QCC_StoreToPointer`).
                     return self.store_to_pointer(lhs, index.as_ref(), stored, pointer, span);
                 }
                 let null = stored.known().is_some_and(Constant::null);

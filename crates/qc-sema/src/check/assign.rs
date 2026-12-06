@@ -123,11 +123,6 @@ pub(super) const fn assign_spelling(op: BinaryOp) -> Option<Assign> {
     })
 }
 
-/// The bits of an 8-bit integer, the least a struct holds.
-const BYTE_BITS: u32 = 8;
-/// The bits of a 16-bit integer.
-const SHORT_BITS: u32 = 16;
-
 /// `opcodes_addstore`.
 const ADD: &[Op] = &[
     Op::AddF,
@@ -428,7 +423,6 @@ impl Checker<'_> {
         }
         self.field_store(&lhs, &stored, &target, span);
         let lhs = self.store_target(&lhs, span)?;
-        self.pointer_store(&lhs, &stored, span)?;
         // A struct stored through a pointer, or through an array's address at an index that is
         // no constant, is written word by word or refused where it is stored (FTEF-6.18,
         // FTEF-31.20). Any other store of a struct or a union is word groups the body does
@@ -1398,7 +1392,6 @@ impl Checker<'_> {
         self.array_set(operand, updated, target, span)?;
         self.field_store(operand, updated, target, span);
         let operand = &self.store_target(operand, span)?;
-        self.pointer_store(operand, updated, span)?;
         let folded = updated.temp.is_some() && updated.temp == self.last_temp;
         self.definition_store(operand, updated, target, span)?;
         let fold = if folded { Fold::Folded } else { Fold::Stored };
@@ -1528,162 +1521,17 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.18: a value stored through the pointer `lhs`, `*p = v` or `p[i] = v`, word by word
-    /// when its type is no word type ([`Checker::stored_by_words`],
-    /// [`Self::store_words_through`]); any other store through a pointer is written where it is
-    /// checked ([`Checker::store_to_pointer`], FTEF-6.45).
-    fn pointer_store(&mut self, lhs: &Value, stored: &Value, span: Span) -> Result<(), Fatal> {
-        let Reference::Pointer(pointer) = &lhs.reference else {
-            return Ok(());
-        };
-        let ty = self.stored_type(lhs, stored).clone();
-        // A bitfield is an integer, which is no type stored word by word.
-        if self.global || !self.stored_by_words(&ty) {
-            return Ok(());
-        }
-        let at = pointer.index.as_ref().and_then(|index| self.name_of(index));
-        let named = pointer.index.is_none() || at.is_some();
-        if !(named && self.store_words_through(stored, pointer.named, at, &ty, span)) {
-            self.followed = false;
-        }
-        Ok(())
-    }
-
-    /// FTEF-6.18: `QCC_StoreToPointer`'s `case ev_struct: case ev_union:` on a target whose
-    /// stores take an offset: the `words` words of `stored` stored through `pointer`,
-    /// `OP_STOREP_V` for each three when the target has it, `OP_STOREP_I64` by FTEQCC's test
-    /// of bits against words (`for (; i+(32*2) <= type->size; i+=32*2)`), then `OP_STOREP_I`,
-    /// or else `OP_STOREP_F`, for each word left. Each is stored at its word's index: the
-    /// word itself with no `index`, else `OP_ADD_I` of `index` and the word, which the first
-    /// word folds away. Whether it was written: not on a target whose stores take no offset,
-    /// nor from a value whose words the body cannot name, nor a struct `ty` that is not whole
-    /// words, whose last 16 or 8 bits FTEQCC stores by `OP_STOREP_I16` or `OP_STOREP_I8` (`if
-    /// (i+16 <= bits) ... else if (i+8 <= bits)`) and whose index it scales by its alignment.
-    pub(super) fn store_words_through(
-        &mut self,
-        stored: &Value,
-        pointer: Option<ir::Name>,
-        index: Option<ir::Name>,
-        ty: &Type,
-        span: Span,
-    ) -> bool {
-        let Some(layout) = self.env.layout(ty) else {
-            return false;
-        };
-        if layout.bits != 0 || layout.align != WORD_ALIGNMENT {
-            // FTEF-6.35: a struct of 8 or 16 bits in all is one small store of its word.
-            let small = match layout.bits {
-                BYTE_BITS => Some(Op::StorepI8),
-                SHORT_BITS => Some(Op::StorepI16),
-                _ => None,
-            };
-            let from = self
-                .name_of(stored)
-                .filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
-            let (Some(op), Some(from), Some(pointer), None) = (small, from, pointer, index) else {
-                return false;
-            };
-            let target = self.env.target_at(span.start);
-            if !target.stores_at_offset()
-                || !(target.valid(op) || SmallStore::EMULATION.iter().all(|&op| target.valid(op)))
-            {
-                return false;
-            }
-            self.small_store_through(op, [from, pointer], span);
-            self.read_returned(stored);
-            self.last_temp = None;
-            return true;
-        }
-        let words = layout.words;
-        let target = self.env.target_at(span.start);
-        let from = self.name_of(stored).filter(|name| {
-            matches!(
-                name,
-                ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::Immediate(_) | ir::Name::Return
-            )
-        });
-        let (Some(from), Some(pointer)) = (from, pointer) else {
-            return false;
-        };
-        // FTEF-6.50: on a target whose stores take no offset, the index is added to the pointer
-        // first, then each piece is stored through the pointer moved to its word.
-        if !target.stores_at_offset() {
-            if !target.valid(Op::AddPiw) {
-                return false;
-            }
-            let base = match index {
-                // An index of 0 adds nothing, its `OP_ADD_PIW` folded away (FTEF-6.45).
-                None
-                | Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [0, _, _],
-                })) => Some(pointer),
-                Some(index) => self
-                    .push_made(Op::AddPiw, Some(pointer), Some(index))
-                    .map(ir::Name::Made),
-            };
-            let Some(base) = base else {
-                return false;
-            };
-            for (at, op) in self.moved_store_steps(words, span) {
-                let word = ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [at, 0, 0],
-                });
-                let through = if at == 0 {
-                    Some(base)
-                } else {
-                    self.push_made(Op::AddPiw, Some(base), Some(word))
-                        .map(ir::Name::Made)
-                };
-                self.generated.push(ir::BodyStatement {
-                    a: from.word(at),
-                    b: through,
-                    ..ir::BodyStatement::bare(op)
-                });
-            }
-            self.read_returned(stored);
-            self.last_temp = None;
-            return true;
-        }
-        for (at, op) in self.offset_store_steps(words, span) {
-            let word = ir::Name::Immediate(ir::Immediate {
-                kind: ir::ImmediateKind::Integer,
-                words: [at, 0, 0],
-            });
-            let place = match index {
-                None => Some(word),
-                Some(index) if at == 0 => Some(index),
-                // `OP_ADD_I` of a constant index and the word folds to their sum.
-                Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [first, _, _],
-                })) => Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [first.wrapping_add(at), 0, 0],
-                })),
-                Some(index) => self
-                    .push_made(Op::AddI, Some(index), Some(word))
-                    .map(ir::Name::Made),
-            };
-            self.generated.push(ir::BodyStatement {
-                a: from.word(at),
-                b: Some(pointer),
-                c: place,
-                ..ir::BodyStatement::bare(op)
-            });
-        }
-        self.read_returned(stored);
-        self.last_temp = None;
-        true
-    }
-
     /// FTEF-6.35: the statements of [`Checker::small_store`] of `op` for `value` through
     /// `pointer`
     /// at index 0: the opcode itself where the target has it, else the word read by
     /// `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits cleared,
     /// the two joined and the word stored back by `OP_STOREP_I` (or else `OP_STOREP_F`).
-    fn small_store_through(&mut self, op: Op, [value, pointer]: [ir::Name; 2], span: Span) {
+    pub(super) fn small_store_through(
+        &mut self,
+        op: Op,
+        [value, pointer]: [ir::Name; 2],
+        span: Span,
+    ) {
         let target = self.env.target_at(span.start);
         let constant = |kind, word: u32| {
             Some(ir::Name::Immediate(ir::Immediate {
