@@ -73,6 +73,7 @@ pub use asm::{AsmDefs, AsmError};
 use dump::{ChainDef, MacroTableShape, Places};
 pub use dump::{Dump, DumpFile};
 pub use embed::{EmbedError, Embedded, Sources};
+pub use lower::{LoweringReport, lowering_report};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
 pub use report::after_writing;
@@ -312,6 +313,9 @@ pub enum Internal {
     DefaultUnknown,
     /// A table or offset past what the format's integers hold.
     TooLarge,
+    /// A body whose typed tree lowers to other statements than the semantic model generated,
+    /// while the lowering is held to them (ADR-0032).
+    Diverged,
 }
 
 /// Compiles `units`, a module's files in compilation order (QC-23.3), each already

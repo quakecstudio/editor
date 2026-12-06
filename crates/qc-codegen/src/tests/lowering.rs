@@ -129,3 +129,28 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
     );
     assert_eq!(Body::checked(typed), Err(crate::Internal::Unfollowed));
 }
+
+// spec FTEF-34.1: under FTEQCC an empty body and a bare `return` from a function of no value
+// lower to the checker's statements; a body with a construct not covered yet is copied.
+#[test]
+fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        b"float g;\nvoid() empty = {};\nvoid() bare = { return; };\nvoid() other = { g = 1; };\n"
+            .to_vec(),
+    );
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let analysis = db.analyze_module(&input);
+    let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
+    assert_eq!(
+        (report.lowered, report.copied, report.unfollowed),
+        (2, 1, 0)
+    );
+    assert!(report.diverged.is_empty());
+}

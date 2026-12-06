@@ -12,7 +12,6 @@ use qc_diag::Span;
 use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, FileId, TypedBody};
-use qc_syntax::Dialect;
 use qc_syntax::ast::{self, AstNode as _};
 
 use std::collections::HashMap;
@@ -23,7 +22,7 @@ use super::arrays::Access;
 use super::{At, Compiler, Lowered, Written};
 use crate::Internal;
 use crate::back_end::Allocation;
-use crate::lower::{self, Body};
+use crate::lower::{Body, Lowering};
 use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 
 impl Compiler<'_> {
@@ -40,13 +39,19 @@ impl Compiler<'_> {
         syntax: Option<&ast::FunctionBody>,
         named: Span,
     ) -> Lowered<()> {
-        // id's `qcc`'s statements are lowered from the typed tree; FTEQCC's are still the ones
-        // its checker generated (ADR-0032).
-        let body = match self.dialect {
-            Dialect::Vanilla => lower::vanilla(typed.tree()),
-            Dialect::Fteqcc | Dialect::Gmqcc => Body::checked(typed),
-        }
-        .at(named)?;
+        // The statements are lowered from the typed tree, held to the checker's (ADR-0032); a
+        // body the model wrote itself has no tree, and is copied.
+        let lowering = match syntax {
+            Some(_) => {
+                let function = self.lowered_function().at(named)?;
+                Lowering::of(typed, self.dialect, &function).at(named)?
+            }
+            None => Lowering::Copied(Body::checked(typed).at(named)?),
+        };
+        let body = match lowering {
+            Lowering::Lowered(body) | Lowering::Copied(body) => body,
+            Lowering::Diverged(..) => return Err(Internal::Diverged).at(named),
+        };
         let body = &body;
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes
         // `RETURN` of nothing whatever the function returns (QC-13.8).

@@ -4,17 +4,104 @@
 //! the code generator's own account of each body, which the writer reads.
 //!
 //! Each dialect's lowering walks the tree `qc-sema` records as it checks the body and makes the
-//! statements its compiler emits, with what the body makes between them. A body whose dialect
-//! has no lowering yet is copied from the statements the checker generated.
+//! statements its compiler emits, with what the body makes between them. Until the FTEQCC
+//! lowering covers every construct (L-109), a body it does not cover is copied from the
+//! statements the checker generated, and one it covers must equal them.
 
+mod fteqcc;
 mod vanilla;
 
-use qc_sema::TypedBody;
 use qc_sema::ir::{BodyStatement, Effect, StatementIndex, StringIndex};
+use qc_sema::{ModuleIndex, Type, TypedBody};
+use qc_syntax::Dialect;
 
 use crate::Internal;
 
+pub(crate) use fteqcc::Function;
 pub(crate) use vanilla::vanilla;
+
+/// How a body's statements were reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Lowering {
+    /// Lowered from the typed tree.
+    Lowered(Body),
+    /// Copied from the checker's statements, the lowering not covering a construct of it yet.
+    Copied(Body),
+    /// Lowered to other statements than the checker's: the first that differs, as lowered and
+    /// as checked.
+    Diverged(Option<BodyStatement>, Option<BodyStatement>),
+}
+
+impl Lowering {
+    /// The statements of `typed`, of `function`, in `dialect`: lowered from its tree where the
+    /// lowering covers it, held to the checker's own.
+    pub(crate) fn of(
+        typed: &TypedBody,
+        dialect: Dialect,
+        function: &Function<'_>,
+    ) -> Result<Self, Internal> {
+        match dialect {
+            Dialect::Vanilla => vanilla(typed.tree()).map(Self::Lowered),
+            Dialect::Fteqcc | Dialect::Gmqcc => {
+                let checked = Body::checked(typed)?;
+                let Some(lowered) = function.fteqcc(typed.tree())? else {
+                    return Ok(Self::Copied(checked));
+                };
+                if lowered == checked {
+                    return Ok(Self::Lowered(lowered));
+                }
+                let first = lowered
+                    .statements
+                    .iter()
+                    .zip(&checked.statements)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or_else(|| lowered.statements.len().min(checked.statements.len()));
+                Ok(Self::Diverged(
+                    lowered.statements.get(first).copied(),
+                    checked.statements.get(first).copied(),
+                ))
+            }
+        }
+    }
+}
+
+/// How far the lowering of the typed tree covers a module's bodies (ADR-0032, L-109): how many
+/// it lowers to the checker's own statements, how many it does not cover yet, and each it lowers
+/// to other statements.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoweringReport {
+    /// The bodies lowered to the checker's statements.
+    pub lowered: usize,
+    /// The bodies with a construct the lowering does not cover yet.
+    pub copied: usize,
+    /// The bodies the checker did not follow, which no lowering writes.
+    pub unfollowed: usize,
+    /// Each body lowered to other statements: its function's name and the first statement that
+    /// differs, as lowered and as checked.
+    pub diverged: Vec<(String, Option<BodyStatement>, Option<BodyStatement>)>,
+}
+
+/// [`LoweringReport`] of each body of `index` written from source, read in `dialect`.
+#[must_use]
+pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport {
+    let mut report = LoweringReport::default();
+    for (id, def) in index.definitions() {
+        let (Some(typed), Some(_), Type::Function(ty)) =
+            (index.body(id), index.body_start(id), &def.ty)
+        else {
+            continue;
+        };
+        match Lowering::of(typed, dialect, &Function { ty }) {
+            Ok(Lowering::Lowered(_)) => report.lowered = report.lowered.saturating_add(1),
+            Ok(Lowering::Copied(_)) => report.copied = report.copied.saturating_add(1),
+            Ok(Lowering::Diverged(lowered, checked)) => {
+                report.diverged.push((def.name.clone(), lowered, checked));
+            }
+            Err(_) => report.unfollowed = report.unfollowed.saturating_add(1),
+        }
+    }
+    report
+}
 
 /// The statements of a body, with what it makes between them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

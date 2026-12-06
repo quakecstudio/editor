@@ -5,7 +5,9 @@
 //! opens them, printing for each module that does not compile its first problem at its file and
 //! line, and fails when any does not. With `--game`, each compiled program, and the program the
 //! codebase ships when it has one, must load under that game's definition and be refused under
-//! every other (QW-1.1, QW-1.2).
+//! every other (QW-1.1, QW-1.2). With `--lowering`, it also prints how far the lowering of the
+//! typed tree covers each module's bodies, and each body it lowers to other statements than the
+//! checker's (ADR-0032, L-109).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,6 +30,9 @@ pub(crate) struct Args {
     /// `qw-qc` (QW-1.2).
     #[arg(long, value_enum)]
     game: Option<Game>,
+    /// Print how far the lowering of the typed tree covers each module's bodies.
+    #[arg(long)]
+    lowering: bool,
 }
 
 /// Runs `cargo xtask codegen-corpus` with the arguments `args`.
@@ -40,6 +45,9 @@ pub(crate) fn main(_root: &Path, args: &Args) -> Result<bool, String> {
             .and_then(|name| name.to_str())
             .is_some_and(autoprototypes);
         for module in &project.modules {
+            if args.lowering {
+                ok &= print_lowering(dir, module, autoproto)?;
+            }
             match compiled(module, Dialect::Fteqcc, autoproto)? {
                 Ok(built) => {
                     println!(
@@ -156,13 +164,34 @@ pub(crate) fn server_progs(dir: &Path, dialect: Dialect) -> Result<Vec<u8>, Stri
     qc_progs::write(&built.progs).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Compiles `module` in `dialect`: the compiled program, or why it did not compile. `Err` only
-/// when a file cannot be read.
-fn compiled(
+/// Prints how far the lowering of the typed tree covers the bodies of `module`, in the FTEQCC
+/// dialect, and each it lowers to other statements than the checker's; whether none does.
+fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, String> {
+    let (mut db, input) = database(module, Dialect::Fteqcc, autoproto)?;
+    let analysis = db.analyze_module(&input);
+    let report = qc_codegen::lowering_report(&analysis.index, Dialect::Fteqcc.into());
+    println!(
+        "lower {} {}: {} lowered, {} copied, {} unfollowed, {} diverged",
+        dir.display(),
+        module.name,
+        report.lowered,
+        report.copied,
+        report.unfollowed,
+        report.diverged.len()
+    );
+    for (function, lowered, checked) in &report.diverged {
+        println!("FAIL  lowered {function}: {lowered:?}, checked {checked:?}");
+    }
+    Ok(report.diverged.is_empty())
+}
+
+/// A database holding `module`'s files in `dialect`, and the input that compiles it. `Err` when
+/// a file cannot be read.
+fn database(
     module: &Module,
     dialect: Dialect,
     autoproto: bool,
-) -> Result<Result<qc_codegen::Compiled, String>, String> {
+) -> Result<(Db, ModuleInput), String> {
     let mut db = Db::new();
     db.set_dialect(dialect.into());
     db.set_autoproto(autoproto);
@@ -170,13 +199,23 @@ fn compiled(
         let text = fs::read(&file.path).map_err(|e| format!("{}: {e}", file.path.display()))?;
         db.set_file(FileId::new(index), file.path.clone(), text);
     }
+    Ok((db, ModuleInput::from_module(module)))
+}
+
+/// Compiles `module` in `dialect`: the compiled program, or why it did not compile. `Err` only
+/// when a file cannot be read.
+fn compiled(
+    module: &Module,
+    dialect: Dialect,
+    autoproto: bool,
+) -> Result<Result<qc_codegen::Compiled, String>, String> {
+    let (mut db, input) = database(module, dialect, autoproto)?;
     let names: Vec<String> = module
         .graph
         .files
         .iter()
         .map(|f| f.path.display().to_string())
         .collect();
-    let input = ModuleInput::from_module(module);
     let result = compile_module(&mut db, &input, |id| {
         names.get(id.index()).cloned().unwrap_or_default()
     });
