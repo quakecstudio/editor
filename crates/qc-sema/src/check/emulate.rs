@@ -695,6 +695,39 @@ impl Checker<'_> {
         call
     }
 
+    /// `op` written as the opcode `other` of the same operands (`op = &pr_opcodes[OTHER]`), its
+    /// value of `other`'s result type.
+    fn replace(&mut self, op: Op, other: Op, (lhs, rhs): (&Value, &Value), span: Span) -> Value {
+        let made = self.next_made();
+        let (a, b) = (self.name_of(lhs), self.name_of(rhs));
+        self.generate(other, span);
+        // FTEF-27.9: a pointer's comparison is the integer or entity one of the same
+        // operands, whose value is its own temporary. A store's replacement reads the
+        // value and writes the place its operands name.
+        let compares = matches!(
+            op,
+            Op::EqP | Op::NeP | Op::GtP | Op::GeP | Op::LeP | Op::LtP
+        ) && !self.global;
+        let stores = row(other).is_some_and(|row| !row.makes_value());
+        if (compares || stores)
+            && let Some(statement) = self.generated.last_mut()
+        {
+            statement.a = a;
+            statement.b = b;
+            statement.c = compares.then_some(ir::Name::Made(made));
+        }
+        if compares {
+            let temp = Some(self.env.temps().take(1));
+            self.last_temp = temp;
+            return Value {
+                made: Some(made),
+                temp,
+                ..replaced(other)
+            };
+        }
+        replaced(other)
+    }
+
     /// FTEF-27.2: the emulation of `op`, which the target lacks.
     fn emulate(
         &mut self,
@@ -817,32 +850,7 @@ impl Checker<'_> {
                 ty: result.ty,
                 ..self.emit(other, rhs, lhs, span)?
             }),
-            Emulation::Replaced(other) => {
-                let made = self.next_made();
-                let (a, b) = (self.name_of(lhs), self.name_of(rhs));
-                self.generate(other, span);
-                // FTEF-27.9: a pointer's comparison is the integer or entity one of the same
-                // operands, whose value is its own temporary.
-                let compares = matches!(
-                    op,
-                    Op::EqP | Op::NeP | Op::GtP | Op::GeP | Op::LeP | Op::LtP
-                );
-                if compares && !self.global {
-                    if let Some(statement) = self.generated.last_mut() {
-                        statement.a = a;
-                        statement.b = b;
-                        statement.c = Some(ir::Name::Made(made));
-                    }
-                    let temp = Some(self.env.temps().take(1));
-                    self.last_temp = temp;
-                    return Ok(Value {
-                        made: Some(made),
-                        temp,
-                        ..replaced(other)
-                    });
-                }
-                Ok(replaced(other))
-            }
+            Emulation::Replaced(other) => Ok(self.replace(op, other, (lhs, rhs), span)),
             Emulation::Clear { and, sub, store } => self.clear([and, sub], store, (lhs, rhs), span),
             Emulation::Conversion => self.conversion(op, lhs, span, result),
             Emulation::Special => self.special(op, lhs, rhs, span, result),

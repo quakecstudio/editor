@@ -448,6 +448,14 @@ impl Value {
         }
     }
 
+    /// The operand `name` of a statement, of no type this layer knows: a store's destination.
+    pub(crate) fn operand(name: Option<ir::Name>) -> Self {
+        Self {
+            operand: name,
+            ..Self::unknown()
+        }
+    }
+
     /// A pointer to `pointee` that is the operand `name`, as a reference holds it.
     pub(crate) fn pointer_operand(pointee: Type, name: Option<ir::Name>) -> Self {
         Self {

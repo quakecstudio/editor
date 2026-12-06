@@ -383,9 +383,13 @@ impl Checker<'_> {
                 if steps.len() > 1 {
                     self.followed = false;
                 }
-                self.emit(store, &stored, &Value::unknown(), span)?;
-                let source = self.store_source(store, &stored);
-                self.name_last(store, source, lhs.name());
+                let source = Value {
+                    operand: self
+                        .store_source(store, &stored)
+                        .or_else(|| self.name_of(&stored)),
+                    ..stored.clone()
+                };
+                self.emit(store, &source, &Value::operand(lhs.name()), span)?;
                 // A converting store a helper emulates ends with a plain store of its value.
                 match store {
                     Op::StoreIf => self.name_last(Op::StoreF, None, lhs.name()),
@@ -1415,8 +1419,7 @@ impl Checker<'_> {
             return Ok(());
         }
         let store = self.store_of(target, span);
-        self.emit(store, stored, &Value::unknown(), span)?;
-        self.name_last(store, self.name_of(stored), lhs.name());
+        self.emit(store, stored, &Value::operand(lhs.name()), span)?;
         Ok(())
     }
 

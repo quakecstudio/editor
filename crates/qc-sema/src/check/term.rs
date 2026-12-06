@@ -514,9 +514,7 @@ impl Checker<'_> {
             }
             let to = ir::Name::MadeWord(first, u32::from(word));
             if self.etype_of(&value.ty) == Some(Etype::Integer) {
-                let from = self.name_of(value);
-                self.emit(Op::StoreIf, value, &Value::unknown(), span)?;
-                self.name_last(Op::StoreIf, from, Some(to));
+                self.emit(Op::StoreIf, value, &Value::operand(Some(to)), span)?;
             } else {
                 self.generate(Op::StoreF, span);
                 self.name_last(Op::StoreF, self.name_of(value), Some(to));
