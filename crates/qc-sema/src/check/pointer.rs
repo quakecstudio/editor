@@ -304,12 +304,29 @@ impl Checker<'_> {
 
     /// The type a store through a pointer stores, `lhs`'s, or `source`'s where `lhs` is a
     /// variant (`if (type->type == ev_variant) type = source.cast;`).
-    fn stored_type<'v>(&self, lhs: &'v Value, source: &'v Value) -> &'v Type {
+    pub(super) fn stored_type<'v>(&self, lhs: &'v Value, source: &'v Value) -> &'v Type {
         if self.env.shape(&lhs.ty).map(|s| s.etype) == Some(Etype::Variant) {
             &source.ty
         } else {
             &lhs.ty
         }
+    }
+
+    /// FTEF-6.18: whether a store of `ty` through a pointer is written word by word,
+    /// `QCC_StoreToPointer`'s `default: case ev_struct: case ev_union:`, which takes every type
+    /// that is not a word type: a struct, a union, a strict enum, a boolean, void and a variant.
+    pub(super) fn stored_by_words(&self, ty: &Type) -> bool {
+        matches!(
+            self.env.shape(ty).map(|s| s.etype),
+            Some(
+                Etype::Struct
+                    | Etype::Union
+                    | Etype::Enum
+                    | Etype::Boolean
+                    | Etype::Void
+                    | Etype::Variant
+            )
+        )
     }
 
     /// The bits a store of `source` through a pointer to `lhs` writes when it is narrower
@@ -360,13 +377,10 @@ impl Checker<'_> {
         let offset = target.stores_at_offset();
         let mut index = index.cloned();
         let mut through = through;
-        let structured = matches!(
-            self.env.shape(ty).map(|s| s.etype),
-            Some(Etype::Struct | Etype::Union)
-        );
+        let structured = self.stored_by_words(ty);
         // FTEF-6.45: the pointer moved to the index, `dest = QCC_PR_StatementFlags(
         // &pr_opcodes[OP_ADD_PIW], dest, idx, ...)`, is what the store goes through; a
-        // struct's pieces move it themselves (FTEF-6.50).
+        // store word by word moves it for each piece itself (FTEF-6.50).
         if let Some(at) = index.take_if(|_| !offset && !structured) {
             through = self.moved_pointer(&pointer, &at, through, span)?;
         }
@@ -389,9 +403,8 @@ impl Checker<'_> {
                 // FTEF-6.45: each word by `OP_STOREP_FLD`, the second at the index plus one,
                 // or through the pointer moved on a word.
                 self.simple_statement(Op::StorepFld, span)?;
-                let at = index.as_ref().and_then(|at| self.name_of(at));
-                let first = [self.name_of(source), through, at];
-                self.store_statement(Op::StorepFld, first, source);
+                let first = [self.name_of(source), through];
+                self.store_statement(Op::StorepFld, first, index.as_ref(), source);
                 if offset {
                     index = Some(match &index {
                         Some(at) => self.emit(Op::AddI, at, &int(1), span)?,
@@ -401,9 +414,8 @@ impl Checker<'_> {
                     through = self.moved_pointer(&pointer, &int(1), through, span)?;
                 }
                 self.simple_statement(Op::StorepFld, span)?;
-                let at = index.as_ref().and_then(|at| self.name_of(at));
                 let second = self.piece_of(source, 1);
-                self.store_statement(Op::StorepFld, [second, through, at], source);
+                self.store_statement(Op::StorepFld, [second, through], index.as_ref(), source);
                 return Ok(());
             }
             Etype::Pointer if target.valid(Op::StorepP) => Op::StorepP,
@@ -420,8 +432,7 @@ impl Checker<'_> {
             }
         };
         self.simple_statement(op, span)?;
-        let at = index.as_ref().and_then(|at| self.name_of(at));
-        self.store_statement(op, [self.name_of(source), through, at], source);
+        self.store_statement(op, [self.name_of(source), through], index.as_ref(), source);
         Ok(())
     }
 
@@ -566,8 +577,7 @@ impl Checker<'_> {
         let target = self.env.target_at(span.start);
         if target.valid(op) {
             if through.is_some() {
-                let c = index.and_then(|index| self.name_of(index));
-                self.store_statement(op, [self.name_of(value), through, c], value);
+                self.store_statement(op, [self.name_of(value), through], index, value);
             }
             return Ok(());
         }
@@ -600,8 +610,8 @@ impl Checker<'_> {
         };
         self.simple_statement(store, span)?;
         if through.is_some() {
-            let operands = [self.name_of(&joined), through, self.name_of(&word_index)];
-            self.store_statement(store, operands, &value);
+            let operands = [self.name_of(&joined), through];
+            self.store_statement(store, operands, Some(&word_index), &value);
         }
         Ok(())
     }
@@ -621,13 +631,21 @@ impl Checker<'_> {
         }
     }
 
-    /// The store `op` through a pointer, its operands `[a, b, c]`, in the body; one whose value
-    /// or pointer it cannot name is not followed. The value stored, `value`, is read.
-    fn store_statement(&mut self, op: Op, [a, b, c]: [Option<ir::Name>; 3], value: &Value) {
+    /// The store `op` through a pointer, its operands `[a, b]` and the index `index`, in the
+    /// body; one whose value, pointer or index it cannot name is not followed. The value
+    /// stored, `value`, is read.
+    fn store_statement(
+        &mut self,
+        op: Op,
+        [a, b]: [Option<ir::Name>; 2],
+        index: Option<&Value>,
+        value: &Value,
+    ) {
         if self.global {
             return;
         }
-        if a.is_none() || b.is_none() {
+        let c = index.and_then(|index| self.name_of(index));
+        if a.is_none() || b.is_none() || index.is_some() && c.is_none() {
             self.followed = false;
         }
         self.generated.push(ir::BodyStatement {

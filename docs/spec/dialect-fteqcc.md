@@ -855,10 +855,21 @@ inheritance, bitfields and nested members.
   QCC_PR_StatementFlags(&pr_opcodes[OP_ADD_PIW], dest, QCC_MakeIntConst(i), ...)`, the first
   through the pointer itself: `OP_STOREP_V` for each three words (`for (i = 0; i+2 < type->size;
   i+=3)`, whether the target has it or not), `OP_STOREP_I64` for each two where the target has
-  it, then `OP_STOREP_F` for each word left. A target without `OP_ADD_PIW` emulates it, which is
-  not followed. On a target whose stores take an offset, a piece's index that is a constant
+  it, then `OP_STOREP_F` for each word left. An index of 0 adds nothing, its `OP_ADD_PIW` folded
+  away as FTEF-6.45's (`ps[0] = st` is `STOREP_F`, `ADD_PIW`, `STOREP_F`). A target without
+  `OP_ADD_PIW` emulates it, which is not followed. On a target whose stores take an offset, a piece's index that is a constant
   plus its word folds to their sum (`ps[2] = st` stores at `4i` and `5i`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreToPointer`; checked against the pinned FTEQCC on `fte_5529` and `fte_5768`
+  (2026-12-05).
+- **FTEF-6.51** A bitfield of an element at an index that is no constant is not packed into its
+  word: `QCC_StoreToRef` packs only `if (dest->cast->type == ev_bitfld && dest->type !=
+  REF_POINTER && QCC_SRef_EvalConst(dest->index))`, so the value goes as it is to
+  `QCC_StoreToArray` and through the element's address to `QCC_StoreToPointer` (FTEF-6.18): an
+  8- or 16-bit one by `OP_STOREP_I8` or `OP_STOREP_I16` (`bfarr[k].b8 = 1` on FTE's target is
+  `BOUNDCHECK`, `MUL_I`, `GLOBALADDRESS`, `STOREP_I8`), any other width the fatal error `E0353`,
+  and one that does not start its word first the error `E0357` "left operand (NAME) has a bit
+  offset" (`else if (dest->bitofs)`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
   (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
@@ -6917,11 +6928,13 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   `STOREP_I64` (FTEF-6.45), a narrow one FTEF-31.40's and a struct word by word (FTEF-31.20).
   Run on the pinned FTEQCC with `-Tfte`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_RefToDef`, `QCC_StoreSRefToRef`.
 - **FTEF-31.43** A struct of up to three words read by one statement, `OP_LOADA_*` from an
-  array at an index that is no constant or `OP_LOADP_*` through a pointer, is stored by that
-  statement when it is assigned to a definition or to an element at a constant index
-  (`opt_assignments` of the statement's temporary): `st = sarr[i]` of a two-word struct is
-  `LOADA_I64 sarr, index, st`, and `st = *ps` of a three-word one `LOADP_V ps, 0, st`. A
-  struct read by more statements is read into a block and copied (FTEF-6.31). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  array at an index that is no constant, `OP_LOADP_*` through a pointer or `OP_LOAD_*` from a
+  field, is stored by that statement when it is assigned to a definition or to an element at
+  a constant index (`opt_assignments` of the statement's temporary): `st = sarr[i]` of a
+  two-word struct is `LOADA_I64 sarr, index, st`, `st = *ps` of a three-word one
+  `LOADP_V ps, 0, st`, and `st = self.sfield` of a three-word one `LOAD_V self, sfield, st`. A
+  struct read by more statements, such as a two-word field on a target without
+  `OP_LOAD_I64` (two `OP_LOAD_F`), is read into a block and copied (FTEF-6.31). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_StatementFlags`' `opt_assignments`, `QCC_LoadFromArray`; checked against the pinned
   FTEQCC (2026-12-05).
 ## FTEF-32 Calls

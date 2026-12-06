@@ -9360,7 +9360,13 @@ fn op_names(target: &str, statement: &str) -> Vec<&'static str> {
 
 const NARROW_STORES: &str = "typedef struct { __int8 c; __int8 d; float f; } nar_t;\n\
     nar_t nsarr[3];\ntypedef struct { float a; float b; } two_t;\ntwo_t st;\ntwo_t sarr[3];\n\
-    two_t *ps;\n__int64 *pl;\n__int64 l;\nfloat farr[4];\nfloat f;\nint k;\nint ri;\n";
+    two_t *ps;\n__int64 *pl;\n__int64 l;\nfloat farr[4];\nfloat f;\nint k;\nint ri;\n\
+    entity self;\ntypedef struct { float a; float b; float c; } three_t;\n.three_t tfield;\n\
+    three_t tt;\n.two_t sfield;\nenum class E : float { EA, EB };\nE *pe;\nE earr[4];\n\
+    typedef struct { int b8:8; int c16:16; float g; } bf_t;\nbf_t bfarr[3];\nfloat *pp[2];\n\
+    float *q;\ntypedef struct { float a; float b; float c; float d; float e; float g; float h; }\
+    seven_t;\nseven_t *p7;\nseven_t s7;\ntypedef struct { int a:3; int b:3; } pk_t;\npk_t gs;\n\
+    int x;\n";
 
 // spec FTEF-6.45: a 64-bit value through a pointer is `OP_STOREP_I64`, or two `OP_STOREP_FLD`
 // through the pointer moved to the index and on a word where the target has neither
@@ -9417,6 +9423,66 @@ fn a_struct_is_stored_through_a_moved_pointer() {
         op_names("fte_5768", "ps[k] = st;"),
         ["MUL_I", "STOREP_I", "ADD_I", "STOREP_I", "DONE"]
     );
+    // An index of 0 adds nothing to the pointer.
+    assert_eq!(
+        op_names("fte_5529", "ps[0] = st;"),
+        ["STOREP_F", "ADD_PIW", "STOREP_F", "DONE"]
+    );
+    // Seven words are two `OP_STOREP_V` and an `OP_STOREP_F`, each through the pointer moved.
+    assert_eq!(
+        op_names("fte_5529", "p7[k] = s7;"),
+        [
+            "MUL_I", "ADD_PIW", "STOREP_V", "ADD_PIW", "STOREP_V", "ADD_PIW", "STOREP_F", "DONE"
+        ]
+    );
+    let source = format!("#pragma target fte_5529\n{NARROW_STORES}void t(void) {{ *p7 = s7; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let statements = body(&progs, "t");
+    assert_eq!(statements[0].a, global(&progs, "s7.a"));
+    assert_eq!(statements[0].b, global(&progs, "p7"));
+    assert_eq!(statements[2].a, global(&progs, "s7.d"));
+    assert_eq!(statements[4].a, global(&progs, "s7.h"));
+}
+
+// spec FTEF-6.18: a value of no word type, a strict enum, is stored through a pointer and
+// through an element's address word by word, as a struct is
+#[test]
+fn a_strict_enum_is_stored_through_a_pointer_word_by_word() {
+    assert_eq!(op_names("fte", "*pe = E::EB;"), ["STOREP_I", "DONE"]);
+    assert_eq!(op_names("fte_5768", "pe[k] = E::EB;"), ["STOREP_I", "DONE"]);
+    assert_eq!(
+        op_names("fte_5529", "earr[k] = E::EB;"),
+        ["BOUNDCHECK", "GLOBALADDRESS", "STOREP_F", "DONE"]
+    );
+    let source = format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ *pe = E::EB; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let store = body(&progs, "t")[0];
+    assert_eq!(store.b, global(&progs, "pe"));
+    let value = progs.globals[usize::try_from(store.a).unwrap()].bits();
+    assert_eq!(f32::from_bits(value), 1.0);
+}
+
+// spec FTEF-6.51: a bitfield of an element at an index that is no constant is stored through
+// the element's address as it is, not packed
+#[test]
+fn a_bitfield_of_an_element_is_stored_through_its_address() {
+    assert_eq!(
+        op_names("fte", "bfarr[k].b8 = 1;"),
+        ["BOUNDCHECK", "MUL_I", "GLOBALADDRESS", "STOREP_I8", "DONE"]
+    );
+    assert_eq!(
+        op_names("fte_5529", "bfarr[k].b8 = 1;"),
+        [
+            "BOUNDCHECK",
+            "MUL_I",
+            "GLOBALADDRESS",
+            "LOADP_I",
+            "BITAND_I",
+            "BITOR_I",
+            "STOREP_I",
+            "DONE"
+        ]
+    );
 }
 
 // spec FTEF-31.39: on a target whose stores take no offset an element is stored through its own
@@ -9433,6 +9499,71 @@ fn an_element_is_stored_through_its_own_address() {
     let statements = body(&progs, "t");
     assert_eq!(statements[1].b, global(&progs, "k"));
     assert_eq!(statements[2].c, 0);
+}
+
+// spec FTEF-31.43: a struct a field holds, read by one statement, is stored by it
+#[test]
+fn a_struct_field_read_by_one_statement_is_stored_by_it() {
+    assert_eq!(op_names("fte", "tt = self.tfield;"), ["LOADF_V", "DONE"]);
+    let source =
+        format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ tt = self.tfield; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    assert_eq!(body(&progs, "t")[0].c, global(&progs, "tt.a"));
+    // Two `OP_LOAD_F` are read into a block and copied.
+    assert_eq!(
+        op_names("fte_5529", "st = self.sfield;"),
+        ["LOADF_F", "LOADF_F", "STORE_F", "STORE_F", "DONE"]
+    );
+}
+
+// spec FTEF-6.49: `&p[0]` of a pointer an element holds is the pointer itself, whose load a
+// store folds into
+#[test]
+fn the_address_of_a_loaded_pointers_first_element_is_the_pointer() {
+    assert_eq!(
+        op_names("fte", "q = &(pp[k])[0];"),
+        ["BOUNDCHECK", "LOADA_I", "DONE"]
+    );
+    let source =
+        format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ q = &(pp[k])[0]; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    assert_eq!(body(&progs, "t")[1].c, global(&progs, "q"));
+}
+
+// spec FTEF-6.48: a packed compound assignment reads the member's bits, steps them and packs
+// them back into the word
+#[test]
+fn a_packed_compound_assignment_packs_into_the_word() {
+    assert_eq!(
+        op_names("fte", "gs.b += 1;"),
+        [
+            "LSHIFT_I", "RSHIFT_I", "ADD_IF", "CONV_FI", "BITAND_I", "BITAND_I", "LSHIFT_I",
+            "BITOR_I", "DONE"
+        ]
+    );
+    let source = format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ gs.b += 1; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    // The joined word is written to the word the member was read from.
+    let statements = body(&progs, "t");
+    assert_eq!(statements[7].c, statements[0].a);
+}
+
+// spec FTEF-6.48: the value of a packed assignment is read from the member's own bits, where
+// FTEQCC reads bit 0 (`x = (gs.b = 2)` shifts left by 26, FTEQCC by 29)
+#[test]
+fn a_packed_assignments_value_is_read_from_its_own_bits() {
+    let source =
+        format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ x = (gs.b = 2); }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let statements = body(&progs, "t");
+    assert_eq!(
+        op_names("fte", "x = (gs.b = 2);"),
+        ["BITAND_I", "BITOR_I", "LSHIFT_I", "RSHIFT_I", "DONE"]
+    );
+    let shift = |at: usize| progs.globals[usize::try_from(statements[at].b).unwrap()].bits();
+    assert_eq!(shift(2), 26);
+    assert_eq!(shift(3), 29);
+    assert_eq!(statements[3].c, global(&progs, "x"));
 }
 
 // spec FTEF-31.43: a struct one statement reads is stored by that statement

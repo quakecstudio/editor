@@ -771,7 +771,9 @@ impl Checker<'_> {
             Some(CScalar::Int16 | CScalar::Uint16) => Some(SHORT_BITS),
             _ => None,
         };
-        // FTEQCC reads and stores an 8- or 16-bit member at bit 0 of the word that holds it.
+        // An 8- or 16-bit member's place is its byte, carried apart from its bit offset of 0, as
+        // FTEQCC's reference carries it in the index (`ofs+=(mbitofs>>3); mbitofs &= 7;`,
+        // FTEF-6.48).
         let bitfield = match (member.bits.or(narrow), member.position) {
             (Some(bits), Some(position)) if bits != WORD_ALIGNMENT => Some(Bitfield {
                 bits,

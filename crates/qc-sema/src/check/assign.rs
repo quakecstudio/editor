@@ -428,7 +428,7 @@ impl Checker<'_> {
         }
         self.field_store(&lhs, &stored, &target, span);
         let lhs = self.store_target(&lhs, span)?;
-        self.pointer_store(&lhs, &stored, &target, span)?;
+        self.pointer_store(&lhs, &stored, span)?;
         // A struct stored through a pointer, or through an array's address at an index that is
         // no constant, is written word by word or refused where it is stored (FTEF-6.18,
         // FTEF-31.20). Any other store of a struct or a union is word groups the body does
@@ -501,8 +501,10 @@ impl Checker<'_> {
     }
 
     /// FTEF-31.43: whether `value` is a block of words one statement, the last, read whole:
-    /// a struct of up to a vector's words read from an array or through a pointer by one
-    /// `OP_LOADA_*` or `OP_LOADP_*`, whose temporary a store folds into (`opt_assignments`).
+    /// a struct of up to a vector's words read from an array, through a pointer or from a
+    /// field by one `OP_LOADA_*`, `OP_LOADP_*` or `OP_LOAD_*`, whose temporary a store folds
+    /// into (`opt_assignments`). The assignment's types agree, so the block is the target's
+    /// size.
     fn one_statement_block(&self, value: &Value) -> bool {
         let Some(made) = value
             .made
@@ -573,12 +575,9 @@ impl Checker<'_> {
     /// has it, a plain statement, else the word's bits cleared by `OP_BITAND_I`, the value's
     /// masked by `OP_BITAND_I` and shifted by `OP_LSHIFT_I`, and the two joined by `OP_BITOR_I`.
     pub(super) fn bit_copy(&mut self, value: &Value, lhs: &Value, span: Span) -> Checked {
-        let Some(bitfield) = lhs.bitfield else {
+        let Some(bitfield) = lhs.bitfield.filter(|_| lhs.packs()) else {
             return Ok(value.clone());
         };
-        if matches!(lhs.reference, Reference::Pointer(_)) {
-            return Ok(value.clone());
-        }
         let word = Value {
             ty: word_type(&lhs.ty),
             bitfield: None,
@@ -1399,7 +1398,7 @@ impl Checker<'_> {
         self.array_set(operand, updated, target, span)?;
         self.field_store(operand, updated, target, span);
         let operand = &self.store_target(operand, span)?;
-        self.pointer_store(operand, updated, target, span)?;
+        self.pointer_store(operand, updated, span)?;
         let folded = updated.temp.is_some() && updated.temp == self.last_temp;
         self.definition_store(operand, updated, target, span)?;
         let fold = if folded { Fold::Folded } else { Fold::Stored };
@@ -1504,9 +1503,8 @@ impl Checker<'_> {
     }
 
     /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target`: an integer by
-    /// `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, a 64-bit value by
-    /// `OP_STOREP_I64`, or else `OP_STOREP_FLD` (each of a 64-bit value's two words); any
-    /// other by its basic type's.
+    /// `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else `OP_STOREP_FLD`;
+    /// any other by its basic type's.
     pub(super) fn storep_through(&self, target: &Type, span: Span) -> Op {
         let valid = |op: Op| self.env.target_at(span.start).valid(op);
         match self.etype(target) {
@@ -1514,10 +1512,6 @@ impl Checker<'_> {
             Some(Etype::Pointer) if valid(Op::StorepP) => Op::StorepP,
             Some(Etype::Pointer) if valid(Op::StorepI) => Op::StorepI,
             Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::StorepFld,
-            Some(Etype::Double | Etype::Int64 | Etype::Uint64) if valid(Op::StorepI64) => {
-                Op::StorepI64
-            }
-            Some(Etype::Double | Etype::Int64 | Etype::Uint64) => Op::StorepFld,
             _ => self.storep_op(target),
         }
     }
@@ -1534,27 +1528,21 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.18: a struct or a union stored through the pointer `lhs`, `*p = v` or `p[i] = v`
-    /// of type `target`, word by word ([`Self::store_words_through`]); any other store through a
-    /// pointer is written where it is checked ([`Checker::store_to_pointer`], FTEF-6.45).
-    fn pointer_store(
-        &mut self,
-        lhs: &Value,
-        stored: &Value,
-        target: &Type,
-        span: Span,
-    ) -> Result<(), Fatal> {
+    /// FTEF-6.18: a value stored through the pointer `lhs`, `*p = v` or `p[i] = v`, word by word
+    /// when its type is no word type ([`Checker::stored_by_words`],
+    /// [`Self::store_words_through`]); any other store through a pointer is written where it is
+    /// checked ([`Checker::store_to_pointer`], FTEF-6.45).
+    fn pointer_store(&mut self, lhs: &Value, stored: &Value, span: Span) -> Result<(), Fatal> {
         let Reference::Pointer(pointer) = &lhs.reference else {
             return Ok(());
         };
-        let structured = matches!(self.etype(target), Some(Etype::Struct | Etype::Union))
-            && lhs.bitfield.is_none();
-        if self.global || !structured {
+        let ty = self.stored_type(lhs, stored).clone();
+        if self.global || lhs.bitfield.is_some() || !self.stored_by_words(&ty) {
             return Ok(());
         }
         let at = pointer.index.as_ref().and_then(|index| self.name_of(index));
         let named = pointer.named.is_some() && (pointer.index.is_none() || at.is_some());
-        if !(named && self.store_words_through(stored, pointer.named, at, target, span)) {
+        if !(named && self.store_words_through(stored, pointer.named, at, &ty, span)) {
             self.followed = false;
         }
         Ok(())
@@ -1623,7 +1611,12 @@ impl Checker<'_> {
                 return false;
             }
             let base = match index {
-                None => Some(pointer),
+                // An index of 0 adds nothing, its `OP_ADD_PIW` folded away (FTEF-6.45).
+                None
+                | Some(ir::Name::Immediate(ir::Immediate {
+                    kind: ir::ImmediateKind::Integer,
+                    words: [0, _, _],
+                })) => Some(pointer),
                 Some(index) => self
                     .push_made(Op::AddPiw, Some(pointer), Some(index))
                     .map(ir::Name::Made),

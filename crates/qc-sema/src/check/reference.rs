@@ -1584,6 +1584,26 @@ impl Checker<'_> {
         })
     }
 
+    /// FTEF-6.49: the pointer `name` itself as the address `&p[0]` or `&ps->arr` at no words,
+    /// a pointer to `pointee`; the body is not followed when it cannot name it
+    /// ([`Value::named_pointer`]). The result of the last statement keeps its temporary, which
+    /// a store folds into as into the pointer's own (`opt_assignments`).
+    fn pointer_itself(&mut self, pointee: &Type, name: Option<ir::Name>) -> Value {
+        let mut pointer = Value::named_pointer(pointee.clone(), name);
+        if pointer.name().is_none() && !self.global {
+            self.followed = false;
+        }
+        let last = pointer
+            .made
+            .and_then(|made| usize::try_from(made).ok())
+            .and_then(|made| made.checked_add(1))
+            .is_some_and(|end| end == self.generated.len());
+        if last {
+            pointer.temp = self.last_temp;
+        }
+        pointer
+    }
+
     /// FTEF-31.4: `QCC_PR_GenerateAddressOf`: a field's address by `OP_ADDRESS`; a
     /// definition's, an element's or an array's by `OP_GLOBALADDRESS`, which a target without it
     /// refuses, the fatal error "Address-of operator is not supported in this form without
@@ -1611,8 +1631,7 @@ impl Checker<'_> {
             }
             Reference::Field(_) | Reference::Accessor(_) => Ok(pointer_to(&value.ty)),
             // FTEF-6.49: a member array through a pointer is `&(p[words])`, the pointer plus
-            // the words to the member by `OP_ADD_PIW`; at no words, the pointer, which the body
-            // does not name.
+            // the words to the member by `OP_ADD_PIW`; at no words, the pointer itself.
             Reference::ArrayHead(Some(MemberArray {
                 through: Some(through),
                 start,
@@ -1624,7 +1643,7 @@ impl Checker<'_> {
                     MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
                 };
                 if words.known().is_some_and(|c| c.i() == 0) {
-                    return Ok(Value::named_pointer(value.ty.clone(), Some(through)));
+                    return Ok(self.pointer_itself(&value.ty, Some(through)));
                 }
                 let sum = self.emit(Op::AddPiw, &address, &words, span)?;
                 self.name_last(Op::AddPiw, Some(through), None);
@@ -1671,7 +1690,7 @@ impl Checker<'_> {
                 }
                 // `&p[0]` and `&*p` are the pointer itself, `QCC_PR_GenerateAddressOf` giving
                 // back the pointer's own reference (FTEF-6.49).
-                Ok(Value::named_pointer(value.ty.clone(), pointer.named))
+                Ok(self.pointer_itself(&value.ty, pointer.named))
             }
             Reference::Character(_) => {
                 let message =
@@ -2014,6 +2033,19 @@ impl Checker<'_> {
         stored: &Value,
         span: Span,
     ) -> Result<(), Fatal> {
+        // FTEF-6.15, FTEF-6.51: a bitfield whose store does not pack it, through a pointer or
+        // at an index that is no constant, stores no bit offset (`else if (dest->bitofs)`).
+        let unpacked = match &lhs.reference {
+            Reference::Pointer(pointer) => Some(&pointer.base),
+            Reference::Element(element) if element.index.known().is_none() => Some(&element.base),
+            _ => None,
+        };
+        if let Some(base) = unpacked
+            && lhs.bit_offset() != 0
+        {
+            let message = format!("left operand ({base}) has a bit offset");
+            self.env.report(Code::E0357, span, message);
+        }
         match &lhs.reference {
             Reference::Element(element) if element.index.known().is_none() => {
                 let ElementRef {
@@ -2048,6 +2080,9 @@ impl Checker<'_> {
                         Some(array) => {
                             let index = integer(self)?;
                             let at = self.name_of(&index);
+                            if at.is_none() {
+                                self.followed = false;
+                            }
                             (self.global_address(array, at, &lhs.ty).made, None)
                         }
                         None => (None, Some(integer(self)?)),
@@ -2056,11 +2091,12 @@ impl Checker<'_> {
                         return Ok(());
                     };
                     let pointer = Some(ir::Name::Made(made));
-                    // FTEF-31.20, FTEF-6.18: a struct or a union is stored through the address
-                    // word by word (`QCC_StoreToPointer`).
-                    if matches!(self.etype_of(&lhs.ty), Some(Etype::Struct | Etype::Union)) {
+                    // FTEF-31.20, FTEF-6.18: a value of no word type is stored through the
+                    // address word by word (`QCC_StoreToPointer`).
+                    let ty = self.stored_type(lhs, stored).clone();
+                    if self.stored_by_words(&ty) {
                         let at = index.as_ref().and_then(|index| self.name_of(index));
-                        if !self.store_words_through(stored, pointer, at, &lhs.ty, span) {
+                        if !self.store_words_through(stored, pointer, at, &ty, span) {
                             self.followed = false;
                         }
                         return Ok(());
@@ -2096,11 +2132,6 @@ impl Checker<'_> {
             },
             Reference::Global | Reference::ArrayHead(_) | Reference::Element(_) => Ok(()),
             Reference::Pointer(pointer) => {
-                // FTEF-6.15: a bitfield through a pointer stores no bit offset.
-                if lhs.bit_offset() != 0 {
-                    let message = format!("left operand ({}) has a bit offset", pointer.base);
-                    self.env.report(Code::E0357, span, message);
-                }
                 // `QCC_SupplyConversion(dest->index, ev_integer, true)`.
                 let index = match &pointer.index {
                     Some(index) if self.etype_of(&index.ty) != Some(Etype::Integer) => {

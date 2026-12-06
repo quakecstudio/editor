@@ -496,8 +496,10 @@ impl Value {
     }
 
     /// A pointer to `pointee` whose value is the operand `name`, `QCC_PR_GenerateAddressOf`
-    /// giving back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49); a pointer
-    /// the body does not name when `name` is no definition's word or parameter.
+    /// giving back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49): a
+    /// definition's word, a parameter, a statement's result or the return value; a pointer
+    /// the body does not name for any other `name`, which [`Self::name`] then does not give
+    /// back.
     pub(crate) fn named_pointer(pointee: Type, name: Option<ir::Name>) -> Self {
         let pointer = Self::of(Type::Pointer(pointee.into()));
         match name {
@@ -507,6 +509,14 @@ impl Value {
             },
             Some(ir::Name::Parameter(slot)) => Self {
                 parameter: Some(slot),
+                ..pointer
+            },
+            Some(ir::Name::Made(made)) => Self {
+                made: Some(made),
+                ..pointer
+            },
+            Some(ir::Name::Return) => Self {
+                returned: true,
                 ..pointer
             },
             _ => pointer,
