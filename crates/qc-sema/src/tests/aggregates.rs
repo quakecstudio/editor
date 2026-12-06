@@ -243,12 +243,14 @@ fn a_member_size_that_folds_to_no_integer_is_refused() {
         "struct S { float m[5/2]; };",
         "struct S { float m[\"a\"]; };",
         "struct S { float k[2][5/2]; };",
+        "#pragma target fte\nconst __double D = 2.5; struct S { float m[D]; };",
     ] {
         assert_eq!(messages(source), not_integer, "{source}");
     }
     for source in [
         "const float N = 6; struct S { float m[N*2]; };",
         "struct S { float m[6/2]; float k[2][sizeof(float)]; };",
+        "#pragma target fte\nconst __double E = 3; struct S { float m[E]; };",
     ] {
         assert_eq!(messages(source), [], "{source}");
     }

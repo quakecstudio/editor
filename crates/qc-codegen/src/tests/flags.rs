@@ -169,6 +169,23 @@ fn reciprocal_math_multiplies_by_the_reciprocal() {
     assert_eq!(body(&plain, "main")[0].op, u32::from(Opcode::DivF.number()));
 }
 
+// spec FTEF-21.33: on a target with `OP_DIV_VF` and `OP_DIV_IF`, `reciprocal-math` makes each
+// a multiplication by the reciprocal
+#[test]
+fn reciprocal_math_multiplies_a_vector_and_an_int() {
+    let out = fte_progs(
+        "#pragma target fte\n#pragma flag enable reciprocal-math\nfloat x;\nvector v;\nint i;\n\
+         void() main = { v = v / 2; x = i / 4.0; };\n",
+    );
+    let main = body(&out, "main");
+    // Read from the pinned FTEQCC's progs of the same source: `MUL_VF` by 0.5, `MUL_IF` by 0.25.
+    assert_eq!(main[0].op, u32::from(Opcode::MulVf.number()));
+    assert_eq!(words(&out, main[0].b, 1), [1_056_964_608]);
+    let mul_if = u32::try_from(qc_progs::Op::MulIf.number()).unwrap();
+    assert_eq!(main[1].op, mul_if);
+    assert_eq!(words(&out, main[1].b, 1), [1_048_576_000]);
+}
+
 // spec FTEF-21.34: under `allowuninit` where a body ends its parameters and locals share the
 // words after the private blocks with every other such body's, the globals ending after the
 // longest, and have no definitions; the address of a local keeps the block private
@@ -341,6 +358,40 @@ fn vargtodouble_converts_variadic_floats() {
     assert_eq!(called.c, global(&floats, "f"));
 }
 
+// spec FTEF-21.37: a field read past the parameters is loaded where it is read and converted to
+// a double there, before a later argument's call
+#[test]
+fn vargtodouble_loads_a_field_where_it_is_read() {
+    let source = "#pragma target fte\n#pragma flag disable qcfuncs\n\
+                  #pragma flag enable assumedouble\nvoid pf(string s, ...) = #1;\nentity self;\n\
+                  .float a, b;\nfloat() g = { return 1; };\n\
+                  void main() { pf(\"x\", self.a, g(), self.b); }\n";
+    let out = fte_progs(source);
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let ops: Vec<u32> = body(&out, "main")
+        .iter()
+        .map(|s| s.op)
+        .filter(|&op| op != number(qc_progs::Op::StoreV))
+        .collect();
+    // Read from the pinned FTEQCC's progs of the same source.
+    let (load, conv) = (number(qc_progs::Op::LoadF), number(qc_progs::Op::ConvFd));
+    assert_eq!(
+        ops,
+        [
+            load,
+            conv,
+            number(qc_progs::Op::Call0),
+            conv,
+            load,
+            conv,
+            number(qc_progs::Op::StoreI64),
+            number(qc_progs::Op::StoreI64),
+            number(qc_progs::Op::Call4h),
+            number(qc_progs::Op::Done),
+        ]
+    );
+}
+
 // spec FTEF-21.38: under `assumeint` `&&` or `||` of two constants of a float and an integer
 // folds to an integer, so a vector multiplied by it is `MUL_IV`; without it, to a float
 #[test]
@@ -437,4 +488,23 @@ fn omitinternals_drops_internal_records() {
     for name in ["self", "x", "e", "v", "arr[1]", "c", "l"] {
         assert!(all.iter().any(|n| n == name), "{name} in {all:?}");
     }
+}
+
+// spec FTEF-21.7: with `qcfuncs` off a body's parameters are the list before its name
+#[test]
+fn a_body_takes_the_list_before_its_name() {
+    let out = fte_progs(
+        "#pragma flag disable qcfuncs\nfloat(float x, float y) g = { return x - y; };\n\
+         float() h = { return g(5, 2); };\n",
+    );
+    let g = &out.functions[1];
+    assert_eq!((g.numparms, g.parm_size[..2].to_vec()), (2, vec![1, 1]));
+    // Read from the pinned FTEQCC's progs of the same source: `SUB_F x y`, then `RETURN`.
+    let main = body(&out, "g");
+    let (x, y) = (global(&out, "x"), global(&out, "y"));
+    assert_eq!(
+        (main[0].op, main[0].a, main[0].b),
+        (u32::from(Opcode::SubF.number()), x, y)
+    );
+    assert_eq!(main[1].op, u32::from(Opcode::Return.number()));
 }

@@ -148,3 +148,68 @@ impl FileLists {
         text
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FileLists, MAX_PATHS, Naming};
+    use crate::check::PathList;
+
+    const FIRST: Naming = Naming::Precache(None);
+    const SECOND: Naming = Naming::Precache(Some(b'2'));
+    const THIRD: Naming = Naming::Precache(Some(b'3'));
+
+    // spec FTEF-21.41: a sound precached again keeps its lowest block, a used sound takes the
+    // block of its first precache, and a later higher block changes nothing
+    #[test]
+    fn a_sound_keeps_its_lowest_block() {
+        let mut lists = FileLists::default();
+        assert!(lists.record(PathList::Sound, "a.wav", SECOND));
+        assert!(!lists.record(PathList::Sound, "a.wav", THIRD));
+        assert!(lists.record(PathList::Sound, "b.wav", THIRD));
+        assert!(!lists.record(PathList::Sound, "b.wav", SECOND));
+        assert!(lists.record(PathList::Sound, "c.wav", Naming::Used));
+        assert!(!lists.record(PathList::Sound, "c.wav", THIRD));
+        assert!(!lists.record(PathList::Sound, "c.wav", SECOND));
+        assert!(!lists.record(PathList::Sound, "c.wav", Naming::Used));
+        assert_eq!(
+            lists.printed(),
+            "\nFile lists:\npak1:\na.wav\nb.wav\nc.wav\n\n"
+        );
+        assert_eq!((lists.sounds(), lists.models()), (3, 0));
+    }
+
+    // spec FTEF-21.41: a model keeps the block of its first precache, and a used model takes the
+    // block of the first precache after it
+    #[test]
+    fn a_model_keeps_its_first_block() {
+        let mut lists = FileLists::default();
+        assert!(lists.record(PathList::Model, "a.mdl", THIRD));
+        assert!(!lists.record(PathList::Model, "a.mdl", FIRST));
+        assert!(lists.record(PathList::Model, "b.mdl", Naming::Used));
+        assert!(!lists.record(PathList::Model, "b.mdl", SECOND));
+        assert!(!lists.record(PathList::Model, "b.mdl", FIRST));
+        assert!(lists.record(PathList::Model, "c.mdl", Naming::Used));
+        assert!(lists.record(PathList::Texture, "t", FIRST));
+        assert!(!lists.record(PathList::Texture, "t", SECOND));
+        assert_eq!(
+            lists.printed(),
+            "\nFile lists:\npak-1:\nc.mdl\n\npak0:\nt\n\npak1:\nb.mdl\n\npak2:\na.mdl\n\n"
+        );
+        assert_eq!((lists.sounds(), lists.models()), (0, 3));
+    }
+
+    // spec FTEF-17.19: an empty path is never recorded, and a list holds `QCC_MAX_SOUNDS` paths,
+    // a path past them new and dropped
+    #[test]
+    fn a_full_list_drops_a_new_path() {
+        let mut lists = FileLists::default();
+        assert!(!lists.record(PathList::Sound, "", FIRST));
+        for at in 0..MAX_PATHS {
+            assert!(lists.record(PathList::Sound, &format!("{at}.wav"), FIRST));
+        }
+        assert_eq!(lists.sounds(), MAX_PATHS);
+        assert!(lists.record(PathList::Sound, "last.wav", FIRST));
+        assert_eq!(lists.sounds(), MAX_PATHS);
+        assert!(!lists.record(PathList::Sound, "0.wav", FIRST));
+    }
+}
