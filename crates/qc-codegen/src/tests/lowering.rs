@@ -147,6 +147,12 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-30.4: `-e` is `0 - e` of its type, the zero made where it is.
 // spec FTE-18.10: a bare `return` from a function of a value returns its `ret*` local.
 // spec FTEF-24.2: a field of a field's entity, and a function read from a field, are loaded.
+// spec FTEF-27.6: `&&` and `||` of other types than floats are `OP_AND_F` and `OP_OR_F` on a
+// target that has no other.
+// spec FTEF-27.21: a local initialised to a null is stored from the integer 0.
+// spec FTEF-32.31: optional parameters left out and variadic arguments are passed as given.
+// spec FTEF-30.3: `?:` stores each arm to one temporary, the first by its size.
+// spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let mut db = Db::new();
@@ -162,12 +168,18 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           while (a < 3) { if (g) break; if (!e) continue; a = a + 1; } \
           do a = a - 1; while (!r(a)); return a + 1; };\n\
           void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
-          void() other = { g = g ? 1 : 2; };\n\
+          void() other = { for (g = 0; g < 3; g++) e.fl = g; };\n\
+          void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
+          f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
           .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
           vector v; float(float x) more = { g = 2 * 3 + g; g = -g; v = -v; e.th(); \
           e.own.th2(g); e.own.fl = g; e.own.fl = r(1); spawn().fl = r(3); f(g); e.th = n; \
           e.th2 = n; g == 1; if (e.th == n) return; while (1) { if (g) break; } \
-          do { if (g) break; } while (1); while (0) g = 1; do g = 2; while (0); return -1; };\n"
+          do { if (g) break; } while (1); while (0) g = 1; do g = 2; while (0); return -1; };\n\
+          void(string s, optional float a, ...) va = #3; float FALSE = 0;\n\
+          void() logic = { local float b = FALSE; local vector z = '0 0 0'; \
+          if (g && e.th) b = 1; if (e || g) b = 2; va(\"a\"); va(\"a\", 1, e, z); \
+          va(\"b\", (e.fl)); };\n"
             .to_vec(),
     );
     let input = ModuleInput {
@@ -176,7 +188,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     };
     let analysis = db.analyze_module(&input);
     let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!((report.lowered, report.unfollowed), (7, 0), "{report:?}");
+    assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
     assert_eq!(report.gaps.values().sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }

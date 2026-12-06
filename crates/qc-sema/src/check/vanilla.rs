@@ -212,7 +212,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         start: body.syntax().span().start,
         followed: checker.followed,
         effects: checker.effects,
-        tree: checker.tree.finish(),
+        tree: checker.tree.finish(tree::Context::default()),
     }
 }
 

@@ -26,6 +26,7 @@ use crate::resolve::{
     AccessorFacts, FieldExpansion, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId};
+use crate::tree::Context;
 use crate::ty::Type;
 
 /// Whether a function's name is its own or empty (FTEF-18.39).
@@ -570,6 +571,10 @@ impl Env for BodyEnv<'_, '_> {
 
     fn target_at(&self, at: usize) -> OpcodeTarget {
         self.resolver.target_at(at)
+    }
+
+    fn context(&self) -> Context {
+        self.resolver.context(self.flags)
     }
 
     fn frame_rate_at(&self, at: usize) -> FrameRate {

@@ -192,7 +192,7 @@ impl<'e> Checker<'e> {
             start: 0,
             followed: self.followed,
             effects: self.effects,
-            tree: self.tree.finish(),
+            tree: self.tree.finish(self.env.context()),
         }
     }
 

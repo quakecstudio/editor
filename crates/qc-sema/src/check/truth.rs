@@ -423,6 +423,8 @@ impl Checker<'_> {
         // The jump `branch` chose: `OP_IF_I` of a vector's `!v` under `ifvector`, or of a `NOT`
         // the short `IFNOT` dropped (FTEF-34.16).
         let op = self.branch_op.take().unwrap_or(Op::IfnotI);
+        // The jump chosen, which the ternary's node records.
+        self.opcodes.insert((span.start, span.end), op);
         self.generate(op, span);
         let jump = self.last_made();
         let tested = self.branch_condition.take();

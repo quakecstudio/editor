@@ -12,7 +12,8 @@
 use std::collections::HashMap;
 
 use qc_diag::Span;
-use qc_progs::Op;
+use qc_preproc::{CompilerFlags, FrameRate};
+use qc_progs::{Op, OpcodeTarget};
 use qc_syntax::SyntaxKind;
 use qc_syntax::ast::{self, AstNode as _};
 
@@ -298,9 +299,72 @@ pub struct Tree {
     /// The expression with a type at each span, the last closed there: the outer one where a
     /// parenthesis or a cast shares its operand's span.
     typed_at: HashMap<(usize, usize), NodeId>,
+    /// What the source sets in force where the body is.
+    context: Context,
+}
+
+/// What the source sets in force at each offset of a body, which its code depends on: the
+/// compiler flags (FTEF-21.1), the output target and its opcodes (FTEF-25) and the frame rate
+/// of a state header (FTEF-14.88). Offsets are the spans' own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    flags: Vec<(usize, CompilerFlags)>,
+    targets: Vec<(usize, OpcodeTarget)>,
+    frame_rates: Vec<(usize, FrameRate)>,
+}
+
+impl Context {
+    /// The context of marks, each the offset it holds from and what it sets, in order.
+    pub(crate) const fn new(
+        flags: Vec<(usize, CompilerFlags)>,
+        targets: Vec<(usize, OpcodeTarget)>,
+        frame_rates: Vec<(usize, FrameRate)>,
+    ) -> Self {
+        Self {
+            flags,
+            targets,
+            frame_rates,
+        }
+    }
+
+    /// The compiler flags in force at offset `at`: the last mark at or before it, else the
+    /// defaults.
+    #[must_use]
+    pub fn flags_at(&self, at: usize) -> CompilerFlags {
+        CompilerFlags::at(&self.flags, at)
+    }
+
+    /// The output target at offset `at`.
+    #[must_use]
+    pub fn target_at(&self, at: usize) -> OpcodeTarget {
+        Self::mark_at(&self.targets, at)
+    }
+
+    /// `qcc_framerate` at offset `at`.
+    #[must_use]
+    pub fn frame_rate_at(&self, at: usize) -> FrameRate {
+        Self::mark_at(&self.frame_rates, at)
+    }
+
+    /// What the last of `marks` at or before offset `at` sets, else the first, the command
+    /// line's; the default with none.
+    pub(crate) fn mark_at<T: Copy + Default>(marks: &[(usize, T)], at: usize) -> T {
+        let index = marks.partition_point(|&(from, _)| from <= at);
+        index
+            .checked_sub(1)
+            .and_then(|i| marks.get(i))
+            .or_else(|| marks.first())
+            .map_or_default(|&(_, value)| value)
+    }
 }
 
 impl Tree {
+    /// What the source sets in force where the body is.
+    #[must_use]
+    pub const fn context(&self) -> &Context {
+        &self.context
+    }
+
     /// The body's statements, in order.
     #[must_use]
     pub fn statements(&self) -> &[NodeId] {
@@ -377,7 +441,11 @@ impl Builder {
     }
 
     /// The tree built.
-    pub(crate) fn finish(self) -> Tree {
-        self.tree
+    /// The tree, read in `context`.
+    pub(crate) fn finish(self, context: Context) -> Tree {
+        Tree {
+            context,
+            ..self.tree
+        }
     }
 }

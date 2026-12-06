@@ -12,8 +12,8 @@ use qc_progs::Op;
 
 use super::{ModuleSpec, fte_index_of, index_of, resolve};
 use crate::tree::{
-    BinaryOp, Builder, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Step, Stmt,
-    Tree, Typed,
+    BinaryOp, Builder, ConstType, Constant, Context, Expr, Init, Kind, Node, NodeId, Outcome, Step,
+    Stmt, Tree, Typed,
 };
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
@@ -267,7 +267,7 @@ fn the_type_at_a_span_is_the_outer_expressions() {
     let outer = builder.open();
     builder.leaf(Kind::Expr(Expr::Name), untyped, typed(FLOAT));
     builder.close(outer, Kind::Expr(Expr::Cast), untyped, Typed::default());
-    let tree = builder.finish();
+    let tree = builder.finish(Context::default());
     assert_eq!(tree.type_at(span), Some(&Type::Simple(SimpleType::String)));
     assert_eq!(tree.type_at(untyped), Some(&FLOAT));
     assert_eq!(tree.type_at(qc_diag::Span::new(0, 1)), None);
@@ -285,7 +285,7 @@ fn a_node_left_open_gives_its_children_to_its_parent() {
     builder.close(statement, Kind::Stmt(Stmt::Expr), span, Typed::default());
     let next = builder.open();
     builder.close(next, Kind::Stmt(Stmt::Empty), span, Typed::default());
-    let tree = builder.finish();
+    let tree = builder.finish(Context::default());
     assert_eq!(tree.statements().len(), 2);
     let first = node(&tree, tree.statements()[0]);
     assert_eq!(kinds(&tree, first), [Kind::Expr(Expr::Name)]);

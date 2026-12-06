@@ -142,6 +142,8 @@ pub(crate) trait Env {
     fn lex_flags_at(&self, at: usize) -> LexFlags;
     /// The output target and the opcodes it has at offset `at` (FTEF-25).
     fn target_at(&self, at: usize) -> OpcodeTarget;
+    /// What the source sets in force where the body is: its flags, targets and frame rates.
+    fn context(&self) -> tree::Context;
     /// `qcc_framerate` at offset `at`, which the state header there is generated with
     /// (FTEF-14.88).
     fn frame_rate_at(&self, at: usize) -> qc_preproc::FrameRate;

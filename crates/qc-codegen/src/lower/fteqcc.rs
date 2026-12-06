@@ -10,6 +10,7 @@
 //! and its statements are still the ones the checker generated, until the lowering covers every
 //! construct (L-109).
 
+use qc_preproc::FteFlag;
 use qc_progs::Op;
 use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
@@ -18,7 +19,7 @@ use qc_sema::tree::{
     BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Step as PostfixStep,
     Stmt, Tree, UnaryOp,
 };
-use qc_sema::ty::Passing;
+use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{DefId, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
 use qc_syntax::c_scalar::CScalar;
 
@@ -236,6 +237,15 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// The expression `node` holds inside any parentheses.
+    fn unparenthesised(&self, node: &'t Node) -> Lowered<&'t Node> {
+        let mut node = node;
+        while node.kind == Kind::Expr(Expr::Paren) {
+            node = self.only_child(node)?;
+        }
+        Ok(node)
+    }
+
     /// The index the next statement takes.
     fn next(&self) -> u32 {
         u32::try_from(self.body.statements.len()).unwrap_or(u32::MAX)
@@ -411,10 +421,21 @@ impl<'t> Fteqcc<'t, '_> {
             Init::Absent => Ok(()),
             Init::Stored => {
                 let value = self.only_child(node)?;
-                if value.typed.constant.is_some_and(Constant::null) {
-                    return Err(gap.into());
+                let null = value.typed.constant.is_some_and(Constant::null);
+                let mut value = self.value(value)?;
+                // FTEF-27.21: a null is stored from a zero of the store's size, a word's the
+                // integer 0.
+                if null {
+                    let kind = if store == Op::StoreV {
+                        ImmediateKind::Vector
+                    } else {
+                        ImmediateKind::Integer
+                    };
+                    value = Name::Immediate(Immediate {
+                        kind,
+                        words: [0, 0, 0],
+                    });
                 }
-                let value = self.value(value)?;
                 let local = Some(Name::Def(def, 0));
                 if let Some(made) = self.made_last(value) {
                     made.c = local;
@@ -746,6 +767,15 @@ impl<'t> Fteqcc<'t, '_> {
         if value.is_none() && b != Operand::Simple(SimpleType::Float) {
             return Err(gap.into());
         }
+        // FTEF-26.4: an update by a constant the operator leaves the target unchanged by is the
+        // target's value stored back, with no operator.
+        let constant =
+            value.map_or_else(|| Some(Constant::float(step)), |value| value.typed.constant);
+        let unchanged = match fold(op, target.typed.constant, constant, &mut Vec::new()) {
+            None => false,
+            Some(Folded::Left) => true,
+            Some(Folded::Right | Folded::Constant(_)) => return Err(gap.into()),
+        };
         if target.kind == Kind::Expr(Expr::Member) {
             let (base, field) = self.field_of(target)?;
             if base.kind != Kind::Expr(Expr::Name) {
@@ -754,7 +784,9 @@ impl<'t> Fteqcc<'t, '_> {
             let (load, through) = match a {
                 Operand::Simple(SimpleType::Float) => (Op::LoadF, Op::StorepF),
                 Operand::Simple(SimpleType::Vector) => (Op::LoadV, Op::StorepV),
-                Operand::Simple(_) | Operand::Function => return Err(gap.into()),
+                Operand::Simple(_) | Operand::Function | Operand::Word => {
+                    return Err(gap.into());
+                }
             };
             // FTE-6.4: the right side is read before the field.
             let operand = match value {
@@ -763,7 +795,11 @@ impl<'t> Fteqcc<'t, '_> {
             };
             let entity = self.operand(base)?;
             let loaded = self.made(load, entity, Name::Def(field, 0));
-            let updated = self.made(op, loaded, operand);
+            let updated = if unchanged {
+                loaded
+            } else {
+                self.made(op, loaded, operand)
+            };
             let address = self.made(Op::Address, entity, Name::Def(field, 0));
             self.push(BodyStatement {
                 a: Some(updated),
@@ -777,6 +813,21 @@ impl<'t> Fteqcc<'t, '_> {
             Some(value) => self.value(value)?,
             None => one,
         };
+        if unchanged {
+            let store = match a {
+                Operand::Simple(SimpleType::Float) => Op::StoreF,
+                Operand::Simple(SimpleType::Vector) => Op::StoreV,
+                Operand::Simple(_) | Operand::Function | Operand::Word => {
+                    return Err(gap.into());
+                }
+            };
+            self.push(BodyStatement {
+                a: Some(place),
+                b: Some(place),
+                ..BodyStatement::bare(store)
+            });
+            return Ok(());
+        }
         self.push(BodyStatement {
             a: Some(place),
             b: Some(operand),
@@ -802,6 +853,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Member) => self.member(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
+            Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
@@ -825,7 +877,12 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
-        let (a, b) = Operand::of(op).ok_or(gap)?;
+        let (op, (a, b)) = if LOGIC.contains(&op) {
+            let op = self.logic(node, op, lhs, rhs).ok_or(gap)?;
+            (op, (Operand::Word, Operand::Word))
+        } else {
+            (op, Operand::of(op).ok_or(gap)?)
+        };
         if !a.admits(lhs) || !b.admits(rhs) {
             return Err(gap.into());
         }
@@ -835,6 +892,117 @@ impl<'t> Fteqcc<'t, '_> {
         let lhs_value = self.renamed(lhs_value, mark);
         let lhs = (lhs_value, lhs.typed.constant);
         self.operate(node, op, lhs, (rhs_value, rhs.typed.constant), gap)
+    }
+
+    /// FTE-19.10, FTEF-27.6: the opcode `&&` or `||` is, `op` the check chose of its operands:
+    /// `op` on a target that has it, else the integer one, `OP_AND_IF` or `OP_AND_FI` where the
+    /// target has it by which operands are floats, a truth value being none, else the float
+    /// one. `None` for an operand of more words than one, or a string under `ifstring`, which
+    /// are tested first and are not covered yet.
+    fn logic(&self, node: &Node, op: Op, lhs: &Node, rhs: &Node) -> Option<Op> {
+        let context = self.tree.context();
+        let target = context.target_at(node.span.start);
+        if target.valid(op) {
+            return Some(op);
+        }
+        let ifstring = context.flags_at(node.span.start).has(FteFlag::Ifstring);
+        let string = Type::Simple(SimpleType::String);
+        for operand in [lhs, rhs] {
+            let ty = operand.typed.ty.as_ref()?;
+            if !Operand::Word.admits(operand) || (ifstring && *ty == string) {
+                return None;
+            }
+        }
+        let float = |node: &Node| node.typed.ty == Some(Type::Simple(SimpleType::Float));
+        let and = matches!(op, Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny);
+        let [integer, integer_float, float_integer, floats] = if and {
+            [Op::AndI, Op::AndIf, Op::AndFi, Op::AndF]
+        } else {
+            [Op::OrI, Op::OrIf, Op::OrFi, Op::OrF]
+        };
+        Some(match (float(lhs), float(rhs)) {
+            (false, false) if target.valid(integer) => integer,
+            (false, true) if target.valid(integer_float) => integer_float,
+            (true, false) if target.valid(float_integer) => float_integer,
+            _ => floats,
+        })
+    }
+
+    /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
+    /// stored by its size to a temporary, a `GOTO` past `b`, and `b` stored by its type to the
+    /// same temporary, which is the value. An arm made by the statement before its store is
+    /// made in the temporary instead (FTEF-30.13); a call's value in the first arm is copied
+    /// out of `RETURN` first (FTE-18.13). Arms of two types, a constant condition and `c ?: b`
+    /// are not covered yet.
+    fn ternary(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Ternary);
+        let [condition, first, last] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (condition, first, last) = (
+            self.node(*condition)?,
+            self.node(*first)?,
+            self.node(*last)?,
+        );
+        let op = node.typed.opcode.ok_or(gap)?;
+        let ty = first.typed.ty.as_ref().ok_or(gap)?;
+        let (by_size, by_type) = match ty {
+            Type::Simple(SimpleType::Float) => (Op::StoreF, Op::StoreF),
+            Type::Simple(SimpleType::Vector) => (Op::StoreV, Op::StoreV),
+            Type::Simple(SimpleType::String) => (Op::StoreF, Op::StoreS),
+            Type::Simple(SimpleType::Entity) => (Op::StoreF, Op::StoreEnt),
+            Type::Field(_) => (Op::StoreF, Op::StoreFld),
+            Type::Function(_) => (Op::StoreF, Op::StoreFnc),
+            _ => return Err(gap.into()),
+        };
+        if last.typed.ty.as_ref() != Some(ty) || condition.typed.constant.is_some() {
+            return Err(gap.into());
+        }
+        let test = self.test(condition, op, Taken::WhenFails)?;
+        let value = self.value(first)?;
+        let result = if let Some(made) = self.made_last(value) {
+            made.c.ok_or(Internal::Unlowered)?
+        } else {
+            let mut from = value;
+            if value == Name::Return {
+                // `QCC_ClobberDef` copies the call's whole value, by its size.
+                let op = match self.live.take() {
+                    Some(VECTOR_WORDS) => Op::StoreV,
+                    Some(_) => Op::StoreF,
+                    None => by_size,
+                };
+                let copy = Name::Made(self.next());
+                self.push(BodyStatement {
+                    a: Some(Name::Return),
+                    b: Some(copy),
+                    ..BodyStatement::bare(op)
+                });
+                from = copy;
+            }
+            let result = Name::Made(self.next());
+            self.push(BodyStatement {
+                a: Some(from),
+                b: Some(result),
+                ..BodyStatement::bare(by_size)
+            });
+            result
+        };
+        let skip = self.jump(Op::Goto, None);
+        self.land(test);
+        let value = self.value(last)?;
+        if value != Name::Return
+            && let Some(made) = self.made_last(value)
+        {
+            made.c = Some(result);
+        } else {
+            self.push(BodyStatement {
+                a: Some(value),
+                b: Some(result),
+                ..BodyStatement::bare(by_type)
+            });
+        }
+        self.land(skip);
+        Ok(result)
     }
 
     /// FTEF-30.4: `-e`, the operand, then the zero of its type made where it is, then `0 - e`
@@ -987,9 +1155,11 @@ impl<'t> Fteqcc<'t, '_> {
             | Type::Function(_) => Some(1),
             _ => return Err(gap.into()),
         };
-        let plain = function.labels.0.iter().all(|label| {
-            label.passing == Passing::In && !label.optional && label.default.is_none()
-        });
+        let plain = function
+            .labels
+            .0
+            .iter()
+            .all(|label| label.passing == Passing::In && label.default.is_none());
         let op = node.typed.opcode.ok_or(gap)?;
         // FTEF-27.26: `random()` on a target with `OP_RAND0` is that opcode, into a temporary.
         if op == Op::Rand0 && args.is_empty() {
@@ -1000,9 +1170,10 @@ impl<'t> Fteqcc<'t, '_> {
             });
             return Ok(made);
         }
-        if function.variadic
-            || !plain
-            || args.len() > function.params.len()
+        // A float past the parameters a type passes as a double is converted (FTEF-21.37).
+        if !plain
+            || function.varargs != VarargFloats::Floats
+            || (!function.variadic && args.len() > function.params.len())
             || Op::CALLS.get(args.len()) != Some(&op)
         {
             return Err(gap.into());
@@ -1015,12 +1186,20 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
-        for (slot, (&arg, param)) in args.iter().zip(&function.params).enumerate() {
+        for (slot, &arg) in args.iter().enumerate() {
             let arg = self.node(arg)?;
-            // An argument of another type is converted first (FTEF-29.21).
-            if !arg.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, param)) {
-                return Err(gap.into());
-            }
+            // An argument of another type is converted first (FTEF-29.21); one past the
+            // parameters of a variadic function is passed as it is.
+            let param = match function.params.get(slot) {
+                Some(param) => {
+                    if !arg.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, param)) {
+                        return Err(gap.into());
+                    }
+                    param
+                }
+                None if Operand::Word.admits(arg) => &Type::Simple(SimpleType::Float),
+                None => arg.typed.ty.as_ref().ok_or(gap)?,
+            };
             let store = match param {
                 Type::Simple(SimpleType::Vector) => Op::StoreV,
                 Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
@@ -1029,8 +1208,9 @@ impl<'t> Fteqcc<'t, '_> {
                 _ => return Err(gap.into()),
             };
             let slot = u8::try_from(slot).map_err(|_| Internal::TooLarge)?;
-            // FTE-18.11: a field read as an argument is loaded to its slot, by its size, once
-            // every argument is read.
+            // FTE-18.11: a field read as an argument, in parentheses or not, is loaded to its
+            // slot, by its size, once every argument is read.
+            let arg = self.unparenthesised(arg)?;
             if arg.kind == Kind::Expr(Expr::Member) {
                 let (entity, field) = self.field_of(arg)?;
                 let entity = self.value(entity)?;
@@ -1132,6 +1312,18 @@ impl<'t> Fteqcc<'t, '_> {
     }
 }
 
+/// The opcodes of `&&` and `||` a target may not have, which [`Fteqcc::logic`] chooses for.
+const LOGIC: [Op; 8] = [
+    Op::AndI,
+    Op::AndFi,
+    Op::AndIf,
+    Op::AndAny,
+    Op::OrI,
+    Op::OrFi,
+    Op::OrIf,
+    Op::OrAny,
+];
+
 /// Whether a float condition is a constant zero, which it is tested as with no statement; `None`
 /// for a condition that is no constant float.
 fn float_zero(condition: &Node) -> Option<bool> {
@@ -1160,6 +1352,8 @@ enum Operand {
     Simple(SimpleType),
     /// A function, of any signature.
     Function,
+    /// A value of one word that is no vector, whatever its type, as `&&` and `||` read it.
+    Word,
 }
 
 impl Operand {
@@ -1197,7 +1391,15 @@ impl Operand {
         match (self, &node.typed.ty) {
             (Self::Simple(ty), Some(from)) => as_stored(from, &Type::Simple(ty)),
             (Self::Function, Some(Type::Function(_))) => true,
-            (Self::Function, _) | (Self::Simple(_), None) => false,
+            (Self::Word, Some(ty)) => {
+                matches!(
+                    ty,
+                    Type::Simple(SimpleType::Float | SimpleType::Entity | SimpleType::String)
+                        | Type::Function(_)
+                        | Type::Field(_)
+                ) || matches!(ty.fteqcc_scalar(), Some(CScalar::BFloat))
+            }
+            (Self::Function | Self::Word, _) | (Self::Simple(_), None) => false,
         }
     }
 }
