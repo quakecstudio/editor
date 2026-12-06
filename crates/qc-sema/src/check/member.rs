@@ -967,16 +967,17 @@ impl Checker<'_> {
                     ..member
                 }
             }
-            // FTEF-6.54: a member that is a struct with bits of its own and does not start its
-            // word, of an element at an index no constant, has no place for its bits in the
-            // index of words, and is not followed.
-            Reference::Element(element)
-                if element.index.known().is_none()
-                    && !self.global
-                    && self.env.layout(&member.ty).is_some_and(|l| l.bits != 0)
-                    && offset.is_some_and(|(units, align)| {
-                        units.saturating_mul(align) & WORD_MASK != 0
-                    }) =>
+            // FTEF-6.54: a member of a definition that is a struct with bits of its own and does
+            // not start its word has no place for its bits in a reference of words, and is not
+            // followed.
+            _ if !self.global
+                && matches!(
+                    self.env.shape(&member.ty).map(|s| s.etype),
+                    Some(Etype::Struct | Etype::Union)
+                )
+                && self.env.layout(&member.ty).is_some_and(|l| l.bits != 0)
+                && offset
+                    .is_some_and(|(units, align)| units.saturating_mul(align) & WORD_MASK != 0) =>
             {
                 self.followed = false;
                 member

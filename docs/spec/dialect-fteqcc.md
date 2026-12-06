@@ -890,11 +890,13 @@ inheritance, bitfields and nested members.
   `arr[2] = g` is `STORE_F` to a global past the end of the program's globals. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseArrayPointer`, `QCC_StoreToPointer`; checked against the pinned FTEQCC with
-  `#pragma target fte` (2026-12-06). A member that is such a struct of an element at an index
-  that is no constant, `oarr[i].n` of `{ float x; s_t m; s_t n; }`, is reached at the element's
-  word plus the member's, so one that starts its word, `oarr[i].m`, is stored and read there,
-  and one that does not, `n` at bit 16 of that word, has no place for its bits and is not
-  followed.
+  `#pragma target fte` (2026-12-06). A member of a definition that is such a struct, of
+  `go` or of an element of `oarr` for `{ float x; s_t m; s_t n; }`, is reached at its word: one
+  that starts its word, `go.m` or `oarr[i].m`, is read and stored there, a store writing the whole
+  word as words are stored, so `go.m = g` also writes the bits of `n` after it; one that does not
+  start its word, `n` at bit 16, has no place for its bits in a reference of words and is not
+  followed, nor are its members. The pinned FTEQCC stores `go.m = g` to a global past the end of
+  the program's globals.
 - **FTEF-6.55** A struct that is not whole words is stored through a pointer by
   `QCC_StoreToPointer`. At an index (FTEF-6.53), as its type's alignment is not 32, the index is
   first multiplied by `32/align` by `OP_MUL_I` and added to the pointer by `OP_ADD_I`, which is

@@ -8984,7 +8984,8 @@ fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
 
 // spec FTEF-6.54: an array definition of a struct of narrow members keeps a word for each
 // element: its index counts words, four bytes to the element through its address; a member
-// that is such a struct is reached at its word, and one that does not start it is not followed
+// of a definition that is such a struct is reached at its word, and one that does not start it
+// is not followed
 #[test]
 fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
     let pair = "__int8 a; __int8 b;";
@@ -9010,11 +9011,20 @@ fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
         (t[1].b, t[2].b),
         (immediate_int(&p, 2), immediate_int(&p, 1))
     );
-    for statement in ["oarr[i].n = g;", "g = oarr[i].n;"] {
+    // A member of the struct that starts its word keeps its own members' bits.
+    let p = narrow_struct("fte", pair, "k = oarr[i].m.b;");
+    assert!(names_in(&p, "t").contains(&"LOADP_U8"));
+    for statement in [
+        "oarr[i].n = g;",
+        "g = oarr[i].n;",
+        "g = oarr[1].n;",
+        "go.n = g;",
+        "go.n.b = 1;",
+    ] {
         let source = format!(
             "#pragma target fte\ntypedef struct {{ {pair} }} s_t;\n\
              typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
-             s_t g; o_t oarr[3]; int i;\nvoid() t = {{ {statement} }};\n"
+             s_t g; o_t go; o_t oarr[3]; int i;\nvoid() t = {{ {statement} }};\n"
         );
         assert!(
             matches!(
