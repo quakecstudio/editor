@@ -66,8 +66,13 @@ impl FrameRate {
         }
     }
 
+    /// A rate's mark; -0, which every use reads as 0 (`qcc_framerate>0`), is the mark of 0.
     fn of_rate(rate: f32) -> Self {
-        Self(rate.to_bits())
+        if rate.to_bits() == (-0.0_f32).to_bits() {
+            Self::ENGINE
+        } else {
+            Self(rate.to_bits())
+        }
     }
 
     /// The rate, frames a second.
@@ -129,6 +134,8 @@ mod tests {
         assert_eq!(FrameRate::of_pragma(b" 12.5fps").rate(), 12.5);
         assert_eq!(FrameRate::of_pragma(b"0x10").rate(), 16.0);
         assert_eq!(FrameRate::of_pragma(b"-5"), FrameRate::ENGINE);
+        assert_eq!(FrameRate::of_pragma(b"-0"), FrameRate::ENGINE);
+        assert_eq!(FrameRate::of_option(b"-0"), FrameRate::ENGINE);
         assert_eq!(FrameRate::of_pragma(b"junk").rate(), 0.0);
         assert!(FrameRate::of_pragma(b"nan").rate().is_nan());
         assert_eq!(FrameRate::of_option(b"-5").rate(), -5.0);
