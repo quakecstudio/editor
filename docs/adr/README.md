@@ -44,6 +44,7 @@ index below lists every ADR, in order, with the title and status its file states
 | [0029](0029-license-review.md) | Release under the license review's findings, and port id's map tools as GPL | Accepted |
 | [0030](0030-fteqw-iqm-porting-upstream.md) | Make FTEQW's model converter a porting upstream for model import | Accepted |
 | [0031](0031-bots-and-local-players.md) | Play coop and deathmatch with local players and bots the preview host drives | Accepted |
+| [0032](0032-compiler-crate-boundaries.md) | Generate code in qc-codegen from a typed tree qc-sema gives it | Accepted |
 <!-- /adr:index -->
 
 A `type:decision` issue reserves the ADR number its deliverable names in `plan/backlog/`;

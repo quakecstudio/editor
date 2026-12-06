@@ -169,8 +169,10 @@ generated programs of seed 1 before and after each one.
 
 ## Decided
 
-- **Where `Ir` lives** (Justin, 2026-11-03): in L3, as `qc_sema::ir`, with its lowering in
-  `qc-sema`, because the semantic model's warnings depend on the emitted code. The code
-  generator keeps the passes, allocation, layout and writing.
+- **Where `Ir` lives** (Justin, 2026-12-06, ADR-0032, replacing the 2026-11-03 entry that kept
+  it in L3): in `qc-codegen`, with its lowering, the passes, allocation, layout and writing.
+  `qc-sema` gives a typed tree of each body and generates no code; the diagnostics only code
+  generation raises come from the compile, so the semantic model needs no model of emitted code.
+  Until L-108 to L-110 are done the layer is still `qc_sema::ir`, as "Where it stands" describes.
 - **Step 1's scope**: it includes the opcode choice, since the types already agree and
   reading only them would remove almost nothing.
