@@ -106,6 +106,7 @@ impl Function<'_> {
             body: Body::default(),
             live: None,
             copies: Vec::new(),
+            switches: Vec::new(),
             loops: Vec::new(),
             ret_local: RetLocal::Unused,
         };
@@ -153,8 +154,10 @@ struct Fteqcc<'t, 'f> {
     live: Option<u32>,
     /// Each copy of a call's value out of `RETURN`, in order.
     copies: Vec<Name>,
-    /// The loops the statement is in, the innermost last.
+    /// The loops the statement is in, the innermost last; a `switch` is one for its `break`s.
     loops: Vec<Loop>,
+    /// The `case`s of each `switch` the statement is in, the innermost last (FTEF-16.16).
+    switches: Vec<Vec<Case>>,
     /// Whether a bare `return` returned the `ret*` local, which the body returns once more
     /// before its `DONE` (FTE-18.10).
     ret_local: RetLocal,
@@ -176,6 +179,16 @@ enum Arm {
     Then,
     /// The `else` statement, or none.
     Otherwise,
+}
+
+/// A `case` label of a `switch`: its value, and its end for a range, none for `default`, and
+/// what each names; the
+/// jump the check chose for it, of a 0 or a range with no `OP_SWITCH_*`; where it stands.
+struct Case {
+    values: Vec<NodeId>,
+    names: Vec<Name>,
+    op: Option<Op>,
+    at: u32,
 }
 
 /// A loop's `break`s and `continue`s, each a `GOTO` whose target is set at its end.
@@ -583,10 +596,25 @@ impl<'t> Fteqcc<'t, '_> {
                     self.local(child)?;
                 }
             }
+            Stmt::Switch => self.switch(node)?,
+            Stmt::Case => {
+                // A case's value is read where its label stands, its strings numbered there.
+                let at = self.next();
+                let names = node
+                    .children
+                    .iter()
+                    .map(|&id| self.value(self.node(id)?))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let cases = self.switches.last_mut().ok_or(Gap::Stmt(stmt))?;
+                cases.push(Case {
+                    values: node.children.clone(),
+                    names,
+                    op: node.typed.opcode,
+                    at,
+                });
+            }
             Stmt::Return
-            | Stmt::Case
             | Stmt::Loop
-            | Stmt::Switch
             | Stmt::Label
             | Stmt::Goto
             | Stmt::Exit
@@ -786,6 +814,11 @@ impl<'t> Fteqcc<'t, '_> {
         self.body
             .effects
             .extend(dropped.into_iter().map(|effect| (kept, effect)));
+        // FTE-3.6: a `case` the dropped statements recorded is forgotten; one at the statement
+        // rewound to is kept (DIFF-14.10).
+        for cases in &mut self.switches {
+            cases.retain(|case| case.at <= first);
+        }
         for ended in &mut self.loops {
             ended.breaks.retain(|&at| at < from);
             ended.continues.retain(|&at| at < from);
@@ -953,6 +986,136 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(())
     }
 
+    /// FTEF-34.5: `switch (e) s`: `e`, a call's value copied out of `RETURN`; the jump the
+    /// check chose to the table after `s`, `OP_SWITCH_*` of `e` or a `GOTO`; `s`, then a `GOTO`
+    /// past the table unless `s` ends by jumping away and nothing lands after it; the table,
+    /// each `case` an `OP_CASE` or `OP_CASERANGE`, or a comparison and its jump, then a `GOTO`
+    /// to `default`. A `break` leaves the switch, a `continue` belongs to the loop around it.
+    /// A case of another type than the switch's, and a comparison of other types than the
+    /// simple ones and functions, are not covered.
+    fn switch(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Switch);
+        let op = node.typed.opcode.ok_or(gap)?;
+        let [scrutinee, body @ ..] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let scrutinee = self.node(*scrutinee)?;
+        let ty = scrutinee.typed.ty.as_ref().ok_or(gap)?;
+        if scrutinee.typed.constant.is_some() {
+            return Err(gap.into());
+        }
+        let mut tested = self.value(scrutinee)?;
+        // FTE-18.13: the jump copies a call's value the cases still read.
+        if self.live.is_some() {
+            let mark = self.copies.len();
+            self.clobber();
+            tested = self.renamed(tested, mark);
+        }
+        let table = self.jump(op, (op != Op::Goto).then_some(tested));
+        let start = self.next();
+        self.loops.push(Loop::default());
+        self.switches.push(Vec::new());
+        for &id in body {
+            self.statement(self.node(id)?)?;
+        }
+        let cases = self.switches.pop().ok_or(Internal::Unlowered)?;
+        let ended = self.loops.pop().ok_or(Internal::Unlowered)?;
+        if !ended.continues.is_empty() {
+            let outer = self.loops.last_mut().ok_or(gap)?;
+            outer.continues.extend(ended.continues);
+        }
+        let here = self.next();
+        let jumps_out = here != start
+            && self
+                .body
+                .statements
+                .last()
+                .is_some_and(|last| matches!(last.op, Op::Return | Op::Done | Op::Goto));
+        // FTE-3.7: a `case` at the statement after the body, or a jump to it, lands there.
+        let landed = cases.iter().any(|case| case.at == here)
+            || self.body.statements.iter().any(|statement| {
+                [statement.a, statement.b, statement.c].contains(&Some(Name::Jump(here)))
+            });
+        let past = (!jumps_out || landed).then(|| self.jump(Op::Goto, None));
+        self.land(table);
+        let mut default = None;
+        for case in cases {
+            let values = case
+                .values
+                .iter()
+                .map(|&id| self.node(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            if values
+                .iter()
+                .any(|value| value.typed.ty.as_ref() != Some(ty))
+            {
+                return Err(gap.into());
+            }
+            let jump = match (values.as_slice(), case.names.as_slice(), op) {
+                ([], _, _) => {
+                    default = Some(case.at);
+                    continue;
+                }
+                // A case of 0 is the test of the value itself.
+                ([value], _, Op::Goto)
+                    if value
+                        .typed
+                        .constant
+                        .is_some_and(|c| matches!(c.words(), [0, ..])) =>
+                {
+                    let op = case.op.ok_or(gap)?;
+                    self.jump_of(scrutinee, tested, op, Taken::WhenFails, LiveCall::Copied)?
+                }
+                ([_], [value], Op::Goto) => {
+                    let eq = match ty {
+                        Type::Simple(SimpleType::Float) => Op::EqF,
+                        Type::Simple(SimpleType::Entity) => Op::EqE,
+                        Type::Simple(SimpleType::Vector) => Op::EqV,
+                        Type::Simple(SimpleType::String) => Op::EqS,
+                        Type::Function(_) | Type::Field(_) => Op::EqFnc,
+                        _ => return Err(gap.into()),
+                    };
+                    let equal = self.made(eq, tested, *value);
+                    self.jump(Op::IfI, Some(equal))
+                }
+                ([_, _], [low, high], Op::Goto) => {
+                    if *ty != Type::Simple(SimpleType::Float) {
+                        return Err(gap.into());
+                    }
+                    let op = case.op.ok_or(gap)?;
+                    let above = self.made(Op::GeF, tested, *low);
+                    let below = self.made(Op::LeF, tested, *high);
+                    let within = self.made(Op::AndF, above, below);
+                    self.jump(op, Some(within))
+                }
+                ([_], [value], _) => self.jump(Op::Case, Some(*value)),
+                ([_, _], [low, high], _) => {
+                    let at = self.body.statements.len();
+                    self.push(BodyStatement {
+                        a: Some(*low),
+                        b: Some(*high),
+                        ..BodyStatement::bare(Op::Caserange)
+                    });
+                    at
+                }
+                _ => return Err(gap.into()),
+            };
+            self.target(jump, case.at);
+        }
+        if let Some(at) = default {
+            let jump = self.jump(Op::Goto, None);
+            self.target(jump, at);
+        }
+        if let Some(past) = past {
+            self.land(past);
+        }
+        let end = self.next();
+        for at in ended.breaks {
+            self.target(at, end);
+        }
+        Ok(())
+    }
+
     /// FTEF-34.16: the jump `op` the check chose of `condition`, for a statement whose jump is
     /// `taken` on that outcome; its index, its target to be set. A call's value still live is
     /// copied before the jump, or for `call` [`LiveCall::Tested`] tested and left live
@@ -1049,10 +1212,11 @@ impl<'t> Fteqcc<'t, '_> {
     /// Sets the target of the jump at `at` to the statement `to`.
     fn target(&mut self, at: usize, to: u32) {
         if let Some(jump) = self.body.statements.get_mut(at) {
-            if jump.op == Op::Goto {
-                jump.a = Some(Name::Jump(to));
-            } else {
-                jump.b = Some(Name::Jump(to));
+            let to = Some(Name::Jump(to));
+            match jump.op {
+                Op::Goto => jump.a = to,
+                Op::Caserange => jump.c = to,
+                _ => jump.b = to,
             }
         }
     }

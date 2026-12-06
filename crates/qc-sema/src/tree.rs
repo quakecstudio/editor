@@ -497,6 +497,15 @@ impl Builder {
         }
     }
 
+    /// Gives the node of `kind` last closed at `span` the opcode `op`, which the checker chose
+    /// after closing it: a `case`'s jump, made once the switch's body is read (FTEF-34.5).
+    pub(crate) fn set_opcode(&mut self, kind: Kind, span: Span, op: Op) {
+        let node = self.tree.nodes.iter_mut().rev();
+        if let Some(node) = node.into_iter().find(|n| n.kind == kind && n.span == span) {
+            node.typed.opcode = Some(op);
+        }
+    }
+
     /// A node with no children: one the checker reads as a token, not an expression.
     pub(crate) fn leaf(&mut self, kind: Kind, span: Span, typed: Typed) {
         let open = self.open();

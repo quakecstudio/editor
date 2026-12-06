@@ -976,6 +976,10 @@ impl Checker<'_> {
         let hcstyle = op.is_some_and(|op| target.valid(op));
         let step = if hcstyle { Step::Branch } else { Step::Goto };
         let switch_op = op.filter(|_| hcstyle).unwrap_or(Op::Goto);
+        // The switch's node records its jump: `OP_SWITCH_*`, or the `GOTO` to the comparisons.
+        if etype.is_some() {
+            self.opcodes.insert((span.start, span.end), switch_op);
+        }
         // FTE-18.13: the jump copies a call's value the cases still read.
         self.clobber_return();
         let patch1 = self.jump(step, switch_op, None, line);
@@ -1160,7 +1164,9 @@ impl Checker<'_> {
     ) -> Result<(), Fatal> {
         let line = self.env.line(span);
         if case.known().is_some_and(|c| c.i() == 0) {
+            let before = self.generated.len();
             self.branch(value, Jump::IfNot, span)?;
+            self.record_case_jump(before, span);
             self.branch_jump(Some(at), line);
             return Ok(());
         }
@@ -1217,9 +1223,26 @@ impl Checker<'_> {
         let above = self.emit(ge, value, min, span)?;
         let below = self.emit(le, value, max, span)?;
         let within = self.emit(and, &above, &below, span)?;
+        let before = self.generated.len();
         self.branch(&within, Jump::If, span)?;
+        self.record_case_jump(before, span);
         self.branch_jump(Some(at), line);
         Ok(())
+    }
+
+    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it, when the
+    /// branch made no statement from `before` on but a vector's `NOT_V` under `ifvector`.
+    fn record_case_jump(&mut self, before: usize, span: Span) {
+        let plain = self.generated.len() == before
+            || (self.generated.len().checked_sub(1) == Some(before)
+                && self
+                    .generated
+                    .last()
+                    .is_some_and(|last| last.op == Op::NotV));
+        if plain && let Some(op) = self.branch_op {
+            self.tree
+                .set_opcode(tree::Kind::Stmt(tree::Stmt::Case), span, op);
+        }
     }
 
     /// FTEF-34.7: `thinktime e : t;`: the time made a float, then an entity and a float or the

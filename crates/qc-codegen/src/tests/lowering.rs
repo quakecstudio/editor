@@ -170,7 +170,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           void() bare = { return; };\nvoid(float a, float b = 3, vector c = '1 2 3') fd = #4;\n\
           .void(float a, float b = 2) td; void() calls = { f(g, '1 2 3'); f(1, '0 0 0'); fd(g); \
           fd(g, 1); e.td(1); };\n\
-          void() other = { switch (g) { case 1: g = 2; } };\n\
+          void() other = { g = g % 2; };\n\
           void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
           f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
           .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
@@ -208,6 +208,38 @@ fn conditions_lower() {
     assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
     assert!(report.gaps.is_empty(), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-34.5: a switch jumps to its table after the body, `OP_SWITCH_*` where the target
+// has it, else a `GOTO` and each case compared; a `GOTO` past the table unless the body ends
+// by jumping away and nothing lands after it.
+// spec FTEF-34.18: `OP_CASE` names its value and `OP_CASERANGE` its bounds.
+// spec FTE-3.7: a case at the end of the body lands there.
+// spec FTEF-16.16: a case at any depth is the innermost switch's.
+// spec FTE-3.6: a case a dropped branch recorded is forgotten.
+#[test]
+fn switches_lower_on_every_target() {
+    for pragma in ["", "#pragma target fte"] {
+        let source = format!(
+            "{pragma}\nfloat g; entity e, world; string s; float(float x) r = #1;\n\
+             void() a = {{ switch (g) {{ case 1: g = 2; break; case 0: g = 3; \
+             case 4 .. 6: default: g = 4; }} }};\n\
+             void() b = {{ switch (r(1)) {{ case 1: g = 2; break; case 4 .. 6: return; }} }};\n\
+             void() c = {{ switch (s) {{ case \"a\": g = 1; break; case \"\": g = 2; \
+             default: return; }} s = \"b\"; }};\n\
+             void() d = {{ while (g) {{ switch (g) {{ case 1: continue; case 2: break; }} \
+             g = 3; }} }};\n\
+             void() f = {{ switch (g) {{ case 1: if (0) {{ case 2: g = 1; }} g = 2; }} }};\n\
+             void() h = {{ switch (g) {{ case 1: if (g) return; }} }};\n\
+             void() i = {{ switch (g) {{ case 1: return; case 2: return; }} }};\n\
+             void() j = {{ switch (e) {{ case world: g = 1; return; default: }} }};\n\
+             void() k = {{ switch (g) {{ case 1: g = 1; }} switch (g) {{ }} }};\n\
+             void() m = {{ switch (r) {{ case r: g = 1; }} }};\n"
+        );
+        let report = fteqcc_report(source.as_bytes());
+        assert_eq!(report.lowered, 10, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
 }
 
 /// The lowering report of `source`, one file under the FTEQCC dialect.
