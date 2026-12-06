@@ -173,6 +173,6 @@ generated programs of seed 1 before and after each one.
   it in L3): in `qc-codegen`, with its lowering, the passes, allocation, layout and writing.
   `qc-sema` gives a typed tree of each body and generates no code; the diagnostics only code
   generation raises come from the compile, so the semantic model needs no model of emitted code.
-  Until L-108 is done the layer is still `qc_sema::ir`, as "Where it stands" describes.
+  Until L-108 to L-110 are done the layer is still `qc_sema::ir`, as "Where it stands" describes.
 - **Step 1's scope**: it includes the opcode choice, since the types already agree and
   reading only them would remove almost nothing.

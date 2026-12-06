@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Decided by:** Justin Plock, 2026-12-06, choosing "Two crates" of three options
-- **Issue:** [#1223](https://github.com/quakecstudio/editor/issues/1223) (L-108)
+- **Issue:** [#1223](https://github.com/quakecstudio/editor/issues/1223) to [#1227](https://github.com/quakecstudio/editor/issues/1227) (L-108 to L-112)
 - **Requirements:** GOAL-2, ARCH-1
 
 ## Question
@@ -54,22 +54,24 @@ model needs no model of emitted code, and the duplication editor#685 removed doe
 
 ## Consequences
 
-- `qc-sema` gains the typed tree, built by the checker where it now emits; the checker's emission
-  (the 265 sites), `ir` and the location fields of `Value` move to `qc-codegen`'s lowering, which
-  walks the tree. This is the largest part of L-108.
+- `qc-sema` gains the typed tree, built by both checkers where they read the syntax (L-108).
+- `qc-codegen` gains the lowering of the tree, held to the checker's own statements on every
+  corpus body until it writes every body (L-109); then the checker's emission (the 265 sites),
+  `ir` and the location fields of `Value` leave `qc-sema` (L-110).
 - `qc-codegen` drops `qc-syntax` and `qc-lexer`; its declaration walk reads the model's
-  declarations in compilation order.
+  declarations in compilation order (L-111).
 - The language server reports the emission diagnostics after a compile, not as you type;
-  `quakec-ide build` reports the same diagnostics as before.
-- `qc-entities` moves to L4 and reads the generated code from `qc-codegen`.
+  `quakec-ide build` reports the same diagnostics as before (L-110).
+- `qc-entities` moves to L4 and reads the generated code from `qc-codegen` (L-110).
 - Every step keeps every program byte for byte: the corpus builds, the generated statement cases
   and the compiler differentials.
 - `docs/design/back-end.md`, `docs/design/semantic-model.md`, both crates' READMEs (each with an
-  Input and an Output section), `layers.toml` and `docs/layers.md` follow. L-108 carries all of it.
+  Input and an Output section), `layers.toml` and `docs/layers.md` follow (L-110). The tests are
+  grouped by spec section, the recorded oracle cases kept as data (L-112).
 
 ## Links
 
-- Issue [#1223](https://github.com/quakecstudio/editor/issues/1223) (L-108).
+- Issues [#1223](https://github.com/quakecstudio/editor/issues/1223) to [#1227](https://github.com/quakecstudio/editor/issues/1227) (L-108 to L-112).
 - Related: ADR-0020 (the intermediate layer and the temporary allocation it makes possible).
 - Sources: `docs/design/back-end.md` ("Decided"); `crates/qc-sema/src/check/` (`TypedBody`,
   `Value`); `crates/qc-codegen/src/compile.rs`; `crates/qc-entities/src/entities.rs`.

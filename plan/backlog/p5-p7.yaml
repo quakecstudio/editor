@@ -4091,9 +4091,9 @@ groups:
     - cargo xtask oracles
     - cargo xtask ci
   - key: L-108
-    title: Give the compiler crates one input and one output each
+    title: Record a typed tree of every function body in qc-sema
     labels:
-    - L4-bridges
+    - L3-semantics
     - area:compiler
     - type:chore
     size: L
@@ -4102,21 +4102,110 @@ groups:
     - ARCH-1
     depends: []
     summary: |
-      From outside, the compiler's crates have no clear boundary. `qc-sema` checks QuakeC and also generates every statement of the program as it checks (`check/`, 21,700 lines: opcodes, temporaries, emulations, the stores through pointers), so its `Value` carries eight optional fields saying where a value lives in the emitted code, `Checker` holds 35 fields with nine mode booleans, and an unsupported construct is reported by setting `followed = false` at 90 places. `qc-codegen` depends on `qc-syntax` and `qc-lexer` and walks each file's declarations itself (`compile.rs`). Justin chose on 2026-12-06 two crates with one input and one output each: `qc-sema` takes the source, the project and the dialect and gives the typed model and the semantic diagnostics, and generates no code; `qc-codegen` takes the typed model and gives the progs, its `.lno` and the diagnostics only code generation raises (E0321, E0345, W0235 to W0238 and the messages naming a temporary `temp_N`), and owns the lowering, the intermediate layer, allocation, layout and writing. The intermediate layer stays (ADR-0020: temporaries are allocated from its lifetimes, not by FTEQCC's frees). The emission diagnostics are shown from the compile the IDE runs on save, as rust-analyzer shows `cargo check`'s, which replaces the 2026-11-03 decision of `docs/design/back-end.md` that kept the layer in L3 for them. `qc-entities`, which reads the generated code, moves to L4. The order: split, then clean each side (where a value lives as one enum in the lowering; the checker's unsupported constructs as a typed result and its state grouped), then the declaration list, then the tests grouped by spec section with the recorded oracle cases as data files. Every step leaves every program byte for byte as before.
+      First of five issues that give the compiler crates one input and one output each (ADR-0032, Justin 2026-12-06): `qc-sema` takes the source, the project and the dialect and gives the typed model and the semantic diagnostics, generating no code; `qc-codegen` takes the model and gives the progs, its `.lno` and the diagnostics only code generation raises. Today `TypedBody` keeps types and opcodes by span and the statements the checker generates as it checks (`check/`, 21,489 lines, 265 emitting sites, and `check/vanilla.rs` for `qcc`); it holds no tree, so nothing but the checker can generate code. This issue adds the tree: each statement and expression of a body, as the checker reads it (the 25 kinds of `ast::Expr` and `ast::Stmt` it matches), with its type, the definition a name resolves to, its conversion, its constant value, the opcode `QCC_PR_ChooseOpcode` picks and the reference it is (`Reference`), built by both checkers where they read the syntax. Nothing generated changes.
     deliverable:
-    - 'docs/adr/: the decision, replacing the "Where Ir lives" entry of docs/design/back-end.md'
-    - 'crates/qc-sema: the typed model and the semantic diagnostics; no statement generation, no intermediate layer'
-    - 'crates/qc-codegen: input only the typed model; the lowering, the intermediate layer (`ir`), allocation, layout, writing and the emission diagnostics; no dependency on `qc-syntax` or `qc-lexer`'
-    - 'crates/qc-entities: in L4, reading the generated code from `qc-codegen`'
-    - 'The language server and `quakec-ide build`: the emission diagnostics from the compile, beside the semantic ones'
-    - 'Tests grouped by spec section in each crate, the lowering tests in `qc-codegen`, the recorded oracle cases of `qc-sema/src/tests/oracle_cases.rs` as data files the tests read'
-    - 'Each crate''s README states its input and its output; docs/design/back-end.md, docs/design/semantic-model.md, layers.toml and docs/layers.md follow'
+    - 'crates/qc-sema/src/tree.rs: the typed tree of a body, public on `TypedBody`'
+    - 'crates/qc-sema/src/check/: both checkers build it as they read each statement and expression'
     acceptance:
-    - 'Every corpus codebase and every generated statement case compiles to the same bytes as before the work, and the compiler differentials pass'
-    - '`qc-sema` names no opcode and has no `ir` module; `qc-codegen`''s Cargo.toml names neither `qc-syntax` nor `qc-lexer`; `cargo xtask layers` passes'
-    - '`quakec-ide build` reports the same diagnostics as before; the language server reports the semantic ones as you type and the emission ones after a compile'
-    - 'The READMEs of `qc-sema` and `qc-codegen` each have an Input and an Output section'
+    - 'Every body of every corpus codebase has a tree in which every expression the checker read has its type and, where the checker chose one, its opcode and reference'
+    - 'Every corpus codebase and generated statement case compiles to the same bytes as before'
+    verify:
+    - cargo nextest run -p qc-sema
+    - cargo xtask codegen-corpus
+    - cargo xtask ci
+  - key: L-109
+    title: Lower the typed tree to the intermediate layer in qc-codegen
+    labels:
+    - L4-bridges
+    - area:compiler
+    - type:chore
+    size: L
+    reqs:
+    - GOAL-2
+    - ARCH-1
+    depends:
+    - L-108
+    summary: |
+      Second of the five issues of ADR-0032. `qc-codegen` gains the lowering: it walks L-108's typed tree and makes the statements of each body, for `qcc` and for FTEQCC, as the checker makes them now. The checker's generated statements are the oracle while the lowering is built: for every body of every corpus codebase and every generated statement case, the lowering's statements equal the checker's, and `qc-codegen` then writes each body from its own lowering. The lowering's representation of where a value lives is one enum, not the eight optional fields of the checker's `Value`.
+    deliverable:
+    - 'crates/qc-codegen/src/lower/: the lowering of the typed tree, both dialects, emulations included'
+    - 'crates/qc-codegen: each body written from its own lowering'
+    acceptance:
+    - 'For every body of every corpus codebase and every generated statement case, the lowering makes the statements the checker makes'
+    - 'Every corpus codebase and generated statement case compiles to the same bytes as before, and the compiler differentials pass'
     verify:
     - cargo xtask compiler-diff --fast
     - cargo xtask codegen-corpus
+    - cargo xtask ci
+  - key: L-110
+    title: Stop qc-sema generating code
+    labels:
+    - L3-semantics
+    - area:compiler
+    - type:chore
+    size: L
+    reqs:
+    - GOAL-2
+    - ARCH-1
+    depends:
+    - L-109
+    summary: |
+      Third of the five issues of ADR-0032. With L-109 writing every body, the checker's code generation goes: its emitting sites, `qc_sema::ir` (moved to `qc-codegen`), `TypedBody::generated` and the location fields of `Value`. The diagnostics only code generation raises (E0321, E0345, W0235 to W0238 and those naming a temporary `temp_N`) are raised by `qc-codegen`; `quakec-ide build` reports them beside the semantic ones, and the language server after a compile. `qc-entities` moves to L4 and reads the generated code from `qc-codegen`. The checker reports a construct it does not follow as a typed result, not `followed = false`, and its state is grouped by what it holds.
+    deliverable:
+    - 'crates/qc-sema: no statement generation, no `ir` module, no opcode in the checker but the one each expression records'
+    - 'crates/qc-codegen: `ir` and the emission diagnostics'
+    - 'crates/qc-entities: in L4; layers.toml and docs/layers.md'
+    - 'The language server and apps/cli: the emission diagnostics from the compile'
+    - 'docs/design/back-end.md and docs/design/semantic-model.md describe the two crates; each crate''s README has an Input and an Output section'
+    acceptance:
+    - '`qc-sema` has no `ir` module and generates no statement; `cargo xtask layers` passes'
+    - '`quakec-ide build` reports the same diagnostics as before; the language server reports the emission ones after a compile'
+    - 'Every corpus codebase and generated statement case compiles to the same bytes as before'
+    verify:
+    - cargo xtask codegen-corpus
+    - cargo xtask lsp-corpus
+    - cargo xtask ci
+  - key: L-111
+    title: Give qc-codegen the declarations in compilation order instead of the syntax
+    labels:
+    - L4-bridges
+    - area:compiler
+    - type:chore
+    size: M
+    reqs:
+    - GOAL-2
+    - ARCH-1
+    depends:
+    - L-108
+    summary: |
+      Fourth of the five issues of ADR-0032. `qc-codegen` walks each file's declarations itself in the order `qcc`'s parser meets them (`compile.rs`, `compile/arrays.rs`, `compile/reacc.rs`), which is why it depends on `qc-syntax` and `qc-lexer`. `qc-sema` gives the module's declarations in compilation order as part of its model, and `qc-codegen` reads them instead, so its only input is the model.
+    deliverable:
+    - 'crates/qc-sema: the module''s declarations in compilation order, with what the code generator reads of each'
+    - 'crates/qc-codegen: no dependency on `qc-syntax` or `qc-lexer`'
+    acceptance:
+    - '`qc-codegen`''s Cargo.toml names neither `qc-syntax` nor `qc-lexer`'
+    - 'Every corpus codebase and generated statement case compiles to the same bytes as before'
+    verify:
+    - cargo xtask codegen-corpus
+    - cargo xtask ci
+  - key: L-112
+    title: Group the compiler's tests by spec section and keep recorded cases as data
+    labels:
+    - L3-semantics
+    - area:compiler
+    - type:test
+    size: M
+    reqs:
+    - GOAL-2
+    depends:
+    - L-110
+    summary: |
+      Last of the five issues of ADR-0032. `qc-sema/src/tests/oracle_cases.rs` is 54,597 lines, nearly all recorded FTEQCC results written as Rust literals; `references.rs` is 11,075 lines and `qc-codegen/src/tests/fteqcc.rs` 10,498. The tests of each crate are grouped by the spec section they cite, the lowering's in `qc-codegen`, and the recorded cases become data files the tests read; every case and citation stays.
+    deliverable:
+    - 'crates/qc-sema/src/tests/ and crates/qc-codegen/src/tests/: modules by spec section'
+    - 'The recorded oracle cases as data files beside the tests that read them'
+    acceptance:
+    - 'Every test and every recorded case of before still runs, and the spec-citation ratchet passes'
+    verify:
+    - cargo nextest run -p qc-sema -p qc-codegen -p qs-tests
     - cargo xtask ci
