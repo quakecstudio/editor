@@ -5109,7 +5109,9 @@ after it. The preprocessor cannot know the second: the block is the parser's.
     definition is made at the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef`
     (`def->s_line = pr_source_line`): the token after its name and the brackets and parameters
     read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes; a `dotranslate_N` at its
-    string.
+    string; a parameter at its function's body, which `QCC_PR_ParseFunctionBody` reads when it
+    makes the parameters, so of `void(float a,\nfloat b)\nf2\n=\n\n{\n};` the pinned FTEQCC
+    writes `a` and `b` at line 6.
   - `dumpopcodes`, `.op.inc`: `enum qcop_e` of every opcode below `OP_NUMREALOPS` by its name,
     one the target does not allow commented out, then `OP_NUMREALOPS`.
   `dumpfilenames` prints "File lists:" and, for each block from 0 that holds a path not

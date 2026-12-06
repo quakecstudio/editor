@@ -17,7 +17,7 @@ use qc_diag::Span;
 use qc_lexer::LineIndex;
 use qc_preproc::{CompilerFlags, FteFlag, qcc_lex_comment};
 use qc_progs::{Op, OpcodeTarget, ProgsFile};
-use qc_sema::{Db, DefId, FileId, Location, ModuleIndex, ModuleInput, ModuleMacro, c_g};
+use qc_sema::{Db, DefId, DefKind, FileId, Location, ModuleIndex, ModuleInput, ModuleMacro, c_g};
 use qc_types::Etype;
 
 use crate::program::{Def, Program};
@@ -555,8 +555,16 @@ impl<'a> Places<'a> {
         }
         let id = def.id?;
         let definition = self.index.def(id)?;
-        (definition.name == def.name)
-            .then(|| self.index.made_place(id).unwrap_or(definition.location))
+        if definition.name != def.name {
+            return None;
+        }
+        // A parameter is made where `QCC_PR_ParseFunctionBody` reads its function's body.
+        if definition.kind == DefKind::Param
+            && let Some(body) = definition.owner.and_then(|f| self.index.body_start(f))
+        {
+            return Some(body);
+        }
+        Some(self.index.made_place(id).unwrap_or(definition.location))
     }
 
     /// The global named `name`.

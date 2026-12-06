@@ -257,6 +257,24 @@ fn tags_as_the_oracle_writes_them() {
     );
 }
 
+// spec FTEF-21.41: a definition is tagged at the token after its name and what is read with it,
+// or after its `=`; a parameter at its function's body
+#[test]
+fn tags_lines_of_declarations_over_several_lines() {
+    let source = "float arr[\n2];\nvoid(float a,\nfloat b)\nf2\n=\n\n{\n};\nfloat g2 =\n3;\n\
+                  float f3(float x = 1,\nfloat y) = { return x; };\nenum { E1 };\nfloat g5;\n";
+    let tags = dump(&build(source, &["-Fdumptags"]), DumpFile::Tags).unwrap();
+    // Read from the pinned FTEQCC's `.tags` of the same source.
+    assert_eq!(
+        tags,
+        "arr\tt.qc\t2;\"\tv\nf2\tt.qc\t8;\"\tf\nf2\tt.qc\t8;\"\tp\n\
+         a\tt.qc\t8;\"\tv\tfunction:f2\n\nb\tt.qc\t8;\"\tv\tfunction:f2\n\n\
+         g2\tt.qc\t11;\"\tv\nf3\tt.qc\t13;\"\tf\nf3\tt.qc\t13;\"\tp\n\
+         x\tt.qc\t13;\"\tv\tfunction:f3\n\ny\tt.qc\t13;\"\tv\tfunction:f3\n\n\
+         E1\tt.qc\t14;\"\tv\ng5\tt.qc\t15;\"\tv\n"
+    );
+}
+
 /// The macro lines of `SECOND`'s tags under the options `args`.
 fn macro_tags(args: &[&str]) -> Vec<String> {
     let mut line = vec!["-Fdumptags"];
