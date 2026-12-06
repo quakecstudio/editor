@@ -2035,10 +2035,11 @@ impl Checker<'_> {
         if element.index.known().is_some() || self.global {
             return Ok(());
         }
-        // FTEF-31.20, FTEF-31.39: a target with `OP_GLOBALADDRESS` stores through the array's
-        // address, not by `ArraySet*`, as [`Checker::store_reference`] writes.
+        // FTEF-31.20, FTEF-31.39, FTEF-31.45: a target with `OP_GLOBALADDRESS` stores through
+        // the array's address, and one with `OP_GSTOREP_F` through its global's number, not by
+        // `ArraySet*`, as [`Checker::store_reference`] writes.
         let opcodes = self.env.target_at(span.start);
-        if opcodes.valid(Op::Globaladdress) {
+        if opcodes.valid(Op::Globaladdress) || opcodes.valid(Op::GstorepF) {
             return Ok(());
         }
         if element.vector {

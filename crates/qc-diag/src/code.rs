@@ -382,6 +382,10 @@ pub enum Code {
     /// "virtual keyword on member that is not a function" and the other words only a member
     /// function takes (QCD-4.80).
     E0379,
+    /// "QCC_StoreToPointer doesn't know how to store to that type" (QCD-4.84).
+    E0380,
+    /// "Unable to load type TYPE with GLOAD... oops." (QCD-4.85).
+    E0381,
     /// "unterminated comment" (QCD-6.1).
     E0501,
     /// "token too long" (QCD-6.2).
@@ -651,7 +655,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 285] = [
+    pub const ALL: [Self; 287] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -818,6 +822,8 @@ impl Code {
         Self::E0377,
         Self::E0378,
         Self::E0379,
+        Self::E0380,
+        Self::E0381,
         Self::E0401,
         Self::E0402,
         Self::E0404,
@@ -1203,6 +1209,8 @@ impl Code {
             Self::E0377 => "E0377",
             Self::E0378 => "E0378",
             Self::E0379 => "E0379",
+            Self::E0380 => "E0380",
+            Self::E0381 => "E0381",
             Self::E0511 => "E0511",
             Self::E0512 => "E0512",
             Self::E0513 => "E0513",
@@ -1521,6 +1529,8 @@ impl Code {
             | Self::E0377
             | Self::E0378
             | Self::E0379
+            | Self::E0380
+            | Self::E0381
             | Self::E0408 => true,
         }
     }

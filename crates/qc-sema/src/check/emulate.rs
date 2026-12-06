@@ -328,7 +328,7 @@ impl Checker<'_> {
         if !row.makes_value() {
             return result;
         }
-        let words = match row.types[2].etype() {
+        let words = match row.result_etype() {
             Etype::Vector => 3,
             Etype::Int64 | Etype::Uint64 | Etype::Double => 2,
             _ => 1,
@@ -1113,14 +1113,34 @@ impl Checker<'_> {
             // `QCC_Generate_OP_IFNOT` jumps past the negative form, which a
             // `QCC_Generate_OP_GOTO` ends (FTEF-27.15).
             let zero = Value::constant(Constant::float(0.0));
-            self.emit(Op::LtI, lhs, &zero, span)?;
+            let negative_test = self.emit(Op::LtI, lhs, &zero, span)?;
+            let test = self.next_made();
             self.generate(Op::IfnotI, span);
             let flipped = self.emit(Op::BitnotI, lhs, &Value::unknown(), span)?;
             let shifted = self.emit(divide, &flipped, &factor, span)?;
             // The positive form shifts into the temporary the negative form made.
             let negative = self.emit(Op::BitnotI, &shifted, &Value::unknown(), span)?;
+            let goto = self.next_made();
             self.generate(Op::Goto, span);
             self.simple_statement(divide, span)?;
+            let positive = self.next_made();
+            self.generated.push(ir::BodyStatement {
+                a: self.name_of(lhs),
+                b: self.name_of(&factor),
+                c: self.name_of(&negative),
+                ..ir::BodyStatement::bare(divide)
+            });
+            let end = self.next_made();
+            let at = |index: u32| usize::try_from(index).ok();
+            if let Some(statement) = at(test).and_then(|index| self.generated.get_mut(index)) {
+                statement.a = negative_test.name();
+                statement.b = Some(ir::Name::Jump(positive));
+            }
+            if let Some(statement) = at(goto).and_then(|index| self.generated.get_mut(index)) {
+                statement.a = Some(ir::Name::Jump(end));
+            }
+            // Both forms write the temporary, so no store folds into either (FTEF-27.28).
+            self.last_temp = None;
             return Ok(Value {
                 ty: result.ty,
                 ..negative

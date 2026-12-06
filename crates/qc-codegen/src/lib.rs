@@ -446,7 +446,7 @@ fn compile_lowered(
     // FTEF-21.36: every address a global holds, now that every definition has its offset.
     compiler
         .program
-        .resolve_pointer_relocs()
+        .resolve_relocs()
         .map_err(CompileError::unlocated)?;
     // FTE-21.8: then the module's shared temporaries, as `QCC_FinaliseTemps` follows
     // `QCC_UnmarshalLocals`.

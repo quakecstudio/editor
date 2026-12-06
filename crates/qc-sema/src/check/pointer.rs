@@ -634,7 +634,7 @@ impl Checker<'_> {
     /// The store `op` through a pointer, its operands `[a, b]` and the index `index`, in the
     /// body; one whose value, pointer or index it cannot name is not followed. The value
     /// stored, `value`, is read.
-    fn store_statement(
+    pub(super) fn store_statement(
         &mut self,
         op: Op,
         [a, b]: [Option<ir::Name>; 2],

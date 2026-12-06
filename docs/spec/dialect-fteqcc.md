@@ -3450,6 +3450,14 @@ fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Rerelease subset:
   `OP_RANDV0` `randomv`'s. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`,
   `QCC_PR_ParseFunctionCall`; checked against the pinned FTEQCC's `.sym` and `.tags` of the
   same programs (2026-12-05).
+- **FTEF-17.23** An array of functions declared `var` with no initialiser, `var void() g[4];`,
+  is a variable and no error: FTEQCC's check of bodies (`qccmain.c`) takes only `if
+  (d->type->type == ev_function && d->constant && d->symbolheader == d)`, and `var` leaves
+  `constant` false, so "function %s has no body" (FTEF-17.11, FTE-17.7) is never reported for it;
+  without `var`, `void() g[4];` still is. The pinned FTEQCC compiles `var void() fna[4];` on the
+  fte, id and dp targets (2026-12-06). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_PR_FinishCompilation`.
 
 ## FTEF-18 Further statements, terms and frame macros
 
@@ -6053,6 +6061,24 @@ as far as they report.
   `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
   target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
   `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
+- **FTEF-27.28** The emulated signed right shift (FTEF-27.15) writes both forms into one
+  temporary: `OP_LT_I` of the value and `QCC_MakeFloatConst(0)`, `OP_IFNOT_I` of that to the
+  positive form, the negative form `OP_BITNOT_I`, the division and `OP_BITNOT_I` again, the
+  `OP_GOTO` past the positive form, and the positive form, `QCC_PR_SimpleStatement(op, var_a,
+  var_b, var_c, false)->flags|=STF_NOFOLD;` ("can just shift into the same temp the negative
+  form would have produced"), the shift by a constant a division by `QCC_MakeIntConst(1<<n)`
+  and `OP_DIV_U` when the target has it, else `OP_DIV_I`. A store of the shift is `OP_STORE_I`
+  of that temporary, folded into neither form. FTEQCC defect: `STF_NOFOLD` is read only by
+  `QCC_PR_StatementFlags`' own folds (`if (numstatements &&
+  !(statements[numstatements-1].flags&STF_NOFOLD))`), and `QCC_CollapseStore` renames the last
+  statement's `c` to the destination whatever its flags (`if (opt_assignments &&
+  OpAssignsToC(statements[numstatements-1].op) && source.sym == statements[numstatements-1].c.sym
+  ...) statement->c.sym = dest.sym;`), so the pinned FTEQCC's `i = k >> 1` with `#pragma target
+  dp` writes the positive form into `i` and the negative form into a temporary nothing reads:
+  for a negative `k` `i` keeps its value. Inside a larger expression, `(k >> 2) + (i >> 1)`, the
+  statements are FTEQCC's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags` (`OP_RSHIFT_I`), `QCC_CollapseStore`;
+  checked against the pinned FTEQCC (2026-12-06).
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -6742,27 +6768,12 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   OFS_RETURN+1, h`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`.
 - **FTEF-31.28** **Withdrawn** 2026-12-05 (L-107): it said the address of a constant vector's
-  component is not followed, which it now is. Replaced by FTEF-31.41.
-- **FTEF-31.29** A component of an element of an array of vectors at an index that is no
-  constant, named `a[i].y` or indexed `a[i][1]`, is the float at the element's index plus the
-  component's (`tmp = QCC_MakeIntConst(1); goto vectorarrayindex;`), read, stored and addressed
-  as an element at that index is, with no load of the vector; a component at an index that is
-  no constant, `a[i][k]`, adds that index. Run on the pinned FTEQCC with `-Tfte`, `i` a float:
-  `r = varr[i].y` is `CONV_FTOI i`, `BOUNDCHECK temp, 3`, `MUL_I temp, 3`, `ADD_I temp, 1` and
-  `LOADA_F varr, temp, r`; `varr[i].y = r` ends `GLOBALADDRESS varr` and `STOREP_F r, address,
-  temp`; `&varr[i].y` ends `GLOBALADDRESS varr, temp`; `varr[i].x` adds nothing. Of an element
-  at a constant index the component is counted from that element: `varr[1][k] = r` stores at
-  `varr`'s word 3 plus `k`. A vector in parentheses is read first, and the component is the
-  temporary's: `r = (varr[i]).y` is `LOADA_V varr, temp, temp_1` and `STORE_F temp_1+1, r`, and
-  `(varr[i]).y = r` stores to the temporary. Two differences are stated. FTEQCC adds the
-  component by `OP_ADD_I` of both indexes made integers unless both are floats (`if (idx.cast
-  && idx.cast->type == ev_float && tmp.cast->type == ev_float) ... OP_ADD_F ... else ...
-  OP_ADD_I`), and here a float index, which only `#pragma flag disable boundchecks` leaves one,
-  is added to by `OP_ADD_F`: the same value by other statements. And on a target that reads and
-  stores elements by the array's functions FTEQCC divides the index by the element's words
-  (`OP_DIV_F`, `QCC_LoadFromArray`), which is not followed: `varr[i][1]` there is refused.
-  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`.
+  component is not followed, which it now is. Replaced by FTEF-31.41, itself since replaced by
+  FTEF-31.48.
+- **FTEF-31.29** **Withdrawn** 2026-12-06 (#1217): it said the index of a vector's component
+  is added by `OP_ADD_F` when the reference's index is a float, and that an element at a
+  constant index is the base a component's index counts from, where FTEQCC adds by `OP_ADD_I`
+  unless both are floats and keeps the element's words in the index. Replaced by FTEF-31.47.
 - **FTEF-31.33** A class's member array, and an array of fields declared at file level
   (`.float slots[4];`), is an array of fields, whatever its fields hold: a
   global for each word of each element, each holding the offset of that word's field, so
@@ -6899,28 +6910,9 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   FTEF-27.10 through the address; and a compound assignment or a step of it reads, updates and
   stores it so. A narrow member's address is FTEF-6.47's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_GenerateAddressOf`, `QCC_StoreToArray`; checked against the pinned FTEQCC (2026-12-05).
-- **FTEF-31.41** `&g` of a global, an array, an element or a member is `OP_GLOBALADDRESS` of
-  the definition and of the reference's index made an integer, whenever it has one
-  (`QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], operand->base,
-  operand->index.cast?QCC_SupplyConversion(operand->index, ev_integer, true):nullsref, NULL)`).
-  The index is in words from the definition's start, a constant one an integer immediate, a
-  member's word added to an element's. Run on the pinned FTEQCC with `-Tfte`, of `float
-  arr[4]`, `vector varr[3]`, a struct `{ float a; vector v; int n; }` as `gp` and as `sarr[3]`:
-  `&arr[2]` is `GLOBALADDRESS arr, 2`, `&arr[0]` is `GLOBALADDRESS arr, 0`, `&varr[1]` is
-  `GLOBALADDRESS varr, 3`, `&gp.n` is `GLOBALADDRESS gp, 4`, `&sarr[1].n` is `GLOBALADDRESS
-  sarr, 9`, `&arr[i]` is `GLOBALADDRESS arr, temp`, and `&g` of a float has no index.
-  `TCP_Send(&tcp_irc, "x")` is `GLOBALADDRESS tcp_irc, offset_0, temp_0` (the pinned FTEQCC's
-  `-Fwasm` output). The address of a constant vector's component, `&cv[1]` or `&cv.y`, is
-  `GLOBALADDRESS cv, 1`, the vector's definition, while the component's value is still read
-  from its immediate (FTEF-31.9), and a store to it warns "Assignment to constant cv". Two
-  differences from FTEQCC's statements leave the same address. A member at word 0, `&gp.a`,
-  has an index of 0 there and none here. An index that is no constant after a constant part,
-  `&varr[1][k]` or `&gp.v[k]`, is there `ADD_I` of the part and the index and the definition
-  whole, and here the definition at that word and the index. With `flag_pointerrelocs`, which
-  FTE's revision 6614 sets (`flag_pointerrelocs = qcc_targetversion >= QCTARGVER_FTE_PRELOCS`),
-  an address at a constant index is the immediate `QCC_MakeGAddress` makes, with no statement
-  (FTEF-21.36). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC
-  (2026-12-05).
+- **FTEF-31.41** **Withdrawn** 2026-12-06 (#1217): it said `&varr[1][k]` and `&gp.v[k]` are
+  the definition at the constant part's word and the index, where FTEQCC adds the part to the
+  index. Replaced by FTEF-31.48.
 - **FTEF-31.42** The value of an increment or a decrement of an element is the element's, not
   the array's first word. A postfix of an element at a constant index copies the old value to
   a temporary first, as a definition's is (FTEF-29.13): `r = arr[2]++` is `STORE_F arr+2,
@@ -6944,6 +6936,116 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   `OP_LOAD_I64` (two `OP_LOAD_F`), is read into a block and copied (FTEF-6.31). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_StatementFlags`' `opt_assignments`, `QCC_LoadFromArray`; checked against the pinned
   FTEQCC (2026-12-05).
+- **FTEF-31.44** On a target with `OP_GSTOREP_F` and no `OP_GLOBALADDRESS` (DarkPlaces'), an
+  element at an index that is no constant is reached by the number of its global
+  (`QCC_DP_GlobalAddress`): an integer immediate of the array's definition,
+  `QCC_MakeGAddress(type_integer, base.sym, 0, 0)`, then `OP_ADD_I` of it and the element's word
+  in the definition when that is not 0 (`if (base.ofs)`), then `OP_ADD_I` of that and the index,
+  an integer. The immediate is made once for a definition and shared while it is the last one
+  made of the definition's first word and of the same type (`if (relocof->gaddress && !idx &&
+  relocof->gaddress->type->type == type->type)`), a pointer of FTEF-21.36 and this integer each
+  replacing the other there. Our immediate holds the number of the definition's first global
+  once the definition is laid out, the global `OP_GLOAD_*` reads (`case OP_GLOAD_I://c =
+  globals[inta]`) and `OP_GSTOREP_*` stores to ("stores into the globals array"). FTEQCC
+  defect: `QCC_FinaliseDef` adds to an integer immediate the value of the definition's first
+  word, not its offset (`if (def->type->type == ev_function ... || def->type->type ==
+  ev_integer/*dp-style global index*/ ...) def->symboldata->_int +=
+  def->reloc->symboldata->_int;`), so the pinned FTEQCC's every such access reaches the global
+  numbered by that value. Run with `#pragma target dp`, `float pad1, pad2, pad3; float farr[4] =
+  {7, 8, 9, 10}; float garr[4];` and `farr[k] = f; garr[k] = f;`: `farr` is at global 28 and
+  its immediate holds 1088421888, 7.0's bits, and `garr` is at 32 and its immediate holds 0.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_DP_GlobalAddress`, `QCC_MakeGAddress`;
+  `engine/qclib/qccmain.c`, `QCC_FinaliseDef`; checked against the pinned FTEQCC (2026-12-06).
+- **FTEF-31.45** On such a target an element store at an index that is no constant
+  (`QCC_StoreToArray`'s `else if (QCC_OPCodeValid(&pr_opcodes[OP_GSTOREP_F]))`) makes the index
+  an integer, takes the element's global (FTEF-31.44) and stores through it
+  (`QCC_StoreToGPointer`): a float by `OP_GSTOREP_F`, a vector `_V`, an entity `_ENT`, a string
+  `_S`, a function `_FNC`, a field `_FLD`, and an integer, a `uint` or a pointer `_I`, each
+  `QCC_PR_SimpleStatement(&pr_opcodes[op], source, dest, nullsref, false)`, which makes no value;
+  a struct, a union, a double or a 64-bit integer by `OP_GSTOREP_V` for each three words and
+  `OP_GSTOREP_F` for each word left, each piece's global `OP_ADD_I` of the element's and the
+  piece's word, the first's the element's own. No `ArraySet` call is made. A value of any other
+  type, an enum, a boolean, a narrow integer or a bitfield, is the fatal error `E0380`
+  "QCC_StoreToPointer doesn't know how to store to that type" (`default:` of its `switch`). Its
+  null source's zero stores (`if (QCC_SRef_IsNull(source))`) are not reached: the source is cast
+  to the element's type first, and no struct, union or 64-bit value is null. Run with `#pragma
+  target dp`: `farr[k] = f` is `BOUNDCHECK k, 4`, `ADD_I number, k` and `GSTOREP_F f, temp`;
+  `sarr[k] = st` of a two-word struct `MUL_I k, 2`, `ADD_I number, temp`, `GSTOREP_F st.a,
+  temp`, `ADD_I temp, 1` and `GSTOREP_F st.b, temp_1`; `farr[k] += f` reads the element
+  (FTEF-31.46) and takes its global again for the store. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_StoreToArray`, `QCC_StoreToGPointer`; checked against the
+  pinned FTEQCC (2026-12-06).
+- **FTEF-31.46** On a target with `OP_GLOAD_F` and no `OP_LOADA_F`, an element read at an index
+  that is no constant, of an array that is no temporary, is `QCC_LoadFromArray`'s `accel == 3`
+  (`accel = QCC_OPCodeValid(&pr_opcodes[OP_GLOAD_F])&&!base.sym->temp?3:1`): the index made an
+  integer, the element's global (FTEF-31.44), then `OP_GLOAD_S` for a string, `_F` a float,
+  `_V` a vector, `_ENT` an entity, `_FLD` a field, `_FNC` a function and `_I` an integer or a
+  pointer, of the global into the value it makes; a variant, a struct, a union, a double or a
+  64-bit integer into a temporary of its words, `OP_GLOAD_V` for each three and `OP_GLOAD_I` for
+  each word left, the global moved on by `OP_ADD_I` of the words read after each, the last
+  included. The value read is a variable's, as any temporary is, so an operator on it
+  is emulated as on any value: `f = farr[k] % 2` divides, `|`s, multiplies and subtracts
+  (FTEF-27). Any other type, a `uint`, an enum, a boolean or a bitfield, is the fatal error
+  `E0381` "Unable to load type TYPE with GLOAD... oops.". FTEQCC defect: `OP_GLOAD_V`'s row
+  types its result a float (`{7, "<>", "GLOAD_V", PC_NONE, ASSOC_LEFT, &type_float, &type_float,
+  &type_float}`), so its temporary is one word and the vector's other two words overwrite the
+  temporaries after it: `v = varr[k] + varr[i]` with `#pragma target dp` loads the first vector
+  into globals 52 to 54, the second's index into 53 and the second vector into 53 to 55, so
+  `ADD_V 52, 53, v` reads a first vector the second overwrote. Our temporary of `OP_GLOAD_V` is a
+  vector's. Run with `#pragma target dp`: `f = farr[k]` is `BOUNDCHECK k, 4`, `ADD_I number, k`
+  and `GLOAD_F temp, f`; `st = sarr[k]` `MUL_I k, 2`, `ADD_I number, temp`, `GLOAD_I temp,
+  block`, `ADD_I temp, 1`, `GLOAD_I temp_1, block+1`, `ADD_I temp_1, 1` and two `STORE_F` of
+  the block to `st`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_LoadFromArray`,
+  `pr_opcodes`; checked against the pinned FTEQCC (2026-12-06).
+- **FTEF-31.47** A vector's component at an index, named or indexed, joins the index of the
+  reference it is of, on a target that reads and stores an array's words at an index: FTE's with
+  `OP_LOADA_*`, `OP_GLOBALADDRESS` and stores at an offset (FTEF-31.19, FTEF-31.20), or
+  DarkPlaces' with `OP_GLOAD_*` and `OP_GSTOREP_*` (FTEF-31.45, FTEF-31.46). A component of an
+  element of an array of vectors at an index that is no constant, `a[i].y` or `a[i][1]`, is the
+  float at the element's index plus the component's (`tmp = QCC_MakeIntConst(1); goto
+  vectorarrayindex;`), read, stored and addressed as an element at that index is, with no load
+  of the vector; a component at an index that is no constant, `a[i][k]`, adds that index. A
+  vector at a word past its definition's first, an element at a constant index or a struct's
+  member, keeps that word as its reference's index, so at an index that is no constant,
+  `varr[1][k]` or `gp.v[k]`, it is the definition whole at that word plus the index. The two
+  are added by `OP_ADD_F` when both are floats and else by `OP_ADD_I` of both made integers, the
+  reference's first (`/*calc the new index*/`). Run on the pinned FTEQCC with `-Tfte`, `i` a
+  float and `k` an int: `r = varr[i].y` is `CONV_FTOI i`, `BOUNDCHECK temp, 3`, `MUL_I temp,
+  3`, `ADD_I temp, 1` and `LOADA_F varr, temp, r`; `varr[i].y = r` ends `GLOBALADDRESS varr`
+  and `STOREP_F r, address, temp`; `&varr[i].y` ends `GLOBALADDRESS varr, temp`; `varr[i].x`
+  adds nothing; `varr[1][k] = r` is `BOUNDCHECK k, 3`, `ADD_I 3, k`, `GLOBALADDRESS varr` and
+  `STOREP_F r, address, temp`; `r = gp.v[k]` of a struct `{ float a; vector v; int n; }` is
+  `BOUNDCHECK k, 3`, `ADD_I 1, k` and `LOADA_F gp, temp, r`. With `-Tdp` `r = varr[1][k]` is
+  `BOUNDCHECK k, 3`, `ADD_I 3, k`, `ADD_I number, temp` and `GLOAD_F temp, r`. A vector in
+  parentheses is read first, and the component is the temporary's: `r = (varr[i]).y` is
+  `LOADA_V varr, temp, temp_1` and `STORE_F temp_1+1, r`, and `(varr[i]).y = r` stores to the
+  temporary. On a target that reads and stores elements by the array's functions FTEQCC divides
+  the index by the element's words (`OP_DIV_F`, `QCC_LoadFromArray`), which is not followed:
+  `varr[i][1]` there is refused. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseRefArrayPointer`; checked against the pinned FTEQCC (2026-12-06).
+- **FTEF-31.48** `&g` of a global, an array, an element or a member is `OP_GLOBALADDRESS` of
+  the definition and of the reference's index made an integer, whenever it has one
+  (`QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], operand->base,
+  operand->index.cast?QCC_SupplyConversion(operand->index, ev_integer, true):nullsref, NULL)`).
+  The index is in words from the definition's start, a constant one an integer immediate, a
+  member's word added to an element's. Run on the pinned FTEQCC with `-Tfte`, of `float
+  arr[4]`, `vector varr[3]`, a struct `{ float a; vector v; int n; }` as `gp` and as `sarr[3]`:
+  `&arr[2]` is `GLOBALADDRESS arr, 2`, `&arr[0]` is `GLOBALADDRESS arr, 0`, `&varr[1]` is
+  `GLOBALADDRESS varr, 3`, `&gp.n` is `GLOBALADDRESS gp, 4`, `&sarr[1].n` is `GLOBALADDRESS
+  sarr, 9`, `&arr[i]` is `GLOBALADDRESS arr, temp`, and `&g` of a float has no index.
+  `TCP_Send(&tcp_irc, "x")` is `GLOBALADDRESS tcp_irc, offset_0, temp_0` (the pinned FTEQCC's
+  `-Fwasm` output). The address of a constant vector's component, `&cv[1]` or `&cv.y`, is
+  `GLOBALADDRESS cv, 1`, the vector's definition, while the component's value is still read
+  from its immediate (FTEF-31.9), and a store to it warns "Assignment to constant cv". An
+  index that is no constant after a constant part, `&varr[1][k]` or `&gp.v[k]`, is `ADD_I` of
+  the part and the index, then `GLOBALADDRESS` of the definition whole and that (FTEF-31.47):
+  `&varr[1][k]` is `BOUNDCHECK k, 3`, `ADD_I 3, k` and `GLOBALADDRESS varr, temp`. One
+  difference from FTEQCC's statements leaves the same address: a member at word 0, `&gp.a`, has
+  an index of 0 there and none here. With `flag_pointerrelocs`, which
+  FTE's revision 6614 sets (`flag_pointerrelocs = qcc_targetversion >= QCTARGVER_FTE_PRELOCS`),
+  an address at a constant index is the immediate `QCC_MakeGAddress` makes, with no statement
+  (FTEF-21.36). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC
+  (2026-12-06).
 ## FTEF-32 Calls
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`,

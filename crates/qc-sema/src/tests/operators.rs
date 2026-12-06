@@ -86,6 +86,24 @@ fn operands_no_opcode_takes() {
     assert_eq!(diags(&body("a = e + s; a = s * a;")).len(), 4);
 }
 
+// spec FTEF-23.1: the row used after a mismatch is the spelling's first in table order, as
+// glibc's qsort leaves it: EQ_F and NE_F for == and !=, LT_F for <, not macOS's EQ_FLD or NE_D
+#[test]
+fn a_mismatch_uses_the_first_row_in_table_order() {
+    for operator in ["==", "!=", "<"] {
+        assert_eq!(
+            diags(&body(&format!("a = a {operator} s;"))),
+            [
+                one(
+                    Code::E0302,
+                    &format!("type mismatch for {operator} (float and string)")
+                ),
+                one(Code::E0213, "Cannot cast from string to float"),
+            ]
+        );
+    }
+}
+
 // spec FTEF-23.5: a conversion costing 100 or more warns, the left operand's first, and the
 // cast that follows is made or refused as an initialiser's
 // spec QCD-7.74: W0232 "Implicit conversion from A to B"

@@ -61,6 +61,10 @@ impl Checker<'_> {
     /// allows (FTEF-31.2); what a pointer points at is loaded by the `OP_LOADP_*` of its type,
     /// a `void` or `variant` "ptr-to-variants must be cast to a different type before being
     /// read" (FTEF-31.3); a string's character by `OP_LOADP_C` or `OP_LOADP_U8`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch over QCC_RefToDef's reference kinds, kept whole as FTEQCC has it"
+    )]
     pub(super) fn read(&mut self, value: Value, span: Span) -> Checked {
         if value.ty == Type::Unknown {
             return Ok(value);
@@ -70,6 +74,15 @@ impl Checker<'_> {
         if let Some(bitfield) = value.bitfield
             && !matches!(value.reference, Reference::Pointer(_))
         {
+            // FTEF-31.46: DarkPlaces' `QCC_LoadFromArray(ref->base, ref->index, ref->cast, ...)`
+            // reads the bitfield's own type, which no `OP_GLOAD_*` reads.
+            if let Reference::Element(element) = &value.reference
+                && element.index.known().is_none()
+                && !self.global
+                && self.reads_by_global_number(span)
+            {
+                self.global_load(&value, span)?;
+            }
             let word = self.read(
                 Value {
                     ty: word_type(&value.ty),
@@ -531,9 +544,17 @@ impl Checker<'_> {
             } else {
                 self.converted(index, Etype::Integer, span)?
             };
+            // FTEF-31.46: without `OP_LOADA_*`, DarkPlaces' `OP_GLOAD_*` of the global's
+            // number (`accel = QCC_OPCodeValid(&pr_opcodes[OP_GLOAD_F])&&!base.sym->temp?3:1`);
+            // a temporary's element is not followed.
+            if self.reads_by_global_number(span) {
+                if self.global {
+                    return Ok(ArrayRead::Indexed);
+                }
+                return self.load_from_global_number(element, &index, span);
+            }
             // FTEF-31.19: FTE's `OP_LOADA_*` of the array and the integer index, by the element's
-            // type (`QCC_LoadFromArray`, `accel == 2`); a struct's words and DarkPlaces'
-            // `OP_GLOAD_*` are not followed yet.
+            // type (`QCC_LoadFromArray`, `accel == 2`).
             let load = match self.etype_of(&element.ty) {
                 Some(Etype::Float) => Some(Op::LoadaF),
                 Some(Etype::Vector) => Some(Op::LoadaV),
@@ -1521,15 +1542,16 @@ impl Checker<'_> {
         self.emit(Op::AddI, &offset, &at, span)
     }
 
-    /// An index `by` further on than `index`: `OP_ADD_I` when `index` is an integer, `by` made
-    /// one, and else `OP_ADD_F` of both as floats.
+    /// An index `by` further on than `index` (`/*calc the new index*/`): `OP_ADD_F` when both
+    /// are floats, else `OP_ADD_I` of both made integers, `index` first.
     pub(super) fn joined_index(&mut self, index: &Value, by: &Value, span: Span) -> Checked {
-        if self.etype_of(&index.ty) == Some(Etype::Integer) {
-            let by = self.converted(by, Etype::Integer, span)?;
-            return self.emit(Op::AddI, index, &by, span);
+        let float = Some(Etype::Float);
+        if self.etype_of(&index.ty) == float && self.etype_of(&by.ty) == float {
+            return self.emit(Op::AddF, index, by, span);
         }
-        let by = self.converted(by, Etype::Float, span)?;
-        self.emit(Op::AddF, index, &by, span)
+        let index = self.converted(index, Etype::Integer, span)?;
+        let by = self.converted(by, Etype::Integer, span)?;
+        self.emit(Op::AddI, &index, &by, span)
     }
 
     /// FTEF-31.7: an array's or a pointer's index scaled to words by the size of what it
@@ -1701,7 +1723,7 @@ impl Checker<'_> {
     }
 
     /// A vector that is no entity's field at the index `at`, `constant` when it is one: its
-    /// component, a float (FTEF-31.9, FTEF-31.25, FTEF-31.27, FTEF-31.29).
+    /// component, a float (FTEF-31.9, FTEF-31.25, FTEF-31.27, FTEF-31.47).
     fn vector_index(
         &mut self,
         base: Value,
@@ -1714,7 +1736,7 @@ impl Checker<'_> {
             let message = "(vector) array index out of bounds".to_owned();
             return self.fatal(Code::E0333, span, message);
         }
-        // FTEF-31.29: a vector that is an array's element is indexed from the element.
+        // FTEF-31.47: a vector that is an array's element is indexed from the element.
         if let Some(component) = self.element_component(&base, &label, &at, constant, span)? {
             return Ok(component);
         }
@@ -1744,6 +1766,26 @@ impl Checker<'_> {
             return Ok(self.constant_component(&base, vector, word, reference));
         }
         let at = self.bound_checked(at, constant, Some(VECTOR_WORDS), span)?;
+        // FTEF-31.47: a vector at a word of its definition past the first, a struct's member,
+        // indexed at an index that is no constant is the definition whole at that word plus the
+        // index (`idx = QCC_PR_Statement(&pr_opcodes[OP_ADD_I], idx, tmp, NULL)`), where the
+        // target indexes an array's words.
+        if let Sym::Def(def, constant_def, word) = base.sym
+            && word != 0
+            && constant.is_none()
+            && !self.global
+            && self.indexes_words(span)
+        {
+            let word = Value::constant(Constant::int(i32::try_from(word).unwrap_or(i32::MAX)));
+            let index = self.joined_index(&word, &at, span)?;
+            return Ok(Value {
+                reference: Reference::element(label, index, false),
+                name: base.name,
+                sym: Sym::Def(def, constant_def, 0),
+                readonly: base.readonly,
+                ..Value::of(Type::Simple(SimpleType::Float))
+            });
+        }
         Ok(Value {
             reference: Reference::element(label, at, true),
             ..Value {
@@ -1755,15 +1797,24 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether the target at `span` reads and stores an array's words at an index, by
-    /// `OP_LOADA_*` and through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20). Any other reads
-    /// and stores whole elements by the array's functions, which a component's index is not for.
+    /// Whether the target at `span` reads and stores an array's words at an index: by
+    /// `OP_LOADA_*` and through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20), or by
+    /// DarkPlaces' `OP_GLOAD_*` and `OP_GSTOREP_*` of the global's number (FTEF-31.45,
+    /// FTEF-31.46). Any other reads and stores whole elements by the array's functions, which a
+    /// component's index is not for.
     pub(super) fn indexes_words(&self, span: Span) -> bool {
         let target = self.env.target_at(span.start);
-        target.valid(Op::LoadaF) && target.valid(Op::Globaladdress) && target.stores_at_offset()
+        let addressed = target.valid(Op::LoadaF)
+            && target.valid(Op::Globaladdress)
+            && target.stores_at_offset();
+        let numbered = !target.valid(Op::LoadaF)
+            && !target.valid(Op::Globaladdress)
+            && target.valid(Op::GloadF)
+            && target.valid(Op::GstorepF);
+        addressed || numbered
     }
 
-    /// FTEF-31.29: the component at `at` of the vector `base` that is an array's element at an
+    /// FTEF-31.47: the component at `at` of the vector `base` that is an array's element at an
     /// index that is no constant: the float at that index plus this one. `None` for any other
     /// vector.
     fn element_component(
@@ -1800,7 +1851,7 @@ impl Checker<'_> {
         }))
     }
 
-    /// FTEF-31.41: the address of a definition, an array, an element or a member, by
+    /// FTEF-31.48: the address of a definition, an array, an element or a member, by
     /// `OP_GLOBALADDRESS`, which a target without it refuses.
     fn definition_address(&mut self, value: &Value, span: Span) -> Checked {
         let pointer_to = |ty: &Type| Value::of(Type::Pointer(ty.clone().into()));
@@ -1829,7 +1880,7 @@ impl Checker<'_> {
             );
             self.env.report(Code::W0250, span, message);
         }
-        // FTEF-31.41: the index is the reference's own, in words from the definition's
+        // FTEF-31.48: the index is the reference's own, in words from the definition's
         // start. A constant one is the definition named whole and the words; one that is no
         // constant is of the definition at the words known. A definition named alone, a
         // parameter and a temporary are named as they are.
@@ -1854,7 +1905,7 @@ impl Checker<'_> {
         };
         let word = match value.sym {
             Sym::Def(_, _, word) => Some(word),
-            Sym::Temp | Sym::Immediate(_) | Sym::Address(..) => None,
+            Sym::Temp | Sym::Immediate(_) | Sym::Address(..) | Sym::GlobalNumber(_) => None,
         };
         // FTEF-21.36: under `pointerrelocs` an address at global scope, and in a function one
         // at a constant index, is the immediate `QCC_MakeGAddress` makes, relocated as the
@@ -2040,7 +2091,16 @@ impl Checker<'_> {
                     vector,
                 } = element.as_ref();
                 let target = self.env.target_at(span.start);
-                if target.valid(Op::Globaladdress) || target.valid(Op::GstorepF) {
+                // FTEF-31.45: with no `OP_GLOBALADDRESS`, DarkPlaces' store through the
+                // global's number.
+                if !target.valid(Op::Globaladdress) && target.valid(Op::GstorepF) {
+                    let index = self.converted(index, Etype::Integer, span)?;
+                    if self.global {
+                        return Ok(());
+                    }
+                    return self.store_to_global_number(lhs, &index, stored, span);
+                }
+                if target.valid(Op::Globaladdress) {
                     // FTEF-31.20: on FTE's target, whose stores take an offset, the array's
                     // address, then the index made an integer, then the store of the value
                     // through the address at the index; on one whose stores take none, the
@@ -2361,7 +2421,7 @@ pub(super) fn narrow_bits(ty: &Type) -> Option<u32> {
 }
 
 /// How `QCC_LoadFromArray` read an element at an index that is no constant (FTEF-31.2).
-enum ArrayRead {
+pub(super) enum ArrayRead {
     /// As an index into the array's own words, or not followed: the element is the array's.
     Indexed,
     /// By the array's getter, whose value is in the return global (FTEF-19.78).

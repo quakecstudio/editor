@@ -691,10 +691,26 @@ impl OperandShape {
 }
 
 impl Opcode {
+    /// The basic type of the value a statement of it makes, its row's `type_c`, except
+    /// `OP_GLOAD_V`'s: the row says `float`, but the opcode writes a vector's three words, so
+    /// its temporary is a vector's (FTEF-31.46).
+    pub(crate) fn result_etype(&self) -> Etype {
+        if self.op == Op::GloadV {
+            Etype::Vector
+        } else {
+            self.types[2].etype()
+        }
+    }
+
     /// Whether a statement of it writes a value to a temporary of its own, operand c
-    /// (FTEF-27.16): not a store, whose `associative` is right, nor an opcode of no result.
+    /// (FTEF-27.16): not a store, whose `associative` is right, nor an opcode of no result,
+    /// nor DarkPlaces' `OP_GSTOREP_*`, whose row gives c a type but which store a, written
+    /// `QCC_PR_SimpleStatement(&pr_opcodes[OP_GSTOREP_F], source, dest, nullsref, false)`
+    /// (FTEF-31.45).
     pub(crate) fn makes_value(&self) -> bool {
-        self.assoc != Assoc::Right && self.types[2].etype() != Etype::Void
+        self.assoc != Assoc::Right
+            && self.types[2].etype() != Etype::Void
+            && !(Op::GstorepI..=Op::GstorepV).contains(&self.op)
     }
 
     /// `OpAssignsToB`: whether a statement of it writes operand b, a store's or a bit store's.

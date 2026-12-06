@@ -552,7 +552,7 @@ impl Checker<'_> {
     /// by `reference` (`v.y` or `v[1]`): a constant, named as the vector immediate's word while it
     /// still is that constant, so that it is read from the vector's own word as FTEQCC reads it
     /// (`REF_ARRAY` of the vector at the index); a vector that is a definition keeps it, which
-    /// its address names (FTEF-31.41). The vector is placed before its word is read.
+    /// its address names (FTEF-31.48). The vector is placed before its word is read.
     pub(super) fn constant_component(
         &mut self,
         base: &Value,
@@ -662,7 +662,7 @@ impl Checker<'_> {
             {
                 self.indexed_component(base, def, load, word, component, selector)?
             }
-            // FTEF-31.29: `a[i].y` of an array of vectors at an index no constant is the float
+            // FTEF-31.47: `a[i].y` of an array of vectors at an index no constant is the float
             // at the index plus the component's word, as a struct's member is.
             (_, Some(word))
                 if !self.global
@@ -1051,9 +1051,9 @@ impl Checker<'_> {
         })
     }
 
-    /// `a[i].f` of an array at an index no constant: the element at the index plus the
-    /// member's `word`, by `OP_ADD_I` of an integer index and `OP_ADD_F` of a float one; at
-    /// word 0 the index itself.
+    /// FTEF-6.19: `a[i].f` of an array at an index no constant: the element at the index plus
+    /// the member's `word`, by `OP_ADD_I` of the index made an integer when the target has it,
+    /// else `OP_ADD_F` of it made a float; at word 0 the index itself.
     fn element_member(
         &mut self,
         base: &Value,
@@ -1070,17 +1070,21 @@ impl Checker<'_> {
                 ..member
             });
         }
-        let (add, by) = match self.etype_of(&element.index.ty) {
-            Some(Etype::Integer) => (
+        let (add, made, by) = if self.env.target_at(span.start).valid(Op::AddI) {
+            (
                 Op::AddI,
+                Etype::Integer,
                 Constant::int(i32::try_from(word).unwrap_or_default()),
-            ),
-            _ => (
+            )
+        } else {
+            (
                 Op::AddF,
+                Etype::Float,
                 Constant::float(f32::from(u16::try_from(word).unwrap_or_default())),
-            ),
+            )
         };
-        let index = self.emit(add, &element.index, &Value::constant(by), span)?;
+        let at = self.converted(&element.index, made, span)?;
+        let index = self.emit(add, &at, &Value::constant(by), span)?;
         Ok(Value {
             sym: base.sym,
             name: base.name.clone(),

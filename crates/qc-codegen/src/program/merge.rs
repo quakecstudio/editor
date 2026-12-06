@@ -20,7 +20,7 @@ use super::{Def, Program, ValueType};
 use crate::Internal;
 
 /// The name FTEQCC registers `ev_integer` with.
-const INTEGER: &str = "__int32";
+pub(super) const INTEGER: &str = "__int32";
 /// The name FTEQCC registers `ev_variant` with.
 const VARIANT: &str = "__variant";
 
