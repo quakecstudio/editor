@@ -11,7 +11,7 @@
 //! construct (L-109).
 
 use qc_preproc::FteFlag;
-use qc_progs::Op;
+use qc_progs::{Op, TargetFormat};
 use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
@@ -180,6 +180,43 @@ enum LiveCall {
     Copied,
     /// It tests `RETURN` itself, as `for` does.
     Tested,
+}
+
+/// A target's `OP_RAND*` or `OP_RANDV*` (FTEF-27.26).
+#[derive(Clone, Copy, Debug)]
+struct Random {
+    op: Op,
+    /// The arguments it reads.
+    args: usize,
+    /// Their type and its value's.
+    of: SimpleType,
+    /// Its value's size.
+    words: u32,
+}
+
+impl Random {
+    /// The random opcode `op` is, if any.
+    const fn of(op: Op) -> Option<Self> {
+        let (args, of) = match op {
+            Op::Rand0 => (0, SimpleType::Float),
+            Op::Rand1 => (1, SimpleType::Float),
+            Op::Rand2 => (2, SimpleType::Float),
+            Op::Randv0 => (0, SimpleType::Vector),
+            Op::Randv1 => (1, SimpleType::Vector),
+            Op::Randv2 => (2, SimpleType::Vector),
+            _ => return None,
+        };
+        let words = match of {
+            SimpleType::Vector => VECTOR_WORDS,
+            _ => 1,
+        };
+        Some(Self {
+            op,
+            args,
+            of,
+            words,
+        })
+    }
 }
 
 /// Which outcome of its condition a conditional jump is taken on.
@@ -984,7 +1021,13 @@ impl<'t> Fteqcc<'t, '_> {
         let rhs_value = self.value(rhs)?;
         let lhs_value = self.renamed(lhs_value, mark);
         let lhs = (lhs_value, lhs.typed.constant);
-        self.operate(node, op, lhs, (rhs_value, rhs.typed.constant), gap)
+        self.operate(
+            node.typed.constant,
+            op,
+            lhs,
+            (rhs_value, rhs.typed.constant),
+            gap,
+        )
     }
 
     /// FTE-19.10, FTEF-27.6: the opcode `&&` or `||` is, `op` the check chose of its operands:
@@ -1119,7 +1162,7 @@ impl<'t> Fteqcc<'t, '_> {
         let at = self.next();
         self.body.effects.push((at, Effect::Make(made)));
         self.operate(
-            node,
+            node.typed.constant,
             op,
             (made, Some(zero)),
             (value, operand.typed.constant),
@@ -1129,11 +1172,11 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// `op` of the operands read, each with its constant: FTEF-26.2, an operand a constant
     /// leaves unchanged is the value, with no statement; two constants fold to an immediate the
-    /// body makes where it is; otherwise the opcode into a temporary. The warnings folding gives
-    /// are the check's.
+    /// body makes where it is, `checked` where the check gave the operation's value; otherwise
+    /// the opcode into a temporary. The warnings folding gives are the check's.
     fn operate(
         &mut self,
-        node: &Node,
+        checked: Option<Constant>,
         op: Op,
         (lhs, lhs_constant): (Name, Option<Constant>),
         (rhs, rhs_constant): (Name, Option<Constant>),
@@ -1142,9 +1185,9 @@ impl<'t> Fteqcc<'t, '_> {
         match fold(op, lhs_constant, rhs_constant, &mut Vec::new()) {
             Some(Folded::Left) => Ok(lhs),
             Some(Folded::Right) => Ok(rhs),
-            Some(Folded::Constant(_)) => {
+            Some(Folded::Constant(folded)) => {
                 // The check's value, which `#pragma flag enable assumeint` folds as integers.
-                let immediate = node.typed.constant.and_then(Constant::immediate);
+                let immediate = checked.unwrap_or(folded).immediate();
                 let immediate = Name::Immediate(immediate.ok_or(gap)?);
                 let at = self.next();
                 self.body.effects.push((at, Effect::Make(immediate)));
@@ -1184,15 +1227,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary.
     fn member(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Member);
-        let load = match &node.typed.ty {
-            Some(Type::Simple(SimpleType::Float)) => Op::LoadF,
-            Some(Type::Simple(SimpleType::Vector)) => Op::LoadV,
-            Some(Type::Simple(SimpleType::String)) => Op::LoadS,
-            Some(Type::Simple(SimpleType::Entity)) => Op::LoadEnt,
-            Some(Type::Field(_)) => Op::LoadFld,
-            Some(Type::Function(_)) => Op::LoadFnc,
-            _ => return Err(gap.into()),
-        };
+        let load = own_load(node.typed.ty.as_ref()).ok_or(gap)?;
         let (base, def) = self.field_of(node)?;
         let entity = self.value(base)?;
         Ok(self.made(load, entity, Name::Def(def, 0)))
@@ -1231,6 +1266,10 @@ impl<'t> Fteqcc<'t, '_> {
     /// out parameter, a variadic function and a target that passes arguments as the call's
     /// operands (FTEF-32.19) are not covered yet;
     /// `gap` is what stops at them. A call's value still live is copied before the call.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "FTEF-32.27: a call's statements in the order FTEQCC emits them, read whole"
+    )]
     fn call(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let [callee, args @ ..] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
@@ -1255,17 +1294,18 @@ impl<'t> Fteqcc<'t, '_> {
             .iter()
             .all(|label| label.passing == Passing::In);
         let op = node.typed.opcode.ok_or(gap)?;
-        // FTEF-27.26: `random()` on a target with `OP_RAND0` is that opcode, into a temporary.
-        if op == Op::Rand0 && args.is_empty() {
-            let made = Name::Made(self.next());
-            self.push(BodyStatement {
-                c: Some(made),
-                ..BodyStatement::bare(op)
-            });
-            return Ok(made);
+        if let Some(random) = Random::of(op) {
+            return self.random(node, random, args, gap);
+        }
+        // A call of no arguments with some is `random`'s on a target with no `OP_RAND0`.
+        if op == Op::Call0 && !args.is_empty() {
+            return self.random_call(callee, args, gap);
         }
         // A float past the parameters a type passes as a double is converted (FTEF-21.37).
-        let passed = Op::CALLS.iter().position(|&call| call == op).ok_or(gap)?;
+        let (passed, passing) = op.call().ok_or(gap)?;
+        // FTEF-32.19: on a target with `OP_CALL1H` the first two arguments are the call's own
+        // operands, read where they are.
+        let operands = passing.operands();
         if !plain
             || function.varargs != VarargFloats::Floats
             || (!function.variadic && args.len() > function.params.len())
@@ -1273,39 +1313,31 @@ impl<'t> Fteqcc<'t, '_> {
         {
             return Err(gap.into());
         }
-        // FTE-18.7: each parameter after the arguments the call passes takes its default: the
-        // one the function's definition reads when it is called by name, else its type's.
-        let named = callee.kind == Kind::Expr(Expr::Name);
-        let mut defaults = Vec::new();
-        for at in args.len()..passed {
-            let label = function.labels.0.get(at).ok_or(gap)?;
-            let default = match (named, label.default_value) {
-                (true, _) => Name::Default(u8::try_from(at).map_err(|_| Internal::TooLarge)?),
-                (false, Some(value)) => Name::Immediate(value),
-                (false, None) => return Err(gap.into()),
-            };
-            let store = match function.params.get(at) {
-                Some(Type::Simple(SimpleType::Vector)) => Op::StoreV,
-                Some(
-                    Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
-                    | Type::Field(_)
-                    | Type::Function(_),
-                ) => Op::StoreF,
-                _ => return Err(gap.into()),
-            };
-            let slot = u8::try_from(at).map_err(|_| Internal::TooLarge)?;
-            defaults.push((default, slot, store));
-        }
+        let after = defaults(callee, function, args.len()..passed).ok_or(gap)?;
         // A function read from a field is loaded before the arguments.
-        let callee = if callee.kind == Kind::Expr(Expr::Member) {
+        let called = if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
         } else {
             self.place(callee).map_err(|_| gap)?
         };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
+        let mut registers = [None; 2];
         for (slot, &arg) in args.iter().enumerate() {
             let arg = self.node(arg)?;
+            // FTE-18.7: an argument left empty is its parameter's default, read where it is.
+            if arg.kind == Kind::Expr(Expr::Empty) {
+                let [(default, at, store)] =
+                    defaults(callee, function, slot..slot.saturating_add(1)).ok_or(gap)?[..]
+                else {
+                    return Err(gap.into());
+                };
+                match (slot < operands).then(|| registers.get_mut(slot)).flatten() {
+                    Some(operand) => *operand = Some((default, self.copies.len())),
+                    None => stores.push((default, self.copies.len(), at, store)),
+                }
+                continue;
+            }
             // An argument of another type is converted first (FTEF-29.21); one past the
             // parameters of a variadic function is passed as it is.
             let param = match function.params.get(slot) {
@@ -1318,37 +1350,45 @@ impl<'t> Fteqcc<'t, '_> {
                 None if Operand::Word.admits(arg) => &Type::Simple(SimpleType::Float),
                 None => arg.typed.ty.as_ref().ok_or(gap)?,
             };
-            let store = match param {
-                Type::Simple(SimpleType::Vector) => Op::StoreV,
-                Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
-                | Type::Field(_)
-                | Type::Function(_) => Op::StoreF,
-                _ => return Err(gap.into()),
-            };
+            let store = slot_store(param).ok_or(gap)?;
+            let register = (slot < operands).then_some(slot);
             let slot = u8::try_from(slot).map_err(|_| Internal::TooLarge)?;
-            // FTE-18.11: a field read as an argument, in parentheses or not, is loaded to its
-            // slot, by its size, once every argument is read.
+            // FTE-18.11: a field read as an argument, in parentheses or not, is loaded once
+            // every argument is read: to its slot by its size, or as the field's own load to
+            // a value an operand names.
             let arg = self.unparenthesised(arg)?;
             if arg.kind == Kind::Expr(Expr::Member) {
                 let (entity, field) = self.field_of(arg)?;
                 let entity = self.value(entity)?;
-                let load = if store == Op::StoreV {
-                    Op::LoadV
-                } else {
-                    Op::LoadF
+                let load = match register {
+                    Some(_) => own_load(arg.typed.ty.as_ref()).ok_or(gap)?,
+                    None if store == Op::StoreV => Op::LoadV,
+                    None => Op::LoadF,
                 };
-                loads.push((entity, self.copies.len(), field, slot, load));
+                loads.push((entity, self.copies.len(), field, (slot, register), load));
                 continue;
             }
             let value = self.value(arg)?;
-            stores.push((value, self.copies.len(), slot, store));
+            match register.and_then(|register| registers.get_mut(register)) {
+                Some(operand) => *operand = Some((value, self.copies.len())),
+                None => stores.push((value, self.copies.len(), slot, store)),
+            }
         }
-        for (entity, mark, field, slot, load) in loads.iter().copied() {
+        let mut operand = [None; 2];
+        for (entity, mark, field, (slot, register), load) in loads.iter().copied() {
             let entity = self.renamed(entity, mark);
+            let to = match register.and_then(|register| operand.get_mut(register)) {
+                Some(operand) => {
+                    let made = Name::Made(self.next());
+                    *operand = Some(made);
+                    made
+                }
+                None => Name::Parameter(slot),
+            };
             self.push(BodyStatement {
                 a: Some(entity),
                 b: Some(Name::Def(field, 0)),
-                c: Some(Name::Parameter(slot)),
+                c: Some(to),
                 ..BodyStatement::bare(load)
             });
         }
@@ -1369,20 +1409,112 @@ impl<'t> Fteqcc<'t, '_> {
             }
             first = false;
         }
-        for (default, slot, store) in defaults {
-            self.push(BodyStatement {
-                a: Some(default),
-                b: Some(Name::Parameter(slot)),
-                ..BodyStatement::bare(store)
-            });
+        for (default, slot, store) in after {
+            match operand
+                .get_mut(usize::from(slot))
+                .filter(|_| usize::from(slot) < operands)
+            {
+                Some(operand) => *operand = Some(default),
+                None => self.push(BodyStatement {
+                    a: Some(default),
+                    b: Some(Name::Parameter(slot)),
+                    ..BodyStatement::bare(store)
+                }),
+            }
+        }
+        // An operand read where it is names a call's value it reads, which is not copied.
+        for (operand, register) in operand.iter_mut().zip(registers) {
+            if let Some((value, mark)) = register {
+                *operand = Some(self.renamed(value, mark));
+            }
+        }
+        if operand.contains(&Some(Name::Return)) {
+            self.live = None;
         }
         self.clobber();
+        let [b, c] = operand;
         self.push(BodyStatement {
-            a: Some(callee),
+            a: Some(called),
+            b,
+            c,
             ..BodyStatement::bare(op)
         });
         self.live = returned;
         Ok(Name::Return)
+    }
+
+    /// FTEF-27.26: `random` or `randomv` on a target with its opcode, `op` of its arguments,
+    /// each of its own type, into a temporary; on a Hexen II format into `RETURN`, which is
+    /// copied out first, as a call's value is ("hexen2 requires the output be def_ret").
+    fn random(&mut self, node: &Node, random: Random, args: &[NodeId], gap: Gap) -> Lowered<Name> {
+        if args.len() != random.args {
+            return Err(gap.into());
+        }
+        let mut read = [None; 2];
+        for (slot, &arg) in read.iter_mut().zip(args) {
+            let arg = self.node(arg)?;
+            if arg.typed.ty != Some(Type::Simple(random.of)) {
+                return Err(gap.into());
+            }
+            *slot = Some(self.value(arg)?);
+        }
+        let format = self.tree.context().target_at(node.span.start).format();
+        let hexen2 = matches!(format, TargetFormat::Hexen2 | TargetFormat::Uhexen2);
+        if hexen2 {
+            self.clobber();
+        }
+        // The operands are named as they were read, before the clobber copied a call's value.
+        let [a, b] = read;
+        let made = if hexen2 {
+            // `out = nullsref;`: the result operand is written as none.
+            Name::Count(0)
+        } else {
+            Name::Made(self.next())
+        };
+        self.push(BodyStatement {
+            a,
+            b,
+            c: Some(made),
+            ..BodyStatement::bare(random.op)
+        });
+        if !hexen2 {
+            return Ok(made);
+        }
+        self.live = Some(random.words);
+        Ok(Name::Return)
+    }
+
+    /// FTEF-27.26: `random(scale)` and `random(low, high)` on a target with no `OP_RAND0`: the
+    /// arguments, the call of the function, and its value scaled by `scale`, or by
+    /// `high - low` with `low` then added.
+    fn random_call(&mut self, callee: &Node, args: &[NodeId], gap: Gap) -> Lowered<Name> {
+        let mut read = Vec::with_capacity(args.len());
+        for &arg in args {
+            let arg = self.node(arg)?;
+            if arg.typed.ty != Some(Type::Simple(SimpleType::Float)) {
+                return Err(gap.into());
+            }
+            read.push((self.value(arg)?, arg.typed.constant));
+        }
+        let callee = self.place(callee).map_err(|_| gap)?;
+        self.clobber();
+        self.push(BodyStatement {
+            a: Some(callee),
+            ..BodyStatement::bare(Op::Call0)
+        });
+        match *read.as_slice() {
+            [(scale, _)] => Ok(self.made(Op::MulF, Name::Return, scale)),
+            [low, high] => {
+                // `high - low` folds only when both are constants.
+                let range = match (high, low) {
+                    ((_, Some(_)), (_, Some(_))) => self.operate(None, Op::SubF, high, low, gap)?,
+                    _ => self.made(Op::SubF, high.0, low.0),
+                };
+                let scaled = self.made(Op::MulF, Name::Return, range);
+                Ok(self.made(Op::AddF, scaled, low.0))
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// A definition a store names: a name of a definition that is no array.
@@ -1535,4 +1667,51 @@ const fn plain_store(op: Op) -> bool {
         op,
         Op::StoreF | Op::StoreV | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc
     )
+}
+
+/// The `OP_LOAD_*` of a field of type `ty`, by its type (FTEF-24.2).
+const fn own_load(ty: Option<&Type>) -> Option<Op> {
+    match ty {
+        Some(Type::Simple(SimpleType::Float)) => Some(Op::LoadF),
+        Some(Type::Simple(SimpleType::Vector)) => Some(Op::LoadV),
+        Some(Type::Simple(SimpleType::String)) => Some(Op::LoadS),
+        Some(Type::Simple(SimpleType::Entity)) => Some(Op::LoadEnt),
+        Some(Type::Field(_)) => Some(Op::LoadFld),
+        Some(Type::Function(_)) => Some(Op::LoadFnc),
+        _ => None,
+    }
+}
+
+/// The store of an argument to a parameter slot of type `param`, by its size (FTEF-32.27).
+const fn slot_store(param: &Type) -> Option<Op> {
+    match param {
+        Type::Simple(SimpleType::Vector) => Some(Op::StoreV),
+        Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
+        | Type::Field(_)
+        | Type::Function(_) => Some(Op::StoreF),
+        _ => None,
+    }
+}
+
+/// FTE-18.7: the default each parameter of `function` in `slots` takes, after the arguments
+/// a call of `callee` passes, with its slot and its store: the one the function's definition
+/// reads when it is called by name, else its type's; `None` where one is not covered.
+fn defaults(
+    callee: &Node,
+    function: &FunctionType,
+    slots: std::ops::Range<usize>,
+) -> Option<Vec<(Name, u8, Op)>> {
+    let named = callee.kind == Kind::Expr(Expr::Name);
+    let mut defaults = Vec::with_capacity(slots.len());
+    for at in slots {
+        let slot = u8::try_from(at).ok()?;
+        let label = function.labels.0.get(at)?;
+        let default = match (named, label.default_value) {
+            (true, _) => Name::Default(slot),
+            (false, Some(value)) => Name::Immediate(value),
+            (false, None) => return None,
+        };
+        defaults.push((default, slot, slot_store(function.params.get(at)?)?));
+    }
+    Some(defaults)
 }

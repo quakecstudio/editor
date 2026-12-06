@@ -158,11 +158,7 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
-    let mut db = Db::new();
-    db.set_dialect(qc_syntax::Dialect::Fteqcc);
-    db.set_file(
-        FileId::new(0),
-        PathBuf::from("t.qc"),
+    let report = fteqcc_report(
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
           void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); g++; g--; g += 2; e.fl |= g; };\n\
           float(float x) r = #2;\nfloat() random = #7;\n\
@@ -187,15 +183,54 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           va(\"b\", (e.fl)); for (g = 0; g < 3; g++) e.fl = g; \
           for (float i = r(1), j = 0; !r(i); i += r(2), j++) { if (i) continue; if (j) break; } \
           for (;;) { if (g) break; } };\n"
-            .to_vec(),
     );
+    assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
+    assert_eq!(report.gaps.values().sum::<usize>(), 1);
+    assert!(report.diverged.is_empty());
+}
+
+/// The lowering report of `source`, one file under the FTEQCC dialect.
+fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
+    let mut db = Db::new();
+    db.set_dialect(qc_syntax::Dialect::Fteqcc);
+    db.set_file(FileId::new(0), PathBuf::from("t.qc"), source.to_vec());
     let input = ModuleInput {
         compiled: vec![FileId::new(0)],
         ..ModuleInput::default()
     };
     let analysis = db.analyze_module(&input);
-    let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
-    assert_eq!(report.gaps.values().sum::<usize>(), 1);
-    assert!(report.diverged.is_empty());
+    crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc)
+}
+
+/// Calls of every kind, `random` and `randomv` included, after `pragma`.
+fn calls_under(pragma: &str) -> String {
+    format!(
+        "{pragma}\nfloat g; vector v; entity e; .float fl; .vector vl; .entity en;\n\
+         float(...) random = #7; vector(...) randomv = #8; float(float x) r = #9;\n\
+         void(float a, vector b, float c, float d = 4) f = #10;\n\
+         void(vector a, float b = 2, float c = 3) h = #11;\n\
+         void() t = {{ g = r(1); r(g); g = r(r(1)); f(r(1), '1 2 3', r(2)); f(g, v, 3); \
+         f(e.fl, e.vl, e.fl); f(1, v, g, 5); h(v); h(e.vl); f(e.en.fl, v, 1); h(v, , 5); \
+         g = random(); g = random(3); g = random(-30, -20); g = random(0, g); \
+         g = random(r(1), r(2)); g = r(random()); g = random(r(2)) + random(); }};\n\
+         void() u = {{ v = randomv(); v = randomv(v); v = randomv(v, '1 1 1'); }};\n"
+    )
+}
+
+// spec FTEF-32.19: on a target with `OP_CALL1H` the first two arguments are the call's own
+// operands, read where they are; a field's is its own load to a value.
+// spec FTE-18.7: an argument left empty is its parameter's default.
+// spec FTEF-27.26: `random` is the target's `OP_RAND*`, into `RETURN` on a Hexen II format,
+// else a call of the function scaled by its arguments.
+#[test]
+fn calls_lower_on_every_target() {
+    for (pragma, lowered) in [
+        ("#pragma target hexen2", 2),
+        ("#pragma target fte", 2),
+        ("#pragma target standard", 1),
+    ] {
+        let report = fteqcc_report(calls_under(pragma).as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
 }

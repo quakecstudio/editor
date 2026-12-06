@@ -166,6 +166,8 @@ pub enum Expr {
     Index,
     /// `f(args)`.
     Call,
+    /// An argument left empty, `f(a, , b)`, which takes its parameter's default (FTE-18.7).
+    Empty,
 }
 
 impl Expr {

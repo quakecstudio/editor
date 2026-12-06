@@ -26,6 +26,7 @@ use crate::check::{
 };
 use crate::file_lists::Naming;
 use crate::ir;
+use crate::tree;
 use crate::ty::{FunctionType, Passing, SimpleType, Type, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
 use qc_syntax::c_scalar::CScalar;
@@ -224,6 +225,8 @@ impl Checker<'_> {
                     return self.fatal(Code::E0338, span, message);
                 }
                 let value = self.implicit_argument(&function, &params, at, &slots, span)?;
+                let empty = tree::Kind::Expr(tree::Expr::Empty);
+                self.tree.leaf(empty, span, tree::Typed::default());
                 passed.push(None);
                 values.push(value);
                 continue;
@@ -1079,6 +1082,8 @@ impl Checker<'_> {
                 [scale] => (Op::Randv1, scale.name(), None),
                 [low, high, ..] => (Op::Randv2, low.name(), high.name()),
             };
+            // The target's opcode, which the call's node records.
+            self.opcodes.insert((span.start, span.end), op);
             if matches!(
                 target.format(),
                 qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2
@@ -1195,6 +1200,8 @@ impl Checker<'_> {
                 [scale] => (Op::Rand1, scale.name(), None),
                 [low, high, ..] => (Op::Rand2, low.name(), high.name()),
             };
+            // The target's opcode, which the call's node records.
+            self.opcodes.insert((span.start, span.end), op);
             // "hexen2 requires the output be def_ret": the opcode names no result, and the
             // value is the return global's, as a call's is.
             if matches!(
@@ -1202,10 +1209,6 @@ impl Checker<'_> {
                 qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2
             ) {
                 return Ok(self.random_to_return(op, (a, b), args, float, 1));
-            }
-            // The opcode of `random()`, which the call's node records.
-            if args.is_empty() {
-                self.opcodes.insert((span.start, span.end), op);
             }
             let temp = self.env.temps().take(1);
             let made = self.push_made(op, a, b);
@@ -1224,10 +1227,8 @@ impl Checker<'_> {
                 ..float
             });
         }
-        // `random()` is a call of the function, which the call's node records.
-        if args.is_empty() {
-            self.opcodes.insert((span.start, span.end), Op::Call0);
-        }
+        // `random` is a call of the function, which the call's node records.
+        self.opcodes.insert((span.start, span.end), Op::Call0);
         self.clobber_return();
         self.generated.push(ir::BodyStatement {
             a: callee,

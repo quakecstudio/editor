@@ -256,7 +256,8 @@ impl<'t> Vanilla<'t> {
             | Expr::Vector
             | Expr::Sizeof
             | Expr::Length
-            | Expr::Index => Err(Internal::Unfollowed),
+            | Expr::Index
+            | Expr::Empty => Err(Internal::Unfollowed),
         }
     }
 
