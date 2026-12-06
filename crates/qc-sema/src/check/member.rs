@@ -815,6 +815,19 @@ impl Checker<'_> {
                 let before = self.generated.len();
                 let index = self.member_index(pointer.index.as_ref(), offset, span)?;
                 let (named, index) = self.read_pointer_last(pointer.named, index, before);
+                // FTEF-6.24: a member array of an element through the pointer is indexed through
+                // it from the element's word plus the member's, as `p->a` is from the member's.
+                if let Reference::ArrayHead(Some(array)) = member.reference {
+                    return Ok(Value {
+                        name: base.name.clone(),
+                        reference: Reference::ArrayHead(Some(MemberArray {
+                            start: MemberStart::Index(Box::new(index)),
+                            through: named,
+                            ..array
+                        })),
+                        ..member
+                    });
+                }
                 Value {
                     reference: Reference::pointer(pointer.base.clone(), Some(index), named),
                     ..member

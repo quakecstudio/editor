@@ -1485,12 +1485,23 @@ impl Checker<'_> {
     /// with `OP_ADD_I` and else a float: `OP_ADD_F` of two floats, else `OP_ADD_I` of both made
     /// integers.
     fn member_array_index(&mut self, member: &MemberArray, at: &Value, span: Span) -> Checked {
+        let int_target = self.env.target_at(span.start).valid(Op::AddI);
         let word = match &member.start {
-            // The struct an element at an index that is no constant: that index plus this.
+            // The struct an element at an index that is no constant: that index plus this, both
+            // integers when either is one and the target adds them, else as floats.
+            MemberStart::Index(outer)
+                if int_target
+                    && [&outer.ty, &at.ty]
+                        .into_iter()
+                        .any(|ty| self.etype_of(ty) == Some(Etype::Integer)) =>
+            {
+                let outer = self.converted(outer, Etype::Integer, span)?;
+                let at = self.converted(at, Etype::Integer, span)?;
+                return self.emit(Op::AddI, &outer, &at, span);
+            }
             MemberStart::Index(outer) => return self.joined_index(outer, at, span),
             MemberStart::Word(word) => i32::try_from(*word).unwrap_or(i32::MAX),
         };
-        let int_target = self.env.target_at(span.start).valid(Op::AddI);
         let offset = if int_target {
             Value::constant(Constant::int(word))
         } else {

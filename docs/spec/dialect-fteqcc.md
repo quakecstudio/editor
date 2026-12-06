@@ -770,6 +770,16 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_DummyFieldDef`, `QCC_PR_ExpandUnionToFields`, `QCC_PR_ParseDefs`; checked against the
   pinned FTEQCC (2026-12-05).
+- **FTEF-6.41** A member array of a pointer's element, `sp[i].a[j]`, is read through the pointer
+  from the element's word plus the member's (`QCC_PR_ParseRefArrayPointer`'s `idx`, carried
+  from the element's index through the `.a` to its `[j]`): the element's index times the
+  struct's words, then the member's word added as FTEF-6.19 adds it, then the member index added
+  to it, `OP_ADD_I` of both made integers when either is an integer on a target with `OP_ADD_I`,
+  else `OP_ADD_F`, so `sp[1].a[2]` of a `struct { float a[4]; float b; }` is `OP_LOADP_F` at 7,
+  `sp[1].a[i]` the bounds-checked `i` made an integer and `OP_ADD_I` of 5 and it, and `sp[i].a[2]`
+  `OP_MUL_F` of `i` and 5, `OP_ADD_F` of 2 and the product made an integer. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseRefArrayPointer`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -3697,7 +3707,8 @@ the pinned FTEQCC and compared.
   range" here. The pinned FTEQCC compiles each of `[++ 1 .. 5]`, `[-- (W) 5 .. 1]` and `[++ f ..
   5]` under `-Tid` to these statements, operand for operand but for the temporaries' slots
   (FTE-21.8). FTEQCC reads `self`, the frame field and `cycle_wrapped` without making them
-  (`false`); a body whose `self` or frame field is missing is not followed (FTEF-14.88). Source:
+  (`false`); a body whose `self` or frame field is missing is not followed (FTEF-14.88): the
+  pinned FTEQCC crashes on it (exit 139). Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseState`.
 - **FTEF-18.43** A frame cycle, `[++ first .. last]` or `[-- first .. last]`
@@ -4545,6 +4556,15 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   of one field keep their order. So a union's expansion writes `ua`, `ub`, `ub_x`, `c`, `ub_y`,
   `d`, `ub_z` (FTEF-6.40). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qccmain.c`, `QCC_SortFields`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.90** A state header's next function is read as an expression with a function assumed
+  for a name nothing defines (`pr_assumetermtype = type_function;`), so a name the program
+  defines is that definition: one whose type is not `void()` (`typecmp`) and is no constant 0
+  (`QCC_SRef_IsNull`) is `E0309` "Type mismatch: TYPE, should be void()" (QCD-4.83), not a
+  redeclaration. `float f; void() g = [1, f] {};` is "Type mismatch: float, should be void()",
+  `.float fl;` with `[1, fl]` "Type mismatch: .float, should be void()", and `const float Z = 0;`
+  with `[1, Z]` is `OP_STATE` of the frame and `Z`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`, `QCC_SRef_IsNull`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and

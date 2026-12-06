@@ -9036,3 +9036,44 @@ fn a_later_dimension_written_as_an_expression_is_folded() {
         );
     }
 }
+
+// spec FTEF-6.41: a member array of a pointer's element is read through the pointer from the
+// element's word plus the member's, its index added as an integer when either is one
+#[test]
+fn a_pointer_elements_member_array_is_read_through_the_pointer() {
+    let source = |e: &str| {
+        format!(
+            "#pragma target fte\nstruct S {{ float a[4]; float b; }};\nS *sp;\nfloat x, i;\n\
+             void() main = {{ x = {e}; }};\n"
+        )
+    };
+    // Read from the pinned FTEQCC's progs of the same sources.
+    let p = fte_progs(&source("sp[1].a[2]"));
+    assert_eq!(names_in(&p, "main"), ["LOADP_F"]);
+    let main = body(&p, "main");
+    assert_eq!(main[0].a, global(&p, "sp"));
+    assert_eq!(super::words(&p, main[0].b, 1), [7]);
+    let p = fte_progs(&source("sp[1].a[i]"));
+    assert_eq!(
+        names_in(&p, "main"),
+        ["CONV_FI", "BOUNDCHECK", "ADD_I", "LOADP_F"]
+    );
+    let main = body(&p, "main");
+    assert_eq!(super::words(&p, main[2].a, 1), [5]);
+    assert_eq!((main[2].b, main[3].b), (main[0].c, main[2].c));
+    assert_eq!(
+        names_in(&fte_progs(&source("sp[i].a[2]")), "main"),
+        ["MUL_F", "ADD_F", "CONV_FI", "LOADP_F"]
+    );
+    assert_eq!(
+        names_in(&fte_progs(&source("sp[i].a[i]")), "main"),
+        [
+            "MUL_F",
+            "CONV_FI",
+            "BOUNDCHECK",
+            "CONV_FI",
+            "ADD_I",
+            "LOADP_F"
+        ]
+    );
+}
