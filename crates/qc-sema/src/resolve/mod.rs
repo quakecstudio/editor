@@ -28,18 +28,20 @@
 //! redeclaration rules.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use qc_diag::{Code, Diagnostic, Span};
-use qc_preproc::WarningSettings;
+use qc_preproc::{ForcedCrc, FrameRate, WarningSettings};
 use qc_progs::{OpcodeTarget, TargetFormat};
+use qc_syntax::ast::AstNode as _;
 use qc_syntax::c_scalar::CScalar;
 use qc_syntax::{Dialect, Keywords};
 
-use crate::check::PathList;
 use crate::check::Temps;
 use crate::check::TypedBody;
 use crate::check::constant::Constant;
-use crate::expand::{OriginMap, ProtoPlan};
+use crate::expand::{MergeMark, OriginMap, ProtoPlan};
+use crate::file_lists::FileLists;
 use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
@@ -52,8 +54,12 @@ use profile::Profile;
 mod aggregate;
 mod body;
 mod check_env;
+mod crc;
 mod global;
 mod init;
+mod merge;
+
+pub use merge::{MergedDef, MergedPart, MergedPlace, MergedProgs, MergedType};
 mod profile;
 mod report;
 mod scope;
@@ -138,6 +144,9 @@ pub struct ModuleIndex {
     /// The definitions FTEQCC is asked to save, `def->saved` (FTEF-19.82): each the program
     /// declares with no `nosave`.
     pub(crate) saved: HashSet<DefId>,
+    /// The definitions FTEQCC never strips, `def->nostrip` (FTEF-21.39): each the program
+    /// declares `__used`.
+    pub(crate) kept: HashSet<DefId>,
     /// Each FTEQCC class's type-name definition by its name (FTEF-17.1).
     pub(crate) class_names: HashMap<String, DefId>,
     /// Each FTEQCC class's parent, by the classes' type-name definitions.
@@ -154,6 +163,35 @@ pub struct ModuleIndex {
     /// the class: a member declared twice is there twice, a static or nonvirtual one not at
     /// all (`if (isnonvirt || isstatic) continue;`).
     pub(crate) class_params: HashMap<DefId, Vec<DefId>>,
+    /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
+    pub(crate) merged: Option<Rc<MergedProgs>>,
+    /// Each definition a declaration made of a merged one, and that one's place in
+    /// [`Self::merged_rc`]'s definitions (FTEF-14.95).
+    pub(crate) merge_claims: HashMap<DefId, usize>,
+    /// The fields FTEQCC makes of each `.union { ... };` or `.struct { ... };` with no name, by
+    /// the file and span of its type (FTEF-6.40).
+    pub(crate) field_expansions: HashMap<(FileId, Span), FieldExpansion>,
+    /// `ForcedCRC` once every file is read: the progs definitions CRC the header holds in place
+    /// of the definitions' (FTEF-12.5, FTEF-35.3).
+    pub(crate) forced_crc: ForcedCrc,
+    /// Each global declaration's `;` after which FTEQCC reads the comment of the last
+    /// definition it makes (FTEF-21.41), in the order read.
+    pub(crate) comment_marks: Vec<(DefId, Location)>,
+    /// Each `autocvar(NAME, DEFAULT, "DESCRIPTION")`'s description, by the global it makes,
+    /// the first given (FTEF-21.41).
+    pub(crate) descriptions: HashMap<DefId, Vec<u8>>,
+    /// The lists of sounds, models, textures and files the program names, each path with its
+    /// block, in the order first named (FTEF-17.19, FTEF-21.41).
+    pub(crate) file_lists: FileLists,
+    /// The types the program names, in the order made (FTEF-21.41): each a type name's
+    /// definition.
+    pub(crate) type_names: Vec<DefId>,
+    /// Where the last body of each function starts (FTEF-21.41).
+    pub(crate) body_starts: HashMap<DefId, Location>,
+    /// The definitions declared `static`, `def->isstatic` (FTEF-21.41).
+    pub(crate) statics: HashSet<DefId>,
+    /// Where each global declared at file level was first made, `def->s_line` (FTEF-21.41).
+    pub(crate) made_places: HashMap<DefId, Location>,
 }
 
 /// A C scalar as a progs holds it (FTEF-19.81).
@@ -181,20 +219,63 @@ pub struct RecordShape {
 pub struct StructShape {
     /// The words a value takes, `type->size`.
     pub words: u32,
+    /// What it is.
+    pub kind: ShapeKind,
     /// The members that start at a word, in order; a bitfield or a narrow integer is left out.
     pub members: Vec<MemberShape>,
 }
 
+/// What a [`StructShape`] lays out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// A struct, its members one after another.
+    Struct,
+    /// A union with no tag, its members all at its start; one with a tag is made `ev_struct`
+    /// and is a struct here (FTEF-24.7).
+    Union,
+    /// The array type `QCC_GenArrayType` makes, a union of one unnamed member (FTEF-5.2).
+    ArrayType,
+}
+
 impl StructShape {
     /// The one member of an array type `QCC_GenArrayType` made, which has no name (FTEF-5.2);
-    /// `None` for any other struct or union, whose unnamed members a shape leaves out.
+    /// `None` for any other struct or union.
     #[must_use]
     pub fn array_member(&self) -> Option<&MemberShape> {
-        match self.members.as_slice() {
-            [member] if member.name.is_empty() => Some(member),
+        match (self.kind, self.members.as_slice()) {
+            (ShapeKind::ArrayType, [member]) => Some(member),
             _ => None,
         }
     }
+
+    /// The members `QCC_GenerateFieldDefs` writes a field of: an `ev_union`'s first alone (`if
+    /// (type->type == ev_union) parms = 1;`), an `ev_struct`'s every one (FTEF-6.39).
+    #[must_use]
+    pub fn field_members(&self) -> &[MemberShape] {
+        match self.kind {
+            ShapeKind::Struct => &self.members,
+            ShapeKind::Union | ShapeKind::ArrayType => self.members.get(..1).unwrap_or_default(),
+        }
+    }
+}
+
+/// The fields `QCC_PR_ExpandUnionToFields` makes of a `.union { ... };` or `.struct { ... };`
+/// with no name (FTEF-6.40).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldExpansion {
+    /// Each field made, in order.
+    pub fields: Vec<ExpandedField>,
+    /// The entity words it takes, its members' furthest extent.
+    pub words: u32,
+}
+
+/// One field of a [`FieldExpansion`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExpandedField {
+    /// The field's definition.
+    pub def: DefId,
+    /// Its first entity word, counted from the expansion's first.
+    pub word: u32,
 }
 
 /// One member of a [`StructShape`].
@@ -220,15 +301,34 @@ impl MemberShape {
 }
 
 /// The value a global's initialiser folds to (FTEF-34.9, FTEF-26): the words it holds in the
-/// progs' global area, one for a float or an integer and three for a vector.
+/// progs' global area, one for a float or an integer and three for a vector; for an address
+/// under `pointerrelocs`, the byte offset into the definition it is relocated by (FTEF-21.36).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialValue {
     words: Vec<u32>,
+    address: Option<DefId>,
 }
 
 impl InitialValue {
     pub(crate) const fn new(words: Vec<u32>) -> Self {
-        Self { words }
+        Self {
+            words,
+            address: None,
+        }
+    }
+
+    /// FTEF-21.36: the address `bytes` into `def`, which a compiler relocates by `def`'s offset.
+    pub(crate) fn address(def: DefId, bytes: u32) -> Self {
+        Self {
+            words: vec![bytes],
+            address: Some(def),
+        }
+    }
+
+    /// The definition the words are an address into, relocated by its offset (FTEF-21.36).
+    #[must_use]
+    pub const fn relocated_by(&self) -> Option<DefId> {
+        self.address
     }
 
     /// The words, in order.
@@ -239,6 +339,51 @@ impl InitialValue {
 }
 
 impl ModuleIndex {
+    /// Each global declaration's `;`, after which FTEQCC reads the comment of the last
+    /// definition it makes, in the order read (FTEF-21.41).
+    #[must_use]
+    pub fn comment_marks(&self) -> &[(DefId, Location)] {
+        &self.comment_marks
+    }
+
+    /// The description an `autocvar` call gave the global `def` (FTEF-21.41).
+    #[must_use]
+    pub fn description(&self, def: DefId) -> Option<&[u8]> {
+        self.descriptions.get(&def).map(Vec::as_slice)
+    }
+
+    /// The types the program names, each a type name's definition, in the order made
+    /// (FTEF-21.41).
+    #[must_use]
+    pub fn type_names(&self) -> &[DefId] {
+        &self.type_names
+    }
+
+    /// Where the global `def` was first made, the token `QCC_PR_GetDef` was called at
+    /// (FTEF-21.41); `None` for a definition no declaration at file level made.
+    #[must_use]
+    pub fn made_place(&self, def: DefId) -> Option<Location> {
+        self.made_places.get(&def).copied()
+    }
+
+    /// Whether `def` was declared `static`, `def->isstatic` (FTEF-21.41).
+    #[must_use]
+    pub fn is_static(&self, def: DefId) -> bool {
+        self.statics.contains(&def)
+    }
+
+    /// Where the last body of the function `def` starts (FTEF-21.41).
+    #[must_use]
+    pub fn body_start(&self, def: DefId) -> Option<Location> {
+        self.body_starts.get(&def).copied()
+    }
+
+    /// The lists of sounds, models, textures and files the program names (FTEF-17.19).
+    #[must_use]
+    pub const fn file_lists(&self) -> &FileLists {
+        &self.file_lists
+    }
+
     /// The definition a [`DefId`] names.
     #[must_use]
     pub fn def(&self, id: DefId) -> Option<&Definition> {
@@ -415,6 +560,33 @@ impl ModuleIndex {
             .flatten()
     }
 
+    /// The progs a `#merge` brought in, which the code generator starts from (FTEF-14.93).
+    #[must_use]
+    pub fn merged_rc(&self) -> Option<Rc<MergedProgs>> {
+        self.merged.clone()
+    }
+
+    /// The CRC `#forcecrc`, `#pragma forcecrc` or reacc's `CodeSys` forced (FTEF-12.5,
+    /// FTEF-35.3).
+    #[must_use]
+    pub const fn forced_crc(&self) -> ForcedCrc {
+        self.forced_crc
+    }
+
+    /// The merged definition `def` claims, by its place in [`Self::merged_rc`]'s definitions
+    /// (FTEF-14.95); `None` for a definition the program made.
+    #[must_use]
+    pub fn merge_claim(&self, def: DefId) -> Option<usize> {
+        self.merge_claims.get(&def).copied()
+    }
+
+    /// The fields FTEQCC makes of the `.union { ... };` or `.struct { ... };` whose type is at
+    /// `span` of `file` (FTEF-6.40).
+    #[must_use]
+    pub fn field_expansion(&self, file: FileId, span: Span) -> Option<&FieldExpansion> {
+        self.field_expansions.get(&(file, span))
+    }
+
     /// Whether FTEQCC holds `def` constant, `def->constant` (FTEF-19.3).
     #[must_use]
     pub fn is_constant(&self, def: DefId) -> bool {
@@ -426,6 +598,13 @@ impl ModuleIndex {
     #[must_use]
     pub fn is_saved(&self, def: DefId) -> bool {
         self.saved.contains(&def)
+    }
+
+    /// Whether FTEQCC never strips `def`'s record, `def->nostrip`: it is declared `__used`
+    /// (`else if (forceused) gd_flags |= GDF_USED;`, FTEF-21.39).
+    #[must_use]
+    pub fn is_kept(&self, def: DefId) -> bool {
+        self.kept.contains(&def)
     }
 }
 
@@ -459,19 +638,26 @@ pub fn resolve_module(files: &[FileDecls], options: ResolveOptions) -> ModuleInd
     Sources::default().resolve_mapped(files, options)
 }
 
-/// [`resolve_module`] of files each read at the output targets `targets` gives it, by its
-/// place in `files`, and the offsets they hold from (FTEF-25), as [`crate::Db::expanded_targets`]
-/// gives them: a build checks each file at the target its analysis read it at.
+/// [`resolve_module`] of files each read at the output targets and frame rates `builds` gives
+/// it, by its place in `files`, and the offsets they hold from (FTEF-25, FTEF-14.88), as
+/// [`crate::Db::expanded_targets`] and [`crate::Db::expanded_frame_rates`] give them: a build
+/// checks each file at the target its analysis read it at.
 #[must_use]
 pub fn resolve_module_at_targets(
     files: &[FileDecls],
-    targets: &[&[(usize, OpcodeTarget)]],
+    builds: &[FileBuild<'_>],
     options: ResolveOptions,
 ) -> ModuleIndex {
     let sources: Vec<FileSource<'_>> = (0..files.len())
-        .map(|index| FileSource {
-            targets: targets.get(index).copied().unwrap_or_default(),
-            ..FileSource::default()
+        .map(|index| {
+            let build = builds.get(index).copied().unwrap_or_default();
+            FileSource {
+                targets: build.targets,
+                frame_rates: build.frame_rates,
+                merges: build.merges,
+                forced_crcs: build.forced_crcs,
+                ..FileSource::default()
+            }
         })
         .collect();
     let sources = Sources {
@@ -479,6 +665,20 @@ pub fn resolve_module_at_targets(
         ..Sources::default()
     };
     sources.resolve_mapped(files, options)
+}
+
+/// What one compiled file's analysis read it at, for [`resolve_module_at_targets`]: its output
+/// targets (FTEF-25) and frame rates (FTEF-14.88), each with the offset it holds from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FileBuild<'a> {
+    /// The output targets, as [`crate::Db::expanded_targets`] gives them.
+    pub targets: &'a [(usize, OpcodeTarget)],
+    /// The frame rates, as [`crate::Db::expanded_frame_rates`] gives them.
+    pub frame_rates: &'a [(usize, FrameRate)],
+    /// The `#merge`s, as [`crate::Db::expanded_merges`] gives them (FTEF-14.93).
+    pub merges: &'a [(usize, MergeMark)],
+    /// The `#forcecrc`s, as [`crate::Db::expanded_forced_crcs`] gives them (FTEF-12.5).
+    pub forced_crcs: &'a [(usize, ForcedCrc)],
 }
 
 /// What [`resolve_mapped`] knows of where the files' declarations came from.
@@ -552,11 +752,18 @@ pub(crate) struct FileSource<'a> {
     pub(crate) origins: Option<&'a OriginMap>,
     /// Under FTEQCC, the warning settings and the offsets they hold from (FTEF-19.22).
     pub(crate) warnings: &'a [(usize, WarningSettings)],
-    /// The keywords its parser read each token with, from each offset (FTEF-20.1).
+    /// The keywords its parser read each token with, from each offset (FTEF-20.17).
     pub(crate) keywords: &'a [(usize, Keywords)],
     /// Under FTEQCC, the output target and the opcodes it has, and the offsets they hold from
     /// (FTEF-25).
     pub(crate) targets: &'a [(usize, OpcodeTarget)],
+    /// Under FTEQCC, `qcc_framerate` and the offsets it holds from (FTEF-14.88).
+    pub(crate) frame_rates: &'a [(usize, FrameRate)],
+    /// Under FTEQCC, the `#merge`s and the offsets they stand before (FTEF-14.93).
+    pub(crate) merges: &'a [(usize, MergeMark)],
+    /// Under FTEQCC, the `#forcecrc`s and `#pragma forcecrc`s and the offsets they stand before
+    /// (FTEF-12.5).
+    pub(crate) forced_crcs: &'a [(usize, ForcedCrc)],
     /// Under FTEQCC, the file name and line offset FTEQCC's messages give, from each offset
     /// (FTEF-14.43).
     pub(crate) message_places: &'a [(usize, String, i64)],
@@ -657,7 +864,6 @@ impl Sources<'_> {
             strict_enums: HashMap::new(),
             folded_sizes: HashMap::new(),
             aggregate_items: Vec::new(),
-            paths: HashSet::new(),
             enum_types: HashMap::new(),
             enum_values: HashMap::new(),
             enum_redeclared: false,
@@ -674,6 +880,12 @@ impl Sources<'_> {
             bodies: HashSet::new(),
             enum_next: EnumCursor::Start,
             type_names: HashSet::new(),
+            functions_made: false,
+            end_flags: qc_syntax::CompilerFlags::default(),
+            merges_run: HashSet::new(),
+            crcs_run: HashSet::new(),
+            assumed: HashMap::new(),
+            merge_location: None,
         };
         if two {
             // FTE-22.3: the first pass reads only the definitions, so the second, which compiles
@@ -756,11 +968,11 @@ struct ClassInfo {
     shape: Option<Vec<(String, Type, Option<String>)>>,
 }
 
-/// A struct member as `typecmp_strict` compares it on redeclaration (FTEF-6.10): its name,
+/// A struct member as `typecmp_strict` compares it on redeclaration (FTEF-6.37): its name,
 /// type, array suffixes and bitfield width.
 type ComparedMember = (String, Type, Vec<String>, Option<Option<u32>>);
 
-/// What `QCC_PR_FindStructMember` finds for a member access on a struct value (FTEF-6.11).
+/// What `QCC_PR_FindStructMember` finds for a member access on a struct value (FTEF-6.42).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum StructMatch {
     /// The access is made on no struct value the model knows.
@@ -773,10 +985,10 @@ enum StructMatch {
     None(String),
 }
 
-/// A struct or union `QCC_PR_ParseStruct` made (FTEF-6.10).
+/// A struct or union `QCC_PR_ParseStruct` made (FTEF-6.37).
 #[derive(Clone, Debug)]
 struct StructDef {
-    /// The tag as the body wrote it, which `typecmp_strict` compares with `STRCMP` (FTEF-6.10).
+    /// The tag as the body wrote it, which `typecmp_strict` compares with `STRCMP` (FTEF-6.37).
     name: String,
     /// The own members of its body.
     members: Vec<StructMember>,
@@ -837,7 +1049,7 @@ struct Resolver<'a> {
     places: &'a HashMap<FileId, FilePlace>,
     /// Under FTEQCC, the warning settings in force where the resolver reads (FTEF-19.22).
     settings: Option<WarningSettings>,
-    /// The keywords in force where the resolver reads (FTEF-20.1).
+    /// The keywords in force where the resolver reads (FTEF-20.17).
     keywords: Keywords,
     /// The source files named `*extensions.qc` (FTEF-19.7).
     extensions: &'a HashSet<FileId>,
@@ -887,7 +1099,7 @@ struct Resolver<'a> {
     /// Whether the enum being declared names a type already, so `QCC_PR_ParseEnum` reads its
     /// name as the base type and keeps no names under it (FTEF-19.10).
     enum_redeclared: bool,
-    /// The structs and unions defined so far, by name (FTEF-6.10).
+    /// The structs and unions defined so far, by name (FTEF-6.37).
     struct_defs: HashMap<String, StructDef>,
     /// The definitions that stand for a type's name, which are no values (FTEF-19.38).
     type_defs: HashSet<DefId>,
@@ -913,8 +1125,6 @@ struct Resolver<'a> {
     /// The items of the global being declared's aggregate initialiser that are expressions,
     /// each with its type, folded once the global's uses are resolved (FTEF-34.9).
     aggregate_items: Vec<(RawValue, Type)>,
-    /// The paths each list of sounds, models, textures and files holds (FTEF-17.19).
-    paths: HashSet<(PathList, String)>,
     /// The definitions whose last initialiser was `weak` or that are `accumulate`, which the
     /// next may replace (FTEF-15.5): FTEQCC's `def->weak`, which gives the next initialiser
     /// `PIF_STRONGER`, and `def->accumulate`.
@@ -930,6 +1140,22 @@ struct Resolver<'a> {
     /// The names declared as types so far: classes, structs, unions, typedefs, enums and
     /// accessors (FTEF-19.20).
     type_names: HashSet<String>,
+    /// Whether a function has been made, by a body or a builtin, which a `#merge` after it
+    /// refuses (FTEF-14.93).
+    functions_made: bool,
+    /// The flags in force at the end of the last file read, what FTEQCC's work after every file
+    /// reads (FTEF-21.31).
+    end_flags: qc_syntax::CompilerFlags,
+    /// The `#merge`s run, by their compiled file and their place among its `#merge`s, so a
+    /// second pass runs none again.
+    merges_run: HashSet<(FileId, usize)>,
+    /// The `#forcecrc`s and `CodeSys`s set, by file and position among the file's.
+    crcs_run: HashSet<(FileId, crc::CrcSource, usize)>,
+    /// Each merged definition no declaration has claimed yet, by its name: its place in
+    /// [`ModuleIndex::merged_rc`]'s definitions (FTEF-14.95).
+    assumed: HashMap<String, usize>,
+    /// Where the `#merge` the merged definitions came from stands.
+    merge_location: Option<Location>,
 }
 
 /// The `_x`, `_y` and `_z` suffixes of a vector's component names (QC-11.7).
@@ -1104,6 +1330,8 @@ impl<'a> Resolver<'a> {
                     self.type_names.insert(tag.clone());
                 }
                 self.declare_structs_before(file_id, &mut structs, decl.span.end);
+                self.run_merges(file_id, decl.span.start);
+                self.force_crcs(file_id, file, decl.span.start);
                 self.settle(decl.span.start);
                 // FTEF-12.6: `noref` marks a definition found again unused before its
                 // initialiser is read (`if (noref) def->unused = true;`), so no initialiser it had
@@ -1123,6 +1351,14 @@ impl<'a> Resolver<'a> {
                     self.folded_sizes.insert(decl.span.start, size);
                 }
                 let pending = self.declare_top_level(file_id, decl);
+                // FTEF-14.93: a body or a builtin makes a function.
+                if proto.is_none()
+                    && (decl.body().is_some()
+                        || decl.reacc_function
+                        || matches!(decl.literal(), Some(LiteralValue::Builtin { .. })))
+                {
+                    self.functions_made = true;
+                }
                 // FTEF-12.6: `#pragma noref` holds from where it stands to the next one,
                 // across files, as the definition's flags hold it.
                 if decl.is_noref()
@@ -1139,6 +1375,11 @@ impl<'a> Resolver<'a> {
                         self.fold_aggregate_items(file_id, decl, items);
                     }
                 }
+                // FTEF-6.37: the structs a body writes are made as it is read, before its
+                // statements are checked.
+                if let Some(body) = decl.body().and_then(|body| body.syntax.as_ref()) {
+                    self.declare_structs_before(file_id, &mut structs, body.syntax().span().end);
+                }
                 for pending in pending {
                     if last {
                         self.resolve_pending(pending);
@@ -1149,6 +1390,10 @@ impl<'a> Resolver<'a> {
             }
             // The structs a last body writes, and any after the last declaration.
             self.declare_structs_before(file_id, &mut structs, usize::MAX);
+            // A `#merge` after the file's last declaration.
+            self.run_merges(file_id, usize::MAX);
+            self.end_flags = file.end_flags;
+            self.force_crcs(file_id, file, usize::MAX);
         }
         self.autoproto = false;
     }
@@ -1282,6 +1527,9 @@ enum Found {
     Error(Code, String),
     /// Nothing: "Unknown value" (QCD-4.1).
     Unknown,
+    /// An intrinsic no definition names, which `QCC_PR_ParseRefValue` defines as a global
+    /// function of its name (FTEF-17.22).
+    Intrinsic,
 }
 
 /// Where a nested function is declared in the function around it (FTEF-18.40).

@@ -732,6 +732,17 @@ impl Type {
 }
 
 impl SimpleType {
+    /// For a reacc type word, which the type holds no token of (FTEF-35.6), the word: the
+    /// token after the type, the one the parser read it from.
+    #[must_use]
+    pub fn reacc_word(&self) -> Option<SyntaxToken> {
+        self.0.children().find(|n| n.kind() == K::ReaccType)?;
+        let end = self.0.span().end;
+        let root = self.0.ancestors().last()?;
+        root.tokens()
+            .find(|t| t.span().start >= end && !t.kind().is_trivia())
+    }
+
     /// The keyword.
     #[must_use]
     pub(crate) fn keyword(&self) -> Option<SyntaxToken> {
@@ -903,7 +914,7 @@ impl State {
     }
 
     /// The next think function's name, when it is written as a name (QC-13.6). An FTEQCC
-    /// frame cycle (FTEF-18.28) has none, and a next function written as another expression
+    /// frame cycle (FTEF-18.43) has none, and a next function written as another expression
     /// (FTEF-18.3) is among [`State::exprs`].
     #[must_use]
     pub fn next(&self) -> Option<SyntaxToken> {
@@ -914,14 +925,14 @@ impl State {
     }
 
     /// Whether this is an FTEQCC frame cycle, `[++ first .. last]` or `[-- first .. last]`
-    /// (FTEF-18.28).
+    /// (FTEF-18.43).
     #[must_use]
     pub fn is_cycle(&self) -> bool {
         self.0.token_of(K::DotDot).is_some()
     }
 
     /// The expressions of the header: the frame and, unless it is a name, the next function
-    /// (FTEF-18.3); or a cycle's first and last frames (FTEF-18.28).
+    /// (FTEF-18.3); or a cycle's first and last frames (FTEF-18.43).
     pub fn exprs(&self) -> impl Iterator<Item = Expr> {
         children(&self.0)
     }
@@ -1850,13 +1861,28 @@ impl IndexExpr {
     /// The base expression being subscripted (FTE-13.2).
     #[must_use]
     pub fn base(&self) -> Option<Expr> {
-        around(&self.0, K::LBracket).0
+        around(&self.0, self.split()).0
     }
 
-    /// The index expression inside `[ ]`.
+    /// The index expression inside `[ ]`; after `^`, the `[...]` as a vector (FTEF-24.18).
     #[must_use]
     pub fn index(&self) -> Option<Expr> {
-        around(&self.0, K::LBracket).1
+        around(&self.0, self.split()).1
+    }
+
+    /// The `^` of `e^[f]` under `qccx` (FTEF-24.18).
+    #[must_use]
+    pub fn caret(&self) -> Option<SyntaxToken> {
+        self.0.token_of(K::Caret)
+    }
+
+    /// The token between the base and the index.
+    fn split(&self) -> K {
+        if self.caret().is_some() {
+            K::Caret
+        } else {
+            K::LBracket
+        }
     }
 }
 
@@ -1976,5 +2002,126 @@ impl EnumDecl {
     /// The variables `enum E { ... } a, *b;` declares at file level (FTEF-8.5).
     pub fn declarators(&self) -> impl Iterator<Item = Declarator> {
         children(&self.0)
+    }
+}
+
+ast_node!(
+    /// Reacc's `CodeSys N;` (FTEF-35.3).
+    ReaccCodeSys
+);
+ast_node!(
+    /// `name : type [= value];` in reacc's `var` block (FTEF-35.4).
+    ReaccVar
+);
+ast_node!(
+    /// `name : type;` in reacc's `objdata` block (FTEF-35.5).
+    ReaccField
+);
+ast_node!(
+    /// `name;` in reacc's `function` block (FTEF-35.4).
+    ReaccFunctionName
+);
+ast_node!(
+    /// Reacc's `function NAME(params);` and its builtin number (FTEF-35.7).
+    ReaccFunction
+);
+
+impl ReaccCodeSys {
+    /// The token after `CodeSys`, the CRC it gives.
+    #[must_use]
+    pub fn value(&self) -> Option<SyntaxToken> {
+        self.0
+            .child_tokens()
+            .filter(|t| !t.kind().is_trivia())
+            .nth(1)
+    }
+}
+
+/// A line of a reacc `var` or `objdata` block: its name, its type word and its values.
+pub trait ReaccLine: AstNode {
+    /// The name defined.
+    fn name(&self) -> Option<SyntaxToken> {
+        self.syntax().token_of(K::Name)
+    }
+
+    /// The type word after the `:`: `object`, `string`, `real`, `vector` or `pfunc`.
+    fn type_word(&self) -> Option<SyntaxToken> {
+        self.syntax()
+            .child_tokens()
+            .filter(|t| !t.kind().is_trivia())
+            .skip_while(|t| t.kind() != K::Colon)
+            .nth(1)
+    }
+
+    /// The numbers after its `=`, in order.
+    fn values(&self) -> Vec<SyntaxToken> {
+        self.syntax()
+            .child_tokens()
+            .filter(|t| !t.kind().is_trivia())
+            .skip_while(|t| t.kind() != K::Eq)
+            .filter(|t| t.kind() == K::FloatLit)
+            .collect()
+    }
+}
+
+impl ReaccLine for ReaccVar {}
+impl ReaccLine for ReaccField {}
+
+impl ReaccFunctionName {
+    /// The function's name.
+    #[must_use]
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.0.token_of(K::Name)
+    }
+}
+
+/// How a reacc function gives its builtin number (FTEF-35.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReaccNumber {
+    /// `#N` or `:N`: builtin `N`.
+    Builtin,
+    /// `external N;`: builtin `-N`, a record whose first statement is `N`.
+    External,
+}
+
+impl ReaccNumber {
+    /// The number the immediate `text` gives, `None` when it is "Bad builtin immediate": after
+    /// `#` or `:` a whole float or an `i` integer, as any builtin's (FTE-17.6, `binum =
+    /// pr_immediate._int` of a `type_integer`); after `external` only a whole float (`if
+    /// (pr_token_type != tt_immediate || pr_immediate_type != type_float || ...)`).
+    #[must_use]
+    pub fn of(self, text: &str) -> Option<i32> {
+        let integer = text.ends_with(['i', 'I']);
+        match self {
+            Self::External if integer => None,
+            Self::Builtin | Self::External => crate::builtin_binum(text, crate::Dialect::Fteqcc),
+        }
+    }
+}
+
+impl ReaccFunction {
+    /// The function's name, the word after `function`.
+    #[must_use]
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.0.child_tokens().filter(|t| t.kind() == K::Name).nth(1)
+    }
+
+    /// The number after the `;` that ends the parameters, and how it is written; `None` when
+    /// it has none.
+    #[must_use]
+    pub fn number(&self) -> Option<(SyntaxToken, ReaccNumber)> {
+        let mut after = self
+            .0
+            .child_tokens()
+            .filter(|t| !t.kind().is_trivia())
+            .skip_while(|t| t.kind() != K::RParen)
+            .skip_while(|t| t.kind() != K::Semicolon)
+            .skip(1);
+        let how = match after.next()?.kind() {
+            K::Hash | K::Colon => ReaccNumber::Builtin,
+            _ => ReaccNumber::External,
+        };
+        let number = after.next().filter(|t| t.kind() == K::FloatLit)?;
+        Some((number, how))
     }
 }

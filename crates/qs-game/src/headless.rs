@@ -126,6 +126,12 @@ impl Args {
                     None => world.game.screenshot_failed("no GPU device"),
                 }
             }
+            // A renderer replaced by a level change or a swap is freed even with no frame drawn.
+            if let Some(drawer) = offscreen.as_ref()
+                && let Err(error) = drawer.free_dropped()
+            {
+                tracing::warn!(%error, "freeing the GPU memory of what was dropped");
+            }
             next = next.checked_add(frame).unwrap_or(next);
             if let Some(wait) = next.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);

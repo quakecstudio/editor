@@ -135,14 +135,14 @@ fn state_parts_are_expressions() {
     );
 }
 
-// spec FTEF-18.28: `[++ first .. last]` and `[-- first .. last]` cycle frames, `(w)` cycling weaponframe
+// spec FTEF-18.43: `[++ first .. last]` and `[-- first .. last]` cycle frames, `(W)` cycling weaponframe
 // spec QCD-3.12: E0212 "Forwards State Cycle with backwards range" for two constant frames against the direction
 #[test]
 fn frame_cycles_parse() {
     for source in [
         "void() f = [++ 1 .. 5] {};\n",
         "void() f = [-- 5 .. 1] {};\n",
-        "void() f = [++(w) 1..5] {};\n",
+        "void() f = [++(W) 1..5] {};\n",
         "void() f = [--(W) $b .. $a] {};\n",
         "float A, B;\nvoid() f = [++ A .. B] {};\n",
         "void() f = [++ 2 .. 2] {};\n",
@@ -155,7 +155,7 @@ fn frame_cycles_parse() {
     for source in [
         "void() f = [++ 5 .. 1] {};\n",
         "void() f = [-- 1 .. 5] {};\n",
-        "void() f = [++(w) 3 .. -1] {};\n",
+        "void() f = [++(W) 3 .. -1] {};\n",
     ] {
         let parsed = fte(source);
         let codes: Vec<Code> = parsed.errors().map(|d| d.code).collect();

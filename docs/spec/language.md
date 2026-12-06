@@ -1286,6 +1286,26 @@ progs spec's; this section states only what the compiler puts in it.
   `IMMEDIATE` with no components) before `end_sys_globals`, or the absence of
   `end_sys_globals` with any vector literal, makes it read past the end of the definition
   list; the reference build crashed. QC-27.13 diverges.
+- **QC-25.8** With `-asm` (`CheckParm`, any case), `qcc` runs `PrintFunction` on each argument
+  after it up to the first that starts with `-`, after compiling and before writing the program:
+  "Statements for NAME:" and a line for each statement from the function's first to its `DONE`,
+  `PR_PrintStatement`'s `"%4i : %4i : %s "` of its number, its line and `pr_opcodes[op].opname`
+  padded to 10 (`DIV` for `OP_DIV_F` and `INDIRECT` for each `OP_LOAD_`), then its operands, each
+  `PR_GlobalString`'s `"%i(%s)"` padded to 16 with a space after: the definition
+  `pr_global_defs` holds at the offset, the last made there, so a vector's `_x` stands for it, the
+  reserved offsets `temp` and an offset with none `???`; an initialised definition that is no
+  function is shown by `PR_ValueString`'s value (`%5.1f` for a float, `'%5.1f %5.1f %5.1f'` for a
+  vector, as glibc prints it: a NaN `nan`, or `-nan` with its sign set, which Apple's C library
+  prints without the sign, a string quoted with its line feeds and quotes escaped and cut with `...` once more than
+  60 bytes are written, its opening quote counted). `IF` and `IFNOT` print their first operand and
+  `branch N`, `GOTO` only `branch N`, the six `STORE_` opcodes their two operands, the second by
+  name, and the others each operand that is not 0, the third by name. A name no function has is
+  `Error ("No function names \"%s\"")`, and nothing is written. id's line is `pr_source_line` when
+  the statement was made, the line the lexer had reached, so a loop's `GOTO` or a function's
+  `DONE` takes the next token's; this listing prints the `.lno`'s (QC-27.19) instead, the line the
+  statement's source starts on, which the IDE shows everywhere else. Source:
+  `qcc/qcc.c`, `main`, `PrintFunction`, `PR_PrintStatement`, `PR_GlobalString`,
+  `PR_GlobalStringNoContents`, `PR_ValueString`, `PR_String`; `qcc/pr_comp.c`, `pr_opcodes`.
 
 ### Constants
 
@@ -1323,6 +1343,30 @@ These lists do not reach `progs.dat`; `qcc -copy` and `-pak` use them to collect
   as a float's in `precache_model(1000000)`, adds nothing: id's `qcc` reads the string at that
   word (`n = G_STRING(e->ofs);`) outside its table, which C leaves undefined. This compiler
   keeps the lists without the limits of QC-26.4 and LIMIT-7.3, which bind id's `qcc` only.
+- **QC-26.6** After writing the program, with `-copy SRC DEST`, or `-pak SRC PAK`, or `-pak2 SRC
+  PAK` (each found by `CheckParm` and taken only with both values after it), `CopyFiles` prints
+  "%3i unique precache_sounds" and "%3i unique precache_models", the lists' lengths, and takes
+  each file of block 1, or with `-pak2` block 2, the sounds under `sound/` first, then the models,
+  then the files. `-copy` copies each from SRC to DEST, a `/` added to each without one, printing
+  "SRC/NAME to DEST/NAME" and making DEST's directories; `-pak` or `-pak2`, which win over
+  `-copy`, pack each from SRC into PAK, `.pak` added unless a `.` follows its last `/`
+  (`DefaultExtension`, its first byte not looked at), printing `"%64s : %7i"` of each name and its
+  length and then "N files packed in BYTES bytes (CRC crc)", BYTES the files' total and CRC the
+  CRC (QC-25.6) of the directory. A file that cannot be opened is `Error`, which ends the run with
+  the program written; the pak is made (`SafeOpenWrite`, "Error opening PAK: REASON" when it
+  cannot be) and its header written before any file is read, so it is left holding the header and
+  the files packed before, with no directory. id's header is the uninitialised `packheader_t
+  header` of `CopyFiles`'s stack; this project writes its twelve bytes as zeros. id's `qcc` prints the counts after every compile; this project prints them
+  only when there is something to copy or pack. Source: `qcc/qcc.c`, `CopyFiles`, `CopyFile`,
+  `PackFile`; `qcc/cmdlib.c`, `DefaultExtension`.
+- **QC-26.7** After writing the program, with `-bspmodels GAMEDIR`, `BspModels` runs `qbsp
+  GAMEDIR/NAME ; light -extra GAMEDIR/NAME` through `system` for each model whose name ends `.bsp`,
+  NAME its name without the extension, and goes on whatever they do; `-bspmodels` as the last
+  argument is `Error ("-bspmodels must preceed a game directory")`. This project compiles
+  `GAMEDIR/NAME.map` with its own `qbsp`, id's dialect (`qs-map-bsp`), and lights it with `light
+  -extra`'s sampling (`qs-map-light`), writing `GAMEDIR/NAME.bsp`, and prints the command line in
+  place of the tools' output and, under it, why a map did not compile. Source: `qcc/qcc.c`,
+  `BspModels`.
 
 ### Constants
 

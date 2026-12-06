@@ -14,7 +14,7 @@ use qc_progs::{CallPassing, Op, Progs, ReadOptions, Statement};
 use qc_project::{Action, Binding, Impulse};
 use qc_types::{PROGS_OFS_PARM0, PROGS_OFS_RETURN, PROGS_PARM_SLOTS, PROGS_RESERVED_OFS, Slot};
 
-use crate::build::{Gravity, Reported};
+use crate::build::{Gravity, PlaceForm, Reported};
 use crate::commands::Place;
 use crate::{Location, WorkbenchError};
 
@@ -156,6 +156,7 @@ impl ModFileTexts<'_> {
             .and_then(|rest| rest.iter().position(|&b| b == b'\n'))
             .map_or(manifest.len(), |at| start.saturating_add(at));
         Reported {
+            form: PlaceForm::Gnu,
             place: Some(Place {
                 path: path.to_path_buf(),
                 start,

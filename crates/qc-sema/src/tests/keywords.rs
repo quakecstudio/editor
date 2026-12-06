@@ -81,7 +81,7 @@ fn keyword_warnings(source: &str, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-// spec FTEF-20.1: a `#pragma keyword` changes the keyword from the token after it, for the
+// spec FTEF-20.17: a `#pragma keyword` changes the keyword from the token after it, for the
 // parser and the semantic model alike, and the flags carry into the next file
 #[test]
 fn pragmas_change_keywords_from_the_next_token() {

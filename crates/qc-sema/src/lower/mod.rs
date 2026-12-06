@@ -12,6 +12,7 @@
 mod body;
 mod decl;
 mod expr;
+mod reacc;
 mod types;
 
 pub(crate) use body::{RawAlias, RawBody, RawLocal, RawParam, StatePart};
@@ -23,10 +24,8 @@ pub use decl::{Binum, LiteralValue, Qualifier, ValueKind};
 pub(crate) use expr::{MemberBase, RawUse, UseKind};
 pub(crate) use types::{
     EnumItem, IntConst, MemberKind, MemberStorage, Qualification, RawClass, RawMember, RawStruct,
-    StructMember, StructOrigin, TypeKind,
+    StructMember, StructOrigin, StructScope, TypeKind,
 };
-
-use core::fmt::Write as _;
 
 use qc_diag::{Diagnostic, Span};
 use qc_preproc::{Enabled, FteFlag};
@@ -34,10 +33,12 @@ use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CContext;
 use qc_syntax::{CompilerFlags, Dialect, Keyword, Keywords, Parse, SyntaxKind, SyntaxNode};
 
-use crate::ty::{FunctionType, Type, TypeContext};
+use crate::ty::{FunctionType, Type, TypeContext, VarargFloats};
 
 use decl::{decl_base, lower_declaration};
-use types::{anonymous_tag, lower_enum, lower_struct, nested_type, record_fields};
+use types::{
+    BlockStruct, InnerDim, anonymous_tag, lower_enum, lower_struct, nested_type, record_fields,
+};
 
 /// Every declaration a file contributes, in source order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -58,6 +59,12 @@ pub struct FileDecls {
     pub(crate) structs: Vec<RawStruct>,
     /// The members of every accessor and class accessor the file writes (FTEF-10.3).
     pub(crate) accessors: Vec<RawAccessor>,
+    /// Each reacc `CodeSys` the file writes, where it stands and the CRC it forces
+    /// (FTEF-35.3).
+    pub(crate) code_sys: Vec<(Span, qc_preproc::ForcedCrc)>,
+    /// The compiler flags in force at the file's end, which what FTEQCC writes after every file
+    /// reads when the file is the module's last (FTEF-21.31).
+    pub(crate) end_flags: CompilerFlags,
 }
 
 /// A `get` or `set` member of an accessor or a class (FTEF-10.3): reading or storing the member
@@ -81,7 +88,7 @@ pub(crate) struct RawAccessor {
 
 /// What lowering reads besides the tree: the dialect, the compiler flags
 /// FTEQCC's lexer read the file's tokens with (FTEF-12.12) and the keywords its parser read them
-/// with (FTEF-20.1), each from the offset it holds.
+/// with (FTEF-20.17), each from the offset it holds.
 #[derive(Clone, Copy)]
 struct Cx<'a> {
     dialect: Dialect,
@@ -92,6 +99,8 @@ struct Cx<'a> {
     /// Where each of the file's tokens starts, trivia aside, in order.
     tokens: &'a [usize],
     keywords: &'a [(usize, Keywords)],
+    /// The structs the file's bodies write, each a type of its own in its block (FTEF-6.37).
+    block_structs: &'a [BlockStruct],
 }
 
 /// Whether a parameter of `list` writes a struct, union or enum as its type, which only
@@ -136,7 +145,7 @@ impl Cx<'_> {
         self.flags_at(self.tokens.get(index).copied().unwrap_or(at))
     }
 
-    /// The keywords at offset `at` (FTEF-20.1).
+    /// The keywords at offset `at` (FTEF-20.17).
     fn keywords_at(self, at: usize) -> Keywords {
         Keywords::at(self.keywords, at)
     }
@@ -152,22 +161,39 @@ impl Cx<'_> {
     /// What a type is read with at offset `at`: its C type words' context and `qcfuncs`
     /// (FTEF-20.9, FTEF-21.8).
     fn type_context(self, at: usize) -> TypeContext {
+        let flags = self.flags_at(at);
+        let qcfuncs = flags.has(FteFlag::Qcfuncs);
         TypeContext {
             words: self.c_context(at),
-            qcfuncs: self.flags_at(at).has(FteFlag::Qcfuncs),
+            qcfuncs,
+            varargs: if !qcfuncs && flags.has(FteFlag::AssumeDouble) {
+                VarargFloats::Doubles
+            } else {
+                VarargFloats::Floats
+            },
         }
     }
 
-    /// The semantic type of `ty`, its C type words read as the parser read them (FTEF-20.9).
+    /// The semantic type of `ty`, its C type words read as the parser read them (FTEF-20.9),
+    /// a tag of a struct a body writes naming that struct where it is visible (FTEF-6.37).
     fn ty(self, ty: &ast::Type) -> Type {
+        let at = ty.syntax().span().start;
+        BlockStruct::in_scope(self.block_structs, self.written_ty(ty), at)
+    }
+
+    /// The semantic type of `ty` as written, every tag the file's.
+    fn written_ty(self, ty: &ast::Type) -> Type {
         match ty {
             ast::Type::Simple(simple) => nested_type(simple, self)
+                .or_else(|| reacc::reacc_simple_type(simple))
                 .unwrap_or_else(|| Type::from_ast(ty, &|at| self.type_context(at))),
             ast::Type::Field(field) => Type::Field(std::rc::Rc::new(
-                field.inner().map_or(Type::Unknown, |t| self.ty(&t)),
+                field.inner().map_or(Type::Unknown, |t| self.written_ty(&t)),
             )),
             ast::Type::Pointer(pointer) => Type::Pointer(std::rc::Rc::new(
-                pointer.inner().map_or(Type::Unknown, |t| self.ty(&t)),
+                pointer
+                    .inner()
+                    .map_or(Type::Unknown, |t| self.written_ty(&t)),
             )),
             ast::Type::Function(function) => {
                 let read = Type::from_ast(ty, &|at| self.type_context(at));
@@ -234,8 +260,15 @@ impl Cx<'_> {
 /// `Class::member` definition with its class (FTEF-17). Never fails: a file with syntax errors
 /// yields whatever declarations parsed (QCD-1.4).
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the file's items in order, each kind lowered where it is met"
+)]
 pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
-    let mut out = FileDecls::default();
+    let mut out = FileDecls {
+        end_flags: CompilerFlags::at(parse.flags(), usize::MAX),
+        ..FileDecls::default()
+    };
     let Some(tree) = parse.tree() else {
         return out;
     };
@@ -245,12 +278,14 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
         .filter(|t| !t.kind().is_trivia())
         .map(|t| t.span().start)
         .collect();
+    let block_structs = BlockStruct::under(tree.syntax());
     let cx = Cx {
         dialect,
         flags: parse.flags(),
         lex: parse.lex_flags(),
         tokens: &tokens,
         keywords: parse.keywords(),
+        block_structs: &block_structs,
     };
     for node in tree
         .syntax()
@@ -326,6 +361,15 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                 _ => {}
             }
         }
+        // FTEF-35.4: a body's definition reads reacc's `CodeSys`, `var` and `objdata` too,
+        // their definitions made as the body is read, after the function's own.
+        let body_reacc: Vec<SyntaxNode> = node
+            .descendants()
+            .filter(|n| {
+                n.parent()
+                    .is_some_and(|p| p.kind() == SyntaxKind::LocalDecl)
+            })
+            .collect();
         match node.kind() {
             SyntaxKind::Declaration => {
                 if let Some(decl) = ast::Declaration::cast(node) {
@@ -393,7 +437,10 @@ pub fn lower_file(parse: &Parse, dialect: Dialect) -> FileDecls {
                     out.lower_accessor(&acc, cx);
                 }
             }
-            _ => {}
+            _ => out.lower_reacc(&node, cx),
+        }
+        for nested in body_reacc {
+            out.lower_reacc(&nested, cx);
         }
     }
     // Only a profile that declares types makes array types.
@@ -408,12 +455,13 @@ impl FileDecls {
     /// member, is an array of its first size of the array type of the rest, which
     /// `QCC_GenArrayType` makes of the element type: a union of one member, unnamed, of the
     /// next size's elements of the type of the sizes after it. Each type is made once in the
-    /// file, at its start: its name, which no program can write, is no other type's, and the
-    /// type is made before any declaration reads it.
+    /// file, where the first declarator that needs it is written, after the constants its sizes
+    /// name and before any declaration reads it: its name, which no program can write, is no
+    /// other type's.
     fn generate_array_types(&mut self) {
         let mut made = ArrayTypes::default();
         // A global's or a local's size of 0 makes rows of no words, as FTEQCC's do; only a
-        // struct member's is refused (FTEF-6.17).
+        // struct member's is refused (FTEF-6.36).
         for decl in &mut self.decls {
             if !decl.inner_dims.is_empty() {
                 decl.ty = made.of(&decl.ty, &decl.inner_dims, decl.span);
@@ -425,7 +473,9 @@ impl FileDecls {
             if let Some(RawInit::Body(body)) = &mut decl.init {
                 for local in &mut body.locals {
                     if !local.inner_dims.is_empty() {
-                        local.ty = made.of(&local.ty, &local.inner_dims, local.span);
+                        // Made where the function is defined, as its body is read before the
+                        // types written in it are.
+                        local.ty = made.of(&local.ty, &local.inner_dims, decl.span);
                         if let Some(aggregate) = &mut local.aggregate {
                             aggregate.sizes.truncate(1);
                         }
@@ -435,17 +485,27 @@ impl FileDecls {
         }
         for st in &mut self.structs {
             for member in &mut st.members {
-                let sizes: Option<Vec<u32>> =
-                    member.sizes.iter().skip(1).map(IntConst::size).collect();
+                let sizes: Vec<InnerDim> = member
+                    .sizes
+                    .iter()
+                    .zip(&member.size_sources)
+                    .zip(&member.array)
+                    .skip(1)
+                    .map(|((size, source), written)| InnerDim {
+                        size: size.clone(),
+                        source: source.clone(),
+                        written: written.clone(),
+                    })
+                    .collect();
                 // A size of 0 is left to the member's own check, "cannot cope with 0-sized
                 // arrays".
-                let Some(sizes) = sizes.filter(|sizes| !sizes.is_empty() && !sizes.contains(&0))
-                else {
+                if sizes.is_empty() || sizes.iter().any(|dim| dim.size == IntConst::Integer(0)) {
                     continue;
-                };
+                }
                 member.ty = made.of(&member.ty, &sizes, member.span);
                 member.array.truncate(1);
                 member.sizes.truncate(1);
+                member.size_sources.truncate(1);
             }
         }
         self.structs.extend(made.0);
@@ -461,8 +521,8 @@ impl ArrayTypes {
     /// The array type of `sizes` of `element` (`QCC_GenArrayType`), named for its element as
     /// written and the sizes as C writes them, `float[3][4]`, made with the types inside it
     /// unless made already; `at` is where the first declarator that needs it is written.
-    fn of(&mut self, element: &Type, sizes: &[u32], at: Span) -> Type {
-        let Some((&count, rest)) = sizes.split_first() else {
+    fn of(&mut self, element: &Type, sizes: &[InnerDim], at: Span) -> Type {
+        let Some((dim, rest)) = sizes.split_first() else {
             return element.clone();
         };
         let inner = self.of(element, rest, at);
@@ -472,7 +532,7 @@ impl ArrayTypes {
             other => other.fteqcc_name(),
         };
         let name = sizes.iter().fold(written, |mut name, size| {
-            let _infallible = write!(name, "[{size}]");
+            name.push_str(&size.label());
             name
         });
         if !self
@@ -481,19 +541,19 @@ impl ArrayTypes {
             .any(|st| st.name.as_deref() == Some(name.as_str()))
         {
             self.0.push(RawStruct {
-                at: 0,
-                end: 0,
+                at: at.start,
+                end: at.start,
                 span: at,
                 name: Some(name.clone()),
                 union: true,
                 parent: None,
                 body: true,
-                local: false,
+                scope: StructScope::File,
                 members: vec![StructMember {
                     name: String::new(),
                     span: at,
                     ty: inner,
-                    array: vec![format!("[{count}]")],
+                    array: vec![dim.label()],
                     bits: None,
                     is_static: false,
                     is_virtual: false,
@@ -501,7 +561,8 @@ impl ArrayTypes {
                     width_uses: Vec::new(),
                     width_integer: true,
                     width_const: None,
-                    sizes: vec![IntConst::Integer(i64::from(count))],
+                    sizes: vec![dim.size.clone()],
+                    size_sources: vec![dim.source.clone()],
                     nested: Vec::new(),
                 }],
                 origin: StructOrigin::ArrayType,

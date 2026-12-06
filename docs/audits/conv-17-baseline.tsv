@@ -117,7 +117,6 @@ free-fn-on-type	crates/qc-sema/src/lower/body.rs	collect_params
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	declarator_type
 free-fn-on-type	crates/qc-sema/src/lower/decl.rs	no_function
 free-fn-on-type	crates/qc-sema/src/resolve/types/enums.rs	integer_item
-free-fn-on-type	crates/qc-sema/src/resolve/types/layout.rs	array_count
 free-fn-on-type	crates/qc-syntax/src/ast.rs	around
 free-fn-on-type	crates/qc-syntax/src/ast.rs	child
 free-fn-on-type	crates/qc-syntax/src/ast.rs	children
@@ -575,7 +574,6 @@ magic-number	crates/qc-sema/src/check/pointer.rs	Checker::pointer_offset:8
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::pointer_step:8
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::store_words_to_pointer:3
 magic-number	crates/qc-sema/src/check/pointer.rs	bytes:8
-magic-number	crates/qc-sema/src/check/reference.rs	Checker::address_of:4
 magic-number	crates/qc-sema/src/check/reference.rs	Checker::extend_bits:8
 magic-number	crates/qc-sema/src/check/reference.rs	Checker::load_from_array:3
 magic-number	crates/qc-sema/src/check/reference.rs	Checker::load_from_pointer:16

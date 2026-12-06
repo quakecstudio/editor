@@ -14,8 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use qc_lexer::{Code, Dialect, is_whitespace};
 use qc_lexer::{Directive, Pragma, is_name_char, is_name_start};
 use qc_preproc::{
-    FileRules, FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond,
-    include_dir_name, join_paths, normalize, pragma_include_dir, qcc_load_as,
+    BuildFile, FileRules, FileStart, FteEvent, FteFileReader, Loader, ModuleState, com_parse, cond,
+    include_dir_name, join_paths, normalize, pragma_include_dir, qcc_cached_text, qcc_load_as,
 };
 
 /// Most entries a module's file graph may hold (PRJ-6.4).
@@ -125,6 +125,14 @@ pub struct FileGraph {
     /// was looked for, and why: missing, or not a regular file (PRJ-4.15). The compiler, which
     /// reads only what the graph read, gives the same reason.
     pub unread: BTreeMap<PathBuf, String>,
+    /// The bytes of each file a `#merge` or `#datafile` names that could be read, by its path
+    /// in [`Self::dir`], where FTEQCC opens it (FTEF-14.93, FTEF-14.94): the compiler reads
+    /// them from here.
+    pub build_files: BTreeMap<PathBuf, Vec<u8>>,
+    /// Under FTEQCC, the module's source as `QCC_LoadFile` keeps it for the zip after the
+    /// progs, by its name (FTEF-21.40); `None` under the other dialects, or when it could not
+    /// be read.
+    pub source: Option<BuildFile>,
 }
 
 impl FileGraph {
@@ -576,6 +584,64 @@ pub struct ModuleRules<'a> {
     pub files: FileRules,
     /// Its fixed names (PRJ-5.19).
     pub fixed: &'a [String],
+    /// What it reads when its source cannot be opened (PRJ-4.16).
+    pub missing: MissingSource,
+}
+
+/// What a module whose source cannot be opened reads instead (PRJ-4.16).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MissingSource {
+    /// Nothing: the source that cannot be opened is the module's error.
+    #[default]
+    Nothing,
+    /// FTEQCC's `-Facc` with no source (`QCC_FindQCFiles`): a list whose output is
+    /// `progs.dat` and whose files are the `.qc` files of the source's directory, in the
+    /// order of their names ignoring case.
+    QcFiles,
+}
+
+/// The output `QCC_FindQCFiles` writes first in the list it makes (`strcat(qccmsrc,
+/// "progs.dat\n")`).
+const FOUND_OUTPUT: &[u8] = b"progs.dat";
+/// The extension `QCC_FindQCFiles` lists (`FindFirstFile("*.qc", &fd)`).
+const QC_EXTENSION: &[u8] = b".qc";
+
+impl MissingSource {
+    /// The text read instead of the source in `dir`, or why there is none: FTEQCC's error when
+    /// the directory has no `.qc` file, else `None` for the open error itself.
+    fn instead<L: Loader>(self, loader: &mut L, dir: &Path) -> Result<Vec<u8>, Option<String>> {
+        if self == Self::Nothing {
+            return Err(None);
+        }
+        // `FindFirstFile` matches the pattern ignoring case; `stricmp` orders the names, and
+        // two that differ only in case, which Windows cannot hold, keep the order of their bytes.
+        let mut names: Vec<Vec<u8>> = loader
+            .file_names(dir)
+            .into_iter()
+            .map(|name| name.as_encoded_bytes().to_vec())
+            .filter(|name| {
+                name.len() > QC_EXTENSION.len()
+                    && name
+                        .get(name.len().saturating_sub(QC_EXTENSION.len())..)
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(QC_EXTENSION))
+            })
+            .collect();
+        if names.is_empty() {
+            return Err(Some("Couldn't find any qc files.".to_owned()));
+        }
+        names.sort_by(|a, b| {
+            a.to_ascii_lowercase()
+                .cmp(&b.to_ascii_lowercase())
+                .then_with(|| a.cmp(b))
+        });
+        let mut text = FOUND_OUTPUT.to_vec();
+        text.push(b'\n');
+        for name in names {
+            text.extend_from_slice(&name);
+            text.push(b'\n');
+        }
+        Ok(text)
+    }
 }
 
 /// An include directory: under FTEQCC its name, which a file found in it is named by
@@ -759,6 +825,12 @@ impl<L: Loader> Builder<'_, L> {
                 if let Some(cursor) = self.stack.last() {
                     let path = dir_of(&cursor.path).join(lossy(Some(&name)));
                     self.graph.declared_output = Some(normalize(&path));
+                }
+            }
+            FteEvent::BuildFile { name, .. } => {
+                let path = normalize(&self.graph.dir.join(lossy(Some(&name))));
+                if let Ok((_, bytes)) = self.files.open_whole(self.loader, &path) {
+                    self.graph.build_files.insert(path, bytes);
                 }
             }
             FteEvent::Listed { name, line } => {
@@ -1228,12 +1300,23 @@ pub fn build_graph<L: Loader>(
         files: rules.files,
     };
     let (src, text) = match rules.files.open(builder.loader, &src) {
-        Ok(opened) => opened,
-        Err(err) => {
-            let message = format!("Error opening {}: {err}", src.display());
-            builder.report(Code::E0402, message, &src, 0);
-            return builder.graph;
+        Ok((src, text)) => {
+            // FTEF-21.40: `QCC_LoadFile (qccmprogsdat, ...)` keeps the source for the zip.
+            builder.graph.source = root_name.clone().map(|name| BuildFile {
+                name: name.into_bytes(),
+                bytes: qcc_cached_text(text.clone()),
+            });
+            (src, text)
         }
+        Err(err) => match rules.missing.instead(builder.loader, &builder.root_dir) {
+            Ok(text) => (src, text),
+            Err(why) => {
+                let message =
+                    why.unwrap_or_else(|| format!("Error opening {}: {err}", src.display()));
+                builder.report(Code::E0402, message, &src, 0);
+                return builder.graph;
+            }
+        },
     };
     let listed = progs_text(&text, dialect);
     let fte_reader = dialect.has_fteqcc_extensions();

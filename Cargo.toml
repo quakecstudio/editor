@@ -191,6 +191,9 @@ rfd = { version = "=0.18.0", default-features = false }
 # The desktop app on macOS builds eframe's event loop itself, to add the open-documents
 # method to winit's delegate between building it and running it; eframe does not re-export it.
 # An upgrade has to keep winit's WinitApplicationDelegate class or replace that (ADR-0024).
+# The GPU API egui-wgpu re-exports, named directly only so qs-render's tests can turn on its
+# resource counters; the same version egui-wgpu locks.
+wgpu = { version = "=30.0.2", default-features = false }
 winit = { version = "=0.30.13", default-features = false }
 # The desktop app's build script embeds its icon and version information in the Windows .exe,
 # as vouch does; without `toml`, it needs only version_check.
@@ -301,18 +304,17 @@ inherits = "release"
 lto = "thin"
 codegen-units = 16
 
-# Dependencies are built at opt-level 1 for tests. Unoptimized, the desktop app's library test
-# binary has more than 16 MB of unwind tables, which Apple's linker cannot encode in its compact
-# unwind table and warns about, and warnings are denied; inlining in the dependencies cuts it to
-# about 12 MB, and the tests run faster. The workspace's own crates stay unoptimized.
-[profile.test.package."*"]
+# Tests are built at opt-level 1, the workspace's crates and their dependencies alike. The map
+# compiler's and level generator's tests spend minutes unoptimized (the whole suite's tests 304 s
+# against 37 s on an M5), and an unoptimized desktop app's library test binary has more than
+# 16 MB of unwind tables, which Apple's linker cannot encode compactly and warns about. Debug
+# assertions and overflow checks stay on.
+[profile.test]
 opt-level = 1
 
 # cargo mutants' profile (`make test-mutants`): one incremental rebuild
-# and one test run per mutant. No debug info builds faster, and opt-level 1
-# runs the parser's property tests about five times faster than the test
-# profile; debug assertions and overflow checks stay on, inherited from `test`.
+# and one test run per mutant. No debug info builds faster; the opt-level,
+# debug assertions and overflow checks are inherited from `test`.
 [profile.mutants]
 inherits = "test"
 debug = "none"
-opt-level = 1

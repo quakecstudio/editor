@@ -5,6 +5,8 @@
 //! vanilla profile.
 
 use super::sexpr;
+use crate::ast::Expr;
+use crate::ast::IndexExpr;
 use crate::ast::{self, AstNode as _};
 use crate::{Code, Dialect, Parse, SyntaxKind, parse, parse_with};
 use std::fmt::Write as _;
@@ -842,4 +844,34 @@ fn at_under_qccx_and_caret_caret() {
     assert_eq!(flagged.lex_flags(), [(0, lexed)]);
     assert_eq!(flagged.lex_flags_at(5), lexed);
     assert_eq!(plain.lex_flags_at(5), qc_lexer::LexFlags::default());
+}
+
+// spec FTEF-24.18: under `qccx` `^[` after a term is read with it, its `[...]` as a vector's;
+// without it `^` is the operator
+#[test]
+fn caret_index_under_qccx() {
+    let qccx = super::whole(&[(qc_preproc::FteFlag::Qccx, true)]);
+    let source = b"entity e; vector v; float o;\nvoid() g = { e^[o] = v; v = e^[o].x * 2; };\n";
+    let flagged =
+        crate::parse_preprocessed_flagged(source, Dialect::Fteqcc, &[(0, qccx)], &[], &[]);
+    assert_eq!(flagged.errors().count(), 0, "{:?}", flagged.diagnostics());
+    let carets: Vec<_> = flagged
+        .syntax()
+        .descendants()
+        .filter_map(IndexExpr::cast)
+        .filter(|index| index.caret().is_some())
+        .collect();
+    assert_eq!(carets.len(), 2);
+    for index in &carets {
+        assert!(matches!(index.base(), Some(Expr::Name(_))));
+        assert!(matches!(index.index(), Some(Expr::Vector(_))));
+    }
+    let plain = crate::parse_preprocessed(source, Dialect::Fteqcc);
+    assert!(
+        !plain
+            .syntax()
+            .descendants()
+            .filter_map(IndexExpr::cast)
+            .any(|index| index.caret().is_some())
+    );
 }

@@ -15,7 +15,8 @@ use crate::check::etype::Etype;
 use crate::lower::LiteralValue;
 use crate::lower::{ArrayDim, StructMember, StructOrigin};
 use crate::resolve::{
-    InitialValue, MAX_CLASS_DEPTH, MemberShape, RecordShape, Resolver, Scalar, StructShape,
+    InitialValue, MAX_CLASS_DEPTH, MemberShape, RecordShape, Resolver, Scalar, ShapeKind,
+    StructShape,
 };
 use crate::symbol::DefId;
 use crate::ty::Type;
@@ -112,25 +113,17 @@ impl Resolver<'_> {
     /// alignment, any other to a word), a union's all at 0; then the tail padded to the largest
     /// alignment.
     fn struct_layout(&self, ty: &Type, depth: usize) -> Option<Layout> {
-        self.struct_placement(ty, depth, None)
-            .map(|(layout, _)| layout)
+        self.struct_placement(ty, depth).map(|(layout, _)| layout)
     }
 
-    /// The bit a struct or union member `name` starts at from the struct's start, through the
-    /// parents, as [`Self::struct_layout`] places it.
-    pub(in crate::resolve) fn member_position(&self, ty: &Type, name: &str) -> Option<u32> {
-        self.struct_placement(&self.resolved(ty), MAX_CLASS_DEPTH, Some(name))
-            .and_then(|(_, at)| at)
-    }
-
-    /// [`Self::struct_layout`], and where the member `find` starts, in bits from the struct's
-    /// start, when it names one.
-    fn struct_placement(
+    /// [`Self::struct_layout`], and where each of the struct's own members starts, in bits
+    /// from the struct's start, in the order of its members: `None` for one that is `static` or
+    /// a member of the parent again, which takes no place.
+    pub(in crate::resolve) fn struct_placement(
         &self,
         ty: &Type,
         depth: usize,
-        find: Option<&str>,
-    ) -> Option<(Layout, Option<u32>)> {
+    ) -> Option<(Layout, Vec<Option<u32>>)> {
         let Type::Named(name) = ty else {
             return None;
         };
@@ -139,16 +132,11 @@ impl Resolver<'_> {
         if !def.defined {
             return None;
         }
-        let (parent, mut found) = match &def.parent {
-            Some(parent) => {
-                let parent = Type::Named(parent.as_str().into());
-                match find {
-                    Some(_) => self.struct_placement(&parent, depth, find)?,
-                    None => (self.layout_at(&parent, depth)?, None),
-                }
-            }
-            None => (Layout::words(0), None),
+        let parent = match &def.parent {
+            Some(parent) => self.layout_at(&Type::Named(parent.as_str().into()), depth)?,
+            None => Layout::words(0),
         };
+        let mut own = Vec::with_capacity(def.members.len());
         // `unsigned int bitsize`, whose arithmetic wraps as C's does (FTEF-6.27).
         let mut bitsize = parent.words.wrapping_mul(WORD_BITS);
         let mut bitalign = 0;
@@ -159,10 +147,11 @@ impl Resolver<'_> {
                     .as_ref()
                     .is_some_and(|p| self.parent_has_member(p, member))
             {
+                own.push(None);
                 continue;
             }
             let layout = self.member_layout(member, depth)?;
-            let count = array_count(member)?;
+            let count = member.elements()?;
             bitalign = if layout.align == 0 {
                 WORD_BITS
             } else {
@@ -173,12 +162,8 @@ impl Resolver<'_> {
             } else {
                 layout.bits.wrapping_mul(count)
             };
-            let wanted =
-                found.is_none() && find.is_some_and(|n| self.same_member_name(&member.name, n));
             if def.union {
-                if wanted {
-                    found = Some(parent.words.wrapping_mul(WORD_BITS));
-                }
+                own.push(Some(parent.words.wrapping_mul(WORD_BITS)));
                 bitsize = bitsize.max(span);
                 continue;
             }
@@ -193,9 +178,7 @@ impl Resolver<'_> {
             } else {
                 bitsize = align_up(bitsize, layout.align);
             }
-            if wanted {
-                found = Some(bitsize);
-            }
+            own.push(Some(bitsize));
             bitsize = bitsize.wrapping_add(span);
         }
         if bitalign != 0 {
@@ -210,7 +193,7 @@ impl Resolver<'_> {
             },
             align: bitalign,
         };
-        Some((layout, found))
+        Some((layout, own))
     }
 
     /// A member's type's layout, a bitfield's `ev_bitfld` of its width: the size and alignment
@@ -256,8 +239,9 @@ impl Resolver<'_> {
                 self.index.saved.insert(DefId::new(i));
             }
             pending.push(def.ty.clone());
-            // A pointer's target, which `->` reads members of (FTEF-4.1).
-            if let Type::Pointer(target) = &def.ty {
+            // A pointer's target, which `->` reads members of (FTEF-4.1), and a field's struct,
+            // whose words the field takes (FTEF-6.39).
+            if let Type::Pointer(target) | Type::Field(target) = &def.ty {
                 pending.push(target.as_ref().clone());
             }
         }
@@ -391,7 +375,7 @@ impl Resolver<'_> {
     /// integer narrower than a word `ev_bitfld`, a truth value `ev_boolean` and a `__variant`
     /// `ev_variant` (FTEF-19.84); a C scalar of a word or more its own number (FTEF-19.81); a
     /// class an entity (FTEF-9.25).
-    fn record_of(&self, ty: &Type) -> Option<RecordShape> {
+    pub(in crate::resolve) fn record_of(&self, ty: &Type) -> Option<RecordShape> {
         let resolved = self.resolved(ty);
         let scalar = resolved.fteqcc_scalar();
         let narrow = resolved.is_narrow_integer();
@@ -468,13 +452,14 @@ impl Resolver<'_> {
             }
             None => Vec::new(),
         };
-        for member in &def.members {
-            // An array type's one member is unnamed (FTEF-5.2).
-            let unnamed = member.name.is_empty() && def.origin == StructOrigin::Written;
-            if member.is_static || unnamed || member.bits.is_some() {
+        let (_, own) = self.struct_placement(&resolved, depth)?;
+        for (member, position) in def.members.iter().zip(own) {
+            if member.is_static || member.bits.is_some() {
                 continue;
             }
-            let Some(position) = self.member_position(&resolved, &member.name) else {
+            // FTEF-6.42: an anonymous struct or union member is placed as any, its members
+            // named after the struct's (`"%s.%s"` of an empty name).
+            let Some(position) = position else {
                 continue;
             };
             if position & WORD_MASK != 0 || self.layout(&member.ty)?.bits != 0 {
@@ -487,21 +472,20 @@ impl Resolver<'_> {
                 elements: if member.array.is_empty() {
                     None
                 } else {
-                    Some(array_count(member)?)
+                    Some(member.elements()?)
                 },
             });
         }
-        Some(StructShape { words, members })
+        // FTEF-24.7: a union with a tag is made `ev_struct`, so only one with none is a union.
+        let kind = match (def.origin, def.union && def.name.is_empty()) {
+            (StructOrigin::ArrayType, _) => ShapeKind::ArrayType,
+            (StructOrigin::Written, true) => ShapeKind::Union,
+            (StructOrigin::Written, false) => ShapeKind::Struct,
+        };
+        Some(StructShape {
+            words,
+            kind,
+            members,
+        })
     }
-}
-
-/// The elements of a member, `arraysize`, 1 for no array: the product of its sizes, each a
-/// number.
-fn array_count(member: &StructMember) -> Option<u32> {
-    member.array.iter().try_fold(1_u32, |count, size| {
-        let size = size.trim();
-        let size = size.strip_prefix('[').unwrap_or(size);
-        let size = size.strip_suffix(']').unwrap_or(size);
-        count.checked_mul(size.trim().parse::<u32>().ok()?)
-    })
 }

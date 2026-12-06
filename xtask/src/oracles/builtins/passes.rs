@@ -151,7 +151,7 @@ const STATE: &[(&str, &str, bool)] = &[
     ("#pragma warning disable F329\n", REDECLARED, true),
     ("#pragma warning enable F329\n", REDECLARED, true),
     ("#pragma warning error F329\n", REDECLARED, false),
-    // FTEF-20.1: the keywords carry.
+    // FTEF-20.17: the keywords carry.
     (
         "#pragma keyword disable for\n",
         "void() g = { for (;;) {} };\n",

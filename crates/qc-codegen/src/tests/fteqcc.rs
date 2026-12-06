@@ -9,7 +9,7 @@ use qc_progs::opcode::Opcode::{
     self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadV,
     Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
 };
-use qc_progs::{ProgsFile, Statement};
+use qc_progs::{PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
 use super::{
     body, compile_fteqcc, fte_files, fte_progs, function, global, immediate, immediate_string,
@@ -2320,7 +2320,7 @@ fn an_incremented_elements_old_value_is_its_value() {
     assert_eq!(t[7], st(StoreF, old, global(&p, "x"), 0));
 }
 
-// spec FTEF-27.4: an integer made a float on the vanilla target calls the program's `itof`, in a
+// spec FTEF-27.27: an integer made a float on the vanilla target calls the program's `itof`, in a
 // comparison and in a store to a float
 // spec FTEF-27.8: an integer operand of a float operator is converted before the operator
 #[test]
@@ -2340,7 +2340,7 @@ fn an_integer_is_made_a_float_by_itof() {
     assert_eq!(t[6], st(StoreF, 1, bytes, 0));
 }
 
-// spec FTEF-27.4: with no `itof` and F313 off, the integer is `DIV_F` by the integer 1, which the
+// spec FTEF-27.27: with no `itof` and F313 off, the integer is `DIV_F` by the integer 1, which the
 // store to a float folds into (FTEF-29.13); an integer constant is its float
 #[test]
 fn an_integer_is_made_a_float_by_dividing_by_one() {
@@ -3164,7 +3164,7 @@ fn a_components_of_a_calls_value_follows_the_alias_to_its_copy() {
     );
 }
 
-// spec FTEF-27.4: an int constant, the fold of `||` of two constants, returned from a float
+// spec FTEF-27.27: an int constant, the fold of `||` of two constants, returned from a float
 // function is the float constant
 #[test]
 fn an_int_constant_returned_from_a_float_function_is_a_float() {
@@ -3173,7 +3173,7 @@ fn an_int_constant_returned_from_a_float_function_is_a_float() {
     assert_eq!(t[0], st(Opcode::Return, immediate(&p, 1.0), 0, 0));
 }
 
-// spec FTEF-27.4: an int constant, the fold of `&&` of two constants, stored to a float field
+// spec FTEF-27.27: an int constant, the fold of `&&` of two constants, stored to a float field
 // or passed to a float parameter is the float constant
 #[test]
 fn an_int_constant_stored_to_a_field_or_passed_to_a_float_parameter_is_a_float() {
@@ -3843,7 +3843,7 @@ fn an_array_sized_by_a_suffixed_number_takes_its_initialiser() {
     assert!(global(p, "after") >= global(p, "h") + 2);
 }
 
-// spec FTEF-27.4: a float shift on a target with the integer one is `OP_LSHIFT_I` of the converted
+// spec FTEF-27.27: a float shift on a target with the integer one is `OP_LSHIFT_I` of the converted
 // operands, whose integer value the expression goes on with
 #[test]
 fn a_float_shift_is_the_integer_shift_s_value() {
@@ -4159,6 +4159,23 @@ fn a_pointer_comparison_names_its_operands() {
         .find(|s| s.op == u32::try_from(Op::EqE.number()).unwrap())
         .unwrap();
     assert_eq!(eq.a, global(&compiled.progs, "p"));
+}
+
+// spec FTEF-27.9: an integer's store is `OP_STORE_F`, which names its operands as the store it
+// replaces would
+#[test]
+fn an_integer_store_is_written_as_a_float_store() {
+    use qc_progs::Op;
+    let compiled = compile_fteqcc("int i;\nint j;\nvoid t(void) { i = j; };\n").unwrap();
+    let store = body(&compiled.progs, "t")[0];
+    assert_eq!(
+        (store.op, store.a, store.b),
+        (
+            u32::try_from(Op::StoreF.number()).unwrap(),
+            global(&compiled.progs, "j"),
+            global(&compiled.progs, "i")
+        )
+    );
 }
 
 // spec FTEF-9.18: `super::m()` calls the parent's function `CLASS::NAME`, not its field
@@ -5058,7 +5075,7 @@ fn a_wide_scalar_is_two_words_wherever_it_is_held() {
             .find(|def| string(&p, def.s_name) == name)
             .unwrap()
     };
-    let number = |name: &str| record(name).type_bits & !qc_progs::PROGS_DEF_SAVEGLOBAL;
+    let number = |name: &str| record(name).type_bits & !PROGS_DEF_SAVEGLOBAL;
     // An enum whose base is a typedef of a 64-bit integer.
     assert_eq!(number("ge"), 0xb);
     assert_eq!(global(&p, "a") - global(&p, "ge"), 2);
@@ -7043,7 +7060,7 @@ fn a_typedef_of_a_truth_type_is_stored_as_the_truth_type() {
 }
 
 /// The opcodes of the function `name` in `progs`, its `DONE` left out, by their FTEQCC names.
-fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
+pub(super) fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
     let mut ops: Vec<u32> = body(progs, name).iter().map(|s| s.op).collect();
     ops.pop();
     ops.into_iter()
@@ -7170,6 +7187,23 @@ fn a_logic_opcode_is_chosen_by_which_operands_are_floats() {
     for test in ["i && j", "i && x", "x && i", "x && y"] {
         assert_eq!(of("", test), "AND_F", "{test}");
     }
+}
+
+// spec FTEF-27.22: under `lo` and `ifstring` only a string left operand is compared with the
+// empty string; a float's is tested as it is (the pinned FTEQCC's statements for the source)
+#[test]
+fn ifstring_leaves_a_float_left_operand_of_logicops() {
+    let p = fte_progs(
+        "#pragma target fte\n#pragma flag enable lo\n#pragma flag enable ifstring\n\
+         float() f = #1; float x; string s;\n\
+         void() main = { x = (x && f()); if (s && f()) x = 2; };\n",
+    );
+    assert_eq!(
+        names_in(&p, "main"),
+        [
+            "IFNOT_F", "CALL0", "AND_F", "NE_S", "IFNOT", "CALL0", "AND_F", "IFNOT", "STORE_F"
+        ]
+    );
 }
 
 // spec FTEF-27.22: under `ifstring` a string operand is compared with the empty string, and two
@@ -8271,6 +8305,57 @@ const INDEXED_HEADER: &str = "#pragma target fte\nentity self;\nvoid end_sys_glo
     .float modelindex; .entity owner;\nvoid end_sys_fields;\nfloat x; float n;\n\
     .float slots[4];\nfloat() pick = #1;\nfloat() other = #2;\n";
 
+// spec FTEF-6.39: an element of a struct field's member array is a field, which takes no
+// further index: "expected ;, found [" (the pinned FTEQCC's message for the same source)
+#[test]
+fn a_member_arrays_element_takes_no_second_index() {
+    let errors = super::errors_fteqcc(
+        "#pragma target fte\nstruct S { float b; float a[3]; };\nentity e; .S sf; float f;\n\
+         void() main = { f = e.sf.a[1][0]; };\n",
+    );
+    assert_eq!(errors, ["expected ;, found ["]);
+}
+
+// spec FTEF-31.34: the entity an array of fields is read through is loaded after the whole
+// index, a vector's scaled to words and its component's word added, and a struct field's member
+// array's after its word is added (the pinned FTEQCC's statements for the same source)
+#[test]
+fn an_entity_is_loaded_after_the_index_is_scaled_and_offset() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .entity owner; .vector va[2]; float x; float i;\n\
+         struct S { float b; float a[3]; }; .S sf;\n\
+         void() f = { x = self.owner.va[i].y; };\nvoid() g = { x = self.owner.sf.a[i]; };\n",
+    );
+    assert_eq!(
+        names_in(&p, "f"),
+        [
+            "CONV_FI",
+            "BOUNDCHECK",
+            "MUL_I",
+            "ADD_I",
+            "LOADF_ENT",
+            "LOADA_FLD",
+            "LOADF_F"
+        ]
+    );
+    assert_eq!(
+        names_in(&p, "g"),
+        [
+            "CONV_FI",
+            "BOUNDCHECK",
+            "ADD_I",
+            "LOADF_ENT",
+            "LOADA_FLD",
+            "LOADF_F"
+        ]
+    );
+    // The field is read from the entity the moved load gives, at the field the index selects.
+    let f = body(&p, "f");
+    assert_eq!((f[6].a, f[6].b), (f[4].c, f[5].c));
+    let g = body(&p, "g");
+    assert_eq!((g[5].a, g[5].b), (g[3].c, g[4].c));
+}
+
 // spec FTEF-31.34: the entity an array of fields is read through is loaded after an index that
 // calls, the call's value still read from the return global, and after one that branches,
 // whose jumps land where they did
@@ -8738,5 +8823,417 @@ fn a_fold_reads_the_string_joined_with_func() {
             "typedef struct { __int8 a; } s_t;\ns_t g;\nvoid(s_t *p) f = { *p = g; };\n"
         )
         .is_err()
+    );
+}
+
+// spec FTEF-12.23: a global's literal value is read with the flags in force where it stands:
+// under `qccx` a hexadecimal number is the float whose bits it is
+#[test]
+fn a_literal_value_is_read_with_its_flags() {
+    let progs = super::fte_progs(
+        "#pragma flag enable qccx\nfloat f = 0x3f800000;\nfloat h;\nvoid() g = { h = f; };\n",
+    );
+    let ofs = usize::try_from(super::global(&progs, "f")).unwrap();
+    assert_eq!(progs.globals[ofs].bits(), 0x3f80_0000);
+}
+
+/// Where each `STORE_F` of a float constant stores it, by the constant: the oracle's annotation
+/// of the same programs names each target `NAME+N`.
+fn float_stores(progs: &ProgsFile) -> Vec<(f32, i32)> {
+    let store = u32::try_from(qc_progs::Op::StoreF.number()).unwrap();
+    progs
+        .statements
+        .iter()
+        .filter(|s| s.op == store)
+        .map(|s| {
+            let value = f32::from_bits(progs.globals[usize::try_from(s.a).unwrap()].bits());
+            (value, s.b)
+        })
+        .collect()
+}
+
+// spec FTEF-6.36: a struct member's size that is a constant's name, another expression or a
+// `sizeof` is folded, and the struct's layout counts it
+#[test]
+fn a_member_array_sized_by_an_expression_is_folded() {
+    for size in ["N", "3*4", "sizeof(vector)"] {
+        let compiled = compile_fteqcc(&format!(
+            "#pragma target fte\nconst float N = 12;\nstruct S {{ float m[{size}]; }};\nS s;\n\
+             float after;\nvoid() t = {{ s.m[11] = 2; after = sizeof(S); }};\n"
+        ))
+        .unwrap();
+        let p = &compiled.progs;
+        let stores = float_stores(p);
+        assert!(
+            stores.contains(&(2.0, global(p, "s") + 11)),
+            "{size}: {stores:?}"
+        );
+        assert!(
+            stores.contains(&(48.0, global(p, "after"))),
+            "{size}: {stores:?}"
+        );
+    }
+}
+
+// spec FTEF-6.38: an anonymous member's members are stored at its place and their own, and
+// their records are named after its empty name
+#[test]
+fn an_anonymous_members_members_are_the_structs() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nfloat r;\nstruct S { float k; struct { float a; float b[3]; }; \
+         union { float c; struct { float x; float y; }; }; };\nS s;\nvoid() t = { s.b[2] = 4; \
+         s.a = 1; s.y = 5; r = s.x; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let k = global(p, "s.k");
+    for (name, word) in [
+        ("s..a", 1),
+        ("s..b[0]", 2),
+        ("s..b[2]", 4),
+        ("s..c", 5),
+        ("s...x", 5),
+        ("s...y", 6),
+    ] {
+        assert_eq!(global(p, name), k + word, "{name}");
+    }
+    let stores = float_stores(p);
+    for (value, word) in [(4.0, 4), (1.0, 1), (5.0, 6)] {
+        assert!(stores.contains(&(value, k + word)), "{word}: {stores:?}");
+    }
+}
+
+// spec FTEF-19.88: of the records at one word only the first is saved, a union's first member
+#[test]
+fn a_unions_later_members_are_not_saved() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nunion U { float a; float b; vector v; };\nU u;\n\
+         struct S { float k; union { struct { float x; float y; }; float c; }; };\nS s;\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let saved = |name: &str| {
+        p.global_defs
+            .iter()
+            .find(|d| string(p, d.s_name) == name)
+            .map(|d| d.type_bits & PROGS_DEF_SAVEGLOBAL != 0)
+            .unwrap()
+    };
+    for (name, expected) in [
+        ("u.a", true),
+        ("u.b", false),
+        ("u.v", false),
+        ("s.k", true),
+        ("s...x", true),
+        ("s...y", true),
+        ("s..c", false),
+    ] {
+        assert_eq!(saved(name), expected, "{name}");
+    }
+}
+
+/// The field records of `p`, each its name and field, in the order written.
+fn field_records(p: &ProgsFile) -> Vec<(String, u32)> {
+    p.field_defs
+        .iter()
+        .map(|d| (string(p, d.s_name), d.ofs))
+        .collect()
+}
+
+/// The field records `expected` names, each its name and field.
+fn named_fields(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+    expected
+        .iter()
+        .map(|(name, field)| ((*name).to_owned(), *field))
+        .collect()
+}
+
+// spec FTEF-6.39: a field of a struct type takes its words of fields, written as its members'
+// fields, an array member's elements and a union member's first member alone, each global
+// holding its field
+#[test]
+fn a_struct_fields_members_are_fields() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nstruct S { float a; float b[2]; \
+         union { float u; string w; } n; };\n.S fs;\n.float after;\nvoid() g = { float i = 1; \
+         self.fs.a = 1; self.fs.b[1] = 2; self.fs.b[i] = 3; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let expected = [
+        ("", 0),
+        ("health", 0),
+        ("fs.a", 1),
+        ("fs.b[0]", 2),
+        ("fs.b[1]", 3),
+        ("fs.n.u", 4),
+        ("after", 5),
+    ];
+    assert_eq!(field_records(p), named_fields(&expected));
+    for (name, field) in expected.iter().skip(2) {
+        assert_eq!(words(p, global(p, name), 1), [*field], "{name}");
+    }
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let fields: Vec<i32> = p.statements.iter().map(|s| s.b).collect();
+    // A constant index is the element's own field.
+    for name in ["fs.a", "fs.b[1]"] {
+        assert!(fields.contains(&global(p, name)), "{name}: {fields:?}");
+    }
+    // A variable index reads the field from the field's global at the member's word.
+    let load = p
+        .statements
+        .iter()
+        .find(|s| s.op == number(qc_progs::Op::LoadaFld))
+        .unwrap();
+    assert_eq!(load.a, global(p, "fs.a"));
+    for op in [
+        qc_progs::Op::ConvFtoi,
+        qc_progs::Op::Boundcheck,
+        qc_progs::Op::AddI,
+    ] {
+        assert!(p.statements.iter().any(|s| s.op == number(op)), "{op:?}");
+    }
+}
+
+// spec FTEF-6.40: `.union { ... };` and `.struct { ... };` make their named members fields at
+// the next words, a union's each at its start, an anonymous member's expanded in turn, the
+// next field past the furthest
+#[test]
+fn a_union_of_fields_is_expanded() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\n.union { float ua; vector ub; struct \
+         { float c; string d; }; };\n.struct { float sa; float sb[2]; };\n.float after;\n\
+         void() g = { self.ua = 1; self.sb[1] = 2; self.d = \"x\"; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    // spec FTEF-19.89: the records are written sorted by their field, those of one field in
+    // order
+    let expected = [
+        ("", 0),
+        ("health", 0),
+        ("ua", 1),
+        ("ub", 1),
+        ("ub_x", 1),
+        ("c", 1),
+        ("ub_y", 2),
+        ("d", 2),
+        ("ub_z", 3),
+        ("sa", 4),
+        ("sb[0]", 5),
+        ("sb[1]", 6),
+        ("after", 7),
+    ];
+    assert_eq!(field_records(p), named_fields(&expected));
+    for (name, field) in [("ua", 1), ("c", 1), ("d", 2), ("sa", 4), ("sb[1]", 6)] {
+        assert_eq!(words(p, global(p, name), 1), [field], "{name}");
+    }
+    assert_eq!(p.entityfields, 8);
+}
+
+// spec FTEF-6.40: a bitfield or `void` member of a struct of fields makes no field, and takes
+// no word (the pinned FTEQCC's records for the same source)
+#[test]
+fn a_bitfield_or_void_member_makes_no_field() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity e; float x;\n.struct { float a; int b : 3; void c; float d; };\n\
+         void() main = { x = e.a + e.d; };\n",
+    )
+    .unwrap();
+    let expected = [("", 0), ("a", 0), ("d", 1)];
+    assert_eq!(field_records(&compiled.progs), named_fields(&expected));
+}
+
+// spec FTEF-19.89: a record whose field is before every record's from the second goes to the
+// very front, ahead of the empty record: a class's pool, numbered after every other field, is
+// written before a later field
+#[test]
+fn a_first_field_written_late_goes_to_the_front() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\nclass C : entity { float m; };\n.float x;\n\
+         void() g = { C c = (C)self; c.m = 1; self.x = 2; };\n",
+    )
+    .unwrap();
+    let expected = [("x", 0), ("", 0), ("::float[0]", 1), ("C::__mm", 1)];
+    assert_eq!(field_records(&compiled.progs), named_fields(&expected));
+}
+
+// spec FTEF-6.40: in a body the fields are the function's locals, each holding its field
+#[test]
+fn a_bodys_union_of_fields_is_locals() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nvoid() g = { .union { float la; \
+         float lb; }; self.la = 1; };\n.float after;\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let g = function(p, "g");
+    let (la, lb) = (global(p, "la"), global(p, "lb"));
+    let start = g.parm_start;
+    assert!(la >= start && lb == la + 1, "{la} {lb} {start}");
+    assert_eq!(words(p, la, 2), [1, 1]);
+    assert_eq!(
+        field_records(p),
+        named_fields(&[("", 0), ("health", 0), ("after", 2)])
+    );
+}
+
+// spec FTEF-6.40: a body's union of fields takes its place among the other locals
+#[test]
+fn a_bodys_union_of_fields_is_in_its_place_among_the_locals() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity self;\n.float health;\nvoid() g = { float l0; .union { \
+         float la; float lb; }; float lc; self.la = 1; lc = 2; l0 = 3; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let at = |name: &str| global(p, name);
+    // Read from the pinned FTEQCC's progs of the same source: l0, la, lb, lc in that order.
+    let l0 = at("l0");
+    assert_eq!([at("la"), at("lb"), at("lc")], [l0 + 1, l0 + 2, l0 + 3]);
+}
+
+// spec FTEF-6.37: a struct a block writes is a type of its own to the block's end, whose
+// members a local of it is stored to, and another block's struct of its tag is another type
+#[test]
+fn a_blocks_struct_is_its_own_type() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nfloat r;\nvoid() t = { if (r) { struct S { float a; }; S s; s.a = 2; \
+         r = s.a; } if (r) { struct S { string q; float b; }; S u; u.b = 3; r = u.b; } };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let stores = float_stores(p);
+    assert_eq!(global(p, "u.b"), global(p, "u.q") + 1);
+    for (value, name) in [(2.0, "s.a"), (3.0, "u.b")] {
+        assert!(
+            stores.contains(&(value, global(p, name))),
+            "{name}: {stores:?}"
+        );
+    }
+}
+
+// spec FTEF-19.87: each later dimension of a definition's array, a global's or a local's, is
+// folded as its first, a constant's name, an expression or a fraction
+#[test]
+fn a_later_dimension_written_as_an_expression_is_folded() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nconst float N = 3;\nfloat g[2][N];\nfloat h[N][2*2];\n\
+         float k[2][2.5];\nvoid() t = { g[1][2] = 4; h[2][3] = 5; k[1][1] = 6; \
+         float l[2][N]; l[1][2] = 7; };\n",
+    )
+    .unwrap();
+    let p = &compiled.progs;
+    let stores = float_stores(p);
+    for (value, name, at) in [(4.0, "g", 5), (5.0, "h", 11), (6.0, "k", 3), (7.0, "l", 5)] {
+        assert!(
+            stores.contains(&(value, global(p, name) + at)),
+            "{name}: {stores:?}"
+        );
+    }
+}
+
+// spec FTEF-6.43: a member array named bare through a pointer, or its address, is the pointer
+// plus the words to the member by `OP_ADD_PIW`, the element's words included
+#[test]
+fn a_member_array_through_a_pointer_is_the_pointer_plus_its_words() {
+    let source = |e: &str| {
+        format!(
+            "#pragma target fte\nstruct S {{ float b; float a[4]; }};\nS *sp;\nfloat *q;\n\
+             float i;\nvoid() main = {{ q = {e}; }};\n"
+        )
+    };
+    // Read from the pinned FTEQCC's progs of the same sources.
+    for (e, words) in [("sp->a", 1), ("&sp->a", 1), ("sp[1].a", 6), ("&sp[1].a", 6)] {
+        let p = fte_progs(&source(e));
+        assert_eq!(names_in(&p, "main"), ["ADD_PIW"], "{e}");
+        let main = body(&p, "main");
+        assert_eq!((main[0].a, main[0].c), (global(&p, "sp"), global(&p, "q")));
+        assert_eq!(super::words(&p, main[0].b, 1), [words], "{e}");
+    }
+    let p = fte_progs(&source("sp[i].a"));
+    assert_eq!(
+        names_in(&p, "main"),
+        ["MUL_F", "CONV_FI", "ADD_I", "ADD_PIW"]
+    );
+    let main = body(&p, "main");
+    assert_eq!(super::words(&p, main[2].b, 1), [1]);
+    assert_eq!((main[3].b, main[3].c), (main[2].c, global(&p, "q")));
+}
+
+// spec FTEF-31.37: a pointer store's float index is made an integer once, where the store is
+// written, and before the `OP_ADD_PIW` of an update in place
+#[test]
+fn a_pointer_stores_index_is_made_an_integer_once() {
+    let source =
+        |s: &str| format!("#pragma target fte\nfloat *p;\nfloat i, x;\nvoid() main = {{ {s} }};\n");
+    // Read from the pinned FTEQCC's progs of the same sources.
+    for (statement, expected) in [
+        ("p[i * 2] = x;", &["MUL_F", "CONV_FI", "STOREP_F"][..]),
+        (
+            "p[i * 2] += x;",
+            &["MUL_F", "CONV_FI", "ADD_PIW", "ADDSTOREP_F"][..],
+        ),
+        (
+            "p[i * 2] *= x;",
+            &["MUL_F", "CONV_FI", "ADD_PIW", "MULSTOREP_F"][..],
+        ),
+        (
+            "p[i * 2]++;",
+            &[
+                "MUL_F", "CONV_FI", "LOADP_F", "ADD_F", "CONV_FI", "STOREP_F",
+            ][..],
+        ),
+    ] {
+        assert_eq!(
+            names_in(&fte_progs(&source(statement)), "main"),
+            expected,
+            "{statement}"
+        );
+    }
+    let p = fte_progs(&source("p[i * 2] += x;"));
+    let main = body(&p, "main");
+    assert_eq!((main[1].a, main[2].b), (main[0].c, main[1].c));
+    assert_eq!((main[2].a, main[3].b), (global(&p, "p"), main[2].c));
+}
+
+// spec FTEF-6.41: a member array of a pointer's element is read through the pointer from the
+// element's word plus the member's, its index added as an integer when either is one
+#[test]
+fn a_pointer_elements_member_array_is_read_through_the_pointer() {
+    let source = |e: &str| {
+        format!(
+            "#pragma target fte\nstruct S {{ float a[4]; float b; }};\nS *sp;\nfloat x, i;\n\
+             void() main = {{ x = {e}; }};\n"
+        )
+    };
+    // Read from the pinned FTEQCC's progs of the same sources.
+    let p = fte_progs(&source("sp[1].a[2]"));
+    assert_eq!(names_in(&p, "main"), ["LOADP_F"]);
+    let main = body(&p, "main");
+    assert_eq!(main[0].a, global(&p, "sp"));
+    assert_eq!(super::words(&p, main[0].b, 1), [7]);
+    let p = fte_progs(&source("sp[1].a[i]"));
+    assert_eq!(
+        names_in(&p, "main"),
+        ["CONV_FI", "BOUNDCHECK", "ADD_I", "LOADP_F"]
+    );
+    let main = body(&p, "main");
+    assert_eq!(super::words(&p, main[2].a, 1), [5]);
+    assert_eq!((main[2].b, main[3].b), (main[0].c, main[2].c));
+    assert_eq!(
+        names_in(&fte_progs(&source("sp[i].a[2]")), "main"),
+        ["MUL_F", "ADD_F", "CONV_FI", "LOADP_F"]
+    );
+    assert_eq!(
+        names_in(&fte_progs(&source("sp[i].a[i]")), "main"),
+        [
+            "MUL_F",
+            "CONV_FI",
+            "BOUNDCHECK",
+            "CONV_FI",
+            "ADD_I",
+            "LOADP_F"
+        ]
     );
 }

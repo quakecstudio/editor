@@ -83,6 +83,7 @@ fn host(spec: &ProjectSpec<'_>) -> AnalysisHost<MemoryLoader> {
         dialect: spec.dialect,
         target: spec.target,
         autoproto: false,
+        options: Vec::new(),
     };
     let mut host = AnalysisHost::new(loader, config);
     host.open(Path::new(ROOT)).expect("the project opens");

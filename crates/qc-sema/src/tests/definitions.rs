@@ -937,7 +937,7 @@ fn deprecated_definitions() {
 
 // spec FTEF-19.14: a state header's frame is read before its next function is declared, and
 // its literals are typed
-// spec QCD-4.9: E0309 "Type mismatch: TYPE, should be void()"
+// spec QCD-4.83: E0309 "Type mismatch: TYPE, should be void()"
 #[test]
 fn state_headers() {
     assert_eq!(
@@ -962,6 +962,51 @@ fn state_headers() {
     );
     // Under the vanilla profile the frame is a literal and the name is declared after it too.
     assert_eq!(vanilla("void() g = [1, h] {};\nvoid() h = {};\n"), []);
+}
+
+// spec FTEF-18.42: two constant frames that are not both single numbers, against the cycle's
+// direction, are "Forwards State Cycle with backwards range"; equal frames are not
+#[test]
+fn a_cycles_named_frames_against_its_direction() {
+    let defs = "const float A = 2;\n";
+    assert_eq!(fte(&format!("{defs}void() g = [++ A .. A] {{}};\n")), []);
+    assert_eq!(fte(&format!("{defs}void() g = [-- A .. A] {{}};\n")), []);
+    assert_eq!(
+        fte(&format!("{defs}void() g = [++ 3 .. A] {{}};\n")),
+        [Code::E0212]
+    );
+    assert_eq!(
+        fte(&format!("{defs}void() g = [-- 1 .. A] {{}};\n")),
+        [Code::E0212]
+    );
+}
+
+// spec FTEF-19.90: a next function the program defines as no `void()` is "Type mismatch", a
+// constant 0 none
+// spec QCD-4.83: E0309 for a global, a field or a function of another type
+#[test]
+fn a_next_function_of_another_type_is_a_mismatch() {
+    for (source, shown) in [
+        ("string s; void() g = [1, s] {};\n", "string"),
+        ("float f; void() g = [1, f] {};\n", "float"),
+        (".float fl; void() g = [1, fl] {};\n", ".float"),
+        (
+            "float(float x) h = {return x;}; void() g = [1, h] {};\n",
+            "float(float x)",
+        ),
+    ] {
+        assert_eq!(
+            fte_only(source),
+            (
+                Code::E0309,
+                format!("Type mismatch: {shown}, should be void()")
+            ),
+            "{source}"
+        );
+    }
+    assert_eq!(fte("const float Z = 0; void() g = [1, Z] {};\n"), []);
+    // Under the vanilla profile the name is declared, and another type is its redeclaration.
+    assert_eq!(vanilla("float f; void() g = [1, f] {};\n"), [Code::E0205]);
 }
 
 // spec FTEF-19.15: `Scope::name` of a class member the class lacks is a warning, of a struct an
@@ -1304,7 +1349,7 @@ fn extern_and_static_on_a_variable() {
     );
 }
 
-// spec FTEF-19.63: an initialiser that is an expression is compared by its text, and an
+// spec FTEF-19.86: an initialiser that is an expression is compared by its text, and an
 // attribute before the type is refused, as the pinned FTEQCC refuses it
 // spec FTEF-22.5: a module resolved without its preprocessing has no target, and its `extern`
 // functions are not checked

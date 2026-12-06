@@ -160,6 +160,14 @@ pub trait Loader {
         let _ = path;
         None
     }
+
+    /// The names of the files in the directory `dir`, in no order; none when it cannot be
+    /// listed or the loader cannot list it. FTEQCC's `-Facc` lists a directory's QuakeC files
+    /// when the module has no `progs.src` (PRJ-4.16).
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        let _ = dir;
+        Vec::new()
+    }
 }
 
 /// Whether two names are the same when case is ignored, as a case-insensitive file system
@@ -207,6 +215,25 @@ impl FileRules {
                 Ok((path, bytes))
             }
         }
+    }
+
+    /// The path of the file `path` names and every byte of it, as [`Self::open`] finds it: a
+    /// file the build reads whole, which no Ctrl-Z ends (FTEF-14.93, FTEF-14.94).
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the file being read.
+    pub fn open_whole<L: Loader + ?Sized>(
+        self,
+        loader: &mut L,
+        path: &Path,
+    ) -> io::Result<(PathBuf, Vec<u8>)> {
+        let path = match self {
+            Self::Host => path.to_path_buf(),
+            Self::Dos => stored_path(loader, path),
+        };
+        let bytes = loader.load(&path)?;
+        Ok((path, bytes))
     }
 }
 
@@ -266,6 +293,17 @@ impl Loader for FsLoader {
             .unwrap_or_else(|| Path::new("."));
         let entries = fs::read_dir(dir).ok()?.filter_map(Result::ok);
         stored_entry(name, entries.map(|entry| entry.file_name()))
+    }
+
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.file_name())
+            .collect()
     }
 }
 
@@ -369,5 +407,13 @@ impl Loader for MemoryLoader {
         }
         // As the file system's loader lists the directory whichever way it matches case.
         self.folded(path)?.last().map(|n| n.to_os_string())
+    }
+
+    fn file_names(&mut self, dir: &Path) -> Vec<OsString> {
+        self.files
+            .keys()
+            .filter(|path| path.parent() == Some(dir))
+            .filter_map(|path| path.file_name().map(OsStr::to_os_string))
+            .collect()
     }
 }

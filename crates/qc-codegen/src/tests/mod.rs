@@ -15,12 +15,18 @@
 )]
 
 mod api;
+mod asm;
 mod declarations;
+mod dumps;
 mod expressions;
+mod flags;
 mod fteqcc;
+mod merge;
 mod multi_arrays;
 mod output;
+mod reacc;
 mod statements;
+mod states;
 
 use std::path::PathBuf;
 
@@ -106,6 +112,18 @@ pub(crate) fn progs(source: &str) -> ProgsFile {
 /// The messages of a program that must not compile.
 pub(crate) fn errors(source: &str) -> Vec<String> {
     match compile_source(source) {
+        Ok(_) => panic!("{source:?} compiled"),
+        Err(CompileError::Diagnostics(diagnostics)) => diagnostics
+            .into_iter()
+            .map(|d| d.diagnostic.message)
+            .collect(),
+        Err(other) => panic!("{source:?}: {other:?}"),
+    }
+}
+
+/// The messages of a program that must not compile under the FTEQCC profile.
+pub(crate) fn errors_fteqcc(source: &str) -> Vec<String> {
+    match compile_fteqcc(source) {
         Ok(_) => panic!("{source:?} compiled"),
         Err(CompileError::Diagnostics(diagnostics)) => diagnostics
             .into_iter()

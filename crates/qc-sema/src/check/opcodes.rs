@@ -622,11 +622,107 @@ pub(crate) fn row(op: Op) -> Option<&'static Opcode> {
     OPCODES.get(op.number())
 }
 
+/// How `QCC_WriteGUIAsmFunction` prints an operand of a statement, by its row's type
+/// (FTEF-21.47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperandPrint {
+    /// `type_void`: not printed.
+    Absent,
+    /// `NULL`, a jump's: its offset, `%i`.
+    Offset,
+    /// Any other type: the definition at it, `QCC_VarAtOffset`.
+    Named,
+}
+
+/// When `QCC_WriteGUIAsmFunction` prints operand c after a and b (FTEF-21.47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThirdOperand {
+    /// `associative==ASSOC_LEFT`: whenever its type is not `void`.
+    Always,
+    /// A store's: only when the statement sets it, `statements[i].c.cast`.
+    WhenSet,
+}
+
+/// What `QCC_WriteGUIAsmFunction` reads of an opcode's row: its operands' prints and when it
+/// prints c after a and b (FTEF-21.47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OperandShape {
+    /// Operands a, b and c.
+    pub operands: [OperandPrint; 3],
+    /// When c is printed after a and b.
+    pub third: ThirdOperand,
+}
+
+impl OperandShape {
+    /// The shape of `op`'s row; `None` for a number past the table.
+    #[must_use]
+    pub fn of(op: Op) -> Option<Self> {
+        let row = row(op)?;
+        let print = |ty: OpType| match ty {
+            OpType::Void => OperandPrint::Absent,
+            OpType::None => OperandPrint::Offset,
+            OpType::Float
+            | OpType::Vector
+            | OpType::String
+            | OpType::Entity
+            | OpType::Field
+            | OpType::Function
+            | OpType::Pointer
+            | OpType::Integer
+            | OpType::Uint
+            | OpType::Int64
+            | OpType::Uint64
+            | OpType::Double
+            | OpType::Variant
+            | OpType::BoolFloat
+            | OpType::BoolInt
+            | OpType::FloatPointer
+            | OpType::IntPointer => OperandPrint::Named,
+        };
+        let [a, b, c] = row.types;
+        Some(Self {
+            operands: [print(a), print(b), print(c)],
+            third: match row.assoc {
+                Assoc::Left => ThirdOperand::Always,
+                Assoc::Right | Assoc::RightResult => ThirdOperand::WhenSet,
+            },
+        })
+    }
+}
+
 impl Opcode {
     /// Whether a statement of it writes a value to a temporary of its own, operand c
     /// (FTEF-27.16): not a store, whose `associative` is right, nor an opcode of no result.
     pub(crate) fn makes_value(&self) -> bool {
         self.assoc != Assoc::Right && self.types[2].etype() != Etype::Void
+    }
+
+    /// `OpAssignsToB`: whether a statement of it writes operand b, a store's or a bit store's.
+    pub(crate) fn assigns_to_b(&self) -> bool {
+        let op = self.op;
+        (Op::BitsetstoreF..=Op::BitclrstorepF).contains(&op)
+            || (Op::StoreI..=Op::StoreFi).contains(&op)
+            || matches!(op, Op::StorepC | Op::StorepI8 | Op::StorepI16)
+            || (Op::MulstoreF..=Op::SubstorepV).contains(&op)
+            || (Op::StoreF..=Op::StorepFnc).contains(&op)
+            || matches!(op, Op::StorepP | Op::StoreP | Op::StoreI64)
+    }
+
+    /// `OpAssignsToC`: whether a statement of it writes operand c: any opcode of a type c but
+    /// `void`, except the calls, switches and cases, the stores, the bit stores, the field
+    /// stores, which read c, and `OP_BOUNDCHECK`, `OP_UNUSED` and `OP_POP`.
+    pub(crate) fn assigns_to_c(&self) -> bool {
+        let op = self.op;
+        !(self.types[2] == OpType::Void
+            || (Op::SwitchF..=Op::Call8h).contains(&op)
+            || (Op::BitsetstoreF..=Op::BitclrstorepF).contains(&op)
+            || matches!(op, Op::StorepC | Op::StorepI8 | Op::StorepI16)
+            || (Op::StoreF..=Op::StorepFnc).contains(&op)
+            || matches!(op, Op::StorepP | Op::StoreP | Op::StoreI64)
+            || (Op::MulstoreF..=Op::SubstorepV).contains(&op)
+            || (Op::StoreI..=Op::StoreFi).contains(&op)
+            || (Op::StorefV..=Op::StorefI).contains(&op)
+            || matches!(op, Op::StorefI64 | Op::Boundcheck | Op::Unused | Op::Pop))
     }
 }
 

@@ -7,6 +7,7 @@
 //! target lacks is already emulated here (FTEF-27), once, where the checker also raises the
 //! warnings the emulation gives.
 
+use qc_diag::Span;
 use qc_progs::Op;
 
 use crate::check::etype::Etype;
@@ -152,6 +153,10 @@ pub enum Name {
     /// The immediate holding the number of the nested function the local definition is given,
     /// which the code generator numbers (FTEF-18.2).
     Nested(DefId),
+    /// The pointer immediate `QCC_MakeGAddress` makes under `pointerrelocs`: the address of the
+    /// definition and the bytes after its start, relocated when the definition is laid out
+    /// (FTEF-21.36).
+    Address(DefId, u32),
 }
 
 impl Name {
@@ -190,7 +195,8 @@ impl Name {
             | Self::Translated(_)
             | Self::ArrayGet(_)
             | Self::ArraySet(_)
-            | Self::Nested(_) => return None,
+            | Self::Nested(_)
+            | Self::Address(..) => return None,
         })
     }
 
@@ -207,6 +213,7 @@ impl Name {
             | Self::ArrayGet(_)
             | Self::ArraySet(_)
             | Self::Nested(_)
+            | Self::Address(..)
             | Self::RetLocal => true,
             Self::Parameter(slot) | Self::ParameterWord(slot, _) => *slot >= MAX_PARMS,
             Self::Made(_)
@@ -248,6 +255,9 @@ pub enum Effect {
     Autocvar(Name),
     /// A `for` loop begins, whose end forgets the local arrays' functions made in it.
     ForBegin,
+    /// The fields of the `.union { ... };` or `.struct { ... };` whose type is at this span of
+    /// the body's file are made, the function's locals (FTEF-6.40).
+    Fields(Span),
     /// The `for` loop begun last ends: the getters and setters of local arrays made since it
     /// began are forgotten, and a later use makes new ones (FTEF-19.78).
     ForEnd,
@@ -351,6 +361,11 @@ impl BodyStatement {
             Op::LoadF | Op::LoadV | Op::LoadS | Op::LoadEnt | Op::LoadFld | Op::LoadFnc
         );
         if load && matches!(self.c, Some(Name::Parameter(_))) {
+            return None;
+        }
+        // A result written into a value an earlier statement made, as a frame cycle moves its
+        // frame on in the frame's own temporary (FTEF-18.43), takes none.
+        if matches!(self.c, Some(Name::Made(made)) if made != index) {
             return None;
         }
         let etype = if row.makes_value() {

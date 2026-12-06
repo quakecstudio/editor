@@ -11,6 +11,7 @@ use qc_syntax::{Dialect, QC_MAX_NESTING};
 use crate::db::Db;
 use crate::ir::{StatementIndex, StringIndex};
 use crate::symbol::{DefId, FileId};
+use crate::ty::VarargFloats;
 use crate::ty::{FROM_AST_CALLS, FunctionType, ParamLabels, SimpleType, Type, TypeContext};
 use qc_diag::Span;
 
@@ -87,6 +88,7 @@ fn function_type_lowers() {
             ],
             variadic: false,
             labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
         }))
     );
 }
@@ -779,7 +781,7 @@ fn a_generated_call_stores_its_defaults() {
     assert_eq!(statements[2].0, Op::Call2);
 }
 
-// FTEF-30.2: under `ifvector` a vector's test is `NOT_V` then the other jump: `if (v)`'s
+// FTEF-30.21: under `ifvector` a vector's test is `NOT_V` then the other jump: `if (v)`'s
 // `IFNOT` an `IF` of `!v`, and `if (!v)`'s `IF` an `IFNOT` of it
 #[test]
 fn a_generated_vector_test_flips_its_jump() {
@@ -1139,7 +1141,7 @@ fn a_generated_aggregate_stores_each_component() {
     );
 }
 
-// FTE-19.8, FTEF-27.4: an int converted to a float by the program's itof is the helper's
+// FTE-19.8, FTEF-27.27: an int converted to a float by the program's itof is the helper's
 // call of the value, which the assignment then stores from the return global
 #[test]
 fn a_generated_conversion_calls_its_helper() {

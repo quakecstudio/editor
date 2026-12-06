@@ -361,6 +361,7 @@ impl<L: Loader, W: Write> Server<L, W> {
             dialect: options.dialect,
             target: options.target,
             autoproto: options.autoproto.unwrap_or(false),
+            options: Vec::new(),
         });
         let root = params
             .workspace_folders

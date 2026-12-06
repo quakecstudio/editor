@@ -29,6 +29,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 # A headless wgpu device for the GPU tests.
 egui_kittest = { workspace = true, features = ["wgpu"] }
+# The device's counts of the buffers and textures it holds, to see a dropped one freed.
+wgpu = { workspace = true, features = ["counters"] }
 
 [lints]
 workspace = true

@@ -297,6 +297,7 @@ mod tests {
             defines: Vec::new(),
             include_dirs: Vec::new(),
             fixed: Vec::new(),
+            options: Vec::new(),
             graph,
         };
         let reported = reported_entries(&module);

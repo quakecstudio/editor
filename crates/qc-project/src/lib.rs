@@ -13,6 +13,7 @@
 
 mod graph;
 mod manifest;
+mod options;
 
 #[cfg(test)]
 mod tests;
@@ -20,10 +21,11 @@ mod tests;
 #[cfg(test)]
 pub(crate) use graph::PRJ_MAX_DEPTH;
 pub use graph::{
-    Define, Diagnostic, FileGraph, Form, GraphFile, GraphIndex, ModuleRules, PRJ_MAX_FILES, Via,
-    build_graph,
+    Define, Diagnostic, FileGraph, Form, GraphFile, GraphIndex, MissingSource, ModuleRules,
+    PRJ_MAX_FILES, Via, build_graph,
 };
 pub use manifest::{Action, ActionFault, Binding, Impulse, ManifestError, Task, tasks};
+use options::{CompilerOptions, OptionError};
 pub use qc_lexer::Code;
 pub use qc_preproc::{FileRules, FsLoader, Loader, MemoryLoader, normalize};
 
@@ -187,6 +189,9 @@ pub struct Module {
     /// Names whose value only [`Self::defines`] sets, which no `#define` or `#undef` in its
     /// files changes (PRJ-5.19).
     pub fixed: Vec<String>,
+    /// The compiler's command line options it is built with, after those `-D` and `-I` gave to
+    /// [`Self::defines`] and [`Self::include_dirs`] (PRJ-2.18).
+    pub options: Vec<String>,
     /// The files it compiles, in order.
     pub graph: FileGraph,
 }
@@ -243,6 +248,12 @@ pub enum ProjectError {
         /// The directory.
         dir: PathBuf,
     },
+    /// An option given to a project with no `quakec.toml` chooses the files or the output,
+    /// which its `progs.src` and the build directory give (PRJ-2.18).
+    BadOption {
+        /// The option.
+        option: String,
+    },
 }
 
 impl fmt::Display for ProjectError {
@@ -253,6 +264,11 @@ impl fmt::Display for ProjectError {
             Self::NoProject { dir } => {
                 write!(f, "{}: no {PRJ_MANIFEST} and no progs.src", dir.display())
             }
+            Self::BadOption { option } => write!(
+                f,
+                "option \"{option}\" chooses the files or the output, which progs.src and the \
+                 build directory give"
+            ),
         }
     }
 }
@@ -262,7 +278,7 @@ impl std::error::Error for ProjectError {
         match self {
             Self::Read { source, .. } => Some(source),
             Self::Manifest { error, .. } => Some(error),
-            Self::NoProject { .. } => None,
+            Self::NoProject { .. } | Self::BadOption { .. } => None,
         }
     }
 }
@@ -293,34 +309,69 @@ pub fn open(path: &Path) -> Result<Project, ProjectError> {
 /// [`ProjectError`] when `quakec.toml` cannot be read or is invalid, or when the directory has
 /// neither it nor `progs.src`.
 pub fn open_dir<L: Loader>(loader: &mut L, dir: &Path) -> Result<Project, ProjectError> {
-    let manifest = dir.join(PRJ_MANIFEST);
-    match loader.load(&manifest) {
-        Ok(bytes) => from_manifest(loader, dir, &manifest, &bytes),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let progs = dir.join("progs.src");
-            if let Err(err) = loader.load(&progs) {
-                return Err(if err.kind() == io::ErrorKind::NotFound {
-                    ProjectError::NoProject {
-                        dir: dir.to_path_buf(),
-                    }
-                } else {
-                    ProjectError::Read {
-                        path: progs,
-                        source: err,
-                    }
-                });
-            }
-            let mut sources = vec![progs];
-            let csprogs = dir.join("csprogs.src");
-            if loader.load(&csprogs).is_ok() {
-                sources.push(csprogs);
-            }
-            Ok(bare(loader, dir, &sources))
+    Opening::default().open_dir(loader, dir)
+}
+
+/// What the editor or `quakec-ide` says of how a project is read, beyond its directory.
+#[derive(Clone, Copy, Debug)]
+pub struct Opening<'a> {
+    /// The compiler options each module is built with after its own (PRJ-2.18).
+    pub options: &'a [String],
+    /// The dialect a project with no `quakec.toml` is read in (PRJ-2.17).
+    pub bare_dialect: Dialect,
+}
+
+impl Default for Opening<'_> {
+    fn default() -> Self {
+        Self {
+            options: &[],
+            bare_dialect: Dialect::Vanilla,
         }
-        Err(source) => Err(ProjectError::Read {
-            path: manifest,
-            source,
-        }),
+    }
+}
+
+impl Opening<'_> {
+    /// Opens the project in directory `dir` as [`open_dir`] does, as this says: each module
+    /// built with its options after its own (PRJ-2.18), and a bare project read in its dialect.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_dir`]; [`ManifestError::BadOption`], or for a bare project
+    /// [`ProjectError::BadOption`], for an option that chooses the files or the output.
+    pub fn open_dir<L: Loader>(&self, loader: &mut L, dir: &Path) -> Result<Project, ProjectError> {
+        let opening = self;
+        let manifest = dir.join(PRJ_MANIFEST);
+        match loader.load(&manifest) {
+            Ok(bytes) => from_manifest(loader, dir, &manifest, &bytes, opening.options),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let given = CompilerOptions::read(opening.bare_dialect, opening.options).map_err(
+                    |OptionError::ChoosesFiles(option)| ProjectError::BadOption { option },
+                )?;
+                let progs = given.source(&dir.join("progs.src"));
+                if let Err(err) = loader.load(&progs) {
+                    return Err(if err.kind() == io::ErrorKind::NotFound {
+                        ProjectError::NoProject {
+                            dir: dir.to_path_buf(),
+                        }
+                    } else {
+                        ProjectError::Read {
+                            path: progs,
+                            source: err,
+                        }
+                    });
+                }
+                let mut sources = vec![progs];
+                let csprogs = dir.join("csprogs.src");
+                if loader.load(&csprogs).is_ok() {
+                    sources.push(csprogs);
+                }
+                Ok(bare(loader, dir, &sources, (opening, &given)))
+            }
+            Err(source) => Err(ProjectError::Read {
+                path: manifest,
+                source,
+            }),
+        }
     }
 }
 
@@ -349,9 +400,16 @@ pub fn open_file<L: Loader>(loader: &mut L, file: &Path) -> Result<Project, Proj
             path: file.to_path_buf(),
             source,
         })?;
-        return from_manifest(loader, &dir, file, &bytes);
+        return from_manifest(loader, &dir, file, &bytes, &[]);
     }
-    Ok(bare(loader, &dir, &[file.to_path_buf()]))
+    let opening = Opening::default();
+    let given = CompilerOptions::default();
+    Ok(bare(
+        loader,
+        &dir,
+        &[file.to_path_buf()],
+        (&opening, &given),
+    ))
 }
 
 /// The directory's own name, if it has one.
@@ -371,6 +429,7 @@ fn from_manifest<L: Loader>(
     root: &Path,
     path: &Path,
     bytes: &[u8],
+    extra_options: &[String],
 ) -> Result<Project, ProjectError> {
     let text = String::from_utf8_lossy(bytes);
     let manifest::Parsed {
@@ -396,26 +455,48 @@ fn from_manifest<L: Loader>(
     let target = project.target.unwrap_or(Target::Quake);
     let mut out = Vec::new();
     for module in modules {
-        let src = normalize(&root.join(&module.src));
-        let include_dirs: Vec<PathBuf> = module
+        let module_dialect = module.dialect.unwrap_or(dialect);
+        let mut options = module.options;
+        options.extend_from_slice(extra_options);
+        let given = CompilerOptions::read(module_dialect, &options).map_err(
+            |OptionError::ChoosesFiles(option)| ProjectError::Manifest {
+                path: path.to_path_buf(),
+                error: ManifestError::BadOption {
+                    module: module.name.clone(),
+                    option,
+                },
+            },
+        )?;
+        let src = given.source(&normalize(&root.join(&module.src)));
+        let mut include_dirs: Vec<PathBuf> = module
             .include_dirs
             .iter()
             .map(|d| normalize(&root.join(d)))
             .collect();
+        // PRJ-2.18: FTEQCC runs in the source's directory, so an `-I` is under it.
+        let src_dir = src.parent().unwrap_or_else(|| Path::new(""));
+        include_dirs.extend(
+            given
+                .include_dirs
+                .iter()
+                .map(|d| normalize(&src_dir.join(d))),
+        );
+        let mut defines = module.defines;
+        defines.extend(given.defines);
         let output = module.output.map_or_else(
             || default_output(root, &mod_name, module.kind),
             |o| normalize(&root.join(o)),
         );
-        let module_dialect = module.dialect.unwrap_or(dialect);
         let mut graph = build_graph(
             loader,
             &src,
-            &module.defines,
+            &defines,
             &include_dirs,
             module_dialect.into(),
             ModuleRules {
                 files: module_dialect.file_rules(),
                 fixed: &module.fixed,
+                missing: given.missing,
             },
         );
         // PRJ-2.12: a module whose source cannot be read is the manifest's problem, named by
@@ -433,9 +514,10 @@ fn from_manifest<L: Loader>(
             dialect: module_dialect,
             target: module.target.unwrap_or(target),
             output,
-            defines: module.defines,
+            defines,
             include_dirs,
             fixed: module.fixed,
+            options,
             graph,
         });
     }
@@ -482,20 +564,39 @@ fn bare_module_name(root: &Path, src: &Path) -> String {
         .join("/")
 }
 
-/// A bare project of `sources` and every source file they register (PRJ-1.2 to PRJ-1.5).
-fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project {
+/// A bare project of `sources` and every source file they register (PRJ-1.2 to PRJ-1.5), each
+/// module read in the opening's dialect with its options' defines and include directories
+/// (PRJ-2.18).
+fn bare<L: Loader>(
+    loader: &mut L,
+    root: &Path,
+    sources: &[PathBuf],
+    (opening, given): (&Opening<'_>, &CompilerOptions),
+) -> Project {
     let mod_name = default_mod_name(root);
+    let dialect = opening.bare_dialect;
     let mut queue: VecDeque<PathBuf> = sources.iter().map(|s| normalize(s)).collect();
     let mut seen: Vec<PathBuf> = queue.iter().cloned().collect();
     let mut modules: Vec<Module> = Vec::new();
     while let Some(src) = queue.pop_front() {
+        // PRJ-2.18: FTEQCC runs in the source's directory, so an `-I` is under it.
+        let src_dir = src.parent().unwrap_or_else(|| Path::new(""));
+        let include_dirs: Vec<PathBuf> = given
+            .include_dirs
+            .iter()
+            .map(|d| normalize(&src_dir.join(d)))
+            .collect();
         let graph = build_graph(
             loader,
             &src,
-            &[],
-            &[],
-            qc_lexer::Dialect::Vanilla,
-            ModuleRules::default(),
+            &given.defines,
+            &include_dirs,
+            dialect.into(),
+            ModuleRules {
+                files: dialect.file_rules(),
+                fixed: &[],
+                missing: given.missing,
+            },
         );
         for registered in &graph.sourcefiles {
             if !seen.contains(registered) {
@@ -516,11 +617,12 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
             kind,
             output: default_output(root, &mod_name, kind),
             src,
-            dialect: Dialect::Vanilla,
+            dialect,
             target: Target::Quake,
-            defines: Vec::new(),
-            include_dirs: Vec::new(),
+            defines: given.defines.clone(),
+            include_dirs,
             fixed: Vec::new(),
+            options: opening.options.to_vec(),
             graph,
         });
     }
@@ -530,7 +632,7 @@ fn bare<L: Loader>(loader: &mut L, root: &Path, sources: &[PathBuf]) -> Project 
         name: dir_name(root).unwrap_or_else(|| "project".to_owned()),
         mod_name,
         base: None,
-        dialect: Dialect::Vanilla,
+        dialect,
         target: Target::Quake,
         modules,
         tasks: Vec::new(),

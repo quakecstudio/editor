@@ -259,6 +259,12 @@ impl Compiler<'_> {
                 return self.nested_local(syntax, local, span).map(|_| ());
             }
             Effect::Nested(_) => return Ok(()),
+            Effect::Fields(at) => {
+                let expansion = self.index.field_expansion(self.file, at).at(span)?;
+                self.program.expand_fields(self.index, expansion).at(span)?;
+                self.locals_end = self.program.next_global().at(span)?;
+                return Ok(());
+            }
         };
         self.resolve(name, index, (body, slots), span)?;
         if let Name::Def(id, _) = name
@@ -449,12 +455,24 @@ impl Compiler<'_> {
             }
             Name::String(string) => {
                 let bytes = body.string(string).at(span)?.to_vec();
-                let place = self.program.immediate(&Literal::String(bytes)).at(span)?;
+                let literal = self.string_made(Literal::String(bytes), span.start);
+                let place = self.program.immediate(&literal).at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Translated(string) => {
                 let bytes = body.string(string).at(span)?.to_vec();
-                let place = self.program.translated(&bytes).at(span)?;
+                let place = self
+                    .program
+                    .translated(
+                        &bytes,
+                        (self.file, body.translated_at(string).unwrap_or(span.start)),
+                    )
+                    .at(span)?;
+                self.program.def(place).at(span)?.ofs
+            }
+            Name::Address(id, bytes) => {
+                let target = self.program.get_def(self.index, id).at(span)?;
+                let place = self.program.address_immediate(target, bytes).at(span)?;
                 self.program.def(place).at(span)?.ofs
             }
             Name::Made(made) => slots.slot(made).at(span)?,

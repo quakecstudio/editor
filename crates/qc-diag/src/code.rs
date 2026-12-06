@@ -215,7 +215,7 @@ pub enum Code {
     E0307,
     /// "Goto statement with no matching label \"NAME\"" (QCD-4.81).
     E0308,
-    /// "Type mismatch: TYPE, should be void()" (QCD-4.9).
+    /// "Type mismatch: TYPE, should be void()" (QCD-4.83).
     E0309,
     /// "Cannot use 'this' outside of an OO function" (QCD-4.10).
     E0310,
@@ -324,7 +324,7 @@ pub enum Code {
     /// A union initialised with more than one member, each starting where the first does
     /// (FTEF-19.47).
     E0355,
-    /// A struct member array of size 0 (FTEF-6.17).
+    /// A struct member array of size 0 (FTEF-6.36).
     E0356,
     /// "left operand (NAME) has a bit offset": a store through a pointer to a bitfield that does
     /// not start its word (QCD-4.58).
@@ -335,8 +335,8 @@ pub enum Code {
     /// "Unable to evaluate to numeric constant": a store to a field of an 8- or 16-bit integer
     /// (QCD-4.60).
     E0359,
-    /// "Unable to evaluate to numeric constant": a vector or string constant read as an index
-    /// (QCD-4.61).
+    /// "Unable to evaluate to numeric constant": a vector or string constant read as an index or
+    /// as a definition's array size (QCD-4.82).
     E0360,
     /// "Cannot use addressof operator ('&') on a global. Please use the FTE target.": the
     /// address of a string's character (QCD-4.62).
@@ -406,6 +406,9 @@ pub enum Code {
     E0511,
     /// "too many NAME for progs.dat: ..." (QCD-6.12).
     E0512,
+    /// An error of FTEQCC's reacc syntax, with FTEQCC's text, or a reacc construct this profile
+    /// refuses (QCD-6.13).
+    E0513,
     /// "No destination filename.  qcc -help for info." (QCD-5.1).
     E0401,
     /// "Error opening PATH: REASON" (QCD-5.2).
@@ -450,7 +453,7 @@ pub enum Code {
     W0115,
     /// "Identical precompiler definition of NAME", FTEQCC's F316 (QCD-7.59).
     W0116,
-    /// A warning FTEQCC gives no name, with FTEQCC's text (QCD-7.60).
+    /// A warning FTEQCC gives no name, with FTEQCC's text (QCD-7.117).
     W0117,
     /// "** is unsafe around pointers, use *^ instead.", FTEQCC's F321 (QCD-7.61).
     W0118,
@@ -648,7 +651,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, in order.
-    pub const ALL: [Self; 284] = [
+    pub const ALL: [Self; 285] = [
         Self::E0101,
         Self::E0102,
         Self::E0103,
@@ -833,6 +836,7 @@ impl Code {
         Self::E0510,
         Self::E0511,
         Self::E0512,
+        Self::E0513,
         Self::W0101,
         Self::W0102,
         Self::W0103,
@@ -1201,6 +1205,7 @@ impl Code {
             Self::E0379 => "E0379",
             Self::E0511 => "E0511",
             Self::E0512 => "E0512",
+            Self::E0513 => "E0513",
             Self::E0312 => "E0312",
             Self::E0311 => "E0311",
             Self::E0310 => "E0310",
@@ -1442,6 +1447,7 @@ impl Code {
             | Self::E0313
             | Self::E0511
             | Self::E0512
+            | Self::E0513
             | Self::E0404
             | Self::E0302
             | Self::E0314

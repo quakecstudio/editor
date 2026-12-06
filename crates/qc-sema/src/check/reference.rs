@@ -19,10 +19,12 @@ use crate::cast::ConstType;
 use crate::{VECTOR_WORDS, VECTOR_WORDS_FLOAT};
 use qc_syntax::c_scalar::CScalar;
 
+use crate::check::Constness;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
+use crate::check::pointer::WORD_BYTES;
 use crate::check::pointer::{Pointee, int};
 use crate::check::{
     Bitfield, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
@@ -595,7 +597,7 @@ impl Checker<'_> {
         } else {
             float
         };
-        // FTEF-6.24: a struct's member array is read by the struct's `ArrayGet`, which returns
+        // FTEF-6.43: a struct's member array is read by the struct's `ArrayGet`, which returns
         // the struct: one of more than three words is returned through storage `OP_PUSH`
         // makes.
         let big_struct = element
@@ -799,17 +801,15 @@ impl Checker<'_> {
         })
     }
 
-    /// The element at `at` of the array of fields `def` that `base`, an entity's field, reads:
-    /// loaded from the array as the index is read, the field it selects.
+    /// The element at `at`, scaled to words, of the array of fields `def` that `base`, an
+    /// entity's field, reads: loaded from the array as the index is read, the field it selects.
     fn field_array_element(
         &mut self,
         base: Value,
         def: crate::DefId,
-        at: Value,
+        at: &Value,
         span: Span,
     ) -> Checked {
-        // The index counts elements of the field's type, a vector's three words each.
-        let at = self.scaled_index(&base.ty, at, span)?;
         // FTEF-31.33: at a constant index the element is the array's definition at the
         // element's word, a field as any other.
         if let Some(constant) = at.known() {
@@ -825,13 +825,63 @@ impl Checker<'_> {
                 _ => base,
             });
         }
+        self.field_array_load(base, def, at, span)
+    }
+
+    /// FTEF-6.39: an element of the member array `array` of the struct field `field`, whose
+    /// definition is `def`, of an entity, `e.fs.b[i]`, the index `at` (`constant` when known)
+    /// read after the statements before `after_base`: the field the index selects from the
+    /// array's word, after its bound is checked and the index scaled and added to the word
+    /// (`OP_ADD_I`), the field loaded from the field's definition.
+    fn struct_field_element(
+        &mut self,
+        base: &Value,
+        (field, array, def): (FieldRef, MemberArray, crate::DefId),
+        (at, constant): (Value, Option<i32>),
+        (after_base, span): (usize, Span),
+    ) -> Checked {
+        self.bounds(constant, array.length, span);
+        let at = self.bound_checked(at, constant, array.length, span)?;
+        let at = self.scaled_index(&base.ty, at, span)?;
+        let element_of = |entity, element| Value {
+            reference: Reference::Field(Box::new(FieldRef {
+                entity,
+                element,
+                array: None,
+                ..field.clone()
+            })),
+            ..base.clone()
+        };
+        if let Some(index) = at.known().and_then(eval_int) {
+            let MemberStart::Word(start) = array.start else {
+                self.followed = false;
+                return Ok(element_of(field.entity, field.element));
+            };
+            let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
+            return Ok(element_of(field.entity, element));
+        }
+        // FTEF-31.34: the entity is read once the whole index, the array's word added, is.
+        let at = self.member_array_index(&array, &at, span)?;
+        let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
+        self.field_array_load(element_of(entity, field.element), def, &at, span)
+    }
+
+    /// The field at the index `at`, no constant and scaled, of the array of fields `def`, which
+    /// `base`, an entity's field, is then read or stored at.
+    fn field_array_load(
+        &mut self,
+        base: Value,
+        def: crate::DefId,
+        at: &Value,
+        span: Span,
+    ) -> Checked {
         // The array is of fields, whatever they hold: its element is loaded by
         // `OP_LOADA_FLD`, after the index's bound is checked.
         let array = Value {
             sym: Sym::Def(def, false, 0),
             ..Value::of(Type::Field(base.ty.clone().into()))
         };
-        match self.load_from_array(&array, &at, ElementKind::Element, span)? {
+        match self.load_from_array(&array, at, ElementKind::Element, span)? {
             // FTEF-31.19: the field `OP_LOADA_*` loaded is the one the entity's is read or
             // stored at.
             ArrayRead::Loaded(loaded) => {
@@ -1162,10 +1212,29 @@ impl Checker<'_> {
     /// field's component, a constant index past 2 the fatal error "(vector) array index out of
     /// bounds" or "(.vector) ..."; anything else is no array, and FTEQCC's parser stops at the
     /// `[`, "expected ;, found [".
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch over every kind of value an index reads, in FTEQCC's order"
+    )]
     pub(super) fn index(&mut self, index: &ast::IndexExpr) -> Checked {
         let span = index.syntax().span();
         let base = self.expr_of(index.base())?;
         let base = self.array_type_member(base, span)?;
+        // FTEF-24.18: under `qccx` an entity's `[` or `^[` selects a field.
+        let bracket = index
+            .caret()
+            .or_else(|| index.syntax().token_of(qc_syntax::SyntaxKind::LBracket))
+            .map_or(span, |token| token.span());
+        if let Some(field) = self.qccx_field(&base, index, bracket)? {
+            return Ok(field);
+        }
+        // `e^[x]` of a value that is no entity is `^` of it and the vector `[x]`.
+        if index.caret().is_some() {
+            let lhs = self.read(base, span)?;
+            let rhs = self.value(index.index())?;
+            let value = self.operator_at(BinaryOp::BitXor, bracket, &lhs, &rhs)?;
+            return Ok(value.unwrap_or_else(Value::unknown));
+        }
         let after_base = self.generated.len();
         let at = self.value(index.index())?;
         self.end_of_construct()?;
@@ -1197,6 +1266,13 @@ impl Checker<'_> {
         if let Some(element) = self.accessor_index(&base, &at, index.syntax().span())? {
             return Ok(element);
         }
+        if let Reference::Field(field) = &base.reference
+            && let Some(array) = field.array.clone()
+            && let Some(def) = field.def
+        {
+            let field = (field.as_ref().clone(), array, def);
+            return self.struct_field_element(&base, field, (at, constant), (after_base, span));
+        }
         // An array of fields, `this.arr[i]`: the field the index selects, an entity's field to
         // read or store.
         if let Reference::Field(field) = &base.reference
@@ -1206,8 +1282,10 @@ impl Checker<'_> {
             let length = self.env.array_length(def);
             self.bounds(constant, length, span);
             let at = self.bound_checked(at, constant, length, span)?;
+            // The index counts elements of the field's type, a vector's three words each.
+            let at = self.scaled_index(&base.ty, at, span)?;
             // FTEF-31.34: the entity the array's fields are read through is loaded after the
-            // index is read and checked.
+            // index is read, checked and scaled.
             let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
             let base = Value {
                 reference: Reference::Field(Box::new(FieldRef {
@@ -1216,7 +1294,7 @@ impl Checker<'_> {
                 })),
                 ..base.clone()
             };
-            return self.field_array_element(base, def, at, span);
+            return self.field_array_element(base, def, &at, span);
         }
         if base.is_array_head() {
             let length = self.head_length(&base);
@@ -1399,16 +1477,27 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.24: a member array's index added to the member's word, `idx` an `int` on a target
+    /// FTEF-6.43: a member array's index added to the member's word, `idx` an `int` on a target
     /// with `OP_ADD_I` and else a float: `OP_ADD_F` of two floats, else `OP_ADD_I` of both made
     /// integers.
     fn member_array_index(&mut self, member: &MemberArray, at: &Value, span: Span) -> Checked {
+        let int_target = self.env.target_at(span.start).valid(Op::AddI);
         let word = match &member.start {
-            // The struct an element at an index that is no constant: that index plus this.
+            // The struct an element at an index that is no constant: that index plus this, both
+            // integers when either is one and the target adds them, else as floats.
+            MemberStart::Index(outer)
+                if int_target
+                    && [&outer.ty, &at.ty]
+                        .into_iter()
+                        .any(|ty| self.etype_of(ty) == Some(Etype::Integer)) =>
+            {
+                let outer = self.converted(outer, Etype::Integer, span)?;
+                let at = self.converted(at, Etype::Integer, span)?;
+                return self.emit(Op::AddI, &outer, &at, span);
+            }
             MemberStart::Index(outer) => return self.joined_index(outer, at, span),
             MemberStart::Word(word) => i32::try_from(*word).unwrap_or(i32::MAX),
         };
-        let int_target = self.env.target_at(span.start).valid(Op::AddI);
         let offset = if int_target {
             Value::constant(Constant::int(word))
         } else {
@@ -1511,19 +1600,29 @@ impl Checker<'_> {
                 })
             }
             Reference::Field(_) | Reference::Accessor(_) => Ok(pointer_to(&value.ty)),
-            // FTEF-6.24: a member array through a pointer is the pointer plus its offset.
+            // FTEF-6.43: a member array through a pointer is `&(p[words])`, the pointer plus
+            // the words to the member by `OP_ADD_PIW`; at no words, the pointer, which the body
+            // does not name.
             Reference::ArrayHead(Some(MemberArray {
-                through: Some(_),
-                start: MemberStart::Word(word),
+                through: Some(through),
+                start,
                 ..
             })) => {
-                let pointer = pointer_to(&value.ty);
-                if word != 0 {
-                    let bytes = word.saturating_mul(4);
-                    let offset = Value::constant(Constant::int(i32::try_from(bytes).unwrap_or(0)));
-                    self.emit(Op::AddI, &pointer, &offset, span)?;
+                let address = pointer_to(&value.ty);
+                let words = match start {
+                    MemberStart::Word(word) => int(i32::try_from(word).unwrap_or(i32::MAX)),
+                    MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
+                };
+                if words.known().is_some_and(|c| c.i() == 0) {
+                    self.followed = false;
+                    return Ok(address);
                 }
-                Ok(pointer)
+                let sum = self.emit(Op::AddPiw, &address, &words, span)?;
+                self.name_last(Op::AddPiw, Some(through), None);
+                Ok(Value {
+                    ty: address.ty,
+                    ..sum
+                })
             }
             Reference::Global | Reference::ArrayHead(_) | Reference::Element(_) => {
                 self.definition_address(value, span)
@@ -1720,9 +1819,38 @@ impl Checker<'_> {
         };
         let word = match value.sym {
             Sym::Def(_, _, word) => Some(word),
-            Sym::Temp | Sym::Immediate(_) => None,
+            Sym::Temp | Sym::Immediate(_) | Sym::Address(..) => None,
         };
+        // FTEF-21.36: under `pointerrelocs` an address at global scope, and in a function one
+        // at a constant index, is the immediate `QCC_MakeGAddress` makes, relocated as the
+        // definition is laid out; at global scope without it no statement is generated.
+        let relocs = self.env.flags_at(span.start).has(FteFlag::Pointerrelocs);
+        let indexed = matches!(
+            value.reference,
+            Reference::Element(_) | Reference::ArrayHead(Some(_))
+        );
+        if relocs
+            && (self.global || indexed)
+            && let Some(place) = value.definition_place().filter(|p| p.index().is_none())
+        {
+            let bytes = match narrow_bits(&value.ty).filter(|_| indexed) {
+                Some(bits) => place
+                    .words()
+                    .wrapping_mul(bits.checked_div(BYTE_BITS).unwrap_or_default()),
+                None => place.words().wrapping_mul(WORD_BYTES.unsigned_abs()),
+            };
+            return Ok(Value {
+                constness: Constness::Opaque,
+                sym: Sym::Address(place.def(), bytes),
+                ..pointer_to(&value.ty)
+            });
+        }
         if self.global {
+            let message = format!(
+                "Unable to generate statements at global scope ({}).",
+                Op::Globaladdress.name()
+            );
+            self.env.report(Code::E0345, span, message);
             return Ok(pointer_to(&value.ty));
         }
         let Some(base) = base else {

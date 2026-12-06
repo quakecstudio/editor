@@ -79,7 +79,7 @@ fn integer_opcodes_need_a_helper() {
     assert_eq!(diags(defined), []);
 }
 
-// spec FTEF-27.4: an int converted to a float with no `itof` warns that denormals are unsafe,
+// spec FTEF-27.27: an int converted to a float with no `itof` warns that denormals are unsafe,
 // naming the value, which F313 makes an error
 // spec QCD-7.79: W0237 for an emulation's denormal warnings
 #[test]
@@ -130,13 +130,13 @@ fn entity_offsets() {
     );
 }
 
-// spec FTEF-27.4: `%` with no `mod` function is expanded into opcodes the target has
+// spec FTEF-27.27: `%` with no `mod` function is expanded into opcodes the target has
 #[test]
 fn remainders_expand() {
     assert_eq!(diags(&body("a = a % a;")), []);
 }
 
-// spec FTEF-27.4: a float shift with no `pow`, `floor` or `bitshift` is refused, and an integer
+// spec FTEF-27.27: a float shift with no `pow`, `floor` or `bitshift` is refused, and an integer
 // shift by a constant is a product
 #[test]
 fn shifts() {
@@ -536,7 +536,7 @@ fn a_bitfield_read_is_extended() {
     );
 }
 
-// spec FTEF-27.4: a constant shift is by `1 << n`, so a shift by 0 folds, and `>>` ends with the
+// spec FTEF-27.27: a constant shift is by `1 << n`, so a shift by 0 folds, and `>>` ends with the
 // division as a plain statement
 #[test]
 fn constant_shifts_fold_by_their_power() {
@@ -645,7 +645,7 @@ fn a_global_ternary_stores_each_arm() {
 }
 
 // spec FTEF-29.2: each compound assignment is its operator's opcode, emulated as the operator's
-// spec FTEF-27.4: `^` of integers is `(a & ~b) | (b & ~a)`
+// spec FTEF-27.27: `^` of integers is `(a & ~b) | (b & ~a)`
 #[test]
 fn compound_assignments_emulate_their_operator() {
     for (op, first) in [
@@ -972,7 +972,7 @@ fn a_constant_vectors_component_compares_as_a_constant() {
     }
 }
 
-// spec FTEF-27.4: a float shift is emulated with `pow` or `powf` and `floor`, or with
+// spec FTEF-27.27: a float shift is emulated with `pow` or `powf` and `floor`, or with
 // `bitshift`; with only one of `pow` and `floor` it is refused
 #[test]
 fn a_shift_needs_pow_and_floor_or_bitshift() {

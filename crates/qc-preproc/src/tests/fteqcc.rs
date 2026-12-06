@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::{codes, one, one_fte, tokens};
+use super::{codes, fte_project, one, one_fte, tokens};
 use crate::fte_directive::join_paths;
 use crate::{Code, CompilerFlags, Dialect, MemoryLoader, PragmaDefault, Preprocessor, TokenKind};
 
@@ -382,13 +382,20 @@ fn stringify_and_paste() {
 // spec FTEF-3.4: `__NULL__` is `0i`.
 // spec FTEF-14.82: the built-in constants expand when no macro has the name; a macro of the
 // same name wins; vanilla has none.
+// spec FTEF-14.85: `__RAND__` draws the next number, written in a macro's body too
 #[test]
 fn builtin_constants() {
     let (_, out) = one_fte("__NULL__ __FILE__ __LINE__\n__LINESTR__ __FUNC__ __func__\n");
     // FTEF-14.82: the function's name is the semantic model's to give; the names are left.
     assert_eq!(tokens(&out), r#"0 "a.qc" 1 "2" __FUNC__ __func__"#);
-    let (toks, _) = fte("__TIME__ __DATE__ __QCCVER__ __RAND__ __OTHER__\n");
-    assert_eq!(toks, r#""" "" "" 0 __OTHER__"#);
+    // FTEF-14.83, FTEF-14.85: the machine's constants, from the build's time and `rand`, each
+    // `__RAND__` the next number, in a function-like macro's body too.
+    let (toks, _) = fte("__TIME__ __DATE__ __RAND__ __RAND__ __OTHER__\n");
+    assert_eq!(toks, r#""22:13" "Tue 14 Nov 2023" 41 18467 __OTHER__"#);
+    let (toks, _) = fte("#define R(x) __RAND__ x\nR(1) R(2)\n");
+    assert_eq!(toks, "41 1 18467 2");
+    let (toks, _) = fte("__QCCVER__\n");
+    assert!(toks.starts_with("\"QuakeC Studio "), "{toks}");
     let (toks, _) = fte("#define __NULL__ none\n__NULL__\n");
     assert_eq!(toks, "none");
     let (_, out) = one("__NULL__\n");
@@ -411,8 +418,18 @@ fn append_eof_and_build_directives() {
     assert_eq!((toks.as_str(), errs), ("x", vec![]));
     let (toks, errs) = fte("x\n#eof zz\ny\n");
     assert_eq!((toks.as_str(), errs), ("x", vec![]));
-    let directives = "#output \"p.dat\"\n#forcecrc 1\n#copyright \"c\"\n#pack 1 \n#merge \"m\"\n#datafile \"d\" x\n#message m\nz\n";
+    let directives = "#output \"p.dat\"\n#forcecrc 1\n#copyright \"c\"\n#pack 1 \n#message m\nz\n";
     assert_eq!(fte(directives), ("z".to_owned(), vec![]));
+    // A `#merge` or a `#datafile` of a file the build does not hold ends the compile, as
+    // `QCC_Error` and `externs->Abort` do (FTEF-14.93, FTEF-14.94).
+    assert_eq!(
+        fte("y\n#merge \"m\"\nz\n"),
+        ("y".to_owned(), vec![Code::E0121])
+    );
+    assert_eq!(
+        fte("#datafile \"d\" x\nz\n"),
+        (String::new(), vec![Code::E0121])
+    );
     assert_eq!(fte("x\n#package\ny\n"), ("x".to_owned(), vec![]));
     assert_eq!(
         fte("x\n#package y\nz\n"),
@@ -444,9 +461,15 @@ fn append_eof_and_build_directives() {
     assert_eq!(fte("#pack 6 \ny\n"), ("y".to_owned(), vec![Code::E0121]));
     assert_eq!(fte("#pack 5 \ny\n"), ("y".to_owned(), vec![]));
     assert_eq!(fte("#output zz\ny\n"), ("y".to_owned(), vec![Code::E0121]));
-    assert_eq!(fte("#datafile\ny\nz\n"), ("z".to_owned(), vec![]));
+    // A `#datafile` with no string names no file, which the pinned FTEQCC fails to read and
+    // crashes in `Abort`; and after the string its line ends at the first break, a comment's too.
+    assert_eq!(fte("#datafile\ny\nz\n"), (String::new(), vec![Code::E0121]));
+    let with_data = |text: &str| {
+        let (_, outs) = fte_project(&[("a.qc", text), ("d", "2")], &["a.qc"], false);
+        (tokens(&outs[0]), codes(&outs[0]))
+    };
     assert_eq!(
-        fte("#datafile \"d\" /* \n */ y\n"),
+        with_data("#datafile \"d\" /* \n */ y\n"),
         ("* / y".to_owned(), vec![])
     );
     let (_, out) = one("#output \"p.dat\"\n");

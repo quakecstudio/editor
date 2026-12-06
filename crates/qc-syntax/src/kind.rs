@@ -358,6 +358,30 @@ pub enum SyntaxKind {
     /// One attribute of an [`SyntaxKind::AttributeList`]: a name and what follows it up to the
     /// next `,` or `]` (FTEQCC, FTEF-21.9).
     Attribute,
+    /// Reacc's `CodeSys N;`, the progs's CRC (FTEQCC under `acc`, FTEF-35.3).
+    ReaccCodeSys,
+    /// Reacc's `var` or `function` opening a block of definitions (FTEQCC under `acc`,
+    /// FTEF-35.4).
+    ReaccBlockKw,
+    /// Reacc's `objdata`, or a `var` in an `objdata` block, ending the system globals: it
+    /// defines `end_sys_globals` (FTEQCC under `acc`, FTEF-35.5).
+    ReaccEndSysGlobals,
+    /// Reacc's `objdata` or `var` in an `objdata` block, ending the system fields: it defines
+    /// `end_sys_fields` (FTEQCC under `acc`, FTEF-35.5).
+    ReaccEndSysFields,
+    /// `name : type [= value];` in reacc's `var` block, a global (FTEQCC under `acc`,
+    /// FTEF-35.4).
+    ReaccVar,
+    /// `name;` in reacc's `function` block, a `void()` (FTEQCC under `acc`, FTEF-35.4).
+    ReaccFunctionName,
+    /// `name : type;` in reacc's `objdata` block, a field (FTEQCC under `acc`, FTEF-35.5).
+    ReaccField,
+    /// A reacc type word, `Real`, `Vector` and so on, which gives its type without taking the
+    /// word: the node holds no token, and the word after it is the one it read (FTEF-35.6).
+    ReaccType,
+    /// `function NAME(params); external N;` after a definition's type, reacc's function
+    /// (FTEQCC, FTEF-35.7).
+    ReaccFunction,
     /// Tokens the parser could not place, kept so that no byte is lost.
     Error,
 }

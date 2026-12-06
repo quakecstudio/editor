@@ -18,6 +18,8 @@ qs-bytes = { workspace = true }
 qc-sema = { workspace = true }
 qc-syntax = { workspace = true }
 qc-types = { workspace = true }
+miniz_oxide = { workspace = true, features = ["with-alloc"] }
+qs-vfs = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

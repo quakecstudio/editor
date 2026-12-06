@@ -43,7 +43,10 @@ pub fn fte_directive_end(text: &[u8], from: usize, hash: usize) -> Option<usize>
         | Directive::Endif { end }
         | Directive::Error { end, .. }
         | Directive::Warning { end, .. }
-        | Directive::Build { end }
+        | Directive::Build { end, .. }
+        | Directive::ForceCrc { end, .. }
+        | Directive::Merge { end, .. }
+        | Directive::DataFile { end, .. }
         | Directive::Output { end, .. }
         | Directive::Pack { end, .. }
         | Directive::Package { end }

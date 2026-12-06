@@ -32,12 +32,13 @@ use crate::Internal;
 use crate::names::Names;
 use crate::precache::Precaches;
 
-use crate::program::{self, Literal, OFS_PARM0, Program, ValueType, operand};
+use crate::program::{self, Literal, Locals, OFS_PARM0, Program, ValueType, operand};
 
 mod allocate;
 mod arrays;
 mod body;
 mod classes;
+mod reacc;
 
 /// Why a declaration's code stopped: a construct the compiler cannot lower, which the semantic
 /// model should have refused.
@@ -220,12 +221,17 @@ impl<'a> Compiler<'a> {
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            let result = if let Some(declaration) = ast::Declaration::cast(item.clone()) {
+            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+            let reacc = ast::Declaration::cast(item.clone())
+                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
+            let result = if let Some(function) = reacc {
+                self.reacc_function(&function)
+            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
                 self.nested_enumerations(&declaration)
                     .and_then(|()| self.declaration(&declaration))
             } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
                 self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item) {
+            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
                 // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
                 typedef
                     .syntax()
@@ -233,7 +239,8 @@ impl<'a> Compiler<'a> {
                     .filter_map(ast::EnumDecl::cast)
                     .try_for_each(|enumeration| self.enumeration(&enumeration))
             } else {
-                Ok(())
+                // FTEF-35.4, FTEF-35.5: reacc's block definitions.
+                self.reacc_item(&item)
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));
@@ -261,7 +268,12 @@ impl<'a> Compiler<'a> {
             self.program
                 .make_class_fields(self.index, file, span.end)
                 .map_err(|internal| (internal, file, span))?;
-            let result = if let Some(declaration) = ast::Declaration::cast(item.clone()) {
+            // FTEF-35.7: a declaration's `function NAME(...)`, not a typedef's.
+            let reacc = ast::Declaration::cast(item.clone())
+                .and_then(|d| d.syntax().children().find_map(ast::ReaccFunction::cast));
+            let result = if let Some(function) = reacc {
+                self.reacc_function_def(&function)
+            } else if let Some(declaration) = ast::Declaration::cast(item.clone()) {
                 self.nested_enumerations(&declaration).and_then(|()| {
                     declaration.declarators().try_for_each(|declarator| {
                         let name = declarator.name().at(declaration.syntax().span())?;
@@ -276,7 +288,7 @@ impl<'a> Compiler<'a> {
                 })
             } else if let Some(enumeration) = ast::EnumDecl::cast(item.clone()) {
                 self.enumeration(&enumeration)
-            } else if let Some(typedef) = ast::TypedefDecl::cast(item) {
+            } else if let Some(typedef) = ast::TypedefDecl::cast(item.clone()) {
                 // FTE-15.5: `typedef enum { ... } NAME;` defines its items as an `enum` does.
                 typedef
                     .syntax()
@@ -284,7 +296,8 @@ impl<'a> Compiler<'a> {
                     .filter_map(ast::EnumDecl::cast)
                     .try_for_each(|enumeration| self.enumeration(&enumeration))
             } else {
-                Ok(())
+                // FTEF-35.4, FTEF-35.5: reacc's block definitions.
+                self.reacc_def(&item).map(drop)
             };
             if let Err(Abort::Internal(internal, span)) = result {
                 return Err((internal, file, span));
@@ -432,6 +445,13 @@ impl<'a> Compiler<'a> {
             wrap: Qualifier::Wrap.declares(declaration.syntax()),
             nested: false,
         };
+        if let Some(ty) = declaration.ty()
+            && let Some(expansion) = self.index.field_expansion(self.file, ty.syntax().span())
+        {
+            self.program
+                .expand_fields(self.index, expansion)
+                .at(ty.syntax().span())?;
+        }
         for declarator in declaration.declarators() {
             let name = declarator.name().at(declaration.syntax().span())?;
             let id = self.declared(&name)?;
@@ -484,7 +504,9 @@ impl<'a> Compiler<'a> {
                     } else if let Some(literal) = self.translated_literal(&expr) {
                         // FTEF-32.22: the string itself, and a `dotranslate_N` record of it.
                         self.program.initialise(place, &literal).at(span)?;
-                        self.program.alias_translation(place).at(span)?;
+                        self.program
+                            .alias_translation(place, (self.file, span.start))
+                            .at(span)?;
                     } else if let Some(literal) = self.literal_of(&expr) {
                         self.program.initialise(place, &literal).at(span)?;
                         // FTE-15.9: the literal's `IMMEDIATE` record follows the constant's.
@@ -495,6 +517,13 @@ impl<'a> Compiler<'a> {
                         self.program
                             .initialise_words(place, value.words())
                             .at(span)?;
+                        // FTEF-21.36: an address is relocated by its definition's offset.
+                        if let Some(target) = value.relocated_by() {
+                            let target = self.program.get_def(self.index, target).at(span)?;
+                            let ofs = self.program.def(place).at(span)?.ofs;
+                            let bytes = value.words().first().copied().unwrap_or_default();
+                            self.program.relocate_pointer(ofs, target, bytes).at(span)?;
+                        }
                     } else {
                         // FTEF-19.58: a constant of the same type named, a string's or a
                         // vector's, gives its words.
@@ -648,6 +677,10 @@ impl<'a> Compiler<'a> {
     /// `PR_ParseImmediateStatements` (QC-13): a body's parameters, state header and
     /// statements, or a builtin number; then the function's record (QC-13.9, QC-21.4,
     /// QC-25.2).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one function definition in PR_ParseImmediateStatements's order, its record last"
+    )]
     fn function(
         &mut self,
         (written, declarator): (&Written, &ast::Declarator),
@@ -792,7 +825,16 @@ impl<'a> Compiler<'a> {
             // FTE-21.9: the block's words, temporaries among them, are the record's locals;
             // its `parm_start` is set when the module's blocks are laid out.
             let record = wrapped.unwrap_or(self.program.functions.len());
-            let len = self.program.close_block(record).at(span)?;
+            // FTEF-21.34: `allowuninit` where the body ends shares its block with the others'.
+            let sharing = if self.dialect.has_fteqcc_extensions()
+                && qc_syntax::CompilerFlags::at(&self.flags, span.end)
+                    .has(qc_preproc::FteFlag::Allowuninit)
+            {
+                Locals::Shared
+            } else {
+                Locals::Private
+            };
+            let len = self.program.close_block(record, sharing).at(span)?;
             locals = i32::try_from(len).map_err(|_| Abort::Internal(Internal::TooLarge, span))?;
             parm_start = 0;
         }
@@ -959,13 +1001,15 @@ impl<'a> Compiler<'a> {
         declarator: &ast::Declarator,
         span: Span,
     ) -> Lowered<()> {
-        let list = match (declarator.params(), ty) {
-            (Some(list), _) => list,
-            (None, Some(ast::Type::Function(function))) => match function.params() {
+        // With `qcfuncs` off the type takes no list, and the last list before the declarator's
+        // name is the function's (FTEF-21.7, FTEF-18.15).
+        let list = match (declarator.params(), declarator.prefix_params().pop(), ty) {
+            (Some(list), _, _) | (None, Some(list), _) => list,
+            (None, None, Some(ast::Type::Function(function))) => match function.params() {
                 Some(list) => list,
                 None => return Ok(()),
             },
-            (None, _) => return Err(Abort::Internal(Internal::Unlowered, span)),
+            (None, None, _) => return Err(Abort::Internal(Internal::Unlowered, span)),
         };
         let names = if self.dialect == Dialect::Vanilla {
             list.qcc_parm_names()
@@ -1018,8 +1062,11 @@ impl<'a> Compiler<'a> {
         let (Some(only), None) = (args.next(), args.next()) else {
             return None;
         };
-        self.literal_of(&only)
-            .filter(|literal| matches!(literal, Literal::String(_)))
+        match self.literal_of(&only)? {
+            Literal::NullString => Some(Literal::String(Vec::new())),
+            literal @ Literal::String(_) => Some(literal),
+            Literal::Float(_) | Literal::Vector(_) => None,
+        }
     }
 
     /// The sizes a function's record gives its parameters and the slots they take:
@@ -1153,7 +1200,19 @@ impl<'a> Compiler<'a> {
         if self.scope.is_some() && names_function {
             return None;
         }
-        literal_of(expr, self.dialect)
+        // FTEF-12.12: read with the flags it was lexed with.
+        let at = expr.syntax().span().start;
+        let flags = qc_lexer::LexFlags::at(&self.lex_flags, at);
+        literal_of(expr, self.dialect, flags).map(|literal| self.string_made(literal, at))
+    }
+
+    /// FTEF-21.29: `literal` as the immediate made at offset `at` holds it: under FTEQCC's
+    /// `nullemptystr` in force there an empty string is [`Literal::NullString`].
+    pub(super) fn string_made(&self, literal: Literal, at: usize) -> Literal {
+        let null = matches!(&literal, Literal::String(text) if text.is_empty())
+            && self.dialect.has_fteqcc_extensions()
+            && qc_syntax::CompilerFlags::at(&self.flags, at).has(qc_preproc::FteFlag::Nullemptystr);
+        if null { Literal::NullString } else { literal }
     }
 
     fn def_value(&self, place: usize, span: Span) -> Lowered<Value> {
@@ -1301,9 +1360,9 @@ fn operand_index(index: usize) -> Result<i32, Internal> {
 }
 
 /// The literal an initialiser is (QC-11.3; QC-27.8 refuses any other).
-fn literal_of(expr: &ast::Expr, dialect: Dialect) -> Option<Literal> {
+fn literal_of(expr: &ast::Expr, dialect: Dialect, flags: qc_lexer::LexFlags) -> Option<Literal> {
     match expr {
-        ast::Expr::Literal(literal) => literal_of_token(literal, dialect),
+        ast::Expr::Literal(literal) => literal_of_token(literal, dialect, flags),
         // FTEF-14.82: outside every function `__FUNC__` is the string "<NO FUNCTION>".
         ast::Expr::Name(name)
             if dialect.has_fteqcc_extensions()
@@ -1330,9 +1389,16 @@ fn literal_of(expr: &ast::Expr, dialect: Dialect) -> Option<Literal> {
     }
 }
 
-/// A literal's value as the vanilla lexer reads its text (QC-4 to QC-6); a frame macro
-/// reference is the number the preprocessor wrote in its place (QC-8.5).
-fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal> {
+/// A literal's value as the lexer reads its text (QC-4 to QC-6) with the FTEQCC compiler flags
+/// `flags` it was lexed with (FTEF-12.12), whose `macroinstrings` the preprocessor has applied;
+/// a frame macro reference is the number the preprocessor wrote in its place (QC-8.5).
+fn literal_of_token(
+    literal: &ast::Literal,
+    dialect: Dialect,
+    flags: qc_lexer::LexFlags,
+) -> Option<Literal> {
+    let flags = flags.with(qc_lexer::LexFlag::MacroInStrings, false);
+    let lex = |text: &[u8]| qc_lexer::lex_flagged(text, dialect, flags, &|_| None);
     // FTEF-16.8: a string's adjacent parts are one string.
     if literal.kind() == Some(ast::LiteralKind::String) {
         let mut joined = Vec::new();
@@ -1346,7 +1412,7 @@ fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal>
                 joined.extend_from_slice(qc_sema::NO_FUNCTION.as_bytes());
                 continue;
             }
-            let lexed = qc_lexer::lex_with(part.text(), dialect);
+            let lexed = lex(part.text());
             let [
                 qc_lexer::Token {
                     kind: qc_lexer::TokenKind::String(bytes),
@@ -1361,7 +1427,7 @@ fn literal_of_token(literal: &ast::Literal, dialect: Dialect) -> Option<Literal>
         return Some(Literal::String(joined));
     }
     let token = literal.token()?;
-    let lexed = qc_lexer::lex_with(token.text(), dialect);
+    let lexed = lex(token.text());
     let [token] = lexed.tokens.as_slice() else {
         return None;
     };

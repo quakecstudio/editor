@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! FTEQCC's directives as `QCC_PR_Precompiler` reads them (FTEF-14.33 to FTEF-14.47): the reading
+//! FTEQCC's directives as `QCC_PR_Precompiler` reads them (FTEF-14.33 to FTEF-14.96): the reading
 //! in `fte_directive` and the preprocessor that runs it, wherever FTEQCC meets a directive.
 
 use std::path::{Path, PathBuf};
@@ -259,18 +259,24 @@ fn directive_names_match_by_their_first_bytes() {
         directive("#warnings"),
         Some(Directive::Warning { .. })
     ));
-    for build in [
-        "#messages",
-        "#copyrights",
-        "#forcecrcx",
-        "#merge",
-        "#datafile",
-    ] {
+    assert!(matches!(
+        directive("#merges"),
+        Some(Directive::Merge { .. })
+    ));
+    assert!(matches!(
+        directive("#datafiles"),
+        Some(Directive::DataFile { .. })
+    ));
+    for build in ["#messages", "#copyrights"] {
         assert!(
             matches!(directive(build), Some(Directive::Build { .. })),
             "{build}"
         );
     }
+    assert!(matches!(
+        directive("#forcecrcx"),
+        Some(Directive::ForceCrc { .. })
+    ));
     assert!(matches!(
         directive("#output \x0b\"p\\\\\\n.dat\""),
         Some(Directive::Output { name: Some(name), .. }) if name == b"p\\\n.dat"
@@ -1032,7 +1038,7 @@ fn directives_run_in_expansions() {
     assert_eq!((toks.as_str(), errs), ("1", vec![Code::E0121]));
 }
 
-// spec FTEF-14.47: directives run inside the readings they started nest at most 64 deep
+// spec FTEF-14.96: directives run inside the readings they started nest at most 64 deep
 #[test]
 fn nested_directive_readings_are_bounded() {
     let mut text = String::from("#define M(x) x\n");

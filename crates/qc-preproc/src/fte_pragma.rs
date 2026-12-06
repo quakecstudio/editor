@@ -125,7 +125,7 @@ impl FlagSettings {
         self
     }
 
-    /// The keywords on, with `kce` and `caseinsens`, under the standard target (FTEF-20.1).
+    /// The keywords on, with `kce` and `caseinsens`, under the standard target (FTEF-20.17).
     #[must_use]
     pub fn keywords(&self) -> Keywords {
         Keyword::ALL

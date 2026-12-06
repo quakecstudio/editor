@@ -425,7 +425,7 @@ fn large_returns() {
 // spec FTEF-34.5: a switch on a strict enum warns of each item no case covers, the last
 // first; a `default` covers them all
 // spec QCD-7.105: W0263 for an item of a strict enum no case of its switch covers
-// spec FTEF-30.2: a strict enum's test is "conditional type mismatch"
+// spec FTEF-30.21: a strict enum's test is "conditional type mismatch"
 #[test]
 fn enum_switches() {
     let source = |cases: &str| {

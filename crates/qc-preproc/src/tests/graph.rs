@@ -51,6 +51,7 @@ fn show(event: &FteEvent) -> String {
         FteEvent::Include { name, line } => format!("include {} @{line}", text(name)),
         FteEvent::ListEntry { name, line } => format!("entry {} @{line}", text(name)),
         FteEvent::Output { name, line } => format!("output {} @{line}", text(name)),
+        FteEvent::BuildFile { name, line } => format!("build file {} @{line}", text(name)),
         FteEvent::Pragma {
             name,
             text: t,

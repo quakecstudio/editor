@@ -78,9 +78,21 @@ fn one(text: &str) -> (Preprocessor<MemoryLoader>, FileOutput) {
 fn one_fte(text: &str) -> (Preprocessor<MemoryLoader>, FileOutput) {
     let mut loader = MemoryLoader::new();
     loader.insert("a.qc", text.as_bytes());
-    let mut pp = Preprocessor::new(loader).with_dialect(qc_lexer::Dialect::Fteqcc);
+    let mut pp = Preprocessor::new(loader)
+        .with_dialect(qc_lexer::Dialect::Fteqcc)
+        .with_build_env(fixed_build());
     let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
     (pp, out)
+}
+
+/// A build the same on every machine: 1700000000 seconds from the epoch, MSVC's `rand`, and no
+/// git constants.
+fn fixed_build() -> crate::BuildEnv {
+    crate::BuildEnv::new(
+        crate::BuildTime::new(jiff::civil::datetime(2023, 11, 14, 22, 13, 20, 0)),
+        crate::CRandom::Msvc(1),
+        crate::GitSource::Unknown,
+    )
 }
 
 fn token_text(kind: &TokenKind) -> String {
@@ -1105,6 +1117,7 @@ proptest! {
         }
     }
 }
+mod cmdline;
 mod directives;
 mod flags;
 mod fteqcc;

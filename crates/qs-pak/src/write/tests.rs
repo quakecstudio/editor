@@ -8,7 +8,7 @@
 
 use proptest::prelude::*;
 
-use super::{PakWriteError, write_pak};
+use super::{PakWriteError, write_pak, write_pak_in_order};
 use crate::{PAK_HEADER_SIZE, PAK_MAX_FILES, Pak};
 
 /// Each entry's name and contents, read back from `bytes` in directory order.
@@ -95,6 +95,34 @@ fn a_name_given_twice_is_refused() {
 }
 
 // spec PAK-6.4: 2048 files are written and read back; 2049 are refused
+// spec QC-26.6: `qcc -pak` packs the files in the order it takes them, a name given twice kept
+// twice, and refuses what the format cannot hold as the sorted writer does
+#[test]
+fn files_are_written_in_the_order_given() {
+    let files = [
+        (&b"sound/a.wav"[..], &b"wav"[..]),
+        (b"progs/m.mdl", b"mdl"),
+        (b"maps/b.bsp", b""),
+        (b"progs/m.mdl", b"again"),
+    ];
+    let bytes = write_pak_in_order(&files).unwrap();
+    let back = read_back(&bytes);
+    let expected: Vec<(Vec<u8>, Vec<u8>)> = files
+        .iter()
+        .map(|(name, data)| (name.to_vec(), data.to_vec()))
+        .collect();
+    assert_eq!(back, expected);
+    let long = [(vec![b'n'; 56], b"x".to_vec())];
+    assert!(write_pak_in_order(&long).is_err());
+    let names: Vec<String> = (0..=PAK_MAX_FILES).map(|n| format!("f{n:04}")).collect();
+    let many: Vec<(&[u8], &[u8])> = names.iter().map(|n| (n.as_bytes(), &b""[..])).collect();
+    assert_eq!(
+        write_pak_in_order(&many),
+        Err(PakWriteError::TooManyFiles { count: 2049 })
+    );
+    assert!(write_pak_in_order(&many[1..]).is_ok());
+}
+
 #[test]
 fn at_most_2048_files_are_written() {
     let names: Vec<String> = (0..=PAK_MAX_FILES).map(|n| format!("f{n:04}")).collect();

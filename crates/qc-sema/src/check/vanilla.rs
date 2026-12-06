@@ -181,6 +181,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         opcodes: checker.opcodes,
         generated: checker.generated,
         strings: checker.strings,
+        translated_at: Vec::new(),
         origins: checker.origins,
         locals: checker.locals,
         start: body.syntax().span().start,
@@ -383,7 +384,8 @@ impl Vanilla<'_> {
                     words: value.map(f32::to_bits),
                 }),
                 qc_lexer::TokenKind::String(_) => {
-                    let bytes = lexed_string(token.text())?;
+                    // QC-5: the vanilla dialect reads no compiler flag.
+                    let bytes = lexed_string(token.text(), qc_lexer::LexFlags::default())?;
                     let index = u32::try_from(self.strings.len()).ok()?;
                     self.strings.push(bytes);
                     ir::Name::String(ir::StringIndex::new(index))

@@ -11,7 +11,8 @@ use qc_syntax::{CompilerFlags, Dialect, Keyword, SyntaxKind, SyntaxNode};
 
 use std::rc::Rc;
 
-use crate::ty::{FunctionType, ParamLabel, ParamLabels, SimpleType, Type};
+use crate::check::SizeReader;
+use crate::ty::{FunctionType, ParamLabel, ParamLabels, SimpleType, Type, VarargFloats};
 
 use super::body::{RawBody, RawParam, next_think_of};
 use super::decl::{
@@ -114,6 +115,10 @@ pub(crate) struct MemberSize {
     pub uses: Vec<RawUse>,
     /// The flags in force at it.
     pub flags: CompilerFlags,
+    /// The types its casts and `sizeof`s write, by where each starts.
+    pub written: Vec<(usize, Type)>,
+    /// Which of FTEQCC's readers takes it.
+    pub reader: SizeReader,
 }
 
 impl MemberSize {
@@ -123,7 +128,30 @@ impl MemberSize {
         let mut uses = Vec::new();
         lower_array_sizes(declarator, cx, &mut uses);
         let flags = cx.flags_at(expr.syntax().span().start);
-        Some(Self { expr, uses, flags })
+        let written = super::body::written_types(expr.syntax(), cx);
+        Some(Self {
+            expr,
+            uses,
+            flags,
+            written,
+            reader: SizeReader::IntConstExpr,
+        })
+    }
+
+    /// The size `expr` of one array suffix, read by `reader`, to fold when it is no number
+    /// literal.
+    fn of_expr(expr: ast::Expr, reader: SizeReader, cx: Cx<'_>) -> Self {
+        let mut uses = Vec::new();
+        lower_expr(&expr, cx, &mut uses);
+        let flags = cx.flags_at(expr.syntax().span().start);
+        let written = super::body::written_types(expr.syntax(), cx);
+        Self {
+            expr,
+            uses,
+            flags,
+            written,
+            reader,
+        }
     }
 }
 
@@ -210,9 +238,8 @@ pub(crate) struct RawStruct {
     pub parent: Option<(String, Span)>,
     /// Whether it has a body, so it defines the type; `struct Name` alone names one.
     pub body: bool,
-    /// Whether a function's body writes it, where `QCC_PR_ParseStruct`'s type lasts to the
-    /// block's end.
-    pub local: bool,
+    /// Where the type lasts: a file's to the module's end, a block's to its `}` (FTEF-6.37).
+    pub scope: StructScope,
     /// The members, in order, of the body.
     pub members: Vec<StructMember>,
     /// Whether the file writes it or it is an array type (FTEF-5.2).
@@ -257,11 +284,23 @@ pub(crate) struct StructMember {
     pub width_integer: bool,
     /// The width's value as `QCC_PR_IntConstExpr` reads it, when it is a bitfield (FTEF-6.9).
     pub width_const: Option<IntConst>,
-    /// Each array suffix's size as `QCC_PR_IntConstExpr` reads it (FTEF-6.17).
+    /// Each array suffix's size as `QCC_PR_IntConstExpr` reads it (FTEF-6.36).
     pub sizes: Vec<IntConst>,
+    /// Each array suffix's expression, which the check stage folds when it is a name or another
+    /// expression (FTEF-6.36).
+    pub size_sources: Vec<Option<MemberSize>>,
     /// An anonymous struct or union member's own members, which an access finds through it
-    /// (FTEF-6.11).
+    /// (FTEF-6.42).
     pub nested: Vec<StructMember>,
+}
+
+impl StructMember {
+    /// Its elements, `arraysize`, 1 for no array: the product of its sizes, each a number.
+    pub(crate) fn elements(&self) -> Option<u32> {
+        self.sizes
+            .iter()
+            .try_fold(1_u32, |count, size| count.checked_mul(size.size()?))
+    }
 }
 
 /// Whether the bitfield width `e` is an integer constant: a literal with no fraction, or an
@@ -284,7 +323,7 @@ fn integer_width(e: &ast::Expr, cx: Cx<'_>) -> bool {
     }
 }
 
-/// The members of the anonymous struct or union the member `field` is (FTEF-6.11).
+/// The members of the anonymous struct or union the member `field` is (FTEF-6.42).
 fn anonymous_members(field: &SyntaxNode, cx: Cx<'_>) -> Vec<StructMember> {
     field
         .descendants()
@@ -293,7 +332,7 @@ fn anonymous_members(field: &SyntaxNode, cx: Cx<'_>) -> Vec<StructMember> {
         .map_or_default(|st| st.members)
 }
 
-/// Each array suffix's size of the struct member `field` (FTEF-6.17).
+/// Each array suffix's size of the struct member `field` (FTEF-6.36).
 fn array_sizes(field: &SyntaxNode, cx: Cx<'_>) -> Vec<IntConst> {
     field
         .children()
@@ -302,6 +341,54 @@ fn array_sizes(field: &SyntaxNode, cx: Cx<'_>) -> Vec<IntConst> {
             n.children()
                 .find_map(ast::Expr::cast)
                 .map_or(IntConst::Unfolded, |e| IntConst::of(&e, cx))
+        })
+        .collect()
+}
+
+/// One size of an array after its first, which makes its type an array type (FTEF-5.2): the
+/// size as `QCC_PR_IntConstExpr` reads it, the expression the check stage folds when it is a
+/// name or another expression, and the suffix as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct InnerDim {
+    /// The size as read.
+    pub size: IntConst,
+    /// The expression to fold.
+    pub source: Option<MemberSize>,
+    /// The suffix as written, `[N]`.
+    pub written: String,
+}
+
+impl InnerDim {
+    /// The size of the suffix `suffix`, read by `reader`.
+    pub(super) fn of(suffix: &SyntaxNode, reader: SizeReader, cx: Cx<'_>) -> Self {
+        let expr = suffix.children().find_map(ast::Expr::cast);
+        Self {
+            size: expr
+                .as_ref()
+                .map_or(IntConst::Unfolded, |e| IntConst::of(e, cx)),
+            source: expr.map(|e| MemberSize::of_expr(e, reader, cx)),
+            written: token_text(suffix),
+        }
+    }
+
+    /// The suffix as the array type's name writes it: `[N]` of the number, else as written.
+    pub(super) fn label(&self) -> String {
+        match &self.size {
+            IntConst::Integer(n) => format!("[{n}]"),
+            IntConst::NotInteger | IntConst::Name(_) | IntConst::Unfolded => self.written.clone(),
+        }
+    }
+}
+
+/// Each array suffix's expression of the struct member `field`, to fold (FTEF-6.36).
+fn size_sources(field: &SyntaxNode, cx: Cx<'_>) -> Vec<Option<MemberSize>> {
+    field
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::ArraySuffix)
+        .map(|n| {
+            n.children()
+                .find_map(ast::Expr::cast)
+                .map(|e| MemberSize::of_expr(e, SizeReader::IntConstExpr, cx))
         })
         .collect()
 }
@@ -353,7 +440,7 @@ impl IntConst {
                         if number.fract() == 0.0 && number.abs() < 9.0e15 {
                             #[expect(
                                 clippy::cast_possible_truncation,
-                                reason = "spec FTEF-6.17: an integral float below 2^53 is exact"
+                                reason = "spec FTEF-6.36: an integral float below 2^53 is exact"
                             )]
                             let integer = number as i64;
                             Self::Integer(integer)
@@ -388,6 +475,140 @@ pub(super) fn anonymous_tag(node: &SyntaxNode) -> String {
     format!("{{}}{at}")
 }
 
+/// Where a struct or union's type lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StructScope {
+    /// Written outside any function: to the module's end.
+    File,
+    /// Written in a function's body: to the `}` of its block, at `end`, where
+    /// `QCC_PR_ParseStatement` takes the types made since the `{` out of `typedeftable`
+    /// (FTEF-6.37).
+    Block {
+        /// The byte offset just after the block's `}`.
+        end: usize,
+    },
+}
+
+impl StructScope {
+    /// The end of the block a body's struct lasts to; `None` for a file's.
+    pub(crate) fn block_end(self) -> Option<usize> {
+        match self {
+            Self::File => None,
+            Self::Block { end } => Some(end),
+        }
+    }
+}
+
+/// A struct or union with a tag and a body that a function's body writes: from its keyword to
+/// its block's `}` the tag names it, a type of its own that `QCC_PR_ParseStruct` made, apart
+/// from any other struct of the tag (FTEF-6.37).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BlockStruct {
+    /// The tag as written.
+    tag: String,
+    /// Where its keyword stands.
+    from: usize,
+    /// The byte offset just after its block's `}`.
+    to: usize,
+}
+
+impl BlockStruct {
+    /// The structs with a tag and a body the blocks under `root` write, in order.
+    pub(super) fn under(root: &SyntaxNode) -> Vec<Self> {
+        let mut found = Vec::new();
+        for node in root
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::StructType)
+        {
+            let Some(raw) = node
+                .child_tokens()
+                .find(|t| t.kind() == SyntaxKind::Name)
+                .filter(|_| node.child_tokens().any(|t| t.kind() == SyntaxKind::LBrace))
+            else {
+                continue;
+            };
+            let Some(block) = node
+                .ancestors()
+                .find(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody))
+            else {
+                continue;
+            };
+            let from = node
+                .child_tokens()
+                .next()
+                .map_or_else(|| node.span().start, |t| t.span().start);
+            found.push(Self {
+                tag: raw.text_lossless(),
+                from,
+                to: block.span().end,
+            });
+        }
+        found
+    }
+
+    /// The name the type table knows the struct written at `at` with the tag `tag` by, which
+    /// no program can write.
+    pub(super) fn type_name(tag: &str, at: usize) -> String {
+        format!("{tag}@{at}")
+    }
+
+    /// `ty` as it is written at offset `at`, each tag of a struct of `structs` that is visible
+    /// there, the innermost, naming that struct.
+    pub(super) fn in_scope(structs: &[Self], ty: Type, at: usize) -> Type {
+        if structs.is_empty() {
+            return ty;
+        }
+        match ty {
+            Type::Named(name) => {
+                let (keyword, bare) = name
+                    .strip_prefix("struct ")
+                    .map(|bare| ("struct ", bare))
+                    .or_else(|| name.strip_prefix("union ").map(|bare| ("union ", bare)))
+                    .unwrap_or(("", &name));
+                let visible = structs
+                    .iter()
+                    .filter(|st| st.tag == bare && st.from <= at && at < st.to)
+                    .max_by_key(|st| st.from);
+                match visible {
+                    Some(st) => Type::Named(
+                        format!("{keyword}{}", Self::type_name(&st.tag, st.from)).into(),
+                    ),
+                    None => Type::Named(name),
+                }
+            }
+            Type::Field(inner) => {
+                Type::Field(Rc::new(Self::in_scope(structs, inner.as_ref().clone(), at)))
+            }
+            Type::Pointer(inner) => {
+                Type::Pointer(Rc::new(Self::in_scope(structs, inner.as_ref().clone(), at)))
+            }
+            Type::Function(function) => {
+                let mut function = function.as_ref().clone();
+                function.ret = Self::in_scope(structs, function.ret, at);
+                function.params = function
+                    .params
+                    .into_iter()
+                    .map(|param| Self::in_scope(structs, param, at))
+                    .collect();
+                Type::Function(Rc::new(function))
+            }
+            Type::Unknown | Type::Simple(_) => ty,
+        }
+    }
+}
+
+impl RawStruct {
+    /// The name the type table knows a struct a body writes by, with its tag and its body
+    /// (FTEF-6.37); `None` for any other.
+    pub(crate) fn block_type_name(&self) -> Option<String> {
+        self.scope.block_end()?;
+        self.body
+            .then_some(self.name.as_deref())
+            .flatten()
+            .map(|tag| BlockStruct::type_name(tag, self.at))
+    }
+}
+
 /// The [`RawStruct`] of a `StructType` node.
 pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
     let keyword = node.child_tokens().next()?;
@@ -409,9 +630,12 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
             _ => {}
         }
     }
-    let local = node
+    let scope = node
         .ancestors()
-        .any(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody));
+        .find(|n| matches!(n.kind(), SyntaxKind::Block | SyntaxKind::FunctionBody))
+        .map_or(StructScope::File, |block| StructScope::Block {
+            end: block.span().end,
+        });
     let span = node
         .child_tokens()
         .find(|t| t.kind() == SyntaxKind::Name)
@@ -506,6 +730,7 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
                 .map(|n| token_text(&n))
                 .collect(),
             sizes: array_sizes(&field, cx),
+            size_sources: size_sources(&field, cx),
             nested: if member_name.is_none() {
                 anonymous_members(&field, cx)
             } else {
@@ -524,7 +749,7 @@ pub(super) fn lower_struct(node: &SyntaxNode, cx: Cx<'_>) -> Option<RawStruct> {
         union,
         parent,
         body,
-        local,
+        scope,
         members,
         origin: StructOrigin::Written,
     })
@@ -1359,6 +1584,7 @@ fn lower_accessor_body(
             params,
             variadic: false,
             labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
         }));
         let mut body = fn_ty.lower_body(&fn_body, cx);
         body.params.clear();
@@ -1412,6 +1638,7 @@ fn lower_accessor_body(
             params,
             variadic: false,
             labels: ParamLabels(labels.into()),
+            varargs: VarargFloats::Floats,
         }));
         // The name stays a reference to the function it declares.
         let mut function_decl = RawDecl::new(token.text_lossless(), token.span(), fn_ty);

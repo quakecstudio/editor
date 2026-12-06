@@ -68,6 +68,7 @@ fn check(dir: &Path, target: Target) -> Result<usize, String> {
         dialect: Some(Dialect::Fteqcc),
         target: Some(target),
         autoproto: false,
+        options: Vec::new(),
     };
     let mut harness = Harness::builder().build_ui_state(
         |ui, app: &mut Option<App>| {

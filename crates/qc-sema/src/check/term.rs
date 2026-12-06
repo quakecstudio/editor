@@ -200,8 +200,8 @@ impl Checker<'_> {
             self.followed = false;
         }
         let updated = self.bit_copy(&updated, operand, span)?;
-        self.update_stores(operand, &updated, &ty, span)?;
-        self.store_reference(operand, &updated, span)?;
+        let stored_to = self.update_stores(operand, &updated, &ty, span)?;
+        self.store_reference(&stored_to, &updated, span)?;
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
         // FTEF-31.31: an element at an index that is no constant, what a pointer points at and

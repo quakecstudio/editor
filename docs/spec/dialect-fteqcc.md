@@ -436,30 +436,11 @@ inheritance, bitfields and nested members.
   "Value is not an integer constant" (`int a : 1.5;`), and `(1 + 2)` is a width. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_ParseStruct`.
-- **FTEF-6.10** `QCC_TypeForName(tname)` finds the type of a struct's name; a struct given a body
-  when the name is a type with a size (`if (newt->size)`: a struct defined, or `float`, a class,
-  an enum, a typedef) is a new type compared with the old after its members (`typecmp_strict(newt,
-  oldtype)`), "struct %s redeclared differently" when they differ in a name, type, array size, bit
-  width or order of a member, and the same members are accepted: `struct S { float a; }; struct S
-  { float a; };`, but not `struct S { float b; };`, nor `struct float { float a; };`. A parent
-  that is not yet a type is "Parent type %s was not yet defined", one that is no struct "Parent
-  type %s is not a struct" (a typedef of a struct is the struct, `typedef struct P { float a; }
-  PP; struct S : PP { float b; };`), and a struct that has a parent or a size given another is
-  "Redeclaration of struct with different parent type". A direct member whose type is the struct
-  itself, or a struct with no body so far, is "type %s not fully defined yet" (`if (type == newt
-  || ((type->type == ev_struct || type->type == ev_union) && !type->size))`,
-  `QCC_PR_ParseWarning(ERR_NOTANAME, ...)`). A struct written in a function's body is compared with the struct of its name as any is, and lasts to the body's end (`QCC_PR_ParseStruct` with `pr_scope`, dropped with the block's locals), so a struct of its name after the body is another. The struct's own name is no parent of it (`newt = QCC_TypeForName(tname)` comes after the parent is found): `struct S : S { float a; };` is "Parent type S was not yet defined", and `struct S; struct S : S { float a; };` never ends in FTEQCC. Source:
-  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
-  `QCC_PR_ParseStruct`.
-- **FTEF-6.11** The member after `.` of a struct is `QCC_PR_FindStructMember`'s: the members of
-  the struct are searched, with `stricmp` under `-Fcaseinsens` and `STRCMP` otherwise, those of an
-  anonymous struct member too, and more than one found is "multiple members found matching %s.%s";
-  a member declared again with its name, type and size is one; none found in the struct goes on to
-  its parent. `union U { float a; float A; }; U x; ... x.A = 1;` is refused under `-Fcaseinsens`
-  and accepted otherwise; a name no struct of the chain has is `QCC_PR_ParseWarning(ERR_BADMEMBER, "%s is not a member of %s", ...)`, an error, `S s; s.b = 1;` after `struct S { float a; };`; a struct's name is no scope of its members or of a nested enum's values, `float y = S::A;` after `struct S { enum { A }; float a; };` is "Unknown value"; and
-  an array takes `.length` and no other member, "expected length, found a" for `S x[2]; x.a = 1;`.
-  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_FindStructMember`.
+- **FTEF-6.10** **Withdrawn** 2026-12-05 (L-107): it said a struct written in a body lasts to
+  the body's end; it lasts to the end of its block. Replaced by FTEF-6.37.
+- **FTEF-6.11** **Withdrawn** 2026-12-05 (L-107): it took a member written twice in one body
+  with its name, type and size for one, where FTEQCC keeps both and finds more than one. Replaced
+  by FTEF-6.42.
 - **FTEF-6.12** A struct or union is cast to and from nothing but itself: `QCC_TryEvaluateCast`
   takes a cast of a type to itself (`if (!typecmp(src.cast, cast))`) and a constant 0 to any type
   but a struct or union (`else if (QCC_SRef_IsNull(src) && totype != ev_struct && totype !=
@@ -509,13 +490,9 @@ inheritance, bitfields and nested members.
   is "initializer for 'x' is not constant", and `S::b` of an instance member is "Unknown value
   \"S::b\"". An array's only member is `length` (FTE-13), its elements' struct's members none, so
   `x.length` of an array of structs is its length and `x.a` "expected length, found a".
-- **FTEF-6.17** A struct member's array sizes are each `QCC_PR_IntConstExpr()` (`QCC_PR_ParseArrayType`),
-  an integer constant, and a 0 is the fatal error `E0356` "cannot cope with 0-sized arrays":
-  `float a[0]`, `a[0x0]` and `a[2][0]` are refused, `a[2.0]` and `a[-1]` are not, `a[1.5]` is
-  `E0262` "Value is not an integer constant", and a name the module does not define, there or
-  as a bitfield's width (FTEF-6.9), is "Unknown value \"A\"." and then that error. A defined
-  name is taken as a constant; an expression of more than a literal or a name is not folded
-  (FTEF-19.63).
+- **FTEF-6.17** **Withdrawn** 2026-12-05 (L-107): it said a member's size that is an
+  expression of more than a literal or a name is not folded, which it now is. Replaced by
+  FTEF-6.36.
 - **FTEF-6.18** A store through a pointer (`QCC_StoreToPointer`, the type the source's when the
   pointer points at a `variant`): to an 8- or 16-bit integer or a bitfield by `OP_STOREP_I8` or
   `OP_STOREP_I16`, any other width the fatal error `E0353` "ptr-to-bitfld has unsupported bit
@@ -566,17 +543,9 @@ inheritance, bitfields and nested members.
   0): on the id target `st.h = 1;` of a `__uint16 h` is the `OP_BITAND_I` and `OP_BITOR_I` of
   `QCC_PR_Statement_BitCopy`, with no shift, a read is `OP_BITEXTEND_U` by `(0<<8)|16`, and its
   address and a pointer's index to it count its bytes (FTEF-6.19).
-- **FTEF-6.24** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
-  member's first size as its length: `s.a[4]` of a `float a[3]` is "(constant) array index out of
-  bounds (0 <= 4 < 3)". Its index is added to the member's word in the struct
-  (`QCC_PR_ParseRefArrayPointer`'s `idx`, an `int` on a target with `OP_ADD_I` and else a float):
-  `OP_ADD_F` when both are floats, else `OP_ADD_I` of both made integers, so on the FTE target
-  `s.a[3.5]` warns "Numerical overflow. 3.500000 will be rounded to 3" and on the id target
-  `s.a[i]` is `OP_ADD_I`'s refusal. An element at an index that is no constant is read by the
-  struct's `ArrayGet` into its return, which for a struct of more than three words is returned
-  through storage `OP_PUSH` makes, refused on a target without it. Through a pointer the element
-  is read and stored through the pointer at that index (`ps->a[i]`), and the head is the pointer
-  plus the member's offset in bytes by `OP_ADD_I`.
+- **FTEF-6.24** **Withdrawn** 2026-12-05 (L-107): it said a member array named bare through a
+  pointer is the pointer plus the member's offset in bytes by `OP_ADD_I`, where FTEQCC writes
+  `OP_ADD_PIW` of the pointer and the words to it. Replaced by FTEF-6.43.
 - **FTEF-6.25** A call through a struct's function member reads the parameters of the member's
   type (`QCC_typeparam_s`): a parameter with a default may be left out, and a call that leaves
   out one with none warns "too few parameters on call to NAME, PARAM will be UNDEFINED", NAME the
@@ -709,6 +678,123 @@ inheritance, bitfields and nested members.
   `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`; checked against the pinned FTEQCC's
   output on an FTE target (2026-11-19).
 
+- **FTEF-6.36** A struct member's array sizes are each `QCC_PR_IntConstExpr()`
+  (`QCC_PR_ParseArrayType`), and a 0 is the fatal error `E0356` "cannot cope with 0-sized
+  arrays": `float a[0]`, `a[0x0]` and `a[2][0]` are refused, `a[2.0]` and `a[-1]` are not,
+  `a[1.5]` is `E0262` "Value is not an integer constant", and a name the module does not define,
+  there or as a bitfield's width (FTEF-6.9), is "Unknown value \"A\"." and then that error. Any
+  other size, a constant's name, an expression or a `sizeof`, is folded at global scope,
+  `QCC_SRef_EvalConst` of `QCC_PR_Expression`, and taken when it is an integer, or a float or
+  double equal to its integer (`int i = ev->_float; if ((float)i == ev->_float) return i;`), else
+  it is that error, after any statement the expression would generate at global scope (FTEF-19.62):
+  `float m[N]` with `const float N = 12`, `float m[3*4]` and `float m[sizeof(vector)]` are 12
+  floats, the struct's `sizeof` 48 and `s.m[11]` its twelfth word, `float m[5/2]` and `float
+  m["a"]` are refused, and `float m[n*2]` of a variable `n` is "Unable to generate statements at
+  global scope (MUL_F)." and the error. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseArrayType`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_IntConstExpr`; checked against
+  the pinned FTEQCC (2026-12-05).
+- **FTEF-6.37** `QCC_TypeForName(tname)` finds the type of a struct's name; a struct given a body
+  when the name is a type with a size (`if (newt->size)`: a struct defined, or `float`, a class,
+  an enum, a typedef) is a new type compared with the old after its members (`typecmp_strict(newt,
+  oldtype)`), "struct %s redeclared differently" when they differ in a name, type, array size, bit
+  width or order of a member, and the same members are accepted: `struct S { float a; }; struct S
+  { float a; };`, but not `struct S { float b; };`, nor `struct float { float a; };`. A parent
+  that is not yet a type is "Parent type %s was not yet defined", one that is no struct "Parent
+  type %s is not a struct" (a typedef of a struct is the struct, `typedef struct P { float a; }
+  PP; struct S : PP { float b; };`), and a struct that has a parent or a size given another is
+  "Redeclaration of struct with different parent type". A direct member whose type is the struct
+  itself, or a struct with no body so far, is "type %s not fully defined yet" (`if (type == newt
+  || ((type->type == ev_struct || type->type == ev_union) && !type->size))`,
+  `QCC_PR_ParseWarning(ERR_NOTANAME, ...)`). A struct written in a function's body is compared with the struct of its name as any is, and lasts to the end of the block that writes it: the `}` of a block in `QCC_PR_ParseStatement`, and of the body in `QCC_PR_ParseImmediateStatements`, take every type made since its `{` out of `typedeftable` (`if (qcc_typeinfo[startingtypes].typedefed) { ... pHash_RemoveData(&typedeftable, ...); }`), so `S` after `if (1) { struct S { float a; }; S s; }` is "Unknown value \"S\"." in the same body, and a struct of its name after the block is another. The struct's own name is no parent of it (`newt = QCC_TypeForName(tname)` comes after the parent is found): `struct S : S { float a; };` is "Parent type S was not yet defined", and `struct S; struct S : S { float a; };` never ends in FTEQCC. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_ParseStruct`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`,
+  `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.38** A struct's anonymous struct or union member is placed as any member, and a
+  member found in it (FTEF-6.42) starts at the anonymous member's place and its own (`*out_ofs =
+  t->params[i].ofs + nofs`), an anonymous member's anonymous member's likewise; `QCC_PR_DummyDef`
+  names its records after the anonymous member's empty name (`"%s.%s"` of `""`). So `struct S {
+  float k; struct { float a; float b[3]; }; }; S s;` writes the records `s.k`, `s..a` and `s..b[0]`
+  to `s..b[2]`, and `s.b[2] = 4` stores to the fifth word of `s`; `union { float a; struct {
+  float x; float y; }; }` as `s`'s member writes `s..a`, `s...x` and `s...y`, `s.y` its third
+  word; a struct a body writes with one is laid out so. A member of the name in two anonymous
+  members, of one type or two, is "multiple members found matching S.a"; a name none has is "%s is
+  not a member of %s". Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_FindStructMember`, `QCC_PR_DummyDef`; checked against the
+  pinned FTEQCC (2026-12-05).
+- **FTEF-6.39** A field of a struct or union type, `.S fs;`, takes the type's words of entity
+  fields, and its global holds the first. `QCC_GenerateFieldDefs` writes it as its members'
+  fields, recursively: each member a field record `fs.MEMBER` at the field its word holds and a
+  global record of `ev_field` at that word, an array member's elements `fs.MEMBER[i]`, a struct
+  member's own members `fs.MEMBER.INNER`; of an `ev_union` only the first member (`if
+  (type->type == ev_union) parms = 1;`), and a union with a tag is an `ev_struct` (FTEF-24.7). A
+  member of the struct an entity's field holds is that member's field: `self.fs.a` is the field
+  `fs.a`, and an element of a member array with a constant index the element's field. With a
+  variable index it is the index converted to an integer, bounds-checked against the member's
+  elements, added to the member's first word, the field read from the field's global at that
+  offset (`OP_LOADA_FLD`), then the entity's field at it. So `struct S { float a; float b[2];
+  union { float u; string w; } n; }; .S fs;` after `.float health;` writes `fs.a` at field 1,
+  `fs.b[0]` and `fs.b[1]` at 2 and 3 and `fs.n.u` at 4, and the next field takes 5. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_GenerateFieldDefs`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseField`; checked against the
+  pinned FTEQCC (2026-12-05).
+- **FTEF-6.40** A `.union { ... };` or `.struct { ... };` with no name, at file level or in a
+  body, declares its members as fields (`QCC_PR_ExpandUnionToFields`, `QCC_PR_DummyFieldDef`):
+  each named member a constant field of its type and array size, made at the next entity words
+  and moved past them, a vector's with its components; an anonymous struct or union member
+  expanded in turn, its names the members' own; a bitfield or `void` member skipped; another
+  member with no name the warning `W0117` "nameless field union/struct generating nameless def.";
+  and a name a definition already has, a local or a global (`QCC_PR_GetDef (NULL, newname,
+  scope, ...)`), the warning `W0117` "conflicting offsets for nameless union/struct expansion of
+  NAME. Ignoring new def.", which takes no words. A union's members each start at its start; the
+  fields after it start past the furthest any reached (`*fieldofs = maxfield;`). In a body the
+  fields are the function's locals, each holding its field. So `.float health; .union { float
+  ua; vector ub; struct { float c; string d; }; }; .struct { float sa; float sb[2]; }; .float
+  after;` makes `ua`, `ub`, `ub_x` and `c` field 1, `ub_y` and `d` 2, `ub_z` 3, `sa` 4, `sb[0]`
+  and `sb[1]` 5 and 6, and `after` 7. `QCC_PR_ParsePrintDef`'s line after the conflict, which
+  names the earlier definition, is printed output and no diagnostic. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_DummyFieldDef`, `QCC_PR_ExpandUnionToFields`, `QCC_PR_ParseDefs`; checked against the
+  pinned FTEQCC (2026-12-05).
+- **FTEF-6.41** A member array of a pointer's element, `sp[i].a[j]`, is read through the pointer
+  from the element's word plus the member's (`QCC_PR_ParseRefArrayPointer`'s `idx`, carried
+  from the element's index through the `.a` to its `[j]`): the element's index times the
+  struct's words, then the member's word added as FTEF-6.19 adds it, then the member index added
+  to it, `OP_ADD_I` of both made integers when either is an integer on a target with `OP_ADD_I`,
+  else `OP_ADD_F`, so `sp[1].a[2]` of a `struct { float a[4]; float b; }` is `OP_LOADP_F` at 7,
+  `sp[1].a[i]` the bounds-checked `i` made an integer and `OP_ADD_I` of 5 and it, and `sp[i].a[2]`
+  `OP_MUL_F` of `i` and 5, `OP_ADD_F` of 2 and the product made an integer. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseRefArrayPointer`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.42** The member after `.` of a struct is `QCC_PR_FindStructMember`'s: the members of
+  the struct are searched, with `stricmp` under `-Fcaseinsens` and `STRCMP` otherwise, those of an
+  anonymous struct member too, and more than one found is "multiple members found matching %s.%s";
+  two members of the name in one body are both kept, `QCC_PR_ParseStruct`'s
+  `QCC_PR_FindStructMember(newt, ...)` finding only the parent's, so `struct S { float a; float a;
+  };` and `s.a` is that error; none found in the struct goes on to its parent. `union U { float a; float A; }; U x; ... x.A = 1;` is refused under `-Fcaseinsens`
+  and accepted otherwise; a name no struct of the chain has is `QCC_PR_ParseWarning(ERR_BADMEMBER, "%s is not a member of %s", ...)`, an error, `S s; s.b = 1;` after `struct S { float a; };`; a struct's name is no scope of its members or of a nested enum's values, `float y = S::A;` after `struct S { enum { A }; float a; };` is "Unknown value"; and
+  an array takes `.length` and no other member, "expected length, found a" for `S x[2]; x.a = 1;`.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_FindStructMember`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseStruct`; checked against
+  the pinned FTEQCC (2026-12-05).
+- **FTEF-6.43** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
+  member's first size as its length: `s.a[4]` of a `float a[3]` is "(constant) array index out of
+  bounds (0 <= 4 < 3)". Its index is added to the member's word in the struct
+  (`QCC_PR_ParseRefArrayPointer`'s `idx`, an `int` on a target with `OP_ADD_I` and else a float):
+  `OP_ADD_F` when both are floats, else `OP_ADD_I` of both made integers, so on the FTE target
+  `s.a[3.5]` warns "Numerical overflow. 3.500000 will be rounded to 3" and on the id target
+  `s.a[i]` is `OP_ADD_I`'s refusal. An element at an index that is no constant is read by the
+  struct's `ArrayGet` into its return, which for a struct of more than three words is returned
+  through storage `OP_PUSH` makes, refused on a target without it. Through a pointer the element
+  is read and stored through the pointer at that index (`ps->a[i]`), and the head named bare, or
+  its address, is `&(p[words])` (`QCC_PR_GenerateAddressOf`'s `REF_POINTER`): `OP_ADD_PIW` of the
+  pointer and the words to the member, made an integer, the element's words included, so of
+  `struct S { float b; float a[4]; }; S *sp;` on the FTE target `q = sp->a` is `ADD_PIW sp, 1i`,
+  `q = sp[1].a` `ADD_PIW sp, 6i` and `q = sp[i].a` `MUL_F i, 5`, `CONV_FI`, `ADD_I temp, 1i`,
+  `ADD_PIW sp, temp`; at no words it is the pointer itself (`STORE_P sp, q`), which our compiler
+  does not follow. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_GenerateAddressOf`;
+  checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -1483,14 +1569,8 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   FTEF-12.16.
 - **FTEF-12.16** **Withdrawn** (P2-121, #556): it said `cpriority` is not modelled, but the
   parser reads the priorities it sets (FTEF-21.4). Replaced by FTEF-12.17.
-- **FTEF-12.17** The other flags `qcc_pr_lex.c` reads are not modelled, as they belong to the
-  compiler or its console output rather than to the tokens or the definitions: `acc` (its `|`
-  in a string as a line feed, and reacc's type names and keywords, FTEF-19.63, FTEF-20.13); and
-  `msvcstyle` and `debugmacros`, which change only what FTEQCC prints. The keyword flags, which
-  `#pragma keyword` and `#pragma flag` set with the others, are FTEF-20's, and the flags the
-  parser and the semantic model read, `cpriority` among them, FTEF-21's. A pragma emits no
-  progs output of its own (as FTE-16.3); its effects on the output (the target format, the CRC,
-  the flags) are realised by codegen (L-01).
+- **FTEF-12.17** **Withdrawn** (L-107, #1217): it counted `acc` among the flags not modelled,
+  where its `|` and reacc's syntax are read (FTEF-12.23, FTEF-35). Replaced by FTEF-12.24.
 
 - **FTEF-12.18** `#pragma autoproto [N]` is taken wherever it stands in the first pass.
   `QCC_PR_Precompiler` reads it as `if (!autoprototyped) { if (numpr_globals != RESERVED_OFS)
@@ -1559,7 +1639,20 @@ FTE-16 covers `#pragma` in general and `#pragma warning` in particular. The corp
   naming a field declared before, is initialised and stays. Copper's `T_RadiusDamage` takes
   `float dmgtype = DMGTYPE_EXPLOSION`, and `rerelease-mg3`'s `GetFogInfoEntity` takes `.string
   field = fog_info_entity`.
+- **FTEF-12.23** A literal's value is read with the lexer's flags in force at the literal
+  (FTEF-12.12), wherever the compiler and the checks read it again: a global's initial value, an
+  array's size from a string, a string a precache call or `strlen` reads, so under `qccx` `float
+  f = 0x3f800000;` holds the float whose bits are `0x3f800000`, as the pinned FTEQCC's does.
+  Deliberate divergence: the text of a string constant named where a precache call, `strlen` or
+  `stof` reads it is read with the flags in force there, where FTEQCC kept the bytes it read at
+  the definition; the two differ only when a `#pragma flag` changes a lexer flag between them.
 
+- **FTEF-12.24** The other flags `qcc_pr_lex.c` reads change only what FTEQCC prints rather
+  than the tokens or the definitions: `msvcstyle` (FTEF-21.44) and `debugmacros` (FTEF-21.45).
+  `acc` is FTEF-35's. The keyword flags, which `#pragma keyword` and `#pragma flag` set with the
+  others, are FTEF-20's, and the flags the parser and the semantic model read, `cpriority` among
+  them, FTEF-21's. A pragma emits no progs output of its own (as FTE-16.3); its effects on the
+  output (the target format, the CRC, the flags) are realised by codegen (L-01).
 ## FTEF-13 Further tokens
 
 **Source:** `qcc_pr_lex.c`, the `pr_punctuation[]` table, `QCC_PR_LexPunctuation`,
@@ -2265,24 +2358,9 @@ profile the preprocessor reads them as FTEQCC does.
   the uses after it in the chunk, whose expansions write them: with F303 off, `#define L
   __LINE__`, a `D` whose body is `#pragma line(30)` and `L __LINE__` on lines of their own, and
   `D __LINE__` on line 6, are `30 6 6`.
-- **FTEF-14.47** Deliberate divergences of this profile's directives: an `#include` met among a
-  use's arguments, in a macro's expansion, in an `#includelist` or in the text
-  `DONT_COMPILE_THIS_FILE` passes over is refused, as "#include where this profile does not
-  follow it" (`E0121`), where FTEQCC reads the file as the text it goes on reading there, which
-  ends the arguments or list it is in; an `#eof` run anywhere but at the start of a file, in a
-  chunk too, ends the text it is in, where the pinned FTEQCC crashes, as
-  `QCC_PR_LexComment` and `QCC_PR_LexWhitespace` read on from the null `pr_file_p` it leaves
-  (`cargo xtask oracles builtins` counts those cases as differing as this statement says: an
-  FTEQCC case that holds `#eof` after its first byte, refused by FTEQCC and accepted here with
-  no error); an `#include` of a file already being read is "recursive
-  #include of PATH" (`E0112`), where FTEQCC reads it again until it runs out of memory; a macro
-  name in an `#includelist` is read as a file's name, where FTEQCC expands it
-  (`QCC_PR_CheckCompConst()`), as the graph reads the list (PRJ-5.3); `#merge` and `#datafile`
-  open no file, where FTEQCC refuses a missing one, as the files are the build's; and a
-  directive met while 64 others are being run inside the readings they started, an
-  `#includelist` or `DONT_COMPILE_THIS_FILE` inside another, is "directives nested too deeply"
-  (`E0121`) and ends the reading, where FTEQCC's recursion has no bound, so that no input can
-  exhaust the stack.
+- **FTEF-14.47** **Withdrawn** (L-107, #1217): it said `#merge` and `#datafile` open no file,
+  where FTEQCC refuses a missing one; both open their files (FTEF-14.93, FTEF-14.94). Replaced by
+  FTEF-14.96.
 - **FTEF-14.48** Before the first file FTEQCC's `QCC_SetDefaultProperties` defines `FTEQCC` and
   `__FTEQCC__` with empty bodies (`QCC_PR_DefineName("FTEQCC", NULL);
   QCC_PR_DefineName("__FTEQCC__", NULL);`), so `#ifdef FTEQCC` is true and `#if FTEQCC` 0, and
@@ -2451,11 +2529,9 @@ profile the preprocessor reads them as FTEQCC does.
 - **FTEF-14.61** **Withdrawn** (P3-39, #762): it said the warning is given for each expansion at the
   body's `#`, which is one place, so two uses gave two reports there against QCD-1.5. Replaced
   by FTEF-14.78.
-- **FTEF-14.62** FTEQCC's `QCC_PR_DefineName` warns "Duplicate definition for Precompiler constant
-  NAME" (Q207) when a `-D` option gives a macro defined before, `FTEQCC` and `__FTEQCC__` included,
-  another body; it prints it against no file, "cmdline", and this profile, which defines a module's
-  `defines` as FTEQCC's `-D` options (FTEF-14.48), does not report it. `#define` removes the macro
-  before it defines it, so it never gives this warning.
+- **FTEF-14.62** **Withdrawn** (L-107, #1217): it said this profile does not report the
+  "Duplicate definition for Precompiler constant" a `-D` option gives, which FTEQCC prints against
+  "cmdline"; the build reports it (FTEF-14.89). Replaced by FTEF-14.90.
 - **FTEF-14.63** FTEQCC's warnings are reported as its `qccwarningaction` sets each, `WA_IGNORE`
   not at all, `WA_WARN` as the warning and `WA_ERROR` as an error, which FTEQCC prints as "werror"
   (`QCC_PR_PrintWarning`, `else if (qccwarningaction[type] == 2)`): `E0125` with the warning's
@@ -2538,17 +2614,9 @@ profile the preprocessor reads them as FTEQCC does.
   (FTEF-14.41) and before each word of a list-form `progs.src` (PRJ-4.9). This profile reports it
   as `E0501` "EOF inside comment" at the comment's `/*`, and the reading ends at the end of the
   text; the pinned FTEQCC gives it for a list `progs.dat`, `t.qc /* open`.
-- **FTEF-14.68** `QCC_PR_AddIncludePath`'s warnings have no name (`WARN_STRINGTOOLONG`, `W0117`):
-  "Too many include dirs. Ignoring and hoping the stars align." for a ninth directory a `#pragma
-  includedir` adds, and "Include path too long." for a directory that with its `/` has 2048 bytes
-  or more, as the copy is bounded by the whole table (`sizeof(qccincludedir)`, `char
-  qccincludedir[MAXINCLUDEDIRS][256]`), the directory then not kept. A `#pragma includedir` cannot
-  name one so long: its text past 1023 bytes runs past FTEQCC's `msg` (FTEF-14.66), and
-  `QCC_COM_Parse` and `char newinc[1024]` hold 1023 bytes of it. Only a module's `-I` option
-  (FTEF-14.49) can, and FTEQCC prints its warnings against no file (`s_filen` "cmdline"), which
-  this profile does not report. A name of 256 to 1023 bytes runs on into the next slots of
-  FTEQCC's table, which this profile does not model: it keeps the name whole, as a later directory
-  FTEQCC adds overwrites the bytes.
+- **FTEF-14.68** **Withdrawn** (L-107, #1217): it said this profile does not report the warnings
+  `QCC_PR_AddIncludePath` gives a module's `-I` option, which FTEQCC prints against "cmdline"; the
+  build reports them (FTEF-14.89). Replaced by FTEF-14.91.
 - **FTEF-14.69** `#copyright` copies into `msg` only the bytes after its name that are white
   space (`for (a = 0; a < sizeof(msg)-1 && qcc_iswhite(pr_file_p[a]) && pr_file_p[a] != '\0';
   a++)`), at most 1023, so its test `if (strlen(msg) >= sizeof(QCC_copyright))` against `char
@@ -2562,7 +2630,7 @@ profile the preprocessor reads them as FTEQCC does.
   (`strcpy(onced->name, compilingfile);`), not the file it is in, so a header's `#pragma once`
   keeps nothing from being read twice; `includedir` adds the directory its first token
   (`QCC_COM_Parse`) names, a `/` after it unless it ends in one, joined to the file being
-  compiled, after the others, at most 8 (`MAXINCLUDEDIRS`, FTEF-14.68); `noref` and `autoproto`
+  compiled, after the others, at most 8 (`MAXINCLUDEDIRS`, FTEF-14.91); `noref` and `autoproto`
   take their text with `atoi` (FTEF-12.6, FTEF-12.10), so `#pragma noref(1)` is 0; `warning STATE
   NAME ...` sets FTEQCC's warning settings (FTEF-14.63); and `flag` and `keyword` set the compiler
   flags (FTEF-12.11). The rest, `COPYRIGHT`, `compress`, `forcecrc`, `framerate`, `file`
@@ -2634,7 +2702,7 @@ profile the preprocessor reads them as FTEQCC does.
   parameter", the flags already at their defaults. The macros `-std=` defines for the C dialects
   (`__STDC_HOSTED__`, `__STDC_VERSION__` and the rest) are not read, as the profile reads no
   `-D` of the command line: a module's defines are the project graph's (PRJ-5.4). The module is
-  compiled as `fteqcc -Tid` with these options after it (PRJ-3.4), so its target is the
+  compiled as `fteqcc -Tid` with these options after it (PRJ-3.5), so its target is the
   standard one, which the `-h2`, `-fte`, `-fteh2` and `-dp` that `QCC_SetDefaultProperties`
   reads before the options cannot change, and then that of each `-TNAME` that names one of
   `targets[]` (`QCC_OPCodeSetTargetName`, FTEF-12.11), in order, `-Tparse` none. The `/W`, `/F`
@@ -2748,6 +2816,211 @@ profile the preprocessor reads them as FTEQCC does.
   reads each as that string constant (FTEF-14.81 for one beside a string literal). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `QCC_PR_CheckBuiltinCompConst`; checked against the pinned FTEQCC's output on the standard
   target and an FTE one (2026-11-19).
+- **FTEF-14.83** `__TIME__` is the build's time written by `strftime` as `"\"%H:%M\""` and
+  `__DATE__` as `"\"%a %d %b %Y\""`, each a string in quotes: at 1700000000 seconds from the
+  epoch in UTC, `"22:13"` and `"Tue 14 Nov 2023"`, the day of the month written with two digits.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckBuiltinCompConst`; checked against the pinned FTEQCC's output with
+  `SOURCE_DATE_EPOCH=1700000000` (2026-12-05).
+- **FTEF-14.84** The build's time is `QCC_CurrentTime`'s: when the environment variable
+  `SOURCE_DATE_EPOCH` is set and not empty, it is read as `strtoull (env, NULL, 0)` (leading
+  white space, a sign, a `0x` or `0` prefix choosing base 16 or 8, the digits the base takes, a
+  value past 64 bits saturating, a `-` negating modulo 2 to the 64th) and, when that is not 0,
+  taken as seconds from the epoch shown in UTC (`gmtime`); else it is the time now in the
+  machine's own time zone (`localtime`). A value past what `gmtime` can show gives FTEQCC a null
+  time that `strftime` reads through; here the time now is taken instead. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_CurrentTime`; checked against the pinned FTEQCC's output with `SOURCE_DATE_EPOCH` set and
+  unset (2026-12-05).
+- **FTEF-14.85** `__RAND__` is `"%i"` of the C library's `rand ()`, which FTEQCC never seeds,
+  each use the next number. The library is that of the system FTEQCC is built on: glibc's
+  `random` with its `TYPE_3` additive generator seeded with 1 (1804289383, 846930886,
+  1681692777, 1714636915, ...), Apple's Park-Miller minimal standard generator from 1 (16807,
+  282475249, 1622650073, 984943658, ...; a state of 0 is taken as 123459876), and MSVC's linear
+  congruential generator from 1 (41, 18467, 6334, 26500, ...). Here the generator is the host's:
+  MSVC's on Windows, Apple's on macOS and glibc's elsewhere. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_CheckBuiltinCompConst`; the Apple sequence checked against the pinned FTEQCC built on
+  macOS (2026-12-05). No recorded differential compares it: the recording is checked on every
+  host, and the number is each host's.
+- **FTEF-14.86** Where `popen` is declared (`_POSIX_C_SOURCE >= 2` or `_WIN32`), `__GITURL__`,
+  `__GITHASH__`, `__GITDATE__`, `__GITDATETIME__` and `__GITDESC__` are what `git remote get-url
+  origin`, `git log -1 --format=%H`, `git log -1 --format=%cs`, `git log -1 --format=%ci` and
+  `git describe` print, run in the build's directory (`QCC_PR_PopenMacro`): in quotes, a `"`,
+  line feed, carriage return and `#` written with a `\` before them (`n` and `r` for the line
+  feed and carriage return), bytes taken while more than one of its 253 bytes of room is left
+  (an escape may take the last two), a byte 0 ending the 65536 bytes read with it, and then one
+  escaped line feed and one escaped carriage return taken off the end, in that order. A `git`
+  that cannot be run prints nothing, so the text is `""`. On macOS, whose headers do not define
+  `_POSIX_C_SOURCE`, FTEQCC has no `popen` and the names are no constant ("Unknown value"). Here
+  `git` is run except on macOS. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_PopenMacro`,
+  `QCC_PR_CheckBuiltinCompConst`; the macOS build's "Unknown value \"__GITDATE__\"" checked
+  against the pinned FTEQCC (2026-12-05).
+- **FTEF-14.87** `__QCCVER__` is a string naming the compiler: FTEQCC's is `"FTEQCC <revision>
+  <date>"` when built with its revision, else the C compiler's `__DATE__` of its own build
+  (`"Dec  5 2026"` for the pinned FTEQCC built that day). Here it is `"QuakeC Studio <version>"`,
+  the version of this compiler, since a program that reads it reads which compiler built it.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckBuiltinCompConst`.
+- **FTEF-14.88** `qcc_framerate`, the rate a state's frames are written for, is 0 from
+  `QCC_SetDefaultProperties` (`qcc_framerate = 0; //depends on target (engine's OP_STATE)`); then
+  the command line's options, in order: `-std=hcc` and `-std=hexenc` set 20, `-state-fps=RATE`
+  (`strnicmp`, any case) sets `atof(RATE)` whatever its sign, and the compatibility flag
+  `-Femulate-state` keeps a rate above 0 and sets 10 otherwise (`if (qcc_framerate>0 && state) ;
+  else qcc_framerate = state?10:0;`), `-Fno-emulate-state` 0. `#pragma framerate RATE` sets
+  `qcc_framerate = atof(msg); if (qcc_framerate < 0) qcc_framerate = 0;` from its place on, C's
+  `atof` with hexadecimal, `inf` and `nan` (`qs_bytes::atof`). `QCC_PR_StatementFlags` reads it
+  where it writes `OP_STATE`: `if (qcc_framerate>0 && qcc_framerate != (qcc_targetformat_ishexen2()
+  ?20:10))` the opcode is not used, and the statements are `self.frame = frame; self.think = next;
+  self.nextthink = time + 1/qcc_framerate;`, each store through the field's `OP_ADDRESS` and
+  `OP_STOREP_*`, `self`, `time`, `frame`, `think` and `nextthink` found by name as an entity, a
+  float, float fields and a field of a function (`QCC_PR_GetSRef(type_entity, "self", NULL, true,
+  0, false)` and the others). `OP_WSTATE`, which no engine has, is always written so, of
+  `weaponframe`, at `1/((qcc_framerate>0)?qcc_framerate:(ishexen2?20:10))`. So under the
+  standard target `#pragma framerate 20` makes `[2, a]` those seven statements with `0.05`, and
+  `#pragma framerate 10` gives `OP_STATE` again. FTEQCC makes a definition of the five names that
+  is missing (`true`, `create`); this model does not follow such a body, which the code
+  generator then refuses (`Internal::Unfollowed`) rather than write other code. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_Pragma`; `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`,
+  `QCC_SetDefaultProperties`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
+- **FTEF-14.89** `QCC_PR_CommandLinePrecompilerOptions` reads FTEQCC's whole command line in
+  order, a module's `-I` and `-D` options (FTEF-14.48, FTEF-14.49), then the dialect's and the
+  module's own (PRJ-3.5), and what it gives is printed against "cmdline", line 0, at no place in
+  a file; the build reports each as the module's problem, its text after "cmdline: ". Its
+  warnings for an option it does not take have no name (`WARN_BADPARAMS`, `W0117`): "Argument
+  -qc is experimental" and "Argument -E is experimental"; "Argument -bspmodels is not supported",
+  and the same of `-pak` and `-pak2`; "Unrecognised optimisation parameter (ARG)" for an `-O` that
+  is no level `0` to `3`, no optimisation's abbreviation or name in any case with or without
+  `no-`, and not `overlap-locals`; "Unrecognised keyword parameter (ARG)" for a `-K` naming no row
+  of `compiler_flag[]`, `no-` aside; "Unrecognised std parameter (ARG)" for a `-std=` naming no
+  dialect; "Unrecognised flag parameter (ARG)" for an `-F` naming no row and no compatibility flag
+  (`short-logic`, `correct-logic`, `false-empty-strings`, `true-empty-strings`, `emulate-state`,
+  `arithmetic-exceptions`, `lno`, `return-assignments`, `relaxed-switch`, `bail-on-werror`), a
+  `-state-fps=` in any case being the frame rate's (FTEF-14.88); "Unrecognised target parameter (ARG)" for a `-T` naming no target and not
+  `parse`; "Unrecognised warning parameter (ARG)" for a `-W` that is not `all`, `extra`, `none`,
+  `error` or `no-mundane` in any case and, `error-` or `no-` aside, names no warning; "Missing value
+  for ARG arg" for a `-max_` option that ends the line; "Unrecognised parameter (ARG)" for any
+  other argument starting `-` (and, on Windows, `/`), `--HELP` among them, as the help options are
+  compared exactly there; and "Disabling -Ofilenames to satisfy -flno request" for each `-Flno`
+  while `filenames` is on, from `-O1`, `-O2` or `-O3` (the first given of `-O0` to `-O3`, any case,
+  read before the options) or an `-Ofilenames` before it, which turns it off. The values of
+  `-srcfile`, `-src`, `-o` and each `-max_` option are no option. A `-W` option sets how the
+  warnings after it are given, so `-Wno-mundane` before a `-D` ignores its Q207; `-Werror` makes
+  warnings errors only once every option is read (`if (werror) ...` after the loop), so the command
+  line's own stay warnings, before it or after it. So `-Obogus -E -bspmodels` gives the three
+  warnings in that order, and `-O1 -Flno -Fno-lno` gives the `filenames` one once, as the pinned
+  FTEQCC prints them. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`, `QCC_main`.
+- **FTEF-14.90** A `-DNAME` or `-DNAME=BODY` option defines the macro NAME, the text before the
+  first `=`, with BODY, empty without one (`val = strchr(name, '=')`), through `QCC_PR_DefineName`:
+  it warns "Duplicate definition for Precompiler constant NAME" (Q207, `W0207`) when the macro is
+  defined with another body, `FTEQCC` and `__FTEQCC__`, defined with none, among them, the table
+  searched exactly as the options are read; the same body again says nothing. A name that is empty
+  or 64 bytes or longer is the error "Compiler constant name length is too long or short"
+  (`E0121`), which stops the build; 63 bytes are defined. `#define` removes the macro before it
+  defines it, so it never gives this warning. So `-DA=1 -DA=2 -DA=2 -DFTEQCC=1 -DB -DB` gives Q207
+  for `A` and for `FTEQCC`, once each, as the pinned FTEQCC prints them. Source:
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_DefineName`; `engine/qclib/qccmain.c`,
+  `QCC_PR_CommandLinePrecompilerOptions`.
+- **FTEF-14.91** An `-IDIR` option, or a bare `-I` with the next argument (`if (!*name &&
+  i+1<myargc) name = myargv[++i];`), adds DIR as an include directory through
+  `QCC_PR_AddIncludePath`, whose warnings have no name (`WARN_STRINGTOOLONG`, `W0117`): "Too many
+  include dirs. Ignoring and hoping the stars align." for a ninth directory, an `-I` or a `#pragma
+  includedir`, and each after it, and "Include path too long." for a directory that with its `/`
+  has 2048 bytes or more, as the copy is bounded by the whole table (`sizeof(qccincludedir)`,
+  `char qccincludedir[MAXINCLUDEDIRS][256]`), the directory then not kept; 2046 bytes fit. A
+  `#pragma includedir` cannot name one so long: its text past 1023 bytes runs past FTEQCC's `msg`
+  (FTEF-14.66), and `QCC_COM_Parse` and `char newinc[1024]` hold 1023 bytes of it. Only an `-I`
+  can, and its warnings are the command line's (FTEF-14.89), never a file's. A bare `-I` that ends
+  the line names `.`. A name of 256 to 1023 bytes runs on into the next slots of FTEQCC's table,
+  which this profile does not model: it keeps the name whole, as a later directory FTEQCC adds
+  overwrites the bytes. Source: `engine/qclib/qcc_pr_lex.c`, `QCC_PR_AddIncludePath`;
+  `engine/qclib/qccmain.c`, `QCC_PR_CommandLinePrecompilerOptions`.
+- **FTEF-14.92** An option `/?`, `?`, `-?`, `-help` or `--help`, in any case (`QCC_CheckParm`,
+  `stricmp`), makes FTEQCC print its help, "Compile args:" and the options it lists, and compile
+  nothing, after what its command line says (FTEF-14.89), which the build reports with it; it writes
+  nothing. So `--HELP` is "Unrecognised parameter (--HELP)" and then the help.
+  Source: `engine/qclib/qccmain.c`, `QCC_main`.
+- **FTEF-14.93** `#merge "NAME"` runs `QCC_ImportProgs(NAME)`: "these keywords are implicitly
+  enabled by #merge", `keyword_weak = true; keyword_wrap = true;`, from the token after the
+  directive (FTEF-20.17); then, when a function has been made before it, by a body or a builtin
+  number, or a progs merged (`if (numstatements != 1)`, `if (numfunctions != 1)`), the error
+  "#merge used too late. It must be used before any other definitions." (`E0121`) at the
+  directive, which merges nothing. A global or a field declared before it is no definition
+  `numglobaldefs` or `numfielddefs` counts yet, so the pinned FTEQCC merges after `float x;`. The
+  file is read from the build's files, by its name from the module's directory; one that is not
+  there is "Couldn't open file NAME" (`E0121`). A progs of version 6, or of version 7 in FTE's
+  16-bit layout (`secondaryversion == PROG_SECONDARYVERSION16 && !prog->blockscompressed &&
+  !prog->numtypes`), is merged; version 7 in the 32-bit layout is "32bit versions not supported:
+  NAME", and any other "Unsupported version: NAME" (`E0121`). The program then starts from the
+  merged progs: its strings (`QCC_MergeStrings`), its functions (`QCC_MergeFunctions`), its
+  `entityfields` as the fields' size, its statements with a `DONE` after them
+  (`QCC_MergeStatements16`) and its globals, each global and field definition at its own offset
+  (`QCC_MergeGlobalDefs16`), so the program's own globals, fields, functions and statements
+  follow the merged ones. Divergences: the pinned FTEQCC prints "note: The #merge feature is
+  still experimental", which this profile does not report; and a progs of a merged version whose
+  tables do not lie within the file, which FTEQCC reads past their ends, is refused here as
+  "Corrupt progs: NAME: REASON" (`E0121`). Source: `engine/qclib/qccmain.c`, `QCC_ImportProgs`,
+  `QCC_MergeStrings`, `QCC_MergeFunctions`, `QCC_MergeStatements16`, `QCC_MergeGlobalDefs16`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_Precompiler`.
+- **FTEF-14.94** `#datafile "NAME"` adds the file NAME to the files the progs carries
+  (`QCC_AddFile`); one that is not there is "failed to find file NAME" (`E0121`), which the
+  pinned FTEQCC gives through `externs->Abort` and then crashes. After the progs FTEQCC writes
+  `WriteSourceFiles`' zip of those files, the latest added first: for each a local header, with
+  version, flags, time and date 0, the method 8 (deflate), the CRC-32 and both sizes, then its
+  name and its bytes deflated at level 9 (`deflateInit2(&strm, 9, ...)`); then a central
+  directory header for each, with versions, flags, time, date, attributes and comment 0 and its
+  local header's offset from the start of the output file; then the end record, with the count,
+  the central directory's size and its offset. With no file it writes the end record alone, 22
+  bytes, its count and size 0 and its offset where it stands: "zips are found by scanning. so make
+  sure something can be found so noone will erroneously find something". The FTEQCC profile's
+  output carries it; the vanilla profile's, as id's `qcc`'s, carries nothing. Divergences: the
+  pinned FTEQCC prints "Including datafile: NAME", which this profile does not report; it is built
+  without zlib and writes "ZLIB compression not supported in this build" in place of each file's
+  data, where this profile deflates it, so the oracle checks only the end record; and the deflated
+  bytes are `miniz_oxide`'s, which inflate to the same file as zlib's. Source:
+  `engine/qclib/qccmain.c`, `WriteSourceFiles`; `engine/qclib/qcc_cmdlib.c`, `QCC_AddFile`;
+  `engine/qclib/qcc_pr_lex.c`, `QCC_PR_Precompiler`.
+- **FTEF-14.95** A merged global or field definition has an assumed type (`def->assumedtype =
+  true`): the type its record gives, a field's the type it holds. An expression does not find it
+  ("we know enough of its type to write it out, but not enough to actually use it safely, so
+  pretend this def isn't defined yet"); a global declaration of its name claims it
+  (`QCC_PR_GetDef` with `allocate`) before the initialiser is read: a different basic type is
+  "Type mismatch on redeclaration of NAME. Basic types are different." (`E0205`), and the
+  definition takes the declaration's type, is no longer assumed and is constant when the
+  declaration is (`if (flags & GDF_CONST) def->constant = true;`) or it is a field, which
+  `QCC_MergeGlobalDefs16` makes constant. It then holds the merged value, so a body for a merged function is
+  "redeclaration of function body" (`E0216`), a builtin number other than its own and an
+  initialiser other than its value "incompatible redeclaration" (`E0363`), and `__wrap` and
+  `__weak` take it as an initialised function. A merged function with no global
+  (`QCC_MergeUnstrip`) is declared `void()` and takes a global only when a declaration claims it.
+  An unclaimed definition keeps its record and its assumed type in the output. A merged vector,
+  global or field, makes its components as `QCC_PR_DummyDef` makes any vector's: `NAME_x`,
+  `NAME_y` and `NAME_z`, floats or float fields at its offsets in turn, which are not assumed
+  (`def->assumedtype = true` is set on the vector alone), so an expression finds them with no
+  declaration and a declaration of another basic type is "Type mismatch on redeclaration of
+  NAME. TYPE, should be float"; a global vector's are written with no record (`GDF_STRIP`),
+  declared again or not, and a field's with one; the progs's own component records that follow
+  the vector at those offsets are passed over. Run on the pinned FTEQCC (2026-12-05): over a
+  progs of `vector v; .vector org;`, `float v_y; void() g = { v_y = 2; };` stores to `v`'s
+  second word with no record of `v_y`, `q = v_x;` and `q = e.org_y;` compile with no
+  declaration, `vector v_x;` is "Type mismatch on redeclaration of v_x. vector, should be
+  float", and `q = e.health;` is "Unknown field "health" in class "entity". Source: `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`,
+  `QCC_PR_DummyDef`; `engine/qclib/qccmain.c`, `QCC_MergeGlobalDefs16`, `QCC_MergeUnstrip`.
+- **FTEF-14.96** Deliberate divergences of this profile's directives: an `#include` met among a
+  use's arguments, in a macro's expansion, in an `#includelist` or in the text
+  `DONT_COMPILE_THIS_FILE` passes over is refused, as "#include where this profile does not
+  follow it" (`E0121`), where FTEQCC reads the file as the text it goes on reading there, which
+  ends the arguments or list it is in; an `#eof` run anywhere but at the start of a file, in a
+  chunk too, ends the text it is in, where the pinned FTEQCC crashes, as
+  `QCC_PR_LexComment` and `QCC_PR_LexWhitespace` read on from the null `pr_file_p` it leaves
+  (`cargo xtask oracles builtins` counts those cases as differing as this statement says: an
+  FTEQCC case that holds `#eof` after its first byte, refused by FTEQCC and accepted here with
+  no error); an `#include` of a file already being read is "recursive
+  #include of PATH" (`E0112`), where FTEQCC reads it again until it runs out of memory; a macro
+  name in an `#includelist` is read as a file's name, where FTEQCC expands it
+  (`QCC_PR_CheckCompConst()`), as the graph reads the list (PRJ-5.3); and a
+  directive met while 64 others are being run inside the readings they started, an
+  `#includelist` or `DONT_COMPILE_THIS_FILE` inside another, is "directives nested too deeply"
+  (`E0121`) and ends the reading, where FTEQCC's recursion has no bound, so that no input can
+  exhaust the stack.
 
 ## FTEF-15 Declarations
 
@@ -3092,6 +3365,15 @@ fte-team/fteqw@`f937b9d88f71fc4429db5fe56c6a98d922711b2e`. Rerelease subset:
   float*" (`E0205`), `float *a; float *a;` none, and `float *a; string *a;` one. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
   `typecmp`, `typecmp_lax`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`.
+- **FTEF-17.22** An intrinsic no definition names, `randomv`, `alloca`, `entnum`, `autocvar`,
+  `used_model`, `used_sound`, `va_arg`, `...` and `_`, is defined where its name is first read
+  as a global function of that name, `void()`, and `random` as `float()`
+  (`d = QCC_PR_GetSRef (type_function, name, NULL, true, 0, false);`, `type_floatfunction` for
+  `random`): never initialised, made before its arguments are read, and found by every later
+  use. A target with no `OP_RAND0` calls `random`'s global (`OP_CALL0`), and with no
+  `OP_RANDV0` `randomv`'s. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`,
+  `QCC_PR_ParseFunctionCall`; checked against the pinned FTEQCC's `.sym` and `.tags` of the
+  same programs (2026-12-05).
 
 ## FTEF-18 Further statements, terms and frame macros
 
@@ -3286,14 +3568,9 @@ FTEF-18.5.
 - **FTEF-18.27** **Withdrawn** (P2-133, #574): it ended a struct's, class's or accessor's body at
   any declaration line, but FTEQCC reads each body to its `}`, so a member at column 0 was
   refused; replaced by FTEF-18.34.
-- **FTEF-18.28** A frame cycle, `[++ first .. last]` or `[-- first .. last]`
-  (`if ((isinc=QCC_PR_CheckToken("++")) || QCC_PR_CheckToken("--"))`), has `first` and `last`
-  as expressions separated by `QCC_PR_Expect("..")`; `(w)` or `(W)` after the `++` or `--`
-  cycles `weaponframe` instead of `frame` (`OP_CWSTATE`). Two constant frames against the
-  direction, `if (first->_float > last->_float)` after `++` or `<` after `--`, are the error
-  `E0212` "Forwards State Cycle with backwards range": FTEQCC's `QCC_PR_ParseWarning` with
-  `ERR_STATETYPEMISMATCH`, an error code, prints an error. This profile compares two frames
-  written as single numbers.
+- **FTEF-18.28** **Withdrawn** (L-107, #1217): it took `(w)` as well as `(W)` after a cycle's
+  `++` or `--`, but `QCC_PR_CheckToken("w")` matches only punctuation (`if (pr_token_type !=
+  tt_punct) return false;`), so a `w` is "expected W, found w". Replaced by FTEF-18.43.
 - **FTEF-18.29** FTEQCC tells the readings of source apart by `s_filen`, a string it makes anew
   (`qccHunkAlloc`) for each compiled file (`QCC_PR_CompileFile`), each `#include` of a file,
   and each macro expansion (`QCC_PR_IncludeChunkEx`, given a `CompilerConstant_t`), and it
@@ -3314,7 +3591,7 @@ FTEF-18.5.
   - a new frame name of 64 bytes or more is the error `E0119` "Name for frame macro NAME is
     too long" and is not defined: `if (strlen(name)+1 > sizeof(pr_framemacro[0].name))
     QCC_PR_ParseWarning(ERR_TOOMANYFRAMEMACROS, ...)`, with `char name[64];`, an error code,
-    which `QCC_PR_PrintWarning` prints as an error (FTEF-18.28). The frame number still goes
+    which `QCC_PR_PrintWarning` prints as an error (FTEF-18.43). The frame number still goes
     up by one for it;
   - a `$modelname` of 64 bytes or more is cut to its first 63 with the warning `W0107`
     "$modelname name too long": `if (!QC_strlcpy(pr_framemodelname, pr_token,
@@ -3424,6 +3701,48 @@ the pinned FTEQCC and compared.
   s; void() h = { s = 1; }; h(); };` compiles, and with the `static float s;` after `h` it is
   `Unknown value "s".` Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GetDef`.
+- **FTEF-18.41** A state header generates `QCC_PR_Statement (&pr_opcodes[OP_STATE], s1, def,
+  NULL)` of its frame and its next function, each read as an expression (FTEF-18.3), so `[f + 1,
+  a]` is `ADD_F` and then `STATE`; a frame that is no literal is converted to a float with its
+  warnings and conversion statements (`QCC_SupplyConversion(s1, ev_float, true)`, FTEF-22.3), a
+  literal's checks being resolution's (FTEF-19.14), and a next function that is no literal, no
+  function and not null is the error "Type mismatch: TYPE, should be void()". The statement
+  `state [frame, next];` (FTEF-20.5) generates the same where it stands in the body. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`, `QCC_PR_ParseStatement`.
+- **FTEF-18.42** A frame cycle `[++ first .. last]` (FTEF-18.43) is one `OP_CSTATE`, or
+  `OP_CWSTATE` with `(W)`, of the two frames where the target has it (`if
+  (QCC_OPCodeValid(&pr_opcodes[op]))`). Elsewhere, with `first` and `last` converted to floats
+  ("state type mismatch", `ERR_STATETYPEMISMATCH`, when either is still not one) and `dir` 1
+  when both are constants and `last >= first`, -1 when both are and it is not, else 0, it is:
+  `frame = LOAD_F self.frame` (`.weaponframe` with `(W)`); `STORE_F 0 cycle_wrapped` when a
+  global `cycle_wrapped` is defined; with `dir` 0, `GE_F last first` and an `IFNOT` past the
+  forwards part; with `dir >= 0`, `LT_F frame first`, `GT_F frame last`, `OR_F` of the two and an
+  `IFNOT` over `STORE_F first frame` and a `GOTO` to the end, then `ADD_F frame 1 frame` into the
+  frame's own temporary, `GT_F frame last` and an `IFNOT` over `STORE_F first frame` and, when it
+  is defined, `STORE_F 1 cycle_wrapped`; with `dir` 0 a `GOTO` to the end; with `dir <= 0` the same
+  backwards, `GT_F`, `LT_F`, `SUB_F` and `LT_F`; and last `OP_STATE`, or `OP_WSTATE`, of the frame
+  and the function itself (FTEF-14.88). Two constant frames against the cycle's direction that
+  are not both single numbers, which the parser compares, are "Forwards State Cycle with backwards
+  range" here. The pinned FTEQCC compiles each of `[++ 1 .. 5]`, `[-- (W) 5 .. 1]` and `[++ f ..
+  5]` under `-Tid` to these statements, operand for operand but for the temporaries' slots
+  (FTE-21.8). FTEQCC reads `self`, the frame field and `cycle_wrapped` without making them
+  (`false`); a body whose `self` or frame field is missing is not followed (FTEF-14.88): the
+  pinned FTEQCC crashes on it (exit 139). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`.
+- **FTEF-18.43** A frame cycle, `[++ first .. last]` or `[-- first .. last]`
+  (`if ((isinc=QCC_PR_CheckToken("++")) || QCC_PR_CheckToken("--"))`), has `first` and `last`
+  as expressions separated by `QCC_PR_Expect("..")`; `(W)` after the `++` or `--` cycles
+  `weaponframe` instead of `frame` (`OP_CWSTATE`). `if (!QCC_PR_CheckToken("w"))
+  QCC_PR_Expect("W");` takes no `w`, a name and no punctuation, so `(w)` is the error "expected
+  W, found w", as the pinned FTEQCC prints it. Two constant frames against the direction, `if
+  (first->_float > last->_float)` after `++` or `<` after `--`, are the error `E0212` "Forwards
+  State Cycle with backwards range": FTEQCC's `QCC_PR_ParseWarning` with `ERR_STATETYPEMISMATCH`,
+  an error code, prints an error. The parser compares two frames written as single numbers, and
+  the check stage two other constants (FTEF-18.42). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_CheckToken`, `QCC_PR_Expect`.
 - **FTEF-18.34** This profile's error recovery (QCD-1.4) ends the body of a struct, class,
   accessor, `switch` or function at a declaration line, a token at column 0 that has a
   declaration's shape or is one of `typedef`, `class`, `accessor`, `enum`, `enumflags`, `struct`
@@ -3897,20 +4216,8 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseRefValue`.
 - **FTEF-19.46** **Withdrawn** 2026-10-28: it counted array sizes among the parts not modelled, which FTEF-19.62 now folds; replaced by FTEF-19.63.
-- **FTEF-19.63** These parts of the path are not modelled by this profile, each for its reason:
-  the values of default values and enum values that are expressions other than a
-  literal, a name or `_()`, which FTEQCC folds as it compiles them, the compiler's work (P2-06,
-  constant folding P2-08); an initialiser of a global that is such an expression is compared by
-  its text (FTEF-17.10), and typed by the check stage (FTEF-34.9); the warnings FTEQCC gives as
-  it writes the program rather than as it defines a name, a definition never referred to ("no
-  references", `WARN_NOTREFERENCED`), a field allocated twice ("Field def already has a value",
-  "Inconsistant field def"), the precache checks ("Sound \"NAME\" was used but not directly
-  precached" and the others of `QCC_WriteData`, from the names `precache_*`, `setmodel`,
-  `sound`, `localsound`, `used_sound` and `used_model` are given) and the end_sys checks, which
-  belong to the compiler's output (QC-25); designated initialisers, `{ .a = 1 }`, whose members are read as written (FTEF-19.47
-  reads the others), and a definition of a struct type not yet defined ("redeclared with
-  different storage type"), the compiler's (QC-21); and FTEQCC's reacc and hexenc syntaxes (`flag_acc`, `var name
-  : type`, a field `alias`), which `-Tid` does not enable.
+- **FTEF-19.63** **Withdrawn** (L-107, #1217): it counted reacc's syntax among the parts not
+  modelled, where `-Facc` reads it (FTEF-35). Replaced by FTEF-19.86.
 - **FTEF-19.47** A braced initialiser is read against the type element by element
   (`QCC_PR_ParseInitializerType_Internal`): an array's elements up to its size ("arrays go
   recursive", each an element of the next dimension or the element type), a vector's as three
@@ -4221,6 +4528,63 @@ pinned FTEQCC gives it with every warning on but those `QCC_SetDefaultProperties
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseEnum`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`.
 
+- **FTEF-19.86** These parts of the path are not modelled by this profile, each for its reason:
+  the values of default values and enum values that are expressions other than a
+  literal, a name or `_()`, which FTEQCC folds as it compiles them, the compiler's work (P2-06,
+  constant folding P2-08); an initialiser of a global that is such an expression is compared by
+  its text (FTEF-17.10), and typed by the check stage (FTEF-34.9); the warnings FTEQCC gives as
+  it writes the program rather than as it defines a name, a definition never referred to ("no
+  references", `WARN_NOTREFERENCED`), a field allocated twice ("Field def already has a value",
+  "Inconsistant field def"), the precache checks ("Sound \"NAME\" was used but not directly
+  precached" and the others of `QCC_WriteData`, from the names `precache_*`, `setmodel`,
+  `sound`, `localsound`, `used_sound` and `used_model` are given) and the end_sys checks, which
+  belong to the compiler's output (QC-25); designated initialisers, `{ .a = 1 }`, whose members are read as written (FTEF-19.47
+  reads the others), and a definition of a struct type not yet defined ("redeclared with
+  different storage type"), the compiler's (QC-21); and FTEQCC's hexenc syntax (a field `alias`), which `-Tid` does
+  not enable. Reacc's syntax is FTEF-35's.
+- **FTEF-19.87** Each dimension of a definition's array after the first is read as the first
+  (FTEF-19.62), in `QCC_PR_ParseDefArray`'s loop: `QCC_Eval_Int` of the constant, a fraction
+  truncated, else "Array length is not a constant"; a constant `QCC_Eval_Int` cannot read, a
+  string or a vector, in any dimension is `E0360` "Unable to evaluate to numeric constant"
+  (`default: QCC_PR_ParseWarning(ERR_BADIMMEDIATETYPE, ...)`, QCD-4.82). So with `const float N =
+  3`, `float g[2][N]` is two rows of three floats, `g[1][2]` its sixth, `float h[N][2*2]` and
+  `float k[2][2.5]` (two rows of two) likewise, and `float g[2][n]` of a variable `n` is the
+  error. The array type of the later sizes (FTEF-5.2) is made where the first definition that
+  needs it is written, a local's where its function is, after the constants before it. A
+  `sizeof` in a size counts the type it names (FTEF-30.11). Deliberate divergences: the array
+  type of a size written as an expression is named by the size as written (`float[N]`), where
+  FTEQCC names it by the number; and a local's later sizes are read at global scope, as the type
+  is made before the function's body is read, so a name there is a global's. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseDefArray`, `QCC_Eval_Int`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.88** Once the records are made, `QCC_WriteData` takes `DEF_SAVEGLOBAL` off each saved
+  record that shares its word with an earlier saved one (`if (dd->ofs == qcc_globals[h].ofs) {
+  ... qcc_globals[h].type &= ~DEF_SAVEGLOBAL; }`), so of a union's members, or of a struct's
+  anonymous union member's, only the first is saved: `union U { float a; float b; vector v; }; U
+  u;` writes `u.a` saved and `u.b` and `u.v` not, and `union { struct { float x; float y; };
+  float a; }` as a struct's member writes `s...x` and `s...y` saved and `s..a` not. The same loop
+  warns "Mismatched union global types (%s and %s)" of two such records of other types, the first
+  no vector over a float and no struct or union, through `QCC_PR_Warning(0, NULL, 0, ...)`,
+  `WARN_DEBUGGING` with no file. Deliberate divergence: the warning is not given, as no
+  diagnostic of this compiler has no place. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.89** The field records are sorted by their field before they are written
+  (`QCC_SortFields`, an insertion sort): a record whose field is before the one ahead of it goes
+  after the last record, from the second, whose field is at or before its own, or, with none, to
+  the very front, ahead of the empty record (`for (j = i-1; j > 0; j--)` leaves `j` at 0). Records
+  of one field keep their order. So a union's expansion writes `ua`, `ub`, `ub_x`, `c`, `ub_y`,
+  `d`, `ub_z` (FTEF-6.40). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_SortFields`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-19.90** A state header's next function is read as an expression with a function assumed
+  for a name nothing defines (`pr_assumetermtype = type_function;`), so a name the program
+  defines is that definition: one whose type is not `void()` (`typecmp`) and is no constant 0
+  (`QCC_SRef_IsNull`) is `E0309` "Type mismatch: TYPE, should be void()" (QCD-4.83), not a
+  redeclaration. `float f; void() g = [1, f] {};` is "Type mismatch: float, should be void()",
+  `.float fl;` with `[1, fl]` "Type mismatch: .float, should be void()", and `const float Z = 0;`
+  with `[1, Z]` is `OP_STATE` of the frame and `Z`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseState`, `QCC_SRef_IsNull`; checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-20 Keywords
 
 **Source:** `qcc_pr_lex.c`, `QCC_PR_CheckKeyword`, `QCC_PR_CheckName`, `QCC_PR_ParseType` and
@@ -4242,20 +4606,9 @@ and compares the outcome with the pinned FTEQCC's.
 
 ### Behaviour
 
-- **FTEF-20.1** The parser reads each keyword with the flags in force at its token. They start
-  as `compiler_flag[]` sets them (`FLAG_ASDEFAULT`, `qc_preproc::Keywords::default`), then as the
-  command line sets them (`-K`, `-F` and `-std=`, FTEF-14.72) and a Hexen II target (FTEF-20.3),
-  then as each `#pragma keyword` or `#pragma flag` sets them (FTEF-12.11) from the token after
-  the directive, which FTEQCC lexes, and so reads the directive, before the parser asks for it;
-  and a definition named as a keyword may turn that keyword off (FTEF-20.4). The preprocessor
-  marks the flags by token (`qc_preproc::FileOutput::keywords`): the first token holds the
-  whole state, and a pragma's mark sets only the flags it names, `kce` and `caseinsens` among
-  them, so a keyword a definition turned off stays off unless a pragma names it again. The
-  flags carry from file to file and into the second autoprototyping pass, as the pragmas'
-  flags do (FTEF-12.11). `QCC_ImportProgs`, which `#merge` runs, turns `wrap` and `weak` on
-  ("these keywords are implicitly enabled by #merge"); this profile opens no file for `#merge`
-  (FTEF-14.47), so it turns none on. Under the vanilla dialect, which has no keyword flags, the
-  parser reads id's words as `qcc` does (QC-14.1).
+- **FTEF-20.1** **Withdrawn** (L-107, #1217): it said this profile opens no file for `#merge`
+  and so turns no keyword on, where `QCC_ImportProgs` turns `wrap` and `weak` on; `#merge` opens
+  its file (FTEF-14.93). Replaced by FTEF-20.17.
 - **FTEF-20.2** `QCC_PR_CheckKeyword(enabled, word)` takes a token that starts with `__` when
   the rest is `word` in any case, whether or not the keyword is on ("lets just always go
   insensitive with a leading underscore pair": `if (pr_token[0] == '_' && pr_token[1] == '_')
@@ -4361,13 +4714,9 @@ and compares the outcome with the pinned FTEQCC's.
   nothing (`if (QCC_PR_CheckToken (";")) { if (istypedef) ...; return; }`, "type (%s) with no
   name" commented out), so `float;`, `const float;` and, in a body, `enum { A, B };` and `struct
   s { float a; };` are definitions of no name; `typedef;` and `typedef float;` are FTEF-19.9's.
-- **FTEF-20.13** The reacc keywords `CodeSys`, `function`, `objdata`, `object`, `pfunc`,
-  `system`, `real`, `external` and `exit` are `#define`d as `flag_acc` (`#define keyword_codesys
-  flag_acc //reacc needs this`), which only `-Facc` and `-std=reacc` set. Their syntax is
-  reacc's, which this profile does not read (FTEF-19.63): it reads the reacc keywords as off,
-  so after a type at file level `__function` and in a function's initialiser `__external`,
-  which `QCC_PR_CheckKeyword` would take, are names, where the pinned FTEQCC reads reacc's
-  function and builtin syntax; `__exit` is FTEF-20.5's.
+- **FTEF-20.13** **Withdrawn** (L-107, #1217): it said this profile reads the reacc keywords as
+  off, so `__function` and `__external` were names, where `QCC_PR_CheckKeyword` takes them
+  whatever `acc` is and `-Facc` turns the words on (FTEF-35.1). Replaced by FTEF-35.1.
 - **FTEF-20.14** In a body a statement defines locals when its first token is a name
   `QCC_TypeForName` finds, not followed by `::` (`strncmp(pr_file_p, "::", 2)`, so with the `::`
   touching the name), or is exactly one of the words `QCC_PR_ParseStatement` tests with
@@ -4420,6 +4769,20 @@ and compares the outcome with the pinned FTEQCC's.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseEnum`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseType`, `QCC_PR_CheckName`,
   `QCC_PR_CheckKeyword`.
+- **FTEF-20.17** The parser reads each keyword with the flags in force at its token. They start
+  as `compiler_flag[]` sets them (`FLAG_ASDEFAULT`, `qc_preproc::Keywords::default`), then as the
+  command line sets them (`-K`, `-F` and `-std=`, FTEF-14.72) and a Hexen II target (FTEF-20.3),
+  then as each `#pragma keyword` or `#pragma flag` sets them (FTEF-12.11) from the token after
+  the directive, which FTEQCC lexes, and so reads the directive, before the parser asks for it;
+  and a definition named as a keyword may turn that keyword off (FTEF-20.4). The preprocessor
+  marks the flags by token (`qc_preproc::FileOutput::keywords`): the first token holds the
+  whole state, and a pragma's mark sets only the flags it names, `kce` and `caseinsens` among
+  them, so a keyword a definition turned off stays off unless a pragma names it again. The
+  flags carry from file to file and into the second autoprototyping pass, as the pragmas'
+  flags do (FTEF-12.11). `QCC_ImportProgs`, which `#merge` runs, turns `wrap` and `weak` on
+  ("these keywords are implicitly enabled by #merge"), from the token after the directive
+  (FTEF-14.93). Under the vanilla dialect, which has no keyword flags, the
+  parser reads id's words as `qcc` does (QC-14.1).
 
 ## FTEF-21 Flags that change in the middle of a file
 
@@ -4449,7 +4812,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   (before the token is lexed), a block's start (before `QCC_PR_Lex` lexes the token after its
   string), then the pragmas in the white space before the token, which `QCC_PR_Lex` runs as it
   lexes it. The flags kept are those the lexer reads (FTEF-12.12), `cpriority`, `assumevar`,
-  `subscope`, `attributes`, `ifvector` and `vectorlogic` (FTEF-30.2), with the operator
+  `subscope`, `attributes`, `ifvector` and `vectorlogic` (FTEF-30.21), with the operator
   priorities (FTEF-21.4) and the defaults of FTEF-21.14; a pragma that names none of them marks nothing, and the others are FTEF-21.26's.
   A flag read while the parser looks at a token, as FTEQCC reads one after it has lexed the token
   after what it read, is the flag at that token: `subscope` at a block's end is read at the token
@@ -4622,7 +4985,7 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   reports the lexical errors and warnings of the tokens they lex otherwise, in place of the
   preprocessor's.
 - **FTEF-21.18** **Withdrawn** (P2-06, #587): it listed `ifvector` and `vectorlogic` among the
-  flags the semantic model does not read, but a condition's test reads them (FTEF-30.2).
+  flags the semantic model does not read, but a condition's test reads them (FTEF-30.21).
   Replaced by FTEF-21.20, itself replaced by FTEF-21.26.
 - **FTEF-21.19** A `break` that no loop or `switch` holds, a `continue` that no loop holds, and a
   `case` or `default` label that no `switch` holds, are counted (`num_breaks`, `num_continues`,
@@ -4643,25 +5006,9 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   "boundchecks", "Enforce Bound Checks", ...}`), as `-std=c` and `-std=gmqcc` do
   (`flag_boundchecks = false;`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qccmain.c`, `compiler_flag`, `QCC_PR_CommandLinePrecompilerOptions`.
-- **FTEF-21.26** The flags a pragma may set mid-compile that no token, tree, definition or cast
-  of the semantic model reads are not modelled, each for its reason: `nosave`'s default but for
-  a typedef, and `optimise`, `opcode`, `iffloat`, `ifstring`, `nullemptystr`,
-  `fastarrays`, `lo`, `reciprocal-math`, `allowuninit`, `omitinternals`, `embedsrc`, `dumpfilenames`, `annotate`, `brokenarray`, `rootconstructor`
-  and `pythonlogic`, which the compiler's output reads (P2-06 onward); `msvcstyle`,
-  `debugmacros` and `verbose`, which change only what FTEQCC prints; the target's
-  `flag_pointerrelocs`, which `#pragma TARGET` sets with `QCC_OPCodeSetTarget` and only an
-  initialiser that takes an address reads ("preinitialised pointer variables is disabled for
-  this target", `QCC_PR_GenerateInitializerType`), an expression FTEF-19.63 leaves untyped; the
-  dereference of a function `*f`, which `qcfuncs` makes "attempt to dereference function type."
-  in `QCC_PR_RefTerm`, `vargtodouble`, and the `__int32` that `&&` and `||` of constants fold to
-  under `assumeint`, the expression typing's and the compiler's; under `qccx` the field access
-  `e^[f]` and `e[f]` of `QCC_PR_ParseField`, which only the expression's type, an entity's, tells
-  from `^` and a vector or an index, so the parser reads the first as `^` and the second as an
-  index, both accepted as FTEQCC accepts them; and `lax`, `typeexplicit`, `qccx` and
-  `flag_undefwordsize` where an expression's operators, assignments, conditions and pointer
-  arithmetic read them (`QCC_PR_Statement`'s "type mismatch for OP",
-  `QCC_SupplyConversionForAssignment`, `QCC_PR_GenerateLogicalTruth`, `sizeof`), the expression
-  typing's (P2-06).
+- **FTEF-21.26** **Withdrawn** 2026-12-05 (L-107): it listed as not modelled flags the code
+  generator and the output now read (FTEF-21.29 to FTEF-21.41, FTEF-24.18). Replaced by
+  FTEF-21.42.
 - **FTEF-21.27** `iffloat` and `ifstring` are kept with FTEF-21.1's flags and are not on
   FTEF-21.26's: the jump of a condition reads them (FTEF-30.19).
 - **FTEF-21.28** `return` of a null, the constant 0 of any type or `__NULL__`, returns the
@@ -4673,6 +5020,198 @@ after it. The preprocessor cannot know the second: the block is the parser's.
   globals after it. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`;
   checked against the pinned FTEQCC's output on the standard target and an FTE one
   (2026-11-19).
+- **FTEF-21.29** Under `nullemptystr` in force where it is made, an empty string immediate is
+  string offset 0 (`QCC_CopyString`: `if (!*str) return !flag_nullemptystr;`); an immediate of
+  the same text made before the flag keeps the offset it was given. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_CopyString`.
+- **FTEF-21.30** Under `brokenarray` an array named with no index is its first element (`if
+  (r->type == REF_ARRAYHEAD && flag_brokenarrays) { r->type = REF_GLOBAL; ... }`); an index
+  still selects its element. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefValue`.
+- **FTEF-21.31** A class's spawn function calls the class's own constructor first, then each
+  parent's; under `rootconstructor` in force at the end of the last file the calls are swapped
+  end for end (`if (flag_rootconstructor)`), so the root's comes first. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_EmitClassFromFunction`.
+- **FTEF-21.32** Under `lo` the left operand of `&&` is tested by `IFNOT`, and of `||` by `IF`,
+  before the right operand is read; a vector under `ifvector` is first its dot product with
+  itself and a string under `ifstring` compared with `""`. The jump lands on the operator's
+  statement; none is written when it would land on the next statement, nor when it would skip
+  one statement with no side effect, which then takes its place; an operator folded away drops
+  every statement from the jump on (`numstatements = logicjump-statements`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Expression`.
+- **FTEF-21.33** Under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a constant
+  float whose exponent is not 0 (`eval_b->_int&(0xff<<23)`) are `OP_MUL_VF`, `OP_MUL_F` and
+  `OP_MUL_IF` of `QCC_MakeFloatConst(1.0 / eval_b->_float)`, the quotient computed as a double
+  and rounded to a float; a constant of exponent 0 is still divided by. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags`.
+- **FTEF-21.34** Under `allowuninit` in force where a body ends, its parameters and locals are
+  not private (`pr_scope->privatelocals`): "these functions don't have any initialisation
+  issues, allowing us to merge them", so each such block starts where the private blocks end
+  and the globals end after the longest; their definitions have no record. A body that takes a
+  local's address keeps its block private. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseImmediateStatements`; `engine/qclib/qccmain.c`, `QCC_WriteData`.
+- **FTEF-21.35** An array's setter and getter test the index only under `boundchecks` as the
+  flags stand at the end of the compile; under `fastarrays` a setter of more than six slots
+  (`if (flag_fasttrackarrays && numslots > 6)`) first stores through a pointer where the
+  engine sets `__ext__fasttrackarrays`, a float global made before the function's parameters:
+  `IFNOT_I` of it past the rest, `CONV_FTOI` of the index, then the pointer store. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ArraySetter`, `QCC_PR_ArrayGetter`.
+- **FTEF-21.36** Under a target with `pointerrelocs` (`QCC_OPCodeSetTarget`) an address at global
+  scope, and in a function one of an array's element at a constant index, is the immediate
+  `QCC_MakeGAddress` makes: a global whose word is the definition's byte address with the top
+  bit set, relocated by the definition's offset once every definition has one; a definition's
+  first word has one such immediate. Without it no statement is generated at global scope
+  ("preinitialised pointer variables is disabled for this target"). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_MakeGAddress`, `QCC_PR_GenerateInitializerType`.
+- **FTEF-21.37** A function type read with `qcfuncs` off and `assumedouble` on passes a float
+  past its parameters as a double (`ftype->vargtodouble = !flag_qcfuncs &&
+  flag_assume_double;`, `if (!p && e->cast->type == ev_float && t->vargtodouble)`), and its
+  name has `(*)` after the return type; a type read without them passes the float. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionType`, `QCC_PR_ParseFunctionCall`,
+  `TypeName`.
+- **FTEF-21.38** Under `assumeint` `&&` or `||` of two constants folds to an integer (`return
+  flag_assume_integer?QCC_MakeIntConst(1):QCC_MakeFloatConst(1);`), without it to a float.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Statement`.
+- **FTEF-21.39** Under `omitinternals` a global has no record unless it is a function, a field,
+  an initialised string, an `autocvar_` global or `__used` (`def->nostrip`); FTEQCC's own
+  stripping of what no statement reads (`QCC_DetermineNeededSymbols`) is not modelled, a
+  deliberate divergence: it changes only which records the progs holds. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qccmain.c`, `QCC_WriteData`.
+- **FTEF-21.40** With `embedsrc` in force at the end of the compile, or the `ftedebug` target,
+  the zip after the progs (FTEF-14.94) holds the source files `QCC_LoadFile` read, the last
+  read first, among the data files: the module's source, each compiled file and each file it
+  includes, by the name it was read by, each NUL byte a space and without the line feed the
+  loader writes after it. With it off the zip holds the data files alone. The pinned FTEQCC is
+  built without zlib in the oracle, so it writes no zip; the tests pin the order and the names
+  `QCC_PR_PackagerAddFiles` takes from `qcc_sourcefile`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`; `engine/qclib/qcc_pr_lex.c`, `QCC_LoadFile`.
+- **FTEF-21.41** Each dump flag in force at the end of the compile writes a file beside the
+  output, named `<output>.<suffix>` (`snprintf(line, sizeof(line), "%s.fld", outputname)`), in
+  `QCC_WriteData`'s order:
+  - `dumpfields`, `.fld`: `"%5i : (%s) %s\n"` of each field record's offset, basic type name
+    and name.
+  - `dumpsymbols`, `.sym`: `"%s  %10i %s\n"` of each definition of the chain but a local that
+    is not static, an immediate and a vector's component: `data` for one initialised and `bss `
+    for any other, its bytes and its name.
+  - `dumpautocvars`, `.cfg`: for each global record named `autocvar_NAME` of a definition the
+    program has, `set NAME VALUE` by its type (`%g` of a float or double, a vector's three in
+    quotes, a string in quotes, the integers in decimal), `//set NAME\t ?` for any other type,
+    with `\t//` and its comment when it has one, each line cut to 1023 bytes. A definition's
+    comment is the one `QCC_PR_LexComment` reads after its declaration's `;`, else the
+    description an `autocvar` call gave it. The pinned FTEQCC never closes this file
+    (`QCC_DumpAutoCvars` has no `SafeClose`), so it writes nothing; ours writes what the
+    function formats.
+  - `dumplocalisation`, `.pot`: for each string definition of the chain named `dotranslate_`,
+    its comment as `#. ` lines, `#: FILE:LINE` of where it was made (a `:` after the file name
+    that is no drive letter's cut), `msgid` of its text with C's escapes, split after each line
+    feed with more after it, and `msgstr ""`.
+  - `dumptags`, `.tags`: each macro a file defined, as `Hash_Enumerate` walks the macro table
+    of `MAX_CONSTANTS` buckets (`-max_macros`, default 4096), each bucket's newest first, a name
+    hashed by `key += (key<<3)+(key>>28)+*name` of its signed bytes, lower case under
+    `caseinsens`; then each named type with a line, `t`; then each definition of the chain but
+    an immediate and one whose name holds `.`, `[` or `*`: a function with a body `f` at its
+    body and `p` where it was made, any other `v` where it was made, each followed by
+    `\tfunction:NAME` of the function it belongs to, or `\file:` for a static one. A
+    definition is made at the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef`
+    (`def->s_line = pr_source_line`): the token after its name and the brackets and parameters
+    read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes; a `dotranslate_N` at its
+    string; a parameter at its function's body, which `QCC_PR_ParseFunctionBody` reads when it
+    makes the parameters, so of `void(float a,\nfloat b)\nf2\n=\n\n{\n};` the pinned FTEQCC
+    writes `a` and `b` at line 6.
+  - `dumpopcodes`, `.op.inc`: `enum qcop_e` of every opcode below `OP_NUMREALOPS` by its name,
+    one the target does not allow commented out, then `OP_NUMREALOPS`.
+  `dumpfilenames` prints "File lists:" and, for each block from 0 that holds a path not
+  starting with `*`, `pakN:` with N one less than the block and the block's sounds, textures,
+  models and files (`QCC_DumpFiles`). The progs's own differences from FTEQCC's (the string
+  table's one leading NUL, no `QCC_DetermineNeededSymbols`, the layout of temporaries) change no
+  dump's text. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`, `QCC_DumpFields`, `QCC_DumpSymbolNames`,
+  `QCC_DumpAutoCvars`, `QCC_DumpLocalisation`, `QCC_DumpPreProcTags`, `QCC_DumpTags`,
+  `QCC_DumpOpcodes`, `QCC_DumpFiles`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_LexComment`;
+  checked against the pinned FTEQCC's dumps of the same programs (2026-12-05).
+- **FTEF-21.42** The flags the compiler does not keep as they change in a file (FTEF-21.1) are
+  `nosave`'s default but for a typedef, and the `optimise` and `opcode` pragmas' optimisations
+  and opcodes, which only the output reads, past their warnings (FTEF-12.11), which nothing
+  modelled reads; and `filetimes`, which only the command line sets (`hideflag`, FTEF-21.43).
+  Every other flag a pragma may set is kept with FTEF-21.1's and read where its statement says.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`, `compiler_flag`.
+- **FTEF-21.43** Under `filetimes` on the command line (`hideflag`; it is read before any file)
+  a module whose `progs.src` lists its files is compiled only when one of them is newer than the
+  program: once the program can be read (`if (stat(destfile, &os) != -1)`), the first listed
+  file that cannot be read or whose time of change, in whole seconds, is after the program's
+  (`if (stat(qcc_token, &s) == -1 || s.st_mtime > os.st_mtime)`) is printed as "NAME changed"
+  and the module is compiled; when there is none, "No changes" is printed and the program is
+  left as it is. A `progs.src` in the source form warns "-ffiletimes unsupported with this
+  input" and is compiled; FTEQCC passes the file's text as the warning's file name
+  (`QCC_PR_Warning(0, qccmsrc, 0, ...)`), which this compiler gives no place. The IDE reads the
+  times of the files on disk, so an edit not yet saved is not a change. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_main`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.44** What FTEQCC prints with a place names it `"%s:%i: "`, or under `msvcstyle` in
+  force when it prints `"%s(%i) : "` (`if (flag_msvcstyle) externs->Printf ("%s%s(%i) :
+  %swarning%s%s: %s\n", ...)`). A `#message` prints `"%s:%i: #message: %s\n"` as the file is
+  read, its text the rest of the line after the directive's name, the space after it included.
+  A problem is written in MSVC's form when `msvcstyle` is on where it is found; FTEQCC prints
+  a warning it finds once every file is read (an unreferenced definition's) with the flag as the
+  last file leaves it, and this compiler finds every warning it gives as it reads. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_Precompiler`, `QCC_PR_PrintWarning`, `QCC_PR_ParseError`; checked against the pinned
+  FTEQCC (2026-12-05).
+- **FTEF-21.45** Under `debugmacros` each use of a macro with parameters prints `"%s:%i: macro
+  %s: %s\n"`: the place, the macro's name and the rest of the text after its arguments' `)`, to
+  the end of the buffer being read, so a file's use prints the rest of the file with the extra
+  line ending `QCC_LoadFile` adds. A macro with no parameters prints nothing. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_lex.c`,
+  `QCC_PR_CheckCompConst`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.46** `verbose` starts at `VERBOSE_PROGRESS` (0); `-v` adds one, the first `-o` takes
+  one away, `-Fverbose`, `-Kverbose` and `#pragma flag enable verbose` set it to 1 and their
+  `no-` and `disable` forms to 0, as each writes a `pbool` to the `int`, and `-std=` sets it to
+  0. As it writes the program, `QCC_WriteData` prints, in order: under `verbose >=
+  VERBOSE_STANDARD` "N shared locals, N private, N total" (`QCC_UnmarshalLocals`); for a CRC of
+  known system definitions when `end_sys_fields` is defined, under `verbose` "Recognised progs
+  as ..." (QuakeWorld, NetQuake, the pre-release, Hexen II and its mission pack and demo,
+  EXT_CSQC_1, MenuQC), and DarkPlaces' CSQC whatever `verbose` is; the target's line: a
+  standard, Hexen II or DarkPlaces program forced to the 32-bit layout by FTE-24.1's reasons
+  "Forcing target to FTE32 due to large function NAME", or "... due to numpr_globals" (Hexen
+  II's "Forcing target to uHexen2 due to numpr_globals"), an FTE or QSS one "Using 32 bit target
+  due to ...", Hexen II's "Progs execution requires a Hexen2 compatible HCVM", DarkPlaces' "Progs
+  execution uses extended opcodes.", the standard target's "Globals exceeds 32k - an enhanced
+  QCVM will be required" from 32768 globals or under `verbose` "Progs should run on any QuakeC
+  VM", uHexen2's warning below 65535 globals, KK7's and QTest's lines; under `verbose` "FTE's
+  QCLib will be required" (QSS's, uHexen2's in their words) for the FTE targets and a program
+  forced to them; then under `verbose` each table's size and limit, `"%6i strofs (of %i)\n"`
+  with the string table padded to 4 bytes, the statements, functions, global and field
+  definitions (with the fields' count, `pr.size_fields`), globals, models and sounds. The limits
+  are `MAX_REGS = 1<<21`, `MAX_STRINGS = 1<<21`, `MAX_GLOBALS = 1<<17`, `MAX_FIELDS = 1<<13`,
+  `MAX_STATEMENTS = 1<<20` and `MAX_FUNCTIONS = 1<<15`, or the first `-max_` option's value in
+  any case, no less than 100, 100, 64, 0, 1 and 1. Once written, under `verbose`, `"%6i TOTAL
+  SIZE\n"`, "Writing NAME.lno for debugging" and "Compile Complete" with an empty line.
+  "There are some functions without bodies" is never printed: such a function is an error before,
+  an `extern` one on any target but FTE's. Not printed: the `VERBOSE_PROGRESS` lines this
+  compiler's own output replaces, the `optres_` counts and `numtemps`, which count FTEQCC's own
+  optimisations, and `qcc.cfg`'s limits, which FTEQCC marks "FIXME: strip this". The numbers
+  differ from FTEQCC's where the program does (FTEF-21.41's differences), and the size by the
+  copyright text FTEQCC writes after the header. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qccmain.c`,
+  `QCC_WriteData`, `QCC_PR_CRCMessages`, `QCC_UnmarshalLocals`, `QCC_PR_CommandLinePrecompilerOptions`,
+  `QCC_main`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-21.47** Under `annotate` as the last file leaves it, `QCC_PR_FinaliseFunctions` prints,
+  for each function with a body in the order of the function records, a line per statement,
+  `"code: %s:%i: %i:%s;\n"`: the function's file, the statement's line, the source file's
+  number (1 for a module's `progs.src`; none, and no colon, under `-Facc`, which finds the files
+  itself) and the opcode's name with its operands. An operand of type `void` is not printed, one
+  of no type (a jump's) is its offset, and any other the definition at it (`QCC_VarAtOffset`):
+  `return` and `parmN` for the reserved globals, a local or global by its name with `+N` for a
+  later word, an immediate by its value (a string quoted with `\n`, `\t`, `\r`, `"` and `'`
+  escaped, a function by its name, an integer or field as `%#xi`, a float as `%gf` or `%` and
+  its bits when denormal, a vector as `'%g %g %g'`, an entity as `%ie`), a temporary as
+  `temp_N`. a, then b, then c when its row is left-associative or the statement sets it; with no
+  b, c; with no a, c alone. The lines come before FTEF-21.46's. Deliberate divergence: a
+  temporary is numbered from the lowest one the function's statements use in this compiler's
+  layout (FTE-21.8), where FTEQCC numbers its own, and an address constant's `&(NAME+N)` is
+  printed by its value, and a word a named constant shares with the immediate of its value is
+  printed by the constant's name, where FTEQCC names the symbol the statement was given. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_FinaliseFunction`, `QCC_WriteGUIAsmFunction`,
+  `QCC_VarAtOffset`; checked against the pinned FTEQCC (2026-12-05).
 - **FTEF-21.21** With `qcfuncs` off a C function a body declares (FTEF-21.10) is defined by a
   body written with it, `void x() {}`, and needs none elsewhere; C's `(*name)(params)` there is
   a variable (`isvar |= isptr>0`), no function, so `float (*x)(float); x(1);` and `entity
@@ -4936,7 +5475,7 @@ statement's checks (FTEF-23.6).
   constant, else the error `E0316` "not a constant"; any other name is `E0315` "unsupported
   string method NAME".
 - **FTEF-24.4** On a struct or union, and on a field of one, the member found in it or its
-  parents (`QCC_PR_FindStructMember`, FTEF-6.11); on a field the member is a field of the
+  parents (`QCC_PR_FindStructMember`, FTEF-6.42); on a field the member is a field of the
   member's type (`QCC_PR_FieldType`).
 - **FTEF-24.5** Through a pointer, the member of the struct or union it points at; a pointer to
   any other type is the error `E0317` "indirection in TYPE - not a struct or union".
@@ -5015,6 +5554,12 @@ statement's checks (FTEF-23.6).
   a compound assignment the field's address and the in-place opcode. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseField`; checked against the pinned FTEQCC's output
   on an FTE target (2026-11-19).
+- **FTEF-24.18** Under `qccx` an entity followed by `[f]` is its float field at the value `f`,
+  and by `^[f]` its vector field (`else if (flag_qccx && t->type == ev_entity &&
+  QCC_PR_CheckToken("^"))`, `else if (flag_qccx && t->type == ev_entity &&
+  QCC_PR_CheckToken("["))`), read and stored as any field, the field's value read first; `^` of
+  any other value is `^` of it and the vector `[x]`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_ParseField`; checked against the pinned FTEQCC's output (2026-12-05).
 ## FTEF-25 The opcodes the target has
 
 **Source:** `qcc_pr_comp.c`, `QCC_OPCodeValidForTarget`, `QCC_OPCodeSetTarget` and
@@ -5095,7 +5640,7 @@ saturates, as on the arm64 build the differential is recorded on.
 
 - **FTEF-26.6** An unsigned division folds with no check of its divisor (`eval_a->_uint /
   eval_b->_uint`), a 0 divisor giving 0 as arm64's `udiv` does. A remainder by a constant 0,
-  which is not folded (FTEF-26.2), is emulated as `a - b * (a / b)` in that order (FTEF-27.4), its
+  which is not folded (FTEF-26.2), is emulated as `a - b * (a / b)` in that order (FTEF-27.27), its
   steps folding in turn, so `13i % 0i` is 13 (`13 / 0` is 0 with "Division by constant 0", ignored
   by default) and `13.5 % 0.0` is 13 with the truncation warnings of `inf | inf`.
 - **FTEF-26.7** A folded `OP_CONV_FTOI` is `QCC_MakeIntConst(eval_a->_float)`, the float made a
@@ -5199,28 +5744,9 @@ the statements it would emit are code generation's.
   builtin is not defined" and refused) and then subtracts with `OP_SUB_I` (`(op ==
   &pr_opcodes[OP_ADD_EF]) ? OP_ADD_I : OP_SUB_I`, never `OP_ADD_EF` there). `<=>` of strings needs
   `strcmp`, else the fatal error `E0321`.
-- **FTEF-27.4** An `int` value where a float is stored, passed or returned is converted
-  (`QCC_SupplyConversion(val, ev_float, true)`): a folded `&&` or `||` of two constants, an
-  `int` (FTEF-26.14), stored to a float field is `STOREP_F` of the float constant (`world.ff =
-  (7 && 512)` stores `1`), passed to `ftos` is `STORE_F` of the float `1` to the parameter
-  slot, and stored to a float global `STORE_F` of it. A conversion folds a constant (FTEF-26.3); else it calls `itof`, `ftoi`, or for
-  `OP_CONV_UF` `utof`, `quake_utof`, `itof` or `quake_itof`, when defined; else it is the warning
-  `W0237` "itof emulation: denormals are unsafe NAME" (NAME the symbol's, `var_a.sym->name`: the
-  value's definition, `IMMEDIATE` for an immediate, and for a temporary `temp_N`, N its slot in
-  `QCC_GetTemp`'s temporaries, which `opt_overlaptemps` reuses; the semantic model does not follow
-  the slots and prints the temporary's type name, `__int32`, where FTEQCC prints `temp_0`) or
-  "ftoi emulation: denormals are unsafe",
-  F313, an error by default, or for `OP_CONV_UF` `W0238` "utof emulation: will break if NAME is
-  big". `%` with no `mod` (or `ModInt`) function is expanded into division, `|`, multiplication
-  and subtraction; `^` into `~`, `&` and `|`; `v / f` into `1 / f` and `OP_MUL_VF`. An integer
-  shift with no `LShiftInt`, `RShiftInt` or `RShiftUInt` is a product or quotient by the constant
-  `QCC_MakeIntConst(1<<n)`, so a shift by 0 folds away, or by `2 *^ n` for a variable `n`; `>>`
-  of an integer tests the sign (`OP_LT_I` against `QCC_MakeFloatConst(0)`), divides the
-  complement (`OP_BITNOT_I`, the division, `OP_BITNOT_I`) and then divides the value itself as a
-  `QCC_PR_SimpleStatement`, which refuses a division the target lacks with the fatal error
-  `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
-  target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
-  `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
+- **FTEF-27.4** **Withdrawn** (L-107, #1217): it said the semantic model prints a
+  temporary's type name, `__int32`, in the conversion warnings, where it prints `temp_N` as FTEQCC
+  does (FTEF-27.16). Replaced by FTEF-27.27.
 - **FTEF-27.5** An opcode FTEQCC does not emulate is refused, `badopcode`: the error `E0320`
   "Opcode \"OP|NAME\" not valid for target. Consider the use of: #pragma target fte" when the FTE
   target at its default revision (5768) has it, "... #pragma target fte_6614" when only the
@@ -5311,7 +5837,7 @@ as far as they report.
   one after the last; a statement frees its operands' first (`QCC_FreeTemp`), a refused opcode's
   too (`badopcode`), and a store, a jump or a `void` opcode takes none. The emulation warnings
   name an operand by `sym->name`, so a temporary's is `temp_N`, as `QCC_VarAtOffset` prints it;
-  the other messages name it by `QCC_GetSRefName`, its type's name (FTEF-27.4). So on the id
+  the other messages name it by `QCC_GetSRefName`, its type's name (FTEF-27.27). So on the id
   target `x = c8;` of an `__int8 c8` is "itof emulation: denormals are unsafe temp_0", the
   `OP_MUL_I` of its shift's result, and `s[i] += x;` of a string's character `temp_1`. FTEQCC
   keeps the temporaries across the module and those a statement leaves referenced; this profile
@@ -5321,7 +5847,7 @@ as far as they report.
 - **FTEF-27.17** `!` of an `int` is `OP_NOT_I` (`QCC_PR_GenerateLogicalNot`: `t == ev_integer
   || t == ev_uint`): of a constant it folds to the int constant `!v` (`case OP_NOT_I:
   return QCC_MakeIntConst(!eval_a->_int)` in `QCC_PR_StatementFlags`), so `!(K1 || 512)` is
-  the int 0 and `f = !(K1 || 512);` stores the float 0 (FTEF-27.4); of a value, on the vanilla
+  the int 0 and `f = !(K1 || 512);` stores the float 0 (FTEF-27.27); of a value, on the vanilla
   target, where `OP_NOT_I` is not valid, it is `OP_EQ_FNC` of the value and the int 0 (`case
   OP_NOT_I: return QCC_PR_StatementFlags(&pr_opcodes[OP_EQ_FNC], var_a, QCC_MakeIntConst(0),
   ...)`). `*` of a vector and an `int` is `OP_MUL_VI` or `OP_MUL_IV` (the operator table), which
@@ -5429,6 +5955,28 @@ as far as they report.
   format the opcode's value is the return global's, as `OP_RAND0`'s is (FTEF-27.23): `v =
   randomv();` is `RANDV0; STORE_V ret, v`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; checked
   against the pinned FTEQCC's output on the standard target and an FTE one (2026-11-19).
+- **FTEF-27.27** An `int` value where a float is stored, passed or returned is converted
+  (`QCC_SupplyConversion(val, ev_float, true)`): a folded `&&` or `||` of two constants, an
+  `int` (FTEF-26.14), stored to a float field is `STOREP_F` of the float constant (`world.ff =
+  (7 && 512)` stores `1`), passed to `ftos` is `STORE_F` of the float `1` to the parameter
+  slot, and stored to a float global `STORE_F` of it. A conversion folds a constant (FTEF-26.3); else it calls `itof`, `ftoi`, or for
+  `OP_CONV_UF` `utof`, `quake_utof`, `itof` or `quake_itof`, when defined; else it is the warning
+  `W0237` "itof emulation: denormals are unsafe NAME" (NAME the symbol's, `var_a.sym->name`: the
+  value's definition, `IMMEDIATE` for an immediate, and for a temporary `temp_N`, N its slot in
+  `QCC_GetTemp`'s temporaries, which `opt_overlaptemps` reuses (FTEF-27.16): `f = a + b;` of two
+  `int`s on the id target is "itof emulation: denormals are unsafe temp_0", `f = a;` "... a") or
+  "ftoi emulation: denormals are unsafe",
+  F313, an error by default, or for `OP_CONV_UF` `W0238` "utof emulation: will break if NAME is
+  big". `%` with no `mod` (or `ModInt`) function is expanded into division, `|`, multiplication
+  and subtraction; `^` into `~`, `&` and `|`; `v / f` into `1 / f` and `OP_MUL_VF`. An integer
+  shift with no `LShiftInt`, `RShiftInt` or `RShiftUInt` is a product or quotient by the constant
+  `QCC_MakeIntConst(1<<n)`, so a shift by 0 folds away, or by `2 *^ n` for a variable `n`; `>>`
+  of an integer tests the sign (`OP_LT_I` against `QCC_MakeFloatConst(0)`), divides the
+  complement (`OP_BITNOT_I`, the division, `OP_BITNOT_I`) and then divides the value itself as a
+  `QCC_PR_SimpleStatement`, which refuses a division the target lacks with the fatal error
+  `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
+  target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
+  `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -5504,7 +6052,7 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   updated by an in-place opcode the target has (`opcodes_addstorep` and the others) is checked no
   further.
 - **FTEF-29.3** The store (`QCC_StoreSRefToRef`) to a read-only reference warns `W0241`
-  "Assignment to constant NAME", NAME as `QCC_GetSRefName` gives it (FTEF-27.4), and to an array
+  "Assignment to constant NAME", NAME as `QCC_GetSRefName` gives it (FTEF-27.27), and to an array
   named bare is "left operand must be an l-value (did you mean NAME[0]?)" (`E0325`). An
   assignment's value is the value stored, read-only, so `(a = 2) = 3` warns "Assignment to
   constant IMMEDIATE".
@@ -5715,16 +6263,10 @@ reference are FTEF-31's.
   emitted or emulated (FTEF-27). A `void` value is under `lax` the warning `W0248` with the
   message and `OP_NOT_F`, else, like any type with no opcode, the fatal error `E0328` "Type
   mismatch: !TYPE" or "Type mismatch: ~TYPE": `~e` of an entity and `!(void)a`.
-- **FTEF-30.2** A condition is tested by `QCC_Generate_OP_IFNOT`, or `QCC_Generate_OP_IF` for a
-  jump taken when it is true: integers, entities, fields, functions, pointers and truth values
-  as integers; a string warns `W0245` "if (string) tests for null, not empty" (with a full stop
-  for `QCC_Generate_OP_IF`), F322, off by default; a vector is `!v` under `ifvector`, on by
-  default, else `W0246` "if (vector) tests only the first element with the current compiler
-  flags"; a double or 64-bit value is compared with 0; a `variant`, struct, union, strict enum
-  or `void` warns `W0247` "conditional type mismatch: TYPE", TYPE from `basictypenames[]`. The flags
-  `ifvector` and `vectorlogic` are kept for it (FTEF-21.1). The conditional operator's test is
-  checked; the statements' (FTEF-18) are the statement checks'.
-- **FTEF-30.3** `c ? a : b` tests `c` (FTEF-30.2); `c ?: b` takes `c` as the first arm. An
+- **FTEF-30.2** **Withdrawn** (L-107, #1217): it gave a vector tested by `QCC_Generate_OP_IF`
+  with `ifvector` off the warning `W0246`, which only `QCC_Generate_OP_IFNOT` gives. Replaced by
+  FTEF-30.21.
+- **FTEF-30.3** `c ? a : b` tests `c` (FTEF-30.21); `c ?: b` takes `c` as the first arm. An
   integer arm is made a float when the target has no `OP_STORE_IF`. An integer and a float are a
   float, the integer converted; an integer and an unsigned value unsigned, and so for 64 bits.
   Arms whose types `typecmp` tells apart, a truth value taken for its parent's, are then
@@ -5870,6 +6412,17 @@ reference are FTEF-31's.
   for each. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, the ternary in `QCC_PR_RefExpression`, `QCC_StoreToSRef`; checked
   against the pinned FTEQCC's output (2026-11-19).
 
+- **FTEF-30.21** A condition is tested by `QCC_Generate_OP_IFNOT`, or `QCC_Generate_OP_IF` for
+  a jump taken when it is true: integers, entities, fields, functions, pointers and truth values
+  as integers; a string warns `W0245` "if (string) tests for null, not empty" (with a full stop
+  for `QCC_Generate_OP_IF`), F322, off by default; a vector is `!v` under `ifvector`, on by
+  default, else `QCC_Generate_OP_IFNOT` warns `W0246` "if (vector) tests only the first element
+  with the current compiler flags" and `QCC_Generate_OP_IF` tests the first element with no
+  warning (`else op = OP_IF_I;`); a double or 64-bit value is compared with 0; a `variant`,
+  struct, union, strict enum or `void` warns `W0247` "conditional type mismatch: TYPE", TYPE
+  from `basictypenames[]`. The flags `ifvector` and `vectorlogic` are kept for it (FTEF-21.1).
+  The conditional operator's test is checked; the statements' (FTEF-18) are the statement
+  checks'.
 ## FTEF-31 References
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_RefToDef`,
@@ -5916,11 +6469,8 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   a `void` or `variant` is the fatal error `E0336` "ptr-to-variants must be cast to a different
   type before being read". A store through a pointer is by offset, which needs no emulation on
   the standard target.
-- **FTEF-31.6** An array of fields named after an entity's `.` with no `[` after it,
-  `e.a` for `.float a[2]` or a class's `float a[2]` member, is the array's head, whose address
-  is taken (FTEF-31.4): on the id target the fatal error `E0331` "... Consider the use of either
-  '#pragma target fte' or '#pragma flag enable brokenarray'", stored to or read; `e.a[1]` is the
-  element.
+- **FTEF-31.6** **Withdrawn** 2026-12-05 (L-107): off the id target the head is not read or
+  stored but refused, and an index inside `e.( )` selects an element. Replaced by FTEF-31.38.
 - **FTEF-31.4** `&e`: under `qccx` a float is a pointer to a float, and a string, field, entity
   or function a float; a temporary not reached through a pointer is the error `E0335` "Address-of
   temp on line FILE:LINE", FILE the file's path as the module names it and LINE its line, and
@@ -6261,6 +6811,31 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   temp, 2` and `LOADA_F sarr, temp, r`. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseRefArrayPointer`.
+- **FTEF-31.37** A store through a pointer at an index makes the index an integer once, where
+  the store is written, after the value: `QCC_StoreToPointer(dest->base,
+  dest->index.cast?QCC_SupplyConversion(dest->index, ev_integer, true):nullsref, source,
+  dest->cast)` in `QCC_StoreSRefToRef`'s `case REF_POINTER:`. A compound assignment updated in
+  place makes it an integer for its `OP_ADD_PIW`, `QCC_PR_Statement(&pr_opcodes[OP_ADD_PIW],
+  operand->base, QCC_SupplyConversion(operand->index, ev_integer, true), NULL)` in
+  `QCC_PR_GenerateAddressOf`. An increment reads the element and stores it, so its float index
+  is made an integer twice. Run on the pinned FTEQCC with `-Tfte`, of `float *p; float i, x;`:
+  `p[i * 2] = x` is `MUL_F`, `CONV_FI`, `STOREP_F`; `p[i * 2] += x` and `*=` are `MUL_F`,
+  `CONV_FI`, `ADD_PIW`, then `ADDSTOREP_F` or `MULSTOREP_F`; `p[i * 2]++` is `MUL_F`, `CONV_FI`,
+  `LOADP_F`, `ADD_F`, `CONV_FI`, `STOREP_F`. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreSRefToRef`, `QCC_PR_GenerateAddressOf`.
+- **FTEF-31.38** An array of fields selected after an entity's `.` with no `[` after it, `e.a`
+  or `e.(a)` for `.float a[2]`, a class's `float a[2]` member, or a struct field's member array
+  `e.sf.a`, is the array's head, which `QCC_PR_ParseField` refuses (`if (field->type !=
+  REF_ARRAYHEAD && (field->cast->type == ev_field || ...))`, else `QCC_PR_ParseError(ERR_BADMEMBER,
+  "%s is not a field", QCC_GetSRefName(QCC_RefToDef(field, false)))`, or "%s is not a field of
+  class %s" on a class's entity). Naming it takes its address (`QCC_RefToDef` of a
+  `REF_ARRAYHEAD` is `QCC_PR_GenerateAddressOf`): on the id target that is the fatal error
+  `E0331` of FTEF-31.4; else the name is the address temporary's type (`ref.cast->name`), the
+  element's field type and `*`, `.float* is not a field`, or for a class's member its name and
+  `*`, `a* is not a field of class C`, the fatal error `E0318`. `QCC_PR_ParseRefValue` reads an
+  index or `.length` after the name as part of the selector, so `e.a[1]` and `e.(a[i])` are the
+  element on every target, and `e.a.length` is the constant, "IMMEDIATE is not a field".
 
 ## FTEF-32 Calls
 
@@ -6665,7 +7240,7 @@ name, a literal or a constant. The layout is FTEQCC's at its default optimisatio
   function; a value of another basic type than the function's is cast to it implicitly
   (`QCC_EvaluateCast(e, type, true)`, FTEF-19.31), and from a `void` function warns `W0257`
   "'NAME' returned TYPE, expected void" (`WARN_WRONGRETURNTYPE`, Q204) instead.
-- **FTEF-34.2** `if (e)` tests `e` with `QCC_Generate_OP_IFNOT` (FTEF-30.2), `if not (e)` and
+- **FTEF-34.2** `if (e)` tests `e` with `QCC_Generate_OP_IFNOT` (FTEF-30.21), `if not (e)` and
   `if !(e)` with `QCC_Generate_OP_IF`; `if !(e)` of a string or a float tests `!e`
   (FTEF-30.1) with `QCC_Generate_OP_IFNOT` instead. `if !()` warns `W0261` "if !() is specific
   to fteqcc", and `if not()` "if not() is specific to fteqcc or hexen2" but on the Hexen II
@@ -6837,3 +7412,85 @@ name, a literal or a constant. The layout is FTEQCC's at its default optimisatio
   literal, where `const float f = x;` of a global `x` is `STORE_F x, f` first. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_GenerateInitializerType`; checked against the pinned FTEQCC's output
   (2026-11-19).
+
+## FTEF-35 Reacc
+
+FTEQCC's reacc syntax, which `-Facc` and `-std=reacc` turn on (`flag_acc`, PRJ-4.16 for the
+files it finds), read where a token was lexed with the flag on. Source:
+fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`
+(`QCC_PR_ParseDefs`, `QCC_PR_ParseImmediateStatements`, `QCC_PR_ParseStatement`,
+`QCC_PR_RefTerm`) and `engine/qclib/qcc_pr_lex.c` (`QCC_PR_LexString`, `QCC_PR_ParseType`,
+`QCC_PR_ParseFunctionTypeReacc`, `QCC_PR_CheckKeyword`, `QCC_PR_Precompiler`). Each case was
+checked against the pinned FTEQCC's progs (`fteqcc -Tid -Facc`, 2026-12-05).
+
+- **FTEF-35.1** The reacc keywords `CodeSys`, `function`, `objdata`, `object`, `pfunc`,
+  `system`, `real`, `external` and `exit` are `#define`d as `flag_acc` (`#define keyword_codesys
+  flag_acc //reacc needs this (forces the resultant crc)`), so with `acc` on each word is its
+  keyword. `QCC_PR_CheckKeyword` takes a keyword's `__` spelling in any case whatever the flag
+  (`if (pr_token[0] == '_' && pr_token[1] == '_') { ... if (stricmp(string, pr_token+2)) return
+  false; QCC_PR_Lex (); return true; }`), so with `acc` off `__function` after a type at file
+  level starts a reacc function (`float __function f(); #3` is builtin 3, and `float
+  __function;` is `";" - not a name`) and `__exit` is `exit`. `CodeSys` and the blocks are read
+  only under `acc` (`if (flag_acc) { if (QCC_PR_CheckKeyword (keyword_codesys, "CodeSys"))`), so
+  `float __CodeSys;` is a definition with the flag off.
+- **FTEF-35.2** Under `acc` a `|` in a string is a line feed (`else if (c == 0x7C && flag_acc)
+  //reacc support... reacc is strange. c = '\n';`), written as it is with no high bit, as
+  FTEF-12.23 reads each literal with the flags in force at it.
+- **FTEF-35.3** `CodeSys N;` at the start of a definition sets the progs CRC: `if (ForcedCRC)
+  QCC_PR_ParseError(ERR_BADEXTENSION, "progs crc was already specified - only one is
+  allowed"); ForcedCRC = (int)pr_immediate._float; QCC_PR_Lex(); QCC_PR_Expect(";");`. The CRC
+  is the header's (`if (ForcedCRC) crc = ForcedCRC;` in `QCC_PR_WriteProgdefs`, which returns an
+  `unsigned short`, so its low 16 bits) once `progdefs.h` is written. `#forcecrc` and `#pragma
+  forcecrc` set it whatever it was (FTEF-12.5), so a `CodeSys` after either, or after another,
+  is the error (`E0513`), and one after a `0` is not.
+- **FTEF-35.4** `accglobalsblock` holds the block definitions are read in, `0 = error, 1 = var,
+  2 = function, 3 = objdata`, from the start of the module and across its files. Under `acc` a
+  definition starts with any of: `var` (keyword `var`), which in block 3 defines
+  `end_sys_fields` (FTEF-35.5) and, when the name after it is followed by `:`, sets block 1
+  (`QCC_PR_ParseName(); if (QCC_PR_CheckToken(":")) accglobalsblock = 1;`, the name read again);
+  `function`, which sets block 2; and `objdata` (FTEF-35.5). Then at file level (`if
+  (!pr_scope)`): in block 1 `name : object|string|real|vector|pfunc ;` defines a saved global
+  that is not constant (`QCC_PR_GetDef(type, name, NULL, true, 0, true)`) of `entity`, `string`,
+  `float`, `vector` or `void()`, a `real`'s `= N` and a `vector`'s `= [x y z]` its words
+  (`def->symboldata[0]._float = pr_immediate._float`), an optional `system ;` after it, and
+  any other word "Bad type" (`E0513`); in block 2 `name` and an optional `;` defines a saved
+  `void()` variable; in blocks 1 and 3 a name not followed by `:` is read as any definition.
+  A body's definition, after `local` or starting with `var` (`QCC_PR_ParseStatement` calls
+  `QCC_PR_ParseDefs`), reads the same words first, so `local CodeSys 7;` sets the CRC and `local
+  objdata float x;` sets block 3 for the file-level lines after the body (defining
+  `end_sys_globals`, of which the pinned FTEQCC writes no record); a block's line in a body is
+  read as any definition. After an error in a line (`QCC_PR_Expect`), `QCC_PR_SkipToSemicolon`
+  reads on through the `;`, so `var v : vector = [1 2 3 4];` is the one error "expected ],
+  found 4".
+- **FTEF-35.5** `objdata` defines `end_sys_globals` (`QCC_PR_GetDef(type_void,
+  "end_sys_globals", NULL, true, 0, false)` when none is defined), or `end_sys_fields` in block
+  3, and sets block 3, whose `name : TYPE;` lines define fields of the reacc types, a vector's
+  with its components (`QCC_PR_FieldType(type)`, `GDF_CONST|GDF_SAVED`).
+- **FTEF-35.6** Under `acc`, where a type is read and no type has the name, `Void`, `Real`,
+  `Vector`, `Object`, `String` and `PFunc` in any case (`stricmp`) give `void`, `float`,
+  `vector`, `entity`, `string` and `void()`, and the word is not read (`if (flag_acc &&
+  !stricmp("Real", name)) type = type_float;` with no `QCC_PR_Lex`): it is read again as the
+  definition's name. So `REAL, b;` defines the floats `REAL` and `b`, and `Void function f();`
+  is a `void` named `Void` and "Missing semicolon" before `"(" - not a name`.
+- **FTEF-35.7** After a definition's type at file level, `function NAME(params);` (`if
+  (!pr_scope && QCC_PR_CheckKeyword(keyword_function, "function"))`) reads the parameters as
+  `QCC_PR_ParseFunctionTypeReacc` does, `...`, `arg`, `vect` or `name : type` separated by `;`,
+  a `void` type ending them; after `typedef` it defines nothing (`if (istypedef) return;`).
+  Else it defines `NAME` of the type before `function`, not saved and not constant
+  (`QCC_PR_GetDef (basetype, name, NULL, true, 0, false)`), and reads what
+  `QCC_PR_ParseImmediateStatements` reads: `#N` or `:N`, builtin `N` (a whole float, or an `i`
+  integer's `pr_immediate._int`), or `external N;`, a whole float only, whose record's first
+  statement is `N` (`QCC_PR_GenerateBuiltinFunction(def, (int)-pr_immediate._float, ...)`);
+  any other number is "Bad builtin immediate". The record has no parameters or locals, and the
+  definition holds the number of records once its own is written (`def->symboldata[0].function
+  = numfunctions;`), the record after its own.
+- **FTEF-35.8** `exit;` under `acc`, and `__exit;` without it, is `OP_DONE` (`if
+  (QCC_PR_CheckKeyword(keyword_exit, "exit")) { PR_GenerateReturnOuts();
+  QCC_FreeTemp(QCC_PR_Statement (&pr_opcodes[OP_DONE], nullsref, nullsref, NULL));`).
+- **FTEF-35.9** A vector `[x y z]` under `acc` is three terms, each `QCC_PR_Term`, with an
+  optional `,` after the first two (`x = QCC_PR_Term(EXPR_DISALLOW_COMMA);
+  QCC_PR_CheckToken(",");`), where without it each is an expression and the last two may be
+  left out (FTEF-30).
+- **FTEF-35.10** Deliberate divergences: a reacc function with a body is refused (`E0513`), as
+  the pinned FTEQCC crashes on one; and a `var` block's value that is no number, which FTEQCC
+  reads as the last immediate it lexed, is refused (`E0513`).

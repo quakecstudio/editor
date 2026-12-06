@@ -41,7 +41,7 @@ fn bound_as(number: i32, name: &str) -> Outcome {
 }
 
 // spec FTE-23.15: every case of the cross product is recorded, and the profile's outcome is the
-// pinned FTEQCC's or id's qcc's, or differs only as QC-27.8, QC-27.9, FTEF-13.8, FTEF-14.47
+// pinned FTEQCC's or id's qcc's, or differs only as QC-27.8, QC-27.9, FTEF-13.8, FTEF-14.96
 // and FTEF-20.15 say
 // spec FTEF-19.18: the definitions family is recorded and agrees but for QC-27.8
 // spec FTEF-21.16: the flag family is recorded and agrees on every case
@@ -61,7 +61,7 @@ fn the_profile_agrees_with_the_recorded_oracles() {
         tally.expected.keys().copied().collect::<Vec<_>>(),
         [
             "FTEF-13.8",
-            "FTEF-14.47",
+            "FTEF-14.96",
             "FTEF-20.15",
             "QC-27.8",
             "QC-27.9"
@@ -605,10 +605,11 @@ fn the_cross_product_holds_the_directive_family() {
     assert_eq!(fte("x").key(), "fteqcc|x");
 }
 
-// spec FTEF-14.47: an `#eof` past a file's first byte, where FTEQCC crashes, and `#merge` and
-// `#datafile`, whose missing files FTEQCC refuses, may differ only when the profile has no error
+// spec FTEF-14.96: an `#eof` past a file's first byte, where FTEQCC crashes, may differ only when
+// the profile has no error; a `#merge` or `#datafile` of a missing file differs in no way, as both
+// refuse it (FTEF-14.93, FTEF-14.94)
 #[test]
-fn fteqcc_may_differ_where_it_crashes_or_opens_a_file() {
+fn fteqcc_may_differ_where_it_crashes_at_eof() {
     let rejected = Outcome::Rejected;
     let bound = bound_as(5, "f");
     let eof = fte("void() f = #5;\n#eof\nzz\n");
@@ -633,16 +634,16 @@ fn fteqcc_may_differ_where_it_crashes_or_opens_a_file() {
         progs: None,
     });
     for (case, errors, oracle, expected) in [
-        (&eof, &[][..], &rejected, Some("FTEF-14.47")),
+        (&eof, &[][..], &rejected, Some("FTEF-14.96")),
         (&eof, &[Code::E0121], &rejected, None),
         (&eof, &[], &Outcome::Accepted, None),
         (&first, &[], &rejected, None),
-        (&indented, &[], &rejected, Some("FTEF-14.47")),
+        (&indented, &[], &rejected, Some("FTEF-14.96")),
         (&commented, &[], &rejected, None),
         (&quoted, &[], &rejected, None),
-        (&included, &[], &rejected, Some("FTEF-14.47")),
-        (&merge, &[], &rejected, Some("FTEF-14.47")),
-        (&datafile, &[], &rejected, Some("FTEF-14.47")),
+        (&included, &[], &rejected, Some("FTEF-14.96")),
+        (&merge, &[], &rejected, None),
+        (&datafile, &[], &rejected, None),
         (&plain, &[], &rejected, None),
     ] {
         assert_eq!(

@@ -92,6 +92,32 @@ pub fn write_pak<N: AsRef<[u8]>, D: AsRef<[u8]>>(
             .map_or_else(Vec::new, |(name, _)| name.to_vec());
         return Err(PakWriteError::Duplicate { name });
     }
+    write_pak_in_order(&sorted)
+}
+
+/// The archive of `files` in the order given, as id's `qcc -pak` writes the files a program
+/// precaches (QC-26.6): the header, each file's contents, then the directory, in that order. A
+/// name may be given twice.
+///
+/// # Errors
+///
+/// [`PakWriteError`] for a name the format cannot hold, more than [`PAK_MAX_FILES`] files, or
+/// an archive past the 32-bit offsets.
+pub fn write_pak_in_order<N: AsRef<[u8]>, D: AsRef<[u8]>>(
+    files: &[(N, D)],
+) -> Result<Vec<u8>, PakWriteError> {
+    let sorted: Vec<(&[u8], &[u8])> = files
+        .iter()
+        .map(|(name, data)| (name.as_ref(), data.as_ref()))
+        .collect();
+    for (name, _) in &sorted {
+        check_name(name)?;
+    }
+    if u32::try_from(sorted.len()).map_or(true, |count| count > PAK_MAX_FILES) {
+        return Err(PakWriteError::TooManyFiles {
+            count: sorted.len(),
+        });
+    }
     let data_len = sorted
         .iter()
         .try_fold(0_usize, |sum, (_, data)| sum.checked_add(data.len()))

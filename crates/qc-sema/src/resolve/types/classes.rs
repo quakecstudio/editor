@@ -8,7 +8,9 @@
 //! member lookup of an access (FTEF-9, FTEF-10, FTEF-17.1 to FTEF-17.3).
 
 use crate::resolve::Init;
+use crate::resolve::body::SizeRead;
 use qc_diag::{Code, Span};
+use qc_preproc::FteFlag;
 use std::collections::HashMap;
 
 use crate::cast::Kind;
@@ -126,8 +128,14 @@ impl<'a> Resolver<'a> {
             }
             IntConst::NotInteger | IntConst::Name(_) | IntConst::Unfolded => member.size.as_ref(),
         };
-        let folded =
-            unfolded.and_then(|size| self.fold_size(file, &size.expr, &size.uses, size.flags));
+        let folded = unfolded.and_then(|size| {
+            let read = SizeRead {
+                reader: size.reader,
+                flags: size.flags,
+                written: &size.written,
+            };
+            self.fold_size(file, &size.expr, &size.uses, &read)
+        });
         Some(folded.map_or(ArrayDim::Unknown, ArrayDim::Sized))
     }
 
@@ -633,6 +641,7 @@ impl<'a> Resolver<'a> {
                 body.store_through(this, member, ir::Name::Def(function, 0));
             }
         }
+        let mut constructors = Vec::new();
         for &owner in &chain {
             let Some(owner_name) = self.index.def(owner).map(|d| d.name.as_str()) else {
                 continue;
@@ -649,12 +658,18 @@ impl<'a> Resolver<'a> {
                     _ => self.index.virtual_function(member),
                 }
             });
-            if let Some(constructor) = constructor {
-                body.statements.push(ir::BodyStatement {
-                    a: Some(ir::Name::Def(constructor, 0)),
-                    ..ir::BodyStatement::bare(Op::Call0)
-                });
-            }
+            constructors.extend(constructor);
+        }
+        // FTEF-21.31: under `rootconstructor`, at the end of the last file, the root's first
+        // (`if (flag_rootconstructor)` swaps the calls' `a` end for end).
+        if self.end_flags.has(FteFlag::Rootconstructor) {
+            constructors.reverse();
+        }
+        for constructor in constructors {
+            body.statements.push(ir::BodyStatement {
+                a: Some(ir::Name::Def(constructor, 0)),
+                ..ir::BodyStatement::bare(Op::Call0)
+            });
         }
         body.statements.push(ir::BodyStatement::bare(Op::Done));
         TypedBody::written(body.statements, body.strings)
@@ -923,7 +938,7 @@ impl<'a> Resolver<'a> {
                     format!("multiple members found matching {owner}.{name}"),
                 );
             }
-            // FTEF-6.11: a member no struct of the chain has, and no anonymous member may
+            // FTEF-6.42: a member no struct of the chain has, and no anonymous member may
             // hold, is "NAME is not a member of STRUCT".
             StructMatch::None(owner) => {
                 return Found::Error(Code::E0261, format!("{name} is not a member of {owner}"));

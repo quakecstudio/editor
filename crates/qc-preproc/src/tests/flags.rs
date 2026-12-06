@@ -50,7 +50,7 @@ fn one_with(text: &str, args: &[&str]) -> FileOutput {
     pp.preprocess_file(Path::new("a.qc")).unwrap()
 }
 
-// spec FTEF-20.1: the keywords are marked by token: the whole state at token 0, then each
+// spec FTEF-20.17: the keywords are marked by token: the whole state at token 0, then each
 // `#pragma keyword` or `#pragma flag` that names a keyword, `kce` or `caseinsens`, setting only
 // those; a pragma that names none adds no mark, and the vanilla dialect has none
 #[test]
@@ -312,8 +312,8 @@ fn nofileline_ignores_file_and_line_pragmas() {
     assert_eq!(tokens(&out), r#"101 "x.qc""#);
 }
 
-// spec FTEF-12.17: the flags that belong to the compiler or its output change no token, and
-// `acc`, which a pragma cannot set, leaves a `|` in a string as it is
+// spec FTEF-12.24: the flags that change only what FTEQCC prints change no token, and `acc`,
+// which a pragma cannot set, leaves a `|` in a string as it is
 // spec FTEF-19.24: `assumedouble` changes no token, and is marked for the semantic model
 // spec FTEF-21.4: `cpriority` changes no token, and is marked for the parser with the priorities
 // it sets
@@ -327,12 +327,18 @@ fn other_flags_change_no_token() {
     assert_eq!(tokens(&out), tokens(&plain));
     let c = CompilerFlags::default()
         .with(FteFlag::Cpriority, true)
+        .with(FteFlag::Msvcstyle, true)
         .with_priorities(Priorities::C);
     assert_eq!(flag_states(&out), [(0, CompilerFlags::default()), (0, c)]);
-    let (_, out) = one_fte(&format!(
-        "#pragma flag enable msvcstyle debugmacros\n{text}"
-    ));
+    let (_, out) = one_fte(&format!("#pragma flag enable debugmacros\n{text}"));
     assert_eq!(flag_states(&out), [(0, CompilerFlags::default())]);
+    // FTEF-21.44: `msvcstyle` is kept where it holds, for the problems found there.
+    let (_, out) = one_fte(&format!("#pragma flag enable msvcstyle\n{text}"));
+    let msvc = CompilerFlags::default().with(FteFlag::Msvcstyle, true);
+    assert_eq!(
+        flag_states(&out),
+        [(0, CompilerFlags::default()), (0, msvc)]
+    );
     let (_, out) = one_fte(&format!("#pragma flag enable assumedouble\n{text}"));
     assert_eq!(tokens(&out), tokens(&plain));
     let double = CompilerFlags::default().with(FteFlag::AssumeDouble, true);
@@ -530,6 +536,28 @@ fn the_command_lines_target_starts_the_file() {
     assert_eq!(first, Some((TargetFormat::Fte, Revision::FTE_BYTES)));
 }
 
+// spec FTEF-14.88: the frame rate holds from the file's start, the command line's, and each
+// `#pragma framerate` sets it from the token after it, a negative rate 0
+#[test]
+fn frame_rates_hold_from_the_token_after_their_pragma() {
+    let (_, out) =
+        one_fte("float a;\n#pragma framerate 20\nfloat b;\n#pragma framerate -4\nfloat c;\n");
+    let marks: Vec<(usize, f32)> = out
+        .frame_rates
+        .iter()
+        .map(|(at, rate)| (*at, rate.rate()))
+        .collect();
+    assert_eq!(marks, [(0, 0.0), (3, 20.0), (6, 0.0)]);
+    let mut loader = MemoryLoader::new();
+    loader.insert("a.qc", b"float a;\n");
+    let mut pp = Preprocessor::new(loader)
+        .with_dialect(Dialect::Fteqcc)
+        .with_command_line(CommandLine::new(&["-std=hcc"]));
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    let first = out.frame_rates.first().map(|(at, rate)| (*at, rate.rate()));
+    assert_eq!(first, Some((0, 20.0)));
+}
+
 // spec FTEF-14.43: the places FTEQCC's messages give hold from the token after a `#pragma file`
 // or `#pragma line`, each the file's name and how far its lines are from the source's
 #[test]
@@ -548,4 +576,54 @@ fn message_places_follow_pragma_file_and_line() {
             (6, "foo.qc".to_owned(), 35),
         ]
     );
+}
+
+// spec FTEF-14.93: `#merge` turns `wrap` and `weak` on from the token after it, and the output
+// keeps the progs it read, at that token; a `#datafile` keeps its file's name and bytes
+#[test]
+fn merge_turns_wrap_and_weak_on() {
+    let mut loader = MemoryLoader::new();
+    loader.insert(
+        "m.dat",
+        qc_progs::write(&qc_progs::ProgsFile::default()).unwrap(),
+    );
+    loader.insert("d.txt", b"data\x1a\x00".to_vec());
+    loader.insert(
+        "a.qc",
+        "#pragma keyword disable wrap\n#pragma keyword disable weak\na\n#merge \"m.dat\"\nb\n\
+         #datafile \"d.txt\" x\nc\n",
+    );
+    let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Fteqcc);
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    assert_eq!((tokens(&out), codes(&out)), ("a b c".to_owned(), vec![]));
+    let states = keyword_states(&out);
+    let (before, after) = (states[states.len() - 2].1, states[states.len() - 1].1);
+    assert!(!before.has(Keyword::Wrap) && !before.has(Keyword::Weak));
+    assert_eq!(states.last().map(|s| s.0), Some(1));
+    assert!(after.has(Keyword::Wrap) && after.has(Keyword::Weak));
+    assert_eq!(out.merges.len(), 1);
+    assert_eq!(out.merges[0].0, 1);
+    assert_eq!(out.merges[0].1.name, b"m.dat");
+    // A data file is read whole, past a Ctrl-Z.
+    assert_eq!(out.embedded.len(), 1);
+    assert_eq!(out.embedded[0].1.name, b"d.txt");
+    assert_eq!(out.embedded[0].1.bytes, b"data\x1a\x00");
+}
+
+// spec FTEF-14.93: a `#merge` of a progs FTEQCC does not merge is its refusal, which ends the
+// compile
+#[test]
+fn merge_refuses_an_unsupported_version() {
+    let mut loader = MemoryLoader::new();
+    loader.insert("m.dat", vec![5, 0, 0, 0]);
+    loader.insert("a.qc", "a\n#merge \"m.dat\"\nb\n");
+    let mut pp = Preprocessor::new(loader).with_dialect(Dialect::Fteqcc);
+    let out = pp.preprocess_file(Path::new("a.qc")).unwrap();
+    assert_eq!(
+        (tokens(&out), codes(&out)),
+        ("a".to_owned(), vec![Code::E0121])
+    );
+    assert!(out.merges.is_empty());
+    let message = &out.diagnostics[0].message;
+    assert_eq!(message, "Unsupported version: m.dat");
 }

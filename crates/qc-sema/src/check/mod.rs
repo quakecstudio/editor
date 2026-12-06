@@ -27,6 +27,7 @@ pub(crate) mod opcodes;
 mod place;
 mod pointer;
 pub(crate) mod reference;
+mod state;
 mod statement;
 mod term;
 mod truth;
@@ -45,8 +46,9 @@ use qc_syntax::CompilerFlags;
 use qc_syntax::ast::{self, AstNode as _};
 
 use crate::cast::{ConstType, Literal, Source};
+use crate::file_lists::Naming;
 use crate::lower::LiteralValue;
-use crate::resolve::{AccessorFacts, Layout};
+use crate::resolve::{AccessorFacts, FieldExpansion, Layout};
 use crate::symbol::{DefId, Definition};
 use crate::ty::{FunctionType, Passing, Type};
 use constant::{Constant, unquoted};
@@ -60,6 +62,9 @@ pub(crate) trait Env {
     fn temps(&mut self) -> &mut Temps;
     /// The definition the name written at offset `at` of the body's text resolved to.
     fn reference(&self, at: usize) -> Option<DefId>;
+    /// The fields made of the `.union { ... };` or `.struct { ... };` whose type is at `span`
+    /// of the body's text (FTEF-6.40).
+    fn field_expansion(&self, span: Span) -> Option<&FieldExpansion>;
     /// The text of a string constant definition, its quotes removed (FTEF-33.1).
     fn string_text(&self, def: DefId) -> Option<String>;
     /// The accessor member `member` (empty for the indexer) of the accessor or class `ty`
@@ -82,7 +87,9 @@ pub(crate) trait Env {
     fn autocvar(&mut self, name: &str, ty: &Type, value: CvarValue, span: Span) -> bool;
     /// FTEF-17.19: `path` named for the program's `list` of sounds, models, textures or files,
     /// which warns of a backslash the first time the list has it.
-    fn record_path(&mut self, list: PathList, path: &str, span: Span);
+    fn record_path(&mut self, list: PathList, path: &str, naming: Naming, span: Span);
+    /// FTEF-21.41: `desc` describes the autocvar global `def` unless it has a description.
+    fn describe(&mut self, def: DefId, desc: Vec<u8>);
     /// Whether the local whose name starts at offset `at` is `static` (FTEF-21.14).
     fn local_static(&self, at: usize) -> bool;
     /// Whether the local whose name starts at offset `at` is written `static`, not made so
@@ -101,7 +108,7 @@ pub(crate) trait Env {
     /// `ty` through its typedefs: a typedef of a function type is that function type
     /// (FTEF-7.6).
     fn unaliased(&self, ty: &Type) -> Type;
-    /// GMQ-22.1: whether an element of an array of fields inside `e.( )` is the field the index
+    /// GMQ-22.3: whether an element of an array of fields inside `e.( )` is the field the index
     /// names, as GMQCC's array accessor gives it.
     fn field_array_accessors(&self) -> bool;
     /// Whether `ty` is a strict enum, `enum class`, whose values no cast takes (FTEF-19.10).
@@ -133,6 +140,9 @@ pub(crate) trait Env {
     fn lex_flags_at(&self, at: usize) -> LexFlags;
     /// The output target and the opcodes it has at offset `at` (FTEF-25).
     fn target_at(&self, at: usize) -> OpcodeTarget;
+    /// `qcc_framerate` at offset `at`, which the state header there is generated with
+    /// (FTEF-14.88).
+    fn frame_rate_at(&self, at: usize) -> qc_preproc::FrameRate;
     /// The definition named `name` visible where the body is, as
     /// `QCC_PR_GetSRef(NULL, name, pr_scope, false, ...)` finds an emulation's helper.
     fn helper(&self, name: &str) -> Option<DefId>;
@@ -177,7 +187,7 @@ pub(crate) trait Env {
     /// `ty` as FTEQCC's messages print it, `TypeName` (FTEF-24.7).
     fn type_name(&self, ty: &Type) -> String;
     /// The member `name` of the struct or union `ty`, through its parents
-    /// (`QCC_PR_FindStructMember`, FTEF-6.11).
+    /// (`QCC_PR_FindStructMember`, FTEF-6.42).
     fn struct_member(&self, ty: &Type, name: &str) -> Option<StructMemberFacts>;
     /// FTEQCC's implicit cast of `source` to `to` at `span` (`QCC_EvaluateCast(src, to, true)`,
     /// FTEF-19.31), reported there; whether it is refused, "Cannot cast", a fatal error.
@@ -221,6 +231,8 @@ pub(crate) struct FunctionFacts {
     pub(crate) params: usize,
     /// Its type, which a `__wrap` body's `prior` has (FTEF-15.11).
     pub(crate) own: Option<FunctionType>,
+    /// Its definition, `pr_scope->def`, which a frame cycle's state names (FTEF-18.43).
+    pub(crate) def: Option<DefId>,
 }
 
 /// What a type is at bottom, as FTEQCC's checker reads it.
@@ -359,6 +371,9 @@ pub(crate) enum Sym {
     Def(DefId, bool, u32),
     /// An immediate constant, which FTEQCC shares among equal values.
     Immediate(Constant),
+    /// The pointer immediate of the address of a definition and the bytes after its start,
+    /// relocated as the definition is laid out (`QCC_MakeGAddress`, FTEF-21.36).
+    Address(DefId, u32),
 }
 
 impl Sym {
@@ -366,7 +381,7 @@ impl Sym {
     pub(crate) const fn def(self) -> Option<DefId> {
         match self {
             Self::Def(def, _, _) => Some(def),
-            Self::Temp | Self::Immediate(_) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
         }
     }
 
@@ -374,7 +389,7 @@ impl Sym {
     pub(crate) const fn whole(self) -> Option<(Self, u32)> {
         match self {
             Self::Def(def, constant, ofs) => Some((Self::Def(def, constant, 0), ofs)),
-            Self::Temp | Self::Immediate(_) => None,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => None,
         }
     }
 
@@ -383,7 +398,7 @@ impl Sym {
     pub(crate) const fn at(self, words: u32) -> Self {
         match self {
             Self::Def(def, constant, ofs) => Self::Def(def, constant, ofs.saturating_add(words)),
-            Self::Temp | Self::Immediate(_) => Self::Temp,
+            Self::Temp | Self::Immediate(_) | Self::Address(..) => Self::Temp,
         }
     }
 
@@ -392,7 +407,7 @@ impl Sym {
         match self {
             Self::Temp => false,
             Self::Def(_, constant, _) => constant,
-            Self::Immediate(_) => true,
+            Self::Immediate(_) | Self::Address(..) => true,
         }
     }
 }
@@ -464,6 +479,7 @@ impl Value {
         match self.sym {
             Sym::Def(def, _, word) => Some(ir::Name::Def(def, word)),
             Sym::Immediate(constant) => constant.immediate().map(ir::Name::Immediate),
+            Sym::Address(def, bytes) => Some(ir::Name::Address(def, bytes)),
             Sym::Temp => None,
         }
     }
@@ -510,7 +526,7 @@ impl Value {
         }
     }
 
-    /// The name FTEQCC prints for it (`QCC_GetSRefName`, FTEF-27.4): `IMMEDIATE` for an
+    /// The name FTEQCC prints for it (`QCC_GetSRefName`, FTEF-27.27): `IMMEDIATE` for an
     /// immediate, its definition's name, or for a temporary the name of its type.
     pub(crate) fn label(&self) -> String {
         match (self.sym, self.name.as_deref()) {
@@ -594,6 +610,7 @@ impl Value {
                 object: base.object,
                 element: None,
                 selected: None,
+                array: None,
             })),
             ..Self::of(ty)
         }
@@ -630,14 +647,14 @@ impl ParamFacts {
     }
 }
 
-/// A struct or union member as the checks read it (FTEF-6.11, FTEF-6.15).
+/// A struct or union member as the checks read it (FTEF-6.42, FTEF-6.15).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StructMemberFacts {
     /// Its type, a bitfield's being its base integer type.
     pub(crate) ty: Type,
     /// Whether it is an array.
     pub(crate) array: bool,
-    /// An array's first size, when it is an integer literal (FTEF-6.24).
+    /// An array's first size, when it is an integer literal (FTEF-6.43).
     pub(crate) length: Option<u32>,
     /// A bitfield's width in bits, when the model knows it.
     pub(crate) bits: Option<u32>,
@@ -645,7 +662,7 @@ pub(crate) struct StructMemberFacts {
     pub(crate) position: Option<u32>,
 }
 
-/// An array a struct's member is (FTEF-6.24): its first size, when the model knows it, and
+/// An array a struct's member is (FTEF-6.43): its first size, when the model knows it, and
 /// where it starts, which its index is added to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MemberArray {
@@ -692,7 +709,7 @@ pub(crate) enum Reference {
     Field(Box<FieldRef>),
     /// An array named bare, whose type is its elements' (`REF_ARRAYHEAD`): reading it takes its
     /// address (FTEF-31.4). A struct's member array carries its length and its word in the
-    /// struct, which no definition holds (FTEF-6.24).
+    /// struct, which no definition holds (FTEF-6.43).
     ArrayHead(Option<MemberArray>),
     /// A word of a definition at an index (`REF_ARRAY`, `REF_GLOBAL` with an index).
     Element(Box<ElementRef>),
@@ -742,6 +759,9 @@ pub(crate) struct FieldRef {
     /// FTEF-31.19: the field an array of fields' index that is no constant selected, the value
     /// of the statement that loaded it; the field is then that, not the definition.
     pub(crate) selected: Option<ir::Name>,
+    /// FTEF-6.39: the member array, of a struct field's struct, the field is the head of, which
+    /// an index selects an element of, from the array's word in the field's definition.
+    pub(crate) array: Option<MemberArray>,
 }
 
 impl FieldRef {
@@ -909,6 +929,7 @@ pub struct TypedBody {
     opcodes: HashMap<(usize, usize), qc_progs::Op>,
     generated: Vec<ir::BodyStatement>,
     strings: Vec<Vec<u8>>,
+    translated_at: Vec<(u32, usize)>,
     origins: Vec<(u32, usize)>,
     locals: Vec<(u32, DefId)>,
     start: usize,
@@ -997,6 +1018,16 @@ impl TypedBody {
             .get(usize::try_from(index.get()).ok()?)
             .map(Vec::as_slice)
     }
+
+    /// Where the literal of the translated string `index` starts in the body's file, a byte
+    /// offset, the place of the `dotranslate_N` global it makes (FTEF-21.41).
+    #[must_use]
+    pub fn translated_at(&self, index: ir::StringIndex) -> Option<usize> {
+        self.translated_at
+            .iter()
+            .find(|(at, _)| *at == index.get())
+            .map(|&(_, start)| start)
+    }
 }
 
 impl Type {
@@ -1021,12 +1052,59 @@ pub(crate) fn converts(from: etype::Etype, to: etype::Etype) -> bool {
     !emulate::conversion_opcodes(from, to).is_empty()
 }
 
-/// FTEF-19.62: the size `expr` of a global array, read at global scope and folded; one that is
-/// no constant is "Array length is not a constant". The size, when it is one.
-pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr) -> Option<u32> {
+/// Which of FTEQCC's readers takes an array's size, which decides what it refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SizeReader {
+    /// A definition's, `QCC_PR_ParseDefArray`: `QCC_Eval_Int` of any constant number, else
+    /// "Array length is not a constant" (FTEF-19.62).
+    DefArray,
+    /// A struct's or class's member's and a later dimension's, `QCC_PR_IntConstExpr`: an
+    /// integer, or a float or double with no fraction, else "Value is not an integer constant"
+    /// (FTEF-6.36).
+    IntConstExpr,
+}
+
+impl SizeReader {
+    /// The size the constant `c` gives, or the error this reader refuses it with: a vector or
+    /// string `QCC_Eval_Int` cannot read is "Unable to evaluate to numeric constant" (QCD-4.82).
+    #[expect(
+        clippy::float_cmp,
+        reason = "spec FTEF-6.36: QCC_PR_IntConstExpr's exact (float)i == ev->_float"
+    )]
+    fn size(self, c: Constant) -> Result<i32, (Code, &'static str)> {
+        let size = match self {
+            Self::DefArray => {
+                return reference::eval_int(c)
+                    .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
+            }
+            Self::IntConstExpr => match c.ty {
+                ConstType::Integer | ConstType::Uint => Some(c.i()),
+                ConstType::Int64 | ConstType::Uint64 => i32::try_from(c.i64()).ok(),
+                ConstType::Float => {
+                    reference::eval_int(c).filter(|&i| f64::from(i) == f64::from(c.f()))
+                }
+                ConstType::Double => reference::eval_int(c).filter(|&i| f64::from(i) == c.d()),
+                ConstType::Vector | ConstType::String => None,
+            },
+        };
+        size.ok_or_else(|| self.refusal())
+    }
+
+    /// The error a size this reader refuses is when it is no constant.
+    fn refusal(self) -> (Code, &'static str) {
+        match self {
+            Self::DefArray => (Code::E0366, "Array length is not a constant"),
+            Self::IntConstExpr => (Code::E0262, "Value is not an integer constant"),
+        }
+    }
+}
+
+/// FTEF-19.62, FTEF-6.36: the size `expr` of a global array or a member's, read at global
+/// scope by `reader` and folded. The size, when it is one.
+pub(crate) fn array_length(env: &mut dyn Env, expr: &ast::Expr, reader: SizeReader) -> Option<u32> {
     let mut checker = expr::Checker::new(env);
     checker.global = true;
-    checker.array_length(expr).ok().flatten()
+    checker.array_length(expr, reader).ok().flatten()
 }
 
 /// Checks `body`, reporting through `env`, and returns its types.
@@ -1048,21 +1126,13 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     if checker.function.variadic {
         checker.variadic_prologue();
     }
-    // QC-13.6: `[frame, think]` is the body's first statement, `STATE`.
-    // QC-13.6: `STATE` of the frame number and the think function.
-    if let Some(state) = body.state() {
-        let frame = state
-            .frame()
-            .and_then(|frame| checker.literal(&frame).name());
-        let think = state
-            .next()
-            .and_then(|next| checker.env.reference(next.span().start))
-            .map(|def| ir::Name::Def(def, 0));
-        checker.generated.push(ir::BodyStatement {
-            a: frame,
-            b: think,
-            ..ir::BodyStatement::bare(qc_progs::Op::State)
-        });
+    // QC-13.6: `[frame, think]` is the body's first statement, `STATE`; FTEF-18.3,
+    // FTEF-18.43: its frame and think any expressions, or a frame cycle.
+    // A fatal error in it is reported, and the body checked on (FTEF-23.6).
+    if let Some(state) = body.state()
+        && checker.state_header(&state).is_err()
+    {
+        checker.followed = false;
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())

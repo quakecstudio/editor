@@ -9,7 +9,7 @@ use crate::{CommandLine, FlagSettings};
 // spec FTEF-21.1: the flags kept are the lexer's eight, `cpriority`, `assumevar`, `subscope` and
 // `attributes`, with the casts' (FTEF-22) and the truth tests' (FTEF-30); any other is read as
 // off and set to nothing
-// spec FTEF-21.26: a flag only the compiler's output reads is not kept
+// spec FTEF-21.42: a flag nothing modelled reads is not kept
 // spec FTEF-21.25: `boundchecks`, which the lowering of an index reads, is kept, and on by
 // default
 #[test]
@@ -55,9 +55,9 @@ fn the_kept_flags() {
         }
     }
     assert!(CompilerFlags::default().has(FteFlag::Boundchecks));
-    let on = CompilerFlags::default().with(FteFlag::Nullemptystr, true);
+    let on = CompilerFlags::default().with(FteFlag::Filetimes, true);
     assert_eq!(on, CompilerFlags::default());
-    assert!(!on.has(FteFlag::Nullemptystr));
+    assert!(!on.has(FteFlag::Filetimes));
     // The casts' flags are none of the lexer's.
     let casts = CompilerFlags::default()
         .with(FteFlag::Laxcasts, true)
@@ -84,7 +84,7 @@ fn edits_set_what_they_name() {
     assert!(after.has(FteFlag::Qccx));
     assert!(!after.has(FteFlag::Utf8strings));
     assert!(!after.has(FteFlag::Qcfuncs));
-    assert!(FlagEdit::of_flags(&[FteFlag::Nullemptystr], now).is_empty());
+    assert!(FlagEdit::of_flags(&[FteFlag::Filetimes], now).is_empty());
     assert!(!edit.is_empty());
     assert_eq!(FlagEdit::whole(now).apply(before), now);
     // An edit turns off a named flag that is on, and keeps one it does not name.

@@ -38,7 +38,7 @@ enum Emulation {
     /// not defined: cannot emulate WHAT", NAME the first, and refuse the opcode.
     Helper(&'static [&'static str], &'static str),
     /// Emit these opcodes on the operands in turn, the last giving the value; each is emitted
-    /// or emulated in turn. For `%` when no `mod` function is defined (FTEF-27.4).
+    /// or emulated in turn. For `%` when no `mod` function is defined (FTEF-27.27).
     Expand(&'static [Op]),
     /// A 64-bit `==` or `!=` word by word: the first opcode on the operands' low words, then
     /// on their high words, each cast to `int`, joined by the second (FTEF-27.13).
@@ -46,7 +46,7 @@ enum Emulation {
     /// `a % b` as `a - b * (a / b)`: the division, the floor (`d | d`) for a float one, the
     /// product of `b` and the quotient and the difference from `a`, each emitted in turn, when
     /// the program defines no function of the name given (`QCC_PR_EmulationFunc`), which is
-    /// otherwise called (FTEF-27.4).
+    /// otherwise called (FTEF-27.27).
     Remainder(&'static str, &'static [Op]),
     /// `~a` as `-1 - a` (`op = SUB; var_b = var_a; var_a = QCC_MakeFloatConst(-1)`,
     /// FTEF-27.9): this subtraction of the constant -1 (a vector of them when it is a vector's)
@@ -228,8 +228,21 @@ impl Checker<'_> {
             self.made(constant);
             return Ok(Value::constant(constant));
         }
+        // FTEF-21.33: under `reciprocal-math` a division by a constant is a multiplication.
+        if lhs.known().is_none()
+            && let Some((multiply, reciprocal)) = self.reciprocal(op, rhs, span)
+        {
+            self.made(reciprocal);
+            return self.emit(multiply, lhs, &Value::constant(reciprocal), span);
+        }
         let mut notices = Vec::new();
-        let folded = fold(op, lhs.known(), rhs.known(), &mut notices);
+        let mut folded = fold(op, lhs.known(), rhs.known(), &mut notices);
+        if lhs.known().is_some()
+            && rhs.known().is_some()
+            && self.env.flags_at(span.start).has(FteFlag::AssumeInteger)
+        {
+            folded = folded.map(|folded| folded.assumed_integer(op));
+        }
         for notice in notices {
             self.env.report(notice.code, span, notice.message);
         }
@@ -329,6 +342,30 @@ impl Checker<'_> {
         }
     }
 
+    /// FTEF-21.33: under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a constant
+    /// float whose exponent is not 0 (`eval_b->_int&(0xff<<23)`) are `OP_MUL_VF`, `OP_MUL_F`
+    /// and `OP_MUL_IF` of `QCC_MakeFloatConst(1.0 / eval_b->_float)`, the quotient a double.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "spec FTEF-21.33: C's double to float conversion of the reciprocal rounds"
+    )]
+    fn reciprocal(&self, op: Op, rhs: &Value, span: Span) -> Option<(Op, Constant)> {
+        const EXPONENT: i32 = 0xff << 23;
+        let multiply = match op {
+            Op::DivVf => Op::MulVf,
+            Op::DivF => Op::MulF,
+            Op::DivIf => Op::MulIf,
+            _ => return None,
+        };
+        let divisor = rhs.known()?;
+        let flags = self.env.flags_at(span.start);
+        if !flags.has(FteFlag::Reciprocalmaths) || divisor.i() & EXPONENT == 0 {
+            return None;
+        }
+        let reciprocal = 1.0 / f64::from(divisor.f());
+        Some((multiply, Constant::float(reciprocal as f32)))
+    }
+
     /// Records `constant` as an immediate the body makes where it is (FTEF-26.2), in a
     /// function.
     pub(super) fn made(&mut self, constant: Constant) {
@@ -358,10 +395,15 @@ impl Checker<'_> {
 
     /// FTEF-34.9: the statement `op` generated, which at global scope (`!pr_scope`) is the error
     /// "Unable to generate statements at global scope (OPNAME).".
-    /// Names the operands `a` and `b` of the last generated statement when it is `op`.
+    /// Names the operands `a` and `b` of the last generated statement when it is `op`, or the
+    /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
     pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
+        let replaced = match substitution(op) {
+            Some(Emulation::Replaced(other)) => Some(other),
+            _ => None,
+        };
         if let Some(statement) = self.generated.last_mut()
-            && statement.op == op
+            && (statement.op == op || Some(statement.op) == replaced)
         {
             statement.a = a.or(statement.a);
             statement.b = b.or(statement.b);
@@ -915,7 +957,7 @@ impl Checker<'_> {
         self.emit(or, &left, &right, span)
     }
 
-    /// FTEF-27.4: a conversion the target lacks: by the helper the program defines, else with
+    /// FTEF-27.27: a conversion the target lacks: by the helper the program defines, else with
     /// the warning that denormals or big values are unsafe. With no unsigned helper,
     /// `OP_CONV_UF` is `OP_CONV_ITOF` first, then the warning.
     fn conversion(
@@ -1161,7 +1203,7 @@ impl Checker<'_> {
                 } else {
                     (Op::RshiftI, "OP_RSHIFT_F*")
                 };
-                // FTEF-27.4: the integer shift's own value, `return
+                // FTEF-27.27: the integer shift's own value, `return
                 // QCC_PR_StatementFlags(&pr_opcodes[OP_LSHIFT_I], var_a, var_b, NULL, 0);`.
                 if self.env.target_at(span.start).valid(int_op) {
                     let lhs = self.emit(Op::ConvFtoi, lhs, &Value::unknown(), span)?;

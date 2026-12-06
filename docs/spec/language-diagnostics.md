@@ -108,7 +108,7 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   global function never defined (QC-11.8, QC-24.6).
 - **QCD-3.12** `E0212` "Forwards State Cycle with backwards range": under an FTEQCC profile, a
   frame cycle whose two constant frames run against its `++` or `--`, FTEQCC's error of the
-  same text (`dialect-fteqcc.md`, FTEF-18.28), over the two frames.
+  same text (`dialect-fteqcc.md`, FTEF-18.43), over the two frames.
 - **QCD-3.13** `E0213` "Cannot cast from TYPE to TYPE": under an FTEQCC profile, an initialiser
   or default value FTEQCC's implicit cast refuses, at the value (`dialect-fteqcc.md`, FTEF-19.31,
   FTEF-19.10).
@@ -256,9 +256,8 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   label, replaced by QCD-4.81.
 - **QCD-4.7** `E0307` "More than eight parameters": nine or more arguments to a variadic
   function (QC-18.2).
-- **QCD-4.9** `E0309` "Type mismatch: TYPE, should be void()": under an FTEQCC profile, a state
-  header's next function that is a literal but 0, at the literal (`dialect-fteqcc.md`,
-  FTEF-19.14).
+- **QCD-4.9** **Withdrawn** 2026-12-05 (L-107): it gave `E0309` only to a literal, where FTEQCC
+  gives it to any next function that is no `void()`. Replaced by QCD-4.83.
 - **QCD-4.10** `E0310` "Cannot use 'this' outside of an OO function": under an FTEQCC profile,
   `this` in a function that is no member function and has no definition of the name, at the
   name (FTEF-19.16).
@@ -273,12 +272,12 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
 - **QCD-4.15** `E0245` "function contains illegal continues": a `continue` that no loop holds
   (FTEF-21.19).
 - **QCD-4.16** `E0252` "multiple members found matching STRUCT.NAME": a member access that
-  more than one member of the struct matches, in any case under `-Fcaseinsens` (FTEF-6.11).
+  more than one member of the struct matches, in any case under `-Fcaseinsens` (FTEF-6.42).
 - **QCD-4.17** `E0256` "not a function": a call of a name whose type is a value's (FTEF-19.40).
 - **QCD-4.18** `E0259` "function contains illegal cases": under an FTEQCC profile, a `case` or
   `default` label that no `switch` holds (FTEF-21.19).
 - **QCD-4.19** `E0261` "NAME is not a member of STRUCT": under an FTEQCC profile, a member access
-  on a struct value that names no member of the struct or its parents (FTEF-6.11).
+  on a struct value that names no member of the struct or its parents (FTEF-6.42).
 - **QCD-4.20** `E0314` "unsupported vector swizzle '.NAME'": under an FTEQCC profile, a member of
   a vector or a `.vector` field other than `x`, `y`, `z`, `r`, `g` and `b`, at the name
   (FTEF-24.2).
@@ -378,8 +377,8 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   integer read (FTEF-2.12); a fatal error.
 - **QCD-4.60** `E0359` "Unable to evaluate to numeric constant": a store to a field of an 8- or
   16-bit integer (FTEF-2.12); not a fatal error.
-- **QCD-4.61** `E0360` "Unable to evaluate to numeric constant": a vector or string constant read
-  as an index (FTEF-31.8); not a fatal error.
+- **QCD-4.61** **Withdrawn** 2026-12-05 (L-107): it gave `E0360` to an index alone, which an
+  array's size also is. Replaced by QCD-4.82.
 - **QCD-4.62** `E0361` "Cannot use addressof operator ('&') on a global. Please use the FTE
   target.": the address of a string's character (FTEF-31.11); a fatal error.
 - **QCD-4.63** `E0362` "NAME was not defined yet": a member of a struct or union of size 0
@@ -423,6 +422,13 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   profile, the first `goto` generated whose label is not among those read since the last
   function's end, at the function's closing `}`, a fatal error that ends the function's checks
   (`dialect-fteqcc.md`, FTEF-34.12).
+- **QCD-4.82** `E0360` "Unable to evaluate to numeric constant": a vector or string constant
+  `QCC_Eval_Int` cannot read, read as an index (FTEF-31.8) or as any dimension of a definition's
+  array size (FTEF-19.87); not a fatal error.
+- **QCD-4.83** `E0309` "Type mismatch: TYPE, should be void()": under an FTEQCC profile, a state
+  header's next function that is no `void()` and no constant 0: a literal (FTEF-19.14), a
+  global of another type, a field's or a variable's, or a function of another type (FTEF-19.42,
+  FTEF-19.90), at the next function; a fatal error.
 
 ## QCD-5 Project, limit and fatal errors
 
@@ -487,6 +493,10 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   message naming it and the slot; a statement whose operand its 16-bit operands cannot hold, at
   the source statement it was compiled from, the message naming the operand; a table whose count
   or offset its header cannot hold, with no place. Nothing is written.
+- **QCD-6.13** `E0513`: under an FTEQCC profile with `acc` on, an error of reacc's syntax with
+  FTEQCC's text ("Bad type", "progs crc was already specified - only one is allowed"), or a
+  reacc construct this profile refuses where the pinned FTEQCC misreads it (FTEF-35), at the
+  token it is found at.
 
 ## QCD-7 Warnings
 
@@ -652,12 +662,9 @@ differs from what it appears to say, most of them listed by id itself in the `qc
 - **QCD-7.59** `W0116` "Identical precompiler definition of NAME": under an FTEQCC profile, a
   `#define` that gives a macro the body it has, at the directive, while `#pragma warning` has made
   FTEQCC's F316 a warning (`dialect-fteqcc.md`, FTEF-14.58).
-- **QCD-7.60** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
-  `#pragma warning` sets, at the construct, with FTEQCC's text: "Include path too long.", "Too many
-  include dirs. Ignoring and hoping the stars align." (FTEF-14.68), "file contains null bytes N/LEN"
-  (FTEF-14.64), "Unknown target 'NAME'. Ignored." with its list and "target revision N is unknown,
-  assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro parameter in MACRO" (FTEF-14.78)
-  (`dialect-fteqcc.md`).
+- **QCD-7.60** **Withdrawn** (L-107, #1217): it placed every `W0117` at its construct and cited
+  FTEF-14.68, withdrawn; the command line's are at no construct (FTEF-14.89). Replaced by
+  QCD-7.117.
 - **QCD-7.61** `W0118` "** is unsafe around pointers, use *^ instead.": under an FTEQCC profile
   with FTEQCC's `ssp` flag on, a `**`, FTEQCC's warning F321 of the same text (`dialect-fteqcc.md`,
   FTEF-12.12).
@@ -722,11 +729,11 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   unsafe": a string offset the target lacks (FTEF-27.3). `WARN_STRINGOFFSET`, which no name sets.
 - **QCD-7.79** `W0237` "itof emulation: denormals are unsafe NAME", "ftoi emulation: denormals are
   unsafe" and "OP_ADD_EF: qccx entity offsets are unsafe, and denormals are unsafe": a conversion
-  the target lacks with no helper (FTEF-27.4); and under `qccx` "string offsetting emulation:
+  the target lacks with no helper (FTEF-27.27); and under `qccx` "string offsetting emulation:
   denormals are unsafe" for a string's float index (FTEF-31.2). `WARN_DENORMAL`, F313, an error
   by default.
 - **QCD-7.80** `W0238` "utof emulation: will break if NAME is big": an unsigned to float conversion
-  the target lacks with no helper (FTEF-27.4). `WARN_NOTSTANDARDBEHAVIOUR`, F317.
+  the target lacks with no helper (FTEF-27.27). `WARN_NOTSTANDARDBEHAVIOUR`, F317.
 - **QCD-7.81** `W0239` "Result of comparison is constant", "Parameter offsets for && are the same"
   and "Parameters for || are the same": under an FTEQCC profile, a comparison or logic opcode
   emitted on constants or on one operand twice (FTEF-28.1), at the operator.
@@ -743,13 +750,13 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   F314.
 - **QCD-7.86** `W0244` "Type mismatch on ternary operator: A vs B": arms of `?:` that
   `typecmp_lax` tells apart (FTEF-30.3). Warning 0, which no name sets.
-- **QCD-7.87** `W0245` "if (string) tests for null, not empty": a string condition (FTEF-30.2).
+- **QCD-7.87** `W0245` "if (string) tests for null, not empty": a string condition (FTEF-30.21).
   `WARN_IFSTRING_USED`, F322, off by default.
 - **QCD-7.88** `W0246` "if (vector) tests only the first element with the current compiler
-  flags": a vector condition with `ifvector` off (FTEF-30.2). `WARN_IFVECTOR_DISABLED`, which
+  flags": a vector condition with `ifvector` off (FTEF-30.21). `WARN_IFVECTOR_DISABLED`, which
   has no name.
 - **QCD-7.89** `W0247` "conditional type mismatch: TYPE": a condition of a type with no test
-  (FTEF-30.2). `WARN_CONDITIONALTYPEMISMATCH`, which has no name.
+  (FTEF-30.21). `WARN_CONDITIONALTYPEMISMATCH`, which has no name.
 - **QCD-7.90** `W0248` "Type mismatch: !void" and the other tests of a `void` value, under `lax`
   (FTEF-30.1). `WARN_LAXCAST`, F314.
 - **QCD-7.91** `W0249` "(constant) array index out of bounds (0 <= I < N)": a constant index past
@@ -819,6 +826,13 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   `SV_StartSound` in `WinQuake/sv_main.c` prints `Con_Printf ("SV_StartSound: %s not
   precacheed\n", sample)` and plays nothing. A name built at run time is not checked. Its quick
   fix adds the precache call at the start of `worldspawn`'s body.
+- **QCD-7.117** `W0117` "TEXT": under an FTEQCC profile, a warning FTEQCC gives no name, which no
+  `#pragma warning` sets, with FTEQCC's text: at the construct "Include path too long." and "Too
+  many include dirs. Ignoring and hoping the stars align." for a `#pragma includedir` (FTEF-14.91),
+  "file contains null bytes N/LEN" (FTEF-14.64), "Unknown target 'NAME'. Ignored." with its list
+  and "target revision N is unknown, assuming revision M" (FTEF-12.11), and "'#NAME' is not a macro
+  parameter in MACRO" (FTEF-14.78); and at no construct, the module's, "cmdline: " and the text
+  its command line gives (FTEF-14.89, FTEF-14.91) (`dialect-fteqcc.md`).
 
 ## QCD-8 Preprocessor errors
 
@@ -856,7 +870,7 @@ differs from what it appears to say, most of them listed by id itself in the `qc
   condition" and "unexpected end-of-line" (FTEF-14.33), "malformed #elif" (FTEF-14.37), "No
   more than 5 packs are allowed" (FTEF-14.39) and "Compiler constant name length is too long or
   short" (FTEF-14.42); and this profile's own "#include where this profile does not follow it"
-  and "directives nested too deeply" (FTEF-14.47).
+  and "directives nested too deeply" (FTEF-14.96).
 - **QCD-8.15** `E0122` "preprocessor directive within preprocessor macro NAME": under an FTEQCC
   profile, a `#define` or `#append` whose body has a continued line that starts with `#`, at
   that `#`, while FTEQCC's F303 is an error, as it is unless a `#pragma warning` says otherwise

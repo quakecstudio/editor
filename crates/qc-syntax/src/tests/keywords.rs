@@ -35,7 +35,7 @@ fn holds(source: &str, keywords: Keywords, kind: K) -> bool {
     has(&fte_with(source, keywords), kind)
 }
 
-// spec FTEF-20.1: the parser reads each keyword with the flags in force at its token, a mark
+// spec FTEF-20.17: the parser reads each keyword with the flags in force at its token, a mark
 // holding from the byte it is at; under the vanilla dialect the words are id's, exactly
 #[test]
 fn keywords_change_where_they_are_marked() {
@@ -506,12 +506,16 @@ fn a_type_alone_defines_nothing() {
     assert_eq!(errors(&in_body("float = 3;"), defaults), [Code::E0201]);
 }
 
-// spec FTEF-20.13: the reacc keywords are off, so their `__` spellings are names
+// spec FTEF-35.1: with `acc` off a reacc keyword's `__` spelling is still the keyword:
+// `__function` after a type starts a reacc function and `__exit` is `exit`, while `CodeSys`,
+// read only under `acc`, and the bare words are names
 #[test]
-fn reacc_keywords_are_names() {
+fn reacc_keywords_take_their_underscored_spellings() {
     let defaults = Keywords::default();
-    assert_eq!(errors("float __function;\n", defaults), []);
+    assert_eq!(errors("float __function;\n", defaults), [Code::E0201]);
+    assert_eq!(errors("float __function f(); #3\n", defaults), []);
     assert_eq!(errors("float __CodeSys;\n", defaults), []);
+    assert!(holds(&in_body("__exit;"), defaults, K::ExitStmt));
     assert!(!holds(&in_body("exit;"), defaults, K::ExitStmt));
 }
 

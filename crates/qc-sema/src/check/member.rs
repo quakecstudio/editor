@@ -19,6 +19,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::pointer;
 use crate::check::reference::{eval_int, expected_after};
+use crate::check::statement::Moved;
 use crate::check::{
     Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
 };
@@ -122,7 +123,8 @@ impl Checker<'_> {
             self.expr(&selector)?;
             return Ok(Value::unknown());
         };
-        Ok(match shape.etype {
+        let base_ty = base.ty.clone();
+        let value = match shape.etype {
             // `QCC_PR_ParseField` reads the entity to select its field.
             Etype::Entity => {
                 let entity = self.read(base, field.syntax().span())?;
@@ -133,26 +135,9 @@ impl Checker<'_> {
                         .token_of(qc_syntax::SyntaxKind::Dot)
                         .map(|dot| dot.span());
                 }
-                // FTEF-31.6: an array of fields with no index after it is its head, whose
-                // address is taken.
-                let indexed = field
-                    .syntax()
-                    .parent()
-                    .and_then(ast::IndexExpr::cast)
-                    .and_then(|index| index.base())
-                    .is_some_and(|b| b.syntax() == field.syntax());
-                // GMQ-22.1: an element picked inside `e.( )` is already the field.
-                let picked = self.picked_field(&selector).is_some();
-                if let Reference::Field(f) = &value.reference
-                    && f.def.is_some_and(|def| self.env.is_array(def))
-                    && !indexed
-                    && !picked
-                {
-                    let head = Value {
-                        reference: Reference::ArrayHead(None),
-                        ..value.clone()
-                    };
-                    self.address_of(&head, field.syntax().span())?;
+                // GMQ-22.3: an element picked inside `e.( )` is already the field.
+                if self.picked_field(&selector).is_some() {
+                    return Ok(value);
                 }
                 value
             }
@@ -208,7 +193,126 @@ impl Checker<'_> {
                 }
                 return Ok(base);
             }
-        })
+        };
+        match shape.etype {
+            Etype::Entity | Etype::Struct | Etype::Union => {
+                self.field_array_head(field, &base_ty, value)
+            }
+            _ => Ok(value),
+        }
+    }
+
+    /// FTEF-31.38: an array of fields selected with no `[` after it, `e.a` of `.float a[2]`, a
+    /// class's `float a[2]` or a struct field's member array, is its head, which
+    /// `QCC_PR_ParseField` refuses (`if (field->type != REF_ARRAYHEAD && ...)`): naming it takes
+    /// its address (`QCC_GetSRefName(QCC_RefToDef(field, false))`), on the id target the error
+    /// of FTEF-31.4, else "NAME is not a field", or "... of class CLASS", NAME the address's
+    /// type, the field's type or a class member's name and `*`.
+    fn field_array_head(&mut self, field: &ast::FieldExpr, base: &Type, value: Value) -> Checked {
+        let Reference::Field(f) = &value.reference else {
+            return Ok(value);
+        };
+        let head = f.array.is_some() || f.def.is_some_and(|def| self.env.is_array(def));
+        let parent = field.syntax().parent();
+        let indexed = parent
+            .clone()
+            .and_then(ast::IndexExpr::cast)
+            .and_then(|index| index.base())
+            .is_some_and(|b| b.syntax() == field.syntax());
+        // `e.(a[i])`: the selector is the element the parentheses index.
+        let mut selector = field.field();
+        while let Some(ast::Expr::Paren(paren)) = &selector {
+            selector = paren.expr();
+        }
+        let element = matches!(selector, Some(ast::Expr::Index(_)));
+        if !head || indexed || element {
+            return Ok(value);
+        }
+        let span = field.syntax().span();
+        // `e.a.length`: `QCC_PR_ParseRefValue` reads `a.length` as the selector, the array's
+        // length, a constant, so no address is taken (FTEF-24.8).
+        let length = parent
+            .and_then(ast::FieldExpr::cast)
+            .and_then(|outer| outer.field())
+            .and_then(|outer| selector_name(&outer))
+            .is_some_and(|(name, _)| name == "length");
+        if length {
+            return self.fatal(Code::E0318, span, "IMMEDIATE is not a field".to_owned());
+        }
+        let address = Value {
+            reference: Reference::ArrayHead(None),
+            ..value.clone()
+        };
+        self.address_of(&address, span)?;
+        let class = self.etype_of(base) == Some(Etype::Entity);
+        let message = match (base, field.field().as_ref().and_then(selector_name)) {
+            (Type::Named(class_name), Some((member, _))) if class => {
+                format!("{member}* is not a field of class {class_name}")
+            }
+            _ => format!(".{}* is not a field", value.ty.fteqcc_name()),
+        };
+        self.fatal(Code::E0318, span, message)
+    }
+
+    /// FTEF-24.18: under `qccx` `e[f]` and `e^[f]` of an entity `base` (`QCC_PR_ParseField`):
+    /// the field `f`'s value is, `field->cast = type_floatfield`, read before the entity, of a
+    /// float or a vector; `None` when the base is no entity or `qccx` is off at `bracket`.
+    pub(super) fn qccx_field(
+        &mut self,
+        base: &Value,
+        index: &ast::IndexExpr,
+        bracket: Span,
+    ) -> Result<Option<Value>, Fatal> {
+        if !self
+            .env
+            .flags_at(bracket.start)
+            .has(qc_preproc::FteFlag::Qccx)
+            || base.is_array_head()
+            || self.etype_of(&base.ty) != Some(Etype::Entity)
+        {
+            return Ok(None);
+        }
+        let span = index.syntax().span();
+        let (field, held) = match index.index() {
+            // `QCC_PR_Expect("["); field = QCC_PR_RefExpression(&fieldbuf, TOP_PRIORITY, 0);`:
+            // the elements are one expression, its commas the comma operator's.
+            Some(ast::Expr::Vector(vector)) => {
+                let mut last: Option<Value> = None;
+                for element in vector.elements() {
+                    // FTE-18.13: a call's value the comma discards is freed.
+                    if let Some(discarded) = last.take()
+                        && discarded.returned
+                        && self.live_call == discarded.call
+                    {
+                        self.live_return = None;
+                        self.live_call = None;
+                    }
+                    last = Some(self.value(Some(element))?);
+                }
+                (last, SimpleType::Vector)
+            }
+            other => (Some(self.value(other)?), SimpleType::Float),
+        };
+        let Some(field) = field else {
+            return Ok(Some(Value::unknown()));
+        };
+        if field.ty == Type::Unknown {
+            return Ok(Some(Value::unknown()));
+        }
+        let label = field.label();
+        let (def, selected) = match field.sym.def() {
+            Some(def) if field.reference == Reference::Global => (Some(def), None),
+            _ => (None, self.name_of(&field)),
+        };
+        if def.is_none() && selected.is_none() {
+            self.followed = false;
+        }
+        let entity = self.read(base.clone(), span)?;
+        let mut value = Value::field_of(&entity, label, Type::Simple(held), def);
+        if let Reference::Field(slot) = &mut value.reference {
+            slot.selected = selected;
+        }
+        Ok(Some(value))
     }
 
     /// FTEF-24.16: the member a class's scope names at `at`, as the global `CLASS::name` a call
@@ -279,7 +383,7 @@ impl Checker<'_> {
                 (ty, name, token.span(), Some(id))
             }
             ast::Expr::Paren(paren) => {
-                // GMQ-22.1: an element of an array of fields is the field its index names, which
+                // GMQ-22.3: an element of an array of fields is the field its index names, which
                 // the array's accessor gives; the body is not followed.
                 if let Some(picked) = self.picked_field(selector) {
                     let at = self.value(picked.index.index())?;
@@ -420,13 +524,26 @@ impl Checker<'_> {
             }
         };
         let word = i32::try_from(word).unwrap_or_default();
+        let added = self.generated.len();
         let at = self.emit(
             Op::AddI,
             &index,
             &Value::constant(Constant::int(word)),
             span,
         )?;
-        self.field_component(base, def, &at, component, span)
+        // FTEF-31.34: the entity is read once the whole index, the component's word added, is.
+        let Reference::Field(field) = &base.reference else {
+            return self.field_component(base, def, &at, component, span);
+        };
+        let (entity, at) = self.read_pointer_last(field.entity, at, added);
+        let base = Value {
+            reference: Reference::Field(Box::new(FieldRef {
+                entity,
+                ..field.as_ref().clone()
+            })),
+            ..base.clone()
+        };
+        self.field_component(&base, def, &at, component, span)
     }
 
     /// A vector's component, `v.x` (FTEF-24.2): of a constant vector, a constant, its float
@@ -624,7 +741,7 @@ impl Checker<'_> {
 
     /// FTEF-24.4: a struct's or union's member, found in it or its parents, and its offset in
     /// units of its alignment, with that alignment, when the model lays the struct out
-    /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.11), and its value
+    /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.42), and its value
     /// is not followed.
     fn struct_member(&mut self, ty: &Type, selector: &ast::Expr) -> (Value, Option<(u32, u32)>) {
         let Some((name, _)) = selector_name(selector) else {
@@ -672,7 +789,7 @@ impl Checker<'_> {
                 .and_then(|position| position.checked_div(align))
                 .map(|units| (units, align)),
         };
-        // An array member is its head, its elements' type (FTEF-6.24).
+        // An array member is its head, its elements' type (FTEF-6.43).
         let reference = if member.array {
             Reference::ArrayHead(Some(MemberArray {
                 length: member.length,
@@ -753,8 +870,45 @@ impl Checker<'_> {
                 let before = self.generated.len();
                 let index = self.member_index(pointer.index.as_ref(), offset, span)?;
                 let (named, index) = self.read_pointer_last(pointer.named, index, before);
+                // FTEF-6.43: a member array of an element through the pointer is indexed through
+                // it from the element's word plus the member's, as `p->a` is from the member's.
+                if let Reference::ArrayHead(Some(array)) = member.reference {
+                    return Ok(Value {
+                        name: base.name.clone(),
+                        reference: Reference::ArrayHead(Some(MemberArray {
+                            start: MemberStart::Index(Box::new(index)),
+                            through: named,
+                            ..array
+                        })),
+                        ..member
+                    });
+                }
                 Value {
                     reference: Reference::pointer(pointer.base.clone(), Some(index), named),
+                    ..member
+                }
+            }
+            // FTEF-6.39: a member array of the struct an entity's field holds is an array of
+            // fields from the member's word of the field's definition, which an index selects
+            // the field of.
+            Reference::Field(of) if member.is_array_head() => {
+                let start = of.element.unwrap_or(0).saturating_add(word);
+                let length = match &member.reference {
+                    Reference::ArrayHead(Some(array)) => array.length,
+                    _ => None,
+                };
+                Value {
+                    sym: base.sym,
+                    name: base.name.clone(),
+                    reference: Reference::Field(Box::new(FieldRef {
+                        element: Some(start),
+                        array: Some(MemberArray {
+                            length,
+                            start: MemberStart::Word(start),
+                            through: None,
+                        }),
+                        ..of.as_ref().clone()
+                    })),
                     ..member
                 }
             }
@@ -900,63 +1054,16 @@ impl Checker<'_> {
         if self.generated.len() <= before || named != made || !loads {
             return (named, index);
         }
-        // Every statement after the load is one earlier: the calls and copies the checker
-        // keeps by their statements move with them.
-        let earlier = |n: u32| {
-            if usize::try_from(n).is_ok_and(|n| n > at) {
-                n.saturating_sub(1)
-            } else {
-                n
-            }
+        let Some(mut load) = self.remove_made(at, Moved::ToEnd) else {
+            return (named, index);
         };
-        self.live_call = self.live_call.map(earlier);
-        self.unfreed = self.unfreed.map(earlier);
-        self.not_of_return = self
-            .not_of_return
-            .map(|(not, copy)| (earlier(not), copy.map(earlier)));
-        for (from, to) in &mut self.copies {
-            (*from, *to) = (earlier(*from), earlier(*to));
-        }
-        for (statement, _) in &mut self.origins {
-            *statement = earlier(*statement);
-        }
-        for (statement, _) in &mut self.locals {
-            *statement = earlier(*statement);
-        }
-        let mut load = self.generated.remove(at);
-        let moved = |name: Option<ir::Name>| match name {
-            Some(ir::Name::Made(n)) if usize::try_from(n).is_ok_and(|n| n > at) => {
-                Some(ir::Name::Made(n.saturating_sub(1)))
-            }
-            Some(ir::Name::MadeWord(n, word)) if usize::try_from(n).is_ok_and(|n| n > at) => {
-                Some(ir::Name::MadeWord(n.saturating_sub(1), word))
-            }
-            // A jump is named by the statement it lands on: one of an index that branches,
-            // a `?:` or a `&&`, lands a statement earlier, and one to the index's end on
-            // the load.
-            Some(ir::Name::Jump(n)) => Some(ir::Name::Jump(earlier(n))),
-            other => other,
-        };
-        self.layout.remove(u32::try_from(at).unwrap_or(u32::MAX));
-        for statement in self.generated.iter_mut().skip(at) {
-            statement.a = moved(statement.a);
-            statement.b = moved(statement.b);
-            statement.c = moved(statement.c);
-        }
         let last = u32::try_from(self.generated.len()).ok();
-        for (place, _) in &mut self.effects {
-            match usize::try_from(*place) {
-                Ok(n) if n > at => *place = place.saturating_sub(1),
-                Ok(n) if n == at => *place = last.unwrap_or(*place),
-                _ => {}
-            }
-        }
         load.c = last.map(ir::Name::Made);
         let named = load.c;
         self.generated.push(load);
         let index = Value {
-            made: index.made.map(earlier),
-            call: index.call.map(earlier),
+            made: index.made.map(|n| Self::earlier(n, at)),
+            call: index.call.map(|n| Self::earlier(n, at)),
             ..index
         };
         (named, index)
@@ -1042,7 +1149,7 @@ impl Checker<'_> {
                     return self.not_defined_yet(pointee, span);
                 }
                 let (member, offset) = self.struct_member(pointee, selector);
-                // A member array through the pointer is indexed through it (FTEF-6.24).
+                // A member array through the pointer is indexed through it (FTEF-6.43).
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     // The array keeps what names the pointer, which its elements are read and
                     // stored through (FTEF-31.21); the array itself is no definition.
@@ -1093,7 +1200,7 @@ impl Checker<'_> {
     }
 
     /// The element of an array of fields `selector`, the parenthesised selector of `e.( )`,
-    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.1).
+    /// picks, under a dialect whose arrays of fields give their element's field (GMQ-22.3).
     fn picked_field(&self, selector: &ast::Expr) -> Option<PickedField> {
         let ast::Expr::Paren(paren) = selector else {
             return None;
@@ -1179,7 +1286,7 @@ pub(super) fn next_token(node: &qc_syntax::SyntaxNode) -> Option<qc_syntax::Synt
         .find(|token| !token.kind().is_trivia() && token.span().start >= end)
 }
 
-/// GMQ-22.1: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.
+/// GMQ-22.3: an element of an array of fields picked inside `e.( )`, `e.(arr[i])`.
 struct PickedField {
     /// The `arr[i]`.
     index: ast::IndexExpr,

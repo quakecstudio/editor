@@ -10,15 +10,59 @@
 //! `QCC_SetDefaultProperties` resets the settings. Ported from FTEQCC's behaviour under
 //! ADR-0017's clean-port policy.
 
+use std::borrow::Cow;
+
+use crate::cond::atoi;
+use crate::frame_rate::FrameRate;
 use crate::fte_pragma::{FlagSettings, target_named};
+use crate::fte_print::Verbosity;
 use crate::fte_tables::FteFlag;
 use crate::fte_warning::{FteWarning, WarningAction, WarningSettings};
 use qc_progs::{OpcodeTarget, Revision, TargetFormat};
 
+/// `MAX_CONSTANTS = 1<<12;`, the buckets of FTEQCC's macro table by default (FTEF-21.41).
+const DEFAULT_MAX_MACROS: u32 = 1 << 12;
+
+/// `max(100, atoi(arg))`: the fewest buckets `-max_macros` gives (FTEF-21.41).
+const MIN_MAX_MACROS: i64 = 100;
+
+/// `MAX_REGS = 1<<21;` and `max(100, atoi(arg))` for `-max_regs`.
+const DEFAULT_MAX_REGS: i64 = 1 << 21;
+const MIN_MAX_REGS: i64 = 100;
+/// `MAX_STRINGS = 1<<21;` and `max(100, atoi(arg))` for `-max_strings`.
+const DEFAULT_MAX_STRINGS: i64 = 1 << 21;
+const MIN_MAX_STRINGS: i64 = 100;
+/// `MAX_GLOBALS = 1<<17;` and `max(64, atoi(arg))` for `-max_globals`.
+const DEFAULT_MAX_GLOBALS: i64 = 1 << 17;
+const MIN_MAX_GLOBALS: i64 = 64;
+/// `MAX_FIELDS = 1<<13;`, `max(0, ...)` for `-max_fields`.
+const DEFAULT_MAX_FIELDS: i64 = 1 << 13;
+/// `MAX_STATEMENTS = 1<<20;`, `max(1, ...)` for `-max_statements`.
+const DEFAULT_MAX_STATEMENTS: i64 = 1 << 20;
+/// `MAX_FUNCTIONS = 1<<15;`, `max(1, ...)` for `-max_functions`.
+const DEFAULT_MAX_FUNCTIONS: i64 = 1 << 15;
+
+/// FTEQCC's table limits, `MAX_REGS` to `MAX_FUNCTIONS` (FTEF-21.46).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// `MAX_REGS`, of the globals.
+    pub regs: i64,
+    /// `MAX_STRINGS`, of the string table's bytes.
+    pub strings: i64,
+    /// `MAX_GLOBALS`, of the global definitions.
+    pub globals: i64,
+    /// `MAX_FIELDS`, of the field definitions.
+    pub fields: i64,
+    /// `MAX_STATEMENTS`.
+    pub statements: i64,
+    /// `MAX_FUNCTIONS`.
+    pub functions: i64,
+}
+
 /// The options FTEQCC was run with, kept to be read again with each reset of the settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CommandLine {
-    args: Vec<Vec<u8>>,
+    pub(crate) args: Vec<Vec<u8>>,
 }
 
 /// What one `-W` option does.
@@ -44,7 +88,7 @@ fn starts_with_any_case(arg: &[u8], prefix: &[u8]) -> bool {
 }
 
 /// `arg` past `prefix`, matched in any ASCII case.
-fn after<'a>(arg: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+pub(crate) fn after<'a>(arg: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     starts_with_any_case(arg, prefix)
         .then(|| arg.get(prefix.len()..))
         .flatten()
@@ -399,7 +443,7 @@ const STD_GMQCC: &[(&[FteFlag], bool)] = &[
 
 /// A dialect `-std=NAME` names (FTEF-14.72).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Std {
+pub(crate) enum Std {
     /// `C`, `c89`, `c90`, `c99`, `c11` or `c17`, in any case.
     C,
     /// `c++`, in any case.
@@ -428,7 +472,7 @@ impl Std {
     /// The dialect `-std=NAME` names: the C ones in any case (`stricmp`), the rest exactly
     /// (`strcmp`). `c23` is no C one: the test that would set `__STDC_VERSION__` for it stands
     /// inside the branch it does not enter.
-    fn of(name: &[u8]) -> Self {
+    pub(crate) fn of(name: &[u8]) -> Self {
         let any_case = |word: &[u8]| name.eq_ignore_ascii_case(word);
         if any_case(b"c++") {
             return Self::Cpp;
@@ -573,7 +617,7 @@ const TAKES_VALUE: [&[u8]; 12] = [
 impl CommandLine {
     /// The arguments read as options, in order: each but the value an option before it takes,
     /// and a bare `-I`'s directory (`if (!*name && i+1<myargc) name = myargv[++i];`).
-    fn options(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn options(&self) -> impl Iterator<Item = Cow<'_, [u8]>> {
         let mut value_next = false;
         self.args.iter().filter_map(move |arg| {
             if value_next {
@@ -581,8 +625,25 @@ impl CommandLine {
                 return None;
             }
             value_next = TAKES_VALUE.contains(&arg.as_slice()) || arg.as_slice() == b"-I";
-            Some(arg.as_slice())
+            Some(Self::switch(arg))
         })
+    }
+
+    /// The option `arg` as FTEQCC reads it on this host: on Windows (`WINDOWSARG`,
+    /// `FWDSLASHARGS`), `/O`, `/K`, `/F` and `/W` in any case and `/T` are its `-` forms.
+    pub(crate) fn switch(arg: &[u8]) -> Cow<'_, [u8]> {
+        let slashed = cfg!(windows)
+            && arg.first() == Some(&b'/')
+            && arg.get(1).is_some_and(|&b| b"OoKkFfWwT".contains(&b));
+        if slashed {
+            let mut dashed = arg.to_vec();
+            if let Some(first) = dashed.first_mut() {
+                *first = b'-';
+            }
+            Cow::Owned(dashed)
+        } else {
+            Cow::Borrowed(arg)
+        }
     }
 
     /// The command line of the arguments `args`, in order. Arguments that are no `-W`, `-F`
@@ -600,61 +661,11 @@ impl CommandLine {
     /// (FTEF-14.72).
     #[must_use]
     pub fn warnings(&self, defaults: WarningSettings) -> WarningSettings {
-        let mut settings = defaults;
-        // `QCC_CheckParm` compares with `QC_strcasecmp`.
-        if self.options().any(|a| a.eq_ignore_ascii_case(b"-Fqccx")) {
-            settings.set(FteWarning::Denormal, WarningAction::Ignore);
-            settings.set(FteWarning::LaxCast, WarningAction::Ignore);
-        }
+        let mut settings = self.warnings_before(defaults);
         let mut werror = false;
         for arg in self.options() {
-            if let Some(name) = after(arg, b"-std=") {
-                for (warning, action) in Std::of(name).warnings() {
-                    settings.set(warning, action);
-                }
-                continue;
-            }
-            // `-Farithmetic-exceptions`, a compatibility flag no row of `compiler_flag[]` names:
-            // `qccwarningaction[WARN_DIVISIONBY0] = state?WA_ERROR:WA_IGNORE;`.
-            if let Some(on) = arithmetic_exceptions(arg) {
-                let action = if on {
-                    WarningAction::Error
-                } else {
-                    WarningAction::Ignore
-                };
-                settings.set(FteWarning::DivisionBy0, action);
-                continue;
-            }
-            let Some(option) = WarningOption::of(arg) else {
-                continue;
-            };
-            match option {
-                WarningOption::All => {
-                    let gmqcc = settings.action(FteWarning::GmqccSpecific) != WarningAction::Ignore;
-                    settings.turn_on_ignored(|w| {
-                        if EXTRA_ONLY.contains(&w) {
-                            false
-                        } else if GMQCC_GUARDED.contains(&w) {
-                            gmqcc
-                        } else {
-                            true
-                        }
-                    });
-                }
-                WarningOption::Extra => settings.turn_on_ignored(|_| true),
-                WarningOption::None => settings.set_all(|_| WarningAction::Ignore),
-                WarningOption::Error => werror = true,
-                WarningOption::NoMundane => {
-                    for warning in MUNDANE {
-                        settings.set(warning, WarningAction::Ignore);
-                    }
-                }
-                WarningOption::Set(action, name) => {
-                    if let Some(warning) = FteWarning::for_name(name) {
-                        settings.set(warning, action);
-                    }
-                }
-            }
+            let arg = &*arg;
+            Self::read_warning_option(&mut settings, &mut werror, arg);
         }
         if werror {
             settings.set_all(|action| match action {
@@ -663,6 +674,74 @@ impl CommandLine {
             });
         }
         settings
+    }
+
+    /// `defaults` after `QCC_SetDefaultProperties`' `QCC_CheckParm ("-Fqccx")`, which ignores
+    /// F313 and F314 before the options are read.
+    pub(crate) fn warnings_before(&self, defaults: WarningSettings) -> WarningSettings {
+        let mut settings = defaults;
+        // `QCC_CheckParm` compares with `QC_strcasecmp`.
+        if self.options().any(|a| a.eq_ignore_ascii_case(b"-Fqccx")) {
+            settings.set(FteWarning::Denormal, WarningAction::Ignore);
+            settings.set(FteWarning::LaxCast, WarningAction::Ignore);
+        }
+        settings
+    }
+
+    /// What the option `arg` does to the warning settings, read in order: a `-std=`,
+    /// `-Farithmetic-exceptions` or `-W` option; `-Werror` sets `werror`, applied after them all.
+    pub(crate) fn read_warning_option(
+        settings: &mut WarningSettings,
+        werror: &mut bool,
+        arg: &[u8],
+    ) {
+        if let Some(name) = after(arg, b"-std=") {
+            for (warning, action) in Std::of(name).warnings() {
+                settings.set(warning, action);
+            }
+            return;
+        }
+        // `-Farithmetic-exceptions`, a compatibility flag no row of `compiler_flag[]` names:
+        // `qccwarningaction[WARN_DIVISIONBY0] = state?WA_ERROR:WA_IGNORE;`.
+        if let Some(on) = arithmetic_exceptions(arg) {
+            let action = if on {
+                WarningAction::Error
+            } else {
+                WarningAction::Ignore
+            };
+            settings.set(FteWarning::DivisionBy0, action);
+            return;
+        }
+        let Some(option) = WarningOption::of(arg) else {
+            return;
+        };
+        match option {
+            WarningOption::All => {
+                let gmqcc = settings.action(FteWarning::GmqccSpecific) != WarningAction::Ignore;
+                settings.turn_on_ignored(|w| {
+                    if EXTRA_ONLY.contains(&w) {
+                        false
+                    } else if GMQCC_GUARDED.contains(&w) {
+                        gmqcc
+                    } else {
+                        true
+                    }
+                });
+            }
+            WarningOption::Extra => settings.turn_on_ignored(|_| true),
+            WarningOption::None => settings.set_all(|_| WarningAction::Ignore),
+            WarningOption::Error => *werror = true,
+            WarningOption::NoMundane => {
+                for warning in MUNDANE {
+                    settings.set(warning, WarningAction::Ignore);
+                }
+            }
+            WarningOption::Set(action, name) => {
+                if let Some(warning) = FteWarning::for_name(name) {
+                    settings.set(warning, action);
+                }
+            }
+        }
     }
 
     /// `flags` after the command line's `-K`, `-std=` and `-F` options, in order (FTEF-14.72):
@@ -675,10 +754,14 @@ impl CommandLine {
     #[must_use]
     pub fn flags(&self, mut flags: FlagSettings) -> FlagSettings {
         for arg in self.options() {
+            let arg = &*arg;
             // FTEF-22.4: each `-TNAME` that names a target runs `QCC_OPCodeSetTarget`, which sets
             // `flag_undefwordsize` by the format, among the other options in order.
-            if let Some((format, _)) = target_option(arg) {
+            if let Some((format, revision)) = target_option(arg) {
                 flags.set(FteFlag::Undefwordsize, format.undefined_word_size());
+                // FTEF-21.36: and `flag_pointerrelocs` by the format and revision.
+                let target = qc_progs::OpcodeTarget::new(format, revision);
+                flags.set(FteFlag::Pointerrelocs, target.pointer_relocs());
                 continue;
             }
             if let Some(name) = after(arg, b"-std=") {
@@ -714,8 +797,112 @@ impl CommandLine {
         flags
     }
 
+    /// `qcc_framerate` after the options, in order, from `QCC_SetDefaultProperties`'s 0
+    /// (FTEF-14.88): `-std=hcc` or `-std=hexenc` sets Hexen II's 20, `-state-fps=RATE` sets
+    /// `atof` of RATE, and `-Femulate-state` 10 unless the rate is above 0, `-Fno-emulate-state`
+    /// 0: a compatibility flag, as no row of `compiler_flag[]` is named so.
+    #[must_use]
+    pub fn frame_rate(&self) -> FrameRate {
+        let mut rate = FrameRate::ENGINE;
+        for arg in self.options() {
+            let arg = &*arg;
+            if let Some(name) = after(arg, b"-std=") {
+                if Std::of(name) == Std::Hcc {
+                    rate = FrameRate::hexen2();
+                }
+            } else if let Some(text) = after(arg, b"-state-fps=") {
+                rate = FrameRate::of_option(text);
+            } else if let Some(rest) = after(arg, b"-F") {
+                if rest.eq_ignore_ascii_case(b"emulate-state") {
+                    rate = rate.emulated();
+                } else if rest.eq_ignore_ascii_case(b"no-emulate-state") {
+                    rate = FrameRate::ENGINE;
+                }
+            }
+        }
+        rate
+    }
+
+    /// `MAX_CONSTANTS`, the buckets of FTEQCC's macro table (FTEF-21.41): `1<<12`, or for the
+    /// first `-max_macros` in any case that an argument follows, `max(100, atoi(arg))`
+    /// (`QCC_ReadParm`).
+    #[must_use]
+    pub fn max_macros(&self) -> u32 {
+        self.read_parm(b"-max_macros")
+            .map_or(DEFAULT_MAX_MACROS, |value| {
+                u32::try_from(value.max(MIN_MAX_MACROS)).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// `QCC_ReadParm(name)` read with `atoi`: the argument after the first `name`, in any case,
+    /// that one follows; `None` when none does.
+    fn read_parm(&self, name: &[u8]) -> Option<i64> {
+        self.args
+            .windows(2)
+            .find(|pair| {
+                pair.first()
+                    .is_some_and(|arg| arg.eq_ignore_ascii_case(name))
+            })
+            .and_then(|pair| pair.get(1))
+            .map(|arg| atoi(&String::from_utf8_lossy(arg)))
+    }
+
+    /// The table limits `QCC_main` sets from its defaults and the `-max_` options, which
+    /// `verbose`'s statistics print (FTEF-21.46).
+    #[must_use]
+    pub fn limits(&self) -> Limits {
+        let limit = |name: &[u8], least: i64, default: i64| {
+            self.read_parm(name)
+                .map_or(default, |value| value.max(least))
+        };
+        Limits {
+            regs: limit(b"-max_regs", MIN_MAX_REGS, DEFAULT_MAX_REGS),
+            strings: limit(b"-max_strings", MIN_MAX_STRINGS, DEFAULT_MAX_STRINGS),
+            globals: limit(b"-max_globals", MIN_MAX_GLOBALS, DEFAULT_MAX_GLOBALS),
+            fields: limit(b"-max_fields", 0, DEFAULT_MAX_FIELDS),
+            statements: limit(b"-max_statements", 1, DEFAULT_MAX_STATEMENTS),
+            functions: limit(b"-max_functions", 1, DEFAULT_MAX_FUNCTIONS),
+        }
+    }
+
+    /// `verbose` after the options, in order, from `QCC_SetDefaultProperties`'s
+    /// `VERBOSE_PROGRESS` (FTEF-21.46): `-v` adds one, the first `-o`, alone or with its file
+    /// joined, takes one away, `-Fverbose` and `-Kverbose` set it to 1 and their `no-` forms to
+    /// 0, as each sets a `pbool`, and `-std=NAME` to 0, the flag being no default.
+    #[must_use]
+    pub fn verbosity(&self) -> Verbosity {
+        let mut level = Verbosity::PROGRESS;
+        let mut output_named = false;
+        for arg in self.options() {
+            let arg = &*arg;
+            if arg == b"-v" {
+                level = level.more();
+            } else if arg.starts_with(b"-o") {
+                if !output_named {
+                    level = level.less();
+                }
+                output_named = true;
+            } else if after(arg, b"-std=").is_some() {
+                level = Verbosity::PROGRESS;
+            } else if let Some(rest) = after(arg, b"-F").or_else(|| after(arg, b"-K")) {
+                let (name, on) = match after(rest, b"no-") {
+                    Some(name) => (name, false),
+                    None => (rest, true),
+                };
+                if name.eq_ignore_ascii_case(b"verbose") {
+                    level = if on {
+                        Verbosity::STANDARD
+                    } else {
+                        Verbosity::PROGRESS
+                    };
+                }
+            }
+        }
+        level
+    }
+
     /// The target the options set (FTEF-14.72): the standard one, as the module is compiled as
-    /// `fteqcc -Tid` with these options after it (PRJ-3.4), so the `-h2`, `-fte`, `-fteh2` and
+    /// `fteqcc -Tid` with these options after it (PRJ-3.5), so the `-h2`, `-fte`, `-fteh2` and
     /// `-dp` that `QCC_SetDefaultProperties` reads first are set again by the `-Tid`; then each
     /// `-TNAME` that names one, in order, `-Tparse` none.
     pub(crate) fn target(&self) -> TargetFormat {
@@ -726,7 +913,7 @@ impl CommandLine {
     /// format's (FTEF-25.1).
     pub(crate) fn opcode_target(&self) -> OpcodeTarget {
         self.options()
-            .filter_map(target_option)
+            .filter_map(|arg| target_option(&arg))
             .last()
             .map_or_else(OpcodeTarget::default, |(format, revision)| {
                 OpcodeTarget::new(format, revision)
@@ -922,5 +1109,25 @@ mod tests {
         assert!(!on(&["-Kno-qcfuncs"], FteFlag::Qcfuncs));
         assert!(on(&["-Fassumeint"], FteFlag::AssumeInteger));
         assert!(!on(&["-Fbogus"], FteFlag::AssumeInteger));
+    }
+
+    // spec FTEF-14.88: the frame rate is 0, then each option in order: `-std=hcc` 20,
+    // `-state-fps=` its `atof`, `-Femulate-state` 10 unless above 0, `-Fno-emulate-state` 0
+    #[test]
+    fn frame_rate_options() {
+        let rate = |args: &[&str]| CommandLine::new(args).frame_rate().rate();
+        assert_eq!(rate(&[]), 0.0);
+        assert_eq!(rate(&["-std=hcc"]), 20.0);
+        assert_eq!(rate(&["-std=hexenc"]), 20.0);
+        assert_eq!(rate(&["-std=fteqcc"]), 0.0);
+        assert_eq!(rate(&["-state-fps=15"]), 15.0);
+        assert_eq!(rate(&["-STATE-FPS=-3"]), -3.0);
+        assert_eq!(rate(&["-Femulate-state"]), 10.0);
+        assert_eq!(rate(&["-fEMULATE-STATE"]), 10.0);
+        assert_eq!(rate(&["-state-fps=15", "-Femulate-state"]), 15.0);
+        assert_eq!(rate(&["-state-fps=-3", "-Femulate-state"]), 10.0);
+        assert_eq!(rate(&["-std=hcc", "-Fno-emulate-state"]), 0.0);
+        assert_eq!(rate(&["-Femulate-state", "-state-fps=4"]), 4.0);
+        assert_eq!(rate(&["-Fother", "-std=hcc"]), 20.0);
     }
 }

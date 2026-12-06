@@ -15,7 +15,7 @@ use super::{Case, WERROR_OPTIONS};
 
 /// Programs compiled with no option.
 const KEYWORD_PROGRAMS: &[&str] = &[
-    // FTEF-20.1, FTEF-20.5: a statement keyword turned off is a name, and on again a keyword.
+    // FTEF-20.17, FTEF-20.5: a statement keyword turned off is a name, and on again a keyword.
     "#pragma keyword disable for\nfloat for;\nvoid() g = { for = 1; };\n",
     "float for;\nvoid() g = { for = 1; };\n",
     "#pragma keyword disable for\nvoid() g = { for (;;) {} };\n",

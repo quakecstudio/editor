@@ -3,11 +3,13 @@
 //! The resolver as the check stage reads it ([`Env`]): one body's references, the module's
 //! definitions and types, the flags in force and the reporting under the warning settings.
 
+use crate::file_lists::Naming;
 use crate::resolve::Init;
 use std::collections::HashMap;
 
 use qc_diag::{Code, Span};
 use qc_lexer::LexFlags;
+use qc_preproc::FrameRate;
 use qc_progs::OpcodeTarget;
 use qc_syntax::CompilerFlags;
 use qc_syntax::c_scalar::CScalar;
@@ -20,7 +22,9 @@ use crate::check::{
 };
 use crate::lower::ValueKind;
 use crate::lower::{ArrayDim, LiteralValue, Qualifier, RawLocal};
-use crate::resolve::{AccessorFacts, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver};
+use crate::resolve::{
+    AccessorFacts, FieldExpansion, InitialValue, Layout, MAX_TYPEDEF_DEPTH, Resolver,
+};
 use crate::symbol::{DefId, DefKind, Definition, FileId};
 use crate::ty::Type;
 
@@ -143,7 +147,12 @@ impl BodyEnv<'_, '_> {
     /// FTEF-34.15: the value the initialiser of the constant `def` folded to, by its basic type,
     /// when it did (FTEF-34.9).
     fn folded_value(&self, def: DefId) -> Option<Constant> {
-        let words = self.resolver.index.initial_values.get(&def)?.words();
+        let value = self.resolver.index.initial_values.get(&def)?;
+        // FTEF-21.36: an address is not known until the definition it names has its offset.
+        if value.relocated_by().is_some() {
+            return None;
+        }
+        let words = value.words();
         let ty = &self.resolver.index.def(def)?.ty;
         let wide = |low: u32, high: u32| u64::from(low) | (u64::from(high) << u32::BITS);
         // The value by the definition's basic type, an integer's as a float's.
@@ -173,6 +182,10 @@ impl Env for BodyEnv<'_, '_> {
 
     fn reference(&self, at: usize) -> Option<DefId> {
         self.uses.get(&at).copied()
+    }
+
+    fn field_expansion(&self, span: Span) -> Option<&FieldExpansion> {
+        self.resolver.index.field_expansion(self.file, span)
     }
 
     fn local_type(&self, at: usize) -> Option<Type> {
@@ -222,8 +235,12 @@ impl Env for BodyEnv<'_, '_> {
         true
     }
 
-    fn record_path(&mut self, list: PathList, path: &str, span: Span) {
-        if path.is_empty() || !self.resolver.paths.insert((list, path.to_owned())) {
+    fn describe(&mut self, def: DefId, desc: Vec<u8>) {
+        self.resolver.index.descriptions.entry(def).or_insert(desc);
+    }
+
+    fn record_path(&mut self, list: PathList, path: &str, naming: Naming, span: Span) {
+        if !self.resolver.index.file_lists.record(list, path, naming) {
             return;
         }
         if path.contains('\\') {
@@ -378,6 +395,7 @@ impl Env for BodyEnv<'_, '_> {
             variadic,
             params,
             own,
+            def: self.owner,
         }
     }
 
@@ -552,6 +570,10 @@ impl Env for BodyEnv<'_, '_> {
 
     fn target_at(&self, at: usize) -> OpcodeTarget {
         self.resolver.target_at(at)
+    }
+
+    fn frame_rate_at(&self, at: usize) -> FrameRate {
+        self.resolver.frame_rate_at(at)
     }
 
     fn string_text(&self, def: DefId) -> Option<String> {

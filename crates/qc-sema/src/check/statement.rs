@@ -14,16 +14,26 @@ use qc_progs::{Op, TargetFormat};
 use qc_syntax::ast::{self, AstNode as _, Negation};
 
 use crate::VECTOR_WORDS;
+use crate::check::Sym;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::flow::{Finding, Mark, PendingReturn, Returns, Step};
 use crate::check::member;
-use crate::check::reference::eval_int;
 use crate::check::truth::{Jump, Test, is_truth};
-use crate::check::{Constness, Reference, Value};
+use crate::check::{Constness, Reference, SizeReader, Value};
 use crate::ir;
 use crate::ty::{SimpleType, Type};
+
+/// Where what a statement [`Checker::remove_made`] takes out named goes: the names it made
+/// once and the temporaries it took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Moved {
+    /// With the statement, which is put back at the end of the body.
+    ToEnd,
+    /// To the statement after it, as a dropped statement's do.
+    Dropped,
+}
 
 /// A `case` of a `switch`: its value, the end of its range, where it is and the statement it
 /// jumps to (`pr_casesref`, `pr_casesref2`, `pr_cases`).
@@ -38,7 +48,7 @@ impl Checker<'_> {
     /// Checks `stmt`; a fatal error in one of its expressions ends its checks (FTEF-23.6).
     /// A jump of `step` to `target` at `line` in the layout, and its opcode `op` among the
     /// statements the body generates.
-    fn jump(&mut self, step: Step, op: Op, target: Option<Mark>, line: u32) -> usize {
+    pub(super) fn jump(&mut self, step: Step, op: Op, target: Option<Mark>, line: u32) -> usize {
         let made = self.goto_made(op);
         if op.is_conditional_jump()
             && let Some(statement) = self.generated.last_mut()
@@ -112,7 +122,7 @@ impl Checker<'_> {
     }
 
     /// The point of the next statement, in the layout and among the generated statements.
-    fn here(&self) -> Mark {
+    pub(super) fn here(&self) -> Mark {
         self.layout.mark(self.next_made())
     }
 
@@ -122,6 +132,78 @@ impl Checker<'_> {
         self.generated.push(ir::BodyStatement::bare(op));
         self.last_temp = None;
         made
+    }
+
+    /// The index `n` of a generated statement once the one at `at` is taken out: one earlier
+    /// when it is after it.
+    pub(super) fn earlier(n: u32, at: usize) -> u32 {
+        if usize::try_from(n).is_ok_and(|n| n > at) {
+            n.saturating_sub(1)
+        } else {
+            n
+        }
+    }
+
+    /// Takes the generated statement `at` out of the body: every statement after it is one
+    /// earlier, with the names that refer to them, the calls and copies the checker keeps by
+    /// their statements and the layout; what the statement made goes where `moved` says.
+    pub(super) fn remove_made(&mut self, at: usize, moved: Moved) -> Option<ir::BodyStatement> {
+        if at >= self.generated.len() {
+            return None;
+        }
+        let earlier = |n: u32| Self::earlier(n, at);
+        self.live_call = self.live_call.map(earlier);
+        self.unfreed = self.unfreed.map(earlier);
+        self.not_of_return = self
+            .not_of_return
+            .map(|(not, copy)| (earlier(not), copy.map(earlier)));
+        for (from, to) in &mut self.copies {
+            (*from, *to) = (earlier(*from), earlier(*to));
+        }
+        for (statement, _) in &mut self.origins {
+            *statement = earlier(*statement);
+        }
+        for (statement, _) in &mut self.locals {
+            *statement = earlier(*statement);
+        }
+        let removed = self.generated.remove(at);
+        let renamed = |name: Option<ir::Name>| match name {
+            Some(ir::Name::Made(n)) => Some(ir::Name::Made(earlier(n))),
+            Some(ir::Name::MadeWord(n, word)) => Some(ir::Name::MadeWord(earlier(n), word)),
+            // A jump is named by the statement it lands on: one past the removed statement
+            // lands a statement earlier.
+            Some(ir::Name::Jump(n)) => Some(ir::Name::Jump(earlier(n))),
+            other => other,
+        };
+        self.layout.remove(u32::try_from(at).unwrap_or(u32::MAX));
+        for statement in self.generated.iter_mut().skip(at) {
+            statement.a = renamed(statement.a);
+            statement.b = renamed(statement.b);
+            statement.c = renamed(statement.c);
+        }
+        let end = u32::try_from(self.generated.len()).ok();
+        for (place, _) in &mut self.effects {
+            match usize::try_from(*place) {
+                Ok(n) if n > at => *place = place.saturating_sub(1),
+                Ok(n) if n == at && moved == Moved::ToEnd => *place = end.unwrap_or(*place),
+                _ => {}
+            }
+        }
+        if moved == Moved::Dropped {
+            // Before what the statements after it made, in the order of the statements.
+            let place = u32::try_from(at).unwrap_or(u32::MAX);
+            let first = self
+                .effects
+                .iter()
+                .position(|&(n, _)| n >= place)
+                .unwrap_or(self.effects.len());
+            let effects = Self::statement_effects(&removed, place);
+            self.effects.splice(
+                first..first,
+                effects.into_iter().map(|effect| (place, effect)),
+            );
+        }
+        Some(removed)
     }
 
     /// What the generated statements from `from` on make: each one's operands and the temporary
@@ -153,7 +235,7 @@ impl Checker<'_> {
 
     /// `QCC_UngenerateStatements` back to `mark`: drops what the layout and the body generated
     /// after it.
-    fn truncate(&mut self, mark: Mark) {
+    pub(super) fn truncate(&mut self, mark: Mark) {
         self.layout.truncate(mark.at());
         // FTE-3.6: a `case` label the dropped statements recorded is forgotten, by its place
         // among the generated statements, since the layout holds no statement for a
@@ -233,7 +315,7 @@ impl Checker<'_> {
     }
 
     /// [`Checker::jump`] of the conditional jump the last [`Checker::branch`] chose.
-    fn branch_jump(&mut self, target: Option<Mark>, line: u32) -> usize {
+    pub(super) fn branch_jump(&mut self, target: Option<Mark>, line: u32) -> usize {
         let op = self.branch_op.take().unwrap_or(Op::IfnotI);
         self.jump(Step::Branch, op, target, line)
     }
@@ -353,7 +435,14 @@ impl Checker<'_> {
                 self.return_outs(s.syntax().span());
                 self.jump(Step::Done, Op::Done, None, line);
             }
-            ast::Stmt::State(_) | ast::Stmt::Asm(_) => {
+            // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
+            ast::Stmt::State(s) => {
+                self.layout.push(Step::Other, None, line, None);
+                if let Some(state) = s.state() {
+                    self.state_header(&state)?;
+                }
+            }
+            ast::Stmt::Asm(_) => {
                 self.layout.push(Step::Other, None, line, None);
             }
             ast::Stmt::Empty(_) | ast::Stmt::Using(_) | ast::Stmt::Extern(_) => {}
@@ -1124,19 +1213,28 @@ impl Checker<'_> {
             self.env
                 .report(Code::E0203, span, format!("\"{token}\" is not a type"));
         }
-        checked.ok().flatten().and_then(Constant::initial_value)
+        checked.ok().flatten()
     }
 
-    /// FTEF-19.62: `QCC_PR_ParseDefArray`'s size: `QCC_SRef_EvalConst` of the expression, an
-    /// integer by `QCC_Eval_Int`, else "Array length is not a constant".
-    pub(super) fn array_length(&mut self, expr: &ast::Expr) -> Result<Option<u32>, Fatal> {
+    /// FTEF-19.62, FTEF-6.36: an array's size as `reader` reads it, `QCC_SRef_EvalConst` of
+    /// the expression made an integer, else the reader's error.
+    pub(super) fn array_length(
+        &mut self,
+        expr: &ast::Expr,
+        reader: SizeReader,
+    ) -> Result<Option<u32>, Fatal> {
         let value = self.value(Some(expr.clone()))?;
-        let size = value.known().and_then(eval_int);
-        if size.is_none() {
-            let message = "Array length is not a constant".to_owned();
-            self.env.report(Code::E0366, expr.syntax().span(), message);
+        let size = value
+            .known()
+            .map_or_else(|| Err(reader.refusal()), |c| reader.size(c));
+        match size {
+            Ok(n) => Ok(u32::try_from(n).ok()),
+            Err((code, message)) => {
+                self.env
+                    .report(code, expr.syntax().span(), message.to_owned());
+                Ok(None)
+            }
         }
-        Ok(size.and_then(|n| u32::try_from(n).ok()))
     }
 
     /// FTEF-19.62: a local array's size that is an expression, folded where the local is
@@ -1163,7 +1261,7 @@ impl Checker<'_> {
         if dynamic {
             return Ok(());
         }
-        if let Some(size) = self.array_length(&expr)? {
+        if let Some(size) = self.array_length(&expr, SizeReader::DefArray)? {
             self.env.size_local(at, size);
         }
         Ok(())
@@ -1175,7 +1273,7 @@ impl Checker<'_> {
         expr: &ast::Expr,
         ty: &Type,
         name: &str,
-    ) -> Result<Option<Constant>, Fatal> {
+    ) -> Result<Option<crate::InitialValue>, Fatal> {
         let value = self.value(Some(expr.clone()))?;
         if value.ty == Type::Unknown {
             return Ok(None);
@@ -1183,7 +1281,12 @@ impl Checker<'_> {
         let span = expr.syntax().span();
         let value = self.cast_to(&value, ty, span)?;
         self.constant_initialiser(&value, name, span);
-        Ok(value.known())
+        // FTEF-21.36: an address under `pointerrelocs` is the global's, relocated once every
+        // definition has its offset.
+        if let Sym::Address(def, bytes) = value.sym {
+            return Ok(Some(crate::InitialValue::address(def, bytes)));
+        }
+        Ok(value.known().and_then(Constant::initial_value))
     }
 
     /// "initializer for 'NAME' is not constant" when `value` is no constant: neither one the

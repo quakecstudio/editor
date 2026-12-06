@@ -56,7 +56,7 @@ flowchart LR
 | `expand` | a module's files and `progs.src` order | each file's expanded text, its origin map back to the source, and the flags, warning settings and keywords in force at each offset | none (the preprocessor reports its own, QCD-8) |
 | `lower` | one file's syntax tree | `FileDecls`: declarations, type declarations (structs, classes, enums, typedefs, accessors) and each function's `RawBody` | declarations malformed in themselves (a `typedef` that defines nothing) |
 | `resolve` | every file's `FileDecls`, in compilation order | `ModuleIndex`: the definition list, the references, the facts of each definition | declarations, redeclarations, initialisers, types and type names, scopes and lookup (QCD-3, QCD-5.4, FTEF-17, FTEF-19) |
-| `check` | the `ModuleIndex` and each body's syntax | a `TypedBody` per function: every expression with its type and the conversion applied | expressions, operators, calls, assignments, statements and control flow (QCD-4, FTEF-6.11 onward, the expression warnings of QCD-7) |
+| `check` | the `ModuleIndex` and each body's syntax | a `TypedBody` per function: every expression with its type and the conversion applied | expressions, operators, calls, assignments, statements and control flow (QCD-4, FTEF-6.12 onward, the expression warnings of QCD-7) |
 | `db` | file texts | the memoized results of each stage | none |
 
 The order matters where FTEQCC's one pass makes it matter: a name resolves to what is

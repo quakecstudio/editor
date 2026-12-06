@@ -19,6 +19,10 @@ qc-sema = { workspace = true }
 # project.info: the dialect a module is read in.
 qc-syntax = { workspace = true }
 qc-project = { workspace = true }
+# A module's FTEQCC command line: its warnings, help and defines (PRJ-2.18).
+qc-preproc = { workspace = true }
+# The CRC id's -pak prints of a pak's directory (QC-26.6).
+qs-bytes = { workspace = true }
 qs-commands = { workspace = true }
 # checkpoint.*: the project's files as git objects, restored after an agent run (P4-05).
 qs-checkpoint = { workspace = true }

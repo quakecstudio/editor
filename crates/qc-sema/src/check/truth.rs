@@ -10,7 +10,7 @@
 use qc_diag::{Code, Span};
 use qc_preproc::FteFlag;
 use qc_progs::Op;
-use qc_syntax::ast::{self, AstNode as _};
+use qc_syntax::ast::{self, AstNode as _, BinaryOp};
 use qc_syntax::c_scalar::CScalar;
 
 use crate::VECTOR_WORDS;
@@ -19,6 +19,8 @@ use crate::check::constant::Constant;
 use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
+use crate::check::opcodes::row;
+use crate::check::statement::Moved;
 use crate::ir;
 use crate::ty::Type;
 
@@ -44,7 +46,7 @@ pub(super) enum Jump {
 }
 
 impl Jump {
-    /// The jump taken on the other outcome, which tests a value `OP_NOT_V` made (FTEF-30.2).
+    /// The jump taken on the other outcome, which tests a value `OP_NOT_V` made (FTEF-30.21).
     const fn other(self) -> Self {
         match self {
             Self::IfNot => Self::If,
@@ -152,7 +154,7 @@ impl Checker<'_> {
         self.fatal(Code::E0328, span, message)
     }
 
-    /// FTEF-30.2: `QCC_Generate_OP_IFNOT` and `QCC_Generate_OP_IF`, the test of a condition:
+    /// FTEF-30.21: `QCC_Generate_OP_IFNOT` and `QCC_Generate_OP_IF`, the test of a condition:
     /// integers, entities, fields, functions, pointers and truth values as integers; a string
     /// warns "if (string) tests for null, not empty" (with a full stop for `jump` `If`); a vector
     /// is `!v` under `ifvector`, else warns that only its first element is tested; a double or
@@ -227,6 +229,8 @@ impl Checker<'_> {
                 condition = self.emit(Op::NotV, value, &Value::unknown(), span)?.name();
                 flipped = true;
             }
+            // `QCC_Generate_OP_IF` tests the first element with no warning.
+            Etype::Vector if jump == Jump::If => {}
             Etype::Vector => {
                 let message =
                     "if (vector) tests only the first element with the current compiler flags";
@@ -319,7 +323,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// FTEF-30.3: `c ? a : b` and `c ?: b`. The condition is tested (FTEF-30.2); an integer arm
+    /// FTEF-30.3: `c ? a : b` and `c ?: b`. The condition is tested (FTEF-30.21); an integer arm
     /// is made a float when the target has no `OP_STORE_IF`; the arms' types are reconciled: an
     /// integer and a float are a float, an integer and an unsigned unsigned, and a null takes
     /// the other's type when they are of one size; else two types `typecmp_lax` tells apart
@@ -756,6 +760,128 @@ impl Checker<'_> {
     /// The basic type of `ty`, if the model follows it.
     pub(super) fn etype_of(&self, ty: &Type) -> Option<Etype> {
         self.env.shape(ty).map(|shape| shape.etype)
+    }
+
+    /// FTEF-21.32: under `lo` the left operand of `&&` or `||` of one word or a vector is
+    /// tested before the right operand is read: a vector under `ifvector` made its dot product
+    /// with itself, a string under `ifstring` compared with `""`; then, unless it is a constant
+    /// that is true, `IFNOT` of it for `&&` and `IF` for `||`, the condition kept, past the
+    /// right operand. The operand as the operator then reads it, and the jump's index.
+    pub(super) fn logic_test(
+        &mut self,
+        op: BinaryOp,
+        lhs: Value,
+        binary: &ast::BinaryExpr,
+    ) -> Result<(Value, Option<u32>), Fatal> {
+        let span = binary
+            .op_token()
+            .map_or_else(|| binary.syntax().span(), |t| t.span());
+        let flags = self.env.flags_at(span.start);
+        let Some(etype) = self.etype_of(&lhs.ty) else {
+            return Ok((lhs, None));
+        };
+        let words = self.env.layout(&lhs.ty).map(|layout| layout.words);
+        if !flags.has(FteFlag::LogicopsOpt) || (words != Some(1) && etype != Etype::Vector) {
+            return Ok((lhs, None));
+        }
+        let mut lhs = lhs;
+        if etype == Etype::Vector && flags.has(FteFlag::Ifvector) {
+            lhs = self.emit(Op::MulV, &lhs, &lhs, span)?;
+        }
+        if etype == Etype::String && flags.has(FteFlag::Ifstring) {
+            // `QCC_MakeStringConst("")`.
+            let empty = Value {
+                string: u32::try_from(self.strings.len()).ok(),
+                ..Value::constant(Constant::string(true))
+            };
+            self.strings.push(Vec::new());
+            lhs = self.emit(Op::NeS, &lhs, &empty, span)?;
+        }
+        // `if (!QCC_Eval_Truth(QCC_SRef_EvalConst(lhsd), lhsd.cast, false))`.
+        if lhs.known().is_some_and(Constant::truth) {
+            return Ok((lhs, None));
+        }
+        let jump = if op == BinaryOp::And {
+            Jump::IfNot
+        } else {
+            Jump::If
+        };
+        // `QCC_Generate_OP_IFNOT(lhsd, true)`: the operand is preserved, so no `NOT` before it
+        // is dropped (FTEF-34.16).
+        self.keeps_condition = true;
+        let tested = self.branch(&lhs, jump, span);
+        self.keeps_condition = false;
+        tested?;
+        let Some(op) = self.branch_op.take() else {
+            return Ok((lhs, None));
+        };
+        self.generate(op, span);
+        self.last_temp = None;
+        let condition = self.branch_condition.take();
+        if let Some(statement) = self.generated.last_mut() {
+            statement.a = condition;
+        }
+        Ok((lhs, self.last_made()))
+    }
+
+    /// FTEF-21.32: the jump of `&&` or `||` at `jump` once the right operand and the operands'
+    /// conversions are generated: none when it would land on the next statement, nor when one
+    /// statement with no side effect is all it would skip, which then takes its place; the
+    /// jump, and the operands as they are named after, otherwise.
+    pub(super) fn short_jump(
+        &mut self,
+        jump: u32,
+        lhs: &mut Value,
+        rhs: &mut Value,
+    ) -> Option<u32> {
+        let at = usize::try_from(jump).ok()?;
+        let skipped = self.generated.len().saturating_sub(at);
+        let pointless =
+            skipped == 1 || (skipped == 2 && !self.has_side_effects(at.saturating_add(1)));
+        if !pointless {
+            return Some(jump);
+        }
+        self.remove_made(at, Moved::Dropped);
+        for value in [lhs, rhs] {
+            value.made = value.made.map(|n| Self::earlier(n, at));
+            value.call = value.call.map(|n| Self::earlier(n, at));
+        }
+        None
+    }
+
+    /// `QCC_OpHasSideEffects` of the generated statement `at`: a call, or a statement that
+    /// writes a definition that is not a temporary.
+    fn has_side_effects(&self, at: usize) -> bool {
+        let Some(statement) = self.generated.get(at) else {
+            return false;
+        };
+        let op = statement.op;
+        if (Op::Call0..=Op::Call8).contains(&op) || (Op::Call1h..=Op::Call8h).contains(&op) {
+            return true;
+        }
+        let named = |name: Option<ir::Name>| {
+            name.is_some_and(|name| !matches!(name, ir::Name::Made(_) | ir::Name::MadeWord(..)))
+        };
+        row(op).is_some_and(|row| {
+            (named(statement.c) && row.assigns_to_c()) || (named(statement.b) && row.assigns_to_b())
+        })
+    }
+
+    /// FTEF-21.32: the jump of `&&` or `||` at `jump` lands on the operator's statement, the
+    /// last of those generated from `before`; an operator that generated none, folded, drops
+    /// every statement from the jump on (`numstatements = logicjump-statements`).
+    pub(super) fn land_logic_jump(&mut self, jump: u32, before: usize) {
+        if self.generated.len() <= before {
+            self.truncate(self.layout.mark(jump));
+            return;
+        }
+        let test = self.last_made();
+        if let Some(statement) = usize::try_from(jump)
+            .ok()
+            .and_then(|at| self.generated.get_mut(at))
+        {
+            statement.b = test.map(ir::Name::Jump);
+        }
     }
 }
 

@@ -22,6 +22,7 @@ use crate::lower::{
     ArrayDim, ExternBase, LiteralValue, Qualifier, RawAggregate, RawDecl, RawParamInfo,
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
+use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Facts, Fatal, FileDiagnostic, Holder, Init, MAX_TYPEDEF_DEPTH,
     MISDECLARED_BUILTINS, Origin, Pending, Redeclaration, Resolver, Special, TypeCheck,
@@ -29,6 +30,7 @@ use crate::resolve::{
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{FunctionType, Type};
+use qc_syntax::ast::AstNode;
 
 impl<'a> Resolver<'a> {
     pub(in crate::resolve) fn fact_mut(&mut self, def: DefId) -> Option<&mut Facts> {
@@ -105,6 +107,7 @@ impl<'a> Resolver<'a> {
                     .collect(),
                 variadic: func.variadic,
                 labels: func.labels.clone(),
+                varargs: func.varargs,
             })),
             Type::Unknown | Type::Simple(_) | Type::Named(_) => ty,
         }
@@ -186,7 +189,11 @@ impl<'a> Resolver<'a> {
         init: Init<'_>,
         decl: &DeclFacts<'_>,
     ) -> DefId {
-        if let Some(existing) = self.lookup_global(name) {
+        // FTEF-14.95: a merged definition of the name is found only by a declaration.
+        let found = self
+            .lookup_global(name)
+            .or_else(|| self.claim_merged(name, ty, kind, location, decl));
+        if let Some(existing) = found {
             // QC-11.5: a name declared again names the definition it redeclares, unless
             // FTEQCC replaces that definition below.
             let at = self.index.redeclarations.len();
@@ -236,6 +243,10 @@ impl<'a> Resolver<'a> {
         });
         let constant = decl.constant;
         let statics = decl.statics;
+        // FTEF-21.41: `def->isstatic`.
+        if statics.is_some() {
+            self.index.statics.insert(id);
+        }
         let field_component = decl.origin == Origin::Component
             && self.profile.field_components_typed_apart()
             && kind == DefKind::Field;
@@ -695,7 +706,10 @@ impl<'a> Resolver<'a> {
                 location,
                 Init::Uninitialized,
             );
-            self.type_defs.insert(def);
+            // FTEF-21.41: `QCC_PR_NewType` makes the type once, where its name is first read.
+            if self.type_defs.insert(def) {
+                self.index.type_names.push(def);
+            }
             if let Some(class) = &decl.class {
                 return Special::Declared(self.declare_class(file, def, class));
             }
@@ -703,6 +717,13 @@ impl<'a> Resolver<'a> {
         }
         if decl.type_only {
             self.check_type_names(&decl.ty, &[], decl.span.start, location);
+            // FTEF-6.40: `.union { ... };` and `.struct { ... };` declare their members' fields.
+            if self.profile.type_declarations()
+                && let Type::Field(inner) = &decl.ty
+            {
+                let at = (ExpansionScope::Global, location);
+                self.expand_union_to_fields((file, decl.span), inner, at);
+            }
             return Special::Declared(Vec::new());
         }
         if self.profile.type_declarations()
@@ -774,7 +795,7 @@ impl<'a> Resolver<'a> {
         if self.profile.qualifiers() {
             self.warn_autocvar(decl, location);
         }
-        // FTEF-6.10: a field whose type is a struct with no body so far reads the struct's size
+        // FTEF-6.37: a field whose type is a struct with no body so far reads the struct's size
         // that is not there ("type NAME not fully defined yet").
         if self.profile.type_declarations()
             && let Type::Field(inner) = &decl.ty
@@ -806,6 +827,15 @@ impl<'a> Resolver<'a> {
             return Vec::new();
         }
         let mut aborted = false;
+        // FTEF-14.95: `QCC_PR_GetDef` claims a merged definition of the name before the
+        // initialiser is checked, so a body for a merged function is a redeclaration of one.
+        if self.lookup_global(&decl.name).is_none() {
+            let facts = DeclFacts {
+                constant: Self::constant_at_file_level(decl),
+                ..DeclFacts::default()
+            };
+            self.claim_merged(&decl.name, &decl.ty, kind, location, &facts);
+        }
         let existing = match self.find_existing(decl, location) {
             Ok(existing) => existing,
             Err(found) => return pending(found),
@@ -905,6 +935,16 @@ impl<'a> Resolver<'a> {
             deprecated: decl.deprecated(),
         };
         let def = self.declare_global_with(&decl.name, &decl.ty, kind, location, init, &facts);
+        // FTEF-21.41: the comment after the declaration's `;` is the last definition's.
+        if let Some(semicolon) = decl.semicolon {
+            let at = self.at(file, semicolon);
+            self.index.comment_marks.push((def, at));
+        }
+        // FTEF-21.41: `def->s_line` is set where the definition is first made.
+        if let Some(made) = decl.made_at {
+            let at = self.at(file, made);
+            self.index.made_places.entry(def).or_insert(at);
+        }
         // FTEF-22.5: `if (externfnc && !pr_scope) { ... def->isextern = true; }`.
         // `QCC_PR_FinishCompilation` checks the constant ones, every function but a `var` one.
         let constant = !decl.has(&Qualifier::Var) && !decl.pointer_var;
@@ -918,11 +958,20 @@ impl<'a> Resolver<'a> {
             // FTEQCC's `noref` marks a definition referenced too (`def->referenced = true;`).
             f.referenced |= decl.is_noref();
         }
+        if decl.has(&Qualifier::Used) {
+            self.index.kept.insert(def);
+        }
         if aborted {
             return pending(def);
         }
-        if decl.body().is_some() {
+        if let Some(body) = decl.body() {
             self.bodies.insert(def);
+            // FTEF-21.41: `func->line = pr_source_line;` where the body starts.
+            if let Some(syntax) = &body.syntax {
+                let start = AstNode::syntax(syntax).span().start;
+                let at = self.at(file, qc_diag::Span::new(start, start));
+                self.index.body_starts.insert(def, at);
+            }
         }
         if (replaces && initialized) || marks_only {
             self.mark_initialized(def);

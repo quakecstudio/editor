@@ -446,6 +446,17 @@ fn state_headers_and_typedef_enum_values() {
         [Code::W0230, Code::W0230, Code::E0238]
     );
     assert_eq!(codes("void() g = [++ \"a\" .. \"b\"] {};\n"), [Code::E0227]);
+    // A frame that is no literal is converted by the check stage, under `lax` with the warning.
+    assert_eq!(
+        codes(&format!("{lax}string s; void() g = [++ s .. 2] {{}};\n")),
+        [Code::W0230, Code::E0238]
+    );
+    assert_eq!(
+        codes("void() g = [++ nope .. 2] {};\n"),
+        [Code::E0301, Code::E0238]
+    );
+    // A missing last frame is the parser's error alone, as the pinned FTEQCC gives it.
+    assert_eq!(codes("void() g = [++ 1 .. ] {};\n"), [Code::E0201]);
     assert_eq!(
         codes("#pragma flag enable typeexplicit\nvoid() g = [1i, 5] {};\n"),
         [Code::E0236]

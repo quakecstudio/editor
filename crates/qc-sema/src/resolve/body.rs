@@ -18,19 +18,31 @@ use qc_syntax::ast::{self, AstNode as _};
 
 use crate::InitialValue;
 use crate::cast::{Kind, Source, Supply};
-use crate::check::{array_length, check_body};
+use crate::check::{SizeReader, array_length, check_body};
 use crate::lower::{
     ArrayDim, Qualifier, RawAlias, RawBody, RawDecl, RawLocal, RawUse, RawValue, StatePart,
     UseKind, ValueKind,
 };
 use crate::resolve::aggregate::{AggregateSite, Initialised};
 use crate::resolve::check_env::{BodyEnv, FunctionName};
+use crate::resolve::types::ExpansionScope;
 use crate::resolve::{
     COMPONENTS, DeclFacts, Enclosing, Found, Holder, Origin, Pending, Redeclaration, Resolver,
     Scope, ScopedFacts,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
+
+/// How an array's size is read: by which of FTEQCC's readers, under the compiler flags in force
+/// at it, with the types its casts and `sizeof`s write by where each starts.
+pub(in crate::resolve) struct SizeRead<'a> {
+    /// The reader.
+    pub reader: SizeReader,
+    /// The flags at the size.
+    pub flags: CompilerFlags,
+    /// The written types.
+    pub written: &'a [(usize, Type)],
+}
 
 impl<'a> Resolver<'a> {
     /// Declares, or checks, the next-think name of a state header (QC-13.6).
@@ -94,6 +106,19 @@ impl<'a> Resolver<'a> {
                 );
                 return;
             }
+        }
+        // FTEF-19.90: FTEQCC reads the name as an expression, so a global of any other type is
+        // that global, which the check stage compares with `void()`.
+        if self.profile.fteqcc_diagnostics()
+            && let Some(def) = found
+            && self
+                .index
+                .def(def)
+                .is_some_and(|d| !self.resolved(&d.ty).is_function())
+        {
+            self.index.refs.push(Reference { location, def });
+            self.use_defs.insert(span.start, def);
+            return;
         }
         let name = found
             .and_then(|d| self.index.def(d))
@@ -256,9 +281,16 @@ impl<'a> Resolver<'a> {
             let location = self.at(file, *span);
             self.check_type_names(ty, &body.typedefs, span.start, location);
         }
+        // FTEF-6.40: `.union { ... };` and `.struct { ... };` declare their members' fields as
+        // the function's locals, in their place among the other locals.
+        let expands = self.profile.type_declarations();
+        let mut expansions = body.type_only.iter().filter(|_| expands).peekable();
         let mut bare_reported: Option<usize> = None;
         let mut nested = Vec::new();
         for local in &body.locals {
+            while let Some((ty, span)) = expansions.next_if(|(_, at)| at.start < local.span.start) {
+                self.expand_local_union((file, scope), ty, *span);
+            }
             self.settle(local.span.start);
             let location = self.at(file, local.span);
             if local.bad_field_or_function {
@@ -328,6 +360,9 @@ impl<'a> Resolver<'a> {
                     f.scope_end = Some(end);
                 }
             }
+        }
+        for (ty, span) in expansions {
+            self.expand_local_union((file, scope), ty, *span);
         }
         for alias in &body.aliases {
             self.declare_alias(file, scope, alias);
@@ -411,21 +446,27 @@ impl<'a> Resolver<'a> {
             .iter()
             .partition(|u| u.span.start >= within.start && u.span.end <= within.end);
         let size_uses: Vec<RawUse> = size_uses.into_iter().cloned().collect();
-        (self.fold_size(file, &expr, &size_uses, decl.flags), rest)
+        let read = SizeRead {
+            reader: SizeReader::DefArray,
+            flags: decl.flags,
+            written: &decl.size_types,
+        };
+        let size = self.fold_size(file, &expr, &size_uses, &read);
+        (size, rest)
     }
 
-    /// FTEF-19.62: the integer the size expression `expr` folds to, `QCC_PR_IntConstExpr`, its
-    /// names `uses` resolved at global scope under the compiler flags `flags`.
+    /// FTEF-19.62, FTEF-6.36: the integer the size expression `expr` folds to, its names
+    /// `uses` resolved at global scope, read as `read` says.
     pub(in crate::resolve) fn fold_size(
         &mut self,
         file: FileId,
         expr: &ast::Expr,
         uses: &[RawUse],
-        flags: CompilerFlags,
+        read: &SizeRead<'_>,
     ) -> Option<u32> {
         self.resolve_uses(file, None, uses);
         let uses = self.use_defs.clone();
-        let flags = [(0, flags)];
+        let flags = [(0, read.flags)];
         let reported = self.index.diagnostics.len();
         let mut env = BodyEnv {
             resolver: self,
@@ -437,12 +478,12 @@ impl<'a> Resolver<'a> {
             uses: &uses,
             flags: &flags,
             lex: &[],
-            written: &[],
+            written: read.written,
             locals: &[],
             params: &[],
             naming: FunctionName::Named,
         };
-        array_length(&mut env, expr)
+        array_length(&mut env, expr, read.reader)
     }
 
     /// FTEF-34.9: an initialiser of a global that is an expression, read at global scope,
@@ -812,6 +853,14 @@ impl<'a> Resolver<'a> {
                     self.index.refs.push(Reference { location, def });
                 }
                 Found::Nothing => {}
+                Found::Intrinsic => {
+                    let id = self.define_intrinsic(&use_.name, location);
+                    if let Some(f) = self.fact_mut(id) {
+                        f.scope_start = Some(use_.span.start);
+                    }
+                    self.use_defs.insert(use_.span.start, id);
+                    self.index.refs.push(Reference { location, def: id });
+                }
                 Found::Error(code, message) => self.report(code, location, message),
                 // FTEF-14.82: `__FUNC__` is the name of the function it is written in, which
                 // the check stage gives it.
@@ -875,6 +924,31 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+    }
+
+    /// FTEF-17.22: the global `QCC_PR_ParseRefValue` defines for an intrinsic no definition
+    /// names, `QCC_PR_GetSRef(type_function, name, NULL, true, 0, false)`, of `void()`, and for
+    /// `random` of `type_floatfunction`, `float()`; referenced, never initialised.
+    fn define_intrinsic(&mut self, name: &str, location: Location) -> DefId {
+        let ret = if name == "random" {
+            SimpleType::Float
+        } else {
+            SimpleType::Void
+        };
+        let id = self.push_def(Definition {
+            name: name.to_owned(),
+            ty: Type::function(Type::Simple(ret), Vec::new()),
+            kind: DefKind::Global,
+            location,
+            owner: None,
+            initialized: false,
+            member_of: None,
+            generated: true,
+        });
+        if let Some(f) = self.fact_mut(id) {
+            f.referenced = true;
+        }
+        id
     }
 
     /// FTEF-19.69, FTEF-19.71: the `variant` `QCC_PR_GetSRef(type_variant, name, pr_scope,
@@ -945,6 +1019,21 @@ impl<'a> Resolver<'a> {
     /// Declares a local of a function body (QC-11.10, FTEF-19.1), with its initialiser's
     /// checks. Under FTEQCC an `autocvar_` local is a global (FTEF-19.16), and a `static` or
     /// `const` local is a constant whose initialiser FTEQCC compares as a global's.
+    /// FTEF-6.40: the `.union { ... };` or `.struct { ... };` of the field type `ty` at `span`
+    /// of a body of `file`, expanded to locals of `scope`.
+    fn expand_local_union(&mut self, (file, scope): (FileId, Scope), ty: &Type, span: Span) {
+        let Type::Field(inner) = ty else {
+            return;
+        };
+        let location = self.at(file, span);
+        let scope = Scope {
+            at: span.start,
+            ..scope
+        };
+        let at = (ExpansionScope::Local(scope), location);
+        self.expand_union_to_fields((file, span), inner, at);
+    }
+
     pub(in crate::resolve) fn declare_local(
         &mut self,
         file: FileId,

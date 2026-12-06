@@ -19,7 +19,9 @@ use crate::ty::{Passing, SimpleType, Type};
 
 use super::body::{RawBody, RawParam, next_think_of, omitted_type};
 use super::expr::{RawUse, lower_expr};
-use super::types::{EnumItem, IntConst, RawClass, TypeKind, lower_enum};
+use crate::check::SizeReader;
+
+use super::types::{EnumItem, InnerDim, RawClass, TypeKind, lower_enum};
 use super::{Cx, first_word, token_text};
 
 /// A name a file declares, before cross-file resolution.
@@ -55,6 +57,9 @@ pub struct RawDecl {
     /// Whether it is an accessor member's function, which another member of the name defines
     /// again with no check (FTEF-10.12).
     pub accessor_body: bool,
+    /// Whether it is reacc's `function NAME(...)`, which makes a function of a definition of
+    /// any type (FTEF-35.7).
+    pub reacc_function: bool,
     /// Whether its function type was written inline and a parameter list follows its name, a
     /// function returning a function (FTEF-19.67).
     pub returns_function: bool,
@@ -71,10 +76,12 @@ pub struct RawDecl {
     pub array_dims: usize,
     /// The sizes of the dimensions after the first ([`inner_dims`]), which make its type an
     /// array type (FTEF-5.2).
-    pub(crate) inner_dims: Vec<u32>,
+    pub(crate) inner_dims: Vec<InnerDim>,
     /// The first dimension's size when it is an expression the lowering does not read, which
     /// the check stage folds (FTEF-19.62).
     pub size_expr: Option<ast::Expr>,
+    /// The types the size expression's casts and `sizeof`s write, by where each starts.
+    pub size_types: Vec<(usize, Type)>,
     /// For an aggregate initialiser, the first token inside its braces and its span: a
     /// two-dimensional array needs a `{` there (FTEF-19.8).
     pub aggregate_first: Option<(String, Span)>,
@@ -106,6 +113,11 @@ pub struct RawDecl {
     /// For an `extern` declaration at file level, the base type `QCC_PR_ParseDefs` tests it
     /// against, which resolution reads with the typedefs it knows (FTEF-21.10).
     pub(crate) extern_base: Option<ExternBase>,
+    /// For the last declarator of a declaration, the `;` that ends it, after which
+    /// `QCC_PR_CheckTokenComment(";", &def->comment)` reads its comment (FTEF-21.41).
+    pub(crate) semicolon: Option<Span>,
+    /// The token `QCC_PR_GetDef` is called at, whose line is `def->s_line` (FTEF-21.41).
+    pub(crate) made_at: Option<Span>,
 }
 
 /// The base type of an `extern` declaration and what `QCC_PR_ParseDefs` reads with it: `if
@@ -332,6 +344,7 @@ impl RawDecl {
             type_only: false,
             untyped: false,
             accessor_body: false,
+            reacc_function: false,
             returns_function: false,
             accessor: None,
             qualifiers: Vec::new(),
@@ -340,6 +353,7 @@ impl RawDecl {
             array_dims: 0,
             inner_dims: Vec::new(),
             size_expr: None,
+            size_types: Vec::new(),
             aggregate_first: None,
             aggregate: None,
             params: Vec::new(),
@@ -351,6 +365,8 @@ impl RawDecl {
             skipped_init: false,
             pointer_var: false,
             extern_base: None,
+            semicolon: None,
+            made_at: None,
         }
     }
 
@@ -521,7 +537,7 @@ pub(super) fn raw_value(expr: &ast::Expr, cx: Cx<'_>) -> RawValue {
         })
         .unwrap_or_default();
     let string_len = match expr {
-        ast::Expr::Literal(literal) => string_len(literal),
+        ast::Expr::Literal(literal) => string_len(literal, cx),
         _ => None,
     };
     let syntax = matches!(
@@ -544,6 +560,32 @@ pub(super) fn raw_value(expr: &ast::Expr, cx: Cx<'_>) -> RawValue {
     }
 }
 
+/// FTEF-21.41: the token `QCC_PR_ParseDefs` has read when it calls `QCC_PR_GetDef` for the
+/// name `declarator` declares, whose line `def->s_line` takes: the token after the name and the
+/// brackets and parameters read with it, or after the `=` `QCC_PR_CheckToken ("=")` takes.
+/// `None` when the declaration ends first.
+fn made_at(decl: &ast::Declaration, declarator: &ast::Declarator) -> Option<Span> {
+    let name = declarator.name()?.span();
+    let mut tokens = decl
+        .syntax()
+        .tokens()
+        .filter(|t| !t.kind().is_trivia())
+        .skip_while(|t| t.span().start < name.end);
+    let mut depth: u32 = 0;
+    loop {
+        let token = tokens.next()?;
+        match token.kind() {
+            SyntaxKind::LBracket | SyntaxKind::LParen => depth = depth.saturating_add(1),
+            SyntaxKind::RBracket | SyntaxKind::RParen if depth > 0 => {
+                depth = depth.saturating_sub(1);
+            }
+            SyntaxKind::Eq if depth == 0 => return tokens.next().map(|t| t.span()),
+            _ if depth == 0 => return Some(token.span()),
+            _ => {}
+        }
+    }
+}
+
 /// Whether `call` calls FTEQCC's `_` translation intrinsic (FTEF-19.31).
 fn is_translate(call: &ast::CallExpr) -> bool {
     matches!(
@@ -558,12 +600,13 @@ fn is_translate(call: &ast::CallExpr) -> bool {
 /// terminator.
 /// The bytes of the string literal `literal` as FTEQCC's lexer reads them,
 /// `pr_immediate_strlen` (FTEF-19.8); `None` when it is no string.
-fn string_len(literal: &ast::Literal) -> Option<u32> {
+fn string_len(literal: &ast::Literal, cx: Cx<'_>) -> Option<u32> {
     if literal.kind() != Some(ast::LiteralKind::String) {
         return None;
     }
     // FTEF-16.8: adjacent parts are one string.
-    let bytes = joined_string(literal.syntax(), NO_FUNCTION)?;
+    let flags = cx.lex_flags_at(literal.syntax().span().start);
+    let bytes = joined_string(literal.syntax(), NO_FUNCTION, flags)?;
     u32::try_from(bytes.len()).ok()
 }
 
@@ -724,6 +767,7 @@ pub(super) fn size_expr(declarator: &ast::Declarator) -> Option<ast::Expr> {
 pub(super) fn array_dim(
     declarator: &ast::Declarator,
     init: Option<&ast::Initializer>,
+    cx: Cx<'_>,
 ) -> Option<ArrayDim> {
     let suffix = declarator.array_suffixes().next()?;
     let mut exprs = suffix.children().filter_map(ast::Expr::cast);
@@ -743,7 +787,7 @@ pub(super) fn array_dim(
             Some(ast::Initializer::Value(ast::Expr::Literal(literal)))
                 if literal.kind() == Some(ast::LiteralKind::String) =>
             {
-                string_len(literal)
+                string_len(literal, cx)
                     .and_then(|n| n.checked_add(1))
                     .map_or(ArrayDim::Unknown, ArrayDim::Sized)
             }
@@ -762,16 +806,15 @@ pub(super) fn array_dim(
 }
 
 /// The sizes of a declarator's array dimensions after its first, when it has two or more and
-/// each is an integer `QCC_PR_IntConstExpr` reads, as a struct member's are (FTEF-6.17):
+/// each is an integer `QCC_PR_IntConstExpr` reads, as a struct member's are (FTEF-6.36):
 /// `QCC_PR_ParseArrayType` makes the element type an array type of each, the last innermost
 /// (`QCC_GenArrayType`, FTEF-5.2). Empty otherwise.
-pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<u32> {
-    let sizes: Option<Vec<u32>> = declarator
+pub(super) fn inner_dims(declarator: &ast::Declarator, cx: Cx<'_>) -> Vec<InnerDim> {
+    declarator
         .array_suffixes()
         .skip(1)
-        .map(|suffix| IntConst::of(&suffix.children().find_map(ast::Expr::cast)?, cx).size())
-        .collect();
-    sizes.unwrap_or_default()
+        .map(|suffix| InnerDim::of(&suffix, SizeReader::DefArray, cx))
+        .collect()
 }
 
 /// The qualifiers of the `Qualifier` children of `node` (FTEF-15.1), and of its attribute lists
@@ -1104,6 +1147,11 @@ pub(super) fn decl_base(decl: &SyntaxNode, base: Type, cx: Cx<'_>, out: &mut Vec
 
 pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut Vec<RawDecl>) {
     let fte = cx.dialect.has_fteqcc_extensions();
+    // FTEF-35.7: `TYPE function NAME(...)` defines the one name.
+    if let Some(raw) = super::reacc::reacc_function_decl(decl, cx) {
+        out.push(raw);
+        return;
+    }
     // FTEF-8.2: an enum written as a type declares its names first.
     for en in decl.syntax().descendants().filter_map(ast::EnumDecl::cast) {
         lower_enum(&en, cx, out);
@@ -1127,6 +1175,7 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
     for (raw, declarator) in out.iter_mut().skip(first).zip(named) {
         raw.untyped = untyped;
         raw.returns_function = inline_function && declarator.params().is_some();
+        raw.made_at = made_at(decl, &declarator);
     }
     // FTEF-19.20: `QCC_PR_ParseType` reads the type before any name, so a declaration whose
     // declarator lost its name still has its type's names checked.
@@ -1156,6 +1205,17 @@ pub(super) fn lower_declaration(decl: &ast::Declaration, cx: Cx<'_>, out: &mut V
             raw.flags = flags;
             raw.extern_base.clone_from(&extern_base);
         }
+    }
+    // FTEF-21.41: `def` is the last name the declaration defines when its `;` is read.
+    if fte
+        && out.len() > first
+        && let Some(last) = out.last_mut()
+    {
+        last.semicolon = decl
+            .syntax()
+            .child_tokens()
+            .find(|t| t.kind() == SyntaxKind::Semicolon)
+            .map(|t| t.span());
     }
 }
 
@@ -1242,10 +1302,13 @@ impl Type {
                 | ast::Initializer::Aggregate(_) => RawInit::Value(literal),
             });
             raw.scope = declarator.scope().map(|t| t.text_lossless());
-            raw.array = array_dim(&declarator, init.as_ref());
+            raw.array = array_dim(&declarator, init.as_ref(), cx);
             raw.array_dims = declarator.array_suffixes().count();
             raw.inner_dims = inner_dims(&declarator, cx);
             raw.size_expr = size_expr(&declarator);
+            raw.size_types = raw.size_expr.as_ref().map_or_else(Vec::new, |expr| {
+                super::body::written_types(expr.syntax(), cx)
+            });
             raw.aggregate = raw_aggregate(&declarator, init.as_ref(), cx);
             if let Some(ast::Initializer::Aggregate(agg)) = &init {
                 raw.aggregate_first =

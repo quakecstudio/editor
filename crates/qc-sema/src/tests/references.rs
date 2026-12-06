@@ -302,7 +302,7 @@ fn an_indexed_store_of_another_type() {
 }
 
 // spec FTEF-31.8: a constant index is `QCC_Eval_Int` of it; a vector or a string has no value
-// spec QCD-4.61: E0360 "Unable to evaluate to numeric constant" for such an index
+// spec QCD-4.82: E0360 "Unable to evaluate to numeric constant" for such an index
 #[test]
 fn a_constant_index_is_evaluated_as_an_integer() {
     let messages = |statement: &str| -> Vec<String> {
@@ -339,6 +339,132 @@ fn a_constant_index_is_evaluated_as_an_integer() {
     assert_eq!(
         messages("x = p[\"s\"];"),
         ["Implicit type mismatch. Needed integer, got string."]
+    );
+}
+
+// spec FTEF-6.38, FTEF-6.42: a member of the name in two anonymous members is more than one,
+// one of one type in each too, and a name no member of the struct or its anonymous members has
+// is no member
+#[test]
+fn an_anonymous_members_names_are_searched() {
+    let fte = |source: &str| -> Vec<String> {
+        diags(&format!("#pragma target fte\n{source}\n"))
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect()
+    };
+    let shape = "struct S { float k; union { float a; float b; }; struct { float a; }; }; S s;";
+    assert_eq!(
+        fte(&format!("{shape} void() g = {{ s.a = 1; }};")),
+        ["multiple members found matching S.a"]
+    );
+    assert!(fte(&format!("{shape} void() g = {{ s.b = 1; }};")).is_empty());
+    assert_eq!(
+        fte(&format!("{shape} void() g = {{ s.q = 1; }};")),
+        ["q is not a member of S"]
+    );
+    assert_eq!(
+        fte(
+            "struct S { float k; union { float a; vector v; }; }; S s; float r; \
+             void() g = { r = s.v_y; };"
+        ),
+        ["v_y is not a member of S"]
+    );
+}
+
+// spec FTEF-6.40: only a union or struct of fields declares its members in a body; one of values
+// declares none
+#[test]
+fn a_bodys_struct_of_values_declares_no_member() {
+    for body in [
+        "union { float q; }; q = 1;",
+        "struct T { float q; }; q = 1;",
+        "struct { float q; }; q = 1;",
+    ] {
+        let found = diags(&format!(
+            "#pragma target fte\nvoid() main = {{ {body} }};\n"
+        ));
+        // Read from the pinned FTEQCC: "Unknown value "q"." for each.
+        assert!(
+            found
+                .iter()
+                .any(|(code, message)| *code == Code::E0301 && message == "Unknown value \"q\"."),
+            "{body}: {found:?}"
+        );
+    }
+    // A local after the union is declared after its fields: "Type mismatch on redeclaration".
+    let found = diags(
+        "#pragma target fte\nentity self;\nvoid() g = { .union { float la; float lb; }; \
+         float la; self.lb = 1; };\n",
+    );
+    assert_eq!(
+        found,
+        [(
+            Code::E0205,
+            "Type mismatch on redeclaration of la. float, should be .float".to_owned()
+        )]
+    );
+}
+
+// spec FTEF-6.40: a union's expansion warns of a member whose name a local or a global has,
+// and of a member with no name that is no struct, as warnings with no name; its fields are found
+#[test]
+fn a_union_expansions_conflicts_are_warned() {
+    let fte = |source: &str| diags(&format!("#pragma target fte\nentity self;\n{source}\n"));
+    let conflict = |name: &str| {
+        (
+            Code::W0117,
+            format!(
+                "conflicting offsets for nameless union/struct expansion of {name}. Ignoring new def."
+            ),
+        )
+    };
+    assert_eq!(
+        fte(".float health; .union { float health; float fa; }; void() g = { self.fa = 1; };"),
+        [conflict("health")]
+    );
+    assert_eq!(
+        fte("float la; void() g = { .union { float la; vector lb; }; self.lb_y = 1; };"),
+        [conflict("la")]
+    );
+    assert_eq!(
+        fte("void() g = { float la; .union { float la; float lb; }; self.lb = 1; };"),
+        [conflict("la")]
+    );
+    let nameless = fte(".union { float; float b; }; void() g = { self.b = 1; };");
+    assert!(
+        nameless.contains(&(
+            Code::W0117,
+            "nameless field union/struct generating nameless def.".to_owned()
+        )),
+        "{nameless:?}"
+    );
+    assert!(
+        fte(
+            ".union { float a; union { float b; string c; }; int d:3; }; .struct { float e[2]; }; \
+             void() g = { self.c = \"x\"; self.e[1] = 2; };"
+        )
+        .is_empty()
+    );
+}
+
+// spec FTEF-6.37, FTEF-6.42: a struct a body writes prints as its tag, in a member's message
+// and a cast's
+#[test]
+fn a_blocks_struct_prints_as_its_tag() {
+    let fte = |source: &str| -> Vec<String> {
+        diags(&format!("#pragma target fte\n{source}\n"))
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect()
+    };
+    assert_eq!(
+        fte("float r; void() g = { if (r) { struct S { float a; vector v; }; S s; r = s.v_y; } };"),
+        ["v_y is not a member of S"]
+    );
+    assert_eq!(
+        fte("float r; void() g = { struct S { float a; }; S s; r = s; };"),
+        ["Cannot cast from struct S to float"]
     );
 }
 
@@ -3697,6 +3823,11 @@ const REFERENCES: &[(&str, &str, &[&str])] = &[
     (
         "fte",
         "ps4->a = ps4->a;",
+        &["left operand must be an l-value (did you mean ps4[0]?)"],
+    ),
+    (
+        "fte",
+        "(*ps4).a++;",
         &["left operand must be an l-value (did you mean ps4[0]?)"],
     ),
     ("fte", "pw = &ps4->a;", &[]),
@@ -10650,7 +10781,7 @@ fn check_references(cases: &[(&str, &str, &[&str])]) {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_1() {
     check_references(&REFERENCES[0..300]);
@@ -10663,7 +10794,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_1() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_2() {
     check_references(&REFERENCES[300..600]);
@@ -10676,7 +10807,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_2() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_3() {
     check_references(&REFERENCES[600..900]);
@@ -10689,7 +10820,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_3() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_4() {
     check_references(&REFERENCES[900..1200]);
@@ -10702,7 +10833,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_4() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_5() {
     check_references(&REFERENCES[1200..1500]);
@@ -10715,7 +10846,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_5() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_6() {
     check_references(&REFERENCES[1500..1800]);
@@ -10728,7 +10859,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_6() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_7() {
     check_references(&REFERENCES[1800..2100]);
@@ -10741,7 +10872,7 @@ fn every_reference_is_read_as_fteqcc_reads_it_7() {
 // spec FTEF-31.11: the address of a string's character is the fatal error E0361
 // spec QCD-4.62: E0361 for the address of a string's character
 // spec FTEF-29.10: an array's head steps as a pointer and is no l-value
-// spec FTEF-6.24: a struct's member array is indexed at the member's word
+// spec FTEF-6.43: a struct's member array is indexed at the member's word
 #[test]
 fn every_reference_is_read_as_fteqcc_reads_it_8() {
     check_references(&REFERENCES[2100..2118]);

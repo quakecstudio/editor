@@ -10,6 +10,7 @@
 //! is; what is left over is the reader's caller's to read.
 
 use qc_diag::Code;
+use qc_preproc::FrameRate;
 use qc_progs::{Op, OpcodeTarget};
 
 use crate::lower::{
@@ -59,6 +60,20 @@ impl Resolver<'_> {
             .and_then(|i| marks.get(i))
             .or_else(|| marks.first())
             .map_or_default(|&(_, target)| target)
+    }
+
+    /// `qcc_framerate` at offset `at` of the unit (FTEF-14.88): the last `#pragma framerate`'s
+    /// at or before it, else the first, the command line's.
+    pub(in crate::resolve) fn frame_rate_at(&self, at: usize) -> FrameRate {
+        let marks = self
+            .source(self.unit)
+            .map_or(&[][..], |source| source.frame_rates);
+        let index = marks.partition_point(|&(from, _)| from <= at);
+        index
+            .checked_sub(1)
+            .and_then(|i| marks.get(i))
+            .or_else(|| marks.first())
+            .map_or_default(|&(_, rate)| rate)
     }
 
     /// FTEF-19.47: the aggregate `aggregate` initialising `def`, of type `ty`, at `site`.

@@ -12,7 +12,7 @@ use qc_types::Slot;
 use qs_bytes::crc::crc_block;
 
 use super::{compile_files, compile_source, global, progs, string};
-use crate::write::{needs_fte32, wrap_short_operands};
+use crate::write::{Fte32Reason, wrap_short_operands};
 use crate::{CompileError, Precache, compile_module};
 
 // spec QC-25.1: statement 0, function 0, global and field definition 0 and string 0 are
@@ -363,18 +363,24 @@ fn a_big_program_takes_the_32_bit_layout() {
     let goto = u32::from(Opcode::Goto.number());
     let if_op = u32::from(Opcode::If.number());
     let jump = |op, a, b| with_statement(Statement { op, a, b, c: 0 });
-    assert!(!needs_fte32(&jump(goto, 0x7fff, 0)));
-    assert!(!needs_fte32(&jump(goto, -0x7fff, 0)));
-    assert!(needs_fte32(&jump(goto, 0x8000, 0)));
-    assert!(needs_fte32(&jump(goto, -0x8000, 0)));
-    assert!(!needs_fte32(&jump(if_op, 0x8000, 0x8000)));
+    assert_eq!(Fte32Reason::of(&jump(goto, 0x7fff, 0)), None);
+    assert_eq!(Fte32Reason::of(&jump(goto, -0x7fff, 0)), None);
+    assert_eq!(
+        Fte32Reason::of(&jump(goto, 0x8000, 0)),
+        Some(Fte32Reason::BigJump(1))
+    );
+    assert_eq!(
+        Fte32Reason::of(&jump(goto, -0x8000, 0)),
+        Some(Fte32Reason::BigJump(1))
+    );
+    assert_eq!(Fte32Reason::of(&jump(if_op, 0x8000, 0x8000)), None);
     let mut globals = ProgsFile {
         globals: vec![Slot::from_bits(0); 65530],
         ..ProgsFile::default()
     };
-    assert!(!needs_fte32(&globals));
+    assert_eq!(Fte32Reason::of(&globals), None);
     globals.globals.push(Slot::from_bits(0));
-    assert!(needs_fte32(&globals));
+    assert_eq!(Fte32Reason::of(&globals), Some(Fte32Reason::Globals));
 }
 
 // spec FTE-24.2: a version 6 operand from 32768 to 65535 is written as its low 16 bits

@@ -80,6 +80,7 @@ fn each_command_line_is_read() {
     let open = |path: &str, dialect| Open {
         path: PathBuf::from(path),
         dialect,
+        options: Vec::new(),
     };
     assert_eq!(
         parse(&args(&["build"])).unwrap(),
@@ -113,6 +114,26 @@ fn each_command_line_is_read() {
         }
     );
     assert_eq!(parse(&args(&["commands"])).unwrap(), Request::Commands);
+    // spec PRJ-2.18: the arguments after `--` are the compiler's options, `-` and all
+    assert_eq!(
+        parse(&args(&[
+            "build",
+            "mod",
+            "--",
+            "-DX=1",
+            "-Fsubscope",
+            "--help"
+        ]))
+        .unwrap(),
+        Request::Build(Open {
+            options: vec![
+                "-DX=1".to_owned(),
+                "-Fsubscope".to_owned(),
+                "--help".to_owned()
+            ],
+            ..open("mod", None)
+        })
+    );
     assert_eq!(
         parse(&args(&["test", "p", "--filter", "fire", "--game", "/q"])).unwrap(),
         Request::Test {
@@ -243,6 +264,23 @@ fn build_writes_the_program_and_says_where() {
         out.contains(&format!("built progs to {}", output.display())),
         "{out}"
     );
+}
+
+// spec PRJ-2.18: `build` prints what the compiler printed for its options: id's usage for
+// `-help`, with nothing written and success
+#[test]
+fn build_prints_what_the_options_print() {
+    let dir = project("options", &ProjectSpec::default());
+    let (exit, out, err) = cli(&["build", text(&dir), "--", "-help"]);
+    assert_eq!(exit, Exit::Success, "{out}{err}");
+    assert!(
+        out.starts_with("qcc looks for progs.src in the current directory.\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("nothing was written for progs\n"), "{out}");
+    let (exit, out, err) = cli(&["build", text(&dir), "--", "-asm", "worldspawn"]);
+    assert_eq!(exit, Exit::Success, "{out}{err}");
+    assert!(out.starts_with("Statements for worldspawn:\n"), "{out}");
 }
 
 #[test]
@@ -768,4 +806,19 @@ fn an_include_of_a_device_is_one_error_with_its_reason() {
         );
     }
     assert!(!dir.join("build").exists());
+}
+
+// spec FTEF-21.44: under `msvcstyle` a problem's place is `path(line) : `, as MSVC's IDE reads it
+#[test]
+fn msvcstyle_problems_are_printed_in_msvcs_form() {
+    let dir = project(
+        "msvcstyle",
+        &ProjectSpec {
+            world: "#pragma flag enable msvcstyle\nvoid() worldspawn = {\n  missing = 1;\n};\n",
+        },
+    );
+    let (exit, out, _) = cli(&["build", text(&dir), "--dialect", "fteqcc"]);
+    assert_eq!(exit, Exit::Problems);
+    let place = format!("{}(3) : error ", dir.join("world.qc").display());
+    assert!(out.contains(&place), "{out}");
 }

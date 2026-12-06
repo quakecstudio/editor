@@ -98,7 +98,7 @@ fn a_continue_with_no_loop_is_refused() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.44: a struct given a body again is compared with the first
+// spec FTEF-6.37, QCD-3.44: a struct given a body again is compared with the first
 #[test]
 fn a_struct_redefined_differently_is_refused() {
     check(
@@ -121,7 +121,7 @@ fn a_struct_redefined_differently_is_refused() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.45, QCD-3.46, QCD-3.47: a struct's parent is a struct defined before,
+// spec FTEF-6.37, QCD-3.45, QCD-3.46, QCD-3.47: a struct's parent is a struct defined before,
 // and the same one each time
 #[test]
 fn a_structs_parent_is_checked() {
@@ -170,7 +170,7 @@ fn a_bitfield_is_an_integers() {
     );
 }
 
-// spec FTEF-6.10, QCD-3.52: a member of the struct's own type, or of one with no body so far,
+// spec FTEF-6.37, QCD-3.52: a member of the struct's own type, or of one with no body so far,
 // is "not fully defined yet", a pointer to it is not
 #[test]
 fn a_member_of_an_incomplete_struct_is_refused() {
@@ -189,7 +189,7 @@ fn a_member_of_an_incomplete_struct_is_refused() {
     );
 }
 
-// spec FTEF-6.11, QCD-4.16: a name found twice among a struct's members is "multiple members",
+// spec FTEF-6.42, QCD-4.16: a name found twice among a struct's members is "multiple members",
 // in any case under `-Fcaseinsens`
 #[test]
 fn a_member_found_twice_is_refused() {
@@ -198,8 +198,10 @@ fn a_member_found_twice_is_refused() {
     assert_eq!(errors(union, &[]), []);
     let twice = "struct S { float a; vector a; }; S x; void() g = { x.a = 1; };";
     assert_eq!(errors(twice, &[]), [Code::E0252]);
-    let once = "struct S { float a; float a; }; S x; void() g = { x.a = 1; };";
-    assert_eq!(errors(once, &[]), []);
+    let same = "struct S { float a; float a; }; S x; void() g = { x.a = 1; };";
+    assert_eq!(errors(same, &[]), [Code::E0252]);
+    let redeclared = "struct S { float a; }; struct S { float a; }; S x; void() g = { x.a = 1; };";
+    assert_eq!(errors(redeclared, &[]), []);
 }
 
 // spec FTEF-19.36, QCD-3.49: an enumerator of a named enum given again with another value is
@@ -531,7 +533,7 @@ fn a_class_name_is_found_in_any_case() {
     assert_eq!(errors(parent, &[]), [Code::E0240]);
 }
 
-// spec FTEF-6.8, FTEF-6.10: under `-Fcaseinsens` a struct's tag in another case is the struct,
+// spec FTEF-6.8, FTEF-6.37: under `-Fcaseinsens` a struct's tag in another case is the struct,
 // whose body given again in that case is "redeclared differently" (the names differ); without
 // it the tag is a new struct, and the name alone no type
 #[test]
@@ -733,7 +735,7 @@ fn an_accessor_written_as_a_type_is_declared_there() {
     );
 }
 
-// spec FTEF-6.11, QCD-4.19: a member no struct of the chain has is "not a member", and an
+// spec FTEF-6.42, QCD-4.19: a member no struct of the chain has is "not a member", and an
 // array takes `.length` alone
 #[test]
 fn a_missing_member_and_an_arrays_member_are_refused() {
@@ -797,7 +799,7 @@ fn a_virtual_struct_member_needs_a_body() {
     }
 }
 
-// spec FTEF-6.10, QCD-3.52: a field of a struct with no body so far is "not fully defined"
+// spec FTEF-6.37, QCD-3.52: a field of a struct with no body so far is "not fully defined"
 #[test]
 fn a_field_of_an_incomplete_struct_is_refused() {
     assert_eq!(errors(".struct S fl;", &[]), [Code::E0255]);
@@ -840,7 +842,7 @@ fn a_struct_keyword_before_a_types_name_names_that_type() {
     assert_eq!(errors("class O { struct float x; };", &[]), []);
 }
 
-// spec FTEF-6.10, QCD-3.43: a parent named through a typedef is the struct, and a body whose
+// spec FTEF-6.37, QCD-3.43: a parent named through a typedef is the struct, and a body whose
 // members the parent has already has none of its own
 #[test]
 fn a_parent_through_a_typedef_and_a_parents_members() {
@@ -911,7 +913,7 @@ fn an_accessor_with_its_base_in_a_class_is_refused() {
     assert_eq!(errors("accessor A : float; class O { A x; };", &[]), []);
 }
 
-// spec FTEF-6.11: a struct's name is no scope of its members or nested enum values
+// spec FTEF-6.42: a struct's name is no scope of its members or nested enum values
 #[test]
 fn a_struct_name_is_no_scope() {
     assert_eq!(
@@ -924,7 +926,7 @@ fn a_struct_name_is_no_scope() {
     );
 }
 
-// spec FTEF-6.10: a struct's own name is no parent of it, and a struct a body writes is a type
+// spec FTEF-6.37: a struct's own name is no parent of it, and a struct a body writes is a type
 // from there on
 #[test]
 fn a_struct_is_no_parent_of_itself() {
@@ -969,7 +971,7 @@ fn a_var_of_a_typedef_function_type_needs_no_body() {
     assert_eq!(errors("typedef void() fn; var fn x;", &[]), []);
 }
 
-// spec FTEF-6.10: a struct a body writes lasts to the body's end; a struct of its name after it
+// spec FTEF-6.37: a struct a body writes lasts to the body's end; a struct of its name after it
 // is another
 #[test]
 fn a_bodys_struct_ends_with_the_body() {
@@ -977,6 +979,36 @@ fn a_bodys_struct_ends_with_the_body() {
         errors(
             "void() g = { struct S { float a; } s; }; struct S { float b; }; S x; float y; \
              void() h = { y = x.b; };",
+            &[]
+        ),
+        []
+    );
+    // The struct is gone at the first byte after the body's `}` (the pinned FTEQCC's errors).
+    assert_eq!(
+        errors(
+            "void k() { struct S { float a; } x; x.a = 1; }S z;\nvoid() g = { z.a = 1; };",
+            &[]
+        ),
+        [Code::E0203, Code::E0301, Code::E0204]
+    );
+}
+
+// spec FTEF-6.37: a struct an inner block writes ends with that block, in the same body, and
+// another block may write a struct of its name with other members
+#[test]
+fn a_blocks_struct_ends_with_the_block() {
+    assert_eq!(
+        errors(
+            "float r; void() g = { if (1) { struct S { float a; }; S s; s.a = 1; r = s.a; } \
+             S t; };",
+            &[]
+        ),
+        [Code::E0301, Code::E0204]
+    );
+    assert_eq!(
+        errors(
+            "float r; void() g = { if (1) { struct S { float a; }; S s; r = s.a; } \
+             if (r) { struct S { string q; float b; }; S u; r = u.b; } };",
             &[]
         ),
         []
@@ -1200,7 +1232,7 @@ fn nil_initialises_a_global_as_zero() {
     assert_eq!(errors("void() g = { static float x = nil; };", &[]), []);
 }
 
-// spec FTEF-6.11: an anonymous member's members are searched, in any case under `-Fcaseinsens`
+// spec FTEF-6.42: an anonymous member's members are searched, in any case under `-Fcaseinsens`
 #[test]
 fn an_anonymous_members_members_are_matched() {
     let program = "struct S { union { float a; vector v; }; float A; }; S x; \
@@ -1258,7 +1290,7 @@ fn illegal_jumps_name_their_function() {
     );
 }
 
-// spec FTEF-6.10: a struct's redeclaration with another parent is reported at its tag
+// spec FTEF-6.37: a struct's redeclaration with another parent is reported at its tag
 #[test]
 fn a_structs_redeclaration_stands_at_its_tag() {
     let source = "struct P { float a; }; struct Q { float b; }; struct S : P { float c; }; \

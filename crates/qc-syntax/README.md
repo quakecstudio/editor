@@ -24,7 +24,10 @@ lines, so a `#` first on its line is a token (QC-9.19), and `parse_preprocessed_
 text lexed with the FTEQCC compiler flags the preprocessor marked (FTEF-12.12), and with the
 seams between strings of different texts, which `QCC_PR_LexString` does not join (FTEF-21.17);
 `parse_module_source` parses a module's source in source form, past a `#!` first line under an
-FTEQCC dialect (PRJ-4.10). FTEQCC's `*^`, `><` and `<=>` parse as binary operators (FTEF-13.24).
+FTEQCC dialect (PRJ-4.10). FTEQCC's `*^`, `><` and `<=>` parse as binary operators (FTEF-13.24). Under `-Facc` the parser
+reads reacc's syntax (`parser/reacc.rs`, FTEF-35): `CodeSys`, the `var`, `function` and
+`objdata` blocks, which hold into the next file through `Before`, the reacc type words, `function
+NAME(...)`, `exit` and a vector's three terms.
 An FTEQCC dialect also parses the FTEQCC constructs the Quake rerelease uses
 (`docs/spec/dialect-fteqcc-rerelease.md`, FTE-2 to FTE-16): `for`, `switch`/`case`/`default`,
 `break`/`continue`, postfix `++`/`--`, the compound assignments, `%`, the ternary `?:` at the
@@ -100,7 +103,7 @@ and `qc-sema` names the type with it.
   ends a directive line.
 - **Spec sections:** the syntax-error codes QCD-6 and the recovery rule QCD-1 of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md), and the parser's
-  keywords FTEF-20.1, FTEF-20.2 and FTEF-20.5 to FTEF-20.13 of
+  keywords FTEF-20.17, FTEF-20.2 and FTEF-20.5 to FTEF-20.13 of
   [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md). These are the sections
   the parser owns in full, so a readiness run attributes only them to it and every active
   statement of each is cited by a test here.

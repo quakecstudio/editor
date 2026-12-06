@@ -551,6 +551,7 @@ fn module_input_from_a_graph() {
         defines: Vec::new(),
         include_dirs: vec![PathBuf::from("lib")],
         fixed: Vec::new(),
+        options: Vec::new(),
         graph,
     };
     let input = ModuleInput::from_module(&module);
@@ -590,6 +591,7 @@ fn a_gmqcc_source_form_root_is_compiled() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: graph.clone(),
     };
     let gmqcc = ModuleInput::from_module(&module(qc_project::Dialect::Gmqcc));
@@ -614,6 +616,7 @@ fn a_gmqcc_module_reads_gmqcc_code() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let gmqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Gmqcc));
@@ -697,6 +700,7 @@ fn a_module_s_defines_hold_from_its_first_file() {
         defines: vec![qc_project::Define::parse("X=1").unwrap()],
         include_dirs: Vec::new(),
         fixed: Vec::new(),
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let input = ModuleInput::from_module(&module);
@@ -1111,9 +1115,8 @@ fn gmqcc_reads_variadic_arguments() {
     assert_eq!(analyse(outside), [Code::E0346]);
 }
 
-// spec GMQ-22.1: under GMQCC an element of an array of fields picked inside `e.( )` is the field
-// its index names, at a constant index or another; FTEQCC's target without `OP_GLOBALADDRESS`
-// refuses the array's address there
+// spec GMQ-22.3: under GMQCC an element of an array of fields picked inside `e.( )` is the field
+// its index names, at a constant index or another, as under FTEQCC
 #[test]
 fn a_gmqcc_field_array_element_is_picked_inside_e_parens() {
     let found = |text: &str, dialect: Dialect| {
@@ -1126,7 +1129,8 @@ fn a_gmqcc_field_array_element_is_picked_inside_e_parens() {
     let text = "entity self;\n.float _scores[4];\nfloat id;\n\
                 void t() { float s = self.(_scores[id]); float u = self.(_scores[2]); }\n";
     assert!(!found(text, Dialect::Gmqcc).contains(&Code::E0331));
-    assert!(found(text, Dialect::Fteqcc).contains(&Code::E0331));
+    // The pinned FTEQCC compiles the same source on the id target.
+    assert!(!found(text, Dialect::Fteqcc).contains(&Code::E0331));
     // Only an element is picked: the array named alone is still its head.
     let bare = "entity self;\n.float _scores[4];\nvoid t() { float s = self.(_scores); }\n";
     assert!(found(bare, Dialect::Gmqcc).contains(&Code::E0331));
@@ -1243,6 +1247,7 @@ fn a_preqcc_module_reads_with_preqcc_rules() {
         defines: Vec::new(),
         include_dirs: Vec::new(),
         fixed: vec!["QUAKE_WORLD".to_owned()],
+        options: Vec::new(),
         graph: FileGraph::default(),
     };
     let preqcc = ModuleInput::from_module(&spec(qc_project::Dialect::Preqcc));

@@ -85,7 +85,7 @@ pub(crate) struct RawAlias {
 pub(crate) enum StatePart {
     /// The frame.
     Frame,
-    /// The first or last frame of a cycle `[++ first .. last]` (FTEF-18.28), which must be a
+    /// The first or last frame of a cycle `[++ first .. last]` (FTEF-18.43), which must be a
     /// float once converted (FTEF-22.3).
     CycleFrame,
     /// The next think function.
@@ -126,7 +126,7 @@ pub(crate) struct RawLocal {
     pub array: Option<ArrayDim>,
     /// The sizes of the dimensions after the first, which make its type an array type
     /// (FTEF-5.2).
-    pub inner_dims: Vec<u32>,
+    pub inner_dims: Vec<super::types::InnerDim>,
     /// A braced initialiser, read against the type (FTEF-19.47).
     pub aggregate: Option<RawAggregate>,
     /// The byte offset where the innermost `for` statement it is defined in ends, after which
@@ -188,7 +188,7 @@ impl Type {
         body.arg_count = param_list_of(fn_body)
             .and_then(|list| list.count_name())
             .map(|token| (token.text_lossless(), token.span()));
-        // FTEF-18.3, FTEF-18.28: a state header's expressions are values of the function, read
+        // FTEF-18.3, FTEF-18.43: a state header's expressions are values of the function, read
         // before its next-think name is declared (FTEF-19.14).
         if let Some(state) = fn_body.state() {
             let cycle = state.is_cycle();
@@ -616,7 +616,7 @@ impl RawBody {
                 qualifiers: qualifiers_of(local.syntax()),
                 value,
                 literal,
-                array: array_dim(&declarator, init.as_ref()),
+                array: array_dim(&declarator, init.as_ref(), cx),
                 inner_dims: inner_dims(&declarator, cx),
                 aggregate: raw_aggregate(&declarator, init.as_ref(), cx),
                 scope_end: None,

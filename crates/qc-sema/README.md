@@ -62,7 +62,10 @@ a state header's next-think name is declared as a global `void()` if new (QC-13.
   [`language.md`](../../docs/spec/language.md), FTE-22 (the rerelease profile's resolution)
   in [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md) and FTEF-17
   (the full dialect's name resolution) in
-  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md).
+  [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md), with a `#merge`'s definitions,
+  assumed until a declaration claims them (`resolve/merge.rs`, FTEF-14.93, FTEF-14.95); reacc's
+  definitions (`lower/reacc.rs`, FTEF-35) and the forced CRC (`resolve/crc.rs`, FTEF-12.5,
+  FTEF-35.3).
 - **Spec statements:** of [`language.md`](../../docs/spec/language.md), the semantic parts of
   types, QC-10.1, QC-10.2, QC-10.3, QC-10.4, QC-10.10 and QC-10.7; of declarations, QC-11.1,
   QC-11.3, QC-11.5, QC-11.7, QC-11.8, QC-11.9 and QC-11.11 to QC-11.13; the parameter order of
@@ -71,7 +74,7 @@ a state header's next-think name is declared as a global `void()` if new (QC-13.
   [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md), the builtin
   functions of FTE-23.17 and the cast of FTE-23.16. Of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md), the diagnostics
-  QCD-3.5 to QCD-3.8, QCD-3.11, QCD-3.13 to QCD-3.35, QCD-4.1, QCD-4.9 to QCD-4.13, QCD-5.4,
+  QCD-3.5 to QCD-3.8, QCD-3.11, QCD-3.13 to QCD-3.35, QCD-4.1, QCD-4.10 to QCD-4.13, QCD-4.83, QCD-5.4,
   QCD-7.3, QCD-7.23, QCD-7.72, QCD-7.32 to QCD-7.46, QCD-7.48 to QCD-7.51 and QCD-7.67. Of
   [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md), the classes' members, FTEF-9.1,
   FTEF-9.2, FTEF-9.3, FTEF-9.4 and FTEF-9.5, the accessor

@@ -24,6 +24,10 @@ use qc_lexer::{Code, Diagnostic, Dialect, LexFlag, Span};
 use qc_preproc::{CompilerFlags, Enabled, FteFlag, Keyword, KeywordEdit, Keywords, Priorities};
 
 mod fte;
+mod reacc;
+
+pub use reacc::ReaccBlock;
+use reacc::ReaccSite;
 
 use crate::flags::{self, Block, Linkage};
 use crate::input::{Input, Piece, Text, Tok};
@@ -328,7 +332,18 @@ pub(crate) struct Finished {
     pub(crate) green: GreenNode,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) keywords: Vec<(usize, Keywords)>,
-    pub(crate) types: Vec<DeclaredTypeName>,
+    pub(crate) after: Before,
+}
+
+/// What the files before one in its module leave its parse: FTEQCC reads a module as one
+/// stream, so the types they declared name types in it (FTEF-16.2), and the reacc block they
+/// left open goes on in it (FTEF-35.4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Before {
+    /// The types the files declared.
+    pub types: Vec<DeclaredTypeName>,
+    /// The reacc block open at their end.
+    pub reacc: ReaccBlock,
 }
 
 /// A type a file declared, as a later file of the module is parsed with it (FTEF-16.2).
@@ -418,7 +433,7 @@ pub(crate) struct Parser<'a> {
     /// is a function's, which `QCC_PR_ParseImmediateStatements` defines when a body follows
     /// (FTEF-20.4).
     params: Vec<(String, bool)>,
-    /// The keywords in force at the current token (FTEF-20.1).
+    /// The keywords in force at the current token (FTEF-20.17).
     keywords: Keywords,
     /// The preprocessor's changes to them, each from the byte it holds from, and how many of
     /// them are in [`Self::keywords`].
@@ -469,6 +484,8 @@ pub(crate) struct Parser<'a> {
     /// `None` when that `{` never closes: one pass over the tokens, so that a body that
     /// lost its `}` is told apart in constant time at each declaration line (FTEF-18.34).
     brace_close: Vec<Option<usize>>,
+    /// The reacc block open, `accglobalsblock` (FTEF-35.4).
+    reacc: ReaccBlock,
 }
 
 /// For each token index, the index of the `}` pairing with the innermost `{` still open
@@ -505,7 +522,7 @@ impl<'a> Parser<'a> {
         edits: &[(usize, KeywordEdit)],
         flags: &[(usize, CompilerFlags)],
         seams: &[usize],
-        types: &[DeclaredTypeName],
+        before: &Before,
     ) -> Self {
         let brace_close = brace_closes(&input.tokens);
         let mut parser = Self {
@@ -531,7 +548,8 @@ impl<'a> Parser<'a> {
             applied: 0,
             keyword_marks: Vec::new(),
             flags: flags.to_vec(),
-            types: types
+            types: before
+                .types
                 .iter()
                 .map(|t| DeclaredType {
                     name: t.name.clone(),
@@ -553,6 +571,7 @@ impl<'a> Parser<'a> {
             type_function: false,
             class_name: None,
             brace_close,
+            reacc: before.reacc,
         };
         parser.sync_keywords();
         parser
@@ -628,13 +647,16 @@ impl<'a> Parser<'a> {
             green: self.builder.finish(),
             diagnostics,
             keywords: self.keyword_marks,
-            types,
+            after: Before {
+                types,
+                reacc: self.reacc,
+            },
         }
     }
 
     // ---- keywords ----
 
-    /// Takes in the preprocessor's keyword changes up to the current token (FTEF-20.1): FTEQCC
+    /// Takes in the preprocessor's keyword changes up to the current token (FTEF-20.17): FTEQCC
     /// reads a `#pragma keyword` as it lexes the token after it, which is the token the parser
     /// looks at next.
     fn sync_keywords(&mut self) {
@@ -1240,6 +1262,10 @@ impl<'a> Parser<'a> {
             // FTE-17.3, FTEF-21.17: `QCC_PR_ParseDefs` skips any `;` and then reads a definition.
             return;
         }
+        // FTEF-35.3 to FTEF-35.5: under `acc`, reacc's `CodeSys` and blocks come first.
+        if self.fteqcc() && self.reacc_defs() {
+            return;
+        }
         if self.fteqcc() && self.at_extern_block() {
             // FTEF-21.17: `extern` and a string, as the first qualifier.
             self.extern_block(Site::File);
@@ -1461,6 +1487,10 @@ impl<'a> Parser<'a> {
             return;
         }
         match self.type_or_user_type() {
+            // FTEF-35.7: `function NAME(...)` after the type, reacc's function.
+            Some(_) if self.fteqcc() && self.reacc_word(0, "function") => {
+                self.reacc_function(ReaccSite::Definition);
+            }
             Some(ty) => self.declarators(ty, Site::File),
             None => self.recover(Scope::File),
         }
@@ -1516,6 +1546,12 @@ impl<'a> Parser<'a> {
                 // FTEF-7.1: `typedef <type> Name;`, any type.
                 shape = self.type_or_user_type().unwrap_or_default();
             }
+        }
+        // FTEF-35.7: `typedef T function NAME(...)` reads the function and defines nothing.
+        if site == Site::File && self.reacc_word(0, "function") {
+            self.reacc_function(ReaccSite::Typedef);
+            self.finish_node();
+            return;
         }
         self.in_typedef = true;
         self.declarators(shape, site);
@@ -2272,7 +2308,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `[frame, next]` (QC-13.6), or under FTEQCC its expressions and frame cycles
-    /// (FTEF-18.3, FTEF-18.28).
+    /// (FTEF-18.3, FTEF-18.43).
     fn state(&mut self) {
         if self.fteqcc() {
             self.fte_state();
@@ -2593,8 +2629,8 @@ impl<'a> Parser<'a> {
             self.kw(0, Keyword::Break) && self.nth(1).is_some_and(|t| t.kind == K::LParen);
         if self.checks(0, Enabled::Always, "return") {
             self.return_stmt();
-        } else if self.checks(0, Enabled::Never, "exit") {
-            // `keyword_exit` is `flag_acc`, reacc's, which this profile does not read
+        } else if self.reacc_word(0, "exit") {
+            // FTEF-35.8: `keyword_exit` is `flag_acc`, reacc's; `__exit` whether or not it is on
             // (FTEF-19.63): only `__exit` is the keyword.
             self.exit_stmt();
         } else if self.kw(0, Keyword::Loop) {
@@ -2882,6 +2918,12 @@ impl<'a> Parser<'a> {
         self.start_node(K::LocalDecl);
         if keyword {
             self.bump_as(K::LocalKw);
+        }
+        // FTEF-35.4: a body's definition starts as a file-level one does under `acc`, with
+        // `CodeSys`, `var`, `function` and `objdata`; only the block's lines are file-level.
+        if self.fteqcc() && self.reacc_defs() {
+            self.finish_node();
+            return;
         }
         if self.fteqcc() {
             // FTE-21.1: FTEQCC needs no `local`, for a field local `.float f;` too, and
@@ -3255,7 +3297,16 @@ impl<'a> Parser<'a> {
             let index = self.fteqcc() && self.at(K::LBracket);
             let incdec = self.at(K::PlusPlus) || self.at(K::MinusMinus);
             let member = self.at(K::Dot) || self.at(K::Arrow);
-            if !call && !member && !index && !incdec {
+            // FTEF-24.18: under `qccx` `e^[f]` follows a term (`QCC_PR_ParseField`, `else if
+            // (flag_qccx && t->type == ev_entity && QCC_PR_CheckToken("^"))`), whose type the
+            // semantic model reads.
+            let caret = self.fteqcc()
+                && self.at(K::Caret)
+                && self.nth(1).is_some_and(|t| t.kind == K::LBracket)
+                && self
+                    .current()
+                    .is_some_and(|t| self.lexed_with(t.span.start, LexFlag::Qccx));
+            if !call && !member && !index && !incdec && !caret {
                 break;
             }
             levels = levels.saturating_add(1);
@@ -3274,6 +3325,23 @@ impl<'a> Parser<'a> {
                     assignable: false,
                     span: Span::new(start, self.last_end),
                     tail: Tail::PostInc,
+                };
+                continue;
+            }
+            if caret {
+                // FTEF-24.18: `e^[f]`, the `[...]` read as a vector's, which it is when `e` is
+                // no entity.
+                self.builder.start_node_at(checkpoint, K::IndexExpr);
+                self.bump();
+                // `vector_expr` leaves its node open, as a term's are.
+                self.vector_expr();
+                self.finish_node();
+                self.finish_node();
+                expr = Expr {
+                    kind: K::IndexExpr,
+                    assignable: true,
+                    span: Span::new(start, self.last_end),
+                    tail: Tail::Plain,
                 };
                 continue;
             }
@@ -3555,7 +3623,7 @@ impl<'a> Parser<'a> {
             green,
             diagnostics,
             keywords,
-            types,
+            after,
         } = self.finish();
         crate::Parse {
             green,
@@ -3563,7 +3631,7 @@ impl<'a> Parser<'a> {
             flags: marks,
             lex,
             keywords,
-            types,
+            after,
             relexed,
         }
     }

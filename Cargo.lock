@@ -3502,6 +3502,7 @@ dependencies = [
 name = "qc-codegen"
 version = "2026.11.5"
 dependencies = [
+ "miniz_oxide 0.9.1",
  "proptest",
  "qc-diag",
  "qc-lexer",
@@ -3512,6 +3513,7 @@ dependencies = [
  "qc-syntax",
  "qc-types",
  "qs-bytes",
+ "qs-vfs",
 ]
 
 [[package]]
@@ -3590,6 +3592,7 @@ dependencies = [
 name = "qc-preproc"
 version = "2026.11.5"
 dependencies = [
+ "jiff",
  "proptest",
  "qc-lexer",
  "qc-progs",
@@ -4065,6 +4068,7 @@ dependencies = [
  "qs-units",
  "qs-wad",
  "tracing",
+ "wgpu",
 ]
 
 [[package]]
@@ -4219,6 +4223,7 @@ dependencies = [
  "qc-engines",
  "qc-entities",
  "qc-ide",
+ "qc-preproc",
  "qc-progs",
  "qc-project",
  "qc-sema",
@@ -4228,6 +4233,7 @@ dependencies = [
  "qs-bots",
  "qs-bridge",
  "qs-bsp",
+ "qs-bytes",
  "qs-checkpoint",
  "qs-client",
  "qs-commands",

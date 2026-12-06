@@ -154,6 +154,8 @@ impl Resolver<'_> {
                 }
                 Some(_) | None => Found::Nothing,
             },
+            "randomv" | "alloca" | "entnum" | "autocvar" | "used_model" | "used_sound"
+            | "va_arg" | "..." | "_" | "random" => Found::Intrinsic,
             _ => Found::Nothing,
         }
     }
@@ -185,7 +187,7 @@ impl Resolver<'_> {
         {
             return Found::Error(Code::E0203, format!("\"{prefix}\" is not a type"));
         }
-        // FTEF-6.11: a struct's members are reached through a value, never as `Struct::name`,
+        // FTEF-6.42: a struct's members are reached through a value, never as `Struct::name`,
         // but its `static` members are the globals `Struct::name` (FTEF-6.16).
         if class.is_none() && self.struct_defs.contains_key(&self.type_key(prefix)) {
             return self

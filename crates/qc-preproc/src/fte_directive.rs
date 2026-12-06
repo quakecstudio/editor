@@ -6,7 +6,7 @@
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qcc_cmdlib.c, QCC_COM_Parse
 // Ported from fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e: engine/qclib/qccmain.c, QCC_SetDefaultProperties, QCC_WarningForName
 
-//! FTEQCC's directives (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.47), ported from
+//! FTEQCC's directives (`docs/spec/dialect-fteqcc.md` FTEF-14.33 to FTEF-14.96), ported from
 //! FTEQCC's behaviour under ADR-0017's clean-port policy. FTEQCC reads a directive as bytes:
 //! `QCC_PR_NewLine` runs `QCC_PR_Precompiler` at the first byte after the spaces and tabs that
 //! follow each line ending its white-space reader passes, which matches a directive's name by
@@ -24,8 +24,9 @@ pub use graph::{FileStart, FteEvent, FteFileReader, ModuleState};
 pub(crate) use load::first_nul;
 #[cfg(test)]
 pub(crate) use load::qcc_load_file;
-pub use load::{qcc_load_as, qcc_load_in_place, skip_script_line};
+pub use load::{qcc_cached_text, qcc_load_as, qcc_load_in_place, skip_script_line};
 
+use crate::fte_print::MessageStyle;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -37,12 +38,14 @@ use qc_lexer::{
 
 use crate::compiler_flags::{FlagEdit, PragmaDefault};
 use crate::cond::{self, FteIfError};
+use crate::forced_crc::ForcedCrc;
+use crate::frame_rate::FrameRate;
 use crate::fte_keywords::{KeywordEdit, Keywords};
 use crate::fte_macro::{Reading, Text};
 use crate::fte_tables::FteFlag;
 use crate::{
-    Body, ChunkReader, FileId, FileSpan, FlagSettings, Loader, Macro, Preprocessor, Run, Undef,
-    Variadic, WarningSettings, fte_pragma,
+    Body, BuildFile, ChunkReader, FileId, FileKind, FileSpan, FlagSettings, Loader, Macro,
+    Preprocessor, Run, Undef, Variadic, WarningSettings, fte_pragma,
 };
 use qc_progs::{OpcodeTarget, TargetFormat};
 
@@ -691,9 +694,20 @@ pub(crate) enum Directive {
     Error { message: Vec<u8>, end: LineEnd },
     /// `#warning` and its text.
     Warning { message: Vec<u8>, end: LineEnd },
-    /// A directive that changes only the build: `#message`, `#copyright`, `#forcecrc`,
-    /// `#merge` and `#datafile` (FTEF-14.39).
-    Build { end: LineEnd },
+    /// A directive that changes only the build: `#message`, with the text it prints
+    /// (FTEF-21.44), and `#copyright` (FTEF-14.39).
+    Build {
+        message: Option<Vec<u8>>,
+        end: LineEnd,
+    },
+    /// `#forcecrc` and the CRC `QCC_PR_LexInteger` reads after it (FTEF-12.5, FTEF-14.39).
+    ForceCrc { crc: ForcedCrc, end: LineEnd },
+    /// `#merge` and the bytes of the string after it, the progs the build starts from
+    /// (FTEF-14.93).
+    Merge { name: Vec<u8>, end: LineEnd },
+    /// `#datafile` and the bytes of the string after it, a file the output carries
+    /// (FTEF-14.94).
+    DataFile { name: Vec<u8>, end: LineEnd },
     /// `#output` and the text of the string after it, which names the module's output for the
     /// project graph (PRJ-5.6); `None` when no string follows (FTEF-14.39).
     Output { name: Option<Vec<u8>>, end: LineEnd },
@@ -807,9 +821,11 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Message => Directive::Build {
+            message: Some(message(text, after(len), |b| b == b'\r' || b == b'\n')),
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Copyright => Directive::Build {
+            message: None,
             end: line(after(len), Junk::Ignored),
         },
         LexDirective::Package => Directive::Package {
@@ -817,13 +833,15 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
         },
         LexDirective::Pack => read_pack(text, after(len)),
         LexDirective::ForceCrc => {
-            let (end, _) = lex_integer(text, after(len));
-            Directive::Build {
+            let (end, crc) = lex_integer(text, after(len));
+            Directive::ForceCrc {
+                crc: ForcedCrc::new(crc),
                 end: line(end, Junk::Checked),
             }
         }
         LexDirective::Merge => match simple_get_string(text, skip_blanks(text, after(len))) {
-            Ok((_, end)) => Directive::Build {
+            Ok((name, end)) => Directive::Merge {
+                name: name.unwrap_or_default(),
                 end: line(end, Junk::Checked),
             },
             Err(fault) => Directive::Fatal { fault, at },
@@ -834,8 +852,8 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
         LexDirective::Include => read_include(text, skip_blanks(text, after(len))),
         LexDirective::DataFile => {
             // `pr_file_p++;` after the string, then on to the line break as bytes.
-            let end = match simple_get_string(text, skip_blanks(text, after(len))) {
-                Ok((_, end)) => end,
+            let (name, end) = match simple_get_string(text, skip_blanks(text, after(len))) {
+                Ok(read) => read,
                 Err(fault) => return Some(Directive::Fatal { fault, at }),
             };
             let end = end.saturating_add(1);
@@ -843,7 +861,8 @@ pub(crate) fn read(text: &[u8], hash: usize) -> Option<Directive> {
                 .get(end..)
                 .and_then(|rest| rest.iter().position(|&b| b == b'\n' || b == 0))
                 .map_or(text.len(), |len| end.saturating_add(len));
-            Directive::Build {
+            Directive::DataFile {
+                name: name.unwrap_or_default(),
                 end: LineEnd {
                     at: end,
                     junk: false,
@@ -1301,7 +1320,7 @@ pub fn pragma_include_dir(token: &[u8], compiling: &[u8]) -> Vec<u8> {
 const FTE_MAX_INCLUDE_DIRS: usize = 8;
 
 /// `sizeof(qccincludedir)`, the size `QCC_PR_AddIncludePath` copies a name into: the whole
-/// table, `char qccincludedir[MAXINCLUDEDIRS][256]` (FTEF-14.68).
+/// table, `char qccincludedir[MAXINCLUDEDIRS][256]` (FTEF-14.91).
 const FTE_INCLUDE_TABLE_BYTES: usize = 2048;
 
 impl FteState {
@@ -1309,7 +1328,7 @@ impl FteState {
     /// one and a `/` after it unless it ends in `/` or `\`, unless it is there already or there
     /// are 8 (FTEF-14.70).
     ///
-    /// Returns FTEQCC's warning, if any (FTEF-14.68): "Too many include dirs. Ignoring and hoping
+    /// Returns FTEQCC's warning, if any (FTEF-14.91): "Too many include dirs. Ignoring and hoping
     /// the stars align." for a ninth, and "Include path too long." for a name that with its `/`
     /// does not fit `sizeof(qccincludedir)`, which is the whole table's 2048 bytes; the name is
     /// then not kept.
@@ -1330,7 +1349,7 @@ impl FteState {
         None
     }
 
-    /// The keywords the parser reads from here (FTEF-20.1): the flags', under the target.
+    /// The keywords the parser reads from here (FTEF-20.17): the flags', under the target.
     pub(crate) fn keywords(&self) -> Keywords {
         self.flags
             .keywords()
@@ -1423,7 +1442,7 @@ pub(crate) enum Resume {
     End,
 }
 
-/// Where a directive is met (FTEF-14.40, FTEF-14.47).
+/// Where a directive is met (FTEF-14.40, FTEF-14.96).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Position {
     /// At a line of a file or a chunk, where reading the text goes on after it.
@@ -1453,10 +1472,13 @@ pub(crate) struct FteState {
     /// The target and the opcodes it has (`OPF_VALID`), as the command line, `#pragma TARGET`
     /// and `#pragma opcode` set them (FTEF-25).
     pub(crate) opcodes: OpcodeTarget,
+    /// `qcc_framerate`, as `QCC_SetDefaultProperties`, the command line and `#pragma framerate`
+    /// set it (FTEF-14.88).
+    pub(crate) frame_rate: FrameRate,
 }
 
 /// The most directives one inside another's reading this profile runs: a deliberate divergence,
-/// as FTEQCC's recursion has no bound (FTEF-14.47).
+/// as FTEQCC's recursion has no bound (FTEF-14.96).
 const FTE_MAX_NESTED_DIRECTIVES: usize = 64;
 
 /// "unexpected tokens at end of line" (FTEF-14.35).
@@ -1485,6 +1507,7 @@ impl<L: Loader> Preprocessor<L> {
         // FTEF-22.4: its `QCC_OPCodeSetTarget` of the standard target clears
         // `flag_undefwordsize` before the command line is read.
         self.fte.flags.set(FteFlag::Undefwordsize, false);
+        self.fte.flags.set(FteFlag::Pointerrelocs, false);
         self.fte = FteState {
             ifs: self.fte.ifs,
             warnings: self.command_line.warnings(defaults.warnings),
@@ -1493,9 +1516,10 @@ impl<L: Loader> Preprocessor<L> {
                 .flags(self.fte.flags)
                 .with_priorities(priorities),
             target: self.command_line.target(),
+            frame_rate: self.command_line.frame_rate(),
             ..defaults
         };
-        // FTEF-14.68: FTEQCC prints a `-I` option's warning against no file, "cmdline".
+        // FTEF-14.91: FTEQCC prints a `-I` option's warning against no file, "cmdline".
         for dir in &self.command_line_dirs {
             let _ = self.fte.add_include_dir(dir);
         }
@@ -1582,7 +1606,7 @@ impl<L: Loader> Preprocessor<L> {
     }
 
     /// `QCC_PR_Precompiler` at the `#` at `hash` in `bytes`, met at `position` (FTEF-14.52 to
-    /// FTEF-14.47): runs the directive and says where reading goes on, or `None` when the `#`
+    /// FTEF-14.96): runs the directive and says where reading goes on, or `None` when the `#`
     /// starts no directive and is read as code.
     pub(crate) fn fte_directive(
         &mut self,
@@ -1605,6 +1629,19 @@ impl<L: Loader> Preprocessor<L> {
         let resume = self.fte_run(run, bytes, hash, directive, position);
         run.nested_directives = run.nested_directives.saturating_sub(1);
         Some(resume)
+    }
+
+    /// FTEF-21.44: `#message`'s `externs->Printf ("%s:%i: #message: %s\n", s_filen,
+    /// pr_source_line, msg);`, or `"%s(%i) : ..."` under `msvcstyle`, for the directive at
+    /// `place`.
+    fn print_message(&self, run: &mut Run, place: FileSpan, message: &[u8]) {
+        let line = self.fte_line(run, place.file, place.span.start);
+        let style = MessageStyle::of(self.fte.flags);
+        let mut printed = style.place(Self::fte_file_name(run), i64::from(line));
+        printed.extend_from_slice(b" #message: ");
+        printed.extend_from_slice(message);
+        printed.push(b'\n');
+        run.out.printed.push((run.out.tokens.len(), printed));
     }
 
     /// Runs `directive`, read at the `#` at `hash` in `bytes`.
@@ -1711,9 +1748,26 @@ impl<L: Loader> Preprocessor<L> {
                 run.report(Code::W0103, message, at(end.at));
                 Resume::At(end.at)
             }
-            Directive::Build { end } | Directive::Output { end, .. } => {
+            Directive::Build { message, end } => {
+                if let Some(message) = message {
+                    self.print_message(run, at(hash), &message);
+                }
                 end.resume(run, &reading, hash)
             }
+            Directive::Output { end, .. } => end.resume(run, &reading, hash),
+            Directive::ForceCrc { crc, end } => {
+                // `ForcedCRC = QCC_PR_LexInteger();`
+                run.out.forced_crcs.push((run.out.tokens.len(), crc));
+                end.resume(run, &reading, hash)
+            }
+            Directive::Merge { name, end } => match self.merge(run, name, at(end.at)) {
+                Some(()) => end.resume(run, &reading, hash),
+                None => Resume::End,
+            },
+            Directive::DataFile { name, end } => match self.data_file(run, name, at(end.at)) {
+                Some(()) => end.resume(run, &reading, hash),
+                None => Resume::End,
+            },
             Directive::Pack { end, too_many } => {
                 if let Some(number) = too_many {
                     // QCD-8.14, QCD-1.6: at the number's own text, not the whole line, so this
@@ -1972,9 +2026,67 @@ impl<L: Loader> Preprocessor<L> {
             run.report(Code::E0112, message, at);
             return;
         }
+        // FTEF-21.40: `QCC_LoadFile` keeps the file it reads for the zip after the progs.
+        let cached = BuildFile {
+            name: full.clone(),
+            bytes: qcc_cached_text(text.clone()),
+        };
+        run.out.embedded.push((FileKind::Code, cached));
         let included = self.add_source(run, path.clone(), text, FileStart::Included);
         let cursor = self.cursor(included, path, full, TextStart::Included);
         run.cursors.push(cursor);
+    }
+
+    /// The bytes of the file `name` names, as `externs->ReadFile(filename, ...)` opens it from
+    /// FTEQCC's working directory (FTEF-14.93, FTEF-14.94); `None` when it cannot be read.
+    fn build_file(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let path = self.open_path(Path::new(&lossy(name)));
+        self.file_rules
+            .open_whole(&mut self.loader, &path)
+            .ok()
+            .map(|(_, bytes)| bytes)
+    }
+
+    /// `#merge "NAME"`, whose line is `place` (FTEF-14.93): the progs it reads, kept at the next
+    /// token, from which `wrap` and `weak` are on; `None` when it is refused, which, as
+    /// `QCC_Error`, stops the compile.
+    fn merge(&mut self, run: &mut Run, name: Vec<u8>, place: FileSpan) -> Option<()> {
+        // `QCC_Error (ERR_COULDNTOPENFILE, "Couldn't open file %s", filename)`.
+        let Some(bytes) = self.build_file(&name) else {
+            let message = format!("Couldn't open file {}", lossy(&name));
+            run.report(Code::E0121, message, place);
+            return None;
+        };
+        let file = BuildFile { name, bytes };
+        if let Err(refusal) = file.merged_progs() {
+            run.report(Code::E0121, refusal.message(&lossy(&file.name)), place);
+            return None;
+        }
+        // `keyword_weak = true; keyword_wrap = true;`
+        let set = [FteFlag::WrapKeyword, FteFlag::WeakKeyword];
+        for flag in set {
+            self.fte.flags.set(flag, true);
+        }
+        let edit = KeywordEdit::of_flags(&set, self.fte.keywords());
+        let index = run.out.tokens.len();
+        run.out.keywords.push((index, edit));
+        run.out.merges.push((index, file, place));
+        Some(())
+    }
+
+    /// `#datafile "NAME"`, whose line is `place` (FTEF-14.94): the file it adds to the output;
+    /// `None` when it cannot be read, which, as `externs->Abort`, stops the compile.
+    fn data_file(&mut self, run: &mut Run, name: Vec<u8>, place: FileSpan) -> Option<()> {
+        // `externs->Abort("failed to find file %s", filename)`.
+        let Some(bytes) = self.build_file(&name) else {
+            let message = format!("failed to find file {}", lossy(&name));
+            run.report(Code::E0121, message, place);
+            return None;
+        };
+        run.out
+            .embedded
+            .push((FileKind::Data, BuildFile { name, bytes }));
+        Some(())
     }
 
     /// `#pragma` (FTEF-14.43, FTEF-14.70), whose `#` is at `hash` and whose line ends at `end`
@@ -2053,6 +2165,11 @@ impl<L: Loader> Preprocessor<L> {
                     run.report(Code::W0117, warning, at);
                 }
             }
+            PragmaName::ForceCrc => {
+                // FTEF-12.5: `ForcedCRC = atoi(msg);`
+                let crc = ForcedCrc::new(cond::fte_atoi(message));
+                run.out.forced_crcs.push((run.out.tokens.len(), crc));
+            }
             PragmaName::Autoproto => {
                 // FTEF-12.18: `autoprototype = *msg?!!atoi(msg):true;`
                 let on = message.is_empty() || cond::fte_atoi(message) != 0;
@@ -2068,7 +2185,7 @@ impl<L: Loader> Preprocessor<L> {
                 if !edit.is_empty() {
                     run.out.flags.push((run.out.tokens.len(), edit));
                 }
-                // FTEF-20.1: the keywords it names, which a definition may have turned off since.
+                // FTEF-20.17: the keywords it names, which a definition may have turned off since.
                 let edit = KeywordEdit::of_flags(&set, self.fte.keywords());
                 if !edit.is_empty() {
                     run.out.keywords.push((run.out.tokens.len(), edit));
@@ -2096,6 +2213,13 @@ impl<L: Loader> Preprocessor<L> {
                 }
             }
             PragmaName::Target => self.fte_target(run, message, at),
+            // FTEF-14.88: `qcc_framerate = atof(msg); if (qcc_framerate < 0) qcc_framerate = 0;`.
+            PragmaName::Framerate => {
+                self.fte.frame_rate = FrameRate::of_pragma(message);
+                run.out
+                    .frame_rates
+                    .push((run.out.tokens.len(), self.fte.frame_rate));
+            }
             PragmaName::Warning => {
                 let (settings, warnings) = self.fte.warnings.after_pragma(message);
                 for (text, now) in warnings {
@@ -2112,8 +2236,6 @@ impl<L: Loader> Preprocessor<L> {
             | PragmaName::DefaultStatic
             | PragmaName::Copyright
             | PragmaName::Compress
-            | PragmaName::ForceCrc
-            | PragmaName::Framerate
             | PragmaName::Wrasm
             | PragmaName::SourceFile
             | PragmaName::ProgsSrc
@@ -2145,11 +2267,17 @@ impl<L: Loader> Preprocessor<L> {
             }
             // FTEF-22.4: `QCC_OPCodeSetTarget` sets `flag_undefwordsize` by the format,
             // which the casts read.
+            // FTEF-21.36: and `flag_pointerrelocs` by the format and revision.
             self.fte
                 .flags
                 .set(FteFlag::Undefwordsize, target.undefined_word_size());
-            let edit =
-                FlagEdit::of_flags(&[FteFlag::Undefwordsize], self.fte.flags.compiler_flags());
+            self.fte
+                .flags
+                .set(FteFlag::Pointerrelocs, self.fte.opcodes.pointer_relocs());
+            let edit = FlagEdit::of_flags(
+                &[FteFlag::Undefwordsize, FteFlag::Pointerrelocs],
+                self.fte.flags.compiler_flags(),
+            );
             run.out.flags.push((run.out.tokens.len(), edit));
         }
     }

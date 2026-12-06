@@ -36,8 +36,10 @@ use std::rc::Rc;
 use qc_diag::{Code, Diagnostic};
 use qc_syntax::Parse;
 
+use crate::expand::ModuleMacro;
 use crate::expand::{
-    Files, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess, settings_at,
+    Files, MergeMark, ModuleInput, OriginMap, Preprocessed, ProtoPlan, Rendered, preprocess,
+    settings_at,
 };
 use crate::lower::{FileDecls, lower_file};
 use crate::resolve::{
@@ -89,13 +91,14 @@ struct ExpandedFile {
     text: Vec<u8>,
     /// The pragmas' changes to the compiler flags, from each rendered offset (FTEF-21.1).
     flags: Vec<(usize, qc_preproc::FlagEdit)>,
-    /// The pragmas' changes to the keywords, from each rendered offset (FTEF-20.1).
+    /// The pragmas' changes to the keywords, from each rendered offset (FTEF-20.17).
     keywords: Vec<(usize, qc_preproc::KeywordEdit)>,
     /// The rendered offsets of the strings FTEQCC's lexer did not join to the one before them
     /// (FTEF-21.17).
     seams: Vec<usize>,
-    /// The types the files before it declared (FTEF-16.2).
-    types: Vec<qc_syntax::DeclaredTypeName>,
+    /// What the files before it left its parse: the types they declared (FTEF-16.2) and the
+    /// reacc block open (FTEF-35.4).
+    before: qc_syntax::Before,
     parse: Parse,
     decls: FileDecls,
 }
@@ -175,6 +178,22 @@ pub struct Db {
     /// Under FTEQCC, each compiled file's output targets and the offsets of its last expansion
     /// they hold from (FTEF-25), as the analysis read them.
     targets: HashMap<FileId, Vec<(usize, qc_progs::OpcodeTarget)>>,
+    /// Under FTEQCC, each compiled file's `qcc_framerate` and the offsets of its last expansion
+    /// it holds from (FTEF-14.88), as the analysis read them.
+    frame_rates: HashMap<FileId, Vec<(usize, qc_preproc::FrameRate)>>,
+    /// Under FTEQCC, each compiled file's `#merge`s and the offsets of its last expansion they
+    /// stand before (FTEF-14.93), as the analysis read them.
+    merges: HashMap<FileId, Vec<(usize, MergeMark)>>,
+    forced_crcs: HashMap<FileId, Vec<(usize, qc_preproc::ForcedCrc)>>,
+    /// Under FTEQCC, the files each compiled file adds to the zip after the progs (FTEF-14.94,
+    /// FTEF-21.40), as the analysis read them.
+    embedded: HashMap<FileId, Vec<(qc_preproc::FileKind, qc_preproc::BuildFile)>>,
+    /// Under FTEQCC, what FTEQCC prints as it reads each compiled file (FTEF-21.44,
+    /// FTEF-21.45), as the analysis read them.
+    printed: HashMap<FileId, Vec<(usize, Vec<u8>)>>,
+    /// The macros the module's files defined that are defined once every file is read
+    /// (FTEF-21.41), as the analysis read them.
+    macros: Vec<ModuleMacro>,
     /// The memoized analysis of a module read through the preprocessor.
     analysis: Option<Memo<(ModuleInput, Rc<ModuleAnalysis>)>>,
     /// Query-run counters.
@@ -451,11 +470,12 @@ impl Db {
         let mut keywords = Vec::with_capacity(input.compiled.len());
         let mut relexed = Vec::new();
         let preprocessor_count = syntax.len();
-        // FTEF-16.2: a file is parsed knowing the types the files before it declared.
-        let mut types: Vec<qc_syntax::DeclaredTypeName> = Vec::new();
+        // FTEF-16.2, FTEF-35.4: a file is parsed knowing the types the files before it declared
+        // and the reacc block they left open.
+        let mut before = qc_syntax::Before::default();
         for (&id, rendered) in input.compiled.iter().zip(&preprocessed.files) {
-            let file = self.expanded_file(id, rendered, Pass::Second, &types);
-            types = file.parse.types().to_vec();
+            let file = self.expanded_file(id, rendered, Pass::Second, &before);
+            before = file.parse.after().clone();
             keywords.push(file.parse.keywords().to_vec());
             // FTEF-21.17: the tokens an `extern` block lexed with other flags have the parser's
             // lexical errors and warnings, not the preprocessor's.
@@ -550,6 +570,7 @@ impl Db {
             syntax,
             options,
         });
+        self.macros = preprocessed.macros;
         self.remember_origins(input, preprocessed.files);
         self.analysis = Some(Memo {
             value: (input.clone(), Rc::clone(&analysis)),
@@ -563,9 +584,19 @@ impl Db {
     fn remember_origins(&mut self, input: &ModuleInput, files: Vec<Rendered>) {
         self.origins.clear();
         self.targets.clear();
+        self.frame_rates.clear();
+        self.merges.clear();
+        self.forced_crcs.clear();
+        self.embedded.clear();
+        self.printed.clear();
         for (&file, rendered) in input.compiled.iter().zip(files) {
             self.origins.insert(file, rendered.origins);
             self.targets.insert(file, rendered.targets);
+            self.frame_rates.insert(file, rendered.frame_rates);
+            self.merges.insert(file, rendered.merges);
+            self.forced_crcs.insert(file, rendered.forced_crcs);
+            self.embedded.insert(file, rendered.embedded);
+            self.printed.insert(file, rendered.printed);
         }
     }
 
@@ -585,10 +616,10 @@ impl Db {
                 .collect(),
             ..FirstRead::default()
         };
-        let mut types: Vec<qc_syntax::DeclaredTypeName> = Vec::new();
+        let mut before = qc_syntax::Before::default();
         for (&id, rendered) in input.compiled.iter().zip(&preprocessed.first) {
-            let file = self.expanded_file(id, rendered, Pass::First, &types);
-            types = file.parse.types().to_vec();
+            let file = self.expanded_file(id, rendered, Pass::First, &before);
+            before = file.parse.after().clone();
             read.keywords.push(file.parse.keywords().to_vec());
             read.relexed.extend(
                 file.parse
@@ -636,12 +667,77 @@ impl Db {
         self.origins.get(&file)
     }
 
+    /// The compiler flags in force at offset `at` of source file `file` (FTEF-21.1): those at
+    /// the first token of an expansion, of the compiled file with the lowest index, that came
+    /// from `file` at or after `at`, as [`Db::analyze_module`] last read it; `None` when no
+    /// expansion has one.
+    #[must_use]
+    pub fn flags_at_source(&self, file: FileId, at: usize) -> Option<qc_preproc::CompilerFlags> {
+        let mut compiled: Vec<&FileId> = self.origins.keys().collect();
+        compiled.sort_unstable();
+        compiled.into_iter().find_map(|&unit| {
+            let offset = self.origins.get(&unit)?.rendered_at(file, at)?;
+            Some(self.expanded_parse(unit)?.flags_at(offset))
+        })
+    }
+
     /// Under FTEQCC, the output targets compiled file `file`'s expansion was read with and the
     /// offsets they hold from (FTEF-25), as [`Db::analyze_module`] last read it; empty before a
     /// module that compiles it has been analysed, or under vanilla.
     #[must_use]
     pub fn expanded_targets(&self, file: FileId) -> &[(usize, qc_progs::OpcodeTarget)] {
         self.targets.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, the frame rates compiled file `file`'s expansion was read with and the
+    /// offsets they hold from (FTEF-14.88), as [`Db::analyze_module`] last read it; empty before
+    /// a module that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_frame_rates(&self, file: FileId) -> &[(usize, qc_preproc::FrameRate)] {
+        self.frame_rates.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, compiled file `file`'s `#merge`s and the offsets of its last expansion they
+    /// stand before (FTEF-14.93), as [`Db::analyze_module`] last read it; empty before a module
+    /// that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_merges(&self, file: FileId) -> &[(usize, MergeMark)] {
+        self.merges.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, compiled file `file`'s `#forcecrc`s and `#pragma forcecrc`s and the offsets
+    /// of its last expansion they stand before (FTEF-12.5), as [`Db::analyze_module`] last read
+    /// it; empty before a module that compiles it has been analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_forced_crcs(&self, file: FileId) -> &[(usize, qc_preproc::ForcedCrc)] {
+        self.forced_crcs.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The macros the module's files defined that are defined once every file is read, as
+    /// [`Db::analyze_module`] last read them (FTEF-21.41).
+    #[must_use]
+    pub fn module_macros(&self) -> &[ModuleMacro] {
+        &self.macros
+    }
+
+    /// Under FTEQCC, what FTEQCC prints as it reads compiled file `file`: each `#message` and,
+    /// under `debugmacros`, each use of a macro with parameters (FTEF-21.44, FTEF-21.45), as
+    /// [`Db::analyze_module`] last read it; empty under vanilla.
+    #[must_use]
+    pub fn expanded_printed(&self, file: FileId) -> &[(usize, Vec<u8>)] {
+        self.printed.get(&file).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Under FTEQCC, the files compiled file `file` adds to the zip after the progs, in order:
+    /// each `#datafile`'s (FTEF-14.94) and each file it includes (FTEF-21.40), as
+    /// [`Db::analyze_module`] last read it; empty before a module that compiles it has been
+    /// analysed, or under vanilla.
+    #[must_use]
+    pub fn expanded_embedded(
+        &self,
+        file: FileId,
+    ) -> &[(qc_preproc::FileKind, qc_preproc::BuildFile)] {
+        self.embedded.get(&file).map_or(&[][..], Vec::as_slice)
     }
 
     /// The parse and lowering of compiled file `file` whose expansion is `rendered`: the cached
@@ -652,7 +748,7 @@ impl Db {
         file: FileId,
         rendered: &Rendered,
         pass: Pass,
-        types: &[qc_syntax::DeclaredTypeName],
+        before: &qc_syntax::Before,
     ) -> ExpandedFile {
         let first = pass == Pass::First;
         let text = rendered.text.as_slice();
@@ -663,7 +759,7 @@ impl Db {
             && second.text == text
             && second.flags == rendered.flags
             && second.keywords == rendered.keywords
-            && second.types == types
+            && second.before == *before
         {
             return second.clone();
         }
@@ -672,7 +768,7 @@ impl Db {
             && cached.flags == rendered.flags
             && cached.keywords == rendered.keywords
             && cached.seams == rendered.seams
-            && cached.types == types
+            && cached.before == *before
         {
             return cached.clone();
         }
@@ -683,7 +779,7 @@ impl Db {
             &rendered.flags,
             &rendered.keywords,
             &rendered.seams,
-            types,
+            before,
         );
         self.bump(Query::Lower);
         let decls = lower_file(&parse, self.dialect);
@@ -692,7 +788,7 @@ impl Db {
             flags: rendered.flags.clone(),
             keywords: rendered.keywords.clone(),
             seams: rendered.seams.clone(),
-            types: types.to_vec(),
+            before: before.clone(),
             parse,
             decls,
         };
@@ -808,6 +904,9 @@ fn file_sources<'r>(
                 warnings: &rendered.warnings,
                 keywords: keywords.get(index).map_or(&[][..], Vec::as_slice),
                 targets: second.map_or(&[][..], |r| r.targets.as_slice()),
+                frame_rates: second.map_or(&[][..], |r| r.frame_rates.as_slice()),
+                merges: second.map_or(&[][..], |r| r.merges.as_slice()),
+                forced_crcs: second.map_or(&[][..], |r| r.forced_crcs.as_slice()),
                 message_places: second.map_or(&[][..], |r| r.places.as_slice()),
             }
         })

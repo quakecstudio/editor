@@ -16,6 +16,8 @@
 //! (QC-9.7), and a [`ChunkReader`] reads the tokens of one expansion. The FTEQCC function each
 //! function follows is named in its rustdoc.
 
+use crate::fte_print::MessageStyle;
+use crate::fte_tables::FteFlag;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -447,8 +449,6 @@ pub(crate) fn builtin_text(name: &[u8], line: i32, file: &[u8]) -> Option<Vec<u8
         }
         b"__LINE__" => line.to_string().into_bytes(),
         b"__LINESTR__" => format!("\"{line}\"").into_bytes(),
-        b"__TIME__" | b"__DATE__" | b"__QCCVER__" => b"\"\"".to_vec(),
-        b"__RAND__" => b"0".to_vec(),
         _ => return None,
     })
 }
@@ -1679,7 +1679,6 @@ impl<L: Loader> Preprocessor<L> {
             (Some(call), Some(params)) => {
                 let file = Self::fte_file_name(run).to_vec();
                 let line = use_.argument_line;
-                let builtin = move |word: &[u8]| builtin_text(word, line, &file);
                 // GMQ-21.6: under GMQCC each argument a parameter that stands beside no `#` or
                 // `##` takes is expanded alone first; another is written as it is.
                 let expanded: Vec<Text> = if self.dialect == Dialect::Gmqcc {
@@ -1701,6 +1700,8 @@ impl<L: Loader> Preprocessor<L> {
                 } else {
                     Vec::new()
                 };
+                // Taken once GMQCC's arguments are expanded, which needs the preprocessor whole.
+                let builtin = |word: &[u8]| self.builtin_text(word, line, &file);
                 // What the expansions inside the arguments wrote counts against the bound too.
                 let limit = FTE_MAX_EXPANDED_TOKENS.saturating_sub(run.expanded.tokens);
                 let writer = Writer {
@@ -1747,6 +1748,9 @@ impl<L: Loader> Preprocessor<L> {
             text
         };
         if let Some(after) = resume {
+            if mac.params.is_some() && self.fte.flags.is_on(FteFlag::Debugmacros) {
+                self.print_expansion(run, &item, (&name, use_.chunk_line), after);
+            }
             self.resume_after(run, &item, after);
         }
         let id = ExpansionId::new(self.expansions.len());
@@ -1899,7 +1903,7 @@ impl<L: Loader> Preprocessor<L> {
                 self.fte_line(run, item.tok.span.file, item.tok.span.span.start)
             }
         };
-        let Some(text) = builtin_text(name.as_bytes(), line, Self::fte_file_name(run)) else {
+        let Some(text) = self.builtin_text(name.as_bytes(), line, Self::fte_file_name(run)) else {
             return false;
         };
         if let Some(chunk) = run
@@ -2235,6 +2239,37 @@ impl<L: Loader> Preprocessor<L> {
     /// Reading of the text the name `item` stood in goes on at `after`, the byte after its use's
     /// `)`, where `QCC_PR_ExpandPreProcessorMacro` leaves `pr_file_p`; the lexical errors of
     /// the text its arguments took are not reported there (FTEF-14.22).
+    /// FTEF-21.45: under `debugmacros` a use of a macro with parameters prints `"%s:%i: macro
+    /// %s: %s\n"` of `s_filen`, the line its arguments end on, its name and `pr_file_p`, the
+    /// rest of the text being read after its `)`: a file's with the line feed `QCC_LoadFile`
+    /// writes after it, or a chunk's.
+    fn print_expansion(&self, run: &mut Run, item: &Item, (name, line): (&str, i32), after: usize) {
+        let rest = match item.place {
+            Place::Chunk(_) => run
+                .chunks()
+                .last()
+                .and_then(|chunk| chunk.text.bytes.get(after..))
+                .unwrap_or_default()
+                .to_vec(),
+            Place::File => {
+                let file = self.sources.file(item.tok.span.file);
+                let mut rest = file
+                    .and_then(|file| file.text.get(after..))
+                    .unwrap_or_default()
+                    .to_vec();
+                rest.push(b'\n');
+                rest
+            }
+            Place::Builtin => return,
+        };
+        let style = MessageStyle::of(self.fte.flags);
+        let mut printed = style.place(Self::fte_file_name(run), i64::from(line));
+        printed.extend_from_slice(format!(" macro {name}: ").as_bytes());
+        printed.extend_from_slice(rest.split(|&b| b == 0).next().unwrap_or_default());
+        printed.push(b'\n');
+        run.out.printed.push((run.out.tokens.len(), printed));
+    }
+
     fn resume_after(&self, run: &mut Run, item: &Item, after: usize) {
         match item.place {
             Place::Chunk(end) => {
