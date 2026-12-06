@@ -661,22 +661,9 @@ inheritance, bitfields and nested members.
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ExpandField`, `QCC_StoreSRefToRef`, `QCC_PR_ParseRefArrayPointer`; checked against
   the pinned FTEQCC's output on the standard and an FTE target (2026-11-19).
-- **FTEF-6.35** A struct that is not whole words is stored through a pointer by
-  `QCC_StoreToPointer`'s walk of its bits: its whole words as FTEF-6.18 has them, then the 16
-  bits left by `OP_STOREP_I16` or else the 8 bits left by `OP_STOREP_I8` (`if (i+16 <= bits)
-  ... else if (i+8 <= bits)`), each through `QCC_PR_Statement_SmallStore`, which writes the
-  opcode where the target has it and else reads the word by `OP_LOADP_I`, masks the value and
-  shifts it to its bits, clears those bits of the word, joins the two and stores the word by
-  `OP_STOREP_I` (FTEF-6.18). Bits left after that are FTEQCC's internal error "Underwrote", as
-  a struct of three 8-bit members is. A struct with a member of a word before its narrow ones
-  is padded to whole words and is stored as words. On an FTE target `*p = g` of a struct of
-  one `__int8` is `STOREP_I8 g, p, 0`, and of two, or of one `__int16`, `LOADP_I p, 0`,
-  `BITAND_I g, 65535`, `LSHIFT_I t, 0`, `BITAND_I word, ~65535`, `BITOR_I` and `STOREP_I`.
-  With an index, for a struct of 24 bits, and on a target whose stores take no offset or that
-  has neither the opcode nor those of its emulation, the store is not written. Source:
-  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`; checked against the pinned FTEQCC's
-  output on an FTE target (2026-11-19).
+- **FTEF-6.35** **Withdrawn** 2026-12-06: it said a struct that is not whole words is not
+  stored on a target whose stores take no offset, which FTEQCC stores as words; replaced by
+  FTEF-6.52.
 
 - **FTEF-6.36** A struct member's array sizes are each `QCC_PR_IntConstExpr()`
   (`QCC_PR_ParseArrayType`), and a 0 is the fatal error `E0356` "cannot cope with 0-sized
@@ -871,6 +858,25 @@ inheritance, bitfields and nested members.
   offset" (`else if (dest->bitofs)`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreToRef`; checked against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768`
   (2026-12-05).
+- **FTEF-6.52** A struct that is not whole words is stored through a pointer by
+  `QCC_StoreToPointer`. On a target whose stores take an offset its bits are walked: its whole
+  words as FTEF-6.18 has them, then the 16 bits left by `OP_STOREP_I16` or else the 8 bits left
+  by `OP_STOREP_I8` (`if (i+16 <= bits) ... else if (i+8 <= bits)`), each through
+  `QCC_PR_Statement_SmallStore`, which writes the opcode where the target has it and else reads
+  the word by `OP_LOADP_I`, masks the value and shifts it to its bits, clears those bits of the
+  word, joins the two and stores the word by `OP_STOREP_I` (FTEF-6.18). Bits left after that are
+  FTEQCC's internal error "Underwrote", as a struct of three 8-bit members is. On a target whose
+  stores take none it is stored as its words, as FTEF-6.50 has them (`for (; i < type->size;
+  i++)`). A struct with a member of a word before its narrow ones is padded to whole words and
+  is stored as words. On an FTE target `*p = g` of a struct of one `__int8` is `STOREP_I8 g, p,
+  0`, and of two, or of one `__int16`, `LOADP_I p, 0`, `BITAND_I g, 65535`, `LSHIFT_I t, 0`,
+  `BITAND_I word, ~65535`, `BITOR_I` and `STOREP_I`; on `fte_5529` it is `STOREP_F g, p`. With
+  an index (whose element FTEQCC counts in `bits/align` units, `OP_MUL_I`, then scales by
+  `32/align` and adds to the pointer by `OP_ADD_I`), for a struct of 24 bits, and on a target
+  that has neither the opcode nor those of its emulation, the store is not written. Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreToPointer`, `QCC_PR_ParseArrayPointer`, `QCC_PR_Statement_SmallStore`; checked
+  against the pinned FTEQCC on `fte`, `fte_5529` and `fte_5768` (2026-12-06).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,

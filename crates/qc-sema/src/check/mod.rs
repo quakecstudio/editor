@@ -276,9 +276,6 @@ pub(crate) struct Value {
     pub(crate) made: Option<u32>,
     /// The index of a string literal's bytes among the body's strings.
     pub(crate) string: Option<u32>,
-    /// The index, among the body's strings, of the literal a `_("...")` translates
-    /// (FTEF-32.22).
-    pub(crate) translated: Option<u32>,
     /// The index of the generated `CALL` whose value in the return global this is.
     pub(crate) call: Option<u32>,
     /// The word of the value [`Value::made`] names that this is, a vector's component.
@@ -290,6 +287,10 @@ pub(crate) struct Value {
     pub(crate) parameter: Option<u8>,
     /// Which symbol of FTEQCC's an entity it names is.
     pub(crate) object: Object,
+    /// The operand it is, given where it is made: a pointer read from a reference
+    /// (`QCC_ref_t::base`), which a statement through it names as it is emitted, a store's
+    /// destination, or the `dotranslate_N` global a `_("...")` is (FTEF-32.22).
+    pub(crate) operand: Option<ir::Name>,
 }
 
 /// Which of FTEQCC's symbols names an entity. In a class's function a member named bare, and
@@ -435,12 +436,30 @@ impl Value {
             returned: false,
             made: None,
             string: None,
-            translated: None,
             call: None,
             word: 0,
             literal: None,
             parameter: None,
             object: Object::Named,
+            operand: None,
+        }
+    }
+
+    /// The operand `name` of a statement, of no type this layer knows: a store's destination.
+    pub(crate) fn operand(name: Option<ir::Name>) -> Self {
+        Self {
+            operand: name,
+            ..Self::unknown()
+        }
+    }
+
+    /// A pointer to `pointee` that is the operand `name`, as a reference holds it: only an
+    /// operand of the statements emitted through it, unlike [`Self::named_pointer`], whose value
+    /// is the definition, statement or return value it names and is read as that one.
+    pub(crate) fn pointer_operand(pointee: Type, name: Option<ir::Name>) -> Self {
+        Self {
+            operand: name,
+            ..Self::of(Type::Pointer(pointee.into()))
         }
     }
 
@@ -471,8 +490,9 @@ impl Value {
                 word => ir::Name::ReturnWord(word),
             });
         }
-        if let Some(string) = self.translated {
-            return Some(ir::Name::Translated(ir::StringIndex::new(string)));
+        // A value made or returned anew is named so, whatever operand it was spread from.
+        if self.operand.is_some() {
+            return self.operand;
         }
         if let Some(string) = self.string {
             return Some(ir::Name::String(ir::StringIndex::new(string)));
@@ -902,6 +922,20 @@ pub(crate) enum Fold {
     Folded,
     /// It is stored.
     Stored,
+}
+
+/// What a store writes to a definition or to an element at a constant index
+/// ([`Checker::store_to_ref`](crate::check::expr::Checker)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefStore {
+    /// An `=`, which writes a definition's store itself; an element's folds as given.
+    Assigned(Fold),
+    /// A compound assignment, a step or a call's value given back to an argument: a
+    /// definition's store is written, folded where it can be; an element's folds as given, or
+    /// with none given, when the value is the last temporary.
+    Updated(Option<Fold>),
+    /// A value packed into its word, which is its only store (FTEF-6.48).
+    Packed,
 }
 
 /// Whether a value is a constant (`QCC_SRef_EvalConst`, FTEF-26.13).

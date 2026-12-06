@@ -21,7 +21,9 @@ use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::fold;
 use crate::check::reference::expected_after;
 use crate::check::term::string_immediate;
-use crate::check::{Constness, CvarValue, ParamFacts, PathList, Reference, Sym, Value, converts};
+use crate::check::{
+    Constness, CvarValue, ParamFacts, PathList, RefStore, Reference, Sym, Value, converts,
+};
 use crate::file_lists::Naming;
 use crate::ir;
 use crate::ty::{FunctionType, Passing, SimpleType, Type, VarargFloats};
@@ -538,12 +540,8 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            let stored_to = if self.global {
-                reference.clone()
-            } else {
-                self.update_stores(reference, &returned, &reference.ty, span)?
-            };
-            self.store_reference(&stored_to, &returned, span)?;
+            let ty = reference.ty.clone();
+            self.store_to_ref(reference, &returned, (&ty, RefStore::Updated(None)), span)?;
         }
         // FTEF-29.15: the value is an alias of `def_ret`, which may be assigned to, unless a
         // return larger than a vector is read back into a temporary.
@@ -1443,7 +1441,8 @@ impl Checker<'_> {
                     _ => None,
                 };
                 Ok(Some(Value {
-                    translated,
+                    operand: translated
+                        .map(|index| ir::Name::Translated(ir::StringIndex::new(index))),
                     ..string()
                 }))
             }

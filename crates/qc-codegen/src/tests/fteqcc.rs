@@ -1410,6 +1410,160 @@ fn a_store_through_a_pointer_is_its_storep() {
     assert_eq!(t[1], st(Opcode::StorepV, g("v"), g("q"), 0));
 }
 
+// spec FTEF-6.18: on a target whose stores take an offset a struct is stored through a pointer
+// by `OP_STOREP_V` for each three words and `OP_STOREP_I` for each word left, each at its word's
+// index, the index added to each word's by `OP_ADD_I`, as FTEQCC writes it
+#[test]
+fn a_struct_through_a_pointer_is_stored_at_each_words_index() {
+    let p = compile_fteqcc(
+        "#pragma target fte_5768\n\
+         typedef struct { float a; float b; float c; float d; float e; } five_t;\n\
+         five_t *p5; five_t f5; int i;\n\
+         void() t1 = { *p5 = f5; };\nvoid() t2 = { p5[i] = f5; };\n",
+    )
+    .unwrap()
+    .progs;
+    let g = |name| global(&p, name);
+    let int = |value| immediate_int(&p, value);
+    let (f5, p5) = (g("f5"), g("p5"));
+    // The FTE opcodes, which the vanilla `Opcode` has none of.
+    let fst = |op: qc_progs::Op, a, b, c| Statement {
+        op: u32::try_from(op.number()).unwrap(),
+        a,
+        b,
+        c,
+    };
+    let storep_i = qc_progs::Op::StorepI;
+    assert_eq!(
+        body(&p, "t1")[..3],
+        [
+            fst(qc_progs::Op::StorepV, f5, p5, int(0)),
+            fst(storep_i, f5 + 3, p5, int(3)),
+            fst(storep_i, f5 + 4, p5, int(4)),
+        ]
+    );
+    let t2 = body(&p, "t2");
+    let scaled = t2[0].c;
+    assert_eq!(t2[0], fst(qc_progs::Op::MulI, g("i"), int(5), scaled));
+    assert_eq!(t2[1], fst(qc_progs::Op::StorepV, f5, p5, scaled));
+    assert_eq!(t2[2].a, scaled);
+    assert_eq!(t2[2].b, int(3));
+    assert_eq!(t2[3], fst(storep_i, f5 + 3, p5, t2[2].c));
+    assert_eq!(t2[5], fst(storep_i, f5 + 4, p5, t2[4].c));
+}
+
+// spec FTEF-6.52: on a target whose stores take no offset a struct that is not whole words is
+// stored through a pointer as its words, as FTEQCC writes it; with an index it is not written
+#[test]
+fn a_narrow_struct_through_a_pointer_without_offsets_is_its_words() {
+    let source = |statement: &str| {
+        format!(
+            "#pragma target fte_5529\ntypedef struct {{ __int8 a; __int8 b; }} s_t;\n\
+             s_t g; s_t *p; int i;\nvoid() t = {{ {statement} }};\n"
+        )
+    };
+    let p = compile_fteqcc(&source("*p = g;")).unwrap().progs;
+    let t = body(&p, "t");
+    let storep_f = u32::try_from(qc_progs::Op::StorepF.number()).unwrap();
+    assert_eq!((t[0].op, t[0].b), (storep_f, global(&p, "p")));
+    assert!(compile_fteqcc(&source("p[i] = g;")).is_err());
+}
+
+// spec FTEF-29.13: a postfix whose value is read copies the old value to a temporary first
+// spec FTEF-27.9: on a target without `OP_STORE_P` the copy of a pointer is `OP_STORE_F`, and
+// the step adds to the copy, as FTEQCC writes it
+#[test]
+fn a_pointers_postfix_copies_by_its_replaced_store() {
+    let p = compile_fteqcc(
+        "#pragma target qss\nfloat *p; float *q;\nvoid(float *x) g = #2;\n\
+         void() t1 = { g(p++); };\nvoid() t2 = { q = p--; };\n",
+    )
+    .unwrap()
+    .progs;
+    let g = |name| global(&p, name);
+    let op = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    for (function, step) in [("t1", 4), ("t2", -4)] {
+        let t = body(&p, function);
+        let copy = t[0].b;
+        assert_eq!((t[0].op, t[0].a), (op(qc_progs::Op::StoreF), g("p")));
+        assert_eq!(
+            (t[1].op, t[1].a, t[1].b, t[1].c),
+            (
+                op(qc_progs::Op::AddI),
+                copy,
+                immediate_int(&p, step),
+                g("p")
+            )
+        );
+    }
+    let t2 = body(&p, "t2");
+    assert_eq!(
+        (t2[2].op, t2[2].a, t2[2].b),
+        (op(qc_progs::Op::StoreF), t2[0].b, g("q"))
+    );
+}
+
+// spec FTEF-31.12: `&pc[i]` through a pointer to an 8-bit integer is `OP_ADD_I` of the pointer
+// and the index, as FTEQCC writes it
+#[test]
+fn a_narrow_elements_address_adds_the_index_to_the_pointer() {
+    let p = compile_fteqcc(
+        "#pragma target fte_5768\n__int8 *pc; __int8 *r; int i;\nvoid() t = { r = &pc[i]; };\n",
+    )
+    .unwrap()
+    .progs;
+    let add = u32::try_from(qc_progs::Op::AddI.number()).unwrap();
+    let t = body(&p, "t");
+    let g = |name| global(&p, name);
+    assert_eq!(
+        (t[0].op, t[0].a, t[0].b, t[0].c),
+        (add, g("pc"), g("i"), g("r"))
+    );
+}
+
+// spec FTEF-27.9: a pointer's comparison is the entity or integer one of the same operands, its
+// value the comparison's own, as FTEQCC writes it
+#[test]
+fn a_pointer_comparison_is_the_replaced_ones_value() {
+    let p = compile_fteqcc(
+        "#pragma target qss\nfloat *p; float *q; float b;\n\
+         void() t = { b = p == q; b = p < q; };\n",
+    )
+    .unwrap()
+    .progs;
+    let op = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let g = |name| global(&p, name);
+    let t = body(&p, "t");
+    assert_eq!(
+        (t[0].op, t[0].a, t[0].b, t[0].c),
+        (op(qc_progs::Op::EqE), g("p"), g("q"), g("b"))
+    );
+    assert_eq!(
+        (t[1].op, t[1].a, t[1].b),
+        (op(qc_progs::Op::LtI), g("p"), g("q"))
+    );
+    assert_eq!(
+        (t[2].op, t[2].a, t[2].c),
+        (op(qc_progs::Op::ConvItof), t[1].c, g("b"))
+    );
+}
+
+// spec FTEF-32.24: an out argument that is an element at a constant index is stored back from
+// its parameter's slot after the call, as FTEQCC writes it
+#[test]
+fn an_out_element_is_stored_back_from_its_slot() {
+    let p = compile_fteqcc(
+        "#pragma target fte_5768\nfloat a[3];\nvoid(__out float b) f = #1;\n\
+         void() t = { f(a[1]); };\n",
+    )
+    .unwrap()
+    .progs;
+    let t = body(&p, "t");
+    // `OFS_PARM0`, the first parameter's slot.
+    let parm0 = 4;
+    assert_eq!(t[1], st(StoreF, parm0, global(&p, "a") + 1, 0));
+}
+
 // spec FTE-13.10: an aggregate initialiser's value may be a constant's name, its words copied
 #[test]
 fn an_array_initialiser_copies_named_constants() {
@@ -8683,7 +8837,7 @@ fn a_returned_null_is_a_zero_of_the_return_type() {
     }
 }
 
-// spec FTEF-6.35: a struct of 8 or 16 bits stored through a pointer is one small store of its
+// spec FTEF-6.52: a struct of 8 or 16 bits stored through a pointer is one small store of its
 // word, the opcode itself or its emulation; one of 24 bits, which FTEQCC cannot store, is not
 // written
 #[test]
@@ -9346,7 +9500,7 @@ fn hexen2_copies_a_calls_value_before_the_setters_call() {
 }
 
 // spec FTEF-14.81: a constant fold reads the joined string, and inside a function a constant's
-// initialiser that joins `__FUNC__` is not written; spec FTEF-6.35: a small store is written
+// initialiser that joins `__FUNC__` is not written; spec FTEF-6.52: a small store is written
 // only where the target stores at an offset
 #[test]
 fn a_fold_reads_the_string_joined_with_func() {

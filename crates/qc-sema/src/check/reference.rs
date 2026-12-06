@@ -27,7 +27,7 @@ use crate::check::member::WORD_ALIGNMENT;
 use crate::check::pointer::WORD_BYTES;
 use crate::check::pointer::{Pointee, int};
 use crate::check::{
-    Bitfield, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
+    Bitfield, ElementRef, FieldRef, Fold, MemberArray, MemberStart, RefStore, Reference, Sym, Value,
 };
 use crate::ir;
 use crate::ty::{SimpleType, Type};
@@ -1056,14 +1056,12 @@ impl Checker<'_> {
                     return self.fatal(Code::E0353, span, message);
                 }
             };
-            let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
+            let pointer = Value::pointer_operand(value.ty.clone(), named);
             let zero = Value::constant(Constant::uint(0));
-            let from = self.generated.len();
             let loaded = self.emit(op, &pointer, index.unwrap_or(&zero), span)?;
             if named.is_none() && !self.global {
                 self.followed = false;
             }
-            self.name_pointer(from, named);
             // The narrow loads give an `int` or a `uint` (`type_c`), a bitfield its own type.
             let ty = match (value.bitfield, narrow.1) {
                 (Some(_), _) => word_type(&value.ty),
@@ -1138,10 +1136,9 @@ impl Checker<'_> {
         };
         // `QCC_PR_StatementFlags(&pr_opcodes[op], source, idx, NULL, ...)`: the pointer and the
         // integer index, none when there is no index.
-        let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
+        let pointer = Value::pointer_operand(value.ty.clone(), named);
         let at = index.cloned().unwrap_or_else(Value::unknown);
         let loaded = self.emit(op, &pointer, &at, span)?;
-        self.name_last(op, named, None);
         Ok(Value {
             ty: value.ty,
             ..loaded
@@ -1659,7 +1656,10 @@ impl Checker<'_> {
                 start,
                 ..
             })) => {
-                let address = pointer_to(&value.ty);
+                let address = Value {
+                    operand: Some(through),
+                    ..pointer_to(&value.ty)
+                };
                 let words = match start {
                     MemberStart::Word(word) => int(i32::try_from(word).unwrap_or(i32::MAX)),
                     MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
@@ -1668,7 +1668,6 @@ impl Checker<'_> {
                     return Ok(self.pointer_itself(&value.ty, Some(through)));
                 }
                 let sum = self.emit(Op::AddPiw, &address, &words, span)?;
-                self.name_last(Op::AddPiw, Some(through), None);
                 Ok(Value {
                     ty: address.ty,
                     ..sum
@@ -1685,12 +1684,13 @@ impl Checker<'_> {
                     && index.known().is_none_or(|c| c.i() != 0)
                     && let Some(bits) = narrow_bits(&value.ty)
                 {
-                    let address = pointer_to(&value.ty);
+                    let address = Value {
+                        operand: pointer.named,
+                        ..pointer_to(&value.ty)
+                    };
                     let index = self.converted(index, Etype::Integer, span)?;
                     let offset = self.emit(Op::MulI, &element_bytes(bits), &index, span)?;
                     let sum = self.emit(Op::AddI, &address, &offset, span)?;
-                    // The pointer the element is reached through is the statement's own.
-                    self.name_last(Op::AddI, pointer.named, None);
                     return Ok(Value {
                         ty: address.ty,
                         ..sum
@@ -1701,10 +1701,11 @@ impl Checker<'_> {
                     && index.known().is_none_or(|c| c.i() != 0)
                 {
                     let index = self.converted(index, Etype::Integer, span)?;
-                    let address = pointer_to(&value.ty);
+                    let address = Value {
+                        operand: pointer.named,
+                        ..pointer_to(&value.ty)
+                    };
                     let sum = self.emit(Op::AddPiw, &address, &index, span)?;
-                    // The pointer the element is reached through is the statement's own.
-                    self.name_last(Op::AddPiw, pointer.named, None);
                     return Ok(Value {
                         ty: address.ty,
                         ..sum
@@ -2058,16 +2059,30 @@ impl Checker<'_> {
         self.address_of(&operand, span)
     }
 
-    /// FTEF-31.5: the store to an element at an index that is no constant (`QCC_StoreToArray`):
-    /// by its address when the target has `OP_GLOBALADDRESS` or `OP_GSTOREP_F`, the index made
-    /// an integer; else by the `ArraySet` function, a value of another type than the element's
-    /// the fatal error "Type mismatch on indexed assignment of NAME: A VALUE, needed B.", a
-    /// vector's component index divided by 3, the index made a float. A string's character is
-    /// stored by `OP_STOREP_C` or `OP_STOREP_I8`, emulated as a word's load, mask and or.
-    pub(super) fn store_reference(
+    /// `QCC_StoreToRef`: the store of `stored` to `lhs`, of type `target`, by the kind of its
+    /// reference, `how` saying what is written to a definition or an element at a constant
+    /// index.
+    ///
+    /// A definition's store is an update's ([`Checker::definition_store`]), an assignment
+    /// writing its own; an element at a constant index is its definition's word
+    /// ([`Checker::element_store`]); neither is written when the value is packed into its word
+    /// (FTEF-6.48). An entity's field is stored through its address
+    /// ([`Checker::field_store`]), an 8- or 16-bit one by a small store (FTEF-2.12). A pointer's
+    /// index is made an integer ([`Checker::store_target`]) and the value stored through it
+    /// ([`Self::store_to_pointer`]).
+    ///
+    /// FTEF-31.5: an element at an index that is no constant (`QCC_StoreToArray`) is stored by
+    /// its address when the target has `OP_GLOBALADDRESS` or `OP_GSTOREP_F`, the index made an
+    /// integer; else by the `ArraySet` function ([`Checker::array_set`]), a value of another
+    /// type than the element's the fatal error "Type mismatch on indexed assignment of NAME: A
+    /// VALUE, needed B.", a vector's component index divided by 3, the index made a float. A
+    /// string's character is stored by `OP_STOREP_C` or `OP_STOREP_I8`, emulated as a word's
+    /// load, mask and or.
+    pub(super) fn store_to_ref(
         &mut self,
         lhs: &Value,
         stored: &Value,
+        (target, how): (&Type, RefStore),
         span: Span,
     ) -> Result<(), Fatal> {
         // FTEF-6.15, FTEF-6.51: a bitfield whose store does not pack it, through a pointer or
@@ -2084,7 +2099,26 @@ impl Checker<'_> {
             self.env.report(Code::E0357, span, message);
         }
         match &lhs.reference {
-            Reference::Element(element) if element.index.known().is_none() => {
+            Reference::Global => match how {
+                RefStore::Assigned(_) | RefStore::Packed => Ok(()),
+                RefStore::Updated(_) => self.definition_store(lhs, stored, target, span),
+            },
+            Reference::Element(element) if element.index.known().is_some() => {
+                let fold = match how {
+                    RefStore::Packed => return Ok(()),
+                    RefStore::Assigned(fold) | RefStore::Updated(Some(fold)) => fold,
+                    RefStore::Updated(None)
+                        if stored.temp.is_some() && stored.temp == self.last_temp =>
+                    {
+                        Fold::Folded
+                    }
+                    RefStore::Updated(None) => Fold::Stored,
+                };
+                self.element_store(lhs, stored, (target, span), fold);
+                Ok(())
+            }
+            Reference::Element(element) => {
+                self.array_set(lhs, stored, target, span)?;
                 let ElementRef {
                     base,
                     index,
@@ -2137,18 +2171,9 @@ impl Checker<'_> {
                         return Ok(());
                     };
                     let pointer = Some(ir::Name::Made(made));
-                    // FTEF-31.20, FTEF-6.18: a value of no word type is stored through the
-                    // address word by word (`QCC_StoreToPointer`).
-                    let ty = self.stored_type(lhs, stored).clone();
-                    if self.stored_by_words(&ty) {
-                        let at = index.as_ref().and_then(|index| self.name_of(index));
-                        if !self.store_words_through(stored, pointer, at, &ty, span) {
-                            self.followed = false;
-                        }
-                        return Ok(());
-                    }
-                    // FTEF-6.44, FTEF-6.45: any other element is stored through the address as
-                    // through a pointer.
+                    // FTEF-6.44, FTEF-6.45, FTEF-31.20: the element is stored through the
+                    // address as through a pointer, a value of no word type word by word
+                    // (`QCC_StoreToPointer`).
                     return self.store_to_pointer(lhs, index.as_ref(), stored, pointer, span);
                 }
                 let null = stored.known().is_some_and(Constant::null);
@@ -2170,23 +2195,23 @@ impl Checker<'_> {
             }
             Reference::Character(index) => self.store_character(lhs, index, stored, span),
             Reference::Accessor(accessor) => self.accessor_set(lhs, accessor, stored, span),
-            // FTEF-2.12: a field of an 8- or 16-bit integer is stored through its address.
-            Reference::Field(_) => match narrow_bits(&lhs.ty) {
-                Some(16) => self.small_store(Op::StorepI16, stored, None, None, span),
-                Some(_) => self.small_store(Op::StorepI8, stored, None, None, span),
-                None => Ok(()),
-            },
-            Reference::Global | Reference::ArrayHead(_) | Reference::Element(_) => Ok(()),
-            Reference::Pointer(pointer) => {
-                // `QCC_SupplyConversion(dest->index, ev_integer, true)`.
-                let index = match &pointer.index {
-                    Some(index) if self.etype_of(&index.ty) != Some(Etype::Integer) => {
-                        let int = Type::Named("__int32".into());
-                        Some(self.supplied(index, &int, span)?)
-                    }
-                    index => index.clone(),
+            Reference::Field(_) => {
+                self.field_store(lhs, stored, target, span);
+                // FTEF-2.12: a field of an 8- or 16-bit integer is stored through its address.
+                match narrow_bits(&lhs.ty) {
+                    Some(16) => self.small_store(Op::StorepI16, stored, None, None, span),
+                    Some(_) => self.small_store(Op::StorepI8, stored, None, None, span),
+                    None => Ok(()),
+                }
+            }
+            Reference::ArrayHead(_) => Ok(()),
+            Reference::Pointer(_) => {
+                let lhs = self.store_target(lhs, span)?;
+                let Reference::Pointer(pointer) = &lhs.reference else {
+                    return Ok(());
                 };
-                self.store_to_pointer(lhs, index.as_ref(), stored, pointer.named, span)
+                let index = pointer.index.clone();
+                self.store_to_pointer(&lhs, index.as_ref(), stored, pointer.named, span)
             }
         }
     }

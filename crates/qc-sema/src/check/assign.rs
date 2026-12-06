@@ -17,7 +17,7 @@ use qc_syntax::{SyntaxKind, SyntaxNode};
 use crate::cast::{Source, Supply};
 use crate::check::call::{REGISTER_PARMS, SETTER_VALUE_SLOT};
 use crate::check::constant::Constant;
-use crate::check::emulate::conversion_opcodes;
+use crate::check::emulate::{conversion_opcodes, written_as};
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
@@ -26,7 +26,7 @@ use crate::check::opcodes::row;
 use crate::check::pointer::SmallStore;
 use crate::check::reference::word_type;
 use crate::check::truth::{Test, is_truth};
-use crate::check::{Constness, Fold, Reference, Sym, Value, ValueUse};
+use crate::check::{Constness, Fold, RefStore, Reference, Sym, Value, ValueUse};
 use crate::ir;
 
 use crate::lower::Qualifier;
@@ -122,11 +122,6 @@ pub(super) const fn assign_spelling(op: BinaryOp) -> Option<Assign> {
         _ => return None,
     })
 }
-
-/// The bits of an 8-bit integer, the least a struct holds.
-const BYTE_BITS: u32 = 8;
-/// The bits of a 16-bit integer.
-const SHORT_BITS: u32 = 16;
 
 /// `opcodes_addstore`.
 const ADD: &[Op] = &[
@@ -388,9 +383,11 @@ impl Checker<'_> {
                 if steps.len() > 1 {
                     self.followed = false;
                 }
-                self.emit(store, &stored, &Value::unknown(), span)?;
-                let source = self.store_source(store, &stored);
-                self.name_last(store, source, lhs.name());
+                let source = Value {
+                    operand: self.store_source(store, &stored),
+                    ..stored.clone()
+                };
+                self.emit(store, &source, &Value::operand(lhs.name()), span)?;
                 // A converting store a helper emulates ends with a plain store of its value.
                 match store {
                     Op::StoreIf => self.name_last(Op::StoreF, None, lhs.name()),
@@ -408,40 +405,21 @@ impl Checker<'_> {
                 self.fold_into(&stored, lhs.name());
             }
         }
-        // A packed value's only store is the pack into its word (FTEF-6.48).
-        if matches!(kind, Assign::Compound(..)) && !packs {
-            self.definition_store(&lhs, &stored, &target, span)?;
-        }
-        let element = if matches!(kind, Assign::Store | Assign::Compound(..)) && !packs {
-            let fold = if folded { Fold::Folded } else { Fold::Stored };
-            self.element_store(&lhs, &stored, (&target, span), fold)
-        } else {
-            ElementStore::NotOne
-        };
-        if block_folds {
-            self.drop_block(&stored);
-        }
-        // FTEF-19.78: an element at an index that is no constant is stored by the array's
-        // `ArraySet*` function: the index and the value stored to its parameters, then `CALL2`.
-        if matches!(kind, Assign::Store | Assign::Compound(..)) {
-            self.array_set(&lhs, &stored, &target, span)?;
-        }
-        self.field_store(&lhs, &stored, &target, span);
-        let lhs = self.store_target(&lhs, span)?;
-        self.pointer_store(&lhs, &stored, span)?;
         // A struct stored through a pointer, or through an array's address at an index that is
         // no constant, is written word by word or refused where it is stored (FTEF-6.18,
         // FTEF-31.20). Any other store of a struct or a union is word groups the body does
         // not follow (FTE-14.5).
         // At such an index on a target with no address to store through, the struct is the
         // array's setter's argument (FTEF-32.27, FTEF-32.25).
+        // An element at a constant index is its definition's words ([`Checker::element_store`]).
         let by_address = match &lhs.reference {
             // FTEF-6.34: a field's is its pieces ([`Checker::field_store`]).
             Reference::Pointer(_) | Reference::Field(_) => true,
-            Reference::Element(at) => at.index.known().is_none(),
+            // A struct is no packed value, and at global scope no statement is followed.
+            Reference::Element(_) => true,
             _ => false,
         };
-        if structured && !copied && !folded && element == ElementStore::NotOne && !by_address {
+        if structured && !copied && !folded && !by_address {
             self.followed = false;
         }
         // FTEF-29.3: `QCC_StoreSRefToRef`.
@@ -450,8 +428,18 @@ impl Checker<'_> {
             self.env.report(Code::W0241, span, message);
         }
         self.store_mismatch(&stored, &lhs.place(), &target, span)?;
+        let fold = if folded { Fold::Folded } else { Fold::Stored };
+        let how = match kind {
+            // A packed value's only store is the pack into its word (FTEF-6.48).
+            _ if packs => RefStore::Packed,
+            Assign::Store => RefStore::Assigned(fold),
+            Assign::Compound(..) => RefStore::Updated(Some(fold)),
+        };
         let stored = self.pack(&lhs, &stored, span)?;
-        self.store_reference(&lhs, &stored, span)?;
+        self.store_to_ref(&lhs, &stored, (&target, how), span)?;
+        if block_folds {
+            self.drop_block(&stored);
+        }
         self.not_an_lvalue(&lhs, span);
         if matches!(kind, Assign::Compound(..)) {
             self.freed_again(&lhs, span);
@@ -1038,7 +1026,7 @@ impl Checker<'_> {
             copy = self
                 .generated
                 .last()
-                .filter(|statement| statement.op == store)
+                .filter(|statement| statement.op == written_as(store))
                 .and_then(|_| self.last_made());
             self.name_last(store, self.name_of(&old), copy.map(ir::Name::Made));
         }
@@ -1112,8 +1100,7 @@ impl Checker<'_> {
         if operand.packs() {
             self.pack(operand, &updated, span)?;
         } else {
-            let stored_to = self.update_stores(operand, &updated, &target, span)?;
-            self.store_reference(&stored_to, &updated, span)?;
+            self.store_to_ref(operand, &updated, (&target, RefStore::Updated(None)), span)?;
         }
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
@@ -1384,33 +1371,11 @@ impl Checker<'_> {
         }
     }
 
-    /// The store an update, a postfix's or a prefix's, makes of `updated` to `operand` of type
-    /// `target`: by the array's setter, through the field's address, through the pointer, to
-    /// the definition, or to a constant-index element, folding into the statement that made the
-    /// value where it can. The operand as it is stored to ([`Self::store_target`]).
-    pub(super) fn update_stores(
-        &mut self,
-        operand: &Value,
-        updated: &Value,
-        target: &Type,
-        span: Span,
-    ) -> Result<Value, Fatal> {
-        self.array_set(operand, updated, target, span)?;
-        self.field_store(operand, updated, target, span);
-        let operand = &self.store_target(operand, span)?;
-        self.pointer_store(operand, updated, span)?;
-        let folded = updated.temp.is_some() && updated.temp == self.last_temp;
-        self.definition_store(operand, updated, target, span)?;
-        let fold = if folded { Fold::Folded } else { Fold::Stored };
-        let _stored = self.element_store(operand, updated, (target, span), fold);
-        Ok(operand.clone())
-    }
-
     /// FTEF-31.37: `target` as a store writes it, a pointer's index made an integer once
-    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), which both
-    /// [`Self::pointer_store`] and [`Checker::store_reference`] then read. An index converted
-    /// by emulation is not followed: such a target has no store at an offset to write.
-    fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
+    /// (`QCC_StoreToRef`'s `QCC_SupplyConversion(dest->index, ev_integer, true)`), by
+    /// [`Checker::store_to_ref`]. An index converted by emulation is not followed: such a target
+    /// has no store at an offset to write.
+    pub(super) fn store_target(&mut self, target: &Value, span: Span) -> Result<Value, Fatal> {
         let Reference::Pointer(pointer) = &target.reference else {
             return Ok(target.clone());
         };
@@ -1436,7 +1401,7 @@ impl Checker<'_> {
     /// FTEF-29.13: the store of `stored` to the definition `lhs` of type `target` by a compound
     /// assignment or a postfix: folded into the statement that made the value
     /// (`opt_assignments`), else its `OP_STORE_*`.
-    fn definition_store(
+    pub(super) fn definition_store(
         &mut self,
         lhs: &Value,
         stored: &Value,
@@ -1451,33 +1416,29 @@ impl Checker<'_> {
             return Ok(());
         }
         let store = self.store_of(target, span);
-        self.emit(store, stored, &Value::unknown(), span)?;
-        self.name_last(store, self.name_of(stored), lhs.name());
+        self.emit(store, stored, &Value::operand(lhs.name()), span)?;
         Ok(())
     }
 
     /// FTEF-31.10: the store of `stored` to the element `lhs` at a constant index, a word of
     /// the array's definition, stored as a definition is unless the value folds into the
     /// statement that made it (`folded`).
-    fn element_store(
+    pub(super) fn element_store(
         &mut self,
         lhs: &Value,
         stored: &Value,
         (target, span): (&Type, Span),
         fold: Fold,
-    ) -> ElementStore {
+    ) {
         let folded = fold == Fold::Folded;
-        let Reference::Element(element) = &lhs.reference else {
-            return ElementStore::NotOne;
-        };
-        if element.index.known().is_none() || self.global {
-            return ElementStore::NotOne;
+        if self.global {
+            return;
         }
         // The element's word, as a read of it at a constant index names it.
         let to = lhs.definition_place().and_then(|place| place.word());
         if folded {
             self.fold_into(stored, to);
-            return ElementStore::Stored;
+            return;
         }
         // The element is its definition's words, stored as a definition is
         // ([`Checker::store_steps`]): a struct, or a 64-bit value where the target has no
@@ -1499,7 +1460,6 @@ impl Checker<'_> {
                 }
             }
         }
-        ElementStore::Stored
     }
 
     /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target`: an integer by
@@ -1528,162 +1488,17 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.18: a value stored through the pointer `lhs`, `*p = v` or `p[i] = v`, word by word
-    /// when its type is no word type ([`Checker::stored_by_words`],
-    /// [`Self::store_words_through`]); any other store through a pointer is written where it is
-    /// checked ([`Checker::store_to_pointer`], FTEF-6.45).
-    fn pointer_store(&mut self, lhs: &Value, stored: &Value, span: Span) -> Result<(), Fatal> {
-        let Reference::Pointer(pointer) = &lhs.reference else {
-            return Ok(());
-        };
-        let ty = self.stored_type(lhs, stored).clone();
-        // A bitfield is an integer, which is no type stored word by word.
-        if self.global || !self.stored_by_words(&ty) {
-            return Ok(());
-        }
-        let at = pointer.index.as_ref().and_then(|index| self.name_of(index));
-        let named = pointer.index.is_none() || at.is_some();
-        if !(named && self.store_words_through(stored, pointer.named, at, &ty, span)) {
-            self.followed = false;
-        }
-        Ok(())
-    }
-
-    /// FTEF-6.18: `QCC_StoreToPointer`'s `case ev_struct: case ev_union:` on a target whose
-    /// stores take an offset: the `words` words of `stored` stored through `pointer`,
-    /// `OP_STOREP_V` for each three when the target has it, `OP_STOREP_I64` by FTEQCC's test
-    /// of bits against words (`for (; i+(32*2) <= type->size; i+=32*2)`), then `OP_STOREP_I`,
-    /// or else `OP_STOREP_F`, for each word left. Each is stored at its word's index: the
-    /// word itself with no `index`, else `OP_ADD_I` of `index` and the word, which the first
-    /// word folds away. Whether it was written: not on a target whose stores take no offset,
-    /// nor from a value whose words the body cannot name, nor a struct `ty` that is not whole
-    /// words, whose last 16 or 8 bits FTEQCC stores by `OP_STOREP_I16` or `OP_STOREP_I8` (`if
-    /// (i+16 <= bits) ... else if (i+8 <= bits)`) and whose index it scales by its alignment.
-    pub(super) fn store_words_through(
-        &mut self,
-        stored: &Value,
-        pointer: Option<ir::Name>,
-        index: Option<ir::Name>,
-        ty: &Type,
-        span: Span,
-    ) -> bool {
-        let Some(layout) = self.env.layout(ty) else {
-            return false;
-        };
-        if layout.bits != 0 || layout.align != WORD_ALIGNMENT {
-            // FTEF-6.35: a struct of 8 or 16 bits in all is one small store of its word.
-            let small = match layout.bits {
-                BYTE_BITS => Some(Op::StorepI8),
-                SHORT_BITS => Some(Op::StorepI16),
-                _ => None,
-            };
-            let from = self
-                .name_of(stored)
-                .filter(|name| matches!(name, ir::Name::Def(..) | ir::Name::Made(_)));
-            let (Some(op), Some(from), Some(pointer), None) = (small, from, pointer, index) else {
-                return false;
-            };
-            let target = self.env.target_at(span.start);
-            if !target.stores_at_offset()
-                || !(target.valid(op) || SmallStore::EMULATION.iter().all(|&op| target.valid(op)))
-            {
-                return false;
-            }
-            self.small_store_through(op, [from, pointer], span);
-            self.read_returned(stored);
-            self.last_temp = None;
-            return true;
-        }
-        let words = layout.words;
-        let target = self.env.target_at(span.start);
-        let from = self.name_of(stored).filter(|name| {
-            matches!(
-                name,
-                ir::Name::Def(..) | ir::Name::Made(_) | ir::Name::Immediate(_) | ir::Name::Return
-            )
-        });
-        let (Some(from), Some(pointer)) = (from, pointer) else {
-            return false;
-        };
-        // FTEF-6.50: on a target whose stores take no offset, the index is added to the pointer
-        // first, then each piece is stored through the pointer moved to its word.
-        if !target.stores_at_offset() {
-            if !target.valid(Op::AddPiw) {
-                return false;
-            }
-            let base = match index {
-                // An index of 0 adds nothing, its `OP_ADD_PIW` folded away (FTEF-6.45).
-                None
-                | Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [0, _, _],
-                })) => Some(pointer),
-                Some(index) => self
-                    .push_made(Op::AddPiw, Some(pointer), Some(index))
-                    .map(ir::Name::Made),
-            };
-            let Some(base) = base else {
-                return false;
-            };
-            for (at, op) in self.moved_store_steps(words, span) {
-                let word = ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [at, 0, 0],
-                });
-                let through = if at == 0 {
-                    Some(base)
-                } else {
-                    self.push_made(Op::AddPiw, Some(base), Some(word))
-                        .map(ir::Name::Made)
-                };
-                self.generated.push(ir::BodyStatement {
-                    a: from.word(at),
-                    b: through,
-                    ..ir::BodyStatement::bare(op)
-                });
-            }
-            self.read_returned(stored);
-            self.last_temp = None;
-            return true;
-        }
-        for (at, op) in self.offset_store_steps(words, span) {
-            let word = ir::Name::Immediate(ir::Immediate {
-                kind: ir::ImmediateKind::Integer,
-                words: [at, 0, 0],
-            });
-            let place = match index {
-                None => Some(word),
-                Some(index) if at == 0 => Some(index),
-                // `OP_ADD_I` of a constant index and the word folds to their sum.
-                Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [first, _, _],
-                })) => Some(ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Integer,
-                    words: [first.wrapping_add(at), 0, 0],
-                })),
-                Some(index) => self
-                    .push_made(Op::AddI, Some(index), Some(word))
-                    .map(ir::Name::Made),
-            };
-            self.generated.push(ir::BodyStatement {
-                a: from.word(at),
-                b: Some(pointer),
-                c: place,
-                ..ir::BodyStatement::bare(op)
-            });
-        }
-        self.read_returned(stored);
-        self.last_temp = None;
-        true
-    }
-
-    /// FTEF-6.35: the statements of [`Checker::small_store`] of `op` for `value` through
+    /// FTEF-6.52: the statements of [`Checker::small_store`] of `op` for `value` through
     /// `pointer`
     /// at index 0: the opcode itself where the target has it, else the word read by
     /// `OP_LOADP_I`, the value masked and shifted to its bits, the word's own bits cleared,
     /// the two joined and the word stored back by `OP_STOREP_I` (or else `OP_STOREP_F`).
-    fn small_store_through(&mut self, op: Op, [value, pointer]: [ir::Name; 2], span: Span) {
+    pub(super) fn small_store_through(
+        &mut self,
+        op: Op,
+        [value, pointer]: [ir::Name; 2],
+        span: Span,
+    ) {
         let target = self.env.target_at(span.start);
         let constant = |kind, word: u32| {
             Some(ir::Name::Immediate(ir::Immediate {
@@ -2022,7 +1837,7 @@ impl Checker<'_> {
     /// FTEF-19.78: the store of `stored` to the element `lhs` at an index that is no constant,
     /// by the array's `ArraySet*` function: the index stored to its first parameter unless it
     /// folds, the value to its second, then `CALL2`.
-    fn array_set(
+    pub(super) fn array_set(
         &mut self,
         lhs: &Value,
         stored: &Value,
@@ -2037,7 +1852,7 @@ impl Checker<'_> {
         }
         // FTEF-31.20, FTEF-31.39, FTEF-31.45: a target with `OP_GLOBALADDRESS` stores through
         // the array's address, and one with `OP_GSTOREP_F` through its global's number, not by
-        // `ArraySet*`, as [`Checker::store_reference`] writes.
+        // `ArraySet*`, as [`Checker::store_to_ref`] writes.
         let opcodes = self.env.target_at(span.start);
         if opcodes.valid(Op::Globaladdress) || opcodes.valid(Op::GstorepF) {
             return Ok(());
@@ -2679,16 +2494,6 @@ enum Compounded {
     InPlace(Value),
     /// Nothing more is checked.
     Unchecked,
-}
-
-/// Whether an assignment's target was an element at a constant index, which
-/// [`Checker::element_store`] stores.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ElementStore {
-    /// It was, and its store is written.
-    Stored,
-    /// The target is no such element.
-    NotOne,
 }
 
 /// Which of FTEQCC's functions stores a constant 0, each from zeroes of its own choosing.
