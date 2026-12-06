@@ -7189,6 +7189,23 @@ fn a_logic_opcode_is_chosen_by_which_operands_are_floats() {
     }
 }
 
+// spec FTEF-27.22: under `lo` and `ifstring` only a string left operand is compared with the
+// empty string; a float's is tested as it is (the pinned FTEQCC's statements for the source)
+#[test]
+fn ifstring_leaves_a_float_left_operand_of_logicops() {
+    let p = fte_progs(
+        "#pragma target fte\n#pragma flag enable lo\n#pragma flag enable ifstring\n\
+         float() f = #1; float x; string s;\n\
+         void() main = { x = (x && f()); if (s && f()) x = 2; };\n",
+    );
+    assert_eq!(
+        names_in(&p, "main"),
+        [
+            "IFNOT_F", "CALL0", "AND_F", "NE_S", "IFNOT", "CALL0", "AND_F", "IFNOT", "STORE_F"
+        ]
+    );
+}
+
 // spec FTEF-27.22: under `ifstring` a string operand is compared with the empty string, and two
 // string operands are `!(!a || !b)` and `!(!a && !b)`
 #[test]
@@ -9012,6 +9029,19 @@ fn a_union_of_fields_is_expanded() {
         assert_eq!(words(p, global(p, name), 1), [field], "{name}");
     }
     assert_eq!(p.entityfields, 8);
+}
+
+// spec FTEF-6.40: a bitfield or `void` member of a struct of fields makes no field, and takes
+// no word (the pinned FTEQCC's records for the same source)
+#[test]
+fn a_bitfield_or_void_member_makes_no_field() {
+    let compiled = compile_fteqcc(
+        "#pragma target fte\nentity e; float x;\n.struct { float a; int b : 3; void c; float d; };\n\
+         void() main = { x = e.a + e.d; };\n",
+    )
+    .unwrap();
+    let expected = [("", 0), ("a", 0), ("d", 1)];
+    assert_eq!(field_records(&compiled.progs), named_fields(&expected));
 }
 
 // spec FTEF-19.89: a record whose field is before every record's from the second goes to the

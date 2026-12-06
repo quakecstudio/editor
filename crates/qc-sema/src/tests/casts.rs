@@ -455,6 +455,8 @@ fn state_headers_and_typedef_enum_values() {
         codes("void() g = [++ nope .. 2] {};\n"),
         [Code::E0301, Code::E0238]
     );
+    // A missing last frame is the parser's error alone, as the pinned FTEQCC gives it.
+    assert_eq!(codes("void() g = [++ 1 .. ] {};\n"), [Code::E0201]);
     assert_eq!(
         codes("#pragma flag enable typeexplicit\nvoid() g = [1i, 5] {};\n"),
         [Code::E0236]

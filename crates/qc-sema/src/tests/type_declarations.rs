@@ -983,6 +983,14 @@ fn a_bodys_struct_ends_with_the_body() {
         ),
         []
     );
+    // The struct is gone at the first byte after the body's `}` (the pinned FTEQCC's errors).
+    assert_eq!(
+        errors(
+            "void k() { struct S { float a; } x; x.a = 1; }S z;\nvoid() g = { z.a = 1; };",
+            &[]
+        ),
+        [Code::E0203, Code::E0301, Code::E0204]
+    );
 }
 
 // spec FTEF-6.37: a struct an inner block writes ends with that block, in the same body, and
