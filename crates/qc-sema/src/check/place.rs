@@ -9,7 +9,7 @@
 //! reference (`QCC_ref_t::base` and `QCC_ref_t::index`) and every subscript, member and
 //! component adds to the index (`QCC_PR_ParseRefArrayPointer`); here the pair is read from a
 //! value in one place, [`Value::definition_place`], so that a read, a store, an address and an increment
-//! of a reference agree on where it is (FTEF-31.28, FTEF-31.32).
+//! of a reference agree on where it is (FTEF-31.41, FTEF-31.32).
 
 use crate::check::reference::{eval_int, narrow_bits};
 use crate::check::{MemberStart, Reference, Sym, Value};

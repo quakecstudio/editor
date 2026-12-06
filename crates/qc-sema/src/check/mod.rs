@@ -484,6 +484,35 @@ impl Value {
         }
     }
 
+    /// The bit its bitfield starts at as FTEQCC's reference carries it, `ref->bitofs`: an 8- or
+    /// 16-bit integer member's is 0, its byte carried in the index instead (`ofs+=(mbitofs>>3);
+    /// mbitofs &= 7;`, FTEF-6.48); 0 for a value that is no bitfield.
+    pub(crate) fn bit_offset(&self) -> u32 {
+        match self.bitfield {
+            Some(_) if reference::narrow_bits(&self.ty).is_some() => 0,
+            Some(bitfield) => bitfield.offset,
+            None => 0,
+        }
+    }
+
+    /// A pointer to `pointee` whose value is the operand `name`, `QCC_PR_GenerateAddressOf`
+    /// giving back the pointer's own reference for `&p[0]` and `&*p` (FTEF-6.49); a pointer
+    /// the body does not name when `name` is no definition's word or parameter.
+    pub(crate) fn named_pointer(pointee: Type, name: Option<ir::Name>) -> Self {
+        let pointer = Self::of(Type::Pointer(pointee.into()));
+        match name {
+            Some(ir::Name::Def(def, word)) => Self {
+                sym: Sym::Def(def, false, word),
+                ..pointer
+            },
+            Some(ir::Name::Parameter(slot)) => Self {
+                parameter: Some(slot),
+                ..pointer
+            },
+            _ => pointer,
+        }
+    }
+
     /// An array's element at a constant index as the word of its definition it is; any other
     /// value as it is.
     pub(crate) fn placed(self) -> Self {
@@ -654,7 +683,7 @@ pub(crate) struct StructMemberFacts {
     pub(crate) ty: Type,
     /// Whether it is an array.
     pub(crate) array: bool,
-    /// An array's first size, when it is an integer literal (FTEF-6.43).
+    /// An array's first size, when it is an integer literal (FTEF-6.49).
     pub(crate) length: Option<u32>,
     /// A bitfield's width in bits, when the model knows it.
     pub(crate) bits: Option<u32>,
@@ -662,7 +691,7 @@ pub(crate) struct StructMemberFacts {
     pub(crate) position: Option<u32>,
 }
 
-/// An array a struct's member is (FTEF-6.43): its first size, when the model knows it, and
+/// An array a struct's member is (FTEF-6.49): its first size, when the model knows it, and
 /// where it starts, which its index is added to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MemberArray {
@@ -695,6 +724,9 @@ pub(crate) struct Bitfield {
     pub(crate) offset: u32,
     /// The word it is in, from the struct's start.
     pub(crate) word: u32,
+    /// The byte of its word it starts at, which its address points to (`bitofs / 8`): a
+    /// narrow integer member is read and stored at bit `offset`, 0, but addressed there.
+    pub(crate) byte: u32,
     /// Whether its base is `int`, read by `OP_BITEXTEND_I`; `uint` is `OP_BITEXTEND_U`.
     pub(crate) signed: bool,
 }
@@ -709,7 +741,7 @@ pub(crate) enum Reference {
     Field(Box<FieldRef>),
     /// An array named bare, whose type is its elements' (`REF_ARRAYHEAD`): reading it takes its
     /// address (FTEF-31.4). A struct's member array carries its length and its word in the
-    /// struct, which no definition holds (FTEF-6.43).
+    /// struct, which no definition holds (FTEF-6.49).
     ArrayHead(Option<MemberArray>),
     /// A word of a definition at an index (`REF_ARRAY`, `REF_GLOBAL` with an index).
     Element(Box<ElementRef>),

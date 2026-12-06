@@ -777,7 +777,61 @@ inheritance, bitfields and nested members.
   Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_FindStructMember`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseStruct`; checked against
   the pinned FTEQCC (2026-12-05).
-- **FTEF-6.43** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
+- **FTEF-6.43** **Withdrawn** 2026-12-05 (L-107): it said a struct member array through a pointer
+  at no words, the pointer itself, is not followed, which it now is. Replaced by FTEF-6.49.
+- **FTEF-6.44** A value of 8 or 16 bits read or stored through a pointer is the body's own
+  statements: a store is `QCC_StoreToPointer`'s `QCC_PR_Statement_SmallStore`, `OP_STOREP_I8` or
+  `OP_STOREP_I16` of the value through the pointer at the index, no operand c with none
+  (`QCC_PR_SimpleStatement(&pr_opcodes[opcode], val,ptr,idx, false)`), or on a target without it
+  the emulation of FTEF-6.18, its word read through the pointer at `idx >> 2` or `idx >> 1` and
+  stored back by `OP_STOREP_I` at the same index; a read is `QCC_LoadFromPointer`'s
+  `OP_LOADP_U8` and its sign extension for a signed byte (FTEF-27.10), or the narrow load's
+  emulation, its word read through the pointer. So on the FTE target `*bp = b;` of an `__int8 *bp`
+  is `STOREP_I8 b, bp`, `bp[i] = 3` `STOREP_I8 3i, bp, i`, and `hp[i] = f` of an `__int16 *hp`
+  the masked word stored by `STOREP_I hp, i >> 1`; `bp[i] += 1` and `bp[i]++` read the byte and
+  store it back. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_StoreToPointer`, `QCC_PR_Statement_SmallStore`,
+  `QCC_LoadFromPointer`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.45** A 64-bit value, a double or an `__int64`, stored through a pointer is
+  `OP_STOREP_I64` of the value through the pointer at the index where the target has it. Where
+  it does not, `QCC_StoreToPointer` stores it as two words, each by `OP_STOREP_FLD`, the second
+  word at the index plus one by `OP_ADD_I`, a constant's folded, or with no index at `1i`
+  (`case ev_double: case ev_int64: ...`). On a target whose stores take no offset, the index is
+  first added to the pointer (`dest = QCC_PR_StatementFlags(&pr_opcodes[OP_ADD_PIW], dest, idx,
+  NULL, STFL_PRESERVEA)`), an index of 0 adding nothing, and the second word goes through the
+  pointer moved on a word by `OP_ADD_PIW`. Each store through a pointer is written once, with
+  the pointer it goes through as its operand. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_StoreToPointer`; checked
+  against the pinned FTEQCC on `fte_5768` and `fte_5529` (2026-12-05).
+- **FTEF-6.46** A narrow member of an element at an index that is no constant, `nsarr[k].d`
+  of a struct `{ __int8 c; __int8 d; float f; }`, is an element of the array counted in the
+  member's units: the index times the struct's units (`idx = QCC_PR_Statement(&pr_opcodes[OP_MUL_I],
+  idx, QCC_MakeIntConst(t->align/p->type->align), NULL)`, 8 bytes for that struct), then the
+  member's units added (`ofs*=(32/p->type->align); ofs+=(mbitofs>>3);`). It is read and stored
+  through the array's address as a narrow element at such an index is (FTEF-31.40). Source:
+  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.47** The address of a narrow member of a definition, or of an element of one at a
+  constant index, is in bytes: `OP_GLOBALADDRESS` of the definition whole, then `OP_ADD_I` of
+  its words before the member times 4 and the member's byte in its word (`if (operand->bitofs)
+  ptr = QCC_PR_Statement(&pr_opcodes[OP_ADD_I], ptr, QCC_MakeIntConst(operand->bitofs/8),
+  NULL)`). So `&ns.d` is `GLOBALADDRESS ns` and `ADD_I address, 1`, and `&nsarr[1].d` adds 9.
+  Through a pointer it is the pointer plus the member's bytes by `OP_ADD_I` (`&pn->d`), at an
+  index that is no constant the index times the struct's bytes added first (`&pn[k].d`).
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.48** A narrow member of a definition, or of an element of one at a constant index,
+  is at its own bits of its word: FTEQCC carries its byte in the reference's index (`ofs+=(mbitofs>>3);
+  mbitofs &= 7;`), which the read and the store make bits again (`idx *= dest->cast->align;
+  bitofs += idx&31;`). So `nsarr[1].c = ri` packs at bit 0 of the element's first word and
+  `ns.d = 2` at bit 8. Its reference's `bitofs` is 0 (`mbitofs &= 7`), so a postfix of it is
+  no "post increment operator on bitfield". A compound assignment, a prefix and a discarded
+  postfix of such a member, of a bitfield, or of a narrow element at a constant index read the
+  word, step the value and pack it back, the pack the only statement that writes the word:
+  `st.c++` is `LSHIFT_I`, `RSHIFT_I`, `ADD_I`, then the pack of FTEF-6.15. A deliberate
+  divergence: the value of such an assignment or prefix is read again from the word, which the
+  pinned FTEQCC reads at bit 0 whatever the member's bit (`QCC_DefToRef` keeps no `bitofs`), so
+  `x = (st.b = 2)` there gives the word's lowest bits; this compiler reads the member's own
+  bits, the value assigned. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_StoreSRefToRef`,
+  `QCC_RefToDef`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.49** A struct's member array named bare is its head (`REF_ARRAYHEAD`), with the
   member's first size as its length: `s.a[4]` of a `float a[3]` is "(constant) array index out of
   bounds (0 <= 4 < 3)". Its index is added to the member's word in the struct
   (`QCC_PR_ParseRefArrayPointer`'s `idx`, an `int` on a target with `OP_ADD_I` and else a float):
@@ -791,10 +845,21 @@ inheritance, bitfields and nested members.
   pointer and the words to the member, made an integer, the element's words included, so of
   `struct S { float b; float a[4]; }; S *sp;` on the FTE target `q = sp->a` is `ADD_PIW sp, 1i`,
   `q = sp[1].a` `ADD_PIW sp, 6i` and `q = sp[i].a` `MUL_F i, 5`, `CONV_FI`, `ADD_I temp, 1i`,
-  `ADD_PIW sp, temp`; at no words it is the pointer itself (`STORE_P sp, q`), which our compiler
-  does not follow. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_GenerateAddressOf`;
+  `ADD_PIW sp, temp`. At no words it is the pointer itself, with no statement (`STORE_P sp, q`),
+  and so is `&p[0]`, `&*p` and the address of a member at word 0 through a pointer (`&pn->c`),
+  narrow or not. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`, `QCC_PR_GenerateAddressOf`;
   checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.50** A struct stored through a pointer on a target whose stores take no offset
+  (`QCC_OPCode_StorePOffset` false) has the index added to the pointer first by `OP_ADD_PIW`,
+  then each piece stored through the pointer moved to its word, `newptr =
+  QCC_PR_StatementFlags(&pr_opcodes[OP_ADD_PIW], dest, QCC_MakeIntConst(i), ...)`, the first
+  through the pointer itself: `OP_STOREP_V` for each three words (`for (i = 0; i+2 < type->size;
+  i+=3)`, whether the target has it or not), `OP_STOREP_I64` for each two where the target has
+  it, then `OP_STOREP_F` for each word left. A target without `OP_ADD_PIW` emulates it, which is
+  not followed. On a target whose stores take an offset, a piece's index that is a constant
+  plus its word folds to their sum (`ps[2] = st` stores at `4i` and `5i`). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreToPointer`; checked against the pinned FTEQCC on `fte_5529` and `fte_5768`
+  (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -6214,7 +6279,17 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   by another function and compared once (FTE-14.9). Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_StoreSRefToRef`, `QCC_TryEvaluateCast`; `engine/qclib/qcc_pr_lex.c`, `typecmp_lax`.
-- **FTEF-29.22** A compound assignment to what a pointer points at is updated in place as
+- **FTEF-29.22** **Withdrawn** 2026-12-05 (L-107): it said a store through a pointer of a narrow
+  integer, a bitfield, a 64-bit value or a struct is not followed, which each now is. Replaced by
+  FTEF-29.24.
+- **FTEF-29.23** The value of an assignment whose store folded into the statement that
+  made its value (FTEF-29.13) is the definition the statement then writes, an element's at a
+  constant index or a vector's component as a whole definition's: `v[0] = v[1] = 16 * x` is
+  `MUL_F 16, x, v_y` and `STORE_F v_y, v_x`, and `x = arr[2] = 2 * y` is `MUL_F` into
+  `arr`'s third word and `STORE_F` of that word to `x`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags`' `opt_assignments`; checked against the pinned FTEQCC's output
+  (2026-11-19).
+- **FTEF-29.24** A compound assignment to what a pointer points at is updated in place as
   a field is (FTEF-29.17), where the target has the opcode for its types: `if (ops_ptr &&
   (lhsr->type == REF_FIELD || lhsr->type == REF_POINTER))`, then `lhsr =
   QCC_PR_GenerateAddressOf(&ptr, lhsr); ... rhsd = QCC_PR_Statement(op, rhsd, lhsd, NULL);`.
@@ -6227,19 +6302,12 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   -= 1)` and `x = (e.health += 1)` end with `STORE_F temp, x`. Where the target has no such
   opcode for the types, an integer member's on `fte`, the member is loaded through the
   pointer, the operation applied and the result stored back through it: `p->n += 2i` is
-  `LOADP_I; ADD_I; STOREP_I`. A type narrower than a word is addressed in bytes, which this
-  compiler reads, updates and stores instead. A store through a pointer of a value no one
-  `STOREP_*` stores, a narrow integer, a bitfield, a 64-bit value or a struct, is not
-  followed. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`,
-  `QCC_PR_GenerateAddressOf`, `OpAssignsToC`; checked against the pinned FTEQCC's output on
-  an FTE target (2026-11-19).
-- **FTEF-29.23** The value of an assignment whose store folded into the statement that
-  made its value (FTEF-29.13) is the definition the statement then writes, an element's at a
-  constant index or a vector's component as a whole definition's: `v[0] = v[1] = 16 * x` is
-  `MUL_F 16, x, v_y` and `STORE_F v_y, v_x`, and `x = arr[2] = 2 * y` is `MUL_F` into
-  `arr`'s third word and `STORE_F` of that word to `x`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_StatementFlags`' `opt_assignments`; checked against the pinned FTEQCC's output
-  (2026-11-19).
+  `LOADP_I; ADD_I; STOREP_I`. A type narrower than a word is addressed in bytes, and read,
+  updated and stored through the pointer as FTEF-6.44 says. Every store through a pointer is
+  followed: a narrow integer's (FTEF-6.44), a 64-bit value's (FTEF-6.45) and a struct's
+  (FTEF-6.18, FTEF-6.50). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`, `QCC_PR_GenerateAddressOf`,
+  `OpAssignsToC`, `QCC_StoreToPointer`; checked against the pinned FTEQCC's output on FTE
+  targets (2026-11-19, 2026-12-05).
 ## FTEF-30 Terms
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalTruth`,
@@ -6655,28 +6723,8 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   global before the second call (FTE-18.13), `STORE_V OFS_RETURN, temp`, then `ADD_F temp,
   OFS_RETURN+1, h`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`.
-- **FTEF-31.28** `&g` of a global, an array, an element or a member is `OP_GLOBALADDRESS` of
-  the definition and of the reference's index made an integer, whenever it has one
-  (`QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], operand->base,
-  operand->index.cast?QCC_SupplyConversion(operand->index, ev_integer, true):nullsref, NULL)`).
-  The index is in words from the definition's start, a constant one an integer immediate, a
-  member's word added to an element's. Run on the pinned FTEQCC with `-Tfte`, of `float
-  arr[4]`, `vector varr[3]`, a struct `{ float a; vector v; int n; }` as `gp` and as `sarr[3]`:
-  `&arr[2]` is `GLOBALADDRESS arr, 2`, `&arr[0]` is `GLOBALADDRESS arr, 0`, `&varr[1]` is
-  `GLOBALADDRESS varr, 3`, `&gp.n` is `GLOBALADDRESS gp, 4`, `&sarr[1].n` is `GLOBALADDRESS
-  sarr, 9`, `&arr[i]` is `GLOBALADDRESS arr, temp`, and `&g` of a float has no index.
-  `TCP_Send(&tcp_irc, "x")` is `GLOBALADDRESS tcp_irc, offset_0, temp_0` (the pinned FTEQCC's
-  `-Fwasm` output). Three differences from FTEQCC's statements leave the same address. A
-  member at word 0, `&gp.a`, has an index of 0 there and none here. An index that is no
-  constant after a constant part, `&varr[1][k]` or `&gp.v[k]`, is there `ADD_I` of the part
-  and the index and the definition whole, and here the definition at that word and the index.
-  The address of a constant vector's component, `&cv[1]`, which FTEQCC writes as
-  `GLOBALADDRESS cv, 1`, is not followed. And with `flag_pointerrelocs`, which FTE's revision 6614 sets (`flag_pointerrelocs =
-  qcc_targetversion >= QCTARGVER_FTE_PRELOCS`), FTEQCC writes no statement for a constant
-  index but the address as an immediate (`if (eval && flag_pointerrelocs) { ... ptr =
-  QCC_MakeGAddress(...) }`), which is not followed: the statement is written on every target.
-  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
-  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`.
+- **FTEF-31.28** **Withdrawn** 2026-12-05 (L-107): it said the address of a constant vector's
+  component is not followed, which it now is. Replaced by FTEF-31.41.
 - **FTEF-31.29** A component of an element of an array of vectors at an index that is no
   constant, named `a[i].y` or indexed `a[i][1]`, is the float at the element's index plus the
   component's (`tmp = QCC_MakeIntConst(1); goto vectorarrayindex;`), read, stored and addressed
@@ -6768,37 +6816,11 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_LoadFromArray`, `QCC_StoreToArray`; checked against the pinned FTEQCC's output on the
   standard target and with `-Th2` (2026-11-19).
-- **FTEF-31.30** The address of an element of an array of 8- or 16-bit integers is in bytes,
-  which `OP_GLOBALADDRESS`'s index of words does not count (`if (basetype->align &&
-  basetype->align!=32) { //urgh. OP_GLOBALADDRESS is in terms of words, while pointers are often
-  not`): `OP_GLOBALADDRESS` of the array with no index, then `OP_ADD_I` of the index made an
-  integer, times the element's bytes by `OP_MUL_I` when they are not one (`if
-  (basetype->align!=8) idx = QCC_PR_Statement(&pr_opcodes[OP_MUL_I], idx,
-  QCC_MakeIntConst(basetype->align/8), NULL)`). Run on the pinned FTEQCC with `-Tfte`:
-  `&barr[2]` of `__int8 barr[8]` is `GLOBALADDRESS barr` and `ADD_I address, 2`; `&harr[2]` of
-  `__int16 harr[8]` adds 4; `&harr[k]` is `BOUNDCHECK k, 8`, `GLOBALADDRESS harr`, `MUL_I k, 2`
-  and `ADD_I`. A store to such an element at an index that is no constant, FTEQCC's
-  `OP_STOREP_I8` at the index, and a read of one, are not followed; nor is the address of a
-  narrow member of a struct or of a narrow member array's element, which is at a bit of its
-  word (`if (operand->bitofs) ptr = QCC_PR_Statement(&pr_opcodes[OP_ADD_I], ptr,
-  QCC_MakeIntConst(operand->bitofs/8), NULL)`). Source:
-  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_GenerateAddressOf`.
-- **FTEF-31.31** The value of an increment or a decrement of an element is the element's, not
-  the array's first word. A postfix of an element at a constant index copies the old value to
-  a temporary first, as a definition's is (FTEF-29.13): `r = arr[2]++` is `STORE_F arr+2,
-  temp`, `ADD_F temp, 1, arr+2` and `STORE_F temp, r`. A postfix of an element at an index that
-  is no constant gives the temporary its load made (FTEF-31.19): `r = arr[i]++` is `LOADA_F
-  arr, index, temp_0`, `ADD_F temp_0, 1, temp_1`, `GLOBALADDRESS arr`, `STOREP_F temp_1,
-  address, index` and `STORE_F temp_0, r`. A prefix of such an element, of what a pointer
-  points at, or of an entity's field gives the value stored: `r = ++arr[i]` ends `STORE_F
-  temp_1, r`, and `r = ++self.health` is `LOAD_F`, `ADD_F`, `STOREF_F` and `STORE_F` of the
-  sum. An element that is an integer, a pointer, an entity, a string, a field or a function is
-  stored through the array's address by its own `OP_STOREP_*` (FTEF-6.18): `iarr[k] = ri` is
-  `STOREP_I`; an element of 64 bits or a struct, which no one `OP_STOREP_*` stores, is not
-  followed. Run on the pinned FTEQCC with `-Tfte`. Source:
-  fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_RefToDef`, `QCC_StoreSRefToRef`.
+- **FTEF-31.30** **Withdrawn** 2026-12-05 (L-107): it said a narrow element's store and read at an
+  index that is no constant, and a narrow member's address, are not followed, which each now is.
+  Replaced by FTEF-31.40.
+- **FTEF-31.31** **Withdrawn** 2026-12-05 (L-107): it said an element of 64 bits or a struct
+  stored through the array's address is not followed, which each now is. Replaced by FTEF-31.42.
 - **FTEF-31.32** A member array of a struct that is a definition, or an element of one, is
   indexed in words from the definition's start (`QCC_PR_ParseRefArrayPointer`'s `idx`): the
   words of the member, of what the struct is a member of, and of the element the struct is, are
@@ -6837,6 +6859,71 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   index or `.length` after the name as part of the selector, so `e.a[1]` and `e.(a[i])` are the
   element on every target, and `e.a.length` is the constant, "IMMEDIATE is not a field".
 
+- **FTEF-31.39** On a target with `OP_GLOBALADDRESS` whose stores take no offset, FTE's
+  before revision 5712, an element store at an index that is no constant takes the element's
+  address, `OP_GLOBALADDRESS` of the array and the index made an integer (`addr =
+  QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], base, index, NULL); index = nullsref;`), then
+  stores through it with no index (`QCC_StoreToPointer`): `farr[i] = f` on `fte_5529` is
+  `GLOBALADDRESS farr, i` and `STOREP_F f, address`. No `ArraySet` call is made. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_StoreToArray`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-31.40** The address of an element of an array of 8- or 16-bit integers is in bytes,
+  which `OP_GLOBALADDRESS`'s index of words does not count (`if (basetype->align &&
+  basetype->align!=32) { //urgh. OP_GLOBALADDRESS is in terms of words, while pointers are often
+  not`): `OP_GLOBALADDRESS` of the array with no index, then `OP_ADD_I` of the index made an
+  integer, times the element's bytes by `OP_MUL_I` when they are not one (`if
+  (basetype->align!=8) idx = QCC_PR_Statement(&pr_opcodes[OP_MUL_I], idx,
+  QCC_MakeIntConst(basetype->align/8), NULL)`). Run on the pinned FTEQCC with `-Tfte`:
+  `&barr[2]` of `__int8 barr[8]` is `GLOBALADDRESS barr` and `ADD_I address, 2`; `&harr[2]` of
+  `__int16 harr[8]` adds 4; `&harr[k]` is `BOUNDCHECK k, 8`, `GLOBALADDRESS harr`, `MUL_I k, 2`
+  and `ADD_I`. Such an element at an index that is no constant is stored through the array's
+  address at the index by `QCC_PR_Statement_SmallStore` (FTEF-6.44): `barr[k] = 3` is
+  `GLOBALADDRESS barr` and `STOREP_I8 3i, address, k`; it is read by the narrow load of
+  FTEF-27.10 through the address; and a compound assignment or a step of it reads, updates and
+  stores it so. A narrow member's address is FTEF-6.47's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_GenerateAddressOf`, `QCC_StoreToArray`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-31.41** `&g` of a global, an array, an element or a member is `OP_GLOBALADDRESS` of
+  the definition and of the reference's index made an integer, whenever it has one
+  (`QCC_PR_Statement(&pr_opcodes[OP_GLOBALADDRESS], operand->base,
+  operand->index.cast?QCC_SupplyConversion(operand->index, ev_integer, true):nullsref, NULL)`).
+  The index is in words from the definition's start, a constant one an integer immediate, a
+  member's word added to an element's. Run on the pinned FTEQCC with `-Tfte`, of `float
+  arr[4]`, `vector varr[3]`, a struct `{ float a; vector v; int n; }` as `gp` and as `sarr[3]`:
+  `&arr[2]` is `GLOBALADDRESS arr, 2`, `&arr[0]` is `GLOBALADDRESS arr, 0`, `&varr[1]` is
+  `GLOBALADDRESS varr, 3`, `&gp.n` is `GLOBALADDRESS gp, 4`, `&sarr[1].n` is `GLOBALADDRESS
+  sarr, 9`, `&arr[i]` is `GLOBALADDRESS arr, temp`, and `&g` of a float has no index.
+  `TCP_Send(&tcp_irc, "x")` is `GLOBALADDRESS tcp_irc, offset_0, temp_0` (the pinned FTEQCC's
+  `-Fwasm` output). The address of a constant vector's component, `&cv[1]` or `&cv.y`, is
+  `GLOBALADDRESS cv, 1`, the vector's definition, while the component's value is still read
+  from its immediate (FTEF-31.9), and a store to it warns "Assignment to constant cv". Two
+  differences from FTEQCC's statements leave the same address. A member at word 0, `&gp.a`,
+  has an index of 0 there and none here. An index that is no constant after a constant part,
+  `&varr[1][k]` or `&gp.v[k]`, is there `ADD_I` of the part and the index and the definition
+  whole, and here the definition at that word and the index. With `flag_pointerrelocs`, which
+  FTE's revision 6614 sets (`flag_pointerrelocs = qcc_targetversion >= QCTARGVER_FTE_PRELOCS`),
+  an address at a constant index is the immediate `QCC_MakeGAddress` makes, with no statement
+  (FTEF-21.36). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateAddressOf`; checked against the pinned FTEQCC
+  (2026-12-05).
+- **FTEF-31.42** The value of an increment or a decrement of an element is the element's, not
+  the array's first word. A postfix of an element at a constant index copies the old value to
+  a temporary first, as a definition's is (FTEF-29.13): `r = arr[2]++` is `STORE_F arr+2,
+  temp`, `ADD_F temp, 1, arr+2` and `STORE_F temp, r`. A postfix of an element at an index that
+  is no constant gives the temporary its load made (FTEF-31.19): `r = arr[i]++` is `LOADA_F
+  arr, index, temp_0`, `ADD_F temp_0, 1, temp_1`, `GLOBALADDRESS arr`, `STOREP_F temp_1,
+  address, index` and `STORE_F temp_0, r`. A prefix of such an element, of what a pointer
+  points at, or of an entity's field gives the value stored: `r = ++arr[i]` ends `STORE_F
+  temp_1, r`, and `r = ++self.health` is `LOAD_F`, `ADD_F`, `STOREF_F` and `STORE_F` of the
+  sum. Every element is stored through the array's address by `QCC_StoreToPointer` (FTEF-6.18):
+  `iarr[k] = ri` is `STOREP_I`, `darr[k] = dd` of `__double darr[4]` is `MUL_I k, 2` and
+  `STOREP_I64` (FTEF-6.45), a narrow one FTEF-31.40's and a struct word by word (FTEF-31.20).
+  Run on the pinned FTEQCC with `-Tfte`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_RefToDef`, `QCC_StoreSRefToRef`.
+- **FTEF-31.43** A struct of up to three words read by one statement, `OP_LOADA_*` from an
+  array at an index that is no constant or `OP_LOADP_*` through a pointer, is stored by that
+  statement when it is assigned to a definition or to an element at a constant index
+  (`opt_assignments` of the statement's temporary): `st = sarr[i]` of a two-word struct is
+  `LOADA_I64 sarr, index, st`, and `st = *ps` of a three-word one `LOADP_V ps, 0, st`. A
+  struct read by more statements is read into a block and copied (FTEF-6.31). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_StatementFlags`' `opt_assignments`, `QCC_LoadFromArray`; checked against the pinned
+  FTEQCC (2026-12-05).
 ## FTEF-32 Calls
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`, `QCC_PR_GenerateFunctionCallRef`,

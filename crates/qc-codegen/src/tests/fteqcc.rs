@@ -4191,7 +4191,7 @@ fn a_super_call_calls_the_parent_s_function() {
     assert_eq!(call.a, global(&compiled.progs, "P::R"));
 }
 
-// spec FTEF-31.28: `&g` of a global is `OP_GLOBALADDRESS` of it
+// spec FTEF-31.41: `&g` of a global is `OP_GLOBALADDRESS` of it
 #[test]
 fn the_address_of_a_global_is_its_globaladdress() {
     use qc_progs::Op;
@@ -4254,7 +4254,7 @@ fn numbers<const N: usize>(ops: [qc_progs::Op; N]) -> [u32; N] {
     ops.map(|op| u32::try_from(op.number()).unwrap())
 }
 
-// spec FTEF-31.28: the address of an element or a member is `OP_GLOBALADDRESS` of the
+// spec FTEF-31.41: the address of an element or a member is `OP_GLOBALADDRESS` of the
 // definition and its index in words, a constant one an integer immediate; a global alone has
 // no index
 #[test]
@@ -4271,7 +4271,7 @@ fn an_address_carries_its_constant_index_in_words() {
     assert_eq!(address("p = &arr[-1];"), ("arr", Some(u32::MAX)));
 }
 
-// spec FTEF-31.28: an index that is no constant is the statement's, of the definition at the
+// spec FTEF-31.41: an index that is no constant is the statement's, of the definition at the
 // word its constant part reaches; a constant vector's component is addressed too
 #[test]
 fn an_address_at_an_index_that_is_no_constant_carries_the_index() {
@@ -4309,28 +4309,65 @@ fn refused(statement: &str) -> bool {
     compile_fteqcc(&format!("{ADDRESSED}void t(void) {{ {statement} }};\n")).is_err()
 }
 
-// spec FTEF-31.28, FTEF-31.30, FTEF-31.31: the forms not followed are refused, not written
-// wrongly: a constant vector's component's address, a narrow member's address, and a store of
-// an element one `OP_STOREP_*` does not store
+// spec FTEF-31.41: a constant vector's component is addressed in the vector
+// spec FTEF-6.47: a narrow member's address is the definition's and its bytes
+// spec FTEF-31.40: a narrow element at an index that is no constant is stored through the address
+// spec FTEF-31.42: a 64-bit element is stored through the address by `OP_STOREP_I64`
+// spec FTEF-6.48: a narrow member of an element at a constant index is packed at its own bit
 #[test]
-fn the_forms_not_followed_are_refused() {
-    for statement in [
-        "p = &cv[1];",
-        "bp = &ns.d;",
-        "bp = &nsarr[1].d;",
-        "bp = &nsarr[k].d;",
-        "barr[k] = 3;",
-        "darr[k] = dd;",
-        "nsarr[1].c = ri;",
-    ] {
-        assert!(refused(statement), "{statement}");
+fn the_forms_once_refused_are_written_as_fteqcc_writes_them() {
+    use qc_progs::Op;
+    let cases: [(&str, &[Op]); 6] = [
+        ("p = &cv[1];", &[Op::Globaladdress]),
+        ("bp = &ns.d;", &[Op::Globaladdress, Op::AddI]),
+        ("bp = &nsarr[1].d;", &[Op::Globaladdress, Op::AddI]),
+        (
+            "barr[k] = 3;",
+            &[Op::Boundcheck, Op::Globaladdress, Op::StorepI8],
+        ),
+        (
+            "darr[k] = dd;",
+            &[Op::Boundcheck, Op::MulI, Op::Globaladdress, Op::StorepI64],
+        ),
+        (
+            "nsarr[1].c = ri;",
+            &[Op::BitandI, Op::BitandI, Op::LshiftI, Op::BitorI],
+        ),
+    ];
+    for (statement, expected) in cases {
+        let (_, statements) = addressed(statement);
+        let mut want: Vec<u32> = expected
+            .iter()
+            .map(|op| u32::try_from(op.number()).unwrap())
+            .collect();
+        want.push(u32::try_from(Op::Done.number()).unwrap());
+        assert_eq!(opcodes(&statements), want, "{statement}");
     }
+    // `GLOBALADDRESS cv, 1`.
+    let (progs, statements) = addressed("p = &cv[1];");
+    assert_eq!(statements[0].a, global(&progs, "cv"));
+    assert_eq!(words(&progs, statements[0].b, 1), [1]);
+    // The struct's bytes to the member: a word of 4 bytes and 1 for `d`, or for
+    // `nsarr[1].d` two words more.
+    // `ns` starts a word before its member `f`, the word `c` and `d` are packed in.
+    let (progs, statements) = addressed("bp = &ns.d;");
+    assert_eq!(statements[0].a, global(&progs, "ns.f") - 1);
+    assert_eq!(words(&progs, statements[1].b, 1), [1]);
+    let (progs, statements) = addressed("bp = &nsarr[1].d;");
+    assert_eq!(statements[0].a, global(&progs, "nsarr"));
+    assert_eq!(words(&progs, statements[1].b, 1), [9]);
+    // `c`, the first byte of `nsarr[1]`'s first word, masked in at bit 0.
+    let (progs, statements) = addressed("nsarr[1].c = ri;");
+    assert_eq!(statements[0].a, global(&progs, "nsarr") + 2);
+    assert_eq!(words(&progs, statements[0].b, 1), [!0xff_u32]);
+    assert_eq!(statements[3].c, global(&progs, "nsarr") + 2);
     assert!(!refused("bp = &gb;"));
 }
 
 // spec FTEF-2.12: an element at a constant index of an array of 8- or 16-bit integers is the
 // word of the array it is packed in, at its bit: read from that word, and stored by packing
 // the value into it
+// spec FTEF-6.48: a step of a packed element is packed into its word
 #[test]
 fn a_narrow_element_at_a_constant_index_is_in_its_own_word() {
     use qc_progs::Op;
@@ -4371,7 +4408,23 @@ fn a_narrow_element_at_a_constant_index_is_in_its_own_word() {
         assert_eq!(words(&progs, statements[2].b, 1), [shift], "{statement}");
         assert_eq!(statements[3].c, packed, "{statement}");
     }
-    assert!(refused("barr[2]++;"));
+    // FTEF-6.48: a step of one is read, stepped and packed into the same word.
+    let (progs, statements) = addressed("barr[2]++;");
+    assert_eq!(
+        opcodes(&statements),
+        numbers([
+            Op::LshiftI,
+            Op::RshiftI,
+            Op::AddI,
+            Op::BitandI,
+            Op::BitandI,
+            Op::LshiftI,
+            Op::BitorI,
+            Op::Done
+        ])
+    );
+    assert_eq!(statements[0].a, global(&progs, "barr"));
+    assert_eq!(statements[6].c, global(&progs, "barr"));
 }
 
 // spec FTEF-6.15: a store to a bitfield reads its word, clears the field's bits, masks and
@@ -4391,7 +4444,6 @@ fn a_bitfield_store_packs_the_value_into_its_word() {
     assert_eq!(words(&progs, statements[1].b, 1), [0x3f]);
     assert_eq!(words(&progs, statements[2].b, 1), [4]);
     assert_eq!(statements[3].c, word);
-    assert!(refused("gs.b += 1;"));
     // A value of 0 folds the join away: the statement that clears the field writes the word.
     let (progs, statements) = addressed("gs.b = 0;");
     assert_eq!(opcodes(&statements)[..2], numbers([Op::BitandI, Op::Done]));
@@ -4503,7 +4555,7 @@ fn a_component_of_an_indexed_vector_is_the_float_at_its_index() {
     assert_eq!(statements[2].c, global(&progs, "k"));
 }
 
-// spec FTEF-31.30: the address of an element of 8 or 16 bits is the array's address and
+// spec FTEF-31.40: the address of an element of 8 or 16 bits is the array's address and
 // `OP_ADD_I` of the index in bytes
 #[test]
 fn a_narrow_elements_address_is_counted_in_bytes() {
@@ -4542,7 +4594,7 @@ fn a_narrow_elements_address_is_counted_in_bytes() {
     );
 }
 
-// spec FTEF-31.31: a postfix's value is the element's old one, a temporary; a prefix of an
+// spec FTEF-31.42: a postfix's value is the element's old one, a temporary; a prefix of an
 // element at an index that is no constant, of a pointer's or of a field gives the value stored;
 // an integer element is stored by `OP_STOREP_I`
 #[test]
@@ -7206,6 +7258,56 @@ fn ifstring_leaves_a_float_left_operand_of_logicops() {
     );
 }
 
+// spec FTEF-6.44: a byte or a 16-bit integer stored or read through a pointer is the body's own
+// statements, the store at the index or none, as the pinned FTEQCC writes them
+#[test]
+fn narrow_values_are_stored_and_read_through_a_pointer() {
+    let head = "#pragma target fte\n__int8 *bp; __int16 *hp; int i; float f;\n";
+    let p = fte_progs(&format!(
+        "{head}void() main = {{ *bp = i; bp[i] = 3; f = bp[i]; bp[i] += 1; }};\n"
+    ));
+    assert_eq!(
+        names_in(&p, "main"),
+        [
+            "STOREP_I8",
+            "STOREP_I8",
+            "LOADP_U8",
+            "LSHIFT_I",
+            "RSHIFT_I",
+            "CONV_IF",
+            "LOADP_U8",
+            "LSHIFT_I",
+            "RSHIFT_I",
+            "ADD_IF",
+            "CONV_FI",
+            "STOREP_I8"
+        ]
+    );
+    let statements = body(&p, "main");
+    let (bp, i) = (global(&p, "bp"), global(&p, "i"));
+    assert_eq!(
+        [statements[0].a, statements[0].b, statements[0].c],
+        [i, bp, 0]
+    );
+    assert_eq!([statements[1].b, statements[1].c], [bp, i]);
+    assert_eq!([statements[2].a, statements[2].b], [bp, i]);
+    assert_eq!([statements[11].b, statements[11].c], [bp, i]);
+    // A 16-bit store the FTE target has no opcode for: the word read through the pointer at
+    // the index's word, masked, and stored back there.
+    let p = fte_progs(&format!("{head}void() main = {{ hp[i] = f; }};\n"));
+    assert_eq!(
+        names_in(&p, "main"),
+        [
+            "CONV_FI", "BITAND_I", "RSHIFT_I", "LOADP_I", "MUL_I", "BITAND_I", "LSHIFT_I",
+            "LSHIFT_I", "SUB_I", "BITAND_I", "BITOR_I", "STOREP_I"
+        ]
+    );
+    let statements = body(&p, "main");
+    let hp = global(&p, "hp");
+    assert_eq!([statements[3].a, statements[3].b], [hp, statements[2].c]);
+    assert_eq!([statements[11].b, statements[11].c], [hp, statements[2].c]);
+}
+
 // spec FTEF-27.22: under `ifstring` a string operand is compared with the empty string, and two
 // string operands are `!(!a || !b)` and `!(!a && !b)`
 #[test]
@@ -7444,7 +7546,7 @@ fn a_constant_locals_constant_value_is_its_initial_data() {
     assert_eq!(opcodes(&body(&stored, "f")), ops(&[StoreF, StoreF, Done]));
 }
 
-// spec FTEF-29.22: a compound assignment through a pointer is the in-place opcode through the
+// spec FTEF-29.24: a compound assignment through a pointer is the in-place opcode through the
 // pointer, or through `OP_ADD_PIW` at an index other than 0; a store of its value folds into
 // none of them, a field's among them
 #[test]
@@ -9133,7 +9235,7 @@ fn a_later_dimension_written_as_an_expression_is_folded() {
     }
 }
 
-// spec FTEF-6.43: a member array named bare through a pointer, or its address, is the pointer
+// spec FTEF-6.49: a member array named bare through a pointer, or its address, is the pointer
 // plus the words to the member by `OP_ADD_PIW`, the element's words included
 #[test]
 fn a_member_array_through_a_pointer_is_the_pointer_plus_its_words() {
@@ -9234,6 +9336,127 @@ fn a_pointer_elements_member_array_is_read_through_the_pointer() {
             "CONV_FI",
             "ADD_I",
             "LOADP_F"
+        ]
+    );
+}
+
+/// The names of the opcodes of `t`'s body, `statement`, on `target` with `NARROW_STORES`'
+/// definitions.
+fn op_names(target: &str, statement: &str) -> Vec<&'static str> {
+    let source =
+        format!("#pragma target {target}\n{NARROW_STORES}void t(void) {{ {statement} }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    body(&progs, "t")
+        .iter()
+        .map(|s| {
+            qc_progs::Op::ALL
+                .iter()
+                .find(|op| u32::try_from(op.number()).unwrap() == s.op)
+                .unwrap()
+                .name()
+        })
+        .collect()
+}
+
+const NARROW_STORES: &str = "typedef struct { __int8 c; __int8 d; float f; } nar_t;\n\
+    nar_t nsarr[3];\ntypedef struct { float a; float b; } two_t;\ntwo_t st;\ntwo_t sarr[3];\n\
+    two_t *ps;\n__int64 *pl;\n__int64 l;\nfloat farr[4];\nfloat f;\nint k;\nint ri;\n";
+
+// spec FTEF-6.45: a 64-bit value through a pointer is `OP_STOREP_I64`, or two `OP_STOREP_FLD`
+// through the pointer moved to the index and on a word where the target has neither
+#[test]
+fn a_64_bit_value_is_stored_through_a_pointer() {
+    assert_eq!(
+        op_names("fte_5768", "pl[k] = l;"),
+        ["MUL_I", "STOREP_I64", "DONE"]
+    );
+    assert_eq!(
+        op_names("fte_5529", "pl[k] = l;"),
+        [
+            "MUL_I",
+            "ADD_PIW",
+            "STOREP_FLD",
+            "ADD_PIW",
+            "STOREP_FLD",
+            "DONE"
+        ]
+    );
+}
+
+// spec FTEF-6.46: a narrow member of an element at an index that is no constant is read through
+// the array's address at the index counted in the member's units
+#[test]
+fn a_narrow_member_of_an_element_is_read_through_the_address() {
+    assert_eq!(
+        op_names("fte_5768", "ri = nsarr[k].d;"),
+        [
+            "BOUNDCHECK",
+            "MUL_I",
+            "ADD_PIW",
+            "GLOBALADDRESS",
+            "ADD_I",
+            "LOADP_U8",
+            "LSHIFT_I",
+            "RSHIFT_I",
+            "DONE"
+        ]
+    );
+}
+
+// spec FTEF-6.50: a struct through a pointer on a target whose stores take no offset is stored
+// piece by piece through the pointer moved to the index and to each piece's word
+#[test]
+fn a_struct_is_stored_through_a_moved_pointer() {
+    assert_eq!(
+        op_names("fte_5529", "ps[k] = st;"),
+        [
+            "MUL_I", "ADD_PIW", "STOREP_F", "ADD_PIW", "STOREP_F", "DONE"
+        ]
+    );
+    assert_eq!(
+        op_names("fte_5768", "ps[k] = st;"),
+        ["MUL_I", "STOREP_I", "ADD_I", "STOREP_I", "DONE"]
+    );
+}
+
+// spec FTEF-31.39: on a target whose stores take no offset an element is stored through its own
+// address, `OP_GLOBALADDRESS` of the array and the index, not by `ArraySet`
+#[test]
+fn an_element_is_stored_through_its_own_address() {
+    assert_eq!(
+        op_names("fte_5529", "farr[k] = f;"),
+        ["BOUNDCHECK", "GLOBALADDRESS", "STOREP_F", "DONE"]
+    );
+    let source =
+        format!("#pragma target fte_5529\n{NARROW_STORES}void t(void) {{ farr[k] = f; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let statements = body(&progs, "t");
+    assert_eq!(statements[1].b, global(&progs, "k"));
+    assert_eq!(statements[2].c, 0);
+}
+
+// spec FTEF-31.43: a struct one statement reads is stored by that statement
+#[test]
+fn a_struct_read_by_one_statement_is_stored_by_it() {
+    assert_eq!(
+        op_names("fte_5768", "st = sarr[k];"),
+        ["BOUNDCHECK", "MUL_I", "LOADA_I64", "DONE"]
+    );
+    let source =
+        format!("#pragma target fte_5768\n{NARROW_STORES}void t(void) {{ st = sarr[k]; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    assert_eq!(body(&progs, "t")[2].c, global(&progs, "st.a"));
+    // A struct read by two statements is read into a block and copied.
+    assert_eq!(
+        op_names("fte_5529", "st = sarr[k];"),
+        [
+            "BOUNDCHECK",
+            "MUL_I",
+            "LOADA_I",
+            "LOADA_I",
+            "STORE_F",
+            "STORE_F",
+            "DONE"
         ]
     );
 }

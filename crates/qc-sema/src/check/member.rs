@@ -18,7 +18,7 @@ use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::pointer;
-use crate::check::reference::{eval_int, expected_after};
+use crate::check::reference::{eval_int, expected_after, narrow_bits};
 use crate::check::statement::Moved;
 use crate::check::{
     Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
@@ -33,6 +33,8 @@ pub(super) const WORD_ALIGNMENT: u32 = 32;
 const WORD_BITS_SHIFT: u32 = 5;
 /// The bits of a word below its start, `& 31`.
 const WORD_MASK: u32 = 31;
+/// A byte's 8 bits as a shift: a bit offset `>> 3` is its byte.
+const BYTE_SHIFT: u32 = 3;
 /// The bits of an 8-bit integer (FTEF-2.12).
 const BYTE_BITS: u32 = 8;
 /// The bits of a 16-bit integer (FTEF-2.12).
@@ -574,10 +576,17 @@ impl Checker<'_> {
                 }
                 let value = Constant::float(constant.v().get(word).copied().unwrap_or_default());
                 // FTEF-31.9: the component is read as a constant, and named as the vector's
-                // word while it still is that constant.
+                // word while it still is that constant; a vector that is a definition keeps
+                // it, which its address names (FTEF-31.41).
                 let word = u32::try_from(word).unwrap_or_default();
                 let name = immediate.map(|immediate| ir::Name::ImmediateWord(immediate, word));
+                let (sym, label) = match base.sym {
+                    Sym::Def(..) if name.is_some() => (base.sym, base.name.clone()),
+                    _ => (Value::constant(value).sym, None),
+                };
                 Value {
+                    sym,
+                    name: label,
                     reference: Reference::element(
                         base.label(),
                         pointer::int(i32::try_from(word).unwrap_or_default()),
@@ -772,6 +781,7 @@ impl Checker<'_> {
                     0
                 },
                 word: position >> WORD_BITS_SHIFT,
+                byte: (position & WORD_MASK) >> BYTE_SHIFT,
                 signed: self.etype_of(&member.ty) != Some(Etype::Uint),
             }),
             _ => None,
@@ -789,7 +799,7 @@ impl Checker<'_> {
                 .and_then(|position| position.checked_div(align))
                 .map(|units| (units, align)),
         };
-        // An array member is its head, its elements' type (FTEF-6.43).
+        // An array member is its head, its elements' type (FTEF-6.49).
         let reference = if member.array {
             Reference::ArrayHead(Some(MemberArray {
                 length: member.length,
@@ -870,7 +880,7 @@ impl Checker<'_> {
                 let before = self.generated.len();
                 let index = self.member_index(pointer.index.as_ref(), offset, span)?;
                 let (named, index) = self.read_pointer_last(pointer.named, index, before);
-                // FTEF-6.43: a member array of an element through the pointer is indexed through
+                // FTEF-6.49: a member array of an element through the pointer is indexed through
                 // it from the element's word plus the member's, as `p->a` is from the member's.
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     return Ok(Value {
@@ -915,6 +925,26 @@ impl Checker<'_> {
             // FTEF-31.32: a member array of a definition's struct is the definition's own
             // words from the member's, which its index counts from the definition's start.
             _ if member.is_array_head() => self.member_array(base, member, word, span)?,
+            // FTEF-6.46: a narrow integer member of an element at an index that is no constant
+            // is the element of the array's narrow units at the index counted in them
+            // (`idx = OP_MUL_I(idx, t->align/p->type->align)`, then the member's units added),
+            // read and stored through the array's address as an element of such an array is.
+            Reference::Element(element)
+                if element.index.known().is_none()
+                    && !self.global
+                    && offset.is_some_and(|(_, align)| align != WORD_ALIGNMENT)
+                    && member.bitfield.is_some_and(|bitfield| bitfield.offset == 0)
+                    && narrow_bits(&member.ty).is_some() =>
+            {
+                let index = self.member_index(Some(&element.index), offset, span)?;
+                Value {
+                    sym: base.sym,
+                    name: base.name.clone(),
+                    reference: Reference::element(element.base.clone(), index, false),
+                    bitfield: None,
+                    ..member
+                }
+            }
             // `a[i].f` of an index no constant is the element at the index plus the
             // member's word.
             Reference::Element(element) if element.index.known().is_none() && !self.global => {
@@ -938,12 +968,29 @@ impl Checker<'_> {
                     ..member
                 }
             }
-            _ => Value {
-                sym: base.sym.at(word),
-                name: base.name.clone(),
-                reference: base.reference.clone(),
-                ..member
-            },
+            // FTEF-6.48: a narrow integer member read directly, or of an element at a constant
+            // index, is at its own bit of its word: FTEQCC carries its byte in the index
+            // (`ofs+=(mbitofs>>3)`), which the store and the read make bits again (`idx *=
+            // dest->cast->align; bitofs += idx&31;`).
+            _ => {
+                let bitfield = member.bitfield.map(|bitfield| {
+                    if narrow_bits(&member.ty).is_some() {
+                        Bitfield {
+                            offset: bitfield.byte << BYTE_SHIFT,
+                            ..bitfield
+                        }
+                    } else {
+                        bitfield
+                    }
+                });
+                Value {
+                    sym: base.sym.at(word),
+                    name: base.name.clone(),
+                    reference: base.reference.clone(),
+                    bitfield,
+                    ..member
+                }
+            }
         })
     }
 
@@ -1149,7 +1196,7 @@ impl Checker<'_> {
                     return self.not_defined_yet(pointee, span);
                 }
                 let (member, offset) = self.struct_member(pointee, selector);
-                // A member array through the pointer is indexed through it (FTEF-6.43).
+                // A member array through the pointer is indexed through it (FTEF-6.49).
                 if let Reference::ArrayHead(Some(array)) = member.reference {
                     // The array keeps what names the pointer, which its elements are read and
                     // stored through (FTEF-31.21); the array itself is no definition.

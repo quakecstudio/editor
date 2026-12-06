@@ -20,6 +20,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
 use crate::check::{Constness, Value, ValueUse};
+use crate::ir;
 use crate::ty::{SimpleType, Type};
 
 /// `VMWORDSIZE`: the bytes of a word, by which `OP_ADD_PIW` scales its offset.
@@ -301,6 +302,28 @@ impl Checker<'_> {
         int(negated)
     }
 
+    /// The type a store through a pointer stores, `lhs`'s, or `source`'s where `lhs` is a
+    /// variant (`if (type->type == ev_variant) type = source.cast;`).
+    fn stored_type<'v>(&self, lhs: &'v Value, source: &'v Value) -> &'v Type {
+        if self.env.shape(&lhs.ty).map(|s| s.etype) == Some(Etype::Variant) {
+            &source.ty
+        } else {
+            &lhs.ty
+        }
+    }
+
+    /// The bits a store of `source` through a pointer to `lhs` writes when it is narrower
+    /// than a word, a bitfield's or a narrow integer's (`QCC_StoreToPointer`'s `ev_bitfld`).
+    pub(super) fn small_bits(&self, lhs: &Value, source: &Value) -> Option<u32> {
+        let ty = self.stored_type(lhs, source);
+        lhs.bitfield.map(|bitfield| bitfield.bits).or_else(|| {
+            match self.pointee(&Type::Pointer(ty.clone().into())) {
+                Pointee::Bits(bits) => u32::try_from(bits).ok(),
+                Pointee::Void | Pointee::Words(_) => None,
+            }
+        })
+    }
+
     /// FTEF-6.18: a store of `source` to what a pointer points at, a `ty`, at `index`
     /// (`QCC_StoreToPointer`). A narrow type or a bitfield is stored by `OP_STOREP_I8` or
     /// `OP_STOREP_I16` ([`Self::small_store`]), any other width the fatal error `E0353`
@@ -314,21 +337,11 @@ impl Checker<'_> {
         lhs: &Value,
         index: Option<&Value>,
         source: &Value,
+        through: Option<ir::Name>,
         span: Span,
     ) -> Result<(), Fatal> {
-        // `if (type->type == ev_variant) type = source.cast;`
-        let ty = if self.env.shape(&lhs.ty).map(|s| s.etype) == Some(Etype::Variant) {
-            &source.ty
-        } else {
-            &lhs.ty
-        };
-        let narrow = lhs.bitfield.map(|bitfield| bitfield.bits).or_else(|| {
-            match self.pointee(&Type::Pointer(ty.clone().into())) {
-                Pointee::Bits(bits) => u32::try_from(bits).ok(),
-                Pointee::Void | Pointee::Words(_) => None,
-            }
-        });
-        if let Some(bits) = narrow {
+        let ty = self.stored_type(lhs, source);
+        if let Some(bits) = self.small_bits(lhs, source) {
             let op = match bits {
                 8 => Op::StorepI8,
                 16 => Op::StorepI16,
@@ -337,14 +350,25 @@ impl Checker<'_> {
                     return self.fatal(Code::E0353, span, message).map(drop);
                 }
             };
-            return self.small_store(op, source, index, span);
+            if through.is_none() && !self.global {
+                self.followed = false;
+            }
+            return self.small_store(op, source, index, through, span);
         }
         let target = self.env.target_at(span.start);
         let pointer = Value::of(Type::Pointer(ty.clone().into()));
         let offset = target.stores_at_offset();
         let mut index = index.cloned();
-        if let Some(at) = index.take_if(|_| !offset) {
-            self.emit(Op::AddPiw, &pointer, &at, span)?;
+        let mut through = through;
+        let structured = matches!(
+            self.env.shape(ty).map(|s| s.etype),
+            Some(Etype::Struct | Etype::Union)
+        );
+        // FTEF-6.45: the pointer moved to the index, `dest = QCC_PR_StatementFlags(
+        // &pr_opcodes[OP_ADD_PIW], dest, idx, ...)`, is what the store goes through; a
+        // struct's pieces move it themselves (FTEF-6.50).
+        if let Some(at) = index.take_if(|_| !offset && !structured) {
+            through = self.moved_pointer(&pointer, &at, through, span)?;
         }
         let Some(etype) = self.env.shape(ty).map(|s| s.etype) else {
             return Ok(());
@@ -362,13 +386,25 @@ impl Checker<'_> {
                 Op::StorepI64
             }
             Etype::Double | Etype::Int64 | Etype::Uint64 => {
+                // FTEF-6.45: each word by `OP_STOREP_FLD`, the second at the index plus one,
+                // or through the pointer moved on a word.
                 self.simple_statement(Op::StorepFld, span)?;
-                if !offset {
-                    self.emit(Op::AddPiw, &pointer, &int(1), span)?;
-                } else if let Some(at) = &index {
-                    self.emit(Op::AddI, at, &int(1), span)?;
+                let at = index.as_ref().and_then(|at| self.name_of(at));
+                let first = [self.name_of(source), through, at];
+                self.store_statement(Op::StorepFld, first, source);
+                if offset {
+                    index = Some(match &index {
+                        Some(at) => self.emit(Op::AddI, at, &int(1), span)?,
+                        None => int(1),
+                    });
+                } else {
+                    through = self.moved_pointer(&pointer, &int(1), through, span)?;
                 }
-                Op::StorepFld
+                self.simple_statement(Op::StorepFld, span)?;
+                let at = index.as_ref().and_then(|at| self.name_of(at));
+                let second = self.piece_of(source, 1);
+                self.store_statement(Op::StorepFld, [second, through, at], source);
+                return Ok(());
             }
             Etype::Pointer if target.valid(Op::StorepP) => Op::StorepP,
             Etype::Pointer if target.valid(Op::StorepI) => Op::StorepI,
@@ -383,7 +419,54 @@ impl Checker<'_> {
                 return self.store_words_to_pointer(&pointer, index.as_ref(), words, span);
             }
         };
-        self.simple_statement(op, span)
+        self.simple_statement(op, span)?;
+        let at = index.as_ref().and_then(|at| self.name_of(at));
+        self.store_statement(op, [self.name_of(source), through, at], source);
+        Ok(())
+    }
+
+    /// FTEF-6.45: `OP_ADD_PIW` of the pointer `through`, whose value of this layer is
+    /// `pointer`, and `words`; the pointer it makes.
+    fn moved_pointer(
+        &mut self,
+        pointer: &Value,
+        words: &Value,
+        through: Option<ir::Name>,
+        span: Span,
+    ) -> Result<Option<ir::Name>, Fatal> {
+        // No words leave the pointer where it is, the `OP_ADD_PIW` folded away.
+        if words.known().is_some_and(|c| c.i() == 0) {
+            return Ok(through);
+        }
+        let from = self.generated.len();
+        let moved = self.emit(Op::AddPiw, pointer, words, span)?;
+        self.name_pointer(from, through);
+        Ok(self.name_of(&moved))
+    }
+
+    /// FTEF-6.50: the stores of `words` words through a pointer on a target whose stores take
+    /// no offset, each the word it starts at and its opcode: `OP_STOREP_V` for each three
+    /// (`for (i = 0; i+2 < type->size; i+=3)`, whether the target has it or not),
+    /// `OP_STOREP_I64` for each two when the target has it, then `OP_STOREP_F` for each word
+    /// left.
+    pub(super) fn moved_store_steps(&self, words: u32, span: Span) -> Vec<(u32, Op)> {
+        let pairs = self.env.target_at(span.start).valid(Op::StorepI64);
+        let mut steps = Vec::new();
+        let mut at: u32 = 0;
+        while at < words {
+            let left = words.saturating_sub(at);
+            let (op, size) =
+                if left >= VECTOR_WORDS && steps.iter().all(|&(_, op)| op == Op::StorepV) {
+                    (Op::StorepV, VECTOR_WORDS)
+                } else if left >= 2 && pairs && steps.iter().all(|&(_, op)| op != Op::StorepF) {
+                    (Op::StorepI64, 2)
+                } else {
+                    (Op::StorepF, 1)
+                };
+            steps.push((at, op));
+            at = at.saturating_add(size);
+        }
+        steps
     }
 
     /// FTEF-6.18: the stores of `words` words through a pointer on a target whose stores take
@@ -432,7 +515,6 @@ impl Checker<'_> {
     ) -> Result<(), Fatal> {
         let target = self.env.target_at(span.start);
         let word = |at: u32| int(i32::try_from(at).unwrap_or(i32::MAX));
-        let mut at: u32 = 0;
         if target.stores_at_offset() {
             // Each word's store and its index, `OP_ADD_I` of the index and the word, are
             // written by [`Checker::store_words_through`]; here the opcodes are checked, and
@@ -448,23 +530,19 @@ impl Checker<'_> {
             }
             return Ok(());
         }
-        let store = |checker: &mut Self, at: u32, op: Op| -> Result<(), Fatal> {
-            checker.emit(Op::AddPiw, pointer, &word(at), span)?;
-            checker.simple_statement(op, span)
-        };
-        while at.saturating_add(2) < words {
-            store(self, at, Op::StorepV)?;
-            at = at.saturating_add(3);
+        // FTEF-6.50: the index added to the pointer, and each piece's store through the
+        // pointer moved to its word, are written by [`Checker::store_words_through`]; here the
+        // opcodes are checked, and an `OP_ADD_PIW` the target lacks is emulated for its
+        // diagnostics.
+        let emulated = !target.valid(Op::AddPiw);
+        if let Some(index) = index.filter(|_| emulated) {
+            self.emit(Op::AddPiw, pointer, index, span)?;
         }
-        if target.valid(Op::StorepI64) {
-            while at.saturating_add(1) < words {
-                store(self, at, Op::StorepI64)?;
-                at = at.saturating_add(2);
+        for (at, op) in self.moved_store_steps(words, span) {
+            if emulated {
+                self.emit(Op::AddPiw, pointer, &word(at), span)?;
             }
-        }
-        while at < words {
-            store(self, at, Op::StorepF)?;
-            at = at.saturating_add(1);
+            self.simple_statement(op, span)?;
         }
         Ok(())
     }
@@ -474,16 +552,23 @@ impl Checker<'_> {
     /// first, the index (0 when there is none) split into the word, `>>` 2 or 1, and the place
     /// in it, `& 3` or `& 1`; the word read by `OP_LOADP_I`, the value masked and shifted to its
     /// place, the word's bits there cleared and the two or-ed, and the word stored by
-    /// `OP_STOREP_I`, or `OP_STOREP_F` when the target lacks it.
+    /// `OP_STOREP_I`, or `OP_STOREP_F` when the target lacks it. FTEF-6.44: through the pointer
+    /// `through`, the statements are the body's, `op`'s operands the value, the pointer and
+    /// the index or none; with no `through`, its caller writes the store.
     pub(super) fn small_store(
         &mut self,
         op: Op,
         value: &Value,
         index: Option<&Value>,
+        through: Option<ir::Name>,
         span: Span,
     ) -> Result<(), Fatal> {
         let target = self.env.target_at(span.start);
         if target.valid(op) {
+            if through.is_some() {
+                let c = index.and_then(|index| self.name_of(index));
+                self.store_statement(op, [self.name_of(value), through, c], value);
+            }
             return Ok(());
         }
         let SmallStore { bits, shift, place } = SmallStore::of(op);
@@ -497,21 +582,62 @@ impl Checker<'_> {
         let place = self.emit(Op::BitandI, index, &uint(place), span)?;
         let word_index = self.emit(Op::RshiftI, index, &uint(shift), span)?;
         let pointer = Value::of(Type::Pointer(Type::Named("__int32".into()).into()));
+        let load = self.generated.len();
         let word = self.emit(Op::LoadpI, &pointer, &word_index, span)?;
+        self.name_pointer(load, through);
         let bit = self.emit(Op::MulI, &place, &uint(bits), span)?;
         let mask = uint(SmallStore::of(op).mask());
-        let value = self.emit(Op::BitandI, &value, &mask, span)?;
-        let value = self.emit(Op::LshiftI, &value, &bit, span)?;
+        let shifted = self.emit(Op::BitandI, &value, &mask, span)?;
+        let shifted = self.emit(Op::LshiftI, &shifted, &bit, span)?;
         let mask = self.emit(Op::LshiftI, &mask, &bit, span)?;
         let mask = self.emit(Op::BitnotI, &mask, &Value::unknown(), span)?;
         let word = self.emit(Op::BitandI, &word, &mask, span)?;
-        self.emit(Op::BitorI, &word, &value, span)?;
+        let joined = self.emit(Op::BitorI, &word, &shifted, span)?;
         let store = if target.valid(Op::StorepI) {
             Op::StorepI
         } else {
             Op::StorepF
         };
-        self.simple_statement(store, span)
+        self.simple_statement(store, span)?;
+        if through.is_some() {
+            let operands = [self.name_of(&joined), through, self.name_of(&word_index)];
+            self.store_statement(store, operands, &value);
+        }
+        Ok(())
+    }
+
+    /// FTEF-6.44, FTEF-6.45: the pointer `pointer` named as operand a of each load through a
+    /// pointer, and each `OP_ADD_PIW` that moves it, generated from statement `from` on that
+    /// names none: they are emitted through a pointer no value of this layer names.
+    pub(super) fn name_pointer(&mut self, from: usize, pointer: Option<ir::Name>) {
+        for statement in self.generated.iter_mut().skip(from) {
+            let through = matches!(
+                statement.op,
+                Op::LoadpI | Op::LoadpU8 | Op::LoadpI8 | Op::LoadpU16 | Op::LoadpI16 | Op::AddPiw
+            );
+            if through && statement.a.is_none() {
+                statement.a = pointer;
+            }
+        }
+    }
+
+    /// The store `op` through a pointer, its operands `[a, b, c]`, in the body; one whose value
+    /// or pointer it cannot name is not followed. The value stored, `value`, is read.
+    fn store_statement(&mut self, op: Op, [a, b, c]: [Option<ir::Name>; 3], value: &Value) {
+        if self.global {
+            return;
+        }
+        if a.is_none() || b.is_none() {
+            self.followed = false;
+        }
+        self.generated.push(ir::BodyStatement {
+            a,
+            b,
+            c,
+            ..ir::BodyStatement::bare(op)
+        });
+        self.read_returned(value);
+        self.last_temp = None;
     }
 
     /// Under `undefwordsize`, the error that pointer arithmetic assumes a size it may not.

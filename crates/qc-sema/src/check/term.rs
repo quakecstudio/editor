@@ -195,16 +195,22 @@ impl Checker<'_> {
         // The step's opcode, which the code generator reads.
         self.opcodes.insert((span.start, span.end), op);
         let updated = self.emit(op, &variable, &by, span)?;
-        // FTEF-6.15: a step of a bitfield or a packed element is not followed.
-        if operand.packs() && !self.global {
-            self.followed = false;
+        // FTEF-6.48: a packed value's only store is the pack into its word.
+        // Its value is the packed value read from its word again, as an assignment's is
+        // (FTEF-6.15).
+        if operand.packs() {
+            self.pack(operand, &updated, span)?;
+            return Ok(Value {
+                readonly: true,
+                postinc: false,
+                ..operand.clone()
+            });
         }
-        let updated = self.bit_copy(&updated, operand, span)?;
         let stored_to = self.update_stores(operand, &updated, &ty, span)?;
         self.store_reference(&stored_to, &updated, span)?;
         self.not_an_lvalue(operand, span);
         self.freed_again(operand, span);
-        // FTEF-31.31: an element at an index that is no constant, what a pointer points at and
+        // FTEF-31.42: an element at an index that is no constant, what a pointer points at and
         // an entity's field are stored to by a statement of their own, and the value is the
         // one stored.
         let through = match &operand.reference {
