@@ -1056,14 +1056,12 @@ impl Checker<'_> {
                     return self.fatal(Code::E0353, span, message);
                 }
             };
-            let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
+            let pointer = Value::pointer_operand(value.ty.clone(), named);
             let zero = Value::constant(Constant::uint(0));
-            let from = self.generated.len();
             let loaded = self.emit(op, &pointer, index.unwrap_or(&zero), span)?;
             if named.is_none() && !self.global {
                 self.followed = false;
             }
-            self.name_pointer(from, named);
             // The narrow loads give an `int` or a `uint` (`type_c`), a bitfield its own type.
             let ty = match (value.bitfield, narrow.1) {
                 (Some(_), _) => word_type(&value.ty),
@@ -1138,10 +1136,9 @@ impl Checker<'_> {
         };
         // `QCC_PR_StatementFlags(&pr_opcodes[op], source, idx, NULL, ...)`: the pointer and the
         // integer index, none when there is no index.
-        let pointer = Value::of(Type::Pointer(value.ty.clone().into()));
+        let pointer = Value::pointer_operand(value.ty.clone(), named);
         let at = index.cloned().unwrap_or_else(Value::unknown);
         let loaded = self.emit(op, &pointer, &at, span)?;
-        self.name_last(op, named, None);
         Ok(Value {
             ty: value.ty,
             ..loaded
@@ -1659,7 +1656,10 @@ impl Checker<'_> {
                 start,
                 ..
             })) => {
-                let address = pointer_to(&value.ty);
+                let address = Value {
+                    operand: Some(through),
+                    ..pointer_to(&value.ty)
+                };
                 let words = match start {
                     MemberStart::Word(word) => int(i32::try_from(word).unwrap_or(i32::MAX)),
                     MemberStart::Index(index) => self.converted(&index, Etype::Integer, span)?,
@@ -1668,7 +1668,6 @@ impl Checker<'_> {
                     return Ok(self.pointer_itself(&value.ty, Some(through)));
                 }
                 let sum = self.emit(Op::AddPiw, &address, &words, span)?;
-                self.name_last(Op::AddPiw, Some(through), None);
                 Ok(Value {
                     ty: address.ty,
                     ..sum
@@ -1685,12 +1684,13 @@ impl Checker<'_> {
                     && index.known().is_none_or(|c| c.i() != 0)
                     && let Some(bits) = narrow_bits(&value.ty)
                 {
-                    let address = pointer_to(&value.ty);
+                    let address = Value {
+                        operand: pointer.named,
+                        ..pointer_to(&value.ty)
+                    };
                     let index = self.converted(index, Etype::Integer, span)?;
                     let offset = self.emit(Op::MulI, &element_bytes(bits), &index, span)?;
                     let sum = self.emit(Op::AddI, &address, &offset, span)?;
-                    // The pointer the element is reached through is the statement's own.
-                    self.name_last(Op::AddI, pointer.named, None);
                     return Ok(Value {
                         ty: address.ty,
                         ..sum
@@ -1701,10 +1701,11 @@ impl Checker<'_> {
                     && index.known().is_none_or(|c| c.i() != 0)
                 {
                     let index = self.converted(index, Etype::Integer, span)?;
-                    let address = pointer_to(&value.ty);
+                    let address = Value {
+                        operand: pointer.named,
+                        ..pointer_to(&value.ty)
+                    };
                     let sum = self.emit(Op::AddPiw, &address, &index, span)?;
-                    // The pointer the element is reached through is the statement's own.
-                    self.name_last(Op::AddPiw, pointer.named, None);
                     return Ok(Value {
                         ty: address.ty,
                         ..sum

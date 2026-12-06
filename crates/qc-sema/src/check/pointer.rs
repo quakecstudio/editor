@@ -449,9 +449,12 @@ impl Checker<'_> {
         if words.known().is_some_and(|c| c.i() == 0) {
             return Ok(through);
         }
-        let from = self.generated.len();
-        let moved = self.emit(Op::AddPiw, pointer, words, span)?;
-        self.name_pointer(from, through);
+        // A pointer this layer names keeps its name; one it does not is the pointer stored through.
+        let pointer = Value {
+            operand: self.name_of(pointer).or(through),
+            ..pointer.clone()
+        };
+        let moved = self.emit(Op::AddPiw, &pointer, words, span)?;
         Ok(self.name_of(&moved))
     }
 
@@ -591,10 +594,8 @@ impl Checker<'_> {
         let index = index.unwrap_or(&zero);
         let place = self.emit(Op::BitandI, index, &uint(place), span)?;
         let word_index = self.emit(Op::RshiftI, index, &uint(shift), span)?;
-        let pointer = Value::of(Type::Pointer(Type::Named("__int32".into()).into()));
-        let load = self.generated.len();
+        let pointer = Value::pointer_operand(Type::Named("__int32".into()), through);
         let word = self.emit(Op::LoadpI, &pointer, &word_index, span)?;
-        self.name_pointer(load, through);
         let bit = self.emit(Op::MulI, &place, &uint(bits), span)?;
         let mask = uint(SmallStore::of(op).mask());
         let shifted = self.emit(Op::BitandI, &value, &mask, span)?;
@@ -614,21 +615,6 @@ impl Checker<'_> {
             self.store_statement(store, operands, Some(&word_index), &value);
         }
         Ok(())
-    }
-
-    /// FTEF-6.44, FTEF-6.45: the pointer `pointer` named as operand a of each load through a
-    /// pointer, and each `OP_ADD_PIW` that moves it, generated from statement `from` on that
-    /// names none: they are emitted through a pointer no value of this layer names.
-    pub(super) fn name_pointer(&mut self, from: usize, pointer: Option<ir::Name>) {
-        for statement in self.generated.iter_mut().skip(from) {
-            let through = matches!(
-                statement.op,
-                Op::LoadpI | Op::LoadpU8 | Op::LoadpI8 | Op::LoadpU16 | Op::LoadpI16 | Op::AddPiw
-            );
-            if through && statement.a.is_none() {
-                statement.a = pointer;
-            }
-        }
     }
 
     /// The store `op` through a pointer, its operands `[a, b]` and the index `index`, in the

@@ -290,6 +290,9 @@ pub(crate) struct Value {
     pub(crate) parameter: Option<u8>,
     /// Which symbol of FTEQCC's an entity it names is.
     pub(crate) object: Object,
+    /// The operand it is, given where it is made: a pointer read from a reference
+    /// (`QCC_ref_t::base`), which a statement through it names as it is emitted.
+    pub(crate) operand: Option<ir::Name>,
 }
 
 /// Which of FTEQCC's symbols names an entity. In a class's function a member named bare, and
@@ -441,6 +444,15 @@ impl Value {
             literal: None,
             parameter: None,
             object: Object::Named,
+            operand: None,
+        }
+    }
+
+    /// A pointer to `pointee` that is the operand `name`, as a reference holds it.
+    pub(crate) fn pointer_operand(pointee: Type, name: Option<ir::Name>) -> Self {
+        Self {
+            operand: name,
+            ..Self::of(Type::Pointer(pointee.into()))
         }
     }
 
@@ -456,6 +468,9 @@ impl Value {
     /// What the value names as an operand of a generated body's statement: the statement that
     /// made it, the return global for a call's value, a definition's word, or an immediate.
     pub(crate) fn name(&self) -> Option<ir::Name> {
+        if self.operand.is_some() {
+            return self.operand;
+        }
         if let Some(slot) = self.parameter {
             return Some(ir::Name::Parameter(slot));
         }
