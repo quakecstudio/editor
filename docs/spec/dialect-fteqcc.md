@@ -6319,6 +6319,13 @@ whether it is the result of a postfix `++` or `--`. The semantic model checks as
   (FTEF-6.18, FTEF-6.50). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_RefExpression`, `QCC_PR_GenerateAddressOf`,
   `OpAssignsToC`, `QCC_StoreToPointer`; checked against the pinned FTEQCC's output on FTE
   targets (2026-11-19, 2026-12-05).
+- **FTEF-29.25** A prefix step's value is the definition the step stored to, read-only only
+  when it is a constant or a temporary (`return QCC_DefToRef(retbuf, QCC_StoreSRefToRef(r, e,
+  true, false));`, `QCC_DefToRef` building its reference with `!def.sym || !!def.sym->constant ||
+  def.sym->temp`): `++a = 3` of a variable warns nothing, and neither does `++gs.b = 1` of a
+  packed member. A step of a constant is the error "++ operator on read-only value" first.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`, `QCC_PR_Term`, `QCC_DefToRef`;
+  checked against the pinned FTEQCC (2026-12-05).
 ## FTEF-30 Terms
 
 **Source:** `qcc_pr_comp.c`, `QCC_PR_RefTerm`, `QCC_PR_GenerateLogicalTruth`,

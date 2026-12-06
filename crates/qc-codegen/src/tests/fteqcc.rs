@@ -9345,8 +9345,12 @@ fn a_pointer_elements_member_array_is_read_through_the_pointer() {
 fn op_names(target: &str, statement: &str) -> Vec<&'static str> {
     let source =
         format!("#pragma target {target}\n{NARROW_STORES}void t(void) {{ {statement} }};\n");
-    let progs = compile_fteqcc(&source).unwrap().progs;
-    body(&progs, "t")
+    statement_names(&body(&compile_fteqcc(&source).unwrap().progs, "t"))
+}
+
+/// The names of the opcodes of `statements`.
+fn statement_names(statements: &[Statement]) -> Vec<&'static str> {
+    statements
         .iter()
         .map(|s| {
             qc_progs::Op::ALL
@@ -9366,7 +9370,9 @@ const NARROW_STORES: &str = "typedef struct { __int8 c; __int8 d; float f; } nar
     typedef struct { int b8:8; int c16:16; float g; } bf_t;\nbf_t bfarr[3];\nfloat *pp[2];\n\
     float *q;\ntypedef struct { float a; float b; float c; float d; float e; float g; float h; }\
     seven_t;\nseven_t *p7;\nseven_t s7;\ntypedef struct { int a:3; int b:3; } pk_t;\npk_t gs;\n\
-    int x;\n";
+    int x;\nnar_t ns;\nvector cv = [1, 2, 3];\nfloat *pf;\n\
+    typedef struct { float a; float b; float c; float d; float e; } five_t;\nfive_t *p5;\n\
+    five_t s5;\nfloat *gp;\nfloat *getp(void) = { return gp; };\n";
 
 // spec FTEF-6.45: a 64-bit value through a pointer is `OP_STOREP_I64`, or two `OP_STOREP_FLD`
 // through the pointer moved to the index and on a word where the target has neither
@@ -9564,6 +9570,117 @@ fn a_packed_assignments_value_is_read_from_its_own_bits() {
     assert_eq!(shift(2), 26);
     assert_eq!(shift(3), 29);
     assert_eq!(statements[3].c, global(&progs, "x"));
+}
+
+// spec FTEF-6.49: `&p[0]` is the pointer itself whatever holds it: a definition, a parameter or
+// a call's return value
+#[test]
+fn the_address_of_a_first_element_is_the_pointer_wherever_it_is() {
+    let source = format!(
+        "#pragma target fte\n{NARROW_STORES}void u(float *a) = {{ q = &a[0]; }};\n\
+         void t(void) {{ q = &gp[0]; q = &getp()[0]; }};\n"
+    );
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let t = body(&progs, "t");
+    assert_eq!(statement_names(&t), ["STORE_P", "CALL0", "STORE_P", "DONE"]);
+    assert_eq!(
+        (t[0].a, t[0].b),
+        (global(&progs, "gp"), global(&progs, "q"))
+    );
+    // The return value, `OFS_RETURN`.
+    assert_eq!((t[2].a, t[2].b), (1, global(&progs, "q")));
+    let u = body(&progs, "u");
+    assert_eq!(statement_names(&u), ["STORE_P", "DONE"]);
+    let parameter = function(&progs, "u").parm_start;
+    assert_eq!((u[0].a, u[0].b), (parameter, global(&progs, "q")));
+}
+
+// spec FTEF-31.43: a load a store folded into keeps no block of temporaries: the body's shared
+// temporaries are the bounds check's and the index's, three words, where a block left behind
+// would add the struct's two
+#[test]
+fn a_folded_struct_load_takes_no_temporary() {
+    for statement in ["st = sarr[k];", "sarr[1] = sarr[k];"] {
+        let source =
+            format!("#pragma target fte_5768\n{NARROW_STORES}void t(void) {{ {statement} }};\n");
+        let progs = compile_fteqcc(&source).unwrap().progs;
+        let blocks = progs
+            .functions
+            .iter()
+            .map(|f| f.parm_start.saturating_add(f.locals))
+            .max()
+            .unwrap();
+        let temporaries = progs.globals.len() - usize::try_from(blocks).unwrap();
+        assert_eq!(temporaries, 3, "{statement}");
+    }
+}
+
+// spec FTEF-31.43: a struct one statement reads is stored by it into an element at a constant
+// index too
+#[test]
+fn a_struct_read_by_one_statement_is_stored_into_an_element() {
+    assert_eq!(
+        op_names("fte_5768", "sarr[1] = sarr[k];"),
+        ["BOUNDCHECK", "MUL_I", "LOADA_I64", "DONE"]
+    );
+    let source =
+        format!("#pragma target fte_5768\n{NARROW_STORES}void t(void) {{ sarr[1] = sarr[k]; }};\n");
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    assert_eq!(body(&progs, "t")[2].c, global(&progs, "sarr") + 2);
+}
+
+// spec FTEF-31.41: the address of a component of a constant vector named by member is the
+// vector's word, and its value is read from that word
+#[test]
+fn a_constant_vectors_component_is_addressed_in_the_vector() {
+    let source = format!(
+        "#pragma target fte\n{NARROW_STORES}void t(void) {{ pf = &cv.y; f = cv[1]; f = cv.z; }};\n"
+    );
+    let progs = compile_fteqcc(&source).unwrap().progs;
+    let t = body(&progs, "t");
+    assert_eq!(
+        statement_names(&t),
+        ["GLOBALADDRESS", "STORE_F", "STORE_F", "DONE"]
+    );
+    assert_eq!(
+        (t[0].a, t[0].c),
+        (global(&progs, "cv"), global(&progs, "pf"))
+    );
+    // The vector is its own immediate, so each value is read from the vector's word, as the
+    // pinned FTEQCC reads it.
+    let cv = global(&progs, "cv");
+    assert_eq!((t[1].a, t[2].a), (cv + 1, cv + 2));
+}
+
+// spec FTEF-6.48: a narrow member read directly, or of an element at a constant index, is read at
+// its own byte of the word: the second byte shifted left by 16 and right by 24
+#[test]
+fn a_narrow_member_is_read_at_its_own_byte() {
+    for statement in ["ri = ns.d;", "ri = nsarr[1].d;"] {
+        let source =
+            format!("#pragma target fte\n{NARROW_STORES}void t(void) {{ {statement} }};\n");
+        let progs = compile_fteqcc(&source).unwrap().progs;
+        let t = body(&progs, "t");
+        assert_eq!(
+            statement_names(&t),
+            ["LSHIFT_I", "RSHIFT_I", "DONE"],
+            "{statement}"
+        );
+        let shift = |at: usize| progs.globals[usize::try_from(t[at].b).unwrap()].bits();
+        assert_eq!((shift(0), shift(1)), (16, 24), "{statement}");
+    }
+}
+
+// spec FTEF-6.50: a target whose stores take no offset but which has `OP_STOREP_I64` stores each
+// two words left by it, after the three-word pieces
+#[test]
+fn a_struct_through_a_moved_pointer_pairs_words_where_it_can() {
+    let target = "fte_5529\n#pragma opcode enable STOREP_I64";
+    assert_eq!(op_names(target, "*ps = st;"), ["STOREP_I64", "DONE"]);
+    assert_eq!(
+        op_names(target, "*p5 = s5;"),
+        ["STOREP_V", "ADD_PIW", "STOREP_I64", "DONE"]
+    );
 }
 
 // spec FTEF-31.43: a struct one statement reads is stored by that statement

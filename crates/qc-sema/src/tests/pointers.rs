@@ -149,6 +149,13 @@ fn a_bitfield_of_an_element_stores_through_its_address() {
     assert_eq!(fte("sarr[1].b = 1;"), []);
 }
 
+// spec FTEF-29.25: a packed prefix step's value is not read-only, so an assignment to it warns
+// nothing
+#[test]
+fn assignment_to_a_packed_prefix_step() {
+    assert_eq!(fte("++sarr[1].b = 1;"), []);
+}
+
 // spec FTEF-6.18: a struct through a pointer at an index is stored word by word, each word's
 // offset added to the index; a 64-bit value by two words when the target has no
 // `OP_STOREP_I64`

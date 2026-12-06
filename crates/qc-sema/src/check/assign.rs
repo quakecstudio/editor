@@ -1537,11 +1537,12 @@ impl Checker<'_> {
             return Ok(());
         };
         let ty = self.stored_type(lhs, stored).clone();
-        if self.global || lhs.bitfield.is_some() || !self.stored_by_words(&ty) {
+        // A bitfield is an integer, which is no type stored word by word.
+        if self.global || !self.stored_by_words(&ty) {
             return Ok(());
         }
         let at = pointer.index.as_ref().and_then(|index| self.name_of(index));
-        let named = pointer.named.is_some() && (pointer.index.is_none() || at.is_some());
+        let named = pointer.index.is_none() || at.is_some();
         if !(named && self.store_words_through(stored, pointer.named, at, &ty, span)) {
             self.followed = false;
         }

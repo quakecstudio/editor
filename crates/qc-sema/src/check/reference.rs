@@ -1736,26 +1736,12 @@ impl Checker<'_> {
         let component = base.known().zip(constant).and_then(|(vector, i)| {
             usize::try_from(i)
                 .ok()
-                .and_then(|i| vector.v().get(i).copied())
+                .filter(|&i| vector.v().get(i).is_some())
+                .map(|i| (vector, i))
         });
-        // A constant vector that is a definition keeps it, which its address names (`&cv[1]`
-        // is `OP_GLOBALADDRESS` of the vector and the index, FTEF-31.41) and a store's warning
-        // prints, while the value is still read from its immediate.
-        if let Some(component) = component {
-            let constant = Constant::float(component);
-            let value = Value {
-                reference: Reference::element(label, at, true),
-                ..Value::constant(constant)
-            };
-            return Ok(match (base.sym, constant.immediate()) {
-                (Sym::Def(..), Some(immediate)) => Value {
-                    sym: base.sym,
-                    name: base.name,
-                    literal: Some(Box::new((constant, ir::Name::Immediate(immediate)))),
-                    ..value
-                },
-                _ => value,
-            });
+        if let Some((vector, word)) = component {
+            let reference = Reference::element(label, at, true);
+            return Ok(self.constant_component(&base, vector, word, reference));
         }
         let at = self.bound_checked(at, constant, Some(VECTOR_WORDS), span)?;
         Ok(Value {

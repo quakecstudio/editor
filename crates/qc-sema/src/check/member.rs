@@ -548,6 +548,40 @@ impl Checker<'_> {
         self.field_component(&base, def, &at, component, span)
     }
 
+    /// FTEF-31.9: the component at `word` of the constant vector `vector` that `base` is, read
+    /// by `reference` (`v.y` or `v[1]`): a constant, named as the vector immediate's word while it
+    /// still is that constant, so that it is read from the vector's own word as FTEQCC reads it
+    /// (`REF_ARRAY` of the vector at the index); a vector that is a definition keeps it, which
+    /// its address names (FTEF-31.41). The vector is placed before its word is read.
+    pub(super) fn constant_component(
+        &mut self,
+        base: &Value,
+        vector: Constant,
+        word: usize,
+        reference: Reference,
+    ) -> Value {
+        let immediate = vector.immediate().filter(|_| !self.global);
+        if let Some(immediate) = immediate {
+            let at = self.next_made();
+            self.effects
+                .push((at, ir::Effect::Make(ir::Name::Immediate(immediate))));
+        }
+        let value = Constant::float(vector.v().get(word).copied().unwrap_or_default());
+        let word = u32::try_from(word).unwrap_or_default();
+        let name = immediate.map(|immediate| ir::Name::ImmediateWord(immediate, word));
+        let (sym, label) = match base.sym {
+            Sym::Def(..) if name.is_some() => (base.sym, base.name.clone()),
+            _ => (Value::constant(value).sym, None),
+        };
+        Value {
+            sym,
+            name: label,
+            reference,
+            literal: name.map(|name| Box::new((value, name))),
+            ..Value::constant(value)
+        }
+    }
+
     /// A vector's component, `v.x` (FTEF-24.2): of a constant vector, a constant, its float
     /// (FTEF-26.13; `QCC_SRef_EvalConst` reads the word the reference names), read through the
     /// vector at the component's index (`REF_ARRAY`, FTEF-32.17).
@@ -567,34 +601,9 @@ impl Checker<'_> {
         });
         Ok(match (base.constness, word) {
             (Constness::Known(constant), Some(word)) if constant.is_vector() => {
-                // The vector is placed before its word is read.
-                let immediate = constant.immediate().filter(|_| !self.global);
-                if let Some(immediate) = immediate {
-                    let at = self.next_made();
-                    self.effects
-                        .push((at, ir::Effect::Make(ir::Name::Immediate(immediate))));
-                }
-                let value = Constant::float(constant.v().get(word).copied().unwrap_or_default());
-                // FTEF-31.9: the component is read as a constant, and named as the vector's
-                // word while it still is that constant; a vector that is a definition keeps
-                // it, which its address names (FTEF-31.41).
-                let word = u32::try_from(word).unwrap_or_default();
-                let name = immediate.map(|immediate| ir::Name::ImmediateWord(immediate, word));
-                let (sym, label) = match base.sym {
-                    Sym::Def(..) if name.is_some() => (base.sym, base.name.clone()),
-                    _ => (Value::constant(value).sym, None),
-                };
-                Value {
-                    sym,
-                    name: label,
-                    reference: Reference::element(
-                        base.label(),
-                        pointer::int(i32::try_from(word).unwrap_or_default()),
-                        true,
-                    ),
-                    literal: name.map(|name| Box::new((value, name))),
-                    ..Value::constant(value)
-                }
+                let index = pointer::int(i32::try_from(word).unwrap_or_default());
+                let reference = Reference::element(base.label(), index, true);
+                self.constant_component(base, constant, word, reference)
             }
             // A field named bare, `e.fv.y`, is its component's field, which a statement of it
             // alone does not load (FTE-13.18).

@@ -57,6 +57,14 @@ fn assignment_to_a_constant() {
     );
 }
 
+// spec FTEF-29.25: a prefix step's value is the variable it stored to, which is not read-only, so
+// an assignment to it warns nothing
+#[test]
+fn assignment_to_a_prefix_step() {
+    assert_eq!(body("++a = 3;"), []);
+    assert_eq!(body("--a = 3;"), []);
+}
+
 // spec FTEF-29.3: an assignment's result is read-only and carries the value stored
 #[test]
 fn assignment_to_an_assignment() {

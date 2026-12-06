@@ -22,7 +22,7 @@ use crate::check::member;
 use crate::check::pointer::{Pointee, int, opaque_int};
 use crate::check::reference::{expected_after, in_definition};
 use crate::check::truth::Test;
-use crate::check::{Constness, Reference, Value};
+use crate::check::{Constness, Reference, Sym, Value};
 use crate::ir;
 use crate::symbol::DefId;
 use crate::ty::{SimpleType, Type};
@@ -201,8 +201,7 @@ impl Checker<'_> {
         if operand.packs() {
             self.pack(operand, &updated, span)?;
             return Ok(Value {
-                readonly: true,
-                postinc: false,
+                readonly: false,
                 ..operand.clone()
             });
         }
@@ -226,9 +225,11 @@ impl Checker<'_> {
                 ..updated
             });
         }
-        // `QCC_StoreSRefToRef` folds the store into the operand, which is the value, read-only.
+        // `QCC_StoreSRefToRef` folds the store into the operand, which is the value:
+        // `QCC_DefToRef`, read-only only when it is a constant or a temporary
+        // (`!!def.sym->constant || def.sym->temp`, FTEF-29.25).
         Ok(Value {
-            readonly: true,
+            readonly: matches!(variable.sym, Sym::Temp | Sym::Def(_, true, _)),
             reference: Reference::Global,
             ..variable
         })
