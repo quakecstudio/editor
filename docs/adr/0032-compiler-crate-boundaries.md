@@ -1,0 +1,75 @@
+# ADR-0032: Generate code in qc-codegen from a typed tree qc-sema gives it
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Decided by:** Justin Plock, 2026-12-06, choosing "Two crates" of three options
+- **Issue:** [#1223](https://github.com/quakecstudio/editor/issues/1223) (L-108)
+- **Requirements:** GOAL-2, ARCH-1
+
+## Question
+
+Which crate generates the program's statements, and what does each compiler crate take and
+give?
+
+## Context
+
+From outside, the compiler's crates have no stated input and output. `qc-sema` checks QuakeC and
+generates every statement of the program as it checks it: `check/` is 21,489 lines with 265
+places that emit, and its `Value` carries eight optional fields saying where a value lives in the
+emitted code. `qc-codegen` depends on `qc-syntax` and `qc-lexer` and walks each file's
+declarations itself (`compile.rs`). Justin, 2026-12-06: each crate should have "a defined
+boundary of its input and its output", and how the output is reached is ours to choose.
+
+The intermediate layer stays: ADR-0020 rejected porting FTEQCC's temporary allocator, so
+temporaries are allocated from the lifetimes the layer makes explicit. The question is only where
+the layer and its lowering live. `docs/design/back-end.md` put them in L3 (Justin, 2026-11-03)
+"because the semantic model's warnings depend on the emitted code"; on 2026-11-18 a proposal to
+move them to `qc-codegen` was withdrawn for that reason. The diagnostics only code generation
+raises are E0321, E0345, W0235 to W0238 and the messages that name a temporary `temp_N`, of 199
+diagnostic sites in `check/`. Besides `qc-codegen`, one crate reads the generated code:
+`qc-entities` (L3), whose only dependent is `qs-workbench` (L5).
+
+`TypedBody` today keeps each expression's type and opcode by its span, and the generated
+statements; it holds no tree. The checker reads 39 kinds of syntax node.
+
+## Options
+
+| Option | Consequences |
+| --- | --- |
+| A. Two crates | `qc-sema` gives a typed tree and the semantic diagnostics and generates nothing; `qc-codegen` lowers the tree to the intermediate layer, allocates, lays out and writes, and raises the emission diagnostics. The IDE shows those after the compile it runs on save, as rust-analyzer shows `cargo check`'s. `qc-entities` moves to L4. |
+| B. Three crates | A new L3 crate between them holds the lowering and the intermediate layer, so the emission diagnostics stay live as you type. One more crate and boundary; kept the 2026-11-03 decision. Not chosen: the extra boundary buys only seven diagnostics shown before a save. |
+| C. One crate, split inside | Checking and lowering become separate modules of `qc-sema`, as `back-end.md` planned. Least work, but the boundary stays invisible from outside `qc-sema`, which is what was asked to change. Not chosen. |
+
+## Decision
+
+Option A. `qc-sema` takes the source, the project and the dialect, and gives the typed model: a
+typed tree of every function body (each statement and expression with its type, the definition a
+name resolves to, its conversion, its constant value and the opcode `QCC_PR_ChooseOpcode` picks)
+and the module's declarations in compilation order, with the semantic diagnostics. It generates no
+code. `qc-codegen` takes that model and gives `progs.dat`, its `.lno` and the diagnostics only
+code generation raises; it owns the lowering, the intermediate layer, allocation, layout and
+writing, and reads no syntax. This replaces the "Where `Ir` lives" entry of
+`docs/design/back-end.md`: the emission diagnostics now come from the compile, so the semantic
+model needs no model of emitted code, and the duplication editor#685 removed does not return.
+
+## Consequences
+
+- `qc-sema` gains the typed tree, built by the checker where it now emits; the checker's emission
+  (the 265 sites), `ir` and the location fields of `Value` move to `qc-codegen`'s lowering, which
+  walks the tree. This is the largest part of L-108.
+- `qc-codegen` drops `qc-syntax` and `qc-lexer`; its declaration walk reads the model's
+  declarations in compilation order.
+- The language server reports the emission diagnostics after a compile, not as you type;
+  `quakec-ide build` reports the same diagnostics as before.
+- `qc-entities` moves to L4 and reads the generated code from `qc-codegen`.
+- Every step keeps every program byte for byte: the corpus builds, the generated statement cases
+  and the compiler differentials.
+- `docs/design/back-end.md`, `docs/design/semantic-model.md`, both crates' READMEs (each with an
+  Input and an Output section), `layers.toml` and `docs/layers.md` follow. L-108 carries all of it.
+
+## Links
+
+- Issue [#1223](https://github.com/quakecstudio/editor/issues/1223) (L-108).
+- Related: ADR-0020 (the intermediate layer and the temporary allocation it makes possible).
+- Sources: `docs/design/back-end.md` ("Decided"); `crates/qc-sema/src/check/` (`TypedBody`,
+  `Value`); `crates/qc-codegen/src/compile.rs`; `crates/qc-entities/src/entities.rs`.
