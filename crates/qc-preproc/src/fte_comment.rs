@@ -139,6 +139,11 @@ mod tests {
         );
         assert_eq!(after_semicolon("float x; /* open"), None);
         assert_eq!(after_semicolon("float x; /**/\n"), Some(String::new()));
+        // Only `*` and `/` together end it.
+        assert_eq!(
+            after_semicolon("float x; /* a*b /c */\n"),
+            Some(" a*b /c ".into())
+        );
     }
 
     // spec FTEF-21.41: after a `//` comment the next line's indentation is passed over, so only

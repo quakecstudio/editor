@@ -524,13 +524,26 @@ impl Checker<'_> {
             }
         };
         let word = i32::try_from(word).unwrap_or_default();
+        let added = self.generated.len();
         let at = self.emit(
             Op::AddI,
             &index,
             &Value::constant(Constant::int(word)),
             span,
         )?;
-        self.field_component(base, def, &at, component, span)
+        // FTEF-31.34: the entity is read once the whole index, the component's word added, is.
+        let Reference::Field(field) = &base.reference else {
+            return self.field_component(base, def, &at, component, span);
+        };
+        let (entity, at) = self.read_pointer_last(field.entity, at, added);
+        let base = Value {
+            reference: Reference::Field(Box::new(FieldRef {
+                entity,
+                ..field.as_ref().clone()
+            })),
+            ..base.clone()
+        };
+        self.field_component(&base, def, &at, component, span)
     }
 
     /// A vector's component, `v.x` (FTEF-24.2): of a constant vector, a constant, its float

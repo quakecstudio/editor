@@ -8288,6 +8288,57 @@ const INDEXED_HEADER: &str = "#pragma target fte\nentity self;\nvoid end_sys_glo
     .float modelindex; .entity owner;\nvoid end_sys_fields;\nfloat x; float n;\n\
     .float slots[4];\nfloat() pick = #1;\nfloat() other = #2;\n";
 
+// spec FTEF-6.39: an element of a struct field's member array is a field, which takes no
+// further index: "expected ;, found [" (the pinned FTEQCC's message for the same source)
+#[test]
+fn a_member_arrays_element_takes_no_second_index() {
+    let errors = super::errors_fteqcc(
+        "#pragma target fte\nstruct S { float b; float a[3]; };\nentity e; .S sf; float f;\n\
+         void() main = { f = e.sf.a[1][0]; };\n",
+    );
+    assert_eq!(errors, ["expected ;, found ["]);
+}
+
+// spec FTEF-31.34: the entity an array of fields is read through is loaded after the whole
+// index, a vector's scaled to words and its component's word added, and a struct field's member
+// array's after its word is added (the pinned FTEQCC's statements for the same source)
+#[test]
+fn an_entity_is_loaded_after_the_index_is_scaled_and_offset() {
+    let p = fte_progs(
+        "#pragma target fte\nentity self; .entity owner; .vector va[2]; float x; float i;\n\
+         struct S { float b; float a[3]; }; .S sf;\n\
+         void() f = { x = self.owner.va[i].y; };\nvoid() g = { x = self.owner.sf.a[i]; };\n",
+    );
+    assert_eq!(
+        names_in(&p, "f"),
+        [
+            "CONV_FI",
+            "BOUNDCHECK",
+            "MUL_I",
+            "ADD_I",
+            "LOADF_ENT",
+            "LOADA_FLD",
+            "LOADF_F"
+        ]
+    );
+    assert_eq!(
+        names_in(&p, "g"),
+        [
+            "CONV_FI",
+            "BOUNDCHECK",
+            "ADD_I",
+            "LOADF_ENT",
+            "LOADA_FLD",
+            "LOADF_F"
+        ]
+    );
+    // The field is read from the entity the moved load gives, at the field the index selects.
+    let f = body(&p, "f");
+    assert_eq!((f[6].a, f[6].b), (f[4].c, f[5].c));
+    let g = body(&p, "g");
+    assert_eq!((g[5].a, g[5].b), (g[3].c, g[4].c));
+}
+
 // spec FTEF-31.34: the entity an array of fields is read through is loaded after an index that
 // calls, the call's value still read from the return global, and after one that branches,
 // whose jumps land where they did

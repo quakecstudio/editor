@@ -801,17 +801,15 @@ impl Checker<'_> {
         })
     }
 
-    /// The element at `at` of the array of fields `def` that `base`, an entity's field, reads:
-    /// loaded from the array as the index is read, the field it selects.
+    /// The element at `at`, scaled to words, of the array of fields `def` that `base`, an
+    /// entity's field, reads: loaded from the array as the index is read, the field it selects.
     fn field_array_element(
         &mut self,
         base: Value,
         def: crate::DefId,
-        at: Value,
+        at: &Value,
         span: Span,
     ) -> Checked {
-        // The index counts elements of the field's type, a vector's three words each.
-        let at = self.scaled_index(&base.ty, at, span)?;
         // FTEF-31.33: at a constant index the element is the array's definition at the
         // element's word, a field as any other.
         if let Some(constant) = at.known() {
@@ -827,7 +825,7 @@ impl Checker<'_> {
                 _ => base,
             });
         }
-        self.field_array_load(base, def, &at, span)
+        self.field_array_load(base, def, at, span)
     }
 
     /// FTEF-6.39: an element of the member array `array` of the struct field `field`, whose
@@ -845,31 +843,27 @@ impl Checker<'_> {
         self.bounds(constant, array.length, span);
         let at = self.bound_checked(at, constant, array.length, span)?;
         let at = self.scaled_index(&base.ty, at, span)?;
-        let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
-        let base = Value {
+        let element_of = |entity, element| Value {
             reference: Reference::Field(Box::new(FieldRef {
                 entity,
+                element,
                 array: None,
-                ..field
+                ..field.clone()
             })),
             ..base.clone()
         };
         if let Some(index) = at.known().and_then(eval_int) {
             let MemberStart::Word(start) = array.start else {
                 self.followed = false;
-                return Ok(base);
+                return Ok(element_of(field.entity, field.element));
             };
             let element = u32::try_from(index).ok().map(|i| start.saturating_add(i));
-            return Ok(match base.reference {
-                Reference::Field(field) => Value {
-                    reference: Reference::Field(Box::new(FieldRef { element, ..*field })),
-                    ..base
-                },
-                _ => base,
-            });
+            return Ok(element_of(field.entity, element));
         }
+        // FTEF-31.34: the entity is read once the whole index, the array's word added, is.
         let at = self.member_array_index(&array, &at, span)?;
-        self.field_array_load(base, def, &at, span)
+        let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
+        self.field_array_load(element_of(entity, field.element), def, &at, span)
     }
 
     /// The field at the index `at`, no constant and scaled, of the array of fields `def`, which
@@ -1288,8 +1282,10 @@ impl Checker<'_> {
             let length = self.env.array_length(def);
             self.bounds(constant, length, span);
             let at = self.bound_checked(at, constant, length, span)?;
+            // The index counts elements of the field's type, a vector's three words each.
+            let at = self.scaled_index(&base.ty, at, span)?;
             // FTEF-31.34: the entity the array's fields are read through is loaded after the
-            // index is read and checked.
+            // index is read, checked and scaled.
             let (entity, at) = self.read_pointer_last(field.entity, at, after_base);
             let base = Value {
                 reference: Reference::Field(Box::new(FieldRef {
@@ -1298,7 +1294,7 @@ impl Checker<'_> {
                 })),
                 ..base.clone()
             };
-            return self.field_array_element(base, def, at, span);
+            return self.field_array_element(base, def, &at, span);
         }
         if base.is_array_head() {
             let length = self.head_length(&base);
