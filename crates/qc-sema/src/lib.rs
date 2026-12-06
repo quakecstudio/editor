@@ -76,6 +76,7 @@ pub mod lower;
 pub mod nav;
 pub mod resolve;
 pub mod symbol;
+pub mod tree;
 pub mod ty;
 
 #[cfg(test)]

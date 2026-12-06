@@ -245,7 +245,7 @@ impl Constant {
 
 /// A constant: the words of its `QCC_eval_t` and the type it was made with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Constant {
+pub struct Constant {
     /// The type it was made with.
     pub(crate) ty: ConstType,
     /// Its words: one for a float, an integer or a string, two for a 64-bit value (low word

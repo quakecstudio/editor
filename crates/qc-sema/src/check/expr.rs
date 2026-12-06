@@ -21,6 +21,7 @@ use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
 use crate::check::opcodes::{OpType, candidates, row};
 use crate::check::statement::Case;
+use crate::tree;
 
 use crate::check::flow::Layout;
 use crate::check::{Constness, Env, FunctionFacts, Reference, Sym, TypedBody, Value};
@@ -32,7 +33,6 @@ use crate::ty::{FunctionType, ParamLabels, SimpleType, Type};
 /// The checker of one body.
 pub(super) struct Checker<'e> {
     pub(super) env: &'e mut dyn Env,
-    types: HashMap<(usize, usize), Type>,
     pub(super) opcodes: HashMap<(usize, usize), Op>,
     /// Every statement the body generates, in order (`docs/design/back-end.md`).
     pub(super) generated: Vec<ir::BodyStatement>,
@@ -118,6 +118,8 @@ pub(super) struct Checker<'e> {
     /// The generated `IF` or `IFNOT` an `&&` or `||` under `lo` tested its left operand with,
     /// which the operator's statement then lands (FTEF-21.32).
     pub(super) logic_jump: Option<u32>,
+    /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
+    pub(super) tree: tree::Builder,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -133,7 +135,6 @@ impl<'e> Checker<'e> {
         Self {
             function: env.function(),
             env,
-            types: HashMap::new(),
             opcodes: HashMap::new(),
             generated: Vec::new(),
             live_return: None,
@@ -166,6 +167,7 @@ impl<'e> Checker<'e> {
             switches: Vec::new(),
             this_aliased: false,
             logic_jump: None,
+            tree: tree::Builder::default(),
         }
     }
 
@@ -181,7 +183,6 @@ impl<'e> Checker<'e> {
 
     pub(super) fn finish(self) -> TypedBody {
         TypedBody {
-            types: self.types,
             opcodes: self.opcodes,
             generated: self.generated,
             strings: self.strings,
@@ -191,6 +192,7 @@ impl<'e> Checker<'e> {
             start: 0,
             followed: self.followed,
             effects: self.effects,
+            tree: self.tree.finish(),
         }
     }
 
@@ -209,16 +211,43 @@ impl<'e> Checker<'e> {
     pub(super) fn expr(&mut self, expr: &ast::Expr) -> Checked {
         // `match` rather than `?`, which keeps the frame every nested expression adds small
         // (QC-27.15).
+        self.tree.open();
         let checked = self.term(expr);
-        if let Ok(value) = &checked {
-            self.record_type(expr.syntax().span(), value.ty.clone());
-        }
+        self.close_expr(expr, checked.as_ref().ok());
         checked
     }
 
-    /// Records `ty` as the type of the expression at `span`, [`TypedBody::type_at`]'s.
-    pub(super) fn record_type(&mut self, span: Span, ty: Type) {
-        self.types.insert((span.start, span.end), ty);
+    /// Ends the node of `expr` in the tree, with what the check made of it, `value` when no
+    /// fatal error ended it (ADR-0032).
+    fn close_expr(&mut self, expr: &ast::Expr, value: Option<&Value>) {
+        let span = expr.syntax().span();
+        let assign = match expr {
+            ast::Expr::Binary(binary) if binary.op().and_then(assign_spelling).is_some() => {
+                tree::Assignment::Assigns
+            }
+            _ => tree::Assignment::Not,
+        };
+        let length = match expr {
+            ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
+            _ => tree::Intrinsic::Not,
+        };
+        let def = match expr {
+            ast::Expr::Name(name) => name
+                .name()
+                .and_then(|token| self.env.reference(token.span().start)),
+            _ => None,
+        };
+        let typed = tree::Typed {
+            ty: value.map(|value| value.ty.clone()),
+            constant: value.and_then(Value::known),
+            def,
+            opcode: tree::opcode_of(expr, &self.opcodes),
+        };
+        self.tree.close(
+            tree::Kind::Expr(tree::Expr::of(expr, assign, length)),
+            span,
+            typed,
+        );
     }
 
     /// The value of `expr` by its kind. Each kind is its own method, so that the frame a nested
