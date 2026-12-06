@@ -144,6 +144,9 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-27.26: `random()` with no target opcode is a call of the function.
 // spec FTEF-34.3: `while` and `do` loop by their jumps; `break` and `continue` are `GOTO`s.
 // spec FTE-6.4: a compound store to a field reads its right side, then the field.
+// spec FTEF-30.4: `-e` is `0 - e` of its type, the zero made where it is.
+// spec FTE-18.10: a bare `return` from a function of a value returns its `ret*` local.
+// spec FTEF-24.2: a field of a field's entity, and a function read from a field, are loaded.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let mut db = Db::new();
@@ -159,7 +162,12 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           while (a < 3) { if (g) break; if (!e) continue; a = a + 1; } \
           do a = a - 1; while (!r(a)); return a + 1; };\n\
           void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
-          void() other = { g = g ? 1 : 2; };\n"
+          void() other = { g = g ? 1 : 2; };\n\
+          .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
+          vector v; float(float x) more = { g = 2 * 3 + g; g = -g; v = -v; e.th(); \
+          e.own.th2(g); e.own.fl = g; e.own.fl = r(1); spawn().fl = r(3); f(g); e.th = n; \
+          e.th2 = n; g == 1; if (e.th == n) return; while (1) { if (g) break; } \
+          do { if (g) break; } while (1); while (0) g = 1; do g = 2; while (0); return -1; };\n"
             .to_vec(),
     );
     let input = ModuleInput {
@@ -168,7 +176,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     };
     let analysis = db.analyze_module(&input);
     let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!((report.lowered, report.unfollowed), (5, 0), "{report:?}");
+    assert_eq!((report.lowered, report.unfollowed), (7, 0), "{report:?}");
     assert_eq!(report.gaps.values().sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }

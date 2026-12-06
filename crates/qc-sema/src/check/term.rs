@@ -131,6 +131,7 @@ impl Checker<'_> {
         // The zero is an immediate made before the subtraction (`QCC_MakeFloatConst(0)`), also
         // when the subtraction folds.
         self.made(zero);
+        self.opcodes.insert((span.start, span.end), op);
         self.emit(op, &Value::constant(zero), operand, span)
     }
 

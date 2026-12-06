@@ -46,7 +46,8 @@ impl Constant {
     }
 
     /// `QCC_MakeFloatConst`.
-    pub(crate) const fn float(value: f32) -> Self {
+    #[must_use]
+    pub const fn float(value: f32) -> Self {
         Self {
             ty: ConstType::Float,
             words: [value.to_bits(), 0, 0],
@@ -85,7 +86,8 @@ impl Constant {
     }
 
     /// `QCC_MakeVectorConst`.
-    pub(crate) const fn vector(value: [f32; 3]) -> Self {
+    #[must_use]
+    pub const fn vector(value: [f32; 3]) -> Self {
         Self {
             ty: ConstType::Vector,
             words: [value[0].to_bits(), value[1].to_bits(), value[2].to_bits()],
@@ -116,7 +118,8 @@ impl Constant {
 
     /// The immediate a fragment names for this constant: a float, a vector, an integer of 32 or
     /// 64 bits or a double; `None` for a string, which the layer names by its text.
-    pub(crate) const fn immediate(self) -> Option<ir::Immediate> {
+    #[must_use]
+    pub const fn immediate(self) -> Option<ir::Immediate> {
         let kind = match self.ty {
             ConstType::Float => ir::ImmediateKind::Float,
             ConstType::Vector => ir::ImmediateKind::Vector,

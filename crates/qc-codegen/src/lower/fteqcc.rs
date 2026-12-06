@@ -16,7 +16,7 @@ use qc_sema::ir::{
 };
 use qc_sema::tree::{
     BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Step as PostfixStep,
-    Stmt, Tree,
+    Stmt, Tree, UnaryOp,
 };
 use qc_sema::ty::Passing;
 use qc_sema::{DefId, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
@@ -103,6 +103,7 @@ impl Function<'_> {
             live: None,
             copies: Vec::new(),
             loops: Vec::new(),
+            ret_local: RetLocal::Unused,
         };
         match lowering.body() {
             Ok(()) => Ok(Ok(lowering.body)),
@@ -150,6 +151,18 @@ struct Fteqcc<'t, 'f> {
     copies: Vec<Name>,
     /// The loops the statement is in, the innermost last.
     loops: Vec<Loop>,
+    /// Whether a bare `return` returned the `ret*` local, which the body returns once more
+    /// before its `DONE` (FTE-18.10).
+    ret_local: RetLocal,
+}
+
+/// Whether a body returned its `ret*` local (FTE-18.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetLocal {
+    /// No bare `return` in a function that returns a value.
+    Unused,
+    /// A bare `return` returned it.
+    Returned,
 }
 
 /// A loop's `break`s and `continue`s, each a `GOTO` whose target is set at its end.
@@ -181,6 +194,12 @@ impl<'t> Fteqcc<'t, '_> {
             } else {
                 self.statement(node)?;
             }
+        }
+        if self.ret_local == RetLocal::Returned {
+            self.push(BodyStatement {
+                a: Some(Name::RetLocal),
+                ..BodyStatement::bare(Op::Return)
+            });
         }
         self.push(BodyStatement::bare(Op::Done));
         Ok(())
@@ -282,6 +301,22 @@ impl<'t> Fteqcc<'t, '_> {
             // FTEF-34.1: `return;` from a function of no value is `RETURN` of nothing.
             Stmt::Return if node.children.is_empty() && self.returns_void() => {
                 self.push(BodyStatement::bare(Op::Return));
+            }
+            // FTE-18.10: a bare `return` in a function that returns a value returns its `ret*`
+            // local. A function with an out parameter, which is written back first, is not
+            // covered yet.
+            Stmt::Return if node.children.is_empty() => {
+                let outs = self.function.ty.labels.0.iter();
+                if outs.into_iter().any(|label| label.passing != Passing::In)
+                    || self.function.ty.ret == Type::Unknown
+                {
+                    return Err(Gap::Stmt(stmt).into());
+                }
+                self.push(BodyStatement {
+                    a: Some(Name::RetLocal),
+                    ..BodyStatement::bare(Op::Return)
+                });
+                self.ret_local = RetLocal::Returned;
             }
             // FTEF-34.1: `return e;` of the function's own type is `RETURN` of its value.
             // FTEF-21.28: a null is returned as the zero of a vector, or of a float.
@@ -426,46 +461,69 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-34.3: `while (c) s`: the jump the check chose past the loop when `c` does not hold
     /// (holds, for `until`), `s`, and a `GOTO` back to the test. A `break` leaves the loop and a
-    /// `continue` goes to the test. A constant condition is not covered yet.
+    /// `continue` goes to the test. A constant float condition is no test: a `GOTO` past the
+    /// loop when the loop never runs, and nothing when it runs until a `break`.
     fn while_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::While(outcome));
-        let op = node.typed.opcode.ok_or(gap)?;
         let [condition, body] = node.children.as_slice() else {
             return Err(gap.into());
         };
-        let taken = match outcome {
-            Outcome::Holds => Taken::WhenFails,
-            Outcome::Fails => Taken::WhenHolds,
-        };
+        let condition = self.node(*condition)?;
         let top = self.next();
-        let test = self.test(self.node(*condition)?, op, taken)?;
+        let test = if let Some(zero) = float_zero(condition) {
+            self.value(condition)?;
+            (zero == (outcome == Outcome::Holds)).then(|| self.jump(Op::Goto, None))
+        } else {
+            let op = node.typed.opcode.ok_or(gap)?;
+            let taken = match outcome {
+                Outcome::Holds => Taken::WhenFails,
+                Outcome::Fails => Taken::WhenHolds,
+            };
+            Some(self.test(condition, op, taken)?)
+        };
         self.loops.push(Loop::default());
         self.statement(self.node(*body)?)?;
         let back = self.jump(Op::Goto, None);
         self.target(back, top);
-        self.land(test);
+        if let Some(test) = test {
+            self.land(test);
+        }
         self.close_loop(top)
     }
 
     /// FTEF-34.3: `do s while (c);`: `s`, then the jump the check chose back to `s` when `c`
     /// holds (fails, for `until`). A `break` leaves the loop and a `continue` goes to the test.
-    /// A constant condition is not covered yet.
+    /// A constant condition is no test: a `GOTO` back when the loop repeats, and nothing when
+    /// it does not. A constant string is not covered yet.
     fn do_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::Do(outcome));
-        let op = node.typed.opcode.ok_or(gap)?;
         let [body, condition] = node.children.as_slice() else {
             return Err(gap.into());
-        };
-        let taken = match outcome {
-            Outcome::Holds => Taken::WhenHolds,
-            Outcome::Fails => Taken::WhenFails,
         };
         let top = self.next();
         self.loops.push(Loop::default());
         self.statement(self.node(*body)?)?;
         let at = self.next();
-        let test = self.test(self.node(*condition)?, op, taken)?;
-        self.target(test, top);
+        let condition = self.node(*condition)?;
+        if let Some(constant) = condition.typed.constant {
+            if constant.const_type() == ConstType::String {
+                return Err(gap.into());
+            }
+            self.value(condition)?;
+            let [word, ..] = constant.words();
+            if (word == 0) == (outcome == Outcome::Fails) {
+                let back = self.jump(Op::Goto, None);
+                self.target(back, top);
+            }
+        } else {
+            let op = node.typed.opcode.ok_or(gap)?;
+            let taken = match outcome {
+                Outcome::Holds => Taken::WhenHolds,
+                Outcome::Fails => Taken::WhenFails,
+            };
+            let test = self.test(condition, op, taken)?;
+            self.target(test, top);
+        }
         self.close_loop(at)
     }
 
@@ -567,6 +625,8 @@ impl<'t> Fteqcc<'t, '_> {
                 self.update(node, target, None, Gap::Discarded(expr))
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
+            // An operator whose value is unused is still emitted, into a temporary.
+            Kind::Expr(Expr::Binary(Some(_))) => self.value(node).map(drop),
             Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
             Kind::Stmt(_) | Kind::Local(_) => Err(Internal::Unlowered.into()),
         }
@@ -592,10 +652,14 @@ impl<'t> Fteqcc<'t, '_> {
         if !as_stored(from, to) {
             return Err(Gap::Store.into());
         }
-        if target.kind == Kind::Expr(Expr::Member) {
-            return self.field_store(target, value, store);
-        }
         let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
+        if target.kind == Kind::Expr(Expr::Member) {
+            let value = self.field_store(target, value, store)?;
+            if value == Name::Return && used == ValueUse::Read {
+                self.live = Some(words);
+            }
+            return Ok(value);
+        }
         let target = self.place(target)?;
         let value = self.value(value)?;
         // `opt_assignments`: a value the statement before made is made in the target instead.
@@ -615,9 +679,9 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(value)
     }
 
-    /// FTEF-29.13: `e.f = v`, the value, then `ADDRESS` of the entity's field and the
-    /// `OP_STOREP_*` through it of the store the check chose. An entity read through other
-    /// statements is not covered yet.
+    /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field
+    /// and the `OP_STOREP_*` through it of the store the check chose. An entity that is a
+    /// call's value is copied before a call the value makes (FTE-18.13).
     fn field_store(&mut self, target: &Node, value: &Node, store: Op) -> Lowered<Name> {
         let base = self.only_child(target)?;
         let def = target.typed.def.ok_or(Gap::Store)?;
@@ -627,7 +691,7 @@ impl<'t> Fteqcc<'t, '_> {
             (Type::Field(held), Some(ty)) if **held == *ty
         );
         let entity = base.typed.ty == Some(Type::Simple(SimpleType::Entity));
-        if !held || !entity || base.kind != Kind::Expr(Expr::Name) {
+        if !held || !entity {
             return Err(Gap::Store.into());
         }
         let through = match store {
@@ -639,8 +703,10 @@ impl<'t> Fteqcc<'t, '_> {
             Op::StoreFnc => Op::StorepFnc,
             _ => return Err(Gap::Store.into()),
         };
+        let entity = self.value(base)?;
+        let mark = self.copies.len();
         let value = self.value(value)?;
-        let entity = self.operand(base)?;
+        let entity = self.renamed(entity, mark);
         let address = self.made(Op::Address, entity, Name::Def(def, 0));
         self.push(BodyStatement {
             a: Some(value),
@@ -662,13 +728,7 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<()> {
         let op = node.typed.opcode.ok_or(gap)?;
-        let (a, b) = operand_types(op).ok_or(gap)?;
-        let fits = |node: &Node, ty: SimpleType| {
-            node.typed
-                .ty
-                .as_ref()
-                .is_some_and(|from| as_stored(from, &Type::Simple(ty)))
-        };
+        let (a, b) = Operand::of(op).ok_or(gap)?;
         // `a--` as an `ADD` adds -1.
         let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
         let step: f32 = if decrement && matches!(op, Op::AddF) {
@@ -680,10 +740,10 @@ impl<'t> Fteqcc<'t, '_> {
             kind: ImmediateKind::Float,
             words: [step.to_bits(), 0, 0],
         });
-        if !fits(target, a) || value.is_some_and(|value| !fits(value, b)) {
+        if !a.admits(target) || value.is_some_and(|value| !b.admits(value)) {
             return Err(gap.into());
         }
-        if value.is_none() && b != SimpleType::Float {
+        if value.is_none() && b != Operand::Simple(SimpleType::Float) {
             return Err(gap.into());
         }
         if target.kind == Kind::Expr(Expr::Member) {
@@ -692,9 +752,9 @@ impl<'t> Fteqcc<'t, '_> {
                 return Err(gap.into());
             }
             let (load, through) = match a {
-                SimpleType::Float => (Op::LoadF, Op::StorepF),
-                SimpleType::Vector => (Op::LoadV, Op::StorepV),
-                _ => return Err(gap.into()),
+                Operand::Simple(SimpleType::Float) => (Op::LoadF, Op::StorepF),
+                Operand::Simple(SimpleType::Vector) => (Op::LoadV, Op::StorepV),
+                Operand::Simple(_) | Operand::Function => return Err(gap.into()),
             };
             // FTE-6.4: the right side is read before the field.
             let operand = match value {
@@ -742,6 +802,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Member) => self.member(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
                 let inner = self.only_child(node)?;
@@ -753,7 +814,7 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-23.4: a binary operator, the opcode the check chose of its operands, each of the
     /// opcode's own type, into a temporary. Operands of other types, which are converted first,
-    /// and constants, which fold, are not covered yet.
+    /// are not covered yet.
     fn binary(&mut self, node: &Node) -> Lowered<Name> {
         let Kind::Expr(expr) = node.kind else {
             return Err(Internal::Unlowered.into());
@@ -764,30 +825,71 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
-        let (a, b) = operand_types(op).ok_or(gap)?;
-        let simple = |node: &Node, ty: SimpleType| {
-            node.typed
-                .ty
-                .as_ref()
-                .is_some_and(|from| as_stored(from, &Type::Simple(ty)))
-        };
-        if !simple(lhs, a) || !simple(rhs, b) {
+        let (a, b) = Operand::of(op).ok_or(gap)?;
+        if !a.admits(lhs) || !b.admits(rhs) {
             return Err(gap.into());
         }
-        // FTEF-26.2: an operand a constant leaves unchanged is the value, with no statement; a
-        // constant folded is not covered yet. The warnings folding gives are the check's.
-        let (lhs_constant, rhs_constant) = (lhs.typed.constant, rhs.typed.constant);
+        let lhs_value = self.value(lhs)?;
+        let mark = self.copies.len();
+        let rhs_value = self.value(rhs)?;
+        let lhs_value = self.renamed(lhs_value, mark);
+        let lhs = (lhs_value, lhs.typed.constant);
+        self.operate(node, op, lhs, (rhs_value, rhs.typed.constant), gap)
+    }
+
+    /// FTEF-30.4: `-e`, the operand, then the zero of its type made where it is, then `0 - e`
+    /// by the subtraction the check chose. A type other than a float or a vector is not covered
+    /// yet.
+    fn negate(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Unary(Some(UnaryOp::Neg)));
+        let operand = self.only_child(node)?;
+        let op = node.typed.opcode.ok_or(gap)?;
+        let zero = match op {
+            Op::SubF => Constant::float(0.0),
+            Op::SubV => Constant::vector([0.0, 0.0, 0.0]),
+            _ => return Err(gap.into()),
+        };
+        let (_, b) = Operand::of(op).ok_or(gap)?;
+        if !b.admits(operand) {
+            return Err(gap.into());
+        }
+        let value = self.value(operand)?;
+        let made = Name::Immediate(zero.immediate().ok_or(gap)?);
+        let at = self.next();
+        self.body.effects.push((at, Effect::Make(made)));
+        self.operate(
+            node,
+            op,
+            (made, Some(zero)),
+            (value, operand.typed.constant),
+            gap,
+        )
+    }
+
+    /// `op` of the operands read, each with its constant: FTEF-26.2, an operand a constant
+    /// leaves unchanged is the value, with no statement; two constants fold to an immediate the
+    /// body makes where it is; otherwise the opcode into a temporary. The warnings folding gives
+    /// are the check's.
+    fn operate(
+        &mut self,
+        node: &Node,
+        op: Op,
+        (lhs, lhs_constant): (Name, Option<Constant>),
+        (rhs, rhs_constant): (Name, Option<Constant>),
+        gap: Gap,
+    ) -> Lowered<Name> {
         match fold(op, lhs_constant, rhs_constant, &mut Vec::new()) {
-            Some(Folded::Left) => self.value(lhs),
-            Some(Folded::Right) => self.value(rhs),
-            Some(Folded::Constant(_)) => Err(gap.into()),
-            None => {
-                let lhs = self.value(lhs)?;
-                let mark = self.copies.len();
-                let rhs = self.value(rhs)?;
-                let lhs = self.renamed(lhs, mark);
-                Ok(self.made(op, lhs, rhs))
+            Some(Folded::Left) => Ok(lhs),
+            Some(Folded::Right) => Ok(rhs),
+            Some(Folded::Constant(_)) => {
+                // The check's value, which `#pragma flag enable assumeint` folds as integers.
+                let immediate = node.typed.constant.and_then(Constant::immediate);
+                let immediate = Name::Immediate(immediate.ok_or(gap)?);
+                let at = self.next();
+                self.body.effects.push((at, Effect::Make(immediate)));
+                Ok(immediate)
             }
+            None => Ok(self.made(op, lhs, rhs)),
         }
     }
 
@@ -826,6 +928,8 @@ impl<'t> Fteqcc<'t, '_> {
             Some(Type::Simple(SimpleType::Vector)) => Op::LoadV,
             Some(Type::Simple(SimpleType::String)) => Op::LoadS,
             Some(Type::Simple(SimpleType::Entity)) => Op::LoadEnt,
+            Some(Type::Field(_)) => Op::LoadFld,
+            Some(Type::Function(_)) => Op::LoadFnc,
             _ => return Err(gap.into()),
         };
         let (base, def) = self.field_of(node)?;
@@ -870,7 +974,7 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let callee = self.node(*callee)?;
-        let (Kind::Expr(Expr::Name), Some(Type::Function(function))) =
+        let (Kind::Expr(Expr::Name | Expr::Member), Some(Type::Function(function))) =
             (callee.kind, &callee.typed.ty)
         else {
             return Err(gap.into());
@@ -898,12 +1002,17 @@ impl<'t> Fteqcc<'t, '_> {
         }
         if function.variadic
             || !plain
-            || function.params.len() != args.len()
+            || args.len() > function.params.len()
             || Op::CALLS.get(args.len()) != Some(&op)
         {
             return Err(gap.into());
         }
-        let callee = self.place(callee).map_err(|_| gap)?;
+        // A function read from a field is loaded before the arguments.
+        let callee = if callee.kind == Kind::Expr(Expr::Member) {
+            self.member(callee)?
+        } else {
+            self.place(callee).map_err(|_| gap)?
+        };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
         for (slot, (&arg, param)) in args.iter().zip(&function.params).enumerate() {
@@ -1013,21 +1122,8 @@ impl<'t> Fteqcc<'t, '_> {
             self.body.strings.push(bytes.clone());
             return Ok(Name::String(StringIndex::new(index)));
         }
-        let constant = node.typed.constant.ok_or(Gap::Expr(Expr::Literal))?;
-        let kind = match constant.const_type() {
-            ConstType::Float => ImmediateKind::Float,
-            ConstType::Vector => ImmediateKind::Vector,
-            ConstType::Integer => ImmediateKind::Integer,
-            ConstType::Uint => ImmediateKind::Uint,
-            ConstType::Int64 => ImmediateKind::Int64,
-            ConstType::Uint64 => ImmediateKind::Uint64,
-            ConstType::Double => ImmediateKind::Double,
-            ConstType::String => return Err(Gap::Expr(Expr::Literal).into()),
-        };
-        Ok(Name::Immediate(Immediate {
-            kind,
-            words: constant.words(),
-        }))
+        let immediate = node.typed.constant.and_then(Constant::immediate);
+        Ok(Name::Immediate(immediate.ok_or(Gap::Expr(Expr::Literal))?))
     }
 
     /// Whether the function returns no value.
@@ -1036,39 +1132,74 @@ impl<'t> Fteqcc<'t, '_> {
     }
 }
 
+/// Whether a float condition is a constant zero, which it is tested as with no statement; `None`
+/// for a condition that is no constant float.
+fn float_zero(condition: &Node) -> Option<bool> {
+    let constant = condition.typed.constant?;
+    if constant.const_type() != ConstType::Float {
+        return None;
+    }
+    let [word, ..] = constant.words();
+    Some(f32::from_bits(word) == 0.0)
+}
+
 /// Whether a value of type `from` is stored to a definition of type `to` as it is, with no
-/// conversion: of the same type, or a truth value to a float, whose words it is.
+/// conversion: of the same type, a truth value to a float, whose words it is, or a function
+/// to a function of any other signature, whose word it is.
 fn as_stored(from: &Type, to: &Type) -> bool {
     from == to
+        || matches!((from, to), (Type::Function(_), Type::Function(_)))
         || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
             && *to == Type::Simple(SimpleType::Float))
 }
 
-/// The operand types of the binary operator `op`, where the lowering covers it.
-const fn operand_types(op: Op) -> Option<(SimpleType, SimpleType)> {
-    use SimpleType::{Entity, Float, String, Vector};
-    Some(match op {
-        Op::AddF
-        | Op::SubF
-        | Op::MulF
-        | Op::DivF
-        | Op::BitandF
-        | Op::BitorF
-        | Op::EqF
-        | Op::NeF
-        | Op::LeF
-        | Op::GeF
-        | Op::LtF
-        | Op::GtF
-        | Op::AndF
-        | Op::OrF => (Float, Float),
-        Op::AddV | Op::SubV | Op::MulV | Op::EqV | Op::NeV => (Vector, Vector),
-        Op::MulFv => (Float, Vector),
-        Op::MulVf => (Vector, Float),
-        Op::EqS | Op::NeS => (String, String),
-        Op::EqE | Op::NeE => (Entity, Entity),
-        _ => return None,
-    })
+/// The type of an operand of an operator the lowering covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operand {
+    /// A value of the simple type.
+    Simple(SimpleType),
+    /// A function, of any signature.
+    Function,
+}
+
+impl Operand {
+    /// The operand types of the binary operator `op`, where the lowering covers it.
+    const fn of(op: Op) -> Option<(Self, Self)> {
+        use SimpleType::{Entity, Float, String, Vector};
+        let (a, b) = match op {
+            Op::AddF
+            | Op::SubF
+            | Op::MulF
+            | Op::DivF
+            | Op::BitandF
+            | Op::BitorF
+            | Op::EqF
+            | Op::NeF
+            | Op::LeF
+            | Op::GeF
+            | Op::LtF
+            | Op::GtF
+            | Op::AndF
+            | Op::OrF => (Float, Float),
+            Op::AddV | Op::SubV | Op::MulV | Op::EqV | Op::NeV => (Vector, Vector),
+            Op::MulFv => (Float, Vector),
+            Op::MulVf => (Vector, Float),
+            Op::EqS | Op::NeS => (String, String),
+            Op::EqE | Op::NeE => (Entity, Entity),
+            Op::EqFnc | Op::NeFnc => return Some((Self::Function, Self::Function)),
+            _ => return None,
+        };
+        Some((Self::Simple(a), Self::Simple(b)))
+    }
+
+    /// Whether the value of `node` is read as this operand as it is, with no conversion.
+    fn admits(self, node: &Node) -> bool {
+        match (self, &node.typed.ty) {
+            (Self::Simple(ty), Some(from)) => as_stored(from, &Type::Simple(ty)),
+            (Self::Function, Some(Type::Function(_))) => true,
+            (Self::Function, _) | (Self::Simple(_), None) => false,
+        }
+    }
 }
 
 /// Whether `op` is a store of one value to a definition of its type, with no conversion.
