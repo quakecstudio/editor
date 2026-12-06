@@ -15,7 +15,8 @@ use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
 use qc_sema::tree::{
-    BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Stmt, Tree,
+    BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome, Step as PostfixStep,
+    Stmt, Tree,
 };
 use qc_sema::ty::Passing;
 use qc_sema::{DefId, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
@@ -554,6 +555,17 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => {
                 self.assign(node, ValueUse::Discarded).map(drop)
             }
+            Kind::Expr(expr @ Expr::Assign(_)) => {
+                let [target, value] = node.children.as_slice() else {
+                    return Err(Internal::Unlowered.into());
+                };
+                let value = self.node(*value)?;
+                self.update(node, self.node(*target)?, Some(value), Gap::Discarded(expr))
+            }
+            Kind::Expr(expr @ Expr::Postfix(_)) => {
+                let target = self.only_child(node)?;
+                self.update(node, target, None, Gap::Discarded(expr))
+            }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
             Kind::Stmt(_) | Kind::Local(_) => Err(Internal::Unlowered.into()),
@@ -636,6 +648,82 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(through)
         });
         Ok(value)
+    }
+
+    /// FTEF-29.5, FTEF-29.13: `a OP= b`, and `a++` or `a--` (`b` none, the update of 1),
+    /// whose value is discarded: the operator the check chose of the target's value and `b`,
+    /// made in a definition, or stored through a field's address after its load. An operator
+    /// the target emulates is not covered yet.
+    fn update(
+        &mut self,
+        node: &Node,
+        target: &Node,
+        value: Option<&Node>,
+        gap: Gap,
+    ) -> Lowered<()> {
+        let op = node.typed.opcode.ok_or(gap)?;
+        let (a, b) = operand_types(op).ok_or(gap)?;
+        let fits = |node: &Node, ty: SimpleType| {
+            node.typed
+                .ty
+                .as_ref()
+                .is_some_and(|from| as_stored(from, &Type::Simple(ty)))
+        };
+        // `a--` as an `ADD` adds -1.
+        let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
+        let step: f32 = if decrement && matches!(op, Op::AddF) {
+            -1.0
+        } else {
+            1.0
+        };
+        let one = Name::Immediate(Immediate {
+            kind: ImmediateKind::Float,
+            words: [step.to_bits(), 0, 0],
+        });
+        if !fits(target, a) || value.is_some_and(|value| !fits(value, b)) {
+            return Err(gap.into());
+        }
+        if value.is_none() && b != SimpleType::Float {
+            return Err(gap.into());
+        }
+        if target.kind == Kind::Expr(Expr::Member) {
+            let (base, field) = self.field_of(target)?;
+            if base.kind != Kind::Expr(Expr::Name) {
+                return Err(gap.into());
+            }
+            let (load, through) = match a {
+                SimpleType::Float => (Op::LoadF, Op::StorepF),
+                SimpleType::Vector => (Op::LoadV, Op::StorepV),
+                _ => return Err(gap.into()),
+            };
+            // FTE-6.4: the right side is read before the field.
+            let operand = match value {
+                Some(value) => self.value(value)?,
+                None => one,
+            };
+            let entity = self.operand(base)?;
+            let loaded = self.made(load, entity, Name::Def(field, 0));
+            let updated = self.made(op, loaded, operand);
+            let address = self.made(Op::Address, entity, Name::Def(field, 0));
+            self.push(BodyStatement {
+                a: Some(updated),
+                b: Some(address),
+                ..BodyStatement::bare(through)
+            });
+            return Ok(());
+        }
+        let place = self.place(target).map_err(|_| gap)?;
+        let operand = match value {
+            Some(value) => self.value(value)?,
+            None => one,
+        };
+        self.push(BodyStatement {
+            a: Some(place),
+            b: Some(operand),
+            c: Some(place),
+            ..BodyStatement::bare(op)
+        });
+        Ok(())
     }
 
     /// The last statement, when it made `value`, a temporary.
