@@ -187,7 +187,7 @@ pub(crate) trait Env {
     /// `ty` as FTEQCC's messages print it, `TypeName` (FTEF-24.7).
     fn type_name(&self, ty: &Type) -> String;
     /// The member `name` of the struct or union `ty`, through its parents
-    /// (`QCC_PR_FindStructMember`, FTEF-6.11).
+    /// (`QCC_PR_FindStructMember`, FTEF-6.42).
     fn struct_member(&self, ty: &Type, name: &str) -> Option<StructMemberFacts>;
     /// FTEQCC's implicit cast of `source` to `to` at `span` (`QCC_EvaluateCast(src, to, true)`,
     /// FTEF-19.31), reported there; whether it is refused, "Cannot cast", a fatal error.
@@ -647,7 +647,7 @@ impl ParamFacts {
     }
 }
 
-/// A struct or union member as the checks read it (FTEF-6.11, FTEF-6.15).
+/// A struct or union member as the checks read it (FTEF-6.42, FTEF-6.15).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StructMemberFacts {
     /// Its type, a bitfield's being its base integer type.

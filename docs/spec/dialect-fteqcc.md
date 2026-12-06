@@ -438,15 +438,9 @@ inheritance, bitfields and nested members.
   `QCC_PR_ParseStruct`.
 - **FTEF-6.10** **Withdrawn** 2026-12-05 (L-107): it said a struct written in a body lasts to
   the body's end; it lasts to the end of its block. Replaced by FTEF-6.37.
-- **FTEF-6.11** The member after `.` of a struct is `QCC_PR_FindStructMember`'s: the members of
-  the struct are searched, with `stricmp` under `-Fcaseinsens` and `STRCMP` otherwise, those of an
-  anonymous struct member too, and more than one found is "multiple members found matching %s.%s";
-  a member declared again with its name, type and size is one; none found in the struct goes on to
-  its parent. `union U { float a; float A; }; U x; ... x.A = 1;` is refused under `-Fcaseinsens`
-  and accepted otherwise; a name no struct of the chain has is `QCC_PR_ParseWarning(ERR_BADMEMBER, "%s is not a member of %s", ...)`, an error, `S s; s.b = 1;` after `struct S { float a; };`; a struct's name is no scope of its members or of a nested enum's values, `float y = S::A;` after `struct S { enum { A }; float a; };` is "Unknown value"; and
-  an array takes `.length` and no other member, "expected length, found a" for `S x[2]; x.a = 1;`.
-  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
-  `QCC_PR_FindStructMember`.
+- **FTEF-6.11** **Withdrawn** 2026-12-05 (L-107): it took a member written twice in one body
+  with its name, type and size for one, where FTEQCC keeps both and finds more than one. Replaced
+  by FTEF-6.42.
 - **FTEF-6.12** A struct or union is cast to and from nothing but itself: `QCC_TryEvaluateCast`
   takes a cast of a type to itself (`if (!typecmp(src.cast, cast))`) and a constant 0 to any type
   but a struct or union (`else if (QCC_SRef_IsNull(src) && totype != ev_struct && totype !=
@@ -725,7 +719,7 @@ inheritance, bitfields and nested members.
   `QCC_PR_ParseStruct`; `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseStatement`,
   `QCC_PR_ParseImmediateStatements`; checked against the pinned FTEQCC (2026-12-05).
 - **FTEF-6.38** A struct's anonymous struct or union member is placed as any member, and a
-  member found in it (FTEF-6.11) starts at the anonymous member's place and its own (`*out_ofs =
+  member found in it (FTEF-6.42) starts at the anonymous member's place and its own (`*out_ofs =
   t->params[i].ofs + nofs`), an anonymous member's anonymous member's likewise; `QCC_PR_DummyDef`
   names its records after the anonymous member's empty name (`"%s.%s"` of `""`). So `struct S {
   float k; struct { float a; float b[3]; }; }; S s;` writes the records `s.k`, `s..a` and `s..b[0]`
@@ -780,6 +774,17 @@ inheritance, bitfields and nested members.
   `OP_MUL_F` of `i` and 5, `OP_ADD_F` of 2 and the product made an integer. Source:
   fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseRefArrayPointer`; checked against the pinned FTEQCC (2026-12-05).
+- **FTEF-6.42** The member after `.` of a struct is `QCC_PR_FindStructMember`'s: the members of
+  the struct are searched, with `stricmp` under `-Fcaseinsens` and `STRCMP` otherwise, those of an
+  anonymous struct member too, and more than one found is "multiple members found matching %s.%s";
+  two members of the name in one body are both kept, `QCC_PR_ParseStruct`'s
+  `QCC_PR_FindStructMember(newt, ...)` finding only the parent's, so `struct S { float a; float a;
+  };` and `s.a` is that error; none found in the struct goes on to its parent. `union U { float a; float A; }; U x; ... x.A = 1;` is refused under `-Fcaseinsens`
+  and accepted otherwise; a name no struct of the chain has is `QCC_PR_ParseWarning(ERR_BADMEMBER, "%s is not a member of %s", ...)`, an error, `S s; s.b = 1;` after `struct S { float a; };`; a struct's name is no scope of its members or of a nested enum's values, `float y = S::A;` after `struct S { enum { A }; float a; };` is "Unknown value"; and
+  an array takes `.length` and no other member, "expected length, found a" for `S x[2]; x.a = 1;`.
+  Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
+  `QCC_PR_FindStructMember`; `engine/qclib/qcc_pr_lex.c`, `QCC_PR_ParseStruct`; checked against
+  the pinned FTEQCC (2026-12-05).
 ## FTEF-7 `typedef` of any type
 
 **Source:** `qcc_pr_lex.c`, `QCC_TypeForName` and the typedef path (`ev_typedef`,
@@ -5453,7 +5458,7 @@ statement's checks (FTEF-23.6).
   constant, else the error `E0316` "not a constant"; any other name is `E0315` "unsupported
   string method NAME".
 - **FTEF-24.4** On a struct or union, and on a field of one, the member found in it or its
-  parents (`QCC_PR_FindStructMember`, FTEF-6.11); on a field the member is a field of the
+  parents (`QCC_PR_FindStructMember`, FTEF-6.42); on a field the member is a field of the
   member's type (`QCC_PR_FieldType`).
 - **FTEF-24.5** Through a pointer, the member of the struct or union it points at; a pointer to
   any other type is the error `E0317` "indirection in TYPE - not a struct or union".

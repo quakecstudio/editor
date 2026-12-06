@@ -189,7 +189,7 @@ fn a_member_of_an_incomplete_struct_is_refused() {
     );
 }
 
-// spec FTEF-6.11, QCD-4.16: a name found twice among a struct's members is "multiple members",
+// spec FTEF-6.42, QCD-4.16: a name found twice among a struct's members is "multiple members",
 // in any case under `-Fcaseinsens`
 #[test]
 fn a_member_found_twice_is_refused() {
@@ -198,8 +198,10 @@ fn a_member_found_twice_is_refused() {
     assert_eq!(errors(union, &[]), []);
     let twice = "struct S { float a; vector a; }; S x; void() g = { x.a = 1; };";
     assert_eq!(errors(twice, &[]), [Code::E0252]);
-    let once = "struct S { float a; float a; }; S x; void() g = { x.a = 1; };";
-    assert_eq!(errors(once, &[]), []);
+    let same = "struct S { float a; float a; }; S x; void() g = { x.a = 1; };";
+    assert_eq!(errors(same, &[]), [Code::E0252]);
+    let redeclared = "struct S { float a; }; struct S { float a; }; S x; void() g = { x.a = 1; };";
+    assert_eq!(errors(redeclared, &[]), []);
 }
 
 // spec FTEF-19.36, QCD-3.49: an enumerator of a named enum given again with another value is
@@ -733,7 +735,7 @@ fn an_accessor_written_as_a_type_is_declared_there() {
     );
 }
 
-// spec FTEF-6.11, QCD-4.19: a member no struct of the chain has is "not a member", and an
+// spec FTEF-6.42, QCD-4.19: a member no struct of the chain has is "not a member", and an
 // array takes `.length` alone
 #[test]
 fn a_missing_member_and_an_arrays_member_are_refused() {
@@ -911,7 +913,7 @@ fn an_accessor_with_its_base_in_a_class_is_refused() {
     assert_eq!(errors("accessor A : float; class O { A x; };", &[]), []);
 }
 
-// spec FTEF-6.11: a struct's name is no scope of its members or nested enum values
+// spec FTEF-6.42: a struct's name is no scope of its members or nested enum values
 #[test]
 fn a_struct_name_is_no_scope() {
     assert_eq!(
@@ -1222,7 +1224,7 @@ fn nil_initialises_a_global_as_zero() {
     assert_eq!(errors("void() g = { static float x = nil; };", &[]), []);
 }
 
-// spec FTEF-6.11: an anonymous member's members are searched, in any case under `-Fcaseinsens`
+// spec FTEF-6.42: an anonymous member's members are searched, in any case under `-Fcaseinsens`
 #[test]
 fn an_anonymous_members_members_are_matched() {
     let program = "struct S { union { float a; vector v; }; float A; }; S x; \

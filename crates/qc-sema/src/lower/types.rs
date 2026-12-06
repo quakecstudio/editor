@@ -290,7 +290,7 @@ pub(crate) struct StructMember {
     /// expression (FTEF-6.36).
     pub size_sources: Vec<Option<MemberSize>>,
     /// An anonymous struct or union member's own members, which an access finds through it
-    /// (FTEF-6.11).
+    /// (FTEF-6.42).
     pub nested: Vec<StructMember>,
 }
 
@@ -323,7 +323,7 @@ fn integer_width(e: &ast::Expr, cx: Cx<'_>) -> bool {
     }
 }
 
-/// The members of the anonymous struct or union the member `field` is (FTEF-6.11).
+/// The members of the anonymous struct or union the member `field` is (FTEF-6.42).
 fn anonymous_members(field: &SyntaxNode, cx: Cx<'_>) -> Vec<StructMember> {
     field
         .descendants()

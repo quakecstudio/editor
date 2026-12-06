@@ -457,7 +457,7 @@ impl Resolver<'_> {
             if member.is_static || member.bits.is_some() {
                 continue;
             }
-            // FTEF-6.11: an anonymous struct or union member is placed as any, its members
+            // FTEF-6.42: an anonymous struct or union member is placed as any, its members
             // named after the struct's (`"%s.%s"` of an empty name).
             let Some(position) = position else {
                 continue;

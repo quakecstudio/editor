@@ -272,12 +272,12 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
 - **QCD-4.15** `E0245` "function contains illegal continues": a `continue` that no loop holds
   (FTEF-21.19).
 - **QCD-4.16** `E0252` "multiple members found matching STRUCT.NAME": a member access that
-  more than one member of the struct matches, in any case under `-Fcaseinsens` (FTEF-6.11).
+  more than one member of the struct matches, in any case under `-Fcaseinsens` (FTEF-6.42).
 - **QCD-4.17** `E0256` "not a function": a call of a name whose type is a value's (FTEF-19.40).
 - **QCD-4.18** `E0259` "function contains illegal cases": under an FTEQCC profile, a `case` or
   `default` label that no `switch` holds (FTEF-21.19).
 - **QCD-4.19** `E0261` "NAME is not a member of STRUCT": under an FTEQCC profile, a member access
-  on a struct value that names no member of the struct or its parents (FTEF-6.11).
+  on a struct value that names no member of the struct or its parents (FTEF-6.42).
 - **QCD-4.20** `E0314` "unsupported vector swizzle '.NAME'": under an FTEQCC profile, a member of
   a vector or a `.vector` field other than `x`, `y`, `z`, `r`, `g` and `b`, at the name
   (FTEF-24.2).

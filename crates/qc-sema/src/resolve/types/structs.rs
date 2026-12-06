@@ -357,7 +357,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether the struct of `parent_key`, or one of its parents, has a member named and typed
-    /// as `member` is (`QCC_PR_FindStructMember`, FTEF-6.11).
+    /// as `member` is (`QCC_PR_FindStructMember`, FTEF-6.42).
     pub(in crate::resolve) fn parent_has_member(
         &self,
         parent_key: &str,
@@ -556,35 +556,22 @@ impl<'a> Resolver<'a> {
             .then_some(bare)
     }
 
-    /// The members of `members` named `name`, in any case under `-Fcaseinsens`, those of an
-    /// anonymous struct or union member among them (FTEF-6.11), each distinct by name, type and
-    /// size, added to `found`.
-    fn matching_members(
-        &self,
-        members: &[StructMember],
-        name: &str,
-        depth: usize,
-        found: &mut Vec<(String, Type, Vec<String>)>,
-    ) {
+    /// How many members of `members` are named `name`, in any case under `-Fcaseinsens`, those
+    /// of an anonymous struct or union member among them, each one counted (FTEF-6.42).
+    fn matching_members(&self, members: &[StructMember], name: &str, depth: usize) -> usize {
         let Some(depth) = depth.checked_sub(1) else {
-            return;
+            return 0;
         };
-        // A member declared again in one body is one; the same member in two anonymous members
-        // is two.
-        let mut own = Vec::new();
+        let mut found: usize = 0;
         for m in members {
-            if m.name.is_empty() {
-                self.matching_members(&m.nested, name, depth, found);
-                continue;
-            }
-            if self.same_member_name(&m.name, name) {
-                let entry = (m.name.clone(), m.ty.clone(), m.array.clone());
-                if !own.contains(&entry) {
-                    own.push(entry);
-                }
-            }
+            let here = if m.name.is_empty() {
+                self.matching_members(&m.nested, name, depth)
+            } else {
+                usize::from(self.same_member_name(&m.name, name))
+            };
+            found = found.saturating_add(here);
         }
-        found.extend(own);
+        found
     }
 
     /// Whether `ty` is a struct or union (FTEF-9.11, FTEF-6.12).
@@ -595,7 +582,7 @@ impl<'a> Resolver<'a> {
     /// The struct a member access is made on, when a name's type is one (FTEF-6.5), and whether
     /// more than one of its own members (the nearest struct with one) is named `name`, or by it
     /// in any case under `-Fcaseinsens`: `QCC_PR_FindStructMember`'s "multiple members found
-    /// matching" (FTEF-6.11).
+    /// matching" (FTEF-6.42).
     pub(in crate::resolve) fn struct_matches(
         &self,
         scope: Option<Scope>,
@@ -638,11 +625,7 @@ impl<'a> Resolver<'a> {
             let Some(def) = self.struct_defs.get(key) else {
                 return StructMatch::NotStruct;
             };
-            // A member declared again with its name, type and size is one
-            // (`oldparm && oldparm->arraysize == arraysize && !typecmp_lax`).
-            let mut distinct: Vec<(String, Type, Vec<String>)> = Vec::new();
-            self.matching_members(&def.members, name, MAX_CLASS_DEPTH, &mut distinct);
-            match distinct.len() {
+            match self.matching_members(&def.members, name, MAX_CLASS_DEPTH) {
                 0 => {}
                 1 => return StructMatch::One,
                 _ => return StructMatch::Several(self.struct_tag(bare).to_owned()),
@@ -685,7 +668,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The member `name` of the struct or union `ty` as `QCC_PR_FindStructMember` finds it
-    /// (FTEF-6.11): among its own members, those of an anonymous struct or union member too,
+    /// (FTEF-6.42): among its own members, those of an anonymous struct or union member too,
     /// else in its parents; `None` for none, and for more than one, which
     /// [`Self::struct_matches`] reports.
     pub(in crate::resolve) fn struct_member(
@@ -722,37 +705,28 @@ impl<'a> Resolver<'a> {
             .get(&self.type_key(self.struct_type_name(type_name)?))?;
         let own = self.struct_placement(ty, depth).map(|(_, own)| own);
         let mut found: Option<(&StructMember, Option<u32>)> = None;
-        let mut found_nested = false;
         for (i, member) in def.members.iter().enumerate() {
             let at = own.as_ref().and_then(|own| own.get(i).copied().flatten());
             // An array type's one unnamed member is its next dimension, found by its empty name
             // (FTEF-5.2); a struct a program writes nests an anonymous member's.
             let anonymous = member.name.is_empty() && def.origin == StructOrigin::Written;
-            let (hit, nested) = if anonymous && self.is_struct_type(&member.ty) {
-                let inner = self
-                    .find_struct_member(&self.resolved(&member.ty), name, depth)
-                    .map(|(inner, within)| (inner, at.zip(within).map(|(a, b)| a.wrapping_add(b))));
-                (inner, true)
+            let hit = if anonymous && self.is_struct_type(&member.ty) {
+                self.find_struct_member(&self.resolved(&member.ty), name, depth)
+                    .map(|(inner, within)| (inner, at.zip(within).map(|(a, b)| a.wrapping_add(b))))
             } else if self.same_member_name(&member.name, name) {
-                (Some((member, at)), false)
+                Some((member, at))
             } else {
-                (None, false)
+                None
             };
             let Some(hit) = hit else {
                 continue;
             };
-            match found {
-                None => found = Some(hit),
-                // A member declared again in the body with its name, type and size is one.
-                Some((first, _))
-                    if !nested
-                        && !found_nested
-                        && first.name == hit.0.name
-                        && first.ty == hit.0.ty
-                        && first.array == hit.0.array => {}
-                Some(_) => return None,
+            // Two members of the name, in the body or in its anonymous members, are "multiple
+            // members found" (FTEF-6.42).
+            if found.is_some() {
+                return None;
             }
-            found_nested = nested;
+            found = Some(hit);
         }
         match (found, &def.parent) {
             (None, Some(parent)) => {
@@ -775,7 +749,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Whether a struct member named `member` is the one an access names `name`, in any case
-    /// under `-Fcaseinsens` (FTEF-6.11).
+    /// under `-Fcaseinsens` (FTEF-6.42).
     pub(in crate::resolve) fn same_member_name(&self, member: &str, name: &str) -> bool {
         if self.profile.case_insensitive() {
             member.eq_ignore_ascii_case(name)

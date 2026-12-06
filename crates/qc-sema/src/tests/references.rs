@@ -342,7 +342,7 @@ fn a_constant_index_is_evaluated_as_an_integer() {
     );
 }
 
-// spec FTEF-6.38, FTEF-6.11: a member of the name in two anonymous members is more than one,
+// spec FTEF-6.38, FTEF-6.42: a member of the name in two anonymous members is more than one,
 // one of one type in each too, and a name no member of the struct or its anonymous members has
 // is no member
 #[test]
@@ -414,7 +414,7 @@ fn a_union_expansions_conflicts_are_warned() {
     );
 }
 
-// spec FTEF-6.37, FTEF-6.11: a struct a body writes prints as its tag, in a member's message
+// spec FTEF-6.37, FTEF-6.42: a struct a body writes prints as its tag, in a member's message
 // and a cast's
 #[test]
 fn a_blocks_struct_prints_as_its_tag() {

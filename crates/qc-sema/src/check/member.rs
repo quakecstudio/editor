@@ -686,7 +686,7 @@ impl Checker<'_> {
 
     /// FTEF-24.4: a struct's or union's member, found in it or its parents, and its offset in
     /// units of its alignment, with that alignment, when the model lays the struct out
-    /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.11), and its value
+    /// (FTEF-6.19). One it does not have is reported by the resolver (FTEF-6.42), and its value
     /// is not followed.
     fn struct_member(&mut self, ty: &Type, selector: &ast::Expr) -> (Value, Option<(u32, u32)>) {
         let Some((name, _)) = selector_name(selector) else {

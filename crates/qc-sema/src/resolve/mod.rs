@@ -972,7 +972,7 @@ struct ClassInfo {
 /// type, array suffixes and bitfield width.
 type ComparedMember = (String, Type, Vec<String>, Option<Option<u32>>);
 
-/// What `QCC_PR_FindStructMember` finds for a member access on a struct value (FTEF-6.11).
+/// What `QCC_PR_FindStructMember` finds for a member access on a struct value (FTEF-6.42).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum StructMatch {
     /// The access is made on no struct value the model knows.

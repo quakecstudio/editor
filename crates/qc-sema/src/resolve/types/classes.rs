@@ -938,7 +938,7 @@ impl<'a> Resolver<'a> {
                     format!("multiple members found matching {owner}.{name}"),
                 );
             }
-            // FTEF-6.11: a member no struct of the chain has, and no anonymous member may
+            // FTEF-6.42: a member no struct of the chain has, and no anonymous member may
             // hold, is "NAME is not a member of STRUCT".
             StructMatch::None(owner) => {
                 return Found::Error(Code::E0261, format!("{name} is not a member of {owner}"));
