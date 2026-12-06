@@ -344,7 +344,7 @@ fn build_module(module: ModuleBuild<'_>) -> Result<ModuleBuilt, WorkbenchError> 
                     (false, problems)
                 }
                 None => {
-                    // QC-25.7: `-asm` lists before the program is written; a name it cannot
+                    // QC-25.8: `-asm` lists before the program is written; a name it cannot
                     // find ends the run.
                     let listed = around.listing(&compiled);
                     printed.push_str(&listed.printed);

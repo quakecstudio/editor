@@ -5,7 +5,7 @@
 // Ported from id-Software/Quake-Tools@c0d1b91c74eb654365ac7755bc837e497caaca73: qcc/qcc.c, PrintFunction, PR_PrintStatement, PR_GlobalString, PR_GlobalStringNoContents, PR_ValueString, PR_String, PR_DefForFieldOfs
 
 //! `qcc -asm NAME...`: the statements of each named function, as id's `PrintFunction` prints
-//! them after compiling (QC-25.7). Each operand is named by the definition `pr_global_defs`
+//! them after compiling (QC-25.8). Each operand is named by the definition `pr_global_defs`
 //! holds at its offset, the last one made there, and an initialised one that is no function
 //! by its value.
 

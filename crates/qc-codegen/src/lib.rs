@@ -103,7 +103,7 @@ pub struct Compiled {
     /// The warnings of the parser and the semantic model, which never change the progs
     /// (QCD-7).
     pub warnings: Vec<FileDiagnostic>,
-    /// The definition at each global offset, which `-asm` names operands by (QC-25.7).
+    /// The definition at each global offset, which `-asm` names operands by (QC-25.8).
     pub asm_defs: AsmDefs,
     /// What follows the progs in the output file (FTEF-14.94).
     pub embedded: Embedded,

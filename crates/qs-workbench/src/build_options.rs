@@ -10,7 +10,7 @@
 //! What a module's compiler options do around its build (PRJ-2.18): under FTEQCC's dialects
 //! the warnings its command line gives and its help (FTEF-14.89); under id's, `qcc`'s help and,
 //! after compiling, `-asm`'s listing, `-bspmodels`' maps and `-copy` and `-pak`'s copies of the
-//! files the program precaches (QC-25.7, QC-26.6, QC-26.7); and FTEQCC's `filetimes`, which
+//! files the program precaches (QC-25.8, QC-26.6, QC-26.7); and FTEQCC's `filetimes`, which
 //! compiles only when a file is newer than the program (FTEF-21.43).
 
 use std::fmt::Write as _;
@@ -254,7 +254,7 @@ impl Around<'_> {
     }
 
     /// id's `-asm NAME...`: `PrintFunction` of each name after it up to the next option, after
-    /// compiling and before the program is written (QC-25.7).
+    /// compiling and before the program is written (QC-25.8).
     pub(crate) fn listing(&self, compiled: &Compiled) -> Done {
         let mut done = Done::default();
         let Some(at) = self.parm("-asm").filter(|_| self.compiler == Compiler::Qcc) else {
