@@ -769,11 +769,14 @@ impl Checker<'_> {
     }
 
     /// The bits a value of type `ty` is aligned to, `type->align`, as its layout has it: 8 or
-    /// 16 for a narrow integer and for a struct of them, else a word's 32 (FTEF-6.53).
+    /// 16 for a narrow integer and for a struct of them, else a word's 32 (FTEF-6.53). A class
+    /// with no members of its own, whose layout gives no alignment, is word-aligned.
     pub(super) fn align_of(&self, ty: &Type) -> u32 {
         self.env
             .layout(ty)
-            .map_or(WORD_ALIGNMENT, |layout| layout.align)
+            .map(|layout| layout.align)
+            .filter(|&align| align != 0)
+            .unwrap_or(WORD_ALIGNMENT)
     }
 
     /// [`Checker::struct_member`] of the member named `name`.

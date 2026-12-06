@@ -39,6 +39,16 @@ pub(super) enum Pointee {
     Words(Option<i32>),
 }
 
+/// What an index of a type not word-aligned counts, which a store through a pointer scales
+/// to bytes (FTEF-6.55).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IndexUnits {
+    /// The units of the type's alignment, as an index through a pointer counts (FTEF-6.53).
+    Aligned,
+    /// Words, as an index into a definition's array counts (FTEF-6.54).
+    Words,
+}
+
 /// A narrow load: how many of a word's bytes it reads, and whether it extends the sign.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Narrow {
@@ -352,7 +362,7 @@ impl Checker<'_> {
     pub(super) fn store_to_pointer(
         &mut self,
         lhs: &Value,
-        index: Option<&Value>,
+        (index, units): (Option<&Value>, IndexUnits),
         source: &Value,
         through: Option<ir::Name>,
         span: Span,
@@ -432,7 +442,7 @@ impl Checker<'_> {
                     source,
                     &pointer,
                     through,
-                    index.as_ref(),
+                    (index.as_ref(), units),
                     &ty,
                     span,
                 );
@@ -547,7 +557,7 @@ impl Checker<'_> {
         source: &Value,
         pointer: &Value,
         through: Option<ir::Name>,
-        index: Option<&Value>,
+        (index, units): (Option<&Value>, IndexUnits),
         ty: &Type,
         span: Span,
     ) -> Result<(), Fatal> {
@@ -562,7 +572,9 @@ impl Checker<'_> {
         // FTEF-6.55: a type not word-aligned is stored through the pointer moved to its index.
         let align = self.align_of(ty);
         let moved = match index.filter(|_| align != WORD_ALIGNMENT) {
-            Some(index) => Some(self.moved_to_units((pointer, through), index, align, span)?),
+            Some(index) => {
+                Some(self.moved_to_units((pointer, through), (index, units), align, span)?)
+            }
             None => None,
         };
         let (pointer, through, index) = match &moved {
@@ -620,8 +632,9 @@ impl Checker<'_> {
                 _ => None,
             };
             let pieces = followed.zip(from).zip(narrow);
-            for (offset, op) in self.offset_store_steps(words, span) {
-                if let Some(((pointer, from), _)) = pieces.filter(|_| offset < full) {
+            // Only the whole words are words: a vector's three never run into the bits left.
+            for (offset, op) in self.offset_store_steps(full, span) {
+                if let Some(((pointer, from), _)) = pieces {
                     let place = match at {
                         None => Some(immediate(offset)),
                         Some(index) if offset == 0 => Some(index),
@@ -709,19 +722,26 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// FTEF-6.55: the pointer `pointer`, named `through`, moved to `index`, an index of the
-    /// units of `align`, the stored type's alignment (FTEF-6.53), which the stores' word
-    /// indexes are not: the index scaled to bytes, `OP_MUL_I` by `32/align`, and added to the
-    /// pointer by `OP_ADD_I` (`if (type->align != 32)` of `QCC_StoreToPointer`).
+    /// FTEF-6.55: the pointer `pointer`, named `through`, moved to `index`, an index of
+    /// `units`, which the stores' word indexes are not: the index scaled, `OP_MUL_I` by
+    /// `32/align` of `align`, the stored type's alignment, for the units of the alignment
+    /// (FTEF-6.53), or by a word's bytes for words (FTEF-6.54), and added to the pointer by
+    /// `OP_ADD_I` (`if (type->align != 32)` of `QCC_StoreToPointer`).
     fn moved_to_units(
         &mut self,
         (pointer, through): (&Value, Option<ir::Name>),
-        index: &Value,
+        (index, units): (&Value, IndexUnits),
         align: u32,
         span: Span,
     ) -> Result<Value, Fatal> {
-        let per_word = WORD_ALIGNMENT.checked_div(align).unwrap_or(1);
-        let per_word = int(i32::try_from(per_word).unwrap_or(1));
+        let per_word = match units {
+            IndexUnits::Aligned => WORD_ALIGNMENT
+                .checked_div(align)
+                .and_then(|per| i32::try_from(per).ok())
+                .unwrap_or(1),
+            IndexUnits::Words => WORD_BYTES,
+        };
+        let per_word = int(per_word);
         let bytes = self.emit(Op::MulI, index, &per_word, span)?;
         let base = Value {
             operand: through,

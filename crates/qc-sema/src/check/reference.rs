@@ -25,7 +25,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
 use crate::check::pointer::WORD_BYTES;
-use crate::check::pointer::{Pointee, int};
+use crate::check::pointer::{IndexUnits, Pointee, int};
 use crate::check::{
     Bitfield, ElementRef, FieldRef, Fold, MemberArray, MemberStart, RefStore, Reference, Sym, Value,
 };
@@ -2224,7 +2224,13 @@ impl Checker<'_> {
                     // FTEF-6.44, FTEF-6.45, FTEF-31.20: the element is stored through the
                     // address as through a pointer, a value of no word type word by word
                     // (`QCC_StoreToPointer`).
-                    return self.store_to_pointer(lhs, index.as_ref(), stored, pointer, span);
+                    return self.store_to_pointer(
+                        lhs,
+                        (index.as_ref(), IndexUnits::Words),
+                        stored,
+                        pointer,
+                        span,
+                    );
                 }
                 let null = stored.known().is_some_and(Constant::null);
                 if !null && self.etype_of(&stored.ty) != self.etype_of(&lhs.ty) {
@@ -2261,7 +2267,13 @@ impl Checker<'_> {
                     return Ok(());
                 };
                 let index = pointer.index.clone();
-                self.store_to_pointer(&lhs, index.as_ref(), stored, pointer.named, span)
+                self.store_to_pointer(
+                    &lhs,
+                    (index.as_ref(), IndexUnits::Aligned),
+                    stored,
+                    pointer.named,
+                    span,
+                )
             }
         }
     }

@@ -8882,9 +8882,9 @@ fn a_struct_of_narrow_members_through_a_pointer_is_a_small_store() {
 }
 
 /// The FTE program of `members`, a struct `s_t` of them, and a body `t` of `statement`.
-fn narrow_struct(target: &str, members: &str, statement: &str) -> ProgsFile {
+fn narrow_struct(members: &str, statement: &str) -> ProgsFile {
     fte_progs(&format!(
-        "#pragma target {target}\ntypedef struct {{ {members} }} s_t;\n\
+        "#pragma target fte\ntypedef struct {{ {members} }} s_t;\n\
          typedef struct {{ float x; s_t sarr[4]; }} h_t;\n\
          typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
          s_t g; s_t *p; s_t *r; h_t *ph; s_t arr[4]; o_t oarr[3]; int i; int k;\n\
@@ -8898,16 +8898,16 @@ fn narrow_struct(target: &str, members: &str, statement: &str) -> ProgsFile {
 #[test]
 fn an_index_through_a_pointer_counts_a_narrow_structs_units() {
     let pair = "__int8 a; __int8 b;";
-    let p = narrow_struct("fte", pair, "g = p[i];");
+    let p = narrow_struct(pair, "g = p[i];");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t")[..2], ["MUL_I", "LOADP_I"]);
     assert_eq!((t[0].a, t[0].b), (global(&p, "i"), immediate_int(&p, 2)));
     assert_eq!((t[1].a, t[1].b), (global(&p, "p"), t[0].c));
-    let p = narrow_struct("fte", pair, "g = p[2];");
+    let p = narrow_struct(pair, "g = p[2];");
     let t = body(&p, "t");
     assert_eq!((t[0].a, t[0].b), (global(&p, "p"), immediate_int(&p, 4)));
     // `&p[i]` adds the units, a byte each, by `OP_ADD_I`.
-    let p = narrow_struct("fte", pair, "r = &p[i];");
+    let p = narrow_struct(pair, "r = &p[i];");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t"), ["MUL_I", "ADD_I"]);
     assert_eq!(
@@ -8915,27 +8915,23 @@ fn an_index_through_a_pointer_counts_a_narrow_structs_units() {
         (global(&p, "p"), t[0].c, global(&p, "r"))
     );
     // A member of the struct's alignment adds its byte to the index unscaled.
-    let p = narrow_struct("fte", pair, "k = p[i].b;");
+    let p = narrow_struct(pair, "k = p[i].b;");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t")[..2], ["MUL_I", "ADD_I"]);
     assert_eq!((t[1].a, t[1].b), (t[0].c, immediate_int(&p, 1)));
     // A 16-bit member of a struct aligned to 16 bits, its byte 2 a unit of 8 bits: the index
     // multiplied by 16/8 first.
-    let p = narrow_struct("fte", "__int16 a; __int8 b;", "k = p[i].b;");
+    let p = narrow_struct("__int16 a; __int8 b;", "k = p[i].b;");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t")[..3], ["MUL_I", "MUL_I", "ADD_I"]);
     assert_eq!(t[1].b, immediate_int(&p, 2));
     assert_eq!(t[2].b, immediate_int(&p, 2));
     // A member array's word through the pointer is counted in its elements' units.
-    let p = narrow_struct("fte", pair, "g = ph->sarr[i];");
+    let p = narrow_struct(pair, "g = ph->sarr[i];");
     let t = body(&p, "t");
-    let add = t.iter().find(|s| s.op == op(qc_progs::Op::AddI)).unwrap();
+    let add_i = u32::try_from(qc_progs::Op::AddI.number()).unwrap();
+    let add = t.iter().find(|s| s.op == add_i).unwrap();
     assert_eq!(add.a, immediate_int(&p, 4));
-}
-
-/// The number of `op` in a statement.
-fn op(op: qc_progs::Op) -> u32 {
-    u32::try_from(op.number()).unwrap()
 }
 
 // spec FTEF-6.55: at an index the pointer is moved to the element, the index times `32/align`
@@ -8943,7 +8939,7 @@ fn op(op: qc_progs::Op) -> u32 {
 // words and then a small store of the bits left, at the index of the whole words counted in them
 #[test]
 fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
-    let p = narrow_struct("fte", "__int8 a; __int8 b;", "p[i] = g;");
+    let p = narrow_struct("__int8 a; __int8 b;", "p[i] = g;");
     let t = body(&p, "t");
     assert_eq!(
         names_in(&p, "t"),
@@ -8956,11 +8952,11 @@ fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
     assert_eq!((t[1].a, t[1].b), (t[0].c, immediate_int(&p, 4)));
     assert_eq!((t[2].a, t[2].b), (global(&p, "p"), t[1].c));
     assert_eq!((t[3].a, t[8].b), (t[2].c, t[2].c));
-    let p = narrow_struct("fte", "__int8 a; __int8 b;", "p[2] = g;");
+    let p = narrow_struct("__int8 a; __int8 b;", "p[2] = g;");
     let t = body(&p, "t");
     assert_eq!((t[0].a, t[0].b), (global(&p, "p"), immediate_int(&p, 16)));
     // Three 16-bit members: a word, then the emulated 16 bits at word 1.
-    let p = narrow_struct("fte", "__int16 a; __int16 b; __int16 c;", "*p = g;");
+    let p = narrow_struct("__int16 a; __int16 b; __int16 c;", "*p = g;");
     let t = body(&p, "t");
     assert_eq!(
         names_in(&p, "t"),
@@ -8973,35 +8969,49 @@ fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
     assert_eq!(t[2].a, t[0].a + 1);
     // Five 8-bit members: a word, then `OP_STOREP_I8` of the fifth byte at index 4.
     let p = narrow_struct(
-        "fte",
         "__int8 a; __int8 b; __int8 c; __int8 d; __int8 e;",
         "*p = g;",
     );
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t"), ["STOREP_I", "STOREP_I8"]);
     assert_eq!((t[1].a, t[1].c), (t[0].a + 1, immediate_int(&p, 4)));
+    // Nine: two whole words, no `OP_STOREP_V` of the third, which holds only the ninth byte.
+    let nine = "__int8 a; __int8 b; __int8 c; __int8 d; __int8 e; __int8 f; __int8 h; \
+                __int8 j; __int8 l;";
+    let p = narrow_struct(nine, "*p = g;");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t"), ["STOREP_I", "STOREP_I", "STOREP_I8"]);
+    assert_eq!((t[2].a, t[2].c), (t[0].a + 2, immediate_int(&p, 8)));
 }
 
 // spec FTEF-6.54: an array definition of a struct of narrow members keeps a word for each
 // element: its index counts words, four bytes to the element through its address; a member
-// of a definition that is such a struct is reached at its word, and one that does not start it
-// is not followed
+// that is such a struct of a definition or of an entity's field is reached at its word, and one
+// that does not start it is not followed
 #[test]
 fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
     let pair = "__int8 a; __int8 b;";
-    let p = narrow_struct("fte", pair, "arr[i] = g;");
-    let t = body(&p, "t");
-    assert_eq!(
-        names_in(&p, "t")[..4],
-        ["BOUNDCHECK", "GLOBALADDRESS", "MUL_I", "ADD_I"]
-    );
-    assert_eq!((t[2].a, t[2].b), (global(&p, "i"), immediate_int(&p, 4)));
-    let p = narrow_struct("fte", pair, "g = arr[i];");
+    // Four bytes to the word whatever the alignment, 8 or 16 bits.
+    for members in [pair, "__int16 a;"] {
+        let p = narrow_struct(members, "arr[i] = g;");
+        let t = body(&p, "t");
+        assert_eq!(
+            names_in(&p, "t")[..4],
+            ["BOUNDCHECK", "GLOBALADDRESS", "MUL_I", "ADD_I"],
+            "{members}"
+        );
+        assert_eq!(
+            (t[2].a, t[2].b),
+            (global(&p, "i"), immediate_int(&p, 4)),
+            "{members}"
+        );
+    }
+    let p = narrow_struct(pair, "g = arr[i];");
     let t = body(&p, "t");
     assert_eq!(names_in(&p, "t")[..2], ["BOUNDCHECK", "LOADA_I"]);
     assert_eq!(t[1].b, global(&p, "i"));
     // `m` starts the element's second word: the element's two words times the index, plus one.
-    let p = narrow_struct("fte", pair, "oarr[i].m = g;");
+    let p = narrow_struct(pair, "oarr[i].m = g;");
     let t = body(&p, "t");
     assert_eq!(
         names_in(&p, "t")[..4],
@@ -9012,7 +9022,7 @@ fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
         (immediate_int(&p, 2), immediate_int(&p, 1))
     );
     // A member of the struct that starts its word keeps its own members' bits.
-    let p = narrow_struct("fte", pair, "k = oarr[i].m.b;");
+    let p = narrow_struct(pair, "k = oarr[i].m.b;");
     assert!(names_in(&p, "t").contains(&"LOADP_U8"));
     for statement in [
         "oarr[i].n = g;",
@@ -9020,10 +9030,12 @@ fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
         "g = oarr[1].n;",
         "go.n = g;",
         "go.n.b = 1;",
+        "self.fld.n = g;",
     ] {
         let source = format!(
             "#pragma target fte\ntypedef struct {{ {pair} }} s_t;\n\
              typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
+             entity self; .o_t fld;\n\
              s_t g; o_t go; o_t oarr[3]; int i;\nvoid() t = {{ {statement} }};\n"
         );
         assert!(
