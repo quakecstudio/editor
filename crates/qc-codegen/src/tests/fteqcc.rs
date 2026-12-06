@@ -4579,6 +4579,82 @@ fn a_darkplaces_component_at_an_index_joins_the_word() {
     }
 }
 
+// spec FTEF-31.46: the value read is a variable's, so an operator the target lacks is emulated
+// on it as on any value
+#[test]
+fn a_darkplaces_element_read_is_a_variable() {
+    use qc_progs::Op;
+    let (_, statements) = darkplaces("f = farr[k] % 2;");
+    assert_eq!(
+        opcodes(&statements)[..7],
+        numbers([
+            Op::Boundcheck,
+            Op::AddI,
+            Op::GloadF,
+            Op::DivF,
+            Op::BitorF,
+            Op::MulF,
+            Op::SubF,
+        ])
+    );
+    assert_eq!(statements[3].a, statements[2].c);
+}
+
+// spec FTEF-27.28: the emulated signed right shift writes both forms into one temporary, and a
+// store of it is `OP_STORE_I` of that temporary, folded into neither form
+#[test]
+fn an_emulated_right_shift_stores_both_forms() {
+    use qc_progs::Op;
+    for statement in ["i = k >> 1;", "k >>= 1;"] {
+        let (progs, statements) = darkplaces(statement);
+        assert_eq!(
+            opcodes(&statements)[..8],
+            numbers([
+                Op::LtI,
+                Op::IfnotI,
+                Op::SubI,
+                Op::DivI,
+                Op::SubI,
+                Op::Goto,
+                Op::DivI,
+                Op::StoreI,
+            ]),
+            "{statement}"
+        );
+        let [test, negative, goto, positive, store] = [1, 4, 5, 6, 7].map(|at| statements[at]);
+        assert_eq!((test.a, test.b), (statements[0].c, 5), "{statement}");
+        assert_eq!(goto.a, 2, "{statement}");
+        assert_eq!(
+            (positive.a, positive.b),
+            (global(&progs, "k"), immediate_int(&progs, 2))
+        );
+        assert_eq!((negative.c, positive.c), (store.a, store.a), "{statement}");
+        let stored = if statement.starts_with('i') { "i" } else { "k" };
+        assert_eq!(store.b, global(&progs, stored), "{statement}");
+    }
+    // Inside an expression the shift's temporary is the operand.
+    let (_, statements) = darkplaces("i = (k >> 2) + (i >> 1);");
+    let add = statements[14];
+    assert_eq!((add.a, add.b), (statements[6].c, statements[13].c));
+}
+
+// spec FTEF-6.19: a member of an element at an index is added by `OP_ADD_F` of the index made a
+// float on a target with no `OP_ADD_I`, whatever the index's type
+#[test]
+fn a_member_of_an_element_adds_by_the_target_s_opcode() {
+    let errors = super::errors_fteqcc(
+        "#pragma target id\ntypedef struct { float a; float b; } two_t;\n\
+         two_t sarr[3]; int k; float f;\nvoid t(void) { f = sarr[k].b; };\n",
+    );
+    assert_eq!(
+        errors,
+        [
+            "Opcode \"*|MUL_I\" not valid for target. Consider the use of: #pragma target fte",
+            "itof emulation: denormals are unsafe temp_0",
+        ]
+    );
+}
+
 /// The messages of `DARKPLACES` with `statement` as the body of `t`, which must not compile.
 fn darkplaces_errors(statement: &str) -> Vec<String> {
     super::errors_fteqcc(&format!("{DARKPLACES}void t(void) {{ {statement} }};\n"))

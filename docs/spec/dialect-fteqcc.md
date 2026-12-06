@@ -6061,6 +6061,24 @@ as far as they report.
   `E0320` (FTEF-6.14): `i >> 2` ends with "Opcode \"/|DIV_I\" not valid for target". A float shift is the integer one on converted operands when the
   target has it, else `floor(a * pow(2, b))` when `powf` or `pow` and `floor` are defined, else
   `bitshift`, else "bitshift function not defined: cannot emulate OP_LSHIFT_F*" and refused.
+- **FTEF-27.28** The emulated signed right shift (FTEF-27.15) writes both forms into one
+  temporary: `OP_LT_I` of the value and `QCC_MakeFloatConst(0)`, `OP_IFNOT_I` of that to the
+  positive form, the negative form `OP_BITNOT_I`, the division and `OP_BITNOT_I` again, the
+  `OP_GOTO` past the positive form, and the positive form, `QCC_PR_SimpleStatement(op, var_a,
+  var_b, var_c, false)->flags|=STF_NOFOLD;` ("can just shift into the same temp the negative
+  form would have produced"), the shift by a constant a division by `QCC_MakeIntConst(1<<n)`
+  and `OP_DIV_U` when the target has it, else `OP_DIV_I`. A store of the shift is `OP_STORE_I`
+  of that temporary, folded into neither form. FTEQCC defect: `STF_NOFOLD` is read only by
+  `QCC_PR_StatementFlags`' own folds (`if (numstatements &&
+  !(statements[numstatements-1].flags&STF_NOFOLD))`), and `QCC_CollapseStore` renames the last
+  statement's `c` to the destination whatever its flags (`if (opt_assignments &&
+  OpAssignsToC(statements[numstatements-1].op) && source.sym == statements[numstatements-1].c.sym
+  ...) statement->c.sym = dest.sym;`), so the pinned FTEQCC's `i = k >> 1` with `#pragma target
+  dp` writes the positive form into `i` and the negative form into a temporary nothing reads:
+  for a negative `k` `i` keeps its value. Inside a larger expression, `(k >> 2) + (i >> 1)`, the
+  statements are FTEQCC's. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_StatementFlags` (`OP_RSHIFT_I`), `QCC_CollapseStore`;
+  checked against the pinned FTEQCC (2026-12-06).
 
 ## FTEF-28 The warnings of an emitted comparison
 
@@ -6750,7 +6768,8 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   OFS_RETURN+1, h`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseRefArrayPointer`.
 - **FTEF-31.28** **Withdrawn** 2026-12-05 (L-107): it said the address of a constant vector's
-  component is not followed, which it now is. Replaced by FTEF-31.41.
+  component is not followed, which it now is. Replaced by FTEF-31.41, itself since replaced by
+  FTEF-31.48.
 - **FTEF-31.29** **Withdrawn** 2026-12-06 (#1217): it said the index of a vector's component
   is added by `OP_ADD_F` when the reference's index is a float, and that an element at a
   constant index is the base a component's index counts from, where FTEQCC adds by `OP_ADD_I`
@@ -6964,7 +6983,9 @@ its field, and an expression statement; the left side of `=`, the operand of `&`
   pointer, of the global into the value it makes; a variant, a struct, a union, a double or a
   64-bit integer into a temporary of its words, `OP_GLOAD_V` for each three and `OP_GLOAD_I` for
   each word left, the global moved on by `OP_ADD_I` of the words read after each, the last
-  included. Any other type, a `uint`, an enum, a boolean or a bitfield, is the fatal error
+  included. The value read is a variable's, as any temporary is, so an operator on it
+  is emulated as on any value: `f = farr[k] % 2` divides, `|`s, multiplies and subtracts
+  (FTEF-27). Any other type, a `uint`, an enum, a boolean or a bitfield, is the fatal error
   `E0381` "Unable to load type TYPE with GLOAD... oops.". FTEQCC defect: `OP_GLOAD_V`'s row
   types its result a float (`{7, "<>", "GLOAD_V", PC_NONE, ASSOC_LEFT, &type_float, &type_float,
   &type_float}`), so its temporary is one word and the vector's other two words overwrite the

@@ -1051,9 +1051,9 @@ impl Checker<'_> {
         })
     }
 
-    /// `a[i].f` of an array at an index no constant: the element at the index plus the
-    /// member's `word`, by `OP_ADD_I` of an integer index and `OP_ADD_F` of a float one; at
-    /// word 0 the index itself.
+    /// FTEF-6.19: `a[i].f` of an array at an index no constant: the element at the index plus
+    /// the member's `word`, by `OP_ADD_I` of the index made an integer when the target has it,
+    /// else `OP_ADD_F` of it made a float; at word 0 the index itself.
     fn element_member(
         &mut self,
         base: &Value,
@@ -1070,17 +1070,21 @@ impl Checker<'_> {
                 ..member
             });
         }
-        let (add, by) = match self.etype_of(&element.index.ty) {
-            Some(Etype::Integer) => (
+        let (add, made, by) = if self.env.target_at(span.start).valid(Op::AddI) {
+            (
                 Op::AddI,
+                Etype::Integer,
                 Constant::int(i32::try_from(word).unwrap_or_default()),
-            ),
-            _ => (
+            )
+        } else {
+            (
                 Op::AddF,
+                Etype::Float,
                 Constant::float(f32::from(u16::try_from(word).unwrap_or_default())),
-            ),
+            )
         };
-        let index = self.emit(add, &element.index, &Value::constant(by), span)?;
+        let at = self.converted(&element.index, made, span)?;
+        let index = self.emit(add, &at, &Value::constant(by), span)?;
         Ok(Value {
             sym: base.sym,
             name: base.name.clone(),

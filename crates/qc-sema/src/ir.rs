@@ -408,7 +408,7 @@ impl BodyStatement {
         // Only an operand the statement writes: `c` of an opcode that makes a value, `b` of a
         // store; a value it reads as `b` or `c` takes none of its words from it.
         let etype = if self.c == made && row.makes_value() {
-            row.types[2].etype()
+            row.result_etype()
         } else if self.b == made && row.assoc == Assoc::Right {
             row.types[1].etype()
         } else {
@@ -503,6 +503,19 @@ mod tests {
         assert!(Name::Parameter(8).is_made_once());
         assert!(!Name::Made(2).is_made_once());
         assert!(Name::Def(DefId::new(1), 0).is_made_once());
+    }
+
+    // spec FTEF-31.46: `OP_GLOAD_V`'s result is a vector's three words, made and held, though
+    // its row types it a float
+    #[test]
+    fn a_global_vector_load_makes_three_words() {
+        let at = StatementIndex::new(2);
+        let load = BodyStatement {
+            c: Some(Name::Made(2)),
+            ..BodyStatement::bare(Op::GloadV)
+        };
+        assert_eq!(load.made_words(at), Some(3));
+        assert_eq!(load.temp_words(at), Some(3));
     }
 
     #[test]

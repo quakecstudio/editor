@@ -48,15 +48,22 @@ impl Checker<'_> {
             let word = int(i32::try_from(word).unwrap_or(i32::MAX));
             self.emit(Op::AddI, &number, &word, span)?
         };
-        self.emit(Op::AddI, &number, index, span).map(Some)
+        // The number is a constant whose value is laid out later; with the index added it is a
+        // temporary as any other, whose value nothing reads as a constant's.
+        let number = self.emit(Op::AddI, &number, index, span)?;
+        Ok(Some(Value {
+            constness: Constness::Variable,
+            ..number
+        }))
     }
 
     /// FTEF-31.45: the store of `source` to the element `lhs` at `index`, an integer
     /// (`QCC_StoreToArray`'s `OP_GSTOREP_F` branch): the global's number
-    /// ([`Self::global_number`]), then `QCC_StoreToGPointer`: a word type by its
-    /// `OP_GSTOREP_*`, a struct, a union or a 64-bit value by `OP_GSTOREP_V` for each three
-    /// words and `OP_GSTOREP_F` for each word left, each piece's global the number plus its
-    /// word by `OP_ADD_I`. Any other type is the fatal error `E0380`.
+    /// ([`Self::global_number`]), taken before the type is looked at, then
+    /// `QCC_StoreToGPointer`: a word type by its `OP_GSTOREP_*`, a struct, a union or a 64-bit
+    /// value by `OP_GSTOREP_V` for each three words and `OP_GSTOREP_F` for each word left, each
+    /// piece's global the number plus its word by `OP_ADD_I`. Any other type is the fatal error
+    /// `E0380`.
     pub(super) fn store_to_global_number(
         &mut self,
         lhs: &Value,
@@ -64,11 +71,16 @@ impl Checker<'_> {
         source: &Value,
         span: Span,
     ) -> Result<(), Fatal> {
+        let Some(number) = self.global_number(lhs, index, span)? else {
+            return Ok(());
+        };
         let ty = self.stored_type(lhs, source).clone();
-        let op = match self
-            .etype_of(&ty)
-            .filter(|_| self.small_bits(lhs, source).is_none())
-        {
+        // A type of no known shape is reported where it is named.
+        let Some(etype) = self.etype_of(&ty) else {
+            self.followed = false;
+            return Ok(());
+        };
+        let op = match self.small_bits(lhs, source).is_none().then_some(etype) {
             Some(Etype::Float) => Some(Op::GstorepF),
             Some(Etype::Vector) => Some(Op::GstorepV),
             Some(Etype::Entity) => Some(Op::GstorepEnt),
@@ -83,9 +95,6 @@ impl Checker<'_> {
                 let message = "QCC_StoreToPointer doesn't know how to store to that type";
                 return self.fatal(Code::E0380, span, message.to_owned()).map(drop);
             }
-        };
-        let Some(number) = self.global_number(lhs, index, span)? else {
-            return Ok(());
         };
         if let Some(op) = op {
             self.simple_statement(op, span)?;
@@ -141,28 +150,33 @@ impl Checker<'_> {
     /// by word; for a type no opcode reads, a bitfield's own among them, the fatal error
     /// `E0381`.
     pub(super) fn global_load(&mut self, element: &Value, span: Span) -> Result<Option<Op>, Fatal> {
-        let etype = self
-            .etype_of(&element.ty)
-            .filter(|_| element.bitfield.is_none());
+        let unable = |name: &str| format!("Unable to load type {name} with GLOAD... oops.");
+        if element.bitfield.is_some() {
+            return self
+                .fatal(Code::E0381, span, unable("bitfield"))
+                .map(|_| None);
+        }
+        // A type of no known shape is reported where it is named.
+        let Some(etype) = self.etype_of(&element.ty) else {
+            self.followed = false;
+            return Ok(None);
+        };
         Ok(match etype {
-            Some(Etype::String) => Some(Op::GloadS),
-            Some(Etype::Float) => Some(Op::GloadF),
-            Some(Etype::Vector) => Some(Op::GloadV),
-            Some(Etype::Entity) => Some(Op::GloadEnt),
-            Some(Etype::Field) => Some(Op::GloadFld),
-            Some(Etype::Function) => Some(Op::GloadFnc),
-            Some(Etype::Pointer | Etype::Integer) => Some(Op::GloadI),
-            Some(
-                Etype::Variant
-                | Etype::Struct
-                | Etype::Union
-                | Etype::Int64
-                | Etype::Uint64
-                | Etype::Double,
-            ) => None,
-            Some(Etype::Void | Etype::Uint | Etype::Enum | Etype::Boolean) | None => {
-                let name = etype.map_or("bitfield", Etype::basic_name);
-                let message = format!("Unable to load type {name} with GLOAD... oops.");
+            Etype::String => Some(Op::GloadS),
+            Etype::Float => Some(Op::GloadF),
+            Etype::Vector => Some(Op::GloadV),
+            Etype::Entity => Some(Op::GloadEnt),
+            Etype::Field => Some(Op::GloadFld),
+            Etype::Function => Some(Op::GloadFnc),
+            Etype::Pointer | Etype::Integer => Some(Op::GloadI),
+            Etype::Variant
+            | Etype::Struct
+            | Etype::Union
+            | Etype::Int64
+            | Etype::Uint64
+            | Etype::Double => None,
+            Etype::Void | Etype::Uint | Etype::Enum | Etype::Boolean => {
+                let message = unable(etype.basic_name());
                 return self.fatal(Code::E0381, span, message).map(|_| None);
             }
         })
@@ -180,10 +194,10 @@ impl Checker<'_> {
         index: &Value,
         span: Span,
     ) -> Result<ArrayRead, Fatal> {
-        let op = self.global_load(element, span)?;
         let Some(number) = self.global_number(element, index, span)? else {
             return Ok(ArrayRead::Indexed);
         };
+        let op = self.global_load(element, span)?;
         if let Some(op) = op {
             let loaded = self.emit(op, &number, &Value::unknown(), span)?;
             return Ok(ArrayRead::Loaded(Box::new(loaded)));
