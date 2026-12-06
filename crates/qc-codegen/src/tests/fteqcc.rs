@@ -1452,8 +1452,9 @@ fn a_struct_through_a_pointer_is_stored_at_each_words_index() {
     assert_eq!(t2[5], fst(storep_i, f5 + 4, p5, t2[4].c));
 }
 
-// spec FTEF-6.52: on a target whose stores take no offset a struct that is not whole words is
-// stored through a pointer as its words, as FTEQCC writes it; with an index it is not written
+// spec FTEF-6.55: on a target whose stores take no offset a struct that is not whole words is
+// stored through a pointer as its words, as FTEQCC writes it, at an index through the pointer
+// moved to it by `OP_ADD_I`
 #[test]
 fn a_narrow_struct_through_a_pointer_without_offsets_is_its_words() {
     let source = |statement: &str| {
@@ -1466,7 +1467,11 @@ fn a_narrow_struct_through_a_pointer_without_offsets_is_its_words() {
     let t = body(&p, "t");
     let storep_f = u32::try_from(qc_progs::Op::StorepF.number()).unwrap();
     assert_eq!((t[0].op, t[0].b), (storep_f, global(&p, "p")));
-    assert!(compile_fteqcc(&source("p[i] = g;")).is_err());
+    let p = compile_fteqcc(&source("p[i] = g;")).unwrap().progs;
+    assert_eq!(names_in(&p, "t"), ["MUL_I", "MUL_I", "ADD_I", "STOREP_F"]);
+    let t = body(&p, "t");
+    assert_eq!((t[2].a, t[2].b), (global(&p, "p"), t[1].c));
+    assert_eq!(t[3].b, t[2].c);
 }
 
 // spec FTEF-29.13: a postfix whose value is read copies the old value to a temporary first
@@ -8837,9 +8842,9 @@ fn a_returned_null_is_a_zero_of_the_return_type() {
     }
 }
 
-// spec FTEF-6.52: a struct of 8 or 16 bits stored through a pointer is one small store of its
-// word, the opcode itself or its emulation; one of 24 bits, which FTEQCC cannot store, is not
-// written
+// spec FTEF-6.55: a struct of 8 or 16 bits stored through a pointer is one small store of its
+// word, the opcode itself or its emulation
+// spec QCD-4.86: E0382 "Underwrote" for one of 24 bits, which no small store takes
 #[test]
 fn a_struct_of_narrow_members_through_a_pointer_is_a_small_store() {
     let source = |members: &str| {
@@ -8870,18 +8875,158 @@ fn a_struct_of_narrow_members_through_a_pointer_is_a_small_store() {
         assert_eq!((f[3].a, f[4].a, f[4].b), (f[0].c, f[3].c, f[2].c));
         assert_eq!((f[5].a, f[5].b), (f[4].c, f[0].a), "{members}");
     }
-    let refused = compile_fteqcc(&source("__int8 a; __int8 b; __int8 c;"));
-    assert!(
-        matches!(
-            refused,
-            Err(CompileError::Internal {
-                internal: Internal::Unfollowed,
-                ..
-            })
-        ),
-        "{:?}",
-        refused.map(drop)
+    assert_eq!(
+        super::errors_fteqcc(&source("__int8 a; __int8 b; __int8 c;")),
+        ["Underwrote"]
     );
+}
+
+/// The FTE program of `members`, a struct `s_t` of them, and a body `t` of `statement`.
+fn narrow_struct(target: &str, members: &str, statement: &str) -> ProgsFile {
+    fte_progs(&format!(
+        "#pragma target {target}\ntypedef struct {{ {members} }} s_t;\n\
+         typedef struct {{ float x; s_t sarr[4]; }} h_t;\n\
+         typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
+         s_t g; s_t *p; s_t *r; h_t *ph; s_t arr[4]; o_t oarr[3]; int i; int k;\n\
+         void() t = {{ {statement} }};\n"
+    ))
+}
+
+// spec FTEF-6.53: through a pointer an element of a struct of narrow members is counted in its
+// alignment's units, the index times `bits/align`, which a read, an address, a member and a
+// member array then take as FTEQCC writes them
+#[test]
+fn an_index_through_a_pointer_counts_a_narrow_structs_units() {
+    let pair = "__int8 a; __int8 b;";
+    let p = narrow_struct("fte", pair, "g = p[i];");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t")[..2], ["MUL_I", "LOADP_I"]);
+    assert_eq!((t[0].a, t[0].b), (global(&p, "i"), immediate_int(&p, 2)));
+    assert_eq!((t[1].a, t[1].b), (global(&p, "p"), t[0].c));
+    let p = narrow_struct("fte", pair, "g = p[2];");
+    let t = body(&p, "t");
+    assert_eq!((t[0].a, t[0].b), (global(&p, "p"), immediate_int(&p, 4)));
+    // `&p[i]` adds the units, a byte each, by `OP_ADD_I`.
+    let p = narrow_struct("fte", pair, "r = &p[i];");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t"), ["MUL_I", "ADD_I"]);
+    assert_eq!(
+        (t[1].a, t[1].b, t[1].c),
+        (global(&p, "p"), t[0].c, global(&p, "r"))
+    );
+    // A member of the struct's alignment adds its byte to the index unscaled.
+    let p = narrow_struct("fte", pair, "k = p[i].b;");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t")[..2], ["MUL_I", "ADD_I"]);
+    assert_eq!((t[1].a, t[1].b), (t[0].c, immediate_int(&p, 1)));
+    // A 16-bit member of a struct aligned to 16 bits, its byte 2 a unit of 8 bits: the index
+    // multiplied by 16/8 first.
+    let p = narrow_struct("fte", "__int16 a; __int8 b;", "k = p[i].b;");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t")[..3], ["MUL_I", "MUL_I", "ADD_I"]);
+    assert_eq!(t[1].b, immediate_int(&p, 2));
+    assert_eq!(t[2].b, immediate_int(&p, 2));
+    // A member array's word through the pointer is counted in its elements' units.
+    let p = narrow_struct("fte", pair, "g = ph->sarr[i];");
+    let t = body(&p, "t");
+    let add = t.iter().find(|s| s.op == op(qc_progs::Op::AddI)).unwrap();
+    assert_eq!(add.a, immediate_int(&p, 4));
+}
+
+/// The number of `op` in a statement.
+fn op(op: qc_progs::Op) -> u32 {
+    u32::try_from(op.number()).unwrap()
+}
+
+// spec FTEF-6.55: at an index the pointer is moved to the element, the index times `32/align`
+// added by `OP_ADD_I`, and stored through at no index; a struct wider than a word is its whole
+// words and then a small store of the bits left, at the index of the whole words counted in them
+#[test]
+fn a_narrow_struct_at_an_index_is_stored_through_the_moved_pointer() {
+    let p = narrow_struct("fte", "__int8 a; __int8 b;", "p[i] = g;");
+    let t = body(&p, "t");
+    assert_eq!(
+        names_in(&p, "t"),
+        [
+            "MUL_I", "MUL_I", "ADD_I", "LOADP_I", "BITAND_I", "LSHIFT_I", "BITAND_I", "BITOR_I",
+            "STOREP_I"
+        ]
+    );
+    assert_eq!((t[0].a, t[0].b), (global(&p, "i"), immediate_int(&p, 2)));
+    assert_eq!((t[1].a, t[1].b), (t[0].c, immediate_int(&p, 4)));
+    assert_eq!((t[2].a, t[2].b), (global(&p, "p"), t[1].c));
+    assert_eq!((t[3].a, t[8].b), (t[2].c, t[2].c));
+    let p = narrow_struct("fte", "__int8 a; __int8 b;", "p[2] = g;");
+    let t = body(&p, "t");
+    assert_eq!((t[0].a, t[0].b), (global(&p, "p"), immediate_int(&p, 16)));
+    // Three 16-bit members: a word, then the emulated 16 bits at word 1.
+    let p = narrow_struct("fte", "__int16 a; __int16 b; __int16 c;", "*p = g;");
+    let t = body(&p, "t");
+    assert_eq!(
+        names_in(&p, "t"),
+        [
+            "STOREP_I", "LOADP_I", "BITAND_I", "LSHIFT_I", "BITAND_I", "BITOR_I", "STOREP_I"
+        ]
+    );
+    assert_eq!(words(&p, t[1].b, 1), [1]);
+    assert_eq!(words(&p, t[6].c, 1), [1]);
+    assert_eq!(t[2].a, t[0].a + 1);
+    // Five 8-bit members: a word, then `OP_STOREP_I8` of the fifth byte at index 4.
+    let p = narrow_struct(
+        "fte",
+        "__int8 a; __int8 b; __int8 c; __int8 d; __int8 e;",
+        "*p = g;",
+    );
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t"), ["STOREP_I", "STOREP_I8"]);
+    assert_eq!((t[1].a, t[1].c), (t[0].a + 1, immediate_int(&p, 4)));
+}
+
+// spec FTEF-6.54: an array definition of a struct of narrow members keeps a word for each
+// element: its index counts words, four bytes to the element through its address; a member
+// that is such a struct is reached at its word, and one that does not start it is not followed
+#[test]
+fn a_narrow_structs_array_definition_keeps_a_word_for_each() {
+    let pair = "__int8 a; __int8 b;";
+    let p = narrow_struct("fte", pair, "arr[i] = g;");
+    let t = body(&p, "t");
+    assert_eq!(
+        names_in(&p, "t")[..4],
+        ["BOUNDCHECK", "GLOBALADDRESS", "MUL_I", "ADD_I"]
+    );
+    assert_eq!((t[2].a, t[2].b), (global(&p, "i"), immediate_int(&p, 4)));
+    let p = narrow_struct("fte", pair, "g = arr[i];");
+    let t = body(&p, "t");
+    assert_eq!(names_in(&p, "t")[..2], ["BOUNDCHECK", "LOADA_I"]);
+    assert_eq!(t[1].b, global(&p, "i"));
+    // `m` starts the element's second word: the element's two words times the index, plus one.
+    let p = narrow_struct("fte", pair, "oarr[i].m = g;");
+    let t = body(&p, "t");
+    assert_eq!(
+        names_in(&p, "t")[..4],
+        ["BOUNDCHECK", "MUL_I", "ADD_I", "GLOBALADDRESS"]
+    );
+    assert_eq!(
+        (t[1].b, t[2].b),
+        (immediate_int(&p, 2), immediate_int(&p, 1))
+    );
+    for statement in ["oarr[i].n = g;", "g = oarr[i].n;"] {
+        let source = format!(
+            "#pragma target fte\ntypedef struct {{ {pair} }} s_t;\n\
+             typedef struct {{ float x; s_t m; s_t n; }} o_t;\n\
+             s_t g; o_t oarr[3]; int i;\nvoid() t = {{ {statement} }};\n"
+        );
+        assert!(
+            matches!(
+                compile_fteqcc(&source),
+                Err(CompileError::Internal {
+                    internal: Internal::Unfollowed,
+                    ..
+                })
+            ),
+            "{statement}"
+        );
+    }
 }
 
 // spec FTEF-24.17: a selector in parentheses that is no definition is read where it is
@@ -9500,7 +9645,7 @@ fn hexen2_copies_a_calls_value_before_the_setters_call() {
 }
 
 // spec FTEF-14.81: a constant fold reads the joined string, and inside a function a constant's
-// initialiser that joins `__FUNC__` is not written; spec FTEF-6.52: a small store is written
+// initialiser that joins `__FUNC__` is not written; spec FTEF-6.55: a small store is written
 // only where the target stores at an offset
 #[test]
 fn a_fold_reads_the_string_joined_with_func() {

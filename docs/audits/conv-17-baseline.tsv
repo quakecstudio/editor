@@ -104,7 +104,6 @@ free-fn-on-type	crates/qc-sema/src/check/emulate.rs	conversion_opcodes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes_f
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	round
-free-fn-on-type	crates/qc-sema/src/check/member.rs	alignment
 free-fn-on-type	crates/qc-sema/src/check/mod.rs	converts
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	eval_int
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	narrow_bits
@@ -559,10 +558,6 @@ magic-number	crates/qc-sema/src/check/fold.rs	overflow:2139095040
 magic-number	crates/qc-sema/src/check/format.rs	Checker::verify_event:8
 magic-number	crates/qc-sema/src/check/format.rs	digits:10
 magic-number	crates/qc-sema/src/check/member.rs	Checker::member_index:4
-magic-number	crates/qc-sema/src/check/member.rs	Checker::member_index:8
-magic-number	crates/qc-sema/src/check/member.rs	alignment:16
-magic-number	crates/qc-sema/src/check/member.rs	alignment:32
-magic-number	crates/qc-sema/src/check/member.rs	alignment:8
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::narrow_load:16
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::narrow_load:3
 magic-number	crates/qc-sema/src/check/pointer.rs	Checker::narrow_load:32

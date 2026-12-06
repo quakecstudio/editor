@@ -768,6 +768,14 @@ impl Checker<'_> {
         self.struct_member_named(ty, &name)
     }
 
+    /// The bits a value of type `ty` is aligned to, `type->align`, as its layout has it: 8 or
+    /// 16 for a narrow integer and for a struct of them, else a word's 32 (FTEF-6.53).
+    pub(super) fn align_of(&self, ty: &Type) -> u32 {
+        self.env
+            .layout(ty)
+            .map_or(WORD_ALIGNMENT, |layout| layout.align)
+    }
+
     /// [`Checker::struct_member`] of the member named `name`.
     fn struct_member_named(&mut self, ty: &Type, name: &str) -> (Value, Option<(u32, u32)>) {
         let Some(member) = self.env.struct_member(ty, name) else {
@@ -799,7 +807,7 @@ impl Checker<'_> {
         };
         // A bitfield's `bitofs / bits` more than its word; a narrow integer's in its own units,
         // `ofs*(32/align) + (mbitofs>>3)`.
-        let align = alignment(&member.ty);
+        let align = self.align_of(&member.ty);
         let offset = match bitfield.filter(|_| member.bits.is_some()) {
             Some(bitfield) => {
                 let element = bitfield.offset.checked_div(bitfield.bits).unwrap_or(0);
@@ -889,7 +897,8 @@ impl Checker<'_> {
             // `(*p).a` and `p[i].a` are members through the pointer.
             Reference::Pointer(pointer) => {
                 let before = self.generated.len();
-                let index = self.member_index(pointer.index.as_ref(), offset, span)?;
+                let within = self.align_of(&base.ty);
+                let index = self.member_index(pointer.index.as_ref(), offset, within, span)?;
                 let (named, index) = self.read_pointer_last(pointer.named, index, before);
                 // FTEF-6.49: a member array of an element through the pointer is indexed through
                 // it from the element's word plus the member's, as `p->a` is from the member's.
@@ -947,7 +956,9 @@ impl Checker<'_> {
                     && member.bitfield.is_some_and(|bitfield| bitfield.offset == 0)
                     && narrow_bits(&member.ty).is_some() =>
             {
-                let index = self.member_index(Some(&element.index), offset, span)?;
+                // A definition's array counts its elements in words (FTEF-6.54).
+                let index =
+                    self.member_index(Some(&element.index), offset, WORD_ALIGNMENT, span)?;
                 Value {
                     sym: base.sym,
                     name: base.name.clone(),
@@ -955,6 +966,20 @@ impl Checker<'_> {
                     bitfield: None,
                     ..member
                 }
+            }
+            // FTEF-6.54: a member that is a struct with bits of its own and does not start its
+            // word, of an element at an index no constant, has no place for its bits in the
+            // index of words, and is not followed.
+            Reference::Element(element)
+                if element.index.known().is_none()
+                    && !self.global
+                    && self.env.layout(&member.ty).is_some_and(|l| l.bits != 0)
+                    && offset.is_some_and(|(units, align)| {
+                        units.saturating_mul(align) & WORD_MASK != 0
+                    }) =>
+            {
+                self.followed = false;
+                member
             }
             // `a[i].f` of an index no constant is the element at the index plus the
             // member's word.
@@ -1132,15 +1157,18 @@ impl Checker<'_> {
     }
 
     /// FTEF-6.19: the index of a member through a pointer (`QCC_PR_ParseRefArrayPointer`), its
-    /// `offset` in units of its alignment: an index before it, of words, multiplied by
-    /// `OP_MUL_I` into units of a narrower member's; with an index and an offset of 0 that
-    /// index; else the offset, `OP_ADD_I` of the index made an integer and it when the target
-    /// has `OP_ADD_I`, else `OP_ADD_F` of the index made a float and the offset as a float times
-    /// `32 / align`. An offset the model does not know is an integer constant no check reads.
+    /// `offset` in units of its alignment: an index before it, in units of `within`, the
+    /// alignment of the struct the member is of, multiplied by `OP_MUL_I` into units of a
+    /// narrower member's, `t->align/p->type->align` (FTEF-6.53); with an index and an offset of
+    /// 0 that index; else the offset, `OP_ADD_I` of the index made an integer and it when the
+    /// target has `OP_ADD_I`, else `OP_ADD_F` of the index made a float and the offset as a
+    /// float times `32 / align`. An offset the model does not know is an integer constant no
+    /// check reads.
     pub(super) fn member_index(
         &mut self,
         index: Option<&Value>,
         offset: Option<(u32, u32)>,
+        within: u32,
         span: Span,
     ) -> Checked {
         let Some((offset, align)) = offset else {
@@ -1155,13 +1183,14 @@ impl Checker<'_> {
                 ..Value::constant(Constant::int(0))
             });
         };
-        // `idx = OP_MUL_I(idx, t->align/p->type->align)`: an index of words counted in the
-        // member's narrower units.
+        // `idx = OP_MUL_I(idx, t->align/p->type->align)`: an index of the struct's units
+        // counted in the member's narrower ones.
         let index = match index {
-            Some(index) if align != 32 => {
+            Some(index) if align != within => {
                 let index = self.converted(index, Etype::Integer, span)?;
-                let per_word = Value::constant(Constant::int(if align == 8 { 4 } else { 2 }));
-                Some(self.emit(Op::MulI, &index, &per_word, span)?)
+                let ratio = within.checked_div(align).unwrap_or(1);
+                let ratio = Value::constant(Constant::int(i32::try_from(ratio).unwrap_or(1)));
+                Some(self.emit(Op::MulI, &index, &ratio, span)?)
             }
             index => index.cloned(),
         };
@@ -1225,7 +1254,7 @@ impl Checker<'_> {
                         ..member
                     });
                 }
-                let index = self.member_index(None, offset, span)?;
+                let index = self.member_index(None, offset, WORD_ALIGNMENT, span)?;
                 Ok(Value {
                     reference: Reference::pointer(base.label(), Some(index), self.name_of(base)),
                     ..member
@@ -1320,16 +1349,6 @@ fn intrinsic_value(name: &str) -> Option<&str> {
         "randomv" | "alloca" | "entnum" | "autocvar" | "used_model" | "used_sound" | "va_arg"
         | "..." | "_" | "random" => Some(name),
         _ => None,
-    }
-}
-
-/// The bits a member of type `ty` is aligned to, `p->type->align`: 8 or 16 for a narrow
-/// integer, else a word's 32.
-fn alignment(ty: &Type) -> u32 {
-    match ty.fteqcc_scalar() {
-        Some(CScalar::Int8 | CScalar::Uint8) => 8,
-        Some(CScalar::Int16 | CScalar::Uint16) => 16,
-        _ => 32,
     }
 }
 

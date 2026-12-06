@@ -437,6 +437,9 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   a target whose element reads are `OP_GLOAD_*`, a read at an index that is no constant of a
   value no `OP_GLOAD_*` loads, TYPE its basic type's name (`basictypenames`): an enum, a boolean,
   a `uint` or a bitfield (FTEF-31.46); a fatal error.
+- **QCD-4.86** `E0382` "Underwrote": under an FTEQCC profile on a target whose stores through a
+  pointer take an offset, a store through a pointer of a struct or union whose bits left after its
+  whole words are not 16 or 8, as a struct of three 8-bit members is (FTEF-6.55); a fatal error.
 
 ## QCD-5 Project, limit and fatal errors
 
