@@ -1001,13 +1001,15 @@ impl<'a> Compiler<'a> {
         declarator: &ast::Declarator,
         span: Span,
     ) -> Lowered<()> {
-        let list = match (declarator.params(), ty) {
-            (Some(list), _) => list,
-            (None, Some(ast::Type::Function(function))) => match function.params() {
+        // With `qcfuncs` off the type takes no list, and the last list before the declarator's
+        // name is the function's (FTEF-21.7, FTEF-18.15).
+        let list = match (declarator.params(), declarator.prefix_params().pop(), ty) {
+            (Some(list), _, _) | (None, Some(list), _) => list,
+            (None, None, Some(ast::Type::Function(function))) => match function.params() {
                 Some(list) => list,
                 None => return Ok(()),
             },
-            (None, _) => return Err(Abort::Internal(Internal::Unlowered, span)),
+            (None, None, _) => return Err(Abort::Internal(Internal::Unlowered, span)),
         };
         let names = if self.dialect == Dialect::Vanilla {
             list.qcc_parm_names()
