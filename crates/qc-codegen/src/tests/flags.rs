@@ -522,7 +522,7 @@ fn omitinternals_drops_internal_records() {
     let source = "entity self, world;\nfloat x; float autocvar_foo; string s = \"hi\"; string e;\n\
                   __used float kept; .float fl; vector v; float arr[2];\nconst float c = 3;\n\
                   void() main = { local float l; l = x + c + kept + arr[1] + autocvar_foo; \
-                  s = e; v = v * 2; self = world; self.fl = 1; };\n";
+                  s = e; v = v * 2; self = world; self.fl = 1; static .float sf; self.sf = 2; };\n";
     let names = |out: &qc_progs::ProgsFile| -> Vec<String> {
         out.global_defs
             .iter()
@@ -537,16 +537,26 @@ fn omitinternals_drops_internal_records() {
     for kept in ["autocvar_foo", "s", "kept", "fl", "main"] {
         assert!(omitted.iter().any(|n| n == kept), "{kept} in {omitted:?}");
     }
-    for dropped in ["self", "world", "x", "e", "v", "arr[0]", "arr[1]", "c", "l"] {
+    // A static `.float` in a body is a variable of a field, no constant: no field record.
+    for dropped in [
+        "self", "world", "x", "e", "v", "arr[0]", "arr[1]", "c", "l", "sf",
+    ] {
         assert!(
             !omitted.iter().any(|n| n == dropped),
             "{dropped} in {omitted:?}"
         );
     }
-    let all = names(&fte_progs(source));
-    for name in ["self", "x", "e", "v", "arr[1]", "c", "l"] {
+    let out = fte_progs(source);
+    let all = names(&out);
+    for name in ["self", "x", "e", "v", "arr[1]", "c", "l", "sf"] {
         assert!(all.iter().any(|n| n == name), "{name} in {all:?}");
     }
+    let fields: Vec<String> = out
+        .field_defs
+        .iter()
+        .map(|d| super::string(&out, d.s_name))
+        .collect();
+    assert!(!fields.iter().any(|n| n == "sf"), "{fields:?}");
 }
 
 // spec FTEF-21.7: with `qcfuncs` off a body's parameters are the list before its name

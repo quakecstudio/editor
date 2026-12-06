@@ -460,13 +460,18 @@ fn source_files_need_embedsrc_at_the_end() {
     assert_eq!(zipped(&toggled), data);
 }
 
-// spec FTEF-21.40: the `ftedebug` target writes the source files as `embedsrc` does
+// spec FTEF-21.40: the `ftedebug` target the compile ends at writes the source files as
+// `embedsrc` does; one left before the end writes none
 #[test]
 fn the_debug_target_writes_the_source_files() {
-    let compiled = with_sources("#include \"inc.qh\"\n#pragma target ftedebug\n");
-    let names: Vec<String> = zipped(&compiled)
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
-    assert_eq!(names, ["inc.qh", "top.qc", "progs.src"]);
+    let names = |top: &str| -> Vec<String> {
+        zipped(&with_sources(top))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    };
+    let debug = names("#include \"inc.qh\"\n#pragma target ftedebug\n");
+    assert_eq!(debug, ["inc.qh", "top.qc", "progs.src"]);
+    let left = names("#pragma target ftedebug\n#include \"inc.qh\"\n#pragma target fte\n");
+    assert_eq!(left, Vec::<String>::new());
 }
