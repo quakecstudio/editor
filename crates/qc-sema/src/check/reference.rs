@@ -1829,14 +1829,6 @@ impl Checker<'_> {
             Reference::Element(element) if !element.vector && element.index.known().is_none() => {
                 &element.index
             }
-            // An element at a constant index is its words, which a component's index that is
-            // no constant is added to, the array's own first word the base (`idx =
-            // QCC_PR_Statement(&pr_opcodes[OP_ADD_I], idx, tmp, NULL)`).
-            Reference::Element(element)
-                if !element.vector && constant.is_none() && self.indexes_words(span) =>
-            {
-                &element.index
-            }
             _ => return Ok(None),
         };
         if self.global {
@@ -2102,11 +2094,7 @@ impl Checker<'_> {
                 // FTEF-31.45: with no `OP_GLOBALADDRESS`, DarkPlaces' store through the
                 // global's number.
                 if !target.valid(Op::Globaladdress) && target.valid(Op::GstorepF) {
-                    let index = if self.etype_of(&index.ty) == Some(Etype::Integer) {
-                        index.clone()
-                    } else {
-                        self.converted(index, Etype::Integer, span)?
-                    };
+                    let index = self.converted(index, Etype::Integer, span)?;
                     if self.global {
                         return Ok(());
                     }

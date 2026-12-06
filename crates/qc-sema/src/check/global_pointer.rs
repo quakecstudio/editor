@@ -17,7 +17,7 @@ use crate::check::etype::Etype;
 use crate::check::expr::{Checker, Fatal};
 use crate::check::pointer::int;
 use crate::check::reference::ArrayRead;
-use crate::check::{Constness, Sym, Value};
+use crate::check::{Sym, Value};
 use crate::ir;
 use crate::ty::Type;
 
@@ -37,8 +37,8 @@ impl Checker<'_> {
             self.followed = false;
             return Ok(None);
         };
+        // The number is a constant laid out later, whose value nothing reads.
         let number = Value {
-            constness: Constness::Opaque,
             sym: Sym::GlobalNumber(def),
             ..Value::of(Type::Named("__int32".into()))
         };
@@ -48,13 +48,7 @@ impl Checker<'_> {
             let word = int(i32::try_from(word).unwrap_or(i32::MAX));
             self.emit(Op::AddI, &number, &word, span)?
         };
-        // The number is a constant whose value is laid out later; with the index added it is a
-        // temporary as any other, whose value nothing reads as a constant's.
-        let number = self.emit(Op::AddI, &number, index, span)?;
-        Ok(Some(Value {
-            constness: Constness::Variable,
-            ..number
-        }))
+        self.emit(Op::AddI, &number, index, span).map(Some)
     }
 
     /// FTEF-31.45: the store of `source` to the element `lhs` at `index`, an integer

@@ -4323,6 +4323,7 @@ const DARKPLACES: &str = "#pragma target dp\n\
     typedef struct { int b8 : 8; float g; } bits_t;\n\
     enum class E : float { EA, EB };\n\
     float pad; float farr[4] = { 7, 8, 9, 10 }; float garr[4]; vector varr[4]; pair_t gp;\n\
+    pair_t parr[3];\n\
     two_t sarr[3]; two_t st; five_t farr5[3]; five_t s5; bits_t bfarr[3];\n\
     string sa[4]; entity ea[4]; .float fa[4]; int ia[4]; __uint ua[4]; float *pa[4];\n\
     var void() fna[4]; E earr[4]; __variant vra[2]; __int8 barr[4];\n\
@@ -4422,6 +4423,8 @@ fn a_darkplaces_struct_is_stored_by_its_words() {
         (statements[5].a, statements[5].b),
         (global(&progs, "st") + 1, statements[4].c)
     );
+    // No piece past the struct's words.
+    assert_eq!(statements[6].op, ops(&[Done])[0]);
     let (progs, statements) = darkplaces("farr5[k] = s5;");
     assert_eq!(
         opcodes(&statements)[..8],
@@ -4439,6 +4442,7 @@ fn a_darkplaces_struct_is_stored_by_its_words() {
     assert_eq!(statements[4].b, immediate_int(&progs, 3));
     assert_eq!(statements[6].b, immediate_int(&progs, 4));
     assert_eq!(statements[6].a, statements[2].c);
+    assert_eq!(statements[8].op, ops(&[Done])[0]);
 }
 
 // spec FTEF-31.45: a compound assignment reads the element and takes its global again to store
@@ -4577,6 +4581,42 @@ fn a_darkplaces_component_at_an_index_joins_the_word() {
         assert_eq!(statements[2].b, statements[1].c);
         assert_eq!(statements[3].c, global(&progs, "f"));
     }
+    // An element at a constant index is the definition whole at its words, the member's added.
+    let (progs, statements) = darkplaces("f = parr[1].v[k];");
+    assert_eq!(
+        opcodes(&statements)[..4],
+        numbers([Op::Boundcheck, Op::AddI, Op::AddI, Op::GloadF])
+    );
+    assert_eq!(
+        (statements[1].a, statements[1].b),
+        (immediate_int(&progs, 6), global(&progs, "k"))
+    );
+    assert_eq!(number(&progs, statements[2].a), global(&progs, "parr"));
+}
+
+// spec FTEF-31.47: a vector member of an element at a constant index, at an index that is no
+// constant, is the definition whole at the element's and the member's words plus the index
+#[test]
+fn a_member_vector_of_a_constant_element_indexes_the_whole_definition() {
+    use qc_progs::Op;
+    for (statement, word) in [("r = sarr[1].v[k];", 6), ("r = sarr[0].v[k];", 1)] {
+        let (progs, statements) = addressed(statement);
+        assert_eq!(
+            opcodes(&statements)[..3],
+            numbers([Op::Boundcheck, Op::AddI, Op::LoadaF]),
+            "{statement}"
+        );
+        assert_eq!(
+            (statements[1].a, statements[1].b),
+            (immediate_int(&progs, word), global(&progs, "k")),
+            "{statement}"
+        );
+        assert_eq!(
+            (statements[2].a, statements[2].b),
+            (global(&progs, "sarr"), statements[1].c),
+            "{statement}"
+        );
+    }
 }
 
 // spec FTEF-31.46: the value read is a variable's, so an operator the target lacks is emulated
@@ -4653,6 +4693,22 @@ fn a_member_of_an_element_adds_by_the_target_s_opcode() {
             "itof emulation: denormals are unsafe temp_0",
         ]
     );
+}
+
+// spec FTEF-31.47: a component at an index joined to its vector's word is a store to the array,
+// no constant, on either target that indexes words: no warning, as FTEQCC gives none
+#[test]
+fn a_joined_component_store_is_no_store_to_a_constant() {
+    for target in ["dp", "fte"] {
+        for statement in ["varr[1][k] = f;", "gp.v[k] = f;", "parr[1].v[k] = f;"] {
+            let source = format!(
+                "{}void t(void) {{ {statement} }};\n",
+                DARKPLACES.replacen("target dp", &format!("target {target}"), 1)
+            );
+            let warnings = compile_fteqcc(&source).unwrap().warnings;
+            assert!(warnings.is_empty(), "{target} {statement}: {warnings:?}");
+        }
+    }
 }
 
 /// The messages of `DARKPLACES` with `statement` as the body of `t`, which must not compile.
