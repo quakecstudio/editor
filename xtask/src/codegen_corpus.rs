@@ -175,10 +175,15 @@ fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, 
         dir.display(),
         module.name,
         report.lowered,
-        report.copied,
+        report.gaps.values().sum::<usize>(),
         report.unfollowed,
         report.diverged.len()
     );
+    let mut gaps: Vec<_> = report.gaps.iter().collect();
+    gaps.sort_by(|a, b| b.1.cmp(a.1));
+    for (gap, count) in gaps {
+        println!("gap   {count:6} {gap:?}");
+    }
     for (function, lowered, checked) in &report.diverged {
         println!("FAIL  lowered {function}: {lowered:?}, checked {checked:?}");
     }

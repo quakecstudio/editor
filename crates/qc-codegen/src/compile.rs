@@ -1264,7 +1264,11 @@ impl<'a> Compiler<'a> {
         let index = self.index;
         let scope = self.scope.ok_or(Internal::Unlowered)?;
         match index.def(scope).map(|def| &def.ty) {
-            Some(qc_sema::Type::Function(ty)) => Ok(LoweredFunction { ty }),
+            Some(qc_sema::Type::Function(ty)) => Ok(LoweredFunction {
+                ty,
+                def: scope,
+                index,
+            }),
             _ => Err(Internal::Unlowered),
         }
     }

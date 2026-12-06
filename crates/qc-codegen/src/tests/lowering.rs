@@ -139,7 +139,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),
-        b"float g;\nvoid() empty = {};\nvoid() bare = { return; };\nvoid() other = { g = 1; };\n"
+        b"float g;\nvoid() empty = {};\nvoid() bare = { return; };\nvoid() other = { g++; };\n"
             .to_vec(),
     );
     let input = ModuleInput {
@@ -148,9 +148,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     };
     let analysis = db.analyze_module(&input);
     let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!(
-        (report.lowered, report.copied, report.unfollowed),
-        (2, 1, 0)
-    );
+    assert_eq!((report.lowered, report.unfollowed), (2, 0));
+    assert_eq!(report.gaps.values().sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }

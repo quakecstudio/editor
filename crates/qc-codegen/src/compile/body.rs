@@ -46,10 +46,10 @@ impl Compiler<'_> {
                 let function = self.lowered_function().at(named)?;
                 Lowering::of(typed, self.dialect, &function).at(named)?
             }
-            None => Lowering::Copied(Body::checked(typed).at(named)?),
+            None => Lowering::Copied(Body::checked(typed).at(named)?, None),
         };
         let body = match lowering {
-            Lowering::Lowered(body) | Lowering::Copied(body) => body,
+            Lowering::Lowered(body) | Lowering::Copied(body, _) => body,
             Lowering::Diverged(..) => return Err(Internal::Diverged).at(named),
         };
         let body = &body;

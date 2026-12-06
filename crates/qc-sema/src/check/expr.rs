@@ -244,7 +244,10 @@ impl<'e> Checker<'e> {
             constant: value.and_then(Value::known),
             def,
             opcode: tree::opcode_of(expr, &self.opcodes),
-            string: None,
+            string: value
+                .and_then(|value| value.string)
+                .and_then(|at| usize::try_from(at).ok())
+                .and_then(|at| self.strings.get(at).cloned()),
         };
         self.tree.close(
             open,

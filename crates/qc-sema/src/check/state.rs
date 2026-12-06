@@ -137,7 +137,11 @@ impl Checker<'_> {
             self.env.report(Code::E0309, at, message);
             return Err(Fatal);
         }
-        self.state_statement(Animated::Frame, &frame, &think, span)
+        // The opcode chosen, which the state header's node records.
+        if let Some(op) = self.state_statement(Animated::Frame, &frame, &think, span)? {
+            self.opcodes.insert((span.start, span.end), op);
+        }
+        Ok(())
     }
 
     /// A frame, `QCC_SupplyConversion(s1, ev_float, true)`: resolution reports a literal's
@@ -322,7 +326,7 @@ impl Checker<'_> {
             self.layout.patch(jump, end);
         }
         let own = self.global(own);
-        self.state_statement(animated, &held, &own, span)
+        self.state_statement(animated, &held, &own, span).map(drop)
     }
 
     /// `OP_STORE_F` of `from` to `to`, which makes no value.
@@ -357,14 +361,14 @@ impl Checker<'_> {
     /// FTEF-14.88: `OP_STATE` of `frame` and `think`, or `OP_WSTATE`, as
     /// `QCC_PR_StatementFlags` writes them: `OP_STATE` itself at the engine's rate, else, and
     /// always for `OP_WSTATE`, `self.frame = frame; self.think = think; self.nextthink = time +
-    /// 1/rate;` through the fields' addresses.
+    /// 1/rate;` through the fields' addresses. The opcode, when the state is that one statement.
     fn state_statement(
         &mut self,
         animated: Animated,
         frame: &Value,
         think: &Value,
         span: Span,
-    ) -> Result<(), Fatal> {
+    ) -> Result<Option<Op>, Fatal> {
         let format = self.env.target_at(span.start).format();
         let rate = self.env.frame_rate_at(span.start);
         let interval = match animated {
@@ -373,7 +377,7 @@ impl Checker<'_> {
                 Some(interval) => interval,
                 None => {
                     self.emit(Op::State, frame, think, span)?;
-                    return Ok(());
+                    return Ok(Some(Op::State));
                 }
             },
         };
@@ -382,7 +386,7 @@ impl Checker<'_> {
         // follow.
         let Some(defs) = self.state_defs(animated) else {
             self.followed = false;
-            return Ok(());
+            return Ok(None);
         };
         let entity = self.global(defs.entity);
         let float = Type::Simple(SimpleType::Float);
@@ -407,7 +411,7 @@ impl Checker<'_> {
             &float,
             span,
         );
-        Ok(())
+        Ok(None)
     }
 
     /// The definitions a state the opcode cannot set names, each of the type FTEQCC asks for:

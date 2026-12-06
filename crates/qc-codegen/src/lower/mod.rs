@@ -18,6 +18,7 @@ use qc_syntax::Dialect;
 use crate::Internal;
 
 pub(crate) use fteqcc::Function;
+pub use fteqcc::Gap;
 pub(crate) use vanilla::vanilla;
 
 /// How a body's statements were reached.
@@ -25,8 +26,9 @@ pub(crate) use vanilla::vanilla;
 pub(crate) enum Lowering {
     /// Lowered from the typed tree.
     Lowered(Body),
-    /// Copied from the checker's statements, the lowering not covering a construct of it yet.
-    Copied(Body),
+    /// Copied from the checker's statements, the lowering not covering a construct of it yet:
+    /// the first, if the lowering read the body.
+    Copied(Body, Option<Gap>),
     /// Lowered to other statements than the checker's: the first that differs, as lowered and
     /// as checked.
     Diverged(Option<BodyStatement>, Option<BodyStatement>),
@@ -44,8 +46,9 @@ impl Lowering {
             Dialect::Vanilla => vanilla(typed.tree()).map(Self::Lowered),
             Dialect::Fteqcc | Dialect::Gmqcc => {
                 let checked = Body::checked(typed)?;
-                let Some(lowered) = function.fteqcc(typed.tree())? else {
-                    return Ok(Self::Copied(checked));
+                let lowered = match function.fteqcc(typed.tree())? {
+                    Ok(lowered) => lowered,
+                    Err(gap) => return Ok(Self::Copied(checked, Some(gap))),
                 };
                 if lowered == checked {
                     return Ok(Self::Lowered(lowered));
@@ -72,8 +75,9 @@ impl Lowering {
 pub struct LoweringReport {
     /// The bodies lowered to the checker's statements.
     pub lowered: usize,
-    /// The bodies with a construct the lowering does not cover yet.
-    pub copied: usize,
+    /// The bodies with a construct the lowering does not cover yet, by the first such, as
+    /// [`Gap`] prints it.
+    pub gaps: std::collections::BTreeMap<String, usize>,
     /// The bodies the checker did not follow, which no lowering writes.
     pub unfollowed: usize,
     /// Each body lowered to other statements: its function's name and the first statement that
@@ -91,9 +95,14 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
         else {
             continue;
         };
-        match Lowering::of(typed, dialect, &Function { ty }) {
+        match Lowering::of(typed, dialect, &Function { ty, def: id, index }) {
             Ok(Lowering::Lowered(_)) => report.lowered = report.lowered.saturating_add(1),
-            Ok(Lowering::Copied(_)) => report.copied = report.copied.saturating_add(1),
+            Ok(Lowering::Copied(_, gap)) => {
+                if let Some(gap) = gap {
+                    let count = report.gaps.entry(format!("{gap:?}")).or_default();
+                    *count = count.saturating_add(1);
+                }
+            }
             Ok(Lowering::Diverged(lowered, checked)) => {
                 report.diverged.push((def.name.clone(), lowered, checked));
             }

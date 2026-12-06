@@ -1239,12 +1239,15 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     if let Some(state) = body.state() {
         let open = checker.tree.open();
         let header = checker.state_header(&state);
-        checker.tree.close(
-            open,
-            tree::Kind::Stmt(tree::Stmt::State),
-            state.syntax().span(),
-            tree::Typed::default(),
-        );
+        let span = state.syntax().span();
+        // The header's node has the opcode it was emitted as, when it is one statement.
+        let typed = tree::Typed {
+            opcode: checker.opcodes.get(&(span.start, span.end)).copied(),
+            ..tree::Typed::default()
+        };
+        checker
+            .tree
+            .close(open, tree::Kind::Stmt(tree::Stmt::State), span, typed);
         if header.is_err() {
             checker.followed = false;
         }
