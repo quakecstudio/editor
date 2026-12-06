@@ -13,7 +13,6 @@ use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _};
 use qc_syntax::c_scalar::CScalar;
 
-use crate::DefId;
 use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
@@ -25,6 +24,7 @@ use crate::check::{
 };
 use crate::ir;
 use crate::ty::{SimpleType, Type};
+use crate::{DefId, tree};
 
 /// The alignment of a member that takes whole words, in bits.
 pub(super) const WORD_ALIGNMENT: u32 = 32;
@@ -388,16 +388,28 @@ impl Checker<'_> {
                 // GMQ-22.3: an element of an array of fields is the field its index names, which
                 // the array's accessor gives; the body is not followed.
                 if let Some(picked) = self.picked_field(selector) {
-                    let at = self.value(picked.index.index())?;
+                    // The selector and the element in it are nodes of the tree, each the
+                    // field the element is, though the check reads only the index.
+                    self.tree.open();
+                    self.tree.open();
+                    let at = self.value(picked.index.index());
+                    let element = Type::Field(picked.held.clone().into());
+                    for (kind, span) in [
+                        (tree::Expr::Index, picked.index.syntax().span()),
+                        (tree::Expr::Paren, paren.syntax().span()),
+                    ] {
+                        let typed = tree::Typed {
+                            ty: Some(element.clone()),
+                            ..tree::Typed::default()
+                        };
+                        self.tree.close(tree::Kind::Expr(kind), span, typed);
+                    }
+                    let at = at?;
                     // GMQ-22.2: a constant index past the array's end.
                     let constant = at.known().and_then(eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
                     self.followed = false;
-                    let element = Type::Field(picked.held.clone().into());
-                    for span in [picked.index.syntax().span(), paren.syntax().span()] {
-                        self.record_type(span, element.clone());
-                    }
                     return Ok(Value::field_of(
                         base,
                         picked.name,

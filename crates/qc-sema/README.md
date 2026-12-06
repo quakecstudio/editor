@@ -164,6 +164,10 @@ computed only for literals.
 - `ModuleIndex::definition_at`, `references`, `references_at` (`nav`): go-to-definition and
   find-references, a later declaration naming the definition it declares again.
 - `FileDecls`, `lower_file` (`lower`): the per-file raw declarations the resolver joins.
+- `TypedBody::tree` and `Tree`, `Node`, `Kind`, `Typed` (`tree`): the typed tree of a checked
+  body, each statement and expression with its type, its constant, the definition a name
+  resolves to and the opcode chosen for it, which the code generator is to read in place of the
+  syntax (ADR-0032, L-108); `TypedBody::type_at` reads it.
 
 ## Tests
 

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The typed tree of a function body: each statement and expression the checker read, in the
+//! order it read them, with what it decided of each (ADR-0032).
+//!
+//! The tree is the model's account of a body for the code generator, which reads it in place of
+//! the syntax: a node has its kind, its span, its children in source order, and, for an
+//! expression, its type, the constant it is when the model knows its value, the definition a
+//! name resolves to and the opcode `QCC_PR_ChooseOpcode` picked for it. The operators are the
+//! syntax's own enums, re-exported here so the code generator names them through the model.
+
+use qc_diag::Span;
+use qc_progs::Op;
+use qc_syntax::SyntaxKind;
+use qc_syntax::ast::{self, AstNode as _};
+
+pub use crate::check::constant::Constant;
+pub use qc_syntax::ast::{BinaryOp, UnaryOp};
+
+use crate::symbol::DefId;
+use crate::ty::Type;
+
+/// A node of a [`Tree`], its index among the tree's nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NodeId(u32);
+
+impl NodeId {
+    /// The node's index among the tree's nodes.
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// A statement of a body, by its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stmt {
+    /// `{ ... }`.
+    Block,
+    /// `case e:` or `default:` (FTEF-16.16).
+    Case,
+    /// `e;`.
+    Expr,
+    /// `return e;`.
+    Return,
+    /// `if (c) s else s`.
+    If,
+    /// `while (c) s` and `until (c) s`.
+    While,
+    /// `do s while (c);`.
+    Do,
+    /// `loop s` (FTEF-35.8).
+    Loop,
+    /// `for (i; c; s) s` (FTE-2).
+    For,
+    /// `switch (e) { ... }` (FTE-3).
+    Switch,
+    /// A statement of local definitions.
+    Local,
+    /// `break;`.
+    Break,
+    /// `continue;`.
+    Continue,
+    /// `name:` or `:name` (FTEF-18.23).
+    Label,
+    /// `goto name;`.
+    Goto,
+    /// `;` alone (FTE-21.5).
+    Empty,
+    /// `__exit;` (FTEF-35.8).
+    Exit,
+    /// An `extern` block of local definitions (FTEF-21.17).
+    Extern,
+    /// `state [frame, think];`.
+    State,
+    /// `thinktime e : t;`.
+    Thinktime,
+    /// `using`.
+    Using,
+    /// `asm` (FTEF-18.24).
+    Asm,
+}
+
+impl Stmt {
+    /// The kind of `stmt`.
+    #[must_use]
+    pub const fn of(stmt: &ast::Stmt) -> Self {
+        match stmt {
+            ast::Stmt::Block(_) => Self::Block,
+            ast::Stmt::Case(_) => Self::Case,
+            ast::Stmt::Expr(_) => Self::Expr,
+            ast::Stmt::Return(_) => Self::Return,
+            ast::Stmt::If(_) => Self::If,
+            ast::Stmt::While(_) => Self::While,
+            ast::Stmt::Do(_) => Self::Do,
+            ast::Stmt::Loop(_) => Self::Loop,
+            ast::Stmt::For(_) => Self::For,
+            ast::Stmt::Switch(_) => Self::Switch,
+            ast::Stmt::Local(_) => Self::Local,
+            ast::Stmt::Break(_) => Self::Break,
+            ast::Stmt::Continue(_) => Self::Continue,
+            ast::Stmt::Label(_) => Self::Label,
+            ast::Stmt::Goto(_) => Self::Goto,
+            ast::Stmt::Empty(_) => Self::Empty,
+            ast::Stmt::Exit(_) => Self::Exit,
+            ast::Stmt::Extern(_) => Self::Extern,
+            ast::Stmt::State(_) => Self::State,
+            ast::Stmt::Thinktime(_) => Self::Thinktime,
+            ast::Stmt::Using(_) => Self::Using,
+            ast::Stmt::Asm(_) => Self::Asm,
+        }
+    }
+}
+
+/// Which way a postfix operator steps its operand (FTE-5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// `e++`.
+    Increment,
+    /// `e--`.
+    Decrement,
+}
+
+/// An expression of a body, by its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expr {
+    /// A literal.
+    Literal,
+    /// A name.
+    Name,
+    /// `(e)`.
+    Paren,
+    /// `a OP b` of an operator that is not an assignment.
+    Binary(Option<BinaryOp>),
+    /// `a = b` and the compound assignments.
+    Assign(BinaryOp),
+    /// `e++` or `e--` (FTE-5).
+    Postfix(Step),
+    /// `e.f`.
+    Member,
+    /// `!e`.
+    Not,
+    /// `c ? a : b` (FTE-8).
+    Ternary,
+    /// `-e`, `+e` or `~e` (FTE-19.4).
+    Unary(Option<UnaryOp>),
+    /// `(type) e` (FTE-19.6).
+    Cast,
+    /// `[x, y, z]` (FTEF-16.3).
+    Vector,
+    /// `sizeof` (FTEF-18.12).
+    Sizeof,
+    /// The intrinsic `_length(e)` (FTEF-30.11).
+    Length,
+    /// `e[i]` (FTE-13).
+    Index,
+    /// `f(args)`.
+    Call,
+}
+
+impl Expr {
+    /// The kind of `expr`; `assign` is whether its operator is an assignment, and `length`
+    /// whether it is the intrinsic `_length`, which the checker decides.
+    #[must_use]
+    pub fn of(expr: &ast::Expr, assign: Assignment, length: Intrinsic) -> Self {
+        match expr {
+            ast::Expr::Literal(_) => Self::Literal,
+            ast::Expr::Name(_) => Self::Name,
+            ast::Expr::Paren(_) => Self::Paren,
+            ast::Expr::Binary(binary) => match (binary.op(), assign) {
+                (Some(op), Assignment::Assigns) => Self::Assign(op),
+                (op, Assignment::Assigns | Assignment::Not) => Self::Binary(op),
+            },
+            ast::Expr::Postfix(postfix) => {
+                let increment = postfix
+                    .syntax()
+                    .child_tokens()
+                    .any(|t| t.kind() == SyntaxKind::PlusPlus);
+                Self::Postfix(if increment {
+                    Step::Increment
+                } else {
+                    Step::Decrement
+                })
+            }
+            ast::Expr::Field(_) => Self::Member,
+            ast::Expr::Not(_) => Self::Not,
+            ast::Expr::Ternary(_) => Self::Ternary,
+            ast::Expr::Unary(unary) => Self::Unary(unary.op()),
+            ast::Expr::Cast(_) => Self::Cast,
+            ast::Expr::Vector(_) => Self::Vector,
+            ast::Expr::Sizeof(_) => Self::Sizeof,
+            ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
+            ast::Expr::Index(_) => Self::Index,
+            ast::Expr::Call(_) => Self::Call,
+        }
+    }
+}
+
+/// Whether a binary expression's operator is an assignment, as the checker reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Assignment {
+    /// `=` or a compound assignment.
+    Assigns,
+    /// Any other operator.
+    Not,
+}
+
+/// Whether a call is the intrinsic `_length` (FTEF-30.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intrinsic {
+    /// `_length(e)`, its callee the name `_length` with no definition.
+    Length,
+    /// Any other call.
+    Not,
+}
+
+/// The opcode the check chose for `expr` among `opcodes`: a binary operator's by its token's
+/// span, as both checkers record it, any other's by the expression's.
+pub(crate) fn opcode_of(
+    expr: &ast::Expr,
+    opcodes: &std::collections::HashMap<(usize, usize), Op>,
+) -> Option<Op> {
+    let span = expr.syntax().span();
+    let token = match expr {
+        ast::Expr::Binary(binary) => binary.op_token().map(|token| token.span()),
+        _ => None,
+    };
+    token
+        .and_then(|at| opcodes.get(&(at.start, at.end)))
+        .or_else(|| opcodes.get(&(span.start, span.end)))
+        .copied()
+}
+
+/// What a node is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A statement.
+    Stmt(Stmt),
+    /// An expression.
+    Expr(Expr),
+}
+
+/// What the checker decided of an expression.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    /// Its type; `None` when a fatal error ended its statement before it had one.
+    pub ty: Option<Type>,
+    /// The constant it is, when the model knows its value.
+    pub constant: Option<Constant>,
+    /// The definition a name resolves to.
+    pub def: Option<DefId>,
+    /// The opcode `QCC_PR_ChooseOpcode` picked for it.
+    pub opcode: Option<Op>,
+}
+
+/// A statement or an expression of a body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    /// What it is.
+    pub kind: Kind,
+    /// Where it is in the body's text.
+    pub span: Span,
+    /// The statements and expressions in it the checker read, in the order it read them.
+    pub children: Vec<NodeId>,
+    /// What the checker decided of it; the default for a statement.
+    pub typed: Typed,
+}
+
+/// The typed tree of a body (ADR-0032).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tree {
+    nodes: Vec<Node>,
+    statements: Vec<NodeId>,
+}
+
+impl Tree {
+    /// The body's statements, in order.
+    #[must_use]
+    pub fn statements(&self) -> &[NodeId] {
+        &self.statements
+    }
+
+    /// The node `id`.
+    #[must_use]
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        usize::try_from(id.0).ok().and_then(|i| self.nodes.get(i))
+    }
+
+    /// Every node, each after the nodes in it.
+    #[must_use]
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+}
+
+/// A [`Tree`] being built as the checker reads a body: each node opened as the checker starts
+/// reading it and closed when it has, the nodes it read in between its children.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Builder {
+    tree: Tree,
+    open: Vec<Vec<NodeId>>,
+}
+
+impl Builder {
+    /// Starts a node.
+    pub(crate) fn open(&mut self) {
+        self.open.push(Vec::new());
+    }
+
+    /// Ends the node last started, as `kind` at `span` with `typed`.
+    pub(crate) fn close(&mut self, kind: Kind, span: Span, typed: Typed) {
+        let children = self.open.pop().unwrap_or_default();
+        let Ok(index) = u32::try_from(self.tree.nodes.len()) else {
+            return;
+        };
+        let id = NodeId(index);
+        self.tree.nodes.push(Node {
+            kind,
+            span,
+            children,
+            typed,
+        });
+        match self.open.last_mut() {
+            Some(parent) => parent.push(id),
+            None => self.tree.statements.push(id),
+        }
+    }
+
+    /// The tree built.
+    pub(crate) fn finish(self) -> Tree {
+        self.tree
+    }
+}

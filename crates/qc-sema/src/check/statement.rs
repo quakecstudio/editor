@@ -23,6 +23,7 @@ use crate::check::member;
 use crate::check::truth::{Jump, Test, is_truth};
 use crate::check::{Constness, Reference, SizeReader, Value};
 use crate::ir;
+use crate::tree;
 use crate::ty::{SimpleType, Type};
 
 /// Where what a statement [`Checker::remove_made`] takes out named goes: the names it made
@@ -341,7 +342,13 @@ impl Checker<'_> {
             });
             self.last_temp = None;
         }
+        self.tree.open();
         let ended = self.statement_parts(stmt);
+        self.tree.close(
+            tree::Kind::Stmt(tree::Stmt::of(stmt)),
+            stmt.syntax().span(),
+            tree::Typed::default(),
+        );
         // So is a value the statement itself leaves, which a test after it does not copy.
         self.live_return = None;
         self.live_call = None;
