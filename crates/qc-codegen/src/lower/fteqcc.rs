@@ -16,7 +16,7 @@ use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
 use qc_sema::tree::{
-    Animated, BinaryOp, ConstType, Constant, Expr, Init, Kind, Node, NodeId, Outcome,
+    Animated, BinaryOp, ConstType, Constant, Expr, IfTest, Init, Kind, Node, NodeId, Outcome,
     Step as PostfixStep, Stmt, Tree, UnaryOp,
 };
 use qc_sema::ty::{Passing, VarargFloats};
@@ -167,6 +167,15 @@ enum RetLocal {
     Unused,
     /// A bare `return` returned it.
     Returned,
+}
+
+/// The arm of an `if` a constant condition takes; the other is generated and dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arm {
+    /// The statement after the condition.
+    Then,
+    /// The `else` statement, or none.
+    Otherwise,
 }
 
 /// A loop's `break`s and `continue`s, each a `GOTO` whose target is set at its end.
@@ -554,7 +563,7 @@ impl<'t> Fteqcc<'t, '_> {
                     ..BodyStatement::bare(Op::Return)
                 });
             }
-            Stmt::If(outcome) => self.if_stmt(node, outcome)?,
+            Stmt::If(test) => self.if_stmt(node, test)?,
             Stmt::While(outcome) => self.while_stmt(node, outcome)?,
             Stmt::Do(outcome) => self.do_stmt(node, outcome)?,
             Stmt::For => self.for_stmt(node)?,
@@ -652,21 +661,57 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-34.2: `if (c) a; else b;`, the jump the check chose past `a` when `c` does not
-    /// hold (holds, for `if not`), and a `GOTO` past `b` after `a`. A constant condition is not
-    /// covered yet.
-    fn if_stmt(&mut self, node: &Node, outcome: Outcome) -> Lowered<()> {
-        let gap = Gap::Stmt(Stmt::If(outcome));
-        let op = node.typed.opcode.ok_or(gap)?;
+    /// hold (holds, for `if not`), and a `GOTO` past `b` after `a`. A constant condition is no
+    /// test: the branch it never takes is generated and dropped, what it made kept
+    /// (`QCC_UngenerateStatements`).
+    fn if_stmt(&mut self, node: &Node, test: IfTest) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::If(test));
+        let outcome = test.outcome();
         let (condition, then, otherwise) = match node.children.as_slice() {
             [condition, then] => (*condition, *then, None),
             [condition, then, otherwise] => (*condition, *then, Some(*otherwise)),
             _ => return Err(gap.into()),
         };
-        let taken = match outcome {
-            Outcome::Holds => Taken::WhenFails,
-            Outcome::Fails => Taken::WhenHolds,
+        let condition = self.node(condition)?;
+        let Some(op) = node.typed.opcode else {
+            let constant = condition.typed.constant.ok_or(gap)?;
+            let zero = constant_zero(constant);
+            if test == IfTest::Bang && constant.const_type() == ConstType::Float {
+                // FTEF-34.2: `!c` folds, and the constant it folds to is made.
+                let at = self.next();
+                let not = float_immediate(if zero { 1.0 } else { 0.0 });
+                self.body.effects.push((at, Effect::Make(not)));
+            }
+            let arm = if zero == (outcome == Outcome::Holds) {
+                Arm::Otherwise
+            } else {
+                Arm::Then
+            };
+            return self.constant_if(condition, arm, then, otherwise);
         };
-        let test = self.test(self.node(condition)?, op, taken, LiveCall::Copied)?;
+        let float = Type::Simple(SimpleType::Float);
+        let not = match &condition.typed.ty {
+            Some(ty) if test == IfTest::Bang && as_stored(ty, &float) => Some(Op::NotF),
+            Some(Type::Simple(SimpleType::String)) if test == IfTest::Bang => Some(Op::NotS),
+            _ => None,
+        };
+        let test = if let Some(not) = not {
+            // FTEF-34.2: `if !(c)` of a float or a string tests `!c` as `if` tests a condition.
+            let tested = self.value(condition)?;
+            let made = Name::Made(self.next());
+            self.push(BodyStatement {
+                a: Some(tested),
+                c: Some(made),
+                ..BodyStatement::bare(not)
+            });
+            self.jump_of(condition, made, op, Taken::WhenFails, LiveCall::Copied)?
+        } else {
+            let taken = match outcome {
+                Outcome::Holds => Taken::WhenFails,
+                Outcome::Fails => Taken::WhenHolds,
+            };
+            self.test(condition, op, taken, LiveCall::Copied)?
+        };
         self.statement(self.node(then)?)?;
         let Some(otherwise) = otherwise else {
             self.land(test);
@@ -677,6 +722,78 @@ impl<'t> Fteqcc<'t, '_> {
         self.statement(self.node(otherwise)?)?;
         self.land(skip);
         Ok(())
+    }
+
+    /// FTEF-34.2: `if (c) a; else b;` of a constant `c`, which takes `arm`: for `b`, a `GOTO`
+    /// past `a`, then `a`, both dropped; for `a`, `a`, then a `GOTO` past `b` and `b`, both
+    /// dropped. A label or a `case` in a dropped branch is not lowered.
+    fn constant_if(
+        &mut self,
+        condition: &Node,
+        arm: Arm,
+        then: NodeId,
+        otherwise: Option<NodeId>,
+    ) -> Lowered<()> {
+        let skips = arm == Arm::Otherwise;
+        self.value(condition)?;
+        let start = self.body.statements.len();
+        if skips {
+            self.jump(Op::Goto, None);
+        }
+        self.statement(self.node(then)?)?;
+        if skips {
+            self.truncate(start);
+        }
+        let Some(otherwise) = otherwise else {
+            return Ok(());
+        };
+        let here = self.body.statements.len();
+        if !skips {
+            self.jump(Op::Goto, None);
+        }
+        self.statement(self.node(otherwise)?)?;
+        if !skips {
+            self.truncate(here);
+        }
+        Ok(())
+    }
+
+    /// `QCC_UngenerateStatements` back to `from`: the statements from it on dropped, what each
+    /// made and the temporary it took still made, in order among what was recorded between
+    /// them, all before the statement that follows (FTE-3.6). What follows is recorded where
+    /// the last statement read started.
+    fn truncate(&mut self, from: usize) {
+        let first = u32::try_from(from).unwrap_or(u32::MAX);
+        let mut between = Vec::new();
+        self.body.effects.retain(|&(at, effect)| {
+            let moved = at >= first;
+            if moved {
+                between.push((at, effect));
+            }
+            !moved
+        });
+        let statements = self.body.statements.split_off(from);
+        let mut between = between.into_iter().peekable();
+        let mut dropped = Vec::new();
+        for (index, statement) in (first..).zip(&statements) {
+            while let Some((_, effect)) = between.next_if(|&(at, _)| at <= index) {
+                dropped.push(effect.dropped());
+            }
+            dropped.extend(statement.effects(StatementIndex::new(index)));
+        }
+        dropped.extend(between.map(|(_, effect)| effect.dropped()));
+        let kept = self.next();
+        self.body
+            .effects
+            .extend(dropped.into_iter().map(|effect| (kept, effect)));
+        for ended in &mut self.loops {
+            ended.breaks.retain(|&at| at < from);
+            ended.continues.retain(|&at| at < from);
+        }
+        if let Some(&(_, origin)) = self.body.origins.last() {
+            self.body.origins.retain(|&(at, _)| at < kept);
+            self.body.origins.push((kept, origin));
+        }
     }
 
     /// FTEF-34.3: `while (c) s`: the jump the check chose past the loop when `c` does not hold
@@ -842,7 +959,36 @@ impl<'t> Fteqcc<'t, '_> {
     /// (FTE-18.13). An `IF` the check chose for an `IFNOT` dropped the
     /// `NOT` that made the condition, and tests its operand; what the `NOT` named is still made.
     fn test(&mut self, condition: &Node, op: Op, taken: Taken, call: LiveCall) -> Lowered<usize> {
-        let mut tested = self.value(condition)?;
+        let tested = self.value(condition)?;
+        self.jump_of(condition, tested, op, taken, call)
+    }
+
+    /// The jump `op` of `condition`, read as `tested`, as [`Fteqcc::test`] makes it. A vector
+    /// under `ifvector` is tested by its `NOT_V`, which the jump the check chose for the other
+    /// outcome reads and no jump drops (FTEF-30.21).
+    fn jump_of(
+        &mut self,
+        condition: &Node,
+        mut tested: Name,
+        op: Op,
+        taken: Taken,
+        call: LiveCall,
+    ) -> Lowered<usize> {
+        if condition.typed.ty == Some(Type::Simple(SimpleType::Vector))
+            && self
+                .tree
+                .context()
+                .flags_at(condition.span.start)
+                .has(FteFlag::Ifvector)
+        {
+            let made = Name::Made(self.next());
+            self.push(BodyStatement {
+                a: Some(tested),
+                c: Some(made),
+                ..BodyStatement::bare(Op::NotV)
+            });
+            return Ok(self.jump(op, Some(made)));
+        }
         if self.live.is_some() && call == LiveCall::Copied {
             let mark = self.copies.len();
             self.clobber();
@@ -1986,6 +2132,18 @@ const LOGIC: [Op; 8] = [
 
 /// Whether a float condition is a constant zero, which it is tested as with no statement; `None`
 /// for a condition that is no constant float.
+/// FTE-3.6: whether a constant condition is zero, `QCC_PR_ParseStatement`'s test of `if`: a
+/// string's word is its offset in the string table, which no string has at 0; a float is
+/// compared as one; anything else by its first word.
+fn constant_zero(constant: Constant) -> bool {
+    let [word, ..] = constant.words();
+    match constant.const_type() {
+        ConstType::String => false,
+        ConstType::Float => f32::from_bits(word) == 0.0,
+        _ => word == 0,
+    }
+}
+
 fn float_zero(condition: &Node) -> Option<bool> {
     let constant = condition.typed.constant?;
     if constant.const_type() != ConstType::Float {

@@ -40,7 +40,7 @@ pub enum Stmt {
     /// `return e;`.
     Return,
     /// `if (c) s else s`, and `if not (c)` and `if !(c)`, which act when `c` fails.
-    If(Outcome),
+    If(IfTest),
     /// `while (c) s`, and `until (c) s`, which loops while `c` fails.
     While(Outcome),
     /// `do s while (c);`, and `do s until (c);`, which loops while `c` fails.
@@ -87,8 +87,9 @@ impl Stmt {
             ast::Stmt::Expr(_) => Self::Expr,
             ast::Stmt::Return(_) => Self::Return,
             ast::Stmt::If(s) => Self::If(match s.negation() {
-                Some(_) => Outcome::Fails,
-                None => Outcome::Holds,
+                Some(ast::Negation::Not) => IfTest::Not,
+                Some(ast::Negation::Bang) => IfTest::Bang,
+                None => IfTest::Holds,
             }),
             ast::Stmt::While(s) if s.until() => Self::While(Outcome::Fails),
             ast::Stmt::While(_) => Self::While(Outcome::Holds),
@@ -109,6 +110,29 @@ impl Stmt {
             ast::Stmt::Thinktime(_) => Self::Thinktime,
             ast::Stmt::Using(_) => Self::Using,
             ast::Stmt::Asm(_) => Self::Asm,
+        }
+    }
+}
+
+/// How an `if` tests its condition (FTEF-34.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IfTest {
+    /// `if (c)`, which acts when `c` holds.
+    Holds,
+    /// `if not (c)`, which acts when `c` fails.
+    Not,
+    /// `if !(c)`, which acts when `c` fails: a float's or a string's `!c` is tested as `if`
+    /// tests a condition, any other's as `if not` does.
+    Bang,
+}
+
+impl IfTest {
+    /// The outcome of its condition the `if` acts on.
+    #[must_use]
+    pub const fn outcome(self) -> Outcome {
+        match self {
+            Self::Holds => Outcome::Holds,
+            Self::Not | Self::Bang => Outcome::Fails,
         }
     }
 }

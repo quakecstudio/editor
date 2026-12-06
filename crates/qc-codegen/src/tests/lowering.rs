@@ -190,6 +190,26 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     assert!(report.diverged.is_empty());
 }
 
+// spec FTEF-34.2: a constant condition is no test: the branch it never takes is generated
+// and dropped, what it made kept; `if !(c)` of a float or a string tests `!c`, a constant's
+// folded; any other's is `if not`.
+// spec FTE-3.6: a string constant holds, a float is compared as one.
+// spec FTEF-30.21: a vector under `ifvector` is tested by its `NOT_V`.
+#[test]
+fn conditions_lower() {
+    let report = fteqcc_report(
+        b"float g; entity e; .float fl; .string s; vector v; float TRUE = 1, FALSE = 0;
+          float(float x) r = #1; vector() vr = #2;
+          void() k = { if (1) g = 1; if (0) g = 2; if (TRUE) g = 3; else g = 4;           if (FALSE) g = 5; else g = 6; if not (0) g = 7; if (\"\") g = 8;           if !(0) g = 9; else g = 10; if !(3) g = 11;           if (0) { while (g) { if (g) break; g = r(g); } } else g = r(1);           while (g) { if (0) break; if (0) continue; if (1) continue; g = '1 2 3' * v; }           if (0) for (g = 0; g < 3; g++) g = r(2); };
+          void() b = { if !(e.fl) g = 1; if !(e.s) g = 2; else g = 3; if !(r(1)) g = 4;           if !(e) g = 5; if !(g == 1) g = 6; if not (g) g = 7; if !(\"a\") g = 8; };
+          void() vec = { if (v) g = 1; if !(v) g = 2; if (vr()) g = 3; while (v) g = 4;           if (r(1)) g = r(2); };
+",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();

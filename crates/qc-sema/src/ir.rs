@@ -269,6 +269,19 @@ pub enum Effect {
     ForEnd,
 }
 
+impl Effect {
+    /// A dropped statement's effect as it is made before the statement after the drop: a block it
+    /// took is a temporary nothing reads, since the value it was is gone and the next statement's
+    /// value has that statement's index.
+    #[must_use]
+    pub const fn dropped(self) -> Self {
+        match self {
+            Self::Block(words) => Self::Temp(words),
+            other => other,
+        }
+    }
+}
+
 /// One statement of a whole body as the semantic model generated it: its opcode and what each
 /// operand names, `None` where the statement has no such operand or the model does not name
 /// it yet.

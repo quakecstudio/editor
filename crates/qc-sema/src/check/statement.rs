@@ -663,7 +663,9 @@ impl Checker<'_> {
     /// Records on the statement at `span` the jump [`Checker::branch`] chose for `jump`, when it
     /// reads `read`, the condition, whose statements end at `tested_at`, with no statement after
     /// them but a call's value copied out of the return global (FTE-18.13); or, for an
-    /// `IFNOT`, the operand of the condition's own `NOT`, which it dropped (FTEF-34.16).
+    /// `IFNOT`, the operand of the condition's own `NOT`, which it dropped (FTEF-34.16); or the
+    /// `NOT` of the condition the test made and kept, `if !(c)`'s of a float or a string or a
+    /// vector's under `ifvector` (FTEF-30.21).
     fn record_jump(
         &mut self,
         span: Span,
@@ -680,8 +682,17 @@ impl Checker<'_> {
             && self.branch_condition == copy;
         let plain = (self.generated.len() == tested_at && self.branch_condition == read) || copied;
         let dropped = jump == Jump::IfNot && self.generated.len().checked_add(1) == Some(tested_at);
+        // The condition's own `NOT`, `if !(c)`'s of a float or a string or `ifvector`'s of a
+        // vector, kept before the jump.
+        let not = self.generated.len().checked_sub(1) == Some(tested_at)
+            && self.generated.last().is_some_and(|last| {
+                matches!(last.op, Op::NotF | Op::NotS | Op::NotV)
+                    && last.a == read
+                    && last.c == copy
+            })
+            && self.branch_condition == copy;
         if let Some(op) = self.branch_op
-            && (plain || dropped)
+            && (plain || dropped || not)
         {
             self.opcodes.insert((span.start, span.end), op);
         }
@@ -728,9 +739,7 @@ impl Checker<'_> {
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
-                if negation != Some(Negation::Bang) {
-                    self.record_jump(span, jump, (read, tested_at));
-                }
+                self.record_jump(span, jump, (read, tested_at));
                 (Some(self.branch_jump(None, line)), false, false)
             }
         };
@@ -1523,17 +1532,5 @@ fn generates(expr: &ast::Expr) -> bool {
         ast::Expr::Name(_) | ast::Expr::Literal(_) => false,
         ast::Expr::Paren(paren) => paren.expr().as_ref().is_some_and(generates),
         _ => true,
-    }
-}
-
-impl ir::Effect {
-    /// A dropped statement's effect as it is made before the statement after the drop: a block it
-    /// took is a temporary nothing reads, since the value it was is gone and the next statement's
-    /// value has that statement's index.
-    const fn dropped(self) -> ir::Effect {
-        match self {
-            ir::Effect::Block(words) => ir::Effect::Temp(words),
-            other => other,
-        }
     }
 }

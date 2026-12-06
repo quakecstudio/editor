@@ -12,8 +12,8 @@ use qc_progs::Op;
 
 use super::{ModuleSpec, fte_index_of, index_of, resolve};
 use crate::tree::{
-    BinaryOp, Builder, ConstType, Constant, Context, Expr, Init, Kind, Node, NodeId, Outcome, Step,
-    Stmt, Tree, Typed,
+    BinaryOp, Builder, ConstType, Constant, Context, Expr, IfTest, Init, Kind, Node, NodeId,
+    Outcome, Step, Stmt, Tree, Typed,
 };
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
@@ -62,6 +62,32 @@ fn value(constant: Option<Constant>) -> Option<(ConstType, [u32; 3])> {
 
 const FLOAT: Type = Type::Simple(SimpleType::Float);
 
+// spec FTEF-34.2: `if`, `if not` and `if !` are told apart, the last two acting when the
+// condition fails.
+#[test]
+fn an_if_records_how_it_tests_its_condition() {
+    let index =
+        fte_index_of("float g;\nvoid() t = { if (g) g = 1; if not (g) g = 2; if !(g) g = 3; };\n");
+    let t = body(&index, "t");
+    let tree = t.tree();
+    let tests: Vec<(IfTest, Outcome)> = tree
+        .statements()
+        .iter()
+        .filter_map(|&id| match node(tree, id).kind {
+            Kind::Stmt(Stmt::If(test)) => Some((test, test.outcome())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            (IfTest::Holds, Outcome::Holds),
+            (IfTest::Not, Outcome::Fails),
+            (IfTest::Bang, Outcome::Fails),
+        ]
+    );
+}
+
 // spec FTEF-23.4: each operator is a node with the opcode `QCC_PR_ChooseOpcode` took.
 #[test]
 fn an_fteqcc_body_is_its_statements_and_their_expressions() {
@@ -78,7 +104,7 @@ fn an_fteqcc_body_is_its_statements_and_their_expressions() {
         [
             Kind::Stmt(Stmt::Local),
             Kind::Stmt(Stmt::Expr),
-            Kind::Stmt(Stmt::If(Outcome::Holds)),
+            Kind::Stmt(Stmt::If(IfTest::Holds)),
             Kind::Stmt(Stmt::While(Outcome::Holds)),
             Kind::Stmt(Stmt::Return),
         ]
