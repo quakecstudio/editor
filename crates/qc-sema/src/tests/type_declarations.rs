@@ -1131,6 +1131,8 @@ fn an_array_of_functions_needs_no_body() {
 #[test]
 fn arrays_of_functions_are_checked() {
     assert_eq!(errors("void() x[2];", &[]), [Code::E0211]);
+    // spec FTEF-17.23: a `var` array of functions is no constant, its bodies never checked
+    assert_eq!(errors("var void() x[4];", &[]), []);
     assert_eq!(
         errors("#pragma flag disable qcfuncs\nfloat (*x[2])(float);", &[]),
         []

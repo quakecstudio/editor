@@ -564,8 +564,8 @@ impl Resolver<'_> {
     /// The checks of an array declaration beyond its value (FTEF-19.8, FTE-17.7): each
     /// dimension takes its own braces, `{ { 1, 2 }, { 3, 4 } }`
     /// (`QCC_PR_ParseInitializerType_Internal` recurses with "expected {, found X"), and an
-    /// array of functions with no initialiser holds functions with no body. Returns whether the
-    /// declaration was aborted.
+    /// array of functions with no initialiser and no `var` holds functions with no body
+    /// (FTEF-17.23). Returns whether the declaration was aborted.
     pub(in crate::resolve) fn check_array_declaration(
         &mut self,
         file: FileId,
@@ -580,10 +580,12 @@ impl Resolver<'_> {
             self.report(Code::E0204, location, format!("expected {{, found {first}"));
             return true;
         }
-        // C's `float (*x[2])(float);` is an array of pointers to functions, a `var` (FTEF-21.7).
+        // C's `float (*x[2])(float);` is an array of pointers to functions, a `var` (FTEF-21.7),
+        // and a `var` array is no constant, whose body FTEQCC never checks (FTEF-17.23).
         if decl.array.is_some()
             && !decl.initialized()
             && !decl.pointer_var
+            && !decl.has(&Qualifier::Var)
             && self.resolved(&decl.ty).is_function()
         {
             self.report(
