@@ -256,9 +256,8 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
   label, replaced by QCD-4.81.
 - **QCD-4.7** `E0307` "More than eight parameters": nine or more arguments to a variadic
   function (QC-18.2).
-- **QCD-4.9** `E0309` "Type mismatch: TYPE, should be void()": under an FTEQCC profile, a state
-  header's next function that is a literal but 0, at the literal (`dialect-fteqcc.md`,
-  FTEF-19.14).
+- **QCD-4.9** **Withdrawn** 2026-12-05 (L-107): it gave `E0309` only to a literal, where FTEQCC
+  gives it to any next function that is no `void()`. Replaced by QCD-4.83.
 - **QCD-4.10** `E0310` "Cannot use 'this' outside of an OO function": under an FTEQCC profile,
   `this` in a function that is no member function and has no definition of the name, at the
   name (FTEF-19.16).
@@ -426,6 +425,10 @@ them, the statements are in [`coverage-baseline.tsv`](coverage-baseline.tsv).
 - **QCD-4.82** `E0360` "Unable to evaluate to numeric constant": a vector or string constant
   `QCC_Eval_Int` cannot read, read as an index (FTEF-31.8) or as any dimension of a definition's
   array size (FTEF-19.87); not a fatal error.
+- **QCD-4.83** `E0309` "Type mismatch: TYPE, should be void()": under an FTEQCC profile, a state
+  header's next function that is no `void()` and no constant 0: a literal (FTEF-19.14), a
+  global of another type, a field's or a variable's, or a function of another type (FTEF-19.42,
+  FTEF-19.90), at the next function; a fatal error.
 
 ## QCD-5 Project, limit and fatal errors
 

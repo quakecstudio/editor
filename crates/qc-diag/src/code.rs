@@ -215,7 +215,7 @@ pub enum Code {
     E0307,
     /// "Goto statement with no matching label \"NAME\"" (QCD-4.81).
     E0308,
-    /// "Type mismatch: TYPE, should be void()" (QCD-4.9).
+    /// "Type mismatch: TYPE, should be void()" (QCD-4.83).
     E0309,
     /// "Cannot use 'this' outside of an OO function" (QCD-4.10).
     E0310,

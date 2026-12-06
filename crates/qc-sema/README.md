@@ -74,7 +74,7 @@ a state header's next-think name is declared as a global `void()` if new (QC-13.
   [`dialect-fteqcc-rerelease.md`](../../docs/spec/dialect-fteqcc-rerelease.md), the builtin
   functions of FTE-23.17 and the cast of FTE-23.16. Of
   [`language-diagnostics.md`](../../docs/spec/language-diagnostics.md), the diagnostics
-  QCD-3.5 to QCD-3.8, QCD-3.11, QCD-3.13 to QCD-3.35, QCD-4.1, QCD-4.9 to QCD-4.13, QCD-5.4,
+  QCD-3.5 to QCD-3.8, QCD-3.11, QCD-3.13 to QCD-3.35, QCD-4.1, QCD-4.10 to QCD-4.13, QCD-4.83, QCD-5.4,
   QCD-7.3, QCD-7.23, QCD-7.72, QCD-7.32 to QCD-7.46, QCD-7.48 to QCD-7.51 and QCD-7.67. Of
   [`dialect-fteqcc.md`](../../docs/spec/dialect-fteqcc.md), the classes' members, FTEF-9.1,
   FTEF-9.2, FTEF-9.3, FTEF-9.4 and FTEF-9.5, the accessor

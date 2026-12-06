@@ -107,6 +107,19 @@ impl<'a> Resolver<'a> {
                 return;
             }
         }
+        // FTEF-19.90: FTEQCC reads the name as an expression, so a global of any other type is
+        // that global, which the check stage compares with `void()`.
+        if self.profile.fteqcc_diagnostics()
+            && let Some(def) = found
+            && self
+                .index
+                .def(def)
+                .is_some_and(|d| !self.resolved(&d.ty).is_function())
+        {
+            self.index.refs.push(Reference { location, def });
+            self.use_defs.insert(span.start, def);
+            return;
+        }
         let name = found
             .and_then(|d| self.index.def(d))
             .map_or_else(|| name.to_owned(), |d| d.name.clone());

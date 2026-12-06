@@ -92,36 +92,40 @@ impl Checker<'_> {
         let frame = self.state_frame(exprs.next())?;
         // `def = QCC_PR_Expression (TOP_PRIORITY, EXPR_DISALLOW_COMMA);`: a name alone is the
         // function resolution declared; another expression is read as one.
-        let think = match state.next() {
-            Some(token) => match self.env.reference(token.span().start) {
-                Some(def) => self.def_value(def, &token, false),
-                None => Value::unknown(),
-            },
+        // Resolution reports a literal and a name of a function (FTEF-19.14, FTEF-19.42).
+        let (reported, at, think) = match state.next() {
+            Some(token) => {
+                let think = match self.env.reference(token.span().start) {
+                    Some(def) => self.def_value(def, &token, false),
+                    None => Value::unknown(),
+                };
+                let function = self.etype_of(&think.ty) == Some(Etype::Function);
+                (function, token.span(), think)
+            }
             None => {
                 let next = exprs.next();
                 let literal = matches!(next, Some(ast::Expr::Literal(_)));
                 let at = next.as_ref().map_or(span, |next| next.syntax().span());
-                let think = self.value(next)?;
-                // `if (typecmp(def.cast, type_function)) { if (!QCC_SRef_IsNull(def))
-                // QCC_PR_ParseErrorPrintSRef (ERR_TYPEMISMATCH, ...` ; resolution reports a
-                // literal's (FTEF-19.14).
-                let void_fn = Type::void_function();
-                if !literal
-                    && think.ty != Type::Unknown
-                    && !self.env.typecmp(&think.ty, &void_fn)
-                    && !think.null()
-                {
-                    let message = format!(
-                        "Type mismatch: {}, should be {}",
-                        self.env.type_name(&think.ty),
-                        self.env.type_name(&void_fn)
-                    );
-                    self.env.report(Code::E0309, at, message);
-                    return Err(Fatal);
-                }
-                think
+                (literal, at, self.value(next)?)
             }
         };
+        // `if (typecmp(def.cast, type_function)) { if (!QCC_SRef_IsNull(def))
+        // QCC_PR_ParseErrorPrintSRef (ERR_TYPEMISMATCH, ...`, of a name the program defines as of
+        // any other expression (FTEF-19.90).
+        let void_fn = Type::void_function();
+        if !reported
+            && think.ty != Type::Unknown
+            && !self.env.typecmp(&think.ty, &void_fn)
+            && !think.null()
+        {
+            let message = format!(
+                "Type mismatch: {}, should be {}",
+                self.env.type_name(&think.ty),
+                self.env.type_name(&void_fn)
+            );
+            self.env.report(Code::E0309, at, message);
+            return Err(Fatal);
+        }
         self.state_statement(Animated::Frame, &frame, &think, span)
     }
 
