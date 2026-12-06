@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The writer of a function's code from its checked body (`TypedBody::generated`), the
-//! intermediate layer's whole body (`docs/design/back-end.md`): each local declared before the
+//! The writer of a function's code from its lowered body ([`Body`]), the intermediate layer's
+//! whole body (`docs/design/back-end.md`): each local declared before the
 //! statement the body declares it at, each value a statement makes given a slot of its own by
 //! the allocation pass, in the order the statements make them (QC-21.5), and each name
 //! resolved to its global. A body the semantic model did not follow in full, or that names
@@ -12,6 +12,7 @@ use qc_diag::Span;
 use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex};
 use qc_sema::lower::Qualifier;
 use qc_sema::{DefId, FileId, TypedBody};
+use qc_syntax::Dialect;
 use qc_syntax::ast::{self, AstNode as _};
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use super::arrays::Access;
 use super::{At, Compiler, Lowered, Written};
 use crate::Internal;
 use crate::back_end::Allocation;
+use crate::lower::{self, Body};
 use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 
 impl Compiler<'_> {
@@ -34,13 +36,21 @@ impl Compiler<'_> {
     /// not know of.
     pub(super) fn write_body(
         &mut self,
-        body: &TypedBody,
+        typed: &TypedBody,
         syntax: Option<&ast::FunctionBody>,
         named: Span,
     ) -> Lowered<()> {
+        // id's `qcc`'s statements are lowered from the typed tree; FTEQCC's are still the ones
+        // its checker generated (ADR-0032).
+        let body = match self.dialect {
+            Dialect::Vanilla => lower::vanilla(typed.tree()),
+            Dialect::Fteqcc | Dialect::Gmqcc => Body::checked(typed),
+        }
+        .at(named)?;
+        let body = &body;
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes
         // `RETURN` of nothing whatever the function returns (QC-13.8).
-        if !writable(body, self.bare_return_kind()) {
+        if !body.writable(self.bare_return_kind()) {
             return Err(Internal::Unfollowed).at(named);
         }
         if !self.defaults_kept(body) {
@@ -55,13 +65,8 @@ impl Compiler<'_> {
 
     /// The statements of `body`, whose syntax is `syntax`, written in turn with what the body
     /// makes between them.
-    fn write_statements(
-        &mut self,
-        body: &TypedBody,
-        syntax: &BodySyntax,
-        named: Span,
-    ) -> Lowered<()> {
-        let generated = body.generated();
+    fn write_statements(&mut self, body: &Body, syntax: &BodySyntax, named: Span) -> Lowered<()> {
+        let generated = body.statements();
         // QC-21.5: the allocation pass the profile chooses (ADR-0020).
         let mut slots = match self.back_end.allocation {
             Allocation::CreationOrder => Slots::CreationOrder(CreationOrder::default()),
@@ -221,7 +226,7 @@ impl Compiler<'_> {
         &mut self,
         effect: Effect,
         index: u32,
-        (body, slots, loops): (&TypedBody, &mut Slots, &mut Vec<usize>),
+        (body, slots, loops): (&Body, &mut Slots, &mut Vec<usize>),
         (syntax, span): (&BodySyntax, Span),
     ) -> Lowered<()> {
         let name = match effect {
@@ -338,8 +343,8 @@ impl Compiler<'_> {
     /// autoprototyping the semantic model does not know (FTE-18.8): each it passes is kept and
     /// read with no statement of its own, and no call stops before a parameter whose default is
     /// kept.
-    fn defaults_kept(&self, body: &TypedBody) -> bool {
-        let generated = body.generated();
+    fn defaults_kept(&self, body: &Body) -> bool {
+        let generated = body.statements();
         generated.iter().enumerate().all(|(at, statement)| {
             let passed = [statement.a, statement.b, statement.c]
                 .into_iter()
@@ -424,7 +429,7 @@ impl Compiler<'_> {
         &mut self,
         name: Name,
         index: u32,
-        (body, slots): (&TypedBody, &Slots),
+        (body, slots): (&Body, &Slots),
         span: Span,
     ) -> Lowered<i32> {
         let ofs = match name {
@@ -540,7 +545,7 @@ impl Compiler<'_> {
                 let at = usize::try_from(index)
                     .map_err(|_| Internal::TooLarge)
                     .at(span)?;
-                let (file, default) = self.default_of(body.generated(), at, slot).at(span)?;
+                let (file, default) = self.default_of(body.statements(), at, slot).at(span)?;
                 let place = self.constant_place(file, &default, span)?;
                 self.program.def(place).at(span)?.ofs
             }
@@ -571,38 +576,37 @@ impl BareReturn {
     }
 }
 
-/// Whether the writer can write `body`: the checker followed every statement it generates,
-/// each statement names every operand its opcode uses, each value read is one a statement
-/// makes, and a bare `return` names the `ret*` local where `bare` says it does.
-fn writable(body: &TypedBody, bare: BareReturn) -> bool {
-    if !body.followed() {
-        return false;
-    }
-    let generated = body.generated();
-    let makes = |made: u32| {
-        usize::try_from(made)
-            .ok()
-            .and_then(|at| generated.get(at))
-            .and_then(|statement| statement.made_words(StatementIndex::new(made)))
-            .is_some()
-            || body
-                .effects()
+impl Body {
+    /// Whether the writer can write the body: each statement names every operand its opcode
+    /// uses, each value read is one a statement makes, and a bare `return` names the `ret*`
+    /// local where `bare` says it does.
+    fn writable(&self, bare: BareReturn) -> bool {
+        let generated = self.statements();
+        let makes = |made: u32| {
+            usize::try_from(made)
+                .ok()
+                .and_then(|at| generated.get(at))
+                .and_then(|statement| statement.made_words(StatementIndex::new(made)))
+                .is_some()
+                || self
+                    .effects()
+                    .iter()
+                    .any(|&(at, effect)| at == made && matches!(effect, Effect::Block(_)))
+        };
+        generated.iter().all(|statement| {
+            let named = [statement.a, statement.b, statement.c];
+            let used = statement
+                .uses()
                 .iter()
-                .any(|&(at, effect)| at == made && matches!(effect, Effect::Block(_)))
-    };
-    generated.iter().all(|statement| {
-        let named = [statement.a, statement.b, statement.c];
-        let used = statement
-            .uses()
-            .iter()
-            .zip(named)
-            .all(|(&uses, name)| !uses || name.is_some());
-        let reads = named.into_iter().flatten().all(|name| match name {
-            Name::Made(made) | Name::MadeWord(made, _) => makes(made),
-            _ => true,
-        });
-        used && reads && !bare.misses_local(statement)
-    })
+                .zip(named)
+                .all(|(&uses, name)| !uses || name.is_some());
+            let reads = named.into_iter().flatten().all(|name| match name {
+                Name::Made(made) | Name::MadeWord(made, _) => makes(made),
+                _ => true,
+            });
+            used && reads && !bare.misses_local(statement)
+        })
+    }
 }
 
 /// The arguments a call the semantic model generates passes, `CALL0` to `CALL8` and `CALL1H`

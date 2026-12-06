@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The lowering of a body's typed tree against the statements its checker generated
+//! (ADR-0032): for every body, the same statements, effects, strings and origins.
+
+use std::path::PathBuf;
+
+use qc_sema::{Db, FileId, ModuleIndex, ModuleInput};
+
+use crate::lower::{self, Body};
+
+/// The module index of `source`, one file under the vanilla dialect.
+fn index(source: &str) -> ModuleIndex {
+    let mut db = Db::new();
+    db.set_file(
+        FileId::new(0),
+        PathBuf::from("t.qc"),
+        source.as_bytes().to_vec(),
+    );
+    let input = ModuleInput {
+        compiled: vec![FileId::new(0)],
+        ..ModuleInput::default()
+    };
+    let analysis = db.analyze_module(&input);
+    analysis.index.clone()
+}
+
+/// Each body of `source` lowered from its tree, and as its checker generated it.
+fn lowered_and_checked(source: &str) -> Vec<(String, Body, Body)> {
+    let index = index(source);
+    let mut pairs = Vec::new();
+    for (id, def) in index.definitions() {
+        let Some(typed) = index.body(id) else {
+            continue;
+        };
+        let lowered = lower::vanilla(typed.tree()).unwrap();
+        let checked = Body::checked(typed).unwrap();
+        pairs.push((def.name.clone(), lowered, checked));
+    }
+    pairs
+}
+
+/// Asserts every body of `source` lowers to the statements its checker generated, and that
+/// there is at least one.
+fn assert_lowered_as_checked(source: &str) {
+    let pairs = lowered_and_checked(source);
+    assert!(!pairs.is_empty());
+    for (name, lowered, checked) in pairs {
+        assert_eq!(lowered, checked, "{name}");
+    }
+}
+
+const PROGRAM: &str = "\
+void(string s) print = #1;
+float(float x) half;
+entity self; float time; vector origin_;
+.float health; .vector velocity; .string netname; .entity enemy; .void() think;
+.float frame_;
+void() idle;
+void() t = [3, idle] {
+    local float a = 2, b;
+    local vector v;
+    local string s;
+    a = 1.5 + time * 2 - 1 / 4;
+    b = a < 2 && a > 1 || a <= 3 & a >= 4 | a == 5;
+    v = '1 2 3' + '4 5 6' - origin_ * 2;
+    a = v * v;
+    v = 3 * v;
+    a = v == origin_;
+    b = v != origin_;
+    s = \"text\";
+    a = s == \"text\";
+    a = !a; a = !v; a = !s; a = !self; a = !idle;
+    a = self.health;
+    v = self.velocity;
+    s = self.netname;
+    self.health = a;
+    self.velocity = v;
+    self.netname = s;
+    self.enemy = self;
+    (self.health) = 2;
+    self.think = idle;
+    print(s);
+    a = half(half(a) + 1);
+    if (a) print(\"yes\");
+    if (!a) { print(\"no\"); } else { print(\"other\"); a = 0; }
+    while (a < 10) a = a + 1;
+    do { a = a - 1; } while (a);
+    {
+        local float c;
+        c = (a + b) * (a - b);
+    }
+    if (a) return;
+};
+float(float x) half = { return x / 2; };
+void() idle = {};
+";
+
+// spec QC-14.3: `if`, `while`, `do` and `return` lower to `qcc`'s jumps and `RETURN`.
+// spec QC-16.1: each operator is its opcode's one statement into a new temporary.
+// spec QC-17.3: a field target's `LOAD_*` becomes `ADDRESS`, stored through.
+// spec QC-18.3: each argument is stored to its parameter slot as it is read.
+#[test]
+fn every_vanilla_construct_lowers_as_its_checker_generated_it() {
+    let compiled = super::compile_source(PROGRAM);
+    assert!(compiled.is_ok(), "{:?}", compiled.err());
+    assert_lowered_as_checked(PROGRAM);
+}
+
+// spec QC-13.6: the state header is the body's first statement.
+#[test]
+fn a_state_header_lowers_to_the_first_statement() {
+    let pairs = lowered_and_checked(PROGRAM);
+    let (_, lowered, _) = pairs.iter().find(|(name, ..)| name == "t").unwrap();
+    assert_eq!(lowered.statements()[0].op, qc_progs::Op::State);
+}
+
+// spec FTE-2.1: `for` is FTEQCC's, which `qcc` reports and has no statements of.
+#[test]
+fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
+    let index = index("float g;\nvoid() t = { for (g = 0; g < 2; g = g + 1) g = 1; };\n");
+    let typed = index
+        .definitions()
+        .find_map(|(id, _)| index.body(id))
+        .unwrap();
+    assert_eq!(
+        lower::vanilla(typed.tree()),
+        Err(crate::Internal::Unfollowed)
+    );
+    assert_eq!(Body::checked(typed), Err(crate::Internal::Unfollowed));
+}
