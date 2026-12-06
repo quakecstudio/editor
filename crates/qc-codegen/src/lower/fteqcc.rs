@@ -232,6 +232,7 @@ impl<'t> Fteqcc<'t, '_> {
     fn discarded(&mut self, node: &Node) -> Lowered<()> {
         match node.kind {
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node).map(drop),
+            Kind::Expr(Expr::Call) => self.call(node).map(drop),
             Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
             Kind::Stmt(_) | Kind::Local(_) => Err(Internal::Unlowered.into()),
         }
@@ -261,6 +262,65 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(store)
         });
         Ok(value)
+    }
+
+    /// FTEF-32.27: a call of a function by its name, each argument of its parameter's type
+    /// stored to its slot by its size, then `OP_CALLn` of the function; the call's value is in
+    /// `RETURN`. A parameter with a default, an out parameter, a variadic function and a
+    /// target that passes arguments as the call's operands (FTEF-32.19) are not covered yet.
+    fn call(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Discarded(Expr::Call);
+        let [callee, args @ ..] = node.children.as_slice() else {
+            return Err(Internal::Unlowered.into());
+        };
+        let callee = self.node(*callee)?;
+        let (Kind::Expr(Expr::Name), Some(Type::Function(function))) =
+            (callee.kind, &callee.typed.ty)
+        else {
+            return Err(gap.into());
+        };
+        let plain = function.labels.0.iter().all(|label| {
+            label.passing == Passing::In && !label.optional && label.default.is_none()
+        });
+        let op = node.typed.opcode.ok_or(gap)?;
+        if function.variadic
+            || !plain
+            || function.params.len() != args.len()
+            || Op::CALLS.get(args.len()) != Some(&op)
+        {
+            return Err(gap.into());
+        }
+        let callee = self.place(callee).map_err(|_| gap)?;
+        let mut stores = Vec::with_capacity(args.len());
+        for (slot, (&arg, param)) in args.iter().zip(&function.params).enumerate() {
+            let arg = self.node(arg)?;
+            // An argument of another type is converted first (FTEF-29.21).
+            if arg.typed.ty.as_ref() != Some(param) {
+                return Err(gap.into());
+            }
+            let store = match param {
+                Type::Simple(SimpleType::Vector) => Op::StoreV,
+                Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
+                | Type::Field(_)
+                | Type::Function(_) => Op::StoreF,
+                _ => return Err(gap.into()),
+            };
+            let value = self.operand(arg).map_err(|_| gap)?;
+            let slot = u8::try_from(slot).map_err(|_| Internal::TooLarge)?;
+            stores.push(BodyStatement {
+                a: Some(value),
+                b: Some(Name::Parameter(slot)),
+                ..BodyStatement::bare(store)
+            });
+        }
+        for store in stores {
+            self.push(store);
+        }
+        self.push(BodyStatement {
+            a: Some(callee),
+            ..BodyStatement::bare(op)
+        });
+        Ok(Name::Return)
     }
 
     /// A definition a store names: a name of a definition that is no array.

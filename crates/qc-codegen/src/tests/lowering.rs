@@ -132,6 +132,7 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 
 // spec FTEF-34.1: under FTEQCC an empty body and a bare `return` from a function of no value
 // lower to the checker's statements; a body with a construct not covered yet is copied.
+// spec FTEF-32.27: each argument is stored to its slot by its size, then the call.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let mut db = Db::new();
@@ -139,7 +140,9 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     db.set_file(
         FileId::new(0),
         PathBuf::from("t.qc"),
-        b"float g;\nvoid() empty = {};\nvoid() bare = { return; };\nvoid() other = { g++; };\n"
+        b"float g;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
+          void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
+          void() other = { g++; };\n"
             .to_vec(),
     );
     let input = ModuleInput {
@@ -148,7 +151,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     };
     let analysis = db.analyze_module(&input);
     let report = crate::lowering_report(&analysis.index, qc_syntax::Dialect::Fteqcc);
-    assert_eq!((report.lowered, report.unfollowed), (2, 0));
+    assert_eq!((report.lowered, report.unfollowed), (3, 0));
     assert_eq!(report.gaps.values().sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }

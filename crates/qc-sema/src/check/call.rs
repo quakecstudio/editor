@@ -774,6 +774,8 @@ impl Checker<'_> {
         // at most eight: the slots after them are `$parmN` globals (FTE-18.6).
         let count = slots.min(usize::from(MAX_PARMS));
         if let Some(&call) = call.get(count) {
+            // The opcode chosen, which the call's node records.
+            self.opcodes.insert((span.start, span.end), call);
             self.clobber_return();
             let [b, c] = operands;
             self.generated.push(ir::BodyStatement {
