@@ -11,7 +11,7 @@
 //! construct (L-109).
 
 use qc_preproc::FteFlag;
-use qc_progs::{Op, TargetFormat};
+use qc_progs::{Op, OpcodeTarget, TargetFormat};
 use qc_sema::ir::{
     BodyStatement, Effect, Immediate, ImmediateKind, Name, StatementIndex, StringIndex,
 };
@@ -878,7 +878,14 @@ impl<'t> Fteqcc<'t, '_> {
         value: Option<&Node>,
         gap: Gap,
     ) -> Lowered<()> {
-        let op = node.typed.opcode.ok_or(gap)?;
+        // FTEF-27.9: a bit clear on a target with no `OP_BITCLRSTORE_F` is `a - (a & b)`.
+        let (op, mask) = match node.typed.opcode.ok_or(gap)? {
+            Op::BitclrF if !self.context_target(node).valid(Op::BitclrstoreF) => {
+                (Op::SubF, Some(Op::BitandF))
+            }
+            Op::BitclrF => return Err(gap.into()),
+            op => (op, None),
+        };
         let (a, b) = Operand::of(op).ok_or(gap)?;
         // `a--` as an `ADD` adds -1.
         let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
@@ -901,10 +908,16 @@ impl<'t> Fteqcc<'t, '_> {
         // target's value stored back, with no operator.
         let constant =
             value.map_or_else(|| Some(Constant::float(step)), |value| value.typed.constant);
-        let unchanged = match fold(op, target.typed.constant, constant, &mut Vec::new()) {
-            None => false,
-            Some(Folded::Left) => true,
-            Some(Folded::Right | Folded::Constant(_)) => return Err(gap.into()),
+        let folded = fold(
+            mask.unwrap_or(op),
+            target.typed.constant,
+            constant,
+            &mut Vec::new(),
+        );
+        let unchanged = match (folded, mask) {
+            (None, _) => false,
+            (Some(Folded::Left), None) => true,
+            (Some(_), _) => return Err(gap.into()),
         };
         if target.kind == Kind::Expr(Expr::Member) {
             let (base, field) = self.field_of(target)?;
@@ -928,6 +941,7 @@ impl<'t> Fteqcc<'t, '_> {
             let updated = if unchanged {
                 loaded
             } else {
+                let operand = self.masked(mask, loaded, operand);
                 self.made(op, loaded, operand)
             };
             let address = self.made(Op::Address, entity, Name::Def(field, 0));
@@ -958,6 +972,7 @@ impl<'t> Fteqcc<'t, '_> {
             });
             return Ok(());
         }
+        let operand = self.masked(mask, place, operand);
         self.push(BodyStatement {
             a: Some(place),
             b: Some(operand),
@@ -965,6 +980,20 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(op)
         });
         Ok(())
+    }
+
+    /// The operand of a bit clear's subtraction, `current & operand` by `mask`; for any other
+    /// update `operand` itself.
+    fn masked(&mut self, mask: Option<Op>, current: Name, operand: Name) -> Name {
+        match mask {
+            Some(and) => self.made(and, current, operand),
+            None => operand,
+        }
+    }
+
+    /// The output target at `node`'s start (FTEF-25).
+    fn context_target(&self, node: &Node) -> OpcodeTarget {
+        self.tree.context().target_at(node.span.start)
     }
 
     /// The last statement, when it made `value`, a temporary.
@@ -1458,7 +1487,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             *slot = Some(self.value(arg)?);
         }
-        let format = self.tree.context().target_at(node.span.start).format();
+        let format = self.context_target(node).format();
         let hexen2 = matches!(format, TargetFormat::Hexen2 | TargetFormat::Uhexen2);
         if hexen2 {
             self.clobber();

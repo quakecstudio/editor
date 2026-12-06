@@ -156,11 +156,12 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // called by name, else its type's.
 // spec FTEF-30.3: `?:` stores each arm to one temporary, the first by its size.
 // spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
+// spec FTEF-27.9: a bit clear on a target with no store of its own is `a - (a & b)`.
 #[test]
 fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
     let report = fteqcc_report(
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
-          void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); g++; g--; g += 2; e.fl |= g; };\n\
+          void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); g++; g--; g += 2; e.fl |= g; g &~= 4; e.fl &~= g; };\n\
           float(float x) r = #2;\nfloat() random = #7;\n\
           float() values = { local float a = r(1) + r(2); if (!r(a)) return 0; f(e.fl, '1 1 1'); \
           if (r(1)) a = random(); g = a = r(2); a = (a < 1) + g; \
