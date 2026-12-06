@@ -257,3 +257,23 @@ fn frame_cycles_lower_on_every_target() {
         assert!(report.diverged.is_empty(), "{pragma} {wrapped}: {report:?}");
     }
 }
+
+// spec FTEF-31.2: an element at a constant index is the word of the array or vector it names,
+// a constant vector's its immediate's, a vector array's index scaled by 3 as a constant made
+// where it is.
+// spec FTEF-19.78: an element at an index that is no constant is read and stored by the
+// array's `ArrayGet*` and `ArraySet*`, a vector array's index scaled to words and back.
+#[test]
+fn array_elements_lower() {
+    let report = fteqcc_report(
+        b"string tab[4] = {\"a\",\"b\",\"c\",\"d\"}; float nums[3]; vector vs[2]; float g;\n\
+          string s; vector v; float(float x) r = #9; vector cv = [1, 2, 3];\n\
+          void() t = { g = cv[1]; local float la[4]; g = nums[0]; v = vs[0]; g = vs[1][2]; la[2] = 5; \
+          g = la[3]; v[1] = 3; g = nums[1 + 1]; s = tab[2]; v = vs[1]; g = v[1]; nums[1] = 3; \
+          g = nums[1.5]; s = tab[g]; g = nums[g + 1]; nums[g] = 4; v = vs[g]; vs[g] = v; \
+          nums[r(1)] = r(2); g = nums[r(g)]; g = r(nums[g]); la[g] = 1; g = la[g]; \
+          nums[g] = nums[g]; };\n",
+    );
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}

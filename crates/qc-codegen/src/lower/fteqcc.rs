@@ -33,6 +33,9 @@ const ENGINE_SLOTS: usize = 8;
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
 
+/// [`VECTOR_WORDS`] as the float a vector array's index is scaled by (FTEF-31.2).
+const VECTOR_WORDS_FLOAT: f32 = 3.0;
+
 /// The function a body belongs to, as the lowering reads it.
 pub(crate) struct Function<'i> {
     /// Its type.
@@ -219,6 +222,25 @@ impl Random {
     }
 }
 
+/// What an array an accessor function reads or stores holds (FTEF-19.78).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayOf {
+    /// Values of a word.
+    Words,
+    /// Vectors, whose index the accessor takes divided by 3.
+    Vectors,
+}
+
+impl ArrayOf {
+    /// The words of an element.
+    const fn words(self) -> u32 {
+        match self {
+            Self::Words => 1,
+            Self::Vectors => VECTOR_WORDS,
+        }
+    }
+}
+
 /// Which outcome of its condition a conditional jump is taken on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
@@ -317,15 +339,9 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Err(gap.into()),
         };
         let own = Name::Def(self.function.def, 0);
-        let float_of = |value: f32| {
-            Name::Immediate(Immediate {
-                kind: ImmediateKind::Float,
-                words: [value.to_bits(), 0, 0],
-            })
-        };
         let frame = self.made(Op::LoadF, entity, field);
         if let Some(wrapped) = wrapped {
-            self.store_made(float_of(0.0), wrapped);
+            self.store_made(float_immediate(0.0), wrapped);
         }
         // `dir`, from the constant frames: forwards when the last is at least the first.
         let ways = match constants {
@@ -359,10 +375,12 @@ impl<'t> Fteqcc<'t, '_> {
             self.land(inside);
             // The frame moved on in its own temporary, the 1 made where it is.
             let at = self.next();
-            self.body.effects.push((at, Effect::Make(float_of(1.0))));
+            self.body
+                .effects
+                .push((at, Effect::Make(float_immediate(1.0))));
             self.push(BodyStatement {
                 a: Some(frame),
-                b: Some(float_of(1.0)),
+                b: Some(float_immediate(1.0)),
                 c: Some(frame),
                 ..BodyStatement::bare(step)
             });
@@ -370,7 +388,7 @@ impl<'t> Fteqcc<'t, '_> {
             let within = self.jump(Op::IfnotI, Some(beyond));
             self.store(first, frame);
             if let Some(wrapped) = wrapped {
-                self.store_made(float_of(1.0), wrapped);
+                self.store_made(float_immediate(1.0), wrapped);
             }
             self.land(within);
             if let Some(fwd) = fwd.filter(|_| step == Op::AddF) {
@@ -591,7 +609,7 @@ impl<'t> Fteqcc<'t, '_> {
             Some(Type::Function(_)) => Op::StoreFnc,
             _ => return Err(gap.into()),
         };
-        if index.array_len(def).is_some() {
+        if index.array_len(def).is_some() && init != Init::Absent {
             return Err(gap.into());
         }
         let at = self.next();
@@ -948,7 +966,20 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        let target = self.place(target)?;
+        let target = if target.kind == Kind::Expr(Expr::Index) {
+            let [_, index] = target.children.as_slice() else {
+                return Err(Internal::Unlowered.into());
+            };
+            if self.node(*index)?.typed.constant.is_none() {
+                if used == ValueUse::Read {
+                    return Err(Gap::Store.into());
+                }
+                return self.array_set(target, value, store);
+            }
+            self.element(target)?
+        } else {
+            self.place(target)?
+        };
         let value = self.value(value)?;
         // `opt_assignments`: a value the statement before made is made in the target instead.
         if let Some(made) = self.made_last(value) {
@@ -1147,6 +1178,7 @@ impl<'t> Fteqcc<'t, '_> {
         match node.kind {
             Kind::Expr(Expr::Binary(Some(_))) => self.binary(node),
             Kind::Expr(Expr::Member) => self.member(node),
+            Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
@@ -1718,6 +1750,211 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// FTEF-31.2: `a[i]` of a constant index, the element of the array or the vector `a` it
+    /// names, a word for each word before it; a vector array's index is scaled by 3 as a
+    /// constant, made where it is. An index that is no constant, and an element of anything
+    /// else, are not covered yet.
+    fn element(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Index);
+        let [base, index] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        // The base is read before the index.
+        let inner = match base.kind {
+            Kind::Expr(Expr::Index) => Some(self.element(base)?),
+            Kind::Expr(Expr::Name) => None,
+            _ => return Err(gap.into()),
+        };
+        let Some(constant) = index.typed.constant else {
+            return match (inner, base.typed.def) {
+                (None, Some(def)) => self.array_get(node, def, index),
+                _ => Err(gap.into()),
+            };
+        };
+        self.value(index)?;
+        let vector = Some(Type::Simple(SimpleType::Vector));
+        // A vector's word, of a vector or of a vector array's element, or an array's element.
+        let (def, offset, length) = match (inner, base.typed.def) {
+            (Some(Name::Def(def, offset)), _) if base.typed.ty == vector => (def, offset, None),
+            (None, Some(def)) => match self.function.index.array_len(def) {
+                Some(length) => (def, 0, Some(length)),
+                None if base.typed.ty == vector => (def, 0, None),
+                None => return Err(gap.into()),
+            },
+            _ => return Err(gap.into()),
+        };
+        let Some(length) = length else {
+            let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+            // A constant vector's word is its immediate's, the vector made where it is.
+            if let (None, Some(vector)) = (inner, base.typed.constant) {
+                let vector = vector.immediate().ok_or(gap)?;
+                let made = self.next();
+                self.body
+                    .effects
+                    .push((made, Effect::Make(Name::Immediate(vector))));
+                return Ok(Name::ImmediateWord(vector, at));
+            }
+            return Ok(Name::Def(def, offset.saturating_add(at)));
+        };
+        if base.typed.constant.is_some() {
+            return Err(gap.into());
+        }
+        let at = element_index(constant, length).ok_or(gap)?;
+        let words = match &node.typed.ty {
+            Some(Type::Simple(SimpleType::Vector)) => {
+                // The index scaled by `OP_MUL_F` of 3, which folds.
+                let size = Constant::float(VECTOR_WORDS_FLOAT);
+                if constant.const_type() != ConstType::Float {
+                    return Err(gap.into());
+                }
+                if let Some(Folded::Constant(scaled)) =
+                    fold(Op::MulF, Some(constant), Some(size), &mut Vec::new())
+                {
+                    let made = Name::Immediate(scaled.immediate().ok_or(gap)?);
+                    let at = self.next();
+                    self.body.effects.push((at, Effect::Make(made)));
+                }
+                VECTOR_WORDS
+            }
+            Some(
+                Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
+                | Type::Field(_)
+                | Type::Function(_),
+            ) => 1,
+            _ => return Err(gap.into()),
+        };
+        Ok(Name::Def(def, at.saturating_mul(words)))
+    }
+
+    /// The array `def` an element of `node`'s type is read from or stored to by its
+    /// `ArrayGet*` or `ArraySet*` function at `node`: whether it holds vectors, whose index is
+    /// divided by 3; `None` where the target reads or stores arrays by opcodes, or the element
+    /// is not covered yet.
+    fn accessed(&self, node: &Node, def: DefId, by: &[Op]) -> Option<ArrayOf> {
+        let target = self.context_target(node);
+        if by.iter().any(|&op| target.valid(op)) {
+            return None;
+        }
+        self.function.index.array_len(def)?;
+        match node.typed.ty.as_ref()? {
+            Type::Simple(SimpleType::Vector) => Some(ArrayOf::Vectors),
+            Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
+            | Type::Field(_)
+            | Type::Function(_) => Some(ArrayOf::Words),
+            _ => None,
+        }
+    }
+
+    /// FTEF-19.78: `a[i]` of an index that is no constant, on a target with no opcode to read
+    /// an array by: the index, a vector array's scaled to words by 3 and divided back, stored to the getter's parameter
+    /// unless it folds, or its own operand with `OP_CALL1H`, then the call of `ArrayGet*`;
+    /// the value is the call's.
+    fn array_get(&mut self, node: &Node, def: DefId, index: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Index);
+        let of = self
+            .accessed(node, def, &[Op::LoadaF, Op::GloadF, Op::FetchGblF])
+            .ok_or(gap)?;
+        if index.typed.ty != Some(Type::Simple(SimpleType::Float)) {
+            return Err(gap.into());
+        }
+        let mut at = self.value(index)?;
+        if of == ArrayOf::Vectors {
+            at = self.made(Op::MulF, at, float_immediate(VECTOR_WORDS_FLOAT));
+            at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        let getter = Some(Name::ArrayGet(def));
+        if self.context_target(node).valid(Op::Call1h) {
+            if at == Name::Return {
+                self.live = None;
+            }
+            self.clobber();
+            self.push(BodyStatement {
+                a: getter,
+                b: Some(at),
+                ..BodyStatement::bare(Op::Call1h)
+            });
+        } else {
+            let parameter = Some(Name::Parameter(0));
+            if let Some(made) = self.made_last(at) {
+                made.c = parameter;
+            } else {
+                self.store(at, Name::Parameter(0));
+            }
+            self.clobber();
+            self.push(BodyStatement {
+                a: getter,
+                ..BodyStatement::bare(Op::Call1)
+            });
+        }
+        self.live = Some(of.words());
+        Ok(Name::Return)
+    }
+
+    /// FTEF-19.78: `a[i] = v` of an index that is no constant, on a target with no opcode to
+    /// store an array by: the index, a vector array's scaled to words by 3, then the value, the
+    /// index, a vector array's divided back by 3, stored to the setter's first parameter unless it folds, the value to its second by its
+    /// size `store`, then the call of `ArraySet*`. A target with `OP_CALL1H` is not covered
+    /// yet.
+    fn array_set(&mut self, target: &Node, value: &Node, store: Op) -> Lowered<Name> {
+        let gap = Gap::Store;
+        let [base, index] = target.children.as_slice() else {
+            return Err(Internal::Unlowered.into());
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let def = base
+            .typed
+            .def
+            .filter(|_| base.kind == Kind::Expr(Expr::Name))
+            .ok_or(gap)?;
+        let by = [Op::Globaladdress, Op::GstorepF, Op::Call1h];
+        let of = self.accessed(target, def, &by).ok_or(gap)?;
+        if index.typed.ty != Some(Type::Simple(SimpleType::Float)) {
+            return Err(gap.into());
+        }
+        let mut at = self.value(index)?;
+        // A vector array's index counts words, then its setter's counts vectors.
+        if of == ArrayOf::Vectors {
+            at = self.made(Op::MulF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        let mark = self.copies.len();
+        let stored = self.value(value)?;
+        let returned = at == Name::Return;
+        let mut at = self.renamed(at, mark);
+        if of == ArrayOf::Vectors {
+            at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        if let Some(made) = self.made_last(at) {
+            made.c = Some(Name::Parameter(0));
+        } else {
+            self.store(at, Name::Parameter(0));
+            // An index that was a call's value is read, even from its copy, and the value
+            // stored after it is no longer copied before the call.
+            if returned {
+                self.live = None;
+            }
+        }
+        let by_size = if store == Op::StoreV {
+            Op::StoreV
+        } else {
+            Op::StoreF
+        };
+        // FTE-18.13: the stored value is the assignment's, still live, which the call copies.
+        let live = self.live;
+        self.push(BodyStatement {
+            a: Some(stored),
+            b: Some(Name::Parameter(1)),
+            ..BodyStatement::bare(by_size)
+        });
+        self.live = live;
+        self.clobber();
+        self.push(BodyStatement {
+            a: Some(Name::ArraySet(def)),
+            ..BodyStatement::bare(Op::Call2)
+        });
+        Ok(stored)
+    }
+
     /// A literal's immediate, or its string's bytes, which the writer places.
     fn literal(&mut self, node: &Node) -> Lowered<Name> {
         if let Some(bytes) = &node.typed.string {
@@ -1880,4 +2117,29 @@ fn defaults(
         defaults.push((default, slot, slot_store(function.params.get(at)?)?));
     }
     Some(defaults)
+}
+
+/// `QCC_Eval_Int` of the constant index `constant`, the float truncated, when it is below
+/// `limit`.
+fn element_index(constant: Constant, limit: u32) -> Option<u32> {
+    let [word, ..] = constant.words();
+    match constant.const_type() {
+        ConstType::Integer => Some(word).filter(|&at| at < limit),
+        ConstType::Float => {
+            let truncated = f32::from_bits(word).trunc().to_bits();
+            let limit = u16::try_from(limit).unwrap_or(u16::MAX);
+            (0..limit)
+                .find(|&k| f32::from(k).to_bits() == truncated)
+                .map(u32::from)
+        }
+        _ => None,
+    }
+}
+
+/// The float immediate `value`.
+const fn float_immediate(value: f32) -> Name {
+    Name::Immediate(Immediate {
+        kind: ImmediateKind::Float,
+        words: [value.to_bits(), 0, 0],
+    })
 }
