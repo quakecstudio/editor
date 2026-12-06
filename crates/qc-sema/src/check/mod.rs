@@ -51,6 +51,7 @@ use crate::file_lists::Naming;
 use crate::lower::LiteralValue;
 use crate::resolve::{AccessorFacts, FieldExpansion, Layout};
 use crate::symbol::{DefId, Definition};
+use crate::tree;
 use crate::ty::{FunctionType, Passing, Type};
 use constant::{Constant, unquoted};
 
@@ -1004,7 +1005,6 @@ impl CvarValue {
 /// body's text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypedBody {
-    types: HashMap<(usize, usize), Type>,
     opcodes: HashMap<(usize, usize), qc_progs::Op>,
     generated: Vec<ir::BodyStatement>,
     strings: Vec<Vec<u8>>,
@@ -1014,6 +1014,7 @@ pub struct TypedBody {
     start: usize,
     followed: bool,
     effects: Vec<(u32, ir::Effect)>,
+    tree: tree::Tree,
 }
 
 impl TypedBody {
@@ -1028,10 +1029,17 @@ impl TypedBody {
         }
     }
 
-    /// The type of the expression at `span`, if the check typed one there.
+    /// The typed tree of the body: each statement and expression the check read (ADR-0032).
+    #[must_use]
+    pub const fn tree(&self) -> &tree::Tree {
+        &self.tree
+    }
+
+    /// The type of the expression at `span`, if the check typed one there: its node's in the
+    /// tree.
     #[must_use]
     pub fn type_at(&self, span: Span) -> Option<&Type> {
-        self.types.get(&(span.start, span.end))
+        self.tree.type_at(span)
     }
 
     /// The opcode `QCC_PR_ChooseOpcode` chose for the binary operator whose token is at
@@ -1208,10 +1216,18 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     // QC-13.6: `[frame, think]` is the body's first statement, `STATE`; FTEF-18.3,
     // FTEF-18.43: its frame and think any expressions, or a frame cycle.
     // A fatal error in it is reported, and the body checked on (FTEF-23.6).
-    if let Some(state) = body.state()
-        && checker.state_header(&state).is_err()
-    {
-        checker.followed = false;
+    if let Some(state) = body.state() {
+        let open = checker.tree.open();
+        let header = checker.state_header(&state);
+        checker.tree.close(
+            open,
+            tree::Kind::Stmt(tree::Stmt::State),
+            state.syntax().span(),
+            tree::Typed::default(),
+        );
+        if header.is_err() {
+            checker.followed = false;
+        }
     }
     if let Some(block) = body.block()
         && checker.start_function(block.syntax().span())

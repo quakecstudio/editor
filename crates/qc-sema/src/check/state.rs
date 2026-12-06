@@ -20,8 +20,8 @@ use super::expr::{Checked, Checker, Fatal};
 use super::flow::Step;
 use super::truth::Jump;
 use super::{Value, ir};
-use crate::DefId;
 use crate::ty::{SimpleType, Type};
+use crate::{DefId, tree};
 
 /// Which way a cycle's two constant frames run: `dir`, 1 when the last is at least the first,
 /// else -1; 0, both ways checked, when either frame is no constant.
@@ -95,10 +95,20 @@ impl Checker<'_> {
         // Resolution reports a literal and a name of a function (FTEF-19.14, FTEF-19.42).
         let (reported, at, think) = match state.next() {
             Some(token) => {
-                let think = match self.env.reference(token.span().start) {
+                let def = self.env.reference(token.span().start);
+                let think = match def {
                     Some(def) => self.def_value(def, &token, false),
                     None => Value::unknown(),
                 };
+                // The name is a token, not an expression, but a node of the tree as one.
+                let typed = tree::Typed {
+                    ty: Some(think.ty.clone()),
+                    constant: think.known(),
+                    def,
+                    opcode: None,
+                };
+                let kind = tree::Kind::Expr(tree::Expr::Name);
+                self.tree.leaf(kind, token.span(), typed);
                 let function = self.etype_of(&think.ty) == Some(Etype::Function);
                 (function, token.span(), think)
             }

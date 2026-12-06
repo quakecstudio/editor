@@ -23,7 +23,7 @@ use crate::ty::{FunctionType, SimpleType, Type, VarargFloats};
 
 /// The type FTEQCC gives a literal (FTEF-3.1, FTEF-3.3, QC-4, QC-5, QC-6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ConstType {
+pub enum ConstType {
     /// `float`: a number with no suffix, an `f` suffix or a fraction, and a frame macro.
     Float,
     /// `__int32`: an `i` suffix.

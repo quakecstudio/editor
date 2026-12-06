@@ -16,10 +16,11 @@ use qc_syntax::ast::{self, AstNode as _, BinaryOp, LiteralKind};
 
 use crate::check::assign::lexed_string;
 use crate::check::call::call_opcode;
+use crate::check::constant::Constant;
 use crate::check::expr::Fatal;
 use crate::check::{Env, TypedBody};
 use crate::ty::{SimpleType, Type};
-use crate::{DefId, ir};
+use crate::{DefId, ir, tree};
 
 /// A basic type as `pr_opcodes` names its operands' (`etype_t`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +124,6 @@ type Typed = Result<Option<Type>, Fatal>;
 /// The checker of one body under id's rules.
 struct Vanilla<'e> {
     env: &'e mut dyn Env,
-    types: HashMap<(usize, usize), Type>,
     /// The statements the body generates as `qcc` emits them (`TypedBody::generated`).
     generated: Vec<ir::BodyStatement>,
     /// What each expression's value names, by its span.
@@ -144,6 +144,8 @@ struct Vanilla<'e> {
 
     /// The return value's type, `def_ret.type`, which each call sets (QC-18.9).
     returned: Option<Type>,
+    /// The typed tree of the body (ADR-0032).
+    tree: tree::Builder,
 }
 
 /// QC-16, QC-18: checks `body` as id's `qcc` does, reporting through `env`, and returns its
@@ -151,7 +153,6 @@ struct Vanilla<'e> {
 pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBody {
     let mut checker = Vanilla {
         env,
-        types: HashMap::new(),
         generated: Vec::new(),
         names: HashMap::new(),
         origins: Vec::new(),
@@ -161,15 +162,41 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         followed: true,
         opcodes: HashMap::new(),
         returned: None,
+        tree: tree::Builder::default(),
     };
     // QC-13.6: `STATE` of the frame number and the think function, the body's first.
     if let Some(state) = body.state() {
-        let frame = state.frame().and_then(|frame| checker.literal_name(&frame));
-        let think = state
-            .next()
-            .and_then(|next| checker.env.reference(next.span().start))
-            .map(|def| ir::Name::Def(def, 0));
+        let open = checker.tree.open();
+        let frame = state.frame().and_then(|frame| {
+            let (name, constant) = checker.literal_name(&frame)?;
+            let typed = tree::Typed {
+                ty: Some(Type::Simple(SimpleType::Float)),
+                constant,
+                ..tree::Typed::default()
+            };
+            let kind = tree::Kind::Expr(tree::Expr::Literal);
+            checker.tree.leaf(kind, frame.syntax().span(), typed);
+            Some(name)
+        });
+        let think = state.next().and_then(|next| {
+            let def = checker.env.reference(next.span().start)?;
+            let typed = tree::Typed {
+                ty: checker.env.definition(def).map(|think| think.ty.clone()),
+                def: Some(def),
+                ..tree::Typed::default()
+            };
+            checker
+                .tree
+                .leaf(tree::Kind::Expr(tree::Expr::Name), next.span(), typed);
+            Some(ir::Name::Def(def, 0))
+        });
         checker.push(Op::State, [frame, think, None]);
+        checker.tree.close(
+            open,
+            tree::Kind::Stmt(tree::Stmt::State),
+            state.syntax().span(),
+            tree::Typed::default(),
+        );
     }
     if let Some(block) = body.block() {
         checker.block(&block);
@@ -177,7 +204,6 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     // QC-13.7: the body ends with `DONE`.
     checker.push(Op::Done, [None, None, None]);
     TypedBody {
-        types: checker.types,
         opcodes: checker.opcodes,
         generated: checker.generated,
         strings: checker.strings,
@@ -187,6 +213,7 @@ pub(super) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
         start: body.syntax().span().start,
         followed: checker.followed,
         effects: checker.effects,
+        tree: checker.tree.finish(),
     }
 }
 
@@ -210,6 +237,19 @@ impl Vanilla<'_> {
     /// `else`; a `while`'s test, `IFNOT` past the loop and `GOTO` back; a `do`'s `IF` back; a
     /// `return`'s `RETURN` (QC-14.3 to QC-14.6).
     fn statement(&mut self, stmt: &ast::Stmt) -> Result<(), Fatal> {
+        let open = self.tree.open();
+        let ended = self.statement_parts(stmt);
+        self.tree.close(
+            open,
+            tree::Kind::Stmt(tree::Stmt::of(stmt)),
+            stmt.syntax().span(),
+            tree::Typed::default(),
+        );
+        ended
+    }
+
+    /// [`Self::statement`]'s statement, read by its kind.
+    fn statement_parts(&mut self, stmt: &ast::Stmt) -> Result<(), Fatal> {
         let at = self.next();
         self.origins.push((at, stmt.syntax().span().start));
         match stmt {
@@ -369,26 +409,32 @@ impl Vanilla<'_> {
     }
 
     /// QC-4, QC-5, QC-6: a literal's immediate as the lexer reads its text, made where it is
-    /// read (`PR_ParseImmediate`).
-    fn literal_name(&mut self, literal: &ast::Literal) -> Option<ir::Name> {
+    /// read (`PR_ParseImmediate`), and the constant a float or a vector is.
+    fn literal_name(&mut self, literal: &ast::Literal) -> Option<(ir::Name, Option<Constant>)> {
         let token = literal.token()?;
         let lexed = qc_lexer::lex_with(token.text(), qc_syntax::Dialect::Vanilla);
-        let name = match lexed.tokens.as_slice() {
+        let (name, constant) = match lexed.tokens.as_slice() {
             [lexed] => match &lexed.kind {
-                qc_lexer::TokenKind::Float(value) => ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Float,
-                    words: [value.to_bits(), 0, 0],
-                }),
-                qc_lexer::TokenKind::Vector(value) => ir::Name::Immediate(ir::Immediate {
-                    kind: ir::ImmediateKind::Vector,
-                    words: value.map(f32::to_bits),
-                }),
+                qc_lexer::TokenKind::Float(value) => (
+                    ir::Name::Immediate(ir::Immediate {
+                        kind: ir::ImmediateKind::Float,
+                        words: [value.to_bits(), 0, 0],
+                    }),
+                    Some(Constant::float(*value)),
+                ),
+                qc_lexer::TokenKind::Vector(value) => (
+                    ir::Name::Immediate(ir::Immediate {
+                        kind: ir::ImmediateKind::Vector,
+                        words: value.map(f32::to_bits),
+                    }),
+                    Some(Constant::vector(*value)),
+                ),
                 qc_lexer::TokenKind::String(_) => {
                     // QC-5: the vanilla dialect reads no compiler flag.
                     let bytes = lexed_string(token.text(), qc_lexer::LexFlags::default())?;
                     let index = u32::try_from(self.strings.len()).ok()?;
                     self.strings.push(bytes);
-                    ir::Name::String(ir::StringIndex::new(index))
+                    (ir::Name::String(ir::StringIndex::new(index)), None)
                 }
                 _ => return None,
             },
@@ -396,7 +442,7 @@ impl Vanilla<'_> {
         };
         let at = self.next();
         self.effects.push((at, ir::Effect::Make(name)));
-        Some(name)
+        Some((name, constant))
     }
 
     fn expr_of(&mut self, expr: Option<ast::Expr>) -> Typed {
@@ -408,13 +454,48 @@ impl Vanilla<'_> {
 
     /// The type of `expr`, recorded, and what its value names.
     fn expr(&mut self, expr: &ast::Expr) -> Typed {
+        let open = self.tree.open();
+        let (typed, constant) = match self.typed_expr(expr) {
+            Ok((ty, constant)) => (Ok(ty), constant),
+            Err(fatal) => (Err(fatal), None),
+        };
+        let span = expr.syntax().span();
+        let def = match expr {
+            ast::Expr::Name(name) => name
+                .name()
+                .and_then(|token| self.env.reference(token.span().start)),
+            _ => None,
+        };
+        let assign = match expr {
+            ast::Expr::Binary(binary) if binary.op() == Some(BinaryOp::Assign) => {
+                tree::Assignment::Assigns
+            }
+            _ => tree::Assignment::Not,
+        };
+        let node = tree::Typed {
+            ty: typed.as_ref().ok().cloned().flatten(),
+            constant,
+            def,
+            opcode: tree::opcode_of(expr, &self.opcodes),
+        };
+        self.tree.close(
+            open,
+            tree::Kind::Expr(tree::Expr::of(expr, assign, tree::Intrinsic::Not)),
+            span,
+            node,
+        );
+        typed
+    }
+
+    /// [`Self::expr`]'s type and the constant a literal is, and what its value names.
+    fn typed_expr(&mut self, expr: &ast::Expr) -> Result<(Option<Type>, Option<Constant>), Fatal> {
         let ty = self.term(expr)?;
-        if let Some(ty) = &ty {
-            let span = expr.syntax().span();
-            self.types.insert((span.start, span.end), ty.clone());
-        }
+        let mut constant = None;
         let named = match expr {
-            ast::Expr::Literal(literal) => self.literal_name(literal),
+            ast::Expr::Literal(literal) => self.literal_name(literal).map(|(name, value)| {
+                constant = value;
+                name
+            }),
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|token| self.env.reference(token.span().start))
@@ -423,7 +504,7 @@ impl Vanilla<'_> {
             _ => self.name(expr),
         };
         self.set_name(expr, named);
-        Ok(ty)
+        Ok((ty, constant))
     }
 
     fn term(&mut self, expr: &ast::Expr) -> Typed {

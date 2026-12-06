@@ -55,6 +55,7 @@ mod settings;
 mod shapes;
 mod statements;
 mod terms;
+mod tree;
 mod type_declarations;
 mod types;
 mod vanilla_checks;
