@@ -432,7 +432,7 @@ impl BodyStatement {
 
     /// Moves each value this statement names that a statement from `from` on made `by`
     /// statements on, as when statements are moved after others.
-    pub(crate) fn shift_made(&mut self, from: u32, by: u32) {
+    pub fn shift_made(&mut self, from: u32, by: u32) {
         for name in [&mut self.a, &mut self.b, &mut self.c]
             .into_iter()
             .flatten()

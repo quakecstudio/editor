@@ -142,7 +142,8 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTE-18.13: a call's value still live is copied out of `RETURN` before a later call.
 // spec FTEF-21.28: a null is returned as the float 0.
 // spec FTEF-27.26: `random()` with no target opcode is a call of the function.
-// spec FTEF-34.3: `while` and `do` loop by their jumps; `break` and `continue` are `GOTO`s.
+// spec FTEF-34.3: `while`, `do` and `for` loop by their jumps; `break` and `continue` are
+// `GOTO`s; `for`'s step is read before its body and its statements moved after it.
 // spec FTE-6.4: a compound store to a field reads its right side, then the field.
 // spec FTEF-30.4: `-e` is `0 - e` of its type, the zero made where it is.
 // spec FTE-18.10: a bare `return` from a function of a value returns its `ret*` local.
@@ -168,7 +169,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           while (a < 3) { if (g) break; if (!e) continue; a = a + 1; } \
           do a = a - 1; while (!r(a)); return a + 1; };\n\
           void() bare = { return; };\nvoid() calls = { f(g, '1 2 3'); f(1, '0 0 0'); };\n\
-          void() other = { for (g = 0; g < 3; g++) e.fl = g; };\n\
+          void() other = { switch (g) { case 1: g = 2; } };\n\
           void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
           f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
           .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
@@ -179,7 +180,9 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           void(string s, optional float a, ...) va = #3; float FALSE = 0;\n\
           void() logic = { local float b = FALSE; local vector z = '0 0 0'; \
           if (g && e.th) b = 1; if (e || g) b = 2; va(\"a\"); va(\"a\", 1, e, z); \
-          va(\"b\", (e.fl)); };\n"
+          va(\"b\", (e.fl)); for (g = 0; g < 3; g++) e.fl = g; \
+          for (float i = r(1), j = 0; !r(i); i += r(2), j++) { if (i) continue; if (j) break; } \
+          for (;;) { if (g) break; } };\n"
             .to_vec(),
     );
     let input = ModuleInput {

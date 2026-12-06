@@ -847,6 +847,8 @@ impl Checker<'_> {
         // FTEF-19.78: the local arrays' functions the loop makes are forgotten at its end.
         let begin = self.next_made();
         self.effects.push((begin, ir::Effect::ForBegin));
+        let span = s.syntax().span();
+        let clause = self.tree.open();
         if let Some(init) = s.init() {
             self.layout.push(Step::Other, None, line, None);
             // The clause's expressions and the locals it declares, in order.
@@ -858,7 +860,10 @@ impl Checker<'_> {
                 }
             }
         }
+        let init_span = s.init().map_or(span, |init| init.span());
+        self.close_clause(clause, tree::Clause::Init, init_span);
         let top = self.here();
+        let clause = self.tree.open();
         let patch1 = match s.condition() {
             Some(condition) => {
                 let mut last = None;
@@ -874,11 +879,15 @@ impl Checker<'_> {
                     None => (Op::IfnotI, None),
                 };
                 self.branch_condition = condition;
+                self.opcodes.insert((span.start, span.end), op);
                 Some(self.jump(Step::Branch, op, None, line))
             }
             None => None,
         };
+        let condition_span = s.condition().map_or(span, |c| c.span());
+        self.close_clause(clause, tree::Clause::Condition, condition_span);
         let step = s.step();
+        let clause = self.tree.open();
         // The step is read before the body and its statements emitted after it.
         let before_step = self.generated.len();
         if let Some(step) = &step {
@@ -886,6 +895,8 @@ impl Checker<'_> {
                 self.value(Some(expr))?;
             }
         }
+        let step_span = step.as_ref().map_or(span, |step| step.span());
+        self.close_clause(clause, tree::Clause::Step, step_span);
         let mut step_statements = self
             .generated
             .split_off(before_step.min(self.generated.len()));
@@ -922,6 +933,12 @@ impl Checker<'_> {
         let after = self.next_made();
         self.effects.push((after, ir::Effect::ForEnd));
         Ok(())
+    }
+
+    /// Closes the node `open` started as the `for` clause `clause` at `span`.
+    fn close_clause(&mut self, open: tree::Open, clause: tree::Clause, span: Span) {
+        let kind = tree::Kind::Clause(clause);
+        self.tree.close(open, kind, span, tree::Typed::default());
     }
 
     /// FTEF-34.5: `switch (e)`: the opcode `OP_SWITCH_*` for its type when the target has it,

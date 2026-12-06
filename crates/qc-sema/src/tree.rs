@@ -261,6 +261,20 @@ pub enum Kind {
     Expr(Expr),
     /// A local a [`Stmt::Local`] declares, the definition its node's `def` is.
     Local(Init),
+    /// A clause of a [`Stmt::For`], holding its expressions and locals in order; a `for`
+    /// has one of each, the body after them.
+    Clause(Clause),
+}
+
+/// Which clause of `for (init; condition; step)` a [`Kind::Clause`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clause {
+    /// What runs once before the loop.
+    Init,
+    /// What is tested before each pass; the last expression is the test.
+    Condition,
+    /// What runs after each pass.
+    Step,
 }
 
 /// What the checker decided of an expression.
@@ -440,7 +454,6 @@ impl Builder {
         self.close(open, kind, span, typed);
     }
 
-    /// The tree built.
     /// The tree, read in `context`.
     pub(crate) fn finish(self, context: Context) -> Tree {
         Tree {
