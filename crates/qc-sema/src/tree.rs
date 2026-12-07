@@ -333,7 +333,8 @@ pub enum Animated {
 
 impl Animated {
     /// The field the cycle reads and the state sets.
-    pub(crate) const fn field(self) -> &'static str {
+    #[must_use]
+    pub const fn field(self) -> &'static str {
         match self {
             Self::Frame => "frame",
             Self::WeaponFrame => "weaponframe",

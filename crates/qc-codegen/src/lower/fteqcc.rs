@@ -530,18 +530,78 @@ impl<'t> Fteqcc<'t, '_> {
         {
             return self.cycle(cycle, animated);
         }
-        let (Some(Op::State), [frame, think]) = (node.typed.opcode, node.children.as_slice())
-        else {
+        let [frame, think] = node.children.as_slice() else {
             return Err(Gap::Stmt(Stmt::State).into());
         };
         let (frame, think) = (self.node(*frame)?, self.node(*think)?);
         let frame = self.value(frame)?;
         let think = self.value(think)?;
-        self.push(BodyStatement {
-            a: Some(frame),
-            b: Some(think),
-            ..BodyStatement::bare(Op::State)
-        });
+        self.state_of(node, Animated::Frame, (frame, think))
+    }
+
+    /// FTEF-14.88: `OP_STATE` of `frame` and `think`, as `QCC_PR_StatementFlags` writes it:
+    /// the opcode itself at the engine's rate, else, and always for `weaponframe`,
+    /// `self.frame = frame; self.think = think; self.nextthink = time + 1/rate;` through the
+    /// fields' addresses, each definition the one of its name and of the type FTEQCC asks for.
+    fn state_of(
+        &mut self,
+        node: &Node,
+        animated: Animated,
+        (frame, think): (Name, Name),
+    ) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::State);
+        let rate = self.tree.context().frame_rate_at(node.span.start);
+        let format = self.context_target(node).format();
+        let interval = match animated {
+            Animated::WeaponFrame => rate.weapon_interval(format),
+            Animated::Frame => match rate.state_interval(format) {
+                Some(interval) => interval,
+                None => {
+                    self.push(BodyStatement {
+                        a: Some(frame),
+                        b: Some(think),
+                        ..BodyStatement::bare(Op::State)
+                    });
+                    return Ok(());
+                }
+            },
+        };
+        let index = self.function.index;
+        let typed = |name: &str, wanted: &dyn Fn(&Type) -> bool| {
+            index
+                .global_named(name)
+                .filter(|&def| {
+                    index
+                        .def(def)
+                        .is_some_and(|d| wanted(index.alias(&d.ty).unwrap_or(&d.ty)))
+                })
+                .map(|def| Name::Def(def, 0))
+                .ok_or(gap)
+        };
+        let float = Type::Simple(SimpleType::Float);
+        let float_field = Type::Field(std::rc::Rc::new(float.clone()));
+        let entity = typed("self", &|ty| *ty == Type::Simple(SimpleType::Entity))?;
+        let time = typed("time", &|ty| *ty == float)?;
+        let frame_field = typed(animated.field(), &|ty| *ty == float_field)?;
+        let think_field = typed("think", &|ty| {
+            matches!(ty, Type::Field(held) if held.is_function())
+        })?;
+        let nextthink = typed("nextthink", &|ty| *ty == float_field)?;
+        let target = self.context_target(node);
+        let fields = [
+            (frame_field, Etype::Float),
+            (think_field, Etype::Function),
+        ];
+        for ((field, etype), value) in fields.into_iter().zip([frame, think]) {
+            let through = etype.storep(&target);
+            self.store_field(&target, (Some(etype), through), (entity, field), value);
+        }
+        let step = float_immediate(interval);
+        let at = self.next();
+        self.body.effects.push((at, Effect::Make(step)));
+        let next = self.made(Op::AddF, time, step);
+        let through = Etype::Float.storep(&target);
+        self.store_field(&target, (Some(Etype::Float), through), (entity, nextthink), next);
         Ok(())
     }
 
@@ -570,11 +630,6 @@ impl<'t> Fteqcc<'t, '_> {
                 ..BodyStatement::bare(op)
             });
             return Ok(());
-        }
-        let rate = self.tree.context().frame_rate_at(node.span.start);
-        let format = self.context_target(node).format();
-        if animated != Animated::Frame || rate.state_interval(format).is_some() {
-            return Err(gap.into());
         }
         let mut defs = Vec::with_capacity(names.len());
         for &name in names {
@@ -646,12 +701,7 @@ impl<'t> Fteqcc<'t, '_> {
         for jump in entered {
             self.land(jump);
         }
-        self.push(BodyStatement {
-            a: Some(frame),
-            b: Some(own),
-            ..BodyStatement::bare(Op::State)
-        });
-        Ok(())
+        self.state_of(node, animated, (frame, own))
     }
 
     /// `OP_STORE_F` of `value` to `to`.
@@ -2430,9 +2480,20 @@ impl<'t> Fteqcc<'t, '_> {
         value: Name,
         through: Op,
     ) {
-        let storef =
-            field_storef(target.typed.etype).filter(|&op| self.context_target(target).valid(op));
-        if let Some(op) = storef {
+        let storef = (target.typed.etype, through);
+        self.store_field(&self.context_target(target), storef, (entity, field), value);
+    }
+
+    /// `value` stored to the field `field` of `entity` on `target`: by the field's
+    /// `OP_STOREF_*` of `etype` where it has one, else `ADDRESS` of the field and `through` it.
+    fn store_field(
+        &mut self,
+        target: &OpcodeTarget,
+        (etype, through): (Option<Etype>, Op),
+        (entity, field): (Name, Name),
+        value: Name,
+    ) {
+        if let Some(op) = field_storef(etype).filter(|&op| target.valid(op)) {
             self.push(BodyStatement {
                 op,
                 a: Some(entity),

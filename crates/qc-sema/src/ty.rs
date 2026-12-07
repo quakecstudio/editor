@@ -309,7 +309,7 @@ impl Type {
 
     /// Whether this is a function type (QC-11.8: a global of function type is a function).
     #[must_use]
-    pub(crate) fn is_function(&self) -> bool {
+    pub fn is_function(&self) -> bool {
         matches!(self, Self::Function(_))
     }
 
