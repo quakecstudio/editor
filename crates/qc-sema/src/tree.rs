@@ -186,6 +186,9 @@ pub enum Expr {
     Sizeof,
     /// The intrinsic `_length(e)` (FTEF-30.11).
     Length,
+    /// The intrinsic `autocvar(NAME, default)`, whose value is the `autocvar_NAME` global its
+    /// node's definition is (FTEF-32.12).
+    Autocvar,
     /// `e[i]` (FTE-13).
     Index,
     /// `f(args)`.
@@ -226,6 +229,7 @@ impl Expr {
             ast::Expr::Vector(_) => Self::Vector,
             ast::Expr::Sizeof(_) => Self::Sizeof,
             ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
+            ast::Expr::Call(_) if length == Intrinsic::Autocvar => Self::Autocvar,
             ast::Expr::Index(_) => Self::Index,
             ast::Expr::Call(_) => Self::Call,
         }
@@ -241,11 +245,13 @@ pub enum Assignment {
     Not,
 }
 
-/// Whether a call is the intrinsic `_length` (FTEF-30.11).
+/// Whether a call is the intrinsic `_length` (FTEF-30.11) or `autocvar` (FTEF-32.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
     /// `_length(e)`, its callee the name `_length` with no definition.
     Length,
+    /// `autocvar(NAME, default)`, whose value is a global.
+    Autocvar,
     /// Any other call.
     Not,
 }

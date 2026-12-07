@@ -289,6 +289,31 @@ fn local_aggregates_lower() {
     assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
 }
 
+// spec FTEF-27.26: `randomv` on a target with no `OP_RANDV0` calls the function three times,
+// each value written to a word of the return global, scaled by that word of the scale, `low`
+// then added.
+// spec FTEF-32.12: `autocvar(NAME, default)` is the `autocvar_NAME` global, given the default.
+// spec FTEF-17.22: an intrinsic's global is made where its name is read, before its
+// arguments.
+#[test]
+fn intrinsics_lower() {
+    for pragma in ["", "#pragma target fte", "#pragma target hexen2"] {
+        let source = format!(
+            "{pragma}\nvector v, w; float g; string s; float(float x) r = #9; \
+             vector() vf = #10;\n\
+             void() t = {{ v = randomv(); v = randomv(v); v = randomv(v, '1 1 1'); \
+             v = randomv(r(1) * v); v = randomv('0 0 0', '1 2 3'); v = randomv(vf()); \
+             v = randomv(v, w) + randomv(); }};\n\
+             void() u = {{ g = autocvar(foo, 3); g = autocvar(bar, 2, \"x\") + 1; \
+             s = autocvar(s1, \"hello\"); v = autocvar(v1, [1, 2, 3]); \
+             if (autocvar(k, 0)) g = 1; }};\n"
+        );
+        let report = fteqcc_report(source.as_bytes());
+        assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();
@@ -327,7 +352,7 @@ fn calls_lower_on_every_target() {
     for (pragma, lowered) in [
         ("#pragma target hexen2", 2),
         ("#pragma target fte", 2),
-        ("#pragma target standard", 1),
+        ("#pragma target standard", 2),
     ] {
         let report = fteqcc_report(calls_under(pragma).as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");

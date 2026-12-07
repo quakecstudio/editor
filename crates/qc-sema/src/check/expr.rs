@@ -229,8 +229,14 @@ impl<'e> Checker<'e> {
             }
             _ => tree::Assignment::Not,
         };
+        // `autocvar`'s value is the global it names, which no other call's is.
+        let autocvar = match (expr, value.map(|value| &value.sym)) {
+            (ast::Expr::Call(_), Some(&Sym::Def(def, _, 0))) => Some(def),
+            _ => None,
+        };
         let length = match expr {
             ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
+            ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
@@ -245,6 +251,7 @@ impl<'e> Checker<'e> {
                     .and_then(|token| self.env.reference(token.span().start)),
                 _ => None,
             },
+            ast::Expr::Call(_) => autocvar,
             _ => None,
         };
         let typed = tree::Typed {

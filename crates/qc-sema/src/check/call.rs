@@ -1076,14 +1076,14 @@ impl Checker<'_> {
         // `if (QCC_OPCodeValid(&pr_opcodes[OP_RANDV0]))`: the target's own opcode, its value a
         // temporary taken before the arguments' are freed.
         let target = self.env.target_at(span.start);
+        let (op, a, b) = match values.as_slice() {
+            [] => (Op::Randv0, None, None),
+            [scale] => (Op::Randv1, scale.name(), None),
+            [low, high, ..] => (Op::Randv2, low.name(), high.name()),
+        };
+        // The opcode of its arguments, which the call's node records, the target's or not.
+        self.opcodes.insert((span.start, span.end), op);
         if target.valid(Op::Randv0) {
-            let (op, a, b) = match values.as_slice() {
-                [] => (Op::Randv0, None, None),
-                [scale] => (Op::Randv1, scale.name(), None),
-                [low, high, ..] => (Op::Randv2, low.name(), high.name()),
-            };
-            // The target's opcode, which the call's node records.
-            self.opcodes.insert((span.start, span.end), op);
             if matches!(
                 target.format(),
                 qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2

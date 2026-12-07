@@ -20,7 +20,7 @@ use qc_sema::tree::{
     Step as PostfixStep, Stmt, Tree, UnaryOp,
 };
 use qc_sema::ty::{Passing, VarargFloats};
-use qc_sema::{DefId, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
+use qc_sema::{DefId, DefKind, Folded, FunctionType, ModuleIndex, SimpleType, Type, fold};
 use qc_syntax::c_scalar::CScalar;
 
 use super::Body;
@@ -1579,6 +1579,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
             Kind::Expr(Expr::Vector) => self.vector(node),
+            Kind::Expr(Expr::Autocvar) => self.autocvar(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
@@ -1889,6 +1890,41 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(Name::Made(first))
     }
 
+    /// FTEF-17.22: an intrinsic's global, a function the compiler defined for a name the program
+    /// did not, is made where the call's `callee` names it, before its arguments.
+    fn intrinsic(&mut self, callee: &Node) {
+        let defined = callee.typed.def.filter(|&def| {
+            self.function.index.def(def).is_some_and(|def| {
+                def.generated && def.kind == DefKind::Global && matches!(def.ty, Type::Function(_))
+            })
+        });
+        if let Some(def) = defined {
+            let at = self.next();
+            self.body
+                .effects
+                .push((at, Effect::Make(Name::Def(def, 0))));
+        }
+    }
+
+    /// FTEF-32.12: `autocvar(NAME, default)`: the function named, then its default read; the
+    /// value is the `autocvar_NAME` global, given the default when nothing initialised it.
+    fn autocvar(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Autocvar);
+        let [callee, default] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        let (callee, default) = (self.node(*callee)?, self.node(*default)?);
+        let Some(global) = node.typed.def else {
+            return Err(gap.into());
+        };
+        self.intrinsic(callee);
+        self.value(default)?;
+        let global = Name::Def(global, 0);
+        let at = self.next();
+        self.body.effects.push((at, Effect::Autocvar(global)));
+        Ok(global)
+    }
+
     /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary. A constant, which
     /// folds, is not covered yet.
     fn not(&mut self, node: &Node) -> Lowered<Name> {
@@ -1967,6 +2003,7 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let callee = self.node(*callee)?;
+        self.intrinsic(callee);
         let (Kind::Expr(Expr::Name | Expr::Member), Some(Type::Function(function))) =
             (callee.kind, &callee.typed.ty)
         else {
@@ -1987,7 +2024,7 @@ impl<'t> Fteqcc<'t, '_> {
             .all(|label| label.passing == Passing::In);
         let op = node.typed.opcode.ok_or(gap)?;
         if let Some(random) = Random::of(op) {
-            return self.random(node, random, args, gap);
+            return self.random((node, callee), random, args, gap);
         }
         // A call of no arguments with some is `random`'s on a target with no `OP_RAND0`.
         if op == Op::Call0 && !args.is_empty() {
@@ -2138,9 +2175,19 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-27.26: `random` or `randomv` on a target with its opcode, `op` of its arguments,
     /// each of its own type, into a temporary; on a Hexen II format into `RETURN`, which is
     /// copied out first, as a call's value is ("hexen2 requires the output be def_ret").
-    fn random(&mut self, node: &Node, random: Random, args: &[NodeId], gap: Gap) -> Lowered<Name> {
+    fn random(
+        &mut self,
+        (node, callee): (&Node, &Node),
+        random: Random,
+        args: &[NodeId],
+        gap: Gap,
+    ) -> Lowered<Name> {
         if args.len() != random.args {
             return Err(gap.into());
+        }
+        // A `randomv` records its opcode on a target that has none: `OP_RANDV0` decides.
+        if random.of == SimpleType::Vector && !self.context_target(node).valid(Op::Randv0) {
+            return self.randomv_call(callee, args, gap);
         }
         let mut read = [None; 2];
         for (slot, &arg) in read.iter_mut().zip(args) {
@@ -2207,6 +2254,63 @@ impl<'t> Fteqcc<'t, '_> {
             }
             _ => Err(gap.into()),
         }
+    }
+
+    /// FTEF-27.26: `randomv()`, `randomv(scale)` and `randomv(low, high)` on a target with no
+    /// `OP_RANDV0`: the arguments, `high - low` for two, then the function called three times,
+    /// each value written to a word of `RETURN`, the last word first, multiplied by that word
+    /// of the scale; `low` then added. The arguments are named as they were read.
+    fn randomv_call(&mut self, callee: &Node, args: &[NodeId], gap: Gap) -> Lowered<Name> {
+        let vector = Some(Type::Simple(SimpleType::Vector));
+        let mut read = Vec::with_capacity(args.len());
+        for &arg in args {
+            let arg = self.node(arg)?;
+            if arg.typed.ty != vector {
+                return Err(gap.into());
+            }
+            read.push((self.value(arg)?, arg.typed.constant));
+        }
+        let callee = self.place(callee).map_err(|_| gap)?;
+        let (low, scale) = match *read.as_slice() {
+            [] => (None, None),
+            [(scale, _)] => (None, Some(scale)),
+            [low, high] => {
+                // `high - low` folds only when both are constants.
+                let range = match (high, low) {
+                    ((_, Some(_)), (_, Some(_))) => self.operate(None, Op::SubV, high, low, gap)?,
+                    _ => self.made(Op::SubV, high.0, low.0),
+                };
+                (Some(low.0), Some(range))
+            }
+            _ => return Err(gap.into()),
+        };
+        self.clobber();
+        for word in (0..VECTOR_WORDS).rev() {
+            self.push(BodyStatement {
+                a: Some(callee),
+                ..BodyStatement::bare(Op::Call0)
+            });
+            let to = Name::Return.word(word);
+            match scale {
+                Some(scale) => self.push(BodyStatement {
+                    a: Some(Name::Return),
+                    b: scale.word(word),
+                    c: to,
+                    ..BodyStatement::bare(Op::MulF)
+                }),
+                None if word > 0 => self.push(BodyStatement {
+                    a: Some(Name::Return),
+                    b: to,
+                    ..BodyStatement::bare(Op::StoreF)
+                }),
+                None => {}
+            }
+        }
+        let Some(low) = low else {
+            self.live = Some(VECTOR_WORDS);
+            return Ok(Name::Return);
+        };
+        Ok(self.made(Op::AddV, Name::Return, low))
     }
 
     /// A definition a store names: a name of a definition that is no array.
