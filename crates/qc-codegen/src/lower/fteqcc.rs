@@ -1586,6 +1586,14 @@ impl<'t> Fteqcc<'t, '_> {
         if target.kind == Kind::Expr(Expr::Index) && self.character(target)?.is_some() {
             return self.character_store(target, value);
         }
+        if self.by_global_number(target)? {
+            let to = target_etype.filter(|_| converts);
+            let value = self.global_store(node, (target, value), to)?;
+            if value == Name::Return && used == ValueUse::Read {
+                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
+            }
+            return Ok(value);
+        }
         if let Some(entity) = self.member_element(target)? {
             let (entity, field) = self.element_field(target, entity, Gap::Store)?;
             let read = self.value(value)?;
@@ -1697,6 +1705,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// each store's size (FTEF-27.21). One read or stored through an address is not covered
     /// yet.
     fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
+        if self.by_global_number(target)? {
+            return self.global_store(node, (target, value), None);
+        }
         let words = self
             .element_type(self.unparenthesised(target)?)
             .and_then(|ty| self.shape_of(ty))
@@ -1774,6 +1785,105 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Ok(false),
         };
         Ok(index.typed.constant.is_none())
+    }
+
+    /// FTEF-31.45: whether `target`, an element at an index that is no constant or a member of
+    /// one, is stored through its global's number: on DarkPlaces' target, with
+    /// `OP_GSTOREP_*` and no `OP_GLOBALADDRESS`.
+    fn by_global_number(&self, target: &Node) -> Lowered<bool> {
+        let opcodes = self.context_target(target);
+        if opcodes.valid(Op::Globaladdress) || !opcodes.valid(Op::GstorepF) {
+            return Ok(false);
+        }
+        let element = match target.kind {
+            Kind::Expr(Expr::Member) if self.of_struct(target)? => self.only_child(target)?,
+            Kind::Expr(Expr::Index) => target,
+            _ => return Ok(false),
+        };
+        match element.children.as_slice() {
+            [_, index] => Ok(self.node(*index)?.typed.constant.is_none()),
+            _ => Ok(false),
+        }
+    }
+
+    /// FTEF-31.44, FTEF-31.45: `a[i] = v` on DarkPlaces' target (`QCC_StoreToArray`'s
+    /// `OP_GSTOREP_F` branch): [`Self::indexed`], the value, converted `to` the element's type
+    /// first, then the number of the array's first global with the index added by `OP_ADD_I`,
+    /// then `QCC_StoreToGPointer`: a word type by its `OP_GSTOREP_*` through that global, a
+    /// struct, a union or a 64-bit value by `OP_GSTOREP_V` for each three words and
+    /// `OP_GSTOREP_F` for each word left, each piece's global the number plus its word by
+    /// `OP_ADD_I`.
+    fn global_store(
+        &mut self,
+        node: &Node,
+        (target, value): (&Node, &Node),
+        to: Option<Etype>,
+    ) -> Lowered<Name> {
+        let gap = Gap::Store;
+        let etype = target.typed.etype.ok_or(gap)?;
+        let narrow = matches!(
+            target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
+            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+        );
+        let op = match etype {
+            _ if narrow => return Err(gap.into()),
+            Etype::Float => Some(Op::GstorepF),
+            Etype::Vector => Some(Op::GstorepV),
+            Etype::Entity => Some(Op::GstorepEnt),
+            Etype::String => Some(Op::GstorepS),
+            Etype::Function => Some(Op::GstorepFnc),
+            Etype::Field => Some(Op::GstorepFld),
+            Etype::Integer | Etype::Uint | Etype::Pointer => Some(Op::GstorepI),
+            Etype::Struct | Etype::Union | Etype::Double | Etype::Int64 | Etype::Uint64 => None,
+            Etype::Void | Etype::Variant | Etype::Enum | Etype::Boolean => {
+                return Err(gap.into());
+            }
+        };
+        let (def, at, mut word) = self.indexed(target, gap)?;
+        let mark = self.copies.len();
+        let read = self.value(value)?;
+        let stored = match to {
+            Some(to) => self.converted(node, value, read, to, gap)?.0,
+            None => read,
+        };
+        let at = self.renamed(at, mark);
+        let at = self.integer(at, &mut word);
+        let number = self.made(Op::AddI, Name::GlobalNumber(def), at);
+        if let Some(op) = op {
+            self.push(BodyStatement {
+                a: Some(stored),
+                b: Some(number),
+                ..BodyStatement::bare(op)
+            });
+            return Ok(stored);
+        }
+        let words = match etype {
+            Etype::Struct | Etype::Union => {
+                let ty = self.element_type(target).ok_or(gap)?;
+                self.shape_of(ty).ok_or(gap)?.words
+            }
+            other => other.words(),
+        };
+        let mut piece: u32 = 0;
+        while piece < words {
+            let (op, size) = if words.saturating_sub(piece) >= VECTOR_WORDS {
+                (Op::GstorepV, VECTOR_WORDS)
+            } else {
+                (Op::GstorepF, 1)
+            };
+            let at = if piece == 0 {
+                number
+            } else {
+                self.made(Op::AddI, number, int_immediate(piece).ok_or(gap)?)
+            };
+            self.push(BodyStatement {
+                a: stored.word(piece),
+                b: Some(at),
+                ..BodyStatement::bare(op)
+            });
+            piece = piece.saturating_add(size);
+        }
+        Ok(stored)
     }
 
     /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field
@@ -4387,7 +4497,19 @@ impl<'t> Fteqcc<'t, '_> {
             | Type::Function(_)
             | Type::Pointer(_) => Some(1),
             ty if ty.fteqcc_scalar() == Some(CScalar::Integer) => Some(1),
-            ty => self.shape_of(ty).map(|shape| shape.words),
+            // FTEF-6.53: an 8- or 16-bit value is packed by its bits, not covered yet.
+            ty if matches!(
+                self.function.index.alias(ty).unwrap_or(ty).fteqcc_scalar(),
+                Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+            ) =>
+            {
+                None
+            }
+            ty => match self.function.index.etype(ty)? {
+                Etype::Struct | Etype::Union => self.shape_of(ty).map(|shape| shape.words),
+                Etype::Void => None,
+                etype => Some(etype.words()),
+            },
         }
     }
 
