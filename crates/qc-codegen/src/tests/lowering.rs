@@ -772,6 +772,26 @@ fn calls_past_the_engine_slots_lower() {
     }
 }
 
+// spec FTE-19.10: `&&` and `||` read an operand of one word as it is, an integer, an unsigned
+// integer, a pointer or an integer comparison's truth value as a float is, in a condition or as
+// a value.
+#[test]
+fn integer_logic_lowers() {
+    let source = "float g, f; int i, c; unsigned int u; int *p;\n\
+         void() t1 = { if (i >= c || i < 0i) g = 1; };\n\
+         void() t2 = { if (i >= 2 && i <= 28) g = 1; };\n\
+         void() t3 = { g = (i >= c || i < 0i); }; void() t4 = { g = i && f; };\n\
+         void() t5 = { g = f || i; }; void() t6 = { if (i && c) g = 2; };\n\
+         void() t7 = { g = (u || i); }; void() t8 = { if (p && i) g = 1; };\n\
+         void() t9 = { if (i || p) g = 1; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 9, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

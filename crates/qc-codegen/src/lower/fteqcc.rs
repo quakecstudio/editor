@@ -3733,14 +3733,19 @@ impl Operand {
                         && matches!(from.fteqcc_scalar(), Some(CScalar::BFloat)))
             }
             (Self::Function, Some(Type::Function(_))) => true,
-            (Self::Word, Some(ty)) => {
-                matches!(
-                    ty,
-                    Type::Simple(SimpleType::Float | SimpleType::Entity | SimpleType::String)
-                        | Type::Function(_)
-                        | Type::Field(_)
-                ) || matches!(ty.fteqcc_scalar(), Some(CScalar::BFloat))
-            }
+            (Self::Word, Some(_)) => matches!(
+                node.typed.etype,
+                Some(
+                    Etype::Float
+                        | Etype::Entity
+                        | Etype::String
+                        | Etype::Function
+                        | Etype::Field
+                        | Etype::Integer
+                        | Etype::Uint
+                        | Etype::Pointer
+                )
+            ),
             (Self::Function | Self::Word, _) | (Self::Simple(_), None) => false,
         }
     }
