@@ -1562,7 +1562,9 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
         ) && !field
             && !self.by_address(target)?;
-        let word = matches!(store, Op::StoreI | Op::StoreP);
+        // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
+        let wide = store == Op::StoreI64 && self.context_target(node).valid(store);
+        let word = matches!(store, Op::StoreI | Op::StoreP) || wide;
         if !plain_store(store) && !((place || field) && word) {
             return Err(Gap::Store.into());
         }
