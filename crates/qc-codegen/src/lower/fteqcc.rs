@@ -1753,6 +1753,26 @@ impl<'t> Fteqcc<'t, '_> {
                 }
             }
         }
+        // FTEF-30.19: a float's or a string's jump the target lacks is the integer one of a
+        // comparison with the float 0 (`QCC_PR_StatementFlags`: `var_a =
+        // QCC_PR_Statement(&pr_opcodes[OP_NE_F], var_a, tmp, NULL); op =
+        // &pr_opcodes[OP_IFNOT_I];`).
+        let compared = match op {
+            Op::IfF | Op::IfnotF => Some(Op::NeF),
+            Op::IfS | Op::IfnotS => Some(Op::NeS),
+            _ => None,
+        };
+        let (op, tested) = match compared {
+            Some(compare) if !self.context_target(condition).valid(op) => {
+                let jump = if matches!(op, Op::IfF | Op::IfS) {
+                    Op::IfI
+                } else {
+                    Op::IfnotI
+                };
+                (jump, self.made(compare, tested, float_immediate(0.0)))
+            }
+            _ => (op, tested),
+        };
         // `for`'s jump is the condition's statement made a jump: a call's value is still live.
         let live = self.live;
         let at = self.jump(op, Some(tested));

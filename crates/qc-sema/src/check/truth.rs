@@ -283,9 +283,11 @@ impl Checker<'_> {
         // A float's or a string's jump the target lacks is the integer one of a comparison
         // with 0 (`QCC_PR_StatementFlags`: `var_a = QCC_PR_Statement(&pr_opcodes[OP_NE_F],
         // var_a, tmp, NULL); op = &pr_opcodes[OP_IFNOT_I];`, FTEF-27.9).
+        self.branch_compared = None;
         if let Some((compare, zero)) = tested.compared()
             && !self.env.target_at(span.start).valid(op)
         {
+            self.branch_compared = Some(op);
             // `tmp = QCC_MakeFloatConst(0); tmp.cast = type_string;` for a string's.
             let zero = Value {
                 ty: value.ty.clone(),

@@ -672,6 +672,10 @@ impl Checker<'_> {
         jump: Jump,
         (read, tested_at): (Option<ir::Name>, usize),
     ) {
+        if let Some(op) = self.branch_compared.take() {
+            self.opcodes.insert((span.start, span.end), op);
+            return;
+        }
         let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
         let copied = self.generated.len().checked_sub(1) == Some(tested_at)
             && self.generated.last().is_some_and(|last| {
