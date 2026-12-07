@@ -3619,8 +3619,8 @@ impl<'t> Fteqcc<'t, '_> {
         Ok((Name::Immediate(step.immediate().ok_or(gap)?), Some(step)))
     }
 
-    /// Whether every index of the chain of elements and members `node` is, down to its root,
-    /// is a constant.
+    /// Whether every index of the chain of elements and members that `node` ends, down to its
+    /// root, is a constant.
     fn constant_chain(&self, node: &Node) -> Lowered<bool> {
         let mut at = self.unparenthesised(node)?;
         loop {
