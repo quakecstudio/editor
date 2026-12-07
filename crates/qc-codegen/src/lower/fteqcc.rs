@@ -2287,7 +2287,13 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        if let Some(entity) = self.member_element(target)? {
+        // FTEF-31.34: and an element of a struct field's member array at an index that is no
+        // constant.
+        let rooted = match self.field_rooted(target)? {
+            Some(entity) if self.rooted_by_value(target, entity)? => Some(entity),
+            _ => None,
+        };
+        if let Some(entity) = self.member_element(target)?.or(rooted) {
             let (entity, field) = self.element_field(target, entity, Gap::Store)?;
             let read = self.value(value)?;
             let value = match target_etype {
@@ -2306,7 +2312,8 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
         // struct a field holds, is written as a field is.
         let field = self.is_field(target)? || self.field_rooted(target)?.is_some();
-        let addressed = self.by_address(target)?;
+        // An index in the entity's own expression is the entity's, not the field's.
+        let addressed = !field && self.by_address(target)?;
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index | Expr::Member)
@@ -6295,7 +6302,7 @@ impl<'t> Fteqcc<'t, '_> {
                 };
                 let mut word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
                 let pointer = self.value(base)?;
-                let held = self.held_pointer_load(pointer);
+                let held = self.held_load(pointer);
                 let read = self.body.statements.len();
                 let mut index = (self.value(at)?, at.typed.constant);
                 if let Some(units) = units {
@@ -6339,7 +6346,7 @@ impl<'t> Fteqcc<'t, '_> {
                 if of.typed.etype == Some(Etype::Vector) && of.kind == Kind::Expr(Expr::Member) {
                     let component = self.member_word(node, of).ok_or(gap)?;
                     let (pointer, index) = self.pointer_index(of, gap)?;
-                    let held = self.held_pointer_load(pointer);
+                    let held = self.held_load(pointer);
                     let index = self.member_index(node, index, component, gap)?;
                     let pointer = self.push_held(held, pointer);
                     return Ok((pointer, Some(index)));
@@ -6363,7 +6370,7 @@ impl<'t> Fteqcc<'t, '_> {
                     (self.value(of)?, None)
                 };
                 // FTEF-31.34: the member's word is added before the pointer is loaded.
-                let held = self.held_pointer_load(pointer);
+                let held = self.held_load(pointer);
                 let index = self.member_index(node, index, member, gap)?;
                 let pointer = self.push_held(held, pointer);
                 Ok((pointer, Some(index)))
@@ -6372,18 +6379,21 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// FTEF-31.34: the last statement, taken out of the body, when it is the load through a
-    /// pointer that made `pointer`, to be pushed again after the index the pointer is read at.
-    fn held_pointer_load(&mut self, pointer: Name) -> Option<BodyStatement> {
+    /// FTEF-31.34: the last statement, taken out of the body, when it is the load that made
+    /// `loaded`, a pointer or an entity, to be pushed again after the index it is read at.
+    fn held_load(&mut self, loaded: Name) -> Option<BodyStatement> {
         let last = self.body.statements.last()?;
-        let load = matches!(last.op, Op::LoadpI | Op::LoadpP | Op::LoadpFld);
-        if !load || last.c != Some(pointer) {
+        let load = matches!(
+            last.op,
+            Op::LoadpI | Op::LoadpP | Op::LoadpFld | Op::LoadpEnt | Op::LoadEnt | Op::LoadaEnt
+        );
+        if !load || last.c != Some(loaded) {
             return None;
         }
         self.body.statements.pop()
     }
 
-    /// FTEF-31.34: the load [`Self::held_pointer_load`] took out, pushed again, making the
+    /// FTEF-31.34: the load [`Self::held_load`] took out, pushed again, making the
     /// pointer where it now is; the pointer, `pointer` when nothing was held.
     fn push_held(&mut self, held: Option<BodyStatement>, pointer: Name) -> Name {
         let Some(load) = held else {
@@ -6878,12 +6888,21 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-31.33, FTEF-6.34: `node`, a word of the field its chain starts at
-    /// ([`Self::field_rooted`]) at a constant index, loaded from `entity` by its type.
+    /// ([`Self::field_rooted`]), loaded from `entity` by its type: at a constant index the
+    /// field's word; FTEF-31.34: at one that is no constant the element
+    /// [`Self::element_field`] reads.
     fn rooted_load(&mut self, node: &Node, entity: Entity<'_>, gap: Gap) -> Lowered<Name> {
+        let load = field_load_op(node.typed.etype).ok_or(gap)?;
+        if self.rooted_by_value(node, entity)? {
+            if !self.context_target(node).valid(Op::LoadaFld) {
+                return Err(gap.into());
+            }
+            let (entity, field) = self.element_field(node, entity, gap)?;
+            return Ok(self.made(load, entity, field));
+        }
         let (def, None, word) = self.field_path(node, gap)? else {
             return Err(gap.into());
         };
-        let load = field_load_op(node.typed.etype).ok_or(gap)?;
         let entity = self.entity(entity)?;
         Ok(self.made(load, entity, Name::Def(def, word)))
     }
@@ -6933,6 +6952,30 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return None,
         };
         (node.typed.ty.as_ref() == Some(held)).then_some((Entity::This(this), def))
+    }
+
+    /// Whether the chain from `entity`'s field to `node` has an index that is no constant, so
+    /// its field is an element [`Self::element_field`] reads; an index within the entity's own
+    /// expression is not the field's.
+    fn rooted_by_value(&self, node: &Node, entity: Entity<'_>) -> Lowered<bool> {
+        let mut at = node;
+        loop {
+            if let Entity::Node(entity) = entity
+                && std::ptr::eq(entity, at)
+            {
+                return Ok(false);
+            }
+            match (at.kind, at.children.as_slice()) {
+                (Kind::Expr(Expr::Index), [base, index]) => {
+                    if self.node(*index)?.typed.constant.is_none() {
+                        return Ok(true);
+                    }
+                    at = self.node(*base)?;
+                }
+                (Kind::Expr(Expr::Member | Expr::Paren), [base]) => at = self.node(*base)?,
+                _ => return Ok(false),
+            }
+        }
     }
 
     /// The value of the entity `entity`.
@@ -7779,6 +7822,11 @@ impl<'t> Fteqcc<'t, '_> {
         if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
             return self.loaded(node, gap);
         }
+        // FTEF-31.34: an element of a struct field's member array at an index that is no
+        // constant.
+        if let Some(entity) = self.field_rooted(node)? {
+            return self.rooted_load(node, entity, gap);
+        }
         // FTEF-31.32, FTEF-31.47: an element of a struct's member array, or of an element, at
         // an index that is no constant, is read at the definition's words.
         let chained = base.kind == Kind::Expr(Expr::Index)
@@ -8336,19 +8384,22 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-31.33, FTEF-31.34: the entity and the field of a member array's element, or of its
-    /// component, at an index that is no constant: [`Self::indexed`], then the entity, then
-    /// `OP_LOADA_FLD` of the array at the index.
+    /// component, at an index that is no constant: the entity, its own load held past the
+    /// field's index ([`Self::held_load`]), [`Self::indexed`], then `OP_LOADA_FLD` of the array
+    /// at the index.
     fn element_field(
         &mut self,
         node: &Node,
         entity: Entity<'_>,
         gap: Gap,
     ) -> Lowered<(Name, Name)> {
+        let entity = self.entity(entity)?;
+        let held = self.held_load(entity);
         let (def, Some((at, mut word)), _) = self.field_path(node, gap)? else {
             return Err(gap.into());
         };
         let at = self.integer(at, &mut word);
-        let entity = self.entity(entity)?;
+        let entity = self.push_held(held, entity);
         Ok((entity, self.made(Op::LoadaFld, Name::Def(def, 0), at)))
     }
 
