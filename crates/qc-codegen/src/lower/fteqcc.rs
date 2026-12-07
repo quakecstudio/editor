@@ -341,6 +341,17 @@ impl ArrayOf {
     }
 }
 
+/// What a pointer points at, as its arithmetic counts it (FTEF-27.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pointee {
+    /// `void`, counted in bytes.
+    Void,
+    /// An 8- or 16-bit integer of these bits, counted in bytes.
+    Bits(u32),
+    /// A type of these words, counted in words.
+    Words(u32),
+}
+
 /// What an array's index is held as while it is scaled (FTEF-31.24).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IndexWord {
@@ -2593,9 +2604,7 @@ impl<'t> Fteqcc<'t, '_> {
                 if let Some(made) = self.made_last(updated) {
                     made.c = Some(place);
                 } else {
-                    let store = definition_store(etype)
-                        .filter(|&store| store != Op::StoreI)
-                        .ok_or(gap)?;
+                    let store = stored_by(&self.context_target(target), etype).ok_or(gap)?;
                     self.push(BodyStatement {
                         a: Some(updated),
                         b: Some(place),
@@ -3086,6 +3095,17 @@ impl<'t> Fteqcc<'t, '_> {
     ) -> Lowered<Val> {
         let flags = self.tree.context().flags_at(at.span.start);
         let rhs_constant = rhs.and_then(|(_, constant)| constant);
+        // FTEF-27.19: `OP_ADD_PIW` of two constants is one, unless the word's size is undefined.
+        if op == Op::AddPiw
+            && let (Some(base), Some(words)) = (lhs.1, rhs_constant)
+            && !flags.has(FteFlag::Undefwordsize)
+        {
+            let [base, ..] = base.words();
+            let [words, ..] = words.words();
+            let bytes = words.wrapping_mul(WORD_BYTES);
+            let sum = i32::from_le_bytes(base.wrapping_add(bytes).to_le_bytes());
+            return self.make(Constant::int(sum), gap);
+        }
         match fold(op, lhs.1, rhs_constant, &mut Vec::new()) {
             Some(Folded::Left) => return Ok(lhs),
             Some(Folded::Right) => return rhs.ok_or_else(|| gap.into()),
@@ -3133,6 +3153,229 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok((made, None));
         }
         self.emulate(at, op, lhs, rhs, gap)
+    }
+
+    /// What the pointer of type `ty` points at, as its arithmetic counts it (FTEF-27.10): bytes
+    /// for `void`, the bits of an 8- or 16-bit integer, else the words of its layout
+    /// (`aux_type->size`); `None` for a type whose size the model does not know, or under
+    /// `undefwordsize`, which refuses such arithmetic.
+    fn pointee(&self, at: &Node, ty: Option<&Type>) -> Option<Pointee> {
+        let Type::Pointer(inner) = ty? else {
+            return None;
+        };
+        if self
+            .tree
+            .context()
+            .flags_at(at.span.start)
+            .has(FteFlag::Undefwordsize)
+        {
+            return None;
+        }
+        if **inner == Type::Simple(SimpleType::Void) {
+            return Some(Pointee::Void);
+        }
+        match inner.fteqcc_scalar() {
+            Some(CScalar::Int8 | CScalar::Uint8) => Some(Pointee::Bits(BYTE_BITS)),
+            Some(CScalar::Int16 | CScalar::Uint16) => Some(Pointee::Bits(SHORT_BITS)),
+            _ => self.element_words(Some(inner)).map(Pointee::Words),
+        }
+    }
+
+    /// FTEF-27.10: `OP_ADD_PF` and its kin, a pointer and an offset: the offset made an integer,
+    /// scaled by what the pointer points at and added to it, as bytes for `void` and the narrow
+    /// types (`OP_ADD_I` or `OP_SUB_I`), else in words by `OP_ADD_PIW`, a subtraction's size
+    /// negated.
+    fn pointer_offset(
+        &mut self,
+        at: &Node,
+        op: Op,
+        (lhs, rhs): (Val, Val),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        let pointer_first = matches!(
+            op,
+            Op::AddPf | Op::AddPi | Op::AddPu | Op::SubPf | Op::SubPi | Op::SubPu
+        );
+        let (pointer, mut offset) = if pointer_first {
+            (lhs, rhs)
+        } else {
+            (rhs, lhs)
+        };
+        if matches!(op, Op::AddPf | Op::AddFp | Op::SubPf) {
+            offset = self.emit(at, None, Op::ConvFtoi, offset, None, gap)?;
+        }
+        let subtract = matches!(op, Op::SubPf | Op::SubPi | Op::SubPu);
+        let bytewise = if subtract { Op::SubI } else { Op::AddI };
+        match self.pointee(at, at.typed.ty.as_ref()).ok_or(gap)? {
+            Pointee::Void => self.emit(at, None, bytewise, pointer, Some(offset), gap),
+            Pointee::Bits(bits) => {
+                if bits != BYTE_BITS {
+                    let bytes = int_value(bits.checked_div(BYTE_BITS).unwrap_or(0)).ok_or(gap)?;
+                    offset = self.emit(at, None, Op::MulI, offset, Some(bytes), gap)?;
+                }
+                self.emit(at, None, bytewise, pointer, Some(offset), gap)
+            }
+            Pointee::Words(words) => {
+                let words = i32::try_from(words).map_err(|_| gap)?;
+                let size = if subtract {
+                    words.wrapping_neg()
+                } else {
+                    words
+                };
+                let size = int_value(u32::from_le_bytes(size.to_le_bytes())).ok_or(gap)?;
+                offset = self.emit(at, None, Op::MulI, offset, Some(size), gap)?;
+                self.emit(at, None, Op::AddPiw, pointer, Some(offset), gap)
+            }
+        }
+    }
+
+    /// FTEF-27.10: `OP_SUB_PP`, the difference of two pointers in bytes, divided by the size of
+    /// what they point at: the bytes of a narrow type, or `OP_ADD_PIW` of 0 and its words,
+    /// which folds to their bytes; a `void` pointer's difference is its bytes.
+    fn pointer_difference(&mut self, at: &Node, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        let first = self.node(*at.children.first().ok_or(gap)?)?;
+        let pointee = self.pointee(at, first.typed.ty.as_ref()).ok_or(gap)?;
+        let difference = self.emit(at, None, Op::SubI, lhs, Some(rhs), gap)?;
+        let divisor = match pointee {
+            Pointee::Void => return Ok(difference),
+            Pointee::Bits(bits) => {
+                int_value(bits.checked_div(BYTE_BITS).unwrap_or(0)).ok_or(gap)?
+            }
+            Pointee::Words(words) => {
+                let zero = int_value(0).ok_or(gap)?;
+                let words = int_value(words).ok_or(gap)?;
+                self.emit(at, None, Op::AddPiw, zero, Some(words), gap)?
+            }
+        };
+        self.emit(at, None, Op::DivI, difference, Some(divisor), gap)
+    }
+
+    /// FTEF-27.15, FTEF-27.28: an integer shift the target lacks, by a constant, as the product
+    /// or quotient by `1 << n` (`MUL_I` left, `DIV_U` right where the target has it, else
+    /// `DIV_I`); a signed right shift tests the sign first (`OP_LT_I` against the float 0),
+    /// and a negative value is shifted complemented, `~(~a / f)`, and jumped past by a
+    /// `GOTO`, the positive form's quotient written to the same temporary. With the program's
+    /// helper, or by a value (`2 *^ n`), it is not covered.
+    fn shift_by_division(
+        &mut self,
+        at: &Node,
+        op: Op,
+        (lhs, rhs): (Val, Val),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        let target = self.context_target(at);
+        let (helper, divide) = match op {
+            Op::LshiftI => ("LShiftInt", Op::MulI),
+            Op::RshiftI if target.valid(Op::DivU) => ("RShiftInt", Op::DivU),
+            Op::RshiftI => ("RShiftInt", Op::DivI),
+            _ => ("RShiftUInt", Op::DivU),
+        };
+        if self.function.index.global_named(helper).is_some() {
+            return Err(gap.into());
+        }
+        let [shift, ..] = rhs.1.ok_or(gap)?.words();
+        let power = Constant::int(1_i32.checked_shl(shift).unwrap_or(0));
+        let factor = (Name::Immediate(power.immediate().ok_or(gap)?), Some(power));
+        if op != Op::RshiftI {
+            return self.emit(at, None, divide, lhs, Some(factor), gap);
+        }
+        let zero = Constant::float(0.0);
+        let sign = self.emit(
+            at,
+            None,
+            Op::LtI,
+            lhs,
+            Some((float_immediate(0.0), Some(zero))),
+            gap,
+        )?;
+        let test = self.jump(Op::IfnotI, Some(sign.0));
+        let flipped = self.emit(at, None, Op::BitnotI, lhs, None, gap)?;
+        let shifted = self.emit(at, None, divide, flipped, Some(factor), gap)?;
+        let negative = self.emit(at, None, Op::BitnotI, shifted, None, gap)?;
+        let goto = self.jump(Op::Goto, None);
+        let positive = self.next();
+        self.push(BodyStatement {
+            a: Some(lhs.0),
+            b: Some(factor.0),
+            c: Some(negative.0),
+            ..BodyStatement::bare(divide)
+        });
+        self.target(test, positive);
+        self.land(goto);
+        Ok((negative.0, None))
+    }
+
+    /// FTEF-27.3: an opcode with rules of its own, which the target lacks: float and integer
+    /// shifts, an integer's complement, a bit extension and pointer arithmetic; any other is
+    /// not covered.
+    fn special(&mut self, at: &Node, op: Op, lhs: Val, rhs: Option<Val>, gap: Gap) -> Lowered<Val> {
+        match op {
+            // FTEF-27.27: a float shift as the integer shift of both operands made integers.
+            Op::LshiftF | Op::RshiftF => {
+                let shift = integer_shift(op).ok_or(gap)?;
+                let rhs = rhs.ok_or(gap)?;
+                if !self.context_target(at).valid(shift) {
+                    return self.shift_by_helpers(at, op, (lhs, rhs), gap);
+                }
+                let lhs = self.emit(at, None, Op::ConvFtoi, lhs, None, gap)?;
+                let rhs = self.emit(at, None, Op::ConvFtoi, rhs, None, gap)?;
+                self.emit(at, None, shift, lhs, Some(rhs), gap)
+            }
+            // FTEF-27.9: an integer's `~a` as `-1 - a` by `OP_SUB_I`, the -1 made where it is;
+            // by the program's `SubInt` where the target has no `OP_SUB_I`, not covered.
+            Op::BitnotI => {
+                if !self.context_target(at).valid(Op::SubI) {
+                    return Err(gap.into());
+                }
+                let minus_one = self.make(Constant::int(-1), gap)?;
+                self.emit(at, None, Op::SubI, minus_one, Some(lhs), gap)
+            }
+            Op::AddPf
+            | Op::AddFp
+            | Op::AddPi
+            | Op::AddIp
+            | Op::AddPu
+            | Op::AddUp
+            | Op::SubPf
+            | Op::SubPi
+            | Op::SubPu => self.pointer_offset(at, op, (lhs, rhs.ok_or(gap)?), gap),
+            Op::SubPp => self.pointer_difference(at, (lhs, rhs.ok_or(gap)?), gap),
+            Op::LshiftI | Op::RshiftI | Op::RshiftU => {
+                self.shift_by_division(at, op, (lhs, rhs.ok_or(gap)?), gap)
+            }
+            // FTEF-27.7: a bit extension of a constant width and offset by shifts, left by
+            // `32 - (bits + offset)` and right by `32 - bits`, signed of `OP_BITEXTEND_I`,
+            // unsigned of `OP_BITEXTEND_U`.
+            Op::BitextendI | Op::BitextendU => {
+                let field = rhs.and_then(|(_, constant)| constant).ok_or(gap)?;
+                let [operand, ..] = field.words();
+                let bits = operand & BYTE_MASK;
+                let offset = operand >> BYTE_BITS;
+                let (up, down) = if op == Op::BitextendI {
+                    (Op::LshiftI, Op::RshiftI)
+                } else {
+                    (Op::LshiftU, Op::RshiftU)
+                };
+                let shift = |by: u32| {
+                    let constant =
+                        Constant::int(i32::from_le_bytes(WORD_BITS.wrapping_sub(by).to_le_bytes()));
+                    constant
+                        .immediate()
+                        .map(|immediate| (Name::Immediate(immediate), Some(constant)))
+                        .ok_or(gap)
+                };
+                let high = self.emit(
+                    at,
+                    None,
+                    up,
+                    lhs,
+                    Some(shift(bits.wrapping_add(offset))?),
+                    gap,
+                )?;
+                self.emit(at, None, down, high, Some(shift(bits)?), gap)
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// FTE-19.12: a vector operator as the float one `word_op` of each word, into a vector taken
@@ -3272,9 +3515,14 @@ impl<'t> Fteqcc<'t, '_> {
             Emulation::Remainder(_, steps) => {
                 let rhs = rhs.ok_or(gap)?;
                 if let Some(helper) = at.typed.helper {
-                    if op != Op::ModF {
-                        return Err(gap.into());
-                    }
+                    // FTEF-27.27: an int's remainder by a float, or a float's by an int, the
+                    // int converted by `OP_CONV_FTOI` first, as FTEQCC writes it.
+                    let (lhs, rhs) = match op {
+                        Op::ModF => (lhs, rhs),
+                        Op::ModIf => (self.emit(at, None, Op::ConvFtoi, lhs, None, gap)?, rhs),
+                        Op::ModFi => (lhs, self.emit(at, None, Op::ConvFtoi, rhs, None, gap)?),
+                        _ => return Err(gap.into()),
+                    };
                     return Ok((self.helper_call(at, helper, &[lhs.0, rhs.0]), None));
                 }
                 let &[div, ref floor @ .., mul, sub] = steps else {
@@ -3297,17 +3545,7 @@ impl<'t> Fteqcc<'t, '_> {
                 let minus_one = self.make(minus_one, gap)?;
                 self.emit(at, None, sub, minus_one, Some(lhs), gap)
             }
-            // FTEF-27.27: a float shift as the integer shift of both operands made integers.
-            Emulation::Special if integer_shift(op).is_some() => {
-                let shift = integer_shift(op).ok_or(gap)?;
-                let rhs = rhs.ok_or(gap)?;
-                if !self.context_target(at).valid(shift) {
-                    return self.shift_by_helpers(at, op, (lhs, rhs), gap);
-                }
-                let lhs = self.emit(at, None, Op::ConvFtoi, lhs, None, gap)?;
-                let rhs = self.emit(at, None, Op::ConvFtoi, rhs, None, gap)?;
-                self.emit(at, None, shift, lhs, Some(rhs), gap)
-            }
+            Emulation::Special => self.special(at, op, lhs, rhs, gap),
             // FTE-19.12: a vector operator as the float one of each word, into a vector taken
             // first; a call's value read so is freed not, and the next statement copies it.
             Emulation::ByWord(word_op) => self.by_word(word_op, (lhs, rhs.ok_or(gap)?), gap),
@@ -3336,37 +3574,6 @@ impl<'t> Fteqcc<'t, '_> {
                     ..BodyStatement::bare(other)
                 });
                 Ok((made, None))
-            }
-            // FTEF-27.7: a bit extension of a constant width and offset by shifts, left by
-            // `32 - (bits + offset)` and right by `32 - bits`, signed of `OP_BITEXTEND_I`,
-            // unsigned of `OP_BITEXTEND_U`.
-            Emulation::Special if matches!(op, Op::BitextendI | Op::BitextendU) => {
-                let field = rhs.and_then(|(_, constant)| constant).ok_or(gap)?;
-                let [operand, ..] = field.words();
-                let bits = operand & BYTE_MASK;
-                let offset = operand >> BYTE_BITS;
-                let (up, down) = if op == Op::BitextendI {
-                    (Op::LshiftI, Op::RshiftI)
-                } else {
-                    (Op::LshiftU, Op::RshiftU)
-                };
-                let shift = |by: u32| {
-                    let constant =
-                        Constant::int(i32::from_le_bytes(WORD_BITS.wrapping_sub(by).to_le_bytes()));
-                    constant
-                        .immediate()
-                        .map(|immediate| (Name::Immediate(immediate), Some(constant)))
-                        .ok_or(gap)
-                };
-                let high = self.emit(
-                    at,
-                    None,
-                    up,
-                    lhs,
-                    Some(shift(bits.wrapping_add(offset))?),
-                    gap,
-                )?;
-                self.emit(at, None, down, high, Some(shift(bits)?), gap)
             }
             // FTEF-27.9: a bit clear as `a - (a & b)`, where the target has no opcode of its own
             // that clears in place; one that has, whose statement the check does not hold yet,
@@ -6675,6 +6882,12 @@ const fn field_storef(etype: Option<Etype>) -> Option<Op> {
         ) => Some(Op::StorefI),
         Some(Etype::Void | Etype::Variant | Etype::Boolean) | None => None,
     }
+}
+
+/// The integer constant `value` as an operand, its immediate and its constant.
+fn int_value(value: u32) -> Option<Val> {
+    let constant = Constant::int(i32::from_le_bytes(value.to_le_bytes()));
+    Some((Name::Immediate(constant.immediate()?), Some(constant)))
 }
 
 /// The integer immediate `value`, when it is one.
