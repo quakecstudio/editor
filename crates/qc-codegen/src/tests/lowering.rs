@@ -158,7 +158,7 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
 // spec FTEF-27.9: a bit clear on a target with no store of its own is `a - (a & b)`.
 #[test]
-fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
+fn fteqcc_bodies_lower() {
     let report = fteqcc_report(
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
           void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); g++; g--; g += 2; e.fl |= g; g &~= 4; e.fl &~= g; };\n\
@@ -185,12 +185,8 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           for (float i = r(1), j = 0; !r(i); i += r(2), j++) { if (i) continue; if (j) break; } \
           for (;;) { if (g) break; } };\n"
     );
-    assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
-    assert_eq!(
-        report.gaps.values().map(Vec::len).sum::<usize>(),
-        1,
-        "{report:?}"
-    );
+    assert_eq!((report.lowered, report.unfollowed), (10, 0), "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
     assert!(report.diverged.is_empty());
 }
 

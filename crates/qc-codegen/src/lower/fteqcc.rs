@@ -645,15 +645,13 @@ impl<'t> Fteqcc<'t, '_> {
         let entity = typed("self", &|ty| *ty == Type::Simple(SimpleType::Entity))?;
         let time = typed("time", &|ty| *ty == float)?;
         let frame_field = typed(animated.field(), &|ty| *ty == float_field)?;
-        let think_field = typed("think", &|ty| {
-            matches!(ty, Type::Field(held) if held.is_function())
-        })?;
+        let think_field = typed(
+            "think",
+            &|ty| matches!(ty, Type::Field(held) if held.is_function()),
+        )?;
         let nextthink = typed("nextthink", &|ty| *ty == float_field)?;
         let target = self.context_target(node);
-        let fields = [
-            (frame_field, Etype::Float),
-            (think_field, Etype::Function),
-        ];
+        let fields = [(frame_field, Etype::Float), (think_field, Etype::Function)];
         for ((field, etype), value) in fields.into_iter().zip([frame, think]) {
             let through = etype.storep(&target);
             self.store_field(&target, (Some(etype), through), (entity, field), value);
@@ -663,7 +661,12 @@ impl<'t> Fteqcc<'t, '_> {
         self.body.effects.push((at, Effect::Make(step)));
         let next = self.made(Op::AddF, time, step);
         let through = Etype::Float.storep(&target);
-        self.store_field(&target, (Some(Etype::Float), through), (entity, nextthink), next);
+        self.store_field(
+            &target,
+            (Some(Etype::Float), through),
+            (entity, nextthink),
+            next,
+        );
         Ok(())
     }
 
@@ -1080,10 +1083,14 @@ impl<'t> Fteqcc<'t, '_> {
                     .def(def)
                     .and_then(|local| local.ty.fteqcc_scalar())
                     .is_some_and(CScalar::is_boolean);
-                if boolean {
-                    return Err(gap.into());
-                }
-                let mut value = self.converted(node, value_node, value, etype, gap)?.0;
+                let mut value = if boolean {
+                    let from = value_node.typed.etype.ok_or(gap)?;
+                    let read = (value, value_node.typed.constant);
+                    let (compared, read) = self.truth(node, read, from, gap)?;
+                    self.convert(node, compared, read, etype, gap)?.0
+                } else {
+                    self.converted(node, value_node, value, etype, gap)?.0
+                };
                 // FTE-14.9: `QCC_PR_GenerateInitializerType`'s stores, one for a word or a vector.
                 let pieces = self
                     .context_target(node)
@@ -1947,8 +1954,16 @@ impl<'t> Fteqcc<'t, '_> {
             from
         };
         let converts = !as_stored(from, to);
-        // FTEF-23.8: a value stored to a boolean is compared with zero first.
-        if converts && to.fteqcc_scalar().is_some_and(CScalar::is_boolean) {
+        // FTEF-23.8: a value stored to a boolean is compared with zero first; a boolean of
+        // anything but a definition is not covered yet.
+        let truth = to.fteqcc_scalar().is_some_and(CScalar::is_boolean);
+        if truth
+            && (target.kind != Kind::Expr(Expr::Name)
+                || self.through_pointer(target)?
+                || self.by_global_number(target)?
+                || self.is_field(target)?
+                || self.by_address(target)?)
+        {
             return Err(Gap::Store.into());
         }
         if self.through_pointer(target)? {
@@ -2075,6 +2090,11 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let read = self.value(value)?;
         let value = match target_etype {
+            Some(to) if truth => {
+                let from = value.typed.etype.ok_or(Gap::Store)?;
+                let read = (read, value.typed.constant);
+                self.stored_truth(node, read, (from, to), Gap::Store)?.0
+            }
             Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
             _ => read,
         };
@@ -3101,10 +3121,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let [lhs, rhs] = operands;
         let lhs_value = self.value(lhs)?;
-        let and = matches!(
-            op,
-            Op::AndF | Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny
-        );
+        let and = matches!(op, Op::AndF | Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny);
         let taken = if and {
             Taken::WhenFails
         } else {
@@ -3113,7 +3130,10 @@ impl<'t> Fteqcc<'t, '_> {
         let (lhs_read, made, jump) = self.logic_test(node, (lhs, lhs_value), taken, gap)?;
         let mark = self.copies.len();
         let rhs_value = self.value(rhs)?;
-        let mut read = [(self.renamed(lhs_read.0, mark), lhs_read.1), (rhs_value, rhs.typed.constant)];
+        let mut read = [
+            (self.renamed(lhs_read.0, mark), lhs_read.1),
+            (rhs_value, rhs.typed.constant),
+        ];
         // `var_a.cast->type != ev_float`: a truth value is `ev_boolean`.
         let mut float =
             operands.map(|operand| operand.typed.ty == Some(Type::Simple(SimpleType::Float)));
@@ -3155,7 +3175,9 @@ impl<'t> Fteqcc<'t, '_> {
                 (float, Op::NotF)
             };
             let joined = self.emit(node, None, joined, a, Some(b), gap)?;
-            return Ok(self.emit(node, node.typed.constant, not, joined, None, gap)?.0);
+            return Ok(self
+                .emit(node, node.typed.constant, not, joined, None, gap)?
+                .0);
         }
         // A string under `ifstring` is compared with `""` (`QCC_MakeStringConst("")`), the left
         // operand's first, the right one's on the right.
@@ -3456,7 +3478,10 @@ impl<'t> Fteqcc<'t, '_> {
             Etype::Struct | Etype::Union | Etype::Variant | Etype::Double
         ) {
             let words = self.arm_words(last, last_etype).ok_or(gap)?;
-            for (op, word, _) in self.context_target(node).initialiser_pieces(words, Op::StoreF) {
+            for (op, word, _) in self
+                .context_target(node)
+                .initialiser_pieces(words, Op::StoreF)
+            {
                 self.push(BodyStatement {
                     a: value.word(word),
                     b: result.word(word),
@@ -4172,18 +4197,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         };
         let mut converted = (self.value(operand)?, operand.typed.constant);
-        if let Some(op) = node.typed.opcode {
-            let zero = from.truth().and_then(|(_, zero)| zero).ok_or(gap)?;
-            let zero = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
-            converted = self.emit(node, None, op, converted, Some(zero), gap)?;
-            // FTEF-27.12: on a target without `OP_NE_I` its `OP_NE_FNC`'s value is read as that
-            // opcode's; any other test emulated is not covered yet.
-            let read = match emulation(op) {
-                _ if self.context_target(node).valid(op) => op,
-                Emulation::Instead(other) if op == Op::NeI => other,
-                _ => return Err(gap.into()),
-            };
-            from = Opcode::of(read).ok_or(gap)?.read_etype();
+        if node.typed.opcode.is_some() {
+            (converted, from) = self.truth(node, converted, from, gap)?;
         }
         let opcodes: &[Op] = match (from, to) {
             (Etype::Entity, Etype::Float) => &[Op::ConvItof],
@@ -4194,6 +4209,39 @@ impl<'t> Fteqcc<'t, '_> {
             converted = self.emit(node, None, conv, converted, None, gap)?;
         }
         Ok(converted.0)
+    }
+
+    /// FTEF-23.8: `value`, of basic type `from`, compared with zero by the `!=` of its type
+    /// (`QCC_PR_GenerateLogicalTruth`): the comparison's value and the basic type it is read as.
+    fn truth(&mut self, at: &Node, value: Val, from: Etype, gap: Gap) -> Lowered<(Val, Etype)> {
+        let (op, zero) = from.truth().ok_or(gap)?;
+        let zero = zero.ok_or(gap)?;
+        let zero = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
+        let compared = self.emit(at, None, op, value, Some(zero), gap)?;
+        // FTEF-27.12: on a target without `OP_NE_I` its `OP_NE_FNC`'s value is read as that
+        // opcode's; any other test emulated is not covered yet.
+        let read = match emulation(op) {
+            _ if self.context_target(at).valid(op) => op,
+            Emulation::Instead(other) if op == Op::NeI => other,
+            _ => return Err(gap.into()),
+        };
+        Ok((compared, Opcode::of(read).ok_or(gap)?.read_etype()))
+    }
+
+    /// FTEF-23.8, FTEF-29.21: `value`, of basic type `from`, made a truth value of basic type
+    /// `parent`: compared with zero and the comparison converted to `parent`, once by the
+    /// assignment's cast and again by the store (`QCC_StoreSRefToRef`), as FTEQCC compares it.
+    fn stored_truth(
+        &mut self,
+        at: &Node,
+        value: Val,
+        (from, parent): (Etype, Etype),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        let (compared, read) = self.truth(at, value, from, gap)?;
+        let cast = self.convert(at, compared, read, parent, gap)?;
+        let (compared, read) = self.truth(at, cast, parent, gap)?;
+        self.convert(at, compared, read, parent, gap)
     }
 
     /// FTEF-21.6, FTE-19.7: `~a`, `OP_BITNOT_*` the check chose, emitted as any.
