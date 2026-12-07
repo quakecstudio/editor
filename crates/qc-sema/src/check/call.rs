@@ -437,6 +437,7 @@ impl Checker<'_> {
         self.verify_arguments(&name, &values, span);
         self.generate_call(&values, span);
         let callee = if prior {
+            self.tree.set_prior(callee_span);
             Some(ir::Name::Prior)
         } else {
             func.name()

@@ -165,6 +165,9 @@ pub enum Expr {
     Literal,
     /// A name.
     Name,
+    /// `prior` in a `__wrap` body, which no definition names: the function it wraps
+    /// (FTEF-15.11).
+    Prior,
     /// `(e)`.
     Paren,
     /// `a OP b` of an operator that is not an assignment.
@@ -567,6 +570,17 @@ impl Builder {
             && let Some(node) = self.tree.nodes.get_mut(id.0)
         {
             node.typed.helper = Some(def);
+        }
+    }
+
+    /// Makes the name last closed at `span` `prior`, the function a `__wrap` body wraps
+    /// (FTEF-15.11).
+    pub(crate) fn set_prior(&mut self, span: Span) {
+        if let Some(&id) = self.tree.typed_at.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+            && node.kind == Kind::Expr(Expr::Name)
+        {
+            node.kind = Kind::Expr(Expr::Prior);
         }
     }
 

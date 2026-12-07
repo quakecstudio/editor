@@ -272,7 +272,8 @@ impl<'t> Vanilla<'t> {
             | Expr::Index
             | Expr::Empty
             | Expr::Braces
-            | Expr::Designated => Err(Internal::Unfollowed),
+            | Expr::Designated
+            | Expr::Prior => Err(Internal::Unfollowed),
         }
     }
 

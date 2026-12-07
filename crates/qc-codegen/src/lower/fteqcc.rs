@@ -6127,7 +6127,10 @@ impl<'t> Fteqcc<'t, '_> {
             return self.literal(node);
         }
         self.intrinsic(callee);
-        if !matches!(callee.kind, Kind::Expr(Expr::Name | Expr::Member)) {
+        if !matches!(
+            callee.kind,
+            Kind::Expr(Expr::Name | Expr::Member | Expr::Prior)
+        ) {
             return Err(gap.into());
         }
         // FTEF-32.22: `_("text")` is the `dotranslate_N` global of its literal, no call.
@@ -6150,6 +6153,8 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let variant;
         let function = match &callee.typed.ty {
+            // FTEF-15.11: `prior` is of the wrapping function's own type.
+            _ if callee.kind == Kind::Expr(Expr::Prior) => self.function.ty,
             Some(Type::Function(function)) => function.as_ref(),
             // A variant is called as a function of any arguments returning a variant.
             _ if callee.typed.etype == Some(Etype::Variant) => {
@@ -6189,7 +6194,9 @@ impl<'t> Fteqcc<'t, '_> {
         }
         // A function read from a field is loaded before the arguments.
         let bare = self.member_field(callee);
-        let called = if callee.kind == Kind::Expr(Expr::Member) {
+        let called = if callee.kind == Kind::Expr(Expr::Prior) {
+            Name::Prior
+        } else if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
         } else if bare.is_some() {
             self.field_load(callee, gap)?
