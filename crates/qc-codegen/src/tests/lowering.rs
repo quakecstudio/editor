@@ -972,6 +972,41 @@ fn addresses_and_sizes_lower() {
     }
 }
 
+// spec FTEF-31.21: `p[i]`, `p->m` and `p[i].m` are read by `OP_LOADP_*` of the pointer and the
+// integer index; FTEF-6.19: a member's offset is added to the index by `OP_ADD_I`, else
+// `OP_ADD_F` of it made a float; FTEF-4.6: `*p` is `OP_LOADP_*` with no index.
+#[test]
+fn pointer_reads_lower() {
+    let source = "typedef struct { string a; int b; vector v; } s_t; typedef struct { float f; \
+         vector v; } w_t;\n\
+         s_t *p; w_t *pw; float *pf; vector *pv; entity *pe; int **pp; int *pi; __int8 *pb;\n\
+         int i; float f; string g; int k; vector vv; entity en;\n\
+         void() t1 = { g = p[f].a; k = p[f].b; g = p[2].a; k = p[2].b; };\n\
+         void() t2 = { f = pf[i]; f = pf[f]; f = *pf; f = pf[3]; f = pw[f].f; };\n\
+         void() t3 = { en = *pe; k = *pi; f = pf[i] + pf[f]; pi = pp[1]; };\n\
+         void() t4 = { g = p.a; k = p->b; g = (*p).a; k = ((p)).b; vv = pw.v; };\n\
+         void() t5 = { g = p[i].a; k = p[i].b; vv = p[i].v; vv = pv[i]; };\n\
+         void() t6 = { k = pb[1]; }; void() t7 = { k = *pb; };\n\
+         typedef struct { float a, b; } two; two *p2; s_t **ppp; s_t *ps[2]; int *pps[2];\n\
+         float*() pfg = #9;\n\
+         void() t8 = { f = p2[i].b; f = p2[f].b; };\n\
+         void() t9 = { g = ppp[i].a; g = (*ppp).a; k = ppp[1].b; g = ps[1].a; };\n\
+         void() t10 = { pi = pps[1]; k = pps[1][i]; f = (pf)[1]; f = pfg()[1]; f = *pfg(); \
+         k = pp[1][1]; k = **pp; };\n\
+         void() t11 = { f = pfg()[i]; k = pp[i][i]; };\n\
+         void() t12 = { k = ps[1][i].b; };\n\
+         typedef struct { float arr[2]; float c; } a_t; a_t *pa;\n\
+         void() t13 = { f = *pa.arr; }; void() t14 = { if (pa.arr) f = 1; };\n";
+    // The id target has no `OP_MUL_I` to scale an integer index by. An 8-bit integer, a
+    // pointer read by statements before an index's, and a member array through a pointer are
+    // not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target id", 7)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

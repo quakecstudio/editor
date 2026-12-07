@@ -1755,6 +1755,11 @@ impl<'t> Fteqcc<'t, '_> {
     fn value(&mut self, node: &Node) -> Lowered<Name> {
         match node.kind {
             Kind::Expr(Expr::Binary(Some(_))) => self.binary(node),
+            Kind::Expr(Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))
+                if self.through_pointer(node)? =>
+            {
+                self.pointer_load(node)
+            }
             Kind::Expr(Expr::Member) => self.member(node),
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
@@ -2589,6 +2594,201 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(made)
     }
 
+    /// Whether `node`, `*p`, `p[i]`, `p.m` or `p[i].m`, is reached through a pointer.
+    fn through_pointer(&self, node: &Node) -> Lowered<bool> {
+        let base = match node.kind {
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) => return Ok(true),
+            // An array of pointers is indexed as an array.
+            Kind::Expr(Expr::Index) => match node.children.first() {
+                Some(&base) => match self.node(base)? {
+                    base if base
+                        .typed
+                        .def
+                        .and_then(|def| self.function.index.array_len(def))
+                        .is_some() =>
+                    {
+                        return Ok(false);
+                    }
+                    base => base,
+                },
+                None => return Ok(false),
+            },
+            // A member of a pointer, or of an element read through one.
+            Kind::Expr(Expr::Member) => match self.unparenthesised(self.only_child(node)?)? {
+                of if of.typed.etype != Some(Etype::Pointer)
+                    && matches!(
+                        of.kind,
+                        Kind::Expr(Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))
+                    ) =>
+                {
+                    return self.through_pointer(of);
+                }
+                of => of,
+            },
+            _ => return Ok(false),
+        };
+        Ok(base.typed.etype == Some(Etype::Pointer))
+    }
+
+    /// FTEF-31.21, FTEF-4.6: `*p`, `p[i]`, `p.m` or `p[i].m`, read by `OP_LOADP_*` of the
+    /// value's type, of the pointer and [`Self::pointer_index`] made an integer
+    /// (`QCC_SupplyConversion(ref->index, ev_integer, true)`), none for `*p`, into a temporary.
+    /// A struct or a union read whole and an 8- or 16-bit integer or a bitfield are not covered
+    /// yet.
+    fn pointer_load(&mut self, node: &Node) -> Lowered<Name> {
+        let Kind::Expr(expr) = node.kind else {
+            return Err(Internal::Unlowered.into());
+        };
+        let gap = Gap::Expr(expr);
+        let load = match node.typed.etype.ok_or(gap)? {
+            Etype::Float => Op::LoadpF,
+            Etype::String => Op::LoadpS,
+            Etype::Vector => Op::LoadpV,
+            Etype::Entity => Op::LoadpEnt,
+            Etype::Field => Op::LoadpFld,
+            Etype::Function => Op::LoadpFnc,
+            Etype::Integer | Etype::Uint => Op::LoadpI,
+            Etype::Pointer if self.context_target(node).valid(Op::LoadpP) => Op::LoadpP,
+            Etype::Pointer => Op::LoadpI,
+            _ => return Err(gap.into()),
+        };
+        let narrow = matches!(
+            node.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
+            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+        );
+        if narrow {
+            return Err(gap.into());
+        }
+        let (pointer, index) = self.pointer_index(node, gap)?;
+        let index = match index {
+            Some((at, IndexWord::Float)) => {
+                Some(self.emit(node, None, Op::ConvFtoi, at, None, gap)?.0)
+            }
+            Some((at, IndexWord::Integer)) => Some(at.0),
+            None => None,
+        };
+        let made = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: Some(pointer),
+            b: index,
+            c: Some(made),
+            ..BodyStatement::bare(load)
+        });
+        Ok(made)
+    }
+
+    /// FTEF-6.19, FTEF-6.14: the pointer `node` reads through and its index, if any: `p[i]`'s
+    /// index scaled by its element's words when more than one, `OP_MUL_F` of a float and
+    /// `OP_MUL_I` of an integer; a member's word added to it, `OP_ADD_I` of the index made an
+    /// integer where the target has it, else `OP_ADD_F` of it made a float; with no index the
+    /// word itself, an integer or a float as the addition would be. Each step folds. The
+    /// pointer is read first; one read by statements of its own before an index's is not
+    /// covered yet (FTEF-31.34).
+    fn pointer_index(
+        &mut self,
+        node: &Node,
+        gap: Gap,
+    ) -> Lowered<(Name, Option<(Val, IndexWord)>)> {
+        match node.kind {
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) => {
+                Ok((self.value(self.only_child(node)?)?, None))
+            }
+            Kind::Expr(Expr::Index) => {
+                let [base, at] = node.children.as_slice() else {
+                    return Err(gap.into());
+                };
+                let (base, at) = (self.node(*base)?, self.node(*at)?);
+                let words = self.element_words(node.typed.ty.as_ref()).ok_or(gap)?;
+                let word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
+                let pointer = self.value(base)?;
+                let read = self.body.statements.len();
+                let mut index = (self.value(at)?, at.typed.constant);
+                if words > 1 {
+                    index = match word {
+                        IndexWord::Float => {
+                            let size =
+                                Constant::float(f32::from(u16::try_from(words).map_err(|_| gap)?));
+                            let size = (Name::Immediate(size.immediate().ok_or(gap)?), Some(size));
+                            self.emit(node, None, Op::MulF, index, Some(size), gap)?
+                        }
+                        IndexWord::Integer => {
+                            let size = Constant::int(i32::try_from(words).map_err(|_| gap)?);
+                            let size = (Name::Immediate(size.immediate().ok_or(gap)?), Some(size));
+                            self.emit(node, None, Op::MulI, index, Some(size), gap)?
+                        }
+                    };
+                }
+                // FTEF-31.34: a pointer read by statements of its own is read after the
+                // index's, which moves them, not covered yet.
+                if base.kind != Kind::Expr(Expr::Name) && self.body.statements.len() != read {
+                    return Err(gap.into());
+                }
+                Ok((pointer, Some((index, word))))
+            }
+            Kind::Expr(Expr::Member) => {
+                let of = self.unparenthesised(self.only_child(node)?)?;
+                let name = node.typed.member.as_deref().ok_or(gap)?;
+                // `p[i].m` and `(*p).m` of the element, unless it is itself a pointer; `p.m`
+                // and `p->m` of what the pointer `p` points at.
+                let element = matches!(
+                    of.kind,
+                    Kind::Expr(Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))
+                ) && of.typed.etype != Some(Etype::Pointer);
+                let pointee = match of.typed.ty.as_ref().ok_or(gap)? {
+                    Type::Pointer(pointee) => pointee.as_ref(),
+                    ty => ty,
+                };
+                let shape = self.shape_of(pointee).ok_or(gap)?;
+                let member = shape
+                    .members
+                    .iter()
+                    .find(|member| member.name == name && member.elements.is_none())
+                    .ok_or(gap)?
+                    .word;
+                let (pointer, index) = if element {
+                    self.pointer_index(of, gap)?
+                } else {
+                    (self.value(of)?, None)
+                };
+                Ok((pointer, Some(self.member_index(node, index, member, gap)?)))
+            }
+            _ => Err(gap.into()),
+        }
+    }
+
+    /// FTEF-6.19: `index` with the member's `word` added, as [`Self::pointer_index`] says.
+    fn member_index(
+        &mut self,
+        node: &Node,
+        index: Option<(Val, IndexWord)>,
+        word: u32,
+        gap: Gap,
+    ) -> Lowered<(Val, IndexWord)> {
+        if let (0, Some(index)) = (word, index) {
+            return Ok(index);
+        }
+        let (add, conv, made, offset) = if self.context_target(node).valid(Op::AddI) {
+            let offset = Constant::int(i32::try_from(word).map_err(|_| gap)?);
+            (Op::AddI, Op::ConvFtoi, IndexWord::Integer, offset)
+        } else {
+            let offset = Constant::float(f32::from(u16::try_from(word).map_err(|_| gap)?));
+            (Op::AddF, Op::ConvItof, IndexWord::Float, offset)
+        };
+        let offset = (
+            Name::Immediate(offset.immediate().ok_or(gap)?),
+            Some(offset),
+        );
+        let Some((at, held)) = index else {
+            return Ok((offset, made));
+        };
+        let at = if held == made {
+            at
+        } else {
+            self.emit(node, None, conv, at, None, gap)?
+        };
+        Ok((self.emit(node, None, add, at, Some(offset), gap)?, made))
+    }
+
     /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary,
     /// a class's member among them (FTEF-9.3); FTEF-24.8: an array definition's only member,
     /// `length`, its constant size, read from nothing.
@@ -3353,7 +3553,8 @@ impl<'t> Fteqcc<'t, '_> {
             Type::Simple(SimpleType::Vector) => Some(VECTOR_WORDS),
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
-            | Type::Function(_) => Some(1),
+            | Type::Function(_)
+            | Type::Pointer(_) => Some(1),
             ty if ty.fteqcc_scalar() == Some(CScalar::Integer) => Some(1),
             ty => self.shape_of(ty).map(|shape| shape.words),
         }
