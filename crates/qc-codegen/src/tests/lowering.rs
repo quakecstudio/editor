@@ -366,19 +366,17 @@ fn struct_members_and_indexed_elements_lower() {
          #pragma flag enable undefwordsize\n\
          void() vw = { v = marr[g].vec; };\n";
     // On the standard target an assignment's value read and a member of more words than one
-    // are not covered yet; on FTE's a struct of three words is stored as a vector is. A target
-    // whose stores through a pointer take no offset stores an element by its address alone;
-    // that and a struct of narrow members are not covered yet.
+    // are not covered yet; on FTE's a struct of three words is stored as a vector is, and one
+    // at an index that is no constant word by word through the element's address. A target
+    // whose stores through a pointer take no offset stores an element by its address alone. A
+    // struct of narrow members is not covered yet.
     for (pragma, gapped) in [
         (
             "#pragma target standard",
             &["mh", "nw", "u", "vm", "vw"][..],
         ),
-        ("#pragma target fte", &["nw", "y"][..]),
-        (
-            "#pragma target fte_5529",
-            &["f", "nw", "t", "u", "un_t", "x", "y", "z"][..],
-        ),
+        ("#pragma target fte", &["nw"][..]),
+        ("#pragma target fte_5529", &["nw"][..]),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();

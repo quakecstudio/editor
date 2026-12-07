@@ -2149,7 +2149,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let target_etype = target.typed.etype;
         // FTEF-6.31: a struct or a union is copied by its words to an element at a constant
-        // index, whichever store the check gave the element.
+        // index, whichever store the check gave the element,
         let constant_element = target.kind == Kind::Expr(Expr::Index)
             && match target.children.as_slice() {
                 [_, index] => self.node(*index)?.typed.constant.is_some(),
@@ -2166,10 +2166,9 @@ impl<'t> Fteqcc<'t, '_> {
                     | Etype::Variant
             )
         );
-        let store = node
-            .typed
-            .opcode
-            .filter(|_| !(structured && constant_element));
+        // FTEF-31.20: and stored word by word through an element's address.
+        let by_words = structured && (constant_element || self.by_address(target)?);
+        let store = node.typed.opcode.filter(|_| !by_words);
         let Some(store) = store else {
             return self.struct_assign(node, (target, value));
         };
@@ -2843,7 +2842,11 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok(Some(shape.ok_or(gap)?.words))
             }
             Etype::Variant => Ok(Some(VECTOR_WORDS)),
-            Etype::Void | Etype::Enum | Etype::Boolean => Err(gap.into()),
+            // A strict enum and a boolean are no word type, stored word by word as a struct.
+            Etype::Enum | Etype::Boolean => Ok(Some(
+                self.element_words(target.typed.ty.as_ref()).ok_or(gap)?,
+            )),
+            Etype::Void => Err(gap.into()),
             _ => Ok(None),
         }
     }
@@ -7444,14 +7447,16 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-31.20: `a[i] = v` or `a[i].m = v` at an index that is no constant, on a target
-    /// with `OP_GLOBALADDRESS` whose stores take an offset: [`Self::indexed`], the value, then
+    /// with `OP_GLOBALADDRESS`: [`Self::indexed`], the value, then
     /// `OP_GLOBALADDRESS` of the array, the index made an integer, and the value stored through
-    /// the address at the index as [`Self::store_through`] does, a struct word by word. An
-    /// index that is a call's value is copied before a call the value makes (FTE-18.13).
+    /// the address at the index as [`Self::store_through`] does, a struct word by word; on one
+    /// whose stores take none, `OP_GLOBALADDRESS` of the array at the index, stored through at
+    /// no index. An index that is a call's value is copied before a call the value makes
+    /// (FTE-18.13).
     fn indexed_store(&mut self, target: &Node, value: &Node) -> Lowered<Name> {
         let gap = Gap::Store;
         let opcodes = self.context_target(target);
-        if !opcodes.valid(Op::Globaladdress) || !opcodes.stores_at_offset() {
+        if !opcodes.valid(Op::Globaladdress) {
             return Err(gap.into());
         }
         let etype = target.typed.etype.ok_or(gap)?;
@@ -7460,6 +7465,12 @@ impl<'t> Fteqcc<'t, '_> {
         let mark = self.copies.len();
         let value = self.value(value)?;
         let at = self.renamed(at, mark);
+        if !opcodes.stores_at_offset() {
+            let at = self.integer(at, &mut word);
+            let address = self.made(Op::Globaladdress, Name::Def(def, 0), at);
+            self.store_through(target, (address, None), value, (etype, words))?;
+            return Ok(value);
+        }
         let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
         let at = self.integer(at, &mut word);
         self.store_through(target, (address, Some(at)), value, (etype, words))?;
