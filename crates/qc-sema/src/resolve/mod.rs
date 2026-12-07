@@ -523,6 +523,15 @@ impl ModuleIndex {
         self.arrays.get(&def).copied()
     }
 
+    /// FTEF-19.69: whether `def` is the `variant` FTEQCC defines for an unknown name, after the
+    /// error "Unknown value", so that it reads on; no program it is in is written.
+    #[must_use]
+    pub fn stands_in_for_unknown(&self, def: DefId) -> bool {
+        self.def(def).is_some_and(|def| {
+            def.generated && matches!(&def.ty, Type::Named(name) if &**name == "__variant")
+        })
+    }
+
     /// Whether `def` is an array whose size the model does not know, which a compiler cannot
     /// lay out.
     #[must_use]

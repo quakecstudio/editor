@@ -7715,6 +7715,38 @@ fn a_typedef_of_a_truth_type_is_stored_as_the_truth_type() {
     );
 }
 
+// spec FTEF-32.34: a `__variant` called in a body is an ordinary call of its arguments as they
+// are, its value a variant read from `RETURN`; the opcodes are the pinned FTEQCC's (`-Tfte`).
+// spec FTEF-24.19: a variant field is loaded by `OP_LOAD_FLD`.
+#[test]
+fn a_variant_is_called_as_a_function_of_any_arguments() {
+    let p = fte_progs(
+        "#pragma target fte\nvoid end_sys_globals;\n.__variant fv; entity e; float g; \
+         __variant v; vector w;\n\
+         void() t = { v(1, 2); g = v(3); w = v(g); e.fv(1); v = e.fv; g = e.fv(w); \
+         w = e.fv(); };\n",
+    );
+    assert_eq!(
+        names_in(&p, "t"),
+        [
+            "CALL2H",
+            "CALL1H",
+            "STORE_F",
+            "CALL1H",
+            "STORE_V",
+            "LOADF_FLD",
+            "CALL1H",
+            "LOADF_FLD",
+            "LOADF_FLD",
+            "CALL1H",
+            "STORE_F",
+            "LOADF_FLD",
+            "CALL0",
+            "STORE_V"
+        ]
+    );
+}
+
 /// The opcodes of the function `name` in `progs`, its `DONE` left out, by their FTEQCC names.
 pub(super) fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
     let mut ops: Vec<u32> = body(progs, name).iter().map(|s| s.op).collect();

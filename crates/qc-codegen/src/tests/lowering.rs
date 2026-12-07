@@ -766,6 +766,31 @@ fn stored_conversions_lower() {
     }
 }
 
+// spec FTEF-32.34: a `__variant` called in a body is lowered as a call of its arguments as they
+// are, whose value is a variant's three words; FTEF-29.7: a variant stored is not converted.
+#[test]
+fn variant_calls_lower() {
+    let source = "__variant v; float g; vector w; .__variant fv; entity e;\n\
+         void(vector a, vector b) h = {}; void(__variant a) hv = {};\n\
+         void() t = { v(1, 2); g = v(3); w = v(g); e.fv(1); g = e.fv(w); v = e.fv; \
+         w = e.fv(); h(v(1), v(2)); hv(g); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-19.69: the variant FTEQCC defines for an unknown name, after the error, is read as
+// nothing; the lowering stops at it.
+#[test]
+fn unknown_names_are_not_lowered() {
+    let source = "#pragma target fte\nfloat g;\nvoid() t = { g = g - (unknown * 0.5); };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 0, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]

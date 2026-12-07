@@ -2082,8 +2082,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-23.5, FTEF-27.8: the value of `node`, read as `value`, as an operand of the basic
     /// type `to` of the opcode at `at`: by the conversion opcodes from its type, each emitted
     /// in turn; a signed and an unsigned integer of one width keep the word (FTEF-23.9), a
-    /// number made a vector is scaled by `'1 1 1'` (FTEF-19.55) and a null of no conversion
-    /// is kept (FTEF-29.7). A constant whose conversion does not fold, and any other cast, are
+    /// number made a vector is scaled by `'1 1 1'` (FTEF-19.55), and a null of no conversion,
+    /// a variant and a value made one are kept (FTEF-29.7). A constant whose conversion does not fold, and any other cast, are
     /// not covered yet.
     fn converted(
         &mut self,
@@ -2105,7 +2105,8 @@ impl<'t> Fteqcc<'t, '_> {
                 (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint) => return Ok(value),
                 (Etype::Float, Etype::Vector) => Op::MulFv,
                 (Etype::Integer, Etype::Vector) => Op::MulIv,
-                // FTEF-29.7: a null is stored to a type of no conversion as it is.
+                // FTEF-29.7: a null, or a variant or a value stored to one, is stored as it is.
+                (Etype::Variant, _) | (_, Etype::Variant) => return Ok(value),
                 _ if value.1.is_some_and(Constant::null) => return Ok(value),
                 _ => return Err(gap.into()),
             };
@@ -2609,10 +2610,18 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let callee = self.node(*callee)?;
         self.intrinsic(callee);
-        let (Kind::Expr(Expr::Name | Expr::Member), Some(Type::Function(function))) =
-            (callee.kind, &callee.typed.ty)
-        else {
+        if !matches!(callee.kind, Kind::Expr(Expr::Name | Expr::Member)) {
             return Err(gap.into());
+        }
+        let variant;
+        let function = match &callee.typed.ty {
+            Some(Type::Function(function)) => function.as_ref(),
+            // A variant is called as a function of any arguments returning a variant.
+            _ if callee.typed.etype == Some(Etype::Variant) => {
+                variant = FunctionType::variant_call();
+                &variant
+            }
+            _ => return Err(gap.into()),
         };
         let index = self.function.index;
         // The words of the call's value, by its basic type.
@@ -3002,7 +3011,8 @@ impl<'t> Fteqcc<'t, '_> {
                         Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
                     )
                 });
-                if narrow || index.array_len(def).is_some() {
+                // FTEF-19.69: an unknown name's stand-in, an error, names nothing to read.
+                if narrow || index.array_len(def).is_some() || index.stands_in_for_unknown(def) {
                     return Err(Gap::Store.into());
                 }
                 Ok(Name::Def(def, 0))
@@ -3638,17 +3648,17 @@ const fn own_load(etype: Option<Etype>) -> Option<Op> {
         Some(Etype::Vector) => Some(Op::LoadV),
         Some(Etype::String) => Some(Op::LoadS),
         Some(Etype::Entity) => Some(Op::LoadEnt),
-        Some(Etype::Field) => Some(Op::LoadFld),
+        Some(Etype::Field | Etype::Variant) => Some(Op::LoadFld),
         Some(Etype::Function) => Some(Op::LoadFnc),
         _ => None,
     }
 }
 
 /// The store of an argument to a parameter slot of basic type `etype`, by its size
-/// (FTEF-32.27).
+/// (FTEF-32.27), a variant's by its three words (FTE-18.9).
 const fn slot_store(etype: Etype) -> Option<Op> {
     match etype {
-        Etype::Vector => Some(Op::StoreV),
+        Etype::Vector | Etype::Variant => Some(Op::StoreV),
         Etype::Float
         | Etype::String
         | Etype::Entity

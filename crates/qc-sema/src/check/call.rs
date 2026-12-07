@@ -27,7 +27,7 @@ use crate::check::{
 use crate::file_lists::Naming;
 use crate::ir;
 use crate::tree;
-use crate::ty::{FunctionType, Passing, SimpleType, Type, VarargFloats};
+use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
 use qc_syntax::c_scalar::CScalar;
 
@@ -172,6 +172,7 @@ impl Checker<'_> {
             // FTEF-7.6: a value of a typedef'd function type is called as that type.
             Some(Etype::Function | Etype::Variant) => match self.env.unaliased(&func.ty) {
                 Type::Function(function) => Some(function.as_ref().clone()),
+                _ if !self.global => Some(FunctionType::variant_call()),
                 _ => None,
             },
             Some(_) => return self.fatal(Code::E0256, callee_span, "not a function".to_owned()),
@@ -1868,6 +1869,19 @@ fn is_string_literal(expr: &ast::Expr) -> bool {
 }
 
 impl FunctionType {
+    /// The type a `__variant` is called as in a body: of any arguments, each passed as it is,
+    /// returning a variant (`t->aux_type = type_variant`, `extraparms = true; np = 0`).
+    #[must_use]
+    pub fn variant_call() -> Self {
+        Self {
+            ret: Type::Named("__variant".into()),
+            params: Vec::new(),
+            variadic: true,
+            labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
+        }
+    }
+
     /// The parameters of the function type as a call reads them, from how each is
     /// written (`QCC_typeparam_s`, FTEF-6.25).
     fn call_params(&self) -> Vec<ParamFacts> {

@@ -164,7 +164,8 @@ impl Checker<'_> {
                     Some(Etype::Vector) => Op::LoadV,
                     Some(Etype::String) => Op::LoadS,
                     Some(Etype::Entity) => Op::LoadEnt,
-                    Some(Etype::Field) => Op::LoadFld,
+                    // A variant's by `OP_LOAD_FLD` (`case ev_variant:`).
+                    Some(Etype::Field | Etype::Variant) => Op::LoadFld,
                     Some(Etype::Function) => Op::LoadFnc,
                     Some(Etype::Integer | Etype::Uint) => Op::LoadI,
                     Some(Etype::Pointer) => Op::LoadP,
