@@ -996,9 +996,9 @@ fn pointer_reads_lower() {
          typedef struct { float a; string m[4]; } m_t; m_t *pm;\n\
          void() t15 = { g = pm->m[2]; g = pm[1].m[f]; pm->m[i] = g; g = pm[f].m[2]; \
          g = pm[i].m[i]; };\n";
-    // The id target has no `OP_MUL_I` to scale an integer index by. An 8-bit integer and a
-    // pointer read by statements before an index's are not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 12), ("#pragma target id", 9)] {
+    // The id target has no `OP_MUL_I` to scale an integer index by. A pointer read by
+    // statements before an index's is not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 14), ("#pragma target id", 9)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
