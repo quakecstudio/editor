@@ -4040,12 +4040,22 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Err(gap.into()),
         };
         let Some(constant) = index.typed.constant else {
-            return match (inner, base.typed.def) {
-                (None, Some(_)) if self.context_target(node).valid(Op::LoadaF) => {
-                    self.loaded(node, gap)
-                }
-                (None, Some(def)) => self.array_get(node, def, index),
-                _ => Err(gap.into()),
+            let target = self.context_target(node);
+            let def = base.typed.def.filter(|_| inner.is_none()).ok_or(gap)?;
+            // FTEF-31.15: a class's member field has no length prefix to fetch by.
+            let prefixed = self
+                .function
+                .index
+                .def(def)
+                .is_some_and(|d| d.member_of.is_none());
+            return if target.valid(Op::LoadaF) {
+                self.loaded(node, gap)
+            } else if target.valid(Op::GloadF) {
+                self.global_loaded(node, gap)
+            } else if target.valid(Op::FetchGblF) && prefixed {
+                self.fetched(node, (def, index), gap)
+            } else {
+                self.array_get(node, def, index)
             };
         };
         self.value(index)?;
@@ -4269,21 +4279,71 @@ impl<'t> Fteqcc<'t, '_> {
     /// `OP_LOADA_*`: [`Self::indexed`], the index made an integer, then the `OP_LOADA_*` of the
     /// element's type of the array at it into a temporary.
     fn loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        let load = match node.typed.ty.as_ref().ok_or(gap)? {
-            Type::Simple(SimpleType::Float) => Op::LoadaF,
-            Type::Simple(SimpleType::Vector) => Op::LoadaV,
-            Type::Simple(SimpleType::String) => Op::LoadaS,
-            Type::Simple(SimpleType::Entity) => Op::LoadaEnt,
-            Type::Field(_) => Op::LoadaFld,
-            Type::Function(_) => Op::LoadaFnc,
-            ty if ty.fteqcc_scalar() == Some(CScalar::Integer) => Op::LoadaI,
-            Type::Simple(SimpleType::Void) | Type::Named(_) | Type::Pointer(_) | Type::Unknown => {
-                return Err(gap.into());
-            }
+        let load = match node.typed.etype.ok_or(gap)? {
+            Etype::Float => Op::LoadaF,
+            Etype::Vector => Op::LoadaV,
+            Etype::String => Op::LoadaS,
+            Etype::Entity => Op::LoadaEnt,
+            Etype::Field => Op::LoadaFld,
+            Etype::Function => Op::LoadaFnc,
+            Etype::Integer | Etype::Pointer => Op::LoadaI,
+            _ => return Err(gap.into()),
         };
         let (def, at, mut word) = self.indexed(node, gap)?;
         let at = self.integer(at, &mut word);
         Ok(self.made(load, Name::Def(def, 0), at))
+    }
+
+    /// FTEF-31.46: `a[i]` at an index that is no constant on DarkPlaces' target, with
+    /// `OP_GLOAD_*` and no `OP_LOADA_*`: the index made an integer, added by `OP_ADD_I` to the
+    /// number of the array's first global, then the `OP_GLOAD_*` of the element's type of
+    /// that global. A value of more words than a vector's, or a member of an element, is not
+    /// covered yet.
+    fn global_loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        let load = match node.typed.etype.ok_or(gap)? {
+            Etype::String => Op::GloadS,
+            Etype::Float => Op::GloadF,
+            Etype::Vector => Op::GloadV,
+            Etype::Entity => Op::GloadEnt,
+            Etype::Field => Op::GloadFld,
+            Etype::Function => Op::GloadFnc,
+            Etype::Pointer | Etype::Integer => Op::GloadI,
+            _ => return Err(gap.into()),
+        };
+        if node.kind != Kind::Expr(Expr::Index) {
+            return Err(gap.into());
+        }
+        let (def, at, mut word) = self.indexed(node, gap)?;
+        let at = self.integer(at, &mut word);
+        let number = self.made(Op::AddI, Name::GlobalNumber(def), at);
+        let made = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: Some(number),
+            c: Some(made),
+            ..BodyStatement::bare(load)
+        });
+        Ok(made)
+    }
+
+    /// FTEF-31.15: `a[i]` at an index that is no constant on a target with `OP_FETCH_GBL_*`
+    /// (Hexen II's): the index made a float, then the `OP_FETCH_GBL_*` of the element's type of
+    /// the array at it, a vector array's index divided by 3 first. A value of other words is
+    /// not covered yet.
+    fn fetched(&mut self, node: &Node, (def, index): (DefId, &Node), gap: Gap) -> Lowered<Name> {
+        let fetch = match node.typed.etype.ok_or(gap)? {
+            Etype::Float | Etype::Integer | Etype::Pointer | Etype::Field => Op::FetchGblF,
+            Etype::Vector => Op::FetchGblV,
+            Etype::String => Op::FetchGblS,
+            Etype::Entity => Op::FetchGblE,
+            Etype::Function => Op::FetchGblFnc,
+            _ => return Err(gap.into()),
+        };
+        let at = self.value(index)?;
+        let mut at = self.converted(node, index, at, Etype::Float, gap)?.0;
+        if fetch == Op::FetchGblV {
+            at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        Ok(self.made(fetch, Name::Def(def, 0), at))
     }
 
     /// FTEF-31.20: `a[i] = v` or `a[i].m = v` at an index that is no constant, on a target
