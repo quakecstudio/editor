@@ -1166,6 +1166,21 @@ fn field_updates_lower() {
     }
 }
 
+// spec FTEF-24.18: under `qccx` an entity's `[f]` and `^[f]` are its field at the value `f`,
+// the field read before the entity, read and stored as a field is
+#[test]
+fn qccx_fields_lower() {
+    let source = "#pragma flag enable qccx\nentity e; float f; float o; .entity owner; entity self;\n\
+         vector v; float() fc = { return 1; }; float(float a) h = { return a; };\n\
+         void() t = { f = e[o]; e[o] = 3; v = e^[o]; e^[o] = v; f = self.owner[o + 1]; \
+         v = e^[fc(), h(2)]; e[o] = fc(); };\n";
+    for pragma in ["", "#pragma target fte\n"] {
+        let report = fteqcc_report(format!("{pragma}{source}").as_bytes());
+        assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-31.20: an element at an index that is no constant is updated by its load and a
 // store through the array's address; FTEF-31.45: on DarkPlaces' target through its global's
 // number, taken again for the store

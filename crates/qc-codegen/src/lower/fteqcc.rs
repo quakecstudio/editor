@@ -2209,6 +2209,23 @@ impl<'t> Fteqcc<'t, '_> {
         {
             return Err(Gap::Store.into());
         }
+        // FTEF-24.18: an entity's field under `qccx`, the field and the entity, then the value,
+        // stored as a field is.
+        if self.qccx_field(target) {
+            let (entity, field) = self.qccx_operands(target, Gap::Store)?;
+            let mark = self.copies.len();
+            let read = self.value(value)?;
+            let value = match target_etype {
+                Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
+                _ => read,
+            };
+            let (entity, field) = (self.renamed(entity, mark), self.renamed(field, mark));
+            let through = target_etype
+                .ok_or(Gap::Store)?
+                .storep(&self.context_target(target));
+            self.write_field(target, (entity, field), value, through);
+            return Ok(value);
+        }
         if self.through_pointer(target)? {
             let to = target_etype.filter(|_| converts);
             let value = self.pointer_store(node, (target, value), to)?;
@@ -3366,6 +3383,40 @@ impl<'t> Fteqcc<'t, '_> {
             )
     }
 
+    /// FTEF-24.18: whether `node` is an entity's `[f]` or `^[f]` under `qccx`, its field at
+    /// the value `f`.
+    fn qccx_field(&self, node: &Node) -> bool {
+        node.kind == Kind::Expr(Expr::Index)
+            && self
+                .tree
+                .context()
+                .flags_at(node.span.start)
+                .has(FteFlag::Qccx)
+            && node
+                .children
+                .first()
+                .and_then(|&base| self.node(base).ok())
+                .is_some_and(|base| {
+                    base.typed.etype == Some(Etype::Entity) && self.array_head(base).is_none()
+                })
+    }
+
+    /// FTEF-24.18: the entity and the field of a [`Self::qccx_field`] `node`: the field read
+    /// first, its elements before the last discarded and each freed (FTE-18.13), then the
+    /// entity.
+    fn qccx_operands(&mut self, node: &Node, gap: Gap) -> Lowered<(Name, Name)> {
+        let [base, elements @ .., last] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        for &element in elements {
+            self.discarded(self.node(element)?)?;
+            self.live = None;
+        }
+        let field = self.value(self.node(*last)?)?;
+        let entity = self.value(self.node(*base)?)?;
+        Ok((entity, field))
+    }
+
     /// FTEF-2.12: the bitfield an 8- or 16-bit integer `node` is read as at bit 0 of its word,
     /// through a typedef too; `None` for a value of any other type.
     fn narrow(&self, node: &Node) -> Option<Bitfield> {
@@ -3446,6 +3497,16 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Name) if self.member_field(node).is_some() => {
                 self.field_load(node, Gap::Expr(Expr::Name))
+            }
+            Kind::Expr(Expr::Index) if self.qccx_field(node) => {
+                let gap = Gap::Expr(Expr::Index);
+                let (entity, field) = self.qccx_operands(node, gap)?;
+                let load = field_load_op(node.typed.etype).ok_or(gap)?;
+                let load = match emulation(load) {
+                    Emulation::Replaced(other) if !self.context_target(node).valid(load) => other,
+                    _ => load,
+                };
+                Ok(self.made(load, entity, field))
             }
             Kind::Expr(Expr::Index) if self.character(node)?.is_some() => self.character_load(node),
             Kind::Expr(Expr::Index) => self.element(node),
