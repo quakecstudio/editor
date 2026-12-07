@@ -4664,6 +4664,9 @@ impl<'t> Fteqcc<'t, '_> {
         if flags.has(FteFlag::Qccx) {
             return Err(gap.into());
         }
+        if self.through_pointer(operand)? {
+            return self.pointer_address(operand, gap);
+        }
         // FTEF-31.48: of an element at an index that is no constant, or a member of one, the
         // array's address at the index.
         let chained = operand.kind == Kind::Expr(Expr::Index)
@@ -4712,6 +4715,46 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(Op::Globaladdress)
         });
         Ok(made)
+    }
+
+    /// FTEF-31.4, FTEF-31.12: `&p[i]`, `&*p` or the address of a member through a pointer:
+    /// `p + i` by `OP_ADD_PIW` of the pointer and [`Self::pointer_index`] made an integer, or
+    /// of an 8- or 16-bit integer `OP_ADD_I` of the pointer and the index times its bytes;
+    /// the pointer itself at no index or a constant 0 (FTEF-6.49).
+    fn pointer_address(&mut self, operand: &Node, gap: Gap) -> Lowered<Name> {
+        if let (Kind::Expr(Expr::Index), Some(narrow)) = (operand.kind, self.narrow(operand)) {
+            let [base, at] = operand.children.as_slice() else {
+                return Err(gap.into());
+            };
+            let (base, at) = (self.node(*base)?, self.node(*at)?);
+            let pointer = self.value(base)?;
+            let read = (self.value(at)?, at.typed.constant);
+            let from = at.typed.etype.ok_or(gap)?;
+            let index = self.convert(operand, read, from, Etype::Integer, gap)?;
+            if index.1.is_some_and(|c| c.eval_int() == Some(0)) {
+                return Ok(pointer);
+            }
+            let bytes = Constant::int(i32::try_from(narrow.bits / BYTE_BITS).map_err(|_| gap)?);
+            let bytes = (Name::Immediate(bytes.immediate().ok_or(gap)?), Some(bytes));
+            let offset = self.emit(operand, None, Op::MulI, bytes, Some(index), gap)?;
+            return Ok(self
+                .emit(operand, None, Op::AddI, (pointer, None), Some(offset), gap)?
+                .0);
+        }
+        let (pointer, index) = self.pointer_index(operand, gap)?;
+        let Some((at, word)) = index else {
+            return Ok(pointer);
+        };
+        if at.1.is_some_and(|c| c.eval_int() == Some(0)) {
+            return Ok(pointer);
+        }
+        let at = match word {
+            IndexWord::Float => self.emit(operand, None, Op::ConvFtoi, at, None, gap)?,
+            IndexWord::Integer => at,
+        };
+        Ok(self
+            .emit(operand, None, Op::AddPiw, (pointer, None), Some(at), gap)?
+            .0)
     }
 
     /// FTEF-31.48: `OP_GLOBALADDRESS` of `def` at `words`, an integer immediate, into a
