@@ -3842,12 +3842,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Member) => {
                 let base = self.only_child(node)?;
-                let word = match node.typed.member.as_deref() {
-                    Some("x" | "r") => Some(0),
-                    Some("y" | "g") => Some(1),
-                    Some("z" | "b") => Some(2),
-                    _ => None,
-                };
+                let word = node.typed.member.as_deref().and_then(vector_component);
                 match (
                     base.typed
                         .constant
@@ -5734,6 +5729,14 @@ impl<'t> Fteqcc<'t, '_> {
             let at = self.integer(at, &mut word);
             return Ok(self.made(Op::Globaladdress, Name::Def(def, 0), at));
         }
+        // FTEF-31.48: of a constant vector's component, by name or at a constant index, the
+        // vector's own word, the vector made where it is read (FTEF-26.13).
+        if let Some((def, vector, at)) = self.constant_component(operand)? {
+            let made = self.next();
+            let vector = Name::Immediate(vector.immediate().ok_or(gap)?);
+            self.body.effects.push((made, Effect::Make(vector)));
+            return self.global_address(def, at, gap);
+        }
         // FTEF-31.32: of a struct's member, or an element of a member array, the definition's
         // address at its words.
         if operand.kind == Kind::Expr(Expr::Member) && self.of_struct(operand)? {
@@ -5771,6 +5774,36 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(Op::Globaladdress)
         });
         Ok(made)
+    }
+
+    /// A component of a constant vector named by its definition, `cv.y` or `cv[1]`: the
+    /// definition, the vector and the component's word; `None` for any other node.
+    fn constant_component(&self, node: &Node) -> Lowered<Option<(DefId, Constant, u32)>> {
+        let (base, word) = match (node.kind, node.children.as_slice()) {
+            (Kind::Expr(Expr::Member), &[base]) => (
+                base,
+                node.typed.member.as_deref().and_then(vector_component),
+            ),
+            (Kind::Expr(Expr::Index), &[base, index]) => (
+                base,
+                self.node(index)?
+                    .typed
+                    .constant
+                    .and_then(|at| element_index(at, VECTOR_WORDS)),
+            ),
+            _ => return Ok(None),
+        };
+        let base = self.unparenthesised(self.node(base)?)?;
+        let vector = base
+            .typed
+            .constant
+            .filter(|c| c.const_type() == ConstType::Vector);
+        Ok(match (base.kind, base.typed.def, vector, word) {
+            (Kind::Expr(Expr::Name), Some(def), Some(vector), Some(word)) => {
+                Some((def, vector, word))
+            }
+            _ => None,
+        })
     }
 
     /// FTEF-31.4, FTEF-31.12: `&p[i]`, `&*p` or the address of a member through a pointer:
@@ -7129,11 +7162,8 @@ impl<'t> Fteqcc<'t, '_> {
     fn component_field(&self, node: &Node) -> Lowered<Option<(&'t Node, DefId)>> {
         let (base, word) = match (node.kind, node.children.as_slice()) {
             (Kind::Expr(Expr::Member), &[base]) => {
-                let word = match node.typed.member.as_deref() {
-                    Some("x" | "r") => 0,
-                    Some("y" | "g") => 1,
-                    Some("z" | "b") => 2,
-                    _ => return Ok(None),
+                let Some(word) = node.typed.member.as_deref().and_then(vector_component) else {
+                    return Ok(None);
                 };
                 (base, word)
             }
@@ -8152,12 +8182,7 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-24.2: a vector's component, of a definition or an element, is its word by the
         // selector's name.
         if of.typed.etype == Some(Etype::Vector) && of.typed.constant.is_none() {
-            return match name {
-                "x" | "r" => Some(0),
-                "y" | "g" => Some(1),
-                "z" | "b" => Some(2),
-                _ => None,
-            };
+            return vector_component(name);
         }
         let shape = self.shape_of(self.element_type(of)?)?;
         // FTEF-6.38: an anonymous member's members are the struct's own.
@@ -8260,12 +8285,7 @@ impl<'t> Fteqcc<'t, '_> {
                     if index.is_some() && !target.indexes_words() {
                         return Err(gap.into());
                     }
-                    let word = match name {
-                        "x" | "r" => 0,
-                        "y" | "g" => 1,
-                        "z" | "b" => 2,
-                        _ => return Err(gap.into()),
-                    };
+                    let word = vector_component(name).ok_or(gap)?;
                     (word, Type::Simple(SimpleType::Float), None)
                 } else {
                     let shape = self.shape_of(&ty).ok_or(gap)?;
@@ -9533,6 +9553,16 @@ fn element_index(constant: Constant, limit: u32) -> Option<u32> {
 
 /// FTEF-29.20, `storef_opcode`: the `OP_STOREF_*` of a field of basic type `etype`, by its
 /// own kind; `OP_STOREF_I` for every kind held as integers.
+/// FTEF-24.2: the word of a vector's component by its name, `x`, `y` and `z` or `r`, `g` and `b`.
+fn vector_component(name: &str) -> Option<u32> {
+    match name {
+        "x" | "r" => Some(0),
+        "y" | "g" => Some(1),
+        "z" | "b" => Some(2),
+        _ => None,
+    }
+}
+
 const fn field_storef(etype: Option<Etype>) -> Option<Op> {
     match etype {
         Some(Etype::Float) => Some(Op::StorefF),
