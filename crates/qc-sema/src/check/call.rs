@@ -1007,20 +1007,7 @@ impl Checker<'_> {
     /// two on a target with it, else a word at a time by `OP_STORE_F` (`asz = 3-(ofs%3)`,
     /// lowered while the target has no opcode of the size).
     pub(super) fn pieces(&self, words: u32, span: Span) -> Vec<(Op, u32)> {
-        let wide = self.env.target_at(span.start).valid(Op::StoreI64);
-        let mut pieces = Vec::new();
-        let mut at = 0;
-        while at < words {
-            let in_slot = VECTOR_WORDS.saturating_sub(at.checked_rem(VECTOR_WORDS).unwrap_or(0));
-            let (op, size) = match in_slot.min(words.saturating_sub(at)) {
-                VECTOR_WORDS => (Op::StoreV, VECTOR_WORDS),
-                2 if wide => (Op::StoreI64, 2),
-                _ => (Op::StoreF, 1),
-            };
-            pieces.push((op, at));
-            at = at.saturating_add(size);
-        }
-        pieces
+        self.env.target_at(span.start).store_pieces(words)
     }
 
     /// `random()`, `random(scale)` and `random(low, high)`: each argument made a float, of

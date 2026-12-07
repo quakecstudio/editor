@@ -672,6 +672,32 @@ fn class_spawns_lower() {
     }
 }
 
+// spec FTEF-32.26: a parameter in a slot past the eighth is copied from its `$parmN` global
+// by the body's first statements, a struct taking a slot for each three of its words.
+#[test]
+fn extra_parameters_lower() {
+    let source = "typedef struct { float a, b, c, d; } s4; typedef struct { float a, b, c, d, e; } s5;\n\
+         typedef struct { __int8 a, b, c, d, e, f, h, i, j, k, l, m, n; } n13; typedef struct { } e0;\n\
+         float g; vector v;\n\
+         void(float a, float b, float c, float d, float e, float f, float h, float i, \
+         float j) t9 = { g = j; };\n\
+         void(s4 s, float a, float b, float c, float d, float e, float f, vector w) ts = \
+         { v = w; g = s.d; };\n\
+         void(float a, float b, float c, float d, float e, float f, float h, s5 s) tw = \
+         { g = s.e; };\n\
+         void(n13 s, float a, float b, float c, float d, float e, float f, float h) tn = \
+         { g = h; };\n\
+         void(e0 z, float a, float b, float c, float d, float e, float f, float h, float i) te = \
+         { g = i; };\n\
+         void(float a, float b, float c, float d, float e, float f, float h, float) tu = \
+         { g = a; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 6, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]

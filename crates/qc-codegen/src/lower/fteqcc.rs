@@ -31,7 +31,7 @@ use crate::Internal;
 
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past
 /// them is copied by the body's first statements.
-const ENGINE_SLOTS: usize = 8;
+const ENGINE_SLOTS: u32 = 8;
 
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
@@ -130,22 +130,27 @@ impl Function<'_> {
     }
 
     /// Whether the lowering covers the frame of the function's body: no `__va_list` prologue
-    /// (FTE-18.6), no parameter past the engine's slots (FTEF-32.26), no out parameter stored
-    /// back where it returns (FTEF-32.24), and no class's member function, which reads `self`
-    /// as its `this` (FTEF-17.14), and no struct, whose pieces past a slot are copied in. A
-    /// parameter of any other type is a local the call fills, which takes no statement.
+    /// (FTE-18.6), no out parameter stored back where it returns (FTEF-32.24), and no class's
+    /// member function, which reads `self` as its `this` (FTEF-17.14). A parameter in the
+    /// engine's slots is a local the call fills, which takes no statement.
     fn frame_covered(&self) -> bool {
         let ty = self.ty;
-        let structs = ty
-            .params
-            .iter()
-            .any(|param| self.index.struct_shape(param).is_some());
         let ins = ty.labels.0.iter().all(|label| label.passing == Passing::In);
         let member = self
             .index
             .def(self.def)
             .is_none_or(|def| def.member_of.is_some());
-        !ty.variadic && !structs && ins && !member && ty.params.len() <= ENGINE_SLOTS
+        !ty.variadic && ins && !member
+    }
+
+    /// The parameter of the function named `name`, its local.
+    fn parameter(&self, name: &str) -> Option<DefId> {
+        self.index
+            .definitions()
+            .find(|(_, def)| {
+                def.kind == DefKind::Param && def.owner == Some(self.def) && def.name == name
+            })
+            .map(|(id, _)| id)
     }
 }
 
@@ -303,6 +308,7 @@ impl<'t> Fteqcc<'t, '_> {
         if !self.function.frame_covered() {
             return Err(Gap::Frame.into());
         }
+        self.extra_parameters()?;
         for &id in self.tree.statements() {
             let node = self.node(id)?;
             if node.kind == Kind::Stmt(Stmt::State) {
@@ -2280,6 +2286,56 @@ impl<'t> Fteqcc<'t, '_> {
         let at = self.next();
         self.body.effects.push((at, Effect::Autocvar(global)));
         Ok(global)
+    }
+
+    /// FTEF-32.26: the words of each parameter in a slot past the engine's eight copied from
+    /// the slot's `$parmN` global, which the engine fills only for the first eight
+    /// (`//extra parms need to be explicitly copied.`), a piece for each slot by its size; a
+    /// parameter takes a slot for each three of its words, and at least one.
+    fn extra_parameters(&mut self) -> Lowered<()> {
+        let function = self.function;
+        let start = function
+            .index
+            .body_start(function.def)
+            .map_or(0, |location| location.span.start);
+        let target = self.tree.context().target_at(start);
+        let mut slot: u32 = 0;
+        for (at, param) in function.ty.params.iter().enumerate() {
+            let first = slot;
+            // A type of no known size is a word, as any but a vector or a struct is.
+            let words = self.element_words(Some(param)).or_else(|| {
+                let shape = function.index.struct_shape(param)?;
+                Some(shape.words)
+            });
+            let in_slots = words.unwrap_or(1).div_ceil(VECTOR_WORDS).max(1);
+            slot = slot.saturating_add(in_slots);
+            if slot <= ENGINE_SLOTS {
+                continue;
+            }
+            let words = words.ok_or(Gap::Frame)?;
+            let local = function
+                .ty
+                .labels
+                .0
+                .get(at)
+                .and_then(|label| label.name.as_deref())
+                .and_then(|name| function.parameter(name))
+                .ok_or(Gap::Frame)?;
+            for (op, word) in target.store_pieces(words) {
+                let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
+                if from < ENGINE_SLOTS {
+                    continue;
+                }
+                let within = word.checked_rem(VECTOR_WORDS).unwrap_or(0);
+                let from = u8::try_from(from).map_err(|_| Gap::Frame)?;
+                self.push(BodyStatement {
+                    a: Name::Parameter(from).word(within),
+                    b: Some(Name::Def(local, word)),
+                    ..BodyStatement::bare(op)
+                });
+            }
+        }
+        Ok(())
     }
 
     /// FTEF-9.23: `spawn(Class)`, `spawn` called, then `spawnfunc_Class` with the new entity as
