@@ -736,7 +736,11 @@ impl Checker<'_> {
                 };
                 continue;
             }
-            let store = if function.is_variant_parameter(at) {
+            let store = if function
+                .params
+                .get(at)
+                .is_some_and(Type::is_variant_parameter)
+            {
                 Op::StoreV
             } else {
                 self.argument_store(words, span)
@@ -810,7 +814,11 @@ impl Checker<'_> {
                 .get(at)
                 .and_then(|param| self.env.layout(param))
                 .map_or(1, |l| l.words);
-            let vector = words == VECTOR_WORDS || function.is_variant_parameter(at);
+            let vector = words == VECTOR_WORDS
+                || function
+                    .params
+                    .get(at)
+                    .is_some_and(Type::is_variant_parameter);
             let default = params.get(at).and_then(|param| param.default_name(at));
             let register = registers
                 .as_mut()
@@ -1903,19 +1911,6 @@ impl FunctionType {
                     })
             })
             .collect()
-    }
-
-    /// FTE-18.9: whether the function type's parameter `slot` is a variant or a field of one,
-    /// which an argument is stored to by three words, its `size`.
-    #[must_use]
-    pub fn is_variant_parameter(&self, slot: usize) -> bool {
-        self.params.get(slot).is_some_and(|param| {
-            let held = match param {
-                Type::Field(inner) => inner.as_ref(),
-                other => other,
-            };
-            matches!(held, Type::Named(name) if &**name == "__variant")
-        })
     }
 }
 

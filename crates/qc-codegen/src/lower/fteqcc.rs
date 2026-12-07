@@ -2848,7 +2848,13 @@ impl<'t> Fteqcc<'t, '_> {
                     }
                 }
                 // FTE-18.9: a variant or a field of one takes three words, whatever is passed.
-                _ if function.is_variant_parameter(at) => Op::StoreV,
+                _ if function
+                    .params
+                    .get(at)
+                    .is_some_and(Type::is_variant_parameter) =>
+                {
+                    Op::StoreV
+                }
                 _ => slot_store(to).ok_or(gap)?,
             };
             let register = (slot < operands).then_some(slot);
@@ -3922,7 +3928,11 @@ fn defaults(
             (false, Some(value)) => Name::Immediate(value),
             (false, None) => return None,
         };
-        let store = if function.is_variant_parameter(at) {
+        let store = if function
+            .params
+            .get(at)
+            .is_some_and(Type::is_variant_parameter)
+        {
             Op::StoreV
         } else {
             slot_store(index.etype(function.params.get(at)?)?)?
