@@ -1541,7 +1541,16 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (target, value) = (self.node(*target)?, self.node(*value)?);
         let target_etype = target.typed.etype;
-        let Some(store) = node.typed.opcode else {
+        // FTEF-6.31: a struct or a union is copied by its words to an element at a constant
+        // index, whichever store the check gave the element.
+        let constant_element = target.kind == Kind::Expr(Expr::Index)
+            && match target.children.as_slice() {
+                [_, index] => self.node(*index)?.typed.constant.is_some(),
+                _ => false,
+            };
+        let structured = matches!(target_etype, Some(Etype::Struct | Etype::Union));
+        let store = node.typed.opcode.filter(|_| !(structured && constant_element));
+        let Some(store) = store else {
             return self.struct_assign(node, (target, value));
         };
         // FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
