@@ -2369,11 +2369,9 @@ impl<'t> Fteqcc<'t, '_> {
             let chained =
                 base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
             if self.node(*index)?.typed.constant.is_none() || chained {
-                if used == ValueUse::Read {
-                    return Err(Gap::Store.into());
-                }
+                // FTEF-19.78: the assignment's value is the value stored, read again.
                 let to = target_etype.filter(|_| converts);
-                return self.array_set((node, target), value, store, to);
+                return self.array_set((node, target), value, (store, used), to);
             }
             if target.kind == Kind::Expr(Expr::Member) {
                 self.struct_member(target, Gap::Store)?
@@ -9232,12 +9230,14 @@ impl<'t> Fteqcc<'t, '_> {
     /// with no opcode to store an array by: [`Self::accessor_index`], then the value, the
     /// index, a vector array's divided back by 3, stored to the setter's first parameter
     /// unless it folds, the value, converted to `to` when the assignment `node` converts it, to
-    /// its second by its size `store`, then the call of `ArraySet*`.
+    /// its second by its size `store`, then the call of `ArraySet*`. The assignment's value is
+    /// the value stored; one still in `RETURN` that is `used` is copied before the call
+    /// (FTE-18.13).
     fn array_set(
         &mut self,
         (node, target): (&Node, &Node),
         value: &Node,
-        store: Op,
+        (store, used): (Op, ValueUse),
         to: Option<Etype>,
     ) -> Lowered<Name> {
         let gap = Gap::Store;
@@ -9307,19 +9307,25 @@ impl<'t> Fteqcc<'t, '_> {
             of.store()
         };
         // FTE-18.13: the stored value is the assignment's, still live, which the call copies.
-        let live = self.live;
+        let live = match (used, stored) {
+            (ValueUse::Read, Name::Return) => {
+                Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 })
+            }
+            _ => self.live,
+        };
         self.push(BodyStatement {
             a: Some(stored),
             b: Some(Name::Parameter(1)),
             ..BodyStatement::bare(by_size)
         });
         self.live = live;
+        let mark = self.copies.len();
         self.clobber();
         self.push(BodyStatement {
             a: Some(Name::ArraySet(def)),
             ..BodyStatement::bare(Op::Call2)
         });
-        Ok(stored)
+        Ok(self.renamed(stored, mark))
     }
 
     /// The words of `target`, an element of the array `def` at an index that is no constant,
