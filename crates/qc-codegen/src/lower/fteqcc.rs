@@ -586,6 +586,7 @@ impl<'t> Fteqcc<'t, '_> {
     fn renamed(&self, name: Name, mark: usize) -> Name {
         match (name, self.copies.get(mark)) {
             (Name::Return, Some(&copy)) => copy,
+            (Name::ReturnWord(word), Some(&copy)) => copy.word(word).unwrap_or(name),
             _ => name,
         }
     }
@@ -3823,6 +3824,16 @@ impl<'t> Fteqcc<'t, '_> {
             let component = self.function.index.component(field, at).ok_or(gap)?;
             let entity = self.value(entity)?;
             return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
+        }
+        // FTEF-31.27: a vector value at a constant index, a call's or a statement's, is that
+        // word of the return global or of the temporary.
+        if !matches!(base.kind, Kind::Expr(Expr::Index | Expr::Name | Expr::Member))
+            && base.typed.ty == vector
+            && let Some(constant) = index.typed.constant
+        {
+            let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+            let value = self.value(base)?;
+            return value.word(at).ok_or_else(|| gap.into());
         }
         // The base is read before the index.
         let inner = match base.kind {
