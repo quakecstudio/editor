@@ -38,6 +38,8 @@ const WORD_BITS: u32 = 32;
 /// The bits of a byte, which `OP_BITEXTEND_*`'s operand holds the width in and the offset
 /// above (`(bitofs<<8)|bits`).
 const BYTE_BITS: u32 = 8;
+/// An integer's sign bit, the bias that makes an unsigned comparison a signed one (FTEF-27.7).
+const SIGN_BIT: u32 = 0x8000_0000;
 /// The bits of a 16-bit integer.
 const SHORT_BITS: u32 = 16;
 /// The low byte of a word.
@@ -2448,6 +2450,14 @@ impl<'t> Fteqcc<'t, '_> {
         if base.kind != Kind::Expr(Expr::Name) || self.function.index.array_len(def).is_none() {
             return Ok(None);
         }
+        // The index is made an integer, a float constant's conversion folded to a constant.
+        if let Some(from) = index.typed.etype.filter(|&etype| etype != Etype::Integer) {
+            let at = (
+                Name::Immediate(constant.immediate().ok_or(gap)?),
+                Some(constant),
+            );
+            self.convert(node, at, from, Etype::Integer, gap)?;
+        }
         let at = u32::from_le_bytes(constant.eval_int().ok_or(gap)?.to_le_bytes());
         let bit = at.wrapping_mul(narrow.bits);
         let word = bit.checked_div(WORD_BITS).unwrap_or(0);
@@ -3340,31 +3350,13 @@ impl<'t> Fteqcc<'t, '_> {
         let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
         let mark = self.copies.len();
         let [_, by] = Opcode::of(op).ok_or(gap)?.operand_etypes();
-        let operand = match value {
-            Some(value) => {
-                let read = self.value(value)?;
-                self.converted(node, value, read, by, gap)?
-            }
-            None => {
-                let decrement = matches!(
-                    node.kind,
-                    Kind::Expr(
-                        Expr::Postfix(PostfixStep::Decrement)
-                            | Expr::Unary(Some(UnaryOp::PreDecrement))
-                    )
-                );
-                let step: i32 = if decrement { -1 } else { 1 };
-                let step = match by {
-                    Etype::Float => {
-                        Constant::float(f32::from(i8::try_from(step).map_err(|_| gap)?))
-                    }
-                    Etype::Integer | Etype::Uint => {
-                        Constant::int(step.checked_mul(scale).ok_or(gap)?)
-                    }
-                    _ => return Err(gap.into()),
-                };
-                (Name::Immediate(step.immediate().ok_or(gap)?), Some(step))
-            }
+        // FTEF-6.44: an 8- or 16-bit place is loaded before the value is read.
+        let narrow_place = self.narrow(target).is_some()
+            && matches!(place, Updated::Pointer(..) | Updated::NarrowElement(..));
+        let first = if narrow_place {
+            None
+        } else {
+            Some(self.update_operand(node, value, (by, scale), gap)?)
         };
         let current = match place {
             Updated::Field(entity, field) => {
@@ -3373,6 +3365,7 @@ impl<'t> Fteqcc<'t, '_> {
                     let address = self.made(Op::Address, entity, Name::Def(field, 0));
                     let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
                     let made = makes.then(|| Name::Made(self.next()));
+                    let operand = first.ok_or(gap)?;
                     self.push(BodyStatement {
                         a: Some(operand.0),
                         b: Some(address),
@@ -3457,6 +3450,7 @@ impl<'t> Fteqcc<'t, '_> {
                     };
                     let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
                     let made = makes.then(|| Name::Made(self.next()));
+                    let operand = first.ok_or(gap)?;
                     self.push(BodyStatement {
                         a: Some(operand.0),
                         b: Some(address),
@@ -3505,6 +3499,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
         };
         let (place, current) = current;
+        let operand = match first {
+            Some(operand) => operand,
+            None => self.update_operand(node, value, (by, scale), gap)?,
+        };
         let updated = self.emit(node, None, op, current, Some(operand), gap)?;
         // FTEF-29.2: a compound assignment's result is converted to the target's type; a
         // step's is stored as it is (FTEF-29.5).
@@ -3583,6 +3581,34 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-29.13: a step after its operand reads the old value, the copy, the field's load
         // or the definition; a step before it and a compound assignment the new one.
         Ok(if postfix { current.0 } else { new })
+    }
+
+    /// An update's operand: its value converted to the opcode's right operand (FTEF-29.2), or a
+    /// step's 1, scaled by a pointer's step (FTEF-29.5).
+    fn update_operand(
+        &mut self,
+        node: &Node,
+        value: Option<&Node>,
+        (by, scale): (Etype, i32),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        if let Some(value) = value {
+            let read = self.value(value)?;
+            return self.converted(node, value, read, by, gap);
+        }
+        let decrement = matches!(
+            node.kind,
+            Kind::Expr(
+                Expr::Postfix(PostfixStep::Decrement) | Expr::Unary(Some(UnaryOp::PreDecrement))
+            )
+        );
+        let step: i32 = if decrement { -1 } else { 1 };
+        let step = match by {
+            Etype::Float => Constant::float(f32::from(i8::try_from(step).map_err(|_| gap)?)),
+            Etype::Integer | Etype::Uint => Constant::int(step.checked_mul(scale).ok_or(gap)?),
+            _ => return Err(gap.into()),
+        };
+        Ok((Name::Immediate(step.immediate().ok_or(gap)?), Some(step)))
     }
 
     /// FTE-13.17, FTE-13.18: a reference whose value is discarded is not read
@@ -4649,8 +4675,8 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-27.3: an opcode with rules of its own, which the target lacks: float and integer
-    /// shifts, an integer's complement, a bit extension and pointer arithmetic; any other is
-    /// not covered.
+    /// shifts, an integer's complement, unsigned division and comparison, a bit extension and
+    /// pointer arithmetic; any other is not covered.
     fn special(&mut self, at: &Node, op: Op, lhs: Val, rhs: Option<Val>, gap: Gap) -> Lowered<Val> {
         match op {
             // FTEF-27.27: a float shift as the integer shift of both operands made integers.
@@ -4672,6 +4698,25 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 let minus_one = self.make(Constant::int(-1), gap)?;
                 self.emit(at, None, Op::SubI, minus_one, Some(lhs), gap)
+            }
+            // FTEF-27.7: an unsigned division as the signed one, "assuming the high bit is not
+            // set".
+            Op::DivU => self.emit(at, None, Op::DivI, lhs, rhs, gap),
+            // FTEF-27.7: an unsigned comparison as floats where the target has no integer
+            // comparison, else both biased by 2^31 and compared as signed integers.
+            Op::LtU | Op::LeU => {
+                let rhs = rhs.ok_or(gap)?;
+                if !self.context_target(at).valid(Op::LtI) {
+                    let lhs = self.emit(at, None, Op::ConvUf, lhs, None, gap)?;
+                    let rhs = self.emit(at, None, Op::ConvUf, rhs, None, gap)?;
+                    let then = if op == Op::LtU { Op::LtF } else { Op::LeF };
+                    return self.emit(at, None, then, lhs, Some(rhs), gap);
+                }
+                let bias = uint_value(SIGN_BIT).ok_or(gap)?;
+                let lhs = self.emit(at, None, Op::SubU, lhs, Some(bias), gap)?;
+                let rhs = self.emit(at, None, Op::SubU, rhs, Some(bias), gap)?;
+                let then = if op == Op::LtU { Op::LtI } else { Op::LeI };
+                self.emit(at, None, then, lhs, Some(rhs), gap)
             }
             // FTEF-27.17: `!` of an integer as `== 0`, `OP_EQ_FNC` of the int 0, read where it
             // is.
@@ -6714,6 +6759,9 @@ impl<'t> Fteqcc<'t, '_> {
         node: &Node,
         gap: Gap,
     ) -> Lowered<Option<(DefId, Name, Bitfield)>> {
+        if node.kind == Kind::Expr(Expr::Index) {
+            return self.narrow_array_index(node);
+        }
         let Some(place) = node.typed.bitfield else {
             return Ok(None);
         };
@@ -6772,6 +6820,41 @@ impl<'t> Fteqcc<'t, '_> {
         let offset = self.emit(node, None, Op::MulI, (offset, None), Some(bytes), gap)?;
         let address = self.made(Op::AddI, address, offset.0);
         self.narrow_load(node, narrow, (address, None), gap)
+    }
+
+    /// FTEF-31.40: the array, the integer index and the 8- or 16-bit integer of `node`, `a[i]`
+    /// of an array of them a name gives at an index that is no constant: the index, checked
+    /// against the array's length where the target checks and made an integer. `None` for any
+    /// other node, and on a target without `OP_GLOBALADDRESS`.
+    fn narrow_array_index(&mut self, node: &Node) -> Lowered<Option<(DefId, Name, Bitfield)>> {
+        let gap = Gap::Expr(Expr::Index);
+        let [base, index] = node.children.as_slice() else {
+            return Ok(None);
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (Some(narrow), Some(def)) = (self.narrow(node), base.typed.def) else {
+            return Ok(None);
+        };
+        let Some(length) = self.function.index.array_len(def) else {
+            return Ok(None);
+        };
+        if base.kind != Kind::Expr(Expr::Name)
+            || index.typed.constant.is_some()
+            || !self.context_target(node).valid(Op::Globaladdress)
+        {
+            return Ok(None);
+        }
+        let mut word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
+        let mut at = self.value(index)?;
+        if self.checks_bounds(node) {
+            at = self.integer(at, &mut word);
+            self.push(BodyStatement {
+                a: Some(at),
+                b: Some(Name::Count(length)),
+                ..BodyStatement::bare(Op::Boundcheck)
+            });
+        }
+        Ok(Some((def, self.integer(at, &mut word), narrow)))
     }
 
     /// FTEF-31.20: `value` stored by [`Self::small_store`] to the 8- or 16-bit `narrow` at
@@ -7767,19 +7850,14 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// FTEF-31.2: `a[i]` of a constant index, the element of the array or the vector `a` it
-    /// names, a word for each word before it; a vector array's index is scaled by 3 as a
-    /// constant, made where it is. An index that is no constant, and an element of anything
-    /// else, are not covered yet.
-    fn element(&mut self, node: &Node) -> Lowered<Name> {
-        let gap = Gap::Expr(Expr::Index);
-        let [base, index] = node.children.as_slice() else {
-            return Err(gap.into());
-        };
-        if let Some(read) = self.packed_read(node, gap)? {
-            return Ok(read);
-        }
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
+    /// An element of an entity's vector field: its component's field (QC-11.7, FTEF-31.26), or
+    /// `None` when the base is no vector field.
+    fn vector_field_element(
+        &mut self,
+        node: &Node,
+        (base, index): (&Node, &Node),
+        gap: Gap,
+    ) -> Lowered<Option<Name>> {
         let vector = Some(Type::Simple(SimpleType::Vector));
         // QC-11.7: an entity's vector field at a constant index is its component's field, loaded.
         let field = self.is_field(base)?;
@@ -7789,7 +7867,7 @@ impl<'t> Fteqcc<'t, '_> {
             let (entity, field) = self.field_of(base, gap)?;
             let component = self.function.index.component(field, at).ok_or(gap)?;
             let entity = self.entity(entity)?;
-            return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
+            return Ok(Some(self.made(Op::LoadF, entity, Name::Def(component, 0))));
         }
         // FTEF-31.26: at an index that is no constant the component's field is loaded from the
         // vector field's own, as an array of fields' is, and read through the entity.
@@ -7813,8 +7891,37 @@ impl<'t> Fteqcc<'t, '_> {
             }
             let at = self.integer(at, &mut word);
             let component = self.made(Op::LoadaFld, Name::Def(field, 0), at);
-            return Ok(self.made(Op::LoadF, entity, component));
+            return Ok(Some(self.made(Op::LoadF, entity, component)));
         }
+        Ok(None)
+    }
+
+    /// FTEF-31.2: `a[i]` of a constant index, the element of the array or the vector `a` it
+    /// names, a word for each word before it; a vector array's index is scaled by 3 as a
+    /// constant, made where it is. An index that is no constant, and an element of anything
+    /// else, are not covered yet.
+    fn element(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Index);
+        let [base, index] = node.children.as_slice() else {
+            return Err(gap.into());
+        };
+        if let Some(read) = self.packed_read(node, gap)? {
+            return Ok(read);
+        }
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        // FTEF-31.40: an element of an array of 8- or 16-bit integers at an index that is no
+        // constant is read through its address.
+        if index.typed.constant.is_none()
+            && self.context_target(node).valid(Op::Globaladdress)
+            && let Some(narrow) = self.narrow(node)
+            && let Some(address) = self.narrow_address(node, gap)?
+        {
+            return self.narrow_load(node, narrow, (address, None), gap);
+        }
+        if let Some(read) = self.vector_field_element(node, (base, index), gap)? {
+            return Ok(read);
+        }
+        let vector = Some(Type::Simple(SimpleType::Vector));
         if let (Some(vector), Some(constant)) = (base.typed.constant, index.typed.constant) {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
             return self.constant_word(vector, at, gap);
