@@ -3066,7 +3066,12 @@ impl<'t> Fteqcc<'t, '_> {
                     // FTEF-29.18: one with no result gives the value it was given.
                     return Ok(made.unwrap_or(operand.0));
                 }
-                let load = own_load(Some(etype)).ok_or(gap)?;
+                // FTEF-27.9: a load the target lacks by the load it is written as.
+                let load = field_load_op(Some(etype)).ok_or(gap)?;
+                let load = match emulation(load) {
+                    Emulation::Replaced(other) if !self.context_target(target).valid(load) => other,
+                    _ => load,
+                };
                 let loaded = self.made(load, entity, Name::Def(field, 0));
                 (Updated::Field(entity, field), (loaded, None))
             }

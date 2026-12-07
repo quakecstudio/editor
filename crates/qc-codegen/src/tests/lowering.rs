@@ -1153,6 +1153,19 @@ fn read_steps_lower() {
     }
 }
 
+// spec FTEF-27.9: an integer's or a pointer's field is loaded for its update by its own load, or
+// on a target without it by `OP_LOAD_F`, into a temporary
+#[test]
+fn field_updates_lower() {
+    let source = "entity self;\n.int n;\n.float *fp;\nvoid end_sys_fields;\nint r;\n\
+         void t(entity e) { r = e.n++; e.n++; e.n += 2; e.fp++; r = e.n; };\n";
+    for pragma in ["fte", "qss"] {
+        let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-31.20: an element at an index that is no constant is updated by its load and a
 // store through the array's address; FTEF-31.45: on DarkPlaces' target through its global's
 // number, taken again for the store
