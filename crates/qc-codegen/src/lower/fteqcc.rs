@@ -1853,9 +1853,6 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let scrutinee = self.node(*scrutinee)?;
         let ty = scrutinee.typed.ty.as_ref().ok_or(gap)?;
-        if scrutinee.typed.constant.is_some() {
-            return Err(gap.into());
-        }
         let mut tested = self.value(scrutinee)?;
         // FTE-18.13: the jump copies a call's value the cases still read.
         if self.live.is_some() {
@@ -1930,7 +1927,14 @@ impl<'t> Fteqcc<'t, '_> {
                         Some(Etype::Function | Etype::Field) => Op::EqFnc,
                         _ => return Err(gap.into()),
                     };
-                    let equal = self.made(eq, tested, *value);
+                    // A constant switched on and a constant case fold to whether they are equal.
+                    let equal = match (scrutinee.typed.constant, values.first()) {
+                        (Some(on), Some(case)) if case.typed.constant.is_some() => {
+                            let case = Some((*value, case.typed.constant));
+                            self.emit(node, None, eq, (tested, Some(on)), case, gap)?.0
+                        }
+                        _ => self.made(eq, tested, *value),
+                    };
                     self.jump(Op::IfI, Some(equal))
                 }
                 ([_, _], [low, high], Op::Goto) => {
@@ -2858,7 +2862,10 @@ impl<'t> Fteqcc<'t, '_> {
             };
             if let Some(single) = storef {
                 let (op, zero) = match size {
-                    VECTOR_WORDS => (Op::StorefV, Constant::vector([0.0; 3]).immediate()),
+                    VECTOR_WORDS => (
+                        Op::StorefV,
+                        Constant::vector([0.0; VECTOR_COMPONENTS]).immediate(),
+                    ),
                     // A constant 0 to a pair is `OP_STOREF_V` of the zero vector in FTEQCC,
                     // three words to two, not covered.
                     PAIR_WORDS if null => return Err(gap.into()),
@@ -2875,7 +2882,10 @@ impl<'t> Fteqcc<'t, '_> {
                 // FTEF-6.18: through the field's address, a float's store for a word of a
                 // value of more than one.
                 let (op, zero) = match size {
-                    VECTOR_WORDS => (Op::StorepV, Constant::vector([0.0; 3]).immediate()),
+                    VECTOR_WORDS => (
+                        Op::StorepV,
+                        Constant::vector([0.0; VECTOR_COMPONENTS]).immediate(),
+                    ),
                     PAIR_WORDS => (Op::StorepI64, Constant::int64(0).immediate()),
                     _ if words == 1 => (etype.storep(&opcodes), None),
                     _ => (Op::StorepF, Constant::float(0.0).immediate()),
@@ -8027,6 +8037,18 @@ impl<'t> Fteqcc<'t, '_> {
             }
             let at = self.integer(at, &mut word);
             let component = self.made(Op::LoadaFld, Name::Def(field, 0), at);
+            return Ok(Some(self.made(Op::LoadF, entity, component)));
+        }
+        // FTEF-31.26: on a target without `OP_LOADA_FLD`, the component's field from the vector
+        // field's getter, `ArrayGet*NAME`, as an array of fields' is (FTEF-19.78).
+        if field && base.typed.ty == vector && index.typed.constant.is_none() {
+            let (entity, field) = self.field_of(base, gap)?;
+            let entity = self.entity(entity)?;
+            if entity == Name::Return || index.typed.ty != Some(Type::Simple(SimpleType::Float)) {
+                return Err(gap.into());
+            }
+            let at = self.value(index)?;
+            let component = self.getter_call(node, field, (at, ArrayOf::Words), IndexRead::Once);
             return Ok(Some(self.made(Op::LoadF, entity, component)));
         }
         Ok(None)
