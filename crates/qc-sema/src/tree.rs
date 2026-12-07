@@ -524,6 +524,16 @@ impl Builder {
         }
     }
 
+    /// Gives the expression last closed at `span` the helper `def`, called for a conversion of
+    /// its value the checker made after closing it, an argument's (FTE-19.11).
+    pub(crate) fn set_helper(&mut self, span: Span, def: DefId) {
+        if let Some(&id) = self.tree.typed_at.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+        {
+            node.typed.helper = Some(def);
+        }
+    }
+
     /// A node with no children: one the checker reads as a token, not an expression.
     pub(crate) fn leaf(&mut self, kind: Kind, span: Span, typed: Typed) {
         let open = self.open();

@@ -689,6 +689,7 @@ impl Checker<'_> {
         self.live_return = Some(1);
         self.live_call = call;
         self.helpers.insert((span.start, span.end), function);
+        self.tree.set_helper(span, function);
         call
     }
 

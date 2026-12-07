@@ -138,6 +138,9 @@ pub struct ModuleIndex {
     /// The type each named type a definition is written with stands for, when it is another:
     /// a typedef's, or an enum's base type (FTEF-7.2, FTEF-19.10).
     pub(crate) aliases: HashMap<Type, Type>,
+    /// The basic type of each named type a definition, a function's return or parameter, a
+    /// pointer's target or a struct's member is written with (FTEF-23.3).
+    pub(crate) etypes: HashMap<Type, crate::Etype>,
     /// The definitions FTEQCC holds constant, `def->constant` (FTEF-19.3): an initialised
     /// global that is no `var`, an enum's item, a function.
     pub(crate) constants: HashSet<DefId>,
@@ -539,6 +542,26 @@ impl ModuleIndex {
     #[must_use]
     pub fn alias(&self, ty: &Type) -> Option<&Type> {
         self.aliases.get(ty)
+    }
+
+    /// The basic type of `ty` as the checker reads it (FTEF-23.3): a named one's when a
+    /// definition, a function's return or parameter, a pointer's target or a struct's member
+    /// is written with it.
+    #[must_use]
+    pub fn etype(&self, ty: &Type) -> Option<crate::Etype> {
+        use crate::{Etype, SimpleType};
+        Some(match ty {
+            Type::Simple(SimpleType::Void) => Etype::Void,
+            Type::Simple(SimpleType::Float) => Etype::Float,
+            Type::Simple(SimpleType::Vector) => Etype::Vector,
+            Type::Simple(SimpleType::String) => Etype::String,
+            Type::Simple(SimpleType::Entity) => Etype::Entity,
+            Type::Function(_) => Etype::Function,
+            Type::Field(_) => Etype::Field,
+            Type::Pointer(_) => Etype::Pointer,
+            Type::Named(_) => return self.etypes.get(ty).copied(),
+            Type::Unknown => return None,
+        })
     }
 
     /// What a definition of the C scalar type `ty` is in a progs, through a typedef and an

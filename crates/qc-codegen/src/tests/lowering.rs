@@ -536,3 +536,22 @@ fn conversions_and_emulations_lower() {
     assert_eq!(report.lowered, 1, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-32.27: each argument is stored to its slot by its parameter's size, the call's
+// value in `RETURN` of its return type's words.
+// spec FTEF-29.21: an argument of another basic type than its parameter's is converted first.
+// spec FTE-18.13: a call's value an operation folding to a constant read is not copied before
+// the next call.
+#[test]
+fn calls_of_any_one_slot_type_lower() {
+    let source = "int k; float g; vector v; typedef float num;\n\
+         float(int a, float b) fi = #1; int(float x) ri = #2; void(vector a, ...) va = #3;\n\
+         num(num a) nn = #4;\n\
+         void() t = { g = fi(k, k); g = fi(g, g); k = ri(k); g = ri(g); va(v, k, g); \
+         fi(3, 4); g = nn(g); g = nn(k); g = nn(1 || nn(g)); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}

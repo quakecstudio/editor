@@ -299,6 +299,11 @@ impl Resolver<'_> {
                     written.extend(function.params.iter().cloned());
                 }
                 Type::Named(_) => {
+                    if !self.index.etypes.contains_key(&ty)
+                        && let Some(shape) = self.shape(&ty)
+                    {
+                        self.index.etypes.insert(ty.clone(), shape.etype);
+                    }
                     if !self.index.scalars.contains_key(&ty)
                         && let Some(scalar) = self.scalar_of(&ty)
                     {

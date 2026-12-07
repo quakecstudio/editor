@@ -1868,6 +1868,10 @@ impl<'t> Fteqcc<'t, '_> {
                 if checked.is_none() && flags.has(FteFlag::AssumeInteger) {
                     return Err(gap.into());
                 }
+                // A call's value the folded operation read is no longer live (FTE-18.13).
+                if lhs.0 == Name::Return || rhs.is_some_and(|(rhs, _)| rhs == Name::Return) {
+                    self.live = None;
+                }
                 return self.make(checked.unwrap_or(folded), gap);
             }
             None => {}
@@ -2335,13 +2339,12 @@ impl<'t> Fteqcc<'t, '_> {
         else {
             return Err(gap.into());
         };
-        let returned = match function.ret {
-            Type::Simple(SimpleType::Void) => None,
-            Type::Simple(SimpleType::Vector) => Some(VECTOR_WORDS),
-            Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
-            | Type::Field(_)
-            | Type::Function(_) => Some(1),
-            _ => return Err(gap.into()),
+        let index = self.function.index;
+        // The words of the call's value, by its basic type.
+        let returned = match index.etype(&function.ret).ok_or(gap)? {
+            Etype::Void => None,
+            etype if slot_store(etype).ok_or(gap)? == Op::StoreV => Some(VECTOR_WORDS),
+            _ => Some(1),
         };
         let plain = function
             .labels
@@ -2368,7 +2371,7 @@ impl<'t> Fteqcc<'t, '_> {
         {
             return Err(gap.into());
         }
-        let after = defaults(callee, function, args.len()..passed).ok_or(gap)?;
+        let after = defaults(index, callee, function, args.len()..passed).ok_or(gap)?;
         // A function read from a field is loaded before the arguments.
         let called = if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
@@ -2383,7 +2386,7 @@ impl<'t> Fteqcc<'t, '_> {
             // FTE-18.7: an argument left empty is its parameter's default, read where it is.
             if arg.kind == Kind::Expr(Expr::Empty) {
                 let [(default, at, store)] =
-                    defaults(callee, function, slot..slot.saturating_add(1)).ok_or(gap)?[..]
+                    defaults(index, callee, function, slot..slot.saturating_add(1)).ok_or(gap)?[..]
                 else {
                     return Err(gap.into());
                 };
@@ -2393,26 +2396,37 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 continue;
             }
-            // An argument of another type is converted first (FTEF-29.21); one past the
-            // parameters of a variadic function is passed as it is.
-            let param = match function.params.get(slot) {
+            // An argument of another basic type is converted first (FTEF-29.21), one cast to a
+            // boolean compared with zero (FTEF-23.8); one past the parameters of a variadic
+            // function is passed as it is.
+            let from = arg.typed.etype.ok_or(gap)?;
+            let to = match function.params.get(slot) {
                 Some(param) => {
-                    if !arg.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, param)) {
+                    let to = index.etype(param).ok_or(gap)?;
+                    // A field or a pointer of another type, as a `.__variant` of three words, is
+                    // passed by its parameter's size, which is not covered yet.
+                    let boolean = param.fteqcc_scalar().is_some_and(CScalar::is_boolean);
+                    let reference = matches!(to, Etype::Field | Etype::Pointer);
+                    if (boolean || reference) && arg.typed.ty.as_ref() != Some(param) {
                         return Err(gap.into());
                     }
-                    param
+                    to
                 }
-                None if Operand::Word.admits(arg) => &Type::Simple(SimpleType::Float),
-                None => arg.typed.ty.as_ref().ok_or(gap)?,
+                None => from,
             };
-            let store = slot_store(param).ok_or(gap)?;
+            let store = slot_store(to).ok_or(gap)?;
             let register = (slot < operands).then_some(slot);
             let slot = u8::try_from(slot).map_err(|_| Internal::TooLarge)?;
             // FTE-18.11: a field read as an argument, in parentheses or not, is loaded once
             // every argument is read: to its slot by its size, or as the field's own load to
             // a value an operand names.
             let arg = self.unparenthesised(arg)?;
-            if arg.kind == Kind::Expr(Expr::Member) && !self.of_struct(arg)? {
+            let field = arg.kind == Kind::Expr(Expr::Member) && !self.of_struct(arg)?;
+            // FTEF-32.20: a field converted is loaded where it is read, which is not covered yet.
+            if field && from != to {
+                return Err(gap.into());
+            }
+            if field {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
                 let entity = self.value(entity)?;
                 let load = match register {
@@ -2424,6 +2438,7 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let value = self.value(arg)?;
+            let value = self.converted(arg, arg, value, to, gap)?.0;
             match register.and_then(|register| registers.get_mut(register)) {
                 Some(operand) => *operand = Some((value, self.copies.len())),
                 None => stores.push((value, self.copies.len(), slot, store)),
@@ -3278,13 +3293,19 @@ const fn own_load(ty: Option<&Type>) -> Option<Op> {
     }
 }
 
-/// The store of an argument to a parameter slot of type `param`, by its size (FTEF-32.27).
-const fn slot_store(param: &Type) -> Option<Op> {
-    match param {
-        Type::Simple(SimpleType::Vector) => Some(Op::StoreV),
-        Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
-        | Type::Field(_)
-        | Type::Function(_) => Some(Op::StoreF),
+/// The store of an argument to a parameter slot of basic type `etype`, by its size
+/// (FTEF-32.27).
+const fn slot_store(etype: Etype) -> Option<Op> {
+    match etype {
+        Etype::Vector => Some(Op::StoreV),
+        Etype::Float
+        | Etype::String
+        | Etype::Entity
+        | Etype::Field
+        | Etype::Function
+        | Etype::Integer
+        | Etype::Uint
+        | Etype::Pointer => Some(Op::StoreF),
         _ => None,
     }
 }
@@ -3293,6 +3314,7 @@ const fn slot_store(param: &Type) -> Option<Op> {
 /// a call of `callee` passes, with its slot and its store: the one the function's definition
 /// reads when it is called by name, else its type's; `None` where one is not covered.
 fn defaults(
+    index: &ModuleIndex,
     callee: &Node,
     function: &FunctionType,
     slots: std::ops::Range<usize>,
@@ -3307,7 +3329,8 @@ fn defaults(
             (false, Some(value)) => Name::Immediate(value),
             (false, None) => return None,
         };
-        defaults.push((default, slot, slot_store(function.params.get(at)?)?));
+        let store = slot_store(index.etype(function.params.get(at)?)?)?;
+        defaults.push((default, slot, store));
     }
     Some(defaults)
 }
