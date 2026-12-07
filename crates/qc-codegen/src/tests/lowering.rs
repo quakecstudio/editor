@@ -1304,3 +1304,39 @@ fn constant_indices_are_evaluated_as_integers() {
     assert_eq!(report.lowered, 4, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-18.31: an `until` loop repeats while its test fails, `while` and `do` alike.
+#[test]
+fn until_loops_lower() {
+    let report = fteqcc_report(
+        b"#pragma keyword enable until\nfloat g;\n\
+          void() t = { until (g) g = 1; do g = 2; until (g); until (1) g = 3; \
+          until (0) { if (g) break; } do g = 4; until (0); do g = 5; until (1); };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-18.3: a state header is `OP_STATE` of its frame and think function, the opcode the
+// check emitted it as.
+#[test]
+fn state_headers_lower() {
+    let report = fteqcc_report(
+        b"entity self; .float frame; .void() think; .float nextthink; float time;\n\
+          void() n; void() t = [1, n] { time = 1; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
+}
+
+// spec FTEF-27.27: a local's initialiser converted by the program's helper is a call of it,
+// not the arithmetic a target with no helper is given; that call is not lowered yet.
+#[test]
+fn a_local_converted_by_a_helper_is_not_lowered_as_arithmetic() {
+    let report = fteqcc_report(
+        b"#pragma target standard\nint k; float(int i) itof = #1;\n\
+          void() t = { local float f = k; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (0, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
