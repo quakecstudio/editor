@@ -258,7 +258,12 @@ impl<'e> Checker<'e> {
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
-            ast::Expr::Name(name) => self.named_def(name),
+            // FTEF-17.14: the keyword `this` names `self`.
+            ast::Expr::Name(name) => self.named_def(name).or_else(|| {
+                value
+                    .filter(|value| value.name.as_deref() == Some("this"))
+                    .and_then(|value| value.sym.def())
+            }),
             // A member named by a name: the definition the name resolves to, a field of an
             // entity's.
             ast::Expr::Field(field) => match field.field() {

@@ -6180,6 +6180,10 @@ impl<'t> Fteqcc<'t, '_> {
         match expr {
             // FTEF-14.81: `__FUNC__` names no definition but the function's name, a string.
             Expr::Name if node.typed.string.is_some() => self.literal(node),
+            // FTEF-19.80: `nil` names no definition but the constant 0.
+            Expr::Name if node.typed.def.is_none() && node.typed.constant.is_some() => {
+                self.literal(node)
+            }
             // FTEF-31.4: an array named alone is its address, `OP_GLOBALADDRESS` of it.
             Expr::Name if let Some(def) = self.array_head(node) => {
                 let made = Name::Made(self.next());
