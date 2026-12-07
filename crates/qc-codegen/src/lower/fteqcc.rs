@@ -3205,6 +3205,10 @@ impl<'t> Fteqcc<'t, '_> {
         if array {
             return self.literal(node);
         }
+        // FTE-13.18: an entity's vector field's component is its own field, loaded.
+        if self.component_field(node)?.is_some() {
+            return self.field_load(node, gap);
+        }
         if self.of_struct(node)? {
             return self.struct_member(node, gap);
         }
@@ -3256,6 +3260,15 @@ impl<'t> Fteqcc<'t, '_> {
     /// (FTEF-31.19).
     fn struct_member(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let element = self.only_child(node)?;
+        // FTEF-31.27: a component of a vector value, a call's or a statement's or one in
+        // parentheses, is that word of the return global or of the temporary.
+        if element.typed.etype == Some(Etype::Vector)
+            && !matches!(element.kind, Kind::Expr(Expr::Name | Expr::Index))
+        {
+            let word = self.member_word(node, element).ok_or(gap)?;
+            let value = self.value(element)?;
+            return value.word(word).ok_or_else(|| gap.into());
+        }
         if element.kind == Kind::Expr(Expr::Name) {
             let word = self.member_word(node, element).ok_or(gap)?;
             return match self.place(element)? {
