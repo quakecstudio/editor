@@ -1451,7 +1451,7 @@ impl<'t> Fteqcc<'t, '_> {
         let target = if target.kind == Kind::Expr(Expr::Member) && element.is_none() {
             self.struct_member(target, Gap::Store)?
         } else if let Some(element) = element {
-            let [_, index] = element.children.as_slice() else {
+            let [base, index] = element.children.as_slice() else {
                 return Err(Internal::Unlowered.into());
             };
             if self.node(*index)?.typed.constant.is_none() {
@@ -1459,6 +1459,12 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Gap::Store.into());
                 }
                 return self.array_set(target, value, store);
+            }
+            // An entity's vector field's component is stored through its address, not
+            // covered yet.
+            let base = self.node(*base)?;
+            if base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)? {
+                return Err(Gap::Store.into());
             }
             if target.kind == Kind::Expr(Expr::Member) {
                 self.struct_member(target, Gap::Store)?
@@ -3199,6 +3205,17 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         };
         let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let vector = Some(Type::Simple(SimpleType::Vector));
+        // QC-11.7: an entity's vector field at a constant index is its component's field, loaded.
+        let field = base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)?;
+        if let (true, true, Some(constant)) = (field, base.typed.ty == vector, index.typed.constant)
+        {
+            let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+            let (entity, field) = self.field_of(base, gap)?;
+            let component = self.function.index.component(field, at).ok_or(gap)?;
+            let entity = self.value(entity)?;
+            return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
+        }
         // The base is read before the index.
         let inner = match base.kind {
             Kind::Expr(Expr::Index) => Some(self.element(base)?),
@@ -3215,7 +3232,6 @@ impl<'t> Fteqcc<'t, '_> {
             };
         };
         self.value(index)?;
-        let vector = Some(Type::Simple(SimpleType::Vector));
         // A vector's word, of a vector or of a vector array's element, or an array's element.
         let (def, offset, length) = match (inner, base.typed.def) {
             (Some(Name::Def(def, offset)), _) if base.typed.ty == vector => (def, offset, None),

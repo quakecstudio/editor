@@ -46,7 +46,7 @@ use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
 };
-use crate::symbol::{DefId, Definition, FileId, Location, Reference};
+use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::Type;
 
 use profile::Profile;
@@ -530,6 +530,26 @@ impl ModuleIndex {
         self.def(def).is_some_and(|def| {
             def.generated && matches!(&def.ty, Type::Named(name) if &**name == "__variant")
         })
+    }
+
+    /// QC-11.7, FTEF-9.29: the component `word` of the vector or vector field `def`, the first
+    /// definition named `name_x`, `name_y` or `name_z` in `def`'s class, or at file level for
+    /// one in none, as the check reads it.
+    #[must_use]
+    pub fn component(&self, def: DefId, word: u32) -> Option<DefId> {
+        let suffix = COMPONENTS.get(usize::try_from(word).ok()?)?;
+        let vector = self.def(def)?;
+        let name = format!("{}{suffix}", vector.name);
+        self.definitions()
+            .find(|(_, other)| {
+                other.name == name
+                    && other.member_of == vector.member_of
+                    && matches!(
+                        other.kind,
+                        DefKind::Global | DefKind::Field | DefKind::Function
+                    )
+            })
+            .map(|(id, _)| id)
     }
 
     /// Whether `def` is an array whose size the model does not know, which a compiler cannot

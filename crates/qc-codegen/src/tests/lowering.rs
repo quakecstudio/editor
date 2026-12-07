@@ -901,6 +901,27 @@ fn function_names_lower() {
     }
 }
 
+// spec QC-11.7: an entity's vector field at a constant index is its component's `.float` field,
+// loaded, the first of the name at file level, as `e.f_y` is; a local of the name is not it.
+// spec FTEF-9.29: a class's vector member's component is its class's member, not a global of the
+// name.
+#[test]
+fn vector_field_components_lower() {
+    let source = "entity self; float g; float(float x) fabs = #43;\n\
+         void() e1 = { local float movedir_y = 1; g = movedir_y; }; .vector movedir;\n\
+         void() t1 = { g = self.movedir[0]; }; void() t2 = { g = self.movedir[2]; };\n\
+         void() t3 = { g = fabs(self.movedir[1]); };\n\
+         void() t4 = { g = self.movedir[0] + self.movedir[1]; };\n\
+         float mv_y; class C : entity { vector mv; }; C c; void() t5 = { g = c.mv[1]; };\n\
+         void() t6 = { self.movedir[1] = 2; };\n";
+    let report = fteqcc_report(format!("#pragma target fte\n{source}").as_bytes());
+    assert_eq!(report.lowered, 6, "{report:?}");
+    // A store to a component is through its address, not lowered yet.
+    let gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
+    assert_eq!(gaps, ["t6"], "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]
