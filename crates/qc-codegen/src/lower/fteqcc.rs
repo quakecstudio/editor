@@ -4023,11 +4023,7 @@ impl<'t> Fteqcc<'t, '_> {
         // FTE-18.6: the call counts at most the engine's slots, the arguments past them stored
         // to their `$parmN` globals.
         let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
-        if !plain
-            || function.varargs != VarargFloats::Floats
-            || (!function.variadic && args.len() > function.params.len())
-            || (passed < args.len() && passed < slots)
-        {
+        if !plain || (passed < args.len() && passed < slots) {
             return Err(gap.into());
         }
         // A function read from a field is loaded before the arguments.
@@ -4080,6 +4076,11 @@ impl<'t> Fteqcc<'t, '_> {
             let from = arg.typed.etype.ok_or(gap)?;
             let to = match function.params.get(at) {
                 Some(param) => index.etype(param).ok_or(gap)?,
+                // FTEF-21.37: a float past the parameters a type passes as a double is cast
+                // to one.
+                None if from == Etype::Float && function.varargs == VarargFloats::Doubles => {
+                    Etype::Double
+                }
                 None => from,
             };
             let store = match to {
@@ -4121,6 +4122,15 @@ impl<'t> Fteqcc<'t, '_> {
                 {
                     Op::StoreV
                 }
+                // FTEF-32.27: two words by `OP_STORE_I64` where the target has it, else
+                // `OP_STORE_V`.
+                Etype::Int64 | Etype::Uint64 | Etype::Double => {
+                    if self.context_target(arg).valid(Op::StoreI64) {
+                        Op::StoreI64
+                    } else {
+                        Op::StoreV
+                    }
+                }
                 _ => slot_store(to).ok_or(gap)?,
             };
             let register = (slot < operands).then_some(slot);
@@ -4131,10 +4141,11 @@ impl<'t> Fteqcc<'t, '_> {
             let arg = self.unparenthesised(arg)?;
             // FTEF-32.20, FTEF-32.28: one whose type is not the parameter's is loaded where it
             // is read, by its own type's load, and its value converted.
-            let same = function
-                .params
-                .get(at)
-                .is_none_or(|param| from == to && self.same_type(arg.typed.ty.as_ref(), param));
+            let same = from == to
+                && function
+                    .params
+                    .get(at)
+                    .is_none_or(|param| self.same_type(arg.typed.ty.as_ref(), param));
             if same && self.is_field(arg)? {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
                 let entity = self.entity(entity)?;
