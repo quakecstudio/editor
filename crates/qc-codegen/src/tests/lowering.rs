@@ -819,20 +819,19 @@ fn vector_logic_lowers() {
 }
 
 // spec FTEF-27.22: under `ifstring` a string in `&&` or `||` is first compared with `\"\"`, the
-// left operand's first, and two strings are not lowered yet; without it a string is read as it
-// is.
+// left operand's first, and two strings are `!(!a || !b)` or `!(!a && !b)`; without it a string
+// is read as it is.
 #[test]
 fn string_logic_lowers() {
     let source = "float g, f; string s; vector v;\n\
          void() t1 = { if (s && f) g = 1; }; void() t2 = { if (f || s) g = 1; };\n\
          void() t3 = { if (s || v) g = 1; }; void() t4 = { if (s && s) g = 1; };\n";
     for pragma in ["#pragma target standard", "#pragma target fte"] {
-        for (flag, lowered, gaps) in [("enable", 3, &["t4"][..]), ("disable", 4, &[])] {
+        for flag in ["enable", "disable"] {
             let source = format!("{pragma}\n#pragma flag {flag} ifstring\n{source}");
             let report = fteqcc_report(source.as_bytes());
-            assert_eq!(report.lowered, lowered, "{pragma} {flag}: {report:?}");
-            let found: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
-            assert_eq!(found, gaps, "{pragma} {flag}: {report:?}");
+            assert_eq!(report.lowered, 4, "{pragma} {flag}: {report:?}");
+            assert!(report.gaps.is_empty(), "{pragma} {flag}: {report:?}");
             assert!(report.diverged.is_empty(), "{pragma} {flag}: {report:?}");
         }
     }

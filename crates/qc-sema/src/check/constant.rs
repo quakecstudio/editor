@@ -218,7 +218,8 @@ impl Constant {
 
     /// `QCC_Eval_Truth` of the constant as its own type (FTEF-26.3): a float or double not 0, an
     /// integer or 64-bit value not 0, a string not empty, a vector by its first component.
-    pub(crate) fn truth(self) -> bool {
+    #[must_use]
+    pub fn truth(self) -> bool {
         match self.ty {
             ConstType::Float | ConstType::Vector => self.f() != 0.0,
             ConstType::Double => self.d() != 0.0,

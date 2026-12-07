@@ -740,7 +740,8 @@ impl Opcode {
     }
 
     /// `OpAssignsToB`: whether a statement of it writes operand b, a store's or a bit store's.
-    pub(crate) fn assigns_to_b(&self) -> bool {
+    #[must_use]
+    pub fn assigns_to_b(&self) -> bool {
         let op = self.op;
         (Op::BitsetstoreF..=Op::BitclrstorepF).contains(&op)
             || (Op::StoreI..=Op::StoreFi).contains(&op)
@@ -753,7 +754,8 @@ impl Opcode {
     /// `OpAssignsToC`: whether a statement of it writes operand c: any opcode of a type c but
     /// `void`, except the calls, switches and cases, the stores, the bit stores, the field
     /// stores, which read c, and `OP_BOUNDCHECK`, `OP_UNUSED` and `OP_POP`.
-    pub(crate) fn assigns_to_c(&self) -> bool {
+    #[must_use]
+    pub fn assigns_to_c(&self) -> bool {
         let op = self.op;
         !(self.types[2] == OpType::Void
             || (Op::SwitchF..=Op::Call8h).contains(&op)

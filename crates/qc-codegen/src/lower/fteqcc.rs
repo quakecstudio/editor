@@ -232,6 +232,15 @@ enum RetLocal {
     Returned,
 }
 
+/// What the `lo` test of `&&` or `||` made its left operand (FTEF-21.32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogicMade {
+    /// A vector's dot product with itself, a float.
+    Float,
+    /// A string compared with `""`, a truth value.
+    Truth,
+}
+
 /// The arm of an `if` a constant condition takes; the other is generated and dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Arm {
@@ -1701,7 +1710,7 @@ impl<'t> Fteqcc<'t, '_> {
     fn jump_of(
         &mut self,
         condition: &Node,
-        mut tested: Name,
+        tested: Name,
         op: Op,
         taken: Taken,
         call: LiveCall,
@@ -1721,6 +1730,21 @@ impl<'t> Fteqcc<'t, '_> {
             });
             return Ok(self.jump(op, Some(made)));
         }
+        self.jump_on(condition, tested, op, taken, call)
+    }
+
+    /// The jump `op` of `condition`, read as `tested`, once [`Fteqcc::jump_of`] has made a
+    /// vector's `NOT_V`: a call's value still live copied first, an `IF` of a `NOT` the statement
+    /// before made shortened to the other jump of its operand (FTEF-34.16), and a float's or a
+    /// string's jump the target lacks a comparison with 0 (FTEF-30.19).
+    fn jump_on(
+        &mut self,
+        condition: &Node,
+        mut tested: Name,
+        op: Op,
+        taken: Taken,
+        call: LiveCall,
+    ) -> Lowered<usize> {
         if self.live.is_some() && call == LiveCall::Copied {
             let mark = self.copies.len();
             self.clobber();
@@ -3021,7 +3045,7 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
-        if LOGIC.contains(&op) {
+        if LOGIC.contains(&op) || matches!(op, Op::AndF | Op::OrF) {
             return self.logic(node, op, [lhs, rhs], gap);
         }
         let [a, b] = Opcode::of(op).ok_or(gap)?.operand_etypes();
@@ -3072,25 +3096,63 @@ impl<'t> Fteqcc<'t, '_> {
                 return Err(gap.into());
             }
         }
-        if string == [true, true] {
-            return Err(gap.into());
-        }
         let [lhs, rhs] = operands;
         let lhs_value = self.value(lhs)?;
+        let and = matches!(
+            op,
+            Op::AndF | Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny
+        );
+        let taken = if and {
+            Taken::WhenFails
+        } else {
+            Taken::WhenHolds
+        };
+        let (lhs_read, made, jump) = self.logic_test(node, (lhs, lhs_value), taken, gap)?;
         let mark = self.copies.len();
         let rhs_value = self.value(rhs)?;
-        let mut read = [
-            (self.renamed(lhs_value, mark), lhs.typed.constant),
-            (rhs_value, rhs.typed.constant),
-        ];
+        let mut read = [(self.renamed(lhs_read.0, mark), lhs_read.1), (rhs_value, rhs.typed.constant)];
         // `var_a.cast->type != ev_float`: a truth value is `ev_boolean`.
         let mut float =
             operands.map(|operand| operand.typed.ty == Some(Type::Simple(SimpleType::Float)));
-        for ((value, float), operand) in read.iter_mut().zip(&mut float).zip(operands) {
-            if vectorlogic && operand.typed.etype == Some(Etype::Vector) {
+        // A left operand the test made a float or a truth value is read as that.
+        let mut string = string;
+        match made {
+            Some(LogicMade::Float) => float[0] = true,
+            Some(LogicMade::Truth) => float[0] = false,
+            None => {}
+        }
+        if made.is_some() {
+            string[0] = false;
+        }
+        for (((value, float), operand), tested) in read
+            .iter_mut()
+            .zip(&mut float)
+            .zip(operands)
+            .zip([made.is_some(), false])
+        {
+            if vectorlogic && operand.typed.etype == Some(Etype::Vector) && !tested {
                 *value = self.emit(node, None, Op::MulV, *value, Some(*value), gap)?;
                 *float = true;
             }
+        }
+        // Two strings under `ifstring` are `!(!a || !b)` for `&&` and `!(!a && !b)` for `||`
+        // ("just 3 extra instructions instead of 4").
+        if string == [true, true] && jump.is_none() {
+            let [a, b] = read;
+            let a = self.emit(node, None, Op::NotS, a, None, gap)?;
+            let b = self.emit(node, None, Op::NotS, b, None, gap)?;
+            let [integer, float] = if and {
+                [Op::OrI, Op::OrF]
+            } else {
+                [Op::AndI, Op::AndF]
+            };
+            let (joined, not) = if target.valid(integer) {
+                (integer, Op::NotI)
+            } else {
+                (float, Op::NotF)
+            };
+            let joined = self.emit(node, None, joined, a, Some(b), gap)?;
+            return Ok(self.emit(node, node.typed.constant, not, joined, None, gap)?.0);
         }
         // A string under `ifstring` is compared with `""` (`QCC_MakeStringConst("")`), the left
         // operand's first, the right one's on the right.
@@ -3106,7 +3168,6 @@ impl<'t> Fteqcc<'t, '_> {
                 *rhs = self.emit(node, None, Op::NeS, empty, Some(*rhs), gap)?;
             }
         }
-        let and = matches!(op, Op::AndI | Op::AndFi | Op::AndIf | Op::AndAny);
         let [integer, integer_float, float_integer, floats] = if and {
             [Op::AndI, Op::AndIf, Op::AndFi, Op::AndF]
         } else {
@@ -3119,10 +3180,166 @@ impl<'t> Fteqcc<'t, '_> {
             (false, [true, false]) if target.valid(float_integer) => float_integer,
             (false, _) => floats,
         };
+        let jump = jump.and_then(|at| self.short_jump(at, &mut read));
         let [lhs, rhs] = read;
-        Ok(self
-            .emit(node, node.typed.constant, chosen, lhs, Some(rhs), gap)?
-            .0)
+        let before = self.body.statements.len();
+        let value = self.emit(node, node.typed.constant, chosen, lhs, Some(rhs), gap)?;
+        // FTEF-21.32: the jump lands on the operator's statement; an operator that folded drops
+        // every statement from the jump on (`numstatements = logicjump-statements`).
+        if let Some(at) = jump {
+            if self.body.statements.len() > before {
+                let last = self.next().saturating_sub(1);
+                self.target(at, last);
+            } else {
+                self.truncate(at);
+            }
+        }
+        Ok(value.0)
+    }
+
+    /// FTEF-21.32: under `lo` the left operand `lhs` of `&&` or `||`, read as `read`, is tested
+    /// before the right operand is read: a vector under `ifvector` made its dot product with
+    /// itself, a string under `ifstring` compared with `""`; then, unless it is a constant that
+    /// is true, the jump past the right operand taken when it fails for `&&` and holds for
+    /// `||`, the condition kept. The operand as the operator then reads it, what the test made
+    /// it, and the jump's index.
+    fn logic_test(
+        &mut self,
+        node: &Node,
+        (lhs, read): (&Node, Name),
+        taken: Taken,
+        gap: Gap,
+    ) -> Lowered<(Val, Option<LogicMade>, Option<usize>)> {
+        let flags = self.tree.context().flags_at(node.span.start);
+        let mut value = (read, lhs.typed.constant);
+        if !flags.has(FteFlag::LogicopsOpt) {
+            return Ok((value, None, None));
+        }
+        let mut made = None;
+        match lhs.typed.etype {
+            Some(Etype::Vector) if flags.has(FteFlag::Ifvector) => {
+                value = self.emit(node, None, Op::MulV, value, Some(value), gap)?;
+                made = Some(LogicMade::Float);
+            }
+            Some(Etype::String) if flags.has(FteFlag::Ifstring) => {
+                let index =
+                    u32::try_from(self.body.strings.len()).map_err(|_| Internal::TooLarge)?;
+                self.body.strings.push(Vec::new());
+                let empty = (Name::String(StringIndex::new(index)), None);
+                value = self.emit(node, None, Op::NeS, value, Some(empty), gap)?;
+                made = Some(LogicMade::Truth);
+            }
+            _ => {}
+        }
+        // `if (!QCC_Eval_Truth(QCC_SRef_EvalConst(lhsd), lhsd.cast, false))`.
+        if value.1.is_some_and(Constant::truth) {
+            return Ok((value, made, None));
+        }
+        let etype = match made {
+            Some(LogicMade::Float) => Etype::Float,
+            Some(LogicMade::Truth) => Etype::Integer,
+            None if is_truth(lhs) => Etype::Integer,
+            None => lhs.typed.etype.ok_or(gap)?,
+        };
+        let op = self.branch_op(node, etype, taken, gap)?;
+        // `QCC_Generate_OP_IFNOT(lhsd, true)`: the operand is preserved, so no `NOT` before it
+        // is dropped (FTEF-34.16).
+        let at = self.jump_on(lhs, value.0, op, Taken::WhenHolds, LiveCall::Copied)?;
+        Ok((value, made, Some(at)))
+    }
+
+    /// The jump `QCC_Generate_OP_IFNOT` and `QCC_Generate_OP_IF` choose for a condition of basic
+    /// type `etype`, taken when it is `taken`: a string's under `ifstring`, a float's under
+    /// `iffloat` or where the target has it, else the integer's. A double and a 64-bit integer,
+    /// compared with 0 first, are not covered yet.
+    fn branch_op(&self, at: &Node, etype: Etype, taken: Taken, gap: Gap) -> Lowered<Op> {
+        let flags = self.tree.context().flags_at(at.span.start);
+        let [holds, fails] = match etype {
+            Etype::String if flags.has(FteFlag::Ifstring) => [Op::IfS, Op::IfnotS],
+            Etype::Float
+                if flags.has(FteFlag::Iffloat) || self.context_target(at).valid(Op::IfnotF) =>
+            {
+                [Op::IfF, Op::IfnotF]
+            }
+            Etype::Double | Etype::Int64 | Etype::Uint64 => return Err(gap.into()),
+            _ => [Op::IfI, Op::IfnotI],
+        };
+        Ok(match taken {
+            Taken::WhenHolds => holds,
+            Taken::WhenFails => fails,
+        })
+    }
+
+    /// FTEF-21.32: the jump of `&&` or `||` at `at` once the right operand and the operands'
+    /// conversions are made: none when it would land on the next statement, nor when one
+    /// statement with no side effect is all it would skip, which then takes its place, the
+    /// operands `read` named as they are after; else the jump.
+    fn short_jump(&mut self, at: usize, read: &mut [Val; 2]) -> Option<usize> {
+        let skipped = self.body.statements.len().saturating_sub(at);
+        let pointless = skipped == 1
+            || (skipped == PAIR_WORDS as usize && !self.has_side_effects(at.saturating_add(1)));
+        if !pointless {
+            return Some(at);
+        }
+        self.remove_statement(at);
+        let index = u32::try_from(at).unwrap_or(u32::MAX);
+        for value in read {
+            value.0 = earlier(value.0, index);
+        }
+        None
+    }
+
+    /// `QCC_OpHasSideEffects` of the statement `at`: a call, or a statement that writes a
+    /// definition that is not a temporary.
+    fn has_side_effects(&self, at: usize) -> bool {
+        let Some(statement) = self.body.statements.get(at) else {
+            return false;
+        };
+        let op = statement.op;
+        if (Op::Call0..=Op::Call8).contains(&op) || (Op::Call1h..=Op::Call8h).contains(&op) {
+            return true;
+        }
+        let named = |name: Option<Name>| {
+            name.is_some_and(|name| !matches!(name, Name::Made(_) | Name::MadeWord(..)))
+        };
+        Opcode::of(op).is_some_and(|row| {
+            (named(statement.c) && row.assigns_to_c()) || (named(statement.b) && row.assigns_to_b())
+        })
+    }
+
+    /// Takes the statement `at` out of the body: every statement after it is one earlier, with
+    /// the names that refer to them and the copies kept by them; what the statement made is
+    /// made where it was.
+    fn remove_statement(&mut self, at: usize) {
+        if at >= self.body.statements.len() {
+            return;
+        }
+        let index = u32::try_from(at).unwrap_or(u32::MAX);
+        let removed = self.body.statements.remove(at);
+        for statement in self.body.statements.iter_mut().skip(at) {
+            for operand in [&mut statement.a, &mut statement.b, &mut statement.c] {
+                *operand = operand.map(|name| earlier(name, index));
+            }
+        }
+        for copy in &mut self.copies {
+            *copy = earlier(*copy, index);
+        }
+        for (place, _) in &mut self.body.effects {
+            if *place > index {
+                *place = place.saturating_sub(1);
+            }
+        }
+        let first = self
+            .body
+            .effects
+            .iter()
+            .position(|&(n, _)| n >= index)
+            .unwrap_or(self.body.effects.len());
+        let effects = removed.effects(StatementIndex::new(index));
+        self.body.effects.splice(
+            first..first,
+            effects.into_iter().map(|effect| (index, effect)),
+        );
     }
 
     /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
@@ -6966,6 +7183,18 @@ fn as_stored(from: &Type, to: &Type) -> bool {
         || matches!((from, to), (Type::Function(_), Type::Function(_)))
         || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
             && *to == Type::Simple(SimpleType::Float))
+}
+
+/// `name` once the statement `at` is taken out: a statement after it, what it made, and a jump
+/// landing after it, one earlier.
+fn earlier(name: Name, at: u32) -> Name {
+    let back = |n: u32| if n > at { n.saturating_sub(1) } else { n };
+    match name {
+        Name::Made(n) => Name::Made(back(n)),
+        Name::MadeWord(n, word) => Name::MadeWord(back(n), word),
+        Name::Jump(n) => Name::Jump(back(n)),
+        other => other,
+    }
 }
 
 /// FTEF-27.21: the zero a null is stored from by `store`, of the store's size: a vector's, a
