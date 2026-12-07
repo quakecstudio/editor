@@ -1462,30 +1462,11 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target`: an integer by
-    /// `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else `OP_STOREP_FLD`;
-    /// any other by its basic type's.
+    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target` ([`Etype::storep`]).
     pub(super) fn storep_through(&self, target: &Type, span: Span) -> Op {
-        let valid = |op: Op| self.env.target_at(span.start).valid(op);
-        match self.etype(target) {
-            Some(Etype::Integer | Etype::Uint) if valid(Op::StorepI) => Op::StorepI,
-            Some(Etype::Pointer) if valid(Op::StorepP) => Op::StorepP,
-            Some(Etype::Pointer) if valid(Op::StorepI) => Op::StorepI,
-            Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::StorepFld,
-            _ => self.storep_op(target),
-        }
-    }
-
-    /// `STOREP_*` of a value of type `target`, by its basic type.
-    fn storep_op(&self, target: &Type) -> Op {
-        match self.etype(target) {
-            Some(Etype::Vector) => Op::StorepV,
-            Some(Etype::String) => Op::StorepS,
-            Some(Etype::Entity) => Op::StorepEnt,
-            Some(Etype::Field) => Op::StorepFld,
-            Some(Etype::Function) => Op::StorepFnc,
-            _ => Op::StorepF,
-        }
+        let opcodes = self.env.target_at(span.start);
+        self.etype(target)
+            .map_or(Op::StorepF, |etype| etype.storep(&opcodes))
     }
 
     /// FTEF-6.55: the statements of [`Checker::small_store`] of `op` for `value` through

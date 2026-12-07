@@ -669,3 +669,24 @@ fn field_stores_by_storef_lower() {
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
+
+// spec FTEF-6.18: an integer or a pointer is stored to a field through its address by
+// `OP_STOREP_I` or `OP_STOREP_P` where the target has one, else `OP_STOREP_FLD`; FTEF-29.21: a
+// value of another type is converted to the field's first.
+#[test]
+fn word_field_stores_lower() {
+    let source = ".int fi; .__uint fu; .float hp; .float *fp; int k; float g, x; entity e;\n\
+         float *pp;\n\
+         void() t = { e.fi = k; e.fu = 3; e.fi = 3; e.fi = g; e.hp = k; e.fp = pp; \
+         x = (e.fi = g); };\n";
+    for pragma in [
+        "#pragma target standard",
+        "#pragma target fte",
+        "#pragma target fte_5529",
+        "#pragma target dp",
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}

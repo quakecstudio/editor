@@ -2,6 +2,8 @@
 
 //! The basic type of a value as FTEQCC's checker reads it, its `etype_t` (FTEF-23.3).
 
+use qc_progs::{Op, OpcodeTarget};
+
 /// FTEQCC's `etype_t`: what a type is at bottom, the operand types of its opcodes are written
 /// in (`progslib.h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,6 +156,33 @@ impl Etype {
             | Self::Union
             | Self::Enum
             | Self::Boolean => None,
+        }
+    }
+
+    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of this basic type on `target`: an
+    /// integer by `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else
+    /// `OP_STOREP_FLD`; any other by its basic type's, `OP_STOREP_F` for one with none.
+    #[must_use]
+    pub fn storep(self, target: &OpcodeTarget) -> Op {
+        match self {
+            Self::Integer | Self::Uint if target.valid(Op::StorepI) => Op::StorepI,
+            Self::Pointer if target.valid(Op::StorepP) => Op::StorepP,
+            Self::Pointer if target.valid(Op::StorepI) => Op::StorepI,
+            Self::Integer | Self::Uint | Self::Pointer | Self::Field => Op::StorepFld,
+            Self::Vector => Op::StorepV,
+            Self::String => Op::StorepS,
+            Self::Entity => Op::StorepEnt,
+            Self::Function => Op::StorepFnc,
+            Self::Void
+            | Self::Float
+            | Self::Int64
+            | Self::Uint64
+            | Self::Double
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => Op::StorepF,
         }
     }
 }

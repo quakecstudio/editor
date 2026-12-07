@@ -1397,10 +1397,12 @@ impl<'t> Fteqcc<'t, '_> {
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
         ) && !self.by_address(target)?;
-        if !plain_store(store) && !(place && matches!(store, Op::StoreI | Op::StoreP)) {
+        let field = target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
+        let word = matches!(store, Op::StoreI | Op::StoreP);
+        if !plain_store(store) && !((place || field) && word) {
             return Err(Gap::Store.into());
         }
-        if converts && !place {
+        if converts && !place && !field {
             return Err(Gap::Store.into());
         }
         let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
@@ -1413,7 +1415,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(value);
         }
         if target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)? {
-            let value = self.field_store(target, value, store)?;
+            let to = target_etype.filter(|_| converts);
+            let value = self.field_store(node, (target, value), to)?;
             if value == Name::Return && used == ValueUse::Read {
                 self.live = Some(words);
             }
@@ -1488,16 +1491,43 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field
-    /// and the `OP_STOREP_*` through it of the store the check chose; FTEF-29.20: on a target
+    /// and the `OP_STOREP_*` through it by the field's basic type (FTEF-6.18); FTEF-29.20: on a target
     /// with the field's `OP_STOREF_*`, that one statement of the entity, the field and the
-    /// value instead. An entity that is a call's value is copied before a call the value makes
+    /// value instead. A value of another type is converted `to` the field's first
+    /// (FTEF-29.21). An entity that is a call's value is copied before a call the value makes
     /// (FTE-18.13).
-    fn field_store(&mut self, target: &Node, value: &Node, store: Op) -> Lowered<Name> {
+    fn field_store(
+        &mut self,
+        node: &Node,
+        (target, value): (&Node, &Node),
+        to: Option<Etype>,
+    ) -> Lowered<Name> {
         let (base, def) = self.field_of(target, Gap::Store)?;
-        let through = pointer_store(store).ok_or(Gap::Store)?;
+        // A value of more words than a vector's, or of two, is stored in pieces, not covered
+        // yet.
+        let etype = target.typed.etype.ok_or(Gap::Store)?;
+        if !matches!(
+            etype,
+            Etype::Float
+                | Etype::Vector
+                | Etype::String
+                | Etype::Entity
+                | Etype::Field
+                | Etype::Function
+                | Etype::Pointer
+                | Etype::Integer
+                | Etype::Uint
+        ) {
+            return Err(Gap::Store.into());
+        }
+        let through = etype.storep(&self.context_target(target));
         let entity = self.value(base)?;
         let mark = self.copies.len();
-        let value = self.value(value)?;
+        let read = self.value(value)?;
+        let value = match to {
+            Some(to) => self.converted(node, value, read, to, Gap::Store)?.0,
+            None => read,
+        };
         let entity = self.renamed(entity, mark);
         self.write_field(target, (entity, def), value, through);
         Ok(value)
