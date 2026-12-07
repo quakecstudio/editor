@@ -2651,10 +2651,13 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-32.19: on a target with `OP_CALL1H` the first two arguments are the call's own
         // operands, read where they are.
         let operands = passing.operands();
+        // FTE-18.6: the call counts at most the engine's slots, the arguments past them stored
+        // to their `$parmN` globals.
+        let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
         if !plain
             || function.varargs != VarargFloats::Floats
             || (!function.variadic && args.len() > function.params.len())
-            || passed < args.len()
+            || (passed < args.len() && passed < slots)
         {
             return Err(gap.into());
         }
@@ -2798,7 +2801,6 @@ impl<'t> Fteqcc<'t, '_> {
         // past the arguments', a struct's in pieces among them. The call counts at most the
         // engine's slots (FTE-18.6): none follows where no parameter is left, and a count of all
         // of them is every one left only when they all fit.
-        let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
         let left = function.params.len().saturating_sub(args.len());
         let defaulted = match passed.checked_sub(next_slot) {
             _ if left == 0 => 0,

@@ -741,9 +741,10 @@ fn defaults_after_wide_arguments_lower() {
     }
 }
 
-// spec FTE-18.6: a call counts at most the engine's eight slots, so one of all of them settles the
-// defaults after its arguments only when none is left or every one left fits; a call whose
-// defaults it cannot settle is not lowered.
+// spec FTE-18.6: a call counts at most the engine's eight slots, its arguments past them stored to
+// their `$parmN` globals, so one of all of them settles the defaults after its arguments only
+// when none is left or every one left fits; a call whose defaults it cannot settle is not
+// lowered.
 #[test]
 fn calls_past_the_engine_slots_lower() {
     let source = "typedef struct { float a, b, c, d, e; } s5; s5 x;\n\
@@ -753,13 +754,20 @@ fn calls_past_the_engine_slots_lower() {
          void(float a, float b, float c, float d, float e, float f, float g, float h = 9, \
          float i = 8) y = {};\n\
          void() tw = { w(1, 2, 3, 4, 5, 6, 7, x); }; void() tu = { u(1, 2, 3, 4, 5, 6, 7); };\n\
-         void() tv = { v(1, 2, 3, 4, 5, 6, x); }; void() ty = { y(1, 2, 3, 4, 5, 6, 7); };\n";
+         void() tv = { v(1, 2, 3, 4, 5, 6, x); }; void() ty = { y(1, 2, 3, 4, 5, 6, 7); };\n\
+         void(float a, float b, float c, float d, float e, float f, float g, float h, s5 s) w9 \
+         = {};\n\
+         void(float a, float b, float c, float d, float e, float f, float g, float h, float i, \
+         float j = 3) n = {};\n\
+         void() tw9 = { w9(1, 2, 3, 4, 5, 6, 7, 8, x); };\n\
+         void() tn = { n(1, 2, 3, 4, 5, 6, 7, 8, 9, 10); };\n\
+         void() tn9 = { n(1, 2, 3, 4, 5, 6, 7, 8, 9); };\n";
     for pragma in ["#pragma target standard", "#pragma target fte"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        assert_eq!(report.lowered, 6, "{pragma}: {report:?}");
+        assert_eq!(report.lowered, 10, "{pragma}: {report:?}");
         let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
         gaps.sort_unstable();
-        assert_eq!(gaps, ["tv", "ty"], "{pragma}: {report:?}");
+        assert_eq!(gaps, ["tn9", "tv", "ty"], "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
