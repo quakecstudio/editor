@@ -1672,6 +1672,16 @@ impl<'t> Fteqcc<'t, '_> {
         let null = value.typed.constant.is_some_and(Constant::null);
         let from = if null {
             None
+        } else if self.is_field(value)? {
+            // FTEF-6.34: a struct a field holds of one load's words is loaded into the target.
+            let loaded = self.value(value)?;
+            if let [_] = pieces.as_slice()
+                && let Some(made) = self.made_last(loaded)
+            {
+                made.c = Some(to);
+                return Ok(to);
+            }
+            Some(loaded)
         } else {
             Some(self.struct_place(value)?)
         };
@@ -3228,12 +3238,57 @@ impl<'t> Fteqcc<'t, '_> {
         self.field_load(node, gap)
     }
 
-    /// The field `node` reads loaded by its own type's load (QC-11.3).
+    /// FTEF-34.9: the field `node` reads loaded by `OP_LOAD_*` of its type, emitted or on a
+    /// target without it as it is replaced (FTEF-27.9). FTEF-6.34: a struct or a union of one
+    /// load's words is that load, `OP_LOAD_V` for three, `OP_LOAD_I64` for two where the target
+    /// has it, `OP_LOAD_F` for one; any other is loaded in pieces into a block, three words at
+    /// a time, then two where the target loads a pair, then one, each from the field at its
+    /// word.
     fn field_load(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        let load = own_load(node.typed.etype).ok_or(gap)?;
+        let opcodes = self.context_target(node);
+        let words = match node.typed.etype {
+            Some(Etype::Struct | Etype::Union) => {
+                let ty = node.typed.ty.as_ref().ok_or(gap)?;
+                Some(self.shape_of(ty).ok_or(gap)?.words)
+            }
+            _ => None,
+        };
+        let one = match words {
+            Some(VECTOR_WORDS) => Some(Op::LoadV),
+            Some(2) if opcodes.valid(Op::LoadI64) => Some(Op::LoadI64),
+            Some(1) => Some(Op::LoadF),
+            Some(_) => None,
+            None => Some(field_load_op(node.typed.etype).ok_or(gap)?),
+        };
         let (base, def) = self.field_of(node, gap)?;
         let entity = self.entity(base)?;
-        Ok(self.made(load, entity, Name::Def(def, 0)))
+        if let Some(load) = one {
+            let load = match emulation(load) {
+                Emulation::Replaced(other) if !opcodes.valid(load) => other,
+                _ => load,
+            };
+            return Ok(self.made(load, entity, Name::Def(def, 0)));
+        }
+        let words = words.ok_or(gap)?;
+        let block = self.next();
+        self.body.effects.push((block, Effect::Block(words)));
+        let pairs = opcodes.valid(Op::LoadI64);
+        let mut at: u32 = 0;
+        while at < words {
+            let (op, size) = match words.saturating_sub(at) {
+                left if left >= VECTOR_WORDS => (Op::LoadV, VECTOR_WORDS),
+                left if left >= 2 && pairs => (Op::LoadI64, 2),
+                _ => (Op::LoadF, 1),
+            };
+            self.push(BodyStatement {
+                a: Some(entity),
+                b: Some(Name::Def(def, at)),
+                c: Some(Name::MadeWord(block, at)),
+                ..BodyStatement::bare(op)
+            });
+            at = at.saturating_add(size);
+        }
+        Ok(Name::Made(block))
     }
 
     /// Whether `node` reads an entity's field: `e.f`, an entity's vector field's component, or
@@ -4650,6 +4705,17 @@ const fn integer_shift(op: Op) -> Option<Op> {
 }
 
 /// The `OP_LOAD_*` of a field of basic type `etype` (FTEF-24.2).
+/// FTEF-34.9: `OP_LOAD_*` of a field of basic type `etype`: a variant's by `OP_LOAD_FLD`, an
+/// integer's `OP_LOAD_I`, a pointer's `OP_LOAD_P` and a 64-bit value's `OP_LOAD_I64`.
+const fn field_load_op(etype: Option<Etype>) -> Option<Op> {
+    match etype {
+        Some(Etype::Integer | Etype::Uint) => Some(Op::LoadI),
+        Some(Etype::Pointer) => Some(Op::LoadP),
+        Some(Etype::Int64 | Etype::Uint64 | Etype::Double) => Some(Op::LoadI64),
+        other => own_load(other),
+    }
+}
+
 const fn own_load(etype: Option<Etype>) -> Option<Op> {
     match etype {
         Some(Etype::Float) => Some(Op::LoadF),
