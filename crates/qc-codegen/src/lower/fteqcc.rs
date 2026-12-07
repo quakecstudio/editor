@@ -1566,7 +1566,17 @@ impl<'t> Fteqcc<'t, '_> {
                 [_, index] => self.node(*index)?.typed.constant.is_some(),
                 _ => false,
             };
-        let structured = matches!(target_etype, Some(Etype::Struct | Etype::Union));
+        let structured = matches!(
+            target_etype,
+            Some(
+                Etype::Struct
+                    | Etype::Union
+                    | Etype::Int64
+                    | Etype::Uint64
+                    | Etype::Double
+                    | Etype::Variant
+            )
+        );
         let store = node.typed.opcode.filter(|_| !(structured && constant_element));
         let Some(store) = store else {
             return self.struct_assign(node, (target, value));
@@ -1805,11 +1815,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Index) => target,
             _ => return Ok(false),
         };
-        let index = match element.children.as_slice() {
-            [_, index] => self.node(*index)?,
-            _ => return Ok(false),
-        };
-        Ok(index.typed.constant.is_none())
+        self.indexed_by_value(element)
     }
 
     /// FTEF-31.45: whether `target`, an element at an index that is no constant or a member of
@@ -1825,10 +1831,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Index) => target,
             _ => return Ok(false),
         };
-        match element.children.as_slice() {
-            [_, index] => Ok(self.node(*index)?.typed.constant.is_none()),
-            _ => Ok(false),
-        }
+        self.indexed_by_value(element)
     }
 
     /// FTEF-31.44, FTEF-31.45: `a[i] = v` on DarkPlaces' target (`QCC_StoreToArray`'s
@@ -2044,10 +2047,13 @@ impl<'t> Fteqcc<'t, '_> {
             {
                 vec![(0, Op::StorepFld), (1, Op::StorepFld)]
             }
+            (None, Etype::Double | Etype::Int64 | Etype::Uint64) => vec![(0, Op::StorepI64)],
             (None, _) => vec![(0, etype.storep(&opcodes))],
         };
         // FTEF-6.45: a store with no offset goes through the pointer moved to the index.
         let through = match index {
+            // No words leave the pointer where it is, the `OP_ADD_PIW` folded away.
+            Some(at) if at == int_immediate(0).ok_or(gap)? => pointer,
             Some(at) if !offset => self.made(Op::AddPiw, pointer, at),
             _ => pointer,
         };
