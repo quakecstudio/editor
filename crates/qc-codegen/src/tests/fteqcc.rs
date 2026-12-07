@@ -10539,7 +10539,13 @@ fn a_pointer_a_call_made_is_stored_through_its_copy() {
     let t = body(&p, "t");
     assert_eq!(
         opcodes(&t),
-        ops(&[Opcode::Call0, Opcode::StoreF, Opcode::Call0, Opcode::StorepF, Done])
+        ops(&[
+            Opcode::Call0,
+            Opcode::StoreF,
+            Opcode::Call0,
+            Opcode::StorepF,
+            Done
+        ])
     );
     // The return value, `OFS_RETURN`.
     assert_eq!(t[1], st(Opcode::StoreF, 1, t[1].b, 0));
