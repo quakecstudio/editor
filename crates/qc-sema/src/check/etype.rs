@@ -72,7 +72,7 @@ impl Etype {
 
     /// `ev_accessor` in FTEQCC's `etype_t`, after `ev_variant`, `ev_struct` and `ev_union`
     /// (FTEF-10.15).
-    pub(crate) const ACCESSOR_NUMBER: u16 = 16;
+    pub const ACCESSOR_NUMBER: u16 = 16;
 
     /// `ev_boolean` in FTEQCC's `etype_t`, after `ev_accessor`, `ev_enum` and `ev_typedef`
     /// (FTEF-19.84).

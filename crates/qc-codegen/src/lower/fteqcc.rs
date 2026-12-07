@@ -2468,34 +2468,97 @@ impl<'t> Fteqcc<'t, '_> {
         (target, value): (&Node, &Node),
         to: Option<Etype>,
     ) -> Lowered<Name> {
-        let (base, def) = self.field_of(target, Gap::Store)?;
-        // A value of more words than a vector's, or of two, is stored in pieces, not covered
-        // yet.
-        let etype = target.typed.etype.ok_or(Gap::Store)?;
-        if !matches!(
-            etype,
-            Etype::Float
-                | Etype::Vector
-                | Etype::String
-                | Etype::Entity
-                | Etype::Field
-                | Etype::Function
-                | Etype::Pointer
-                | Etype::Integer
-                | Etype::Uint
-        ) {
-            return Err(Gap::Store.into());
-        }
-        let through = etype.storep(&self.context_target(target));
+        let gap = Gap::Store;
+        let (base, def) = self.field_of(target, gap)?;
+        let etype = target.typed.etype.ok_or(gap)?;
+        let words = self.element_words(target.typed.ty.as_ref()).ok_or(gap)?;
+        let opcodes = self.context_target(target);
+        let index = self.function.index;
+        // `storef_opcode`: by the type's own kind, so an accessor's is none; not for an array
+        // of fields named whole.
+        let accessor = target
+            .typed
+            .ty
+            .as_ref()
+            .and_then(|ty| index.record(ty))
+            .is_some_and(|record| record.number == Etype::ACCESSOR_NUMBER);
+        let storef = field_storef(Some(etype))
+            .filter(|&op| !accessor && opcodes.valid(op) && index.array_len(def).is_none());
+        let pairs = opcodes.valid(if storef.is_some() {
+            Op::StorefI64
+        } else {
+            Op::StorepI64
+        });
+        let null = value.typed.constant.is_some_and(Constant::null) && words > 1;
         let entity = self.entity(base)?;
         let mark = self.copies.len();
         let read = self.value(value)?;
         let value = match to {
-            Some(to) => self.converted(node, value, read, to, Gap::Store)?.0,
+            Some(to) => self.converted(node, value, read, to, gap)?.0,
             None => read,
         };
         let entity = self.renamed(entity, mark);
-        self.write_field(target, (entity, Name::Def(def, 0)), value, through);
+        // FTEF-6.34: a value of more words than a vector's, or a pair the target stores no pair
+        // of, in pieces, read from words the body names.
+        let pieces = words > VECTOR_WORDS || (words == PAIR_WORDS && !pairs);
+        let named = match value {
+            Name::Def(..) | Name::Made(_) | Name::MadeWord(..) => true,
+            Name::Return => words <= VECTOR_WORDS,
+            _ => null,
+        };
+        if pieces && !named {
+            return Err(gap.into());
+        }
+        // Three words at a time, then two where the target stores a pair, then one.
+        let mut at: u32 = 0;
+        while at < words {
+            let left = words.saturating_sub(at);
+            let size = if left >= VECTOR_WORDS {
+                VECTOR_WORDS
+            } else if left >= PAIR_WORDS && pairs {
+                PAIR_WORDS
+            } else {
+                1
+            };
+            let field = Name::Def(def, at);
+            let piece = |zero: Option<Name>| match (null, at) {
+                (true, _) => zero,
+                (false, 0) => Some(value),
+                (false, _) => value.word(at),
+            };
+            if let Some(single) = storef {
+                let (op, zero) = match size {
+                    VECTOR_WORDS => (Op::StorefV, Constant::vector([0.0; 3]).immediate()),
+                    // A constant 0 to a pair is `OP_STOREF_V` of the zero vector in FTEQCC,
+                    // three words to two, not covered.
+                    PAIR_WORDS if null => return Err(gap.into()),
+                    PAIR_WORDS => (Op::StorefI64, None),
+                    _ => (single, Constant::int(0).immediate()),
+                };
+                self.push(BodyStatement {
+                    op,
+                    a: Some(entity),
+                    b: Some(field),
+                    c: piece(zero.map(Name::Immediate)),
+                });
+            } else {
+                // FTEF-6.18: through the field's address, a float's store for a word of a
+                // value of more than one.
+                let (op, zero) = match size {
+                    VECTOR_WORDS => (Op::StorepV, Constant::vector([0.0; 3]).immediate()),
+                    PAIR_WORDS => (Op::StorepI64, Constant::int64(0).immediate()),
+                    _ if words == 1 => (etype.storep(&opcodes), None),
+                    _ => (Op::StorepF, Constant::float(0.0).immediate()),
+                };
+                let address = self.made(Op::Address, entity, field);
+                self.push(BodyStatement {
+                    a: piece(zero.map(Name::Immediate)),
+                    b: Some(address),
+                    ..BodyStatement::bare(op)
+                });
+            }
+            at = at.saturating_add(size);
+        }
         Ok(value)
     }
 
