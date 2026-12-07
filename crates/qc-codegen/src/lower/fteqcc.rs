@@ -653,8 +653,9 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-32.4: a local's declarator: the local made where the next statement goes, then
     /// its value stored to it, or made in it by the statement that made the value
-    /// (`opt_assignments`). A constant's or a `static` one's initial value, a null value, an
-    /// array and a value cast to the local's type are not covered yet.
+    /// (`opt_assignments`). FTEF-18.2: a nested function's body, its number stored to the local
+    /// each time the function runs; a `static` local's is its value, stored by no statement. A
+    /// constant's or a `static` one's initial value and a boolean local are not covered yet.
     fn local(&mut self, node: &Node) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::Local);
         let Kind::Local(init) = node.kind else {
@@ -729,6 +730,21 @@ impl<'t> Fteqcc<'t, '_> {
                     b: local,
                     ..BodyStatement::bare(store)
                 });
+                Ok(())
+            }
+            Init::Body => {
+                self.push(BodyStatement {
+                    a: Some(Name::Nested(def)),
+                    b: Some(Name::Def(def, 0)),
+                    ..BodyStatement::bare(Op::StoreFnc)
+                });
+                Ok(())
+            }
+            Init::StaticBody => {
+                let at = self.next();
+                self.body
+                    .effects
+                    .push((at, Effect::Nested(Name::Def(def, 0))));
                 Ok(())
             }
             Init::Other => self.aggregate(node, def, store),

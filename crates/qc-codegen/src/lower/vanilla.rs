@@ -226,7 +226,9 @@ impl<'t> Vanilla<'t> {
                     .effects
                     .push((at, Effect::Constant(Name::Def(def, 0))));
             }
-            (Init::Value | Init::Stored | Init::Other, _) => return Err(Internal::Unfollowed),
+            (Init::Value | Init::Stored | Init::Body | Init::StaticBody | Init::Other, _) => {
+                return Err(Internal::Unfollowed);
+            }
         }
         Ok(())
     }

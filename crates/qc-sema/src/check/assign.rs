@@ -2212,6 +2212,14 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Whether `declarator`'s declaration is `static`.
+    fn is_static(declarator: &ast::Declarator) -> bool {
+        declarator
+            .syntax()
+            .parent()
+            .is_some_and(|decl| Qualifier::Static.declares(&decl))
+    }
+
     /// FTEF-18.2: a local given a nested function's body: the function's number stored to it
     /// each time the function runs, which the code generator numbers, or a `static` local's
     /// value.
@@ -2219,12 +2227,8 @@ impl Checker<'_> {
         let local = declarator
             .name()
             .and_then(|name| self.env.reference(name.span().start));
-        let is_static = declarator
-            .syntax()
-            .parent()
-            .is_some_and(|decl| Qualifier::Static.declares(&decl));
         match local {
-            Some(local) if is_static => {
+            Some(local) if Self::is_static(declarator) => {
                 let at = self.next_made();
                 self.effects
                     .push((at, ir::Effect::Nested(ir::Name::Def(local, 0))));
@@ -2309,10 +2313,13 @@ impl Checker<'_> {
             Some(ast::Initializer::Value(_)) | None => {}
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
-            return Ok(if declarator.initializer().is_some() {
-                tree::Init::Other
-            } else {
-                tree::Init::Absent
+            return Ok(match declarator.initializer() {
+                Some(ast::Initializer::Body(_)) if Self::is_static(declarator) => {
+                    tree::Init::StaticBody
+                }
+                Some(ast::Initializer::Body(_)) => tree::Init::Body,
+                Some(_) => tree::Init::Other,
+                None => tree::Init::Absent,
             });
         };
         let value = self.value(Some(init.clone()))?;

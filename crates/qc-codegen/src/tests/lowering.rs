@@ -602,3 +602,15 @@ fn array_lengths_lower() {
     );
     assert_eq!(report.lowered, 1, "{report:?}");
 }
+
+// spec FTEF-18.2: a nested function's number is stored to its local each time the function
+// runs, a `static` local's by no statement.
+#[test]
+fn nested_functions_lower() {
+    let source = "float g;\n\
+         void() t = { static void() inner = { g = 2; }; inner(); \
+         void(float x) k = { g = x; }; k(3); };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}

@@ -284,7 +284,12 @@ pub enum Init {
     /// `local float x = y;` under FTEQCC: a value stored to the local as the function runs, of
     /// the local's own type, which is no array.
     Stored,
-    /// Any other initialiser: an aggregate's braces or a function's body.
+    /// A nested function's body, `void() f = { ... };` (FTEF-18.2).
+    Body,
+    /// A `static` local's nested function body, `static void() f = { ... };` (FTEF-18.2).
+    StaticBody,
+    /// Any other initialiser: an aggregate's braces, a builtin's number, or a value the check
+    /// does not follow.
     Other,
 }
 
