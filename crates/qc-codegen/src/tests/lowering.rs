@@ -265,6 +265,30 @@ fn vectors_lower() {
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
+// spec FTE-13.1: a local's braces store each part to its word in turn, a vector's components
+// by `STORE_F`, folded into the statement that made it, a null from a zero.
+// spec FTEF-32.13: a `const` local's braces are its value at compile time.
+// spec FTEF-32.21: a `static` local's braces are its initial value, and generate nothing.
+#[test]
+fn local_aggregates_lower() {
+    let report = fteqcc_report(
+        b"float g, h; entity e, world; float(float x) r = #1;\n\
+          void() t = { vector v = {r(1), g, r(3)}; vector w = {1, g, 3}; vector x = {g * 2, 0}; \
+          string s[3] = {\"a\", \"b\", \"c\"}; float a[4] = {g, h, g * 2, 0}; \
+          const float c[2] = {1, 2}; static float d[2] = {1, 2}; \
+          vector u[2] = {[g, 1, 2], [0, 0, 0]}; entity n[2] = {e, world}; \
+          g = v_x + w_x + x_x + a[1] + c[1] + d[1]; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+    // A declarator the check made no definition of makes nothing.
+    let report = fteqcc_report(
+        b"#pragma target hexen2\nentity self; .entity owner;\n\
+          void() k = { if (self.owner) { thinktime self.owner : 0; } };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+}
+
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();

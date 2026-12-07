@@ -638,7 +638,15 @@ impl<'t> Fteqcc<'t, '_> {
         let Kind::Local(init) = node.kind else {
             return Err(Internal::Unlowered.into());
         };
-        let def = node.typed.def.ok_or(gap)?;
+        // A declarator the check made no definition of, such as `thinktime e : t;` read as
+        // one where the keyword is not, makes nothing.
+        let Some(def) = node.typed.def else {
+            return if init == Init::Absent && node.children.is_empty() {
+                Ok(())
+            } else {
+                Err(gap.into())
+            };
+        };
         let index = self.function.index;
         let store = match index.def(def).map(|local| &local.ty) {
             Some(Type::Simple(SimpleType::Float)) => Op::StoreF,
@@ -649,7 +657,8 @@ impl<'t> Fteqcc<'t, '_> {
             Some(Type::Function(_)) => Op::StoreFnc,
             _ => return Err(gap.into()),
         };
-        if index.array_len(def).is_some() && init != Init::Absent {
+        let array = index.array_len(def).is_some();
+        if array && !matches!(init, Init::Absent | Init::Other) {
             return Err(gap.into());
         }
         let at = self.next();
@@ -687,8 +696,66 @@ impl<'t> Fteqcc<'t, '_> {
                 });
                 Ok(())
             }
-            Init::Value | Init::Other => Err(gap.into()),
+            Init::Other => self.aggregate(node, def, store),
+            Init::Value => Err(gap.into()),
         }
+    }
+
+    /// FTE-13.1: a local's braces, `vector v = {x, y, z};` or an array's elements, each read
+    /// and stored to its word in turn by `store`, a vector's components by `STORE_F`, or folded
+    /// into the statement that made it; a null is stored from a zero. A `const` local's braces
+    /// are its value at compile time (FTEF-32.13); a `static` one's are its initial value, no
+    /// part of its node, and generate no statement (FTEF-32.21). Braces of a struct, an
+    /// element's own braces, and a part of another type than its word's, are not covered.
+    fn aggregate(&mut self, node: &Node, def: DefId, store: Op) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        let index = self.function.index;
+        if index.is_constant(def) {
+            let at = self.next();
+            self.body
+                .effects
+                .push((at, Effect::Constant(Name::Def(def, 0))));
+            return Ok(());
+        }
+        let ty = index.def(def).map(|local| &local.ty).ok_or(gap)?;
+        let vector = Type::Simple(SimpleType::Vector);
+        let (part, store, width) = match index.array_len(def) {
+            None if *ty == vector => (Type::Simple(SimpleType::Float), Op::StoreF, 1),
+            Some(_) if *ty == vector => (vector, store, VECTOR_WORDS),
+            Some(_) => (ty.clone(), store, 1),
+            None => return Err(gap.into()),
+        };
+        for (at, &id) in (0_u32..).zip(&node.children) {
+            let value = self.node(id)?;
+            if value.typed.ty.as_ref() != Some(&part) {
+                return Err(gap.into());
+            }
+            let null = value.typed.constant.is_some_and(Constant::null);
+            let mut value = self.value(value)?;
+            let to = Some(Name::Def(def, at.saturating_mul(width)));
+            if let Some(made) = self.made_last(value) {
+                made.c = to;
+                continue;
+            }
+            // FTEF-27.21: a null is stored from a zero of the store's size.
+            if null {
+                let kind = if store == Op::StoreV {
+                    ImmediateKind::Vector
+                } else {
+                    ImmediateKind::Integer
+                };
+                value = Name::Immediate(Immediate {
+                    kind,
+                    words: [0, 0, 0],
+                });
+            }
+            self.push(BodyStatement {
+                a: Some(value),
+                b: to,
+                ..BodyStatement::bare(store)
+            });
+        }
+        Ok(())
     }
 
     /// FTEF-34.2: `if (c) a; else b;`, the jump the check chose past `a` when `c` does not
