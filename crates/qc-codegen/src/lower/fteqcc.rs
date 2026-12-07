@@ -1960,7 +1960,26 @@ impl<'t> Fteqcc<'t, '_> {
             {
                 self.pointer_load(node)
             }
-            Kind::Expr(Expr::Member) => self.member(node),
+            Kind::Expr(Expr::Member) => {
+                let base = self.only_child(node)?;
+                let word = match node.typed.member.as_deref() {
+                    Some("x" | "r") => Some(0),
+                    Some("y" | "g") => Some(1),
+                    Some("z" | "b") => Some(2),
+                    _ => None,
+                };
+                match (
+                    base.typed
+                        .constant
+                        .filter(|c| c.const_type() == ConstType::Vector),
+                    word,
+                ) {
+                    (Some(vector), Some(at)) => {
+                        self.constant_word(vector, at, Gap::Expr(Expr::Member))
+                    }
+                    _ => self.member(node),
+                }
+            }
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
@@ -3185,6 +3204,17 @@ impl<'t> Fteqcc<'t, '_> {
         Ok((base, def))
     }
 
+    /// FTEF-26.13: word `at` of the constant vector `vector`, its immediate's, the vector made
+    /// where it is read.
+    fn constant_word(&mut self, vector: Constant, at: u32, gap: Gap) -> Lowered<Name> {
+        let vector = vector.immediate().ok_or(gap)?;
+        let made = self.next();
+        self.body
+            .effects
+            .push((made, Effect::Make(Name::Immediate(vector))));
+        Ok(Name::ImmediateWord(vector, at))
+    }
+
     /// FTE-13.18: the entity and the field of `e.fv.y` or `e.fv[k]`, a component of a vector
     /// field named bare at a constant index: the component's own field, `fv_y`; `None` for any
     /// other node.
@@ -3825,10 +3855,16 @@ impl<'t> Fteqcc<'t, '_> {
             let entity = self.value(entity)?;
             return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
         }
+        if let (Some(vector), Some(constant)) = (base.typed.constant, index.typed.constant) {
+            let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+            return self.constant_word(vector, at, gap);
+        }
         // FTEF-31.27: a vector value at a constant index, a call's or a statement's, is that
         // word of the return global or of the temporary.
-        if !matches!(base.kind, Kind::Expr(Expr::Index | Expr::Name | Expr::Member))
-            && base.typed.ty == vector
+        if !matches!(
+            base.kind,
+            Kind::Expr(Expr::Index | Expr::Name | Expr::Member)
+        ) && base.typed.ty == vector
             && let Some(constant) = index.typed.constant
         {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
@@ -3863,14 +3899,8 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let Some(length) = length else {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
-            // A constant vector's word is its immediate's, the vector made where it is.
             if let (None, Some(vector)) = (inner, base.typed.constant) {
-                let vector = vector.immediate().ok_or(gap)?;
-                let made = self.next();
-                self.body
-                    .effects
-                    .push((made, Effect::Make(Name::Immediate(vector))));
-                return Ok(Name::ImmediateWord(vector, at));
+                return self.constant_word(vector, at, gap);
             }
             return Ok(Name::Def(def, offset.saturating_add(at)));
         };
