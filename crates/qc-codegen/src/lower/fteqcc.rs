@@ -21,8 +21,8 @@ use qc_sema::tree::{
 };
 use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{
-    Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, ModuleIndex, Opcode,
-    SimpleType, StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load,
+    Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, MemberShape, ModuleIndex,
+    Opcode, SimpleType, StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load,
     slot_load,
 };
 use qc_syntax::c_scalar::CScalar;
@@ -400,6 +400,15 @@ enum Updated {
     Accessor(DefId, Name, ArrayOf),
     /// What a pointer points at, at an index of the word it is read by (FTEF-29.19).
     Pointer(Name, Option<(Val, IndexWord)>),
+}
+
+/// Whether a value an initialiser stores is a constant 0, stored from zeroes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Zero {
+    /// The value itself.
+    Value,
+    /// A zero of each store's size.
+    Zero,
 }
 
 /// What the chain of elements and members a path reads starts at.
@@ -1220,12 +1229,31 @@ impl<'t> Fteqcc<'t, '_> {
         let ty = index.def(def).map(|local| &local.ty).ok_or(gap)?;
         let vector = Type::Simple(SimpleType::Vector);
         let shaped = self.shape_of(ty).is_some();
+        let array = index.array_len(def).is_some();
+        // FTE-14.10: a struct's or a union's braces are its members', an array of them or of
+        // vectors each element's, a value or braces of the element's type.
+        if shaped && !array {
+            return self.struct_braces(node, &node.children, (def, 0), ty);
+        }
+        if array && (shaped || *ty == vector) {
+            let words = self.element_words(Some(ty)).ok_or(gap)?;
+            for (at, &id) in (0_u32..).zip(&node.children) {
+                let at = at.saturating_mul(words);
+                let part = self.node(id)?;
+                match part.kind {
+                    Kind::Expr(Expr::Braces) if shaped => {
+                        self.struct_braces(node, &part.children, (def, at), ty)?;
+                    }
+                    Kind::Expr(Expr::Braces) => {
+                        self.vector_parts(node, &part.children, (def, at))?;
+                    }
+                    _ => self.store_part(node, part, Name::Def(def, at), ty)?,
+                }
+            }
+            return Ok(());
+        }
         let part = match index.array_len(def) {
-            // FTEF-5.2, FTEF-6.31: the rows of an array type, a struct's members, or a vector
-            // array's elements, are their values flattened, each stored by its own type at the
-            // words before it: a vector's braces a float a word.
-            _ if shaped => None,
-            Some(_) if *ty == vector => None,
+            // A vector's braces are a float a word.
             None if *ty == vector => Some((Type::Simple(SimpleType::Float), Op::StoreF, 1)),
             Some(_) if self.element_words(Some(ty)) == Some(1) => {
                 Some((ty.clone(), store.ok_or(gap)?, 1))
@@ -1283,6 +1311,204 @@ impl<'t> Fteqcc<'t, '_> {
                 a: Some(value),
                 b: to,
                 ..BodyStatement::bare(store)
+            });
+        }
+        Ok(())
+    }
+
+    /// FTE-14.10: a local struct's or union's braces `parts`, stored from the word `base` of
+    /// `def` as `QCC_PR_ParseInitializerType` reads them: each part is its member's, in the
+    /// members' order or the one a `.name =` gives it, a value stored to the member's words
+    /// ([`Self::store_part`]) and a member's own braces read as its type's
+    /// ([`Self::member_braces`]); then each member at a word no part was stored at is stored a
+    /// zero, one store of its type, of an array its first element's, so a union's other
+    /// members are not. `at` is the local's node.
+    fn struct_braces(
+        &mut self,
+        at: &Node,
+        parts: &[NodeId],
+        (def, base): (DefId, u32),
+        ty: &Type,
+    ) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        let members = self.shape_of(ty).ok_or(gap)?.members.clone();
+        // FTEF-5.2: an array type's braces are its one unnamed member's elements.
+        if let [member] = members.as_slice()
+            && member.name.is_empty()
+        {
+            return self.member_braces(at, parts, (def, base), member);
+        }
+        // `isinited`: the words a part has been stored at, a union's members sharing one.
+        let mut set: Vec<u32> = Vec::new();
+        for (place, &id) in parts.iter().enumerate() {
+            let mut part = self.node(id)?;
+            let member = if part.kind == Kind::Expr(Expr::Designated) {
+                let name = part.typed.member.as_deref().ok_or(gap)?;
+                part = self.only_child(part)?;
+                members.iter().find(|member| member.name == name)
+            } else {
+                members.get(place)
+            };
+            let member = member.ok_or(gap)?;
+            set.push(member.word);
+            let word = base.saturating_add(member.word);
+            if part.kind == Kind::Expr(Expr::Braces) {
+                self.member_braces(at, &part.children, (def, word), member)?;
+            } else if member.elements.is_none() {
+                self.store_part(at, part, Name::Def(def, word), &member.ty)?;
+            } else {
+                return Err(gap.into());
+            }
+        }
+        // "anything not already set needs to be filled with a default value."
+        for member in &members {
+            if !set.contains(&member.word) {
+                set.push(member.word);
+                let to = Name::Def(def, base.saturating_add(member.word));
+                self.initialiser_store(at, (Zeroes::integer(), Zero::Zero), to, &member.ty)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// FTE-14.10: the braces `parts` of `member`, one member of a struct's braces, stored from
+    /// the word `base` of `def`: a struct's or a union's are its own members'
+    /// ([`Self::struct_braces`]), a vector's up to three floats ([`Self::vector_parts`]), and
+    /// an array's its elements, each a value or braces of the element's type.
+    fn member_braces(
+        &mut self,
+        at: &Node,
+        parts: &[NodeId],
+        (def, base): (DefId, u32),
+        member: &MemberShape,
+    ) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        if let Some(count) = member.elements {
+            let words = self.element_words(Some(&member.ty)).ok_or(gap)?;
+            let element = MemberShape {
+                elements: None,
+                ..member.clone()
+            };
+            if parts.len() > usize::try_from(count).map_err(|_| gap)? {
+                return Err(gap.into());
+            }
+            for (index, &id) in (0_u32..).zip(parts) {
+                let word = base.saturating_add(index.saturating_mul(words));
+                let part = self.node(id)?;
+                if part.kind == Kind::Expr(Expr::Braces) {
+                    self.member_braces(at, &part.children, (def, word), &element)?;
+                } else {
+                    self.store_part(at, part, Name::Def(def, word), &member.ty)?;
+                }
+            }
+            return Ok(());
+        }
+        if self.shape_of(&member.ty).is_some() {
+            return self.struct_braces(at, parts, (def, base), &member.ty);
+        }
+        if self.function.index.etype(&member.ty) != Some(Etype::Vector) {
+            return Err(gap.into());
+        }
+        self.vector_parts(at, parts, (def, base))
+    }
+
+    /// FTE-14.10: a vector's braces, read as an array of up to three floats ("vectors can be
+    /// treated as an array of 3 floats"): each value stored as a float to its word from `base`
+    /// of `def`; a word none is given is not filled.
+    fn vector_parts(
+        &mut self,
+        at: &Node,
+        parts: &[NodeId],
+        (def, base): (DefId, u32),
+    ) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        if parts.len() > VECTOR_COMPONENTS {
+            return Err(gap.into());
+        }
+        let float = Type::Simple(SimpleType::Float);
+        for (word, &id) in (0_u32..).zip(parts) {
+            let part = self.node(id)?;
+            if part.kind == Kind::Expr(Expr::Braces) {
+                return Err(gap.into());
+            }
+            self.store_part(at, part, Name::Def(def, base.saturating_add(word)), &float)?;
+        }
+        Ok(())
+    }
+
+    /// FTE-14.10, FTEF-32.4: one value of a local's braces, `part`, read, cast to `ty` when
+    /// its type is another, and stored to `to` by [`Self::initialiser_store`], or made there by
+    /// the statement that made it (FTEF-29.13), unless that statement's result is wider than
+    /// `ty` (DIFF-14.11).
+    fn store_part(&mut self, at: &Node, part: &Node, to: Name, ty: &Type) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        let null = part.typed.constant.is_some_and(Constant::null);
+        let read = self.value(part)?;
+        let (Some(from), Some(etype)) = (part.typed.etype, self.function.index.etype(ty)) else {
+            return Err(gap.into());
+        };
+        let value = if from == etype {
+            read
+        } else {
+            self.converted(at, part, read, etype, gap)?.0
+        };
+        let words = self.element_words(Some(ty)).ok_or(gap)?;
+        let wider = self
+            .body
+            .statements
+            .last()
+            .and_then(|last| Opcode::of(last.op))
+            .is_some_and(|made| made.result_etype().words() > words);
+        if !wider && let Some(made) = self.made_last(value) {
+            made.c = Some(to);
+            return Ok(());
+        }
+        let zero = if null { Zero::Zero } else { Zero::Value };
+        self.initialiser_store(at, (value, zero), to, ty)
+    }
+
+    /// FTE-14.9: `value` stored to `to`, of type `ty`, by `QCC_PR_GenerateInitializerType`'s
+    /// stores ([`OpcodeTarget::initialiser_pieces`]), each a word of the two; a zero from
+    /// zeroes of each store's size, a word stored alone from the integer 0.
+    fn initialiser_store(
+        &mut self,
+        at: &Node,
+        (value, zero): (Name, Zero),
+        to: Name,
+        ty: &Type,
+    ) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        let words = self.element_words(Some(ty)).ok_or(gap)?;
+        let lone = self
+            .function
+            .index
+            .etype(ty)
+            .ok_or(gap)?
+            .initialiser_store();
+        let steps = self.context_target(at).initialiser_pieces(words, lone);
+        if steps.len() > 1 && zero == Zero::Value && value.word(0).is_none() {
+            return Err(gap.into());
+        }
+        for (op, word, half) in steps {
+            let word_of = |name: Name| {
+                if word == 0 {
+                    Some(name)
+                } else {
+                    name.word(word)
+                }
+            };
+            let a = match zero {
+                Zero::Zero => match (op, half) {
+                    (Op::StoreFld, None) => None,
+                    _ => Zeroes::OfAnInitialiser.source(op, half.unwrap_or(0)),
+                }
+                .or(Some(Zeroes::integer())),
+                Zero::Value => word_of(value),
+            };
+            self.push(BodyStatement {
+                a,
+                b: word_of(to),
+                ..BodyStatement::bare(op)
             });
         }
         Ok(())

@@ -270,7 +270,9 @@ impl<'t> Vanilla<'t> {
             | Expr::Autocvar
             | Expr::Spawn
             | Expr::Index
-            | Expr::Empty => Err(Internal::Unfollowed),
+            | Expr::Empty
+            | Expr::Braces
+            | Expr::Designated => Err(Internal::Unfollowed),
         }
     }
 

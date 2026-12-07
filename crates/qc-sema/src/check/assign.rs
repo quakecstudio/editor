@@ -1601,11 +1601,15 @@ impl Checker<'_> {
             match part {
                 Some(Part::Value(element)) => self.store_part(&element, word(0), &ty)?,
                 Some(Part::Braces(braces)) if self.aggregate_type(&ty) => {
+                    let open = self.tree.open();
                     self.struct_aggregate(&braces, (local, at), &ty)?;
+                    self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(braces)) if vector => {
                     let parts = braces.syntax().children().map(Part::of).collect();
+                    let open = self.tree.open();
                     self.vector_parts(parts, word)?;
+                    self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(_)) | None => self.followed = false,
             }
@@ -1716,6 +1720,9 @@ impl Checker<'_> {
                 None => None,
             };
             let member = at.and_then(|at| members.get(at));
+            // A designated part is a node of the tree of its member's name, the part its child.
+            let designated = names.get(place).map(|name| (self.tree.open(), name));
+            let part_span = part.span();
             match (member, Part::of(part)) {
                 (Some(member), Some(Part::Value(element))) if member.elements.is_none() => {
                     set.push(member.word);
@@ -1724,7 +1731,9 @@ impl Checker<'_> {
                 (Some(member), Some(Part::Braces(braces))) => {
                     set.push(member.word);
                     let at = base.saturating_add(member.word);
+                    let open = self.tree.open();
                     self.member_braces(&braces, (local, at), member)?;
+                    self.close_braces(open, &braces);
                 }
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
@@ -1732,6 +1741,14 @@ impl Checker<'_> {
                     self.followed = false;
                 }
                 (None, _) | (_, None) => self.followed = false,
+            }
+            if let Some((open, name)) = designated {
+                let typed = tree::Typed {
+                    member: Some(name.clone()),
+                    ..tree::Typed::default()
+                };
+                let kind = tree::Kind::Expr(tree::Expr::Designated);
+                self.tree.close(open, kind, part_span, typed);
             }
         }
         // "anything not already set needs to be filled with a default value."
@@ -1747,6 +1764,13 @@ impl Checker<'_> {
         }
         self.last_temp = None;
         Ok(())
+    }
+
+    /// Ends the node `open` started as the braces `braces`, its parts its children (FTE-14.10).
+    fn close_braces(&mut self, open: tree::Open, braces: &ast::AggregateInit) {
+        let kind = tree::Kind::Expr(tree::Expr::Braces);
+        let span = braces.syntax().span();
+        self.tree.close(open, kind, span, tree::Typed::default());
     }
 
     /// The braces of one member of a struct's braces, stored from the word `base` of
@@ -1778,7 +1802,9 @@ impl Checker<'_> {
                     }
                     Some(Part::Braces(inner)) => {
                         let at = base.saturating_add(at);
+                        let open = self.tree.open();
                         self.member_braces(&inner, (local, at), &element)?;
+                        self.close_braces(open, &inner);
                     }
                     None => self.followed = false,
                 }

@@ -201,6 +201,12 @@ pub enum Expr {
     Call,
     /// An argument left empty, `f(a, , b)`, which takes its parameter's default (FTE-18.7).
     Empty,
+    /// `{ ... }` inside a local's braces, a struct member's, an array's element's or a
+    /// vector's own (FTE-14.10), its parts its children.
+    Braces,
+    /// `.name = part` in a struct's braces, the member's name its `member`, the part its child
+    /// (FTE-14.10).
+    Designated,
 }
 
 impl Expr {
