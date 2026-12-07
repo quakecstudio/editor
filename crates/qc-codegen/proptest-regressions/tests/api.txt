@@ -11,3 +11,4 @@ cc 9098c81cde4018927fc3035a8a5ceab1f129f87efe86b98c84dcad33374867d8 # shrinks to
 cc e4c320698f883652a9cdef4d08f13a957fa78ea0cee2387e73674d4d50bc0c3a # shrinks to body = "for (i = 0; i < ~!K; i++) {  }"
 cc a5398b350ddec41e9c958d118011ca257e07b2ed987cc55b41792f8b07f8be97 # shrinks to body = "while (a) { arr[i] = ~(0 && 0); if (a) break; }"
 cc ecccf4e5850fc7255cac03b49d191b8f4f75e548494dd65dd8d5cb93debafa21 # shrinks to body = "if ((a + a)) { h((1 || h(a))); } else {  }"
+cc 49e4c94bc8a07c792d83d90f982e89b75cfece411d0633864b0090bdaa5bef03 # shrinks to body = "if (a) {  } else { do { --a; if (b) continue; } while ((a + a)); }"

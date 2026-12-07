@@ -1428,9 +1428,13 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
-            // An operator whose value is unused is still emitted, into a temporary.
-            Kind::Expr(Expr::Binary(Some(_))) => self.value(node).map(drop),
-            Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
+            // A reference discarded is not read (`QCC_PR_DiscardRef`), which is not covered yet.
+            Kind::Expr(expr @ (Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))) => {
+                Err(Gap::Discarded(expr).into())
+            }
+            // Any other expression whose value is unused is still read: an operator into a
+            // temporary, a name to nothing.
+            Kind::Expr(_) => self.value(node).map(drop),
             Kind::Stmt(_) | Kind::Local(_) | Kind::Clause(_) | Kind::Cycle(_) => {
                 Err(Internal::Unlowered.into())
             }
@@ -1831,6 +1835,16 @@ impl<'t> Fteqcc<'t, '_> {
     /// operator's temporary or a field's load.
     fn value(&mut self, node: &Node) -> Lowered<Name> {
         match node.kind {
+            // `a, b`: `a` discarded, then `b`'s value.
+            Kind::Expr(Expr::Binary(Some(BinaryOp::Comma))) => {
+                let [first, second] = node.children.as_slice() else {
+                    return Err(Internal::Unlowered.into());
+                };
+                self.discarded(self.node(*first)?)?;
+                // FTEF-18.5, FTE-18.13: the value discarded is freed, which no call copies.
+                self.live = None;
+                self.value(self.node(*second)?)
+            }
             Kind::Expr(Expr::Binary(Some(_))) => self.binary(node),
             Kind::Expr(Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))
                 if self.through_pointer(node)? =>

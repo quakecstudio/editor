@@ -1171,6 +1171,19 @@ fn discarded_forms_lower() {
     }
 }
 
+// spec FTEF-18.5: `a, b` discards `a`, freeing a call's value, and is `b`'s value.
+#[test]
+fn commas_lower() {
+    let source = "float g; float(float x) r = #9; void(float x) h = #10;\n\
+         void() t1 = { g = (r(1), 2); h((r(1), g)); g = (g = 1, g + 1); g = (g++, g); };\n\
+         void() t2 = { g; 2; g == 1; -g; !g; };\n";
+    for pragma in ["#pragma target fte", "#pragma target standard"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-27.27: a float shift the target lacks is the integer shift of both operands made
 // integers by `OP_CONV_FTOI`, its value an integer.
 #[test]
