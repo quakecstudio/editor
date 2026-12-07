@@ -4667,6 +4667,9 @@ impl<'t> Fteqcc<'t, '_> {
         if self.through_pointer(operand)? {
             return self.pointer_address(operand, gap);
         }
+        if let Some(address) = self.narrow_address(operand, gap)? {
+            return Ok(address);
+        }
         // FTEF-31.48: of an element at an index that is no constant, or a member of one, the
         // array's address at the index.
         let chained = operand.kind == Kind::Expr(Expr::Index)
@@ -4734,8 +4737,7 @@ impl<'t> Fteqcc<'t, '_> {
             if index.1.is_some_and(|c| c.eval_int() == Some(0)) {
                 return Ok(pointer);
             }
-            let bytes = Constant::int(i32::try_from(narrow.bits / BYTE_BITS).map_err(|_| gap)?);
-            let bytes = (Name::Immediate(bytes.immediate().ok_or(gap)?), Some(bytes));
+            let bytes = element_bytes(narrow, gap)?;
             let offset = self.emit(operand, None, Op::MulI, bytes, Some(index), gap)?;
             return Ok(self
                 .emit(operand, None, Op::AddI, (pointer, None), Some(offset), gap)?
@@ -4757,10 +4759,58 @@ impl<'t> Fteqcc<'t, '_> {
             .0)
     }
 
+    /// FTEF-31.40: `&a[i]` of an array of 8- or 16-bit integers, which `OP_GLOBALADDRESS`'s
+    /// index of words does not count: the index, checked against the array's length and made an
+    /// integer, then the array's address, then `OP_ADD_I` of it and the index times the
+    /// element's bytes, each folded. `None` for any other operand.
+    fn narrow_address(&mut self, operand: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        let (Kind::Expr(Expr::Index), [base, index]) = (operand.kind, operand.children.as_slice())
+        else {
+            return Ok(None);
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (Some(narrow), Some(def)) = (self.narrow(operand), base.typed.def) else {
+            return Ok(None);
+        };
+        let Some(length) = self.function.index.array_len(def) else {
+            return Ok(None);
+        };
+        if base.kind != Kind::Expr(Expr::Name) {
+            return Ok(None);
+        }
+        let at = if let Some(constant) = index.typed.constant {
+            let at = Constant::int(constant.eval_int().ok_or(gap)?);
+            (Name::Immediate(at.immediate().ok_or(gap)?), Some(at))
+        } else {
+            let mut word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
+            let mut at = self.value(index)?;
+            if self.checks_bounds(operand) {
+                at = self.integer(at, &mut word);
+                self.push(BodyStatement {
+                    a: Some(at),
+                    b: Some(Name::Count(length)),
+                    ..BodyStatement::bare(Op::Boundcheck)
+                });
+            }
+            (self.integer(at, &mut word), None)
+        };
+        let made = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: Some(Name::Def(def, 0)),
+            c: Some(made),
+            ..BodyStatement::bare(Op::Globaladdress)
+        });
+        let bytes = element_bytes(narrow, gap)?;
+        let offset = self.emit(operand, None, Op::MulI, at, Some(bytes), gap)?;
+        let address = self.emit(operand, None, Op::AddI, (made, None), Some(offset), gap)?;
+        Ok(Some(address.0))
+    }
+
     /// FTEF-31.48: `OP_GLOBALADDRESS` of `def` at `words`, an integer immediate, into a
     /// temporary.
     fn global_address(&mut self, def: DefId, words: u32, gap: Gap) -> Lowered<Name> {
-        let words = i32::try_from(words).map_err(|_| gap)?;
+        // FTEF-31.48: an index before the array's start is the statement's as it is written.
+        let words = i32::from_le_bytes(words.to_le_bytes());
         let index = Constant::int(words).immediate().ok_or(gap)?;
         Ok(self.made(Op::Globaladdress, Name::Def(def, 0), Name::Immediate(index)))
     }
@@ -6212,26 +6262,28 @@ impl<'t> Fteqcc<'t, '_> {
         };
         self.value(index)?;
         // A vector's word, of a vector or of a vector array's element, or an array's element.
-        let (def, offset, length) = match (inner, base.typed.def) {
-            (Some(Name::Def(def, offset)), _) if base.typed.ty == vector => (def, offset, None),
+        let (def, offset, array) = match (inner, base.typed.def) {
+            (Some(Name::Def(def, offset)), _) if base.typed.ty == vector => (def, offset, false),
             (None, Some(def)) => match self.function.index.array_len(def) {
-                Some(length) => (def, 0, Some(length)),
-                None if base.typed.ty == vector => (def, 0, None),
+                Some(_) => (def, 0, true),
+                None if base.typed.ty == vector => (def, 0, false),
                 None => return Err(gap.into()),
             },
             _ => return Err(gap.into()),
         };
-        let Some(length) = length else {
+        if !array {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
             if let (None, Some(vector)) = (inner, base.typed.constant) {
                 return self.constant_word(vector, at, gap);
             }
             return Ok(Name::Def(def, offset.saturating_add(at)));
-        };
+        }
         if base.typed.constant.is_some() {
             return Err(gap.into());
         }
-        let at = element_index(constant, length).ok_or(gap)?;
+        // FTE-13.6: an index outside the array is its word as FTEQCC reads it, which the
+        // writer refuses.
+        let at = u32::from_le_bytes(constant.eval_int().ok_or(gap)?.to_le_bytes());
         let words = self.element_words(self.element_type(node)).ok_or(gap)?;
         if words > 1 {
             // The index scaled by `OP_MUL_F` of the element's words, which folds.
@@ -6247,7 +6299,7 @@ impl<'t> Fteqcc<'t, '_> {
                 self.body.effects.push((at, Effect::Make(made)));
             }
         }
-        Ok(Name::Def(def, at.saturating_mul(words)))
+        Ok(Name::Def(def, at.wrapping_mul(words)))
     }
 
     /// FTEF-31.7: the words an array's element of type `ty` takes, `t->size`: a vector's 3, a
@@ -7517,6 +7569,14 @@ fn defaults(
         defaults.push((default, slot, store));
     }
     Some(defaults)
+}
+
+/// The bytes of an 8- or 16-bit integer, `narrow`, an integer immediate (FTEF-31.12,
+/// FTEF-31.40).
+fn element_bytes(narrow: Bitfield, gap: Gap) -> Lowered<Val> {
+    let bytes = narrow.bits.checked_div(BYTE_BITS).ok_or(gap)?;
+    let bytes = Constant::int(i32::try_from(bytes).map_err(|_| gap)?);
+    Ok((Name::Immediate(bytes.immediate().ok_or(gap)?), Some(bytes)))
 }
 
 /// FTEF-31.8: `QCC_Eval_Int` of the constant index `constant`, when it is below `limit`.
