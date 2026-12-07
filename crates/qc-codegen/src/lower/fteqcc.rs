@@ -53,6 +53,8 @@ const VA_SLOTS: u8 = 24;
 
 /// The words `OP_STORE_I64` copies.
 const PAIR_WORDS: u32 = 2;
+/// The slot an `ArraySet*` function takes its value in, after the index's.
+const SETTER_VALUE_SLOT: usize = 1;
 
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
@@ -4756,49 +4758,7 @@ impl<'t> Fteqcc<'t, '_> {
         // the operand names.
         for &(value, mark, slot, (words, target)) in &wides {
             let value = unswapped(self.renamed(value, mark));
-            for (op, word) in target.store_pieces(words) {
-                let at = usize::try_from(word.checked_div(VECTOR_WORDS).unwrap_or(0))
-                    .map_err(|_| Internal::TooLarge)?;
-                let at = slot.saturating_add(at);
-                let within = word.checked_rem(VECTOR_WORDS).unwrap_or(0);
-                let to = match operand.get_mut(at).filter(|_| at < operands) {
-                    Some(register) => {
-                        let made = match *register {
-                            Some(Name::Made(made)) => made,
-                            _ => self.next(),
-                        };
-                        // The words left for the slot: a piece of fewer is one of several that
-                        // write the value's words.
-                        let left = words.saturating_sub(word).min(VECTOR_WORDS);
-                        let stored = match op {
-                            Op::StoreV => VECTOR_WORDS,
-                            Op::StoreI64 => PAIR_WORDS,
-                            _ => 1,
-                        };
-                        let whole = within == 0 && stored == left;
-                        if within == 0 {
-                            *register = Some(Name::Made(made));
-                            if !whole {
-                                self.body.effects.push((made, Effect::Block(left)));
-                            }
-                        }
-                        if whole {
-                            Some(Name::Made(made))
-                        } else {
-                            Some(Name::MadeWord(made, within))
-                        }
-                    }
-                    None => {
-                        let at = u8::try_from(at).map_err(|_| Internal::TooLarge)?;
-                        Name::Parameter(at).word(within)
-                    }
-                };
-                self.push(BodyStatement {
-                    a: value.word(word),
-                    b: to,
-                    ..BodyStatement::bare(op)
-                });
-            }
+            self.wide_pieces(value, (slot, operands), (words, target), &mut operand)?;
         }
         // FTE-18.12: only the first store can fold, into the statement that made its value,
         // and none after a field's load or a struct's pieces.
@@ -5990,6 +5950,63 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// FTEF-32.25: `value`, a struct of `words` words, copied to the slots from `slot` in
+    /// pieces, by the widest store `target` has for each, to the words of its slots: of a slot
+    /// that is one of the call's `operands`, to a value of its own, made at its first piece,
+    /// which `operand` names.
+    fn wide_pieces(
+        &mut self,
+        value: Name,
+        (slot, operands): (usize, usize),
+        (words, target): (u32, OpcodeTarget),
+        operand: &mut [Option<Name>; 2],
+    ) -> Lowered<()> {
+        for (op, word) in target.store_pieces(words) {
+            let at = usize::try_from(word.checked_div(VECTOR_WORDS).unwrap_or(0))
+                .map_err(|_| Internal::TooLarge)?;
+            let at = slot.saturating_add(at);
+            let within = word.checked_rem(VECTOR_WORDS).unwrap_or(0);
+            let to = match operand.get_mut(at).filter(|_| at < operands) {
+                Some(register) => {
+                    let made = match *register {
+                        Some(Name::Made(made)) => made,
+                        _ => self.next(),
+                    };
+                    // The words left for the slot: a piece of fewer is one of several that
+                    // write the value's words.
+                    let left = words.saturating_sub(word).min(VECTOR_WORDS);
+                    let stored = match op {
+                        Op::StoreV => VECTOR_WORDS,
+                        Op::StoreI64 => PAIR_WORDS,
+                        _ => 1,
+                    };
+                    let whole = within == 0 && stored == left;
+                    if within == 0 {
+                        *register = Some(Name::Made(made));
+                        if !whole {
+                            self.body.effects.push((made, Effect::Block(left)));
+                        }
+                    }
+                    if whole {
+                        Some(Name::Made(made))
+                    } else {
+                        Some(Name::MadeWord(made, within))
+                    }
+                }
+                None => {
+                    let at = u8::try_from(at).map_err(|_| Internal::TooLarge)?;
+                    Name::Parameter(at).word(within)
+                }
+            };
+            self.push(BodyStatement {
+                a: value.word(word),
+                b: to,
+                ..BodyStatement::bare(op)
+            });
+        }
+        Ok(())
+    }
+
     /// FTEF-19.78: `a[i]` of an index that is no constant, or a struct's member of it, on a
     /// target with no opcode to read an array by: [`Self::accessor_index`], a vector array's
     /// divided back by 3, stored to the getter's parameter unless it folds, or its own operand
@@ -6153,7 +6170,10 @@ impl<'t> Fteqcc<'t, '_> {
             _ => None,
         }
         .ok_or(gap)?;
-        let by = [Op::Globaladdress, Op::GstorepF, Op::Call1h];
+        let by = [Op::Globaladdress, Op::GstorepF];
+        if let Some(words) = self.wide_element(target, def, &by) {
+            return self.wide_set(target, (def, index), value, words);
+        }
         let of = self.accessed(target, def, &by).ok_or(gap)?;
         // A vector array's index counts words, then its setter's counts vectors.
         let at = self.accessor_index(target, index, of, gap)?;
@@ -6163,6 +6183,20 @@ impl<'t> Fteqcc<'t, '_> {
         let mut at = self.renamed(at, mark);
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        // FTEF-31.35: with `OP_CALL1H` the index and the value are the call's own operands, a
+        // value still in `RETURN` copied out of it first (`QCC_ClobberDef`) and the copy read.
+        if self.context_target(target).valid(Op::Call1h) {
+            let mark = self.copies.len();
+            self.clobber();
+            let stored = self.renamed(stored, mark);
+            self.push(BodyStatement {
+                op: Op::Call2h,
+                a: Some(Name::ArraySet(def)),
+                b: Some(at),
+                c: Some(stored),
+            });
+            return Ok(stored);
         }
         if let Some(made) = self.made_last(at) {
             made.c = Some(Name::Parameter(0));
@@ -6192,6 +6226,80 @@ impl<'t> Fteqcc<'t, '_> {
         self.push(BodyStatement {
             a: Some(Name::ArraySet(def)),
             ..BodyStatement::bare(Op::Call2)
+        });
+        Ok(stored)
+    }
+
+    /// The words of `target`, an element of the array `def` at an index that is no constant,
+    /// when it is a struct or a union of more than a vector's words on a target with no opcode
+    /// `by` stores an array by (FTEF-32.25).
+    fn wide_element(&self, target: &Node, def: DefId, by: &[Op]) -> Option<u32> {
+        let opcodes = self.context_target(target);
+        if target.kind != Kind::Expr(Expr::Index) || by.iter().any(|&op| opcodes.valid(op)) {
+            return None;
+        }
+        let index = self.function.index;
+        if index.def(def)?.ty == Type::Simple(SimpleType::Vector) {
+            return None;
+        }
+        target
+            .typed
+            .ty
+            .as_ref()
+            .and_then(|ty| self.shape_of(ty))
+            .or_else(|| self.element_type(target).and_then(|ty| self.shape_of(ty)))
+            .map(|shape| shape.words)
+            .filter(|&words| words > VECTOR_WORDS)
+    }
+
+    /// FTEF-32.25, FTEF-19.78, FTEF-31.35: `a[i] = v` of a struct of `words` words, more than a
+    /// vector's: the index scaled to its words, then the value the setter's argument in pieces,
+    /// a slot each from the second, then the index stored to the first slot unless it is the
+    /// call's own operand, and the call, which counts the slots.
+    fn wide_set(
+        &mut self,
+        target: &Node,
+        (def, index): (DefId, &Node),
+        value: &Node,
+        words: u32,
+    ) -> Lowered<Name> {
+        let gap = Gap::Store;
+        let at = self.accessor_index(target, index, ArrayOf::Wide(words), gap)?;
+        let mark = self.copies.len();
+        let stored = self.value(value)?;
+        if !matches!(stored, Name::Def(..) | Name::Made(_)) {
+            return Err(gap.into());
+        }
+        let at = self.renamed(at, mark);
+        let opcodes = self.context_target(target);
+        let by_operands = opcodes.valid(Op::Call1h);
+        let mut operand = [None; 2];
+        let operands = if by_operands { operand.len() } else { 0 };
+        self.wide_pieces(
+            stored,
+            (SETTER_VALUE_SLOT, operands),
+            (words, opcodes),
+            &mut operand,
+        )?;
+        if !by_operands {
+            self.store(at, Name::Parameter(0));
+        }
+        if at == Name::Return {
+            self.live = None;
+        }
+        self.clobber();
+        let slots = usize::try_from(words.div_ceil(VECTOR_WORDS)).map_err(|_| gap)?;
+        let calls = if by_operands {
+            Op::CALLS_BY_OPERANDS
+        } else {
+            Op::CALLS
+        };
+        let call = *calls.get(slots.saturating_add(1)).ok_or(gap)?;
+        self.push(BodyStatement {
+            op: call,
+            a: Some(Name::ArraySet(def)),
+            b: by_operands.then_some(at),
+            c: operand.get(SETTER_VALUE_SLOT).copied().flatten(),
         });
         Ok(stored)
     }
