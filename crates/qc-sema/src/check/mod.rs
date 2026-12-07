@@ -1056,17 +1056,6 @@ pub struct TypedBody {
 }
 
 impl TypedBody {
-    /// A body the model writes itself, with no text of its own: its statements and the strings
-    /// they name (FTEF-9.27).
-    pub(crate) fn written(generated: Vec<ir::BodyStatement>, strings: Vec<Vec<u8>>) -> Self {
-        Self {
-            generated,
-            strings,
-            followed: true,
-            ..Self::default()
-        }
-    }
-
     /// The typed tree of the body: each statement and expression the check read (ADR-0032).
     #[must_use]
     pub const fn tree(&self) -> &tree::Tree {

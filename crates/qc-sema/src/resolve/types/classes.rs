@@ -14,19 +14,17 @@ use qc_preproc::FteFlag;
 use std::collections::HashMap;
 
 use crate::cast::Kind;
-use crate::check::TypedBody;
-use crate::ir;
 use crate::lower::ArrayDim;
 use crate::lower::{
     IntConst, MemberBase, MemberKind, MemberStorage, Qualification, RawClass, RawDecl, RawMember,
     RawUse,
 };
 use crate::resolve::{
-    COMPONENTS, ClassInfo, Found, MAX_CLASS_DEPTH, Pending, Resolver, Scope, StructMatch,
+    COMPONENTS, ClassInfo, Found, MAX_CLASS_DEPTH, Pending, Resolver, Scope, SpawnFunction,
+    StructMatch,
 };
 use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::{SimpleType, Type};
-use qc_progs::Op;
 
 impl<'a> Resolver<'a> {
     /// `accessor Name : Base` (FTEF-10.6): the base is a type and no struct or union, and the
@@ -580,8 +578,7 @@ impl<'a> Resolver<'a> {
                 continue;
             };
             let body = self.spawn_function(class, location);
-            self.index.bodies.insert(spawnfunc, body);
-            self.index.spawn_functions.push(spawnfunc);
+            self.index.spawn_functions.push((spawnfunc, body));
         }
     }
 
@@ -593,7 +590,7 @@ impl<'a> Resolver<'a> {
     /// constructor `CLASS::CLASS` called, the class's own first and its parents' after; then
     /// `DONE`. A program with no `self` has one made, an entity declared at the class,
     /// `location` (`QCC_PR_GetSRef(type_entity, "self", NULL, true, 0, false)`).
-    fn spawn_function(&mut self, class: DefId, location: Location) -> TypedBody {
+    fn spawn_function(&mut self, class: DefId, location: Location) -> SpawnFunction {
         let this = match self.lookup_global("self") {
             Some(this) => this,
             None => {
@@ -611,14 +608,11 @@ impl<'a> Resolver<'a> {
         {
             chain.push(parent);
         }
-        let mut body = SpawnBody::default();
         let classname = self
             .lookup_global("classname")
-            .filter(|&id| self.index.def(id).is_some_and(|d| d.kind == DefKind::Field));
-        if let Some(classname) = classname {
-            let string = body.string(qc_lexer::latin1_encode(&name));
-            body.store_through(this, classname, string);
-        }
+            .filter(|&id| self.index.def(id).is_some_and(|d| d.kind == DefKind::Field))
+            .map(|classname| (classname, qc_lexer::latin1_encode(&name)));
+        let mut table = Vec::new();
         // `QCC_PR_EmitClassFunctionTable` recurses to the root before it reads a class.
         for owner in chain.iter().rev() {
             let params = self.index.class_params.get(owner).cloned();
@@ -638,7 +632,7 @@ impl<'a> Resolver<'a> {
                 // class with its own function: the skip of an overridden member looks for a
                 // field of the lower class's own, `LOWER::__mNAME`, which a member found in
                 // a parent is never given (`QCC_PR_ParseEntClass`: `if (found) continue;`).
-                body.store_through(this, member, ir::Name::Def(function, 0));
+                table.push((member, function));
             }
         }
         let mut constructors = Vec::new();
@@ -665,14 +659,12 @@ impl<'a> Resolver<'a> {
         if self.end_flags.has(FteFlag::Rootconstructor) {
             constructors.reverse();
         }
-        for constructor in constructors {
-            body.statements.push(ir::BodyStatement {
-                a: Some(ir::Name::Def(constructor, 0)),
-                ..ir::BodyStatement::bare(Op::Call0)
-            });
+        SpawnFunction {
+            this,
+            classname,
+            table,
+            constructors,
         }
-        body.statements.push(ir::BodyStatement::bare(Op::Done));
-        TypedBody::written(body.statements, body.strings)
     }
 
     /// FTEF-9.29: the function `CLASS::NAME` a body of the virtual member `member` defines,
@@ -1016,38 +1008,5 @@ impl<'a> Resolver<'a> {
             class = self.parent_of(current);
         }
         None
-    }
-}
-
-/// The statements and strings of a spawn function's body as it is written (FTEF-9.27).
-#[derive(Default)]
-struct SpawnBody {
-    statements: Vec<ir::BodyStatement>,
-    strings: Vec<Vec<u8>>,
-}
-
-impl SpawnBody {
-    /// The string immediate of `text`, one of the body's strings.
-    fn string(&mut self, text: Vec<u8>) -> ir::Name {
-        let index = u32::try_from(self.strings.len()).unwrap_or(u32::MAX);
-        self.strings.push(text);
-        ir::Name::String(ir::StringIndex::new(index))
-    }
-
-    /// `point = OP_ADDRESS(entity, field); OP_STOREP_FNC(value, point)`, as FTEQCC stores each
-    /// word of a spawn function, a string's included.
-    fn store_through(&mut self, entity: DefId, field: DefId, value: ir::Name) {
-        let point = u32::try_from(self.statements.len()).unwrap_or(u32::MAX);
-        self.statements.push(ir::BodyStatement {
-            a: Some(ir::Name::Def(entity, 0)),
-            b: Some(ir::Name::Def(field, 0)),
-            c: Some(ir::Name::Made(point)),
-            ..ir::BodyStatement::bare(Op::Address)
-        });
-        self.statements.push(ir::BodyStatement {
-            a: Some(value),
-            b: Some(ir::Name::Made(point)),
-            ..ir::BodyStatement::bare(Op::StorepFnc)
-        });
     }
 }

@@ -15,7 +15,7 @@
 //! arguments must have its parameters' types.
 
 use crate::back_end::{BackEnd, Layout};
-use crate::lower::Function as LoweredFunction;
+use crate::lower::{Body, Function as LoweredFunction};
 use qc_lexer::latin1_encode;
 use std::collections::HashMap;
 
@@ -780,7 +780,9 @@ impl<'a> Compiler<'a> {
                 let typed = self
                     .typed_body()
                     .ok_or(Abort::Internal(Internal::Unfollowed, span))?;
-                self.write_body(typed, Some(body), span)?;
+                let function = self.lowered_function().at(span)?;
+                let lowered = Body::lowered(typed, self.dialect, &function).at(span)?;
+                self.write_body(&lowered, Some(body), span)?;
                 code
             }
         };

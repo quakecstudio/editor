@@ -11,8 +11,9 @@
 mod fteqcc;
 mod vanilla;
 
-use qc_sema::ir::{BodyStatement, Effect, StatementIndex, StringIndex};
-use qc_sema::{ModuleIndex, Type, TypedBody};
+use qc_progs::Op;
+use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
+use qc_sema::{DefId, ModuleIndex, SpawnFunction, Type, TypedBody};
 use qc_syntax::Dialect;
 
 use crate::Internal;
@@ -151,6 +152,44 @@ impl Body {
             translated: typed.translated().to_vec(),
             origins: typed.origins().to_vec(),
         })
+    }
+
+    /// FTEF-9.27: the body of a class's spawn function, as `QCC_PR_EmitClassFromFunction`
+    /// writes it: each word stored through `self` by `OP_ADDRESS` and `OP_STOREP_FNC`, the
+    /// class's name to `classname` first, then each virtual member's function; then each
+    /// constructor called by `OP_CALL0`, and `OP_DONE`.
+    pub(crate) fn spawn(spawn: &SpawnFunction) -> Self {
+        let mut body = Self::default();
+        let mut store = |field: DefId, value: Name| {
+            let point = u32::try_from(body.statements.len()).unwrap_or(u32::MAX);
+            body.statements.push(BodyStatement {
+                a: Some(Name::Def(spawn.this, 0)),
+                b: Some(Name::Def(field, 0)),
+                c: Some(Name::Made(point)),
+                ..BodyStatement::bare(Op::Address)
+            });
+            body.statements.push(BodyStatement {
+                a: Some(value),
+                b: Some(Name::Made(point)),
+                ..BodyStatement::bare(Op::StorepFnc)
+            });
+        };
+        if let Some((classname, _)) = &spawn.classname {
+            store(*classname, Name::String(StringIndex::new(0)));
+        }
+        for &(member, function) in &spawn.table {
+            store(member, Name::Def(function, 0));
+        }
+        for &constructor in &spawn.constructors {
+            body.statements.push(BodyStatement {
+                a: Some(Name::Def(constructor, 0)),
+                ..BodyStatement::bare(Op::Call0)
+            });
+        }
+        body.statements.push(BodyStatement::bare(Op::Done));
+        body.strings
+            .extend(spawn.classname.iter().map(|(_, name)| name.clone()));
+        body
     }
 
     /// Where the body first differs from `checked`, `None` when it equals it.

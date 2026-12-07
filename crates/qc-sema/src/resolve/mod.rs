@@ -157,9 +157,9 @@ pub struct ModuleIndex {
     /// FTEF-9.29: the function `CLASS::NAME` a body of each virtual member defines, by the
     /// member.
     pub(crate) virtual_functions: HashMap<DefId, DefId>,
-    /// FTEF-9.27: each class's spawn function the program gives no body, whose body the model
-    /// writes, in declaration order.
-    pub(crate) spawn_functions: Vec<DefId>,
+    /// FTEF-9.27: each class's spawn function the program gives no body, with what the code
+    /// generator writes for it, in declaration order.
+    pub(crate) spawn_functions: Vec<(DefId, SpawnFunction)>,
     /// The arrays whose size the model does not know.
     pub(crate) unsized_arrays: HashSet<DefId>,
     /// FTEF-9.27: each class's fields as its first body declares them, FTEQCC's `params` of
@@ -302,6 +302,22 @@ pub struct ExpandedField {
     pub def: DefId,
     /// Its first entity word, counted from the expansion's first.
     pub word: u32,
+}
+
+/// FTEF-9.27: what `QCC_PR_EmitClassFromFunction` writes for a class's spawn function: the
+/// class's name stored to `classname`, each virtual member's function stored to its field,
+/// then each constructor called, all on `self`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpawnFunction {
+    /// The entity the stores are made through, `self`, one the model declared when the program
+    /// has none.
+    pub this: DefId,
+    /// The `classname` field, when the program has one, with the class's name in Latin-1.
+    pub classname: Option<(DefId, Vec<u8>)>,
+    /// Each virtual member's field and the function stored to it, from the root class down.
+    pub table: Vec<(DefId, DefId)>,
+    /// Each constructor called, in order.
+    pub constructors: Vec<DefId>,
 }
 
 /// One member of a [`StructShape`].
@@ -495,10 +511,10 @@ impl ModuleIndex {
     }
 
     /// FTEF-9.27: each class's spawn function `spawnfunc_CLASS` the program gives no body, in
-    /// declaration order: its body, [`ModuleIndex::body`], is the model's, written after every
+    /// declaration order, with what its body does, which the code generator writes after every
     /// file.
     #[must_use]
-    pub fn spawn_functions(&self) -> &[DefId] {
+    pub fn spawn_functions(&self) -> &[(DefId, SpawnFunction)] {
         &self.spawn_functions
     }
 

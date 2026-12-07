@@ -3,8 +3,8 @@
 //! FTEQCC's classes' spawn functions (FTEF-9.27).
 //!
 //! A class's spawn function, `spawnfunc_CLASS`, that the program gives no body has one the
-//! semantic model writes (`qc_sema::ModuleIndex::spawn_functions`); FTEQCC writes it after every
-//! file, and this writes it after the array functions, from its statements as any body.
+//! semantic model describes (`qc_sema::ModuleIndex::spawn_functions`); FTEQCC writes it after
+//! every file, and this writes it after the array functions, lowered as any body.
 
 use qc_diag::Span;
 use qc_lexer::latin1_encode;
@@ -13,36 +13,39 @@ use qc_sema::{DefId, FileId, Location};
 
 use super::{Abort, At, Compiler, Lowered, operand_index};
 use crate::Internal;
+use crate::lower::Body;
 use crate::program::operand;
 
 impl Compiler<'_> {
     /// Each class's spawn function the semantic model wrote a body for (FTEF-9.27).
     pub(crate) fn emit_class_functions(&mut self) -> Result<(), (Internal, FileId, Span)> {
-        for &id in self.index.spawn_functions() {
-            let Some(location) = self.index.def(id).map(|d| d.location) else {
+        for (id, spawn) in self.index.spawn_functions() {
+            let Some(location) = self.index.def(*id).map(|d| d.location) else {
                 continue;
             };
-            if let Err(Abort::Internal(internal, at)) = self.spawn_function(id, location) {
+            let body = Body::spawn(spawn);
+            if let Err(Abort::Internal(internal, at)) = self.spawn_function(*id, &body, location) {
                 return Err((internal, location.file, at));
             }
         }
         Ok(())
     }
 
-    /// The spawn function `id`, declared at `location`: its body's statements, then its record,
+    /// The spawn function `id`, declared at `location`: `body`'s statements, then its record,
     /// with no parameters (FTEF-9.27).
-    fn spawn_function(&mut self, id: DefId, Location { file, span }: Location) -> Lowered<()> {
+    fn spawn_function(
+        &mut self,
+        id: DefId,
+        body: &Body,
+        Location { file, span }: Location,
+    ) -> Lowered<()> {
         self.file = file;
         self.program.origin = Some((file, span.start));
         let place = self.program.get_def(self.index, id).at(span)?;
-        let typed = self
-            .index
-            .body(id)
-            .ok_or(Abort::Internal(Internal::Unfollowed, span))?;
         let parm_start = self.program.next_global().at(span)?;
         let first_statement = operand_index(self.program.statements.len()).at(span)?;
         self.scope = Some(id);
-        let written = self.write_body(typed, None, span);
+        let written = self.write_body(body, None, span);
         self.scope = None;
         written?;
         let locals = self

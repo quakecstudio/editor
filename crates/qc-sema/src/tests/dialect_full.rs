@@ -296,51 +296,36 @@ fn a_virtual_member_body_defines_its_function() {
 // class below declares again by each in turn, and each constructor called, the class's own first
 #[test]
 fn a_spawn_function_is_written_by_the_model() {
-    use qc_progs::Op;
     let index = fte_index_of(SPAWNED);
     let spawnfunc = |name: &str| defs_named(&index, name)[0];
+    let ids: Vec<_> = index.spawn_functions().iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [spawnfunc("spawnfunc_A"), spawnfunc("spawnfunc_B")]);
+    let spawn = &index.spawn_functions()[1].1;
+    assert_eq!(index.defs[spawn.this.index()].name, "self");
+    let (classname, name) = spawn.classname.as_ref().unwrap();
+    assert_eq!(index.defs[classname.index()].name, "classname");
+    assert_eq!(name.as_slice(), b"B");
+    let name = |def: DefId| {
+        let def = &index.defs[def.index()];
+        let class = def.member_of.map(|c| index.defs[c.index()].name.clone());
+        format!("{}::{}", class.unwrap_or_default(), def.name)
+    };
+    // `A`'s `V`, then `B`'s own, which `B` declares again.
+    let table: Vec<_> = spawn
+        .table
+        .iter()
+        .map(|&(member, function)| (name(member), name(function)))
+        .collect();
     assert_eq!(
-        index.spawn_functions(),
-        [spawnfunc("spawnfunc_A"), spawnfunc("spawnfunc_B")]
-    );
-    let body = index.body(spawnfunc("spawnfunc_B")).unwrap();
-    assert!(body.followed());
-    let ops: Vec<Op> = body.generated().iter().map(|s| s.op).collect();
-    assert_eq!(
-        ops,
+        table,
         [
-            Op::Address,
-            Op::StorepFnc,
-            Op::Address,
-            Op::StorepFnc,
-            Op::Address,
-            Op::StorepFnc,
-            Op::Call0,
-            Op::Call0,
-            Op::Done
+            ("A::V".to_owned(), "A::V".to_owned()),
+            ("B::V".to_owned(), "B::V".to_owned())
         ]
     );
-    assert_eq!(body.string(ir::StringIndex::new(0)), Some(b"B".as_slice()));
-    let name = |n: Option<ir::Name>| match n {
-        Some(ir::Name::Def(def, 0)) => {
-            let def = &index.defs[def.index()];
-            let class = def.member_of.map(|c| index.defs[c.index()].name.clone());
-            format!("{}::{}", class.unwrap_or_default(), def.name)
-        }
-        other => format!("{other:?}"),
-    };
-    let generated = body.generated();
-    // `A`'s `V`, then `B`'s own, which `B` declares again.
-    assert_eq!(name(generated[2].b), "A::V");
-    assert_eq!(name(generated[3].a), "A::V");
-    assert_eq!(name(generated[4].b), "B::V");
-    assert_eq!(name(generated[5].a), "B::V");
-    let Some(ir::Name::Def(function, 0)) = generated[5].a else {
-        panic!("no function stored: {:?}", generated[5]);
-    };
-    assert!(index.defs[function.index()].generated);
-    assert_eq!(name(generated[6].a), "B::B");
-    assert_eq!(name(generated[7].a), "A::A");
+    assert!(index.defs[spawn.table[1].1.index()].generated);
+    let constructors: Vec<_> = spawn.constructors.iter().map(|&c| name(c)).collect();
+    assert_eq!(constructors, ["B::B", "A::A"]);
     // A spawn function the program defines is its own.
     let defined = fte_index_of("class A { };\nvoid() spawnfunc_A = { };\n");
     assert_eq!(defined.spawn_functions(), []);
