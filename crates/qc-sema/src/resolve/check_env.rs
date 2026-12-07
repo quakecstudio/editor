@@ -133,15 +133,18 @@ impl BodyEnv<'_, '_> {
         reason = "spec FTE-15.8: the conversion is C's (int) or (unsigned) of the float"
     )]
     fn number_constant(&self, def: DefId, value: f32) -> Constant {
-        let scalar = self
-            .resolver
-            .index
-            .def(def)
-            .and_then(|d| self.resolver.resolved(&d.ty).fteqcc_scalar());
+        let ty = self.resolver.index.def(def).map(|d| &d.ty);
+        let scalar = ty.and_then(|ty| self.resolver.resolved(ty).fteqcc_scalar());
         match scalar {
             Some(CScalar::Integer) => Constant::int(value as i32),
             Some(CScalar::Uint) => Constant::uint(value as u32),
-            _ => Constant::float(value),
+            // FTEF-19.81: a double's, or a 64-bit integer's, is its two words.
+            _ => match ty.and_then(|ty| self.shape(ty)).map(|shape| shape.etype) {
+                Some(Etype::Double) => Constant::double(f64::from(value)),
+                Some(Etype::Int64) => Constant::int64(value as i64),
+                Some(Etype::Uint64) => Constant::uint64(value as u64),
+                _ => Constant::float(value),
+            },
         }
     }
 
