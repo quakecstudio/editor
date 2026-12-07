@@ -535,8 +535,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Gap::Stmt(Stmt::State).into());
         };
         let (frame, think) = (self.node(*frame)?, self.node(*think)?);
-        let frame = self.operand(frame)?;
-        let think = self.operand(think)?;
+        let frame = self.value(frame)?;
+        let think = self.value(think)?;
         self.push(BodyStatement {
             a: Some(frame),
             b: Some(think),
@@ -2482,6 +2482,7 @@ impl<'t> Fteqcc<'t, '_> {
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
+        let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
         let mark = self.copies.len();
         let [_, by] = Opcode::of(op).ok_or(gap)?.operand_etypes();
         let operand = match value {
@@ -2531,7 +2532,7 @@ impl<'t> Fteqcc<'t, '_> {
             // FTEF-29.13: a step whose value is read copies the definition's old value to a
             // temporary first, by the store of its type, and adds to the copy. An integer's copy
             // by `OP_STORE_I` the check leaves unnamed, not covered yet.
-            Updated::Place(place) if used == ValueUse::Read => {
+            Updated::Place(place) if used == ValueUse::Read && postfix => {
                 let copy = match definition_store(etype) {
                     Some(Op::StoreI) if !self.context_target(target).valid(Op::StoreI) => {
                         Op::StoreF
@@ -2553,7 +2554,6 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Accessor(def, at, of) => {
                 let at = self.renamed(at, mark);
                 let read = self.getter_call(target, def, (at, of), IndexRead::Twice);
-                let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
                 let read = if used == ValueUse::Read && postfix {
                     let copy = Name::Made(self.next());
                     self.push(BodyStatement {
@@ -2584,6 +2584,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
             None => updated.0,
         };
+        let new = match place {
+            Updated::Place(place) => place,
+            Updated::Packed(..) | Updated::Accessor(..) | Updated::Field(..) => updated,
+        };
         match place {
             Updated::Packed(word, bitfield) => {
                 self.pack(node, (updated, None), (word, bitfield), gap)?;
@@ -2607,8 +2611,9 @@ impl<'t> Fteqcc<'t, '_> {
                 }
             }
         }
-        // The value read is the old one: the copy, the field's load, or the definition.
-        Ok(current.0)
+        // FTEF-29.13: a step after its operand reads the old value, the copy, the field's load
+        // or the definition; a step before it and a compound assignment the new one.
+        Ok(if postfix { current.0 } else { new })
     }
 
     /// The definition, or the word of one, an update's `target` names: a definition, an
@@ -2779,9 +2784,20 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::AddressOf))) => self.address_of(node),
-            Kind::Expr(expr @ Expr::Postfix(_)) => {
+            Kind::Expr(
+                expr @ (Expr::Postfix(_)
+                | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
+            ) => {
                 let target = self.only_child(node)?;
                 self.update(node, target, None, ValueUse::Read, Gap::Expr(expr))
+            }
+            Kind::Expr(expr @ Expr::Assign(compound)) if compound != BinaryOp::Assign => {
+                let [target, value] = node.children.as_slice() else {
+                    return Err(Internal::Unlowered.into());
+                };
+                let value = self.node(*value)?;
+                let target = self.node(*target)?;
+                self.update(node, target, Some(value), ValueUse::Read, Gap::Expr(expr))
             }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
