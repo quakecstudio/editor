@@ -1699,11 +1699,28 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 return self.array_set(target, value, store);
             }
-            // An entity's vector field's component is stored through its address, not
-            // covered yet.
+            // FTEF-31.33: an element of an entity's array of fields at a constant index, or its
+            // member, is the field of the array's word, written as a field is.
             let base = self.node(*base)?;
             if self.is_field(base)? {
-                return Err(Gap::Store.into());
+                let (entity, _) = self.field_of(base, Gap::Store)?;
+                let (def, None, word) = self.path(target, Gap::Store)? else {
+                    return Err(Gap::Store.into());
+                };
+                let entity = self.entity(entity)?;
+                let read = self.value(value)?;
+                let value = match target_etype {
+                    Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
+                    _ => read,
+                };
+                let through = target_etype
+                    .ok_or(Gap::Store)?
+                    .storep(&self.context_target(target));
+                self.write_field(target, (entity, Name::Def(def, word)), value, through);
+                if value == Name::Return && used == ValueUse::Read {
+                    self.live = Some(words);
+                }
+                return Ok(value);
             }
             if target.kind == Kind::Expr(Expr::Member) {
                 self.struct_member(target, Gap::Store)?
@@ -3822,7 +3839,11 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, _] = element.children.as_slice() else {
             return Err(gap.into());
         };
-        if self.node(*base)?.kind == Kind::Expr(Expr::Member) {
+        let base = self.node(*base)?;
+        if let Some(loaded) = self.field_element(node, base, gap)? {
+            return Ok(loaded);
+        }
+        if base.kind == Kind::Expr(Expr::Member) {
             return match self.path(node, gap)? {
                 (def, None, word) => Ok(Name::Def(def, word)),
                 (_, Some(_), _) => Err(gap.into()),
@@ -3833,6 +3854,22 @@ impl<'t> Fteqcc<'t, '_> {
             Name::Def(def, at) => Ok(Name::Def(def, at.saturating_add(word))),
             _ => Err(gap.into()),
         }
+    }
+
+    /// FTEF-31.33: `e.a[n]` or `e.a[n].m` at a constant index `n`, an element of the entity's
+    /// array of fields `base` names: the field of the array's word, loaded from the entity.
+    /// `None` when `base` is no entity's field.
+    fn field_element(&mut self, node: &Node, base: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        if base.kind != Kind::Expr(Expr::Member) || self.of_struct(base)? || !self.is_field(base)? {
+            return Ok(None);
+        }
+        let (entity, _) = self.field_of(base, gap)?;
+        let (def, None, word) = self.path(node, gap)? else {
+            return Err(gap.into());
+        };
+        let load = field_load_op(node.typed.etype).ok_or(gap)?;
+        let entity = self.entity(entity)?;
+        Ok(Some(self.made(load, entity, Name::Def(def, word))))
     }
 
     /// The entity and the field of `e.f`, a field of the member's own type of an entity; `gap`
@@ -4724,6 +4761,11 @@ impl<'t> Fteqcc<'t, '_> {
             let value = self.value(base)?;
             return value.word(at).ok_or_else(|| gap.into());
         }
+        if index.typed.constant.is_some()
+            && let Some(loaded) = self.field_element(node, base, gap)?
+        {
+            return Ok(loaded);
+        }
         // FTEF-31.33: an element of an entity's array of fields.
         if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
             return self.loaded(node, gap);
@@ -4941,6 +4983,12 @@ impl<'t> Fteqcc<'t, '_> {
             }
         };
         let mut ty = self.function.index.def(def).ok_or(gap)?.ty.clone();
+        // An entity's field holds its element's type.
+        if at.kind == Kind::Expr(Expr::Member)
+            && let Type::Field(held) = ty
+        {
+            ty = std::rc::Rc::unwrap_or_clone(held);
+        }
         let mut length = self.function.index.array_len(def);
         let mut before: u32 = 0;
         let mut index: Option<(Name, IndexWord)> = None;
