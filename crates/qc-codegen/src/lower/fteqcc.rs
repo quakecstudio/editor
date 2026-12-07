@@ -8959,11 +8959,11 @@ impl<'t> Fteqcc<'t, '_> {
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
-            // A struct of more words than a vector's is not covered yet.
+            // FTE-13.12: a struct of more than one word, a word at a time.
             ty if !vectors => self
                 .shape_of(ty)
                 .map(|shape| shape.words)
-                .filter(|words| (2..=VECTOR_WORDS).contains(words))
+                .filter(|&words| words >= 2)
                 .map(ArrayOf::Wide),
             _ => None,
         }
