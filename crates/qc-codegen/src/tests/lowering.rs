@@ -834,6 +834,21 @@ fn string_logic_lowers() {
     }
 }
 
+// spec FTEF-30.21: `!` of an integer, an unsigned integer or a pointer is `OP_NOT_I` into a
+// temporary, as a value or a condition, on a target that has it; one that emulates it is not
+// lowered yet.
+#[test]
+fn integer_nots_lower() {
+    let source = "float g; int i; int *p; unsigned int u;\n\
+         void() t1 = { g = !i; }; void() t2 = { if (!i) g = 1; }; void() t3 = { g = !p; };\n\
+         void() t4 = { g = !u; };\n";
+    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 0)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

@@ -2483,8 +2483,9 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self.renamed(Name::Return, mark))
     }
 
-    /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary. A constant, which
-    /// folds, is not covered yet.
+    /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary, an integer's,
+    /// unsigned integer's or pointer's `OP_NOT_I`. A constant, which folds, and a `NOT` the
+    /// target has not are not covered yet.
     fn not(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Not);
         let operand = self.only_child(node)?;
@@ -2496,9 +2497,14 @@ impl<'t> Fteqcc<'t, '_> {
                 Some(Etype::String) => Op::NotS,
                 Some(Etype::Entity) => Op::NotEnt,
                 Some(Etype::Function) => Op::NotFnc,
+                Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::NotI,
                 _ => return Err(gap.into()),
             },
         };
+        // One the target has not is emulated, which is not covered yet.
+        if !self.context_target(node).valid(op) {
+            return Err(gap.into());
+        }
         if operand.typed.constant.is_some() {
             return Err(gap.into());
         }
