@@ -582,6 +582,24 @@ impl<'t> Fteqcc<'t, '_> {
         matches!((ty, param), (Type::Unknown, _) | (_, Type::Unknown)) || base(ty) == base(param)
     }
 
+    /// Whether a chain of elements and members, `node`, has an element at an index that is no
+    /// constant.
+    fn indexed_by_value(&self, node: &Node) -> Lowered<bool> {
+        let mut at = node;
+        loop {
+            match (at.kind, at.children.as_slice()) {
+                (Kind::Expr(Expr::Index), [base, index]) => {
+                    if self.node(*index)?.typed.constant.is_none() {
+                        return Ok(true);
+                    }
+                    at = self.node(*base)?;
+                }
+                (Kind::Expr(Expr::Member | Expr::Paren), [base]) => at = self.node(*base)?,
+                _ => return Ok(false),
+            }
+        }
+    }
+
     /// The index the next statement takes.
     fn next(&self) -> u32 {
         u32::try_from(self.body.statements.len()).unwrap_or(u32::MAX)
@@ -4414,16 +4432,29 @@ impl<'t> Fteqcc<'t, '_> {
         if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
             return self.loaded(node, gap);
         }
+        // FTEF-31.32, FTEF-31.47: an element of a struct's member array, or of an element, at
+        // an index that is no constant, is read at the definition's words.
+        let chained = base.kind == Kind::Expr(Expr::Index)
+            || (base.kind == Kind::Expr(Expr::Member) && self.of_struct(base)?);
+        if chained && self.indexed_by_value(node)? {
+            let target = self.context_target(node);
+            return if target.valid(Op::LoadaF) {
+                self.loaded(node, gap)
+            } else if target.valid(Op::GloadF) {
+                self.global_loaded(node, gap)
+            } else {
+                Err(gap.into())
+            };
+        }
         // The base is read before the index.
         let inner = match base.kind {
             Kind::Expr(Expr::Index) => Some(self.element(base)?),
             Kind::Expr(Expr::Name) => None,
-            // FTEF-31.32: an element of a struct's member array.
             Kind::Expr(Expr::Member) if self.of_struct(base)? => {
-                if !self.context_target(node).valid(Op::LoadaF) {
-                    return Err(gap.into());
-                }
-                return self.loaded(node, gap);
+                return match self.path(node, gap)? {
+                    (def, None, word) => Ok(Name::Def(def, word)),
+                    (_, Some(_), _) => Err(gap.into()),
+                };
             }
             _ => return Err(gap.into()),
         };
