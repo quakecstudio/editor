@@ -284,6 +284,7 @@ impl<'e> Checker<'e> {
             .map(|(name, _)| name),
             etype: value.and_then(|value| self.etype_of(&value.ty)),
             helper: tree::recorded_at(expr, &self.helpers),
+            bitfield: value.and_then(|value| value.bitfield),
         };
         self.tree.close(
             open,

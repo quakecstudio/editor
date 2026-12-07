@@ -21,8 +21,9 @@ use qc_sema::tree::{
 };
 use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{
-    DefId, DefKind, Emulation, Etype, Folded, FunctionType, ModuleIndex, Opcode, SimpleType,
-    StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load, slot_load,
+    Bitfield, DefId, DefKind, Emulation, Etype, Folded, FunctionType, ModuleIndex, Opcode,
+    SimpleType, StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load,
+    slot_load,
 };
 use qc_syntax::c_scalar::CScalar;
 
@@ -32,6 +33,13 @@ use crate::Internal;
 /// The parameter slots the engine copies a call's arguments to (FTEF-32.26); a parameter past
 /// them is copied by the body's first statements.
 const ENGINE_SLOTS: u32 = 8;
+/// The bits of a word.
+const WORD_BITS: u32 = 32;
+/// The bits of a byte, which `OP_BITEXTEND_*`'s operand holds the width in and the offset
+/// above (`(bitofs<<8)|bits`).
+const BYTE_BITS: u32 = 8;
+/// The low byte of a word.
+const BYTE_MASK: u32 = 0xff;
 
 /// An element at an index that is no constant: the index, scaled to words, and the words before
 /// it.
@@ -1566,6 +1574,9 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let (target, value) = (self.node(*target)?, self.node(*value)?);
+        if let Some(bitfield) = target.typed.bitfield {
+            return self.bit_store(node, (target, value), bitfield, used);
+        }
         let target_etype = target.typed.etype;
         // FTEF-6.31: a struct or a union is copied by its words to an element at a constant
         // index, whichever store the check gave the element.
@@ -1750,6 +1761,84 @@ impl<'t> Fteqcc<'t, '_> {
             self.live = Some(words);
         }
         Ok(value)
+    }
+
+    /// FTEF-6.15: the word the bitfield member `node` is in: of a struct a definition holds or
+    /// an element at a constant index, the struct's word plus the bitfield's. Any other is not
+    /// covered yet.
+    fn bit_word(&mut self, node: &Node, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
+        if node.kind != Kind::Expr(Expr::Member) {
+            return Err(gap.into());
+        }
+        let of = self.unparenthesised(self.only_child(node)?)?;
+        let start = match of.kind {
+            Kind::Expr(Expr::Name) => self.place(of)?,
+            Kind::Expr(Expr::Index) if !self.indexed_by_value(of)? => self.element(of)?,
+            _ => return Err(gap.into()),
+        };
+        match start {
+            Name::Def(def, at) => Ok(Name::Def(def, at.saturating_add(bitfield.word))),
+            _ => Err(gap.into()),
+        }
+    }
+
+    /// FTEF-6.15, `QCC_BitfieldToDef`: the bitfield member `node` read, its word by
+    /// `OP_BITEXTEND_I` of a signed base, `OP_BITEXTEND_U` of an unsigned one, with
+    /// `(bitofs<<8)|bits`.
+    fn bit_read(&mut self, node: &Node, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
+        let word = self.bit_word(node, bitfield, gap)?;
+        let operand = Constant::uint(bitfield.extend_operand());
+        let operand = (
+            Name::Immediate(operand.immediate().ok_or(gap)?),
+            Some(operand),
+        );
+        let op = bitfield.extend_op();
+        Ok(self
+            .emit(node, None, op, (word, None), Some(operand), gap)?
+            .0)
+    }
+
+    /// FTEF-6.15, `QCC_PR_Statement_BitCopy`: `a = b` to the bitfield member `target`: the
+    /// value read and converted to the member's type, then the word's bits cleared by
+    /// `OP_BITAND_I`, the value's masked by `OP_BITAND_I` and shifted by `OP_LSHIFT_I`, each
+    /// folded as any operator is, and the two joined by `OP_BITOR_I` into the word itself. The
+    /// assignment's value is the bitfield read from its word again. A target with
+    /// `OP_BITCOPY_I`, and a join that folds, are not covered yet.
+    fn bit_store(
+        &mut self,
+        node: &Node,
+        (target, value): (&Node, &Node),
+        bitfield: Bitfield,
+        used: ValueUse,
+    ) -> Lowered<Name> {
+        let gap = Gap::Store;
+        if self.context_target(node).valid(Op::BitcopyI) {
+            return Err(gap.into());
+        }
+        let read = self.value(value)?;
+        let to = target.typed.etype.ok_or(gap)?;
+        let read = self.converted(node, value, read, to, gap)?;
+        let word = self.bit_word(target, bitfield, gap)?;
+        let mask = |bits: u32| {
+            let constant = Constant::uint(bits);
+            constant
+                .immediate()
+                .map(|immediate| (Name::Immediate(immediate), Some(constant)))
+                .ok_or(gap)
+        };
+        let cleared = mask(bitfield.kept_mask())?;
+        let cleared = self.emit(node, None, Op::BitandI, (word, None), Some(cleared), gap)?;
+        let masked = mask(bitfield.width_mask())?;
+        let masked = self.emit(node, None, Op::BitandI, read, Some(masked), gap)?;
+        let offset = mask(bitfield.offset)?;
+        let shifted = self.emit(node, None, Op::LshiftI, masked, Some(offset), gap)?;
+        let joined = self.emit(node, None, Op::BitorI, cleared, Some(shifted), gap)?;
+        let made = self.made_last(joined.0).ok_or(gap)?;
+        made.c = Some(word);
+        if used == ValueUse::Read {
+            return self.bit_read(target, bitfield, gap);
+        }
+        Ok(word)
     }
 
     /// FTEF-6.31: `a = b` of a struct or a union, `QCC_StoreToSRef`'s `default:`: `OP_STORE_V`
@@ -2783,6 +2872,37 @@ impl<'t> Fteqcc<'t, '_> {
                 let rhs = self.emit(at, None, Op::ConvFtoi, rhs.ok_or(gap)?, None, gap)?;
                 self.emit(at, None, shift, lhs, Some(rhs), gap)
             }
+            // FTEF-27.7: a bit extension of a constant width and offset by shifts, left by
+            // `32 - (bits + offset)` and right by `32 - bits`, signed of `OP_BITEXTEND_I`,
+            // unsigned of `OP_BITEXTEND_U`.
+            Emulation::Special if matches!(op, Op::BitextendI | Op::BitextendU) => {
+                let field = rhs.and_then(|(_, constant)| constant).ok_or(gap)?;
+                let [operand, ..] = field.words();
+                let bits = operand & BYTE_MASK;
+                let offset = operand >> BYTE_BITS;
+                let (up, down) = if op == Op::BitextendI {
+                    (Op::LshiftI, Op::RshiftI)
+                } else {
+                    (Op::LshiftU, Op::RshiftU)
+                };
+                let shift = |by: u32| {
+                    let constant =
+                        Constant::int(i32::from_le_bytes(WORD_BITS.wrapping_sub(by).to_le_bytes()));
+                    constant
+                        .immediate()
+                        .map(|immediate| (Name::Immediate(immediate), Some(constant)))
+                        .ok_or(gap)
+                };
+                let high = self.emit(
+                    at,
+                    None,
+                    up,
+                    lhs,
+                    Some(shift(bits.wrapping_add(offset))?),
+                    gap,
+                )?;
+                self.emit(at, None, down, high, Some(shift(bits)?), gap)
+            }
             // FTEF-27.9: a bit clear as `a - (a & b)`, where the target has no opcode of its own
             // that clears in place; one that has, whose statement the check does not hold yet,
             // is not covered.
@@ -3794,6 +3914,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// at the element's plus the member's; else loaded at the index plus the member's word
     /// (FTEF-31.19).
     fn struct_member(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        if let Some(bitfield) = node.typed.bitfield {
+            return self.bit_read(node, bitfield, gap);
+        }
         let element = self.only_child(node)?;
         // FTEF-31.27: a component of a vector value, a call's or a statement's or one in
         // parentheses, is that word of the return global or of the temporary.

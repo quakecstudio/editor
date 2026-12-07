@@ -91,6 +91,7 @@ impl Checker<'_> {
                     member: None,
                     etype: self.etype_of(&think.ty),
                     helper: None,
+                    bitfield: None,
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Name);
                 self.tree.leaf(kind, token.span(), typed);

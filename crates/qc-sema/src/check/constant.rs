@@ -78,7 +78,8 @@ impl Constant {
     }
 
     /// `QCC_MakeUIntConst`.
-    pub(crate) const fn uint(value: u32) -> Self {
+    #[must_use]
+    pub const fn uint(value: u32) -> Self {
         Self {
             ty: ConstType::Uint,
             words: [value, 0, 0],

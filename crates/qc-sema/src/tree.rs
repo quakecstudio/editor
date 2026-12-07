@@ -374,6 +374,8 @@ pub struct Typed {
     /// on a value stored here (FTE-19.11); of a method a call reads, `self`, which the call
     /// sets to the method's object (FTEF-9.26).
     pub helper: Option<DefId>,
+    /// The bitfield a struct's member is, read and stored by its bits in its word (FTEF-6.15).
+    pub bitfield: Option<crate::Bitfield>,
 }
 
 /// A statement or an expression of a body.
