@@ -1459,7 +1459,9 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (target, value) = (self.node(*target)?, self.node(*value)?);
         let target_etype = target.typed.etype;
-        let store = node.typed.opcode.ok_or(Gap::Store)?;
+        let Some(store) = node.typed.opcode else {
+            return self.struct_assign(node, (target, value));
+        };
         // FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
         let written = match emulation(store) {
             Emulation::Replaced(other) if !self.context_target(node).valid(store) => other,
@@ -1565,6 +1567,40 @@ impl<'t> Fteqcc<'t, '_> {
             self.live = Some(words);
         }
         Ok(value)
+    }
+
+    /// FTEF-6.31: `a = b` of a struct or a union, `QCC_StoreToSRef`'s `default:`: `OP_STORE_V`
+    /// for each three words, then `OP_STORE_I64` for each two where the target has it, then
+    /// `OP_STORE_F` for the rest, from the value's words to the target's; the value is the
+    /// target. One read or stored through an address is not covered yet.
+    fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
+        let words = node
+            .typed
+            .ty
+            .as_ref()
+            .and_then(|ty| self.shape_of(ty))
+            .map(|shape| shape.words)
+            .ok_or(Gap::Store)?;
+        let to = self.struct_place(target)?;
+        let from = self.struct_place(value)?;
+        for (op, word) in self.context_target(node).store_pieces(words) {
+            self.push(BodyStatement {
+                a: from.word(word),
+                b: to.word(word),
+                ..BodyStatement::bare(op)
+            });
+        }
+        Ok(to)
+    }
+
+    /// The words of a struct `node` names with no statement: a definition, or an element of
+    /// an array at a constant index.
+    fn struct_place(&mut self, node: &Node) -> Lowered<Name> {
+        match node.kind {
+            Kind::Expr(Expr::Index) => self.element(node),
+            Kind::Expr(Expr::Paren) => self.struct_place(self.only_child(node)?),
+            _ => self.place(node),
+        }
     }
 
     /// FTEF-31.20: whether `target` is stored to through the array's address: an element at
