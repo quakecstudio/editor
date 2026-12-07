@@ -5874,6 +5874,12 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Index) => match node.children.first() {
                 Some(&base) => match self.unparenthesised(self.node(base)?)? {
                     base if self.whole_member_array(base)? => return self.through_pointer(base),
+                    // FTEF-31.25: a component of a vector member read through one.
+                    base if base.typed.etype == Some(Etype::Vector)
+                        && base.kind == Kind::Expr(Expr::Member) =>
+                    {
+                        return self.through_pointer(base);
+                    }
                     base if base
                         .typed
                         .def
@@ -6290,6 +6296,18 @@ impl<'t> Fteqcc<'t, '_> {
                 let (base, at) = (self.unparenthesised(self.node(*base)?)?, self.node(*at)?);
                 if self.whole_member_array(base)? {
                     return self.member_array_index(node, base, at, gap);
+                }
+                // FTEF-31.25: a vector member's component at a constant index is the member's
+                // index plus the component's word.
+                if base.typed.etype == Some(Etype::Vector) && base.kind == Kind::Expr(Expr::Member)
+                {
+                    let constant = at.typed.constant.ok_or(gap)?;
+                    let component = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
+                    let (pointer, index) = self.pointer_index(base, gap)?;
+                    let held = self.held_load(pointer);
+                    let index = self.member_index(node, index, component, gap)?;
+                    let pointer = self.push_held(held, pointer);
+                    return Ok((pointer, Some(index)));
                 }
                 // FTEF-6.44: an 8- or 16-bit integer's index counts its own units; FTEF-6.53: a
                 // struct of them is counted in its alignment's, `t->bits/t->align` of them.
