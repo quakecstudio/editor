@@ -750,6 +750,22 @@ fn boolean_casts_lower() {
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
+// spec FTEF-19.55: a float or an integer stored to a vector is multiplied by `'1 1 1'`, a
+// constant's folded; FTEF-29.7: a null stored to a type it has no conversion to is stored as it
+// is.
+#[test]
+fn stored_conversions_lower() {
+    let source = ".void() touch; entity self; void() f; string s; vector v; .vector vv; \
+         .string ss; float x; int k;\n\
+         void() t = { self.touch = __NULL__; f = __NULL__; s = __NULL__; v = 0; v = 2; \
+         self.vv = 1; self.ss = __NULL__; v = x; v = k; self.vv = x; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]

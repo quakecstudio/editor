@@ -2081,8 +2081,10 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-23.5, FTEF-27.8: the value of `node`, read as `value`, as an operand of the basic
     /// type `to` of the opcode at `at`: by the conversion opcodes from its type, each emitted
-    /// in turn; a signed and an unsigned integer of one width keep the word (FTEF-23.9). A
-    /// constant whose conversion does not fold, and any other cast, are not covered yet.
+    /// in turn; a signed and an unsigned integer of one width keep the word (FTEF-23.9), a
+    /// number made a vector is scaled by `'1 1 1'` (FTEF-19.55) and a null of no conversion
+    /// is kept (FTEF-29.7). A constant whose conversion does not fold, and any other cast, are
+    /// not covered yet.
     fn converted(
         &mut self,
         at: &Node,
@@ -2098,11 +2100,18 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let opcodes = conversion_opcodes(from, to);
         if opcodes.is_empty() {
-            let integers = matches!(
-                (from, to),
-                (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint)
-            );
-            return if integers { Ok(value) } else { Err(gap.into()) };
+            // FTEF-19.55: a number made a vector is multiplied by `'1 1 1'`, a null too.
+            let scale = match (from, to) {
+                (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint) => return Ok(value),
+                (Etype::Float, Etype::Vector) => Op::MulFv,
+                (Etype::Integer, Etype::Vector) => Op::MulIv,
+                // FTEF-29.7: a null is stored to a type of no conversion as it is.
+                _ if value.1.is_some_and(Constant::null) => return Ok(value),
+                _ => return Err(gap.into()),
+            };
+            let ones = Constant::vector([1.0, 1.0, 1.0]);
+            let ones = (Name::Immediate(ones.immediate().ok_or(gap)?), Some(ones));
+            return self.emit(at, None, scale, value, Some(ones), gap);
         }
         let mut converted = value;
         for &conv in opcodes {
