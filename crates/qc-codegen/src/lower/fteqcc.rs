@@ -305,6 +305,15 @@ impl Random {
     }
 }
 
+/// How often an accessor's index is read (FTEF-29.14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IndexRead {
+    /// By the one call, which may take it from the statement that made it.
+    Once,
+    /// By the getter and then the setter, so it stays where it was made.
+    Twice,
+}
+
 /// What an array an accessor function reads or stores holds (FTEF-19.78).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArrayOf {
@@ -320,6 +329,14 @@ impl ArrayOf {
         match self {
             Self::Words => 1,
             Self::Vectors => VECTOR_WORDS,
+        }
+    }
+
+    /// The store of an element by its size.
+    const fn store(self) -> Op {
+        match self {
+            Self::Words => Op::StoreF,
+            Self::Vectors => Op::StoreV,
         }
     }
 }
@@ -353,6 +370,8 @@ enum Updated {
     Field(Name, DefId),
     /// A word and the bits of it the value is packed in (FTEF-6.15).
     Packed(Name, Bitfield),
+    /// The element of an array read and stored by its accessors at an index (FTEF-29.14).
+    Accessor(DefId, Name, ArrayOf),
 }
 
 /// FTEF-29.17: the opcodes that update what an address points at in place, each a compound
@@ -2340,6 +2359,9 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Field(self.entity(base)?, field)
         } else if let Some((word, bitfield)) = self.packed(target, gap)? {
             Updated::Packed(word, bitfield)
+        } else if let Some((def, index, of)) = self.accessed_element(target)? {
+            // FTEF-29.14: the index first, then the value.
+            Updated::Accessor(def, self.accessor_index(target, index, of, gap)?, of)
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
@@ -2409,6 +2431,25 @@ impl<'t> Fteqcc<'t, '_> {
                 (Updated::Place(place), (old, None))
             }
             Updated::Place(place) => (Updated::Place(place), (place, target.typed.constant)),
+            // FTEF-29.14: the element read by the getter; its old value, when it is the
+            // update's, copied out of `RETURN` first.
+            Updated::Accessor(def, at, of) => {
+                let at = self.renamed(at, mark);
+                let read = self.getter_call(target, def, (at, of), IndexRead::Twice);
+                let postfix = matches!(node.kind, Kind::Expr(Expr::Postfix(_)));
+                let read = if used == ValueUse::Read && postfix {
+                    let copy = Name::Made(self.next());
+                    self.push(BodyStatement {
+                        a: Some(read),
+                        b: Some(copy),
+                        ..BodyStatement::bare(of.store())
+                    });
+                    copy
+                } else {
+                    read
+                };
+                (Updated::Accessor(def, at, of), (read, None))
+            }
             // FTEF-6.48: a packed value is read from its bits and packed back into its word.
             Updated::Packed(word, bitfield) => {
                 let read = self.extend(target, word, bitfield, gap)?;
@@ -2430,6 +2471,7 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Packed(word, bitfield) => {
                 self.pack(node, (updated, None), (word, bitfield), gap)?;
             }
+            Updated::Accessor(def, at, of) => self.setter_call(def, (at, of), updated),
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
                 self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
@@ -5630,6 +5672,29 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(value)
     }
 
+    /// FTEF-29.14: the array, the index and what the array holds of `target`, an element at
+    /// an index that is no constant of an array a name gives, when its accessors read and store
+    /// it; `None` for any other target.
+    fn accessed_element(&self, target: &Node) -> Lowered<Option<(DefId, &'t Node, ArrayOf)>> {
+        let (Kind::Expr(Expr::Index), [base, index]) = (target.kind, target.children.as_slice())
+        else {
+            return Ok(None);
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let Some(def) = base
+            .typed
+            .def
+            .filter(|_| base.kind == Kind::Expr(Expr::Name))
+        else {
+            return Ok(None);
+        };
+        if index.typed.constant.is_some() {
+            return Ok(None);
+        }
+        let by = [Op::Globaladdress, Op::GstorepF, Op::Call1h];
+        Ok(self.accessed(target, def, &by).map(|of| (def, index, of)))
+    }
+
     /// The array `def` an element of `node`'s type is read from or stored to by its
     /// `ArrayGet*` or `ArraySet*` function at `node`: whether it holds vectors, whose index is
     /// divided by 3; `None` where the target reads or stores arrays by opcodes, or the element
@@ -5688,9 +5753,25 @@ impl<'t> Fteqcc<'t, '_> {
         let of = self
             .accessed(node, def, &[Op::LoadaF, Op::GloadF, Op::FetchGblF])
             .ok_or(gap)?;
-        let mut at = self.accessor_index(node, index, of, gap)?;
+        let at = self.accessor_index(node, index, of, gap)?;
+        Ok(self.getter_call(node, def, (at, of), IndexRead::Once))
+    }
+
+    /// FTEF-19.78: the call of the array `def`'s `ArrayGet*` at the index `at`, a vector
+    /// array's divided back by 3: the index its own operand with `OP_CALL1H`, else stored to
+    /// the getter's parameter, into the statement that made it when it is read once and that
+    /// is the last; the value is the call's, live in `RETURN`.
+    fn getter_call(
+        &mut self,
+        node: &Node,
+        def: DefId,
+        (mut at, of): (Name, ArrayOf),
+        read: IndexRead,
+    ) -> Name {
+        let mut fold = read == IndexRead::Once;
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+            fold = true;
         }
         let getter = Some(Name::ArrayGet(def));
         if self.context_target(node).valid(Op::Call1h) {
@@ -5705,7 +5786,7 @@ impl<'t> Fteqcc<'t, '_> {
             });
         } else {
             let parameter = Some(Name::Parameter(0));
-            if let Some(made) = self.made_last(at) {
+            if let Some(made) = self.made_last(at).filter(|_| fold) {
                 made.c = parameter;
             } else {
                 self.store(at, Name::Parameter(0));
@@ -5717,7 +5798,31 @@ impl<'t> Fteqcc<'t, '_> {
             });
         }
         self.live = Some(of.words());
-        Ok(Name::Return)
+        Name::Return
+    }
+
+    /// FTEF-29.14: the call of the array `def`'s `ArraySet*` storing `stored` at the index
+    /// `at` an update read the element at: the index, a vector array's divided back by 3,
+    /// stored to the setter's first parameter, the value to its second by the element's size.
+    fn setter_call(&mut self, def: DefId, (mut at, of): (Name, ArrayOf), stored: Name) {
+        if of == ArrayOf::Vectors {
+            at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        }
+        if let Some(made) = self.made_last(at).filter(|_| of == ArrayOf::Vectors) {
+            made.c = Some(Name::Parameter(0));
+        } else {
+            self.store(at, Name::Parameter(0));
+        }
+        self.push(BodyStatement {
+            a: Some(stored),
+            b: Some(Name::Parameter(1)),
+            ..BodyStatement::bare(of.store())
+        });
+        self.clobber();
+        self.push(BodyStatement {
+            a: Some(Name::ArraySet(def)),
+            ..BodyStatement::bare(Op::Call2)
+        });
     }
 
     /// FTEF-19.78: `a[i] = v` of an index that is no constant, or `a[i].m = v`, on a target
