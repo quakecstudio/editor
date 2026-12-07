@@ -1136,6 +1136,24 @@ fn word_field_stores_lower() {
     }
 }
 
+// spec FTEF-29.13: a postfix step whose value is read copies a definition's old value to a
+// temporary first and steps the copy into the definition; a field's old value is its load.
+#[test]
+fn read_steps_lower() {
+    let source = "float g; float f; int i; int k; entity e; .float fl; float va[3]; \
+         float(float x) r = #9; string s; string s2;\n\
+         void() t1 = { f = g++; f = e.fl++; f = va[1]++; r(g++); f = g++ + g++; f = e.fl--; };\n\
+         void() t2 = { s2 = s++; };\n\
+         void() t3 = { k = i--; };\n";
+    // An integer's copy is by `OP_STORE_I` on the fte target, which the check leaves unnamed;
+    // the standard target has no `OP_ADD_I`.
+    for (pragma, lowered) in [("#pragma target fte", 2), ("#pragma target standard", 1)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-16.7: `++e` and `--e` update their operand as `e++` and `e--` do, and `+e` is its
 // operand unchanged; a parenthesised expression whose value is discarded is discarded whole.
 #[test]

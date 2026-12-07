@@ -724,16 +724,7 @@ impl<'t> Fteqcc<'t, '_> {
         let index = self.function.index;
         // FTE-14.9: the store of a word by the local's type, `OP_STORE_I` on any target.
         let etype = node.typed.etype.ok_or(gap)?;
-        let store = match etype {
-            Etype::Float => Op::StoreF,
-            Etype::Vector => Op::StoreV,
-            Etype::String => Op::StoreS,
-            Etype::Entity => Op::StoreEnt,
-            Etype::Field => Op::StoreFld,
-            Etype::Function => Op::StoreFnc,
-            Etype::Integer | Etype::Uint => Op::StoreI,
-            _ => return Err(gap.into()),
-        };
+        let store = definition_store(etype).ok_or(gap)?;
         let array = index.array_len(def).is_some();
         if array && !matches!(init, Init::Absent | Init::Other) {
             return Err(gap.into());
@@ -1407,14 +1398,29 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(Internal::Unlowered.into());
                 };
                 let value = self.node(*value)?;
-                self.update(node, self.node(*target)?, Some(value), Gap::Discarded(expr))
+                let target = self.node(*target)?;
+                self.update(
+                    node,
+                    target,
+                    Some(value),
+                    ValueUse::Discarded,
+                    Gap::Discarded(expr),
+                )
+                .map(drop)
             }
             Kind::Expr(
                 expr @ (Expr::Postfix(_)
                 | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
             ) => {
                 let target = self.only_child(node)?;
-                self.update(node, target, None, Gap::Discarded(expr))
+                self.update(
+                    node,
+                    target,
+                    None,
+                    ValueUse::Discarded,
+                    Gap::Discarded(expr),
+                )
+                .map(drop)
             }
             Kind::Expr(Expr::Paren) => self.discarded(self.only_child(node)?),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus)) | Expr::Autocvar) => {
@@ -1646,8 +1652,9 @@ impl<'t> Fteqcc<'t, '_> {
         node: &Node,
         target: &Node,
         value: Option<&Node>,
+        used: ValueUse,
         gap: Gap,
-    ) -> Lowered<()> {
+    ) -> Lowered<Name> {
         let op = node.typed.opcode.ok_or(gap)?;
         let etype = target.typed.etype.ok_or(gap)?;
         let field = target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
@@ -1696,23 +1703,36 @@ impl<'t> Fteqcc<'t, '_> {
                         c: made,
                         ..BodyStatement::bare(op)
                     });
-                    return Ok(());
+                    // FTEF-29.18: one with no result gives the value it was given.
+                    return Ok(made.unwrap_or(operand.0));
                 }
                 let load = own_load(Some(etype)).ok_or(gap)?;
                 let loaded = self.made(load, entity, Name::Def(field, 0));
-                (Updated::Field(entity, field), loaded)
+                (Updated::Field(entity, field), (loaded, None))
             }
-            Updated::Place(place) => (Updated::Place(place), place),
+            // FTEF-29.13: a step whose value is read copies the definition's old value to a
+            // temporary first, by the store of its type, and adds to the copy. An integer's copy
+            // by `OP_STORE_I` the check leaves unnamed, not covered yet.
+            Updated::Place(place) if used == ValueUse::Read => {
+                let copy = match definition_store(etype) {
+                    Some(Op::StoreI) if !self.context_target(target).valid(Op::StoreI) => {
+                        Op::StoreF
+                    }
+                    Some(Op::StoreI) | None => return Err(gap.into()),
+                    Some(store) => store,
+                };
+                let old = Name::Made(self.next());
+                self.push(BodyStatement {
+                    a: Some(place),
+                    b: Some(old),
+                    ..BodyStatement::bare(copy)
+                });
+                (Updated::Place(place), (old, None))
+            }
+            Updated::Place(place) => (Updated::Place(place), (place, target.typed.constant)),
         };
         let (place, current) = current;
-        let updated = self.emit(
-            node,
-            None,
-            op,
-            (current, target.typed.constant),
-            Some(operand),
-            gap,
-        )?;
+        let updated = self.emit(node, None, op, current, Some(operand), gap)?;
         // FTEF-29.2: a compound assignment's result is converted to the target's type; a
         // step's is stored as it is (FTEF-29.5).
         let updated = match value {
@@ -1731,25 +1751,20 @@ impl<'t> Fteqcc<'t, '_> {
                 // `opt_assignments`: a value the statement before made is made in the target.
                 if let Some(made) = self.made_last(updated) {
                     made.c = Some(place);
-                    return Ok(());
+                } else {
+                    let store = definition_store(etype)
+                        .filter(|&store| store != Op::StoreI)
+                        .ok_or(gap)?;
+                    self.push(BodyStatement {
+                        a: Some(updated),
+                        b: Some(place),
+                        ..BodyStatement::bare(store)
+                    });
                 }
-                let store = match etype {
-                    Etype::Float => Op::StoreF,
-                    Etype::Vector => Op::StoreV,
-                    Etype::String => Op::StoreS,
-                    Etype::Entity => Op::StoreEnt,
-                    Etype::Field => Op::StoreFld,
-                    Etype::Function => Op::StoreFnc,
-                    _ => return Err(gap.into()),
-                };
-                self.push(BodyStatement {
-                    a: Some(updated),
-                    b: Some(place),
-                    ..BodyStatement::bare(store)
-                });
             }
         }
-        Ok(())
+        // The value read is the old one: the copy, the field's load, or the definition.
+        Ok(current.0)
     }
 
     /// The definition, or the word of one, an update's `target` names: a definition, an
@@ -1834,6 +1849,10 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::AddressOf))) => self.address_of(node),
+            Kind::Expr(expr @ Expr::Postfix(_)) => {
+                let target = self.only_child(node)?;
+                self.update(node, target, None, ValueUse::Read, Gap::Expr(expr))
+            }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
             // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate; the operand of
@@ -4150,6 +4169,20 @@ const fn plain_store(op: Op) -> bool {
         op,
         Op::StoreF | Op::StoreV | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc
     )
+}
+
+/// `OP_STORE_*` of a value of basic type `etype` to a definition (FTE-14.9).
+const fn definition_store(etype: Etype) -> Option<Op> {
+    match etype {
+        Etype::Float => Some(Op::StoreF),
+        Etype::Vector => Some(Op::StoreV),
+        Etype::String => Some(Op::StoreS),
+        Etype::Entity => Some(Op::StoreEnt),
+        Etype::Field => Some(Op::StoreFld),
+        Etype::Function => Some(Op::StoreFnc),
+        Etype::Integer | Etype::Uint => Some(Op::StoreI),
+        _ => None,
+    }
 }
 
 /// The integer shift a float shift `op` is emulated by (FTEF-27.27).
