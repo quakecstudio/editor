@@ -2676,9 +2676,13 @@ impl<'t> Fteqcc<'t, '_> {
     /// (FTE-6.4); the operator the check chose is emitted on what was read and the value
     /// converted to the operator's right operand, folded or emulated as a binary operator is;
     /// its result converted to the target's type; and stored back as an assignment stores
-    /// (FTEF-29.13), into the statement that made it where it can be. A pointer's target, an
-    /// element at an index that is no constant, and a field of 8 or 16 bits or of an integer,
-    /// are not covered yet.
+    /// (FTEF-29.13), into the statement that made it where it can be. What a pointer points
+    /// at is updated in place through it, or loaded and stored back (FTEF-29.24, FTEF-29.19).
+    /// A field of 8 or 16 bits is not covered yet.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one update over every kind of target, in FTEQCC's order"
+    )]
     fn update(
         &mut self,
         node: &Node,
