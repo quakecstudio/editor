@@ -6,8 +6,8 @@
 
 use qc_diag::Code;
 use qc_progs::opcode::Opcode::{
-    self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadV,
-    Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
+    self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadF,
+    LoadV, Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
 };
 use qc_progs::{PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
@@ -10709,5 +10709,25 @@ fn only_a_load_is_held_back_past_the_next_argument() {
             qc_progs::Op::Done,
         ]
         .map(number)
+    );
+}
+
+// spec FTEF-31.26: an entity's `.vector` field at an index that is no constant, on a target
+// with no `LOADA_FLD`, is the float field the field's getter reads at the index, loaded from the
+// entity: FTEQCC's `STORE_F i, parm0`, `CALL1 ArrayGet*absmin` and `LOAD_F goal, return, x`.
+#[test]
+fn vector_fields_at_a_variable_index_lower() {
+    let p = fte_progs(
+        "entity goal; .vector absmin; float x; float i;\nvoid() t = { x = goal.absmin[i]; };\n",
+    );
+    let (goal, x, i) = (global(&p, "goal"), global(&p, "x"), global(&p, "i"));
+    assert_eq!(
+        body(&p, "t"),
+        [
+            st(StoreF, i, 4, 0),
+            st(Call1, global(&p, "ArrayGet*absmin"), 0, 0),
+            st(LoadF, goal, 1, x),
+            st(Done, 0, 0, 0),
+        ]
     );
 }

@@ -1392,3 +1392,67 @@ fn a_local_converted_by_a_helper_is_lowered_as_its_call() {
     assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-26.14: a `switch` on a constant compares it with each case by an `EQ_F` that folds,
+// as the check emits it.
+#[test]
+fn switches_on_a_constant_lower() {
+    let report = fteqcc_report(
+        b"float g;\nvoid() t = { switch (5) { case 5: g = 1; break; case 6: g = 2; break; \
+          default: g = 3; } };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-13.12: an element of more than one word at an index that is no constant is read
+// through the getter a word at a time; FTE-13.11: a store through the setter is read as the
+// value it stores.
+#[test]
+fn getters_and_setters_values_lower() {
+    let report = fteqcc_report(
+        b"typedef struct { float a; float b; float c; float d; } s_t;\n\
+          s_t sa[4]; s_t g; vector va[4]; vector v; float fa[4]; float k, x;\n\
+          void() t = { g = sa[k]; v = va[k]; x = (fa[k] = 3); };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-24.1: the field an expression in parentheses selects is read, stored and updated on
+// the entity.
+#[test]
+fn selected_fields_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\nentity e; .float fl; var .float sel = fl; float x;\n\
+          void() t = { e.(sel) = 1; x = e.(sel); e.(sel) += 2; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-6.47: the address of a narrow member is the definition's address plus the member's
+// bytes.
+#[test]
+fn narrow_member_addresses_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\ntypedef struct { float f; __int8 c; __int8 d; } n_t;\n\
+          n_t ns; n_t nsarr[2]; __int8 *p;\n\
+          void() t = { p = &ns.d; p = &nsarr[1].d; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-31.35: on Hexen II a struct's element at an index that is no constant is fetched a
+// word at a time, and a vector's divided by 3 first.
+#[test]
+fn hexen2_fetches_lower() {
+    let report = fteqcc_report(
+        b"#pragma target hexen2\ntypedef struct { float a; float b; } s_t;\n\
+          s_t sa[4]; s_t g; vector va[4]; vector v; float k, x;\n\
+          void() t = { g = sa[k]; v = va[k]; x = sa[k].b; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
