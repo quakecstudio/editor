@@ -162,6 +162,7 @@ impl Function<'_> {
             body: Body::default(),
             live: None,
             unfreed: None,
+            not_of_return: None,
             copies: Vec::new(),
             switches: Vec::new(),
             loops: Vec::new(),
@@ -208,6 +209,9 @@ struct Fteqcc<'t, 'f> {
     /// The words of a call's value an operator read word by word and freed not, which the
     /// next statement copies out of `RETURN` (FTE-19.12, FTE-18.13).
     unfreed: Option<u32>,
+    /// The words of the call's value the last `NOT_*`, of it or of a word of it, read: live
+    /// again if a short `IF` drops the `NOT` (FTEF-34.16).
+    not_of_return: Option<u32>,
     /// Each copy of a call's value out of `RETURN`, in order.
     copies: Vec<Name>,
     /// The loops the statement is in, the innermost last; a `switch` is one for its `break`s.
@@ -1293,12 +1297,7 @@ impl<'t> Fteqcc<'t, '_> {
         let test = if let Some(not) = not {
             // FTEF-34.2: `if !(c)` of a float or a string tests `!c` as `if` tests a condition.
             let tested = self.value(condition)?;
-            let made = Name::Made(self.next());
-            self.push(BodyStatement {
-                a: Some(tested),
-                c: Some(made),
-                ..BodyStatement::bare(not)
-            });
+            let made = self.not_of(not, tested);
             self.jump_of(condition, made, op, Taken::WhenFails, LiveCall::Copied)?
         } else {
             let taken = match outcome {
@@ -1744,8 +1743,8 @@ impl<'t> Fteqcc<'t, '_> {
                 .extend(effects.into_iter().map(|effect| (at, effect)));
             tested = not.a.ok_or(Internal::Unlowered)?;
             // FTE-18.13: a call's value the `NOT` read is live again, and the jump copies it.
-            if tested == Name::Return {
-                self.live = Some(if not.op == Op::NotV { VECTOR_WORDS } else { 1 });
+            if matches!(tested, Name::Return | Name::ReturnWord(_)) {
+                self.live = self.not_of_return.take();
                 if call == LiveCall::Copied {
                     let mark = self.copies.len();
                     self.clobber();
@@ -1852,9 +1851,8 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
-            // A reference discarded is not read (`QCC_PR_DiscardRef`), which is not covered yet.
             Kind::Expr(expr @ (Expr::Member | Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))) => {
-                Err(Gap::Discarded(expr).into())
+                self.discarded_reference(node, Gap::Discarded(expr))
             }
             // Any other expression whose value is unused is still read: an operator into a
             // temporary, a name to nothing.
@@ -2786,6 +2784,29 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-29.13: a step after its operand reads the old value, the copy, the field's load
         // or the definition; a step before it and a compound assignment the new one.
         Ok(if postfix { current.0 } else { new })
+    }
+
+    /// FTE-13.17, FTE-13.18: a reference whose value is discarded is not read
+    /// (`QCC_PR_DiscardRef`), only what names it: an entity's field its entity, an array's
+    /// element read by an accessor its index, scaled to the element's words; a component of a
+    /// value the value. Any other reference is not covered yet.
+    fn discarded_reference(&mut self, node: &Node, gap: Gap) -> Lowered<()> {
+        if self.is_field(node)? {
+            let (entity, _) = self.field_of(node, gap)?;
+            self.entity(entity)?;
+            return Ok(());
+        }
+        if let Some((_, index, of)) = self.accessed_element(node)? {
+            self.accessor_index(node, index, of, gap)?;
+            return Ok(());
+        }
+        let vector = Some(Type::Simple(SimpleType::Vector));
+        match node.kind {
+            Kind::Expr(Expr::Member) if self.only_child(node)?.typed.ty == vector => {
+                self.value(self.only_child(node)?).map(drop)
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// The definition, or the word of one, an update's `target` names: a definition, an
@@ -4226,13 +4247,25 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         let operand = self.value(operand)?;
+        Ok(self.not_of(op, operand))
+    }
+
+    /// The `NOT` `op` of `operand`, made. A call's value, or a word of it, the `NOT` reads is
+    /// freed, and live again if a jump drops the `NOT` (FTEF-34.16).
+    fn not_of(&mut self, op: Op, operand: Name) -> Name {
+        let live = self.live;
         let made = Name::Made(self.next());
         self.push(BodyStatement {
             a: Some(operand),
             c: Some(made),
             ..BodyStatement::bare(op)
         });
-        Ok(made)
+        self.not_of_return = None;
+        if matches!(operand, Name::Return | Name::ReturnWord(_)) {
+            self.live = None;
+            self.not_of_return = live;
+        }
+        made
     }
 
     /// Whether `sizeof` `node` takes a type, not an expression.
