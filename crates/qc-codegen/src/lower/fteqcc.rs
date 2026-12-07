@@ -2365,8 +2365,10 @@ impl<'t> Fteqcc<'t, '_> {
     /// float 0 made for each left out; three constants a vector constant, made; two null
     /// components the third times its axis, `OP_MUL_VF`; else each component stored to its word
     /// of a vector temporary taken before the first store, which folds into the statement that
-    /// made its value when that is the last one (FTE-18.12). A component of another type than a
-    /// float, which is converted first, is not covered yet.
+    /// made its value when that is the last one (FTE-18.12); FTEF-27.25: an integer component
+    /// by `OP_STORE_IF`, which folds into nothing, and made a float before `OP_MUL_VF`. A
+    /// component of another type, which is cast first, and an integer's store on a target that
+    /// emulates `OP_STORE_IF`, are not covered yet.
     fn vector(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Vector);
         let float = Type::Simple(SimpleType::Float);
@@ -2375,10 +2377,11 @@ impl<'t> Fteqcc<'t, '_> {
             .iter()
             .map(|&id| self.node(id))
             .collect::<Result<Vec<_>, _>>()?;
+        let integer = |element: &&Node| element.typed.etype == Some(Etype::Integer);
         if node.typed.constant.is_none()
             && elements
                 .iter()
-                .any(|element| element.typed.ty.as_ref() != Some(&float))
+                .any(|element| element.typed.ty.as_ref() != Some(&float) && !integer(element))
         {
             return Err(gap.into());
         }
@@ -2414,6 +2417,14 @@ impl<'t> Fteqcc<'t, '_> {
                 .filter(|&other| other != at)
                 .all(null);
             if let (Some(&value), true) = (names.get(at), others) {
+                let value = match elements.get(at) {
+                    Some(element) if integer(element) => {
+                        let value = (value, element.typed.constant);
+                        self.convert(node, value, Etype::Integer, Etype::Float, gap)?
+                            .0
+                    }
+                    _ => value,
+                };
                 let mut axis = [0; VECTOR_COMPONENTS];
                 if let Some(word) = axis.get_mut(at) {
                     *word = 1.0_f32.to_bits();
@@ -2432,7 +2443,7 @@ impl<'t> Fteqcc<'t, '_> {
         let [first_name, rest @ ..] = names.as_slice() else {
             return Err(Internal::Unlowered.into());
         };
-        let folds = self.made_last(*first_name).is_some();
+        let folds = !elements.first().is_some_and(integer) && self.made_last(*first_name).is_some();
         let first = if folds {
             self.next().saturating_sub(1)
         } else {
@@ -2447,11 +2458,21 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let stores = if folds { rest } else { names.as_slice() };
         let skipped = names.len().saturating_sub(stores.len());
-        for (word, &value) in (0_u32..).zip(&names).skip(skipped) {
+        for (at, &value) in names.iter().enumerate().skip(skipped) {
+            let word = u32::try_from(at).map_err(|_| gap)?;
+            let store = match elements.get(at) {
+                Some(element) if integer(element) => {
+                    if !self.context_target(node).valid(Op::StoreIf) {
+                        return Err(gap.into());
+                    }
+                    Op::StoreIf
+                }
+                _ => Op::StoreF,
+            };
             self.push(BodyStatement {
                 a: Some(value),
                 b: Some(Name::MadeWord(first, word)),
-                ..BodyStatement::bare(Op::StoreF)
+                ..BodyStatement::bare(store)
             });
         }
         Ok(Name::Made(first))

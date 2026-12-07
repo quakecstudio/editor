@@ -1136,6 +1136,23 @@ fn word_field_stores_lower() {
     }
 }
 
+// spec FTEF-27.25: an integer component of `[x, y, z]` is stored by `OP_STORE_IF`, which folds
+// into no statement; FTEF-30.7: one with two null components beside it is made a float for
+// `OP_MUL_VF`.
+#[test]
+fn integer_vector_components_lower() {
+    let source = "int i; float f; vector v; int(float x) ri = #9;\n\
+         void() t1 = { v = [i, 0, 0]; v = [i]; v = [ri(2), 0, 0]; v = [3i, 2, 1]; };\n\
+         void() t2 = { v = [i, f, 0]; v = [f, i, i]; v = [3i, f, 0]; };\n\
+         void() t3 = { v = [ri(1), f, 0]; v = [f, ri(1)]; v = [i + 1i, f, 0]; };\n";
+    // The standard target emulates `OP_STORE_IF` by statements the check does not hold yet.
+    for (pragma, lowered) in [("#pragma target fte", 3), ("#pragma target standard", 1)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.2: a compound assignment emits the operator the check chose on the target's
 // value and the value converted to its right operand, converts the result to the target's
 // type and stores it back; FTEF-29.17: an entity's field is updated in place through
