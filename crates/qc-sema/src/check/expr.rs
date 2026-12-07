@@ -244,9 +244,7 @@ impl<'e> Checker<'e> {
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
-            ast::Expr::Name(name) => name
-                .name()
-                .and_then(|token| self.env.reference(token.span().start)),
+            ast::Expr::Name(name) => self.named_def(name),
             // A member named by a name: the definition the name resolves to, a field of an
             // entity's.
             ast::Expr::Field(field) => match field.field() {
@@ -502,15 +500,21 @@ impl<'e> Checker<'e> {
             }
             return Value::unknown();
         };
-        // FTEF-9.30: `CLASS::NAME`, `this::NAME` and `super::NAME` of a virtual member are its
-        // function, the definition of that name, tried before the member's field
-        // `CLASS::__mNAME`.
-        let def = self
-            .env
-            .virtual_function(def)
-            .filter(|_| name.scope().is_some())
-            .unwrap_or(def);
+        let def = self.named_def(name).unwrap_or(def);
         self.def_value(def, &token, scoped)
+    }
+
+    /// The definition `name` reads: the one it resolves to; FTEF-9.30: of `CLASS::NAME`,
+    /// `this::NAME` and `super::NAME` of a virtual member its function, the definition of that
+    /// name, tried before the member's field `CLASS::__mNAME`.
+    fn named_def(&self, name: &ast::NameRef) -> Option<DefId> {
+        let def = self.env.reference(name.name()?.span().start)?;
+        Some(
+            self.env
+                .virtual_function(def)
+                .filter(|_| name.scope().is_some())
+                .unwrap_or(def),
+        )
     }
 
     /// FTEF-17.14: `this` in a member function, of type `class`: the global `self` as the

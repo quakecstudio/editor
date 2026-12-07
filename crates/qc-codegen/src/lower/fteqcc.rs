@@ -1188,12 +1188,12 @@ impl<'t> Fteqcc<'t, '_> {
                     self.jump_of(scrutinee, tested, op, Taken::WhenFails, LiveCall::Copied)?
                 }
                 ([_], [value], Op::Goto) => {
-                    let eq = match ty {
-                        Type::Simple(SimpleType::Float) => Op::EqF,
-                        Type::Simple(SimpleType::Entity) => Op::EqE,
-                        Type::Simple(SimpleType::Vector) => Op::EqV,
-                        Type::Simple(SimpleType::String) => Op::EqS,
-                        Type::Function(_) | Type::Field(_) => Op::EqFnc,
+                    let eq = match self.function.index.etype(ty) {
+                        Some(Etype::Float) => Op::EqF,
+                        Some(Etype::Entity) => Op::EqE,
+                        Some(Etype::Vector) => Op::EqV,
+                        Some(Etype::String) => Op::EqS,
+                        Some(Etype::Function | Etype::Field) => Op::EqFnc,
                         _ => return Err(gap.into()),
                     };
                     let equal = self.made(eq, tested, *value);
@@ -1488,8 +1488,10 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field
-    /// and the `OP_STOREP_*` through it of the store the check chose. An entity that is a
-    /// call's value is copied before a call the value makes (FTE-18.13).
+    /// and the `OP_STOREP_*` through it of the store the check chose; FTEF-29.20: on a target
+    /// with the field's `OP_STOREF_*`, that one statement of the entity, the field and the
+    /// value instead. An entity that is a call's value is copied before a call the value makes
+    /// (FTE-18.13).
     fn field_store(&mut self, target: &Node, value: &Node, store: Op) -> Lowered<Name> {
         let (base, def) = self.field_of(target, Gap::Store)?;
         let through = pointer_store(store).ok_or(Gap::Store)?;
@@ -1497,13 +1499,37 @@ impl<'t> Fteqcc<'t, '_> {
         let mark = self.copies.len();
         let value = self.value(value)?;
         let entity = self.renamed(entity, mark);
-        let address = self.made(Op::Address, entity, Name::Def(def, 0));
+        self.write_field(target, (entity, def), value, through);
+        Ok(value)
+    }
+
+    /// FTEF-29.13: `value` written to the field `field` of `entity` that `target` names:
+    /// `ADDRESS` of the field and `through` it; FTEF-29.20: on a target with the field's
+    /// `OP_STOREF_*`, that one statement of the entity, the field and the value instead.
+    fn write_field(
+        &mut self,
+        target: &Node,
+        (entity, field): (Name, DefId),
+        value: Name,
+        through: Op,
+    ) {
+        let storef =
+            field_storef(target.typed.etype).filter(|&op| self.context_target(target).valid(op));
+        if let Some(op) = storef {
+            self.push(BodyStatement {
+                op,
+                a: Some(entity),
+                b: Some(Name::Def(field, 0)),
+                c: Some(value),
+            });
+            return;
+        }
+        let address = self.made(Op::Address, entity, Name::Def(field, 0));
         self.push(BodyStatement {
             a: Some(value),
             b: Some(address),
             ..BodyStatement::bare(through)
         });
-        Ok(value)
     }
 
     /// FTEF-29.5, FTEF-29.13: `a OP= b`, and `a++` or `a--` (`b` none, the update of 1),
@@ -1540,7 +1566,7 @@ impl<'t> Fteqcc<'t, '_> {
         if !a.admits(target) || value.is_some_and(|value| !b.admits(value)) {
             return Err(gap.into());
         }
-        if value.is_none() && b != Operand::Simple(SimpleType::Float) {
+        if value.is_none() && b != Operand::Simple(Etype::Float) {
             return Err(gap.into());
         }
         // FTEF-26.4: an update by a constant the operator leaves the target unchanged by is the
@@ -1564,8 +1590,8 @@ impl<'t> Fteqcc<'t, '_> {
                 return Err(gap.into());
             }
             let (load, through) = match a {
-                Operand::Simple(SimpleType::Float) => (Op::LoadF, Op::StorepF),
-                Operand::Simple(SimpleType::Vector) => (Op::LoadV, Op::StorepV),
+                Operand::Simple(Etype::Float) => (Op::LoadF, Op::StorepF),
+                Operand::Simple(Etype::Vector) => (Op::LoadV, Op::StorepV),
                 Operand::Simple(_) | Operand::Function | Operand::Word => {
                     return Err(gap.into());
                 }
@@ -1583,12 +1609,7 @@ impl<'t> Fteqcc<'t, '_> {
                 let operand = self.masked(mask, loaded, operand);
                 self.made(op, loaded, operand)
             };
-            let address = self.made(Op::Address, entity, Name::Def(field, 0));
-            self.push(BodyStatement {
-                a: Some(updated),
-                b: Some(address),
-                ..BodyStatement::bare(through)
-            });
+            self.write_field(target, (entity, field), updated, through);
             return Ok(());
         }
         let place = self.place(target).map_err(|_| gap)?;
@@ -1598,8 +1619,8 @@ impl<'t> Fteqcc<'t, '_> {
         };
         if unchanged {
             let store = match a {
-                Operand::Simple(SimpleType::Float) => Op::StoreF,
-                Operand::Simple(SimpleType::Vector) => Op::StoreV,
+                Operand::Simple(Etype::Float) => Op::StoreF,
+                Operand::Simple(Etype::Vector) => Op::StoreV,
                 Operand::Simple(_) | Operand::Function | Operand::Word => {
                     return Err(gap.into());
                 }
@@ -1772,13 +1793,13 @@ impl<'t> Fteqcc<'t, '_> {
         );
         let op = node.typed.opcode.ok_or(gap)?;
         let ty = first.typed.ty.as_ref().ok_or(gap)?;
-        let (by_size, by_type) = match ty {
-            Type::Simple(SimpleType::Float) => (Op::StoreF, Op::StoreF),
-            Type::Simple(SimpleType::Vector) => (Op::StoreV, Op::StoreV),
-            Type::Simple(SimpleType::String) => (Op::StoreF, Op::StoreS),
-            Type::Simple(SimpleType::Entity) => (Op::StoreF, Op::StoreEnt),
-            Type::Field(_) => (Op::StoreF, Op::StoreFld),
-            Type::Function(_) => (Op::StoreF, Op::StoreFnc),
+        let (by_size, by_type) = match first.typed.etype {
+            Some(Etype::Float) => (Op::StoreF, Op::StoreF),
+            Some(Etype::Vector) => (Op::StoreV, Op::StoreV),
+            Some(Etype::String) => (Op::StoreF, Op::StoreS),
+            Some(Etype::Entity) => (Op::StoreF, Op::StoreEnt),
+            Some(Etype::Field) => (Op::StoreF, Op::StoreFld),
+            Some(Etype::Function) => (Op::StoreF, Op::StoreFnc),
             _ => return Err(gap.into()),
         };
         if last.typed.ty.as_ref() != Some(ty) || condition.typed.constant.is_some() {
@@ -2226,11 +2247,13 @@ impl<'t> Fteqcc<'t, '_> {
         let float = Type::Simple(SimpleType::Float);
         let op = match &operand.typed.ty {
             Some(ty) if as_stored(ty, &float) => Op::NotF,
-            Some(Type::Simple(SimpleType::Vector)) => Op::NotV,
-            Some(Type::Simple(SimpleType::String)) => Op::NotS,
-            Some(Type::Simple(SimpleType::Entity)) => Op::NotEnt,
-            Some(Type::Function(_)) => Op::NotFnc,
-            _ => return Err(gap.into()),
+            _ => match operand.typed.etype {
+                Some(Etype::Vector) => Op::NotV,
+                Some(Etype::String) => Op::NotS,
+                Some(Etype::Entity) => Op::NotEnt,
+                Some(Etype::Function) => Op::NotFnc,
+                _ => return Err(gap.into()),
+            },
         };
         if operand.typed.constant.is_some() {
             return Err(gap.into());
@@ -2245,9 +2268,9 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(made)
     }
 
-    /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary;
-    /// FTEF-24.8: an array definition's only member, `length`, its constant size, read from
-    /// nothing.
+    /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary,
+    /// a class's member among them (FTEF-9.3); FTEF-24.8: an array definition's only member,
+    /// `length`, its constant size, read from nothing.
     fn member(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Member);
         let base = self.only_child(node)?;
@@ -2261,7 +2284,20 @@ impl<'t> Fteqcc<'t, '_> {
         if self.of_struct(node)? {
             return self.struct_member(node, gap);
         }
-        let load = own_load(node.typed.ty.as_ref()).ok_or(gap)?;
+        // FTEF-9.2: a class's `nonvirtual` member function is the global `Class::member`,
+        // the entity it is selected of not read.
+        let method = node.typed.def.filter(|&def| {
+            base.kind == Kind::Expr(Expr::Name)
+                && self
+                    .function
+                    .index
+                    .def(def)
+                    .is_some_and(|def| def.kind == DefKind::Function && def.member_of.is_some())
+        });
+        if let Some(def) = method {
+            return Ok(Name::Def(def, 0));
+        }
+        let load = own_load(node.typed.etype).ok_or(gap)?;
         let (base, def) = self.field_of(node, gap)?;
         let entity = self.value(base)?;
         Ok(self.made(load, entity, Name::Def(def, 0)))
@@ -2274,7 +2310,7 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(false);
         }
         let base = self.only_child(node)?;
-        Ok(base.typed.ty != Some(Type::Simple(SimpleType::Entity)))
+        Ok(base.typed.etype != Some(Etype::Entity))
     }
 
     /// FTEF-6.19: `s.m` or `a[i].m`, the member of a struct or union that is a definition or an
@@ -2325,8 +2361,12 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         };
         let field = self.function.index.def(def).ok_or(gap)?;
-        let held = matches!(&field.ty, Type::Field(held) if **held == *ty);
-        if !held || base.typed.ty != Some(Type::Simple(SimpleType::Entity)) {
+        // FTEF-9.3: a class's member is a field typed by the value it holds.
+        let held = match &field.ty {
+            Type::Field(held) => **held == *ty,
+            own => field.kind == DefKind::Field && own == ty,
+        };
+        if !held || base.typed.etype != Some(Etype::Entity) {
             return Err(gap.into());
         }
         Ok((base, def))
@@ -2404,6 +2444,14 @@ impl<'t> Fteqcc<'t, '_> {
         } else {
             self.place(callee).map_err(|_| gap)?
         };
+        // FTEF-9.26: a method's object named as it is, which the call makes `self`.
+        let newself = match callee.typed.helper {
+            Some(this) => {
+                let object = self.only_child(callee)?;
+                Some((this, self.place(object).map_err(|_| gap)?))
+            }
+            None => None,
+        };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
         let mut registers = [None; 2];
@@ -2456,7 +2504,7 @@ impl<'t> Fteqcc<'t, '_> {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
                 let entity = self.value(entity)?;
                 let load = match register {
-                    Some(_) => own_load(arg.typed.ty.as_ref()).ok_or(gap)?,
+                    Some(_) => own_load(arg.typed.etype).ok_or(gap)?,
                     None if store == Op::StoreV => Op::LoadV,
                     None => Op::LoadF,
                 };
@@ -2470,9 +2518,29 @@ impl<'t> Fteqcc<'t, '_> {
                 None => stores.push((value, self.copies.len(), slot, store)),
             }
         }
+        // FTEF-9.26: `self` kept and the object made `self` before the arguments are passed,
+        // an argument that names `self` the kept one.
+        let kept = newself.map(|(this, object)| {
+            let kept = Name::Made(self.next());
+            self.push(BodyStatement {
+                a: Some(Name::Def(this, 0)),
+                b: Some(kept),
+                ..BodyStatement::bare(Op::StoreEnt)
+            });
+            self.push(BodyStatement {
+                a: Some(object),
+                b: Some(Name::Def(this, 0)),
+                ..BodyStatement::bare(Op::StoreEnt)
+            });
+            (this, kept)
+        });
+        let unswapped = |name: Name| match kept {
+            Some((this, kept)) if name == Name::Def(this, 0) => kept,
+            _ => name,
+        };
         let mut operand = [None; 2];
         for (entity, mark, field, (slot, register), load) in loads.iter().copied() {
-            let entity = self.renamed(entity, mark);
+            let entity = unswapped(self.renamed(entity, mark));
             let to = match register.and_then(|register| operand.get_mut(register)) {
                 Some(operand) => {
                     let made = Name::Made(self.next());
@@ -2492,7 +2560,7 @@ impl<'t> Fteqcc<'t, '_> {
         // and none after a field's load.
         let mut first = loads.is_empty();
         for (value, mark, slot, store) in stores {
-            let value = self.renamed(value, mark);
+            let value = unswapped(self.renamed(value, mark));
             let to = Some(Name::Parameter(slot));
             if first && let Some(made) = self.made_last_temporary(value) {
                 made.c = to;
@@ -2521,7 +2589,7 @@ impl<'t> Fteqcc<'t, '_> {
         // An operand read where it is names a call's value it reads, which is not copied.
         for (operand, register) in operand.iter_mut().zip(registers) {
             if let Some((value, mark)) = register {
-                *operand = Some(self.renamed(value, mark));
+                *operand = Some(unswapped(self.renamed(value, mark)));
             }
         }
         if operand.contains(&Some(Name::Return)) {
@@ -2535,6 +2603,14 @@ impl<'t> Fteqcc<'t, '_> {
             c,
             ..BodyStatement::bare(op)
         });
+        // `self` restored from where it was kept.
+        if let Some((this, kept)) = kept {
+            self.push(BodyStatement {
+                a: Some(kept),
+                b: Some(Name::Def(this, 0)),
+                ..BodyStatement::bare(Op::StoreEnt)
+            });
+        }
         self.live = returned;
         Ok(Name::Return)
     }
@@ -3260,8 +3336,8 @@ fn as_stored(from: &Type, to: &Type) -> bool {
 /// The type of an operand of an operator the lowering covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operand {
-    /// A value of the simple type.
-    Simple(SimpleType),
+    /// A value of the basic type.
+    Simple(Etype),
     /// A function, of any signature.
     Function,
     /// A value of one word that is no vector, whatever its type, as `&&` and `||` read it.
@@ -3271,7 +3347,7 @@ enum Operand {
 impl Operand {
     /// The operand types of the binary operator `op`, where the lowering covers it.
     const fn of(op: Op) -> Option<(Self, Self)> {
-        use SimpleType::{Entity, Float, String, Vector};
+        use Etype::{Entity, Float, String, Vector};
         let (a, b) = match op {
             Op::AddF
             | Op::SubF
@@ -3301,7 +3377,11 @@ impl Operand {
     /// Whether the value of `node` is read as this operand as it is, with no conversion.
     fn admits(self, node: &Node) -> bool {
         match (self, &node.typed.ty) {
-            (Self::Simple(ty), Some(from)) => as_stored(from, &Type::Simple(ty)),
+            (Self::Simple(etype), Some(from)) => {
+                node.typed.etype == Some(etype)
+                    || (etype == Etype::Float
+                        && matches!(from.fteqcc_scalar(), Some(CScalar::BFloat)))
+            }
             (Self::Function, Some(Type::Function(_))) => true,
             (Self::Word, Some(ty)) => {
                 matches!(
@@ -3324,15 +3404,15 @@ const fn plain_store(op: Op) -> bool {
     )
 }
 
-/// The `OP_LOAD_*` of a field of type `ty`, by its type (FTEF-24.2).
-const fn own_load(ty: Option<&Type>) -> Option<Op> {
-    match ty {
-        Some(Type::Simple(SimpleType::Float)) => Some(Op::LoadF),
-        Some(Type::Simple(SimpleType::Vector)) => Some(Op::LoadV),
-        Some(Type::Simple(SimpleType::String)) => Some(Op::LoadS),
-        Some(Type::Simple(SimpleType::Entity)) => Some(Op::LoadEnt),
-        Some(Type::Field(_)) => Some(Op::LoadFld),
-        Some(Type::Function(_)) => Some(Op::LoadFnc),
+/// The `OP_LOAD_*` of a field of basic type `etype` (FTEF-24.2).
+const fn own_load(etype: Option<Etype>) -> Option<Op> {
+    match etype {
+        Some(Etype::Float) => Some(Op::LoadF),
+        Some(Etype::Vector) => Some(Op::LoadV),
+        Some(Etype::String) => Some(Op::LoadS),
+        Some(Etype::Entity) => Some(Op::LoadEnt),
+        Some(Etype::Field) => Some(Op::LoadFld),
+        Some(Etype::Function) => Some(Op::LoadFnc),
         _ => None,
     }
 }
@@ -3407,6 +3487,31 @@ const fn pointer_store(store: Op) -> Option<Op> {
         Op::StoreFnc => Op::StorepFnc,
         _ => return None,
     })
+}
+
+/// FTEF-29.20, `storef_opcode`: the `OP_STOREF_*` of a field of basic type `etype`, by its
+/// own kind; `OP_STOREF_I` for every kind held as integers.
+const fn field_storef(etype: Option<Etype>) -> Option<Op> {
+    match etype {
+        Some(Etype::Float) => Some(Op::StorefF),
+        Some(Etype::Vector) => Some(Op::StorefV),
+        Some(Etype::String) => Some(Op::StorefS),
+        Some(
+            Etype::Entity
+            | Etype::Field
+            | Etype::Function
+            | Etype::Pointer
+            | Etype::Integer
+            | Etype::Uint
+            | Etype::Struct
+            | Etype::Union
+            | Etype::Enum
+            | Etype::Int64
+            | Etype::Uint64
+            | Etype::Double,
+        ) => Some(Op::StorefI),
+        Some(Etype::Void | Etype::Variant | Etype::Boolean) | None => None,
+    }
 }
 
 /// The integer immediate `value`, when it is one.

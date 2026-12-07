@@ -360,7 +360,8 @@ pub struct Typed {
     /// The basic type of its value as the checker reads it (FTEF-23.3).
     pub etype: Option<crate::Etype>,
     /// The helper function called for an operator or a conversion the target lacks, here or
-    /// on a value stored here (FTE-19.11).
+    /// on a value stored here (FTE-19.11); of a method a call reads, `self`, which the call
+    /// sets to the method's object (FTEF-9.26).
     pub helper: Option<DefId>,
 }
 
@@ -530,7 +531,8 @@ impl Builder {
     }
 
     /// Gives the expression last closed at `span` the helper `def`, called for a conversion of
-    /// its value the checker made after closing it, an argument's (FTE-19.11).
+    /// its value the checker made after closing it, an argument's (FTE-19.11), or `self` a
+    /// method's call swaps (FTEF-9.26).
     pub(crate) fn set_helper(&mut self, span: Span, def: DefId) {
         if let Some(&id) = self.tree.typed_at.get(&(span.start, span.end))
             && let Some(node) = self.tree.nodes.get_mut(id.0)

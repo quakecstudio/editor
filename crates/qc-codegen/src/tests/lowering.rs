@@ -614,3 +614,58 @@ fn nested_functions_lower() {
     assert_eq!(report.lowered, 1, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-9.3: a class's member is a field of the entity, read, stored, updated and
+// compared as an entity's; FTEF-9.2: a virtual member function is called through its field,
+// a nonvirtual one as the global it is.
+#[test]
+fn class_members_lower() {
+    let source = "class CW { float m_x; CW m_next; nonvirtual void() Draw = {}; \
+         virtual void(float v) SetX = { m_x = v; }; };\n\
+         CW w; float g;\n\
+         void() t = { g = w.m_x; w.m_next = w; w.m_x += 2; if (!w) g = 1; \
+         if (w == w.m_next) g = 2; w.Draw(); w.SetX(2); g = w.m_x + 1; \
+         w = g ? w : w.m_next; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+    // A method's function is no field to load, and one of a call's value is not covered.
+    let source = "class CW { nonvirtual void() Draw = {}; };\n\
+         CW() fc = #1; void(void() fn) take = #2;\n\
+         void(CW w) t = { take(w.Draw); };\nvoid() u = { fc().Draw(); };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-9.26: a method called through an object other than `self` is called with the
+// object as `self`, kept before the arguments are passed, an argument naming `self` the kept
+// one, and restored after the call.
+#[test]
+fn method_calls_swap_self() {
+    let source = "entity self; float g;\n\
+         class C { float m_x; virtual string() Get; nonvirtual void() Draw = {}; \
+         virtual void(float v, entity e) SetX; virtual float(float v) Get2; };\n\
+         .float hp;\n\
+         void(C c) t = { c.Get(); c.Draw(); c.SetX(2, self); g = c.Get2(c.m_x); \
+         g = c.Get2(self.hp); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
+// statement of the entity, the field and the value; on one without, through its address.
+#[test]
+fn field_stores_by_storef_lower() {
+    let source = "entity self; float x; .void() think; .float hp; .vector o; .string n;\n\
+         void() f = {};\n\
+         void(entity e) t = { e.think = f; e.hp = x; e.o = '1 2 3'; e.n = \"a\"; \
+         x = (e.hp = 3); e.hp++; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}

@@ -124,6 +124,10 @@ impl Checker<'_> {
                 }),
             _ => None,
         };
+        // The callee's node names `self` as its helper when the call swaps it.
+        if let (Some(_), Some(this)) = (newself, self_def) {
+            self.tree.set_helper(callee_span, this);
+        }
         let nonvirtual = member
             .filter(|(_, d)| d.kind == DefKind::Function)
             .map(|_| ());
