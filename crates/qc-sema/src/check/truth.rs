@@ -13,7 +13,6 @@ use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _, BinaryOp};
 use qc_syntax::c_scalar::CScalar;
 
-use crate::VECTOR_WORDS;
 use crate::check::Value;
 use crate::check::constant::Constant;
 use crate::check::emulate::conversion_opcodes;
@@ -880,17 +879,6 @@ impl Checker<'_> {
             .and_then(|at| self.generated.get_mut(at))
         {
             statement.b = test.map(ir::Name::Jump);
-        }
-    }
-}
-
-impl Etype {
-    /// The words a value of this basic type takes, `type->size`.
-    pub(crate) const fn words(self) -> u32 {
-        match self {
-            Self::Vector | Self::Variant => VECTOR_WORDS,
-            Self::Int64 | Self::Uint64 | Self::Double => 2,
-            _ => 1,
         }
     }
 }

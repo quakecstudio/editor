@@ -754,9 +754,12 @@ impl<'t> Fteqcc<'t, '_> {
             };
         };
         let index = self.function.index;
+        if init == Init::Copied {
+            return self.copied_local(node, def);
+        }
         // FTE-14.9: the store of a word by the local's type, `OP_STORE_I` on any target.
         let etype = node.typed.etype.ok_or(gap)?;
-        let store = definition_store(etype).ok_or(gap)?;
+        let store = definition_store(etype);
         let array = index.array_len(def).is_some();
         if array && !matches!(init, Init::Absent | Init::Other) {
             return Err(gap.into());
@@ -781,6 +784,24 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(gap.into());
                 }
                 let mut value = self.converted(node, value_node, value, etype, gap)?.0;
+                // FTE-14.9: `QCC_PR_GenerateInitializerType`'s stores, one for a word or a vector.
+                let pieces = self
+                    .context_target(node)
+                    .initialiser_pieces(etype.words(), etype.initialiser_store());
+                let local = Name::Def(def, 0);
+                let &[(store, 0, None)] = pieces.as_slice() else {
+                    if null {
+                        return Err(gap.into());
+                    }
+                    for (op, word, _) in pieces {
+                        self.push(BodyStatement {
+                            a: value.word(word),
+                            b: local.word(word),
+                            ..BodyStatement::bare(op)
+                        });
+                    }
+                    return Ok(());
+                };
                 // FTEF-27.21: a null is stored from a zero of the store's size, a word's the
                 // integer 0.
                 if null {
@@ -821,9 +842,37 @@ impl<'t> Fteqcc<'t, '_> {
                     .push((at, Effect::Nested(Name::Def(def, 0))));
                 Ok(())
             }
-            Init::Other => self.aggregate(node, def, store),
-            Init::Value => Err(gap.into()),
+            Init::Other => self.aggregate(node, def, store.ok_or(gap)?),
+            Init::Value | Init::Copied => Err(gap.into()),
         }
+    }
+
+    /// FTE-14.9: a struct's or a union's local given a value of its own type, a definition's or
+    /// an element's, copied by `QCC_PR_GenerateInitializerType`'s stores, each a word of the
+    /// two, the local made first.
+    fn copied_local(&mut self, node: &Node, def: DefId) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::Local);
+        let ty = &self.function.index.def(def).ok_or(gap)?.ty;
+        let words = self.shape_of(ty).ok_or(gap)?.words;
+        let at = self.next();
+        self.body
+            .effects
+            .push((at, Effect::Make(Name::Def(def, 0))));
+        let from = self
+            .struct_place(self.only_child(node)?)
+            .map_err(|stop| stop.within(gap))?;
+        let to = Name::Def(def, 0);
+        for (op, word, _) in self
+            .context_target(node)
+            .initialiser_pieces(words, Op::StoreF)
+        {
+            self.push(BodyStatement {
+                a: from.word(word),
+                b: to.word(word),
+                ..BodyStatement::bare(op)
+            });
+        }
+        Ok(())
     }
 
     /// FTE-13.1: a local's braces, `vector v = {x, y, z};` or an array's elements, each read
@@ -1597,10 +1646,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// `OP_STORE_F` for the rest, from the value's words to the target's; the value is the
     /// target. One read or stored through an address is not covered yet.
     fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
-        let words = node
-            .typed
-            .ty
-            .as_ref()
+        let words = self
+            .element_type(self.unparenthesised(target)?)
             .and_then(|ty| self.shape_of(ty))
             .map(|shape| shape.words)
             .ok_or(Gap::Store)?;

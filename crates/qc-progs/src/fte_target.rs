@@ -184,6 +184,43 @@ impl OpcodeTarget {
         pieces
     }
 
+    /// FTE-14.9: the stores of a local's initialiser of `words` words,
+    /// `QCC_PR_GenerateInitializerType`'s loop, each its opcode, the word it starts at and, for
+    /// an emulated `OP_STORE_I64`, the half it is: `OP_STORE_V` while three words or more are
+    /// left, `OP_STORE_I64` for two, which a target without it writes as `OP_STORE_FLD` of each
+    /// (FTEF-27.20), and the last word by `lone`, the store of the local's basic type.
+    #[must_use]
+    pub fn initialiser_pieces(&self, words: u32, lone: Op) -> Vec<(Op, u32, Option<u32>)> {
+        const SLOT_WORDS: u32 = 3;
+        const PAIR_WORDS: u32 = 2;
+        let wide = self.valid(Op::StoreI64);
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        while at < words {
+            let size = match words.saturating_sub(at) {
+                left if left >= SLOT_WORDS => {
+                    pieces.push((Op::StoreV, at, None));
+                    SLOT_WORDS
+                }
+                PAIR_WORDS if wide => {
+                    pieces.push((Op::StoreI64, at, None));
+                    PAIR_WORDS
+                }
+                PAIR_WORDS => {
+                    pieces.push((Op::StoreFld, at, Some(0)));
+                    pieces.push((Op::StoreFld, at.saturating_add(1), Some(1)));
+                    PAIR_WORDS
+                }
+                _ => {
+                    pieces.push((lone, at, None));
+                    1
+                }
+            };
+            at = at.saturating_add(size);
+        }
+        pieces
+    }
+
     /// Marks `op` valid, as `#pragma opcode enable` does (FTEF-25.3).
     pub fn enable(&mut self, op: Op) {
         let (word, mask) = Self::bit(op);

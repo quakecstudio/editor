@@ -2,6 +2,7 @@
 
 //! The basic type of a value as FTEQCC's checker reads it, its `etype_t` (FTEF-23.3).
 
+use crate::VECTOR_WORDS;
 use qc_progs::{Op, OpcodeTarget};
 
 use super::constant::Constant;
@@ -210,6 +211,31 @@ impl Etype {
             | Self::Enum
             | Self::Boolean => return None,
         })
+    }
+
+    /// The words a value of this basic type takes, `type->size`: a vector's or a variant's
+    /// three, a 64-bit value's two, one for any other; a struct's are its layout's.
+    #[must_use]
+    pub const fn words(self) -> u32 {
+        match self {
+            Self::Vector | Self::Variant => VECTOR_WORDS,
+            Self::Int64 | Self::Uint64 | Self::Double => 2,
+            _ => 1,
+        }
+    }
+
+    /// FTE-14.9: the store a local's initialiser's last lone word takes by the local's basic
+    /// type: `OP_STORE_F` for any but a function, a string, an entity, a field or an integer.
+    #[must_use]
+    pub const fn initialiser_store(self) -> Op {
+        match self {
+            Self::Function => Op::StoreFnc,
+            Self::String => Op::StoreS,
+            Self::Entity => Op::StoreEnt,
+            Self::Field => Op::StoreFld,
+            Self::Integer | Self::Uint => Op::StoreI,
+            _ => Op::StoreF,
+        }
     }
 
     /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of this basic type on `target`: an

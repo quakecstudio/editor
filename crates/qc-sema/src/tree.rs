@@ -296,6 +296,9 @@ pub enum Init {
     Body,
     /// A `static` local's nested function body, `static void() f = { ... };` (FTEF-18.2).
     StaticBody,
+    /// A struct's or a union's value of its own type, copied to the local word by word
+    /// (FTE-14.9).
+    Copied,
     /// Any other initialiser: an aggregate's braces, a builtin's number, or a value the check
     /// does not follow.
     Other,

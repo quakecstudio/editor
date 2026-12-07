@@ -2001,40 +2001,10 @@ impl Checker<'_> {
     /// statement is, for the zero it reads.
     fn initialiser_steps(&self, ty: &Type, span: Span) -> Vec<(Op, u32, Option<u32>)> {
         let words = self.env.layout(ty).map_or(1, |layout| layout.words);
-        let wide = self.env.target_at(span.start).valid(Op::StoreI64);
-        let mut steps = Vec::new();
-        let mut at = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let size = if left >= VECTOR_WORDS {
-                steps.push((Op::StoreV, at, None));
-                VECTOR_WORDS
-            } else if left == 2 {
-                if wide {
-                    steps.push((Op::StoreI64, at, None));
-                } else {
-                    steps.push((Op::StoreFld, at, Some(0)));
-                    steps.push((Op::StoreFld, at.saturating_add(1), Some(1)));
-                }
-                2
-            } else {
-                steps.push((
-                    match self.etype(ty) {
-                        Some(Etype::Function) => Op::StoreFnc,
-                        Some(Etype::String) => Op::StoreS,
-                        Some(Etype::Entity) => Op::StoreEnt,
-                        Some(Etype::Field) => Op::StoreFld,
-                        Some(Etype::Integer | Etype::Uint) => Op::StoreI,
-                        _ => Op::StoreF,
-                    },
-                    at,
-                    None,
-                ));
-                1
-            };
-            at = at.saturating_add(size);
-        }
-        steps
+        let lone = self.etype(ty).map_or(Op::StoreF, Etype::initialiser_store);
+        self.env
+            .target_at(span.start)
+            .initialiser_pieces(words, lone)
     }
 
     /// A local's initialiser `value`, named `from`, stored to `local` by
@@ -2319,7 +2289,7 @@ impl Checker<'_> {
                     self.live_return = None;
                 }
                 self.last_temp = None;
-                return Ok(tree::Init::Other);
+                return Ok(tree::Init::Copied);
             }
             self.followed = false;
         }
