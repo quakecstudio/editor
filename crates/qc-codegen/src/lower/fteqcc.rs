@@ -398,6 +398,8 @@ enum Updated {
     Packed(Name, Bitfield),
     /// The element of an array read and stored by its accessors at an index (FTEF-29.14).
     Accessor(DefId, Name, ArrayOf),
+    /// What a pointer points at, at an index of the word it is read by (FTEF-29.19).
+    Pointer(Name, Option<(Val, IndexWord)>),
 }
 
 /// FTEF-29.17: the opcodes that update what an address points at in place, each a compound
@@ -2696,6 +2698,13 @@ impl<'t> Fteqcc<'t, '_> {
         } else if let Some((def, index, of)) = self.accessed_element(target)? {
             // FTEF-29.14: the index first, then the value.
             Updated::Accessor(def, self.accessor_index(target, index, of, gap)?, of)
+        } else if self.through_pointer(target)? {
+            // What is narrower than a word is addressed in bytes, not covered yet.
+            if self.stored_words(target, etype)?.is_some() {
+                return Err(gap.into());
+            }
+            let (pointer, index) = self.pointer_index(target, gap)?;
+            Updated::Pointer(pointer, index)
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
@@ -2784,6 +2793,48 @@ impl<'t> Fteqcc<'t, '_> {
                 };
                 (Updated::Accessor(def, at, of), (read, None))
             }
+            // FTEF-29.24: through the pointer, or `OP_ADD_PIW` of it and an index other than 0,
+            // by the in-place opcode where the target has one; FTEF-29.19: else loaded by
+            // `OP_LOADP_*` at the index made an integer, its value the old one.
+            Updated::Pointer(pointer, index) => {
+                let pointer = self.renamed(pointer, mark);
+                let index = match index {
+                    Some((at, IndexWord::Float)) => {
+                        let at = (self.renamed(at.0, mark), at.1);
+                        Some(self.emit(target, None, Op::ConvFtoi, at, None, gap)?)
+                    }
+                    Some((at, IndexWord::Integer)) => Some((self.renamed(at.0, mark), at.1)),
+                    None => None,
+                };
+                if IN_PLACE.contains(&op) {
+                    let address = match index {
+                        Some((_, Some(constant))) if constant.eval_int() == Some(0) => pointer,
+                        Some((at, _)) => self.made(Op::AddPiw, pointer, at),
+                        None => pointer,
+                    };
+                    let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
+                    let made = makes.then(|| Name::Made(self.next()));
+                    self.push(BodyStatement {
+                        a: Some(operand.0),
+                        b: Some(address),
+                        c: made,
+                        ..BodyStatement::bare(op)
+                    });
+                    // FTEF-29.18: one with no result gives the value it was given.
+                    return Ok(made.unwrap_or(operand.0));
+                }
+                let index = index.map(|(at, _)| at);
+                let load = self.pointer_load_op(target, etype).ok_or(gap)?;
+                let loaded = Name::Made(self.next());
+                self.push(BodyStatement {
+                    a: Some(pointer),
+                    b: index,
+                    c: Some(loaded),
+                    ..BodyStatement::bare(load)
+                });
+                let index = index.map(|at| ((at, None), IndexWord::Integer));
+                (Updated::Pointer(pointer, index), (loaded, None))
+            }
             // FTEF-6.48: a packed value is read from its bits and packed back into its word.
             Updated::Packed(word, bitfield) => {
                 let read = self.extend(target, word, bitfield, gap)?;
@@ -2803,13 +2854,20 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let new = match place {
             Updated::Place(place) => place,
-            Updated::Packed(..) | Updated::Accessor(..) | Updated::Field(..) => updated,
+            Updated::Packed(..)
+            | Updated::Accessor(..)
+            | Updated::Field(..)
+            | Updated::Pointer(..) => updated,
         };
         match place {
             Updated::Packed(word, bitfield) => {
                 self.pack(node, (updated, None), (word, bitfield), gap)?;
             }
             Updated::Accessor(def, at, of) => self.setter_call(def, (at, of), updated),
+            Updated::Pointer(pointer, index) => {
+                let index = index.map(|((at, _), _)| at);
+                self.store_through(target, (pointer, index), updated, (etype, None))?;
+            }
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
                 self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
@@ -2895,7 +2953,9 @@ impl<'t> Fteqcc<'t, '_> {
         let last = self.body.statements.len().checked_sub(1)?;
         let made = Name::Made(u32::try_from(last).ok()?);
         let statement = self.body.statements.get_mut(last)?;
-        (value == made && statement.c == Some(made)).then_some(statement)
+        // `OpAssignsToC`: no store folds into an in-place update through an address.
+        let assigns = Opcode::of(statement.op).is_some_and(|opcode| opcode.assigns_to_c());
+        (value == made && statement.c == Some(made) && assigns).then_some(statement)
     }
 
     /// The statement that made `value`, a temporary, when it is the last that took one: only a
@@ -4975,19 +5035,11 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let gap = Gap::Expr(expr);
-        let load = match node.typed.etype.ok_or(gap)? {
-            Etype::Float => Op::LoadpF,
-            Etype::String => Op::LoadpS,
-            Etype::Vector => Op::LoadpV,
-            Etype::Entity => Op::LoadpEnt,
-            Etype::Field => Op::LoadpFld,
-            Etype::Function => Op::LoadpFnc,
-            Etype::Integer | Etype::Uint => Op::LoadpI,
-            Etype::Pointer if self.context_target(node).valid(Op::LoadpP) => Op::LoadpP,
-            Etype::Pointer => Op::LoadpI,
-            Etype::Struct | Etype::Union => return self.pointer_block(node, gap),
-            _ => return Err(gap.into()),
-        };
+        let etype = node.typed.etype.ok_or(gap)?;
+        if matches!(etype, Etype::Struct | Etype::Union) {
+            return self.pointer_block(node, gap);
+        }
+        let load = self.pointer_load_op(node, etype).ok_or(gap)?;
         let narrow = matches!(
             node.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
             Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
@@ -5011,6 +5063,23 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(load)
         });
         Ok(made)
+    }
+
+    /// FTEF-31.21: the `OP_LOADP_*` a value of basic type `etype` is read through a pointer by,
+    /// a pointer's `OP_LOADP_I` on a target without `OP_LOADP_P`; `None` for a type with none.
+    fn pointer_load_op(&self, node: &Node, etype: Etype) -> Option<Op> {
+        Some(match etype {
+            Etype::Float => Op::LoadpF,
+            Etype::String => Op::LoadpS,
+            Etype::Vector => Op::LoadpV,
+            Etype::Entity => Op::LoadpEnt,
+            Etype::Field => Op::LoadpFld,
+            Etype::Function => Op::LoadpFnc,
+            Etype::Integer | Etype::Uint => Op::LoadpI,
+            Etype::Pointer if self.context_target(node).valid(Op::LoadpP) => Op::LoadpP,
+            Etype::Pointer => Op::LoadpI,
+            _ => return None,
+        })
     }
 
     /// FTEF-6.14: a struct or a union read through a pointer into a block, `OP_LOADP_V` for
