@@ -4997,6 +4997,17 @@ impl<'t> Fteqcc<'t, '_> {
             // FTEF-19.55: a number made a vector is multiplied by `'1 1 1'`, a null too.
             let scale = match (from, to) {
                 (Etype::Integer | Etype::Uint, Etype::Integer | Etype::Uint) => return Ok(value),
+                // FTEF-19.31, FTEF-22.2: the casts "acceptable but probably an error", pointers,
+                // strings, integers and functions among themselves, an integer to an entity and
+                // back, and with `qccx` a float to an entity or a string and back, keep the word.
+                (
+                    Etype::Pointer | Etype::String | Etype::Integer | Etype::Uint | Etype::Function,
+                    Etype::Pointer | Etype::String | Etype::Integer | Etype::Uint | Etype::Function,
+                )
+                | (Etype::Integer, Etype::Entity)
+                | (Etype::Entity, Etype::Integer)
+                | (Etype::Float, Etype::Entity | Etype::String)
+                | (Etype::Entity | Etype::String, Etype::Float) => return Ok(value),
                 (Etype::Float, Etype::Vector) => Op::MulFv,
                 (Etype::Integer, Etype::Vector) => Op::MulIv,
                 // FTEF-29.7: a null, or a variant or a value stored to one, is stored as it is.
