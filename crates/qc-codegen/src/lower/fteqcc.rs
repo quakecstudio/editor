@@ -132,27 +132,20 @@ impl Function<'_> {
     /// Whether the lowering covers the frame of the function's body: no `__va_list` prologue
     /// (FTE-18.6), no parameter past the engine's slots (FTEF-32.26), no out parameter stored
     /// back where it returns (FTEF-32.24), and no class's member function, which reads `self`
-    /// as its `this` (FTEF-17.14).
+    /// as its `this` (FTEF-17.14), and no struct, whose pieces past a slot are copied in. A
+    /// parameter of any other type is a local the call fills, which takes no statement.
     fn frame_covered(&self) -> bool {
         let ty = self.ty;
-        let simple = ty.params.iter().all(|param| {
-            matches!(
-                param,
-                Type::Simple(
-                    SimpleType::Float
-                        | SimpleType::Vector
-                        | SimpleType::String
-                        | SimpleType::Entity
-                ) | Type::Field(_)
-                    | Type::Function(_)
-            )
-        });
+        let structs = ty
+            .params
+            .iter()
+            .any(|param| self.index.struct_shape(param).is_some());
         let ins = ty.labels.0.iter().all(|label| label.passing == Passing::In);
         let member = self
             .index
             .def(self.def)
             .is_none_or(|def| def.member_of.is_some());
-        !ty.variadic && simple && ins && !member && ty.params.len() <= ENGINE_SLOTS
+        !ty.variadic && !structs && ins && !member && ty.params.len() <= ENGINE_SLOTS
     }
 }
 
