@@ -582,7 +582,6 @@ magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:3
 magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:31
 magic-number	crates/qc-sema/src/check/term.rs	Checker::vector_of:3
 magic-number	crates/qc-sema/src/check/truth.rs	Checker::condition_arm:3
-magic-number	crates/qc-sema/src/check/truth.rs	Test::opcode:3
 magic-number	crates/qc-sema/src/check/vanilla.rs	Vanilla::call:8
 magic-number	crates/qc-sema/src/lower/types.rs	IntConst::of:9.0e15
 magic-number	crates/qc-sema/src/resolve/aggregate.rs	Resolver::read_element:3

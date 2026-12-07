@@ -716,6 +716,17 @@ impl Opcode {
         }
     }
 
+    /// The basic type the checker reads the value a statement of it makes as: a truth value,
+    /// `__bfloat` or `__bint`, as its parent's, a float or an integer (FTEF-23.7).
+    #[must_use]
+    pub fn read_etype(&self) -> Etype {
+        match self.types[2] {
+            OpType::BoolFloat => Etype::Float,
+            OpType::BoolInt => Etype::Integer,
+            _ => self.result_etype(),
+        }
+    }
+
     /// Whether a statement of it writes a value to a temporary of its own, operand c
     /// (FTEF-27.16): not a store, whose `associative` is right, nor an opcode of no result,
     /// nor DarkPlaces' `OP_GSTOREP_*`, whose row gives c a type but which store a, written

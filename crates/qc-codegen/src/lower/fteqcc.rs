@@ -1747,6 +1747,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Vector) => self.vector(node),
             Kind::Expr(Expr::Autocvar) => self.autocvar(node),
             Kind::Expr(Expr::Spawn) => self.spawn(node),
+            Kind::Expr(Expr::Cast) => self.cast(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
@@ -2111,6 +2112,43 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         Ok(converted)
+    }
+
+    /// FTEF-23.5: `(T)a`, the value by the conversion opcodes from its basic type to `T`'s,
+    /// each emitted in turn, an entity's word made a float by `OP_CONV_ITOF` and a float's an
+    /// entity by `OP_CONV_FTOI`; of types with none the value's words are `T`'s as they are.
+    /// FTEF-23.8: a cast to a boolean is the comparison with zero the check recorded, its
+    /// value converted to the boolean's parent type, the cast's. A cast of no basic type or of
+    /// a list is not covered yet.
+    fn cast(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Cast);
+        let operand = self.only_child(node)?;
+        let (Some(mut from), Some(to)) = (operand.typed.etype, node.typed.etype) else {
+            return Err(gap.into());
+        };
+        let mut converted = (self.value(operand)?, operand.typed.constant);
+        if let Some(op) = node.typed.opcode {
+            let zero = from.truth().and_then(|(_, zero)| zero).ok_or(gap)?;
+            let zero = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
+            converted = self.emit(node, None, op, converted, Some(zero), gap)?;
+            // FTEF-27.12: on a target without `OP_NE_I` its `OP_NE_FNC`'s value is read as that
+            // opcode's; any other test emulated is not covered yet.
+            let read = match emulation(op) {
+                _ if self.context_target(node).valid(op) => op,
+                Emulation::Instead(other) if op == Op::NeI => other,
+                _ => return Err(gap.into()),
+            };
+            from = Opcode::of(read).ok_or(gap)?.read_etype();
+        }
+        let opcodes: &[Op] = match (from, to) {
+            (Etype::Entity, Etype::Float) => &[Op::ConvItof],
+            (Etype::Float, Etype::Entity) => &[Op::ConvFtoi],
+            _ => conversion_opcodes(from, to),
+        };
+        for &conv in opcodes {
+            converted = self.emit(node, None, conv, converted, None, gap)?;
+        }
+        Ok(converted.0)
     }
 
     /// FTEF-21.6, FTE-19.7: `~a`, `OP_BITNOT_*` the check chose, emitted as any.

@@ -161,6 +161,31 @@ impl Etype {
         }
     }
 
+    /// `QCC_PR_GenerateLogicalTruth`: the `!=` a value of this basic type is compared with
+    /// zero by, and the zero; `None` for a type with no truth.
+    #[must_use]
+    pub fn truth(self) -> Option<(Op, Option<Constant>)> {
+        let int0 = Some(Constant::int(0));
+        Some(match self {
+            Self::Float => (Op::NeF, Some(Constant::float(0.0))),
+            Self::String => (Op::NeS, int0),
+            Self::Entity => (Op::NeE, int0),
+            Self::Vector => (Op::NeV, Some(Constant::vector([0.0, 0.0, 0.0]))),
+            Self::Function => (Op::NeFnc, int0),
+            Self::Integer | Self::Uint | Self::Pointer => (Op::NeI, int0),
+            Self::Double => (Op::NeD, Some(Constant::double(0.0))),
+            Self::Int64 => (Op::NeI64, Some(Constant::int64(0))),
+            Self::Uint64 => (Op::NeU64, Some(Constant::uint64(0))),
+            Self::Void
+            | Self::Field
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => return None,
+        })
+    }
+
     /// FTEF-29.5: the `+` a postfix `++` or `--` of this basic type steps by `step` with, and
     /// the constant of this type it adds; `None` for a type no postfix steps, a pointer's
     /// included, which steps by its target's size.

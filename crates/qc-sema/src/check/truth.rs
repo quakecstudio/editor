@@ -62,17 +62,10 @@ impl Test {
         use Etype::{
             Double, Entity, Float, Function, Int64, Integer, Pointer, String, Uint, Uint64, Vector,
         };
-        let int0 = Some(Constant::int(0));
+        if self == Self::Truth {
+            return etype.truth();
+        }
         Some(match (self, etype) {
-            (Self::Truth, Float) => (Op::NeF, Some(Constant::float(0.0))),
-            (Self::Truth, String) => (Op::NeS, int0),
-            (Self::Truth, Entity) => (Op::NeE, int0),
-            (Self::Truth, Vector) => (Op::NeV, Some(Constant::vector([0.0; 3]))),
-            (Self::Truth, Function) => (Op::NeFnc, int0),
-            (Self::Truth, Integer | Uint | Pointer) => (Op::NeI, int0),
-            (Self::Truth, Double) => (Op::NeD, Some(Constant::double(0.0))),
-            (Self::Truth, Int64) => (Op::NeI64, Some(Constant::int64(0))),
-            (Self::Truth, Uint64) => (Op::NeU64, Some(Constant::uint64(0))),
             (Self::Not, Float) => (Op::NotF, None),
             (Self::Not | Self::BitNot, String) => (Op::NotS, None),
             (Self::Not, Entity) => (Op::NotEnt, None),

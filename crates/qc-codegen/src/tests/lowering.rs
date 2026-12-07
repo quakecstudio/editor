@@ -712,6 +712,44 @@ fn variadic_prologues_lower() {
     }
 }
 
+// spec FTEF-23.5: a cast converts its value by the conversion opcodes from its type, an entity
+// and a float by `OP_CONV_ITOF` and `OP_CONV_FTOI`; of types with none the words are kept.
+#[test]
+fn casts_lower() {
+    let source = "float f; int i; __uint u; entity e; float g; int k; entity n;\n\
+         void() t = { k = (int)f; g = (float)i; n = (entity)f; g = (float)e; n = (entity)i; \
+         k = (int)3.5; k = (int)u; g = (float)(int)f; };\n\
+         double d; __int64 l;\n\
+         void() tc = { d = (double)1.5; l = (__int64)2.5; k = (int)(double)2.5; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-23.8: a cast to a boolean is its comparison with zero, of the operand's type, the
+// value read as the boolean's parent type; FTEF-27.12: on a target without `OP_NE_I` an
+// integer's is `OP_NE_FNC`, whose value is a float.
+#[test]
+fn boolean_casts_lower() {
+    let source = "float f; int k; __uint u; entity e; vector v; string s; float *p; float g;\n\
+         void() fn = {};\n\
+         void() t = { g = (_Bool)f; g = (__bfloat)e; k = (_Bool)v; k = (__bfloat)s; \
+         k = (_Bool)k; g = (__bfloat)u; k = (_Bool)p; k = (_Bool)fn; g = (__bfloat)3; \
+         k = (_Bool)0; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+    // A 64-bit integer's test, emulated word by word without `OP_NE_I64`, is not covered.
+    let wide = "__int64 l; int k;\nvoid() t = { k = (_Bool)l; };\n";
+    let report = fteqcc_report(format!("#pragma target standard\n{wide}").as_bytes());
+    assert_eq!(report.lowered, 0, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]
