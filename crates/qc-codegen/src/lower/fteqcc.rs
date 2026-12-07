@@ -33,6 +33,9 @@ const ENGINE_SLOTS: usize = 8;
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
 
+/// [`VECTOR_WORDS`] as the count of a vector constructor's components (FTEF-30.7).
+const VECTOR_COMPONENTS: usize = 3;
+
 /// [`VECTOR_WORDS`] as the float a vector array's index is scaled by (FTEF-31.2).
 const VECTOR_WORDS_FLOAT: f32 = 3.0;
 
@@ -1482,6 +1485,23 @@ impl<'t> Fteqcc<'t, '_> {
         (value == made && statement.c == Some(made)).then_some(statement)
     }
 
+    /// The statement that made `value`, a temporary, when it is the last that took one: only a
+    /// vector constructor's stores to its words follow it, which take none (FTE-18.12).
+    fn made_last_temporary(&mut self, value: Name) -> Option<&mut BodyStatement> {
+        let words = self.body.statements.iter().rev().take_while(|statement| {
+            statement.op == Op::StoreF && matches!(statement.b, Some(Name::MadeWord(..)))
+        });
+        let last = self
+            .body
+            .statements
+            .len()
+            .checked_sub(words.count())?
+            .checked_sub(1)?;
+        let made = Name::Made(u32::try_from(last).ok()?);
+        let statement = self.body.statements.get_mut(last)?;
+        (value == made && statement.c == Some(made)).then_some(statement)
+    }
+
     /// What a value names once the statements that make it are emitted: an operand, a binary
     /// operator's temporary or a field's load.
     fn value(&mut self, node: &Node) -> Lowered<Name> {
@@ -1491,6 +1511,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
+            Kind::Expr(Expr::Vector) => self.vector(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
@@ -1705,6 +1726,102 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// FTEF-30.7: `[x, y, z]`, `QCC_PR_GenerateVector`: each component read in order, a
+    /// float 0 made for each left out; three constants a vector constant, made; two null
+    /// components the third times its axis, `OP_MUL_VF`; else each component stored to its word
+    /// of a vector temporary taken before the first store, which folds into the statement that
+    /// made its value when that is the last one (FTE-18.12). A component of another type than a
+    /// float, which is converted first, is not covered yet.
+    fn vector(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Vector);
+        let float = Type::Simple(SimpleType::Float);
+        let elements = node
+            .children
+            .iter()
+            .map(|&id| self.node(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        if node.typed.constant.is_none()
+            && elements
+                .iter()
+                .any(|element| element.typed.ty.as_ref() != Some(&float))
+        {
+            return Err(gap.into());
+        }
+        // FTE-18.13: a call's value a component read is copied out of `RETURN` by a later call.
+        let mut read = Vec::with_capacity(elements.len());
+        for element in &elements {
+            let name = self.value(element)?;
+            read.push((name, self.copies.len()));
+        }
+        let mut names: Vec<Name> = read
+            .into_iter()
+            .map(|(name, mark)| self.renamed(name, mark))
+            .collect();
+        let zero = float_immediate(0.0);
+        for _ in names.len()..VECTOR_COMPONENTS {
+            let at = self.next();
+            self.body.effects.push((at, Effect::Make(zero)));
+            names.push(zero);
+        }
+        if let Some(constant) = node.typed.constant {
+            let immediate = Name::Immediate(constant.immediate().ok_or(gap)?);
+            let at = self.next();
+            self.body.effects.push((at, Effect::Make(immediate)));
+            return Ok(immediate);
+        }
+        let null = |at: usize| {
+            elements
+                .get(at)
+                .is_none_or(|element| element.typed.constant.is_some_and(Constant::null))
+        };
+        for at in 0..VECTOR_COMPONENTS {
+            let others = (0..VECTOR_COMPONENTS)
+                .filter(|&other| other != at)
+                .all(null);
+            if let (Some(&value), true) = (names.get(at), others) {
+                let mut axis = [0; VECTOR_COMPONENTS];
+                if let Some(word) = axis.get_mut(at) {
+                    *word = 1.0_f32.to_bits();
+                }
+                let axis = Name::Immediate(Immediate {
+                    kind: ImmediateKind::Vector,
+                    words: axis,
+                });
+                let made = self.next();
+                self.body.effects.push((made, Effect::Make(axis)));
+                return Ok(self.made(Op::MulVf, axis, value));
+            }
+        }
+        // The vector's temporary is the statement that made its first component, when that is
+        // the last one; else the next.
+        let [first_name, rest @ ..] = names.as_slice() else {
+            return Err(Internal::Unlowered.into());
+        };
+        let folds = self.made_last(*first_name).is_some();
+        let first = if folds {
+            self.next().saturating_sub(1)
+        } else {
+            self.next()
+        };
+        let at = self.body.effects.partition_point(|&(at, _)| at <= first);
+        self.body
+            .effects
+            .insert(at, (first, Effect::Block(VECTOR_WORDS)));
+        if let Some(statement) = self.made_last(*first_name).filter(|_| folds) {
+            statement.c = Some(Name::MadeWord(first, 0));
+        }
+        let stores = if folds { rest } else { names.as_slice() };
+        let skipped = names.len().saturating_sub(stores.len());
+        for (word, &value) in (0_u32..).zip(&names).skip(skipped) {
+            self.push(BodyStatement {
+                a: Some(value),
+                b: Some(Name::MadeWord(first, word)),
+                ..BodyStatement::bare(Op::StoreF)
+            });
+        }
+        Ok(Name::Made(first))
+    }
+
     /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary. A constant, which
     /// folds, is not covered yet.
     fn not(&mut self, node: &Node) -> Lowered<Name> {
@@ -1906,7 +2023,7 @@ impl<'t> Fteqcc<'t, '_> {
         for (value, mark, slot, store) in stores {
             let value = self.renamed(value, mark);
             let to = Some(Name::Parameter(slot));
-            if first && let Some(made) = self.made_last(value) {
+            if first && let Some(made) = self.made_last_temporary(value) {
                 made.c = to;
             } else {
                 self.push(BodyStatement {

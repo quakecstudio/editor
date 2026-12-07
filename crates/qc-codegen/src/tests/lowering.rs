@@ -242,6 +242,29 @@ fn switches_lower_on_every_target() {
     }
 }
 
+// spec FTEF-30.7: a vector constructor fills what it leaves out with 0; three constants are a
+// vector constant; two null components the third times its axis; else each component is
+// stored to its word of a vector temporary.
+// spec FTE-18.12: the first word's store folds into the statement that made its value when
+// that is the last one, and an argument's store into the temporary taken last, which the
+// vector's word stores do not change.
+#[test]
+fn vectors_lower() {
+    let report = fteqcc_report(
+        b"float g, h; entity e; .float fl; vector v; float(float x) r = #1; float K = 2;\n\
+          void(vector a, vector b) f = #2;\n\
+          void() t = { v = [g, 1, 2]; v = [0, 0, g]; v = [e.fl, g, 0]; v = [1, 2, 3]; v = [g]; \
+          v = [r(1), r(2), 3]; v = v + [g, 0, 1]; v = [g * 2, r(1), K]; v = [K, 0]; \
+          v = [0, r(1), 0]; v = [0, g, 0]; f(v + v, [h, 1]); f(v + v, [h * 2, 1]); \
+          f([g * 2, 1], v); f([g, 1], v); f(v * 2, '1 1 1'); };\n\
+          int i; void() u = { v = [i, g, 0]; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    // An integer component is converted first, which is not covered.
+    assert_eq!(report.gaps.values().sum::<usize>(), 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 /// The lowering report of `source`, one file under the FTEQCC dialect.
 fn fteqcc_report(source: &[u8]) -> crate::LoweringReport {
     let mut db = Db::new();
