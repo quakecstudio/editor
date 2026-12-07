@@ -172,17 +172,6 @@ impl Function<'_> {
         }
     }
 
-    /// Whether the lowering covers the frame of the function's body: no out parameter stored back where it returns (FTEF-32.24), and no class's
-    /// member function, which reads `self` as its `this` (FTEF-17.14). A parameter in the
-    /// engine's slots is a local the call fills, which takes no statement.
-    fn frame_covered(&self) -> bool {
-        self.ty
-            .labels
-            .0
-            .iter()
-            .all(|label| label.passing == Passing::In)
-    }
-
     /// FTEF-17.14: the global `self` a class's member function reads as `this`; `None` for
     /// any other function.
     fn this(&self) -> Option<DefId> {
@@ -410,9 +399,6 @@ enum Taken {
 impl<'t> Fteqcc<'t, '_> {
     /// `QCC_PR_ParseFunctionBody`: the body's statements, then its `DONE` (QC-13.7).
     fn body(&mut self) -> Lowered<()> {
-        if !self.function.frame_covered() {
-            return Err(Gap::Frame.into());
-        }
         self.extra_parameters()?;
         if self.function.ty.variadic {
             self.variadic_prologue();
@@ -425,6 +411,17 @@ impl<'t> Fteqcc<'t, '_> {
                 self.statement(node)?;
             }
         }
+        // FTEF-32.24: `QCC_PR_FinaliseFunction` writes the out parameters back before the
+        // `ret*` local's `RETURN`, or else before the `DONE` of a body whose last statement is
+        // neither a `RETURN` nor a `DONE` (`needsdone`).
+        let ended = self
+            .body
+            .statements
+            .last()
+            .is_some_and(|last| matches!(last.op, Op::Return | Op::Done));
+        if self.ret_local == RetLocal::Returned || !ended {
+            self.return_outs()?;
+        }
         if self.ret_local == RetLocal::Returned {
             self.push(BodyStatement {
                 a: Some(Name::RetLocal),
@@ -432,6 +429,73 @@ impl<'t> Fteqcc<'t, '_> {
             });
         }
         self.push(BodyStatement::bare(Op::Done));
+        Ok(())
+    }
+
+    /// FTEF-32.24, `PR_GenerateReturnOuts`: where the function returns, each of its `__out`
+    /// and `__inout` parameters stored from its local to its parameter's slot, a slot for each
+    /// three words of the parameters before it: a type copied by its size piece by piece, each
+    /// to its word of its slots (FTEF-32.25), any other by its type's store. One with no name,
+    /// and one past the engine's slots, are not covered yet.
+    fn return_outs(&mut self) -> Lowered<()> {
+        let gap = Gap::Frame;
+        let function = self.function;
+        let target = self.tree.context().target_at(
+            function
+                .index
+                .body_start(function.def)
+                .map_or(0, |location| location.span.start),
+        );
+        let mut locals = None;
+        let mut slot: u32 = 0;
+        for (param, label) in function.ty.params.iter().zip(function.ty.labels.0.iter()) {
+            let held = slot;
+            let words = self
+                .element_words(Some(param))
+                .or_else(|| Some(function.index.struct_shape(param)?.words))
+                .unwrap_or(1);
+            slot = slot.saturating_add(
+                words
+                    .saturating_add(2)
+                    .checked_div(VECTOR_WORDS)
+                    .unwrap_or(1),
+            );
+            if !label.passing.comes_back() {
+                continue;
+            }
+            if slot > ENGINE_SLOTS {
+                return Err(gap.into());
+            }
+            let name = label.name.as_deref().ok_or(gap)?;
+            let local = *locals
+                .get_or_insert_with(|| function.parameters())
+                .get(name)
+                .ok_or(gap)?;
+            let held = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
+            let etype = function.index.etype(param).ok_or(gap)?;
+            if self.copied_by_size(param) {
+                for (op, word) in target.store_pieces(words) {
+                    let from = held
+                        .checked_add(
+                            u8::try_from(word.checked_div(VECTOR_WORDS).unwrap_or(0))
+                                .map_err(|_| Internal::TooLarge)?,
+                        )
+                        .ok_or(Internal::TooLarge)?;
+                    self.push(BodyStatement {
+                        a: Some(Name::Def(local, word)),
+                        b: Name::Parameter(from).word(word.checked_rem(VECTOR_WORDS).unwrap_or(0)),
+                        ..BodyStatement::bare(op)
+                    });
+                }
+                continue;
+            }
+            let store = stored_by(&target, etype).ok_or(gap)?;
+            self.push(BodyStatement {
+                a: Some(Name::Def(local, 0)),
+                b: Some(Name::Parameter(held)),
+                ..BodyStatement::bare(store)
+            });
+        }
         Ok(())
     }
 
@@ -699,19 +763,18 @@ impl<'t> Fteqcc<'t, '_> {
                 self.discarded(expr)?;
             }
             // FTEF-34.1: `return;` from a function of no value is `RETURN` of nothing.
+            // FTEF-32.24: the out parameters are written back before any `RETURN`.
             Stmt::Return if node.children.is_empty() && self.returns_void() => {
+                self.return_outs()?;
                 self.push(BodyStatement::bare(Op::Return));
             }
             // FTE-18.10: a bare `return` in a function that returns a value returns its `ret*`
-            // local. A function with an out parameter, which is written back first, is not
-            // covered yet.
+            // local.
             Stmt::Return if node.children.is_empty() => {
-                let outs = self.function.ty.labels.0.iter();
-                if outs.into_iter().any(|label| label.passing != Passing::In)
-                    || self.function.ty.ret == Type::Unknown
-                {
+                if self.function.ty.ret == Type::Unknown {
                     return Err(Gap::Stmt(stmt).into());
                 }
+                self.return_outs()?;
                 self.push(BodyStatement {
                     a: Some(Name::RetLocal),
                     ..BodyStatement::bare(Op::Return)
@@ -743,6 +806,7 @@ impl<'t> Fteqcc<'t, '_> {
                         words: [0, 0, 0],
                     });
                 }
+                self.return_outs()?;
                 self.push(BodyStatement {
                     a: Some(returned),
                     ..BodyStatement::bare(Op::Return)
@@ -2553,6 +2617,22 @@ impl<'t> Fteqcc<'t, '_> {
         let made = Name::Made(u32::try_from(last).ok()?);
         let statement = self.body.statements.get_mut(last)?;
         (value == made && statement.c == Some(made)).then_some(statement)
+    }
+
+    /// `QCC_StoreToSRef`'s `default:`: whether a value of type `ty` is copied by its size,
+    /// word by word: a struct, a union, an enum, a variant, a double, or an 8- or 16-bit
+    /// integer (FTEF-6.31, FTEF-2.12).
+    fn copied_by_size(&self, ty: &Type) -> bool {
+        let index = self.function.index;
+        let narrow = matches!(
+            index.alias(ty).unwrap_or(ty).fteqcc_scalar(),
+            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+        );
+        narrow
+            || matches!(
+                index.etype(ty),
+                Some(Etype::Struct | Etype::Union | Etype::Enum | Etype::Variant | Etype::Double)
+            )
     }
 
     /// FTEF-2.12: the bitfield an 8- or 16-bit integer `node` is read as at bit 0 of its word,
@@ -4765,7 +4845,7 @@ impl<'t> Fteqcc<'t, '_> {
             let target = self.unparenthesised(self.node(arg)?)?;
             let first = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
             let etype = self.function.index.etype(param).ok_or(gap)?;
-            if words > VECTOR_WORDS {
+            if words > VECTOR_WORDS || self.copied_by_size(param) {
                 // A field's pieces go through `OP_ADDRESS` of each word, a definition's to it.
                 let to = if self.is_field(target)? {
                     let (base, field) = self.field_of(target, gap)?;
@@ -4813,16 +4893,7 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let place = self.update_place(target, gap)?;
-            let store = match definition_store(etype) {
-                Some(Op::StoreI) if !self.context_target(target).valid(Op::StoreI) => Op::StoreF,
-                Some(store) => store,
-                None => self
-                    .context_target(target)
-                    .store_pieces(words)
-                    .first()
-                    .map(|&(op, _)| op)
-                    .ok_or(gap)?,
-            };
+            let store = stored_by(&self.context_target(target), etype).ok_or(gap)?;
             self.push(BodyStatement {
                 a: Some(value),
                 b: Some(place),
@@ -6020,6 +6091,22 @@ const fn definition_store(etype: Etype) -> Option<Op> {
         Etype::Function => Some(Op::StoreFnc),
         Etype::Integer | Etype::Uint => Some(Op::StoreI),
         _ => None,
+    }
+}
+
+/// The one store of a value of basic type `etype` to a definition on `target`, its type's case
+/// of `QCC_StoreToSRef`: `OP_STORE_I` written as `OP_STORE_F` where the target lacks it
+/// (FTEF-27.9), a pointer's `OP_STORE_P`, a 64-bit integer's `OP_STORE_I64` where the target
+/// has it; `None` for a type stored by more statements than one.
+fn stored_by(target: &OpcodeTarget, etype: Etype) -> Option<Op> {
+    match definition_store(etype) {
+        Some(Op::StoreI) if !target.valid(Op::StoreI) => Some(Op::StoreF),
+        Some(store) => Some(store),
+        None if etype == Etype::Pointer => Some(Op::StoreP),
+        None if matches!(etype, Etype::Int64 | Etype::Uint64) && target.valid(Op::StoreI64) => {
+            Some(Op::StoreI64)
+        }
+        None => None,
     }
 }
 
