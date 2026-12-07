@@ -1567,6 +1567,22 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
+        if let Some(this) = self.member_element(target)? {
+            let field = self.element_field(target, Gap::Store)?;
+            let read = self.value(value)?;
+            let value = match target_etype {
+                Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
+                _ => read,
+            };
+            let through = target_etype
+                .ok_or(Gap::Store)?
+                .storep(&self.context_target(target));
+            self.write_field(target, (Name::Def(this, 0), field), value, through);
+            if value == Name::Return && used == ValueUse::Read {
+                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
+            }
+            return Ok(value);
+        }
         let field = self.is_field(target)?;
         let place = matches!(
             target.kind,
@@ -1780,7 +1796,7 @@ impl<'t> Fteqcc<'t, '_> {
             None => read,
         };
         let entity = self.renamed(entity, mark);
-        self.write_field(target, (entity, def), value, through);
+        self.write_field(target, (entity, Name::Def(def, 0)), value, through);
         Ok(value)
     }
 
@@ -1840,7 +1856,7 @@ impl<'t> Fteqcc<'t, '_> {
     fn write_field(
         &mut self,
         target: &Node,
-        (entity, field): (Name, DefId),
+        (entity, field): (Name, Name),
         value: Name,
         through: Op,
     ) {
@@ -1850,12 +1866,12 @@ impl<'t> Fteqcc<'t, '_> {
             self.push(BodyStatement {
                 op,
                 a: Some(entity),
-                b: Some(Name::Def(field, 0)),
+                b: Some(field),
                 c: Some(value),
             });
             return;
         }
-        let address = self.made(Op::Address, entity, Name::Def(field, 0));
+        let address = self.made(Op::Address, entity, field);
         self.push(BodyStatement {
             a: Some(value),
             b: Some(address),
@@ -1972,7 +1988,7 @@ impl<'t> Fteqcc<'t, '_> {
         match place {
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
-                self.write_field(target, (entity, field), updated, through);
+                self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
             }
             Updated::Place(place) => {
                 // `opt_assignments`: a value the statement before made is made in the target.
@@ -4214,7 +4230,12 @@ impl<'t> Fteqcc<'t, '_> {
             },
             _ => return element.typed.ty.as_ref(),
         };
-        Some(&self.function.index.def(named.typed.def?)?.ty)
+        let ty = &self.function.index.def(named.typed.def?)?.ty;
+        // FTEF-31.33: a class's member array is an array of fields, of the type each holds.
+        match ty {
+            Type::Field(held) if self.member_field(named).is_some() => Some(held),
+            ty => Some(ty),
+        }
     }
 
     /// FTEF-6.19: the word of the member `node` selects of the struct or union its child, a
@@ -4359,6 +4380,15 @@ impl<'t> Fteqcc<'t, '_> {
     /// `OP_LOADA_*`: [`Self::indexed`], the index made an integer, then the `OP_LOADA_*` of the
     /// element's type of the array at it into a temporary.
     fn loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        if let Some(this) = self.member_element(node)? {
+            let field = self.element_field(node, gap)?;
+            let load = field_load_op(node.typed.etype).ok_or(gap)?;
+            let load = match emulation(load) {
+                Emulation::Replaced(other) if !self.context_target(node).valid(load) => other,
+                _ => load,
+            };
+            return Ok(self.made(load, Name::Def(this, 0), field));
+        }
         let load = match node.typed.etype.ok_or(gap)? {
             Etype::Float => Op::LoadaF,
             Etype::Vector => Op::LoadaV,
@@ -4372,6 +4402,34 @@ impl<'t> Fteqcc<'t, '_> {
         let (def, at, mut word) = self.indexed(node, gap)?;
         let at = self.integer(at, &mut word);
         Ok(self.made(load, Name::Def(def, 0), at))
+    }
+
+    /// FTEF-31.33: `this` when `node`, `a[i]` or `a[i].m` at an index that is no constant, is
+    /// of `a`, a class's member array named bare in one of its member functions.
+    fn member_element(&self, node: &Node) -> Lowered<Option<DefId>> {
+        let element = match node.kind {
+            Kind::Expr(Expr::Member) => self.only_child(node)?,
+            _ => node,
+        };
+        let (Kind::Expr(Expr::Index), [base, index]) = (element.kind, element.children.as_slice())
+        else {
+            return Ok(None);
+        };
+        if self.node(*index)?.typed.constant.is_some() {
+            return Ok(None);
+        }
+        Ok(match self.member_field(self.node(*base)?) {
+            Some((Entity::This(this), _)) => Some(this),
+            _ => None,
+        })
+    }
+
+    /// FTEF-31.33: the field of a member array's element, or of its component, at an index that
+    /// is no constant: [`Self::indexed`], then `OP_LOADA_FLD` of the array at the index.
+    fn element_field(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        let (def, at, mut word) = self.indexed(node, gap)?;
+        let at = self.integer(at, &mut word);
+        Ok(self.made(Op::LoadaFld, Name::Def(def, 0), at))
     }
 
     /// FTEF-31.46: `a[i]` at an index that is no constant on DarkPlaces' target, with
