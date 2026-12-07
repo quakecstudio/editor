@@ -27,7 +27,7 @@ use crate::check::pointer::SmallStore;
 use crate::check::reference::word_type;
 use crate::check::truth::{Test, is_truth};
 use crate::check::{Constness, Fold, RefStore, Reference, Sym, Value, ValueUse};
-use crate::ir;
+use crate::{ir, tree};
 
 use crate::lower::Qualifier;
 use crate::ty::{SimpleType, Type};
@@ -646,6 +646,8 @@ impl Checker<'_> {
             },
             _ => return Ok(None),
         };
+        // The in-place opcode, which the code generator reads.
+        self.opcodes.insert((span.start, span.end), op);
         // FTEF-29.18: an `ASSOC_RIGHT` opcode, `|=` and `&~=` of floats, has no result: the
         // assignment's value is the value it was given.
         if row(op).is_some_and(|r| r.assoc == opcodes::Assoc::Right) {
@@ -1057,33 +1059,14 @@ impl Checker<'_> {
         } else {
             etype
         };
-        let by = |constant: Constant| Value::constant(constant);
-        let updated = match etype {
-            Etype::Float => {
+        let updated = match (etype, etype.step(step)) {
+            (Etype::Pointer, _) => self.pointer_step(&old, step, value_use, span)?,
+            (_, Some((op, by))) => {
                 // The step's opcode, which the code generator reads.
-                self.opcodes.insert((span.start, span.end), Op::AddF);
-                self.emit(Op::AddF, &old, &by(Constant::float(step.into())), span)?
+                self.opcodes.insert((span.start, span.end), op);
+                self.emit(op, &old, &Value::constant(by), span)?
             }
-            Etype::Double => self.emit(Op::AddD, &old, &by(Constant::double(step.into())), span)?,
-            Etype::String | Etype::Integer => {
-                self.emit(Op::AddI, &old, &by(Constant::int(step.into())), span)?
-            }
-            Etype::Uint => self.emit(Op::AddU, &old, &by(Constant::int(step.into())), span)?,
-            Etype::Int64 => self.emit(Op::AddI64, &old, &by(Constant::int64(step.into())), span)?,
-            Etype::Uint64 => {
-                self.emit(Op::AddU64, &old, &by(Constant::int64(step.into())), span)?
-            }
-            Etype::Pointer => self.pointer_step(&old, step, value_use, span)?,
-            Etype::Void
-            | Etype::Vector
-            | Etype::Entity
-            | Etype::Field
-            | Etype::Function
-            | Etype::Variant
-            | Etype::Struct
-            | Etype::Union
-            | Etype::Enum
-            | Etype::Boolean => {
+            (_, None) => {
                 let message = "post increment operator not supported with this type".to_owned();
                 return self.fatal(Code::E0322, span, message).map(|_| None);
             }
@@ -1462,30 +1445,11 @@ impl Checker<'_> {
         }
     }
 
-    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target`: an integer by
-    /// `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else `OP_STOREP_FLD`;
-    /// any other by its basic type's.
+    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of type `target` ([`Etype::storep`]).
     pub(super) fn storep_through(&self, target: &Type, span: Span) -> Op {
-        let valid = |op: Op| self.env.target_at(span.start).valid(op);
-        match self.etype(target) {
-            Some(Etype::Integer | Etype::Uint) if valid(Op::StorepI) => Op::StorepI,
-            Some(Etype::Pointer) if valid(Op::StorepP) => Op::StorepP,
-            Some(Etype::Pointer) if valid(Op::StorepI) => Op::StorepI,
-            Some(Etype::Integer | Etype::Uint | Etype::Pointer) => Op::StorepFld,
-            _ => self.storep_op(target),
-        }
-    }
-
-    /// `STOREP_*` of a value of type `target`, by its basic type.
-    fn storep_op(&self, target: &Type) -> Op {
-        match self.etype(target) {
-            Some(Etype::Vector) => Op::StorepV,
-            Some(Etype::String) => Op::StorepS,
-            Some(Etype::Entity) => Op::StorepEnt,
-            Some(Etype::Field) => Op::StorepFld,
-            Some(Etype::Function) => Op::StorepFnc,
-            _ => Op::StorepF,
-        }
+        let opcodes = self.env.target_at(span.start);
+        self.etype(target)
+            .map_or(Op::StorepF, |etype| etype.storep(&opcodes))
     }
 
     /// FTEF-6.55: the statements of [`Checker::small_store`] of `op` for `value` through
@@ -2164,9 +2128,40 @@ impl Checker<'_> {
                 self.locals.push((at, field.def));
             }
             self.effects.push((at, ir::Effect::Fields(span)));
+            // The fields are a node of the tree as a declarator is, of no definition.
+            let kind = tree::Kind::Local(tree::Init::Other);
+            self.tree.leaf(kind, span, tree::Typed::default());
         }
         for declarator in local.declarators() {
+            // The declarator is a node of the tree, its initialiser's its child.
+            let open = self.tree.open();
             let checked = self.local_declarator(&declarator);
+            let def = declarator
+                .name()
+                .and_then(|name| self.env.reference(name.span().start));
+            // The local's basic type, which its value is converted to.
+            let etype = declarator
+                .name()
+                .and_then(|name| self.env.local_type(name.span().start))
+                .and_then(|ty| self.etype(&ty));
+            // A helper the initialiser's conversion called, at the initialiser's span.
+            let helper = match declarator.initializer() {
+                Some(ast::Initializer::Value(init)) => {
+                    let span = init.syntax().span();
+                    self.helpers.get(&(span.start, span.end)).copied()
+                }
+                _ => None,
+            };
+            let typed = tree::Typed {
+                def,
+                etype,
+                helper,
+                ..tree::Typed::default()
+            };
+            let init = checked.as_ref().map_or(tree::Init::Other, |&init| init);
+            let kind = tree::Kind::Local(init);
+            self.tree
+                .close(open, kind, declarator.syntax().span(), typed);
             let stray = self.stray.take();
             checked?;
             // FTEF-18.38: the definition ends at the `[`, which starts a statement of its own.
@@ -2181,6 +2176,14 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Whether `declarator`'s declaration is `static`.
+    fn is_static(declarator: &ast::Declarator) -> bool {
+        declarator
+            .syntax()
+            .parent()
+            .is_some_and(|decl| Qualifier::Static.declares(&decl))
+    }
+
     /// FTEF-18.2: a local given a nested function's body: the function's number stored to it
     /// each time the function runs, which the code generator numbers, or a `static` local's
     /// value.
@@ -2188,12 +2191,8 @@ impl Checker<'_> {
         let local = declarator
             .name()
             .and_then(|name| self.env.reference(name.span().start));
-        let is_static = declarator
-            .syntax()
-            .parent()
-            .is_some_and(|decl| Qualifier::Static.declares(&decl));
         match local {
-            Some(local) if is_static => {
+            Some(local) if Self::is_static(declarator) => {
                 let at = self.next_made();
                 self.effects
                     .push((at, ir::Effect::Nested(ir::Name::Def(local, 0))));
@@ -2246,8 +2245,9 @@ impl Checker<'_> {
         true
     }
 
-    /// [`Checker::local`] of one declarator: its size, then its value cast to its type.
-    fn local_declarator(&mut self, declarator: &ast::Declarator) -> Result<(), Fatal> {
+    /// [`Checker::local`] of one declarator: its size, then its value cast to its type; how it
+    /// was initialised.
+    fn local_declarator(&mut self, declarator: &ast::Declarator) -> Result<tree::Init, Fatal> {
         // The local is declared before its value is read, where the next statement goes.
         if let Some(def) = declarator
             .name()
@@ -2261,7 +2261,9 @@ impl Checker<'_> {
         self.local_size(declarator)?;
         match declarator.initializer() {
             Some(ast::Initializer::Aggregate(aggregate)) => {
-                return self.vector_aggregate(declarator, &aggregate);
+                return self
+                    .vector_aggregate(declarator, &aggregate)
+                    .map(|()| tree::Init::Other);
             }
             // FTEF-18.2: a nested function is compiled after this one, its number stored to its
             // local each time the function runs, or a `static` local's value.
@@ -2275,17 +2277,24 @@ impl Checker<'_> {
             Some(ast::Initializer::Value(_)) | None => {}
         }
         let Some(ast::Initializer::Value(init)) = declarator.initializer() else {
-            return Ok(());
+            return Ok(match declarator.initializer() {
+                Some(ast::Initializer::Body(_)) if Self::is_static(declarator) => {
+                    tree::Init::StaticBody
+                }
+                Some(ast::Initializer::Body(_)) => tree::Init::Body,
+                Some(_) => tree::Init::Other,
+                None => tree::Init::Absent,
+            });
         };
         let value = self.value(Some(init.clone()))?;
         let Some(ty) = declarator
             .name()
             .and_then(|name| self.env.local_type(name.span().start))
         else {
-            return Ok(());
+            return Ok(tree::Init::Other);
         };
         if value.ty == Type::Unknown {
-            return Ok(());
+            return Ok(tree::Init::Other);
         }
         // FTE-14.9: a struct's or a union's initialiser of its own type is copied by
         // `QCC_PR_GenerateInitializerType`'s statements ([`Checker::initialiser_steps`]); any
@@ -2310,7 +2319,7 @@ impl Checker<'_> {
                     self.live_return = None;
                 }
                 self.last_temp = None;
-                return Ok(());
+                return Ok(tree::Init::Other);
             }
             self.followed = false;
         }
@@ -2337,9 +2346,14 @@ impl Checker<'_> {
             .name()
             .is_some_and(|name| self.env.local_static(name.span().start));
         if !is_static && self.constant_local_value(declarator, &value, &init) {
-            return Ok(());
+            return Ok(tree::Init::Value);
         }
+        let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
+            // Stored as the function runs, of the local's own type when no cast converted it.
+            if value.ty == ty {
+                init_kind = tree::Init::Stored;
+            }
             if value.returned {
                 self.live_return = None;
             }
@@ -2372,6 +2386,7 @@ impl Checker<'_> {
         ) {
             (None, _) => {
                 if let Some(local) = self.narrow_local(&ty, 0) {
+                    init_kind = tree::Init::Other;
                     self.bit_copy(&value, &local, span)?;
                 }
             }
@@ -2389,7 +2404,7 @@ impl Checker<'_> {
             }
             (Some(_), _) => {}
         }
-        Ok(())
+        Ok(init_kind)
     }
 }
 

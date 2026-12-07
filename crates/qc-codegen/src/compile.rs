@@ -15,6 +15,7 @@
 //! arguments must have its parameters' types.
 
 use crate::back_end::{BackEnd, Layout};
+use crate::lower::Function as LoweredFunction;
 use qc_lexer::latin1_encode;
 use std::collections::HashMap;
 
@@ -1256,6 +1257,20 @@ impl<'a> Compiler<'a> {
             }
         };
         self.program.immediate(&literal).at(span)
+    }
+
+    /// The function being compiled, as its body's lowering reads it.
+    fn lowered_function(&self) -> Result<LoweredFunction<'a>, Internal> {
+        let index = self.index;
+        let scope = self.scope.ok_or(Internal::Unlowered)?;
+        match index.def(scope).map(|def| &def.ty) {
+            Some(qc_sema::Type::Function(ty)) => Ok(LoweredFunction {
+                ty,
+                def: scope,
+                index,
+            }),
+            _ => Err(Internal::Unlowered),
+        }
     }
 
     /// The typed body of the function being compiled, as the semantic model checked it.

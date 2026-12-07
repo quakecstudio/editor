@@ -12,7 +12,8 @@
 use std::collections::HashMap;
 
 use qc_diag::Span;
-use qc_progs::Op;
+use qc_preproc::{CompilerFlags, FrameRate};
+use qc_progs::{Op, OpcodeTarget};
 use qc_syntax::SyntaxKind;
 use qc_syntax::ast::{self, AstNode as _};
 
@@ -28,7 +29,7 @@ use crate::ty::Type;
 pub struct NodeId(usize);
 
 /// A statement of a body, by its kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stmt {
     /// `{ ... }`.
     Block,
@@ -38,12 +39,12 @@ pub enum Stmt {
     Expr,
     /// `return e;`.
     Return,
-    /// `if (c) s else s`.
-    If,
-    /// `while (c) s` and `until (c) s`.
-    While,
-    /// `do s while (c);`.
-    Do,
+    /// `if (c) s else s`, and `if not (c)` and `if !(c)`, which act when `c` fails.
+    If(IfTest),
+    /// `while (c) s`, and `until (c) s`, which loops while `c` fails.
+    While(Outcome),
+    /// `do s while (c);`, and `do s until (c);`, which loops while `c` fails.
+    Do(Outcome),
     /// `loop s` (FTEF-35.8).
     Loop,
     /// `for (i; c; s) s` (FTE-2).
@@ -79,15 +80,21 @@ pub enum Stmt {
 impl Stmt {
     /// The kind of `stmt`.
     #[must_use]
-    pub const fn of(stmt: &ast::Stmt) -> Self {
+    pub fn of(stmt: &ast::Stmt) -> Self {
         match stmt {
             ast::Stmt::Block(_) => Self::Block,
             ast::Stmt::Case(_) => Self::Case,
             ast::Stmt::Expr(_) => Self::Expr,
             ast::Stmt::Return(_) => Self::Return,
-            ast::Stmt::If(_) => Self::If,
-            ast::Stmt::While(_) => Self::While,
-            ast::Stmt::Do(_) => Self::Do,
+            ast::Stmt::If(s) => Self::If(match s.negation() {
+                Some(ast::Negation::Not) => IfTest::Not,
+                Some(ast::Negation::Bang) => IfTest::Bang,
+                None => IfTest::Holds,
+            }),
+            ast::Stmt::While(s) if s.until() => Self::While(Outcome::Fails),
+            ast::Stmt::While(_) => Self::While(Outcome::Holds),
+            ast::Stmt::Do(s) if s.until() => Self::Do(Outcome::Fails),
+            ast::Stmt::Do(_) => Self::Do(Outcome::Holds),
             ast::Stmt::Loop(_) => Self::Loop,
             ast::Stmt::For(_) => Self::For,
             ast::Stmt::Switch(_) => Self::Switch,
@@ -107,8 +114,40 @@ impl Stmt {
     }
 }
 
+/// How an `if` tests its condition (FTEF-34.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IfTest {
+    /// `if (c)`, which acts when `c` holds.
+    Holds,
+    /// `if not (c)`, which acts when `c` fails.
+    Not,
+    /// `if !(c)`, which acts when `c` fails: a float's or a string's `!c` is tested as `if`
+    /// tests a condition, any other's as `if not` does.
+    Bang,
+}
+
+impl IfTest {
+    /// The outcome of its condition the `if` acts on.
+    #[must_use]
+    pub const fn outcome(self) -> Outcome {
+        match self {
+            Self::Holds => Outcome::Holds,
+            Self::Not | Self::Bang => Outcome::Fails,
+        }
+    }
+}
+
+/// The outcome of its condition a conditional statement acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    /// When the condition holds: `if`, `while`, `do ... while`.
+    Holds,
+    /// When it fails: `if not`, `if !`, `until`, `do ... until`.
+    Fails,
+}
+
 /// Which way a postfix operator steps its operand (FTE-5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     /// `e++`.
     Increment,
@@ -117,7 +156,7 @@ pub enum Step {
 }
 
 /// An expression of a body, by its kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A literal.
     Literal,
@@ -147,10 +186,18 @@ pub enum Expr {
     Sizeof,
     /// The intrinsic `_length(e)` (FTEF-30.11).
     Length,
+    /// The intrinsic `autocvar(NAME, default)`, whose value is the `autocvar_NAME` global its
+    /// node's definition is (FTEF-32.12).
+    Autocvar,
+    /// `spawn(Class)` (FTEF-9.23): its definition `spawnfunc_Class`, called with the new entity
+    /// as its helper, `self`; its callee the name `spawn`.
+    Spawn,
     /// `e[i]` (FTE-13).
     Index,
     /// `f(args)`.
     Call,
+    /// An argument left empty, `f(a, , b)`, which takes its parameter's default (FTE-18.7).
+    Empty,
 }
 
 impl Expr {
@@ -185,6 +232,8 @@ impl Expr {
             ast::Expr::Vector(_) => Self::Vector,
             ast::Expr::Sizeof(_) => Self::Sizeof,
             ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
+            ast::Expr::Call(_) if length == Intrinsic::Autocvar => Self::Autocvar,
+            ast::Expr::Call(_) if length == Intrinsic::Spawn => Self::Spawn,
             ast::Expr::Index(_) => Self::Index,
             ast::Expr::Call(_) => Self::Call,
         }
@@ -200,27 +249,56 @@ pub enum Assignment {
     Not,
 }
 
-/// Whether a call is the intrinsic `_length` (FTEF-30.11).
+/// Whether a call is the intrinsic `_length` (FTEF-30.11), `autocvar` (FTEF-32.12) or
+/// `spawn(Class)` (FTEF-9.23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
     /// `_length(e)`, its callee the name `_length` with no definition.
     Length,
+    /// `autocvar(NAME, default)`, whose value is a global.
+    Autocvar,
+    /// `spawn(Class)` in a function, which calls `spawnfunc_Class` with the new entity as
+    /// `self`.
+    Spawn,
     /// Any other call.
     Not,
 }
 
-/// The opcode the check chose for `expr` among `opcodes`: a binary operator's by its token's
-/// span, as both checkers record it, any other's by the expression's.
-pub(crate) fn opcode_of(expr: &ast::Expr, opcodes: &HashMap<(usize, usize), Op>) -> Option<Op> {
+/// What the check recorded of `expr` in `records`, its opcode or its helper: a binary
+/// operator's by its token's span, as both checkers record it, any other's by the
+/// expression's.
+pub(crate) fn recorded_at<T: Copy>(
+    expr: &ast::Expr,
+    records: &HashMap<(usize, usize), T>,
+) -> Option<T> {
     let span = expr.syntax().span();
     let token = match expr {
         ast::Expr::Binary(binary) => binary.op_token().map(|token| token.span()),
         _ => None,
     };
     token
-        .and_then(|at| opcodes.get(&(at.start, at.end)))
-        .or_else(|| opcodes.get(&(span.start, span.end)))
+        .and_then(|at| records.get(&(at.start, at.end)))
+        .or_else(|| records.get(&(span.start, span.end)))
         .copied()
+}
+
+/// How a local's declarator is initialised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Init {
+    /// `local float x;`.
+    Absent,
+    /// `local float x = 1;`: a value the code generator writes as the local's initial words.
+    Value,
+    /// `local float x = y;` under FTEQCC: a value stored to the local as the function runs, of
+    /// the local's own type, which is no array.
+    Stored,
+    /// A nested function's body, `void() f = { ... };` (FTEF-18.2).
+    Body,
+    /// A `static` local's nested function body, `static void() f = { ... };` (FTEF-18.2).
+    StaticBody,
+    /// Any other initialiser: an aggregate's braces, a builtin's number, or a value the check
+    /// does not follow.
+    Other,
 }
 
 /// What a node is.
@@ -230,6 +308,45 @@ pub enum Kind {
     Stmt(Stmt),
     /// An expression.
     Expr(Expr),
+    /// A local a [`Stmt::Local`] declares, the definition its node's `def` is.
+    Local(Init),
+    /// A clause of a [`Stmt::For`], holding its expressions and locals in order; a `for`
+    /// has one of each, the body after them.
+    Clause(Clause),
+    /// A frame cycle, `[++ first .. last]`, in a [`Stmt::State`]: its frames, then the names
+    /// an emulated one reads (FTEF-18.43).
+    Cycle(Animated),
+}
+
+/// The opcode a state sets its frame with: `OP_STATE` of `frame`, or `OP_WSTATE` of
+/// `weaponframe`, which no engine has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Animated {
+    /// `frame`, by `OP_STATE`.
+    Frame,
+    /// `weaponframe`, by `OP_WSTATE`.
+    WeaponFrame,
+}
+
+impl Animated {
+    /// The field the cycle reads and the state sets.
+    pub(crate) const fn field(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::WeaponFrame => "weaponframe",
+        }
+    }
+}
+
+/// Which clause of `for (init; condition; step)` a [`Kind::Clause`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clause {
+    /// What runs once before the loop.
+    Init,
+    /// What is tested before each pass; the last expression is the test.
+    Condition,
+    /// What runs after each pass.
+    Step,
 }
 
 /// What the checker decided of an expression.
@@ -239,10 +356,21 @@ pub struct Typed {
     pub ty: Option<Type>,
     /// The constant it is, when the model knows its value.
     pub constant: Option<Constant>,
-    /// The definition a name resolves to.
+    /// The definition a name resolves to, and a member's the name selecting it does.
     pub def: Option<DefId>,
     /// The opcode `QCC_PR_ChooseOpcode` picked for it.
     pub opcode: Option<Op>,
+    /// A string literal's bytes, as the lexer reads them.
+    pub string: Option<Vec<u8>>,
+    /// The name a `.` selects a member by: a struct's or union's member, or an entity's
+    /// field, which [`Typed::def`] then also is.
+    pub member: Option<String>,
+    /// The basic type of its value as the checker reads it (FTEF-23.3).
+    pub etype: Option<crate::Etype>,
+    /// The helper function called for an operator or a conversion the target lacks, here or
+    /// on a value stored here (FTE-19.11); of a method a call reads, `self`, which the call
+    /// sets to the method's object (FTEF-9.26).
+    pub helper: Option<DefId>,
 }
 
 /// A statement or an expression of a body.
@@ -266,9 +394,72 @@ pub struct Tree {
     /// The expression with a type at each span, the last closed there: the outer one where a
     /// parenthesis or a cast shares its operand's span.
     typed_at: HashMap<(usize, usize), NodeId>,
+    /// What the source sets in force where the body is.
+    context: Context,
+}
+
+/// What the source sets in force at each offset of a body, which its code depends on: the
+/// compiler flags (FTEF-21.1), the output target and its opcodes (FTEF-25) and the frame rate
+/// of a state header (FTEF-14.88). Offsets are the spans' own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    flags: Vec<(usize, CompilerFlags)>,
+    targets: Vec<(usize, OpcodeTarget)>,
+    frame_rates: Vec<(usize, FrameRate)>,
+}
+
+impl Context {
+    /// The context of marks, each the offset it holds from and what it sets, in order.
+    pub(crate) const fn new(
+        flags: Vec<(usize, CompilerFlags)>,
+        targets: Vec<(usize, OpcodeTarget)>,
+        frame_rates: Vec<(usize, FrameRate)>,
+    ) -> Self {
+        Self {
+            flags,
+            targets,
+            frame_rates,
+        }
+    }
+
+    /// The compiler flags in force at offset `at`: the last mark at or before it, else the
+    /// defaults.
+    #[must_use]
+    pub fn flags_at(&self, at: usize) -> CompilerFlags {
+        CompilerFlags::at(&self.flags, at)
+    }
+
+    /// The output target at offset `at`.
+    #[must_use]
+    pub fn target_at(&self, at: usize) -> OpcodeTarget {
+        Self::mark_at(&self.targets, at)
+    }
+
+    /// `qcc_framerate` at offset `at`.
+    #[must_use]
+    pub fn frame_rate_at(&self, at: usize) -> FrameRate {
+        Self::mark_at(&self.frame_rates, at)
+    }
+
+    /// What the last of `marks` at or before offset `at` sets, else the first, the command
+    /// line's; the default with none.
+    pub(crate) fn mark_at<T: Copy + Default>(marks: &[(usize, T)], at: usize) -> T {
+        let index = marks.partition_point(|&(from, _)| from <= at);
+        index
+            .checked_sub(1)
+            .and_then(|i| marks.get(i))
+            .or_else(|| marks.first())
+            .map_or_default(|&(_, value)| value)
+    }
 }
 
 impl Tree {
+    /// What the source sets in force where the body is.
+    #[must_use]
+    pub const fn context(&self) -> &Context {
+        &self.context
+    }
+
     /// The body's statements, in order.
     #[must_use]
     pub fn statements(&self) -> &[NodeId] {
@@ -303,6 +494,8 @@ pub(crate) struct Open {
 pub(crate) struct Builder {
     tree: Tree,
     open: Vec<Vec<NodeId>>,
+    /// The `case` last closed at each span, which [`Builder::set_opcode`] gives its jump.
+    cases: HashMap<(usize, usize), NodeId>,
 }
 
 impl Builder {
@@ -326,6 +519,9 @@ impl Builder {
         if matches!(kind, Kind::Expr(_)) && typed.ty.is_some() {
             self.tree.typed_at.insert((span.start, span.end), id);
         }
+        if kind == Kind::Stmt(Stmt::Case) {
+            self.cases.insert((span.start, span.end), id);
+        }
         self.tree.nodes.push(Node {
             kind,
             span,
@@ -338,14 +534,38 @@ impl Builder {
         }
     }
 
+    /// Gives the `case` last closed at `span` the opcode `op`, which the checker chose
+    /// after closing it: a `case`'s jump, made once the switch's body is read (FTEF-34.5).
+    pub(crate) fn set_case_opcode(&mut self, span: Span, op: Op) {
+        if let Some(&id) = self.cases.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+        {
+            node.typed.opcode = Some(op);
+        }
+    }
+
+    /// Gives the expression last closed at `span` the helper `def`, called for a conversion of
+    /// its value the checker made after closing it, an argument's (FTE-19.11), or `self` a
+    /// method's call swaps (FTEF-9.26).
+    pub(crate) fn set_helper(&mut self, span: Span, def: DefId) {
+        if let Some(&id) = self.tree.typed_at.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+        {
+            node.typed.helper = Some(def);
+        }
+    }
+
     /// A node with no children: one the checker reads as a token, not an expression.
     pub(crate) fn leaf(&mut self, kind: Kind, span: Span, typed: Typed) {
         let open = self.open();
         self.close(open, kind, span, typed);
     }
 
-    /// The tree built.
-    pub(crate) fn finish(self) -> Tree {
-        self.tree
+    /// The tree, read in `context`.
+    pub(crate) fn finish(self, context: Context) -> Tree {
+        Tree {
+            context,
+            ..self.tree
+        }
     }
 }

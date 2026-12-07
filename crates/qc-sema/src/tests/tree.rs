@@ -12,7 +12,8 @@ use qc_progs::Op;
 
 use super::{ModuleSpec, fte_index_of, index_of, resolve};
 use crate::tree::{
-    BinaryOp, Builder, ConstType, Constant, Expr, Kind, Node, NodeId, Step, Stmt, Tree, Typed,
+    BinaryOp, Builder, ConstType, Constant, Context, Expr, IfTest, Init, Kind, Node, NodeId,
+    Outcome, Step, Stmt, Tree, Typed,
 };
 use crate::{DefId, ModuleIndex, SimpleType, Type, TypedBody};
 
@@ -61,6 +62,32 @@ fn value(constant: Option<Constant>) -> Option<(ConstType, [u32; 3])> {
 
 const FLOAT: Type = Type::Simple(SimpleType::Float);
 
+// spec FTEF-34.2: `if`, `if not` and `if !` are told apart, the last two acting when the
+// condition fails.
+#[test]
+fn an_if_records_how_it_tests_its_condition() {
+    let index =
+        fte_index_of("float g;\nvoid() t = { if (g) g = 1; if not (g) g = 2; if !(g) g = 3; };\n");
+    let t = body(&index, "t");
+    let tree = t.tree();
+    let tests: Vec<(IfTest, Outcome)> = tree
+        .statements()
+        .iter()
+        .filter_map(|&id| match node(tree, id).kind {
+            Kind::Stmt(Stmt::If(test)) => Some((test, test.outcome())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            (IfTest::Holds, Outcome::Holds),
+            (IfTest::Not, Outcome::Fails),
+            (IfTest::Bang, Outcome::Fails),
+        ]
+    );
+}
+
 // spec FTEF-23.4: each operator is a node with the opcode `QCC_PR_ChooseOpcode` took.
 #[test]
 fn an_fteqcc_body_is_its_statements_and_their_expressions() {
@@ -77,8 +104,8 @@ fn an_fteqcc_body_is_its_statements_and_their_expressions() {
         [
             Kind::Stmt(Stmt::Local),
             Kind::Stmt(Stmt::Expr),
-            Kind::Stmt(Stmt::If),
-            Kind::Stmt(Stmt::While),
+            Kind::Stmt(Stmt::If(IfTest::Holds)),
+            Kind::Stmt(Stmt::While(Outcome::Holds)),
             Kind::Stmt(Stmt::Return),
         ]
     );
@@ -266,7 +293,7 @@ fn the_type_at_a_span_is_the_outer_expressions() {
     let outer = builder.open();
     builder.leaf(Kind::Expr(Expr::Name), untyped, typed(FLOAT));
     builder.close(outer, Kind::Expr(Expr::Cast), untyped, Typed::default());
-    let tree = builder.finish();
+    let tree = builder.finish(Context::default());
     assert_eq!(tree.type_at(span), Some(&Type::Simple(SimpleType::String)));
     assert_eq!(tree.type_at(untyped), Some(&FLOAT));
     assert_eq!(tree.type_at(qc_diag::Span::new(0, 1)), None);
@@ -284,8 +311,40 @@ fn a_node_left_open_gives_its_children_to_its_parent() {
     builder.close(statement, Kind::Stmt(Stmt::Expr), span, Typed::default());
     let next = builder.open();
     builder.close(next, Kind::Stmt(Stmt::Empty), span, Typed::default());
-    let tree = builder.finish();
+    let tree = builder.finish(Context::default());
     assert_eq!(tree.statements().len(), 2);
     let first = node(&tree, tree.statements()[0]);
     assert_eq!(kinds(&tree, first), [Kind::Expr(Expr::Name)]);
+}
+
+// spec QC-11.10: each local a statement declares is a node with its definition and how it is
+// initialised.
+#[test]
+fn a_vanilla_local_statement_is_its_declarators() {
+    let index = index_of("void() t = { local float a = 2, b; };\n");
+    let tree = body(&index, "t").tree();
+    let local = node(tree, tree.statements()[0]);
+    assert_eq!(local.kind, Kind::Stmt(Stmt::Local));
+    assert_eq!(
+        kinds(tree, local),
+        [Kind::Local(Init::Value), Kind::Local(Init::Absent)]
+    );
+    let declared: Vec<_> = local
+        .children
+        .iter()
+        .map(|&id| node(tree, id).typed.clone())
+        .map(|typed| (typed.def.is_some(), typed.ty))
+        .collect();
+    assert_eq!(declared, [(true, Some(FLOAT)), (true, Some(FLOAT))]);
+}
+
+// spec QC-6.2: a vanilla string literal's node holds the bytes the lexer reads, escapes read.
+#[test]
+fn a_vanilla_string_literal_is_its_bytes() {
+    let index = index_of("string s;\nvoid() t = { s = \"a\\nb\"; };\n");
+    let tree = body(&index, "t").tree();
+    let assign = node(tree, node(tree, tree.statements()[0]).children[0]);
+    let literal = node(tree, assign.children[1]);
+    assert_eq!(literal.typed.string.as_deref(), Some(&b"a\nb"[..]));
+    assert_eq!(literal.typed.constant, None);
 }

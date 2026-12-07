@@ -46,7 +46,7 @@ use crate::lower::{
     ArrayDim, BuiltinFunction, FileDecls, LiteralValue, RawBody, RawDecl, RawParam, RawParamInfo,
     RawUse, RawValue, StructMember, StructOrigin,
 };
-use crate::symbol::{DefId, Definition, FileId, Location, Reference};
+use crate::symbol::{DefId, DefKind, Definition, FileId, Location, Reference};
 use crate::ty::Type;
 
 use profile::Profile;
@@ -138,6 +138,9 @@ pub struct ModuleIndex {
     /// The type each named type a definition is written with stands for, when it is another:
     /// a typedef's, or an enum's base type (FTEF-7.2, FTEF-19.10).
     pub(crate) aliases: HashMap<Type, Type>,
+    /// The basic type of each named type a definition, a function's return or parameter, a
+    /// pointer's target or a struct's member is written with (FTEF-23.3).
+    pub(crate) etypes: HashMap<Type, crate::Etype>,
     /// The definitions FTEQCC holds constant, `def->constant` (FTEF-19.3): an initialised
     /// global that is no `var`, an enum's item, a function.
     pub(crate) constants: HashSet<DefId>,
@@ -219,6 +222,9 @@ pub struct RecordShape {
 pub struct StructShape {
     /// The words a value takes, `type->size`.
     pub words: u32,
+    /// Its bits, `type->bits`, when it is narrower than its words or not word-aligned, as a
+    /// struct of 8- and 16-bit integers is (FTEF-6.53); 0 for one of whole words.
+    pub bits: u32,
     /// What it is.
     pub kind: ShapeKind,
     /// The members that start at a word, in order; a bitfield or a narrow integer is left out.
@@ -517,6 +523,35 @@ impl ModuleIndex {
         self.arrays.get(&def).copied()
     }
 
+    /// FTEF-19.69: whether `def` is the `variant` FTEQCC defines for an unknown name, after the
+    /// error "Unknown value", so that it reads on; no program it is in is written.
+    #[must_use]
+    pub fn stands_in_for_unknown(&self, def: DefId) -> bool {
+        self.def(def).is_some_and(|def| {
+            def.generated && matches!(&def.ty, Type::Named(name) if &**name == "__variant")
+        })
+    }
+
+    /// QC-11.7, FTEF-9.29: the component `word` of the vector or vector field `def`, the first
+    /// definition named `name_x`, `name_y` or `name_z` in `def`'s class, or at file level for
+    /// one in none, as the check reads it.
+    #[must_use]
+    pub fn component(&self, def: DefId, word: u32) -> Option<DefId> {
+        let suffix = COMPONENTS.get(usize::try_from(word).ok()?)?;
+        let vector = self.def(def)?;
+        let name = format!("{}{suffix}", vector.name);
+        self.definitions()
+            .find(|(_, other)| {
+                other.name == name
+                    && other.member_of == vector.member_of
+                    && matches!(
+                        other.kind,
+                        DefKind::Global | DefKind::Field | DefKind::Function
+                    )
+            })
+            .map(|(id, _)| id)
+    }
+
     /// Whether `def` is an array whose size the model does not know, which a compiler cannot
     /// lay out.
     #[must_use]
@@ -536,6 +571,26 @@ impl ModuleIndex {
     #[must_use]
     pub fn alias(&self, ty: &Type) -> Option<&Type> {
         self.aliases.get(ty)
+    }
+
+    /// The basic type of `ty` as the checker reads it (FTEF-23.3): a named one's when a
+    /// definition, a function's return or parameter, a pointer's target or a struct's member
+    /// is written with it.
+    #[must_use]
+    pub fn etype(&self, ty: &Type) -> Option<crate::Etype> {
+        use crate::{Etype, SimpleType};
+        Some(match ty {
+            Type::Simple(SimpleType::Void) => Etype::Void,
+            Type::Simple(SimpleType::Float) => Etype::Float,
+            Type::Simple(SimpleType::Vector) => Etype::Vector,
+            Type::Simple(SimpleType::String) => Etype::String,
+            Type::Simple(SimpleType::Entity) => Etype::Entity,
+            Type::Function(_) => Etype::Function,
+            Type::Field(_) => Etype::Field,
+            Type::Pointer(_) => Etype::Pointer,
+            Type::Named(_) => return self.etypes.get(ty).copied(),
+            Type::Unknown => return None,
+        })
     }
 
     /// What a definition of the C scalar type `ty` is in a progs, through a typedef and an

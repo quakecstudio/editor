@@ -2,10 +2,14 @@
 
 //! The basic type of a value as FTEQCC's checker reads it, its `etype_t` (FTEF-23.3).
 
+use qc_progs::{Op, OpcodeTarget};
+
+use super::constant::Constant;
+
 /// FTEQCC's `etype_t`: what a type is at bottom, the operand types of its opcodes are written
 /// in (`progslib.h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Etype {
+pub enum Etype {
     /// `ev_void`.
     Void,
     /// `ev_string`.
@@ -154,6 +158,84 @@ impl Etype {
             | Self::Union
             | Self::Enum
             | Self::Boolean => None,
+        }
+    }
+
+    /// `QCC_PR_GenerateLogicalTruth`: the `!=` a value of this basic type is compared with
+    /// zero by, and the zero; `None` for a type with no truth.
+    #[must_use]
+    pub fn truth(self) -> Option<(Op, Option<Constant>)> {
+        let int0 = Some(Constant::int(0));
+        Some(match self {
+            Self::Float => (Op::NeF, Some(Constant::float(0.0))),
+            Self::String => (Op::NeS, int0),
+            Self::Entity => (Op::NeE, int0),
+            Self::Vector => (Op::NeV, Some(Constant::vector([0.0, 0.0, 0.0]))),
+            Self::Function => (Op::NeFnc, int0),
+            Self::Integer | Self::Uint | Self::Pointer => (Op::NeI, int0),
+            Self::Double => (Op::NeD, Some(Constant::double(0.0))),
+            Self::Int64 => (Op::NeI64, Some(Constant::int64(0))),
+            Self::Uint64 => (Op::NeU64, Some(Constant::uint64(0))),
+            Self::Void
+            | Self::Field
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => return None,
+        })
+    }
+
+    /// FTEF-29.5: the `+` a postfix `++` or `--` of this basic type steps by `step` with, and
+    /// the constant of this type it adds; `None` for a type no postfix steps, a pointer's
+    /// included, which steps by its target's size.
+    #[must_use]
+    pub fn step(self, step: i8) -> Option<(Op, Constant)> {
+        Some(match self {
+            Self::Float => (Op::AddF, Constant::float(step.into())),
+            Self::Double => (Op::AddD, Constant::double(step.into())),
+            Self::String | Self::Integer => (Op::AddI, Constant::int(step.into())),
+            Self::Uint => (Op::AddU, Constant::int(step.into())),
+            Self::Int64 => (Op::AddI64, Constant::int64(step.into())),
+            Self::Uint64 => (Op::AddU64, Constant::int64(step.into())),
+            Self::Void
+            | Self::Vector
+            | Self::Entity
+            | Self::Field
+            | Self::Function
+            | Self::Pointer
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => return None,
+        })
+    }
+
+    /// FTEF-6.18: `QCC_StoreToPointer`'s opcode for a value of this basic type on `target`: an
+    /// integer by `OP_STOREP_I` and a pointer by `OP_STOREP_P` or `OP_STOREP_I`, or else
+    /// `OP_STOREP_FLD`; any other by its basic type's, `OP_STOREP_F` for one with none.
+    #[must_use]
+    pub fn storep(self, target: &OpcodeTarget) -> Op {
+        match self {
+            Self::Integer | Self::Uint if target.valid(Op::StorepI) => Op::StorepI,
+            Self::Pointer if target.valid(Op::StorepP) => Op::StorepP,
+            Self::Pointer if target.valid(Op::StorepI) => Op::StorepI,
+            Self::Integer | Self::Uint | Self::Pointer | Self::Field => Op::StorepFld,
+            Self::Vector => Op::StorepV,
+            Self::String => Op::StorepS,
+            Self::Entity => Op::StorepEnt,
+            Self::Function => Op::StorepFnc,
+            Self::Void
+            | Self::Float
+            | Self::Int64
+            | Self::Uint64
+            | Self::Double
+            | Self::Variant
+            | Self::Struct
+            | Self::Union
+            | Self::Enum
+            | Self::Boolean => Op::StorepF,
         }
     }
 }

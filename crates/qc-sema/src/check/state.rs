@@ -20,8 +20,9 @@ use super::expr::{Checked, Checker, Fatal};
 use super::flow::Step;
 use super::truth::Jump;
 use super::{Value, ir};
+use crate::DefId;
+use crate::tree::{self, Animated};
 use crate::ty::{SimpleType, Type};
-use crate::{DefId, tree};
 
 /// Which way a cycle's two constant frames run: `dir`, 1 when the last is at least the first,
 /// else -1; 0, both ways checked, when either frame is no constant.
@@ -44,26 +45,6 @@ impl Direction {
     /// `dir <= 0`.
     const fn backwards(self) -> bool {
         matches!(self, Self::Backwards | Self::Either)
-    }
-}
-
-/// The opcode a state sets its frame with: `OP_STATE` of `frame`, or `OP_WSTATE` of
-/// `weaponframe`, which no engine has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Animated {
-    /// `frame`, by `OP_STATE`.
-    Frame,
-    /// `weaponframe`, by `OP_WSTATE`.
-    WeaponFrame,
-}
-
-impl Animated {
-    /// The field the cycle reads and the state sets.
-    const fn field(self) -> &'static str {
-        match self {
-            Self::Frame => "frame",
-            Self::WeaponFrame => "weaponframe",
-        }
     }
 }
 
@@ -106,6 +87,10 @@ impl Checker<'_> {
                     constant: think.known(),
                     def,
                     opcode: None,
+                    string: None,
+                    member: None,
+                    etype: self.etype_of(&think.ty),
+                    helper: None,
                 };
                 let kind = tree::Kind::Expr(tree::Expr::Name);
                 self.tree.leaf(kind, token.span(), typed);
@@ -136,7 +121,11 @@ impl Checker<'_> {
             self.env.report(Code::E0309, at, message);
             return Err(Fatal);
         }
-        self.state_statement(Animated::Frame, &frame, &think, span)
+        // The opcode chosen, which the state header's node records.
+        if let Some(op) = self.state_statement(Animated::Frame, &frame, &think, span)? {
+            self.opcodes.insert((span.start, span.end), op);
+        }
+        Ok(())
     }
 
     /// A frame, `QCC_SupplyConversion(s1, ev_float, true)`: resolution reports a literal's
@@ -158,6 +147,9 @@ impl Checker<'_> {
     /// FTEF-18.43: `[++ first .. last]` or `[-- first .. last]`, `(W)` cycling `weaponframe`:
     /// `OP_CSTATE` or `OP_CWSTATE` where the target has it, else the frame read, moved on by
     /// one within the range or set to its start, and given to `OP_STATE` or `OP_WSTATE`.
+    ///
+    /// Its node holds the two frames, then, where it is emulated, the names it reads: `self`,
+    /// the field, and `cycle_wrapped` when it is defined; its opcode is the target's own.
     fn frame_cycle(&mut self, state: &ast::State, span: Span) -> Result<(), Fatal> {
         let node = state.syntax();
         let animated = if node.token_of(SyntaxKind::LParen).is_some() {
@@ -165,6 +157,20 @@ impl Checker<'_> {
         } else {
             Animated::Frame
         };
+        let open = self.tree.open();
+        let cycled = self.cycle(state, animated, span);
+        let typed = tree::Typed {
+            opcode: self.opcodes.get(&(span.start, span.end)).copied(),
+            ..tree::Typed::default()
+        };
+        self.tree
+            .close(open, tree::Kind::Cycle(animated), span, typed);
+        cycled
+    }
+
+    /// The statements of the frame cycle `state` of `animated`.
+    fn cycle(&mut self, state: &ast::State, animated: Animated, span: Span) -> Result<(), Fatal> {
+        let node = state.syntax();
         let mut exprs = state.exprs();
         let (first_expr, last_expr) = (exprs.next(), exprs.next());
         let literals = [&first_expr, &last_expr].map(|e| matches!(e, Some(ast::Expr::Literal(_))));
@@ -216,6 +222,7 @@ impl Checker<'_> {
         };
         if self.env.target_at(span.start).valid(op) {
             self.emit(op, &first, &last, span)?;
+            self.opcodes.insert((span.start, span.end), op);
             return Ok(());
         }
         self.cycled(animated, direction, [&first, &last], span)
@@ -243,6 +250,14 @@ impl Checker<'_> {
             return Ok(());
         };
         let wrapped = self.env.helper("cycle_wrapped");
+        for def in [Some(entity), Some(field), wrapped].into_iter().flatten() {
+            let typed = tree::Typed {
+                def: Some(def),
+                ..tree::Typed::default()
+            };
+            self.tree
+                .leaf(tree::Kind::Expr(tree::Expr::Name), span, typed);
+        }
         let entity = self.global(entity);
         let field = self.global(field);
         let frame = self.emit(Op::LoadF, &entity, &field, span)?;
@@ -321,7 +336,7 @@ impl Checker<'_> {
             self.layout.patch(jump, end);
         }
         let own = self.global(own);
-        self.state_statement(animated, &held, &own, span)
+        self.state_statement(animated, &held, &own, span).map(drop)
     }
 
     /// `OP_STORE_F` of `from` to `to`, which makes no value.
@@ -356,14 +371,14 @@ impl Checker<'_> {
     /// FTEF-14.88: `OP_STATE` of `frame` and `think`, or `OP_WSTATE`, as
     /// `QCC_PR_StatementFlags` writes them: `OP_STATE` itself at the engine's rate, else, and
     /// always for `OP_WSTATE`, `self.frame = frame; self.think = think; self.nextthink = time +
-    /// 1/rate;` through the fields' addresses.
+    /// 1/rate;` through the fields' addresses. The opcode, when the state is that one statement.
     fn state_statement(
         &mut self,
         animated: Animated,
         frame: &Value,
         think: &Value,
         span: Span,
-    ) -> Result<(), Fatal> {
+    ) -> Result<Option<Op>, Fatal> {
         let format = self.env.target_at(span.start).format();
         let rate = self.env.frame_rate_at(span.start);
         let interval = match animated {
@@ -372,7 +387,7 @@ impl Checker<'_> {
                 Some(interval) => interval,
                 None => {
                     self.emit(Op::State, frame, think, span)?;
-                    return Ok(());
+                    return Ok(Some(Op::State));
                 }
             },
         };
@@ -381,7 +396,7 @@ impl Checker<'_> {
         // follow.
         let Some(defs) = self.state_defs(animated) else {
             self.followed = false;
-            return Ok(());
+            return Ok(None);
         };
         let entity = self.global(defs.entity);
         let float = Type::Simple(SimpleType::Float);
@@ -406,7 +421,7 @@ impl Checker<'_> {
             &float,
             span,
         );
-        Ok(())
+        Ok(None)
     }
 
     /// The definitions a state the opcode cannot set names, each of the type FTEQCC asks for:

@@ -62,17 +62,10 @@ impl Test {
         use Etype::{
             Double, Entity, Float, Function, Int64, Integer, Pointer, String, Uint, Uint64, Vector,
         };
-        let int0 = Some(Constant::int(0));
+        if self == Self::Truth {
+            return etype.truth();
+        }
         Some(match (self, etype) {
-            (Self::Truth, Float) => (Op::NeF, Some(Constant::float(0.0))),
-            (Self::Truth, String) => (Op::NeS, int0),
-            (Self::Truth, Entity) => (Op::NeE, int0),
-            (Self::Truth, Vector) => (Op::NeV, Some(Constant::vector([0.0; 3]))),
-            (Self::Truth, Function) => (Op::NeFnc, int0),
-            (Self::Truth, Integer | Uint | Pointer) => (Op::NeI, int0),
-            (Self::Truth, Double) => (Op::NeD, Some(Constant::double(0.0))),
-            (Self::Truth, Int64) => (Op::NeI64, Some(Constant::int64(0))),
-            (Self::Truth, Uint64) => (Op::NeU64, Some(Constant::uint64(0))),
             (Self::Not, Float) => (Op::NotF, None),
             (Self::Not | Self::BitNot, String) => (Op::NotS, None),
             (Self::Not, Entity) => (Op::NotEnt, None),
@@ -137,6 +130,10 @@ impl Checker<'_> {
             return Ok(Value::unknown());
         };
         if let Some((op, zero)) = test.opcode(etype) {
+            if test == Test::BitNot {
+                // The opcode `~` chose, which its node records for the lowering.
+                self.opcodes.insert((span.start, span.end), op);
+            }
             let rhs = zero.map_or_else(Value::unknown, Value::constant);
             return self.emit(op, value, &rhs, span);
         }
@@ -423,6 +420,8 @@ impl Checker<'_> {
         // The jump `branch` chose: `OP_IF_I` of a vector's `!v` under `ifvector`, or of a `NOT`
         // the short `IFNOT` dropped (FTEF-34.16).
         let op = self.branch_op.take().unwrap_or(Op::IfnotI);
+        // The jump chosen, which the ternary's node records.
+        self.opcodes.insert((span.start, span.end), op);
         self.generate(op, span);
         let jump = self.last_made();
         let tested = self.branch_condition.take();

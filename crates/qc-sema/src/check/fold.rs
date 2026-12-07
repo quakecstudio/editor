@@ -18,12 +18,12 @@ use crate::check::constant::Constant;
 
 /// What folding made of an opcode.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Folded {
+pub enum Folded {
     /// A constant.
     Constant(Constant),
-    /// The left operand, unchanged: `0 + b` is `b`.
+    /// The left operand, unchanged: `a + 0` is `a`.
     Left,
-    /// The right operand, unchanged: `a + 0` is `a`.
+    /// The right operand, unchanged: `0 + b` is `b`.
     Right,
 }
 
@@ -44,17 +44,18 @@ impl Folded {
 
 /// A warning folding gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Notice {
+pub struct Notice {
     /// `W0233` for a division by 0 (`WARN_DIVISIONBY0`), `W0234` for an overflow
     /// (`WARN_OVERFLOW`).
-    pub(crate) code: Code,
+    pub code: Code,
     /// FTEQCC's text.
-    pub(crate) message: String,
+    pub message: String,
 }
 
 /// The folding of `op` with the operands `a` and `b`, each its constant value if it has
 /// one (FTEF-26.2 to FTEF-26.4); `None` when nothing is folded and the opcode is emitted.
-pub(crate) fn fold(
+#[must_use]
+pub fn fold(
     op: Op,
     a: Option<Constant>,
     b: Option<Constant>,

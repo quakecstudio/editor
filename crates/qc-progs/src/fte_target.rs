@@ -146,6 +146,44 @@ impl OpcodeTarget {
         }
     }
 
+    /// Whether the target reads and stores an array's words at an index: by `OP_LOADA_*` and
+    /// through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20), or by DarkPlaces' `OP_GLOAD_*` and
+    /// `OP_GSTOREP_*` of the global's number (FTEF-31.45, FTEF-31.46). Any other reads and
+    /// stores whole elements by the array's functions, which a component's index is not for.
+    #[must_use]
+    pub fn indexes_words(&self) -> bool {
+        let addressed =
+            self.valid(Op::LoadaF) && self.valid(Op::Globaladdress) && self.stores_at_offset();
+        let numbered = !self.valid(Op::LoadaF)
+            && !self.valid(Op::Globaladdress)
+            && self.valid(Op::GloadF)
+            && self.valid(Op::GstorepF);
+        addressed || numbered
+    }
+
+    /// FTEF-32.25, FTEF-2.13: the stores a value of `words` words is copied by, each with the
+    /// word it starts at: a vector's `OP_STORE_V` for each whole slot of three, two words by
+    /// `OP_STORE_I64` where the target has it, and `OP_STORE_F` for any other word.
+    #[must_use]
+    pub fn store_pieces(&self, words: u32) -> Vec<(Op, u32)> {
+        const SLOT_WORDS: u32 = 3;
+        const PAIR_WORDS: u32 = 2;
+        let wide = self.valid(Op::StoreI64);
+        let mut pieces = Vec::new();
+        let mut at = 0;
+        while at < words {
+            let in_slot = SLOT_WORDS.saturating_sub(at.checked_rem(SLOT_WORDS).unwrap_or(0));
+            let (op, size) = match in_slot.min(words.saturating_sub(at)) {
+                SLOT_WORDS => (Op::StoreV, SLOT_WORDS),
+                PAIR_WORDS if wide => (Op::StoreI64, PAIR_WORDS),
+                _ => (Op::StoreF, 1),
+            };
+            pieces.push((op, at));
+            at = at.saturating_add(size);
+        }
+        pieces
+    }
+
     /// Marks `op` valid, as `#pragma opcode enable` does (FTEF-25.3).
     pub fn enable(&mut self, op: Op) {
         let (word, mask) = Self::bit(op);

@@ -21,6 +21,7 @@ mod dumps;
 mod expressions;
 mod flags;
 mod fteqcc;
+mod lowering;
 mod merge;
 mod multi_arrays;
 mod output;

@@ -159,7 +159,7 @@ impl Flags {
 
 /// One row of `pr_opcodes[]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Opcode {
+pub struct Opcode {
     /// The opcode the row is, its `OP_*` constant.
     pub(crate) op: Op,
     /// `targetflags`: 6 for id's opcodes, 7 for the extensions.
@@ -691,14 +691,39 @@ impl OperandShape {
 }
 
 impl Opcode {
+    /// The row of `pr_opcodes[]` that is `op`.
+    #[must_use]
+    pub fn of(op: Op) -> Option<&'static Self> {
+        row(op)
+    }
+
+    /// The basic types of operands a and b, `void` where the opcode reads none.
+    #[must_use]
+    pub fn operand_etypes(&self) -> [Etype; 2] {
+        let [a, b, _] = self.types;
+        [a.etype(), b.etype()]
+    }
+
     /// The basic type of the value a statement of it makes, its row's `type_c`, except
     /// `OP_GLOAD_V`'s: the row says `float`, but the opcode writes a vector's three words, so
     /// its temporary is a vector's (FTEF-31.46).
-    pub(crate) fn result_etype(&self) -> Etype {
+    #[must_use]
+    pub fn result_etype(&self) -> Etype {
         if self.op == Op::GloadV {
             Etype::Vector
         } else {
             self.types[2].etype()
+        }
+    }
+
+    /// The basic type the checker reads the value a statement of it makes as: a truth value,
+    /// `__bfloat` or `__bint`, as its parent's, a float or an integer (FTEF-23.7).
+    #[must_use]
+    pub fn read_etype(&self) -> Etype {
+        match self.types[2] {
+            OpType::BoolFloat => Etype::Float,
+            OpType::BoolInt => Etype::Integer,
+            _ => self.result_etype(),
         }
     }
 
@@ -707,7 +732,8 @@ impl Opcode {
     /// nor DarkPlaces' `OP_GSTOREP_*`, whose row gives c a type but which store a, written
     /// `QCC_PR_SimpleStatement(&pr_opcodes[OP_GSTOREP_F], source, dest, nullsref, false)`
     /// (FTEF-31.45).
-    pub(crate) fn makes_value(&self) -> bool {
+    #[must_use]
+    pub fn makes_value(&self) -> bool {
         self.assoc != Assoc::Right
             && self.types[2].etype() != Etype::Void
             && !(Op::GstorepI..=Op::GstorepV).contains(&self.op)

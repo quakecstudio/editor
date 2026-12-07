@@ -10,7 +10,7 @@
 //! is; what is left over is the reader's caller's to read.
 
 use qc_diag::Code;
-use qc_preproc::FrameRate;
+use qc_preproc::{CompilerFlags, FrameRate};
 use qc_progs::{Op, OpcodeTarget};
 
 use crate::lower::{
@@ -18,6 +18,7 @@ use crate::lower::{
 };
 use crate::resolve::{Fatal, Holder, Resolver};
 use crate::symbol::FileId;
+use crate::tree::Context;
 use crate::ty::{SimpleType, Type};
 
 /// Where an aggregate stands, which decides what reads what it leaves over.
@@ -48,18 +49,24 @@ struct Part {
 }
 
 impl Resolver<'_> {
+    /// The unit's output targets and frame rates, each with the offset it holds from, in a
+    /// [`Context`] with the compiler flags `flags`.
+    pub(in crate::resolve) fn context(&self, flags: &[(usize, CompilerFlags)]) -> Context {
+        let source = self.source(self.unit);
+        Context::new(
+            flags.to_vec(),
+            source.map_or_else(Vec::new, |source| source.targets.to_vec()),
+            source.map_or_else(Vec::new, |source| source.frame_rates.to_vec()),
+        )
+    }
+
     /// The opcode target at offset `at` of the unit (FTEF-27.1): the last `#pragma target`
     /// at or before it, else the first.
     pub(in crate::resolve) fn target_at(&self, at: usize) -> OpcodeTarget {
         let marks = self
             .source(self.unit)
             .map_or(&[][..], |source| source.targets);
-        let index = marks.partition_point(|&(from, _)| from <= at);
-        index
-            .checked_sub(1)
-            .and_then(|i| marks.get(i))
-            .or_else(|| marks.first())
-            .map_or_default(|&(_, target)| target)
+        Context::mark_at(marks, at)
     }
 
     /// `qcc_framerate` at offset `at` of the unit (FTEF-14.88): the last `#pragma framerate`'s
@@ -68,12 +75,7 @@ impl Resolver<'_> {
         let marks = self
             .source(self.unit)
             .map_or(&[][..], |source| source.frame_rates);
-        let index = marks.partition_point(|&(from, _)| from <= at);
-        index
-            .checked_sub(1)
-            .and_then(|i| marks.get(i))
-            .or_else(|| marks.first())
-            .map_or_default(|&(_, rate)| rate)
+        Context::mark_at(marks, at)
     }
 
     /// FTEF-19.47: the aggregate `aggregate` initialising `def`, of type `ty`, at `site`.

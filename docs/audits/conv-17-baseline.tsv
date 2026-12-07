@@ -105,7 +105,6 @@ free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes_f
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	round
 free-fn-on-type	crates/qc-sema/src/check/mod.rs	converts
-free-fn-on-type	crates/qc-sema/src/check/reference.rs	eval_int
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	narrow_bits
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	word_type
 free-fn-on-type	crates/qc-sema/src/check/term.rs	signed_arithmetic
@@ -582,7 +581,6 @@ magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:3
 magic-number	crates/qc-sema/src/check/term.rs	Checker::size_of:31
 magic-number	crates/qc-sema/src/check/term.rs	Checker::vector_of:3
 magic-number	crates/qc-sema/src/check/truth.rs	Checker::condition_arm:3
-magic-number	crates/qc-sema/src/check/truth.rs	Test::opcode:3
 magic-number	crates/qc-sema/src/check/vanilla.rs	Vanilla::call:8
 magic-number	crates/qc-sema/src/lower/types.rs	IntConst::of:9.0e15
 magic-number	crates/qc-sema/src/resolve/aggregate.rs	Resolver::read_element:3

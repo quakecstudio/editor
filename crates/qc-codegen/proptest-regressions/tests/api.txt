@@ -8,3 +8,7 @@ cc 572bb185fa23b78daf71cf01ef58f5d6b5b1bb976dac7ab101da5e232b09c12b # shrinks to
 cc ebc46b12156a4e0f428586a2ae5d695064b23f14384000bc9fc40984e42610b2 # shrinks to body = "arr[i] = a;"
 cc 2f5b2478a9c11909444b0fbbedbd371366028956d3dd8294774029fa2d6e9981 # shrinks to body = "switch (a) { case 1: h(arr[arr[4]]); break; default:  }"
 cc 9098c81cde4018927fc3035a8a5ceab1f129f87efe86b98c84dcad33374867d8 # shrinks to body = "while (a) { switch (a) { case 1: arr[i] = --(a + a); break; default:  } if (a) break; }"
+cc e4c320698f883652a9cdef4d08f13a957fa78ea0cee2387e73674d4d50bc0c3a # shrinks to body = "for (i = 0; i < ~!K; i++) {  }"
+cc a5398b350ddec41e9c958d118011ca257e07b2ed987cc55b41792f8b07f8be97 # shrinks to body = "while (a) { arr[i] = ~(0 && 0); if (a) break; }"
+cc ecccf4e5850fc7255cac03b49d191b8f4f75e548494dd65dd8d5cb93debafa21 # shrinks to body = "if ((a + a)) { h((1 || h(a))); } else {  }"
+cc 49e4c94bc8a07c792d83d90f982e89b75cfece411d0633864b0090bdaa5bef03 # shrinks to body = "if (a) {  } else { do { --a; if (b) continue; } while ((a + a)); }"

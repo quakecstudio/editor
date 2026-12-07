@@ -11,7 +11,8 @@
 //! value in one place, [`Value::definition_place`], so that a read, a store, an address and an increment
 //! of a reference agree on where it is (FTEF-31.48, FTEF-31.32).
 
-use crate::check::reference::{eval_int, narrow_bits};
+use crate::check::constant::Constant;
+use crate::check::reference::narrow_bits;
 use crate::check::{MemberStart, Reference, Sym, Value};
 use crate::ir;
 use crate::symbol::DefId;
@@ -98,7 +99,8 @@ impl Value {
         };
         let (words, index) = match &self.reference {
             Reference::Global | Reference::ArrayHead(None) => (0, None),
-            Reference::Element(element) => match element.index.known().and_then(eval_int) {
+            Reference::Element(element) => match element.index.known().and_then(Constant::eval_int)
+            {
                 Some(words) => (u32::from_le_bytes(words.to_le_bytes()), None),
                 None => (0, Some(&element.index)),
             },

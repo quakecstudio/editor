@@ -26,7 +26,8 @@ use crate::check::{
 };
 use crate::file_lists::Naming;
 use crate::ir;
-use crate::ty::{FunctionType, Passing, SimpleType, Type, VarargFloats};
+use crate::tree;
+use crate::ty::{FunctionType, ParamLabels, Passing, SimpleType, Type, VarargFloats};
 use crate::{MAX_PARMS, VECTOR_WORDS, VECTOR_WORDS_FLOAT, VECTOR_WORDS_INT};
 use qc_syntax::c_scalar::CScalar;
 
@@ -123,6 +124,10 @@ impl Checker<'_> {
                 }),
             _ => None,
         };
+        // The callee's node names `self` as its helper when the call swaps it.
+        if let (Some(_), Some(this)) = (newself, self_def) {
+            self.tree.set_helper(callee_span, this);
+        }
         let nonvirtual = member
             .filter(|(_, d)| d.kind == DefKind::Function)
             .map(|_| ());
@@ -167,6 +172,7 @@ impl Checker<'_> {
             // FTEF-7.6: a value of a typedef'd function type is called as that type.
             Some(Etype::Function | Etype::Variant) => match self.env.unaliased(&func.ty) {
                 Type::Function(function) => Some(function.as_ref().clone()),
+                _ if !self.global => Some(FunctionType::variant_call()),
                 _ => None,
             },
             Some(_) => return self.fatal(Code::E0256, callee_span, "not a function".to_owned()),
@@ -203,7 +209,7 @@ impl Checker<'_> {
         if !method && function.params.is_empty() {
             if name == "spawn"
                 && let Some(list) = call.args()
-                && let Some(value) = self.spawn(&list, &args)?
+                && let Some(value) = self.spawn(&list, &args, span)?
             {
                 return Ok(value);
             }
@@ -224,6 +230,8 @@ impl Checker<'_> {
                     return self.fatal(Code::E0338, span, message);
                 }
                 let value = self.implicit_argument(&function, &params, at, &slots, span)?;
+                let empty = tree::Kind::Expr(tree::Expr::Empty);
+                self.tree.leaf(empty, span, tree::Typed::default());
                 passed.push(None);
                 values.push(value);
                 continue;
@@ -285,7 +293,7 @@ impl Checker<'_> {
             ) && !self.global
                 && self.generated.len() > mark
                 && let Some(load) = self.generated.last().copied()
-                && Loada::of(load.op).is_some()
+                && held_load(load.op)
                 && value.made.is_some()
                 && load.c == value.made.map(ir::Name::Made)
             {
@@ -670,11 +678,7 @@ impl Checker<'_> {
                 .map(|&s| ir::BodyStatement {
                     // A register's is the field's own load, `QCC_RefToDef` (FTEF-32.19); a
                     // slot's is by its size, on any target (FTE-18.11).
-                    op: match Loada::of(s.op) {
-                        _ if in_register || s.op == Op::LoadV => s.op,
-                        Some(loada) => loada.by_size(),
-                        None => Op::LoadF,
-                    },
+                    op: if in_register { s.op } else { slot_load(s.op) },
                     a: renamed(self.copied(s.a, field.entity_call)),
                     c: slot,
                     ..s
@@ -732,7 +736,11 @@ impl Checker<'_> {
                 };
                 continue;
             }
-            let store = if function.is_variant_parameter(at) {
+            let store = if function
+                .params
+                .get(at)
+                .is_some_and(Type::is_variant_parameter)
+            {
                 Op::StoreV
             } else {
                 self.argument_store(words, span)
@@ -774,6 +782,8 @@ impl Checker<'_> {
         // at most eight: the slots after them are `$parmN` globals (FTE-18.6).
         let count = slots.min(usize::from(MAX_PARMS));
         if let Some(&call) = call.get(count) {
+            // The opcode chosen, which the call's node records.
+            self.opcodes.insert((span.start, span.end), call);
             self.clobber_return();
             let [b, c] = operands;
             self.generated.push(ir::BodyStatement {
@@ -804,7 +814,11 @@ impl Checker<'_> {
                 .get(at)
                 .and_then(|param| self.env.layout(param))
                 .map_or(1, |l| l.words);
-            let vector = words == VECTOR_WORDS || function.is_variant_parameter(at);
+            let vector = words == VECTOR_WORDS
+                || function
+                    .params
+                    .get(at)
+                    .is_some_and(Type::is_variant_parameter);
             let default = params.get(at).and_then(|param| param.default_name(at));
             let register = registers
                 .as_mut()
@@ -1002,20 +1016,7 @@ impl Checker<'_> {
     /// two on a target with it, else a word at a time by `OP_STORE_F` (`asz = 3-(ofs%3)`,
     /// lowered while the target has no opcode of the size).
     pub(super) fn pieces(&self, words: u32, span: Span) -> Vec<(Op, u32)> {
-        let wide = self.env.target_at(span.start).valid(Op::StoreI64);
-        let mut pieces = Vec::new();
-        let mut at = 0;
-        while at < words {
-            let in_slot = VECTOR_WORDS.saturating_sub(at.checked_rem(VECTOR_WORDS).unwrap_or(0));
-            let (op, size) = match in_slot.min(words.saturating_sub(at)) {
-                VECTOR_WORDS => (Op::StoreV, VECTOR_WORDS),
-                2 if wide => (Op::StoreI64, 2),
-                _ => (Op::StoreF, 1),
-            };
-            pieces.push((op, at));
-            at = at.saturating_add(size);
-        }
-        pieces
+        self.env.target_at(span.start).store_pieces(words)
     }
 
     /// `random()`, `random(scale)` and `random(low, high)`: each argument made a float, of
@@ -1071,12 +1072,14 @@ impl Checker<'_> {
         // `if (QCC_OPCodeValid(&pr_opcodes[OP_RANDV0]))`: the target's own opcode, its value a
         // temporary taken before the arguments' are freed.
         let target = self.env.target_at(span.start);
+        let (op, a, b) = match values.as_slice() {
+            [] => (Op::Randv0, None, None),
+            [scale] => (Op::Randv1, scale.name(), None),
+            [low, high, ..] => (Op::Randv2, low.name(), high.name()),
+        };
+        // The opcode of its arguments, which the call's node records, the target's or not.
+        self.opcodes.insert((span.start, span.end), op);
         if target.valid(Op::Randv0) {
-            let (op, a, b) = match values.as_slice() {
-                [] => (Op::Randv0, None, None),
-                [scale] => (Op::Randv1, scale.name(), None),
-                [low, high, ..] => (Op::Randv2, low.name(), high.name()),
-            };
             if matches!(
                 target.format(),
                 qc_progs::TargetFormat::Hexen2 | qc_progs::TargetFormat::Uhexen2
@@ -1193,6 +1196,8 @@ impl Checker<'_> {
                 [scale] => (Op::Rand1, scale.name(), None),
                 [low, high, ..] => (Op::Rand2, low.name(), high.name()),
             };
+            // The target's opcode, which the call's node records.
+            self.opcodes.insert((span.start, span.end), op);
             // "hexen2 requires the output be def_ret": the opcode names no result, and the
             // value is the return global's, as a call's is.
             if matches!(
@@ -1218,6 +1223,8 @@ impl Checker<'_> {
                 ..float
             });
         }
+        // `random` is a call of the function, which the call's node records.
+        self.opcodes.insert((span.start, span.end), Op::Call0);
         self.clobber_return();
         self.generated.push(ir::BodyStatement {
             a: callee,
@@ -1586,7 +1593,12 @@ impl Checker<'_> {
     /// is no type ("Spawn operator with undefined class: NAME"). Each argument after the class is
     /// a field of it, its members first (`QCC_PR_ParseValue(rettype, ...)`), named before `:` or
     /// `=`. `None` for `spawn()`, which is a call as any other.
-    fn spawn(&mut self, list: &ast::ArgList, args: &[ast::Expr]) -> Result<Option<Value>, Fatal> {
+    fn spawn(
+        &mut self,
+        list: &ast::ArgList,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<Option<Value>, Fatal> {
         let named: Vec<ast::NamedArg> = list.named().collect();
         let Some(first) = args.first() else {
             return Ok(None);
@@ -1693,7 +1705,7 @@ impl Checker<'_> {
             self.followed = false;
             return Ok(Some(base));
         }
-        Ok(Some(self.spawn_statements(&class, base)))
+        Ok(Some(self.spawn_statements(&class, base, span)))
     }
 
     /// FTEF-9.23: the statements of `spawn(Class)` in a function, as FTEQCC's `spawn`
@@ -1701,8 +1713,9 @@ impl Checker<'_> {
     /// entity as `self` (`QCC_PR_GenerateFunctionCallRef(result, func, NULL, 0)`): `self` kept
     /// in a temporary, the entity stored to `self`, the entity copied out of the return global
     /// before the call (`QCC_ClobberDef`), the call, and `self` restored. Its value is the
-    /// entity, as the class.
-    fn spawn_statements(&mut self, class: &Type, base: Value) -> Value {
+    /// entity, as the class. The tree records the call at `span` as `spawnfunc_Class`'s, of
+    /// the helper `self`.
+    fn spawn_statements(&mut self, class: &Type, base: Value, span: Span) -> Value {
         if self.global {
             return base;
         }
@@ -1716,6 +1729,8 @@ impl Checker<'_> {
             self.followed = false;
             return base;
         };
+        self.spawns.insert((span.start, span.end), spawnfunc);
+        self.helpers.insert((span.start, span.end), this);
         let def = |def| Some(ir::Name::Def(def, 0));
         self.clobber_return();
         self.generated.push(ir::BodyStatement {
@@ -1862,6 +1877,19 @@ fn is_string_literal(expr: &ast::Expr) -> bool {
 }
 
 impl FunctionType {
+    /// The type a `__variant` is called as in a body: of any arguments, each passed as it is,
+    /// returning a variant (`t->aux_type = type_variant`, `extraparms = true; np = 0`).
+    #[must_use]
+    pub fn variant_call() -> Self {
+        Self {
+            ret: Type::Named("__variant".into()),
+            params: Vec::new(),
+            variadic: true,
+            labels: ParamLabels::default(),
+            varargs: VarargFloats::Floats,
+        }
+    }
+
     /// The parameters of the function type as a call reads them, from how each is
     /// written (`QCC_typeparam_s`, FTEF-6.25).
     fn call_params(&self) -> Vec<ParamFacts> {
@@ -1883,18 +1911,6 @@ impl FunctionType {
                     })
             })
             .collect()
-    }
-
-    /// FTE-18.9: whether the function type's parameter `slot` is a variant or a field of one,
-    /// which an argument is stored to by three words, its `size`.
-    fn is_variant_parameter(&self, slot: usize) -> bool {
-        self.params.get(slot).is_some_and(|param| {
-            let held = match param {
-                Type::Field(inner) => inner.as_ref(),
-                other => other,
-            };
-            matches!(held, Type::Named(name) if &**name == "__variant")
-        })
     }
 }
 
@@ -1965,6 +1981,26 @@ impl Loada {
             Self::Address => Op::Globaladdress,
             Self::Character => Op::LoadpC,
         }
+    }
+}
+
+/// FTEF-32.29: whether `op` is a load an argument's value is held back by until every argument
+/// is read: an array's element's, what a pointer points at, an array's address or a string's
+/// character.
+#[must_use]
+pub const fn held_load(op: Op) -> bool {
+    Loada::of(op).is_some()
+}
+
+/// FTE-18.11, FTEF-32.29: the load that reads a held argument into its parameter's slot, by its
+/// size whatever its type (`copyop[2] = OP_LOAD_V; copyop[0] = OP_LOAD_F;`, `OP_LOADA_*` and
+/// `OP_LOADP_*` alike), for `op`, the argument's own load.
+#[must_use]
+pub const fn slot_load(op: Op) -> Op {
+    match Loada::of(op) {
+        Some(loada) => loada.by_size(),
+        None if matches!(op, Op::LoadV) => Op::LoadV,
+        None => Op::LoadF,
     }
 }
 

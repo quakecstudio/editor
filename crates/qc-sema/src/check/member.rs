@@ -17,7 +17,7 @@ use crate::check::constant::Constant;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::pointer;
-use crate::check::reference::{eval_int, expected_after, narrow_bits};
+use crate::check::reference::{expected_after, narrow_bits};
 use crate::check::statement::Moved;
 use crate::check::{
     Bitfield, Constness, ElementRef, FieldRef, MemberArray, MemberStart, Reference, Sym, Value,
@@ -407,7 +407,7 @@ impl Checker<'_> {
                     }
                     let at = at?;
                     // GMQ-22.2: a constant index past the array's end.
-                    let constant = at.known().and_then(eval_int);
+                    let constant = at.known().and_then(Constant::eval_int);
                     let length = self.env.array_length(picked.def);
                     self.bounds(constant, length, picked.index.syntax().span());
                     self.followed = false;
@@ -680,7 +680,10 @@ impl Checker<'_> {
             (_, Some(word))
                 if !self.global
                     && bare
-                    && self.indexes_words(selector.syntax().span())
+                    && self
+                        .env
+                        .target_at(selector.syntax().span().start)
+                        .indexes_words()
                     && let Reference::Element(element) = &base.reference
                     && !element.vector
                     && element.index.known().is_none() =>
@@ -1065,7 +1068,7 @@ impl Checker<'_> {
         let start = before.saturating_add(word);
         let start = match &base.reference {
             Reference::Element(element) if !element.vector => {
-                match element.index.known().and_then(eval_int) {
+                match element.index.known().and_then(Constant::eval_int) {
                     Some(index) => MemberStart::Word(
                         start.saturating_add(u32::from_le_bytes(index.to_le_bytes())),
                     ),
@@ -1340,7 +1343,7 @@ impl Checker<'_> {
 }
 
 /// The name a member access selects, and its span.
-fn selector_name(selector: &ast::Expr) -> Option<(String, Span)> {
+pub(super) fn selector_name(selector: &ast::Expr) -> Option<(String, Span)> {
     let ast::Expr::Name(name) = selector else {
         return None;
     };

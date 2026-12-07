@@ -198,7 +198,7 @@ impl Checker<'_> {
                 .iter()
                 .position(|&(n, _)| n >= place)
                 .unwrap_or(self.effects.len());
-            let effects = Self::statement_effects(&removed, place);
+            let effects = removed.effects(ir::StatementIndex::new(place));
             self.effects.splice(
                 first..first,
                 effects.into_iter().map(|effect| (place, effect)),
@@ -213,25 +213,8 @@ impl Checker<'_> {
         let statements = self.generated.get(from..).unwrap_or_default();
         (u32::try_from(from).unwrap_or(u32::MAX)..)
             .zip(statements)
-            .flat_map(|(index, statement)| Self::statement_effects(statement, index))
+            .flat_map(|(index, statement)| statement.effects(ir::StatementIndex::new(index)))
             .collect()
-    }
-
-    /// What the generated `statement`, at `index`, makes: each of its operands' names made
-    /// once and the temporary it took, in order.
-    fn statement_effects(statement: &ir::BodyStatement, index: u32) -> Vec<ir::Effect> {
-        let make =
-            |name: Option<ir::Name>| name.filter(ir::Name::is_made_once).map(ir::Effect::Make);
-        let mut effects = Vec::new();
-        effects.extend(make(statement.a));
-        effects.extend(make(statement.b));
-        effects.extend(
-            statement
-                .temp_words(ir::StatementIndex::new(index))
-                .map(ir::Effect::Temp),
-        );
-        effects.extend(make(statement.c));
-        effects
     }
 
     /// `QCC_UngenerateStatements` back to `mark`: drops what the layout and the body generated
@@ -267,7 +250,7 @@ impl Checker<'_> {
             while let Some((_, effect)) = between.next_if(|&(at, _)| at <= index) {
                 dropped.push(effect.dropped());
             }
-            dropped.extend(Self::statement_effects(statement, index));
+            dropped.extend(statement.effects(ir::StatementIndex::new(index)));
         }
         dropped.extend(between.map(|(_, effect)| effect.dropped()));
         self.generated.truncate(from);
@@ -344,12 +327,14 @@ impl Checker<'_> {
         }
         let open = self.tree.open();
         let ended = self.statement_parts(stmt);
-        self.tree.close(
-            open,
-            tree::Kind::Stmt(tree::Stmt::of(stmt)),
-            stmt.syntax().span(),
-            tree::Typed::default(),
-        );
+        let span = stmt.syntax().span();
+        // The opcode the statement was emitted as, where its node records one.
+        let typed = tree::Typed {
+            opcode: self.opcodes.get(&(span.start, span.end)).copied(),
+            ..tree::Typed::default()
+        };
+        self.tree
+            .close(open, tree::Kind::Stmt(tree::Stmt::of(stmt)), span, typed);
         // So is a value the statement itself leaves, which a test after it does not copy.
         self.live_return = None;
         self.live_call = None;
@@ -585,6 +570,8 @@ impl Checker<'_> {
             })
         });
         let returned = self.returned_as(value, &ret, (void, &name, &ret_name), &expr)?;
+        // The statement's node records that it returns its value.
+        self.opcodes.insert((span.start, span.end), Op::Return);
         self.return_outs(span);
         self.jump(Step::Return, Op::Return, None, line);
         self.name_last(Op::Return, null.or_else(|| self.name_of(&returned)), None);
@@ -673,6 +660,44 @@ impl Checker<'_> {
         })
     }
 
+    /// Records on the statement at `span` the jump [`Checker::branch`] chose for `jump`, when it
+    /// reads `read`, the condition, whose statements end at `tested_at`, with no statement after
+    /// them but a call's value copied out of the return global (FTE-18.13); or, for an
+    /// `IFNOT`, the operand of the condition's own `NOT`, which it dropped (FTEF-34.16); or the
+    /// `NOT` of the condition the test made and kept, `if !(c)`'s of a float or a string or a
+    /// vector's under `ifvector` (FTEF-30.21).
+    fn record_jump(
+        &mut self,
+        span: Span,
+        jump: Jump,
+        (read, tested_at): (Option<ir::Name>, usize),
+    ) {
+        let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
+        let copied = self.generated.len().checked_sub(1) == Some(tested_at)
+            && self.generated.last().is_some_and(|last| {
+                matches!(last.op, Op::StoreF | Op::StoreV)
+                    && last.a == Some(ir::Name::Return)
+                    && last.b == copy
+            })
+            && self.branch_condition == copy;
+        let plain = (self.generated.len() == tested_at && self.branch_condition == read) || copied;
+        let dropped = jump == Jump::IfNot && self.generated.len().checked_add(1) == Some(tested_at);
+        // The condition's own `NOT`, `if !(c)`'s of a float or a string or `ifvector`'s of a
+        // vector, kept before the jump.
+        let not = self.generated.len().checked_sub(1) == Some(tested_at)
+            && self.generated.last().is_some_and(|last| {
+                matches!(last.op, Op::NotF | Op::NotS | Op::NotV)
+                    && last.a == read
+                    && last.c == copy
+            })
+            && self.branch_condition == copy;
+        if let Some(op) = self.branch_op
+            && (plain || dropped || not)
+        {
+            self.opcodes.insert((span.start, span.end), op);
+        }
+    }
+
     /// FTEF-34.2: `if (e)`, `if not (e)` and `if !(e)`, whose constant condition generates no
     /// test and drops the branch never taken.
     fn if_stmt(&mut self, s: &ast::IfStmt, line: u32) -> Result<(), Fatal> {
@@ -696,6 +721,8 @@ impl Checker<'_> {
         let mut negate = negation.is_some();
         let condition_span = s.condition().map_or(span, |c| c.syntax().span());
         let mut value = self.condition(s.condition().as_ref())?;
+        // What the condition is read as, and where its statements end.
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         if negation == Some(Negation::Bang)
             && matches!(self.etype_of(&value.ty), Some(Etype::String | Etype::Float))
         {
@@ -712,6 +739,7 @@ impl Checker<'_> {
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
+                self.record_jump(span, jump, (read, tested_at));
                 (Some(self.branch_jump(None, line)), false, false)
             }
         };
@@ -764,6 +792,7 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         let constant = match self.etype_of(&value.ty) {
             Some(Etype::Float) => self.constant_zero(&value),
             _ => None,
@@ -773,6 +802,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
+                self.record_jump(s.syntax().span(), jump, (read, tested_at));
                 Some(self.branch_jump(None, line))
             }
         };
@@ -799,6 +829,7 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
+        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         match value.known() {
             Some(constant) => {
                 if (constant.i() == 0) == until {
@@ -808,6 +839,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::IfNot } else { Jump::If };
                 self.branch(&value, jump, condition_span)?;
+                self.record_jump(s.syntax().span(), jump, (read, tested_at));
                 self.branch_jump(Some(top), line);
             }
         }
@@ -824,6 +856,8 @@ impl Checker<'_> {
         // FTEF-19.78: the local arrays' functions the loop makes are forgotten at its end.
         let begin = self.next_made();
         self.effects.push((begin, ir::Effect::ForBegin));
+        let span = s.syntax().span();
+        let clause = self.tree.open();
         if let Some(init) = s.init() {
             self.layout.push(Step::Other, None, line, None);
             // The clause's expressions and the locals it declares, in order.
@@ -835,7 +869,10 @@ impl Checker<'_> {
                 }
             }
         }
+        let init_span = s.init().map_or(span, |init| init.span());
+        self.close_clause(clause, tree::Clause::Init, init_span);
         let top = self.here();
+        let clause = self.tree.open();
         let patch1 = match s.condition() {
             Some(condition) => {
                 let mut last = None;
@@ -851,11 +888,15 @@ impl Checker<'_> {
                     None => (Op::IfnotI, None),
                 };
                 self.branch_condition = condition;
+                self.opcodes.insert((span.start, span.end), op);
                 Some(self.jump(Step::Branch, op, None, line))
             }
             None => None,
         };
+        let condition_span = s.condition().map_or(span, |c| c.span());
+        self.close_clause(clause, tree::Clause::Condition, condition_span);
         let step = s.step();
+        let clause = self.tree.open();
         // The step is read before the body and its statements emitted after it.
         let before_step = self.generated.len();
         if let Some(step) = &step {
@@ -863,6 +904,8 @@ impl Checker<'_> {
                 self.value(Some(expr))?;
             }
         }
+        let step_span = step.as_ref().map_or(span, |step| step.span());
+        self.close_clause(clause, tree::Clause::Step, step_span);
         let mut step_statements = self
             .generated
             .split_off(before_step.min(self.generated.len()));
@@ -901,6 +944,12 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// Closes the node `open` started as the `for` clause `clause` at `span`.
+    fn close_clause(&mut self, open: tree::Open, clause: tree::Clause, span: Span) {
+        let kind = tree::Kind::Clause(clause);
+        self.tree.close(open, kind, span, tree::Typed::default());
+    }
+
     /// FTEF-34.5: `switch (e)`: the opcode `OP_SWITCH_*` for its type when the target has it,
     /// else a comparison of each `case` with the value after the body; each case value is made
     /// the switch's type, and a type no comparison takes is "Bad switch type".
@@ -927,6 +976,10 @@ impl Checker<'_> {
         let hcstyle = op.is_some_and(|op| target.valid(op));
         let step = if hcstyle { Step::Branch } else { Step::Goto };
         let switch_op = op.filter(|_| hcstyle).unwrap_or(Op::Goto);
+        // The switch's node records its jump: `OP_SWITCH_*`, or the `GOTO` to the comparisons.
+        if etype.is_some() {
+            self.opcodes.insert((span.start, span.end), switch_op);
+        }
         // FTE-18.13: the jump copies a call's value the cases still read.
         self.clobber_return();
         let patch1 = self.jump(step, switch_op, None, line);
@@ -1111,7 +1164,9 @@ impl Checker<'_> {
     ) -> Result<(), Fatal> {
         let line = self.env.line(span);
         if case.known().is_some_and(|c| c.i() == 0) {
+            let before = self.generated.len();
             self.branch(value, Jump::IfNot, span)?;
+            self.record_case_jump(before, span);
             self.branch_jump(Some(at), line);
             return Ok(());
         }
@@ -1168,9 +1223,25 @@ impl Checker<'_> {
         let above = self.emit(ge, value, min, span)?;
         let below = self.emit(le, value, max, span)?;
         let within = self.emit(and, &above, &below, span)?;
+        let before = self.generated.len();
         self.branch(&within, Jump::If, span)?;
+        self.record_case_jump(before, span);
         self.branch_jump(Some(at), line);
         Ok(())
+    }
+
+    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it, when the
+    /// branch made no statement from `before` on but a vector's `NOT_V` under `ifvector`.
+    fn record_case_jump(&mut self, before: usize, span: Span) {
+        let plain = self.generated.len() == before
+            || (self.generated.len().checked_sub(1) == Some(before)
+                && self
+                    .generated
+                    .last()
+                    .is_some_and(|last| last.op == Op::NotV));
+        if plain && let Some(op) = self.branch_op {
+            self.tree.set_case_opcode(span, op);
+        }
     }
 
     /// FTEF-34.7: `thinktime e : t;`: the time made a float, then an entity and a float or the
@@ -1483,17 +1554,5 @@ fn generates(expr: &ast::Expr) -> bool {
         ast::Expr::Name(_) | ast::Expr::Literal(_) => false,
         ast::Expr::Paren(paren) => paren.expr().as_ref().is_some_and(generates),
         _ => true,
-    }
-}
-
-impl ir::Effect {
-    /// A dropped statement's effect as it is made before the statement after the drop: a block it
-    /// took is a temporary nothing reads, since the value it was is gone and the next statement's
-    /// value has that statement's index.
-    const fn dropped(self) -> ir::Effect {
-        match self {
-            ir::Effect::Block(words) => ir::Effect::Temp(words),
-            other => other,
-        }
     }
 }

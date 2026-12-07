@@ -211,6 +211,17 @@ impl std::hash::Hash for ParamLabels {
 }
 
 impl Type {
+    /// FTE-18.9: whether a parameter of the type is a variant or a field of one, which an
+    /// argument is stored to by three words, its `size`.
+    #[must_use]
+    pub fn is_variant_parameter(&self) -> bool {
+        let held = match self {
+            Type::Field(inner) => inner.as_ref(),
+            other => other,
+        };
+        matches!(held, Type::Named(name) if &**name == "__variant")
+    }
+
     /// The type of a function returning `ret` and taking `params`, not variadic, with no
     /// parameter labels.
     #[must_use]

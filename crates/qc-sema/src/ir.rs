@@ -208,7 +208,7 @@ impl Name {
     /// Whether it names something the compiler makes the first time it is named: a
     /// definition, an immediate, an array function, an extra parameter slot, the `ret*` local.
     #[must_use]
-    pub(crate) const fn is_made_once(&self) -> bool {
+    pub const fn is_made_once(&self) -> bool {
         match self {
             Self::Def(..)
             | Self::Immediate(_)
@@ -267,6 +267,19 @@ pub enum Effect {
     /// The `for` loop begun last ends: the getters and setters of local arrays made since it
     /// began are forgotten, and a later use makes new ones (FTEF-19.78).
     ForEnd,
+}
+
+impl Effect {
+    /// A dropped statement's effect as it is made before the statement after the drop: a block it
+    /// took is a temporary nothing reads, since the value it was is gone and the next statement's
+    /// value has that statement's index.
+    #[must_use]
+    pub const fn dropped(self) -> Self {
+        match self {
+            Self::Block(words) => Self::Temp(words),
+            other => other,
+        }
+    }
 }
 
 /// One statement of a whole body as the semantic model generated it: its opcode and what each
@@ -358,6 +371,19 @@ impl BodyStatement {
         }
     }
 
+    /// What this statement, at `at`, makes: each of its operands' names made once and the
+    /// temporary it took, in order; what a statement dropped once generated still makes.
+    #[must_use]
+    pub fn effects(&self, at: StatementIndex) -> Vec<Effect> {
+        let make = |name: Option<Name>| name.filter(Name::is_made_once).map(Effect::Make);
+        let mut effects = Vec::new();
+        effects.extend(make(self.a));
+        effects.extend(make(self.b));
+        effects.extend(self.temp_words(at).map(Effect::Temp));
+        effects.extend(make(self.c));
+        effects
+    }
+
     /// The words of the temporary this statement, at `at`, takes as it is generated, used or
     /// not (QC-21.5): its result's when its opcode makes a value, whatever a fold then makes `c`,
     /// and a copy's for a store into a value of its own, `b`.
@@ -419,7 +445,7 @@ impl BodyStatement {
 
     /// Moves each value this statement names that a statement from `from` on made `by`
     /// statements on, as when statements are moved after others.
-    pub(crate) fn shift_made(&mut self, from: u32, by: u32) {
+    pub fn shift_made(&mut self, from: u32, by: u32) {
         for name in [&mut self.a, &mut self.b, &mut self.c]
             .into_iter()
             .flatten()

@@ -15,6 +15,20 @@ use crate::cast::{ConstType, Literal};
 use crate::ir;
 
 impl Constant {
+    /// FTEF-31.8: `QCC_Eval_Int` of a constant: C's `(int)` of a float or double, an integer as it
+    /// is, a 64-bit one's low word; `None` for a vector or a string, "Unable to evaluate to numeric
+    /// constant".
+    #[must_use]
+    pub fn eval_int(self) -> Option<i32> {
+        match self.ty {
+            ConstType::Float => Some(super::reference::f32_index(self.f())),
+            ConstType::Double => Some(super::reference::f64_index(self.d())),
+            ConstType::Integer | ConstType::Uint => Some(self.i()),
+            ConstType::Int64 | ConstType::Uint64 => Some(c_int(self.i64())),
+            ConstType::Vector | ConstType::String => None,
+        }
+    }
+
     /// The words a global this constant initialises holds (FTEF-34.9): a float, an integer or
     /// an unsigned integer is one word and a vector three. `None` for a string, whose text the
     /// semantic model does not keep; a 64-bit integer or a double is two words, the low one
@@ -46,7 +60,8 @@ impl Constant {
     }
 
     /// `QCC_MakeFloatConst`.
-    pub(crate) const fn float(value: f32) -> Self {
+    #[must_use]
+    pub const fn float(value: f32) -> Self {
         Self {
             ty: ConstType::Float,
             words: [value.to_bits(), 0, 0],
@@ -54,7 +69,8 @@ impl Constant {
     }
 
     /// `QCC_MakeIntConst`.
-    pub(crate) const fn int(value: i32) -> Self {
+    #[must_use]
+    pub const fn int(value: i32) -> Self {
         Self {
             ty: ConstType::Integer,
             words: [u32::from_le_bytes(value.to_le_bytes()), 0, 0],
@@ -70,7 +86,8 @@ impl Constant {
     }
 
     /// `QCC_MakeInt64Const`.
-    pub(crate) fn int64(value: i64) -> Self {
+    #[must_use]
+    pub fn int64(value: i64) -> Self {
         Self::wide(ConstType::Int64, value.to_le_bytes())
     }
 
@@ -80,12 +97,14 @@ impl Constant {
     }
 
     /// `QCC_MakeDoubleConst`.
-    pub(crate) fn double(value: f64) -> Self {
+    #[must_use]
+    pub fn double(value: f64) -> Self {
         Self::wide(ConstType::Double, value.to_bits().to_le_bytes())
     }
 
     /// `QCC_MakeVectorConst`.
-    pub(crate) const fn vector(value: [f32; 3]) -> Self {
+    #[must_use]
+    pub const fn vector(value: [f32; 3]) -> Self {
         Self {
             ty: ConstType::Vector,
             words: [value[0].to_bits(), value[1].to_bits(), value[2].to_bits()],
@@ -116,7 +135,8 @@ impl Constant {
 
     /// The immediate a fragment names for this constant: a float, a vector, an integer of 32 or
     /// 64 bits or a double; `None` for a string, which the layer names by its text.
-    pub(crate) const fn immediate(self) -> Option<ir::Immediate> {
+    #[must_use]
+    pub const fn immediate(self) -> Option<ir::Immediate> {
         let kind = match self.ty {
             ConstType::Float => ir::ImmediateKind::Float,
             ConstType::Vector => ir::ImmediateKind::Vector,
@@ -187,7 +207,8 @@ impl Constant {
     }
 
     /// `QCC_SRef_IsNull`: an integer, unsigned or float constant whose word is 0.
-    pub(crate) const fn null(self) -> bool {
+    #[must_use]
+    pub const fn null(self) -> bool {
         matches!(
             self.ty,
             ConstType::Integer | ConstType::Uint | ConstType::Float

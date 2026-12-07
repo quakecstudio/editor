@@ -12,11 +12,11 @@
 mod accessor;
 mod assign;
 pub(crate) use assign::joined_string;
-mod call;
+pub(crate) mod call;
 mod compare;
 pub(crate) mod constant;
 pub(crate) mod convert;
-mod emulate;
+pub(crate) mod emulate;
 pub(crate) mod etype;
 mod expr;
 mod flow;
@@ -142,6 +142,8 @@ pub(crate) trait Env {
     fn lex_flags_at(&self, at: usize) -> LexFlags;
     /// The output target and the opcodes it has at offset `at` (FTEF-25).
     fn target_at(&self, at: usize) -> OpcodeTarget;
+    /// What the source sets in force where the body is: its flags, targets and frame rates.
+    fn context(&self) -> tree::Context;
     /// `qcc_framerate` at offset `at`, which the state header there is generated with
     /// (FTEF-14.88).
     fn frame_rate_at(&self, at: usize) -> qc_preproc::FrameRate;
@@ -1073,6 +1075,26 @@ impl TypedBody {
         &self.effects
     }
 
+    /// Where each source statement starts, a byte offset, with the index of the first generated
+    /// statement recorded at it, in order: what [`TypedBody::origin`] reads.
+    #[must_use]
+    pub fn origins(&self) -> &[(u32, usize)] {
+        &self.origins
+    }
+
+    /// The bytes of each string literal the statements name, by [`ir::StringIndex`].
+    #[must_use]
+    pub fn strings(&self) -> &[Vec<u8>] {
+        &self.strings
+    }
+
+    /// Each translated string, by its [`ir::StringIndex`], with where its literal starts: what
+    /// [`TypedBody::translated_at`] reads.
+    #[must_use]
+    pub fn translated(&self) -> &[(u32, usize)] {
+        &self.translated_at
+    }
+
     /// Where the body starts in its file, a byte offset: which of a definition's bodies it is.
     #[must_use]
     pub const fn start(&self) -> usize {
@@ -1161,16 +1183,15 @@ impl SizeReader {
     fn size(self, c: Constant) -> Result<i32, (Code, &'static str)> {
         let size = match self {
             Self::DefArray => {
-                return reference::eval_int(c)
+                return c
+                    .eval_int()
                     .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
             }
             Self::IntConstExpr => match c.ty {
                 ConstType::Integer | ConstType::Uint => Some(c.i()),
                 ConstType::Int64 | ConstType::Uint64 => i32::try_from(c.i64()).ok(),
-                ConstType::Float => {
-                    reference::eval_int(c).filter(|&i| f64::from(i) == f64::from(c.f()))
-                }
-                ConstType::Double => reference::eval_int(c).filter(|&i| f64::from(i) == c.d()),
+                ConstType::Float => c.eval_int().filter(|&i| f64::from(i) == f64::from(c.f())),
+                ConstType::Double => c.eval_int().filter(|&i| f64::from(i) == c.d()),
                 ConstType::Vector | ConstType::String => None,
             },
         };
@@ -1219,12 +1240,15 @@ pub(crate) fn check_body(env: &mut dyn Env, body: &ast::FunctionBody) -> TypedBo
     if let Some(state) = body.state() {
         let open = checker.tree.open();
         let header = checker.state_header(&state);
-        checker.tree.close(
-            open,
-            tree::Kind::Stmt(tree::Stmt::State),
-            state.syntax().span(),
-            tree::Typed::default(),
-        );
+        let span = state.syntax().span();
+        // The header's node has the opcode it was emitted as, when it is one statement.
+        let typed = tree::Typed {
+            opcode: checker.opcodes.get(&(span.start, span.end)).copied(),
+            ..tree::Typed::default()
+        };
+        checker
+            .tree
+            .close(open, tree::Kind::Stmt(tree::Stmt::State), span, typed);
         if header.is_err() {
             checker.followed = false;
         }

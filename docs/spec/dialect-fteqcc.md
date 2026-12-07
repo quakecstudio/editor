@@ -5705,6 +5705,12 @@ statement's checks (FTEF-23.6).
   QCC_PR_CheckToken("["))`), read and stored as any field, the field's value read first; `^` of
   any other value is `^` of it and the vector `[x]`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e, `engine/qclib/qcc_pr_comp.c`,
   `QCC_PR_ParseField`; checked against the pinned FTEQCC's output (2026-12-05).
+- **FTEF-24.19** An entity's field of a `__variant` is loaded by `OP_LOAD_FLD` (`case
+  ev_variant: r = QCC_PR_StatementFlags(&pr_opcodes[OP_LOAD_FLD], ent, field, NULL,
+  preserveflags);`), one word, as a field of a field is: `v = e.fv;` of `.__variant fv` is
+  `LOAD_FLD e, fv, v`. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ExpandField`; checked against the pinned FTEQCC's
+  output with `-Tfte` (2026-12-07).
 ## FTEF-25 The opcodes the target has
 
 **Source:** `qcc_pr_comp.c`, `QCC_OPCodeValidForTarget`, `QCC_OPCodeSetTarget` and
@@ -7445,6 +7451,17 @@ The semantic model checks calls in `crates/qc-sema/src/check/call.rs`.
   slot's words the same way. Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
   `engine/qclib/qcc_pr_comp.c`, `QCC_PR_GenerateFunctionCallSref`; checked against the pinned
   FTEQCC's output with `-Th2` (2026-11-19).
+- **FTEF-32.34** A `__variant` called in a function's body is a function of no parameters
+  that takes any arguments and returns a variant (`if (t->type == ev_variant) t->aux_type =
+  type_variant;`, `if (t->type == ev_variant) { extraparms = true; np = 0; }`): each argument
+  is passed as it is, by its own size, and the call is the ordinary one, its value read from
+  `RETURN` as a variant's three words. With `-Tfte`, `v(1, 2);` is `CALL2H v, 1, 2`, `g =
+  v(3);` is `CALL1H v, 3` and `STORE_F RETURN, g`, `w = v(g);` `CALL1H v, g` and `STORE_V
+  RETURN, w`, and `e.fv(1);` of a `.__variant` field `LOAD_FLD e, fv, temp` (FTEF-24.19) and
+  `CALL1H temp, 1`. A value stored to a variant, or a variant stored, is not converted
+  (FTEF-29.7). Source: fte-team/fteqw@f937b9d88f71fc4429db5fe56c6a98d922711b2e,
+  `engine/qclib/qcc_pr_comp.c`, `QCC_PR_ParseFunctionCall`; checked against the pinned
+  FTEQCC's output with `-Tfte` (2026-12-07).
 
 ## FTEF-33 Builtin argument checks
 

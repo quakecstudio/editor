@@ -120,6 +120,12 @@ pub(super) struct Checker<'e> {
     pub(super) logic_jump: Option<u32>,
     /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
     pub(super) tree: tree::Builder,
+    /// The helper function called, by the span of the operator or the conversion the target
+    /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
+    pub(super) helpers: HashMap<(usize, usize), DefId>,
+    /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
+    /// (FTEF-9.23), which the tree records as the call's definition.
+    pub(super) spawns: HashMap<(usize, usize), DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -168,6 +174,8 @@ impl<'e> Checker<'e> {
             this_aliased: false,
             logic_jump: None,
             tree: tree::Builder::default(),
+            helpers: HashMap::new(),
+            spawns: HashMap::new(),
         }
     }
 
@@ -192,7 +200,7 @@ impl<'e> Checker<'e> {
             start: 0,
             followed: self.followed,
             effects: self.effects,
-            tree: self.tree.finish(),
+            tree: self.tree.finish(self.env.context()),
         }
     }
 
@@ -229,21 +237,53 @@ impl<'e> Checker<'e> {
             }
             _ => tree::Assignment::Not,
         };
+        // `autocvar`'s value is the global it names, which no other call's is.
+        let autocvar = match (expr, value.map(|value| &value.sym)) {
+            (ast::Expr::Call(_), Some(&Sym::Def(def, _, 0))) => Some(def),
+            _ => None,
+        };
+        let spawnfunc = match expr {
+            ast::Expr::Call(_) => self.spawns.get(&(span.start, span.end)).copied(),
+            _ => None,
+        };
         let length = match expr {
             ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
+            ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
+            ast::Expr::Call(_) if spawnfunc.is_some() => tree::Intrinsic::Spawn,
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
-            ast::Expr::Name(name) => name
-                .name()
-                .and_then(|token| self.env.reference(token.span().start)),
+            ast::Expr::Name(name) => self.named_def(name),
+            // A member named by a name: the definition the name resolves to, a field of an
+            // entity's.
+            ast::Expr::Field(field) => match field.field() {
+                Some(ast::Expr::Name(name)) => name
+                    .name()
+                    .and_then(|token| self.env.reference(token.span().start)),
+                _ => None,
+            },
+            ast::Expr::Call(_) => autocvar.or(spawnfunc),
             _ => None,
         };
         let typed = tree::Typed {
             ty: value.map(|value| value.ty.clone()),
             constant: value.and_then(Value::known),
             def,
-            opcode: tree::opcode_of(expr, &self.opcodes),
+            opcode: tree::recorded_at(expr, &self.opcodes),
+            string: value
+                .and_then(|value| value.string)
+                .and_then(|at| usize::try_from(at).ok())
+                .and_then(|at| self.strings.get(at).cloned()),
+            member: match expr {
+                ast::Expr::Field(field) => field
+                    .field()
+                    .as_ref()
+                    .and_then(super::member::selector_name),
+                _ => None,
+            }
+            .map(|(name, _)| name),
+            etype: value.and_then(|value| self.etype_of(&value.ty)),
+            helper: tree::recorded_at(expr, &self.helpers),
         };
         self.tree.close(
             open,
@@ -469,15 +509,21 @@ impl<'e> Checker<'e> {
             }
             return Value::unknown();
         };
-        // FTEF-9.30: `CLASS::NAME`, `this::NAME` and `super::NAME` of a virtual member are its
-        // function, the definition of that name, tried before the member's field
-        // `CLASS::__mNAME`.
-        let def = self
-            .env
-            .virtual_function(def)
-            .filter(|_| name.scope().is_some())
-            .unwrap_or(def);
+        let def = self.named_def(name).unwrap_or(def);
         self.def_value(def, &token, scoped)
+    }
+
+    /// The definition `name` reads: the one it resolves to; FTEF-9.30: of `CLASS::NAME`,
+    /// `this::NAME` and `super::NAME` of a virtual member its function, the definition of that
+    /// name, tried before the member's field `CLASS::__mNAME`.
+    fn named_def(&self, name: &ast::NameRef) -> Option<DefId> {
+        let def = self.env.reference(name.name()?.span().start)?;
+        Some(
+            self.env
+                .virtual_function(def)
+                .filter(|_| name.scope().is_some())
+                .unwrap_or(def),
+        )
     }
 
     /// FTEF-17.14: `this` in a member function, of type `class`: the global `self` as the
@@ -668,7 +714,6 @@ impl<'e> Checker<'e> {
         if let Choice::Mismatch(_) = choice {
             self.mismatch(spelling, lhs, rhs, span);
         }
-        self.opcodes.insert((span.start, span.end), choice.op());
         let [a, b, _] = opcode.types;
         let mut folded = [None, None];
         for (slot, (value, operand, row)) in
@@ -736,10 +781,13 @@ impl<'e> Checker<'e> {
         let [folded_lhs, folded_rhs] = folded;
         let mut lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
         let mut rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
-        let jump = self
-            .logic_jump
-            .take()
-            .and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
+        let logic = self.logic_jump.take();
+        // The opcode chosen, which the operator's node records, when no `logicops` jump tests
+        // its left operand first.
+        if logic.is_none() {
+            self.opcodes.insert((span.start, span.end), choice.op());
+        }
+        let jump = logic.and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
         let before = self.generated.len();
         let value = self.emit(choice.op(), &lhs, &rhs, span)?;

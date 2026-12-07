@@ -164,7 +164,8 @@ impl Checker<'_> {
                     Some(Etype::Vector) => Op::LoadV,
                     Some(Etype::String) => Op::LoadS,
                     Some(Etype::Entity) => Op::LoadEnt,
-                    Some(Etype::Field) => Op::LoadFld,
+                    // A variant's by `OP_LOAD_FLD` (`case ev_variant:`).
+                    Some(Etype::Field | Etype::Variant) => Op::LoadFld,
                     Some(Etype::Function) => Op::LoadFnc,
                     Some(Etype::Integer | Etype::Uint) => Op::LoadI,
                     Some(Etype::Pointer) => Op::LoadP,
@@ -840,7 +841,7 @@ impl Checker<'_> {
         // FTEF-31.33: at a constant index the element is the array's definition at the
         // element's word, a field as any other.
         if let Some(constant) = at.known() {
-            let element = eval_int(constant).and_then(|at| u32::try_from(at).ok());
+            let element = constant.eval_int().and_then(|at| u32::try_from(at).ok());
             return Ok(match &base.reference {
                 Reference::Field(field) => Value {
                     reference: Reference::Field(Box::new(FieldRef {
@@ -879,7 +880,7 @@ impl Checker<'_> {
             })),
             ..base.clone()
         };
-        if let Some(index) = at.known().and_then(eval_int) {
+        if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
                 self.followed = false;
                 return Ok(element_of(field.entity, field.element));
@@ -1278,7 +1279,7 @@ impl Checker<'_> {
             return Ok(Value::unknown());
         }
         let constant = match at.known() {
-            Some(c) => Some(match eval_int(c) {
+            Some(c) => Some(match c.eval_int() {
                 Some(i) => i,
                 None => {
                     // `QCC_Eval_Int`'s default, once for the bounds and once as the element is
@@ -1825,7 +1826,7 @@ impl Checker<'_> {
             && word != 0
             && constant.is_none()
             && !self.global
-            && self.indexes_words(span)
+            && self.env.target_at(span.start).indexes_words()
         {
             let word = Value::constant(Constant::int(i32::try_from(word).unwrap_or(i32::MAX)));
             let index = self.joined_index(&word, &at, span)?;
@@ -1846,23 +1847,6 @@ impl Checker<'_> {
                 ..Value::of(Type::Simple(SimpleType::Float))
             }
         })
-    }
-
-    /// Whether the target at `span` reads and stores an array's words at an index: by
-    /// `OP_LOADA_*` and through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20), or by
-    /// DarkPlaces' `OP_GLOAD_*` and `OP_GSTOREP_*` of the global's number (FTEF-31.45,
-    /// FTEF-31.46). Any other reads and stores whole elements by the array's functions, which a
-    /// component's index is not for.
-    pub(super) fn indexes_words(&self, span: Span) -> bool {
-        let target = self.env.target_at(span.start);
-        let addressed = target.valid(Op::LoadaF)
-            && target.valid(Op::Globaladdress)
-            && target.stores_at_offset();
-        let numbered = !target.valid(Op::LoadaF)
-            && !target.valid(Op::Globaladdress)
-            && target.valid(Op::GloadF)
-            && target.valid(Op::GstorepF);
-        addressed || numbered
     }
 
     /// FTEF-31.47: the component at `at` of the vector `base` that is an array's element at an
@@ -1887,7 +1871,7 @@ impl Checker<'_> {
         }
         // A target that reads elements by the array's functions divides the index by the
         // element's words for them (`OP_DIV_F`), which is not followed.
-        if !self.indexes_words(span) {
+        if !self.env.target_at(span.start).indexes_words() {
             self.followed = false;
             return Ok(None);
         }
@@ -2423,19 +2407,6 @@ pub(super) fn expected_after(node: &qc_syntax::SyntaxNode) -> &'static str {
     ";"
 }
 
-/// FTEF-31.8: `QCC_Eval_Int` of a constant: C's `(int)` of a float or double, an integer as it
-/// is, a 64-bit one's low word; `None` for a vector or a string, "Unable to evaluate to numeric
-/// constant".
-pub(super) fn eval_int(c: Constant) -> Option<i32> {
-    match c.ty {
-        ConstType::Float => Some(f32_index(c.f())),
-        ConstType::Double => Some(f64_index(c.d())),
-        ConstType::Integer | ConstType::Uint => Some(c.i()),
-        ConstType::Int64 | ConstType::Uint64 => Some(c_int(c.i64())),
-        ConstType::Vector | ConstType::String => None,
-    }
-}
-
 /// The type a bitfield's word is read as: an 8- or 16-bit integer's `parentclass`, `int` or
 /// `uint` (FTEF-2.12), else the bitfield's own type.
 pub(crate) fn word_type(ty: &Type) -> Type {
@@ -2451,7 +2422,7 @@ pub(crate) fn word_type(ty: &Type) -> Type {
     clippy::cast_possible_truncation,
     reason = "spec FTEF-31.8: QCC_Eval_Int of a double is C's double to 64-bit conversion"
 )]
-const fn f64_index(value: f64) -> i32 {
+pub(super) const fn f64_index(value: f64) -> i32 {
     c_int(value as i64)
 }
 
@@ -2461,7 +2432,7 @@ const fn f64_index(value: f64) -> i32 {
     clippy::cast_possible_truncation,
     reason = "spec FTEF-31.8: QCC_Eval_Int of a float is C's float to 64-bit conversion"
 )]
-const fn f32_index(value: f32) -> i32 {
+pub(super) const fn f32_index(value: f32) -> i32 {
     c_int(value as i64)
 }
 

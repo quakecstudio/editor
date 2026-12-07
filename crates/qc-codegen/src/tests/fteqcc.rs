@@ -7715,6 +7715,38 @@ fn a_typedef_of_a_truth_type_is_stored_as_the_truth_type() {
     );
 }
 
+// spec FTEF-32.34: a `__variant` called in a body is an ordinary call of its arguments as they
+// are, its value a variant read from `RETURN`; the opcodes are the pinned FTEQCC's (`-Tfte`).
+// spec FTEF-24.19: a variant field is loaded by `OP_LOAD_FLD`.
+#[test]
+fn a_variant_is_called_as_a_function_of_any_arguments() {
+    let p = fte_progs(
+        "#pragma target fte\nvoid end_sys_globals;\n.__variant fv; entity e; float g; \
+         __variant v; vector w;\n\
+         void() t = { v(1, 2); g = v(3); w = v(g); e.fv(1); v = e.fv; g = e.fv(w); \
+         w = e.fv(); };\n",
+    );
+    assert_eq!(
+        names_in(&p, "t"),
+        [
+            "CALL2H",
+            "CALL1H",
+            "STORE_F",
+            "CALL1H",
+            "STORE_V",
+            "LOADF_FLD",
+            "CALL1H",
+            "LOADF_FLD",
+            "LOADF_FLD",
+            "CALL1H",
+            "STORE_F",
+            "LOADF_FLD",
+            "CALL0",
+            "STORE_V"
+        ]
+    );
+}
+
 /// The opcodes of the function `name` in `progs`, its `DONE` left out, by their FTEQCC names.
 pub(super) fn names_in(progs: &ProgsFile, name: &str) -> Vec<&'static str> {
     let mut ops: Vec<u32> = body(progs, name).iter().map(|s| s.op).collect();
@@ -10494,5 +10526,165 @@ fn a_struct_read_by_one_statement_is_stored_by_it() {
             "STORE_F",
             "DONE"
         ]
+    );
+}
+
+// spec FTEF-18.31: `until (e) s` repeats `s` while `e` is false, and `do s until (e);` loops
+// back while `e` is false; a constant test is no test (FTEF-34.3). FTEQCC's output for this
+// body under `#pragma target fte`.
+#[test]
+fn until_loops_repeat_while_their_test_fails() {
+    let p = fte_progs(
+        "#pragma target fte\n#pragma keyword enable until\nfloat g;\n\
+         void() t = { until (g) g = 1; do g = 2; until (g); until (1) g = 3; \
+         until (0) { if (g) break; } do g = 4; until (0); do g = 5; until (1); };\n",
+    );
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    let g = global(&p, "g");
+    let statements = body(&p, "t");
+    let shape: Vec<(u32, i32, i32)> = statements.iter().map(|s| (s.op, s.a, s.b)).collect();
+    // A backward jump is its 16-bit word: -2 is 65534.
+    let back = |n: i32| 0x1_0000 - n;
+    assert_eq!(
+        shape,
+        [
+            (number(qc_progs::Op::IfF), g, 3),
+            (number(qc_progs::Op::StoreF), immediate(&p, 1.0), g),
+            (number(qc_progs::Op::Goto), back(2), 0),
+            (number(qc_progs::Op::StoreF), immediate(&p, 2.0), g),
+            (number(qc_progs::Op::IfnotF), g, back(1)),
+            (number(qc_progs::Op::Goto), 3, 0),
+            (number(qc_progs::Op::StoreF), immediate(&p, 3.0), g),
+            (number(qc_progs::Op::Goto), back(2), 0),
+            (number(qc_progs::Op::IfnotF), g, 2),
+            (number(qc_progs::Op::Goto), 2, 0),
+            (number(qc_progs::Op::Goto), back(2), 0),
+            (number(qc_progs::Op::StoreF), immediate(&p, 4.0), g),
+            (number(qc_progs::Op::Goto), back(1), 0),
+            (number(qc_progs::Op::StoreF), immediate(&p, 5.0), g),
+            (number(qc_progs::Op::Done), 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-6.18: a pointer is stored through a pointer by `OP_STOREP_P` or `OP_STOREP_I`
+// where the target has one, else by `OP_STOREP_FLD`; `OP_STOREP_P` is written as
+// `OP_STOREP_I` (FTEF-27.9). FTEQCC's output for this body under each target.
+#[test]
+fn a_pointer_is_stored_through_a_pointer_by_the_targets_opcode() {
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    for (target, store) in [
+        ("fte", qc_progs::Op::StorepI),
+        ("fte_6614", qc_progs::Op::StorepI),
+        ("qss", qc_progs::Op::StorepFld),
+    ] {
+        let p = fte_progs(&format!(
+            "#pragma target {target}\nint *p; int **pp; int i;\n\
+             void() t = {{ *p = i; *pp = p; }};\n"
+        ));
+        let (p_at, pp, i) = (global(&p, "p"), global(&p, "pp"), global(&p, "i"));
+        let shape: Vec<(u32, i32, i32)> = body(&p, "t").iter().map(|s| (s.op, s.a, s.b)).collect();
+        assert_eq!(
+            shape,
+            [
+                (number(store), i, p_at),
+                (number(store), p_at, pp),
+                (number(qc_progs::Op::Done), 0, 0),
+            ],
+            "{target}"
+        );
+    }
+    // A pointer field on a target with no field stores, through the field's address.
+    for (target, store) in [
+        ("fte_5529", qc_progs::Op::StorepI),
+        ("standard", qc_progs::Op::StorepFld),
+    ] {
+        let p = fte_progs(&format!(
+            "#pragma target {target}\n.int *pf; entity e; int *p;\nvoid() t = {{ e.pf = p; }};\n"
+        ));
+        let (e, pf, from) = (global(&p, "e"), global(&p, "pf"), global(&p, "p"));
+        let t = body(&p, "t");
+        let address = t[0].c;
+        let shape: Vec<(u32, i32, i32, i32)> = t.iter().map(|s| (s.op, s.a, s.b, s.c)).collect();
+        assert_eq!(
+            shape,
+            [
+                (number(qc_progs::Op::Address), e, pf, address),
+                (number(store), from, address, 0),
+                (number(qc_progs::Op::Done), 0, 0, 0),
+            ],
+            "{target}"
+        );
+    }
+}
+
+// spec FTEF-6.36: a member's size folded from a `__double` constant is that double's value:
+// FTEQCC lays `m[E + E]` and `k[E * E]` out as 6 and 9 floats, `sizeof(S)` 60.
+// spec FTEF-19.81: a double constant's value is its two words.
+#[test]
+fn a_member_size_folded_from_a_double_constant_is_its_value() {
+    let p = fte_progs(
+        "#pragma target fte\nconst __double E = 3; struct S { float m[E + E]; float k[E * E]; };\n\
+         S s; float x; void() t = { x = sizeof(S); };\n",
+    );
+    assert_eq!(
+        body(&p, "t"),
+        [
+            st(StoreF, immediate(&p, 60.0), global(&p, "x"), 0),
+            st(Done, 0, 0, 0)
+        ]
+    );
+}
+
+// spec FTE-18.9: an argument to a `__variant` parameter, or a field of one, is stored by its
+// three words, `STORE_V`, whatever its own type (FTEQCC's output, `#pragma target standard`).
+#[test]
+fn an_argument_to_a_variant_parameter_is_stored_by_three_words() {
+    let p = fte_progs(
+        "#pragma target standard\nvoid(__variant a) f = #1; .__variant vf;\n\
+         void(.__variant a) h = #2; float g;\nvoid() t = { f(g); f(1); h(vf); };\n",
+    );
+    // OFS_PARM0.
+    let parm0 = 4;
+    assert_eq!(
+        body(&p, "t"),
+        [
+            st(StoreV, global(&p, "g"), parm0, 0),
+            st(Call1, global(&p, "f"), 0, 0),
+            st(StoreV, immediate(&p, 1.0), parm0, 0),
+            st(Call1, global(&p, "f"), 0, 0),
+            st(StoreV, global(&p, "vf"), parm0, 0),
+            st(Call1, global(&p, "h"), 0, 0),
+            st(Done, 0, 0, 0),
+        ]
+    );
+}
+
+// spec FTEF-32.29: only a load is held back until the arguments are stored: a 16-bit element
+// read by its word, shifted and masked where the target has no 16-bit load, is made where it
+// is, before the next argument's statements (FTEQCC's opcodes, `#pragma target fte_5744`).
+#[test]
+fn only_a_load_is_held_back_past_the_next_argument() {
+    let p = fte_progs(
+        "#pragma target fte_5744\n__int16 a[4]; float g; void(int x, float y) f = #1;\n\
+         void() t = { f(a[g], g * 2); };\n",
+    );
+    let number = |op: qc_progs::Op| u32::try_from(op.number()).unwrap();
+    assert_eq!(
+        opcodes(&body(&p, "t")),
+        [
+            qc_progs::Op::ConvFtoi,
+            qc_progs::Op::Boundcheck,
+            qc_progs::Op::Globaladdress,
+            qc_progs::Op::MulI,
+            qc_progs::Op::AddI,
+            qc_progs::Op::LoadpI,
+            qc_progs::Op::LshiftI,
+            qc_progs::Op::RshiftI,
+            qc_progs::Op::MulF,
+            qc_progs::Op::Call2h,
+            qc_progs::Op::Done,
+        ]
+        .map(number)
     );
 }

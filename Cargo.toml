@@ -261,7 +261,7 @@ quakec-lsp = { path = "apps/lsp" }
 rmcp = { version = "=3.11.0", default-features = false }
 schemars = { version = "=1.2.3", default-features = false }
 serde = { version = "=1.0.229", default-features = false }
-serde_json = { version = "=1.0.154", default-features = false }
+serde_json = { version = "=1.0.157", default-features = false }
 # quakec-engine: the map's BSP file owned with the BSP read from it, which borrows its bytes, so
 # a level or a swap frees the last one (BRIDGE-4.17). Apache-2.0 OR GPL-2.0-only (Apache-2.0
 # taken), no dependencies, already in the tree under epaint.
