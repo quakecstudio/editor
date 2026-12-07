@@ -4667,6 +4667,11 @@ impl<'t> Fteqcc<'t, '_> {
         if self.through_pointer(operand)? {
             return self.pointer_address(operand, gap);
         }
+        if flags.has(FteFlag::Pointerrelocs)
+            && let Some(address) = self.relocated(operand, gap)?
+        {
+            return Ok(address);
+        }
         if let Some(address) = self.narrow_address(operand, gap)? {
             return Ok(address);
         }
@@ -4697,6 +4702,9 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(self.made(Op::Address, entity, Name::Def(field, 0)));
         }
         let (base, index) = match operand.kind {
+            Kind::Expr(Expr::Name) if let Some(def) = self.array_head(operand) => {
+                (Name::Def(def, 0), None)
+            }
             Kind::Expr(Expr::Name) => match self.value(operand)? {
                 name @ Name::Def(..) => (name, None),
                 _ => return Err(gap.into()),
@@ -4757,6 +4765,33 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self
             .emit(operand, None, Op::AddPiw, (pointer, None), Some(at), gap)?
             .0)
+    }
+
+    /// FTEF-21.36: under `pointerrelocs` the address of an array's element at a constant index,
+    /// the immediate `QCC_MakeGAddress` makes of the array and the element's bytes, relocated
+    /// as the definition is laid out; an 8- or 16-bit element's bytes are its own. `None` for
+    /// any other operand.
+    fn relocated(&mut self, operand: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        let (Kind::Expr(Expr::Index), [base, index]) = (operand.kind, operand.children.as_slice())
+        else {
+            return Ok(None);
+        };
+        let (base, index) = (self.node(*base)?, self.node(*index)?);
+        let (Some(def), Some(constant)) = (base.typed.def, index.typed.constant) else {
+            return Ok(None);
+        };
+        if base.kind != Kind::Expr(Expr::Name) || self.function.index.array_len(def).is_none() {
+            return Ok(None);
+        }
+        let at = u32::from_le_bytes(constant.eval_int().ok_or(gap)?.to_le_bytes());
+        let bytes = match self.narrow(operand) {
+            Some(narrow) => at.wrapping_mul(narrow.bits.checked_div(BYTE_BITS).ok_or(gap)?),
+            None => {
+                let words = self.element_words(self.element_type(operand)).ok_or(gap)?;
+                at.wrapping_mul(words).wrapping_mul(WORD_BYTES)
+            }
+        };
+        Ok(Some(Name::Address(def, bytes)))
     }
 
     /// FTEF-31.40: `&a[i]` of an array of 8- or 16-bit integers, which `OP_GLOBALADDRESS`'s
@@ -5622,7 +5657,12 @@ impl<'t> Fteqcc<'t, '_> {
             // An argument of another basic type is converted first (FTEF-29.21), one cast to a
             // boolean compared with zero (FTEF-23.8); one past the parameters of a variadic
             // function is passed as it is.
-            let from = arg.typed.etype.ok_or(gap)?;
+            // An array named alone is passed as its address.
+            let from = if self.array_head(self.unparenthesised(arg)?).is_some() {
+                Etype::Pointer
+            } else {
+                arg.typed.etype.ok_or(gap)?
+            };
             let to = match function.params.get(at) {
                 Some(param) => index.etype(param).ok_or(gap)?,
                 // FTEF-21.37: a float past the parameters a type passes as a double is cast
@@ -5709,7 +5749,8 @@ impl<'t> Fteqcc<'t, '_> {
             let value = self.value(arg)?;
             // FTEF-32.29: an element's is loaded as a field is: the load its reading made last,
             // into a temporary.
-            let referenced = matches!(arg.kind, Kind::Expr(Expr::Index | Expr::Member));
+            let referenced = matches!(arg.kind, Kind::Expr(Expr::Index | Expr::Member))
+                || self.array_head(arg).is_some();
             let held = self.body.statements.last().copied().filter(|last| {
                 referenced
                     && held_load(last.op)
@@ -6097,7 +6138,9 @@ impl<'t> Fteqcc<'t, '_> {
                 let def = node.typed.def.ok_or(Gap::Store)?;
                 let index = self.function.index;
                 // FTEF-19.69: an unknown name's stand-in, an error, names nothing to read.
-                if index.array_len(def).is_some() || index.stands_in_for_unknown(def) {
+                // FTEF-21.30: under `brokenarray` an array named alone is its first element.
+                let head = index.array_len(def).is_some() && !self.broken_array(node);
+                if head || index.stands_in_for_unknown(def) {
                     return Err(Gap::Store.into());
                 }
                 Ok(Name::Def(def, 0))
@@ -6110,6 +6153,24 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
+    /// The array `node` names alone, its head, outside `brokenarray` (FTEF-21.30).
+    fn array_head(&self, node: &Node) -> Option<DefId> {
+        let def = node.typed.def?;
+        (node.kind == Kind::Expr(Expr::Name)
+            && self.function.index.array_len(def).is_some()
+            && !self.broken_array(node))
+        .then_some(def)
+    }
+
+    /// FTEF-21.30: whether `brokenarray` is on at `node`, which makes an array named alone its
+    /// first element.
+    fn broken_array(&self, node: &Node) -> bool {
+        self.tree
+            .context()
+            .flags_at(node.span.start)
+            .has(FteFlag::Brokenarrays)
+    }
+
     /// What an operand that needs no statement names: a definition, or a literal's immediate
     /// or string.
     fn operand(&mut self, node: &Node) -> Lowered<Name> {
@@ -6119,6 +6180,16 @@ impl<'t> Fteqcc<'t, '_> {
         match expr {
             // FTEF-14.81: `__FUNC__` names no definition but the function's name, a string.
             Expr::Name if node.typed.string.is_some() => self.literal(node),
+            // FTEF-31.4: an array named alone is its address, `OP_GLOBALADDRESS` of it.
+            Expr::Name if let Some(def) = self.array_head(node) => {
+                let made = Name::Made(self.next());
+                self.push(BodyStatement {
+                    a: Some(Name::Def(def, 0)),
+                    c: Some(made),
+                    ..BodyStatement::bare(Op::Globaladdress)
+                });
+                Ok(made)
+            }
             Expr::Name => self
                 .place(node)
                 .map_err(|stop| stop.within(Gap::Expr(expr))),
