@@ -3402,18 +3402,23 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         // A function read from a field is loaded before the arguments.
+        let bare = self.member_field(callee);
         let called = if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
+        } else if bare.is_some() {
+            self.field_load(callee, gap)?
         } else {
             self.place(callee).map_err(|stop| stop.within(gap))?
         };
-        // FTEF-9.26: a method's object named as it is, which the call makes `self`.
-        let newself = match callee.typed.helper {
-            Some(this) => {
+        // FTEF-9.26: a method's object named as it is, which the call makes `self`; a method
+        // named bare is `this`'s.
+        let newself = match (callee.typed.helper, bare) {
+            (Some(this), Some((object, _))) => Some((this, self.entity(object)?)),
+            (Some(this), None) => {
                 let object = self.only_child(callee)?;
                 Some((this, self.place(object).map_err(|stop| stop.within(gap))?))
             }
-            None => None,
+            (None, _) => None,
         };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
