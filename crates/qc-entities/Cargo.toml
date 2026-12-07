@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+qc-codegen = { workspace = true }
 qc-progs = { workspace = true }
 qc-sema = { workspace = true }
 qc-types = { workspace = true }

@@ -3551,6 +3551,7 @@ dependencies = [
 name = "qc-entities"
 version = "2026.11.5"
 dependencies = [
+ "qc-codegen",
  "qc-progs",
  "qc-sema",
  "qc-syntax",

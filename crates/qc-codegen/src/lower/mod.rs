@@ -11,6 +11,8 @@
 mod fteqcc;
 mod vanilla;
 
+use std::collections::HashMap;
+
 use qc_progs::Op;
 use qc_sema::ir::{BodyStatement, Effect, Name, StatementIndex, StringIndex};
 use qc_sema::{DefId, ModuleIndex, SpawnFunction, Type, TypedBody};
@@ -121,9 +123,45 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
     report
 }
 
+/// Every function body of a module lowered to its statements (ADR-0032): the code the compiler
+/// writes for each, which other crates read as the code as generated (`qc-entities`).
+#[derive(Clone, Debug, Default)]
+pub struct Code {
+    /// Each body the lowering covers, by its function; a class's spawn function too.
+    bodies: HashMap<DefId, Body>,
+}
+
+impl Code {
+    /// The bodies of `index`, read in `dialect`: each written from source that the lowering
+    /// covers, and each class's spawn function (FTEF-9.27).
+    #[must_use]
+    pub fn of(index: &ModuleIndex, dialect: Dialect) -> Self {
+        let mut bodies = HashMap::new();
+        for (id, def) in index.definitions() {
+            let (Some(typed), Type::Function(ty)) = (index.body(id), &def.ty) else {
+                continue;
+            };
+            let function = Function { ty, def: id, index };
+            if let Ok(body) = Body::lowered(typed, dialect, &function) {
+                bodies.insert(id, body);
+            }
+        }
+        for (id, spawn) in index.spawn_functions() {
+            bodies.insert(*id, Body::spawn(spawn));
+        }
+        Self { bodies }
+    }
+
+    /// The body of `function`, when it has one the lowering covers.
+    #[must_use]
+    pub fn body(&self, function: DefId) -> Option<&Body> {
+        self.bodies.get(&function)
+    }
+}
+
 /// The statements of a body, with what it makes between them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Body {
+pub struct Body {
     /// Its statements, in order.
     statements: Vec<BodyStatement>,
     /// What it makes without a statement that reads it, each with the index of the statement
@@ -237,7 +275,8 @@ impl Body {
     }
 
     /// Its statements, in order.
-    pub(crate) fn statements(&self) -> &[BodyStatement] {
+    #[must_use]
+    pub fn statements(&self) -> &[BodyStatement] {
         &self.statements
     }
 
@@ -258,7 +297,8 @@ impl Body {
     }
 
     /// The bytes of the string literal `index` names.
-    pub(crate) fn string(&self, index: StringIndex) -> Option<&[u8]> {
+    #[must_use]
+    pub fn string(&self, index: StringIndex) -> Option<&[u8]> {
         self.strings
             .get(usize::try_from(index.get()).ok()?)
             .map(Vec::as_slice)

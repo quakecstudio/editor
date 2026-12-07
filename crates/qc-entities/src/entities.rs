@@ -11,9 +11,9 @@
 //! it and its code reads or writes a field of `self`: only the engine calls it then, by name.
 //! The engine's other entry points (EDICT-9.1) are left out.
 //!
-//! What each class reads comes from the intermediate layer (`qc_sema::ir`), so it is the code as
-//! the compiler generates it, through its own body, the functions it calls and the functions it
-//! stores in a field of `self` (its `use`, `touch` or `think`):
+//! What each class reads comes from each body as `qc-codegen` lowers it (`qc_codegen::Code`),
+//! so it is the code as the compiler generates it, through its own body, the functions it calls
+//! and the functions it stores in a field of `self` (its `use`, `touch` or `think`):
 //!
 //! - a key is a field loaded from `self`, with the field's type;
 //! - a key's default is a constant the class's own body stores into the field after loading it,
@@ -26,11 +26,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
+use qc_codegen::{Body, Code};
 use qc_progs::Op;
 use qc_sema::ir::{BodyStatement, ImmediateKind, Name};
-use qc_sema::{
-    Db, DefId, DefKind, Definition, ModuleIndex, ModuleInput, SimpleType, Type, TypedBody,
-};
+use qc_sema::{Db, DefId, DefKind, Definition, ModuleIndex, ModuleInput, SimpleType, Type};
 
 /// The functions the engine calls by name that are not spawn functions (EDICT-9.1).
 const ENTRY_POINTS: [&str; 9] = [
@@ -244,7 +243,9 @@ impl Choice {
 impl EntityClass {
     /// The entity classes of the module `input` names in `db`, by classname.
     pub fn of_module(db: &mut Db, input: &ModuleInput) -> Vec<Self> {
+        let dialect = db.dialect();
         let analysis = db.analyze_module(input);
+        let code = Code::of(&analysis.index, dialect);
         let mut comments = BTreeMap::new();
         let mut constants = HashMap::new();
         for &file in &input.compiled {
@@ -270,6 +271,7 @@ impl EntityClass {
             .collect();
         Classes {
             index: &analysis.index,
+            code: &code,
             constants: &constants,
             vectors,
         }
@@ -283,17 +285,19 @@ impl Key {
     /// against `targetname`, as `find (world, targetname, self.target)` is, or compared with
     /// `targetname` by `==` or `!=`. Sorted, each once.
     pub fn targeting(db: &mut Db, input: &ModuleInput) -> Vec<String> {
+        let dialect = db.dialect();
         let analysis = db.analyze_module(input);
+        let code = Code::of(&analysis.index, dialect);
         let index = &analysis.index;
         let mut keys = std::collections::BTreeSet::new();
         for (id, def) in index.definitions() {
             if def.kind != DefKind::Function {
                 continue;
             }
-            let Some(body) = index.body(id) else {
+            let Some(body) = code.body(id) else {
                 continue;
             };
-            let code = body.generated();
+            let code = body.statements();
             let field = |name: Option<Name>| loaded_field(index, code, name);
             for call in Call::all(code) {
                 let named = |name: Option<Name>| match name {
@@ -329,7 +333,9 @@ impl Key {
     /// is passed to one, as id's `changelevel_touch` stores `nextmap = self.map` for
     /// `changelevel (nextmap)`. Sorted by key, each with the first use by its order.
     pub fn files(db: &mut Db, input: &ModuleInput) -> Vec<(String, FileUse)> {
+        let dialect = db.dialect();
         let analysis = db.analyze_module(input);
+        let code = Code::of(&analysis.index, dialect);
         let index = &analysis.index;
         let mut keys: BTreeMap<String, FileUse> = BTreeMap::new();
         let mut globals: HashMap<DefId, FileUse> = HashMap::new();
@@ -340,8 +346,8 @@ impl Key {
         let bodies: Vec<&[BodyStatement]> = index
             .definitions()
             .filter(|(_, def)| def.kind == DefKind::Function)
-            .filter_map(|(id, _)| index.body(id))
-            .map(|body| body.generated())
+            .filter_map(|(id, _)| code.body(id))
+            .map(Body::statements)
             .collect();
         for code in &bodies {
             for call in Call::all(code) {
@@ -478,6 +484,8 @@ impl Call {
 /// What reading the classes needs.
 struct Classes<'a> {
     index: &'a ModuleIndex,
+    /// Each function's code as the compiler generates it.
+    code: &'a Code,
     /// Each name's literal initialiser, the first declared.
     constants: &'a HashMap<String, Arg>,
     /// The names of the vector fields.
@@ -494,7 +502,7 @@ impl Classes<'_> {
             if def.kind != DefKind::Function || !is_spawn(&def.ty) || !seen.insert(&def.name) {
                 continue;
             }
-            let Some(body) = self.index.body(id) else {
+            let Some(body) = self.code.body(id) else {
                 continue;
             };
             let found = if comments.contains_key(&def.name) {
@@ -520,7 +528,7 @@ impl Classes<'_> {
         id: DefId,
         name: &str,
         found: Found,
-        body: &TypedBody,
+        body: &Body,
         comment: Quaked,
     ) -> EntityClass {
         let mut flags: BTreeMap<u32, Option<String>> = BTreeMap::new();
@@ -542,11 +550,11 @@ impl Classes<'_> {
         let mut written_spawning: HashSet<String> = HashSet::new();
         let mut written: HashSet<String> = HashSet::new();
         for function in self.reachable(id, Follow::CallsAndStored) {
-            let Some(code) = self.index.body(function) else {
+            let Some(code) = self.code.body(function) else {
                 continue;
             };
             let at_spawn = spawning.contains(&function);
-            for statement in code.generated() {
+            for statement in code.statements() {
                 let builtin = self
                     .builtin_writes(statement)
                     .iter()
@@ -573,13 +581,13 @@ impl Classes<'_> {
                     written.insert(name);
                 }
             }
-            for (value, constant) in self.masks(code.generated()) {
+            for (value, constant) in self.masks(code.statements()) {
                 let entry = flags.entry(value).or_insert(None);
                 if constant.is_some() {
                     *entry = constant;
                 }
             }
-            brush |= self.sets_model_from_self(code.generated());
+            brush |= self.sets_model_from_self(code.statements());
         }
         let mut defaults: HashMap<String, String> = HashMap::new();
         for (field, value) in self.defaults(body) {
@@ -659,10 +667,10 @@ impl Classes<'_> {
         let mut next = 0;
         while let Some(&function) = found.get(next) {
             next = next.saturating_add(1);
-            let Some(body) = self.index.body(function) else {
+            let Some(body) = self.code.body(function) else {
                 continue;
             };
-            for statement in body.generated() {
+            for statement in body.statements() {
                 let callee = match statement.op {
                     op if is_call(op) => statement.a,
                     Op::StorepFnc if follow == Follow::CallsAndStored => statement.a,
@@ -683,8 +691,8 @@ impl Classes<'_> {
     }
 
     /// Whether a body reads or writes a field of `self`.
-    fn touches_self(&self, body: &TypedBody) -> bool {
-        body.generated().iter().any(|statement| {
+    fn touches_self(&self, body: &Body) -> bool {
+        body.statements().iter().any(|statement| {
             (is_load(statement.op) || statement.op == Op::Address)
                 && self.self_field(statement).is_some()
         })
@@ -774,8 +782,8 @@ impl Classes<'_> {
 
     /// The constants a body stores into a field of `self` after it loads that field: the
     /// values it gives a key the map leaves out, each field's first.
-    fn defaults(&self, body: &TypedBody) -> Vec<(String, String)> {
-        let code = body.generated();
+    fn defaults(&self, body: &Body) -> Vec<(String, String)> {
+        let code = body.statements();
         let mut loaded = HashSet::new();
         let mut found = Vec::new();
         for statement in code {
@@ -805,7 +813,7 @@ impl Classes<'_> {
     }
 
     /// The constant an operand of `body` names.
-    fn value(&self, name: Option<Name>, body: &TypedBody) -> Option<Arg> {
+    fn value(&self, name: Option<Name>, body: &Body) -> Option<Arg> {
         match name? {
             Name::Immediate(value) => match value.kind {
                 ImmediateKind::Float => Some(Arg::Float(f32::from_bits(value.words[0]))),
@@ -825,9 +833,9 @@ impl Classes<'_> {
     }
 
     /// Each call a body makes to a function by name, with the constants it passes.
-    fn calls(&self, body: &TypedBody) -> Vec<(String, Vec<Option<Arg>>)> {
+    fn calls(&self, body: &Body) -> Vec<(String, Vec<Option<Arg>>)> {
         let mut found = Vec::new();
-        for call in Call::all(body.generated()) {
+        for call in Call::all(body.statements()) {
             if let Some(Name::Def(id, 0)) = call.callee
                 && let Some(def) = self.index.def(id)
             {

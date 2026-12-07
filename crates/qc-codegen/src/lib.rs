@@ -73,7 +73,7 @@ pub use asm::{AsmDefs, AsmError};
 use dump::{ChainDef, MacroTableShape, Places};
 pub use dump::{Dump, DumpFile};
 pub use embed::{EmbedError, Embedded, Sources};
-pub use lower::{Divergence, Gap, LoweringReport, lowering_report};
+pub use lower::{Body, Code, Divergence, Gap, LoweringReport, lowering_report};
 pub use precache::Precache;
 pub(crate) use precache::Precaches;
 pub use report::after_writing;

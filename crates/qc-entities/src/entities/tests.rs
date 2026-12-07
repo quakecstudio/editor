@@ -348,7 +348,7 @@ fn targeting(spec: &ModuleSpec<'_>) -> Vec<String> {
 #[test]
 fn targeting_keys_are_read_from_the_code() {
     let code = ".string killtarget, target2, pathtarget, netname; string string_null;\n\
-        entity other;\n\
+        entity other, world;\n\
         entity(entity start, .string fld, string match) find = #18;\n\
         void() use_targets = { local entity t;\n\
             t = find (world, targetname, self.killtarget);\n\

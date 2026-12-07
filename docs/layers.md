@@ -90,10 +90,10 @@ README says more.
 | L2 | `qc-project` | QuakeC projects: quakec.toml, bare progs.src projects, and each module's ordered file graph |
 | L2 | `qc-syntax` | The QuakeC parser, for id's qcc and the FTEQCC dialects: a lossless, error-tolerant concrete syntax tree and a typed AST view |
 | L3 | `qc-engines` | The engine-target database: which builtins and extensions each Quake engine supports, and the missing-builtin diagnostic |
-| L3 | `qc-entities` | The entity classes a QuakeC module defines, their FGD export, and a map's entities checked against the progs |
 | L3 | `qc-ide` | The editor features of QuakeC Studio over the semantic model: navigation, rename, hover, completion, highlighting, inlay hints and diagnostics, with no protocol |
 | L3 | `qc-sema` | The incremental QuakeC semantic model: name resolution, types, and per-module symbol tables on salsa-style queries |
 | L4 | `qc-codegen` | The QuakeC compiler's code generator: lowers the semantic model to a version 6 progs.dat |
+| L4 | `qc-entities` | The entity classes a QuakeC module defines, their FGD export, and a map's entities checked against the progs |
 | L4 | `qs-bots` | Bots for the preview host: a client's moves each server frame from what it sees, played by the mod's own player QuakeC |
 | L4 | `qs-bridge` | The IDE bridge protocol: framing, JSON-RPC messages, the session and its schemas, shared by the preview host and the IDE's client |
 | L4 | `qs-client` | The preview host's client: the server's messages read into entities, lights, particles, the view and the status bar, as id's cl_*.c, r_part.c, view.c and sbar.c keep them |
