@@ -5879,8 +5879,14 @@ impl<'t> Fteqcc<'t, '_> {
                 },
                 None => return Ok(false),
             },
-            // A member of a pointer, or of an element read through one.
+            // A member of a pointer, or of an element read through one; FTEF-31.34: a component
+            // of a vector member read through one.
             Kind::Expr(Expr::Member) => match self.unparenthesised(self.only_child(node)?)? {
+                of if of.typed.etype == Some(Etype::Vector)
+                    && of.kind == Kind::Expr(Expr::Member) =>
+                {
+                    return self.through_pointer(of);
+                }
                 of if of.typed.etype != Some(Etype::Pointer)
                     && matches!(
                         of.kind,
@@ -6289,6 +6295,7 @@ impl<'t> Fteqcc<'t, '_> {
                 };
                 let mut word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
                 let pointer = self.value(base)?;
+                let held = self.held_pointer_load(pointer);
                 let read = self.body.statements.len();
                 let mut index = (self.value(at)?, at.typed.constant);
                 if let Some(units) = units {
@@ -6315,15 +6322,28 @@ impl<'t> Fteqcc<'t, '_> {
                         }
                     };
                 }
-                // FTEF-31.34: a pointer read by statements of its own is read after the
-                // index's, which moves them, not covered yet.
-                if base.kind != Kind::Expr(Expr::Name) && self.body.statements.len() != read {
+                // FTEF-31.34: a pointer a load of its own reads is loaded after the whole index,
+                // the load moved past the index's statements.
+                if held.is_none()
+                    && base.kind != Kind::Expr(Expr::Name)
+                    && self.body.statements.len() != read
+                {
                     return Err(gap.into());
                 }
+                let pointer = self.push_held(held, pointer);
                 Ok((pointer, Some((index, word))))
             }
             Kind::Expr(Expr::Member) => {
                 let of = self.unparenthesised(self.only_child(node)?)?;
+                // FTEF-31.34: a vector member's component is the member's index plus its word.
+                if of.typed.etype == Some(Etype::Vector) && of.kind == Kind::Expr(Expr::Member) {
+                    let component = self.member_word(node, of).ok_or(gap)?;
+                    let (pointer, index) = self.pointer_index(of, gap)?;
+                    let held = self.held_pointer_load(pointer);
+                    let index = self.member_index(node, index, component, gap)?;
+                    let pointer = self.push_held(held, pointer);
+                    return Ok((pointer, Some(index)));
+                }
                 let name = node.typed.member.as_deref().ok_or(gap)?;
                 // `p[i].m` and `(*p).m` of the element, unless it is itself a pointer; `p.m`
                 // and `p->m` of what the pointer `p` points at.
@@ -6342,10 +6362,39 @@ impl<'t> Fteqcc<'t, '_> {
                 } else {
                     (self.value(of)?, None)
                 };
-                Ok((pointer, Some(self.member_index(node, index, member, gap)?)))
+                // FTEF-31.34: the member's word is added before the pointer is loaded.
+                let held = self.held_pointer_load(pointer);
+                let index = self.member_index(node, index, member, gap)?;
+                let pointer = self.push_held(held, pointer);
+                Ok((pointer, Some(index)))
             }
             _ => Err(gap.into()),
         }
+    }
+
+    /// FTEF-31.34: the last statement, taken out of the body, when it is the load through a
+    /// pointer that made `pointer`, to be pushed again after the index the pointer is read at.
+    fn held_pointer_load(&mut self, pointer: Name) -> Option<BodyStatement> {
+        let last = self.body.statements.last()?;
+        let load = matches!(last.op, Op::LoadpI | Op::LoadpP | Op::LoadpFld);
+        if !load || last.c != Some(pointer) {
+            return None;
+        }
+        self.body.statements.pop()
+    }
+
+    /// FTEF-31.34: the load [`Self::held_pointer_load`] took out, pushed again, making the
+    /// pointer where it now is; the pointer, `pointer` when nothing was held.
+    fn push_held(&mut self, held: Option<BodyStatement>, pointer: Name) -> Name {
+        let Some(load) = held else {
+            return pointer;
+        };
+        let made = Name::Made(self.next());
+        self.push(BodyStatement {
+            c: Some(made),
+            ..load
+        });
+        made
     }
 
     /// FTEF-6.49, FTEF-31.24: `p->a[i]` or `p[j].a[i]`, an element of the member array `base`
