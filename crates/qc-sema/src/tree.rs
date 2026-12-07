@@ -39,6 +39,8 @@ pub enum Stmt {
     Expr,
     /// `return e;`.
     Return,
+    /// `return = e;`, which sets the value the function returns (FTEF-18.7).
+    ReturnSet,
     /// `if (c) s else s`, and `if not (c)` and `if !(c)`, which act when `c` fails.
     If(IfTest),
     /// `while (c) s`, and `until (c) s`, which loops while `c` fails.
@@ -85,6 +87,7 @@ impl Stmt {
             ast::Stmt::Block(_) => Self::Block,
             ast::Stmt::Case(_) => Self::Case,
             ast::Stmt::Expr(_) => Self::Expr,
+            ast::Stmt::Return(s) if s.sets() => Self::ReturnSet,
             ast::Stmt::Return(_) => Self::Return,
             ast::Stmt::If(s) => Self::If(match s.negation() {
                 Some(ast::Negation::Not) => IfTest::Not,

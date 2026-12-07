@@ -188,6 +188,7 @@ impl<'t> Vanilla<'t> {
             }
             Stmt::Empty => {}
             Stmt::Case
+            | Stmt::ReturnSet
             | Stmt::Loop
             | Stmt::For
             | Stmt::Switch

@@ -539,6 +539,53 @@ impl<'t> Fteqcc<'t, '_> {
         self.state_of(node, Animated::Frame, (frame, think))
     }
 
+    /// FTEF-18.7: `return = e;`: the value stored to the `ret*` local, as an assignment stores
+    /// to a definition of the return type, with no cast (FTEF-34.1): a number converted to a
+    /// number, any other value by the return type's store, or made in the local by the
+    /// statement that made it when it is no wider; the body's end then returns the local
+    /// (FTE-18.10).
+    fn return_set(&mut self, node: &Node) -> Lowered<()> {
+        let gap = Gap::Stmt(Stmt::ReturnSet);
+        let value = self.only_child(node)?;
+        let ret = self.function.ty.ret.clone();
+        let (Some(from), false) = (&value.typed.ty, ret == Type::Unknown) else {
+            return Err(gap.into());
+        };
+        let index = self.function.index;
+        let to = index.etype(&ret).ok_or(gap)?;
+        let from_etype = index.etype(from).ok_or(gap)?;
+        let read = self.value(value)?;
+        let numbers = from_etype.is_number() && to.is_number();
+        let read = if numbers && from_etype != to {
+            self.converted(node, value, read, to, gap)?.0
+        } else {
+            read
+        };
+        let words = |etype: Etype, ty: &Type| match etype {
+            Etype::Vector => Some(VECTOR_WORDS),
+            Etype::Struct | Etype::Union => self.shape_of(ty).map(|shape| shape.words),
+            _ => Some(1),
+        };
+        let (ret_words, value_words) = (words(to, &ret).ok_or(gap)?, words(from_etype, from));
+        let store = match to {
+            Etype::Struct | Etype::Union if ret_words == VECTOR_WORDS => Op::StoreV,
+            Etype::Struct | Etype::Union if ret_words == 1 => Op::StoreF,
+            _ => stored_by(&self.context_target(node), to).ok_or(gap)?,
+        };
+        let fits = value_words.is_some_and(|words| words <= ret_words);
+        if fits && let Some(made) = self.made_last(read) {
+            made.c = Some(Name::RetLocal);
+        } else {
+            self.push(BodyStatement {
+                a: Some(read),
+                b: Some(Name::RetLocal),
+                ..BodyStatement::bare(store)
+            });
+        }
+        self.ret_local = RetLocal::Returned;
+        Ok(())
+    }
+
     /// FTEF-14.88: `OP_STATE` of `frame` and `think`, as `QCC_PR_StatementFlags` writes it:
     /// the opcode itself at the engine's rate, else, and always for `weaponframe`,
     /// `self.frame = frame; self.think = think; self.nextthink = time + 1/rate;` through the
@@ -897,6 +944,30 @@ impl<'t> Fteqcc<'t, '_> {
                     ..BodyStatement::bare(Op::Return)
                 });
             }
+            Stmt::ReturnSet => self.return_set(node)?,
+            // FTEF-35.8: `exit;` is a `DONE`, the out parameters written back first.
+            Stmt::Exit => {
+                self.return_outs()?;
+                self.push(BodyStatement::bare(Op::Done));
+            }
+            // FTEF-35.8: `loop s` is `s`, then a `GOTO` back to it; a `break` leaves the loop
+            // and a `continue` goes to its top.
+            Stmt::Loop => {
+                let top = self.next();
+                self.loops.push(Loop::default());
+                self.statement(self.only_child(node)?)?;
+                let back = self.jump(Op::Goto, None);
+                self.target(back, top);
+                self.close_loop(top)?;
+            }
+            // FTEF-20.5: `state [frame, next];` generates what a body's state header does.
+            Stmt::State => self.state(node)?,
+            // `thinktime e : t;` reads its operands and generates nothing of its own.
+            Stmt::Thinktime => {
+                for &id in &node.children {
+                    self.value(self.node(id)?)?;
+                }
+            }
             Stmt::If(test) => self.if_stmt(node, test)?,
             Stmt::While(outcome) => self.while_stmt(node, outcome)?,
             Stmt::Do(outcome) => self.do_stmt(node, outcome)?,
@@ -934,14 +1005,9 @@ impl<'t> Fteqcc<'t, '_> {
                     at,
                 });
             }
-            Stmt::Return
-            | Stmt::Loop
-            | Stmt::Label
-            | Stmt::Goto
-            | Stmt::Exit
-            | Stmt::State
-            | Stmt::Thinktime
-            | Stmt::Asm => return Err(Gap::Stmt(stmt).into()),
+            Stmt::Return | Stmt::Label | Stmt::Goto | Stmt::Asm => {
+                return Err(Gap::Stmt(stmt).into());
+            }
         }
         self.live = None;
         Ok(())

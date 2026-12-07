@@ -93,7 +93,7 @@ impl Etype {
 
     /// Whether it is one of the numbers `QCC_StoreSRefToRef` converts between (FTEF-29.21): a
     /// float, an integer of 32 or 64 bits, a double or a truth value.
-    pub(crate) const fn is_number(self) -> bool {
+    pub const fn is_number(self) -> bool {
         matches!(
             self,
             Self::Float
