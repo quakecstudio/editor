@@ -376,7 +376,7 @@ fn struct_members_and_indexed_elements_lower() {
     for (pragma, gapped) in [
         (
             "#pragma target standard",
-            &["f", "mh", "nw", "u", "vm", "vw", "x", "y"][..],
+            &["f", "mh", "nw", "u", "vm", "vw"][..],
         ),
         ("#pragma target fte", &["nw", "y"][..]),
         (

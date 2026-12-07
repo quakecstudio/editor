@@ -310,10 +310,10 @@ enum ArrayOf {
     Words,
     /// Vectors, whose index the accessor takes divided by 3.
     Vectors,
-    /// Values of a vector's words in an array of another type, a vector in a row of an array
-    /// type or a struct of three words: the index counts words, and the value is read a word
-    /// at a time into a block (FTE-13.12).
-    Wide,
+    /// Values of two or three words in an array of another type than vectors, a vector in a
+    /// row of an array type or a struct: the index counts words, the value is read a word at a
+    /// time into a block (FTE-13.12) and stored to a setter by `OP_STORE_V` (FTEF-32.27).
+    Wide(u32),
 }
 
 impl ArrayOf {
@@ -321,7 +321,8 @@ impl ArrayOf {
     const fn words(self) -> u32 {
         match self {
             Self::Words => 1,
-            Self::Vectors | Self::Wide => VECTOR_WORDS,
+            Self::Vectors => VECTOR_WORDS,
+            Self::Wide(words) => words,
         }
     }
 
@@ -329,7 +330,7 @@ impl ArrayOf {
     const fn store(self) -> Op {
         match self {
             Self::Words => Op::StoreF,
-            Self::Vectors | Self::Wide => Op::StoreV,
+            Self::Vectors | Self::Wide(_) => Op::StoreV,
         }
     }
 }
@@ -5913,17 +5914,18 @@ impl<'t> Fteqcc<'t, '_> {
         let vectors = index.def(def)?.ty == Type::Simple(SimpleType::Vector);
         match node.typed.ty.as_ref()? {
             Type::Simple(SimpleType::Vector) if vectors => Some(ArrayOf::Vectors),
-            Type::Simple(SimpleType::Vector) => Some(ArrayOf::Wide),
+            Type::Simple(SimpleType::Vector) => Some(ArrayOf::Wide(VECTOR_WORDS)),
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
-            ty if !vectors
-                && self
-                    .shape_of(ty)
-                    .is_some_and(|shape| shape.words == VECTOR_WORDS) =>
-            {
-                Some(ArrayOf::Wide)
-            }
+            // A struct of more words than a vector's is not covered yet.
+            // The type as written keeps the layout, an array's element's its definition's.
+            ty if !vectors => self
+                .shape_of(ty)
+                .or_else(|| self.element_type(node).and_then(|ty| self.shape_of(ty)))
+                .map(|shape| shape.words)
+                .filter(|words| (2..=VECTOR_WORDS).contains(words))
+                .map(ArrayOf::Wide),
             _ => None,
         }
     }
@@ -5963,10 +5965,15 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(self.indexed(node, gap)?.1);
         }
         let at = self.value(index)?;
-        if of == ArrayOf::Vectors {
-            return Ok(self.made(Op::MulF, at, float_immediate(VECTOR_WORDS_FLOAT)));
+        // An element of more words than one is at the index scaled to its words.
+        match of {
+            ArrayOf::Words => Ok(at),
+            ArrayOf::Vectors => Ok(self.made(Op::MulF, at, float_immediate(VECTOR_WORDS_FLOAT))),
+            ArrayOf::Wide(words) => {
+                let words = f32::from(u8::try_from(words).map_err(|_| gap)?);
+                Ok(self.made(Op::MulF, at, float_immediate(words)))
+            }
         }
-        Ok(at)
     }
 
     /// The definition a chain of elements and members `node` starts from, a name's.
@@ -6007,8 +6014,8 @@ impl<'t> Fteqcc<'t, '_> {
         (mut at, of): (Name, ArrayOf),
         read: IndexRead,
     ) -> Name {
-        if of == ArrayOf::Wide {
-            return self.getter_block(node, def, at);
+        if let ArrayOf::Wide(words) = of {
+            return self.getter_block(node, def, (at, words));
         }
         let mut fold = read == IndexRead::Once;
         if of == ArrayOf::Vectors {
@@ -6043,21 +6050,21 @@ impl<'t> Fteqcc<'t, '_> {
         Name::Return
     }
 
-    /// FTE-13.12: an element of a vector's words read by the array `def`'s `ArrayGet*` a word
+    /// FTE-13.12: an element of `words` words read by the array `def`'s `ArrayGet*` a word
     /// at a time into a block taken first, at the word index `at`: the index stored to the
     /// getter's parameter and read again for the next words, so never folded, each word's index
     /// `ADD_F` of the word into the parameter, or with `OP_CALL1H` each the call's own
     /// operand, and each call's value stored to its word.
-    fn getter_block(&mut self, node: &Node, def: DefId, at: Name) -> Name {
+    fn getter_block(&mut self, node: &Node, def: DefId, (at, words): (Name, u32)) -> Name {
         let getter = Some(Name::ArrayGet(def));
         let by_operands = self.context_target(node).valid(Op::Call1h);
         if at == Name::Return {
             self.live = None;
         }
         let block = self.next();
-        self.body.effects.push((block, Effect::Block(VECTOR_WORDS)));
+        self.body.effects.push((block, Effect::Block(words)));
         let mut offset = 0.0_f32;
-        for word in 0..VECTOR_WORDS {
+        for word in 0..words {
             if by_operands {
                 let index = if word == 0 {
                     at
@@ -6167,10 +6174,11 @@ impl<'t> Fteqcc<'t, '_> {
                 self.live = None;
             }
         }
+        // FTEF-32.27: the value is the setter's second argument, stored by its size.
         let by_size = if store == Op::StoreV {
             Op::StoreV
         } else {
-            Op::StoreF
+            of.store()
         };
         // FTE-18.13: the stored value is the assignment's, still live, which the call copies.
         let live = self.live;
