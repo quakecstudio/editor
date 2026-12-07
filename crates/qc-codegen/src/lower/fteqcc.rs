@@ -4648,6 +4648,12 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(gap.into());
                 };
                 let element = self.node(*element)?;
+                // FTEF-31.47: a vector that is no array is indexed by its components.
+                let component = length.is_none() && ty == Type::Simple(SimpleType::Vector);
+                if component {
+                    ty = Type::Simple(SimpleType::Float);
+                    length = Some(VECTOR_WORDS);
+                }
                 let count = length.ok_or(gap)?;
                 let words = self.element_words(Some(&ty)).ok_or(gap)?;
                 if let Some(constant) = element.typed.constant {
@@ -4865,15 +4871,24 @@ impl<'t> Fteqcc<'t, '_> {
     /// that global. A value of more words than a vector's, or a member of an element, is not
     /// covered yet.
     fn global_loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        let load = match node.typed.etype.ok_or(gap)? {
-            Etype::String => Op::GloadS,
-            Etype::Float => Op::GloadF,
-            Etype::Vector => Op::GloadV,
-            Etype::Entity => Op::GloadEnt,
-            Etype::Field => Op::GloadFld,
-            Etype::Function => Op::GloadFnc,
-            Etype::Pointer | Etype::Integer => Op::GloadI,
-            _ => return Err(gap.into()),
+        let etype = node.typed.etype.ok_or(gap)?;
+        let load = match etype {
+            Etype::String => Some(Op::GloadS),
+            Etype::Float => Some(Op::GloadF),
+            Etype::Vector => Some(Op::GloadV),
+            Etype::Entity => Some(Op::GloadEnt),
+            Etype::Field => Some(Op::GloadFld),
+            Etype::Function => Some(Op::GloadFnc),
+            Etype::Pointer | Etype::Integer => Some(Op::GloadI),
+            Etype::Variant
+            | Etype::Struct
+            | Etype::Union
+            | Etype::Int64
+            | Etype::Uint64
+            | Etype::Double => None,
+            Etype::Void | Etype::Uint | Etype::Enum | Etype::Boolean => {
+                return Err(gap.into());
+            }
         };
         if node.kind != Kind::Expr(Expr::Index) {
             return Err(gap.into());
@@ -4881,13 +4896,49 @@ impl<'t> Fteqcc<'t, '_> {
         let (def, at, mut word) = self.indexed(node, gap)?;
         let at = self.integer(at, &mut word);
         let number = self.made(Op::AddI, Name::GlobalNumber(def), at);
+        if let Some(load) = load {
+            return Ok(self.made_from(load, number));
+        }
+        // FTEF-31.46: a value of other words is read into a block, `OP_GLOAD_V` for each three
+        // and `OP_GLOAD_I` for each word left, the number moved on after each, the last
+        // included.
+        let words = match etype {
+            Etype::Struct | Etype::Union => {
+                let ty = self.element_type(node).ok_or(gap)?;
+                self.shape_of(ty).ok_or(gap)?.words
+            }
+            other => other.words(),
+        };
+        let block = self.next();
+        self.body.effects.push((block, Effect::Block(words)));
+        let mut global = number;
+        let mut at: u32 = 0;
+        while at < words {
+            let (op, size) = if words.saturating_sub(at) >= VECTOR_WORDS {
+                (Op::GloadV, VECTOR_WORDS)
+            } else {
+                (Op::GloadI, 1)
+            };
+            self.push(BodyStatement {
+                a: Some(global),
+                c: Some(Name::MadeWord(block, at)),
+                ..BodyStatement::bare(op)
+            });
+            global = self.made(Op::AddI, global, int_immediate(size).ok_or(gap)?);
+            at = at.saturating_add(size);
+        }
+        Ok(Name::Made(block))
+    }
+
+    /// `op` of `a` alone into a temporary.
+    fn made_from(&mut self, op: Op, a: Name) -> Name {
         let made = Name::Made(self.next());
         self.push(BodyStatement {
-            a: Some(number),
+            a: Some(a),
             c: Some(made),
-            ..BodyStatement::bare(load)
+            ..BodyStatement::bare(op)
         });
-        Ok(made)
+        made
     }
 
     /// FTEF-31.15: `a[i]` at an index that is no constant on a target with `OP_FETCH_GBL_*`
