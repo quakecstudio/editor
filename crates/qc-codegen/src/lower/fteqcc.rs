@@ -1645,8 +1645,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
         if self.by_address(target)? {
-            let through = pointer_store(store).ok_or(Gap::Store)?;
-            let value = self.indexed_store(target, value, through)?;
+            let value = self.indexed_store(target, value)?;
             if value == Name::Return && used == ValueUse::Read {
                 self.live = Some(words);
             }
@@ -1726,6 +1725,9 @@ impl<'t> Fteqcc<'t, '_> {
         if self.through_pointer(target)? {
             return self.pointer_store(node, (target, value), None);
         }
+        if self.by_address(target)? {
+            return self.indexed_store(target, value);
+        }
         if self.by_global_number(target)? {
             return self.global_store(node, (target, value), None);
         }
@@ -1760,6 +1762,8 @@ impl<'t> Fteqcc<'t, '_> {
                 return Ok(to);
             }
             Some(loaded)
+        } else if self.through_pointer(value)? {
+            Some(self.value(value)?)
         } else {
             Some(self.struct_place(value)?)
         };
@@ -1969,23 +1973,7 @@ impl<'t> Fteqcc<'t, '_> {
     ) -> Lowered<Name> {
         let gap = Gap::Store;
         let etype = target.typed.etype.ok_or(gap)?;
-        let narrow = matches!(
-            target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
-            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
-        );
-        if narrow {
-            return Err(gap.into());
-        }
-        let opcodes = self.context_target(target);
-        let words = match etype {
-            Etype::Struct | Etype::Union => {
-                let ty = target.typed.ty.as_ref().ok_or(gap)?;
-                Some(self.shape_of(ty).ok_or(gap)?.words)
-            }
-            Etype::Variant => Some(VECTOR_WORDS),
-            Etype::Void | Etype::Enum | Etype::Boolean => return Err(gap.into()),
-            _ => None,
-        };
+        let words = self.stored_words(target, etype)?;
         let (pointer, index) = self.pointer_index(target, gap)?;
         let index = match index {
             Some((at, IndexWord::Float)) => {
@@ -2002,6 +1990,51 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let pointer = self.renamed(pointer, mark);
         let index = index.map(|index| self.renamed(index, mark));
+        self.store_through(target, (pointer, index), value, (etype, words))?;
+        Ok(value)
+    }
+
+    /// FTEF-6.18: the words `target`, of basic type `etype`, is stored by one at a time through
+    /// an address (`QCC_StoreToPointer`'s `default: case ev_struct: case ev_union:`): a struct's
+    /// or a union's laid out in whole words, a variant's three; `None` for a type stored whole.
+    /// A value narrower than a word, or of bits of its own, is not covered yet.
+    fn stored_words(&self, target: &Node, etype: Etype) -> Lowered<Option<u32>> {
+        let gap = Gap::Store;
+        let narrow = matches!(
+            target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
+            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+        );
+        if narrow {
+            return Err(gap.into());
+        }
+        match etype {
+            Etype::Struct | Etype::Union => {
+                // The type as written keeps the layout, an array's element's its definition's.
+                let shape = target
+                    .typed
+                    .ty
+                    .as_ref()
+                    .and_then(|ty| self.shape_of(ty))
+                    .or_else(|| self.element_type(target).and_then(|ty| self.shape_of(ty)));
+                Ok(Some(shape.ok_or(gap)?.words))
+            }
+            Etype::Variant => Ok(Some(VECTOR_WORDS)),
+            Etype::Void | Etype::Enum | Etype::Boolean => Err(gap.into()),
+            _ => Ok(None),
+        }
+    }
+
+    /// FTEF-6.18, FTEF-6.45, FTEF-6.50: `value`, of basic type `etype` and `words` words when
+    /// stored word by word, stored through `pointer` at `index` as [`Self::pointer_store`] says.
+    fn store_through(
+        &mut self,
+        target: &Node,
+        (pointer, index): (Name, Option<Name>),
+        value: Name,
+        (etype, words): (Etype, Option<u32>),
+    ) -> Lowered<()> {
+        let gap = Gap::Store;
+        let opcodes = self.context_target(target);
         let offset = opcodes.stores_at_offset();
         let pieces = match (words, etype) {
             (Some(words), _) if offset => opcodes.offset_store_pieces(words),
@@ -2054,7 +2087,7 @@ impl<'t> Fteqcc<'t, '_> {
                 c,
             });
         }
-        Ok(value)
+        Ok(())
     }
 
     /// FTEF-29.13: `value` written to the field `field` of `entity` that `target` names:
@@ -3386,6 +3419,7 @@ impl<'t> Fteqcc<'t, '_> {
             Etype::Integer | Etype::Uint => Op::LoadpI,
             Etype::Pointer if self.context_target(node).valid(Op::LoadpP) => Op::LoadpP,
             Etype::Pointer => Op::LoadpI,
+            Etype::Struct | Etype::Union => return self.pointer_block(node, gap),
             _ => return Err(gap.into()),
         };
         let narrow = matches!(
@@ -3411,6 +3445,56 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(load)
         });
         Ok(made)
+    }
+
+    /// FTEF-6.14: a struct or a union read through a pointer into a block, `OP_LOADP_V` for
+    /// each three words and `OP_LOADP_I` for each word after them, each at its word's index:
+    /// the word alone with no index, the index itself at the first word, a constant index's
+    /// sum with the word, else `OP_ADD_I` of the index and the word. One of bits of its own is
+    /// not covered yet.
+    fn pointer_block(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        let ty = node.typed.ty.as_ref().ok_or(gap)?;
+        let words = self.shape_of(ty).ok_or(gap)?.words;
+        let (pointer, index) = self.pointer_index(node, gap)?;
+        let index = match index {
+            Some((at, IndexWord::Float)) => {
+                Some(self.emit(node, None, Op::ConvFtoi, at, None, gap)?)
+            }
+            Some((at, IndexWord::Integer)) => Some(at),
+            None => None,
+        };
+        let block = self.next();
+        self.body.effects.push((block, Effect::Block(words)));
+        let mut at: u32 = 0;
+        while at < words {
+            let (op, size) = if words.saturating_sub(at) >= VECTOR_WORDS {
+                (Op::LoadpV, VECTOR_WORDS)
+            } else {
+                (Op::LoadpI, 1)
+            };
+            let word = int_immediate(at).ok_or(gap)?;
+            let place = match index {
+                None => word,
+                Some((index, _)) if at == 0 => index,
+                Some((_, Some(constant))) => {
+                    let sum = constant
+                        .eval_int()
+                        .and_then(|first| u32::try_from(first).ok())
+                        .map(|first| first.wrapping_add(at))
+                        .ok_or(gap)?;
+                    int_immediate(sum).ok_or(gap)?
+                }
+                Some((index, None)) => self.made(Op::AddI, index, word),
+            };
+            self.push(BodyStatement {
+                op,
+                a: Some(pointer),
+                b: Some(place),
+                c: Some(Name::MadeWord(block, at)),
+            });
+            at = at.saturating_add(size);
+        }
+        Ok(Name::Made(block))
     }
 
     /// FTEF-6.19, FTEF-6.14: the pointer `node` reads through and its index, if any: `p[i]`'s
@@ -4898,6 +4982,7 @@ impl<'t> Fteqcc<'t, '_> {
             Etype::Field => Op::LoadaFld,
             Etype::Function => Op::LoadaFnc,
             Etype::Integer | Etype::Pointer => Op::LoadaI,
+            Etype::Struct | Etype::Union => return self.loaded_block(node, gap),
             _ => return Err(gap.into()),
         };
         let (def, at, mut word) = match self.path(node, gap)? {
@@ -4907,6 +4992,39 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let at = self.integer(at, &mut word);
         Ok(self.made(load, Name::Def(def, 0), at))
+    }
+
+    /// FTEF-31.19: a struct or a union at an index that is no constant read word by word into
+    /// a block, `OP_LOADA_V` for each three words, `OP_LOADA_I64` for each two where the target
+    /// has it and `OP_LOADA_I` for each word left, each of the array's word at the index.
+    fn loaded_block(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        let words = self.stored_words(node, node.typed.etype.ok_or(gap)?)?.ok_or(gap)?;
+        let (def, Some((at, mut word)), _) = self.path(node, gap)? else {
+            return Err(gap.into());
+        };
+        let at = self.integer(at, &mut word);
+        let pairs = self.context_target(node).valid(Op::LoadaI64);
+        let block = self.next();
+        self.body.effects.push((block, Effect::Block(words)));
+        let mut piece: u32 = 0;
+        while piece < words {
+            let left = words.saturating_sub(piece);
+            let (op, size) = if left >= VECTOR_WORDS {
+                (Op::LoadaV, VECTOR_WORDS)
+            } else if left >= 2 && pairs {
+                (Op::LoadaI64, 2)
+            } else {
+                (Op::LoadaI, 1)
+            };
+            self.push(BodyStatement {
+                op,
+                a: Some(Name::Def(def, piece)),
+                b: Some(at),
+                c: Some(Name::MadeWord(block, piece)),
+            });
+            piece = piece.saturating_add(size);
+        }
+        Ok(Name::Made(block))
     }
 
     /// FTEF-31.33: the entity `node`, `a[i]` or `a[i].m` at an index that is no constant, is
@@ -5055,45 +5173,24 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-31.20: `a[i] = v` or `a[i].m = v` at an index that is no constant, on a target
     /// with `OP_GLOBALADDRESS` whose stores take an offset: [`Self::indexed`], the value, then
-    /// `OP_GLOBALADDRESS` of the array, the index made an integer, and the store `through` of
-    /// the value through the address at the index. An index that is a call's value is copied
-    /// before a call the value makes (FTE-18.13).
-    fn indexed_store(&mut self, target: &Node, value: &Node, through: Op) -> Lowered<Name> {
+    /// `OP_GLOBALADDRESS` of the array, the index made an integer, and the value stored through
+    /// the address at the index as [`Self::store_through`] does, a struct word by word. An
+    /// index that is a call's value is copied before a call the value makes (FTE-18.13).
+    fn indexed_store(&mut self, target: &Node, value: &Node) -> Lowered<Name> {
         let gap = Gap::Store;
         let opcodes = self.context_target(target);
         if !opcodes.valid(Op::Globaladdress) || !opcodes.stores_at_offset() {
             return Err(gap.into());
         }
-        // A struct is stored word by word, not covered yet.
-        let stored = match target.kind {
-            Kind::Expr(Expr::Member) => target.typed.ty.as_ref(),
-            _ => self.element_type(target),
-        };
-        let words = if through == Op::StorepV {
-            VECTOR_WORDS
-        } else {
-            1
-        };
-        if self.element_words(stored) != Some(words) {
-            return Err(gap.into());
-        }
+        let etype = target.typed.etype.ok_or(gap)?;
+        let words = self.stored_words(target, etype)?;
         let (def, at, mut word) = self.indexed(target, gap)?;
         let mark = self.copies.len();
         let value = self.value(value)?;
         let at = self.renamed(at, mark);
-        let address = Name::Made(self.next());
-        self.push(BodyStatement {
-            a: Some(Name::Def(def, 0)),
-            c: Some(address),
-            ..BodyStatement::bare(Op::Globaladdress)
-        });
+        let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
         let at = self.integer(at, &mut word);
-        self.push(BodyStatement {
-            a: Some(value),
-            b: Some(address),
-            c: Some(at),
-            ..BodyStatement::bare(through)
-        });
+        self.store_through(target, (address, Some(at)), value, (etype, words))?;
         Ok(value)
     }
 
@@ -5423,19 +5520,6 @@ fn defaults(
 fn element_index(constant: Constant, limit: u32) -> Option<u32> {
     let at = u32::try_from(constant.eval_int()?).ok()?;
     (at < limit).then_some(at)
-}
-
-/// The `OP_STOREP_*` that stores through a pointer what `store` stores to a definition.
-const fn pointer_store(store: Op) -> Option<Op> {
-    Some(match store {
-        Op::StoreF => Op::StorepF,
-        Op::StoreV => Op::StorepV,
-        Op::StoreS => Op::StorepS,
-        Op::StoreEnt => Op::StorepEnt,
-        Op::StoreFld => Op::StorepFld,
-        Op::StoreFnc => Op::StorepFnc,
-        _ => return None,
-    })
 }
 
 /// FTEF-29.20, `storef_opcode`: the `OP_STOREF_*` of a field of basic type `etype`, by its

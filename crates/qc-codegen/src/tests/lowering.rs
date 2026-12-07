@@ -374,7 +374,7 @@ fn struct_members_and_indexed_elements_lower() {
             "#pragma target standard",
             &["f", "mh", "nw", "u", "vm", "vw", "w", "x", "y"][..],
         ),
-        ("#pragma target fte", &["f", "nw", "w", "y"][..]),
+        ("#pragma target fte", &["nw", "w", "y"][..]),
         (
             "#pragma target fte_5529",
             &["f", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
