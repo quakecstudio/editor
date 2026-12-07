@@ -235,6 +235,9 @@ pub struct StructShape {
     /// The members of a struct with bits of its own, of 8- and 16-bit integers, that start at a
     /// word, in order: reached as a member is, but not copied as words are (FTEF-6.54).
     pub packed: Vec<MemberShape>,
+    /// The members of its anonymous struct and union members, at their words from its start:
+    /// reached as its own are (FTEF-6.38), copied as the anonymous member's words.
+    pub reached: Vec<MemberShape>,
 }
 
 /// What a [`StructShape`] lays out.
@@ -250,12 +253,14 @@ pub enum ShapeKind {
 }
 
 impl StructShape {
-    /// The member named `name` that starts at a word, of whole words or [`Self::packed`].
+    /// The member named `name` that starts at a word, of whole words, [`Self::packed`] or
+    /// [`Self::reached`].
     #[must_use]
     pub fn member(&self, name: &str) -> Option<&MemberShape> {
         self.members
             .iter()
             .chain(&self.packed)
+            .chain(&self.reached)
             .find(|member| member.name == name)
     }
 

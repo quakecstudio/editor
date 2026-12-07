@@ -8029,9 +8029,11 @@ impl<'t> Fteqcc<'t, '_> {
             };
         }
         let shape = self.shape_of(self.element_type(of)?)?;
+        // FTEF-6.38: an anonymous member's members are the struct's own.
         let member = shape
             .members
             .iter()
+            .chain(&shape.reached)
             .find(|member| member.name == name && member.elements.is_none())?;
         Some(member.word)
     }
@@ -8114,7 +8116,11 @@ impl<'t> Fteqcc<'t, '_> {
         let mut before: u32 = 0;
         let mut index: Option<(Name, IndexWord)> = None;
         let target = self.context_target(node);
+        // Whether the step before was a struct's member array, which a constant index counts
+        // from the definition's start (FTEF-6.49).
+        let mut member_array = false;
         for step in steps.into_iter().rev() {
+            let after_member_array = std::mem::take(&mut member_array);
             let (word, held, elements) = if step.kind == Kind::Expr(Expr::Member) {
                 let name = step.typed.member.as_deref().ok_or(gap)?;
                 if ty == Type::Simple(SimpleType::Vector) {
@@ -8133,6 +8139,7 @@ impl<'t> Fteqcc<'t, '_> {
                 } else {
                     let shape = self.shape_of(&ty).ok_or(gap)?;
                     let member = shape.member(name).ok_or(gap)?;
+                    member_array = member.elements.is_some();
                     (member.word, member.ty.clone(), member.elements)
                 }
             } else {
@@ -8162,6 +8169,9 @@ impl<'t> Fteqcc<'t, '_> {
                 let words = self.element_words(Some(&ty)).ok_or(gap)?;
                 if let Some(constant) = element.typed.constant {
                     let at = element_index(constant, count).ok_or(gap)?;
+                    if after_member_array && root == Root::Definition && index.is_none() {
+                        self.member_array_constant(node, constant, words, before, gap)?;
+                    }
                     (at.saturating_mul(words), ty.clone(), None)
                 } else {
                     let mut word = IndexWord::of(element.typed.ty.as_ref()).ok_or(gap)?;
@@ -8225,6 +8235,58 @@ impl<'t> Fteqcc<'t, '_> {
             }
         }
         Ok((def, index, before))
+    }
+
+    /// FTEF-6.49, FTEF-31.7: the constants FTEQCC makes for a struct's member array at the
+    /// constant index `constant`: the index scaled to the element's `words` (`OP_MUL_F` of a
+    /// float, else `OP_MUL_I` of it made an integer), then the member's word `start` added
+    /// (`OP_ADD_F` of floats on a target with no `OP_ADD_I`, else `OP_ADD_I` of both made
+    /// integers), each folded; the word itself is known.
+    fn member_array_constant(
+        &mut self,
+        node: &Node,
+        constant: Constant,
+        words: u32,
+        start: u32,
+        gap: Gap,
+    ) -> Lowered<()> {
+        let mut at: Val = (
+            Name::Immediate(constant.immediate().ok_or(gap)?),
+            Some(constant),
+        );
+        let float = |at: &Val| at.1.is_some_and(|c| c.const_type() == ConstType::Float);
+        if words > 1 {
+            at = if float(&at) {
+                let size = f32::from(u16::try_from(words).map_err(|_| gap)?);
+                let size = (float_immediate(size), Some(Constant::float(size)));
+                self.emit(node, None, Op::MulF, at, Some(size), gap)?
+            } else {
+                let size = int_value(words).ok_or(gap)?;
+                self.emit(node, None, Op::MulI, at, Some(size), gap)?
+            };
+        }
+        let int_target = self.context_target(node).valid(Op::AddI);
+        if !int_target && float(&at) {
+            let offset = f32::from(u16::try_from(start).map_err(|_| gap)?);
+            let offset = (float_immediate(offset), Some(Constant::float(offset)));
+            self.emit(node, None, Op::AddF, offset, Some(at), gap)?;
+            return Ok(());
+        }
+        let offset = if int_target {
+            int_value(start).ok_or(gap)?
+        } else {
+            let offset = f32::from(u16::try_from(start).map_err(|_| gap)?);
+            let offset = (float_immediate(offset), Some(Constant::float(offset)));
+            self.convert(node, offset, Etype::Float, Etype::Integer, gap)?
+        };
+        let from = if float(&at) {
+            Etype::Float
+        } else {
+            Etype::Integer
+        };
+        let at = self.convert(node, at, from, Etype::Integer, gap)?;
+        self.emit(node, None, Op::AddI, offset, Some(at), gap)?;
+        Ok(())
     }
 
     /// The index `at` with `word` words added, `OP_ADD_I` of an integer when the target has it,

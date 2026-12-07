@@ -191,3 +191,22 @@ fn a_narrow_structs_bits_alignment_and_place_are_recorded() {
     assert_eq!(o.member("x").map(|m| m.word), Some(0));
     assert!(o.member("n").is_none());
 }
+
+// spec FTEF-6.38: an anonymous struct's or union's members are reached as the struct's own, at
+// their words from its start, nested ones too
+#[test]
+fn an_anonymous_members_members_are_reached() {
+    let i = index(
+        "struct S { float k; struct { float a; float b[3]; }; \
+         union { float c; struct { float x; float y; }; }; };\nS s;\n",
+    );
+    let s = i.struct_shape(&named("S")).unwrap();
+    let word = |name: &str| s.member(name).map(|m| (m.word, m.elements));
+    assert_eq!(word("k"), Some((0, None)));
+    assert_eq!(word("a"), Some((1, None)));
+    assert_eq!(word("b"), Some((2, Some(3))));
+    assert_eq!(word("c"), Some((5, None)));
+    assert_eq!(word("x"), Some((5, None)));
+    assert_eq!(word("y"), Some((6, None)));
+    assert!(s.members.iter().all(|m| m.name != "a"));
+}

@@ -469,12 +469,12 @@ impl Resolver<'_> {
             .struct_defs
             .get(&self.type_key(self.struct_type_name(name)?))?;
         let layout = self.layout(&resolved)?;
-        let (mut members, mut packed) = match &def.parent {
+        let (mut members, mut packed, mut reached) = match &def.parent {
             Some(parent) => {
                 let parent = self.struct_shape(&Type::Named(parent.as_str().into()), depth)?;
-                (parent.members, parent.packed)
+                (parent.members, parent.packed, parent.reached)
             }
-            None => (Vec::new(), Vec::new()),
+            None => (Vec::new(), Vec::new(), Vec::new()),
         };
         let (_, own) = self.struct_placement(&resolved, depth)?;
         for (member, position) in def.members.iter().zip(own) {
@@ -489,10 +489,29 @@ impl Resolver<'_> {
             if position & WORD_MASK != 0 {
                 continue;
             }
+            let word = position >> WORD_SHIFT;
+            // FTEF-6.38: an anonymous member's members are reached as the struct's own.
+            if member.name.is_empty()
+                && member.array.is_empty()
+                && let Some(inner) = self.struct_shape(&member.ty, depth)
+            {
+                let at = |inner: MemberShape| MemberShape {
+                    word: inner.word.saturating_add(word),
+                    ..inner
+                };
+                reached.extend(
+                    inner
+                        .members
+                        .into_iter()
+                        .chain(inner.packed)
+                        .chain(inner.reached)
+                        .map(at),
+                );
+            }
             let shape = MemberShape {
                 name: member.name.clone(),
                 ty: member.ty.clone(),
-                word: position >> WORD_SHIFT,
+                word,
                 elements: if member.array.is_empty() {
                     None
                 } else {
@@ -520,6 +539,7 @@ impl Resolver<'_> {
             kind,
             members,
             packed,
+            reached,
         })
     }
 }
