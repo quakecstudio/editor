@@ -76,8 +76,8 @@ pub struct LoweringReport {
     /// The bodies lowered to the checker's statements.
     pub lowered: usize,
     /// The bodies with a construct the lowering does not cover yet, by the first such, as
-    /// [`Gap`] prints it.
-    pub gaps: std::collections::BTreeMap<String, usize>,
+    /// [`Gap`] prints it: the names of their functions.
+    pub gaps: std::collections::BTreeMap<String, Vec<String>>,
     /// The bodies the checker did not follow, which no lowering writes.
     pub unfollowed: usize,
     /// Each body lowered to other statements: its function's name and the first statement that
@@ -99,8 +99,8 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
             Ok(Lowering::Lowered(_)) => report.lowered = report.lowered.saturating_add(1),
             Ok(Lowering::Copied(_, gap)) => {
                 if let Some(gap) = gap {
-                    let count = report.gaps.entry(format!("{gap:?}")).or_default();
-                    *count = count.saturating_add(1);
+                    let functions = report.gaps.entry(format!("{gap:?}")).or_default();
+                    functions.push(def.name.clone());
                 }
             }
             Ok(Lowering::Diverged(lowered, checked)) => {

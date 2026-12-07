@@ -137,6 +137,10 @@ impl Checker<'_> {
             return Ok(Value::unknown());
         };
         if let Some((op, zero)) = test.opcode(etype) {
+            if test == Test::BitNot {
+                // The opcode `~` chose, which its node records for the lowering.
+                self.opcodes.insert((span.start, span.end), op);
+            }
             let rhs = zero.map_or_else(Value::unknown, Value::constant);
             return self.emit(op, value, &rhs, span);
         }

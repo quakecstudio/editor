@@ -120,6 +120,9 @@ pub(super) struct Checker<'e> {
     pub(super) logic_jump: Option<u32>,
     /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
     pub(super) tree: tree::Builder,
+    /// The helper function the last operator the target lacks was called as, which the tree
+    /// records on the expression that closes next.
+    pub(super) helper: Option<DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -168,6 +171,7 @@ impl<'e> Checker<'e> {
             this_aliased: false,
             logic_jump: None,
             tree: tree::Builder::default(),
+            helper: None,
         }
     }
 
@@ -239,7 +243,10 @@ impl<'e> Checker<'e> {
             ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
             _ => tree::Intrinsic::Not,
         };
+        // An operator called as its helper names the helper, as a call names its function.
+        let helper = self.helper.take();
         let def = match expr {
+            ast::Expr::Binary(_) | ast::Expr::Unary(_) => helper,
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|token| self.env.reference(token.span().start)),

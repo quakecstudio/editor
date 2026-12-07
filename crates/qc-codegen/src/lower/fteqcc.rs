@@ -1629,6 +1629,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Autocvar) => self.autocvar(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
+            Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
                 let inner = self.only_child(node)?;
@@ -1651,6 +1652,9 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (lhs, rhs) = (self.node(*lhs)?, self.node(*rhs)?);
         let op = node.typed.opcode.ok_or(gap)?;
+        if op == Op::ModF {
+            return self.remainder(node, lhs, rhs, gap);
+        }
         let (op, (a, b)) = if LOGIC.contains(&op) {
             let op = self.logic(node, op, lhs, rhs).ok_or(gap)?;
             (op, (Operand::Word, Operand::Word))
@@ -1839,6 +1843,128 @@ impl<'t> Fteqcc<'t, '_> {
             }
             None => Ok(self.made(op, lhs, rhs)),
         }
+    }
+
+    /// The constant `node` is, made where it is as an immediate: an expression the check
+    /// folded whole, after its operands, whose steps make nothing.
+    fn constant(&mut self, node: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        let Some(constant) = node.typed.constant else {
+            return Ok(None);
+        };
+        let immediate = Name::Immediate(constant.immediate().ok_or(gap)?);
+        let at = self.next();
+        self.body.effects.push((at, Effect::Make(immediate)));
+        Ok(Some(immediate))
+    }
+
+    /// FTE-19.8: `a % b` of floats, `OP_MOD_F`, which no target has: a call of the program's
+    /// `mod` of the two, the helper the check called; else `a - b * (a/b | a/b)`, `DIV_F`,
+    /// `BITOR_F` of the quotient with itself, `MUL_F` and `SUB_F`, each step folding as any.
+    /// Two constants fold the whole, so only an operand's constant folds a step.
+    fn remainder(&mut self, node: &Node, lhs: &Node, rhs: &Node, gap: Gap) -> Lowered<Name> {
+        let a = self.value(lhs)?;
+        let mark = self.copies.len();
+        let b = self.value(rhs)?;
+        if let Some(constant) = self.constant(node, gap)? {
+            return Ok(constant);
+        }
+        let a = (self.renamed(a, mark), lhs.typed.constant);
+        let b = (b, rhs.typed.constant);
+        if let Some(helper) = node.typed.def {
+            return Ok(self.helper_call(node, helper, &[a.0, b.0]));
+        }
+        let quotient = (self.operate(None, Op::DivF, a, b, gap)?, None);
+        let whole = (
+            self.operate(None, Op::BitorF, quotient, quotient, gap)?,
+            None,
+        );
+        let product = (self.operate(None, Op::MulF, b, whole, gap)?, None);
+        self.operate(None, Op::SubF, a, product, gap)
+    }
+
+    /// FTE-19.7: `~a` of a float or a vector on a target with no `OP_BITNOT_*`: `-1 - a`, the
+    /// -1 of its type made where it is, then the subtraction.
+    fn complement(
+        &mut self,
+        sub: Op,
+        operand: (Name, Option<Constant>),
+        gap: Gap,
+    ) -> Lowered<Name> {
+        let minus_one = if sub == Op::SubV {
+            Constant::vector([-1.0; VECTOR_COMPONENTS])
+        } else {
+            Constant::float(-1.0)
+        };
+        let made = Name::Immediate(minus_one.immediate().ok_or(gap)?);
+        let at = self.next();
+        self.body.effects.push((at, Effect::Make(made)));
+        self.operate(None, sub, (made, Some(minus_one)), operand, gap)
+    }
+
+    /// FTEF-21.6, FTE-19.7: `~a`, `OP_BITNOT_*` the check chose where the target has it, else
+    /// its emulation [`Self::complement`]; a constant the check folded is its immediate.
+    fn bit_not(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Unary(Some(UnaryOp::BitNot)));
+        let operand = self.only_child(node)?;
+        let op = node.typed.opcode.ok_or(gap)?;
+        let sub = match op {
+            Op::BitnotF => Op::SubF,
+            Op::BitnotV => Op::SubV,
+            _ => return Err(gap.into()),
+        };
+        let value = (self.value(operand)?, operand.typed.constant);
+        if let Some(constant) = self.constant(node, gap)? {
+            return Ok(constant);
+        }
+        if self.context_target(node).valid(op) {
+            let made = Name::Made(self.next());
+            self.push(BodyStatement {
+                a: Some(value.0),
+                c: Some(made),
+                ..BodyStatement::bare(op)
+            });
+            return Ok(made);
+        }
+        self.complement(sub, value, gap)
+    }
+
+    /// FTE-19.11: the call of `helper`, the function the check called for an operator the
+    /// target lacks, of `operands` read: on a target with `OP_CALL1H` the call's own operands,
+    /// else each stored to its parameter slot, the first folded into the statement that made
+    /// it; the value is the call's, in `RETURN`.
+    fn helper_call(&mut self, node: &Node, helper: DefId, operands: &[Name]) -> Name {
+        let registers = self.context_target(node).valid(Op::Call1h);
+        for (slot, &operand) in (0_u8..).zip(operands) {
+            let parameter = Name::Parameter(slot);
+            if registers {
+                // Read where it is.
+            } else if let Some(made) = self.made_last(operand).filter(|_| slot == 0) {
+                made.c = Some(parameter);
+            } else {
+                self.store(operand, parameter);
+            }
+        }
+        if operands.contains(&Name::Return) {
+            // A call's value the helper reads is not copied out before the call.
+            self.live = None;
+        }
+        let named = |at: usize| operands.get(at).copied().filter(|_| registers);
+        let (b, c) = (named(0), named(1));
+        self.clobber();
+        let op = match (operands.len() == 1, registers) {
+            (true, false) => Op::Call1,
+            (false, false) => Op::Call2,
+            (true, true) => Op::Call1h,
+            (false, true) => Op::Call2h,
+        };
+        self.push(BodyStatement {
+            a: Some(Name::Def(helper, 0)),
+            b,
+            c,
+            ..BodyStatement::bare(op)
+        });
+        self.live = Some(1);
+        Name::Return
     }
 
     /// FTEF-30.7: `[x, y, z]`, `QCC_PR_GenerateVector`: each component read in order, a

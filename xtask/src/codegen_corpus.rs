@@ -175,12 +175,16 @@ fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, 
         dir.display(),
         module.name,
         report.lowered,
-        report.gaps.values().sum::<usize>(),
+        report.gaps.values().map(Vec::len).sum::<usize>(),
         report.unfollowed,
         report.diverged.len()
     );
-    let mut gaps: Vec<_> = report.gaps.iter().collect();
-    gaps.sort_by(|a, b| b.1.cmp(a.1));
+    let mut gaps: Vec<_> = report
+        .gaps
+        .iter()
+        .map(|(gap, functions)| (gap, functions.len()))
+        .collect();
+    gaps.sort_by_key(|gap| std::cmp::Reverse(gap.1));
     for (gap, count) in gaps {
         println!("gap   {count:6} {gap:?}");
     }

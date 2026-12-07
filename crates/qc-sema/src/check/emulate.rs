@@ -688,6 +688,7 @@ impl Checker<'_> {
         let call = self.last_made();
         self.live_return = Some(1);
         self.live_call = call;
+        self.helper = Some(function);
         call
     }
 

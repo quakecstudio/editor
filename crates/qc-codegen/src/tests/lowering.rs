@@ -170,7 +170,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           void() bare = { return; };\nvoid(float a, float b = 3, vector c = '1 2 3') fd = #4;\n\
           .void(float a, float b = 2) td; void() calls = { f(g, '1 2 3'); f(1, '0 0 0'); fd(g); \
           fd(g, 1); e.td(1); };\n\
-          void() other = { g = g % 2; };\n\
+          void() other = { local int i = 1; g = i; };\n\
           void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
           f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
           .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
@@ -186,7 +186,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           for (;;) { if (g) break; } };\n"
     );
     assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
-    assert_eq!(report.gaps.values().sum::<usize>(), 1);
+    assert_eq!(report.gaps.values().map(Vec::len).sum::<usize>(), 1);
     assert!(report.diverged.is_empty());
 }
 
@@ -261,7 +261,11 @@ fn vectors_lower() {
     );
     assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     // An integer component is converted first, which is not covered.
-    assert_eq!(report.gaps.values().sum::<usize>(), 1, "{report:?}");
+    assert_eq!(
+        report.gaps.values().map(Vec::len).sum::<usize>(),
+        1,
+        "{report:?}"
+    );
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
@@ -377,11 +381,7 @@ fn struct_members_and_indexed_elements_lower() {
         ),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        let mut gaps: Vec<&str> = report
-            .gaps
-            .keys()
-            .filter_map(|gap| gap.rsplit(' ').next())
-            .collect();
+        let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
         gaps.sort_unstable();
         assert_eq!(gaps, gapped, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
@@ -474,4 +474,34 @@ fn array_elements_lower() {
     );
     assert_eq!(report.lowered, 1, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-19.8: a float `%` the target lacks is `a - b * (a/b | a/b)`, each step folding, or
+// a call of the program's `mod` of the two when it defines one.
+// spec FTE-19.7: a `~` the target lacks is `-1 - a` of its type, the -1 made where it is.
+// spec FTE-19.11: an operator's helper is called with its operands stored to the parameters,
+// the first folded into the statement that made it, or as the call's operands where the
+// target has `OP_CALL1H`.
+#[test]
+fn remainder_and_complement_lower() {
+    let emulated = "float g, h; vector v; float() r; const float K = 2;\n\
+         void() t = { g = g % h; g = ~h; g = 7 % 3; g = ~3; g = (g + 1) % (h * 2); v = ~v; \
+         g = g % 2; g = 0 % h; g = r() % h; g = ~-K; g = ~K; g = ~(1 + 2); g = (1 + 2) % 2; \
+         g = -K % 2; g = 7 % -K; };\n";
+    let helper = "float g, h; float() r; float(float a, float b) mod = { return a - b; };\n\
+         void() t = { g = g % h; g = (g + 1) % h; g = r() % h; g = h % r(); g = 7 % 2; \
+         g = r() % r(); g = g % h + r(); };\n";
+    for pragma in [
+        "",
+        "#pragma target standard",
+        "#pragma target fte",
+        "#pragma target fte_5529",
+        "#pragma target hexen2",
+    ] {
+        for (source, bodies) in [(emulated, 1), (helper, 2)] {
+            let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+            assert_eq!(report.lowered, bodies, "{pragma}: {report:?}");
+            assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+        }
+    }
 }
