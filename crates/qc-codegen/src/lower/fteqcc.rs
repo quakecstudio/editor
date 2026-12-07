@@ -421,6 +421,10 @@ enum Updated {
     /// integer index, read by `OP_GLOAD_*` and stored by `OP_GSTOREP_*` through the number of
     /// its global, taken again for the store (FTEF-31.45).
     Global(DefId, Name),
+    /// An 8- or 16-bit member of an element of the array at an index that is no constant, its
+    /// bytes from the array's start, read and stored through the array's address, taken again
+    /// for the store (FTEF-6.46).
+    NarrowElement(DefId, Name, Bitfield),
 }
 
 /// Whether a value an initialiser stores is a constant 0, stored from zeroes.
@@ -2168,6 +2172,19 @@ impl<'t> Fteqcc<'t, '_> {
         if let Some(accessor) = &target.typed.accessor {
             return self.accessor_set((target, value), accessor);
         }
+        // FTEF-6.46: an 8- or 16-bit member of an element at an index that is no constant,
+        // stored through the array's address at its bytes.
+        if let Some((def, offset, narrow)) = self.narrow_element_offset(target, Gap::Store)? {
+            let mark = self.copies.len();
+            let read = self.value(value)?;
+            let to = target.typed.etype.ok_or(Gap::Store)?;
+            let read = self.converted(node, value, read, to, Gap::Store)?;
+            let offset = self.renamed(offset, mark);
+            let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
+            let at = Some((offset, None));
+            self.small_store(target, small_store_op(narrow), read, (address, at))?;
+            return Ok(read.0);
+        }
         if let Some(packed) = self.packed(target, Gap::Store)? {
             return self.bit_store(node, (target, value), packed, used);
         }
@@ -3284,6 +3301,8 @@ impl<'t> Fteqcc<'t, '_> {
         let place = if field {
             let (base, field) = self.field_of(target, gap)?;
             Updated::Field(self.entity(base)?, field)
+        } else if let Some((def, offset, narrow)) = self.narrow_element_offset(target, gap)? {
+            Updated::NarrowElement(def, offset, narrow)
         } else if let Some((word, bitfield)) = self.packed(target, gap)? {
             Updated::Packed(word, bitfield)
         } else if let Some((def, index, of)) = self.accessed_element(target)? {
@@ -3459,6 +3478,11 @@ impl<'t> Fteqcc<'t, '_> {
                 let read = self.extend(target, word, bitfield, gap)?;
                 (Updated::Packed(word, bitfield), (read, None))
             }
+            Updated::NarrowElement(def, offset, narrow) => {
+                let offset = self.renamed(offset, mark);
+                let read = self.narrow_element_load(target, (def, offset, narrow), gap)?;
+                (Updated::NarrowElement(def, offset, narrow), (read, None))
+            }
             // FTEF-31.19: the element loaded at the index, its value the old one.
             Updated::Element(def, at) => {
                 let at = self.renamed(at, mark);
@@ -3493,11 +3517,22 @@ impl<'t> Fteqcc<'t, '_> {
             | Updated::Field(..)
             | Updated::Pointer(..)
             | Updated::Element(..)
-            | Updated::Global(..) => updated,
+            | Updated::Global(..)
+            | Updated::NarrowElement(..) => updated,
         };
         match place {
             Updated::Packed(word, bitfield) => {
                 self.pack(node, (updated, None), (word, bitfield), gap)?;
+            }
+            Updated::NarrowElement(def, offset, narrow) => {
+                let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
+                let at = Some((offset, None));
+                self.small_store(
+                    target,
+                    small_store_op(narrow),
+                    (updated, None),
+                    (address, at),
+                )?;
             }
             Updated::Accessor(def, at, of) => self.setter_call(def, (at, of), updated),
             Updated::Pointer(pointer, index) => {
@@ -6578,30 +6613,73 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// FTEF-6.46: `a[i].m`, an 8- or 16-bit member of an element at an index that is no
-    /// constant, read through the array's address: [`Self::path`] of the element, the
-    /// member's word added, then `OP_ADD_PIW` of the member's byte and that index, the bytes to
-    /// it, `OP_GLOBALADDRESS` of the array and `OP_ADD_I` of the two, read there at no index as
-    /// [`Self::narrow_load`] reads. `None` for any other member.
+    /// constant, read through the array's address at its units
+    /// ([`Self::narrow_element_offset`], [`Self::narrow_element_load`]). `None` for any other
+    /// member.
     fn narrow_element_member(&mut self, node: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        let Some(at) = self.narrow_element_offset(node, gap)? else {
+            return Ok(None);
+        };
+        self.narrow_element_load(node, at, gap).map(Some)
+    }
+
+    /// FTEF-6.46: the array, the index in the member's units from its start and the 8- or
+    /// 16-bit integer of `node`, a member of an element at an index that is no constant:
+    /// [`Self::path`] of the element, `OP_MUL_I` by the member's units in a word, then
+    /// `OP_ADD_I` of the member's units in the struct. `None` for any other node, and on a
+    /// target without `OP_GLOBALADDRESS`.
+    fn narrow_element_offset(
+        &mut self,
+        node: &Node,
+        gap: Gap,
+    ) -> Lowered<Option<(DefId, Name, Bitfield)>> {
         let (Some(narrow), Some(place)) = (self.narrow(node), node.typed.bitfield) else {
             return Ok(None);
         };
+        if node.kind != Kind::Expr(Expr::Member) {
+            return Ok(None);
+        }
         let of = self.unparenthesised(self.only_child(node)?)?;
         if !self.indexed_by_value(of)? || !self.context_target(node).valid(Op::Globaladdress) {
             return Ok(None);
         }
         let (def, at, mut word) = self.indexed(of, gap)?;
         let mut at = (self.integer(at, &mut word), None);
-        if place.word != 0 {
-            let words = int_value(place.word).ok_or(gap)?;
-            at = self.emit(node, None, Op::AddI, at, Some(words), gap)?;
+        // `idx = OP_MUL_I(idx, t->align/p->type->align)`: the element's words counted in the
+        // member's units, then the member's own units added.
+        let per_word = WORD_BITS.checked_div(narrow.bits).ok_or(gap)?;
+        if per_word != 1 {
+            let ratio = int_value(per_word).ok_or(gap)?;
+            at = self.emit(node, None, Op::MulI, at, Some(ratio), gap)?;
         }
-        let byte = int_value(place.byte).ok_or(gap)?;
-        let offset = self.emit(node, None, Op::AddPiw, byte, Some(at), gap)?;
+        let bytes = narrow.bits.checked_div(BYTE_BITS).ok_or(gap)?;
+        let units = place
+            .word
+            .checked_mul(per_word)
+            .and_then(|w| w.checked_add(place.byte.checked_div(bytes)?))
+            .ok_or(gap)?;
+        if units != 0 {
+            let units = int_value(units).ok_or(gap)?;
+            at = self.emit(node, None, Op::AddI, at, Some(units), gap)?;
+        }
+        Ok(Some((def, at.0, narrow)))
+    }
+
+    /// FTEF-6.46: the 8- or 16-bit integer `narrow` at `offset` of its units from the start of
+    /// the array `def`, read through `OP_GLOBALADDRESS` of the array and `OP_ADD_I` of the
+    /// offset's bytes,
+    /// at no index as [`Self::narrow_load`] reads.
+    fn narrow_element_load(
+        &mut self,
+        node: &Node,
+        (def, offset, narrow): (DefId, Name, Bitfield),
+        gap: Gap,
+    ) -> Lowered<Name> {
         let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
+        let bytes = element_bytes(narrow.bits, gap)?;
+        let offset = self.emit(node, None, Op::MulI, (offset, None), Some(bytes), gap)?;
         let address = self.made(Op::AddI, address, offset.0);
         self.narrow_load(node, narrow, (address, None), gap)
-            .map(Some)
     }
 
     /// FTEF-6.19: `s.m` or `a[i].m`, the member of a struct or union that is a definition or an
