@@ -2132,6 +2132,11 @@ impl<'t> Fteqcc<'t, '_> {
                 | Emulation::ConvertLeft(_, then)
                 | Emulation::Instead(then)
                 | Emulation::Swapped(then) => return self.result_etype(at, then),
+                Emulation::Special => {
+                    if let Some(shift) = integer_shift(op) {
+                        return self.result_etype(at, shift);
+                    }
+                }
                 _ => {}
             }
         }
@@ -2184,6 +2189,14 @@ impl<'t> Fteqcc<'t, '_> {
                 };
                 let minus_one = self.make(minus_one, gap)?;
                 self.emit(at, None, sub, minus_one, Some(lhs), gap)
+            }
+            // FTEF-27.27: a float shift as the integer shift of both operands made integers; on a
+            // target without it, by the program's helpers, not covered yet.
+            Emulation::Special if integer_shift(op).is_some() => {
+                let shift = integer_shift(op).ok_or(gap)?;
+                let lhs = self.emit(at, None, Op::ConvFtoi, lhs, None, gap)?;
+                let rhs = self.emit(at, None, Op::ConvFtoi, rhs.ok_or(gap)?, None, gap)?;
+                self.emit(at, None, shift, lhs, Some(rhs), gap)
             }
             // FTEF-27.9: a bit clear as `a - (a & b)`, where the target has no opcode of its own
             // that clears in place; one that has, whose statement the check does not hold yet,
@@ -4122,6 +4135,15 @@ const fn plain_store(op: Op) -> bool {
         op,
         Op::StoreF | Op::StoreV | Op::StoreS | Op::StoreEnt | Op::StoreFld | Op::StoreFnc
     )
+}
+
+/// The integer shift a float shift `op` is emulated by (FTEF-27.27).
+const fn integer_shift(op: Op) -> Option<Op> {
+    match op {
+        Op::LshiftF => Some(Op::LshiftI),
+        Op::RshiftF => Some(Op::RshiftI),
+        _ => None,
+    }
 }
 
 /// The `OP_LOAD_*` of a field of basic type `etype` (FTEF-24.2).

@@ -1136,6 +1136,21 @@ fn word_field_stores_lower() {
     }
 }
 
+// spec FTEF-27.27: a float shift the target lacks is the integer shift of both operands made
+// integers by `OP_CONV_FTOI`, its value an integer.
+#[test]
+fn float_shifts_lower() {
+    let source = "int k; float g; float f; entity e; .float fl;\n\
+         void() t1 = { f = f << 2; f = f >> g; f = 1 << f; f = (f << 2) + 1; k = f << 2; };\n\
+         void() t2 = { f <<= 2; f >>= g; e.fl <<= 1; if (f << 1) f = 0; };\n";
+    // The standard target has no integer shift; its float shift calls helpers, not covered.
+    for (pragma, lowered) in [("#pragma target fte", 2), ("#pragma target standard", 0)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-27.25: an integer component of `[x, y, z]` is stored by `OP_STORE_IF`, which folds
 // into no statement; FTEF-30.7: one with two null components beside it is made a float for
 // `OP_MUL_VF`.
