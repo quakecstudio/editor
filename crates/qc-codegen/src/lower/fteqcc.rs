@@ -1285,33 +1285,25 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let part = match index.array_len(def) {
             // A vector's braces are a float a word.
-            None if *ty == vector => Some((Type::Simple(SimpleType::Float), Op::StoreF, 1)),
+            None if *ty == vector => (Type::Simple(SimpleType::Float), Op::StoreF, 1),
             Some(_) if self.element_words(Some(ty)) == Some(1) => {
-                Some((ty.clone(), store.ok_or(gap)?, 1))
+                (ty.clone(), store.ok_or(gap)?, 1)
             }
             // FTE-14.9: an element of two words, a double's or a 64-bit integer's, stored as a
             // local's initialiser is, by `QCC_PR_GenerateInitializerType`'s pieces.
             Some(_) if self.element_words(Some(ty)) == Some(PAIR_WORDS) => {
-                Some((ty.clone(), Op::StoreI64, PAIR_WORDS))
+                (ty.clone(), Op::StoreI64, PAIR_WORDS)
             }
             Some(_) | None => return Err(gap.into()),
         };
+        let (part, store, width) = part;
         let target = self.context_target(node);
         let mut word: u32 = 0;
         for &id in &node.children {
             let value = self.node(id)?;
-            let (store, width) = match &part {
-                Some((part, store, width)) => {
-                    if value.typed.ty.as_ref() != Some(part) {
-                        return Err(gap.into());
-                    }
-                    (*store, *width)
-                }
-                None => {
-                    let etype = value.typed.etype.ok_or(gap)?;
-                    (stored_by(&target, etype).ok_or(gap)?, etype.words())
-                }
-            };
+            if value.typed.ty.as_ref() != Some(&part) {
+                return Err(gap.into());
+            }
             let null = value.typed.constant.is_some_and(Constant::null);
             let mut value = self.value(value)?;
             let at = word;
@@ -1749,11 +1741,11 @@ impl<'t> Fteqcc<'t, '_> {
         self.close_loop(at)
     }
 
-    /// FTEF-34.3: `for (init; c; step) s`: the init clause, its values discarded, the `IFNOT` the check chose past
-    /// the loop of the last condition (none without one), `s`, the step's statements, read
-    /// before `s` and moved after it with what they make, and a `GOTO` back to the condition.
-    /// A `break` leaves the loop and a `continue` goes to the step. A step that jumps, or makes
-    /// a vector the moved statements would no longer follow, is not covered.
+    /// FTEF-34.3: `for (init; c; step) s`: the init clause, its values discarded, the `IFNOT` the
+    /// check chose past the loop of the last condition (none without one), `s`, the step's
+    /// statements, read before `s` and moved after it with what they make, and a `GOTO` back to the
+    /// condition. A `break` leaves the loop and a `continue` goes to the step. A step that jumps,
+    /// or makes a vector the moved statements would no longer follow, is not covered.
     fn for_stmt(&mut self, node: &Node) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::For);
         let [init, condition, step, body] = node.children.as_slice() else {
@@ -2778,12 +2770,11 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(stored)
     }
 
-    /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field
-    /// and the `OP_STOREP_*` through it by the field's basic type (FTEF-6.18); FTEF-29.20: on a target
-    /// with the field's `OP_STOREF_*`, that one statement of the entity, the field and the
-    /// value instead. A value of another type is converted `to` the field's first
-    /// (FTEF-29.21). An entity that is a call's value is copied before a call the value makes
-    /// (FTE-18.13).
+    /// FTEF-29.13: `e.f = v`, the entity, then the value, then `ADDRESS` of the entity's field and
+    /// the `OP_STOREP_*` through it by the field's basic type (FTEF-6.18); FTEF-29.20: on a target
+    /// with the field's `OP_STOREF_*`, that one statement of the entity, the field and the value
+    /// instead. A value of another type is converted `to` the field's first (FTEF-29.21). An entity
+    /// that is a call's value is copied before a call the value makes (FTE-18.13).
     fn field_store(
         &mut self,
         node: &Node,
@@ -4188,7 +4179,8 @@ impl<'t> Fteqcc<'t, '_> {
     fn short_jump(&mut self, at: usize, read: &mut [Val; 2]) -> Option<usize> {
         let skipped = self.body.statements.len().saturating_sub(at);
         let pointless = skipped == 1
-            || (skipped == PAIR_WORDS as usize && !self.has_side_effects(at.saturating_add(1)));
+            || (u32::try_from(skipped).is_ok_and(|skipped| skipped == PAIR_WORDS)
+                && !self.has_side_effects(at.saturating_add(1)));
         if !pointless {
             return Some(at);
         }
@@ -5048,12 +5040,12 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// FTEF-23.5, FTEF-27.8: the value of `node`, read as `value`, as an operand of the basic
-    /// type `to` of the opcode at `at`: by the conversion opcodes from its type, each emitted
-    /// in turn; a signed and an unsigned integer of one width keep the word (FTEF-23.9), a
-    /// number made a vector is scaled by `'1 1 1'` (FTEF-19.55), and a null of no conversion,
-    /// a variant and a value made one are kept (FTEF-29.7). A constant whose conversion does not fold, and any other cast, are
-    /// not covered yet.
+    /// FTEF-23.5, FTEF-27.8: the value of `node`, read as `value`, as an operand of the basic type
+    /// `to` of the opcode at `at`: by the conversion opcodes from its type, each emitted in turn; a
+    /// signed and an unsigned integer of one width keep the word (FTEF-23.9), a number made a
+    /// vector is scaled by `'1 1 1'` (FTEF-19.55), and a null of no conversion, a variant and a
+    /// value made one are kept (FTEF-29.7). A constant whose conversion does not fold, and any
+    /// other cast, are not covered yet.
     fn converted(
         &mut self,
         at: &Node,
@@ -9603,7 +9595,6 @@ const fn integer_shift(op: Op) -> Option<Op> {
     }
 }
 
-/// The `OP_LOAD_*` of a field of basic type `etype` (FTEF-24.2).
 /// FTEF-34.9: `OP_LOAD_*` of a field of basic type `etype`: a variant's by `OP_LOAD_FLD`, an
 /// integer's `OP_LOAD_I`, a pointer's `OP_LOAD_P` and a 64-bit value's `OP_LOAD_I64`.
 const fn field_load_op(etype: Option<Etype>) -> Option<Op> {
@@ -9615,6 +9606,7 @@ const fn field_load_op(etype: Option<Etype>) -> Option<Op> {
     }
 }
 
+/// The `OP_LOAD_*` of a field of basic type `etype` (FTEF-24.2).
 const fn own_load(etype: Option<Etype>) -> Option<Op> {
     match etype {
         Some(Etype::Float) => Some(Op::LoadF),
@@ -9703,8 +9695,6 @@ fn element_index(constant: Constant, limit: u32) -> Option<u32> {
     (at < limit).then_some(at)
 }
 
-/// FTEF-29.20, `storef_opcode`: the `OP_STOREF_*` of a field of basic type `etype`, by its
-/// own kind; `OP_STOREF_I` for every kind held as integers.
 /// FTEF-24.2: the word of a vector's component by its name, `x`, `y` and `z` or `r`, `g` and `b`.
 fn vector_component(name: &str) -> Option<u32> {
     match name {
@@ -9715,6 +9705,8 @@ fn vector_component(name: &str) -> Option<u32> {
     }
 }
 
+/// FTEF-29.20, `storef_opcode`: the `OP_STOREF_*` of a field of basic type `etype`, by its
+/// own kind; `OP_STOREF_I` for every kind held as integers.
 const fn field_storef(etype: Option<Etype>) -> Option<Op> {
     match etype {
         Some(Etype::Float) => Some(Op::StorefF),
