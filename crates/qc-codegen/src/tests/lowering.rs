@@ -698,6 +698,20 @@ fn extra_parameters_lower() {
     }
 }
 
+// spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
+// its element of the function's `__va_list`.
+#[test]
+fn variadic_prologues_lower() {
+    let source = "float g;\n\
+         void(float a, ...) tv = { g = a; };\n\
+         void(...) tn = { g = 1; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 2, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]

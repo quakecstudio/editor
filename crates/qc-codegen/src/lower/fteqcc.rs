@@ -33,6 +33,10 @@ use crate::Internal;
 /// them is copied by the body's first statements.
 const ENGINE_SLOTS: u32 = 8;
 
+/// The parameter slots a variadic function's `__va_list` holds, past its named ones
+/// (FTE-18.6).
+const VA_SLOTS: u8 = 24;
+
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
 
@@ -61,8 +65,8 @@ pub(crate) struct Function<'i> {
 /// What the lowering does not cover yet, which stopped it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gap {
-    /// The function's frame: a `__va_list` prologue, a parameter past the engine's slots, an
-    /// out parameter or a class's member function.
+    /// The function's frame: an out parameter, a class's member function, or a parameter past
+    /// the engine's slots of no known size or name.
     Frame,
     /// A statement of this kind.
     Stmt(Stmt),
@@ -129,8 +133,7 @@ impl Function<'_> {
         }
     }
 
-    /// Whether the lowering covers the frame of the function's body: no `__va_list` prologue
-    /// (FTE-18.6), no out parameter stored back where it returns (FTEF-32.24), and no class's
+    /// Whether the lowering covers the frame of the function's body: no out parameter stored back where it returns (FTEF-32.24), and no class's
     /// member function, which reads `self` as its `this` (FTEF-17.14). A parameter in the
     /// engine's slots is a local the call fills, which takes no statement.
     fn frame_covered(&self) -> bool {
@@ -140,7 +143,7 @@ impl Function<'_> {
             .index
             .def(self.def)
             .is_none_or(|def| def.member_of.is_some());
-        !ty.variadic && ins && !member
+        ins && !member
     }
 
     /// The parameter of the function named `name`, its local.
@@ -309,6 +312,9 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Gap::Frame.into());
         }
         self.extra_parameters()?;
+        if self.function.ty.variadic {
+            self.variadic_prologue();
+        }
         for &id in self.tree.statements() {
             let node = self.node(id)?;
             if node.kind == Kind::Stmt(Stmt::State) {
@@ -2336,6 +2342,19 @@ impl<'t> Fteqcc<'t, '_> {
             }
         }
         Ok(())
+    }
+
+    /// FTE-18.6: `STORE_V` of each of the parameter slots after the named ones to its element
+    /// of the function's `__va_list`.
+    fn variadic_prologue(&mut self) {
+        let named = u8::try_from(self.function.ty.params.len()).unwrap_or(u8::MAX);
+        for i in 0..VA_SLOTS {
+            self.push(BodyStatement {
+                a: named.checked_add(i).map(Name::Parameter),
+                b: Some(Name::VaList(u32::from(i).saturating_mul(VECTOR_WORDS))),
+                ..BodyStatement::bare(Op::StoreV)
+            });
+        }
     }
 
     /// FTEF-9.23: `spawn(Class)`, `spawn` called, then `spawnfunc_Class` with the new entity as
