@@ -198,17 +198,15 @@ impl OpcodeTarget {
         let mut at: u32 = 0;
         while at < words {
             let left = words.saturating_sub(at);
-            let (op, size) =
-                if left >= SLOT_WORDS && steps.iter().all(|&(_, op)| op == Op::StorepV) {
-                    (Op::StorepV, SLOT_WORDS)
-                } else if left >= PAIR_WORDS
-                    && pairs
-                    && steps.iter().all(|&(_, op)| op != Op::StorepF)
-                {
-                    (Op::StorepI64, PAIR_WORDS)
-                } else {
-                    (Op::StorepF, 1)
-                };
+            let (op, size) = if left >= SLOT_WORDS && steps.iter().all(|&(_, op)| op == Op::StorepV)
+            {
+                (Op::StorepV, SLOT_WORDS)
+            } else if left >= PAIR_WORDS && pairs && steps.iter().all(|&(_, op)| op != Op::StorepF)
+            {
+                (Op::StorepI64, PAIR_WORDS)
+            } else {
+                (Op::StorepF, 1)
+            };
             steps.push((at, op));
             at = at.saturating_add(size);
         }
