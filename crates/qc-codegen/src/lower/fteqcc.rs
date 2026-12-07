@@ -2983,8 +2983,14 @@ impl<'t> Fteqcc<'t, '_> {
         used: ValueUse,
         gap: Gap,
     ) -> Lowered<Name> {
-        let op = node.typed.opcode.ok_or(gap)?;
         let etype = target.typed.etype.ok_or(gap)?;
+        let (op, scale) = match node.typed.opcode {
+            Some(op) => (op, 1),
+            None if etype == Etype::Pointer && value.is_none() => {
+                self.pointer_step(target).ok_or(gap)?
+            }
+            None => return Err(gap.into()),
+        };
         let field = self.is_field(target)?;
         let place = if field {
             let (base, field) = self.field_of(target, gap)?;
@@ -3020,12 +3026,14 @@ impl<'t> Fteqcc<'t, '_> {
                             | Expr::Unary(Some(UnaryOp::PreDecrement))
                     )
                 );
-                let step = if decrement { -1 } else { 1 };
+                let step: i32 = if decrement { -1 } else { 1 };
                 let step = match by {
                     Etype::Float => {
                         Constant::float(f32::from(i8::try_from(step).map_err(|_| gap)?))
                     }
-                    Etype::Integer | Etype::Uint => Constant::int(step),
+                    Etype::Integer | Etype::Uint => {
+                        Constant::int(step.checked_mul(scale).ok_or(gap)?)
+                    }
                     _ => return Err(gap.into()),
                 };
                 (Name::Immediate(step.immediate().ok_or(gap)?), Some(step))
@@ -3052,15 +3060,20 @@ impl<'t> Fteqcc<'t, '_> {
                 (Updated::Field(entity, field), (loaded, None))
             }
             // FTEF-29.13: a step whose value is read copies the definition's old value to a
-            // temporary first, by the store of its type, and adds to the copy. An integer's copy
-            // by `OP_STORE_I` the check leaves unnamed, not covered yet.
+            // temporary first, by the store of its type (`QCC_StoreToSRef(tmp, ret, ...)`), and
+            // adds to the copy; FTEF-27.9: an `OP_STORE_I` or `OP_STORE_P` the target lacks by
+            // the store it is written as.
             Updated::Place(place) if used == ValueUse::Read && postfix => {
-                let copy = match definition_store(etype) {
-                    Some(Op::StoreI) if !self.context_target(target).valid(Op::StoreI) => {
-                        Op::StoreF
+                let store = match etype {
+                    Etype::Pointer => Some(Op::StoreP),
+                    etype => definition_store(etype),
+                };
+                let store = store.ok_or(gap)?;
+                let copy = match emulation(store) {
+                    Emulation::Replaced(other) if !self.context_target(target).valid(store) => {
+                        other
                     }
-                    Some(Op::StoreI) | None => return Err(gap.into()),
-                    Some(store) => store,
+                    _ => store,
                 };
                 let old = Name::Made(self.next());
                 self.push(BodyStatement {
@@ -3091,15 +3104,13 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-29.24: through the pointer, or `OP_ADD_PIW` of it and an index other than 0,
             // by the in-place opcode where the target has one; FTEF-29.19: else loaded by
-            // `OP_LOADP_*` at the index made an integer, its value the old one.
+            // `OP_LOADP_*` at the index made an integer, its value the old one, and stored at
+            // the index made an integer again.
             Updated::Pointer(pointer, index) => {
                 let pointer = self.renamed(pointer, mark);
-                let index = match index {
-                    Some((at, IndexWord::Float)) => {
-                        let at = (self.renamed(at.0, mark), at.1);
-                        Some(self.emit(target, None, Op::ConvFtoi, at, None, gap)?)
-                    }
-                    Some((at, IndexWord::Integer)) => Some((self.renamed(at.0, mark), at.1)),
+                let read = index.map(|(at, word)| ((self.renamed(at.0, mark), at.1), word));
+                let index = match read {
+                    Some((at, word)) => Some(self.index_integer(target, (at, word), gap)?),
                     None => None,
                 };
                 if IN_PLACE.contains(&op) {
@@ -3119,17 +3130,16 @@ impl<'t> Fteqcc<'t, '_> {
                     // FTEF-29.18: one with no result gives the value it was given.
                     return Ok(made.unwrap_or(operand.0));
                 }
-                let index = index.map(|(at, _)| at);
                 let load = self.pointer_load_op(target, etype).ok_or(gap)?;
                 let loaded = Name::Made(self.next());
                 self.push(BodyStatement {
                     a: Some(pointer),
-                    b: index,
+                    b: index.map(|(at, _)| at),
                     c: Some(loaded),
                     ..BodyStatement::bare(load)
                 });
-                let index = index.map(|at| ((at, None), IndexWord::Integer));
-                (Updated::Pointer(pointer, index), (loaded, None))
+                // The store makes the index read an integer again, as the load did.
+                (Updated::Pointer(pointer, read), (loaded, None))
             }
             // FTEF-6.48: a packed value is read from its bits and packed back into its word.
             Updated::Packed(word, bitfield) => {
@@ -3161,7 +3171,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Updated::Accessor(def, at, of) => self.setter_call(def, (at, of), updated),
             Updated::Pointer(pointer, index) => {
-                let index = index.map(|((at, _), _)| at);
+                let index = match index {
+                    Some(index) => Some(self.index_integer(target, index, gap)?.0),
+                    None => None,
+                };
                 self.store_through(target, (pointer, index), updated, (etype, None))?;
             }
             Updated::Field(entity, field) => {
@@ -3237,6 +3250,26 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Member) => self.struct_member(target, gap),
             _ => self.element(target),
         }
+    }
+
+    /// FTEF-29.5: the step of a pointer `target`, the opcode adding it and the units of one,
+    /// `inc * aux_type->size`: a narrow type's bytes by `OP_ADD_I`, else words by `OP_ADD_PIW`,
+    /// one for `void`; `None` for a pointee of no size the lowering knows.
+    fn pointer_step(&self, target: &Node) -> Option<(Op, i32)> {
+        let Some(Type::Pointer(pointee)) = target.typed.ty.as_ref() else {
+            return None;
+        };
+        if **pointee == Type::Simple(SimpleType::Void) {
+            return Some((Op::AddPiw, 1));
+        }
+        let pointee = self.function.index.alias(pointee).unwrap_or(pointee);
+        match pointee.fteqcc_scalar() {
+            Some(CScalar::Int8 | CScalar::Uint8) => return Some((Op::AddI, 1)),
+            Some(CScalar::Int16 | CScalar::Uint16) => return Some((Op::AddI, 2)),
+            _ => {}
+        }
+        let words = self.element_words(Some(pointee))?;
+        Some((Op::AddPiw, i32::try_from(words).ok()?))
     }
 
     /// The output target at `node`'s start (FTEF-25).
@@ -4213,6 +4246,14 @@ impl<'t> Fteqcc<'t, '_> {
             | Op::SubPi
             | Op::SubPu => self.pointer_offset(at, op, (lhs, rhs.ok_or(gap)?), gap),
             Op::SubPp => self.pointer_difference(at, (lhs, rhs.ok_or(gap)?), gap),
+            // FTEF-27.10: `OP_ADD_PIW` is the offset in words made bytes, `VMWORDSIZE *` it,
+            // added by `OP_ADD_I`.
+            Op::AddPiw => {
+                let bytes = Constant::int(i32::try_from(WORD_BYTES).map_err(|_| gap)?);
+                let bytes = (Name::Immediate(bytes.immediate().ok_or(gap)?), Some(bytes));
+                let offset = self.emit(at, None, Op::MulI, bytes, rhs, gap)?;
+                self.emit(at, None, Op::AddI, lhs, Some(offset), gap)
+            }
             Op::LshiftI | Op::RshiftI | Op::RshiftU => {
                 self.shift_by_division(at, op, (lhs, rhs.ok_or(gap)?), gap)
             }

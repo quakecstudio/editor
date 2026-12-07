@@ -1142,10 +1142,11 @@ fn read_steps_lower() {
          float(float x) r = #9; string s; string s2;\n\
          void() t1 = { f = g++; f = e.fl++; f = va[1]++; r(g++); f = g++ + g++; f = e.fl--; };\n\
          void() t2 = { s2 = s++; };\n\
-         void() t3 = { k = i--; };\n";
-    // An integer's copy is by `OP_STORE_I` on the fte target, which the check leaves unnamed;
-    // the standard target has no `OP_ADD_I`.
-    for (pragma, lowered) in [("#pragma target fte", 2), ("#pragma target standard", 1)] {
+         void() t3 = { k = i--; };\n\
+         float *p; float *q; void() t4 = { q = p++; p--; };\n";
+    // An integer's copy is by `OP_STORE_I` on the fte target; the standard target has no
+    // `OP_ADD_I`.
+    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 1)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
