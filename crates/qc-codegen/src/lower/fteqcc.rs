@@ -1583,8 +1583,11 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        if let Some(this) = self.member_element(target)? {
-            let field = self.element_field(target, Gap::Store)?;
+        if target.kind == Kind::Expr(Expr::Index) && self.character(target)?.is_some() {
+            return self.character_store(target, value);
+        }
+        if let Some(entity) = self.member_element(target)? {
+            let (entity, field) = self.element_field(target, entity, Gap::Store)?;
             let read = self.value(value)?;
             let value = match target_etype {
                 Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
@@ -1593,7 +1596,7 @@ impl<'t> Fteqcc<'t, '_> {
             let through = target_etype
                 .ok_or(Gap::Store)?
                 .storep(&self.context_target(target));
-            self.write_field(target, (Name::Def(this, 0), field), value, through);
+            self.write_field(target, (entity, field), value, through);
             if value == Name::Return && used == ValueUse::Read {
                 self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
             }
@@ -3139,6 +3142,42 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self.made(load, string, at))
     }
 
+    /// FTEF-31.5: `s[i] = v`, a string's character stored (`QCC_StoreSRefToRef`, `case
+    /// REF_STRING:`): the string and the index, then the value; `OP_STOREP_C` of a float where
+    /// the target has it, or where it has no `OP_STOREP_I8`, else `OP_STOREP_I8`; the value
+    /// made a float or an integer for it, then the index an integer. A target whose stores take
+    /// no offset, or without the store, which is emulated, is not covered yet.
+    fn character_store(&mut self, target: &Node, value: &Node) -> Lowered<Name> {
+        let gap = Gap::Store;
+        let (string, index) = self.character(target)?.ok_or(gap)?;
+        let opcodes = self.context_target(target);
+        let from = value.typed.etype.ok_or(gap)?;
+        let float = from == Etype::Float;
+        let (op, to) = if (float && opcodes.valid(Op::StorepC))
+            || (!opcodes.valid(Op::StorepI8) && opcodes.valid(Op::StorepC))
+        {
+            (Op::StorepC, Etype::Float)
+        } else {
+            (Op::StorepI8, Etype::Integer)
+        };
+        if !opcodes.valid(op) || !opcodes.stores_at_offset() {
+            return Err(gap.into());
+        }
+        let string = self.value(string)?;
+        let at = (self.value(index)?, index.typed.constant);
+        let read = (self.value(value)?, value.typed.constant);
+        let stored = self.convert(target, read, from, to, gap)?.0;
+        let at_from = index.typed.etype.ok_or(gap)?;
+        let at = self.convert(target, at, at_from, Etype::Integer, gap)?.0;
+        self.push(BodyStatement {
+            a: Some(stored),
+            b: Some(string),
+            c: Some(at),
+            ..BodyStatement::bare(op)
+        });
+        Ok(stored)
+    }
+
     /// FTEF-31.21, FTEF-4.6: `*p`, `p[i]`, `p.m` or `p[i].m`, read by `OP_LOADP_*` of the
     /// value's type, of the pointer and [`Self::pointer_index`] made an integer
     /// (`QCC_SupplyConversion(ref->index, ev_integer, true)`), none for `*p`, into a temporary.
@@ -4261,6 +4300,10 @@ impl<'t> Fteqcc<'t, '_> {
             let value = self.value(base)?;
             return value.word(at).ok_or_else(|| gap.into());
         }
+        // FTEF-31.33: an element of an entity's array of fields.
+        if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
+            return self.loaded(node, gap);
+        }
         // The base is read before the index.
         let inner = match base.kind {
             Kind::Expr(Expr::Index) => Some(self.element(base)?),
@@ -4431,6 +4474,10 @@ impl<'t> Fteqcc<'t, '_> {
             match at.kind {
                 Kind::Expr(Expr::Name) => {
                     break at.typed.def.filter(|_| at.typed.constant.is_none()).ok_or(gap)?;
+                }
+                // FTEF-31.33: an entity's array of fields is the field's.
+                Kind::Expr(Expr::Member) if !self.of_struct(at)? => {
+                    break self.field_of(at, gap)?.1;
                 }
                 Kind::Expr(Expr::Member) => {
                     steps.push(at);
@@ -4615,14 +4662,14 @@ impl<'t> Fteqcc<'t, '_> {
     /// `OP_LOADA_*`: [`Self::indexed`], the index made an integer, then the `OP_LOADA_*` of the
     /// element's type of the array at it into a temporary.
     fn loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        if let Some(this) = self.member_element(node)? {
-            let field = self.element_field(node, gap)?;
+        if let Some(entity) = self.member_element(node)? {
+            let (entity, field) = self.element_field(node, entity, gap)?;
             let load = field_load_op(node.typed.etype).ok_or(gap)?;
             let load = match emulation(load) {
                 Emulation::Replaced(other) if !self.context_target(node).valid(load) => other,
                 _ => load,
             };
-            return Ok(self.made(load, Name::Def(this, 0), field));
+            return Ok(self.made(load, entity, field));
         }
         let load = match node.typed.etype.ok_or(gap)? {
             Etype::Float => Op::LoadaF,
@@ -4643,9 +4690,10 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self.made(load, Name::Def(def, 0), at))
     }
 
-    /// FTEF-31.33: `this` when `node`, `a[i]` or `a[i].m` at an index that is no constant, is
-    /// of `a`, a class's member array named bare in one of its member functions.
-    fn member_element(&self, node: &Node) -> Lowered<Option<DefId>> {
+    /// FTEF-31.33: the entity `node`, `a[i]` or `a[i].m` at an index that is no constant, is
+    /// read through when `a` is an array of fields: a class's member array named bare in one of
+    /// its member functions, `this`'s, or `e.a`, the entity `e`'s.
+    fn member_element(&self, node: &Node) -> Lowered<Option<Entity<'t>>> {
         let element = match node.kind {
             Kind::Expr(Expr::Member) => self.only_child(node)?,
             _ => node,
@@ -4657,18 +4705,36 @@ impl<'t> Fteqcc<'t, '_> {
         if self.node(*index)?.typed.constant.is_some() {
             return Ok(None);
         }
-        Ok(match self.member_field(self.node(*base)?) {
-            Some((Entity::This(this), _)) => Some(this),
-            _ => None,
-        })
+        let base = self.node(*base)?;
+        if let Some((entity @ Entity::This(_), _)) = self.member_field(base) {
+            return Ok(Some(entity));
+        }
+        if base.kind != Kind::Expr(Expr::Member) || self.of_struct(base)? {
+            return Ok(None);
+        }
+        let Ok((entity, field)) = self.field_of(base, Gap::Expr(Expr::Member)) else {
+            return Ok(None);
+        };
+        Ok(self
+            .function
+            .index
+            .array_len(field)
+            .map(|_| entity))
     }
 
-    /// FTEF-31.33: the field of a member array's element, or of its component, at an index that
-    /// is no constant: [`Self::indexed`], then `OP_LOADA_FLD` of the array at the index.
-    fn element_field(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+    /// FTEF-31.33, FTEF-31.34: the entity and the field of a member array's element, or of its
+    /// component, at an index that is no constant: [`Self::indexed`], then the entity, then
+    /// `OP_LOADA_FLD` of the array at the index.
+    fn element_field(
+        &mut self,
+        node: &Node,
+        entity: Entity<'_>,
+        gap: Gap,
+    ) -> Lowered<(Name, Name)> {
         let (def, at, mut word) = self.indexed(node, gap)?;
         let at = self.integer(at, &mut word);
-        Ok(self.made(Op::LoadaFld, Name::Def(def, 0), at))
+        let entity = self.entity(entity)?;
+        Ok((entity, self.made(Op::LoadaFld, Name::Def(def, 0), at)))
     }
 
     /// FTEF-31.46: `a[i]` at an index that is no constant on DarkPlaces' target, with
