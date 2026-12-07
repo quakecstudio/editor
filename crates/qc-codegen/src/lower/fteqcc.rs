@@ -4125,6 +4125,30 @@ impl<'t> Fteqcc<'t, '_> {
             let entity = self.entity(entity)?;
             return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
         }
+        // FTEF-31.26: at an index that is no constant the component's field is loaded from the
+        // vector field's own, as an array of fields' is, and read through the entity.
+        if field
+            && base.typed.ty == vector
+            && index.typed.constant.is_none()
+            && self.context_target(node).valid(Op::LoadaFld)
+            && self.member_element(node)?.is_none()
+        {
+            let (entity, field) = self.field_of(base, gap)?;
+            let entity = self.entity(entity)?;
+            let mut word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
+            let mut at = self.value(index)?;
+            if self.checks_bounds(node) {
+                at = self.integer(at, &mut word);
+                self.push(BodyStatement {
+                    a: Some(at),
+                    b: Some(Name::Count(VECTOR_WORDS)),
+                    ..BodyStatement::bare(Op::Boundcheck)
+                });
+            }
+            let at = self.integer(at, &mut word);
+            let component = self.made(Op::LoadaFld, Name::Def(field, 0), at);
+            return Ok(self.made(Op::LoadF, entity, component));
+        }
         if let (Some(vector), Some(constant)) = (base.typed.constant, index.typed.constant) {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
             return self.constant_word(vector, at, gap);
@@ -4312,8 +4336,7 @@ impl<'t> Fteqcc<'t, '_> {
         let mut word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
         let mut at = self.value(index)?;
         let target = self.context_target(node);
-        let checks = self.tree.context().flags_at(node.span.start);
-        if target.valid(Op::Boundcheck) && checks.has(FteFlag::Boundchecks) {
+        if self.checks_bounds(node) {
             at = self.integer(at, &mut word);
             self.push(BodyStatement {
                 a: Some(at),
@@ -4343,6 +4366,17 @@ impl<'t> Fteqcc<'t, '_> {
             };
         }
         Ok((def, at, word))
+    }
+
+    /// FTEF-31.24: whether an index read at `node` is checked by `OP_BOUNDCHECK`: where the
+    /// target has it and `boundchecks` is on.
+    fn checks_bounds(&self, node: &Node) -> bool {
+        self.context_target(node).valid(Op::Boundcheck)
+            && self
+                .tree
+                .context()
+                .flags_at(node.span.start)
+                .has(FteFlag::Boundchecks)
     }
 
     /// `OP_ADD_I` of `at` and `addend` at `node`; FTEF-27.24: when `at` is the temporary the
