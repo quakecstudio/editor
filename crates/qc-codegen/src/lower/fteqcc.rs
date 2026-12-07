@@ -3354,22 +3354,43 @@ impl<'t> Fteqcc<'t, '_> {
     /// yet.
     fn ternary(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Ternary);
-        let [condition, first, last] = node.children.as_slice() else {
-            return Err(gap.into());
+        let (condition, first, last) = match node.children.as_slice() {
+            [condition, first, last] => (*condition, Some(*first), *last),
+            [condition, last] => (*condition, None, *last),
+            _ => return Err(gap.into()),
         };
-        let (condition, first, last) = (
-            self.node(*condition)?,
-            self.node(*first)?,
-            self.node(*last)?,
-        );
+        let (condition, last) = (self.node(condition)?, self.node(last)?);
+        let first = first.map(|first| self.node(first)).transpose()?;
         let op = node.typed.opcode.ok_or(gap)?;
-        let test = self.test(condition, op, Taken::WhenFails, LiveCall::Copied)?;
-        let (value, first_etype) = self.ternary_arm(node, first, gap)?;
-        // `switch(r.cast->size)`: the first arm is stored by its size.
-        let by_size = match first_etype.words() {
-            VECTOR_WORDS => Op::StoreV,
-            2 => Op::StoreI64,
-            _ => Op::StoreF,
+        let (test, (value, first_etype), by_size) = match first {
+            Some(first) => {
+                let test = self.test(condition, op, Taken::WhenFails, LiveCall::Copied)?;
+                let (value, etype) = self.ternary_arm(node, first, gap)?;
+                // `switch(r.cast->size)`: the first arm is stored by its size; one of more than
+                // three words is "oversized ternary result" (FTEF-30.10).
+                let by_size = match self.arm_words(first, etype).ok_or(gap)? {
+                    VECTOR_WORDS => Op::StoreV,
+                    PAIR_WORDS => Op::StoreI64,
+                    0 | 1 => Op::StoreF,
+                    _ => return Err(gap.into()),
+                };
+                (test, (value, etype), by_size)
+            }
+            // FTE-8.3: `c ?: b` keeps the condition as the first arm, so the `NOT` that made it
+            // is kept (FTEF-34.16), stored after the jump by `(r.cast->size>=3)?OP_STORE_V:
+            // OP_STORE_F`.
+            None => {
+                let read = self.value(condition)?;
+                let mark = self.copies.len();
+                let test = self.jump_of(condition, read, op, Taken::WhenHolds, LiveCall::Copied)?;
+                let etype = condition.typed.etype.ok_or(gap)?;
+                let by_size = if etype.words() >= VECTOR_WORDS {
+                    Op::StoreV
+                } else {
+                    Op::StoreF
+                };
+                (test, (self.renamed(read, mark), etype), by_size)
+            }
         };
         let (result, first_store) = if let Some(made) = self.made_last(value) {
             (made.c.ok_or(Internal::Unlowered)?, None)
@@ -3402,7 +3423,7 @@ impl<'t> Fteqcc<'t, '_> {
         let skip = self.jump(Op::Goto, None);
         self.land(test);
         let (value, last_etype) = self.ternary_arm(node, last, gap)?;
-        let plain = !is_truth(first) && !is_truth(last);
+        let plain = !is_truth(first.unwrap_or(condition)) && !is_truth(last);
         let (value, last_etype) = match (first_etype, last_etype) {
             (Etype::Float, Etype::Integer | Etype::Uint) if plain => {
                 let float = self.convert(node, (value, None), last_etype, Etype::Float, gap)?;
@@ -3424,6 +3445,23 @@ impl<'t> Fteqcc<'t, '_> {
                 Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
             ) if first_etype.words() == last_etype.words() => {}
             _ => return Err(gap.into()),
+        }
+        // FTEF-30.20: a type copied by its size is stored by its pieces, as an assignment
+        // copies it.
+        if matches!(
+            last_etype,
+            Etype::Struct | Etype::Union | Etype::Variant | Etype::Double
+        ) {
+            let words = self.arm_words(last, last_etype).ok_or(gap)?;
+            for (op, word, _) in self.context_target(node).initialiser_pieces(words, Op::StoreF) {
+                self.push(BodyStatement {
+                    a: value.word(word),
+                    b: result.word(word),
+                    ..BodyStatement::bare(op)
+                });
+            }
+            self.land(skip);
+            return Ok(result);
         }
         let by_type = match definition_store(last_etype) {
             Some(Op::StoreI) if !self.context_target(node).valid(Op::StoreI) => Op::StoreF,
@@ -3451,11 +3489,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// type it then has.
     fn ternary_arm(&mut self, node: &Node, arm: &Node, gap: Gap) -> Lowered<(Name, Etype)> {
         let etype = arm.typed.etype.ok_or(gap)?;
-        // A type copied by its size has no store of its own to the result.
-        if matches!(
-            etype,
-            Etype::Struct | Etype::Union | Etype::Variant | Etype::Double | Etype::Void
-        ) {
+        if etype == Etype::Void {
             return Err(gap.into());
         }
         let value = self.value(arm)?;
@@ -3468,6 +3502,17 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok((float.0, Etype::Float));
         }
         Ok((value, etype))
+    }
+
+    /// The words of an arm of a ternary of basic type `etype`: a struct's or a union's its
+    /// layout's.
+    fn arm_words(&self, arm: &Node, etype: Etype) -> Option<u32> {
+        match etype {
+            Etype::Struct | Etype::Union => Some(self.shape_of(arm.typed.ty.as_ref()?)?.words),
+            Etype::Variant => Some(VECTOR_WORDS),
+            Etype::Double => Some(PAIR_WORDS),
+            _ => Some(etype.words()),
+        }
     }
 
     /// FTEF-30.4: `-e`, the operand, then the zero of its type made where it is, then `0 - e`
