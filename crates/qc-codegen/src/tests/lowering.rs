@@ -940,6 +940,38 @@ fn converted_cases_lower() {
     }
 }
 
+// spec FTEF-31.4: `&e.f` is `OP_ADDRESS` of the entity's field, and `&a` of a definition or an
+// array's element `OP_GLOBALADDRESS`, which a target without it refuses.
+// spec FTEF-31.48: an element's address is the array's and its words from the start, a constant
+// integer, the index scaled to words made where it folds.
+// spec FTEF-30.11: `sizeof` is an unsigned constant, read as its immediate.
+#[test]
+fn addresses_and_sizes_lower() {
+    let source = "typedef struct { float a, b; } st; float x; float a[4]; int n; float *p;\n\
+         entity e; .float fl; __variant *q; int c; void*(int s) memalloc = #384;\n\
+         vector va[3]; vector *vp; st sa[3]; st *sp; void(float *z) f = #1;\n\
+         void() t1 = { n = sizeof(st); }; void() t2 = { q = &e.fl; };\n\
+         void() t3 = { p = &x; }; void() t4 = { local float l; p = &l; };\n\
+         void() t5 = { p = &a[2]; }; void() t6 = { vp = &va[1]; }; void() t7 = { sp = &sa[1]; };\n\
+         void() t8 = { f(&x); }; void() t9 = { p = memalloc(sizeof(st) * c); };\n";
+    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 2)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+    // An address under `qccx` is a pointer's load, not covered; under `pointerrelocs` it is
+    // the same `OP_GLOBALADDRESS`.
+    let source = "float x; float *p; entity e; .float fl;\n\
+         void() t1 = { if (&x) x = 1; }; void() t2 = { if (&e.fl) x = 1; };\n\
+         void() t3 = { p = &x; };\n";
+    for (flag, lowered) in [("qccx", 0), ("pointerrelocs", 3)] {
+        let pragma = format!("#pragma target fte\n#pragma flag enable {flag}");
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

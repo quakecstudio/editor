@@ -1766,6 +1766,12 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
+            Kind::Expr(Expr::Unary(Some(UnaryOp::AddressOf))) => self.address_of(node),
+            // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate; the operand of
+            // `sizeof e` is read, which makes what it names, not covered yet.
+            Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {
+                self.literal(node)
+            }
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
                 let inner = self.only_child(node)?;
@@ -2526,6 +2532,59 @@ impl<'t> Fteqcc<'t, '_> {
             a: Some(operand),
             c: Some(made),
             ..BodyStatement::bare(op)
+        });
+        Ok(made)
+    }
+
+    /// Whether `sizeof` `node` takes a type, not an expression.
+    fn of_type(&self, node: &Node) -> Lowered<bool> {
+        for &child in &node.children {
+            if matches!(self.node(child)?.kind, Kind::Expr(_)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// FTEF-31.48: `&a`, by `OP_GLOBALADDRESS` into a temporary: of a definition named whole,
+    /// or of an element of an array as [`Self::element`] reads it, the words to it an integer;
+    /// FTEF-31.4: `&e.f`, `OP_ADDRESS` of the entity's field. A member of a struct and an
+    /// address under `qccx` are not covered yet; on a target without `OP_GLOBALADDRESS` the
+    /// checker refuses `&a`, so no written body has one.
+    fn address_of(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Unary(Some(UnaryOp::AddressOf)));
+        let operand = self.only_child(node)?;
+        let flags = self.tree.context().flags_at(node.span.start);
+        if flags.has(FteFlag::Qccx) {
+            return Err(gap.into());
+        }
+        if operand.kind == Kind::Expr(Expr::Member) {
+            let (entity, field) = self.field_of(operand, gap)?;
+            let entity = self.value(entity)?;
+            return Ok(self.made(Op::Address, entity, Name::Def(field, 0)));
+        }
+        let (base, index) = match operand.kind {
+            Kind::Expr(Expr::Name) => match self.value(operand)? {
+                name @ Name::Def(..) => (name, None),
+                _ => return Err(gap.into()),
+            },
+            Kind::Expr(Expr::Index) => {
+                // The element as it is read, its index scaled to words where it folds.
+                let Name::Def(def, words) = self.element(operand)? else {
+                    return Err(gap.into());
+                };
+                let words = i32::try_from(words).map_err(|_| gap)?;
+                let index = Constant::int(words).immediate().ok_or(gap)?;
+                (Name::Def(def, 0), Some(Name::Immediate(index)))
+            }
+            _ => return Err(gap.into()),
+        };
+        let made = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: Some(base),
+            b: index,
+            c: Some(made),
+            ..BodyStatement::bare(Op::Globaladdress)
         });
         Ok(made)
     }
