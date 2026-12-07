@@ -38,6 +38,8 @@ const WORD_BITS: u32 = 32;
 /// The bits of a byte, which `OP_BITEXTEND_*`'s operand holds the width in and the offset
 /// above (`(bitofs<<8)|bits`).
 const BYTE_BITS: u32 = 8;
+/// The bits of a 16-bit integer.
+const SHORT_BITS: u32 = 16;
 /// The low byte of a word.
 const BYTE_MASK: u32 = 0xff;
 
@@ -1787,15 +1789,19 @@ impl<'t> Fteqcc<'t, '_> {
     /// `(bitofs<<8)|bits`.
     fn bit_read(&mut self, node: &Node, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
         let word = self.bit_word(node, bitfield, gap)?;
+        self.extend(node, word, bitfield, gap)
+    }
+
+    /// `QCC_BitfieldToDef`: the bits `bitfield` of `word` by `OP_BITEXTEND_I` of a signed base,
+    /// `OP_BITEXTEND_U` of an unsigned one, with `(bitofs<<8)|bits` (FTEF-6.15).
+    fn extend(&mut self, at: &Node, word: Name, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
         let operand = Constant::uint(bitfield.extend_operand());
         let operand = (
             Name::Immediate(operand.immediate().ok_or(gap)?),
             Some(operand),
         );
         let op = bitfield.extend_op();
-        Ok(self
-            .emit(node, None, op, (word, None), Some(operand), gap)?
-            .0)
+        Ok(self.emit(at, None, op, (word, None), Some(operand), gap)?.0)
     }
 
     /// FTEF-6.15, `QCC_PR_Statement_BitCopy`: `a = b` to the bitfield member `target`: the
@@ -1869,10 +1875,30 @@ impl<'t> Fteqcc<'t, '_> {
                 .into_iter()
                 .map(|(op, word)| (op, word, None))
                 .collect(),
-            (
-                None,
-                Some(etype @ (Etype::Int64 | Etype::Uint64 | Etype::Double | Etype::Variant)),
-            ) => opcodes.initialiser_pieces(etype.words(), etype.initialiser_store()),
+            (None, Some(etype @ (Etype::Int64 | Etype::Uint64))) => {
+                opcodes.initialiser_pieces(etype.words(), etype.initialiser_store())
+            }
+            // `QCC_StoreToSRef` has no case of a double or a variant: copied by its size.
+            (None, Some(etype @ (Etype::Double | Etype::Variant))) => opcodes
+                .store_pieces(etype.words())
+                .into_iter()
+                .map(|(op, word)| (op, word, None))
+                .collect(),
+            // FTEF-2.12: an 8- or 16-bit integer a definition holds whole takes its word, stored
+            // by `OP_STORE_F`.
+            (None, Some(etype))
+                if self.narrow(target).is_some() && target.kind == Kind::Expr(Expr::Name) =>
+            {
+                let place = self.place(target)?;
+                let read = self.value(value)?;
+                let value = self.converted(node, value, read, etype, Gap::Store)?.0;
+                self.push(BodyStatement {
+                    a: Some(value),
+                    b: Some(place),
+                    ..BodyStatement::bare(Op::StoreF)
+                });
+                return Ok(value);
+            }
             (None, _) => return Err(Gap::Store.into()),
         };
         let to = self.struct_place(target)?;
@@ -1893,8 +1919,15 @@ impl<'t> Fteqcc<'t, '_> {
                 return Ok(to);
             }
             Some(loaded)
-        } else {
+        } else if matches!(
+            self.unparenthesised(value)?.kind,
+            Kind::Expr(Expr::Name | Expr::Index | Expr::Member)
+        ) {
             Some(self.struct_place(value)?)
+        } else {
+            // FTEF-27.20: any other value, a literal's immediate or a call's return, is copied
+            // from its words.
+            Some(self.value(value)?)
         };
         for (op, word, half) in pieces {
             let a = match from {
@@ -2122,11 +2155,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// A value narrower than a word, or of bits of its own, is not covered yet.
     fn stored_words(&self, target: &Node, etype: Etype) -> Lowered<Option<u32>> {
         let gap = Gap::Store;
-        let narrow = matches!(
-            target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
-            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
-        );
-        if narrow {
+        if self.narrow(target).is_some() {
             return Err(gap.into());
         }
         match etype {
@@ -2434,10 +2463,39 @@ impl<'t> Fteqcc<'t, '_> {
         (value == made && statement.c == Some(made)).then_some(statement)
     }
 
+    /// FTEF-2.12: the bitfield an 8- or 16-bit integer `node` is read as at bit 0 of its word,
+    /// through a typedef too; `None` for a value of any other type.
+    fn narrow(&self, node: &Node) -> Option<Bitfield> {
+        let ty = node.typed.ty.as_ref()?;
+        let ty = self.function.index.alias(ty).unwrap_or(ty);
+        let (bits, signed) = match ty.fteqcc_scalar()? {
+            CScalar::Int8 => (BYTE_BITS, true),
+            CScalar::Uint8 => (BYTE_BITS, false),
+            CScalar::Int16 => (SHORT_BITS, true),
+            CScalar::Uint16 => (SHORT_BITS, false),
+            _ => return None,
+        };
+        Some(Bitfield {
+            bits,
+            offset: 0,
+            word: 0,
+            byte: 0,
+            signed,
+        })
+    }
+
     /// What a value names once the statements that make it are emitted: an operand, a binary
     /// operator's temporary or a field's load.
     fn value(&mut self, node: &Node) -> Lowered<Name> {
         match node.kind {
+            // FTEF-2.12: an 8- or 16-bit definition is read by its bits at bit 0 of its word.
+            Kind::Expr(Expr::Name)
+                if node.typed.constant.is_none()
+                    && let Some(bitfield) = self.narrow(node) =>
+            {
+                let word = self.place(node)?;
+                self.extend(node, word, bitfield, Gap::Expr(Expr::Name))
+            }
             // `a, b`: `a` discarded, then `b`'s value.
             Kind::Expr(Expr::Binary(Some(BinaryOp::Comma))) => {
                 let [first, second] = node.children.as_slice() else {
@@ -4173,11 +4231,14 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Err(gap.into()),
         };
         let index = self.function.index;
-        // The words of the call's value, by its basic type.
+        // The words of the call's value, by its type's layout (`QCC_ClobberDef` copies the
+        // whole of it, FTE-18.13).
         let returned = match index.etype(&function.ret).ok_or(gap)? {
             Etype::Void => None,
-            etype if slot_store(etype).ok_or(gap)? == Op::StoreV => Some(VECTOR_WORDS),
-            _ => Some(1),
+            Etype::Struct | Etype::Union => {
+                Some(index.struct_shape(&function.ret).ok_or(gap)?.words)
+            }
+            etype => Some(etype.words()),
         };
         let op = node.typed.opcode.ok_or(gap)?;
         if let Some(random) = Random::of(op) {
@@ -4779,17 +4840,8 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Name) => {
                 let def = node.typed.def.ok_or(Gap::Store)?;
                 let index = self.function.index;
-                // FTEF-6.53: an 8- or 16-bit value is read and stored by its bits, which are not
-                // covered yet.
-                let narrow = index.def(def).is_some_and(|def| {
-                    let ty = index.alias(&def.ty).unwrap_or(&def.ty);
-                    matches!(
-                        ty.fteqcc_scalar(),
-                        Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
-                    )
-                });
                 // FTEF-19.69: an unknown name's stand-in, an error, names nothing to read.
-                if narrow || index.array_len(def).is_some() || index.stands_in_for_unknown(def) {
+                if index.array_len(def).is_some() || index.stands_in_for_unknown(def) {
                     return Err(Gap::Store.into());
                 }
                 Ok(Name::Def(def, 0))
