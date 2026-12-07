@@ -1228,8 +1228,12 @@ impl<'t> Fteqcc<'t, '_> {
             .context_target(node)
             .initialiser_pieces(words, Op::StoreF)
         {
+            // The value's first word is the value itself, a block's start.
             self.push(BodyStatement {
-                a: from.word(word),
+                a: match word {
+                    0 => Some(from),
+                    word => from.word(word),
+                },
                 b: to.word(word),
                 ..BodyStatement::bare(op)
             });
@@ -3687,14 +3691,32 @@ impl<'t> Fteqcc<'t, '_> {
         self.tree.context().target_at(node.span.start)
     }
 
-    /// The last statement, when it made `value`, a temporary.
+    /// The last statement, when it made `value`, a temporary; FTEF-31.43: or the block one
+    /// load filled, which is then no block.
     fn made_last(&mut self, value: Name) -> Option<&mut BodyStatement> {
-        let last = self.body.statements.len().checked_sub(1)?;
-        let made = Name::Made(u32::try_from(last).ok()?);
-        let statement = self.body.statements.get_mut(last)?;
+        let last = u32::try_from(self.body.statements.len().checked_sub(1)?).ok()?;
+        let made = Name::Made(last);
+        let block = self
+            .body
+            .effects
+            .last()
+            .is_some_and(|&(at, effect)| at == last && matches!(effect, Effect::Block(_)));
+        let filled = block
+            && self
+                .body
+                .statements
+                .last()
+                .is_some_and(|statement| statement.c == Some(Name::MadeWord(last, 0)));
+        let statement = self.body.statements.last()?;
         // `OpAssignsToC`: no store folds into an in-place update through an address.
         let assigns = Opcode::of(statement.op).is_some_and(|opcode| opcode.assigns_to_c());
-        (value == made && statement.c == Some(made) && assigns).then_some(statement)
+        if value != made || !assigns || !(filled || statement.c == Some(made)) {
+            return None;
+        }
+        if filled {
+            self.body.effects.pop();
+        }
+        self.body.statements.last_mut()
     }
 
     /// The statement that made `value`, a temporary, when it is the last that took one: only a
@@ -8609,18 +8631,25 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let at = self.integer(at, &mut word);
         let pairs = self.context_target(node).valid(Op::LoadaI64);
-        // FTEF-31.43: a value one load reads is that load's.
+        // FTEF-31.43: a value one load reads is read into a block by that load, which an
+        // assignment then makes in its target ([`Self::made_last`]).
         let one = match words {
             VECTOR_WORDS => Some(Op::LoadaV),
             2 if pairs => Some(Op::LoadaI64),
             1 => Some(Op::LoadaI),
             _ => None,
         };
-        if let Some(op) = one {
-            return Ok(self.made(op, Name::Def(def, 0), at));
-        }
         let block = self.next();
         self.body.effects.push((block, Effect::Block(words)));
+        if let Some(op) = one {
+            self.push(BodyStatement {
+                op,
+                a: Some(Name::Def(def, 0)),
+                b: Some(at),
+                c: Some(Name::MadeWord(block, 0)),
+            });
+            return Ok(Name::Made(block));
+        }
         let mut piece: u32 = 0;
         while piece < words {
             let left = words.saturating_sub(piece);
