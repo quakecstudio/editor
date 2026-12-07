@@ -2778,10 +2778,14 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-30.3: `c ? a : b`, the jump the check chose past `a` when `c` does not hold, `a`
     /// stored by its size to a temporary, a `GOTO` past `b`, and `b` stored by its type to the
-    /// same temporary, which is the value. An arm made by the statement before its store is
-    /// made in the temporary instead (FTEF-30.13); a call's value in the first arm is copied
-    /// out of `RETURN` first (FTE-18.13). Arms of two types, a constant condition and `c ?: b`
-    /// are not covered yet.
+    /// same temporary, which is the value. An integer arm is made a float first where the
+    /// target has no `OP_STORE_IF`, a truth value not; FTEF-30.18: a float first arm and an
+    /// integer last, the last made a float; an integer first and a float last, the first's
+    /// store `OP_STORE_IF`; two integers of one width, the same words. An arm made by the
+    /// statement before its store is made in the temporary instead (FTEF-30.13); a call's
+    /// value in the first arm is copied out of `RETURN` first (FTE-18.13). Arms of other types,
+    /// one of more words than a vector's or copied by its size, and `c ?: b` are not covered
+    /// yet.
     fn ternary(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Ternary);
         let [condition, first, last] = node.children.as_slice() else {
@@ -2793,23 +2797,16 @@ impl<'t> Fteqcc<'t, '_> {
             self.node(*last)?,
         );
         let op = node.typed.opcode.ok_or(gap)?;
-        let ty = first.typed.ty.as_ref().ok_or(gap)?;
-        let (by_size, by_type) = match first.typed.etype {
-            Some(Etype::Float) => (Op::StoreF, Op::StoreF),
-            Some(Etype::Vector) => (Op::StoreV, Op::StoreV),
-            Some(Etype::String) => (Op::StoreF, Op::StoreS),
-            Some(Etype::Entity) => (Op::StoreF, Op::StoreEnt),
-            Some(Etype::Field) => (Op::StoreF, Op::StoreFld),
-            Some(Etype::Function) => (Op::StoreF, Op::StoreFnc),
-            _ => return Err(gap.into()),
-        };
-        if last.typed.ty.as_ref() != Some(ty) || condition.typed.constant.is_some() {
-            return Err(gap.into());
-        }
         let test = self.test(condition, op, Taken::WhenFails, LiveCall::Copied)?;
-        let value = self.value(first)?;
-        let result = if let Some(made) = self.made_last(value) {
-            made.c.ok_or(Internal::Unlowered)?
+        let (value, first_etype) = self.ternary_arm(node, first, gap)?;
+        // `switch(r.cast->size)`: the first arm is stored by its size.
+        let by_size = match first_etype.words() {
+            VECTOR_WORDS => Op::StoreV,
+            2 => Op::StoreI64,
+            _ => Op::StoreF,
+        };
+        let (result, first_store) = if let Some(made) = self.made_last(value) {
+            (made.c.ok_or(Internal::Unlowered)?, None)
         } else {
             let mut from = value;
             if value == Name::Return {
@@ -2828,16 +2825,46 @@ impl<'t> Fteqcc<'t, '_> {
                 from = copy;
             }
             let result = Name::Made(self.next());
+            let at = self.body.statements.len();
             self.push(BodyStatement {
                 a: Some(from),
                 b: Some(result),
                 ..BodyStatement::bare(by_size)
             });
-            result
+            (result, Some(at))
         };
         let skip = self.jump(Op::Goto, None);
         self.land(test);
-        let value = self.value(last)?;
+        let (value, last_etype) = self.ternary_arm(node, last, gap)?;
+        let plain = !is_truth(first) && !is_truth(last);
+        let (value, last_etype) = match (first_etype, last_etype) {
+            (Etype::Float, Etype::Integer | Etype::Uint) if plain => {
+                let float = self.convert(node, (value, None), last_etype, Etype::Float, gap)?;
+                (float.0, Etype::Float)
+            }
+            _ => (value, last_etype),
+        };
+        match (first_etype, last_etype) {
+            (a, b) if a == b => {}
+            (Etype::Integer, Etype::Float) if plain => {
+                let store = first_store
+                    .and_then(|at| self.body.statements.get_mut(at))
+                    .filter(|store| matches!(store.op, Op::StoreF | Op::StoreI))
+                    .ok_or(gap)?;
+                store.op = Op::StoreIf;
+            }
+            (
+                Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
+                Etype::Integer | Etype::Uint | Etype::Int64 | Etype::Uint64,
+            ) if first_etype.words() == last_etype.words() => {}
+            _ => return Err(gap.into()),
+        }
+        let by_type = match definition_store(last_etype) {
+            Some(Op::StoreI) if !self.context_target(node).valid(Op::StoreI) => Op::StoreF,
+            Some(store) => store,
+            None if matches!(last_etype, Etype::Int64 | Etype::Uint64) => Op::StoreI64,
+            None => return Err(gap.into()),
+        };
         if value != Name::Return
             && let Some(made) = self.made_last(value)
         {
@@ -2851,6 +2878,30 @@ impl<'t> Fteqcc<'t, '_> {
         }
         self.land(skip);
         Ok(result)
+    }
+
+    /// An arm of the ternary `node` read, an integer made a float where the target has no
+    /// `OP_STORE_IF` and it is no truth value (`val.cast->type == ev_integer`), with the basic
+    /// type it then has.
+    fn ternary_arm(&mut self, node: &Node, arm: &Node, gap: Gap) -> Lowered<(Name, Etype)> {
+        let etype = arm.typed.etype.ok_or(gap)?;
+        // A type copied by its size has no store of its own to the result.
+        if matches!(
+            etype,
+            Etype::Struct | Etype::Union | Etype::Variant | Etype::Double | Etype::Void
+        ) {
+            return Err(gap.into());
+        }
+        let value = self.value(arm)?;
+        if etype == Etype::Integer
+            && !is_truth(arm)
+            && !self.context_target(node).valid(Op::StoreIf)
+        {
+            let float =
+                self.convert(node, (value, arm.typed.constant), etype, Etype::Float, gap)?;
+            return Ok((float.0, Etype::Float));
+        }
+        Ok((value, etype))
     }
 
     /// FTEF-30.4: `-e`, the operand, then the zero of its type made where it is, then `0 - e`
@@ -6003,6 +6054,16 @@ const fn own_load(etype: Option<Etype>) -> Option<Op> {
         Some(Etype::Function) => Some(Op::LoadFnc),
         _ => None,
     }
+}
+
+/// Whether `node` is a truth value, `ev_boolean`, which a ternary does not convert
+/// (FTEF-30.18).
+fn is_truth(node: &Node) -> bool {
+    node.typed
+        .ty
+        .as_ref()
+        .and_then(Type::fteqcc_scalar)
+        .is_some_and(CScalar::is_boolean)
 }
 
 /// The store of an argument to a parameter slot of basic type `etype`, by its size

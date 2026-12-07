@@ -785,8 +785,10 @@ impl Bitfield {
     /// The operand `OP_BITEXTEND_*` reads it by, `QCC_MakeUIntConst((bitofs<<8)|bits)`.
     #[must_use]
     pub fn extend_operand(self) -> u32 {
+        // The offset is the operand's second byte, the width its first.
+        const OFFSET_SHIFT: u32 = 8;
         self.offset
-            .checked_shl(8)
+            .checked_shl(OFFSET_SHIFT)
             .map_or(self.bits, |high| high | self.bits)
     }
 
