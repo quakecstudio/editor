@@ -886,6 +886,21 @@ fn returns_of_other_types_lower() {
     }
 }
 
+// spec FTEF-14.81: `__FUNC__` is read as a string, the function's name, as an argument or a value;
+// a string definition is read as itself.
+#[test]
+fn function_names_lower() {
+    let source = "void(string a, string b) ne = #1; string s;\n\
+         void() t1 = { ne(__FUNC__, \"x\"); }; void() t2 = { s = __FUNC__; };\n\
+         void() t3 = { local string l = __FUNC__; s = l; };\n\
+         const string K = \"k\"; string V = \"v\"; void() t4 = { ne(K, V); s = K; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

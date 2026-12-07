@@ -3177,6 +3177,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         match expr {
+            // FTEF-14.81: `__FUNC__` names no definition but the function's name, a string.
+            Expr::Name if node.typed.string.is_some() => self.literal(node),
             Expr::Name => self.place(node).map_err(|_| Gap::Expr(expr).into()),
             Expr::Literal => self.literal(node),
             Expr::Paren => {
