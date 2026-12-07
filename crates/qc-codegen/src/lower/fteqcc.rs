@@ -6974,11 +6974,26 @@ impl<'t> Fteqcc<'t, '_> {
                 .first()
                 .map(|&base| self.node(base))
                 .transpose()?;
+            let target = self.context_target(node);
+            // FTEF-31.15: only a definition has the length prefix a fetch reads.
+            let named = base.is_some_and(|base| base.kind == Kind::Expr(Expr::Name));
             return match base.and_then(|base| base.typed.def) {
-                Some(def) if !self.context_target(node).valid(Op::LoadaF) => {
-                    self.array_get(node, def, index)
+                Some(_) if target.valid(Op::LoadaF) => self.loaded(node, gap),
+                // FTEF-31.35: fetched at the index plus the member's word; FTEF-31.47: a vector
+                // element's component from the vector fetched whole.
+                Some(def) if named && target.valid(Op::FetchGblF) && self.prefixed(def) => {
+                    if element.typed.etype == Some(Etype::Vector) && !target.indexes_words() {
+                        let word = self.member_word(node, element).ok_or(gap)?;
+                        let vector = self.fetched(element, gap)?;
+                        return match word {
+                            0 => Ok(vector),
+                            word => vector.word(word).ok_or_else(|| gap.into()),
+                        };
+                    }
+                    self.fetched(node, gap)
                 }
-                _ => self.loaded(node, gap),
+                Some(def) => self.array_get(node, def, index),
+                None => self.loaded(node, gap),
             };
         }
         // FTEF-31.32: a member of an element of a struct's member array.
@@ -7913,8 +7928,13 @@ impl<'t> Fteqcc<'t, '_> {
         gap: Gap,
     ) -> Lowered<Option<Name>> {
         let vector = Some(Type::Simple(SimpleType::Vector));
-        // QC-11.7: an entity's vector field at a constant index is its component's field, loaded.
-        let field = self.is_field(base)?;
+        // QC-11.7: an entity's vector field at a constant index is its component's field, loaded;
+        // FTEF-31.33: an array of vector fields is indexed by its elements.
+        let array = base
+            .typed
+            .def
+            .is_some_and(|def| self.function.index.array_len(def).is_some());
+        let field = !array && self.is_field(base)?;
         if let (true, true, Some(constant)) = (field, base.typed.ty == vector, index.typed.constant)
         {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
@@ -8046,18 +8066,12 @@ impl<'t> Fteqcc<'t, '_> {
         let Some(constant) = index.typed.constant else {
             let target = self.context_target(node);
             let def = base.typed.def.filter(|_| inner.is_none()).ok_or(gap)?;
-            // FTEF-31.15: a class's member field has no length prefix to fetch by.
-            let prefixed = self
-                .function
-                .index
-                .def(def)
-                .is_some_and(|d| d.member_of.is_none());
             return if target.valid(Op::LoadaF) {
                 self.loaded(node, gap)
             } else if target.valid(Op::GloadF) {
                 self.global_loaded(node, gap)
-            } else if target.valid(Op::FetchGblF) && prefixed {
-                self.fetched(node, (def, index), gap)
+            } else if target.valid(Op::FetchGblF) && self.prefixed(def) {
+                self.fetched(node, gap)
             } else {
                 self.array_get(node, def, index)
             };
@@ -8702,25 +8716,64 @@ impl<'t> Fteqcc<'t, '_> {
         made
     }
 
-    /// FTEF-31.15: `a[i]` at an index that is no constant on a target with `OP_FETCH_GBL_*`
-    /// (Hexen II's): the index made a float, then the `OP_FETCH_GBL_*` of the element's type of
-    /// the array at it, a vector array's index divided by 3 first. A value of other words is
-    /// not covered yet.
-    fn fetched(&mut self, node: &Node, (def, index): (DefId, &Node), gap: Gap) -> Lowered<Name> {
+    /// FTEF-31.15, FTEF-31.35: `a[i]` or `a[i].m` at an index that is no constant on a target
+    /// with `OP_FETCH_GBL_*` (Hexen II's): [`Self::indexed`], the index in words, then the
+    /// `OP_FETCH_GBL_*` of the element's type of the array at it, a vector's index divided by 3
+    /// first; a struct's words fetched one at a time into a block, each at the index plus its
+    /// word.
+    fn fetched(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let fetch = match node.typed.etype.ok_or(gap)? {
-            Etype::Float | Etype::Integer | Etype::Pointer | Etype::Field => Op::FetchGblF,
-            Etype::Vector => Op::FetchGblV,
-            Etype::String => Op::FetchGblS,
-            Etype::Entity => Op::FetchGblE,
-            Etype::Function => Op::FetchGblFnc,
+            Etype::Float | Etype::Integer | Etype::Pointer | Etype::Field => Some(Op::FetchGblF),
+            Etype::Vector => Some(Op::FetchGblV),
+            Etype::String => Some(Op::FetchGblS),
+            Etype::Entity => Some(Op::FetchGblE),
+            Etype::Function => Some(Op::FetchGblFnc),
+            Etype::Struct | Etype::Union => None,
             _ => return Err(gap.into()),
         };
-        let at = self.value(index)?;
-        let mut at = self.converted(node, index, at, Etype::Float, gap)?.0;
-        if fetch == Op::FetchGblV {
-            at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+        let (def, at, word) = self.indexed(node, gap)?;
+        let at = match word {
+            IndexWord::Float => at,
+            IndexWord::Integer => self.made_from(Op::ConvItof, at),
+        };
+        match fetch {
+            Some(Op::FetchGblV) => {
+                let at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
+                Ok(self.made(Op::FetchGblV, Name::Def(def, 0), at))
+            }
+            Some(fetch) => Ok(self.made(fetch, Name::Def(def, 0), at)),
+            None => {
+                let ty = self.element_type(node).ok_or(gap)?;
+                let words = self.shape_of(ty).ok_or(gap)?.words;
+                let block = self.next();
+                self.body.effects.push((block, Effect::Block(words)));
+                for word in 0..words {
+                    let index = match word {
+                        0 => at,
+                        word => {
+                            let word = f32::from(u16::try_from(word).map_err(|_| gap)?);
+                            self.made(Op::AddF, at, float_immediate(word))
+                        }
+                    };
+                    self.push(BodyStatement {
+                        a: Some(Name::Def(def, 0)),
+                        b: Some(index),
+                        c: Some(Name::MadeWord(block, word)),
+                        ..BodyStatement::bare(Op::FetchGblF)
+                    });
+                }
+                Ok(Name::Made(block))
+            }
         }
-        Ok(self.made(fetch, Name::Def(def, 0), at))
+    }
+
+    /// FTEF-31.15: whether the array `def` has the length prefix `OP_FETCH_GBL_*` reads, which
+    /// a class's member field has not.
+    fn prefixed(&self, def: DefId) -> bool {
+        self.function
+            .index
+            .def(def)
+            .is_some_and(|d| d.member_of.is_none())
     }
 
     /// FTEF-31.20: `a[i] = v` or `a[i].m = v` at an index that is no constant, on a target
