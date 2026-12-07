@@ -2128,6 +2128,9 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Name) if self.member_field(node).is_some() => {
                 self.field_load(node, Gap::Expr(Expr::Name))
             }
+            Kind::Expr(Expr::Index) if self.character(node)?.is_some() => {
+                self.character_load(node)
+            }
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
@@ -3098,6 +3101,42 @@ impl<'t> Fteqcc<'t, '_> {
             _ => return Ok(false),
         };
         Ok(base.typed.etype == Some(Etype::Pointer))
+    }
+
+    /// FTEF-31.2: the string and the index of `node` when it is `s[i]`, a string's character,
+    /// outside `qccx`, which offsets the string instead.
+    fn character(&self, node: &Node) -> Lowered<Option<(&'t Node, &'t Node)>> {
+        let [base, index] = node.children.as_slice() else {
+            return Ok(None);
+        };
+        let base = self.node(*base)?;
+        let qccx = self.tree.context().flags_at(node.span.start).has(FteFlag::Qccx);
+        // An array of strings, or a row of one, is indexed as an array.
+        let array = base.kind == Kind::Expr(Expr::Index)
+            || base
+                .typed
+                .def
+                .is_some_and(|def| self.function.index.array_len(def).is_some());
+        if base.typed.etype != Some(Etype::String) || qccx || array {
+            return Ok(None);
+        }
+        Ok(Some((base, self.node(*index)?)))
+    }
+
+    /// FTEF-31.18: `s[i]`, the string, then the index, then `OP_LOADP_C` of them at a float
+    /// index, else `OP_LOADP_U8` of the index made an integer, into a temporary.
+    fn character_load(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Index);
+        let (string, index) = self.character(node)?.ok_or(gap)?;
+        let string = self.value(string)?;
+        let at = (self.value(index)?, index.typed.constant);
+        let from = index.typed.etype.ok_or(gap)?;
+        let (load, at) = if from == Etype::Float {
+            (Op::LoadpC, at.0)
+        } else {
+            (Op::LoadpU8, self.convert(index, at, from, Etype::Integer, gap)?.0)
+        };
+        Ok(self.made(load, string, at))
     }
 
     /// FTEF-31.21, FTEF-4.6: `*p`, `p[i]`, `p.m` or `p[i].m`, read by `OP_LOADP_*` of the
