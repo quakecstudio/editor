@@ -351,6 +351,8 @@ enum Updated {
     Place(Name),
     /// The field of the entity.
     Field(Name, DefId),
+    /// A word and the bits of it the value is packed in (FTEF-6.15).
+    Packed(Name, Bitfield),
 }
 
 /// FTEF-29.17: the opcodes that update what an address points at in place, each a compound
@@ -1576,8 +1578,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let (target, value) = (self.node(*target)?, self.node(*value)?);
-        if let Some(bitfield) = target.typed.bitfield {
-            return self.bit_store(node, (target, value), bitfield, used);
+        if let Some(packed) = self.packed(target, Gap::Store)? {
+            return self.bit_store(node, (target, value), packed, used);
         }
         let target_etype = target.typed.etype;
         // FTEF-6.31: a struct or a union is copied by its words to an element at a constant
@@ -1765,31 +1767,55 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(value)
     }
 
-    /// FTEF-6.15: the word the bitfield member `node` is in: of a struct a definition holds or
-    /// an element at a constant index, the struct's word plus the bitfield's. Any other is not
-    /// covered yet.
-    fn bit_word(&mut self, node: &Node, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
-        if node.kind != Kind::Expr(Expr::Member) {
-            return Err(gap.into());
+    /// FTEF-6.15, FTEF-2.12: the word `node` is packed in and its bits there, when it is a
+    /// bitfield member of a struct a definition holds or of an element at a constant index (the
+    /// struct's word plus the bitfield's), or an element of an array of 8- or 16-bit integers
+    /// at a constant index (`index * bits` bits in, `ret.ofs += bitofs>>5`). `None` for any
+    /// other value; a bitfield member of anything else is not covered yet.
+    fn packed(&mut self, node: &Node, gap: Gap) -> Lowered<Option<(Name, Bitfield)>> {
+        if let Some(bitfield) = node.typed.bitfield {
+            if node.kind != Kind::Expr(Expr::Member) {
+                return Err(gap.into());
+            }
+            let of = self.unparenthesised(self.only_child(node)?)?;
+            let start = match of.kind {
+                Kind::Expr(Expr::Name) => self.place(of)?,
+                Kind::Expr(Expr::Index) if !self.indexed_by_value(of)? => self.element(of)?,
+                _ => return Err(gap.into()),
+            };
+            let Name::Def(def, at) = start else {
+                return Err(gap.into());
+            };
+            return Ok(Some((
+                Name::Def(def, at.saturating_add(bitfield.word)),
+                bitfield,
+            )));
         }
-        let of = self.unparenthesised(self.only_child(node)?)?;
-        let start = match of.kind {
-            Kind::Expr(Expr::Name) => self.place(of)?,
-            Kind::Expr(Expr::Index) if !self.indexed_by_value(of)? => self.element(of)?,
-            _ => return Err(gap.into()),
+        let (Kind::Expr(Expr::Index), [base, index]) = (node.kind, node.children.as_slice()) else {
+            return Ok(None);
         };
-        match start {
-            Name::Def(def, at) => Ok(Name::Def(def, at.saturating_add(bitfield.word))),
-            _ => Err(gap.into()),
+        let (base, index) = (self.unparenthesised(self.node(*base)?)?, self.node(*index)?);
+        let (Some(def), Some(constant), Some(narrow)) =
+            (base.typed.def, index.typed.constant, self.narrow(node))
+        else {
+            return Ok(None);
+        };
+        if base.kind != Kind::Expr(Expr::Name) || self.function.index.array_len(def).is_none() {
+            return Ok(None);
         }
+        let at = u32::from_le_bytes(constant.eval_int().ok_or(gap)?.to_le_bytes());
+        let bit = at.wrapping_mul(narrow.bits);
+        let word = bit.checked_div(WORD_BITS).unwrap_or(0);
+        let offset = bit.checked_rem(WORD_BITS).unwrap_or(0);
+        Ok(Some((Name::Def(def, word), Bitfield { offset, ..narrow })))
     }
 
-    /// FTEF-6.15, `QCC_BitfieldToDef`: the bitfield member `node` read, its word by
-    /// `OP_BITEXTEND_I` of a signed base, `OP_BITEXTEND_U` of an unsigned one, with
-    /// `(bitofs<<8)|bits`.
-    fn bit_read(&mut self, node: &Node, bitfield: Bitfield, gap: Gap) -> Lowered<Name> {
-        let word = self.bit_word(node, bitfield, gap)?;
-        self.extend(node, word, bitfield, gap)
+    /// FTEF-6.15, FTEF-2.12: a packed value `node` read: its word extended from its bits.
+    fn packed_read(&mut self, node: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        match self.packed(node, gap)? {
+            Some((word, bitfield)) => self.extend(node, word, bitfield, gap).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// `QCC_BitfieldToDef`: the bits `bitfield` of `word` by `OP_BITEXTEND_I` of a signed base,
@@ -1814,7 +1840,7 @@ impl<'t> Fteqcc<'t, '_> {
         &mut self,
         node: &Node,
         (target, value): (&Node, &Node),
-        bitfield: Bitfield,
+        (word, bitfield): (Name, Bitfield),
         used: ValueUse,
     ) -> Lowered<Name> {
         let gap = Gap::Store;
@@ -1824,7 +1850,24 @@ impl<'t> Fteqcc<'t, '_> {
         let read = self.value(value)?;
         let to = target.typed.etype.ok_or(gap)?;
         let read = self.converted(node, value, read, to, gap)?;
-        let word = self.bit_word(target, bitfield, gap)?;
+        self.pack(node, read, (word, bitfield), gap)?;
+        if used == ValueUse::Read {
+            return self.extend(target, word, bitfield, gap);
+        }
+        Ok(word)
+    }
+
+    /// FTEF-6.15, `QCC_PR_Statement_BitCopy`: `read` packed into `word` at `bitfield`'s bits:
+    /// the word's bits cleared by `OP_BITAND_I`, the value's masked by `OP_BITAND_I` and
+    /// shifted by `OP_LSHIFT_I`, each folded as any operator is, and the two joined by
+    /// `OP_BITOR_I` into the word itself. A join that folds is not covered yet.
+    fn pack(
+        &mut self,
+        node: &Node,
+        read: Val,
+        (word, bitfield): (Name, Bitfield),
+        gap: Gap,
+    ) -> Lowered<()> {
         let mask = |bits: u32| {
             let constant = Constant::uint(bits);
             constant
@@ -1841,10 +1884,7 @@ impl<'t> Fteqcc<'t, '_> {
         let joined = self.emit(node, None, Op::BitorI, cleared, Some(shifted), gap)?;
         let made = self.made_last(joined.0).ok_or(gap)?;
         made.c = Some(word);
-        if used == ValueUse::Read {
-            return self.bit_read(target, bitfield, gap);
-        }
-        Ok(word)
+        Ok(())
     }
 
     /// FTEF-6.31: `a = b` of a struct or a union, `QCC_StoreToSRef`'s `default:`: `OP_STORE_V`
@@ -2298,6 +2338,8 @@ impl<'t> Fteqcc<'t, '_> {
         let place = if field {
             let (base, field) = self.field_of(target, gap)?;
             Updated::Field(self.entity(base)?, field)
+        } else if let Some((word, bitfield)) = self.packed(target, gap)? {
+            Updated::Packed(word, bitfield)
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
@@ -2367,6 +2409,11 @@ impl<'t> Fteqcc<'t, '_> {
                 (Updated::Place(place), (old, None))
             }
             Updated::Place(place) => (Updated::Place(place), (place, target.typed.constant)),
+            // FTEF-6.48: a packed value is read from its bits and packed back into its word.
+            Updated::Packed(word, bitfield) => {
+                let read = self.extend(target, word, bitfield, gap)?;
+                (Updated::Packed(word, bitfield), (read, None))
+            }
         };
         let (place, current) = current;
         let updated = self.emit(node, None, op, current, Some(operand), gap)?;
@@ -2380,6 +2427,9 @@ impl<'t> Fteqcc<'t, '_> {
             None => updated.0,
         };
         match place {
+            Updated::Packed(word, bitfield) => {
+                self.pack(node, (updated, None), (word, bitfield), gap)?;
+            }
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
                 self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
@@ -3972,8 +4022,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// at the element's plus the member's; else loaded at the index plus the member's word
     /// (FTEF-31.19).
     fn struct_member(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        if let Some(bitfield) = node.typed.bitfield {
-            return self.bit_read(node, bitfield, gap);
+        if let Some(read) = self.packed_read(node, gap)? {
+            return Ok(read);
         }
         let element = self.only_child(node)?;
         // FTEF-31.27: a component of a vector value, a call's or a statement's or one in
@@ -4884,6 +4934,9 @@ impl<'t> Fteqcc<'t, '_> {
         let [base, index] = node.children.as_slice() else {
             return Err(gap.into());
         };
+        if let Some(read) = self.packed_read(node, gap)? {
+            return Ok(read);
+        }
         let (base, index) = (self.node(*base)?, self.node(*index)?);
         let vector = Some(Type::Simple(SimpleType::Vector));
         // QC-11.7: an entity's vector field at a constant index is its component's field, loaded.
