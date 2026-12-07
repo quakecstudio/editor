@@ -5716,6 +5716,9 @@ impl<'t> Fteqcc<'t, '_> {
         if let Some(address) = self.narrow_address(operand, gap)? {
             return Ok(address);
         }
+        if operand.typed.bitfield.is_some() && operand.kind == Kind::Expr(Expr::Member) {
+            return self.bitfield_address(operand, gap);
+        }
         // FTEF-31.48: of an element at an index that is no constant, or a member of one, the
         // array's address at the index.
         let chained = operand.kind == Kind::Expr(Expr::Index)
@@ -5752,6 +5755,10 @@ impl<'t> Fteqcc<'t, '_> {
         let (base, index) = match operand.kind {
             Kind::Expr(Expr::Name) if let Some(def) = self.array_head(operand) => {
                 (Name::Def(def, 0), None)
+            }
+            // An 8- or 16-bit definition is addressed, not read.
+            Kind::Expr(Expr::Name) if self.narrow(operand).is_some() => {
+                (self.place(operand)?, None)
             }
             Kind::Expr(Expr::Name) => match self.value(operand)? {
                 name @ Name::Def(..) => (name, None),
@@ -5933,6 +5940,37 @@ impl<'t> Fteqcc<'t, '_> {
         let offset = self.emit(operand, None, Op::MulI, at, Some(bytes), gap)?;
         let address = self.emit(operand, None, Op::AddI, (made, None), Some(offset), gap)?;
         Ok(Some(address.0))
+    }
+
+    /// FTEF-31.48: `&s.m` of a bitfield or an 8- or 16-bit member (`QCC_PR_GenerateAddressOf`):
+    /// of an 8- or 16-bit one, which `OP_GLOBALADDRESS`'s words do not count, the definition's
+    /// address and `OP_ADD_I` of its bytes to the member's; of a wider one, the address at the
+    /// member's word; then `OP_ADD_I` of the bytes into the word the member starts at, where
+    /// there are any.
+    fn bitfield_address(&mut self, operand: &Node, gap: Gap) -> Lowered<Name> {
+        let Some((Name::Def(def, word), bitfield)) = self.packed(operand, gap)? else {
+            return Err(gap.into());
+        };
+        let bytes = bitfield.offset.checked_div(BYTE_BITS).unwrap_or(0);
+        let (index, bytes) = match self.narrow(operand) {
+            Some(_) => (0, word.saturating_mul(WORD_BYTES).saturating_add(bytes)),
+            None => (word, bytes),
+        };
+        let index = match index {
+            0 => None,
+            index => Some(int_immediate(index).ok_or(gap)?),
+        };
+        let address = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: Some(Name::Def(def, 0)),
+            b: index,
+            c: Some(address),
+            ..BodyStatement::bare(Op::Globaladdress)
+        });
+        if bytes == 0 {
+            return Ok(address);
+        }
+        Ok(self.made(Op::AddI, address, int_immediate(bytes).ok_or(gap)?))
     }
 
     /// FTEF-31.48: `OP_GLOBALADDRESS` of `def` at `words`, an integer immediate, into a
@@ -7034,6 +7072,10 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 Kind::Expr(Expr::Member) if chained && self.is_field(at)? => {
                     return Ok(Some(self.field_of(at, Gap::Expr(Expr::Member))?.0));
+                }
+                // FTEF-31.33: a class's member array named bare in its member function, `this`'s.
+                Kind::Expr(Expr::Name) if chained => {
+                    return Ok(self.member_field(at).map(|(entity, _)| entity));
                 }
                 _ => return Ok(None),
             }
