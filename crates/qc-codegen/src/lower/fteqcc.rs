@@ -82,6 +82,16 @@ pub enum Gap {
     Store,
 }
 
+/// The entity a field is read from or stored to: what a node names, or, in a class's member
+/// function, `this`, the global `self` (FTEF-17.14).
+#[derive(Clone, Copy, Debug)]
+enum Entity<'t> {
+    /// The value of the node.
+    Node(&'t Node),
+    /// The global `self`.
+    This(DefId),
+}
+
 /// Why the lowering stopped: a construct it does not cover yet, or a tree it cannot lower.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop {
@@ -139,6 +149,7 @@ impl Function<'_> {
             switches: Vec::new(),
             loops: Vec::new(),
             ret_local: RetLocal::Unused,
+            this: self.this(),
         };
         match lowering.body() {
             Ok(()) => Ok(Ok(lowering.body)),
@@ -151,13 +162,21 @@ impl Function<'_> {
     /// member function, which reads `self` as its `this` (FTEF-17.14). A parameter in the
     /// engine's slots is a local the call fills, which takes no statement.
     fn frame_covered(&self) -> bool {
-        let ty = self.ty;
-        let ins = ty.labels.0.iter().all(|label| label.passing == Passing::In);
-        let member = self
-            .index
-            .def(self.def)
-            .is_none_or(|def| def.member_of.is_some());
-        ins && !member
+        self.ty
+            .labels
+            .0
+            .iter()
+            .all(|label| label.passing == Passing::In)
+    }
+
+    /// FTEF-17.14: the global `self` a class's member function reads as `this`; `None` for
+    /// any other function.
+    fn this(&self) -> Option<DefId> {
+        self.index.def(self.def)?.member_of?;
+        self.index
+            .definitions()
+            .find(|(_, def)| def.name == "self" && def.owner.is_none() && def.member_of.is_none())
+            .map(|(id, _)| id)
     }
 
     /// The function's parameters, each its local, by name.
@@ -173,6 +192,8 @@ impl Function<'_> {
 /// The lowering of one body.
 struct Fteqcc<'t, 'f> {
     tree: &'t Tree,
+    /// FTEF-17.14: in a class's member function, the global `self` that `this` is.
+    this: Option<DefId>,
     function: &'f Function<'f>,
     body: Body,
     /// The words of a call's value still to be read from `RETURN`, which a later call
@@ -1486,14 +1507,12 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        let component = self.component_field(target)?.is_some();
+        let field = self.is_field(target)?;
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
-        ) && !component
+        ) && !field
             && !self.by_address(target)?;
-        let field =
-            component || target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
         let word = matches!(store, Op::StoreI | Op::StoreP);
         if !plain_store(store) && !((place || field) && word) {
             return Err(Gap::Store.into());
@@ -1540,7 +1559,7 @@ impl<'t> Fteqcc<'t, '_> {
             // An entity's vector field's component is stored through its address, not
             // covered yet.
             let base = self.node(*base)?;
-            if base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)? {
+            if self.is_field(base)? {
                 return Err(Gap::Store.into());
             }
             if target.kind == Kind::Expr(Expr::Member) {
@@ -1657,7 +1676,7 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Gap::Store.into());
         }
         let through = etype.storep(&self.context_target(target));
-        let entity = self.value(base)?;
+        let entity = self.entity(base)?;
         let mark = self.copies.len();
         let read = self.value(value)?;
         let value = match to {
@@ -1769,11 +1788,10 @@ impl<'t> Fteqcc<'t, '_> {
     ) -> Lowered<Name> {
         let op = node.typed.opcode.ok_or(gap)?;
         let etype = target.typed.etype.ok_or(gap)?;
-        let field = self.component_field(target)?.is_some()
-            || target.kind == Kind::Expr(Expr::Member) && !self.of_struct(target)?;
+        let field = self.is_field(target)?;
         let place = if field {
             let (base, field) = self.field_of(target, gap)?;
-            Updated::Field(self.value(base)?, field)
+            Updated::Field(self.entity(base)?, field)
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
@@ -1900,8 +1918,7 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let base = self.node(*base)?;
-        let field = base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)?;
-        if self.node(*index)?.typed.constant.is_none() || field {
+        if self.node(*index)?.typed.constant.is_none() || self.is_field(base)? {
             return Err(gap.into());
         }
         match target.kind {
@@ -1979,6 +1996,9 @@ impl<'t> Fteqcc<'t, '_> {
                     }
                     _ => self.member(node),
                 }
+            }
+            Kind::Expr(Expr::Name) if self.member_field(node).is_some() => {
+                self.field_load(node, Gap::Expr(Expr::Name))
             }
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
@@ -2873,7 +2893,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         if operand.kind == Kind::Expr(Expr::Member) {
             let (entity, field) = self.field_of(operand, gap)?;
-            let entity = self.value(entity)?;
+            let entity = self.entity(entity)?;
             return Ok(self.made(Op::Address, entity, Name::Def(field, 0)));
         }
         let (base, index) = match operand.kind {
@@ -3126,10 +3146,23 @@ impl<'t> Fteqcc<'t, '_> {
         if let Some(def) = method {
             return Ok(Name::Def(def, 0));
         }
+        self.field_load(node, gap)
+    }
+
+    /// The field `node` reads loaded by its own type's load (QC-11.3).
+    fn field_load(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let load = own_load(node.typed.etype).ok_or(gap)?;
         let (base, def) = self.field_of(node, gap)?;
-        let entity = self.value(base)?;
+        let entity = self.entity(base)?;
         Ok(self.made(load, entity, Name::Def(def, 0)))
+    }
+
+    /// Whether `node` reads an entity's field: `e.f`, an entity's vector field's component, or
+    /// in a class's member function a member named bare (FTEF-17.14).
+    fn is_field(&self, node: &Node) -> Lowered<bool> {
+        Ok(self.member_field(node).is_some()
+            || self.component_field(node)?.is_some()
+            || node.kind == Kind::Expr(Expr::Member) && !self.of_struct(node)?)
     }
 
     /// Whether `node`, a member, selects a struct's or a union's member by its name rather than
@@ -3181,9 +3214,12 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// The entity and the field of `e.f`, a field of the member's own type of an entity; `gap`
     /// for any other member, and for a field an expression selects, `e.(f)`.
-    fn field_of(&self, node: &Node, gap: Gap) -> Lowered<(&'t Node, DefId)> {
-        if let Some(component) = self.component_field(node)? {
-            return Ok(component);
+    fn field_of(&self, node: &Node, gap: Gap) -> Lowered<(Entity<'t>, DefId)> {
+        if let Some((entity, component)) = self.component_field(node)? {
+            return Ok((Entity::Node(entity), component));
+        }
+        if let Some(field) = self.member_field(node) {
+            return Ok(field);
         }
         let [base] = node.children.as_slice() else {
             return Err(gap.into());
@@ -3201,7 +3237,34 @@ impl<'t> Fteqcc<'t, '_> {
         if !held || base.typed.etype != Some(Etype::Entity) {
             return Err(gap.into());
         }
-        Ok((base, def))
+        Ok((Entity::Node(base), def))
+    }
+
+    /// FTEF-17.14: in a class's member function, a field named bare, read as `this.field`: one
+    /// whose name the check read as the value the field holds, not the field itself (`::name`);
+    /// `None` for any other node.
+    fn member_field(&self, node: &Node) -> Option<(Entity<'t>, DefId)> {
+        let this = self.this?;
+        if node.kind != Kind::Expr(Expr::Name) {
+            return None;
+        }
+        let def = node.typed.def?;
+        let field = self.function.index.def(def)?;
+        // FTEF-9.3: a class's member is a field typed by the value it holds.
+        let held = match &field.ty {
+            Type::Field(held) => held.as_ref(),
+            own if field.kind == DefKind::Field && field.member_of.is_some() => own,
+            _ => return None,
+        };
+        (node.typed.ty.as_ref() == Some(held)).then_some((Entity::This(this), def))
+    }
+
+    /// The value of the entity `entity`.
+    fn entity(&mut self, entity: Entity<'_>) -> Lowered<Name> {
+        match entity {
+            Entity::Node(node) => self.value(node),
+            Entity::This(this) => Ok(Name::Def(this, 0)),
+        }
     }
 
     /// FTEF-26.13: word `at` of the constant vector `vector`, its immediate's, the vector made
@@ -3432,14 +3495,14 @@ impl<'t> Fteqcc<'t, '_> {
             // every argument is read: to its slot by its size, or as the field's own load to
             // a value an operand names.
             let arg = self.unparenthesised(arg)?;
-            let field = arg.kind == Kind::Expr(Expr::Member) && !self.of_struct(arg)?;
+            let field = self.is_field(arg)?;
             // FTEF-32.20: a field converted is loaded where it is read, which is not covered yet.
             if field && from != to {
                 return Err(gap.into());
             }
             if field {
                 let (entity, field) = self.field_of(arg, Gap::Expr(Expr::Member))?;
-                let entity = self.value(entity)?;
+                let entity = self.entity(entity)?;
                 let load = BodyStatement {
                     a: Some(entity),
                     b: Some(Name::Def(field, 0)),
@@ -3846,13 +3909,13 @@ impl<'t> Fteqcc<'t, '_> {
         let (base, index) = (self.node(*base)?, self.node(*index)?);
         let vector = Some(Type::Simple(SimpleType::Vector));
         // QC-11.7: an entity's vector field at a constant index is its component's field, loaded.
-        let field = base.kind == Kind::Expr(Expr::Member) && !self.of_struct(base)?;
+        let field = self.is_field(base)?;
         if let (true, true, Some(constant)) = (field, base.typed.ty == vector, index.typed.constant)
         {
             let at = element_index(constant, VECTOR_WORDS).ok_or(gap)?;
             let (entity, field) = self.field_of(base, gap)?;
             let component = self.function.index.component(field, at).ok_or(gap)?;
-            let entity = self.value(entity)?;
+            let entity = self.entity(entity)?;
             return Ok(self.made(Op::LoadF, entity, Name::Def(component, 0)));
         }
         if let (Some(vector), Some(constant)) = (base.typed.constant, index.typed.constant) {
