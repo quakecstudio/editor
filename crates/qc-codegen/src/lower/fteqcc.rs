@@ -2309,7 +2309,7 @@ impl<'t> Fteqcc<'t, '_> {
         let addressed = self.by_address(target)?;
         let place = matches!(
             target.kind,
-            Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
+            Kind::Expr(Expr::Name | Expr::Paren | Expr::Index | Expr::Member)
         ) && !field
             && !addressed;
         // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
