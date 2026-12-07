@@ -402,6 +402,15 @@ enum Updated {
     Pointer(Name, Option<(Val, IndexWord)>),
 }
 
+/// What the chain of elements and members a path reads starts at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Root {
+    /// A definition, read as a global.
+    Definition,
+    /// An entity's field, or a definition (FTEF-31.33, FTEF-6.34).
+    Field,
+}
+
 /// FTEF-29.17: the opcodes that update what an address points at in place, each a compound
 /// assignment's (`opcodes_addstorep` and the others).
 const IN_PLACE: [Op; 19] = [
@@ -2003,7 +2012,9 @@ impl<'t> Fteqcc<'t, '_> {
             }
             return Ok(value);
         }
-        let field = self.is_field(target)?;
+        // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
+        // struct a field holds, is written as a field is.
+        let field = self.is_field(target)? || self.field_rooted(target)?.is_some();
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
@@ -2058,29 +2069,6 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 let to = target_etype.filter(|_| converts);
                 return self.array_set((node, target), value, store, to);
-            }
-            // FTEF-31.33: an element of an entity's array of fields at a constant index, or its
-            // member, is the field of the array's word, written as a field is.
-            let base = self.node(*base)?;
-            if self.is_field(base)? {
-                let (entity, _) = self.field_of(base, Gap::Store)?;
-                let (def, None, word) = self.path(target, Gap::Store)? else {
-                    return Err(Gap::Store.into());
-                };
-                let entity = self.entity(entity)?;
-                let read = self.value(value)?;
-                let value = match target_etype {
-                    Some(to) if converts => self.converted(node, value, read, to, Gap::Store)?.0,
-                    _ => read,
-                };
-                let through = target_etype
-                    .ok_or(Gap::Store)?
-                    .storep(&self.context_target(target));
-                self.write_field(target, (entity, Name::Def(def, word)), value, through);
-                if value == Name::Return && used == ValueUse::Read {
-                    self.live = Some(words);
-                }
-                return Ok(value);
             }
             if target.kind == Kind::Expr(Expr::Member) {
                 self.struct_member(target, Gap::Store)?
@@ -2469,7 +2457,17 @@ impl<'t> Fteqcc<'t, '_> {
         to: Option<Etype>,
     ) -> Lowered<Name> {
         let gap = Gap::Store;
-        let (base, def) = self.field_of(target, gap)?;
+        let rooted = self.field_rooted(target)?;
+        let (base, def, first) = match rooted {
+            Some(entity) => match self.field_path(target, gap)? {
+                (def, None, first) => (entity, def, first),
+                (_, Some(_), _) => return Err(gap.into()),
+            },
+            None => {
+                let (base, def) = self.field_of(target, gap)?;
+                (base, def, 0)
+            }
+        };
         let etype = target.typed.etype.ok_or(gap)?;
         let words = self.element_words(target.typed.ty.as_ref()).ok_or(gap)?;
         let opcodes = self.context_target(target);
@@ -2482,8 +2480,10 @@ impl<'t> Fteqcc<'t, '_> {
             .as_ref()
             .and_then(|ty| index.record(ty))
             .is_some_and(|record| record.number == Etype::ACCESSOR_NUMBER);
-        let storef = field_storef(Some(etype))
-            .filter(|&op| !accessor && opcodes.valid(op) && index.array_len(def).is_none());
+        let storef = field_storef(Some(etype)).filter(|&op| {
+            let whole_array = rooted.is_none() && index.array_len(def).is_some();
+            !accessor && opcodes.valid(op) && !whole_array
+        });
         let pairs = opcodes.valid(if storef.is_some() {
             Op::StorefI64
         } else {
@@ -2520,7 +2520,7 @@ impl<'t> Fteqcc<'t, '_> {
             } else {
                 1
             };
-            let field = Name::Def(def, at);
+            let field = Name::Def(def, first.saturating_add(at));
             let piece = |zero: Option<Name>| match (null, at) {
                 (true, _) => zero,
                 (false, 0) => Some(value),
@@ -5445,6 +5445,9 @@ impl<'t> Fteqcc<'t, '_> {
         if let Some(read) = self.packed_read(node, gap)? {
             return Ok(read);
         }
+        if let Some(entity) = self.field_rooted(node)? {
+            return self.rooted_load(node, entity, gap);
+        }
         let element = self.only_child(node)?;
         // FTEF-31.27: a component of a vector value, a call's or a statement's or one in
         // parentheses, is that word of the return global or of the temporary.
@@ -5499,9 +5502,6 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         };
         let base = self.node(*base)?;
-        if let Some(loaded) = self.field_element(node, base, gap)? {
-            return Ok(loaded);
-        }
         if base.kind == Kind::Expr(Expr::Member) {
             return match self.path(node, gap)? {
                 (def, None, word) => Ok(Name::Def(def, word)),
@@ -5515,20 +5515,42 @@ impl<'t> Fteqcc<'t, '_> {
         }
     }
 
-    /// FTEF-31.33: `e.a[n]` or `e.a[n].m` at a constant index `n`, an element of the entity's
-    /// array of fields `base` names: the field of the array's word, loaded from the entity.
-    /// `None` when `base` is no entity's field.
-    fn field_element(&mut self, node: &Node, base: &Node, gap: Gap) -> Lowered<Option<Name>> {
-        if base.kind != Kind::Expr(Expr::Member) || self.of_struct(base)? || !self.is_field(base)? {
+    /// FTEF-31.33, FTEF-6.34: the entity whose field `node`, an element of an entity's array of
+    /// fields or a member of a struct a field holds, or a chain of them, is in; `None` for any
+    /// other node.
+    fn field_rooted(&self, node: &Node) -> Lowered<Option<Entity<'t>>> {
+        // FTE-13.18: a vector field's component is a field of its own.
+        if self.component_field(node)?.is_some() {
             return Ok(None);
         }
-        let (entity, _) = self.field_of(base, gap)?;
-        let (def, None, word) = self.path(node, gap)? else {
+        let mut at = self.unparenthesised(node)?;
+        let mut chained = false;
+        loop {
+            match at.kind {
+                // FTE-9.3: a field in parentheses is loaded as a copy, which is no field.
+                Kind::Expr(Expr::Member) if self.of_struct(at)? => at = self.only_child(at)?,
+                Kind::Expr(Expr::Index) => {
+                    let base = at.children.first().ok_or(Gap::Expr(Expr::Index))?;
+                    at = self.node(*base)?;
+                }
+                Kind::Expr(Expr::Member) if chained && self.is_field(at)? => {
+                    return Ok(Some(self.field_of(at, Gap::Expr(Expr::Member))?.0));
+                }
+                _ => return Ok(None),
+            }
+            chained = true;
+        }
+    }
+
+    /// FTEF-31.33, FTEF-6.34: `node`, a word of the field its chain starts at
+    /// ([`Self::field_rooted`]) at a constant index, loaded from `entity` by its type.
+    fn rooted_load(&mut self, node: &Node, entity: Entity<'_>, gap: Gap) -> Lowered<Name> {
+        let (def, None, word) = self.field_path(node, gap)? else {
             return Err(gap.into());
         };
         let load = field_load_op(node.typed.etype).ok_or(gap)?;
         let entity = self.entity(entity)?;
-        Ok(Some(self.made(load, entity, Name::Def(def, word))))
+        Ok(self.made(load, entity, Name::Def(def, word)))
     }
 
     /// The entity and the field of `e.f`, a field of the member's own type of an entity; `gap`
@@ -6407,9 +6429,9 @@ impl<'t> Fteqcc<'t, '_> {
             return value.word(at).ok_or_else(|| gap.into());
         }
         if index.typed.constant.is_some()
-            && let Some(loaded) = self.field_element(node, base, gap)?
+            && let Some(entity) = self.field_rooted(node)?
         {
-            return Ok(loaded);
+            return self.rooted_load(node, entity, gap);
         }
         // FTEF-31.33: an element of an entity's array of fields.
         if self.member_element(node)?.is_some() && self.context_target(node).valid(Op::LoadaFld) {
@@ -6613,6 +6635,23 @@ impl<'t> Fteqcc<'t, '_> {
     /// target has it, else `OP_ADD_F` of a float. The index is a float or an integer as the
     /// last step left it. With no such index, the words of the whole chain.
     fn path(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Option<Element>, u32)> {
+        self.path_from(node, Root::Definition, gap)
+    }
+
+    /// FTEF-31.33, FTEF-6.34: [`Self::path`] of a chain that may start at an entity's field:
+    /// the field, the index and the words, as the field's words are counted.
+    fn field_path(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Option<Element>, u32)> {
+        self.path_from(node, Root::Field, gap)
+    }
+
+    /// [`Self::path`] of a chain starting at `root`; one that starts at a field where a
+    /// definition is read is `gap`.
+    fn path_from(
+        &mut self,
+        node: &Node,
+        root: Root,
+        gap: Gap,
+    ) -> Lowered<(DefId, Option<Element>, u32)> {
         let mut steps = Vec::new();
         let mut at = self.unparenthesised(node)?;
         let def = loop {
@@ -6626,6 +6665,9 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 // FTEF-31.33: an entity's array of fields is the field's.
                 Kind::Expr(Expr::Member) if !self.of_struct(at)? => {
+                    if root == Root::Definition {
+                        return Err(gap.into());
+                    }
                     break self.field_of(at, gap)?.1;
                 }
                 Kind::Expr(Expr::Member) => {
@@ -6958,7 +7000,9 @@ impl<'t> Fteqcc<'t, '_> {
         entity: Entity<'_>,
         gap: Gap,
     ) -> Lowered<(Name, Name)> {
-        let (def, at, mut word) = self.indexed(node, gap)?;
+        let (def, Some((at, mut word)), _) = self.field_path(node, gap)? else {
+            return Err(gap.into());
+        };
         let at = self.integer(at, &mut word);
         let entity = self.entity(entity)?;
         Ok((entity, self.made(Op::LoadaFld, Name::Def(def, 0), at)))
