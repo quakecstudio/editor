@@ -1593,9 +1593,9 @@ impl<'t> Fteqcc<'t, '_> {
         if converts && to.fteqcc_scalar().is_some_and(CScalar::is_boolean) {
             return Err(Gap::Store.into());
         }
-        if target.kind == Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) {
+        if self.through_pointer(target)? {
             let to = target_etype.filter(|_| converts);
-            let value = self.deref_store(node, (target, value), to)?;
+            let value = self.pointer_store(node, (target, value), to)?;
             if value == Name::Return && used == ValueUse::Read {
                 self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
             }
@@ -1723,6 +1723,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// each store's size (FTEF-27.21). One read or stored through an address is not covered
     /// yet.
     fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
+        if self.through_pointer(target)? {
+            return self.pointer_store(node, (target, value), None);
+        }
         if self.by_global_number(target)? {
             return self.global_store(node, (target, value), None);
         }
@@ -1947,12 +1950,18 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(value)
     }
 
-    /// FTEF-6.18: `*p = v`, the pointer, then the value, converted `to` the pointee's type
-    /// first (FTEF-29.21), then `QCC_StoreToPointer`'s `OP_STOREP_*` of the pointee's basic type
-    /// through the pointer. A pointer that is a call's value is copied before a call the value
-    /// makes (FTE-18.13). A pointee of more words than a vector's, or narrower than a word, is
+    /// FTEF-6.18: `*p = v`, `p[i] = v`, `p.m = v` or `p[i].m = v` (`QCC_StoreToPointer`): the
+    /// pointer and its index ([`Self::pointer_index`]), then the value, converted `to` the
+    /// pointee's type first (FTEF-29.21). A word type by its `OP_STOREP_*`; a 64-bit value by
+    /// `OP_STOREP_I64`, or else two `OP_STOREP_FLD`; a struct or a union word by word, by
+    /// [`OpcodeTarget::offset_store_pieces`] on a target whose stores take an offset, each at
+    /// its word's index, `OP_ADD_I` of the index and the word, the word alone with no index;
+    /// FTEF-6.45, FTEF-6.50: on one whose stores take none, through the pointer moved to the
+    /// index by `OP_ADD_PIW`, then by [`OpcodeTarget::moved_store_pieces`] each through the
+    /// pointer moved on to its word. A pointer that is a call's value is copied before a call
+    /// the value makes (FTE-18.13). A pointee narrower than a word, or of bits of its own, is
     /// not covered yet.
-    fn deref_store(
+    fn pointer_store(
         &mut self,
         node: &Node,
         (target, value): (&Node, &Node),
@@ -1964,24 +1973,27 @@ impl<'t> Fteqcc<'t, '_> {
             target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
             Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
         );
-        if narrow
-            || !matches!(
-                etype,
-                Etype::Float
-                    | Etype::Vector
-                    | Etype::String
-                    | Etype::Entity
-                    | Etype::Field
-                    | Etype::Function
-                    | Etype::Pointer
-                    | Etype::Integer
-                    | Etype::Uint
-            )
-        {
+        if narrow {
             return Err(gap.into());
         }
-        let through = etype.storep(&self.context_target(target));
-        let pointer = self.value(self.only_child(target)?)?;
+        let opcodes = self.context_target(target);
+        let words = match etype {
+            Etype::Struct | Etype::Union => {
+                let ty = target.typed.ty.as_ref().ok_or(gap)?;
+                Some(self.shape_of(ty).ok_or(gap)?.words)
+            }
+            Etype::Variant => Some(VECTOR_WORDS),
+            Etype::Void | Etype::Enum | Etype::Boolean => return Err(gap.into()),
+            _ => None,
+        };
+        let (pointer, index) = self.pointer_index(target, gap)?;
+        let index = match index {
+            Some((at, IndexWord::Float)) => {
+                Some(self.emit(target, None, Op::ConvFtoi, at, None, gap)?.0)
+            }
+            Some((at, IndexWord::Integer)) => Some(at.0),
+            None => None,
+        };
         let mark = self.copies.len();
         let read = self.value(value)?;
         let value = match to {
@@ -1989,11 +2001,59 @@ impl<'t> Fteqcc<'t, '_> {
             None => read,
         };
         let pointer = self.renamed(pointer, mark);
-        self.push(BodyStatement {
-            a: Some(value),
-            b: Some(pointer),
-            ..BodyStatement::bare(through)
-        });
+        let index = index.map(|index| self.renamed(index, mark));
+        let offset = opcodes.stores_at_offset();
+        let pieces = match (words, etype) {
+            (Some(words), _) if offset => opcodes.offset_store_pieces(words),
+            (Some(words), _) => opcodes.moved_store_pieces(words),
+            (None, Etype::Double | Etype::Int64 | Etype::Uint64)
+                if !opcodes.valid(Op::StorepI64) =>
+            {
+                vec![(0, Op::StorepFld), (1, Op::StorepFld)]
+            }
+            (None, _) => vec![(0, etype.storep(&opcodes))],
+        };
+        // FTEF-6.45: a store with no offset goes through the pointer moved to the index.
+        let through = match index {
+            Some(at) if !offset => self.made(Op::AddPiw, pointer, at),
+            _ => pointer,
+        };
+        for (word, op) in pieces {
+            // A value of one store is stored whole.
+            let a = match (words, word) {
+                (None, 0) => Some(value),
+                _ => value.word(word),
+            };
+            let (b, c) = if offset {
+                let at = match (index, word) {
+                    (Some(at), 0) => at,
+                    (Some(at), word) => self.made(Op::AddI, at, int_immediate(word).ok_or(gap)?),
+                    (None, 0) if words.is_none() => {
+                        self.push(BodyStatement {
+                            a,
+                            b: Some(through),
+                            ..BodyStatement::bare(op)
+                        });
+                        continue;
+                    }
+                    (None, word) => int_immediate(word).ok_or(gap)?,
+                };
+                (through, Some(at))
+            } else if word == 0 {
+                (through, None)
+            } else {
+                (
+                    self.made(Op::AddPiw, through, int_immediate(word).ok_or(gap)?),
+                    None,
+                )
+            };
+            self.push(BodyStatement {
+                op,
+                a,
+                b: Some(b),
+                c,
+            });
+        }
         Ok(value)
     }
 

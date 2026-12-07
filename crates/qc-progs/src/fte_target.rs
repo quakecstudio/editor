@@ -184,6 +184,72 @@ impl OpcodeTarget {
         pieces
     }
 
+    /// FTEF-6.50: the stores of `words` words through a pointer on a target whose stores take
+    /// no offset, each the word it starts at and its opcode: `OP_STOREP_V` for each three
+    /// (`for (i = 0; i+2 < type->size; i+=3)`, whether the target has it or not),
+    /// `OP_STOREP_I64` for each two when the target has it, then `OP_STOREP_F` for each word
+    /// left.
+    #[must_use]
+    pub fn moved_store_pieces(&self, words: u32) -> Vec<(u32, Op)> {
+        const SLOT_WORDS: u32 = 3;
+        const PAIR_WORDS: u32 = 2;
+        let pairs = self.valid(Op::StorepI64);
+        let mut steps: Vec<(u32, Op)> = Vec::new();
+        let mut at: u32 = 0;
+        while at < words {
+            let left = words.saturating_sub(at);
+            let (op, size) =
+                if left >= SLOT_WORDS && steps.iter().all(|&(_, op)| op == Op::StorepV) {
+                    (Op::StorepV, SLOT_WORDS)
+                } else if left >= PAIR_WORDS
+                    && pairs
+                    && steps.iter().all(|&(_, op)| op != Op::StorepF)
+                {
+                    (Op::StorepI64, PAIR_WORDS)
+                } else {
+                    (Op::StorepF, 1)
+                };
+            steps.push((at, op));
+            at = at.saturating_add(size);
+        }
+        steps
+    }
+
+    /// FTEF-6.18: the stores of `words` words through a pointer on a target whose stores take
+    /// an offset, each the word it starts at and its opcode: `OP_STOREP_V` for each three when
+    /// the target has it, `OP_STOREP_I64` by FTEQCC's test of bits against words (`for (;
+    /// i+(32*2) <= type->size; i+=32*2)`, so only a struct of 64 words or more), then
+    /// `OP_STOREP_I`, or else `OP_STOREP_F`, for each word left.
+    #[must_use]
+    pub fn offset_store_pieces(&self, words: u32) -> Vec<(u32, Op)> {
+        const SLOT_WORDS: u32 = 3;
+        const PAIR_WORDS: u32 = 2;
+        const WORD_BITS: u32 = 32;
+        const INT64_BITS: u32 = 64;
+        let single = if self.valid(Op::StorepI) {
+            Op::StorepI
+        } else {
+            Op::StorepF
+        };
+        let mut steps = Vec::new();
+        let mut at: u32 = 0;
+        while at < words {
+            let left = words.saturating_sub(at);
+            let (op, size) = if left >= SLOT_WORDS && self.valid(Op::StorepV) {
+                (Op::StorepV, SLOT_WORDS)
+            } else if self.valid(Op::StorepI64)
+                && at.saturating_mul(WORD_BITS).saturating_add(INT64_BITS) <= words
+            {
+                (Op::StorepI64, PAIR_WORDS)
+            } else {
+                (single, 1)
+            };
+            steps.push((at, op));
+            at = at.saturating_add(size);
+        }
+        steps
+    }
+
     /// FTE-14.9: the stores of a local's initialiser of `words` words,
     /// `QCC_PR_GenerateInitializerType`'s loop, each its opcode, the word it starts at and, for
     /// an emulated `OP_STORE_I64`, the half it is: `OP_STORE_V` while three words or more are
