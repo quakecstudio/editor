@@ -259,6 +259,7 @@ impl<'t> Vanilla<'t> {
             | Expr::Sizeof
             | Expr::Length
             | Expr::Autocvar
+            | Expr::Spawn
             | Expr::Index
             | Expr::Empty => Err(Internal::Unfollowed),
         }

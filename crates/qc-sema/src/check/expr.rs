@@ -123,6 +123,9 @@ pub(super) struct Checker<'e> {
     /// The helper function called, by the span of the operator or the conversion the target
     /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
     pub(super) helpers: HashMap<(usize, usize), DefId>,
+    /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
+    /// (FTEF-9.23), which the tree records as the call's definition.
+    pub(super) spawns: HashMap<(usize, usize), DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -172,6 +175,7 @@ impl<'e> Checker<'e> {
             logic_jump: None,
             tree: tree::Builder::default(),
             helpers: HashMap::new(),
+            spawns: HashMap::new(),
         }
     }
 
@@ -238,9 +242,14 @@ impl<'e> Checker<'e> {
             (ast::Expr::Call(_), Some(&Sym::Def(def, _, 0))) => Some(def),
             _ => None,
         };
+        let spawnfunc = match expr {
+            ast::Expr::Call(_) => self.spawns.get(&(span.start, span.end)).copied(),
+            _ => None,
+        };
         let length = match expr {
             ast::Expr::Call(call) if self.is_length(call) => tree::Intrinsic::Length,
             ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
+            ast::Expr::Call(_) if spawnfunc.is_some() => tree::Intrinsic::Spawn,
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
@@ -253,7 +262,7 @@ impl<'e> Checker<'e> {
                     .and_then(|token| self.env.reference(token.span().start)),
                 _ => None,
             },
-            ast::Expr::Call(_) => autocvar,
+            ast::Expr::Call(_) => autocvar.or(spawnfunc),
             _ => None,
         };
         let typed = tree::Typed {

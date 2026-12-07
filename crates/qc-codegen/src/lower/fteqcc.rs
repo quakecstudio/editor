@@ -1360,6 +1360,7 @@ impl<'t> Fteqcc<'t, '_> {
                 self.update(node, target, None, Gap::Discarded(expr))
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
+            Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
             // An operator whose value is unused is still emitted, into a temporary.
             Kind::Expr(Expr::Binary(Some(_))) => self.value(node).map(drop),
             Kind::Expr(expr) => Err(Gap::Discarded(expr).into()),
@@ -1733,6 +1734,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Not) => self.not(node),
             Kind::Expr(Expr::Vector) => self.vector(node),
             Kind::Expr(Expr::Autocvar) => self.autocvar(node),
+            Kind::Expr(Expr::Spawn) => self.spawn(node),
             Kind::Expr(Expr::Ternary) => self.ternary(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
@@ -2278,6 +2280,50 @@ impl<'t> Fteqcc<'t, '_> {
         let at = self.next();
         self.body.effects.push((at, Effect::Autocvar(global)));
         Ok(global)
+    }
+
+    /// FTEF-9.23: `spawn(Class)`, `spawn` called, then `spawnfunc_Class` with the new entity as
+    /// `self`, which is kept in a temporary and restored after; the value is the new entity,
+    /// copied out of `RETURN` before the second call.
+    fn spawn(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Spawn);
+        let callee = self.node(*node.children.first().ok_or(gap)?)?;
+        let (Some(spawn), Some(this), Some(spawnfunc)) =
+            (callee.typed.def, node.typed.helper, node.typed.def)
+        else {
+            return Err(gap.into());
+        };
+        let def = |def| Some(Name::Def(def, 0));
+        self.clobber();
+        self.push(BodyStatement {
+            a: def(spawn),
+            ..BodyStatement::bare(Op::Call0)
+        });
+        let kept = Name::Made(self.next());
+        self.push(BodyStatement {
+            a: def(this),
+            b: Some(kept),
+            ..BodyStatement::bare(Op::StoreEnt)
+        });
+        self.push(BodyStatement {
+            a: Some(Name::Return),
+            b: def(this),
+            ..BodyStatement::bare(Op::StoreEnt)
+        });
+        // The new entity is still to be read: the next call copies it out of `RETURN`.
+        self.live = Some(1);
+        let mark = self.copies.len();
+        self.clobber();
+        self.push(BodyStatement {
+            a: def(spawnfunc),
+            ..BodyStatement::bare(Op::Call0)
+        });
+        self.push(BodyStatement {
+            a: Some(kept),
+            b: def(this),
+            ..BodyStatement::bare(Op::StoreEnt)
+        });
+        Ok(self.renamed(Name::Return, mark))
     }
 
     /// FTEF-30.21: `!a`, the `NOT` of the operand's type into a temporary. A constant, which

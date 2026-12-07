@@ -655,6 +655,23 @@ fn method_calls_swap_self() {
     }
 }
 
+// spec FTEF-9.23: `spawn(Class)` calls `spawn`, keeps `self`, sets it to the new entity, calls
+// `spawnfunc_Class` and restores it; the new entity, copied out of `RETURN` first, is the value.
+#[test]
+fn class_spawns_lower() {
+    let source = "entity self; entity() spawn = #14; void(entity a, entity b) f = {};\n\
+         entity() h = { return self; };\n\
+         class CW { float a; };\n\
+         void() spawnfunc_CW = {};\n\
+         void() t = { local entity e; e = spawn(CW); spawn(CW); f(spawn(CW), spawn(CW)); \
+         f(h(), spawn(CW)); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-29.20: on a target with `OP_STOREF_*` a field is stored, and updated, by that one
 // statement of the entity, the field and the value; on one without, through its address.
 #[test]

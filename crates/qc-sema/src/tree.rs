@@ -189,6 +189,9 @@ pub enum Expr {
     /// The intrinsic `autocvar(NAME, default)`, whose value is the `autocvar_NAME` global its
     /// node's definition is (FTEF-32.12).
     Autocvar,
+    /// `spawn(Class)` (FTEF-9.23): its definition `spawnfunc_Class`, called with the new entity
+    /// as its helper, `self`; its callee the name `spawn`.
+    Spawn,
     /// `e[i]` (FTE-13).
     Index,
     /// `f(args)`.
@@ -230,6 +233,7 @@ impl Expr {
             ast::Expr::Sizeof(_) => Self::Sizeof,
             ast::Expr::Call(_) if length == Intrinsic::Length => Self::Length,
             ast::Expr::Call(_) if length == Intrinsic::Autocvar => Self::Autocvar,
+            ast::Expr::Call(_) if length == Intrinsic::Spawn => Self::Spawn,
             ast::Expr::Index(_) => Self::Index,
             ast::Expr::Call(_) => Self::Call,
         }
@@ -245,13 +249,17 @@ pub enum Assignment {
     Not,
 }
 
-/// Whether a call is the intrinsic `_length` (FTEF-30.11) or `autocvar` (FTEF-32.12).
+/// Whether a call is the intrinsic `_length` (FTEF-30.11), `autocvar` (FTEF-32.12) or
+/// `spawn(Class)` (FTEF-9.23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
     /// `_length(e)`, its callee the name `_length` with no definition.
     Length,
     /// `autocvar(NAME, default)`, whose value is a global.
     Autocvar,
+    /// `spawn(Class)` in a function, which calls `spawnfunc_Class` with the new entity as
+    /// `self`.
+    Spawn,
     /// Any other call.
     Not,
 }

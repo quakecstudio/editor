@@ -208,7 +208,7 @@ impl Checker<'_> {
         if !method && function.params.is_empty() {
             if name == "spawn"
                 && let Some(list) = call.args()
-                && let Some(value) = self.spawn(&list, &args)?
+                && let Some(value) = self.spawn(&list, &args, span)?
             {
                 return Ok(value);
             }
@@ -1597,7 +1597,12 @@ impl Checker<'_> {
     /// is no type ("Spawn operator with undefined class: NAME"). Each argument after the class is
     /// a field of it, its members first (`QCC_PR_ParseValue(rettype, ...)`), named before `:` or
     /// `=`. `None` for `spawn()`, which is a call as any other.
-    fn spawn(&mut self, list: &ast::ArgList, args: &[ast::Expr]) -> Result<Option<Value>, Fatal> {
+    fn spawn(
+        &mut self,
+        list: &ast::ArgList,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<Option<Value>, Fatal> {
         let named: Vec<ast::NamedArg> = list.named().collect();
         let Some(first) = args.first() else {
             return Ok(None);
@@ -1704,7 +1709,7 @@ impl Checker<'_> {
             self.followed = false;
             return Ok(Some(base));
         }
-        Ok(Some(self.spawn_statements(&class, base)))
+        Ok(Some(self.spawn_statements(&class, base, span)))
     }
 
     /// FTEF-9.23: the statements of `spawn(Class)` in a function, as FTEQCC's `spawn`
@@ -1712,8 +1717,9 @@ impl Checker<'_> {
     /// entity as `self` (`QCC_PR_GenerateFunctionCallRef(result, func, NULL, 0)`): `self` kept
     /// in a temporary, the entity stored to `self`, the entity copied out of the return global
     /// before the call (`QCC_ClobberDef`), the call, and `self` restored. Its value is the
-    /// entity, as the class.
-    fn spawn_statements(&mut self, class: &Type, base: Value) -> Value {
+    /// entity, as the class. The tree records the call at `span` as `spawnfunc_Class`'s, of
+    /// the helper `self`.
+    fn spawn_statements(&mut self, class: &Type, base: Value, span: Span) -> Value {
         if self.global {
             return base;
         }
@@ -1727,6 +1733,8 @@ impl Checker<'_> {
             self.followed = false;
             return base;
         };
+        self.spawns.insert((span.start, span.end), spawnfunc);
+        self.helpers.insert((span.start, span.end), this);
         let def = |def| Some(ir::Name::Def(def, 0));
         self.clobber_return();
         self.generated.push(ir::BodyStatement {
