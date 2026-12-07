@@ -869,6 +869,23 @@ fn reference_arguments_of_other_types_lower() {
     }
 }
 
+// spec FTEF-34.1: `return e;` of another basic type than the function's is cast to it first; from
+// a `void` function, or of the same basic type, it is returned as it is.
+// spec FTEF-21.28: a null is returned as the zero of a vector or a float.
+#[test]
+fn returns_of_other_types_lower() {
+    let source = "float f; int i; typedef struct { int ix, iy; } s_t; s_t st;\n\
+         float() t1 = { return 1i; }; float() t2 = { return i; }; int() t3 = { return f; };\n\
+         float() t4 = { return f > 2; }; void() t5 = { return f; };\n\
+         entity() t6 = { return 0; }; float() t7 = { return st.iy; };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 7, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]

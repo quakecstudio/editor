@@ -589,17 +589,20 @@ impl<'t> Fteqcc<'t, '_> {
                 });
                 self.ret_local = RetLocal::Returned;
             }
-            // FTEF-34.1: `return e;` of the function's own type is `RETURN` of its value.
+            // FTEF-34.1: `return e;` is `RETURN` of its value, as it is when its basic type is
+            // the function's or the function returns `void`, else cast to the function's type.
             // FTEF-21.28: a null is returned as the zero of a vector, or of a float.
             Stmt::Return if node.typed.opcode == Some(Op::Return) => {
+                let gap = Gap::Stmt(stmt);
                 let value = self.only_child(node)?;
                 let ret = &self.function.ty.ret;
                 let null = value.typed.constant.is_some_and(Constant::null);
-                let same = value.typed.ty.as_ref().is_some_and(|ty| as_stored(ty, ret));
-                if !same && !null {
-                    return Err(Gap::Stmt(stmt).into());
-                }
+                let to = self.function.index.etype(ret).ok_or(gap)?;
+                let returns_void = self.returns_void();
                 let mut returned = self.value(value)?;
+                if !null && !returns_void {
+                    returned = self.converted(node, value, returned, to, gap)?.0;
+                }
                 if null {
                     let kind = if *ret == Type::Simple(SimpleType::Vector) {
                         ImmediateKind::Vector
