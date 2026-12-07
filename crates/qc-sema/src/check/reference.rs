@@ -21,6 +21,7 @@ use qc_syntax::c_scalar::CScalar;
 
 use crate::check::Constness;
 use crate::check::constant::Constant;
+use crate::check::emulate::written_as;
 use crate::check::etype::Etype;
 use crate::check::expr::{Checked, Checker, Fatal};
 use crate::check::member::WORD_ALIGNMENT;
@@ -176,7 +177,20 @@ impl Checker<'_> {
                 // `OP_LOAD_I` and `OP_LOAD_P` as `OP_LOAD_F`, `OP_LOAD_I64` as two plain
                 // `OP_LOAD_FLD`s (FTEF-27.9, FTEF-27.11).
                 // The value read is the load's temporary (FTEF-27.16).
-                let loaded = self.emit(load, &Value::unknown(), &Value::unknown(), span)?;
+                let mut loaded = self.emit(load, &Value::unknown(), &Value::unknown(), span)?;
+                // A load the target replaces is the last statement, written as the other.
+                if loaded.made.is_none()
+                    && self
+                        .generated
+                        .last()
+                        .is_some_and(|statement| statement.op == written_as(load))
+                {
+                    loaded.made = self.last_made();
+                    let made = loaded.made.map(ir::Name::Made);
+                    if let Some(statement) = self.generated.last_mut() {
+                        statement.c = statement.c.or(made);
+                    }
+                }
                 // The load reads the entity and the field.
                 let entity = match &value.reference {
                     Reference::Field(field) => self.copied(field.entity, field.entity_call),
