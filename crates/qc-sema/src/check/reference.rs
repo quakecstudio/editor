@@ -1825,7 +1825,7 @@ impl Checker<'_> {
             && word != 0
             && constant.is_none()
             && !self.global
-            && self.indexes_words(span)
+            && self.env.target_at(span.start).indexes_words()
         {
             let word = Value::constant(Constant::int(i32::try_from(word).unwrap_or(i32::MAX)));
             let index = self.joined_index(&word, &at, span)?;
@@ -1846,23 +1846,6 @@ impl Checker<'_> {
                 ..Value::of(Type::Simple(SimpleType::Float))
             }
         })
-    }
-
-    /// Whether the target at `span` reads and stores an array's words at an index: by
-    /// `OP_LOADA_*` and through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20), or by
-    /// DarkPlaces' `OP_GLOAD_*` and `OP_GSTOREP_*` of the global's number (FTEF-31.45,
-    /// FTEF-31.46). Any other reads and stores whole elements by the array's functions, which a
-    /// component's index is not for.
-    pub(super) fn indexes_words(&self, span: Span) -> bool {
-        let target = self.env.target_at(span.start);
-        let addressed = target.valid(Op::LoadaF)
-            && target.valid(Op::Globaladdress)
-            && target.stores_at_offset();
-        let numbered = !target.valid(Op::LoadaF)
-            && !target.valid(Op::Globaladdress)
-            && target.valid(Op::GloadF)
-            && target.valid(Op::GstorepF);
-        addressed || numbered
     }
 
     /// FTEF-31.47: the component at `at` of the vector `base` that is an array's element at an
@@ -1887,7 +1870,7 @@ impl Checker<'_> {
         }
         // A target that reads elements by the array's functions divides the index by the
         // element's words for them (`OP_DIV_F`), which is not followed.
-        if !self.indexes_words(span) {
+        if !self.env.target_at(span.start).indexes_words() {
             self.followed = false;
             return Ok(None);
         }

@@ -555,3 +555,50 @@ fn calls_of_any_one_slot_type_lower() {
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
+
+// spec FTEF-24.2: a vector definition's component is the word its selector names, read and
+// written in place.
+#[test]
+fn vector_components_lower() {
+    let source = "vector v; float g;\n\
+         void() t = { g = v.x; v.y = g; g = v_z; g = v.b + v.r; v.g = v.z * 2; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+    // A constant vector's component is a constant, and an element's or a field's is read
+    // through its base: none is a definition's word.
+    for other in [
+        "const vector c = '1 2 3'; float g; void() u = { g = c.y; };",
+        "vector va[3]; float g; void() u = { g = va[1].y; va[2].z = g; };",
+        "vector va[3]; float g, k; void() u = { g = va[k].z; va[k].x = g; };",
+        "#pragma target fte\nvector va[3]; float g; int k; void() u = { g = va[k].z; };",
+        "#pragma target fte_5529\nvector va[3]; float g; int k; void() u = { g = va[k].z; };",
+        "#pragma target dp\nvector va[3]; float g; float k; void() u = { g = va[k].z; };",
+        ".vector fv; entity e; float g; void() u = { g = e.fv.y; };",
+    ] {
+        let report = fteqcc_report(other.as_bytes());
+        assert!(report.diverged.is_empty(), "{other}: {report:?}");
+    }
+}
+
+// spec FTEF-24.8: an array's `length` is its size, a constant read from nothing.
+#[test]
+fn array_lengths_lower() {
+    let source = "string sa[4]; float fa[3]; int k; float g;\n\
+         void() t = { k = sa.length; g = fa.length + 1; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+    // A struct's member named `length` is its word; an array named in parentheses is no
+    // definition's name.
+    let source = "struct { float w; float length; } s; string sa[4]; float g; int k;\n\
+         void() t = { g = s.length; k = (sa).length; };\n\
+         .float ff[3]; entity e; void() u = { k = e.ff.length; };\n\
+         string() f = #1; void() v = { k = f().length; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert!(report.diverged.is_empty(), "{report:?}");
+    let report = fteqcc_report(
+        b"struct { float w; float length; } s; float g; void() t = { g = s.length; };",
+    );
+    assert_eq!(report.lowered, 1, "{report:?}");
+}

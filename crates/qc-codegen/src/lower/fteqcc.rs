@@ -2229,9 +2229,19 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(made)
     }
 
-    /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary.
+    /// FTEF-24.2: `e.f`, the field `f` of the entity `e` loaded by its type into a temporary;
+    /// FTEF-24.8: an array definition's only member, `length`, its constant size, read from
+    /// nothing.
     fn member(&mut self, node: &Node) -> Lowered<Name> {
         let gap = Gap::Expr(Expr::Member);
+        let base = self.only_child(node)?;
+        let array = base
+            .typed
+            .def
+            .is_some_and(|def| self.function.index.array_len(def).is_some());
+        if array {
+            return self.literal(node);
+        }
         if self.of_struct(node)? {
             return self.struct_member(node, gap);
         }
@@ -2815,11 +2825,21 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-6.19: the word of the member `node` selects of the struct or union its child, a
     /// definition or an array's element, is, by the member's name: a union's members all at
-    /// its start. `None` for a member array, and for a bitfield or a narrow integer, which the
-    /// layout leaves out.
+    /// its start; a vector's component by its name. `None` for a member array, and
+    /// for a bitfield or a narrow integer, which the layout leaves out.
     fn member_word(&self, node: &Node, of: &Node) -> Option<u32> {
-        let shape = self.shape_of(self.element_type(of)?)?;
         let name = node.typed.member.as_deref()?;
+        // FTEF-24.2: a vector's component, of a definition or an element, is its word by the
+        // selector's name.
+        if of.typed.etype == Some(Etype::Vector) && of.typed.constant.is_none() {
+            return match name {
+                "x" | "r" => Some(0),
+                "y" | "g" => Some(1),
+                "z" | "b" => Some(2),
+                _ => None,
+            };
+        }
+        let shape = self.shape_of(self.element_type(of)?)?;
         let member = shape
             .members
             .iter()
@@ -2838,6 +2858,12 @@ impl<'t> Fteqcc<'t, '_> {
         let (element, member) = match node.kind {
             Kind::Expr(Expr::Member) => {
                 let element = self.only_child(node)?;
+                // FTEF-31.47: a vector element's component is a word at the index only where
+                // the target indexes words; elsewhere the vector is read whole.
+                let vector = element.typed.etype == Some(Etype::Vector);
+                if vector && !self.context_target(node).indexes_words() {
+                    return Err(gap.into());
+                }
                 (element, Some(self.member_word(node, element).ok_or(gap)?))
             }
             _ => (node, None),
@@ -3034,8 +3060,10 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         if node.kind == Kind::Expr(Expr::Member) {
-            // A member of more words than one is read into a block, not covered yet.
-            if of != ArrayOf::Words {
+            // A member of more words than one is read into a block, and a vector element's
+            // component from the word of the getter's return, not covered yet.
+            let vector = self.only_child(node)?.typed.etype == Some(Etype::Vector);
+            if of != ArrayOf::Words || vector {
                 return Err(gap.into());
             }
             return Ok(self.indexed(node, gap)?.1);

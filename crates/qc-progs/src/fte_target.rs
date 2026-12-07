@@ -146,6 +146,21 @@ impl OpcodeTarget {
         }
     }
 
+    /// Whether the target reads and stores an array's words at an index: by `OP_LOADA_*` and
+    /// through `OP_GLOBALADDRESS` (FTEF-31.19, FTEF-31.20), or by DarkPlaces' `OP_GLOAD_*` and
+    /// `OP_GSTOREP_*` of the global's number (FTEF-31.45, FTEF-31.46). Any other reads and
+    /// stores whole elements by the array's functions, which a component's index is not for.
+    #[must_use]
+    pub fn indexes_words(&self) -> bool {
+        let addressed =
+            self.valid(Op::LoadaF) && self.valid(Op::Globaladdress) && self.stores_at_offset();
+        let numbered = !self.valid(Op::LoadaF)
+            && !self.valid(Op::Globaladdress)
+            && self.valid(Op::GloadF)
+            && self.valid(Op::GstorepF);
+        addressed || numbered
+    }
+
     /// Marks `op` valid, as `#pragma opcode enable` does (FTEF-25.3).
     pub fn enable(&mut self, op: Op) {
         let (word, mask) = Self::bit(op);

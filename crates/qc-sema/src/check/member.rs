@@ -680,7 +680,10 @@ impl Checker<'_> {
             (_, Some(word))
                 if !self.global
                     && bare
-                    && self.indexes_words(selector.syntax().span())
+                    && self
+                        .env
+                        .target_at(selector.syntax().span().start)
+                        .indexes_words()
                     && let Reference::Element(element) = &base.reference
                     && !element.vector
                     && element.index.known().is_none() =>
