@@ -33,6 +33,10 @@ use crate::Internal;
 /// them is copied by the body's first statements.
 const ENGINE_SLOTS: u32 = 8;
 
+/// An element at an index that is no constant: the index, scaled to words, and the words before
+/// it.
+type Element = (Name, IndexWord);
+
 /// The parameter slots a variadic function's `__va_list` holds, past its named ones
 /// (FTE-18.6).
 const VA_SLOTS: u8 = 24;
@@ -1553,6 +1557,10 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-29.13: `a = b`, the `OP_STORE_*` the check chose of the value to a definition of its
     /// type; the assignment's value is the value stored.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over every kind of target, each arm FTEQCC's store for it"
+    )]
     fn assign(&mut self, node: &Node, used: ValueUse) -> Lowered<Name> {
         let [target, value] = node.children.as_slice() else {
             return Err(Internal::Unlowered.into());
@@ -3954,10 +3962,11 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-32.27: a call of a function by its name, each argument of its parameter's type
     /// stored to its slot by its size, then `OP_CALLn` of the function; the call's value is in
-    /// `RETURN`; each parameter after the arguments the call passes is given its default. An
-    /// out parameter, a variadic function and a target that passes arguments as the call's
-    /// operands (FTEF-32.19) are not covered yet;
-    /// `gap` is what stops at them. A call's value still live is copied before the call.
+    /// `RETURN`; each parameter after the arguments the call passes is given its default, an
+    /// out parameter passes nothing and is stored back after the call (FTEF-32.24), and on a
+    /// target that passes arguments as the call's operands the first two go there
+    /// (FTEF-32.19). `gap` is what stops at an argument past the slots. A call's value still
+    /// live is copied before the call.
     #[expect(
         clippy::too_many_lines,
         reason = "FTEF-32.27: a call's statements in the order FTEQCC emits them, read whole"
@@ -4903,7 +4912,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// member's and constant element's after it in turn, `OP_ADD_I` of an integer when the
     /// target has it, else `OP_ADD_F` of a float. The index is a float or an integer as the
     /// last step left it. With no such index, the words of the whole chain.
-    fn path(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Option<(Name, IndexWord)>, u32)> {
+    fn path(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Option<Element>, u32)> {
         let mut steps = Vec::new();
         let mut at = self.unparenthesised(node)?;
         let def = loop {
