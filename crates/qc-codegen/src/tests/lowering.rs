@@ -170,7 +170,7 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           void() bare = { return; };\nvoid(float a, float b = 3, vector c = '1 2 3') fd = #4;\n\
           .void(float a, float b = 2) td; void() calls = { f(g, '1 2 3'); f(1, '0 0 0'); fd(g); \
           fd(g, 1); e.td(1); };\n\
-          void() other = { local int i = 1; g = i; };\n\
+          void() other = { local _Bool b = g; };\n\
           void() arms = { g = g ? 1 : 2; g = g ? r(1) : r(2); g = r(g ? e.fl : g * 2); \
           f((e.fl), '0 0 0'); e.fl |= 0; g += 0; };\n\
           .entity own; .void() th; .void(float a) th2; void() n = {}; entity() spawn = #14;\n\
@@ -504,4 +504,35 @@ fn remainder_and_complement_lower() {
             assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
         }
     }
+}
+
+// spec FTEF-27.8: an operand or a stored value of another basic type is converted by the
+// conversion opcodes from its type, each folded, emitted or emulated in turn.
+// spec FTEF-27.27: a conversion the target lacks is `a / 1i` or `a * 1i`.
+// spec FTEF-27.2: an opcode the target lacks is emulated: an operand converted then another
+// opcode, the operands swapped, or another opcode instead.
+// spec FTEF-27.9: an `OP_STORE_I` the target lacks is written as `OP_STORE_F`.
+#[test]
+fn conversions_and_emulations_lower() {
+    let source = "float g, h; int k, n; __uint u; vector v;\n\
+         void() t = { g = k; k = g; k = 2; g = k = 3; local int j = 3; local int m = g; \
+         local float f = k; n = k + 1; g = k * h; g = h / k; if (k < g) g = 1; \
+         if (g >= k) g = 2; g = k / 2; v = v / g; u = k; k = u; g = u; };\n";
+    for pragma in [
+        "#pragma target standard",
+        "#pragma target fte",
+        "#pragma target fte_5529",
+        "#pragma target hexen2",
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+    // FTEF-27.24: an integer sum on a target that has one, `OP_ADD_PIW` after `OP_MUL_I` by
+    // a word's size.
+    let integers = "#pragma target fte\nint k, n; __uint u; float g;\n\
+         void() t = { u = u + k; n = k + n; n = k * 4 + n; n = n + 1; };\n";
+    let report = fteqcc_report(integers.as_bytes());
+    assert_eq!(report.lowered, 1, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
 }

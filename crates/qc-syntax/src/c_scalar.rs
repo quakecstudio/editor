@@ -110,6 +110,13 @@ pub const REGISTERED_TYPES: [&str; 6] = [
 ];
 
 impl CScalar {
+    /// Whether it is a truth value, `_Bool` or `__bfloat`, which a value cast to is compared
+    /// with zero (FTEF-23.8).
+    #[must_use]
+    pub const fn is_boolean(self) -> bool {
+        matches!(self, Self::Bool | Self::BFloat)
+    }
+
     /// The scalar a name FTEQCC registers as a type is (`qccmain.c`, `QCC_PR_NewType`), which
     /// `QCC_TypeForName` finds before the C type words are read (FTEF-2.8); `float` included.
     #[must_use]

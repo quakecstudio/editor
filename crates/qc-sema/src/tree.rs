@@ -256,17 +256,21 @@ pub enum Intrinsic {
     Not,
 }
 
-/// The opcode the check chose for `expr` among `opcodes`: a binary operator's by its token's
-/// span, as both checkers record it, any other's by the expression's.
-pub(crate) fn opcode_of(expr: &ast::Expr, opcodes: &HashMap<(usize, usize), Op>) -> Option<Op> {
+/// What the check recorded of `expr` in `records`, its opcode or its helper: a binary
+/// operator's by its token's span, as both checkers record it, any other's by the
+/// expression's.
+pub(crate) fn recorded_at<T: Copy>(
+    expr: &ast::Expr,
+    records: &HashMap<(usize, usize), T>,
+) -> Option<T> {
     let span = expr.syntax().span();
     let token = match expr {
         ast::Expr::Binary(binary) => binary.op_token().map(|token| token.span()),
         _ => None,
     };
     token
-        .and_then(|at| opcodes.get(&(at.start, at.end)))
-        .or_else(|| opcodes.get(&(span.start, span.end)))
+        .and_then(|at| records.get(&(at.start, at.end)))
+        .or_else(|| records.get(&(span.start, span.end)))
         .copied()
 }
 
@@ -339,8 +343,7 @@ pub struct Typed {
     pub ty: Option<Type>,
     /// The constant it is, when the model knows its value.
     pub constant: Option<Constant>,
-    /// The definition a name resolves to, a member's the name selecting it does, and the
-    /// helper function an operator the target lacks is called as (FTE-19.11).
+    /// The definition a name resolves to, and a member's the name selecting it does.
     pub def: Option<DefId>,
     /// The opcode `QCC_PR_ChooseOpcode` picked for it.
     pub opcode: Option<Op>,
@@ -349,6 +352,11 @@ pub struct Typed {
     /// The name a `.` selects a member by: a struct's or union's member, or an entity's
     /// field, which [`Typed::def`] then also is.
     pub member: Option<String>,
+    /// The basic type of its value as the checker reads it (FTEF-23.3).
+    pub etype: Option<crate::Etype>,
+    /// The helper function called for an operator or a conversion the target lacks, here or
+    /// on a value stored here (FTE-19.11).
+    pub helper: Option<DefId>,
 }
 
 /// A statement or an expression of a body.

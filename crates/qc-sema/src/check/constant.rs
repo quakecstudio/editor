@@ -55,7 +55,8 @@ impl Constant {
     }
 
     /// `QCC_MakeIntConst`.
-    pub(crate) const fn int(value: i32) -> Self {
+    #[must_use]
+    pub const fn int(value: i32) -> Self {
         Self {
             ty: ConstType::Integer,
             words: [u32::from_le_bytes(value.to_le_bytes()), 0, 0],
@@ -71,7 +72,8 @@ impl Constant {
     }
 
     /// `QCC_MakeInt64Const`.
-    pub(crate) fn int64(value: i64) -> Self {
+    #[must_use]
+    pub fn int64(value: i64) -> Self {
         Self::wide(ConstType::Int64, value.to_le_bytes())
     }
 
@@ -81,7 +83,8 @@ impl Constant {
     }
 
     /// `QCC_MakeDoubleConst`.
-    pub(crate) fn double(value: f64) -> Self {
+    #[must_use]
+    pub fn double(value: f64) -> Self {
         Self::wide(ConstType::Double, value.to_bits().to_le_bytes())
     }
 

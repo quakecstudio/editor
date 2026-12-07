@@ -5,7 +5,7 @@
 /// FTEQCC's `etype_t`: what a type is at bottom, the operand types of its opcodes are written
 /// in (`progslib.h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Etype {
+pub enum Etype {
     /// `ev_void`.
     Void,
     /// `ev_string`.

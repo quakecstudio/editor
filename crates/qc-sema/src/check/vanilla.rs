@@ -499,7 +499,7 @@ impl Vanilla<'_> {
         let node = tree::Typed {
             ty: typed.as_ref().ok().cloned().flatten(),
             def,
-            opcode: tree::opcode_of(expr, &self.opcodes),
+            opcode: tree::recorded_at(expr, &self.opcodes),
             ..read
         };
         self.tree.close(

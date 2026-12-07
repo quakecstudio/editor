@@ -2175,8 +2175,23 @@ impl Checker<'_> {
             let def = declarator
                 .name()
                 .and_then(|name| self.env.reference(name.span().start));
+            // The local's basic type, which its value is converted to.
+            let etype = declarator
+                .name()
+                .and_then(|name| self.env.local_type(name.span().start))
+                .and_then(|ty| self.etype(&ty));
+            // A helper the initialiser's conversion called, at the initialiser's span.
+            let helper = match declarator.initializer() {
+                Some(ast::Initializer::Value(init)) => {
+                    let span = init.syntax().span();
+                    self.helpers.get(&(span.start, span.end)).copied()
+                }
+                _ => None,
+            };
             let typed = tree::Typed {
                 def,
+                etype,
+                helper,
                 ..tree::Typed::default()
             };
             let init = checked.as_ref().map_or(tree::Init::Other, |&init| init);

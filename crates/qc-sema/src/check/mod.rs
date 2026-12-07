@@ -16,7 +16,7 @@ mod call;
 mod compare;
 pub(crate) mod constant;
 pub(crate) mod convert;
-mod emulate;
+pub(crate) mod emulate;
 pub(crate) mod etype;
 mod expr;
 mod flow;

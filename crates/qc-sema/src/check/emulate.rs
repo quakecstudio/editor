@@ -29,7 +29,7 @@ use crate::ty::{SimpleType, Type};
 
 /// How an opcode the target lacks is emulated (FTEF-27.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Emulation {
+pub enum Emulation {
     /// Convert the right operand with the first opcode, then emit the second.
     ConvertRight(Op, Op),
     /// Convert the left operand with the first opcode, then emit the second.
@@ -688,7 +688,7 @@ impl Checker<'_> {
         let call = self.last_made();
         self.live_return = Some(1);
         self.live_call = call;
-        self.helper = Some(function);
+        self.helpers.insert((span.start, span.end), function);
         call
     }
 
@@ -1480,7 +1480,8 @@ impl Checker<'_> {
     clippy::too_many_lines,
     reason = "one arm per case of QCC_PR_StatementFlags's switch, read against it in order"
 )]
-const fn emulation(op: Op) -> Emulation {
+#[must_use]
+pub const fn emulation(op: Op) -> Emulation {
     use Emulation::{
         ByWord, Conversion, ConvertLeft, ConvertRight, Emitted, Expand, Helper, Instead,
         Reciprocal, Refuse, Remainder, Simple, Special, Words, Xor,
@@ -1746,7 +1747,8 @@ const fn substitution(op: Op) -> Option<Emulation> {
 
 /// The conversion opcodes `QCC_TryEvaluateCast` emits to make a `from` into a `to`, in order
 /// (FTEF-27.8); none when it reinterprets the value or the cast is no numeric conversion.
-pub(super) fn conversion_opcodes(from: Etype, to: Etype) -> &'static [Op] {
+#[must_use]
+pub fn conversion_opcodes(from: Etype, to: Etype) -> &'static [Op] {
     use Etype::{Double, Float, Int64, Integer, Uint, Uint64};
     match (from, to) {
         (Uint, Float) => &[Op::ConvUf],

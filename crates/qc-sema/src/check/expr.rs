@@ -120,9 +120,9 @@ pub(super) struct Checker<'e> {
     pub(super) logic_jump: Option<u32>,
     /// The typed tree of the body, built as each statement and expression is read (ADR-0032).
     pub(super) tree: tree::Builder,
-    /// The helper function the last operator the target lacks was called as, which the tree
-    /// records on the expression that closes next.
-    pub(super) helper: Option<DefId>,
+    /// The helper function called, by the span of the operator or the conversion the target
+    /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
+    pub(super) helpers: HashMap<(usize, usize), DefId>,
 }
 
 /// A fatal error reported: FTEQCC's `QCC_PR_ParseError`, after which nothing more of the
@@ -171,7 +171,7 @@ impl<'e> Checker<'e> {
             this_aliased: false,
             logic_jump: None,
             tree: tree::Builder::default(),
-            helper: None,
+            helpers: HashMap::new(),
         }
     }
 
@@ -243,10 +243,7 @@ impl<'e> Checker<'e> {
             ast::Expr::Call(_) if autocvar.is_some() => tree::Intrinsic::Autocvar,
             _ => tree::Intrinsic::Not,
         };
-        // An operator called as its helper names the helper, as a call names its function.
-        let helper = self.helper.take();
         let def = match expr {
-            ast::Expr::Binary(_) | ast::Expr::Unary(_) => helper,
             ast::Expr::Name(name) => name
                 .name()
                 .and_then(|token| self.env.reference(token.span().start)),
@@ -265,7 +262,7 @@ impl<'e> Checker<'e> {
             ty: value.map(|value| value.ty.clone()),
             constant: value.and_then(Value::known),
             def,
-            opcode: tree::opcode_of(expr, &self.opcodes),
+            opcode: tree::recorded_at(expr, &self.opcodes),
             string: value
                 .and_then(|value| value.string)
                 .and_then(|at| usize::try_from(at).ok())
@@ -278,6 +275,8 @@ impl<'e> Checker<'e> {
                 _ => None,
             }
             .map(|(name, _)| name),
+            etype: value.and_then(|value| self.etype_of(&value.ty)),
+            helper: tree::recorded_at(expr, &self.helpers),
         };
         self.tree.close(
             open,
