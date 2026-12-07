@@ -3399,9 +3399,28 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let callee = self.node(*callee)?;
+        // FTEF-17.22: a builtin of constants folds, its value a constant and no call.
+        if node.typed.opcode.is_none() && node.typed.constant.is_some() {
+            return self.literal(node);
+        }
         self.intrinsic(callee);
         if !matches!(callee.kind, Kind::Expr(Expr::Name | Expr::Member)) {
             return Err(gap.into());
+        }
+        // FTEF-32.22: `_("text")` is the `dotranslate_N` global of its literal, no call.
+        let translation = callee
+            .typed
+            .def
+            .and_then(|def| self.function.index.def(def))
+            .is_some_and(|def| def.generated && def.name == "_");
+        if translation {
+            let [literal] = args else {
+                return Err(gap.into());
+            };
+            let Name::String(index) = self.literal(self.node(*literal)?)? else {
+                return Err(gap.into());
+            };
+            return Ok(Name::Translated(index));
         }
         let variant;
         let function = match &callee.typed.ty {

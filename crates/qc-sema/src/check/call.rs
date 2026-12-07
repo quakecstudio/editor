@@ -1436,9 +1436,10 @@ impl Checker<'_> {
                 }
                 // FTEF-32.22: the value is the `dotranslate_N` global of the literal, no
                 // constant.
+                // The literal is read as a value, a node of the call.
                 let translated = match args.first() {
-                    Some(ast::Expr::Literal(literal)) => {
-                        let string = self.literal(literal).string;
+                    Some(arg @ ast::Expr::Literal(literal)) => {
+                        let string = self.value(Some(arg.clone()))?.string;
                         if let Some(index) = string {
                             let start = literal.syntax().span().start;
                             self.translated_at.push((index, start));
