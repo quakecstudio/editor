@@ -161,6 +161,7 @@ impl Function<'_> {
             function: self,
             body: Body::default(),
             live: None,
+            unfreed: None,
             copies: Vec::new(),
             switches: Vec::new(),
             loops: Vec::new(),
@@ -204,6 +205,9 @@ struct Fteqcc<'t, 'f> {
     /// The words of a call's value still to be read from `RETURN`, which a later call
     /// overwrites (FTE-18.13).
     live: Option<u32>,
+    /// The words of a call's value an operator read word by word and freed not, which the
+    /// next statement copies out of `RETURN` (FTE-19.12, FTE-18.13).
+    unfreed: Option<u32>,
     /// Each copy of a call's value out of `RETURN`, in order.
     copies: Vec<Name>,
     /// The loops the statement is in, the innermost last; a `switch` is one for its `break`s.
@@ -753,6 +757,19 @@ impl<'t> Fteqcc<'t, '_> {
         self.live = None;
         let at = self.next();
         self.body.origins.push((at, node.span.start));
+        // One the statement before read word by word and freed not is copied out of `RETURN`
+        // by this statement's `QCC_ClobberDef(NULL)`.
+        if let Some(words) = self.unfreed.take() {
+            self.push(BodyStatement {
+                a: Some(Name::Return),
+                b: Some(Name::Made(at)),
+                ..BodyStatement::bare(if words == VECTOR_WORDS {
+                    Op::StoreV
+                } else {
+                    Op::StoreF
+                })
+            });
+        }
         let Kind::Stmt(stmt) = node.kind else {
             return Err(Internal::Unlowered.into());
         };
@@ -3118,6 +3135,99 @@ impl<'t> Fteqcc<'t, '_> {
         self.emulate(at, op, lhs, rhs, gap)
     }
 
+    /// FTE-19.12: a vector operator as the float one `word_op` of each word, into a vector taken
+    /// first; a call's value read so is freed not, and the next statement copies it.
+    fn by_word(&mut self, word_op: Op, (lhs, rhs): (Val, Val), gap: Gap) -> Lowered<Val> {
+        if lhs.0 == Name::Return || rhs.0 == Name::Return {
+            self.unfreed = Some(VECTOR_WORDS);
+        }
+        let first = self.next();
+        self.body.effects.push((first, Effect::Block(VECTOR_WORDS)));
+        for word in 0..VECTOR_WORDS {
+            self.push(BodyStatement {
+                op: word_op,
+                a: Some(lhs.0.word(word).ok_or(gap)?),
+                b: Some(rhs.0.word(word).ok_or(gap)?),
+                c: Some(Name::MadeWord(first, word)),
+            });
+        }
+        Ok((Name::Made(first), None))
+    }
+
+    /// FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)` of the complement, `&` and `|` opcodes; for
+    /// an `int`, the program's function `helper` when it defines one, whose call is not
+    /// covered yet.
+    fn xor(
+        &mut self,
+        at: &Node,
+        (helper, [not, and, or]): (Option<&str>, [Op; 3]),
+        (lhs, rhs): (Val, Val),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        if helper.is_some_and(|helper| self.function.index.global_named(helper).is_some()) {
+            return Err(gap.into());
+        }
+        let not_b = self.emit(at, None, not, rhs, None, gap)?;
+        let left = self.emit(at, None, and, lhs, Some(not_b), gap)?;
+        let not_a = self.emit(at, None, not, lhs, None, gap)?;
+        let right = self.emit(at, None, and, rhs, Some(not_a), gap)?;
+        self.emit(at, None, or, left, Some(right), gap)
+    }
+
+    /// FTEF-27.27: the helper the program defines for the conversion `op`, the first of its
+    /// names it defines: `itof` of `OP_CONV_ITOF`, `ftoi` of `OP_CONV_FTOI`, and `utof`,
+    /// `quake_utof`, `itof` or `quake_itof` of `OP_CONV_UF`.
+    fn conversion_helper(&self, op: Op) -> Option<DefId> {
+        let names: &[&str] = match op {
+            Op::ConvItof => &["itof"],
+            Op::ConvFtoi => &["ftoi"],
+            Op::ConvUf => &["utof", "quake_utof", "itof", "quake_itof"],
+            _ => return None,
+        };
+        let index = self.function.index;
+        names.iter().find_map(|name| index.global_named(name))
+    }
+
+    /// FTE-19.11: a float shift `op` on a target with no integer shift: `floor(a * pow(2, b))`,
+    /// or `/` for `>>`, with the program's `powf` or `pow` and `floor`; else `bitshift(a, b)`,
+    /// or `bitshift(a, 0 - b)` for `>>`. With none of them it is refused, not covered.
+    fn shift_by_helpers(
+        &mut self,
+        at: &Node,
+        op: Op,
+        (lhs, rhs): (Val, Val),
+        gap: Gap,
+    ) -> Lowered<Val> {
+        let index = self.function.index;
+        let pow = index
+            .global_named("powf")
+            .or_else(|| index.global_named("pow"));
+        if let (Some(pow), Some(floor)) = (pow, index.global_named("floor")) {
+            let power = self.helper_call(at, pow, &[float_immediate(2.0), rhs.0]);
+            let scale = if op == Op::LshiftF {
+                Op::MulF
+            } else {
+                Op::DivF
+            };
+            let scaled = self.emit(at, None, scale, lhs, Some((power, None)), gap)?;
+            return Ok((self.helper_call(at, floor, &[scaled.0]), None));
+        }
+        let bitshift = index.global_named("bitshift").ok_or(gap)?;
+        if op == Op::LshiftF {
+            return Ok((self.helper_call(at, bitshift, &[lhs.0, rhs.0]), None));
+        }
+        let zero = Constant::float(0.0);
+        let negated = self.emit(
+            at,
+            None,
+            Op::SubF,
+            (float_immediate(0.0), Some(zero)),
+            Some(rhs),
+            gap,
+        )?;
+        Ok((self.helper_call(at, bitshift, &[lhs.0, negated.0]), None))
+    }
+
     /// The basic type of the value `op` gives at `at`: its own where the target has it, else
     /// that of the opcode its emulation ends with (FTEF-27.2).
     fn result_etype(&self, at: &Node, op: Op) -> Option<Etype> {
@@ -3128,7 +3238,9 @@ impl<'t> Fteqcc<'t, '_> {
                 | Emulation::Instead(then)
                 | Emulation::Swapped(then) => return self.result_etype(at, then),
                 Emulation::Special => {
-                    if let Some(shift) = integer_shift(op) {
+                    if let Some(shift) = integer_shift(op)
+                        && self.context_target(at).valid(shift)
+                    {
                         return self.result_etype(at, shift);
                     }
                 }
@@ -3185,13 +3297,45 @@ impl<'t> Fteqcc<'t, '_> {
                 let minus_one = self.make(minus_one, gap)?;
                 self.emit(at, None, sub, minus_one, Some(lhs), gap)
             }
-            // FTEF-27.27: a float shift as the integer shift of both operands made integers; on a
-            // target without it, by the program's helpers, not covered yet.
+            // FTEF-27.27: a float shift as the integer shift of both operands made integers.
             Emulation::Special if integer_shift(op).is_some() => {
                 let shift = integer_shift(op).ok_or(gap)?;
+                let rhs = rhs.ok_or(gap)?;
+                if !self.context_target(at).valid(shift) {
+                    return self.shift_by_helpers(at, op, (lhs, rhs), gap);
+                }
                 let lhs = self.emit(at, None, Op::ConvFtoi, lhs, None, gap)?;
-                let rhs = self.emit(at, None, Op::ConvFtoi, rhs.ok_or(gap)?, None, gap)?;
+                let rhs = self.emit(at, None, Op::ConvFtoi, rhs, None, gap)?;
                 self.emit(at, None, shift, lhs, Some(rhs), gap)
+            }
+            // FTE-19.12: a vector operator as the float one of each word, into a vector taken
+            // first; a call's value read so is freed not, and the next statement copies it.
+            Emulation::ByWord(word_op) => self.by_word(word_op, (lhs, rhs.ok_or(gap)?), gap),
+            // FTE-19.7: `a ^ b` as `(a & ~b) | (b & ~a)`; for an `int`, the program's function
+            // when it defines one, whose call is not covered yet.
+            Emulation::Xor {
+                helper,
+                not,
+                and,
+                or,
+            } => self.xor(at, (helper, [not, and, or]), (lhs, rhs.ok_or(gap)?), gap),
+            // FTEF-27.9: a pointer's comparison is the integer or entity one of the same
+            // operands, whose value is its own temporary.
+            Emulation::Replaced(other)
+                if matches!(
+                    op,
+                    Op::EqP | Op::NeP | Op::GtP | Op::GeP | Op::LeP | Op::LtP
+                ) =>
+            {
+                let rhs = rhs.ok_or(gap)?;
+                let made = Name::Made(self.next());
+                self.push(BodyStatement {
+                    a: Some(lhs.0),
+                    b: Some(rhs.0),
+                    c: Some(made),
+                    ..BodyStatement::bare(other)
+                });
+                Ok((made, None))
             }
             // FTEF-27.7: a bit extension of a constant width and offset by shifts, left by
             // `32 - (bits + offset)` and right by `32 - bits`, signed of `OP_BITEXTEND_I`,
@@ -3240,10 +3384,13 @@ impl<'t> Fteqcc<'t, '_> {
                 let reciprocal = self.emit(at, None, div, one, rhs, gap)?;
                 self.emit(at, None, then, lhs, Some(reciprocal), gap)
             }
+            // FTE-19.8: a conversion is the call of the helper the program defines for it.
+            Emulation::Conversion if let Some(helper) = self.conversion_helper(op) => {
+                Ok((self.helper_call(at, helper, &[lhs.0]), None))
+            }
             // FTEF-27.27: `OP_CONV_ITOF` as `a / 1i` and `OP_CONV_FTOI` as `a * 1i`, the
-            // integer 1 made where it is; `OP_CONV_UF` as `OP_CONV_ITOF`. A conversion by the
-            // program's helper is not covered yet.
-            Emulation::Conversion if at.typed.helper.is_none() => {
+            // integer 1 made where it is; `OP_CONV_UF` as `OP_CONV_ITOF`.
+            Emulation::Conversion => {
                 let arith = match op {
                     Op::ConvItof => Op::DivF,
                     Op::ConvFtoi => Op::MulF,

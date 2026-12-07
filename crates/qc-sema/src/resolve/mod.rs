@@ -552,6 +552,19 @@ impl ModuleIndex {
             .map(|(id, _)| id)
     }
 
+    /// The global or function named `name` at file level, the first so defined: a helper the
+    /// program defines for an emulation (`QCC_PR_EmulationFunc`, FTEF-27.27).
+    #[must_use]
+    pub fn global_named(&self, name: &str) -> Option<DefId> {
+        self.definitions()
+            .find(|(_, def)| {
+                def.name == name
+                    && def.member_of.is_none()
+                    && matches!(def.kind, DefKind::Global | DefKind::Function)
+            })
+            .map(|(id, _)| id)
+    }
+
     /// Whether `def` is an array whose size the model does not know, which a compiler cannot
     /// lay out.
     #[must_use]

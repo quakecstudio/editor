@@ -1238,9 +1238,8 @@ fn compound_assignments_lower() {
          float(float x) rf = #10; typedef struct { float a, b; } st; st sa[2]; st s;\n\
          void() t8 = { r(2).fl += rf(1); }; void() t9 = { e.fv[1] += 2; };\n\
          void() t10 = { sa[1].b += 2; s.b += 2; v += '0 0 0'; };\n";
-    // The fte target clears in place by a statement the check does not hold yet; `^=` is
-    // emulated by steps not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 8), ("#pragma target standard", 9)] {
+    // The fte target clears in place by a statement the check does not hold yet.
+    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 10)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
@@ -1346,13 +1345,13 @@ fn state_headers_lower() {
 }
 
 // spec FTEF-27.27: a local's initialiser converted by the program's helper is a call of it,
-// not the arithmetic a target with no helper is given; that call is not lowered yet.
+// not the arithmetic a target with no helper is given.
 #[test]
-fn a_local_converted_by_a_helper_is_not_lowered_as_arithmetic() {
+fn a_local_converted_by_a_helper_is_lowered_as_its_call() {
     let report = fteqcc_report(
         b"#pragma target standard\nint k; float(int i) itof = #1;\n\
           void() t = { local float f = k; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (0, 0), "{report:?}");
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
