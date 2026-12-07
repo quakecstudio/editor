@@ -400,6 +400,13 @@ enum Updated {
     Accessor(DefId, Name, ArrayOf),
     /// What a pointer points at, at an index of the word it is read by (FTEF-29.19).
     Pointer(Name, Option<(Val, IndexWord)>),
+    /// The element of an array at an index that is no constant, the integer index, read by
+    /// `OP_LOADA_*` and stored through the array's address (FTEF-31.20).
+    Element(DefId, Name),
+    /// The element of an array at an index that is no constant on DarkPlaces' target, the
+    /// integer index, read by `OP_GLOAD_*` and stored by `OP_GSTOREP_*` through the number of
+    /// its global, taken again for the store (FTEF-31.45).
+    Global(DefId, Name),
 }
 
 /// Whether a value an initialiser stores is a constant 0, stored from zeroes.
@@ -2240,22 +2247,23 @@ impl<'t> Fteqcc<'t, '_> {
         // FTEF-31.33, FTEF-6.34: an element of an entity's array of fields, or a member of a
         // struct a field holds, is written as a field is.
         let field = self.is_field(target)? || self.field_rooted(target)?.is_some();
+        let addressed = self.by_address(target)?;
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
         ) && !field
-            && !self.by_address(target)?;
+            && !addressed;
         // FTEF-19.81: a 64-bit value is stored whole where the target has `OP_STORE_I64`.
         let wide = store == Op::StoreI64 && self.context_target(node).valid(store);
         let word = matches!(store, Op::StoreI | Op::StoreP) || wide;
-        if !plain_store(store) && !((place || field) && word) {
+        if !plain_store(store) && !((place || field || addressed) && word) {
             return Err(Gap::Store.into());
         }
         if converts && !place && !field {
             return Err(Gap::Store.into());
         }
         let words = if store == Op::StoreV { VECTOR_WORDS } else { 1 };
-        if self.by_address(target)? {
+        if addressed {
             let value = self.indexed_store(target, value)?;
             if value == Name::Return && used == ValueUse::Read {
                 self.live = Some(words);
@@ -2610,17 +2618,8 @@ impl<'t> Fteqcc<'t, '_> {
         );
         let op = match etype {
             _ if narrow => return Err(gap.into()),
-            Etype::Float => Some(Op::GstorepF),
-            Etype::Vector => Some(Op::GstorepV),
-            Etype::Entity => Some(Op::GstorepEnt),
-            Etype::String => Some(Op::GstorepS),
-            Etype::Function => Some(Op::GstorepFnc),
-            Etype::Field => Some(Op::GstorepFld),
-            Etype::Integer | Etype::Uint | Etype::Pointer => Some(Op::GstorepI),
             Etype::Struct | Etype::Union | Etype::Double | Etype::Int64 | Etype::Uint64 => None,
-            Etype::Void | Etype::Variant | Etype::Enum | Etype::Boolean => {
-                return Err(gap.into());
-            }
+            etype => Some(global_store_op(etype).ok_or(gap)?),
         };
         let (def, at, mut word) = self.indexed(target, gap)?;
         let mark = self.copies.len();
@@ -3007,6 +3006,18 @@ impl<'t> Fteqcc<'t, '_> {
             }
             let (pointer, index) = self.pointer_index(target, gap)?;
             Updated::Pointer(pointer, index)
+        } else if self.by_address(target)? {
+            if self.stored_words(target, etype)?.is_some() {
+                return Err(gap.into());
+            }
+            let (def, at, mut word) = self.indexed(target, gap)?;
+            Updated::Element(def, self.integer(at, &mut word))
+        } else if self.by_global_number(target)? {
+            if self.stored_words(target, etype)?.is_some() {
+                return Err(gap.into());
+            }
+            let (def, at, mut word) = self.indexed(target, gap)?;
+            Updated::Global(def, self.integer(at, &mut word))
         } else {
             Updated::Place(self.update_place(target, gap)?)
         };
@@ -3146,6 +3157,21 @@ impl<'t> Fteqcc<'t, '_> {
                 let read = self.extend(target, word, bitfield, gap)?;
                 (Updated::Packed(word, bitfield), (read, None))
             }
+            // FTEF-31.19: the element loaded at the index, its value the old one.
+            Updated::Element(def, at) => {
+                let at = self.renamed(at, mark);
+                let load = array_load_op(etype).ok_or(gap)?;
+                let loaded = self.made(load, Name::Def(def, 0), at);
+                (Updated::Element(def, at), (loaded, None))
+            }
+            // FTEF-31.46: the element loaded through its global's number.
+            Updated::Global(def, at) => {
+                let at = self.renamed(at, mark);
+                let load = global_load_op(etype).ok_or(gap)?;
+                let number = self.made(Op::AddI, Name::GlobalNumber(def), at);
+                let loaded = self.made_from(load, number);
+                (Updated::Global(def, at), (loaded, None))
+            }
         };
         let (place, current) = current;
         let updated = self.emit(node, None, op, current, Some(operand), gap)?;
@@ -3163,7 +3189,9 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Packed(..)
             | Updated::Accessor(..)
             | Updated::Field(..)
-            | Updated::Pointer(..) => updated,
+            | Updated::Pointer(..)
+            | Updated::Element(..)
+            | Updated::Global(..) => updated,
         };
         match place {
             Updated::Packed(word, bitfield) => {
@@ -3180,6 +3208,19 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
                 self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
+            }
+            Updated::Element(def, at) => {
+                let at = (def, at, IndexWord::Integer);
+                self.address_store(target, at, updated, (etype, None))?;
+            }
+            Updated::Global(def, at) => {
+                let store = global_store_op(etype).ok_or(gap)?;
+                let number = self.made(Op::AddI, Name::GlobalNumber(def), at);
+                self.push(BodyStatement {
+                    a: Some(updated),
+                    b: Some(number),
+                    ..BodyStatement::bare(store)
+                });
             }
             Updated::Place(place) => {
                 // `opt_assignments`: a value the statement before made is made in the target.
@@ -7281,15 +7322,8 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(self.made(load, entity, field));
         }
         let load = match node.typed.etype.ok_or(gap)? {
-            Etype::Float => Op::LoadaF,
-            Etype::Vector => Op::LoadaV,
-            Etype::String => Op::LoadaS,
-            Etype::Entity => Op::LoadaEnt,
-            Etype::Field => Op::LoadaFld,
-            Etype::Function => Op::LoadaFnc,
-            Etype::Integer | Etype::Pointer => Op::LoadaI,
             Etype::Struct | Etype::Union => return self.loaded_block(node, gap),
-            _ => return Err(gap.into()),
+            etype => array_load_op(etype).ok_or(gap)?,
         };
         let (def, at, mut word) = match self.path(node, gap)? {
             (def, Some((at, word)), _) => (def, at, word),
@@ -7398,22 +7432,13 @@ impl<'t> Fteqcc<'t, '_> {
     fn global_loaded(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let etype = node.typed.etype.ok_or(gap)?;
         let load = match etype {
-            Etype::String => Some(Op::GloadS),
-            Etype::Float => Some(Op::GloadF),
-            Etype::Vector => Some(Op::GloadV),
-            Etype::Entity => Some(Op::GloadEnt),
-            Etype::Field => Some(Op::GloadFld),
-            Etype::Function => Some(Op::GloadFnc),
-            Etype::Pointer | Etype::Integer => Some(Op::GloadI),
             Etype::Variant
             | Etype::Struct
             | Etype::Union
             | Etype::Int64
             | Etype::Uint64
             | Etype::Double => None,
-            Etype::Void | Etype::Uint | Etype::Enum | Etype::Boolean => {
-                return Err(gap.into());
-            }
+            etype => Some(global_load_op(etype).ok_or(gap)?),
         };
         if node.kind != Kind::Expr(Expr::Index) {
             return Err(gap.into());
@@ -7502,20 +7527,34 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let etype = target.typed.etype.ok_or(gap)?;
         let words = self.stored_words(target, etype)?;
-        let (def, at, mut word) = self.indexed(target, gap)?;
+        let (def, at, word) = self.indexed(target, gap)?;
         let mark = self.copies.len();
         let value = self.value(value)?;
         let at = self.renamed(at, mark);
-        if !opcodes.stores_at_offset() {
+        self.address_store(target, (def, at, word), value, (etype, words))?;
+        Ok(value)
+    }
+
+    /// FTEF-31.20: `value` stored to the element of the array `def` at the index `at`, held
+    /// as `word` says: `OP_GLOBALADDRESS` of the array, then the index made an integer, stored
+    /// through the address at it as [`Self::store_through`] stores; on a target whose stores
+    /// take no offset, the index made an integer, then `OP_GLOBALADDRESS` of the array at it,
+    /// stored through at no index.
+    fn address_store(
+        &mut self,
+        target: &Node,
+        (def, at, mut word): (DefId, Name, IndexWord),
+        value: Name,
+        (etype, words): (Etype, Option<u32>),
+    ) -> Lowered<()> {
+        if !self.context_target(target).stores_at_offset() {
             let at = self.integer(at, &mut word);
             let address = self.made(Op::Globaladdress, Name::Def(def, 0), at);
-            self.store_through(target, (address, None), value, (etype, words))?;
-            return Ok(value);
+            return self.store_through(target, (address, None), value, (etype, words));
         }
         let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
         let at = self.integer(at, &mut word);
-        self.store_through(target, (address, Some(at)), value, (etype, words))?;
-        Ok(value)
+        self.store_through(target, (address, Some(at)), value, (etype, words))
     }
 
     /// FTEF-29.14: the array, the index and what the array holds of `target`, an element at
@@ -8103,6 +8142,51 @@ const fn definition_store(etype: Etype) -> Option<Op> {
         Etype::Integer | Etype::Uint => Some(Op::StoreI),
         _ => None,
     }
+}
+
+/// FTEF-31.19: the `OP_LOADA_*` an element of basic type `etype` is read by; `None` for a type
+/// read by more loads than one.
+const fn array_load_op(etype: Etype) -> Option<Op> {
+    Some(match etype {
+        Etype::Float => Op::LoadaF,
+        Etype::Vector => Op::LoadaV,
+        Etype::String => Op::LoadaS,
+        Etype::Entity => Op::LoadaEnt,
+        Etype::Field => Op::LoadaFld,
+        Etype::Function => Op::LoadaFnc,
+        Etype::Integer | Etype::Pointer => Op::LoadaI,
+        _ => return None,
+    })
+}
+
+/// FTEF-31.46: the `OP_GLOAD_*` an element of the word type `etype` is read by on
+/// DarkPlaces' target; `None` for any other type.
+const fn global_load_op(etype: Etype) -> Option<Op> {
+    Some(match etype {
+        Etype::String => Op::GloadS,
+        Etype::Float => Op::GloadF,
+        Etype::Vector => Op::GloadV,
+        Etype::Entity => Op::GloadEnt,
+        Etype::Field => Op::GloadFld,
+        Etype::Function => Op::GloadFnc,
+        Etype::Pointer | Etype::Integer => Op::GloadI,
+        _ => return None,
+    })
+}
+
+/// FTEF-31.44: the `OP_GSTOREP_*` an element of the word type `etype` is stored by on
+/// DarkPlaces' target; `None` for any other type.
+const fn global_store_op(etype: Etype) -> Option<Op> {
+    Some(match etype {
+        Etype::Float => Op::GstorepF,
+        Etype::Vector => Op::GstorepV,
+        Etype::Entity => Op::GstorepEnt,
+        Etype::String => Op::GstorepS,
+        Etype::Function => Op::GstorepFnc,
+        Etype::Field => Op::GstorepFld,
+        Etype::Integer | Etype::Uint | Etype::Pointer => Op::GstorepI,
+        _ => return None,
+    })
 }
 
 /// The one store of a value of basic type `etype` to a definition on `target`, its type's case

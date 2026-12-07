@@ -1153,6 +1153,23 @@ fn read_steps_lower() {
     }
 }
 
+// spec FTEF-31.20: an element at an index that is no constant is updated by its load and a
+// store through the array's address; FTEF-31.45: on DarkPlaces' target through its global's
+// number, taken again for the store
+#[test]
+fn element_updates_lower() {
+    let source = "float arr[4]; int iarr[4]; vector varr[3]; float r; float i; int k;\n\
+         float(float x) rf = #9;\n\
+         void() t1 = { arr[i] += r; arr[k] *= 2; iarr[k] += 1; };\n\
+         void() t2 = { r = arr[i]++; r = ++arr[k]; arr[i]--; };\n\
+         void() t3 = { varr[k] += '1 2 3'; arr[k] += rf(r); iarr[k] = k; };\n";
+    for pragma in ["fte_5768", "fte_5529", "fte", "dp"] {
+        let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-16.7: `++e` and `--e` update their operand as `e++` and `e--` do, and `+e` is its
 // operand unchanged; a parenthesised expression whose value is discarded is discarded whole.
 #[test]
