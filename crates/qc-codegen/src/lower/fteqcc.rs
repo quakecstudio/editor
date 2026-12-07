@@ -1409,9 +1409,16 @@ impl<'t> Fteqcc<'t, '_> {
                 let value = self.node(*value)?;
                 self.update(node, self.node(*target)?, Some(value), Gap::Discarded(expr))
             }
-            Kind::Expr(expr @ Expr::Postfix(_)) => {
+            Kind::Expr(
+                expr @ (Expr::Postfix(_)
+                | Expr::Unary(Some(UnaryOp::PreIncrement | UnaryOp::PreDecrement))),
+            ) => {
                 let target = self.only_child(node)?;
                 self.update(node, target, None, Gap::Discarded(expr))
+            }
+            Kind::Expr(Expr::Paren) => self.discarded(self.only_child(node)?),
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Plus)) | Expr::Autocvar) => {
+                self.value(node).map(drop)
             }
             Kind::Expr(Expr::Call) => self.call(node, Gap::Discarded(Expr::Call)).map(drop),
             Kind::Expr(Expr::Spawn) => self.spawn(node).map(drop),
@@ -1658,7 +1665,13 @@ impl<'t> Fteqcc<'t, '_> {
                 self.converted(node, value, read, by, gap)?
             }
             None => {
-                let decrement = node.kind == Kind::Expr(Expr::Postfix(PostfixStep::Decrement));
+                let decrement = matches!(
+                    node.kind,
+                    Kind::Expr(
+                        Expr::Postfix(PostfixStep::Decrement)
+                            | Expr::Unary(Some(UnaryOp::PreDecrement))
+                    )
+                );
                 let step = if decrement { -1 } else { 1 };
                 let step = match by {
                     Etype::Float => {
@@ -1821,6 +1834,8 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Unary(Some(UnaryOp::Neg))) => self.negate(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::BitNot))) => self.bit_not(node),
             Kind::Expr(Expr::Unary(Some(UnaryOp::AddressOf))) => self.address_of(node),
+            // FTEF-16.7: `+e` is the operand unchanged.
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
             // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate; the operand of
             // `sizeof e` is read, which makes what it names, not covered yet.
             Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {

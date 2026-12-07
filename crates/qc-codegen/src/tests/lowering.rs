@@ -1136,6 +1136,23 @@ fn word_field_stores_lower() {
     }
 }
 
+// spec FTEF-16.7: `++e` and `--e` update their operand as `e++` and `e--` do, and `+e` is its
+// operand unchanged; a parenthesised expression whose value is discarded is discarded whole.
+#[test]
+fn discarded_forms_lower() {
+    let source = "float g; int k; entity e; .float fl; float(float x) r = #9;\n\
+         void() t1 = { (g = 1); (r(1)); (e.fl = 2); (g += 1); (g++); };\n\
+         void() t2 = { +g; +r(1); g = +g; g = -(+g); autocvar(cl_x, \"0\"); };\n\
+         void() t3 = { --g; ++e.fl; --e.fl; };\n\
+         void() t4 = { ++k; };\n";
+    // The standard target has no `OP_ADD_I` to step an integer by.
+    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 3)] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTEF-27.27: a float shift the target lacks is the integer shift of both operands made
 // integers by `OP_CONV_FTOI`, its value an integer.
 #[test]
