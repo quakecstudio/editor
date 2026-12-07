@@ -1026,10 +1026,16 @@ impl<'t> Fteqcc<'t, '_> {
         // A declarator the check made no definition of, such as `thinktime e : t;` read as
         // one where the keyword is not, makes nothing.
         let Some(def) = node.typed.def else {
-            return if init == Init::Absent && node.children.is_empty() {
-                Ok(())
-            } else {
-                Err(gap.into())
+            return match (init, node.children.is_empty()) {
+                (Init::Absent, true) => Ok(()),
+                // FTEF-6.40: a `.union { ... };`, the check's node of no definition, whose
+                // fields are the function's locals, made here.
+                (Init::Other, true) => {
+                    let at = self.next();
+                    self.body.effects.push((at, Effect::Fields(node.span)));
+                    Ok(())
+                }
+                _ => Err(gap.into()),
             };
         };
         let index = self.function.index;
@@ -1084,15 +1090,7 @@ impl<'t> Fteqcc<'t, '_> {
                 // FTEF-27.21: a null is stored from a zero of the store's size, a word's the
                 // integer 0.
                 if null {
-                    let kind = if store == Op::StoreV {
-                        ImmediateKind::Vector
-                    } else {
-                        ImmediateKind::Integer
-                    };
-                    value = Name::Immediate(Immediate {
-                        kind,
-                        words: [0, 0, 0],
-                    });
+                    value = null_zero(store);
                 }
                 let local = Some(Name::Def(def, 0));
                 if let Some(made) = self.made_last(value) {
@@ -1122,7 +1120,23 @@ impl<'t> Fteqcc<'t, '_> {
                 Ok(())
             }
             Init::Other => self.aggregate(node, def, store),
-            Init::Value | Init::Copied => Err(gap.into()),
+            // FTEF-34.20: a constant local's constant value is its initial value, stored by no
+            // statement: a number's the words it folded to, a string's its literal's text.
+            Init::Value => {
+                let value_node = self.only_child(node)?;
+                self.value(value_node)?;
+                let constant = value_node.typed.constant.ok_or(gap)?;
+                let local = Name::Def(def, 0);
+                let effect = match constant.immediate() {
+                    Some(words) => Effect::Value(local, words),
+                    None if value_node.kind == Kind::Expr(Expr::Literal) => Effect::Constant(local),
+                    None => return Err(gap.into()),
+                };
+                let at = self.next();
+                self.body.effects.push((at, effect));
+                Ok(())
+            }
+            Init::Copied => Err(gap.into()),
         }
     }
 
@@ -1183,6 +1197,11 @@ impl<'t> Fteqcc<'t, '_> {
             Some(_) if self.element_words(Some(ty)) == Some(1) => {
                 Some((ty.clone(), store.ok_or(gap)?, 1))
             }
+            // FTE-14.9: an element of two words, a double's or a 64-bit integer's, stored as a
+            // local's initialiser is, by `QCC_PR_GenerateInitializerType`'s pieces.
+            Some(_) if self.element_words(Some(ty)) == Some(PAIR_WORDS) => {
+                Some((ty.clone(), Op::StoreI64, PAIR_WORDS))
+            }
             Some(_) | None => return Err(gap.into()),
         };
         let target = self.context_target(node);
@@ -1203,23 +1222,29 @@ impl<'t> Fteqcc<'t, '_> {
             };
             let null = value.typed.constant.is_some_and(Constant::null);
             let mut value = self.value(value)?;
+            let at = word;
             let to = Some(Name::Def(def, word));
             word = word.saturating_add(width);
+            if width == PAIR_WORDS {
+                if null {
+                    value = null_zero(store);
+                }
+                for (op, piece, _) in target.initialiser_pieces(width, store) {
+                    self.push(BodyStatement {
+                        a: value.word(piece),
+                        b: Some(Name::Def(def, at.saturating_add(piece))),
+                        ..BodyStatement::bare(op)
+                    });
+                }
+                continue;
+            }
             if let Some(made) = self.made_last(value) {
                 made.c = to;
                 continue;
             }
             // FTEF-27.21: a null is stored from a zero of the store's size.
             if null {
-                let kind = if store == Op::StoreV {
-                    ImmediateKind::Vector
-                } else {
-                    ImmediateKind::Integer
-                };
-                value = Name::Immediate(Immediate {
-                    kind,
-                    words: [0, 0, 0],
-                });
+                value = null_zero(store);
             }
             self.push(BodyStatement {
                 a: Some(value),
@@ -6888,6 +6913,20 @@ fn as_stored(from: &Type, to: &Type) -> bool {
         || matches!((from, to), (Type::Function(_), Type::Function(_)))
         || (matches!(from.fteqcc_scalar(), Some(CScalar::BFloat))
             && *to == Type::Simple(SimpleType::Float))
+}
+
+/// FTEF-27.21: the zero a null is stored from by `store`, of the store's size: a vector's, a
+/// 64-bit integer's, else the integer 0.
+const fn null_zero(store: Op) -> Name {
+    let kind = match store {
+        Op::StoreV => ImmediateKind::Vector,
+        Op::StoreI64 => ImmediateKind::Int64,
+        _ => ImmediateKind::Integer,
+    };
+    Name::Immediate(Immediate {
+        kind,
+        words: [0, 0, 0],
+    })
 }
 
 /// Whether `op` is a store of one value to a definition of its type, with no conversion.

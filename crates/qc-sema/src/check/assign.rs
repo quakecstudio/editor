@@ -2320,10 +2320,8 @@ impl Checker<'_> {
         }
         let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
-            // Stored as the function runs, of the local's own type when no cast converted it.
-            if value.ty == ty {
-                init_kind = tree::Init::Stored;
-            }
+            // Stored as the function runs, converted to the local's type.
+            init_kind = tree::Init::Stored;
             if value.returned {
                 self.live_return = None;
             }
