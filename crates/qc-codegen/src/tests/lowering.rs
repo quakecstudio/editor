@@ -1456,3 +1456,55 @@ fn hexen2_fetches_lower() {
     assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTE-13.17: a member or an element as a statement of its own computes its index and reads
+// nothing, a constant chain of them nothing at all.
+#[test]
+fn discarded_members_and_elements_lower() {
+    let report = fteqcc_report(
+        b"typedef struct { float a; vector v; } s_t;\ns_t sa[4]; s_t g; float fa[4]; float k;\n\
+          void() t = { sa[k].a; (sa[2].v); fa[k & 3]; g.v; sa[1].v.y; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-31.7: a constant index into an array of more than one word is scaled at compile
+// time, its immediates made where FTEQCC makes them.
+#[test]
+fn scaled_constant_indexes_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\nvector va[4]; vector v; float x;\n\
+          void() t = { v = va[2]; x = va[3].y; va[1] = v; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-18.13: a call's value an update reads is copied out before the next call; one an
+// argument reads, whole or a word of it, into its slot is not, and a copy's first word is the
+// copy.
+#[test]
+fn call_values_read_by_updates_and_arguments_lower() {
+    let report = fteqcc_report(
+        b"vector(vector a, float b) f = { return a; };\nfloat(float a) h = { return a; };\n\
+          vector va[4]; vector v; float g, k;\n\
+          void() t = { va[k] += f(v, h(g)); v = f(v, (f(v, g)).y); \
+          if ((f(v, g)).x) g = 1; g = (f(v, g)).x + h(g); };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec DIFF-14.11: an assignment or an update does not fold into the statement before it when
+// that statement's result is wider than the value stored, a local's initialiser still does.
+#[test]
+fn stores_of_a_wider_result_do_not_fold() {
+    let report = fteqcc_report(
+        b"vector gv; float fa[4]; float f, k;\n\
+          void() t = { fa[1] = (k * gv).x; f = (gv + gv).x; \
+          f += (gv * k).x; local float l = (gv * k).x; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}

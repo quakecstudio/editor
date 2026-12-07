@@ -890,7 +890,9 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// Emits `statement`; a call's value it reads is no longer live.
     fn push(&mut self, statement: BodyStatement) {
-        if statement.a == Some(Name::Return) || statement.b == Some(Name::Return) {
+        // A call's value read, whole or a word of it, is no longer live (FTE-18.13).
+        let reads = |name| matches!(name, Some(Name::Return | Name::ReturnWord(_)));
+        if reads(statement.a) || reads(statement.b) {
             self.live = None;
         }
         self.body.statements.push(statement);
@@ -915,10 +917,11 @@ impl<'t> Fteqcc<'t, '_> {
     }
 
     /// What `name`, read before the copies from `mark` on, names now: a call's value the first
-    /// of them copied out of `RETURN` is the copy.
+    /// of them copied out of `RETURN` is the copy, and its first word the copy itself
+    /// (FTEF-31.27).
     fn renamed(&self, name: Name, mark: usize) -> Name {
         match (name, self.copies.get(mark)) {
-            (Name::Return, Some(&copy)) => copy,
+            (Name::Return | Name::ReturnWord(0), Some(&copy)) => copy,
             (Name::ReturnWord(word), Some(&copy)) => copy.word(word).unwrap_or(name),
             _ => name,
         }
@@ -1162,6 +1165,7 @@ impl<'t> Fteqcc<'t, '_> {
                     value = null_zero(store);
                 }
                 let local = Some(Name::Def(def, 0));
+                // `QCC_PR_StatementFlags`'s own fold, which has no width test (DIFF-14.11).
                 if let Some(made) = self.made_last(value) {
                     made.c = local;
                     return Ok(());
@@ -1322,6 +1326,7 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 continue;
             }
+            // `QCC_PR_StatementFlags`'s own fold, which has no width test (DIFF-14.11).
             if let Some(made) = self.made_last(value) {
                 made.c = to;
                 continue;
@@ -1476,13 +1481,7 @@ impl<'t> Fteqcc<'t, '_> {
             self.converted(at, part, read, etype, gap)?.0
         };
         let words = self.element_words(Some(ty)).ok_or(gap)?;
-        let wider = self
-            .body
-            .statements
-            .last()
-            .and_then(|last| Opcode::of(last.op))
-            .is_some_and(|made| made.result_etype().words() > words);
-        if !wider && let Some(made) = self.made_last(value) {
+        if let Some(made) = self.collapsed(value, words) {
             made.c = Some(to);
             return Ok(());
         }
@@ -2388,7 +2387,7 @@ impl<'t> Fteqcc<'t, '_> {
             _ => read,
         };
         // `opt_assignments`: a value the statement before made is made in the target instead.
-        if let Some(made) = self.made_last(value) {
+        if let Some(made) = self.collapsed_by(value, written) {
             made.c = Some(target);
             return Ok(target);
         }
@@ -3361,6 +3360,12 @@ impl<'t> Fteqcc<'t, '_> {
         } else {
             Some(self.update_operand(node, value, (by, scale), gap)?)
         };
+        // FTE-18.13: a call's value read first is copied out of `RETURN` before the getter's
+        // call that reads the element overwrites it.
+        let operand_mark = self.copies.len();
+        if let Some((Name::Return, _)) = first {
+            self.live = Some(if by == Etype::Vector { VECTOR_WORDS } else { 1 });
+        }
         let current = match place {
             Updated::Field(entity, field) => {
                 let entity = self.renamed(entity, mark);
@@ -3503,7 +3508,7 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let (place, current) = current;
         let operand = match first {
-            Some(operand) => operand,
+            Some((operand, constant)) => (self.renamed(operand, operand_mark), constant),
             None => self.update_operand(node, value, (by, scale), gap)?,
         };
         let updated = self.emit(node, None, op, current, Some(operand), gap)?;
@@ -3569,10 +3574,10 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Updated::Place(place) => {
                 // `opt_assignments`: a value the statement before made is made in the target.
-                if let Some(made) = self.made_last(updated) {
+                let store = stored_by(&self.context_target(target), etype).ok_or(gap)?;
+                if let Some(made) = self.collapsed_by(updated, store) {
                     made.c = Some(place);
                 } else {
-                    let store = stored_by(&self.context_target(target), etype).ok_or(gap)?;
                     self.push(BodyStatement {
                         a: Some(updated),
                         b: Some(place),
@@ -3614,10 +3619,32 @@ impl<'t> Fteqcc<'t, '_> {
         Ok((Name::Immediate(step.immediate().ok_or(gap)?), Some(step)))
     }
 
+    /// Whether every index of the chain of elements and members `node` is, down to its root,
+    /// is a constant.
+    fn constant_chain(&self, node: &Node) -> Lowered<bool> {
+        let mut at = self.unparenthesised(node)?;
+        loop {
+            match at.kind {
+                Kind::Expr(Expr::Member) => at = self.unparenthesised(self.only_child(at)?)?,
+                Kind::Expr(Expr::Index) => {
+                    let [base, index] = at.children.as_slice() else {
+                        return Err(Internal::Unlowered.into());
+                    };
+                    if self.node(*index)?.typed.constant.is_none() {
+                        return Ok(false);
+                    }
+                    at = self.unparenthesised(self.node(*base)?)?;
+                }
+                _ => return Ok(true),
+            }
+        }
+    }
+
     /// FTE-13.17, FTE-13.18: a reference whose value is discarded is not read
     /// (`QCC_PR_DiscardRef`), only what names it: an entity's field its entity, an array's
     /// element read by an accessor its index, scaled to the element's words; a component of a
-    /// value the value. Any other reference is not covered yet.
+    /// value the value; any other element its base and then its index, and a struct's member
+    /// its base, each a reference not read in turn and a definition nothing.
     fn discarded_reference(&mut self, node: &Node, gap: Gap) -> Lowered<()> {
         if self.is_field(node)? {
             self.field_place(node, gap)?;
@@ -3632,6 +3659,16 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Member) if self.only_child(node)?.typed.ty == vector => {
                 self.value(self.only_child(node)?).map(drop)
             }
+            Kind::Expr(Expr::Member) if !Self::selected(node) && !self.constant_chain(node)? => {
+                self.path(node, gap).map(drop)
+            }
+            Kind::Expr(Expr::Index | Expr::Member) if self.constant_chain(node)? => {
+                match node.kind {
+                    Kind::Expr(Expr::Member) => self.struct_member(node, gap).map(drop),
+                    _ => self.element(node).map(drop),
+                }
+            }
+            Kind::Expr(Expr::Index) => self.path(node, gap).map(drop),
             _ => Err(gap.into()),
         }
     }
@@ -3716,6 +3753,25 @@ impl<'t> Fteqcc<'t, '_> {
             self.body.effects.pop();
         }
         self.body.statements.last_mut()
+    }
+
+    /// `QCC_CollapseStore` (`opt_assignments`): the last statement, when it made `value`, to
+    /// write its result into a store's target instead, unless its result is wider than the
+    /// `words` stored (DIFF-14.11).
+    fn collapsed(&mut self, value: Name, words: u32) -> Option<&mut BodyStatement> {
+        let wider = self
+            .body
+            .statements
+            .last()
+            .and_then(|last| Opcode::of(last.op))
+            .is_some_and(|made| made.result_etype().words() > words);
+        if wider { None } else { self.made_last(value) }
+    }
+
+    /// [`Self::collapsed`] for a store by `store`, of the words its first operand reads.
+    fn collapsed_by(&mut self, value: Name, store: Op) -> Option<&mut BodyStatement> {
+        let [stored, _] = Opcode::of(store)?.operand_etypes();
+        self.collapsed(value, stored.words())
     }
 
     /// The statement that made `value`, a temporary, when it is the last that took one: only a
@@ -7000,7 +7056,11 @@ impl<'t> Fteqcc<'t, '_> {
         {
             let word = self.member_word(node, element).ok_or(gap)?;
             let value = self.value(element)?;
-            return value.word(word).ok_or_else(|| gap.into());
+            // A temporary's first word is the temporary itself.
+            return match (value, word) {
+                (Name::Made(_), 0) => Ok(value),
+                _ => value.word(word).ok_or_else(|| gap.into()),
+            };
         }
         // FTEF-31.32: a struct's member array read whole is its address.
         if self.whole_member_array(node)? {
@@ -8413,6 +8473,9 @@ impl<'t> Fteqcc<'t, '_> {
                     if after_member_array && root == Root::Definition && index.is_none() {
                         self.member_array_constant(node, constant, words, before, gap)?;
                     }
+                    if index.is_some() && target.valid(Op::AddI) {
+                        self.scaled_constant_index(constant, at, words, gap)?;
+                    }
                     (at.saturating_mul(words), ty.clone(), None)
                 } else {
                     let mut word = IndexWord::of(element.typed.ty.as_ref()).ok_or(gap)?;
@@ -8476,6 +8539,34 @@ impl<'t> Fteqcc<'t, '_> {
             }
         }
         Ok((def, index, before))
+    }
+
+    /// FTEF-31.7: the constants FTEQCC makes for the constant index `constant`, element `at`,
+    /// of an element of `words` words after an index that is no constant, where it adds
+    /// integers: the index scaled to the words when they are not 1, folded, then made an
+    /// integer, folded; each made where the next statement is. An integer index of one word
+    /// makes none.
+    fn scaled_constant_index(
+        &mut self,
+        constant: Constant,
+        at: u32,
+        words: u32,
+        gap: Gap,
+    ) -> Lowered<()> {
+        let scaled = at.checked_mul(words).ok_or(gap)?;
+        let float = constant.const_type() == ConstType::Float;
+        let made = self.next();
+        if float && words != 1 {
+            let scaled = f32::from(u16::try_from(scaled).map_err(|_| gap)?);
+            self.body
+                .effects
+                .push((made, Effect::Make(float_immediate(scaled))));
+        }
+        if float || words != 1 {
+            let scaled = int_immediate(scaled).ok_or(gap)?;
+            self.body.effects.push((made, Effect::Make(scaled)));
+        }
+        Ok(())
     }
 
     /// FTEF-6.49, FTEF-31.7: the constants FTEQCC makes for a struct's member array at the
