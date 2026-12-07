@@ -281,12 +281,24 @@ impl Resolver<'_> {
             let Some(shape) = self.struct_shape(&ty, MAX_CLASS_DEPTH) else {
                 continue;
             };
-            // A member's typedef is read through as a definition's is (FTEF-6.33).
+            // A member's typedef is read through as a definition's is (FTEF-6.33), and its
+            // pointer's target and field's struct are laid out as a definition's are.
             for member in &shape.members {
                 self.record_alias(&member.ty);
+                if let Type::Pointer(target) | Type::Field(target) = &member.ty {
+                    pending.push(target.as_ref().clone());
+                }
             }
             pending.extend(shape.members.iter().map(|m| m.ty.clone()));
             written.extend(shape.members.iter().map(|m| m.ty.clone()));
+            // A value is typed by the struct a typedef stands for, which has its layout.
+            self.record_alias(&ty);
+            if let Some(alias) = self.index.aliases.get(&ty).cloned() {
+                self.index
+                    .structs
+                    .entry(alias)
+                    .or_insert_with(|| shape.clone());
+            }
             self.index.structs.insert(ty, shape);
         }
         // FTEF-19.81: each C scalar a definition, a field, a pointer's target, a function's

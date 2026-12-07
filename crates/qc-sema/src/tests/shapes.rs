@@ -73,6 +73,23 @@ fn member_arrays_and_nested_structs_are_recorded() {
     assert_eq!(inner.members[0].elements, Some(2));
 }
 
+// spec FTEF-6.13: the struct a typedef stands for, which a value of it is typed as, has the
+// typedef's layout, and a member's pointer target and field struct are laid out as a
+// definition's are
+#[test]
+fn a_typedefs_struct_and_a_members_targets_are_recorded() {
+    let i = index(
+        "typedef struct { int id; float cost; } nb_t;\ntypedef struct { float x; vector y; } fs_t;\n\
+         typedef struct { vector o; nb_t *list; .fs_t f; } node_t;\nnode_t ns[2];\n",
+    );
+    let node = i.struct_shape(&named("node_t")).unwrap();
+    let anonymous = i.alias(&named("node_t")).unwrap();
+    assert_ne!(anonymous, &named("node_t"));
+    assert_eq!(i.struct_shape(anonymous), Some(node));
+    assert_eq!(i.struct_shape(&named("nb_t")).unwrap().words, 2);
+    assert_eq!(i.struct_shape(&named("fs_t")).unwrap().words, 4);
+}
+
 // spec FTEF-8.6: a named enum's type stands for its base type; FTEF-7.2: a typedef's for its
 // type; a struct's name stands for nothing else
 #[test]

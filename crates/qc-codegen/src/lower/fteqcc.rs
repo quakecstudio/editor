@@ -2342,13 +2342,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         match etype {
             Etype::Struct | Etype::Union => {
-                // The type as written keeps the layout, an array's element's its definition's.
-                let shape = target
-                    .typed
-                    .ty
-                    .as_ref()
-                    .and_then(|ty| self.shape_of(ty))
-                    .or_else(|| self.element_type(target).and_then(|ty| self.shape_of(ty)));
+                let shape = target.typed.ty.as_ref().and_then(|ty| self.shape_of(ty));
                 Ok(Some(shape.ok_or(gap)?.words))
             }
             Etype::Variant => Ok(Some(VECTOR_WORDS)),
@@ -2791,11 +2785,11 @@ impl<'t> Fteqcc<'t, '_> {
             }
             // FTEF-16.7: `+e` is the operand unchanged.
             Kind::Expr(Expr::Unary(Some(UnaryOp::Plus))) => self.value(self.only_child(node)?),
-            // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate; the operand of
-            // `sizeof e` is read, which makes what it names, not covered yet.
+            // FTEF-30.11: `sizeof(TYPE)` is an unsigned constant, its immediate.
             Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() && self.of_type(node)? => {
                 self.literal(node)
             }
+            Kind::Expr(Expr::Sizeof) if node.typed.constant.is_some() => self.sizeof_value(node),
             Kind::Expr(Expr::Assign(BinaryOp::Assign)) => self.assign(node, ValueUse::Read),
             Kind::Expr(Expr::Paren) => {
                 let inner = self.only_child(node)?;
@@ -4061,6 +4055,42 @@ impl<'t> Fteqcc<'t, '_> {
             }
         }
         Ok(true)
+    }
+
+    /// FTEF-30.11: `sizeof e`, an unsigned constant, its immediate: the operand is read and its
+    /// statements dropped (`numstatements = oldstcount;`), what each made still made at the
+    /// statement that follows, and a call's value it read or copied as it was before. An
+    /// operand that branches is not covered.
+    fn sizeof_value(&mut self, node: &Node) -> Lowered<Name> {
+        let gap = Gap::Expr(Expr::Sizeof);
+        let before = self.body.statements.len();
+        let (live, unfreed, copies) = (self.live, self.unfreed, self.copies.len());
+        for &child in &node.children {
+            let child = self.node(child)?;
+            if matches!(child.kind, Kind::Expr(_)) {
+                self.value(child)?;
+            }
+        }
+        if self.body.statements.len() > before {
+            let statements = self.body.statements.split_off(before);
+            let jumps = |name: Option<Name>| matches!(name, Some(Name::Jump(_)));
+            if statements
+                .iter()
+                .any(|statement| jumps(statement.a) || jumps(statement.b) || jumps(statement.c))
+            {
+                return Err(gap.into());
+            }
+            let first = u32::try_from(before).map_err(|_| Internal::TooLarge)?;
+            let at = self.next();
+            let made = (first..)
+                .zip(&statements)
+                .flat_map(|(index, statement)| statement.effects(StatementIndex::new(index)))
+                .map(|effect| (at, effect));
+            self.body.effects.extend(made);
+            (self.live, self.unfreed) = (live, unfreed);
+            self.copies.truncate(copies);
+        }
+        self.literal(node)
     }
 
     /// FTEF-31.48: `&a`, by `OP_GLOBALADDRESS` into a temporary: of a definition named whole,
@@ -6233,10 +6263,8 @@ impl<'t> Fteqcc<'t, '_> {
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
             // A struct of more words than a vector's is not covered yet.
-            // The type as written keeps the layout, an array's element's its definition's.
             ty if !vectors => self
                 .shape_of(ty)
-                .or_else(|| self.element_type(node).and_then(|ty| self.shape_of(ty)))
                 .map(|shape| shape.words)
                 .filter(|words| (2..=VECTOR_WORDS).contains(words))
                 .map(ArrayOf::Wide),
@@ -6601,7 +6629,6 @@ impl<'t> Fteqcc<'t, '_> {
             .ty
             .as_ref()
             .and_then(|ty| self.shape_of(ty))
-            .or_else(|| self.element_type(target).and_then(|ty| self.shape_of(ty)))
             .map(|shape| shape.words)
             .filter(|&words| words > VECTOR_WORDS)
     }
