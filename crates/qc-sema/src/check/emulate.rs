@@ -395,7 +395,7 @@ impl Checker<'_> {
     /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
     pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
         if let Some(statement) = self.generated.last_mut()
-            && statement.op == written_as(op)
+            && (statement.op == op || statement.op == written_as(op))
         {
             statement.a = a.or(statement.a);
             statement.b = b.or(statement.b);

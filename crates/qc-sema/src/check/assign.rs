@@ -1028,7 +1028,7 @@ impl Checker<'_> {
             copy = self
                 .generated
                 .last()
-                .filter(|statement| statement.op == written_as(store))
+                .filter(|statement| statement.op == store || statement.op == written_as(store))
                 .and_then(|_| self.last_made());
             self.name_last(store, self.name_of(&old), copy.map(ir::Name::Made));
         }
