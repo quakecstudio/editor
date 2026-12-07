@@ -8450,7 +8450,12 @@ impl<'t> Fteqcc<'t, '_> {
     /// an index that is no constant of an array a name gives, when its accessors read and store
     /// it; `None` for any other target.
     fn accessed_element(&self, target: &Node) -> Lowered<Option<(DefId, &'t Node, ArrayOf)>> {
-        let (Kind::Expr(Expr::Index), [base, index]) = (target.kind, target.children.as_slice())
+        // A struct's member of such an element is read and stored by them too (FTEF-31.36).
+        let element = match target.kind {
+            Kind::Expr(Expr::Member) => self.only_child(target)?,
+            _ => target,
+        };
+        let (Kind::Expr(Expr::Index), [base, index]) = (element.kind, element.children.as_slice())
         else {
             return Ok(None);
         };
@@ -8525,10 +8530,10 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(self.indexed(node, gap)?.1);
         }
         if node.kind == Kind::Expr(Expr::Member) {
-            // A member of more words than one is read into a block, and a vector element's
-            // component from the word of the getter's return, not covered yet.
+            // A vector element's component is a word FTEQCC reaches by `OP_ADD_I`, which a
+            // target reading arrays by accessors has not ("Opcode ADD_I not valid for target").
             let vector = self.only_child(node)?.typed.etype == Some(Etype::Vector);
-            if of != ArrayOf::Words || vector {
+            if of == ArrayOf::Vectors || vector {
                 return Err(gap.into());
             }
             return Ok(self.indexed(node, gap)?.1);
