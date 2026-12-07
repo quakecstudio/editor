@@ -53,6 +53,8 @@ const VA_SLOTS: u8 = 24;
 
 /// The words `OP_STORE_I64` copies.
 const PAIR_WORDS: u32 = 2;
+/// The exponent bits of a float's word, `0xff<<23` (FTEF-21.33).
+const FLOAT_EXPONENT: u32 = 0xff << 23;
 /// The slot an `ArraySet*` function takes its value in, after the index's.
 const SETTER_VALUE_SLOT: usize = 1;
 
@@ -2034,10 +2036,11 @@ impl<'t> Fteqcc<'t, '_> {
             let chained =
                 base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
             if self.node(*index)?.typed.constant.is_none() || chained {
-                if used == ValueUse::Read || converts {
+                if used == ValueUse::Read {
                     return Err(Gap::Store.into());
                 }
-                return self.array_set(target, value, store);
+                let to = target_etype.filter(|_| converts);
+                return self.array_set((node, target), value, store, to);
             }
             // FTEF-31.33: an element of an entity's array of fields at a constant index, or its
             // member, is the field of the array's word, written as a field is.
@@ -3587,10 +3590,27 @@ impl<'t> Fteqcc<'t, '_> {
             }
             None => {}
         }
-        // FTEF-21.33 rewrites a division by a constant, which is not covered yet.
-        let reciprocal = matches!(op, Op::DivVf | Op::DivF | Op::DivIf) && rhs_constant.is_some();
-        if reciprocal && flags.has(FteFlag::Reciprocalmaths) {
-            return Err(gap.into());
+        // FTEF-21.33: under `reciprocal-math` `OP_DIV_VF`, `OP_DIV_F` and `OP_DIV_IF` of a
+        // constant float whose exponent is not 0 (`eval_b->_int&(0xff<<23)`) are `OP_MUL_VF`,
+        // `OP_MUL_F` and `OP_MUL_IF` of `QCC_MakeFloatConst(1.0 / eval_b->_float)`, the quotient
+        // a double.
+        let multiply = match op {
+            Op::DivVf => Some(Op::MulVf),
+            Op::DivF => Some(Op::MulF),
+            Op::DivIf => Some(Op::MulIf),
+            _ => None,
+        };
+        if let (Some(multiply), Some(divisor)) = (multiply, rhs_constant)
+            && flags.has(FteFlag::Reciprocalmaths)
+            && divisor.words()[0] & FLOAT_EXPONENT != 0
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "spec FTEF-21.33: C's double to float conversion of the reciprocal rounds"
+            )]
+            let reciprocal = (1.0 / f64::from(f32::from_bits(divisor.words()[0]))) as f32;
+            let by = self.make(Constant::float(reciprocal), gap)?;
+            return self.emit(at, None, multiply, lhs, Some(by), gap);
         }
         let target = self.context_target(at);
         if op == Op::AddI && target.valid(op) {
@@ -3794,6 +3814,13 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 let minus_one = self.make(Constant::int(-1), gap)?;
                 self.emit(at, None, Op::SubI, minus_one, Some(lhs), gap)
+            }
+            // FTEF-27.17: `!` of an integer as `== 0`, `OP_EQ_FNC` of the int 0, read where it
+            // is.
+            Op::NotI => {
+                let zero = Constant::int(0);
+                let read = (Name::Immediate(zero.immediate().ok_or(gap)?), Some(zero));
+                self.emit(at, None, Op::EqFnc, lhs, Some(read), gap)
             }
             Op::AddPf
             | Op::AddFp
@@ -4501,15 +4528,16 @@ impl<'t> Fteqcc<'t, '_> {
                 _ => return Err(gap.into()),
             },
         };
-        // One the target has not is emulated, which is not covered yet.
+        // FTEF-26.3: `!` of a constant the check folded is the constant it folded to.
+        if let Some(folded) = node.typed.constant {
+            return Ok(self.make(folded, gap)?.0);
+        }
+        let read = (self.value(operand)?, operand.typed.constant);
+        // FTEF-27.17: one the target has not is emulated.
         if !self.context_target(node).valid(op) {
-            return Err(gap.into());
+            return Ok(self.emit(node, None, op, read, None, gap)?.0);
         }
-        if operand.typed.constant.is_some() {
-            return Err(gap.into());
-        }
-        let operand = self.value(operand)?;
-        Ok(self.not_of(op, operand))
+        Ok(self.not_of(op, read.0))
     }
 
     /// The `NOT` `op` of `operand`, made. A call's value, or a word of it, the `NOT` reads is
@@ -7015,9 +7043,15 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-19.78: `a[i] = v` of an index that is no constant, or `a[i].m = v`, on a target
     /// with no opcode to store an array by: [`Self::accessor_index`], then the value, the
     /// index, a vector array's divided back by 3, stored to the setter's first parameter
-    /// unless it folds, the value to its second by its size `store`, then the call of
-    /// `ArraySet*`. A target with `OP_CALL1H` is not covered yet.
-    fn array_set(&mut self, target: &Node, value: &Node, store: Op) -> Lowered<Name> {
+    /// unless it folds, the value, converted to `to` when the assignment `node` converts it, to
+    /// its second by its size `store`, then the call of `ArraySet*`.
+    fn array_set(
+        &mut self,
+        (node, target): (&Node, &Node),
+        value: &Node,
+        store: Op,
+        to: Option<Etype>,
+    ) -> Lowered<Name> {
         let gap = Gap::Store;
         let element = if target.kind == Kind::Expr(Expr::Member) {
             self.only_child(target)?
@@ -7044,6 +7078,11 @@ impl<'t> Fteqcc<'t, '_> {
         let at = self.accessor_index(target, index, of, gap)?;
         let mark = self.copies.len();
         let stored = self.value(value)?;
+        // FTEF-29.21: a value of another type than the element's is converted first.
+        let stored = match to {
+            Some(to) => self.converted(node, value, stored, to, gap)?.0,
+            None => stored,
+        };
         let returned = at == Name::Return;
         let mut at = self.renamed(at, mark);
         if of == ArrayOf::Vectors {

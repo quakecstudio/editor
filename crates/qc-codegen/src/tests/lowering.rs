@@ -838,16 +838,16 @@ fn string_logic_lowers() {
 }
 
 // spec FTEF-30.21: `!` of an integer, an unsigned integer or a pointer is `OP_NOT_I` into a
-// temporary, as a value or a condition, on a target that has it; one that emulates it is not
-// lowered yet.
+// temporary, as a value or a condition, on a target that has it.
+// spec FTEF-27.17: a target without it emulates it as `OP_EQ_FNC` of the int 0.
 #[test]
 fn integer_nots_lower() {
     let source = "float g; int i; int *p; unsigned int u;\n\
          void() t1 = { g = !i; }; void() t2 = { if (!i) g = 1; }; void() t3 = { g = !p; };\n\
          void() t4 = { g = !u; };\n";
-    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 0)] {
+    for pragma in ["#pragma target fte", "#pragma target standard"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
