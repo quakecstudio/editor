@@ -1762,8 +1762,12 @@ impl<'t> Fteqcc<'t, '_> {
         let null = value.typed.constant.is_some_and(Constant::null);
         let from = if null {
             None
-        } else if self.is_field(value)? {
-            // FTEF-6.34: a struct a field holds of one load's words is loaded into the target.
+        } else if self.is_field(value)?
+            || self.through_pointer(value)?
+            || self.indexed_by_value(value)?
+        {
+            // FTEF-6.34, FTEF-31.43: a struct a field holds, or one read through an address, of
+            // one load's words is loaded into the target.
             let loaded = self.value(value)?;
             if let [_] = pieces.as_slice()
                 && let Some(made) = self.made_last(loaded)
@@ -1772,8 +1776,6 @@ impl<'t> Fteqcc<'t, '_> {
                 return Ok(to);
             }
             Some(loaded)
-        } else if self.through_pointer(value)? {
-            Some(self.value(value)?)
         } else {
             Some(self.struct_place(value)?)
         };
@@ -5023,6 +5025,16 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let at = self.integer(at, &mut word);
         let pairs = self.context_target(node).valid(Op::LoadaI64);
+        // FTEF-31.43: a value one load reads is that load's.
+        let one = match words {
+            VECTOR_WORDS => Some(Op::LoadaV),
+            2 if pairs => Some(Op::LoadaI64),
+            1 => Some(Op::LoadaI),
+            _ => None,
+        };
+        if let Some(op) = one {
+            return Ok(self.made(op, Name::Def(def, 0), at));
+        }
         let block = self.next();
         self.body.effects.push((block, Effect::Block(words)));
         let mut piece: u32 = 0;
