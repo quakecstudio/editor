@@ -408,8 +408,8 @@ impl IndexWord {
 enum Updated {
     /// A definition, or a word of one.
     Place(Name),
-    /// The field of the entity.
-    Field(Name, DefId),
+    /// The field of the entity, a definition or the value of an expression (FTEF-24.1).
+    Field(Name, Name),
     /// A word and the bits of it the value is packed in (FTEF-6.15).
     Packed(Name, Bitfield),
     /// The element of an array read and stored by its accessors at an index (FTEF-29.14).
@@ -2786,15 +2786,12 @@ impl<'t> Fteqcc<'t, '_> {
     ) -> Lowered<Name> {
         let gap = Gap::Store;
         let rooted = self.field_rooted(target)?;
-        let (base, def, first) = match rooted {
+        let (entity, field) = match rooted {
             Some(entity) => match self.field_path(target, gap)? {
-                (def, None, first) => (entity, def, first),
+                (def, None, first) => (self.entity(entity)?, Name::Def(def, first)),
                 (_, Some(_), _) => return Err(gap.into()),
             },
-            None => {
-                let (base, def) = self.field_of(target, gap)?;
-                (base, def, 0)
-            }
+            None => self.field_place(target, gap)?,
         };
         let etype = target.typed.etype.ok_or(gap)?;
         let words = self.element_words(target.typed.ty.as_ref()).ok_or(gap)?;
@@ -2809,7 +2806,8 @@ impl<'t> Fteqcc<'t, '_> {
             .and_then(|ty| index.record(ty))
             .is_some_and(|record| record.number == Etype::ACCESSOR_NUMBER);
         let storef = field_storef(Some(etype)).filter(|&op| {
-            let whole_array = rooted.is_none() && index.array_len(def).is_some();
+            let whole_array = rooted.is_none()
+                && matches!(field, Name::Def(def, _) if index.array_len(def).is_some());
             !accessor && opcodes.valid(op) && !whole_array
         });
         let pairs = opcodes.valid(if storef.is_some() {
@@ -2818,7 +2816,6 @@ impl<'t> Fteqcc<'t, '_> {
             Op::StorepI64
         });
         let null = value.typed.constant.is_some_and(Constant::null) && words > 1;
-        let entity = self.entity(base)?;
         let mark = self.copies.len();
         let read = self.value(value)?;
         let value = match to {
@@ -2848,7 +2845,10 @@ impl<'t> Fteqcc<'t, '_> {
             } else {
                 1
             };
-            let field = Name::Def(def, first.saturating_add(at));
+            let field = match at {
+                0 => field,
+                at => field.word(at).ok_or(gap)?,
+            };
             let piece = |zero: Option<Name>| match (null, at) {
                 (true, _) => zero,
                 (false, 0) => Some(value),
@@ -3314,8 +3314,8 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let field = self.is_field(target)?;
         let place = if field {
-            let (base, field) = self.field_of(target, gap)?;
-            Updated::Field(self.entity(base)?, field)
+            let (entity, field) = self.field_place(target, gap)?;
+            Updated::Field(entity, field)
         } else if let Some((def, offset, narrow)) = self.narrow_element_offset(target, gap)? {
             Updated::NarrowElement(def, offset, narrow)
         } else if let Some((word, bitfield)) = self.packed(target, gap)? {
@@ -3362,7 +3362,7 @@ impl<'t> Fteqcc<'t, '_> {
             Updated::Field(entity, field) => {
                 let entity = self.renamed(entity, mark);
                 if IN_PLACE.contains(&op) {
-                    let address = self.made(Op::Address, entity, Name::Def(field, 0));
+                    let address = self.made(Op::Address, entity, field);
                     let makes = Opcode::of(op).is_some_and(Opcode::makes_value);
                     let made = makes.then(|| Name::Made(self.next()));
                     let operand = first.ok_or(gap)?;
@@ -3381,7 +3381,7 @@ impl<'t> Fteqcc<'t, '_> {
                     Emulation::Replaced(other) if !self.context_target(target).valid(load) => other,
                     _ => load,
                 };
-                let loaded = self.made(load, entity, Name::Def(field, 0));
+                let loaded = self.made(load, entity, field);
                 (Updated::Field(entity, field), (loaded, None))
             }
             // FTEF-29.13: a step whose value is read copies the definition's old value to a
@@ -3549,7 +3549,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             Updated::Field(entity, field) => {
                 let through = etype.storep(&self.context_target(target));
-                self.write_field(target, (entity, Name::Def(field, 0)), updated, through);
+                self.write_field(target, (entity, field), updated, through);
             }
             Updated::Element(def, at) => {
                 let at = (def, at, IndexWord::Integer);
@@ -3617,8 +3617,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// value the value. Any other reference is not covered yet.
     fn discarded_reference(&mut self, node: &Node, gap: Gap) -> Lowered<()> {
         if self.is_field(node)? {
-            let (entity, _) = self.field_of(node, gap)?;
-            self.entity(entity)?;
+            self.field_place(node, gap)?;
             return Ok(());
         }
         if let Some((_, index, of)) = self.accessed_element(node)? {
@@ -3837,6 +3836,9 @@ impl<'t> Fteqcc<'t, '_> {
                 if self.through_pointer(node)? =>
             {
                 self.pointer_load(node)
+            }
+            Kind::Expr(Expr::Member) if Self::selected(node) => {
+                self.field_load(node, Gap::Expr(Expr::Member))
             }
             Kind::Expr(Expr::Member) => {
                 let base = self.only_child(node)?;
@@ -5741,9 +5743,8 @@ impl<'t> Fteqcc<'t, '_> {
             return self.global_address(def, words, gap);
         }
         if operand.kind == Kind::Expr(Expr::Member) {
-            let (entity, field) = self.field_of(operand, gap)?;
-            let entity = self.entity(entity)?;
-            return Ok(self.made(Op::Address, entity, Name::Def(field, 0)));
+            let (entity, field) = self.field_place(operand, gap)?;
+            return Ok(self.made(Op::Address, entity, field));
         }
         let (base, index) = match operand.kind {
             Kind::Expr(Expr::Name) if let Some(def) = self.array_head(operand) => {
@@ -5937,6 +5938,8 @@ impl<'t> Fteqcc<'t, '_> {
                 },
                 None => return Ok(false),
             },
+            // FTEF-24.1: a field an expression selects is an entity's.
+            Kind::Expr(Expr::Member) if Self::selected(node) => return Ok(false),
             // A member of a pointer, or of an element read through one; FTEF-31.34: a component
             // of a vector member read through one.
             Kind::Expr(Expr::Member) => match self.unparenthesised(self.only_child(node)?)? {
@@ -6669,15 +6672,17 @@ impl<'t> Fteqcc<'t, '_> {
             Some(_) => None,
             None => Some(field_load_op(node.typed.etype).ok_or(gap)?),
         };
-        let (base, def) = self.field_of(node, gap)?;
-        let entity = self.entity(base)?;
+        let (entity, field) = self.field_place(node, gap)?;
         if let Some(load) = one {
             let load = match emulation(load) {
                 Emulation::Replaced(other) if !opcodes.valid(load) => other,
                 _ => load,
             };
-            return Ok(self.made(load, entity, Name::Def(def, 0)));
+            return Ok(self.made(load, entity, field));
         }
+        let Name::Def(def, 0) = field else {
+            return Err(gap.into());
+        };
         let words = words.ok_or(gap)?;
         let block = self.next();
         self.body.effects.push((block, Effect::Block(words)));
@@ -7008,6 +7013,25 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(self.made(load, entity, Name::Def(def, word)))
     }
 
+    /// FTEF-24.1: whether `node` is `e.(f)`, a field an expression selects.
+    fn selected(node: &Node) -> bool {
+        node.kind == Kind::Expr(Expr::Member) && node.children.len() == 2
+    }
+
+    /// FTEF-24.1: the entity and the field of `e.f` or `e.(f)`, read in that order: a field the
+    /// member names, or the value of the expression that selects it.
+    fn field_place(&mut self, node: &Node, gap: Gap) -> Lowered<(Name, Name)> {
+        if let ([base, selector], true) = (node.children.as_slice(), Self::selected(node)) {
+            let (base, selector) = (self.node(*base)?, self.node(*selector)?);
+            let entity = self.value(base)?;
+            let mark = self.copies.len();
+            let field = self.value(selector)?;
+            return Ok((self.renamed(entity, mark), field));
+        }
+        let (base, def) = self.field_of(node, gap)?;
+        Ok((self.entity(base)?, Name::Def(def, 0)))
+    }
+
     /// The entity and the field of `e.f`, a field of the member's own type of an entity; `gap`
     /// for any other member, and for a field an expression selects, `e.(f)`.
     fn field_of(&self, node: &Node, gap: Gap) -> Lowered<(Entity<'t>, DefId)> {
@@ -7025,9 +7049,10 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         };
         let field = self.function.index.def(def).ok_or(gap)?;
-        // FTEF-9.3: a class's member is a field typed by the value it holds.
+        // FTEF-9.3: a class's member is a field typed by the value it holds, a field of a
+        // field type among them.
         let held = match &field.ty {
-            Type::Field(held) => **held == *ty,
+            Type::Field(held) if **held == *ty => true,
             own => field.kind == DefKind::Field && own == ty,
         };
         if !held || base.typed.etype != Some(Etype::Entity) {
@@ -7613,10 +7638,9 @@ impl<'t> Fteqcc<'t, '_> {
             }
             let value = Name::Parameter(first);
             if self.is_field(target)? {
-                let (base, field) = self.field_of(target, gap)?;
-                let entity = self.entity(base)?;
+                let (entity, field) = self.field_place(target, gap)?;
                 let through = etype.storep(&self.context_target(target));
-                self.write_field(target, (entity, Name::Def(field, 0)), value, through);
+                self.write_field(target, (entity, field), value, through);
                 continue;
             }
             let place = self.update_place(target, gap)?;
@@ -8547,6 +8571,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// its member functions, `this`'s, or `e.a`, the entity `e`'s.
     fn member_element(&self, node: &Node) -> Lowered<Option<Entity<'t>>> {
         let element = match node.kind {
+            Kind::Expr(Expr::Member) if Self::selected(node) => return Ok(None),
             Kind::Expr(Expr::Member) => self.only_child(node)?,
             _ => node,
         };
