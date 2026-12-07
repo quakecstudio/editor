@@ -3549,9 +3549,12 @@ impl<'t> Fteqcc<'t, '_> {
             let [literal] = args else {
                 return Err(gap.into());
             };
-            let Name::String(index) = self.literal(self.node(*literal)?)? else {
+            let literal = self.node(*literal)?;
+            let Name::String(index) = self.literal(literal)? else {
                 return Err(gap.into());
             };
+            // FTEF-21.41: the translation is made where its literal starts.
+            self.body.translated.push((index.get(), literal.span.start));
             return Ok(Name::Translated(index));
         }
         let variant;
