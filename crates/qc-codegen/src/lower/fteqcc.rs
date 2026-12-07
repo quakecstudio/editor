@@ -1130,8 +1130,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// past the table unless `s` ends by jumping away and nothing lands after it; the table,
     /// each `case` an `OP_CASE` or `OP_CASERANGE`, or a comparison and its jump, then a `GOTO`
     /// to `default`. A `break` leaves the switch, a `continue` belongs to the loop around it.
-    /// A case of another type than the switch's, and a comparison of other types than the
-    /// simple ones and functions, are not covered.
+    /// A case of another type than the switch's is converted to it where the table reads it. A
+    /// comparison of other types than the simple ones and functions is not covered.
     fn switch(&mut self, node: &Node) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::Switch);
         let op = node.typed.opcode.ok_or(gap)?;
@@ -1184,13 +1184,16 @@ impl<'t> Fteqcc<'t, '_> {
                 .iter()
                 .map(|&id| self.node(id))
                 .collect::<Result<Vec<_>, _>>()?;
-            if values
-                .iter()
-                .any(|value| value.typed.ty.as_ref() != Some(ty))
-            {
-                return Err(gap.into());
+            // A case of another type is converted to the switch's where the table reads it, a
+            // constant made there.
+            let mut names = case.names.clone();
+            for (name, value) in names.iter_mut().zip(&values) {
+                if value.typed.ty.as_ref() != Some(ty) {
+                    let to = self.function.index.etype(ty).ok_or(gap)?;
+                    *name = self.converted(node, value, *name, to, gap)?.0;
+                }
             }
-            let jump = match (values.as_slice(), case.names.as_slice(), op) {
+            let jump = match (values.as_slice(), names.as_slice(), op) {
                 ([], _, _) => {
                     default = Some(case.at);
                     continue;

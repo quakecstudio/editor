@@ -922,6 +922,24 @@ fn vector_field_components_lower() {
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
+// spec FTEF-34.5: a case of another type than the switch's is converted to it where the table reads
+// it, a constant made there, in an `OP_CASE`, an `OP_CASERANGE` or a comparison.
+#[test]
+fn converted_cases_lower() {
+    let source = "enum : int { A, B, C }; entity self; .float state; float g;\n\
+         void() t1 = { switch(self.state) { case A: g = 1; break; case C: g = 2; break; } };\n\
+         void() t2 = { switch(self.state) { case B: g = 1; break; default: g = 3; } };\n\
+         void() t3 = { switch(self.state) { case A..C: g = 1; } }; int iv, jv;\n\
+         void() t4 = { switch(g) { case iv: g = 1; break; } };\n\
+         void() t5 = { switch(g) { case iv..jv: g = 1; break; } };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 5, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]
