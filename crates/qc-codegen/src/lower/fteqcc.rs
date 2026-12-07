@@ -37,6 +37,9 @@ const ENGINE_SLOTS: u32 = 8;
 /// (FTE-18.6).
 const VA_SLOTS: u8 = 24;
 
+/// The words `OP_STORE_I64` copies.
+const PAIR_WORDS: u32 = 2;
+
 /// The words of a vector, which `OP_STORE_V` copies.
 const VECTOR_WORDS: u32 = 3;
 
@@ -2655,7 +2658,6 @@ impl<'t> Fteqcc<'t, '_> {
         {
             return Err(gap.into());
         }
-        let after = defaults(index, callee, function, args.len()..passed).ok_or(gap)?;
         // A function read from a field is loaded before the arguments.
         let called = if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
@@ -2672,19 +2674,26 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let mut stores = Vec::with_capacity(args.len());
         let mut loads = Vec::new();
+        let mut wides = Vec::new();
         let mut registers = [None; 2];
-        for (slot, &arg) in args.iter().enumerate() {
+        // FTEF-32.25: the slot each argument starts at, a struct passed in pieces taking one
+        // for each three of its words.
+        let mut next_slot: usize = 0;
+        for (at, &arg) in args.iter().enumerate() {
             let arg = self.node(arg)?;
+            let slot = next_slot;
+            next_slot = next_slot.saturating_add(1);
             // FTE-18.7: an argument left empty is its parameter's default, read where it is.
             if arg.kind == Kind::Expr(Expr::Empty) {
-                let [(default, at, store)] =
-                    defaults(index, callee, function, slot..slot.saturating_add(1)).ok_or(gap)?[..]
+                let [(default, to, store)] =
+                    defaults(index, callee, function, (at..at.saturating_add(1), slot))
+                        .ok_or(gap)?[..]
                 else {
                     return Err(gap.into());
                 };
                 match (slot < operands).then(|| registers.get_mut(slot)).flatten() {
                     Some(operand) => *operand = Some((default, self.copies.len())),
-                    None => stores.push((default, self.copies.len(), at, store)),
+                    None => stores.push((default, self.copies.len(), to, store)),
                 }
                 continue;
             }
@@ -2692,7 +2701,7 @@ impl<'t> Fteqcc<'t, '_> {
             // boolean compared with zero (FTEF-23.8); one past the parameters of a variadic
             // function is passed as it is.
             let from = arg.typed.etype.ok_or(gap)?;
-            let to = match function.params.get(slot) {
+            let to = match function.params.get(at) {
                 Some(param) => {
                     let to = index.etype(param).ok_or(gap)?;
                     // A field or a pointer of another type, as a `.__variant` of three words, is
@@ -2706,7 +2715,39 @@ impl<'t> Fteqcc<'t, '_> {
                 }
                 None => from,
             };
-            let store = slot_store(to).ok_or(gap)?;
+            let store = match to {
+                // FTEF-32.25: a struct or a union of up to three words is stored to its slot by
+                // its size; one of more is copied in pieces, a slot for each three words, once
+                // every argument is read.
+                Etype::Struct | Etype::Union => {
+                    // Its layout is kept by the type as it is written, its parameter's.
+                    let ty = function
+                        .params
+                        .get(at)
+                        .or(arg.typed.ty.as_ref())
+                        .ok_or(gap)?;
+                    let words = self.shape_of(ty).ok_or(gap)?.words;
+                    let target = self.context_target(arg);
+                    match words {
+                        VECTOR_WORDS => Op::StoreV,
+                        PAIR_WORDS if target.valid(Op::StoreI64) => Op::StoreI64,
+                        PAIR_WORDS => Op::StoreV,
+                        1 => Op::StoreF,
+                        _ => {
+                            let value = self.value(arg)?;
+                            if !matches!(value, Name::Def(..) | Name::Made(_)) {
+                                return Err(gap.into());
+                            }
+                            let taken = usize::try_from(words.div_ceil(VECTOR_WORDS))
+                                .map_err(|_| Internal::TooLarge)?;
+                            next_slot = slot.saturating_add(taken);
+                            wides.push((value, self.copies.len(), slot, (words, target)));
+                            continue;
+                        }
+                    }
+                }
+                _ => slot_store(to).ok_or(gap)?,
+            };
             let register = (slot < operands).then_some(slot);
             let slot = u8::try_from(slot).map_err(|_| Internal::TooLarge)?;
             // FTE-18.11: a field read as an argument, in parentheses or not, is loaded once
@@ -2753,6 +2794,26 @@ impl<'t> Fteqcc<'t, '_> {
                 None => stores.push((value, self.copies.len(), slot, store)),
             }
         }
+        // The parameters after the arguments take their defaults, to the slots the call passes
+        // past the arguments', a struct's in pieces among them. The call counts at most the
+        // engine's slots (FTE-18.6): none follows where no parameter is left, and a count of all
+        // of them is every one left only when they all fit.
+        let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
+        let left = function.params.len().saturating_sub(args.len());
+        let defaulted = match passed.checked_sub(next_slot) {
+            _ if left == 0 => 0,
+            Some(defaulted) if passed < slots || next_slot.saturating_add(left) <= slots => {
+                defaulted
+            }
+            _ => return Err(gap.into()),
+        };
+        let after = defaults(
+            index,
+            callee,
+            function,
+            (args.len()..args.len().saturating_add(defaulted), next_slot),
+        )
+        .ok_or(gap)?;
         // FTEF-9.26: `self` kept and the object made `self` before the arguments are passed,
         // an argument that names `self` the kept one.
         let kept = newself.map(|(this, object)| {
@@ -2792,9 +2853,59 @@ impl<'t> Fteqcc<'t, '_> {
                 ..load
             });
         }
+        // FTEF-32.25: a struct in pieces is copied before the other arguments are stored, by the
+        // widest store the target has for each piece, to the words of its slots: of a slot that
+        // is one of the call's operands, to a value of its own, made at its first piece, which
+        // the operand names.
+        for &(value, mark, slot, (words, target)) in &wides {
+            let value = unswapped(self.renamed(value, mark));
+            for (op, word) in target.store_pieces(words) {
+                let at = usize::try_from(word.checked_div(VECTOR_WORDS).unwrap_or(0))
+                    .map_err(|_| Internal::TooLarge)?;
+                let at = slot.saturating_add(at);
+                let within = word.checked_rem(VECTOR_WORDS).unwrap_or(0);
+                let to = match operand.get_mut(at).filter(|_| at < operands) {
+                    Some(register) => {
+                        let made = match *register {
+                            Some(Name::Made(made)) => made,
+                            _ => self.next(),
+                        };
+                        // The words left for the slot: a piece of fewer is one of several that
+                        // write the value's words.
+                        let left = words.saturating_sub(word).min(VECTOR_WORDS);
+                        let stored = match op {
+                            Op::StoreV => VECTOR_WORDS,
+                            Op::StoreI64 => PAIR_WORDS,
+                            _ => 1,
+                        };
+                        let whole = within == 0 && stored == left;
+                        if within == 0 {
+                            *register = Some(Name::Made(made));
+                            if !whole {
+                                self.body.effects.push((made, Effect::Block(left)));
+                            }
+                        }
+                        if whole {
+                            Some(Name::Made(made))
+                        } else {
+                            Some(Name::MadeWord(made, within))
+                        }
+                    }
+                    None => {
+                        let at = u8::try_from(at).map_err(|_| Internal::TooLarge)?;
+                        Name::Parameter(at).word(within)
+                    }
+                };
+                self.push(BodyStatement {
+                    a: value.word(word),
+                    b: to,
+                    ..BodyStatement::bare(op)
+                });
+            }
+        }
         // FTE-18.12: only the first store can fold, into the statement that made its value,
-        // and none after a field's load.
-        let mut first = loads.is_empty();
+        // and none after a field's load or a struct's pieces.
+        let mut first = loads.is_empty() && wides.is_empty();
         for (value, mark, slot, store) in stores {
             let value = unswapped(self.renamed(value, mark));
             let to = Some(Name::Parameter(slot));
@@ -3671,22 +3782,24 @@ const fn slot_store(etype: Etype) -> Option<Op> {
     }
 }
 
-/// FTE-18.7: the default each parameter of `function` in `slots` takes, after the arguments
-/// a call of `callee` passes, with its slot and its store: the one the function's definition
-/// reads when it is called by name, else its type's; `None` where one is not covered.
+/// FTE-18.7: the default each parameter of `function` in `params` takes, after the arguments
+/// a call of `callee` passes, with its slot, a slot each from `first`, and its store: the one
+/// the function's definition reads when it is called by name, else its type's; `None` where one
+/// is not covered.
 fn defaults(
     index: &ModuleIndex,
     callee: &Node,
     function: &FunctionType,
-    slots: std::ops::Range<usize>,
+    (params, first): (std::ops::Range<usize>, usize),
 ) -> Option<Vec<(Name, u8, Op)>> {
     let named = callee.kind == Kind::Expr(Expr::Name);
-    let mut defaults = Vec::with_capacity(slots.len());
-    for at in slots {
-        let slot = u8::try_from(at).ok()?;
+    let mut defaults = Vec::with_capacity(params.len());
+    for (at, slot) in params.zip(first..) {
+        let slot = u8::try_from(slot).ok()?;
+        let param = u8::try_from(at).ok()?;
         let label = function.labels.0.get(at)?;
         let default = match (named, label.default_value) {
-            (true, _) => Name::Default(slot),
+            (true, _) => Name::Default(param),
             (false, Some(value)) => Name::Immediate(value),
             (false, None) => return None,
         };

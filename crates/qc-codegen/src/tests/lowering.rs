@@ -698,6 +698,72 @@ fn extra_parameters_lower() {
     }
 }
 
+// spec FTEF-32.25: a struct of more words than a vector's, or a variant passed for one, is
+// copied a piece to each of its slots before the other arguments are stored, into a value of
+// its own where the slots are the call's operands.
+#[test]
+fn wide_arguments_lower() {
+    let source = "typedef struct { float a, b, c, d, e; } s5;\n\
+         typedef struct { int i; float f[7]; } s8; typedef struct { float a, b, c, d; } s4;\n\
+         s5 x; s8 y; s4 z; __variant v;\n\
+         void(s5 a) f1 = {}; void(float g, s5 a, float h) f2 = {};\n\
+         void(s5 a, s8 b) f4 = {}; void(float a, s8 b) f6 = {}; void(s4 a, float b) f7 = {};\n\
+         void() t1 = { f1(x); }; void() t2 = { f2(1, x, 2); }; void() t4 = { f4(x, y); };\n\
+         void() t6 = { f6(1, y); }; void() t7 = { f7(z, 3); }; void() tv = { f1(v); };\n";
+    // FTE before its 64-bit opcodes calls with operands but copies two words a word at a time.
+    for pragma in [
+        "#pragma target standard",
+        "#pragma target fte",
+        "#pragma target fte_5529",
+    ] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 11, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTE-18.7: a parameter after a struct in pieces takes its default in the slot after the
+// struct's, whether it is left empty or not written.
+// spec FTEF-32.25: the struct takes a slot for each three of its words.
+#[test]
+fn defaults_after_wide_arguments_lower() {
+    let source = "typedef struct { float a, b, c, d, e; } s5; s5 x;\n\
+         void(float g, s5 a, float h = 7) f2 = {}; void(s5 a, float h = 2, float i = 3) f8 = {};\n\
+         var void(s5 a, float h = 5) g;\n\
+         void() t1 = { f2(1, x); }; void() t2 = { f2(1, x, ); }; void() t3 = { f8(x); };\n\
+         void() t4 = { f8(x, , 4); }; void() t5 = { g(x); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 7, "{pragma}: {report:?}");
+        assert!(report.gaps.is_empty(), "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTE-18.6: a call counts at most the engine's eight slots, so one of all of them settles the
+// defaults after its arguments only when none is left or every one left fits; a call whose
+// defaults it cannot settle is not lowered.
+#[test]
+fn calls_past_the_engine_slots_lower() {
+    let source = "typedef struct { float a, b, c, d, e; } s5; s5 x;\n\
+         void(float a, float b, float c, float d, float e, float f, float g, s5 s) w = {};\n\
+         void(float a, float b, float c, float d, float e, float f, s5 s, float h = 9) v = {};\n\
+         void(float a, float b, float c, float d, float e, float f, float g, float h = 9) u = {};\n\
+         void(float a, float b, float c, float d, float e, float f, float g, float h = 9, \
+         float i = 8) y = {};\n\
+         void() tw = { w(1, 2, 3, 4, 5, 6, 7, x); }; void() tu = { u(1, 2, 3, 4, 5, 6, 7); };\n\
+         void() tv = { v(1, 2, 3, 4, 5, 6, x); }; void() ty = { y(1, 2, 3, 4, 5, 6, 7); };\n";
+    for pragma in ["#pragma target standard", "#pragma target fte"] {
+        let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 6, "{pragma}: {report:?}");
+        let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
+        gaps.sort_unstable();
+        assert_eq!(gaps, ["tv", "ty"], "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
 // spec FTE-18.6: a variadic function first stores each parameter slot after its named ones to
 // its element of the function's `__va_list`.
 #[test]
