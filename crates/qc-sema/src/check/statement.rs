@@ -1240,8 +1240,7 @@ impl Checker<'_> {
                     .last()
                     .is_some_and(|last| last.op == Op::NotV));
         if plain && let Some(op) = self.branch_op {
-            self.tree
-                .set_opcode(tree::Kind::Stmt(tree::Stmt::Case), span, op);
+            self.tree.set_case_opcode(span, op);
         }
     }
 

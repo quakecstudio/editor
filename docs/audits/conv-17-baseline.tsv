@@ -105,7 +105,6 @@ free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	lanes_f
 free-fn-on-type	crates/qc-sema/src/check/fold.rs	round
 free-fn-on-type	crates/qc-sema/src/check/mod.rs	converts
-free-fn-on-type	crates/qc-sema/src/check/reference.rs	eval_int
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	narrow_bits
 free-fn-on-type	crates/qc-sema/src/check/reference.rs	word_type
 free-fn-on-type	crates/qc-sema/src/check/term.rs	signed_arithmetic

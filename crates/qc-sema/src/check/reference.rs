@@ -841,7 +841,7 @@ impl Checker<'_> {
         // FTEF-31.33: at a constant index the element is the array's definition at the
         // element's word, a field as any other.
         if let Some(constant) = at.known() {
-            let element = eval_int(constant).and_then(|at| u32::try_from(at).ok());
+            let element = constant.eval_int().and_then(|at| u32::try_from(at).ok());
             return Ok(match &base.reference {
                 Reference::Field(field) => Value {
                     reference: Reference::Field(Box::new(FieldRef {
@@ -880,7 +880,7 @@ impl Checker<'_> {
             })),
             ..base.clone()
         };
-        if let Some(index) = at.known().and_then(eval_int) {
+        if let Some(index) = at.known().and_then(Constant::eval_int) {
             let MemberStart::Word(start) = array.start else {
                 self.followed = false;
                 return Ok(element_of(field.entity, field.element));
@@ -1279,7 +1279,7 @@ impl Checker<'_> {
             return Ok(Value::unknown());
         }
         let constant = match at.known() {
-            Some(c) => Some(match eval_int(c) {
+            Some(c) => Some(match c.eval_int() {
                 Some(i) => i,
                 None => {
                     // `QCC_Eval_Int`'s default, once for the bounds and once as the element is
@@ -2407,19 +2407,6 @@ pub(super) fn expected_after(node: &qc_syntax::SyntaxNode) -> &'static str {
     ";"
 }
 
-/// FTEF-31.8: `QCC_Eval_Int` of a constant: C's `(int)` of a float or double, an integer as it
-/// is, a 64-bit one's low word; `None` for a vector or a string, "Unable to evaluate to numeric
-/// constant".
-pub(super) fn eval_int(c: Constant) -> Option<i32> {
-    match c.ty {
-        ConstType::Float => Some(f32_index(c.f())),
-        ConstType::Double => Some(f64_index(c.d())),
-        ConstType::Integer | ConstType::Uint => Some(c.i()),
-        ConstType::Int64 | ConstType::Uint64 => Some(c_int(c.i64())),
-        ConstType::Vector | ConstType::String => None,
-    }
-}
-
 /// The type a bitfield's word is read as: an 8- or 16-bit integer's `parentclass`, `int` or
 /// `uint` (FTEF-2.12), else the bitfield's own type.
 pub(crate) fn word_type(ty: &Type) -> Type {
@@ -2435,7 +2422,7 @@ pub(crate) fn word_type(ty: &Type) -> Type {
     clippy::cast_possible_truncation,
     reason = "spec FTEF-31.8: QCC_Eval_Int of a double is C's double to 64-bit conversion"
 )]
-const fn f64_index(value: f64) -> i32 {
+pub(super) const fn f64_index(value: f64) -> i32 {
     c_int(value as i64)
 }
 
@@ -2445,7 +2432,7 @@ const fn f64_index(value: f64) -> i32 {
     clippy::cast_possible_truncation,
     reason = "spec FTEF-31.8: QCC_Eval_Int of a float is C's float to 64-bit conversion"
 )]
-const fn f32_index(value: f32) -> i32 {
+pub(super) const fn f32_index(value: f32) -> i32 {
     c_int(value as i64)
 }
 

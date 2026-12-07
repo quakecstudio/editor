@@ -29,7 +29,7 @@ use crate::ty::Type;
 pub struct NodeId(usize);
 
 /// A statement of a body, by its kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stmt {
     /// `{ ... }`.
     Block,
@@ -115,7 +115,7 @@ impl Stmt {
 }
 
 /// How an `if` tests its condition (FTEF-34.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IfTest {
     /// `if (c)`, which acts when `c` holds.
     Holds,
@@ -138,7 +138,7 @@ impl IfTest {
 }
 
 /// The outcome of its condition a conditional statement acts on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Outcome {
     /// When the condition holds: `if`, `while`, `do ... while`.
     Holds,
@@ -147,7 +147,7 @@ pub enum Outcome {
 }
 
 /// Which way a postfix operator steps its operand (FTE-5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     /// `e++`.
     Increment,
@@ -156,7 +156,7 @@ pub enum Step {
 }
 
 /// An expression of a body, by its kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A literal.
     Literal,
@@ -494,6 +494,8 @@ pub(crate) struct Open {
 pub(crate) struct Builder {
     tree: Tree,
     open: Vec<Vec<NodeId>>,
+    /// The `case` last closed at each span, which [`Builder::set_opcode`] gives its jump.
+    cases: HashMap<(usize, usize), NodeId>,
 }
 
 impl Builder {
@@ -517,6 +519,9 @@ impl Builder {
         if matches!(kind, Kind::Expr(_)) && typed.ty.is_some() {
             self.tree.typed_at.insert((span.start, span.end), id);
         }
+        if kind == Kind::Stmt(Stmt::Case) {
+            self.cases.insert((span.start, span.end), id);
+        }
         self.tree.nodes.push(Node {
             kind,
             span,
@@ -529,11 +534,12 @@ impl Builder {
         }
     }
 
-    /// Gives the node of `kind` last closed at `span` the opcode `op`, which the checker chose
+    /// Gives the `case` last closed at `span` the opcode `op`, which the checker chose
     /// after closing it: a `case`'s jump, made once the switch's body is read (FTEF-34.5).
-    pub(crate) fn set_opcode(&mut self, kind: Kind, span: Span, op: Op) {
-        let node = self.tree.nodes.iter_mut().rev();
-        if let Some(node) = node.into_iter().find(|n| n.kind == kind && n.span == span) {
+    pub(crate) fn set_case_opcode(&mut self, span: Span, op: Op) {
+        if let Some(&id) = self.cases.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+        {
             node.typed.opcode = Some(op);
         }
     }

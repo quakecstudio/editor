@@ -29,9 +29,24 @@ pub(crate) enum Lowering {
     /// Copied from the checker's statements, the lowering not covering a construct of it yet:
     /// the first, if the lowering read the body.
     Copied(Body, Option<Gap>),
-    /// Lowered to other statements than the checker's: the first that differs, as lowered and
-    /// as checked.
-    Diverged(Option<BodyStatement>, Option<BodyStatement>),
+    /// Lowered to another body than the checker's.
+    Diverged(Divergence),
+}
+
+/// Where a lowered body first differs from the checker's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Divergence {
+    /// A statement: the first that differs, as lowered and as checked; `None` past the end of
+    /// a body with fewer.
+    Statement(Option<BodyStatement>, Option<BodyStatement>),
+    /// What the body makes between its statements.
+    Effects,
+    /// The bytes of its string literals.
+    Strings,
+    /// Its translated strings.
+    Translated,
+    /// Where its statements' source statements start.
+    Origins,
 }
 
 impl Lowering {
@@ -50,19 +65,10 @@ impl Lowering {
                     Ok(lowered) => lowered,
                     Err(gap) => return Ok(Self::Copied(checked, Some(gap))),
                 };
-                if lowered == checked {
-                    return Ok(Self::Lowered(lowered));
-                }
-                let first = lowered
-                    .statements
-                    .iter()
-                    .zip(&checked.statements)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or_else(|| lowered.statements.len().min(checked.statements.len()));
-                Ok(Self::Diverged(
-                    lowered.statements.get(first).copied(),
-                    checked.statements.get(first).copied(),
-                ))
+                Ok(match lowered.divergence(&checked) {
+                    None => Self::Lowered(lowered),
+                    Some(divergence) => Self::Diverged(divergence),
+                })
             }
         }
     }
@@ -75,14 +81,15 @@ impl Lowering {
 pub struct LoweringReport {
     /// The bodies lowered to the checker's statements.
     pub lowered: usize,
-    /// The bodies with a construct the lowering does not cover yet, by the first such, as
-    /// [`Gap`] prints it: the names of their functions.
-    pub gaps: std::collections::BTreeMap<String, Vec<String>>,
+    /// The bodies with a construct the lowering does not cover yet, by the first such: the
+    /// names of their functions.
+    pub gaps: std::collections::HashMap<Gap, Vec<String>>,
     /// The bodies the checker did not follow, which no lowering writes.
     pub unfollowed: usize,
-    /// Each body lowered to other statements: its function's name and the first statement that
-    /// differs, as lowered and as checked.
-    pub diverged: Vec<(String, Option<BodyStatement>, Option<BodyStatement>)>,
+    /// Each body lowered to another body than the checker's: its function's name and where.
+    pub diverged: Vec<(String, Divergence)>,
+    /// Each body whose tree the lowering could not read: its function's name and why.
+    pub failed: Vec<(String, Internal)>,
 }
 
 /// [`LoweringReport`] of each body of `index` written from source, read in `dialect`.
@@ -99,14 +106,15 @@ pub fn lowering_report(index: &ModuleIndex, dialect: Dialect) -> LoweringReport 
             Ok(Lowering::Lowered(_)) => report.lowered = report.lowered.saturating_add(1),
             Ok(Lowering::Copied(_, gap)) => {
                 if let Some(gap) = gap {
-                    let functions = report.gaps.entry(format!("{gap:?}")).or_default();
+                    let functions = report.gaps.entry(gap).or_default();
                     functions.push(def.name.clone());
                 }
             }
-            Ok(Lowering::Diverged(lowered, checked)) => {
-                report.diverged.push((def.name.clone(), lowered, checked));
+            Ok(Lowering::Diverged(divergence)) => {
+                report.diverged.push((def.name.clone(), divergence));
             }
-            Err(_) => report.unfollowed = report.unfollowed.saturating_add(1),
+            Err(Internal::Unfollowed) => report.unfollowed = report.unfollowed.saturating_add(1),
+            Err(internal) => report.failed.push((def.name.clone(), internal)),
         }
     }
     report
@@ -145,6 +153,32 @@ impl Body {
         })
     }
 
+    /// Where the body first differs from `checked`, `None` when it equals it.
+    fn divergence(&self, checked: &Self) -> Option<Divergence> {
+        if self.statements != checked.statements {
+            let first = self
+                .statements
+                .iter()
+                .zip(&checked.statements)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| self.statements.len().min(checked.statements.len()));
+            return Some(Divergence::Statement(
+                self.statements.get(first).copied(),
+                checked.statements.get(first).copied(),
+            ));
+        }
+        if self.effects != checked.effects {
+            return Some(Divergence::Effects);
+        }
+        if self.strings != checked.strings {
+            return Some(Divergence::Strings);
+        }
+        if self.translated != checked.translated {
+            return Some(Divergence::Translated);
+        }
+        (self.origins != checked.origins).then_some(Divergence::Origins)
+    }
+
     /// Its statements, in order.
     pub(crate) fn statements(&self) -> &[BodyStatement] {
         &self.statements
@@ -180,5 +214,52 @@ impl Body {
             .iter()
             .find(|(at, _)| *at == index.get())
             .map(|&(_, start)| start)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "test code: a failed lookup is the failure"
+    )]
+
+    use qc_progs::Op;
+    use qc_sema::ir::{BodyStatement, Effect};
+
+    use super::{Body, Divergence};
+
+    // A lowered body that differs from the checker's names the first part that differs.
+    #[test]
+    fn a_divergence_names_the_part_that_differs() {
+        let body = Body {
+            statements: vec![BodyStatement::bare(Op::Done)],
+            ..Body::default()
+        };
+        assert_eq!(body.divergence(&body.clone()), None);
+        let differs = |change: fn(&mut Body)| {
+            let mut checked = body.clone();
+            change(&mut checked);
+            body.divergence(&checked).unwrap()
+        };
+        assert_eq!(differs(|b| b.origins.push((0, 0))), Divergence::Origins);
+        assert_eq!(
+            differs(|b| b.translated.push((0, 0))),
+            Divergence::Translated
+        );
+        assert_eq!(differs(|b| b.strings.push(Vec::new())), Divergence::Strings);
+        assert_eq!(
+            differs(|b| b.effects.push((0, Effect::ForBegin))),
+            Divergence::Effects
+        );
+        let done = Some(BodyStatement::bare(Op::Done));
+        assert_eq!(
+            differs(|b| b.statements.push(BodyStatement::bare(Op::Done))),
+            Divergence::Statement(None, done)
+        );
+        assert_eq!(
+            differs(|b| b.statements = vec![BodyStatement::bare(Op::Return)]),
+            Divergence::Statement(done, Some(BodyStatement::bare(Op::Return)))
+        );
     }
 }

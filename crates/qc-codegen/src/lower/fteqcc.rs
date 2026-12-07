@@ -66,7 +66,7 @@ pub(crate) struct Function<'i> {
 }
 
 /// What the lowering does not cover yet, which stopped it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gap {
     /// The function's frame: an out parameter, a class's member function, or a parameter past
     /// the engine's slots of no known size or name.
@@ -89,6 +89,17 @@ enum Stop {
     Gap(Gap),
     /// A tree no construct has.
     Internal(Internal),
+}
+
+impl Stop {
+    /// A gap reported as `gap`, the construct that holds it; a tree no construct has stays as
+    /// it is.
+    const fn within(self, gap: Gap) -> Self {
+        match self {
+            Self::Gap(_) => Self::Gap(gap),
+            Self::Internal(_) => self,
+        }
+    }
 }
 
 impl From<Internal> for Stop {
@@ -149,14 +160,13 @@ impl Function<'_> {
         ins && !member
     }
 
-    /// The parameter of the function named `name`, its local.
-    fn parameter(&self, name: &str) -> Option<DefId> {
+    /// The function's parameters, each its local, by name.
+    fn parameters(&self) -> std::collections::HashMap<&str, DefId> {
         self.index
             .definitions()
-            .find(|(_, def)| {
-                def.kind == DefKind::Param && def.owner == Some(self.def) && def.name == name
-            })
-            .map(|(id, _)| id)
+            .filter(|(_, def)| def.kind == DefKind::Param && def.owner == Some(self.def))
+            .map(|(id, def)| (def.name.as_str(), id))
+            .collect()
     }
 }
 
@@ -1784,7 +1794,7 @@ impl<'t> Fteqcc<'t, '_> {
         let Some(element) = element else {
             return match target.kind {
                 Kind::Expr(Expr::Member) => self.struct_member(target, gap),
-                _ => self.place(target).map_err(|_| gap.into()),
+                _ => self.place(target).map_err(|stop| stop.within(gap)),
             };
         };
         let [base, index] = element.children.as_slice() else {
@@ -2586,6 +2596,8 @@ impl<'t> Fteqcc<'t, '_> {
             .map_or(0, |location| location.span.start);
         let target = self.tree.context().target_at(start);
         let mut slot: u32 = 0;
+        // Read once, at the first parameter past the engine's slots.
+        let mut locals = None;
         for (at, param) in function.ty.params.iter().enumerate() {
             let first = slot;
             // A type of no known size is a word, as any but a vector or a struct is.
@@ -2599,13 +2611,16 @@ impl<'t> Fteqcc<'t, '_> {
                 continue;
             }
             let words = words.ok_or(Gap::Frame)?;
-            let local = function
+            let name = function
                 .ty
                 .labels
                 .0
                 .get(at)
                 .and_then(|label| label.name.as_deref())
-                .and_then(|name| function.parameter(name))
+                .ok_or(Gap::Frame)?;
+            let local = *locals
+                .get_or_insert_with(|| function.parameters())
+                .get(name)
                 .ok_or(Gap::Frame)?;
             for (op, word) in target.store_pieces(words) {
                 let from = first.saturating_add(word.checked_div(VECTOR_WORDS).unwrap_or(0));
@@ -3148,13 +3163,13 @@ impl<'t> Fteqcc<'t, '_> {
         let called = if callee.kind == Kind::Expr(Expr::Member) {
             self.member(callee)?
         } else {
-            self.place(callee).map_err(|_| gap)?
+            self.place(callee).map_err(|stop| stop.within(gap))?
         };
         // FTEF-9.26: a method's object named as it is, which the call makes `self`.
         let newself = match callee.typed.helper {
             Some(this) => {
                 let object = self.only_child(callee)?;
-                Some((this, self.place(object).map_err(|_| gap)?))
+                Some((this, self.place(object).map_err(|stop| stop.within(gap))?))
             }
             None => None,
         };
@@ -3508,7 +3523,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             read.push((self.value(arg)?, arg.typed.constant));
         }
-        let function = self.place(callee).map_err(|_| gap)?;
+        let function = self.place(callee).map_err(|stop| stop.within(gap))?;
         self.clobber();
         self.push(BodyStatement {
             a: Some(function),
@@ -3545,7 +3560,7 @@ impl<'t> Fteqcc<'t, '_> {
             }
             read.push((self.value(arg)?, arg.typed.constant));
         }
-        let function = self.place(callee).map_err(|_| gap)?;
+        let function = self.place(callee).map_err(|stop| stop.within(gap))?;
         let (low, scale) = match *read.as_slice() {
             [] => (None, None),
             [(scale, _)] => (None, Some(scale)),
@@ -3628,7 +3643,9 @@ impl<'t> Fteqcc<'t, '_> {
         match expr {
             // FTEF-14.81: `__FUNC__` names no definition but the function's name, a string.
             Expr::Name if node.typed.string.is_some() => self.literal(node),
-            Expr::Name => self.place(node).map_err(|_| Gap::Expr(expr).into()),
+            Expr::Name => self
+                .place(node)
+                .map_err(|stop| stop.within(Gap::Expr(expr))),
             Expr::Literal => self.literal(node),
             Expr::Paren => {
                 let inner = self.only_child(node)?;
@@ -4144,8 +4161,6 @@ const LOGIC: [Op; 8] = [
     Op::OrAny,
 ];
 
-/// Whether a float condition is a constant zero, which it is tested as with no statement; `None`
-/// for a condition that is no constant float.
 /// FTE-3.6: whether a constant condition is zero, `QCC_PR_ParseStatement`'s test of `if`: a
 /// string's word is its offset in the string table, which no string has at 0; a float is
 /// compared as one; anything else by its first word.
@@ -4158,6 +4173,8 @@ fn constant_zero(constant: Constant) -> bool {
     }
 }
 
+/// Whether a float condition is a constant zero, which it is tested as with no statement; `None`
+/// for a condition that is no constant float.
 fn float_zero(condition: &Node) -> Option<bool> {
     let constant = condition.typed.constant?;
     if constant.const_type() != ConstType::Float {
@@ -4273,21 +4290,10 @@ fn defaults(
     Some(defaults)
 }
 
-/// `QCC_Eval_Int` of the constant index `constant`, the float truncated, when it is below
-/// `limit`.
+/// FTEF-31.8: `QCC_Eval_Int` of the constant index `constant`, when it is below `limit`.
 fn element_index(constant: Constant, limit: u32) -> Option<u32> {
-    let [word, ..] = constant.words();
-    match constant.const_type() {
-        ConstType::Integer => Some(word).filter(|&at| at < limit),
-        ConstType::Float => {
-            let truncated = f32::from_bits(word).trunc().to_bits();
-            let limit = u16::try_from(limit).unwrap_or(u16::MAX);
-            (0..limit)
-                .find(|&k| f32::from(k).to_bits() == truncated)
-                .map(u32::from)
-        }
-        _ => None,
-    }
+    let at = u32::try_from(constant.eval_int()?).ok()?;
+    (at < limit).then_some(at)
 }
 
 /// The `OP_STOREP_*` that stores through a pointer what `store` stores to a definition.

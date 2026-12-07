@@ -1292,3 +1292,15 @@ fn element_arguments_load_late() {
     assert_eq!(report.lowered, 3, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-31.8: a constant index is `QCC_Eval_Int` of it: `-0.0` is element 0, an integer of
+// another kind is its value, and an index past 65535 into a large array is its element.
+#[test]
+fn constant_indices_are_evaluated_as_integers() {
+    let source = "#pragma target fte\nfloat a[4]; float big[70001]; float f; vector v;\n\
+         void() t1 = { f = a[-0.0]; }; void() t2 = { f = big[70000]; };\n\
+         void() t3 = { f = a[2u]; }; void() t4 = { f = v[1i]; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 4, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}

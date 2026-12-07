@@ -188,10 +188,13 @@ fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, 
     for (gap, count) in gaps {
         println!("gap   {count:6} {gap:?}");
     }
-    for (function, lowered, checked) in &report.diverged {
-        println!("FAIL  lowered {function}: {lowered:?}, checked {checked:?}");
+    for (function, divergence) in &report.diverged {
+        println!("FAIL  lowered {function}: {divergence:?}");
     }
-    Ok(report.diverged.is_empty())
+    for (function, internal) in &report.failed {
+        println!("FAIL  unlowered {function}: {internal:?}");
+    }
+    Ok(report.diverged.is_empty() && report.failed.is_empty())
 }
 
 /// A database holding `module`'s files in `dialect`, and the input that compiles it. `Err` when

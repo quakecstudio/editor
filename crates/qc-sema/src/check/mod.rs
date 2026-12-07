@@ -1183,16 +1183,15 @@ impl SizeReader {
     fn size(self, c: Constant) -> Result<i32, (Code, &'static str)> {
         let size = match self {
             Self::DefArray => {
-                return reference::eval_int(c)
+                return c
+                    .eval_int()
                     .ok_or((Code::E0360, "Unable to evaluate to numeric constant"));
             }
             Self::IntConstExpr => match c.ty {
                 ConstType::Integer | ConstType::Uint => Some(c.i()),
                 ConstType::Int64 | ConstType::Uint64 => i32::try_from(c.i64()).ok(),
-                ConstType::Float => {
-                    reference::eval_int(c).filter(|&i| f64::from(i) == f64::from(c.f()))
-                }
-                ConstType::Double => reference::eval_int(c).filter(|&i| f64::from(i) == c.d()),
+                ConstType::Float => c.eval_int().filter(|&i| f64::from(i) == f64::from(c.f())),
+                ConstType::Double => c.eval_int().filter(|&i| f64::from(i) == c.d()),
                 ConstType::Vector | ConstType::String => None,
             },
         };

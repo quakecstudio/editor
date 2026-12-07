@@ -15,6 +15,20 @@ use crate::cast::{ConstType, Literal};
 use crate::ir;
 
 impl Constant {
+    /// FTEF-31.8: `QCC_Eval_Int` of a constant: C's `(int)` of a float or double, an integer as it
+    /// is, a 64-bit one's low word; `None` for a vector or a string, "Unable to evaluate to numeric
+    /// constant".
+    #[must_use]
+    pub fn eval_int(self) -> Option<i32> {
+        match self.ty {
+            ConstType::Float => Some(super::reference::f32_index(self.f())),
+            ConstType::Double => Some(super::reference::f64_index(self.d())),
+            ConstType::Integer | ConstType::Uint => Some(self.i()),
+            ConstType::Int64 | ConstType::Uint64 => Some(c_int(self.i64())),
+            ConstType::Vector | ConstType::String => None,
+        }
+    }
+
     /// The words a global this constant initialises holds (FTEF-34.9): a float, an integer or
     /// an unsigned integer is one word and a vector three. `None` for a string, whose text the
     /// semantic model does not keep; a 64-bit integer or a double is two words, the low one
