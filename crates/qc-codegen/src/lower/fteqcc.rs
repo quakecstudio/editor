@@ -1563,6 +1563,13 @@ impl<'t> Fteqcc<'t, '_> {
         let (Some(to), Some(from)) = (&target.typed.ty, &value.typed.ty) else {
             return Err(Gap::Store.into());
         };
+        let decayed;
+        let from = if self.whole_member_array(value)? {
+            decayed = Type::Pointer(from.clone().into());
+            &decayed
+        } else {
+            from
+        };
         let converts = !as_stored(from, to);
         // FTEF-23.8: a value stored to a boolean is compared with zero first.
         if converts && to.fteqcc_scalar().is_some_and(CScalar::is_boolean) {
@@ -3012,6 +3019,14 @@ impl<'t> Fteqcc<'t, '_> {
         if flags.has(FteFlag::Qccx) {
             return Err(gap.into());
         }
+        // FTEF-31.32: of a struct's member, or an element of a member array, the definition's
+        // address at its words.
+        if operand.kind == Kind::Expr(Expr::Member) && self.of_struct(operand)? {
+            let (def, None, words) = self.path(operand, gap)? else {
+                return Err(gap.into());
+            };
+            return self.global_address(def, words, gap);
+        }
         if operand.kind == Kind::Expr(Expr::Member) {
             let (entity, field) = self.field_of(operand, gap)?;
             let entity = self.entity(entity)?;
@@ -3027,9 +3042,7 @@ impl<'t> Fteqcc<'t, '_> {
                 let Name::Def(def, words) = self.element(operand)? else {
                     return Err(gap.into());
                 };
-                let words = i32::try_from(words).map_err(|_| gap)?;
-                let index = Constant::int(words).immediate().ok_or(gap)?;
-                (Name::Def(def, 0), Some(Name::Immediate(index)))
+                return self.global_address(def, words, gap);
             }
             _ => return Err(gap.into()),
         };
@@ -3041,6 +3054,14 @@ impl<'t> Fteqcc<'t, '_> {
             ..BodyStatement::bare(Op::Globaladdress)
         });
         Ok(made)
+    }
+
+    /// FTEF-31.48: `OP_GLOBALADDRESS` of `def` at `words`, an integer immediate, into a
+    /// temporary.
+    fn global_address(&mut self, def: DefId, words: u32, gap: Gap) -> Lowered<Name> {
+        let words = i32::try_from(words).map_err(|_| gap)?;
+        let index = Constant::int(words).immediate().ok_or(gap)?;
+        Ok(self.made(Op::Globaladdress, Name::Def(def, 0), Name::Immediate(index)))
     }
 
     /// Whether `node`, `*p`, `p[i]`, `p.m` or `p[i].m`, is reached through a pointer.
@@ -3345,6 +3366,25 @@ impl<'t> Fteqcc<'t, '_> {
         Ok(base.typed.etype != Some(Etype::Entity))
     }
 
+    /// FTEF-31.32: whether `node` is a struct's member array named whole, which is read as its
+    /// address, a pointer to its elements.
+    fn whole_member_array(&self, node: &Node) -> Lowered<bool> {
+        if node.kind != Kind::Expr(Expr::Member) || !self.of_struct(node)? {
+            return Ok(false);
+        }
+        let element = self.only_child(node)?;
+        Ok(self
+            .element_type(element)
+            .and_then(|ty| self.shape_of(ty))
+            .and_then(|shape| {
+                shape
+                    .members
+                    .iter()
+                    .find(|member| Some(member.name.as_str()) == node.typed.member.as_deref())
+            })
+            .is_some_and(|member| member.elements.is_some()))
+    }
+
     /// FTEF-6.19: `s.m` or `a[i].m`, the member of a struct or union that is a definition or an
     /// array's element: the definition's word at the member's; at a constant index the array's word
     /// at the element's plus the member's; else loaded at the index plus the member's word
@@ -3359,6 +3399,13 @@ impl<'t> Fteqcc<'t, '_> {
             let word = self.member_word(node, element).ok_or(gap)?;
             let value = self.value(element)?;
             return value.word(word).ok_or_else(|| gap.into());
+        }
+        // FTEF-31.32: a struct's member array read whole is its address.
+        if self.whole_member_array(node)? {
+            let (def, None, words) = self.path(node, gap)? else {
+                return Err(gap.into());
+            };
+            return self.global_address(def, words, gap);
         }
         if element.kind == Kind::Expr(Expr::Name) {
             let word = self.member_word(node, element).ok_or(gap)?;
@@ -3382,6 +3429,16 @@ impl<'t> Fteqcc<'t, '_> {
                     self.array_get(node, def, index)
                 }
                 _ => self.loaded(node, gap),
+            };
+        }
+        // FTEF-31.32: a member of an element of a struct's member array.
+        let [base, _] = element.children.as_slice() else {
+            return Err(gap.into());
+        };
+        if self.node(*base)?.kind == Kind::Expr(Expr::Member) {
+            return match self.path(node, gap)? {
+                (def, None, word) => Ok(Name::Def(def, word)),
+                (_, Some(_), _) => Err(gap.into()),
             };
         }
         let word = self.member_word(node, element).ok_or(gap)?;
@@ -4169,6 +4226,13 @@ impl<'t> Fteqcc<'t, '_> {
         let inner = match base.kind {
             Kind::Expr(Expr::Index) => Some(self.element(base)?),
             Kind::Expr(Expr::Name) => None,
+            // FTEF-31.32: an element of a struct's member array.
+            Kind::Expr(Expr::Member) if self.of_struct(base)? => {
+                if !self.context_target(node).valid(Op::LoadaF) {
+                    return Err(gap.into());
+                }
+                return self.loaded(node, gap);
+            }
             _ => return Err(gap.into()),
         };
         let Some(constant) = index.typed.constant else {
@@ -4298,74 +4362,160 @@ impl<'t> Fteqcc<'t, '_> {
         Some(member.word)
     }
 
-    /// FTEF-31.24, FTEF-31.7, FTEF-6.19: the array and the word index of `a[i]` or `a[i].m`, an
-    /// element at an index that is no constant, or a member of one, on a target that reads and
-    /// stores arrays by opcodes: the index; made an integer and checked against the array's
-    /// length by `OP_BOUNDCHECK` when the target has it and `boundchecks` is on; scaled by the
-    /// element's words when more than one, `OP_MUL_F` of a float and `OP_MUL_I` of an integer;
-    /// then a member's word added, `OP_ADD_I` of an integer when the target has it, else
-    /// `OP_ADD_F` of a float. The index is a float or an integer as the last step left it.
+    /// FTEF-31.24, FTEF-31.7, FTEF-6.19, FTEF-31.32: the array and the word index of `a[i]`,
+    /// `a[i].m` or `s.m[i]`, an element at an index that is no constant, or a member of one, on
+    /// a target that reads and stores arrays by opcodes: [`Self::path`] with its one index.
     fn indexed(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Name, IndexWord)> {
-        let (element, member) = match node.kind {
-            Kind::Expr(Expr::Member) => {
-                let element = self.only_child(node)?;
-                // FTEF-31.47: a vector element's component is a word at the index only where
-                // the target indexes words; elsewhere the vector is read whole.
-                let vector = element.typed.etype == Some(Etype::Vector);
-                if vector && !self.context_target(node).indexes_words() {
-                    return Err(gap.into());
+        match self.path(node, gap)? {
+            (def, Some((at, word)), _) => Ok((def, at, word)),
+            (_, None, _) => Err(gap.into()),
+        }
+    }
+
+    /// FTEF-31.24, FTEF-31.7, FTEF-6.19, FTEF-31.32: the definition `node` is in, a chain of
+    /// elements and struct members from a definition, with the index of its one element at an
+    /// index that is no constant and the words before it. The index is made an integer and
+    /// checked against its array's length by `OP_BOUNDCHECK` when the target has it and
+    /// `boundchecks` is on; scaled by the element's words when more than one, `OP_MUL_F` of a
+    /// float and `OP_MUL_I` of an integer; then the words before it added at once, and each
+    /// member's and constant element's after it in turn, `OP_ADD_I` of an integer when the
+    /// target has it, else `OP_ADD_F` of a float. The index is a float or an integer as the
+    /// last step left it. With no such index, the words of the whole chain.
+    fn path(
+        &mut self,
+        node: &Node,
+        gap: Gap,
+    ) -> Lowered<(DefId, Option<(Name, IndexWord)>, u32)> {
+        let mut steps = Vec::new();
+        let mut at = self.unparenthesised(node)?;
+        let def = loop {
+            match at.kind {
+                Kind::Expr(Expr::Name) => {
+                    break at.typed.def.filter(|_| at.typed.constant.is_none()).ok_or(gap)?;
                 }
-                (element, Some(self.member_word(node, element).ok_or(gap)?))
+                Kind::Expr(Expr::Member) => {
+                    steps.push(at);
+                    at = self.unparenthesised(self.only_child(at)?)?;
+                }
+                Kind::Expr(Expr::Index) => {
+                    steps.push(at);
+                    let base = at.children.first().ok_or(gap)?;
+                    at = self.unparenthesised(self.node(*base)?)?;
+                }
+                _ => return Err(gap.into()),
             }
-            _ => (node, None),
         };
-        let [base, index] = element.children.as_slice() else {
-            return Err(gap.into());
-        };
-        let (base, index) = (self.node(*base)?, self.node(*index)?);
-        let def = base
-            .typed
-            .def
-            .filter(|_| base.kind == Kind::Expr(Expr::Name) && base.typed.constant.is_none())
-            .ok_or(gap)?;
-        let length = self.function.index.array_len(def).ok_or(gap)?;
-        let words = self.element_words(self.element_type(element)).ok_or(gap)?;
-        if element.kind != Kind::Expr(Expr::Index) || index.typed.constant.is_some() {
-            return Err(gap.into());
-        }
-        let mut word = IndexWord::of(index.typed.ty.as_ref()).ok_or(gap)?;
-        let mut at = self.value(index)?;
+        let mut ty = self.function.index.def(def).ok_or(gap)?.ty.clone();
+        let mut length = self.function.index.array_len(def);
+        let mut before: u32 = 0;
+        let mut index: Option<(Name, IndexWord)> = None;
         let target = self.context_target(node);
-        if self.checks_bounds(node) {
-            at = self.integer(at, &mut word);
-            self.push(BodyStatement {
-                a: Some(at),
-                b: Some(Name::Count(length)),
-                ..BodyStatement::bare(Op::Boundcheck)
-            });
-        }
-        if words > 1 {
-            at = match word {
-                IndexWord::Float => {
-                    let words = f32::from(u16::try_from(words).map_err(|_| gap)?);
-                    self.made(Op::MulF, at, float_immediate(words))
+        for step in steps.into_iter().rev() {
+            let (word, held, elements) = if step.kind == Kind::Expr(Expr::Member) {
+                let name = step.typed.member.as_deref().ok_or(gap)?;
+                if ty == Type::Simple(SimpleType::Vector) {
+                    // FTEF-31.47: a vector element's component is a word at the index only
+                    // where the target indexes words; elsewhere the vector is read whole.
+                    if index.is_some() && !target.indexes_words() {
+                        return Err(gap.into());
+                    }
+                    let word = match name {
+                        "x" | "r" => 0,
+                        "y" | "g" => 1,
+                        "z" | "b" => 2,
+                        _ => return Err(gap.into()),
+                    };
+                    (word, Type::Simple(SimpleType::Float), None)
+                } else {
+                    let shape = self.shape_of(&ty).ok_or(gap)?;
+                    let member = shape
+                        .members
+                        .iter()
+                        .find(|member| member.name == name)
+                        .ok_or(gap)?;
+                    (member.word, member.ty.clone(), member.elements)
                 }
-                IndexWord::Integer => self.made(Op::MulI, at, int_immediate(words).ok_or(gap)?),
-            };
-        }
-        if let Some(member) = member.filter(|&member| member != 0) {
-            at = if target.valid(Op::AddI) {
-                let at = self.integer(at, &mut word);
-                let member = int_immediate(member).ok_or(gap)?;
-                self.add_integer(node, at, member)
             } else {
-                // Only a target with no array opcodes has no `OP_ADD_I`, and its index is the
-                // float its accessor takes.
-                let member = f32::from(u16::try_from(member).map_err(|_| gap)?);
-                self.made(Op::AddF, at, float_immediate(member))
+                let [_, element] = step.children.as_slice() else {
+                    return Err(gap.into());
+                };
+                let element = self.node(*element)?;
+                let count = length.ok_or(gap)?;
+                let words = self.element_words(Some(&ty)).ok_or(gap)?;
+                if let Some(constant) = element.typed.constant {
+                    let at = element_index(constant, count).ok_or(gap)?;
+                    (at.saturating_mul(words), ty.clone(), None)
+                } else {
+                    if index.is_some() {
+                        return Err(gap.into());
+                    }
+                    let mut word = IndexWord::of(element.typed.ty.as_ref()).ok_or(gap)?;
+                    let mut at = self.value(element)?;
+                    if self.checks_bounds(node) {
+                        at = self.integer(at, &mut word);
+                        self.push(BodyStatement {
+                            a: Some(at),
+                            b: Some(Name::Count(count)),
+                            ..BodyStatement::bare(Op::Boundcheck)
+                        });
+                    }
+                    if words > 1 {
+                        at = match word {
+                            IndexWord::Float => {
+                                let words = f32::from(u16::try_from(words).map_err(|_| gap)?);
+                                self.made(Op::MulF, at, float_immediate(words))
+                            }
+                            IndexWord::Integer => {
+                                self.made(Op::MulI, at, int_immediate(words).ok_or(gap)?)
+                            }
+                        };
+                    }
+                    // The words before the index are added to it at once, the first operand.
+                    if before != 0 {
+                        at = if target.valid(Op::AddI) {
+                            let at = self.integer(at, &mut word);
+                            self.made(Op::AddI, int_immediate(before).ok_or(gap)?, at)
+                        } else {
+                            let before = f32::from(u16::try_from(before).map_err(|_| gap)?);
+                            self.made(Op::AddF, float_immediate(before), at)
+                        };
+                    }
+                    index = Some((at, word));
+                    (0, ty.clone(), None)
+                }
             };
+            ty = held;
+            length = elements;
+            match &mut index {
+                None => before = before.saturating_add(word),
+                Some((at, index_word)) if word != 0 => {
+                    *at = self.add_word(node, *at, index_word, word, gap)?;
+                }
+                Some(_) => {}
+            }
         }
-        Ok((def, at, word))
+        Ok((def, index, before))
+    }
+
+    /// The index `at` with `word` words added, `OP_ADD_I` of an integer when the target has it,
+    /// else `OP_ADD_F` of a float (FTEF-6.19).
+    fn add_word(
+        &mut self,
+        node: &Node,
+        at: Name,
+        index: &mut IndexWord,
+        word: u32,
+        gap: Gap,
+    ) -> Lowered<Name> {
+        if self.context_target(node).valid(Op::AddI) {
+            let at = self.integer(at, index);
+            let word = int_immediate(word).ok_or(gap)?;
+            return Ok(self.add_integer(node, at, word));
+        }
+        // Only a target with no array opcodes has no `OP_ADD_I`, and its index is the float its
+        // accessor takes.
+        let word = f32::from(u16::try_from(word).map_err(|_| gap)?);
+        Ok(self.made(Op::AddF, at, float_immediate(word)))
     }
 
     /// FTEF-31.24: whether an index read at `node` is checked by `OP_BOUNDCHECK`: where the
@@ -4445,7 +4595,11 @@ impl<'t> Fteqcc<'t, '_> {
             Etype::Integer | Etype::Pointer => Op::LoadaI,
             _ => return Err(gap.into()),
         };
-        let (def, at, mut word) = self.indexed(node, gap)?;
+        let (def, at, mut word) = match self.path(node, gap)? {
+            (def, Some((at, word)), _) => (def, at, word),
+            // FTEF-31.32: a chain of constant elements and members is the definition's words.
+            (def, None, word) => return Ok(Name::Def(def, word)),
+        };
         let at = self.integer(at, &mut word);
         Ok(self.made(load, Name::Def(def, 0), at))
     }

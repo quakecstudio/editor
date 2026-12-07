@@ -368,16 +368,16 @@ fn struct_members_and_indexed_elements_lower() {
     // On the standard target an assignment's value read and a member of more words than one
     // are not covered yet; on FTE's a struct of three words is stored as a vector is. A target
     // whose stores through a pointer take no offset stores an element by its address alone;
-    // that, a member array read whole and a struct of narrow members are not covered yet.
+    // that and a struct of narrow members are not covered yet.
     for (pragma, gapped) in [
         (
             "#pragma target standard",
             &["f", "mh", "nw", "u", "vm", "vw", "w", "x", "y"][..],
         ),
-        ("#pragma target fte", &["f", "mh", "nw", "w", "y"][..]),
+        ("#pragma target fte", &["f", "nw", "w", "y"][..]),
         (
             "#pragma target fte_5529",
-            &["f", "mh", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
+            &["f", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
         ),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
