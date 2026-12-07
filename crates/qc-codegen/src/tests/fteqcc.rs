@@ -10528,3 +10528,20 @@ fn a_struct_read_by_one_statement_is_stored_by_it() {
         ]
     );
 }
+
+// spec FTEF-6.18, FTE-18.13: `*pf() = gf()` copies the pointer out of `RETURN` before `gf` is
+// called, and stores through the copy, as the pinned FTEQCC writes it
+#[test]
+fn a_pointer_a_call_made_is_stored_through_its_copy() {
+    let p = fte_progs(
+        "#pragma target fte\nfloat*() pf = #1; float() gf = #2;\nvoid() t = { *pf() = gf(); };\n",
+    );
+    let t = body(&p, "t");
+    assert_eq!(
+        opcodes(&t),
+        ops(&[Opcode::Call0, Opcode::StoreF, Opcode::Call0, Opcode::StorepF, Done])
+    );
+    // The return value, `OFS_RETURN`.
+    assert_eq!(t[1], st(Opcode::StoreF, 1, t[1].b, 0));
+    assert_eq!(t[3], st(Opcode::StorepF, 1, t[1].b, 0));
+}

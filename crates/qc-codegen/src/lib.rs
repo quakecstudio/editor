@@ -313,9 +313,8 @@ pub enum Internal {
     DefaultUnknown,
     /// A table or offset past what the format's integers hold.
     TooLarge,
-    /// A body whose typed tree lowers to other statements than the semantic model generated,
-    /// while the lowering is held to them (ADR-0032).
-    Diverged,
+    /// A body with a construct the lowering of the typed tree does not cover yet (ADR-0032).
+    Uncovered(Gap),
 }
 
 /// Compiles `units`, a module's files in compilation order (QC-23.3), each already

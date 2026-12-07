@@ -1475,6 +1475,14 @@ impl<'t> Fteqcc<'t, '_> {
         if converts && to.fteqcc_scalar().is_some_and(CScalar::is_boolean) {
             return Err(Gap::Store.into());
         }
+        if target.kind == Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) {
+            let to = target_etype.filter(|_| converts);
+            let value = self.deref_store(node, (target, value), to)?;
+            if value == Name::Return && used == ValueUse::Read {
+                self.live = Some(if store == Op::StoreV { VECTOR_WORDS } else { 1 });
+            }
+            return Ok(value);
+        }
         let place = matches!(
             target.kind,
             Kind::Expr(Expr::Name | Expr::Paren | Expr::Index)
@@ -1618,6 +1626,56 @@ impl<'t> Fteqcc<'t, '_> {
         };
         let entity = self.renamed(entity, mark);
         self.write_field(target, (entity, def), value, through);
+        Ok(value)
+    }
+
+    /// FTEF-6.18: `*p = v`, the pointer, then the value, converted `to` the pointee's type
+    /// first (FTEF-29.21), then `QCC_StoreToPointer`'s `OP_STOREP_*` of the pointee's basic type
+    /// through the pointer. A pointer that is a call's value is copied before a call the value
+    /// makes (FTE-18.13). A pointee of more words than a vector's, or narrower than a word, is
+    /// not covered yet.
+    fn deref_store(
+        &mut self,
+        node: &Node,
+        (target, value): (&Node, &Node),
+        to: Option<Etype>,
+    ) -> Lowered<Name> {
+        let gap = Gap::Store;
+        let etype = target.typed.etype.ok_or(gap)?;
+        let narrow = matches!(
+            target.typed.ty.as_ref().and_then(Type::fteqcc_scalar),
+            Some(CScalar::Int8 | CScalar::Uint8 | CScalar::Int16 | CScalar::Uint16)
+        );
+        if narrow
+            || !matches!(
+                etype,
+                Etype::Float
+                    | Etype::Vector
+                    | Etype::String
+                    | Etype::Entity
+                    | Etype::Field
+                    | Etype::Function
+                    | Etype::Pointer
+                    | Etype::Integer
+                    | Etype::Uint
+            )
+        {
+            return Err(gap.into());
+        }
+        let through = etype.storep(&self.context_target(target));
+        let pointer = self.value(self.only_child(target)?)?;
+        let mark = self.copies.len();
+        let read = self.value(value)?;
+        let value = match to {
+            Some(to) => self.converted(node, value, read, to, gap)?.0,
+            None => read,
+        };
+        let pointer = self.renamed(pointer, mark);
+        self.push(BodyStatement {
+            a: Some(value),
+            b: Some(pointer),
+            ..BodyStatement::bare(through)
+        });
         Ok(value)
     }
 

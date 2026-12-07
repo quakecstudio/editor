@@ -1304,3 +1304,17 @@ fn constant_indices_are_evaluated_as_integers() {
     assert_eq!(report.lowered, 4, "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
+
+// spec FTEF-6.18: `*p = v` is the pointer, then the value, then the `OP_STOREP_*` of the
+// pointee's basic type through the pointer.
+#[test]
+fn stores_through_a_pointer_lower() {
+    let source = "#pragma target fte\nfloat *p; float g; float*() pf = #1; float() gf = #2;\n\
+         vector *vp; vector v; entity *ep; entity e; int *ip; int k; float **pp;\n\
+         void() t1 = { *p = g; *vp = v; *ep = e; *p = 2; *ip = 2; };\n\
+         void() t2 = { *p = gf(); *pf() = g; *p = k; };\n\
+         void() t3 = { g = (*p = gf()); **pp = 1; *pp = p; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 3, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
