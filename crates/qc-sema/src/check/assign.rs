@@ -1028,7 +1028,7 @@ impl Checker<'_> {
             copy = self
                 .generated
                 .last()
-                .filter(|statement| statement.op == written_as(store))
+                .filter(|statement| statement.op == store || statement.op == written_as(store))
                 .and_then(|_| self.last_made());
             self.name_last(store, self.name_of(&old), copy.map(ir::Name::Made));
         }
@@ -1601,11 +1601,15 @@ impl Checker<'_> {
             match part {
                 Some(Part::Value(element)) => self.store_part(&element, word(0), &ty)?,
                 Some(Part::Braces(braces)) if self.aggregate_type(&ty) => {
+                    let open = self.tree.open();
                     self.struct_aggregate(&braces, (local, at), &ty)?;
+                    self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(braces)) if vector => {
                     let parts = braces.syntax().children().map(Part::of).collect();
+                    let open = self.tree.open();
                     self.vector_parts(parts, word)?;
+                    self.close_braces(open, &braces);
                 }
                 Some(Part::Braces(_)) | None => self.followed = false,
             }
@@ -1716,6 +1720,9 @@ impl Checker<'_> {
                 None => None,
             };
             let member = at.and_then(|at| members.get(at));
+            // A designated part is a node of the tree of its member's name, the part its child.
+            let designated = names.get(place).map(|name| (self.tree.open(), name));
+            let part_span = part.span();
             match (member, Part::of(part)) {
                 (Some(member), Some(Part::Value(element))) if member.elements.is_none() => {
                     set.push(member.word);
@@ -1724,7 +1731,9 @@ impl Checker<'_> {
                 (Some(member), Some(Part::Braces(braces))) => {
                     set.push(member.word);
                     let at = base.saturating_add(member.word);
+                    let open = self.tree.open();
                     self.member_braces(&braces, (local, at), member)?;
+                    self.close_braces(open, &braces);
                 }
                 // A part with no member is still read, for what the check reports of it.
                 (_, Some(Part::Value(element))) => {
@@ -1732,6 +1741,14 @@ impl Checker<'_> {
                     self.followed = false;
                 }
                 (None, _) | (_, None) => self.followed = false,
+            }
+            if let Some((open, name)) = designated {
+                let typed = tree::Typed {
+                    member: Some(name.clone()),
+                    ..tree::Typed::default()
+                };
+                let kind = tree::Kind::Expr(tree::Expr::Designated);
+                self.tree.close(open, kind, part_span, typed);
             }
         }
         // "anything not already set needs to be filled with a default value."
@@ -1747,6 +1764,13 @@ impl Checker<'_> {
         }
         self.last_temp = None;
         Ok(())
+    }
+
+    /// Ends the node `open` started as the braces `braces`, its parts its children (FTE-14.10).
+    fn close_braces(&mut self, open: tree::Open, braces: &ast::AggregateInit) {
+        let kind = tree::Kind::Expr(tree::Expr::Braces);
+        let span = braces.syntax().span();
+        self.tree.close(open, kind, span, tree::Typed::default());
     }
 
     /// The braces of one member of a struct's braces, stored from the word `base` of
@@ -1778,7 +1802,9 @@ impl Checker<'_> {
                     }
                     Some(Part::Braces(inner)) => {
                         let at = base.saturating_add(at);
+                        let open = self.tree.open();
                         self.member_braces(&inner, (local, at), &element)?;
+                        self.close_braces(open, &inner);
                     }
                     None => self.followed = false,
                 }
@@ -2001,40 +2027,10 @@ impl Checker<'_> {
     /// statement is, for the zero it reads.
     fn initialiser_steps(&self, ty: &Type, span: Span) -> Vec<(Op, u32, Option<u32>)> {
         let words = self.env.layout(ty).map_or(1, |layout| layout.words);
-        let wide = self.env.target_at(span.start).valid(Op::StoreI64);
-        let mut steps = Vec::new();
-        let mut at = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let size = if left >= VECTOR_WORDS {
-                steps.push((Op::StoreV, at, None));
-                VECTOR_WORDS
-            } else if left == 2 {
-                if wide {
-                    steps.push((Op::StoreI64, at, None));
-                } else {
-                    steps.push((Op::StoreFld, at, Some(0)));
-                    steps.push((Op::StoreFld, at.saturating_add(1), Some(1)));
-                }
-                2
-            } else {
-                steps.push((
-                    match self.etype(ty) {
-                        Some(Etype::Function) => Op::StoreFnc,
-                        Some(Etype::String) => Op::StoreS,
-                        Some(Etype::Entity) => Op::StoreEnt,
-                        Some(Etype::Field) => Op::StoreFld,
-                        Some(Etype::Integer | Etype::Uint) => Op::StoreI,
-                        _ => Op::StoreF,
-                    },
-                    at,
-                    None,
-                ));
-                1
-            };
-            at = at.saturating_add(size);
-        }
-        steps
+        let lone = self.etype(ty).map_or(Op::StoreF, Etype::initialiser_store);
+        self.env
+            .target_at(span.start)
+            .initialiser_pieces(words, lone)
     }
 
     /// A local's initialiser `value`, named `from`, stored to `local` by
@@ -2319,7 +2315,7 @@ impl Checker<'_> {
                     self.live_return = None;
                 }
                 self.last_temp = None;
-                return Ok(tree::Init::Other);
+                return Ok(tree::Init::Copied);
             }
             self.followed = false;
         }
@@ -2350,10 +2346,8 @@ impl Checker<'_> {
         }
         let mut init_kind = tree::Init::Other;
         if !self.global && !is_static && declarator.array_suffixes().next().is_none() {
-            // Stored as the function runs, of the local's own type when no cast converted it.
-            if value.ty == ty {
-                init_kind = tree::Init::Stored;
-            }
+            // Stored as the function runs, converted to the local's type.
+            init_kind = tree::Init::Stored;
             if value.returned {
                 self.live_return = None;
             }
@@ -2518,7 +2512,7 @@ enum Compounded {
 
 /// Which of FTEQCC's functions stores a constant 0, each from zeroes of its own choosing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Zeroes {
+pub enum Zeroes {
     /// `QCC_StoreToSRef`'s `default:` and `QCC_PR_StatementFlags`: the zero vector for
     /// `OP_STORE_V` and the 64-bit zero for `OP_STORE_I64`, whose words an emulated one's two
     /// `OP_STORE_FLD` read.
@@ -2531,7 +2525,8 @@ enum Zeroes {
 impl Zeroes {
     /// The zero a store of `op` reads, its word `word` for an emulated pair's `OP_STORE_FLD`;
     /// `None` for a store of one word, which reads [`Zeroes::integer`] or the constant itself.
-    fn source(self, op: Op, word: u32) -> Option<ir::Name> {
+    #[must_use]
+    pub fn source(self, op: Op, word: u32) -> Option<ir::Name> {
         let zero = |kind| {
             ir::Name::Immediate(ir::Immediate {
                 kind,
@@ -2551,7 +2546,8 @@ impl Zeroes {
     }
 
     /// The integer 0, `QCC_MakeIntConst(0)`, a word's zero.
-    const fn integer() -> ir::Name {
+    #[must_use]
+    pub const fn integer() -> ir::Name {
         ir::Name::Immediate(ir::Immediate {
             kind: ir::ImmediateKind::Integer,
             words: [0, 0, 0],

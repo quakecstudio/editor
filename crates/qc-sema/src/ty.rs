@@ -170,7 +170,7 @@ impl Passing {
 
     /// Whether the function's value of it is stored back after a call.
     #[must_use]
-    pub(crate) const fn comes_back(self) -> bool {
+    pub const fn comes_back(self) -> bool {
         matches!(self, Self::InOut | Self::Out)
     }
 }
@@ -309,7 +309,7 @@ impl Type {
 
     /// Whether this is a function type (QC-11.8: a global of function type is a function).
     #[must_use]
-    pub(crate) fn is_function(&self) -> bool {
+    pub fn is_function(&self) -> bool {
         matches!(self, Self::Function(_))
     }
 

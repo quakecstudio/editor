@@ -80,6 +80,9 @@ pub(super) struct ArrayFunction {
     visible: bool,
 }
 
+/// The components of a vector field, each a float field of its own.
+const VECTOR_COMPONENTS: u32 = 3;
+
 impl Compiler<'_> {
     /// The offset of the float immediate `n`.
     fn float_immediate(&mut self, n: u32, span: Span) -> Lowered<u32> {
@@ -100,12 +103,21 @@ impl Compiler<'_> {
     ) -> Lowered<usize> {
         let place = self.program.get_def(self.index, id).at(span)?;
         let def = self.program.def(place).at(span)?;
+        let vector_field = ValueType::Of(Type::Field(Type::Simple(SimpleType::Vector).into()));
+        // FTEF-31.26: a vector field is the array of its three components' fields.
+        let (elem, count) = match def.count {
+            None if def.ty == vector_field => (
+                ValueType::Of(Type::Field(Type::Simple(SimpleType::Float).into())),
+                VECTOR_COMPONENTS,
+            ),
+            count => (def.ty.clone(), count.at(span)?),
+        };
         let array = Array {
             place,
             ofs: def.ofs,
-            elem: def.ty.clone(),
-            count: def.count.at(span)?,
-            words: def.ty.type_words(self.index),
+            words: elem.type_words(self.index),
+            elem,
+            count,
             location: self.index.def(id).at(span)?.location,
         };
         self.array_function(&array, access, span)

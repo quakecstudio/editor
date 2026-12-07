@@ -13,7 +13,6 @@ use qc_preproc::FteFlag;
 use qc_progs::Op;
 use qc_syntax::c_scalar::CScalar;
 
-use crate::VECTOR_WORDS;
 use crate::check::constant::Constant;
 use crate::check::emulate::conversion_opcodes;
 use crate::check::etype::Etype;
@@ -57,10 +56,6 @@ struct Narrow {
     /// `OP_LOADP_I8` and `OP_LOADP_I16`.
     signed: bool,
 }
-
-/// The bits of a 64-bit value, which `QCC_StoreToPointer` tests a struct's words against
-/// (`for (; i+(32*2) <= type->size; i+=32*2)`, FTEF-6.18).
-const INT64_BITS: u32 = 64;
 
 impl Checker<'_> {
     /// `OP_ADD_PF`, `OP_ADD_FP`, `OP_ADD_PI`, `OP_ADD_IP`, `OP_ADD_PU`, `OP_ADD_UP`, `OP_SUB_PF`,
@@ -475,69 +470,13 @@ impl Checker<'_> {
         Ok(self.name_of(&moved))
     }
 
-    /// FTEF-6.50: the stores of `words` words through a pointer on a target whose stores take
-    /// no offset, each the word it starts at and its opcode: `OP_STOREP_V` for each three
-    /// (`for (i = 0; i+2 < type->size; i+=3)`, whether the target has it or not),
-    /// `OP_STOREP_I64` for each two when the target has it, then `OP_STOREP_F` for each word
-    /// left.
-    pub(super) fn moved_store_steps(&self, words: u32, span: Span) -> Vec<(u32, Op)> {
-        let pairs = self.env.target_at(span.start).valid(Op::StorepI64);
-        let mut steps = Vec::new();
-        let mut at: u32 = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let (op, size) =
-                if left >= VECTOR_WORDS && steps.iter().all(|&(_, op)| op == Op::StorepV) {
-                    (Op::StorepV, VECTOR_WORDS)
-                } else if left >= 2 && pairs && steps.iter().all(|&(_, op)| op != Op::StorepF) {
-                    (Op::StorepI64, 2)
-                } else {
-                    (Op::StorepF, 1)
-                };
-            steps.push((at, op));
-            at = at.saturating_add(size);
-        }
-        steps
-    }
-
-    /// FTEF-6.18: the stores of `words` words through a pointer on a target whose stores take
-    /// an offset, each the word it starts at and its opcode: `OP_STOREP_V` for each three when
-    /// the target has it, `OP_STOREP_I64` by FTEQCC's test of bits against words (`for (;
-    /// i+(32*2) <= type->size; i+=32*2)`, so only a struct of 64 words or more), then
-    /// `OP_STOREP_I`, or else `OP_STOREP_F`, for each word left.
-    pub(super) fn offset_store_steps(&self, words: u32, span: Span) -> Vec<(u32, Op)> {
-        let target = self.env.target_at(span.start);
-        let single = if target.valid(Op::StorepI) {
-            Op::StorepI
-        } else {
-            Op::StorepF
-        };
-        let mut steps = Vec::new();
-        let mut at: u32 = 0;
-        while at < words {
-            let left = words.saturating_sub(at);
-            let (op, size) = if left >= VECTOR_WORDS && target.valid(Op::StorepV) {
-                (Op::StorepV, VECTOR_WORDS)
-            } else if target.valid(Op::StorepI64)
-                && at.saturating_mul(WORD_ALIGNMENT).saturating_add(INT64_BITS) <= words
-            {
-                (Op::StorepI64, 2)
-            } else {
-                (single, 1)
-            };
-            steps.push((at, op));
-            at = at.saturating_add(size);
-        }
-        steps
-    }
-
     /// FTEF-6.18: `QCC_StoreToPointer`'s `case ev_struct: case ev_union:` and its `default`:
     /// `source`, a `ty`, stored word by word through the pointer `through`, whose value of this
     /// layer is `pointer`, at `index`. Each store is checked and written in turn. FTEF-6.55: a
     /// type not word-aligned first has its index, of its alignment's units, scaled to bytes and
     /// added to the pointer, which is stored through at no index.
     ///
-    /// On a target whose stores take an offset, [`Self::offset_store_steps`], each at its
+    /// On a target whose stores take an offset, [`qc_progs::OpcodeTarget::offset_store_pieces`], each at its
     /// word's index: the word itself with no `index`, else `OP_ADD_I` of `index` and the word,
     /// which the first word folds away; an `OP_ADD_I` the target lacks is emulated for its
     /// diagnostics. A struct that is not whole words is checked as those steps and written,
@@ -545,7 +484,7 @@ impl Checker<'_> {
     /// other bits left are the fatal error "Underwrote".
     ///
     /// FTEF-6.50: on a target whose stores take none, the index is added to the pointer by
-    /// `OP_ADD_PIW` first, then each of [`Self::moved_store_steps`] is stored through the
+    /// `OP_ADD_PIW` first, then each of [`qc_progs::OpcodeTarget::moved_store_pieces`] is stored through the
     /// pointer moved to its word, a struct that is not whole words too (FTEF-6.55); an
     /// `OP_ADD_PIW` the target lacks is emulated for its diagnostics, and the body not
     /// followed.
@@ -633,7 +572,7 @@ impl Checker<'_> {
             };
             let pieces = followed.zip(from).zip(narrow);
             // Only the whole words are words: a vector's three never run into the bits left.
-            for (offset, op) in self.offset_store_steps(full, span) {
+            for (offset, op) in self.env.target_at(span.start).offset_store_pieces(full) {
                 if let Some(((pointer, from), _)) = pieces {
                     let place = match at {
                         None => Some(immediate(offset)),
@@ -691,7 +630,7 @@ impl Checker<'_> {
                     .map(ir::Name::Made),
                 _ => None,
             };
-            for (offset, op) in self.moved_store_steps(words, span) {
+            for (offset, op) in self.env.target_at(span.start).moved_store_pieces(words) {
                 if let (Some(base), Some(from)) = (base, from) {
                     let moved = if offset == 0 {
                         Some(base)

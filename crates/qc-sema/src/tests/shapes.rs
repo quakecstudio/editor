@@ -73,6 +73,23 @@ fn member_arrays_and_nested_structs_are_recorded() {
     assert_eq!(inner.members[0].elements, Some(2));
 }
 
+// spec FTEF-6.13: the struct a typedef stands for, which a value of it is typed as, has the
+// typedef's layout, and a member's pointer target and field struct are laid out as a
+// definition's are
+#[test]
+fn a_typedefs_struct_and_a_members_targets_are_recorded() {
+    let i = index(
+        "typedef struct { int id; float cost; } nb_t;\ntypedef struct { float x; vector y; } fs_t;\n\
+         typedef struct { vector o; nb_t *list; .fs_t f; } node_t;\nnode_t ns[2];\n",
+    );
+    let node = i.struct_shape(&named("node_t")).unwrap();
+    let anonymous = i.alias(&named("node_t")).unwrap();
+    assert_ne!(anonymous, &named("node_t"));
+    assert_eq!(i.struct_shape(anonymous), Some(node));
+    assert_eq!(i.struct_shape(&named("nb_t")).unwrap().words, 2);
+    assert_eq!(i.struct_shape(&named("fs_t")).unwrap().words, 4);
+}
+
 // spec FTEF-8.6: a named enum's type stands for its base type; FTEF-7.2: a typedef's for its
 // type; a struct's name stands for nothing else
 #[test]
@@ -150,4 +167,46 @@ fn a_folded_builtin_call_initialises_a_global() {
     assert_eq!(value("r"), 1.0);
     assert_eq!(value("s"), 16.0);
     assert_eq!(value("n"), -1.0);
+}
+
+// spec FTEF-6.53: a struct of 8- and 16-bit members records its bits and its alignment; one of
+// whole words a word's alignment
+// spec FTEF-6.54: a member that is such a struct and starts a word is reached at its word, kept
+// apart from the members copied as words
+#[test]
+fn a_narrow_structs_bits_alignment_and_place_are_recorded() {
+    let i = index(
+        "typedef struct { __int8 a; __int8 b; } s_t;\n\
+         typedef struct { float x; s_t m; s_t n; } o_t;\ns_t g;\no_t o;\n",
+    );
+    let s = i.struct_shape(&named("s_t")).unwrap();
+    assert_eq!((s.words, s.bits, s.align), (1, 16, 8));
+    let o = i.struct_shape(&named("o_t")).unwrap();
+    assert_eq!(o.align, 32);
+    assert_eq!(o.members.len(), 1);
+    // `n` starts at the second byte of `m`'s word, so only `m` is placed at a word.
+    assert_eq!(o.packed.len(), 1);
+    assert_eq!((o.packed[0].name.as_str(), o.packed[0].word), ("m", 1));
+    assert_eq!(o.member("m").map(|m| m.word), Some(1));
+    assert_eq!(o.member("x").map(|m| m.word), Some(0));
+    assert!(o.member("n").is_none());
+}
+
+// spec FTEF-6.38: an anonymous struct's or union's members are reached as the struct's own, at
+// their words from its start, nested ones too
+#[test]
+fn an_anonymous_members_members_are_reached() {
+    let i = index(
+        "struct S { float k; struct { float a; float b[3]; }; \
+         union { float c; struct { float x; float y; }; }; };\nS s;\n",
+    );
+    let s = i.struct_shape(&named("S")).unwrap();
+    let word = |name: &str| s.member(name).map(|m| (m.word, m.elements));
+    assert_eq!(word("k"), Some((0, None)));
+    assert_eq!(word("a"), Some((1, None)));
+    assert_eq!(word("b"), Some((2, Some(3))));
+    assert_eq!(word("c"), Some((5, None)));
+    assert_eq!(word("x"), Some((5, None)));
+    assert_eq!(word("y"), Some((6, None)));
+    assert!(s.members.iter().all(|m| m.name != "a"));
 }

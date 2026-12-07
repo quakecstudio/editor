@@ -22,7 +22,7 @@ use super::arrays::Access;
 use super::{At, Compiler, Lowered, Written};
 use crate::Internal;
 use crate::back_end::Allocation;
-use crate::lower::{Body, Lowering};
+use crate::lower::Body;
 use crate::program::{Literal, OFS_RETURN, Reloc, ValueType, operand};
 
 impl Compiler<'_> {
@@ -39,18 +39,14 @@ impl Compiler<'_> {
         syntax: Option<&ast::FunctionBody>,
         named: Span,
     ) -> Lowered<()> {
-        // The statements are lowered from the typed tree, held to the checker's (ADR-0032); a
-        // body the model wrote itself has no tree, and is copied.
-        let lowering = match syntax {
+        // The statements are lowered from the typed tree (ADR-0032); a body the model wrote
+        // itself has no tree, and is copied.
+        let body = match syntax {
             Some(_) => {
                 let function = self.lowered_function().at(named)?;
-                Lowering::of(typed, self.dialect, &function).at(named)?
+                Body::lowered(typed, self.dialect, &function).at(named)?
             }
-            None => Lowering::Copied(Body::checked(typed).at(named)?, None),
-        };
-        let body = match lowering {
-            Lowering::Lowered(body) | Lowering::Copied(body, _) => body,
-            Lowering::Diverged(..) => return Err(Internal::Diverged).at(named),
+            None => Body::checked(typed).at(named)?,
         };
         let body = &body;
         // A bare `return` names the `ret*` local under FTEQCC (FTE-18.10); id's `qcc` writes

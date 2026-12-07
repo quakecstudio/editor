@@ -179,14 +179,14 @@ fn print_lowering(dir: &Path, module: &Module, autoproto: bool) -> Result<bool, 
         report.unfollowed,
         report.diverged.len()
     );
-    let mut gaps: Vec<_> = report
-        .gaps
-        .iter()
-        .map(|(gap, functions)| (gap, functions.len()))
-        .collect();
-    gaps.sort_by_key(|gap| std::cmp::Reverse(gap.1));
-    for (gap, count) in gaps {
-        println!("gap   {count:6} {gap:?}");
+    let mut gaps: Vec<_> = report.gaps.iter().collect();
+    gaps.sort_by_key(|gap| std::cmp::Reverse(gap.1.len()));
+    for (gap, functions) in gaps {
+        println!(
+            "gap   {:6} {gap:?}: {}",
+            functions.len(),
+            functions.join(", ")
+        );
     }
     for (function, divergence) in &report.diverged {
         println!("FAIL  lowered {function}: {divergence:?}");

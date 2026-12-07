@@ -260,6 +260,13 @@ impl Resolver<'_> {
         }
         let named: Vec<Type> = self.index.defs.iter().map(|d| d.ty.clone()).collect();
         let mut written = named.clone();
+        // FTEF-10.7: an accessor member's type, the type its setter stores and its index's,
+        // which a compiler makes a value of to call its functions.
+        written.extend(self.accessors.values().flat_map(|facts| {
+            [facts.ty.clone(), facts.set_ty.clone()]
+                .into_iter()
+                .chain(facts.indexer.clone())
+        }));
         // The scalars an immediate a statement names may be of, whatever the program defines.
         written.extend(
             [
@@ -281,12 +288,24 @@ impl Resolver<'_> {
             let Some(shape) = self.struct_shape(&ty, MAX_CLASS_DEPTH) else {
                 continue;
             };
-            // A member's typedef is read through as a definition's is (FTEF-6.33).
+            // A member's typedef is read through as a definition's is (FTEF-6.33), and its
+            // pointer's target and field's struct are laid out as a definition's are.
             for member in &shape.members {
                 self.record_alias(&member.ty);
+                if let Type::Pointer(target) | Type::Field(target) = &member.ty {
+                    pending.push(target.as_ref().clone());
+                }
             }
             pending.extend(shape.members.iter().map(|m| m.ty.clone()));
             written.extend(shape.members.iter().map(|m| m.ty.clone()));
+            // A value is typed by the struct a typedef stands for, which has its layout.
+            self.record_alias(&ty);
+            if let Some(alias) = self.index.aliases.get(&ty).cloned() {
+                self.index
+                    .structs
+                    .entry(alias)
+                    .or_insert_with(|| shape.clone());
+            }
             self.index.structs.insert(ty, shape);
         }
         // FTEF-19.81: each C scalar a definition, a field, a pointer's target, a function's
@@ -450,12 +469,12 @@ impl Resolver<'_> {
             .struct_defs
             .get(&self.type_key(self.struct_type_name(name)?))?;
         let layout = self.layout(&resolved)?;
-        let mut members = match &def.parent {
+        let (mut members, mut packed, mut reached) = match &def.parent {
             Some(parent) => {
-                self.struct_shape(&Type::Named(parent.as_str().into()), depth)?
-                    .members
+                let parent = self.struct_shape(&Type::Named(parent.as_str().into()), depth)?;
+                (parent.members, parent.packed, parent.reached)
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new(), Vec::new()),
         };
         let (_, own) = self.struct_placement(&resolved, depth)?;
         for (member, position) in def.members.iter().zip(own) {
@@ -467,19 +486,45 @@ impl Resolver<'_> {
             let Some(position) = position else {
                 continue;
             };
-            if position & WORD_MASK != 0 || self.layout(&member.ty)?.bits != 0 {
+            if position & WORD_MASK != 0 {
                 continue;
             }
-            members.push(MemberShape {
+            let word = position >> WORD_SHIFT;
+            // FTEF-6.38: an anonymous member's members are reached as the struct's own.
+            if member.name.is_empty()
+                && member.array.is_empty()
+                && let Some(inner) = self.struct_shape(&member.ty, depth)
+            {
+                let at = |inner: MemberShape| MemberShape {
+                    word: inner.word.saturating_add(word),
+                    ..inner
+                };
+                reached.extend(
+                    inner
+                        .members
+                        .into_iter()
+                        .chain(inner.packed)
+                        .chain(inner.reached)
+                        .map(at),
+                );
+            }
+            let shape = MemberShape {
                 name: member.name.clone(),
                 ty: member.ty.clone(),
-                word: position >> WORD_SHIFT,
+                word,
                 elements: if member.array.is_empty() {
                     None
                 } else {
                     Some(member.elements()?)
                 },
-            });
+            };
+            // FTEF-6.54: a struct of 8- and 16-bit integers is reached at its word, a narrow
+            // integer by its bits.
+            if self.layout(&member.ty)?.bits == 0 {
+                members.push(shape);
+            } else if self.struct_shape(&member.ty, depth).is_some() {
+                packed.push(shape);
+            }
         }
         // FTEF-24.7: a union with a tag is made `ev_struct`, so only one with none is a union.
         let kind = match (def.origin, def.union && def.name.is_empty()) {
@@ -490,8 +535,11 @@ impl Resolver<'_> {
         Some(StructShape {
             words: layout.words,
             bits: layout.bits,
+            align: layout.align,
             kind,
             members,
+            packed,
+            reached,
         })
     }
 }

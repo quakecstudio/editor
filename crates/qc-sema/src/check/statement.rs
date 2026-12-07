@@ -660,40 +660,10 @@ impl Checker<'_> {
         })
     }
 
-    /// Records on the statement at `span` the jump [`Checker::branch`] chose for `jump`, when it
-    /// reads `read`, the condition, whose statements end at `tested_at`, with no statement after
-    /// them but a call's value copied out of the return global (FTE-18.13); or, for an
-    /// `IFNOT`, the operand of the condition's own `NOT`, which it dropped (FTEF-34.16); or the
-    /// `NOT` of the condition the test made and kept, `if !(c)`'s of a float or a string or a
-    /// vector's under `ifvector` (FTEF-30.21).
-    fn record_jump(
-        &mut self,
-        span: Span,
-        jump: Jump,
-        (read, tested_at): (Option<ir::Name>, usize),
-    ) {
-        let copy = u32::try_from(tested_at).ok().map(ir::Name::Made);
-        let copied = self.generated.len().checked_sub(1) == Some(tested_at)
-            && self.generated.last().is_some_and(|last| {
-                matches!(last.op, Op::StoreF | Op::StoreV)
-                    && last.a == Some(ir::Name::Return)
-                    && last.b == copy
-            })
-            && self.branch_condition == copy;
-        let plain = (self.generated.len() == tested_at && self.branch_condition == read) || copied;
-        let dropped = jump == Jump::IfNot && self.generated.len().checked_add(1) == Some(tested_at);
-        // The condition's own `NOT`, `if !(c)`'s of a float or a string or `ifvector`'s of a
-        // vector, kept before the jump.
-        let not = self.generated.len().checked_sub(1) == Some(tested_at)
-            && self.generated.last().is_some_and(|last| {
-                matches!(last.op, Op::NotF | Op::NotS | Op::NotV)
-                    && last.a == read
-                    && last.c == copy
-            })
-            && self.branch_condition == copy;
-        if let Some(op) = self.branch_op
-            && (plain || dropped || not)
-        {
+    /// Records on the statement at `span` the jump [`Checker::branch`] chose, the float's or
+    /// string's one a target without it compares instead (FTEF-30.19), for the lowering.
+    fn record_jump(&mut self, span: Span) {
+        if let Some(op) = self.branch_compared.take().or(self.branch_op) {
             self.opcodes.insert((span.start, span.end), op);
         }
     }
@@ -722,7 +692,6 @@ impl Checker<'_> {
         let condition_span = s.condition().map_or(span, |c| c.syntax().span());
         let mut value = self.condition(s.condition().as_ref())?;
         // What the condition is read as, and where its statements end.
-        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         if negation == Some(Negation::Bang)
             && matches!(self.etype_of(&value.ty), Some(Etype::String | Etype::Float))
         {
@@ -739,7 +708,7 @@ impl Checker<'_> {
             None => {
                 let jump = if negate { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
-                self.record_jump(span, jump, (read, tested_at));
+                self.record_jump(span);
                 (Some(self.branch_jump(None, line)), false, false)
             }
         };
@@ -792,7 +761,6 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
-        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         let constant = match self.etype_of(&value.ty) {
             Some(Etype::Float) => self.constant_zero(&value),
             _ => None,
@@ -802,7 +770,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::If } else { Jump::IfNot };
                 self.branch(&value, jump, condition_span)?;
-                self.record_jump(s.syntax().span(), jump, (read, tested_at));
+                self.record_jump(s.syntax().span());
                 Some(self.branch_jump(None, line))
             }
         };
@@ -829,7 +797,6 @@ impl Checker<'_> {
             .condition()
             .map_or_else(|| s.syntax().span(), |c| c.syntax().span());
         let value = self.condition(s.condition().as_ref())?;
-        let (read, tested_at) = (self.name_of(&value), self.generated.len());
         match value.known() {
             Some(constant) => {
                 if (constant.i() == 0) == until {
@@ -839,7 +806,7 @@ impl Checker<'_> {
             None => {
                 let jump = if until { Jump::IfNot } else { Jump::If };
                 self.branch(&value, jump, condition_span)?;
-                self.record_jump(s.syntax().span(), jump, (read, tested_at));
+                self.record_jump(s.syntax().span());
                 self.branch_jump(Some(top), line);
             }
         }
@@ -1164,9 +1131,8 @@ impl Checker<'_> {
     ) -> Result<(), Fatal> {
         let line = self.env.line(span);
         if case.known().is_some_and(|c| c.i() == 0) {
-            let before = self.generated.len();
             self.branch(value, Jump::IfNot, span)?;
-            self.record_case_jump(before, span);
+            self.record_case_jump(span);
             self.branch_jump(Some(at), line);
             return Ok(());
         }
@@ -1223,23 +1189,16 @@ impl Checker<'_> {
         let above = self.emit(ge, value, min, span)?;
         let below = self.emit(le, value, max, span)?;
         let within = self.emit(and, &above, &below, span)?;
-        let before = self.generated.len();
         self.branch(&within, Jump::If, span)?;
-        self.record_case_jump(before, span);
+        self.record_case_jump(span);
         self.branch_jump(Some(at), line);
         Ok(())
     }
 
-    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it, when the
-    /// branch made no statement from `before` on but a vector's `NOT_V` under `ifvector`.
-    fn record_case_jump(&mut self, before: usize, span: Span) {
-        let plain = self.generated.len() == before
-            || (self.generated.len().checked_sub(1) == Some(before)
-                && self
-                    .generated
-                    .last()
-                    .is_some_and(|last| last.op == Op::NotV));
-        if plain && let Some(op) = self.branch_op {
+    /// Records on the `case` at `span` the jump [`Checker::branch`] chose for it, the float's or
+    /// string's one a target without it compares instead (FTEF-30.19), for the lowering.
+    fn record_case_jump(&mut self, span: Span) {
+        if let Some(op) = self.branch_compared.take().or(self.branch_op) {
             self.tree.set_case_opcode(span, op);
         }
     }

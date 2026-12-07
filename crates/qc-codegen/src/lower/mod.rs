@@ -179,6 +179,24 @@ impl Body {
         (self.origins != checked.origins).then_some(Divergence::Origins)
     }
 
+    /// The statements of `typed`, of `function`, in `dialect`, lowered from its tree;
+    /// [`Internal::Uncovered`] for a body with a construct the lowering does not cover yet.
+    pub(crate) fn lowered(
+        typed: &TypedBody,
+        dialect: Dialect,
+        function: &Function<'_>,
+    ) -> Result<Self, Internal> {
+        match dialect {
+            Dialect::Vanilla => vanilla(typed.tree()),
+            Dialect::Fteqcc | Dialect::Gmqcc => {
+                if !typed.followed() {
+                    return Err(Internal::Unfollowed);
+                }
+                function.fteqcc(typed.tree())?.map_err(Internal::Uncovered)
+            }
+        }
+    }
+
     /// Its statements, in order.
     pub(crate) fn statements(&self) -> &[BodyStatement] {
         &self.statements

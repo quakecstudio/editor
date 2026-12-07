@@ -10,7 +10,7 @@
 //! knows nothing else of resolution.
 
 mod accessor;
-mod assign;
+pub(crate) mod assign;
 pub(crate) use assign::joined_string;
 pub(crate) mod call;
 mod compare;
@@ -753,18 +753,54 @@ pub(crate) enum MemberStart {
 
 /// A bitfield a value is (`ev_bitfld`, FTEF-6.15): its width and whether its base is signed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Bitfield {
+pub struct Bitfield {
     /// The width in bits.
-    pub(crate) bits: u32,
+    pub bits: u32,
     /// The bit it starts at within its word, `bitofs`.
-    pub(crate) offset: u32,
+    pub offset: u32,
     /// The word it is in, from the struct's start.
-    pub(crate) word: u32,
+    pub word: u32,
     /// The byte of its word it starts at, which its address points to (`bitofs / 8`): a
     /// narrow integer member is read and stored at bit `offset`, 0, but addressed there.
-    pub(crate) byte: u32,
+    pub byte: u32,
     /// Whether its base is `int`, read by `OP_BITEXTEND_I`; `uint` is `OP_BITEXTEND_U`.
-    pub(crate) signed: bool,
+    pub signed: bool,
+}
+
+impl Bitfield {
+    /// Its bits at bit 0, `(1u<<bits)-1u` (`QCC_PR_Statement_BitCopy`, FTEF-6.15).
+    #[must_use]
+    pub fn width_mask(self) -> u32 {
+        1_u32
+            .checked_shl(self.bits)
+            .map_or(u32::MAX, |bit| bit.wrapping_sub(1))
+    }
+
+    /// The bits of its word it is not, `~(((1u<<bits)-1u)<<bitofs)`, which a store keeps.
+    #[must_use]
+    pub fn kept_mask(self) -> u32 {
+        !self.width_mask().checked_shl(self.offset).unwrap_or(0)
+    }
+
+    /// The operand `OP_BITEXTEND_*` reads it by, `QCC_MakeUIntConst((bitofs<<8)|bits)`.
+    #[must_use]
+    pub fn extend_operand(self) -> u32 {
+        // The offset is the operand's second byte, the width its first.
+        const OFFSET_SHIFT: u32 = 8;
+        self.offset
+            .checked_shl(OFFSET_SHIFT)
+            .map_or(self.bits, |high| high | self.bits)
+    }
+
+    /// `OP_BITEXTEND_I` of a signed base, `OP_BITEXTEND_U` of an unsigned one.
+    #[must_use]
+    pub const fn extend_op(self) -> qc_progs::Op {
+        if self.signed {
+            qc_progs::Op::BitextendI
+        } else {
+            qc_progs::Op::BitextendU
+        }
+    }
 }
 
 /// What a value refers to, as FTEQCC's references are of kinds (`QCC_ref_t::type`). The kinds

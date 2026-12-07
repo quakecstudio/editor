@@ -188,6 +188,7 @@ impl<'t> Vanilla<'t> {
             }
             Stmt::Empty => {}
             Stmt::Case
+            | Stmt::ReturnSet
             | Stmt::Loop
             | Stmt::For
             | Stmt::Switch
@@ -226,7 +227,15 @@ impl<'t> Vanilla<'t> {
                     .effects
                     .push((at, Effect::Constant(Name::Def(def, 0))));
             }
-            (Init::Value | Init::Stored | Init::Body | Init::StaticBody | Init::Other, _) => {
+            (
+                Init::Value
+                | Init::Stored
+                | Init::Body
+                | Init::StaticBody
+                | Init::Copied
+                | Init::Other,
+                _,
+            ) => {
                 return Err(Internal::Unfollowed);
             }
         }
@@ -261,7 +270,10 @@ impl<'t> Vanilla<'t> {
             | Expr::Autocvar
             | Expr::Spawn
             | Expr::Index
-            | Expr::Empty => Err(Internal::Unfollowed),
+            | Expr::Empty
+            | Expr::Braces
+            | Expr::Designated
+            | Expr::Prior => Err(Internal::Unfollowed),
         }
     }
 

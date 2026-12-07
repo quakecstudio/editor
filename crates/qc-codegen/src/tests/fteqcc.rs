@@ -6,8 +6,8 @@
 
 use qc_diag::Code;
 use qc_progs::opcode::Opcode::{
-    self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadV,
-    Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
+    self, AddF, And, BitAnd, BitOr, Call1, Call2, Call3, DivF, Done, EqF, Goto, If, IfNot, LoadF,
+    LoadV, Lt, MulF, MulV, MulVf, NotF, NotS, NotV, Return, StoreF, StoreS, StoreV, SubF, SubV,
 };
 use qc_progs::{PROGS_DEF_SAVEGLOBAL, ProgsFile, Statement};
 
@@ -10529,6 +10529,29 @@ fn a_struct_read_by_one_statement_is_stored_by_it() {
     );
 }
 
+// spec FTEF-6.18, FTE-18.13: `*pf() = gf()` copies the pointer out of `RETURN` before `gf` is
+// called, and stores through the copy, as the pinned FTEQCC writes it
+#[test]
+fn a_pointer_a_call_made_is_stored_through_its_copy() {
+    let p = fte_progs(
+        "#pragma target fte\nfloat*() pf = #1; float() gf = #2;\nvoid() t = { *pf() = gf(); };\n",
+    );
+    let t = body(&p, "t");
+    assert_eq!(
+        opcodes(&t),
+        ops(&[
+            Opcode::Call0,
+            Opcode::StoreF,
+            Opcode::Call0,
+            Opcode::StorepF,
+            Done
+        ])
+    );
+    // The return value, `OFS_RETURN`.
+    assert_eq!(t[1], st(Opcode::StoreF, 1, t[1].b, 0));
+    assert_eq!(t[3], st(Opcode::StorepF, 1, t[1].b, 0));
+}
+
 // spec FTEF-18.31: `until (e) s` repeats `s` while `e` is false, and `do s until (e);` loops
 // back while `e` is false; a constant test is no test (FTEF-34.3). FTEQCC's output for this
 // body under `#pragma target fte`.
@@ -10686,5 +10709,25 @@ fn only_a_load_is_held_back_past_the_next_argument() {
             qc_progs::Op::Done,
         ]
         .map(number)
+    );
+}
+
+// spec FTEF-31.26: an entity's `.vector` field at an index that is no constant, on a target
+// with no `LOADA_FLD`, is the float field the field's getter reads at the index, loaded from the
+// entity: FTEQCC's `STORE_F i, parm0`, `CALL1 ArrayGet*absmin` and `LOAD_F goal, return, x`.
+#[test]
+fn vector_fields_at_a_variable_index_lower() {
+    let p = fte_progs(
+        "entity goal; .vector absmin; float x; float i;\nvoid() t = { x = goal.absmin[i]; };\n",
+    );
+    let (goal, x, i) = (global(&p, "goal"), global(&p, "x"), global(&p, "i"));
+    assert_eq!(
+        body(&p, "t"),
+        [
+            st(StoreF, i, 4, 0),
+            st(Call1, global(&p, "ArrayGet*absmin"), 0, 0),
+            st(LoadF, goal, 1, x),
+            st(Done, 0, 0, 0),
+        ]
     );
 }

@@ -328,11 +328,7 @@ impl Checker<'_> {
         if !row.makes_value() {
             return result;
         }
-        let words = match row.result_etype() {
-            Etype::Vector => 3,
-            Etype::Int64 | Etype::Uint64 | Etype::Double => 2,
-            _ => 1,
-        };
+        let words = row.result_etype().words();
         let temp = Some(self.env.temps().take(words));
         self.last_temp = temp;
         Value {
@@ -399,7 +395,7 @@ impl Checker<'_> {
     /// opcode FTEQCC replaces `op` by (FTEF-27.9): `OP_STORE_I` is written as `OP_STORE_F`.
     pub(super) fn name_last(&mut self, op: Op, a: Option<ir::Name>, b: Option<ir::Name>) {
         if let Some(statement) = self.generated.last_mut()
-            && statement.op == written_as(op)
+            && (statement.op == op || statement.op == written_as(op))
         {
             statement.a = a.or(statement.a);
             statement.b = b.or(statement.b);

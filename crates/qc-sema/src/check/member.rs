@@ -978,6 +978,9 @@ impl Checker<'_> {
                 // A definition's array counts its elements in words (FTEF-6.54).
                 let index =
                     self.member_index(Some(&element.index), offset, WORD_ALIGNMENT, span)?;
+                if let Some(bitfield) = member.bitfield {
+                    self.bitfields.insert((span.start, span.end), bitfield);
+                }
                 Value {
                     sym: base.sym,
                     name: base.name.clone(),

@@ -225,10 +225,19 @@ pub struct StructShape {
     /// Its bits, `type->bits`, when it is narrower than its words or not word-aligned, as a
     /// struct of 8- and 16-bit integers is (FTEF-6.53); 0 for one of whole words.
     pub bits: u32,
+    /// Its alignment in bits, `type->align`: 8 or 16 for a struct of 8- and 16-bit integers,
+    /// which counts an index through a pointer in its units (FTEF-6.53), else a word's 32.
+    pub align: u32,
     /// What it is.
     pub kind: ShapeKind,
     /// The members that start at a word, in order; a bitfield or a narrow integer is left out.
     pub members: Vec<MemberShape>,
+    /// The members of a struct with bits of its own, of 8- and 16-bit integers, that start at a
+    /// word, in order: reached as a member is, but not copied as words are (FTEF-6.54).
+    pub packed: Vec<MemberShape>,
+    /// The members of its anonymous struct and union members, at their words from its start:
+    /// reached as its own are (FTEF-6.38), copied as the anonymous member's words.
+    pub reached: Vec<MemberShape>,
 }
 
 /// What a [`StructShape`] lays out.
@@ -244,6 +253,17 @@ pub enum ShapeKind {
 }
 
 impl StructShape {
+    /// The member named `name` that starts at a word, of whole words, [`Self::packed`] or
+    /// [`Self::reached`].
+    #[must_use]
+    pub fn member(&self, name: &str) -> Option<&MemberShape> {
+        self.members
+            .iter()
+            .chain(&self.packed)
+            .chain(&self.reached)
+            .find(|member| member.name == name)
+    }
+
     /// The one member of an array type `QCC_GenArrayType` made, which has no name (FTEF-5.2);
     /// `None` for any other struct or union.
     #[must_use]
@@ -546,6 +566,23 @@ impl ModuleIndex {
                     && other.member_of == vector.member_of
                     && matches!(
                         other.kind,
+                        DefKind::Global | DefKind::Field | DefKind::Function
+                    )
+            })
+            .map(|(id, _)| id)
+    }
+
+    /// The global, field or function named `name` at file level, the first so defined: a
+    /// helper the program defines for an emulation (`QCC_PR_EmulationFunc`, FTEF-27.27), or a
+    /// definition a written-out state names (`QCC_PR_GetSRef`, FTEF-14.88).
+    #[must_use]
+    pub fn global_named(&self, name: &str) -> Option<DefId> {
+        self.definitions()
+            .find(|(_, def)| {
+                def.name == name
+                    && def.member_of.is_none()
+                    && matches!(
+                        def.kind,
                         DefKind::Global | DefKind::Field | DefKind::Function
                     )
             })

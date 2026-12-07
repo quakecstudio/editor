@@ -537,7 +537,6 @@ magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:200
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:201
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:3
 magic-number	crates/qc-sema/src/check/convert.rs	Operand::cost_to:9
-magic-number	crates/qc-sema/src/check/emulate.rs	Checker::statement_temps:3
 magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:2147483648
 magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:255
 magic-number	crates/qc-sema/src/check/emulate.rs	Checker::unsigned:32

@@ -44,6 +44,10 @@ pub(super) struct Checker<'e> {
     pub(super) not_of_return: Option<(u32, Option<u32>)>,
     /// The opcode of the jump the last [`Checker::branch`] tested for, `IF` or `IFNOT`.
     pub(super) branch_op: Option<Op>,
+    /// The float's or string's jump the last [`Checker::branch`] chose for a target that lacks
+    /// it, which it tested by a comparison with 0 instead (FTEF-30.19): the jump the
+    /// statement's node records for the lowering.
+    pub(super) branch_compared: Option<Op>,
     /// What the conditional jump the last [`Checker::branch`] chose tests.
     pub(super) branch_condition: Option<ir::Name>,
     /// The bytes of each string literal the generated body names, by [`ir::Name::String`].
@@ -123,6 +127,10 @@ pub(super) struct Checker<'e> {
     /// The helper function called, by the span of the operator or the conversion the target
     /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
     pub(super) helpers: HashMap<(usize, usize), DefId>,
+    /// The bitfield an 8- or 16-bit member is whose reference keeps none, by its span: one of
+    /// an element at an index that is no constant (FTEF-6.46), which the tree records on that
+    /// span's node.
+    pub(super) bitfields: HashMap<(usize, usize), crate::Bitfield>,
     /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
     /// (FTEF-9.23), which the tree records as the call's definition.
     pub(super) spawns: HashMap<(usize, usize), DefId>,
@@ -146,6 +154,7 @@ impl<'e> Checker<'e> {
             live_return: None,
             not_of_return: None,
             branch_op: None,
+            branch_compared: None,
             branch_condition: None,
             strings: Vec::new(),
             translated_at: Vec::new(),
@@ -175,6 +184,7 @@ impl<'e> Checker<'e> {
             logic_jump: None,
             tree: tree::Builder::default(),
             helpers: HashMap::new(),
+            bitfields: HashMap::new(),
             spawns: HashMap::new(),
         }
     }
@@ -253,7 +263,12 @@ impl<'e> Checker<'e> {
             _ => tree::Intrinsic::Not,
         };
         let def = match expr {
-            ast::Expr::Name(name) => self.named_def(name),
+            // FTEF-17.14: the keyword `this` names `self`.
+            ast::Expr::Name(name) => self.named_def(name).or_else(|| {
+                value
+                    .filter(|value| value.name.as_deref() == Some("this"))
+                    .and_then(|value| value.sym.def())
+            }),
             // A member named by a name: the definition the name resolves to, a field of an
             // entity's.
             ast::Expr::Field(field) => match field.field() {
@@ -284,6 +299,24 @@ impl<'e> Checker<'e> {
             .map(|(name, _)| name),
             etype: value.and_then(|value| self.etype_of(&value.ty)),
             helper: tree::recorded_at(expr, &self.helpers),
+            bitfield: value
+                .and_then(|value| value.bitfield)
+                .or_else(|| tree::recorded_at(expr, &self.bitfields)),
+            accessor: match value.map(|value| &value.reference) {
+                Some(Reference::Accessor(accessor)) => {
+                    let facts = &accessor.facts;
+                    let def = |name: &Option<String>| {
+                        name.as_deref().and_then(|name| self.env.helper(name))
+                    };
+                    Some(tree::Accessor {
+                        getter: def(&facts.getter),
+                        setter: def(&facts.setter),
+                        indexer: facts.indexer.clone(),
+                        set_ty: facts.set_ty.clone(),
+                    })
+                }
+                _ => None,
+            },
         };
         self.tree.close(
             open,
@@ -782,11 +815,8 @@ impl<'e> Checker<'e> {
         let mut lhs = folded_lhs.unwrap_or_else(|| converted(lhs, left, a));
         let mut rhs = folded_rhs.unwrap_or_else(|| converted(rhs, right, b));
         let logic = self.logic_jump.take();
-        // The opcode chosen, which the operator's node records, when no `logicops` jump tests
-        // its left operand first.
-        if logic.is_none() {
-            self.opcodes.insert((span.start, span.end), choice.op());
-        }
+        // The opcode chosen, which the operator's node records.
+        self.opcodes.insert((span.start, span.end), choice.op());
         let jump = logic.and_then(|jump| self.short_jump(jump, &mut lhs, &mut rhs));
         // The value is what the opcode, its folding or its emulation gives, of that one's type.
         let before = self.generated.len();

@@ -158,7 +158,7 @@ fn a_construct_qcc_has_no_statements_of_is_unfollowed() {
 // spec FTEF-26.4: an update by a constant that leaves its target unchanged stores it back.
 // spec FTEF-27.9: a bit clear on a target with no store of its own is `a - (a & b)`.
 #[test]
-fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
+fn fteqcc_bodies_lower() {
     let report = fteqcc_report(
         b"float g; entity e; .float fl;\nvoid(float a, vector b) f = #1;\nvoid() empty = {};\n\
           void() rest = { if (g < 2) e.fl = g * 1; else g = e.fl + g; f(g - 1, '0 0 0'); g++; g--; g += 2; e.fl |= g; g &~= 4; e.fl &~= g; };\n\
@@ -185,8 +185,8 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           for (float i = r(1), j = 0; !r(i); i += r(2), j++) { if (i) continue; if (j) break; } \
           for (;;) { if (g) break; } };\n"
     );
-    assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
-    assert_eq!(report.gaps.values().map(Vec::len).sum::<usize>(), 1);
+    assert_eq!((report.lowered, report.unfollowed), (10, 0), "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
     assert!(report.diverged.is_empty());
 }
 
@@ -365,20 +365,14 @@ fn struct_members_and_indexed_elements_lower() {
          #pragma flag enable boundchecks\n\
          #pragma flag enable undefwordsize\n\
          void() vw = { v = marr[g].vec; };\n";
-    // On the standard target an assignment's value read and a member of more words than one
-    // are not covered yet; on FTE's a struct of three words is stored as a vector is. A target
-    // whose stores through a pointer take no offset stores an element by its address alone;
-    // that, a member array read whole and a struct of narrow members are not covered yet.
+    // On the standard target an assignment's value read is not covered yet; on FTE's a struct
+    // of three words is stored as a vector is, and one at an index that is no constant word by
+    // word through the element's address. A target whose stores through a pointer take no
+    // offset stores an element by its address alone, a struct of narrow members too.
     for (pragma, gapped) in [
-        (
-            "#pragma target standard",
-            &["f", "mh", "nw", "u", "vm", "vw", "w", "x", "y"][..],
-        ),
-        ("#pragma target fte", &["f", "mh", "nw", "w", "y"][..]),
-        (
-            "#pragma target fte_5529",
-            &["f", "mh", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
-        ),
+        ("#pragma target standard", &["mh", "nw", "u"][..]),
+        ("#pragma target fte", &[][..]),
+        ("#pragma target fte_5529", &[][..]),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         let mut gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
@@ -815,36 +809,35 @@ fn vector_logic_lowers() {
 }
 
 // spec FTEF-27.22: under `ifstring` a string in `&&` or `||` is first compared with `\"\"`, the
-// left operand's first, and two strings are not lowered yet; without it a string is read as it
-// is.
+// left operand's first, and two strings are `!(!a || !b)` or `!(!a && !b)`; without it a string
+// is read as it is.
 #[test]
 fn string_logic_lowers() {
     let source = "float g, f; string s; vector v;\n\
          void() t1 = { if (s && f) g = 1; }; void() t2 = { if (f || s) g = 1; };\n\
          void() t3 = { if (s || v) g = 1; }; void() t4 = { if (s && s) g = 1; };\n";
     for pragma in ["#pragma target standard", "#pragma target fte"] {
-        for (flag, lowered, gaps) in [("enable", 3, &["t4"][..]), ("disable", 4, &[])] {
+        for flag in ["enable", "disable"] {
             let source = format!("{pragma}\n#pragma flag {flag} ifstring\n{source}");
             let report = fteqcc_report(source.as_bytes());
-            assert_eq!(report.lowered, lowered, "{pragma} {flag}: {report:?}");
-            let found: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
-            assert_eq!(found, gaps, "{pragma} {flag}: {report:?}");
+            assert_eq!(report.lowered, 4, "{pragma} {flag}: {report:?}");
+            assert!(report.gaps.is_empty(), "{pragma} {flag}: {report:?}");
             assert!(report.diverged.is_empty(), "{pragma} {flag}: {report:?}");
         }
     }
 }
 
 // spec FTEF-30.21: `!` of an integer, an unsigned integer or a pointer is `OP_NOT_I` into a
-// temporary, as a value or a condition, on a target that has it; one that emulates it is not
-// lowered yet.
+// temporary, as a value or a condition, on a target that has it.
+// spec FTEF-27.17: a target without it emulates it as `OP_EQ_FNC` of the int 0.
 #[test]
 fn integer_nots_lower() {
     let source = "float g; int i; int *p; unsigned int u;\n\
          void() t1 = { g = !i; }; void() t2 = { if (!i) g = 1; }; void() t3 = { g = !p; };\n\
          void() t4 = { g = !u; };\n";
-    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 0)] {
+    for pragma in ["#pragma target fte", "#pragma target standard"] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
-        assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert_eq!(report.lowered, 4, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
@@ -915,10 +908,9 @@ fn vector_field_components_lower() {
          float mv_y; class C : entity { vector mv; }; C c; void() t5 = { g = c.mv[1]; };\n\
          void() t6 = { self.movedir[1] = 2; };\n";
     let report = fteqcc_report(format!("#pragma target fte\n{source}").as_bytes());
-    assert_eq!(report.lowered, 6, "{report:?}");
-    // A store to a component is through its address, not lowered yet.
-    let gaps: Vec<&str> = report.gaps.values().flatten().map(String::as_str).collect();
-    assert_eq!(gaps, ["t6"], "{report:?}");
+    // FTE-13.18: a store to a bare component is a store to its own field.
+    assert_eq!(report.lowered, 7, "{report:?}");
+    assert!(report.gaps.is_empty(), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
@@ -996,11 +988,13 @@ fn pointer_reads_lower() {
          void() t11 = { f = pfg()[i]; k = pp[i][i]; };\n\
          void() t12 = { k = ps[1][i].b; };\n\
          typedef struct { float arr[2]; float c; } a_t; a_t *pa;\n\
-         void() t13 = { f = *pa.arr; }; void() t14 = { if (pa.arr) f = 1; };\n";
-    // The id target has no `OP_MUL_I` to scale an integer index by. An 8-bit integer, a
-    // pointer read by statements before an index's, and a member array through a pointer are
-    // not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target id", 7)] {
+         void() t13 = { f = *pa.arr; }; void() t14 = { if (pa.arr) f = 1; };\n\
+         typedef struct { float a; string m[4]; } m_t; m_t *pm;\n\
+         void() t15 = { g = pm->m[2]; g = pm[1].m[f]; pm->m[i] = g; g = pm[f].m[2]; \
+         g = pm[i].m[i]; };\n";
+    // The id target has no `OP_MUL_I` to scale an integer index by. A pointer read by
+    // statements before an index's is not covered yet.
+    for (pragma, lowered) in [("#pragma target fte", 14), ("#pragma target id", 9)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
@@ -1144,12 +1138,58 @@ fn read_steps_lower() {
          float(float x) r = #9; string s; string s2;\n\
          void() t1 = { f = g++; f = e.fl++; f = va[1]++; r(g++); f = g++ + g++; f = e.fl--; };\n\
          void() t2 = { s2 = s++; };\n\
-         void() t3 = { k = i--; };\n";
-    // An integer's copy is by `OP_STORE_I` on the fte target, which the check leaves unnamed;
-    // the standard target has no `OP_ADD_I`.
-    for (pragma, lowered) in [("#pragma target fte", 2), ("#pragma target standard", 1)] {
+         void() t3 = { k = i--; };\n\
+         float *p; float *q; void() t4 = { q = p++; p--; };\n";
+    // An integer's copy is by `OP_STORE_I` on the fte target; the standard target has no
+    // `OP_ADD_I`.
+    for (pragma, lowered) in [("#pragma target fte", 4), ("#pragma target standard", 1)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-27.9: an integer's or a pointer's field is loaded for its update by its own load, or
+// on a target without it by `OP_LOAD_F`, into a temporary
+#[test]
+fn field_updates_lower() {
+    let source = "entity self;\n.int n;\n.float *fp;\nvoid end_sys_fields;\nint r;\n\
+         void t(entity e) { r = e.n++; e.n++; e.n += 2; e.fp++; r = e.n; };\n";
+    for pragma in ["fte", "qss"] {
+        let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 1, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-24.18: under `qccx` an entity's `[f]` and `^[f]` are its field at the value `f`,
+// the field read before the entity, read and stored as a field is
+#[test]
+fn qccx_fields_lower() {
+    let source = "#pragma flag enable qccx\nentity e; float f; float o; .entity owner; entity self;\n\
+         vector v; float() fc = { return 1; }; float(float a) h = { return a; };\n\
+         void() t = { f = e[o]; e[o] = 3; v = e^[o]; e^[o] = v; f = self.owner[o + 1]; \
+         v = e^[fc(), h(2)]; e[o] = fc(); };\n";
+    for pragma in ["", "#pragma target fte\n"] {
+        let report = fteqcc_report(format!("{pragma}{source}").as_bytes());
+        assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
+        assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
+    }
+}
+
+// spec FTEF-31.20: an element at an index that is no constant is updated by its load and a
+// store through the array's address; FTEF-31.45: on DarkPlaces' target through its global's
+// number, taken again for the store
+#[test]
+fn element_updates_lower() {
+    let source = "float arr[4]; int iarr[4]; vector varr[3]; float r; float i; int k;\n\
+         float(float x) rf = #9;\n\
+         void() t1 = { arr[i] += r; arr[k] *= 2; iarr[k] += 1; };\n\
+         void() t2 = { r = arr[i]++; r = ++arr[k]; arr[i]--; };\n\
+         void() t3 = { varr[k] += '1 2 3'; arr[k] += rf(r); iarr[k] = k; };\n";
+    for pragma in ["fte_5768", "fte_5529", "fte", "dp"] {
+        let report = fteqcc_report(format!("#pragma target {pragma}\n{source}").as_bytes());
+        assert_eq!(report.lowered, 3, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
     }
 }
@@ -1235,10 +1275,8 @@ fn compound_assignments_lower() {
          float(float x) rf = #10; typedef struct { float a, b; } st; st sa[2]; st s;\n\
          void() t8 = { r(2).fl += rf(1); }; void() t9 = { e.fv[1] += 2; };\n\
          void() t10 = { sa[1].b += 2; s.b += 2; v += '0 0 0'; };\n";
-    // The fte target clears in place by a statement the check does not hold yet; `^=` is
-    // emulated by steps not covered yet; an entity's vector field's component is updated
-    // through its address, not covered yet.
-    for (pragma, lowered) in [("#pragma target fte", 7), ("#pragma target standard", 8)] {
+    // The fte target clears in place by a statement the check does not hold yet.
+    for (pragma, lowered) in [("#pragma target fte", 9), ("#pragma target standard", 10)] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
         assert_eq!(report.lowered, lowered, "{pragma}: {report:?}");
         assert!(report.diverged.is_empty(), "{pragma}: {report:?}");
@@ -1305,6 +1343,20 @@ fn constant_indices_are_evaluated_as_integers() {
     assert!(report.diverged.is_empty(), "{report:?}");
 }
 
+// spec FTEF-6.18: `*p = v` is the pointer, then the value, then the `OP_STOREP_*` of the
+// pointee's basic type through the pointer.
+#[test]
+fn stores_through_a_pointer_lower() {
+    let source = "#pragma target fte\nfloat *p; float g; float*() pf = #1; float() gf = #2;\n\
+         vector *vp; vector v; entity *ep; entity e; int *ip; int k; float **pp;\n\
+         void() t1 = { *p = g; *vp = v; *ep = e; *p = 2; *ip = 2; };\n\
+         void() t2 = { *p = gf(); *pf() = g; *p = k; };\n\
+         void() t3 = { g = (*p = gf()); **pp = 1; *pp = p; };\n";
+    let report = fteqcc_report(source.as_bytes());
+    assert_eq!(report.lowered, 3, "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
 // spec FTEF-18.31: an `until` loop repeats while its test fails, `while` and `do` alike.
 #[test]
 fn until_loops_lower() {
@@ -1330,13 +1382,129 @@ fn state_headers_lower() {
 }
 
 // spec FTEF-27.27: a local's initialiser converted by the program's helper is a call of it,
-// not the arithmetic a target with no helper is given; that call is not lowered yet.
+// not the arithmetic a target with no helper is given.
 #[test]
-fn a_local_converted_by_a_helper_is_not_lowered_as_arithmetic() {
+fn a_local_converted_by_a_helper_is_lowered_as_its_call() {
     let report = fteqcc_report(
         b"#pragma target standard\nint k; float(int i) itof = #1;\n\
           void() t = { local float f = k; };\n",
     );
-    assert_eq!((report.lowered, report.unfollowed), (0, 0), "{report:?}");
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-26.14: a `switch` on a constant compares it with each case by an `EQ_F` that folds,
+// as the check emits it.
+#[test]
+fn switches_on_a_constant_lower() {
+    let report = fteqcc_report(
+        b"float g;\nvoid() t = { switch (5) { case 5: g = 1; break; case 6: g = 2; break; \
+          default: g = 3; } };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-13.12: an element of more than one word at an index that is no constant is read
+// through the getter a word at a time; FTE-13.11: a store through the setter is read as the
+// value it stores.
+#[test]
+fn getters_and_setters_values_lower() {
+    let report = fteqcc_report(
+        b"typedef struct { float a; float b; float c; float d; } s_t;\n\
+          s_t sa[4]; s_t g; vector va[4]; vector v; float fa[4]; float k, x;\n\
+          void() t = { g = sa[k]; v = va[k]; x = (fa[k] = 3); };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-24.1: the field an expression in parentheses selects is read, stored and updated on
+// the entity.
+#[test]
+fn selected_fields_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\nentity e; .float fl; var .float sel = fl; float x;\n\
+          void() t = { e.(sel) = 1; x = e.(sel); e.(sel) += 2; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-6.47: the address of a narrow member is the definition's address plus the member's
+// bytes.
+#[test]
+fn narrow_member_addresses_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\ntypedef struct { float f; __int8 c; __int8 d; } n_t;\n\
+          n_t ns; n_t nsarr[2]; __int8 *p;\n\
+          void() t = { p = &ns.d; p = &nsarr[1].d; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-31.35: on Hexen II a struct's element at an index that is no constant is fetched a
+// word at a time, and a vector's divided by 3 first.
+#[test]
+fn hexen2_fetches_lower() {
+    let report = fteqcc_report(
+        b"#pragma target hexen2\ntypedef struct { float a; float b; } s_t;\n\
+          s_t sa[4]; s_t g; vector va[4]; vector v; float k, x;\n\
+          void() t = { g = sa[k]; v = va[k]; x = sa[k].b; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-13.17: a member or an element as a statement of its own computes its index and reads
+// nothing, a constant chain of them nothing at all.
+#[test]
+fn discarded_members_and_elements_lower() {
+    let report = fteqcc_report(
+        b"typedef struct { float a; vector v; } s_t;\ns_t sa[4]; s_t g; float fa[4]; float k;\n\
+          void() t = { sa[k].a; (sa[2].v); fa[k & 3]; g.v; sa[1].v.y; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTEF-31.7: a constant index into an array of more than one word is scaled at compile
+// time, its immediates made where FTEQCC makes them.
+#[test]
+fn scaled_constant_indexes_lower() {
+    let report = fteqcc_report(
+        b"#pragma target fte\nvector va[4]; vector v; float x;\n\
+          void() t = { v = va[2]; x = va[3].y; va[1] = v; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec FTE-18.13: a call's value an update reads is copied out before the next call; one an
+// argument reads, whole or a word of it, into its slot is not, and a copy's first word is the
+// copy.
+#[test]
+fn call_values_read_by_updates_and_arguments_lower() {
+    let report = fteqcc_report(
+        b"vector(vector a, float b) f = { return a; };\nfloat(float a) h = { return a; };\n\
+          vector va[4]; vector v; float g, k;\n\
+          void() t = { va[k] += f(v, h(g)); v = f(v, (f(v, g)).y); \
+          if ((f(v, g)).x) g = 1; g = (f(v, g)).x + h(g); };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (3, 0), "{report:?}");
+    assert!(report.diverged.is_empty(), "{report:?}");
+}
+
+// spec DIFF-14.11: an assignment or an update does not fold into the statement before it when
+// that statement's result is wider than the value stored, a local's initialiser still does.
+#[test]
+fn stores_of_a_wider_result_do_not_fold() {
+    let report = fteqcc_report(
+        b"vector gv; float fa[4]; float f, k;\n\
+          void() t = { fa[1] = (k * gv).x; f = (gv + gv).x; \
+          f += (gv * k).x; local float l = (gv * k).x; };\n",
+    );
+    assert_eq!((report.lowered, report.unfollowed), (1, 0), "{report:?}");
     assert!(report.diverged.is_empty(), "{report:?}");
 }

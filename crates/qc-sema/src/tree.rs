@@ -39,6 +39,8 @@ pub enum Stmt {
     Expr,
     /// `return e;`.
     Return,
+    /// `return = e;`, which sets the value the function returns (FTEF-18.7).
+    ReturnSet,
     /// `if (c) s else s`, and `if not (c)` and `if !(c)`, which act when `c` fails.
     If(IfTest),
     /// `while (c) s`, and `until (c) s`, which loops while `c` fails.
@@ -85,6 +87,7 @@ impl Stmt {
             ast::Stmt::Block(_) => Self::Block,
             ast::Stmt::Case(_) => Self::Case,
             ast::Stmt::Expr(_) => Self::Expr,
+            ast::Stmt::Return(s) if s.sets() => Self::ReturnSet,
             ast::Stmt::Return(_) => Self::Return,
             ast::Stmt::If(s) => Self::If(match s.negation() {
                 Some(ast::Negation::Not) => IfTest::Not,
@@ -162,6 +165,9 @@ pub enum Expr {
     Literal,
     /// A name.
     Name,
+    /// `prior` in a `__wrap` body, which no definition names: the function it wraps
+    /// (FTEF-15.11).
+    Prior,
     /// `(e)`.
     Paren,
     /// `a OP b` of an operator that is not an assignment.
@@ -198,6 +204,12 @@ pub enum Expr {
     Call,
     /// An argument left empty, `f(a, , b)`, which takes its parameter's default (FTE-18.7).
     Empty,
+    /// `{ ... }` inside a local's braces, a struct member's, an array's element's or a
+    /// vector's own (FTE-14.10), its parts its children.
+    Braces,
+    /// `.name = part` in a struct's braces, the member's name its `member`, the part its child
+    /// (FTE-14.10).
+    Designated,
 }
 
 impl Expr {
@@ -296,6 +308,9 @@ pub enum Init {
     Body,
     /// A `static` local's nested function body, `static void() f = { ... };` (FTEF-18.2).
     StaticBody,
+    /// A struct's or a union's value of its own type, copied to the local word by word
+    /// (FTE-14.9).
+    Copied,
     /// Any other initialiser: an aggregate's braces, a builtin's number, or a value the check
     /// does not follow.
     Other,
@@ -330,7 +345,8 @@ pub enum Animated {
 
 impl Animated {
     /// The field the cycle reads and the state sets.
-    pub(crate) const fn field(self) -> &'static str {
+    #[must_use]
+    pub const fn field(self) -> &'static str {
         match self {
             Self::Frame => "frame",
             Self::WeaponFrame => "weaponframe",
@@ -371,6 +387,24 @@ pub struct Typed {
     /// on a value stored here (FTE-19.11); of a method a call reads, `self`, which the call
     /// sets to the method's object (FTEF-9.26).
     pub helper: Option<DefId>,
+    /// The bitfield a struct's member is, read and stored by its bits in its word (FTEF-6.15).
+    pub bitfield: Option<crate::Bitfield>,
+    /// The accessor member it is, read and stored by calling its functions (FTEF-10.7).
+    pub accessor: Option<Accessor>,
+}
+
+/// An accessor member as a read or a store of it calls its functions (FTEF-10.7, FTEF-10.14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accessor {
+    /// The function a read calls, `getset_func[0]`, when the model knows it.
+    pub getter: Option<DefId>,
+    /// The function a store calls, `getset_func[1]`, when the model knows it.
+    pub setter: Option<DefId>,
+    /// The type its index is made, when it takes one; a member that takes one with none given
+    /// passes an integer 0.
+    pub indexer: Option<Type>,
+    /// The type a stored value is cast to, its `set` member's.
+    pub set_ty: Type,
 }
 
 /// A statement or an expression of a body.
@@ -552,6 +586,17 @@ impl Builder {
             && let Some(node) = self.tree.nodes.get_mut(id.0)
         {
             node.typed.helper = Some(def);
+        }
+    }
+
+    /// Makes the name last closed at `span` `prior`, the function a `__wrap` body wraps
+    /// (FTEF-15.11).
+    pub(crate) fn set_prior(&mut self, span: Span) {
+        if let Some(&id) = self.tree.typed_at.get(&(span.start, span.end))
+            && let Some(node) = self.tree.nodes.get_mut(id.0)
+            && node.kind == Kind::Expr(Expr::Name)
+        {
+            node.kind = Kind::Expr(Expr::Prior);
         }
     }
 

@@ -13,7 +13,6 @@ use qc_progs::Op;
 use qc_syntax::ast::{self, AstNode as _, BinaryOp};
 use qc_syntax::c_scalar::CScalar;
 
-use crate::VECTOR_WORDS;
 use crate::check::Value;
 use crate::check::constant::Constant;
 use crate::check::emulate::conversion_opcodes;
@@ -284,9 +283,11 @@ impl Checker<'_> {
         // A float's or a string's jump the target lacks is the integer one of a comparison
         // with 0 (`QCC_PR_StatementFlags`: `var_a = QCC_PR_Statement(&pr_opcodes[OP_NE_F],
         // var_a, tmp, NULL); op = &pr_opcodes[OP_IFNOT_I];`, FTEF-27.9).
+        self.branch_compared = None;
         if let Some((compare, zero)) = tested.compared()
             && !self.env.target_at(span.start).valid(op)
         {
+            self.branch_compared = Some(op);
             // `tmp = QCC_MakeFloatConst(0); tmp.cast = type_string;` for a string's.
             let zero = Value {
                 ty: value.ty.clone(),
@@ -880,17 +881,6 @@ impl Checker<'_> {
             .and_then(|at| self.generated.get_mut(at))
         {
             statement.b = test.map(ir::Name::Jump);
-        }
-    }
-}
-
-impl Etype {
-    /// The words a value of this basic type takes, `type->size`.
-    pub(crate) const fn words(self) -> u32 {
-        match self {
-            Self::Vector | Self::Variant => VECTOR_WORDS,
-            Self::Int64 | Self::Uint64 | Self::Double => 2,
-            _ => 1,
         }
     }
 }
