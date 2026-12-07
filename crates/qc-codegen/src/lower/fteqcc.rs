@@ -371,6 +371,16 @@ enum Pointee {
     Words(u32),
 }
 
+/// What an index of a struct with bits of its own counts, which a store through a pointer
+/// scales to bytes (FTEF-6.55).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IndexUnits {
+    /// The units of the struct's alignment, as an index through a pointer counts (FTEF-6.53).
+    Aligned,
+    /// Words, as an index into a definition's array counts (FTEF-6.54).
+    Words,
+}
+
 /// What an array's index is held as while it is scaled (FTEF-31.24).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IndexWord {
@@ -2181,7 +2191,10 @@ impl<'t> Fteqcc<'t, '_> {
             )
         );
         // FTEF-31.20: and stored word by word through an element's address.
-        let by_words = structured && (constant_element || self.by_address(target)?);
+        // FTEF-6.53: a struct of 8- and 16-bit members is copied by its words too.
+        let narrow_struct = self.narrow_shape(target.typed.ty.as_ref()).is_some();
+        let by_words =
+            structured && (constant_element || narrow_struct || self.by_address(target)?);
         let accessor = target
             .typed
             .ty
@@ -2379,6 +2392,14 @@ impl<'t> Fteqcc<'t, '_> {
             if node.kind != Kind::Expr(Expr::Member) {
                 return Err(gap.into());
             }
+            // An 8- or 16-bit member through a pointer is read and stored at its own units
+            // (FTEF-6.53); a bitfield through one is not covered yet.
+            if self.through_pointer(node)? {
+                return match self.narrow(node) {
+                    Some(_) => Ok(None),
+                    None => Err(gap.into()),
+                };
+            }
             let of = self.unparenthesised(self.only_child(node)?)?;
             let start = match of.kind {
                 Kind::Expr(Expr::Name) => self.place(of)?,
@@ -2511,11 +2532,10 @@ impl<'t> Fteqcc<'t, '_> {
             .and_then(|ty| self.shape_of(ty))
             .map(|shape| shape.words)
             .or_else(|| {
-                target
-                    .typed
-                    .ty
-                    .as_ref()
-                    .and_then(|ty| self.accessor_words(ty))
+                let ty = target.typed.ty.as_ref();
+                self.narrow_shape(ty)
+                    .map(|shape| shape.words)
+                    .or_else(|| ty.and_then(|ty| self.accessor_words(ty)))
             });
         let opcodes = self.context_target(node);
         let pieces: Vec<(Op, u32, Option<u32>)> = match (words, target.typed.etype) {
@@ -2561,11 +2581,25 @@ impl<'t> Fteqcc<'t, '_> {
             // FTEF-6.34, FTEF-31.43: a struct a field holds, or one read through an address, of
             // one load's words is loaded into the target.
             let loaded = self.value(value)?;
-            if let [_] = pieces.as_slice()
-                && let Some(made) = self.made_last(loaded)
-            {
-                made.c = Some(to);
-                return Ok(to);
+            if let [_] = pieces.as_slice() {
+                // A block of one word is that word's load.
+                let word = loaded.word(0);
+                if let Some(last) = self
+                    .body
+                    .statements
+                    .last_mut()
+                    .filter(|last| word.is_some() && last.c == word)
+                {
+                    last.c = Some(to);
+                    self.body.effects.retain(|&(at, effect)| {
+                        Name::Made(at) != loaded || !matches!(effect, Effect::Block(_))
+                    });
+                    return Ok(to);
+                }
+                if let Some(made) = self.made_last(loaded) {
+                    made.c = Some(to);
+                    return Ok(to);
+                }
             }
             Some(loaded)
         } else if matches!(
@@ -2845,10 +2879,7 @@ impl<'t> Fteqcc<'t, '_> {
         let etype = target.typed.etype.ok_or(gap)?;
         // FTEF-6.44: an 8- or 16-bit integer by `OP_STOREP_I8` or `OP_STOREP_I16`.
         if let Some(narrow) = self.narrow(target) {
-            if !self.narrow_pointee(target)? {
-                return Err(gap.into());
-            }
-            let (pointer, index) = self.pointer_index(target, gap)?;
+            let (pointer, index) = self.narrow_place(target, narrow, gap)?;
             let index = self.integer_index(target, index, gap)?;
             let mark = self.copies.len();
             let read = (self.value(value)?, value.typed.constant);
@@ -2860,6 +2891,19 @@ impl<'t> Fteqcc<'t, '_> {
             let index = index.map(|(at, constant)| (self.renamed(at, mark), constant));
             self.small_store(target, small_store_op(narrow), read, (pointer, index))?;
             return Ok(read.0);
+        }
+        // FTEF-6.55: a struct of 8- and 16-bit members by its bits.
+        if let Some(shape) = self.narrow_shape(target.typed.ty.as_ref()) {
+            let shape = (shape.words, shape.bits, shape.align);
+            let (pointer, index) = self.pointer_index(target, gap)?;
+            let index = self.integer_index(target, index, gap)?;
+            let mark = self.copies.len();
+            let read = self.value(value)?;
+            let pointer = self.renamed(pointer, mark);
+            let index = index.map(|(at, constant)| (self.renamed(at, mark), constant));
+            let at = (pointer, index, IndexUnits::Aligned);
+            self.narrow_struct_store(target, at, read, shape)?;
+            return Ok(read);
         }
         let words = self.stored_words(target, etype)?;
         let (pointer, index) = self.pointer_index(target, gap)?;
@@ -2880,6 +2924,125 @@ impl<'t> Fteqcc<'t, '_> {
         let index = index.map(|index| self.renamed(index, mark));
         self.store_through(target, (pointer, index), value, (etype, words))?;
         Ok(value)
+    }
+
+    /// FTEF-6.55: `value`, a struct of 8- and 16-bit members of `words` words, `bits` bits and
+    /// alignment `align`, stored through `pointer` at `index`, of `units` (`QCC_StoreToPointer`'s
+    /// `case ev_struct:`). With an index and an alignment narrower than a word, the pointer is
+    /// moved to it first: the index times `32/align`, or a word's bytes for words, added by
+    /// `OP_ADD_I`, and stored through at no index. On a target whose stores take an offset, its
+    /// whole words by [`OpcodeTarget::offset_store_pieces`], each at its word's index, then the
+    /// 16 or 8 bits left by one small store at the index of the whole words in its units; on
+    /// one whose stores take none, by [`OpcodeTarget::moved_store_pieces`] of its words through
+    /// the pointer moved to the index by `OP_ADD_PIW` and on to each word. Any other bits left
+    /// are the check's error "Underwrote".
+    fn narrow_struct_store(
+        &mut self,
+        target: &Node,
+        (pointer, index, units): (Name, Option<Val>, IndexUnits),
+        value: Name,
+        (words, bits, align): (u32, u32, u32),
+    ) -> Lowered<()> {
+        let gap = Gap::Store;
+        let opcodes = self.context_target(target);
+        let (pointer, index) = match index {
+            Some(index) if align != WORD_BITS => {
+                let per_word = match units {
+                    IndexUnits::Aligned => WORD_BITS.checked_div(align).unwrap_or(1),
+                    IndexUnits::Words => WORD_BYTES,
+                };
+                let per_word = int_value(per_word).ok_or(gap)?;
+                let bytes = self.emit(target, None, Op::MulI, index, Some(per_word), gap)?;
+                let moved = self.emit(target, None, Op::AddI, (pointer, None), Some(bytes), gap)?;
+                (moved.0, None)
+            }
+            index => (pointer, index),
+        };
+        if !opcodes.stores_at_offset() {
+            let base = match index {
+                None => pointer,
+                Some((_, Some(constant))) if constant.eval_int() == Some(0) => pointer,
+                Some((at, _)) => self.made(Op::AddPiw, pointer, at),
+            };
+            for (offset, op) in opcodes.moved_store_pieces(words) {
+                let moved = match offset {
+                    0 => base,
+                    offset => self.made(Op::AddPiw, base, int_immediate(offset).ok_or(gap)?),
+                };
+                self.push(BodyStatement {
+                    a: value.word(offset),
+                    b: Some(moved),
+                    ..BodyStatement::bare(op)
+                });
+            }
+            return Ok(());
+        }
+        let full = bits.checked_div(WORD_BITS).unwrap_or(0);
+        let rest = bits.checked_rem(WORD_BITS).unwrap_or(0);
+        for (offset, op) in opcodes.offset_store_pieces(full) {
+            let place = match index {
+                None => int_immediate(offset).ok_or(gap)?,
+                Some((at, _)) if offset == 0 => at,
+                Some((_, Some(constant))) => {
+                    let first = constant.eval_int().ok_or(gap)?;
+                    let sum = u32::from_le_bytes(first.to_le_bytes()).wrapping_add(offset);
+                    int_immediate(sum).ok_or(gap)?
+                }
+                Some((at, None)) => self.made(Op::AddI, at, int_immediate(offset).ok_or(gap)?),
+            };
+            self.push(BodyStatement {
+                a: value.word(offset),
+                b: Some(pointer),
+                c: Some(place),
+                ..BodyStatement::bare(op)
+            });
+        }
+        let op = match rest {
+            0 => return Ok(()),
+            SHORT_BITS => Op::StorepI16,
+            BYTE_BITS => Op::StorepI8,
+            _ => return Err(gap.into()),
+        };
+        if index.is_some() {
+            return Err(gap.into());
+        }
+        let from = value.word(full).ok_or(gap)?;
+        if opcodes.valid(op) {
+            // Its index counts its own units: two or four to a word.
+            let in_word = WORD_BITS.checked_div(rest).unwrap_or(1);
+            let at = int_immediate(full.saturating_mul(in_word)).ok_or(gap)?;
+            self.push(BodyStatement {
+                a: Some(from),
+                b: Some(pointer),
+                c: Some(at),
+                ..BodyStatement::bare(op)
+            });
+            return Ok(());
+        }
+        // Emulated at the word itself: the word read, the value masked, shifted by nothing,
+        // the word's bits cleared, the two joined and stored back, each constant unsigned.
+        let uint = |value: u32| uint_value(value).map(|(name, _)| name).ok_or(gap);
+        let mask = 1_u32
+            .checked_shl(rest)
+            .map_or(u32::MAX, |high| high.wrapping_sub(1));
+        let at = uint(full)?;
+        let word = self.made(Op::LoadpI, pointer, at);
+        let masked = self.made(Op::BitandI, from, uint(mask)?);
+        let shifted = self.made(Op::LshiftI, masked, uint(0)?);
+        let cleared = self.made(Op::BitandI, word, uint(!mask)?);
+        let joined = self.made(Op::BitorI, cleared, shifted);
+        let store = if opcodes.valid(Op::StorepI) {
+            Op::StorepI
+        } else {
+            Op::StorepF
+        };
+        self.push(BodyStatement {
+            a: Some(joined),
+            b: Some(pointer),
+            c: Some(at),
+            ..BodyStatement::bare(store)
+        });
+        Ok(())
     }
 
     /// FTEF-6.18: `QCC_PR_Statement_SmallStore`, `value` stored by `op`, `OP_STOREP_I8` or
@@ -2954,8 +3117,8 @@ impl<'t> Fteqcc<'t, '_> {
 
     /// FTEF-6.18: the words `target`, of basic type `etype`, is stored by one at a time through
     /// an address (`QCC_StoreToPointer`'s `default: case ev_struct: case ev_union:`): a struct's
-    /// or a union's laid out in whole words, a variant's three; `None` for a type stored whole.
-    /// A value narrower than a word, or of bits of its own, is not covered yet.
+    /// or a union's words, one of bits of its own too (FTEF-6.54), a variant's three; `None` for
+    /// a type stored whole. A value narrower than a word is not covered yet.
     fn stored_words(&self, target: &Node, etype: Etype) -> Lowered<Option<u32>> {
         let gap = Gap::Store;
         if self.narrow(target).is_some() {
@@ -2963,7 +3126,8 @@ impl<'t> Fteqcc<'t, '_> {
         }
         match etype {
             Etype::Struct | Etype::Union => {
-                let shape = target.typed.ty.as_ref().and_then(|ty| self.shape_of(ty));
+                let shape =
+                    (target.typed.ty.as_ref()).and_then(|ty| self.function.index.struct_shape(ty));
                 Ok(Some(shape.ok_or(gap)?.words))
             }
             Etype::Variant => Ok(Some(VECTOR_WORDS)),
@@ -3128,15 +3292,11 @@ impl<'t> Fteqcc<'t, '_> {
         } else if self.through_pointer(target)? {
             // An 8- or 16-bit integer is updated as its own units (FTEF-6.44); a struct's
             // words are not covered yet.
-            let words = match self.narrow(target) {
-                Some(_) if self.narrow_pointee(target)? => None,
-                Some(_) => return Err(gap.into()),
-                None => self.stored_words(target, etype)?,
+            let (pointer, index) = match self.narrow(target) {
+                Some(narrow) => self.narrow_place(target, narrow, gap)?,
+                None if self.stored_words(target, etype)?.is_some() => return Err(gap.into()),
+                None => self.pointer_index(target, gap)?,
             };
-            if words.is_some() {
-                return Err(gap.into());
-            }
-            let (pointer, index) = self.pointer_index(target, gap)?;
             Updated::Pointer(pointer, index)
         } else if self.by_address(target)? {
             if self.stored_words(target, etype)?.is_some() {
@@ -5540,7 +5700,7 @@ impl<'t> Fteqcc<'t, '_> {
             if index.1.is_some_and(|c| c.eval_int() == Some(0)) {
                 return Ok(pointer);
             }
-            let bytes = element_bytes(narrow, gap)?;
+            let bytes = element_bytes(narrow.bits, gap)?;
             let offset = self.emit(operand, None, Op::MulI, bytes, Some(index), gap)?;
             return Ok(self
                 .emit(operand, None, Op::AddI, (pointer, None), Some(offset), gap)?
@@ -5557,8 +5717,24 @@ impl<'t> Fteqcc<'t, '_> {
             IndexWord::Float => self.emit(operand, None, Op::ConvFtoi, at, None, gap)?,
             IndexWord::Integer => at,
         };
+        // FTEF-6.53: a struct of 8- and 16-bit members is counted in bytes, its index times
+        // its alignment's, `OP_ADD_I`.
+        let narrow = self
+            .narrow_shape(operand.typed.ty.as_ref())
+            .map(|shape| shape.align)
+            .filter(|&align| align != WORD_BITS);
+        let (add, at) = match narrow {
+            Some(align) => {
+                let bytes = element_bytes(align, gap)?;
+                (
+                    Op::AddI,
+                    self.emit(operand, None, Op::MulI, bytes, Some(at), gap)?,
+                )
+            }
+            None => (Op::AddPiw, at),
+        };
         Ok(self
-            .emit(operand, None, Op::AddPiw, (pointer, None), Some(at), gap)?
+            .emit(operand, None, add, (pointer, None), Some(at), gap)?
             .0)
     }
 
@@ -5630,7 +5806,7 @@ impl<'t> Fteqcc<'t, '_> {
             c: Some(made),
             ..BodyStatement::bare(Op::Globaladdress)
         });
-        let bytes = element_bytes(narrow, gap)?;
+        let bytes = element_bytes(narrow.bits, gap)?;
         let offset = self.emit(operand, None, Op::MulI, at, Some(bytes), gap)?;
         let address = self.emit(operand, None, Op::AddI, (made, None), Some(offset), gap)?;
         Ok(Some(address.0))
@@ -5791,10 +5967,7 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let load = self.pointer_load_op(node, etype).ok_or(gap)?;
         if let Some(narrow) = self.narrow(node) {
-            if !self.narrow_pointee(node)? {
-                return Err(gap.into());
-            }
-            let (pointer, index) = self.pointer_index(node, gap)?;
+            let (pointer, index) = self.narrow_place(node, narrow, gap)?;
             let index = self.integer_index(node, index, gap)?;
             return self.narrow_load(node, narrow, (pointer, index), gap);
         }
@@ -5827,19 +6000,70 @@ impl<'t> Fteqcc<'t, '_> {
         })
     }
 
-    /// Whether `node`, an 8- or 16-bit integer, is what a pointer points at, `*p` or `p[i]`,
-    /// its index counting its own units: not a struct's member, whose index counts the
-    /// struct's.
-    fn narrow_pointee(&self, node: &Node) -> Lowered<bool> {
-        Ok(match node.kind {
-            Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) => true,
+    /// FTEF-6.44, FTEF-6.53: the pointer and the index of `node`, the 8- or 16-bit integer
+    /// `narrow` reached through a pointer, counted in its own units: of `*p` or `p[i]` as
+    /// [`Self::pointer_index`] gives them; of a member of a struct of such integers, the
+    /// struct's index times its alignment over the member's, plus the member's place in the
+    /// member's units (`ofs*(32/align) + (mbitofs>>3)`), which alone is the index of a member
+    /// of what the pointer points at. Any other place is not covered yet.
+    fn narrow_place(
+        &mut self,
+        node: &Node,
+        narrow: Bitfield,
+        gap: Gap,
+    ) -> Lowered<(Name, Option<(Val, IndexWord)>)> {
+        match node.kind {
+            Kind::Expr(Expr::Unary(Some(UnaryOp::Deref))) => self.pointer_index(node, gap),
             Kind::Expr(Expr::Index) => {
                 let base = node.children.first().ok_or(Internal::Unlowered)?;
                 let base = self.unparenthesised(self.node(*base)?)?;
-                base.typed.etype == Some(Etype::Pointer) && !self.whole_member_array(base)?
+                if base.typed.etype != Some(Etype::Pointer) || self.whole_member_array(base)? {
+                    return Err(gap.into());
+                }
+                self.pointer_index(node, gap)
             }
-            _ => false,
-        })
+            Kind::Expr(Expr::Member) => {
+                let of = self.unparenthesised(self.only_child(node)?)?;
+                let element = matches!(
+                    of.kind,
+                    Kind::Expr(Expr::Index | Expr::Unary(Some(UnaryOp::Deref)))
+                ) && of.typed.etype != Some(Etype::Pointer);
+                let pointee = match of.typed.ty.as_ref().ok_or(gap)? {
+                    Type::Pointer(pointee) => pointee.as_ref(),
+                    ty => ty,
+                };
+                let align = self.narrow_shape(Some(pointee)).ok_or(gap)?.align;
+                let place = node.typed.bitfield.ok_or(gap)?;
+                let offset = place
+                    .word
+                    .checked_mul(WORD_BITS)
+                    .and_then(|bits| bits.checked_add(place.byte.checked_mul(BYTE_BITS)?))
+                    .and_then(|bits| bits.checked_div(narrow.bits))
+                    .ok_or(gap)?;
+                let (pointer, index) = if element {
+                    self.pointer_index(of, gap)?
+                } else {
+                    (self.value(of)?, None)
+                };
+                let index = match self.integer_index(node, index, gap)? {
+                    None => int_value(offset).ok_or(gap)?,
+                    Some(mut index) => {
+                        let scale = align.checked_div(narrow.bits).unwrap_or(1);
+                        if scale > 1 {
+                            let scale = int_value(scale).ok_or(gap)?;
+                            index = self.emit(node, None, Op::MulI, index, Some(scale), gap)?;
+                        }
+                        if offset != 0 {
+                            let offset = int_value(offset).ok_or(gap)?;
+                            index = self.emit(node, None, Op::AddI, index, Some(offset), gap)?;
+                        }
+                        index
+                    }
+                };
+                Ok((pointer, Some((index, IndexWord::Integer))))
+            }
+            _ => Err(gap.into()),
+        }
     }
 
     /// FTEF-6.44, FTEF-27.10: `narrow`, an 8- or 16-bit integer, read through `pointer` at
@@ -5949,7 +6173,8 @@ impl<'t> Fteqcc<'t, '_> {
     /// not covered yet.
     fn pointer_block(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
         let ty = node.typed.ty.as_ref().ok_or(gap)?;
-        let words = self.shape_of(ty).ok_or(gap)?.words;
+        // FTEF-6.53: one of 8- and 16-bit members by its words too.
+        let words = self.function.index.struct_shape(ty).ok_or(gap)?.words;
         let (pointer, index) = self.pointer_index(node, gap)?;
         let index = match index {
             Some((at, IndexWord::Float)) => {
@@ -6016,15 +6241,28 @@ impl<'t> Fteqcc<'t, '_> {
                 if self.whole_member_array(base)? {
                     return self.member_array_index(node, base, at, gap);
                 }
-                // FTEF-6.44: an 8- or 16-bit integer's index counts its own units.
-                let words = match self.narrow(node) {
-                    Some(_) => 1,
-                    None => self.element_words(node.typed.ty.as_ref()).ok_or(gap)?,
+                // FTEF-6.44: an 8- or 16-bit integer's index counts its own units; FTEF-6.53: a
+                // struct of them is counted in its alignment's, `t->bits/t->align` of them.
+                let units = self
+                    .narrow_shape(node.typed.ty.as_ref())
+                    .map(|shape| shape.bits.checked_div(shape.align).unwrap_or(1));
+                let words = match (self.narrow(node), units) {
+                    (Some(_), _) | (None, Some(_)) => 1,
+                    (None, None) => self.element_words(node.typed.ty.as_ref()).ok_or(gap)?,
                 };
-                let word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
+                let mut word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
                 let pointer = self.value(base)?;
                 let read = self.body.statements.len();
                 let mut index = (self.value(at)?, at.typed.constant);
+                if let Some(units) = units {
+                    let from = at.typed.etype.ok_or(gap)?;
+                    index = self.convert(node, index, from, Etype::Integer, gap)?;
+                    word = IndexWord::Integer;
+                    if units > 1 {
+                        let units = int_value(units).ok_or(gap)?;
+                        index = self.emit(node, None, Op::MulI, index, Some(units), gap)?;
+                    }
+                }
                 if words > 1 {
                     index = match word {
                         IndexWord::Float => {
@@ -6061,12 +6299,7 @@ impl<'t> Fteqcc<'t, '_> {
                     ty => ty,
                 };
                 let shape = self.shape_of(pointee).ok_or(gap)?;
-                let member = shape
-                    .members
-                    .iter()
-                    .find(|member| member.name == name)
-                    .ok_or(gap)?
-                    .word;
+                let member = shape.member(name).ok_or(gap)?.word;
                 let (pointer, index) = if element {
                     self.pointer_index(of, gap)?
                 } else {
@@ -6099,12 +6332,30 @@ impl<'t> Fteqcc<'t, '_> {
                 ty => ty,
             })
             .and_then(|ty| self.shape_of(ty))
-            .and_then(|shape| shape.members.iter().find(|member| member.name == name))
+            .and_then(|shape| shape.member(name))
             .and_then(|member| member.elements)
             .ok_or(gap)?;
-        let words = self.element_words(node.typed.ty.as_ref()).ok_or(gap)?;
+        // FTEF-6.53: an element of 8- and 16-bit members is counted in its alignment's units,
+        // `bits/align` of them, the member's word too, `32/align` to a word.
+        let narrow = self
+            .narrow_shape(node.typed.ty.as_ref())
+            .map(|shape| (shape.bits, shape.align));
+        let words = match narrow {
+            Some((bits, align)) => bits.checked_div(align).unwrap_or(1),
+            None => self.element_words(node.typed.ty.as_ref()).ok_or(gap)?,
+        };
         let (pointer, start) = self.pointer_index(base, gap)?;
-        let (start, start_word) = start.ok_or(gap)?;
+        let (mut start, mut start_word) = start.ok_or(gap)?;
+        if let Some((_, align)) = narrow {
+            let first = start.1.and_then(Constant::eval_int).ok_or(gap)?;
+            let per_word = WORD_BITS.checked_div(align).unwrap_or(1);
+            let units = u32::try_from(first)
+                .ok()
+                .and_then(|first| first.checked_mul(per_word))
+                .ok_or(gap)?;
+            start = int_value(units).ok_or(gap)?;
+            start_word = IndexWord::Integer;
+        }
         let read = self.body.statements.len();
         let mut word = IndexWord::of(at.typed.ty.as_ref()).ok_or(gap)?;
         let mut index = (self.value(at)?, at.typed.constant);
@@ -6322,13 +6573,35 @@ impl<'t> Fteqcc<'t, '_> {
                 ty => ty,
             })
             .and_then(|ty| self.shape_of(ty))
-            .and_then(|shape| {
-                shape
-                    .members
-                    .iter()
-                    .find(|member| Some(member.name.as_str()) == node.typed.member.as_deref())
-            })
+            .and_then(|shape| shape.member(node.typed.member.as_deref()?))
             .is_some_and(|member| member.elements.is_some()))
+    }
+
+    /// FTEF-6.46: `a[i].m`, an 8- or 16-bit member of an element at an index that is no
+    /// constant, read through the array's address: [`Self::path`] of the element, the
+    /// member's word added, then `OP_ADD_PIW` of the member's byte and that index, the bytes to
+    /// it, `OP_GLOBALADDRESS` of the array and `OP_ADD_I` of the two, read there at no index as
+    /// [`Self::narrow_load`] reads. `None` for any other member.
+    fn narrow_element_member(&mut self, node: &Node, gap: Gap) -> Lowered<Option<Name>> {
+        let (Some(narrow), Some(place)) = (self.narrow(node), node.typed.bitfield) else {
+            return Ok(None);
+        };
+        let of = self.unparenthesised(self.only_child(node)?)?;
+        if !self.indexed_by_value(of)? || !self.context_target(node).valid(Op::Globaladdress) {
+            return Ok(None);
+        }
+        let (def, at, mut word) = self.indexed(of, gap)?;
+        let mut at = (self.integer(at, &mut word), None);
+        if place.word != 0 {
+            let words = int_value(place.word).ok_or(gap)?;
+            at = self.emit(node, None, Op::AddI, at, Some(words), gap)?;
+        }
+        let byte = int_value(place.byte).ok_or(gap)?;
+        let offset = self.emit(node, None, Op::AddPiw, byte, Some(at), gap)?;
+        let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
+        let address = self.made(Op::AddI, address, offset.0);
+        self.narrow_load(node, narrow, (address, None), gap)
+            .map(Some)
     }
 
     /// FTEF-6.19: `s.m` or `a[i].m`, the member of a struct or union that is a definition or an
@@ -6336,6 +6609,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// at the element's plus the member's; else loaded at the index plus the member's word
     /// (FTEF-31.19).
     fn struct_member(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
+        if let Some(read) = self.narrow_element_member(node, gap)? {
+            return Ok(read);
+        }
         if let Some(read) = self.packed_read(node, gap)? {
             return Ok(read);
         }
@@ -7456,16 +7732,29 @@ impl<'t> Fteqcc<'t, '_> {
                 None
             }
             ty => match self.function.index.etype(ty)? {
-                Etype::Struct | Etype::Union => self.shape_of(ty).map(|shape| shape.words),
+                // FTEF-6.54: one of 8- and 16-bit members keeps its words too.
+                Etype::Struct | Etype::Union => self
+                    .function
+                    .index
+                    .struct_shape(ty)
+                    .map(|shape| shape.words),
                 Etype::Void => None,
                 etype => Some(etype.words()),
             },
         }
     }
 
+    /// The layout of the struct or union `ty` when it has bits of its own, of 8- and 16-bit
+    /// members, which is read and stored by its bits (FTEF-6.53); `None` for any other type.
+    fn narrow_shape(&self, ty: Option<&Type>) -> Option<&StructShape> {
+        self.function
+            .index
+            .struct_shape(ty?)
+            .filter(|shape| shape.bits != 0)
+    }
+
     /// The layout of the struct or union `ty` as it is written, when the model lays it out in
-    /// whole words; one with bits of its own, of 8- or 16-bit members, is read and stored by
-    /// its bits, not covered yet (FTEF-6.53).
+    /// whole words.
     fn shape_of(&self, ty: &Type) -> Option<&StructShape> {
         self.function
             .index
@@ -7612,11 +7901,7 @@ impl<'t> Fteqcc<'t, '_> {
                     (word, Type::Simple(SimpleType::Float), None)
                 } else {
                     let shape = self.shape_of(&ty).ok_or(gap)?;
-                    let member = shape
-                        .members
-                        .iter()
-                        .find(|member| member.name == name)
-                        .ok_or(gap)?;
+                    let member = shape.member(name).ok_or(gap)?;
                     (member.word, member.ty.clone(), member.elements)
                 }
             } else {
@@ -8004,6 +8289,27 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(gap.into());
         }
         let etype = target.typed.etype.ok_or(gap)?;
+        // FTEF-6.54: a struct of 8- and 16-bit members, a word to each element, through the
+        // array's address moved to the element's bytes.
+        if let Some(shape) = self.narrow_shape(target.typed.ty.as_ref()) {
+            let shape = (shape.words, shape.bits, shape.align);
+            let (def, at, mut word) = self.indexed(target, gap)?;
+            let mark = self.copies.len();
+            let value = self.value(value)?;
+            let at = self.renamed(at, mark);
+            // On a target whose stores take no offset, the array's address at the index.
+            let at = if self.context_target(target).stores_at_offset() {
+                let address = self.made_from(Op::Globaladdress, Name::Def(def, 0));
+                let at = self.integer(at, &mut word);
+                (address, Some((at, None)), IndexUnits::Words)
+            } else {
+                let at = self.integer(at, &mut word);
+                let address = self.made(Op::Globaladdress, Name::Def(def, 0), at);
+                (address, None, IndexUnits::Words)
+            };
+            self.narrow_struct_store(target, at, value, shape)?;
+            return Ok(value);
+        }
         let words = self.stored_words(target, etype)?;
         let (def, at, word) = self.indexed(target, gap)?;
         let mark = self.copies.len();
@@ -8778,10 +9084,10 @@ fn defaults(
     Some(defaults)
 }
 
-/// The bytes of an 8- or 16-bit integer, `narrow`, an integer immediate (FTEF-31.12,
-/// FTEF-31.40).
-fn element_bytes(narrow: Bitfield, gap: Gap) -> Lowered<Val> {
-    let bytes = narrow.bits.checked_div(BYTE_BITS).ok_or(gap)?;
+/// The bytes of an alignment of `bits`, an 8- or 16-bit integer's or a struct of them, an
+/// integer immediate (FTEF-31.12, FTEF-31.40).
+fn element_bytes(bits: u32, gap: Gap) -> Lowered<Val> {
+    let bytes = bits.checked_div(BYTE_BITS).ok_or(gap)?;
     let bytes = Constant::int(i32::try_from(bytes).map_err(|_| gap)?);
     Ok((Name::Immediate(bytes.immediate().ok_or(gap)?), Some(bytes)))
 }

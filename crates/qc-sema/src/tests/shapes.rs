@@ -168,3 +168,26 @@ fn a_folded_builtin_call_initialises_a_global() {
     assert_eq!(value("s"), 16.0);
     assert_eq!(value("n"), -1.0);
 }
+
+// spec FTEF-6.53: a struct of 8- and 16-bit members records its bits and its alignment; one of
+// whole words a word's alignment
+// spec FTEF-6.54: a member that is such a struct and starts a word is reached at its word, kept
+// apart from the members copied as words
+#[test]
+fn a_narrow_structs_bits_alignment_and_place_are_recorded() {
+    let i = index(
+        "typedef struct { __int8 a; __int8 b; } s_t;\n\
+         typedef struct { float x; s_t m; s_t n; } o_t;\ns_t g;\no_t o;\n",
+    );
+    let s = i.struct_shape(&named("s_t")).unwrap();
+    assert_eq!((s.words, s.bits, s.align), (1, 16, 8));
+    let o = i.struct_shape(&named("o_t")).unwrap();
+    assert_eq!(o.align, 32);
+    assert_eq!(o.members.len(), 1);
+    // `n` starts at the second byte of `m`'s word, so only `m` is placed at a word.
+    assert_eq!(o.packed.len(), 1);
+    assert_eq!((o.packed[0].name.as_str(), o.packed[0].word), ("m", 1));
+    assert_eq!(o.member("m").map(|m| m.word), Some(1));
+    assert_eq!(o.member("x").map(|m| m.word), Some(0));
+    assert!(o.member("n").is_none());
+}

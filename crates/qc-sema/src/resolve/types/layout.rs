@@ -469,12 +469,12 @@ impl Resolver<'_> {
             .struct_defs
             .get(&self.type_key(self.struct_type_name(name)?))?;
         let layout = self.layout(&resolved)?;
-        let mut members = match &def.parent {
+        let (mut members, mut packed) = match &def.parent {
             Some(parent) => {
-                self.struct_shape(&Type::Named(parent.as_str().into()), depth)?
-                    .members
+                let parent = self.struct_shape(&Type::Named(parent.as_str().into()), depth)?;
+                (parent.members, parent.packed)
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
         let (_, own) = self.struct_placement(&resolved, depth)?;
         for (member, position) in def.members.iter().zip(own) {
@@ -486,10 +486,10 @@ impl Resolver<'_> {
             let Some(position) = position else {
                 continue;
             };
-            if position & WORD_MASK != 0 || self.layout(&member.ty)?.bits != 0 {
+            if position & WORD_MASK != 0 {
                 continue;
             }
-            members.push(MemberShape {
+            let shape = MemberShape {
                 name: member.name.clone(),
                 ty: member.ty.clone(),
                 word: position >> WORD_SHIFT,
@@ -498,7 +498,14 @@ impl Resolver<'_> {
                 } else {
                     Some(member.elements()?)
                 },
-            });
+            };
+            // FTEF-6.54: a struct of 8- and 16-bit integers is reached at its word, a narrow
+            // integer by its bits.
+            if self.layout(&member.ty)?.bits == 0 {
+                members.push(shape);
+            } else if self.struct_shape(&member.ty, depth).is_some() {
+                packed.push(shape);
+            }
         }
         // FTEF-24.7: a union with a tag is made `ev_struct`, so only one with none is a union.
         let kind = match (def.origin, def.union && def.name.is_empty()) {
@@ -509,8 +516,10 @@ impl Resolver<'_> {
         Some(StructShape {
             words: layout.words,
             bits: layout.bits,
+            align: layout.align,
             kind,
             members,
+            packed,
         })
     }
 }

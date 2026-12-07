@@ -127,6 +127,10 @@ pub(super) struct Checker<'e> {
     /// The helper function called, by the span of the operator or the conversion the target
     /// lacks it was called for (FTE-19.11), which the tree records on that span's node.
     pub(super) helpers: HashMap<(usize, usize), DefId>,
+    /// The bitfield an 8- or 16-bit member is whose reference keeps none, by its span: one of
+    /// an element at an index that is no constant (FTEF-6.46), which the tree records on that
+    /// span's node.
+    pub(super) bitfields: HashMap<(usize, usize), crate::Bitfield>,
     /// Each `spawn(Class)` written as its statements, by its span: `spawnfunc_Class`
     /// (FTEF-9.23), which the tree records as the call's definition.
     pub(super) spawns: HashMap<(usize, usize), DefId>,
@@ -180,6 +184,7 @@ impl<'e> Checker<'e> {
             logic_jump: None,
             tree: tree::Builder::default(),
             helpers: HashMap::new(),
+            bitfields: HashMap::new(),
             spawns: HashMap::new(),
         }
     }
@@ -294,7 +299,9 @@ impl<'e> Checker<'e> {
             .map(|(name, _)| name),
             etype: value.and_then(|value| self.etype_of(&value.ty)),
             helper: tree::recorded_at(expr, &self.helpers),
-            bitfield: value.and_then(|value| value.bitfield),
+            bitfield: value
+                .and_then(|value| value.bitfield)
+                .or_else(|| tree::recorded_at(expr, &self.bitfields)),
             accessor: match value.map(|value| &value.reference) {
                 Some(Reference::Accessor(accessor)) => {
                     let facts = &accessor.facts;
