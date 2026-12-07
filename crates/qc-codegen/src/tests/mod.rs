@@ -242,4 +242,3 @@ pub(crate) fn words(progs: &ProgsFile, ofs: i32, n: usize) -> Vec<u32> {
         .map(|s| s.bits())
         .collect()
 }
-mod scratch;
