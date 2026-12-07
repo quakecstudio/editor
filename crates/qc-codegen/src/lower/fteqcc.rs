@@ -310,6 +310,10 @@ enum ArrayOf {
     Words,
     /// Vectors, whose index the accessor takes divided by 3.
     Vectors,
+    /// Values of a vector's words in an array of another type, a vector in a row of an array
+    /// type or a struct of three words: the index counts words, and the value is read a word
+    /// at a time into a block (FTE-13.12).
+    Wide,
 }
 
 impl ArrayOf {
@@ -317,7 +321,7 @@ impl ArrayOf {
     const fn words(self) -> u32 {
         match self {
             Self::Words => 1,
-            Self::Vectors => VECTOR_WORDS,
+            Self::Vectors | Self::Wide => VECTOR_WORDS,
         }
     }
 
@@ -325,7 +329,7 @@ impl ArrayOf {
     const fn store(self) -> Op {
         match self {
             Self::Words => Op::StoreF,
-            Self::Vectors => Op::StoreV,
+            Self::Vectors | Self::Wide => Op::StoreV,
         }
     }
 }
@@ -970,7 +974,7 @@ impl<'t> Fteqcc<'t, '_> {
                     .push((at, Effect::Nested(Name::Def(def, 0))));
                 Ok(())
             }
-            Init::Other => self.aggregate(node, def, store.ok_or(gap)?),
+            Init::Other => self.aggregate(node, def, store),
             Init::Value | Init::Copied => Err(gap.into()),
         }
     }
@@ -1009,7 +1013,7 @@ impl<'t> Fteqcc<'t, '_> {
     /// are its value at compile time (FTEF-32.13); a `static` one's are its initial value, no
     /// part of its node, and generate no statement (FTEF-32.21). Braces of a struct, an
     /// element's own braces, and a part of another type than its word's, are not covered.
-    fn aggregate(&mut self, node: &Node, def: DefId, store: Op) -> Lowered<()> {
+    fn aggregate(&mut self, node: &Node, def: DefId, store: Option<Op>) -> Lowered<()> {
         let gap = Gap::Stmt(Stmt::Local);
         let index = self.function.index;
         if index.is_constant(def) {
@@ -1021,20 +1025,39 @@ impl<'t> Fteqcc<'t, '_> {
         }
         let ty = index.def(def).map(|local| &local.ty).ok_or(gap)?;
         let vector = Type::Simple(SimpleType::Vector);
-        let (part, store, width) = match index.array_len(def) {
-            None if *ty == vector => (Type::Simple(SimpleType::Float), Op::StoreF, 1),
-            Some(_) if *ty == vector => (vector, store, VECTOR_WORDS),
-            Some(_) => (ty.clone(), store, 1),
-            None => return Err(gap.into()),
-        };
-        for (at, &id) in (0_u32..).zip(&node.children) {
-            let value = self.node(id)?;
-            if value.typed.ty.as_ref() != Some(&part) {
-                return Err(gap.into());
+        let shaped = self.shape_of(ty).is_some();
+        let part = match index.array_len(def) {
+            // FTEF-5.2, FTEF-6.31: the rows of an array type, a struct's members, or a vector
+            // array's elements, are their values flattened, each stored by its own type at the
+            // words before it: a vector's braces a float a word.
+            _ if shaped => None,
+            Some(_) if *ty == vector => None,
+            None if *ty == vector => Some((Type::Simple(SimpleType::Float), Op::StoreF, 1)),
+            Some(_) if self.element_words(Some(ty)) == Some(1) => {
+                Some((ty.clone(), store.ok_or(gap)?, 1))
             }
+            Some(_) | None => return Err(gap.into()),
+        };
+        let target = self.context_target(node);
+        let mut word: u32 = 0;
+        for &id in &node.children {
+            let value = self.node(id)?;
+            let (store, width) = match &part {
+                Some((part, store, width)) => {
+                    if value.typed.ty.as_ref() != Some(part) {
+                        return Err(gap.into());
+                    }
+                    (*store, *width)
+                }
+                None => {
+                    let etype = value.typed.etype.ok_or(gap)?;
+                    (stored_by(&target, etype).ok_or(gap)?, etype.words())
+                }
+            };
             let null = value.typed.constant.is_some_and(Constant::null);
             let mut value = self.value(value)?;
-            let to = Some(Name::Def(def, at.saturating_mul(width)));
+            let to = Some(Name::Def(def, word));
+            word = word.saturating_add(width);
             if let Some(made) = self.made_last(value) {
                 made.c = to;
                 continue;
@@ -1791,7 +1814,12 @@ impl<'t> Fteqcc<'t, '_> {
             let [base, index] = element.children.as_slice() else {
                 return Err(Internal::Unlowered.into());
             };
-            if self.node(*index)?.typed.constant.is_none() {
+            // FTEF-5.6: an element of a row is stored by the setter when any index of the
+            // chain is no constant.
+            let base_node = self.node(*base)?;
+            let chained =
+                base_node.kind == Kind::Expr(Expr::Index) && self.indexed_by_value(base_node)?;
+            if self.node(*index)?.typed.constant.is_none() || chained {
                 if used == ValueUse::Read || converts {
                     return Err(Gap::Store.into());
                 }
@@ -2660,6 +2688,15 @@ impl<'t> Fteqcc<'t, '_> {
     /// operator's temporary or a field's load.
     fn value(&mut self, node: &Node) -> Lowered<Name> {
         match node.kind {
+            // FTEF-5.2: an array's `.length` is the constant its first dimension is.
+            Kind::Expr(Expr::Member)
+                if node.typed.member.as_deref() == Some("length")
+                    && let Some(length) = node.typed.constant =>
+            {
+                Ok(Name::Immediate(
+                    length.immediate().ok_or(Gap::Expr(Expr::Member))?,
+                ))
+            }
             // FTEF-2.12: an 8- or 16-bit definition is read by its bits at bit 0 of its word.
             Kind::Expr(Expr::Name)
                 if node.typed.constant.is_none()
@@ -4222,6 +4259,14 @@ impl<'t> Fteqcc<'t, '_> {
                 _ => Err(gap.into()),
             };
         }
+        // FTEF-6.19: a member of a struct's member is the definition's word at the words of
+        // both.
+        if element.kind == Kind::Expr(Expr::Member) {
+            let (def, None, word) = self.path(node, gap)? else {
+                return Err(gap.into());
+            };
+            return Ok(Name::Def(def, word));
+        }
         let [_, index] = element.children.as_slice() else {
             return Err(gap.into());
         };
@@ -5173,8 +5218,19 @@ impl<'t> Fteqcc<'t, '_> {
             } else if target.valid(Op::GloadF) {
                 self.global_loaded(node, gap)
             } else {
-                Err(gap.into())
+                // FTEF-19.78: else by the array's getter, at the chain's index in words.
+                let def = self.root_def(node).ok_or(gap)?;
+                let index = self.node(*node.children.get(1).ok_or(gap)?)?;
+                self.array_get(node, def, index)
             };
+        }
+        // FTEF-31.32: an element of an element, every index a constant, is the definition's
+        // word the chain reaches.
+        if base.kind == Kind::Expr(Expr::Index)
+            && base.typed.ty != Some(Type::Simple(SimpleType::Vector))
+            && let (def, None, word) = self.path(node, gap)?
+        {
+            return Ok(Name::Def(def, word));
         }
         // The base is read before the index.
         let inner = match base.kind {
@@ -5415,6 +5471,18 @@ impl<'t> Fteqcc<'t, '_> {
                     return Err(gap.into());
                 };
                 let element = self.node(*element)?;
+                // FTEF-5.2: an array type, a row of a later dimension, is indexed by its one
+                // member's elements.
+                if length.is_none()
+                    && let Some(member) = self
+                        .function
+                        .index
+                        .struct_shape(&ty)
+                        .and_then(StructShape::array_member)
+                {
+                    length = member.elements;
+                    ty = member.ty.clone();
+                }
                 // FTEF-31.47: a vector that is no array is indexed by its components.
                 let component = length.is_none() && ty == Type::Simple(SimpleType::Vector);
                 if component {
@@ -5427,9 +5495,6 @@ impl<'t> Fteqcc<'t, '_> {
                     let at = element_index(constant, count).ok_or(gap)?;
                     (at.saturating_mul(words), ty.clone(), None)
                 } else {
-                    if index.is_some() {
-                        return Err(gap.into());
-                    }
                     let mut word = IndexWord::of(element.typed.ty.as_ref()).ok_or(gap)?;
                     let mut at = self.value(element)?;
                     if self.checks_bounds(node) {
@@ -5451,18 +5516,33 @@ impl<'t> Fteqcc<'t, '_> {
                             }
                         };
                     }
-                    // The words before the index are added to it at once, the first operand.
-                    if before != 0 {
-                        at = if target.valid(Op::AddI) {
-                            let at = self.integer(at, &mut word);
-                            self.made(Op::AddI, int_immediate(before).ok_or(gap)?, at)
+                    // FTEF-5.2: a later dimension's index, scaled, is added to the rows'.
+                    if let Some((rows, rows_word)) = index.as_mut() {
+                        let sum = if *rows_word == IndexWord::Float && word == IndexWord::Float {
+                            self.made(Op::AddF, *rows, at)
+                        } else if target.valid(Op::AddI) {
+                            let lhs = self.integer(*rows, rows_word);
+                            let rhs = self.integer(at, &mut word);
+                            self.made(Op::AddI, lhs, rhs)
                         } else {
-                            let before = f32::from(u16::try_from(before).map_err(|_| gap)?);
-                            self.made(Op::AddF, float_immediate(before), at)
+                            return Err(gap.into());
                         };
+                        *rows = sum;
+                        (0, ty.clone(), None)
+                    } else {
+                        // The words before the index are added to it at once, the first operand.
+                        if before != 0 {
+                            at = if target.valid(Op::AddI) {
+                                let at = self.integer(at, &mut word);
+                                self.made(Op::AddI, int_immediate(before).ok_or(gap)?, at)
+                            } else {
+                                let before = f32::from(u16::try_from(before).map_err(|_| gap)?);
+                                self.made(Op::AddF, float_immediate(before), at)
+                            };
+                        }
+                        index = Some((at, word));
+                        (0, ty.clone(), None)
                     }
-                    index = Some((at, word));
-                    (0, ty.clone(), None)
                 }
             };
             ty = held;
@@ -5826,12 +5906,24 @@ impl<'t> Fteqcc<'t, '_> {
         if by.iter().any(|&op| target.valid(op)) {
             return None;
         }
-        self.function.index.array_len(def)?;
+        let index = self.function.index;
+        index.array_len(def)?;
+        // A vector array's index is divided by 3: the array's own type decides (`if
+        // (base.sym->type->type == ev_vector)`), whatever the type read from it.
+        let vectors = index.def(def)?.ty == Type::Simple(SimpleType::Vector);
         match node.typed.ty.as_ref()? {
-            Type::Simple(SimpleType::Vector) => Some(ArrayOf::Vectors),
+            Type::Simple(SimpleType::Vector) if vectors => Some(ArrayOf::Vectors),
+            Type::Simple(SimpleType::Vector) => Some(ArrayOf::Wide),
             Type::Simple(SimpleType::Float | SimpleType::String | SimpleType::Entity)
             | Type::Field(_)
             | Type::Function(_) => Some(ArrayOf::Words),
+            ty if !vectors
+                && self
+                    .shape_of(ty)
+                    .is_some_and(|shape| shape.words == VECTOR_WORDS) =>
+            {
+                Some(ArrayOf::Wide)
+            }
             _ => None,
         }
     }
@@ -5850,6 +5942,17 @@ impl<'t> Fteqcc<'t, '_> {
         if index.typed.ty != Some(Type::Simple(SimpleType::Float)) {
             return Err(gap.into());
         }
+        // FTEF-5.2: an element of a row, the rows' index scaled to their words and the
+        // element's added (FTE-13.12).
+        let chained = node
+            .children
+            .first()
+            .map(|&base| self.node(base))
+            .transpose()?
+            .is_some_and(|base| base.kind == Kind::Expr(Expr::Index));
+        if node.kind == Kind::Expr(Expr::Index) && chained {
+            return Ok(self.indexed(node, gap)?.1);
+        }
         if node.kind == Kind::Expr(Expr::Member) {
             // A member of more words than one is read into a block, and a vector element's
             // component from the word of the getter's return, not covered yet.
@@ -5864,6 +5967,20 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(self.made(Op::MulF, at, float_immediate(VECTOR_WORDS_FLOAT)));
         }
         Ok(at)
+    }
+
+    /// The definition a chain of elements and members `node` starts from, a name's.
+    fn root_def(&self, node: &Node) -> Option<DefId> {
+        let mut at = node;
+        loop {
+            match at.kind {
+                Kind::Expr(Expr::Name) => return at.typed.def,
+                Kind::Expr(Expr::Index | Expr::Member | Expr::Paren) => {
+                    at = self.node(*at.children.first()?).ok()?;
+                }
+                _ => return None,
+            }
+        }
     }
 
     /// FTEF-19.78: `a[i]` of an index that is no constant, or a struct's member of it, on a
@@ -5890,6 +6007,9 @@ impl<'t> Fteqcc<'t, '_> {
         (mut at, of): (Name, ArrayOf),
         read: IndexRead,
     ) -> Name {
+        if of == ArrayOf::Wide {
+            return self.getter_block(node, def, at);
+        }
         let mut fold = read == IndexRead::Once;
         if of == ArrayOf::Vectors {
             at = self.made(Op::DivF, at, float_immediate(VECTOR_WORDS_FLOAT));
@@ -5921,6 +6041,62 @@ impl<'t> Fteqcc<'t, '_> {
         }
         self.live = Some(of.words());
         Name::Return
+    }
+
+    /// FTE-13.12: an element of a vector's words read by the array `def`'s `ArrayGet*` a word
+    /// at a time into a block taken first, at the word index `at`: the index stored to the
+    /// getter's parameter and read again for the next words, so never folded, each word's index
+    /// `ADD_F` of the word into the parameter, or with `OP_CALL1H` each the call's own
+    /// operand, and each call's value stored to its word.
+    fn getter_block(&mut self, node: &Node, def: DefId, at: Name) -> Name {
+        let getter = Some(Name::ArrayGet(def));
+        let by_operands = self.context_target(node).valid(Op::Call1h);
+        if at == Name::Return {
+            self.live = None;
+        }
+        let block = self.next();
+        self.body.effects.push((block, Effect::Block(VECTOR_WORDS)));
+        let mut offset = 0.0_f32;
+        for word in 0..VECTOR_WORDS {
+            if by_operands {
+                let index = if word == 0 {
+                    at
+                } else {
+                    self.made(Op::AddF, at, float_immediate(offset))
+                };
+                self.push(BodyStatement {
+                    a: getter,
+                    b: Some(index),
+                    ..BodyStatement::bare(Op::Call1h)
+                });
+            } else {
+                self.push(if word == 0 {
+                    BodyStatement {
+                        a: Some(at),
+                        b: Some(Name::Parameter(0)),
+                        ..BodyStatement::bare(Op::StoreF)
+                    }
+                } else {
+                    BodyStatement {
+                        op: Op::AddF,
+                        a: Some(at),
+                        b: Some(float_immediate(offset)),
+                        c: Some(Name::Parameter(0)),
+                    }
+                });
+                self.push(BodyStatement {
+                    a: getter,
+                    ..BodyStatement::bare(Op::Call1)
+                });
+            }
+            self.push(BodyStatement {
+                a: Some(Name::Return),
+                b: Some(Name::MadeWord(block, word)),
+                ..BodyStatement::bare(Op::StoreF)
+            });
+            offset += 1.0;
+        }
+        Name::Made(block)
     }
 
     /// FTEF-29.14: the call of the array `def`'s `ArraySet*` storing `stored` at the index
@@ -5963,11 +6139,13 @@ impl<'t> Fteqcc<'t, '_> {
             return Err(Internal::Unlowered.into());
         };
         let (base, index) = (self.node(*base)?, self.node(*index)?);
-        let def = base
-            .typed
-            .def
-            .filter(|_| base.kind == Kind::Expr(Expr::Name))
-            .ok_or(gap)?;
+        // FTEF-5.2: an element of a row is the array's, at the chain's index.
+        let def = match base.kind {
+            Kind::Expr(Expr::Name) => base.typed.def,
+            Kind::Expr(Expr::Index) => self.root_def(base),
+            _ => None,
+        }
+        .ok_or(gap)?;
         let by = [Op::Globaladdress, Op::GstorepF, Op::Call1h];
         let of = self.accessed(target, def, &by).ok_or(gap)?;
         // A vector array's index counts words, then its setter's counts vectors.

@@ -186,7 +186,11 @@ fn fteqcc_bodies_lower_where_covered_and_are_copied_elsewhere() {
           for (;;) { if (g) break; } };\n"
     );
     assert_eq!((report.lowered, report.unfollowed), (9, 0), "{report:?}");
-    assert_eq!(report.gaps.values().map(Vec::len).sum::<usize>(), 1);
+    assert_eq!(
+        report.gaps.values().map(Vec::len).sum::<usize>(),
+        1,
+        "{report:?}"
+    );
     assert!(report.diverged.is_empty());
 }
 
@@ -372,12 +376,12 @@ fn struct_members_and_indexed_elements_lower() {
     for (pragma, gapped) in [
         (
             "#pragma target standard",
-            &["f", "mh", "nw", "u", "vm", "vw", "w", "x", "y"][..],
+            &["f", "mh", "nw", "u", "vm", "vw", "x", "y"][..],
         ),
-        ("#pragma target fte", &["nw", "w", "y"][..]),
+        ("#pragma target fte", &["nw", "y"][..]),
         (
             "#pragma target fte_5529",
-            &["f", "nw", "t", "u", "un_t", "w", "x", "y", "z"][..],
+            &["f", "nw", "t", "u", "un_t", "x", "y", "z"][..],
         ),
     ] {
         let report = fteqcc_report(format!("{pragma}\n{source}").as_bytes());
