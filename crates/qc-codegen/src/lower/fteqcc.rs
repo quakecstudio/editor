@@ -1577,7 +1577,10 @@ impl<'t> Fteqcc<'t, '_> {
                     | Etype::Variant
             )
         );
-        let store = node.typed.opcode.filter(|_| !(structured && constant_element));
+        let store = node
+            .typed
+            .opcode
+            .filter(|_| !(structured && constant_element));
         let Some(store) = store else {
             return self.struct_assign(node, (target, value));
         };
@@ -2360,9 +2363,7 @@ impl<'t> Fteqcc<'t, '_> {
             Kind::Expr(Expr::Name) if self.member_field(node).is_some() => {
                 self.field_load(node, Gap::Expr(Expr::Name))
             }
-            Kind::Expr(Expr::Index) if self.character(node)?.is_some() => {
-                self.character_load(node)
-            }
+            Kind::Expr(Expr::Index) if self.character(node)?.is_some() => self.character_load(node),
             Kind::Expr(Expr::Index) => self.element(node),
             Kind::Expr(Expr::Call) => self.call(node, Gap::Expr(Expr::Call)),
             Kind::Expr(Expr::Not) => self.not(node),
@@ -3355,7 +3356,11 @@ impl<'t> Fteqcc<'t, '_> {
             return Ok(None);
         };
         let base = self.node(*base)?;
-        let qccx = self.tree.context().flags_at(node.span.start).has(FteFlag::Qccx);
+        let qccx = self
+            .tree
+            .context()
+            .flags_at(node.span.start)
+            .has(FteFlag::Qccx);
         // An array of strings, or a row of one, is indexed as an array.
         let array = base.kind == Kind::Expr(Expr::Index)
             || base
@@ -3379,7 +3384,10 @@ impl<'t> Fteqcc<'t, '_> {
         let (load, at) = if from == Etype::Float {
             (Op::LoadpC, at.0)
         } else {
-            (Op::LoadpU8, self.convert(index, at, from, Etype::Integer, gap)?.0)
+            (
+                Op::LoadpU8,
+                self.convert(index, at, from, Etype::Integer, gap)?.0,
+            )
         };
         Ok(self.made(load, string, at))
     }
@@ -4002,11 +4010,6 @@ impl<'t> Fteqcc<'t, '_> {
             etype if slot_store(etype).ok_or(gap)? == Op::StoreV => Some(VECTOR_WORDS),
             _ => Some(1),
         };
-        let plain = function
-            .labels
-            .0
-            .iter()
-            .all(|label| label.passing == Passing::In);
         let op = node.typed.opcode.ok_or(gap)?;
         if let Some(random) = Random::of(op) {
             return self.random((node, callee), random, args, gap);
@@ -4023,7 +4026,7 @@ impl<'t> Fteqcc<'t, '_> {
         // FTE-18.6: the call counts at most the engine's slots, the arguments past them stored
         // to their `$parmN` globals.
         let slots = usize::try_from(ENGINE_SLOTS).map_err(|_| Internal::TooLarge)?;
-        if !plain || (passed < args.len() && passed < slots) {
+        if passed < args.len() && passed < slots {
             return Err(gap.into());
         }
         // A function read from a field is loaded before the arguments.
@@ -4067,6 +4070,15 @@ impl<'t> Fteqcc<'t, '_> {
                 match (slot < operands).then(|| registers.get_mut(slot)).flatten() {
                     Some(operand) => *operand = Some((default, self.copies.len())),
                     None => stores.push((default, self.copies.len(), to, store)),
+                }
+                continue;
+            }
+            // FTEF-32.24: `__out args do not actually need to pass anything`: not read, one slot
+            // whatever its words, an operand of the call's written as none.
+            if function.labels.0.get(at).map(|label| label.passing) == Some(Passing::Out) {
+                if let Some(operand) = (slot < operands).then(|| registers.get_mut(slot)).flatten()
+                {
+                    *operand = Some((Name::Count(0), self.copies.len()));
                 }
                 continue;
             }
@@ -4344,8 +4356,107 @@ impl<'t> Fteqcc<'t, '_> {
                 ..BodyStatement::bare(Op::StoreEnt)
             });
         }
+        self.store_back(function, args, gap)?;
         self.live = returned;
         Ok(Name::Return)
+    }
+
+    /// FTEF-32.24: each `__out` and `__inout` argument of a call of `function` stored back after
+    /// it from its parameter's slot (`QCC_StoreSRefToRef(arglist[i], d, false, false)`), a slot
+    /// for each three words of the parameters before it (`parm += (func.cast->params[i].type->
+    /// size+2)/3`): to an entity's field by its store, to a definition or an element at a
+    /// constant index by its type's store; one of more than a vector's words a piece from each
+    /// slot's words to the definition's (FTEF-32.25). Any other place is not covered yet.
+    fn store_back(&mut self, function: &FunctionType, args: &[NodeId], gap: Gap) -> Lowered<()> {
+        let mut slot: u32 = 0;
+        for (at, (param, label)) in function
+            .params
+            .iter()
+            .zip(function.labels.0.iter())
+            .enumerate()
+        {
+            let held = slot;
+            let words = self.element_words(Some(param)).ok_or(gap)?;
+            slot = slot.saturating_add(
+                words
+                    .saturating_add(2)
+                    .checked_div(VECTOR_WORDS)
+                    .unwrap_or(1),
+            );
+            let Some(&arg) = args.get(at).filter(|_| label.passing.comes_back()) else {
+                continue;
+            };
+            if slot > ENGINE_SLOTS {
+                return Err(gap.into());
+            }
+            let target = self.unparenthesised(self.node(arg)?)?;
+            let first = u8::try_from(held).map_err(|_| Internal::TooLarge)?;
+            let etype = self.function.index.etype(param).ok_or(gap)?;
+            if words > VECTOR_WORDS {
+                // A field's pieces go through `OP_ADDRESS` of each word, a definition's to it.
+                let to = if self.is_field(target)? {
+                    let (base, field) = self.field_of(target, gap)?;
+                    Err((self.entity(base)?, field))
+                } else {
+                    Ok(self.struct_place(target)?)
+                };
+                for (op, word) in self.context_target(target).store_pieces(words) {
+                    let from = first
+                        .checked_add(
+                            u8::try_from(word.checked_div(VECTOR_WORDS).unwrap_or(0))
+                                .map_err(|_| Internal::TooLarge)?,
+                        )
+                        .ok_or(Internal::TooLarge)?;
+                    let piece =
+                        Name::Parameter(from).word(word.checked_rem(VECTOR_WORDS).unwrap_or(0));
+                    let (op, b) = match to {
+                        Err((entity, field)) => {
+                            let through = match op {
+                                Op::StoreV => Op::StorepV,
+                                Op::StoreI64 => Op::StorepI64,
+                                _ => Op::StorepF,
+                            };
+                            (
+                                through,
+                                Some(self.made(Op::Address, entity, Name::Def(field, word))),
+                            )
+                        }
+                        Ok(to) => (op, to.word(word)),
+                    };
+                    self.push(BodyStatement {
+                        a: piece,
+                        b,
+                        ..BodyStatement::bare(op)
+                    });
+                }
+                continue;
+            }
+            let value = Name::Parameter(first);
+            if self.is_field(target)? {
+                let (base, field) = self.field_of(target, gap)?;
+                let entity = self.entity(base)?;
+                let through = etype.storep(&self.context_target(target));
+                self.write_field(target, (entity, Name::Def(field, 0)), value, through);
+                continue;
+            }
+            let place = self.update_place(target, gap)?;
+            let store = match definition_store(etype) {
+                Some(Op::StoreI) if !self.context_target(target).valid(Op::StoreI) => Op::StoreF,
+                Some(store) => store,
+                None => self
+                    .context_target(target)
+                    .store_pieces(words)
+                    .first()
+                    .map(|&(op, _)| op)
+                    .ok_or(gap)?,
+            };
+            self.push(BodyStatement {
+                a: Some(value),
+                b: Some(place),
+                ..BodyStatement::bare(store)
+            });
+        }
+        Ok(())
     }
 
     /// FTEF-27.26: `random` or `randomv` on a target with its opcode, `op` of its arguments,
@@ -4792,17 +4903,17 @@ impl<'t> Fteqcc<'t, '_> {
     /// member's and constant element's after it in turn, `OP_ADD_I` of an integer when the
     /// target has it, else `OP_ADD_F` of a float. The index is a float or an integer as the
     /// last step left it. With no such index, the words of the whole chain.
-    fn path(
-        &mut self,
-        node: &Node,
-        gap: Gap,
-    ) -> Lowered<(DefId, Option<(Name, IndexWord)>, u32)> {
+    fn path(&mut self, node: &Node, gap: Gap) -> Lowered<(DefId, Option<(Name, IndexWord)>, u32)> {
         let mut steps = Vec::new();
         let mut at = self.unparenthesised(node)?;
         let def = loop {
             match at.kind {
                 Kind::Expr(Expr::Name) => {
-                    break at.typed.def.filter(|_| at.typed.constant.is_none()).ok_or(gap)?;
+                    break at
+                        .typed
+                        .def
+                        .filter(|_| at.typed.constant.is_none())
+                        .ok_or(gap)?;
                 }
                 // FTEF-31.33: an entity's array of fields is the field's.
                 Kind::Expr(Expr::Member) if !self.of_struct(at)? => {
@@ -5030,7 +5141,9 @@ impl<'t> Fteqcc<'t, '_> {
     /// a block, `OP_LOADA_V` for each three words, `OP_LOADA_I64` for each two where the target
     /// has it and `OP_LOADA_I` for each word left, each of the array's word at the index.
     fn loaded_block(&mut self, node: &Node, gap: Gap) -> Lowered<Name> {
-        let words = self.stored_words(node, node.typed.etype.ok_or(gap)?)?.ok_or(gap)?;
+        let words = self
+            .stored_words(node, node.typed.etype.ok_or(gap)?)?
+            .ok_or(gap)?;
         let (def, Some((at, mut word)), _) = self.path(node, gap)? else {
             return Err(gap.into());
         };
@@ -5094,11 +5207,7 @@ impl<'t> Fteqcc<'t, '_> {
         let Ok((entity, field)) = self.field_of(base, Gap::Expr(Expr::Member)) else {
             return Ok(None);
         };
-        Ok(self
-            .function
-            .index
-            .array_len(field)
-            .map(|_| entity))
+        Ok(self.function.index.array_len(field).map(|_| entity))
     }
 
     /// FTEF-31.33, FTEF-31.34: the entity and the field of a member array's element, or of its

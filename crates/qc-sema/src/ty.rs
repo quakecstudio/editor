@@ -170,7 +170,7 @@ impl Passing {
 
     /// Whether the function's value of it is stored back after a call.
     #[must_use]
-    pub(crate) const fn comes_back(self) -> bool {
+    pub const fn comes_back(self) -> bool {
         matches!(self, Self::InOut | Self::Out)
     }
 }
