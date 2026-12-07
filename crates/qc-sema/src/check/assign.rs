@@ -2488,7 +2488,7 @@ enum Compounded {
 
 /// Which of FTEQCC's functions stores a constant 0, each from zeroes of its own choosing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Zeroes {
+pub enum Zeroes {
     /// `QCC_StoreToSRef`'s `default:` and `QCC_PR_StatementFlags`: the zero vector for
     /// `OP_STORE_V` and the 64-bit zero for `OP_STORE_I64`, whose words an emulated one's two
     /// `OP_STORE_FLD` read.
@@ -2501,7 +2501,8 @@ enum Zeroes {
 impl Zeroes {
     /// The zero a store of `op` reads, its word `word` for an emulated pair's `OP_STORE_FLD`;
     /// `None` for a store of one word, which reads [`Zeroes::integer`] or the constant itself.
-    fn source(self, op: Op, word: u32) -> Option<ir::Name> {
+    #[must_use]
+    pub fn source(self, op: Op, word: u32) -> Option<ir::Name> {
         let zero = |kind| {
             ir::Name::Immediate(ir::Immediate {
                 kind,
@@ -2521,7 +2522,8 @@ impl Zeroes {
     }
 
     /// The integer 0, `QCC_MakeIntConst(0)`, a word's zero.
-    const fn integer() -> ir::Name {
+    #[must_use]
+    pub const fn integer() -> ir::Name {
         ir::Name::Immediate(ir::Immediate {
             kind: ir::ImmediateKind::Integer,
             words: [0, 0, 0],

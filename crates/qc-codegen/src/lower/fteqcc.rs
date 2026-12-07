@@ -22,7 +22,7 @@ use qc_sema::tree::{
 use qc_sema::ty::{Passing, VarargFloats};
 use qc_sema::{
     DefId, DefKind, Emulation, Etype, Folded, FunctionType, ModuleIndex, Opcode, SimpleType,
-    StructShape, Type, conversion_opcodes, emulation, fold, held_load, slot_load,
+    StructShape, Type, Zeroes, conversion_opcodes, emulation, fold, held_load, slot_load,
 };
 use qc_syntax::c_scalar::CScalar;
 
@@ -1646,18 +1646,44 @@ impl<'t> Fteqcc<'t, '_> {
     /// FTEF-6.31: `a = b` of a struct or a union, `QCC_StoreToSRef`'s `default:`: `OP_STORE_V`
     /// for each three words, then `OP_STORE_I64` for each two where the target has it, then
     /// `OP_STORE_F` for the rest, from the value's words to the target's; the value is the
-    /// target. One read or stored through an address is not covered yet.
+    /// target. FTEF-27.20: a 64-bit value or a variant is stored by its size, `OP_STORE_I64` as
+    /// two `OP_STORE_FLD` where the target lacks it. A constant 0 is stored from the zero of
+    /// each store's size (FTEF-27.21). One read or stored through an address is not covered
+    /// yet.
     fn struct_assign(&mut self, node: &Node, (target, value): (&Node, &Node)) -> Lowered<Name> {
         let words = self
             .element_type(self.unparenthesised(target)?)
             .and_then(|ty| self.shape_of(ty))
-            .map(|shape| shape.words)
-            .ok_or(Gap::Store)?;
+            .map(|shape| shape.words);
+        let opcodes = self.context_target(node);
+        let pieces: Vec<(Op, u32, Option<u32>)> = match (words, target.typed.etype) {
+            (Some(words), _) => opcodes
+                .store_pieces(words)
+                .into_iter()
+                .map(|(op, word)| (op, word, None))
+                .collect(),
+            (
+                None,
+                Some(etype @ (Etype::Int64 | Etype::Uint64 | Etype::Double | Etype::Variant)),
+            ) => opcodes.initialiser_pieces(etype.words(), etype.initialiser_store()),
+            (None, _) => return Err(Gap::Store.into()),
+        };
         let to = self.struct_place(target)?;
-        let from = self.struct_place(value)?;
-        for (op, word) in self.context_target(node).store_pieces(words) {
+        let null = value.typed.constant.is_some_and(Constant::null);
+        let from = if null {
+            None
+        } else {
+            Some(self.struct_place(value)?)
+        };
+        for (op, word, half) in pieces {
+            let a = match from {
+                Some(from) => from.word(word),
+                None => Zeroes::OfAStore
+                    .source(op, half.unwrap_or(0))
+                    .or(Some(Zeroes::integer())),
+            };
             self.push(BodyStatement {
-                a: from.word(word),
+                a,
                 b: to.word(word),
                 ..BodyStatement::bare(op)
             });

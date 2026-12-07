@@ -10,7 +10,7 @@
 //! knows nothing else of resolution.
 
 mod accessor;
-mod assign;
+pub(crate) mod assign;
 pub(crate) use assign::joined_string;
 pub(crate) mod call;
 mod compare;
